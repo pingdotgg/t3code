@@ -45,19 +45,21 @@ const RETRY_MAX_MS = 15 * MINUTE_MS;
 
 type FireError = { readonly _tag: string };
 type Act = Effect.Effect<typeof Outcome.Type | undefined, FireError>;
+type Prepared = { readonly act: Act | undefined; readonly title?: string };
 
 interface Kind {
   readonly matches: (payload: KinTriggerFired["payload"]) => boolean;
   readonly prepare: (
     fire: KinTriggerFired,
     now: number,
-  ) => Effect.Effect<Act | undefined, FireError>;
+  ) => Effect.Effect<Prepared | undefined, FireError>;
   readonly failureMessage: string;
   readonly stage?: (orgId: KinOrgId) => Effect.Effect<void, FireError>;
   readonly giveUp?: (
     fire: KinTriggerFired,
     now: number,
     permanent: boolean,
+    title?: string,
   ) => Effect.Effect<void, FireError>;
   readonly checkAgainAt?: (fire: KinTriggerFired) => number;
 }
@@ -68,7 +70,14 @@ const fireWarning = (fireId: KinTriggerFireId) =>
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const ticks = yield* Scheduler.Scheduler;
-  const kinds: ReadonlyArray<Kind> = [yield* makeReminder(), yield* makeTask];
+  const task = yield* makeTask;
+  const kinds: ReadonlyArray<Kind> = [
+    yield* makeReminder(),
+    {
+      ...task,
+      prepare: (fire, now) => task.prepare(fire, now).pipe(Effect.map((act) => ({ act }))),
+    },
+  ];
   const drain = Effect.fn("KinHandler.drain")(
     function* (orgId: KinOrgId) {
       const now = yield* Clock.currentTimeMillis;
@@ -101,7 +110,7 @@ const make = Effect.gen(function* () {
           if (kind === undefined) continue;
           const prepared = yield* Effect.result(kind.prepare(fire, now));
           const act: Act | undefined =
-            prepared._tag === "Success" ? prepared.success : Effect.fail(prepared.failure);
+            prepared._tag === "Success" ? prepared.success?.act : Effect.fail(prepared.failure);
           if (act === undefined) continue;
           const attempted = yield* sql
             .withTransaction(
@@ -128,7 +137,13 @@ const make = Effect.gen(function* () {
                 const dueAt = Date.parse(fire.dueAt);
                 const permanent = isPermanent(acted.failure);
                 const terminal = permanent || now - dueAt > GIVE_UP_MS;
-                if (terminal && kind.giveUp !== undefined) yield* kind.giveUp(fire, now, permanent);
+                if (terminal && kind.giveUp !== undefined)
+                  yield* kind.giveUp(
+                    fire,
+                    now,
+                    permanent,
+                    prepared._tag === "Success" ? prepared.success?.title : undefined,
+                  );
                 const logger = terminal || attempts === 1 ? Effect.logWarning : Effect.logDebug;
                 yield* logger(kind.failureMessage, {
                   orgId,

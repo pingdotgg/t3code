@@ -23,6 +23,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as Chat from "../../chat/KinChatService.ts";
 import * as Repository from "../../chat/KinChatRepository.ts";
+import { episodeNotice } from "../../hostBackup.ts";
 import { textLocale, type TextClock } from "../../work/companyProfile.ts";
 import * as KinBudget from "../../lead/KinBudget.ts";
 import type * as KinLevels from "../../lead/KinLevels.ts";
@@ -198,6 +199,7 @@ export const makeReminder = Effect.fn("KinHandler.makeReminder")(function* () {
   const cache = yield* MemoryCache.MemoryCache;
   const chat = yield* Chat.KinChatService;
   const cards = yield* makeDeferralCards;
+  const repo = yield* Repository.KinChatRepository;
   const deliveries = yield* LeadDelivery.KinLeadDelivery;
   const budget = yield* KinBudget.KinBudget;
   const { readRun, readCommitted, cardChat, recordSetAside, skipSetAside } =
@@ -451,15 +453,15 @@ export const makeReminder = Effect.fn("KinHandler.makeReminder")(function* () {
     };
   });
 
-  const prepare = Effect.fn("KinHandler.prepareReminder")(function* (
+  const prepareAct = Effect.fn("KinHandler.prepareReminderAct")(function* (
     fire: KinTriggerFired,
+    itemId: KinMemoryItemId,
+    phase: string,
+    run: Run,
+    committed: { head: MemoryItemHead; body: string } | undefined,
     now: number,
   ) {
-    const { orgId, payload } = fire;
-    if (payload.kind !== "time" || payload.subject.type !== "deferral") return;
-    const { itemId } = payload.subject;
-    const run = yield* readRun(orgId, itemId).pipe(NodeSqliteClient.readOnly);
-    if (run?.onDue !== "remind") return;
+    const { orgId } = fire;
     const snapshot = yield* decodeSnapshot(run.snapshot);
     const fireAt = Date.parse(fire.dueAt);
     const dueAt = run.dueAt;
@@ -473,7 +475,7 @@ export const makeReminder = Effect.fn("KinHandler.makeReminder")(function* () {
       );
     });
     if (
-      payload.subject.phase !== "due" ||
+      phase !== "due" ||
       dueAt === null ||
       !(
         (fireAt === dueAt && run.state === "armed") ||
@@ -485,7 +487,6 @@ export const makeReminder = Effect.fn("KinHandler.makeReminder")(function* () {
           return { outcome: "skipped", reason: "the reminder is no longer due." } as const;
       });
 
-    const committed = yield* readCommitted(orgId, itemId);
     const item = committed?.head;
     const skippedRecord = yield* recordSetAside(orgId, item, now).pipe(
       Effect.provideService(SqlClient.SqlClient, sql),
@@ -571,8 +572,55 @@ export const makeReminder = Effect.fn("KinHandler.makeReminder")(function* () {
         : ({ outcome: lead === undefined ? "posted" : "queued" } as const);
     });
   });
+  const prepare = Effect.fn("KinHandler.prepareReminder")(function* (
+    fire: KinTriggerFired,
+    now: number,
+  ) {
+    const { orgId, payload } = fire;
+    if (payload.kind !== "time" || payload.subject.type !== "deferral") return;
+    const { itemId, phase } = payload.subject;
+    const run = yield* readRun(orgId, itemId).pipe(NodeSqliteClient.readOnly);
+    if (run?.onDue !== "remind") return;
+    const committed = yield* readCommitted(orgId, itemId);
+    const prepared = yield* prepareAct(fire, itemId, phase, run, committed, now).pipe(
+      Effect.result,
+    );
+    return {
+      act: prepared._tag === "Success" ? prepared.success : Effect.fail(prepared.failure),
+      title: committed?.head.title ?? itemId,
+    };
+  });
+  const giveUp = Effect.fn("KinHandler.giveUpReminder")(function* (
+    fire: KinTriggerFired,
+    _now: number,
+    _permanent: boolean,
+    title?: string,
+  ) {
+    const { orgId, payload } = fire;
+    if (
+      payload.kind !== "time" ||
+      payload.subject.type !== "deferral" ||
+      payload.subject.phase !== "due"
+    )
+      return;
+    const run = yield* readRun(orgId, payload.subject.itemId);
+    if (run?.onDue !== "remind" || (run.state !== "armed" && run.state !== "snoozed")) return;
+    const name =
+      (title ?? payload.subject.itemId).replace(/\s+/g, " ").trim() || payload.subject.itemId;
+    yield* episodeNotice(
+      orgId,
+      "kin-reminder-failed:",
+      { id: hex(fire.fireId), body: `Reminder "${name}" did not run.` },
+      { informational: true },
+    ).pipe(
+      Effect.provideService(SqlClient.SqlClient, sql),
+      Effect.provideService(Repository.KinChatRepository, repo),
+      Effect.provideService(Chat.KinChatService, chat),
+    );
+  });
   return {
     prepare,
+    giveUp,
     failureMessage: "Kin deferral fire processing failed",
     matches: (payload: KinTriggerFired["payload"]) =>
       payload.kind === "time" && payload.subject.type === "deferral",

@@ -141,7 +141,7 @@ export const episodeNotice = Effect.fn("KinHostBackup.episodeNotice")(function* 
         readonly silentDuringQuietHours?: true;
       }
     | undefined,
-  options?: { readonly rememberUntilRecovery: true },
+  options?: { readonly rememberUntilRecovery?: true; readonly informational?: true },
 ) {
   const sql = yield* SqlClient.SqlClient;
   const chat = yield* Chat.KinChatService;
@@ -234,7 +234,7 @@ export const episodeNotice = Effect.fn("KinHostBackup.episodeNotice")(function* 
         body: episode.body,
         ...(episode.silentDuringQuietHours === true && quiet ? { silent: true } : {}),
         audience: "owner",
-        waitingFor: owner.personId,
+        ...(options?.informational ? {} : { waitingFor: owner.personId }),
       });
       if (options?.rememberUntilRecovery) yield* remember(owner.personId, messageId);
     }),

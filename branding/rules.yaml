@@ -32,6 +32,262 @@
 #   new entries.
 
 text:
+  # Avalon Flow is built from source. The server owner manages the host and its updates.
+  - files: [apps/desktop/src/backend/DesktopHomeOwner.ts]
+    from: "Another T3 Code server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `t3 update`. If the older launcher cannot update, run `t3 service uninstall` and optionally reinstall with `t3 service install` from a current CLI. Use `npx t3@latest` if `t3` is missing or outdated, and pass `--base-dir` with the service's T3 home to each command. Then reopen T3 Code. You can also set a separate T3CODE_HOME and pair with the running server."
+    to: "Another Avalon Flow server is using this data directory, or an older service is set up for it. Connect to the running server or ask its owner to stop it before you reopen Avalon Flow."
+    exact: true
+  - files: [apps/desktop/src/backend/DesktopHomeOwner.ts]
+    from: ". Stop it with \\`t3 service uninstall\\`, passing \\`--base-dir\\` with this T3 home, and reopen T3 Code. You can also set a separate T3CODE_HOME and pair with the running server."
+    to: ". Connect to the running server, or ask its owner to stop it before you reopen Avalon Flow."
+  - files: [apps/desktop/src/backend/DesktopHomeOwner.ts]
+    from: " (for example \\`t3 serve\\`, or one started over SSH)"
+    to: ""
+  - files: [apps/desktop/src/backend/DesktopHomeOwner.ts]
+    from: " is using this T3 home (PID "
+    to: " is using this data directory (PID "
+  - files: [apps/desktop/src/backend/DesktopHomeOwner.ts]
+    from: "Then stop the server, and reopen T3 Code. You can also set a separate T3CODE_HOME and pair with the running server."
+    to: "Then reconnect to the running server, or stop it and reopen Avalon Flow."
+  - files: [apps/desktop/src/wsl/DesktopWslBackend.ts]
+    from: "Another T3 Code server is using this distro's T3 home, or an older background service is set up for it. Stop that server or pair with it, or try `t3 update` in the distro. If the older launcher cannot update, run `t3 service uninstall` and optionally reinstall with `t3 service install` from a current CLI in the distro. Use `npx t3@latest` if `t3` is missing or outdated, and pass `--base-dir` with the service's T3 home to each command."
+    to: "Another server is using this data directory in WSL, or an older service is set up for it. Connect to the running server or ask its owner to stop it."
+    exact: true
+  - files: [apps/desktop/src/app/DesktopCliCommand.ts]
+    from: "Install the t3 command first."
+    to: "Avalon Flow runs from source; it does not provide a shell command."
+    exact: true
+  - files: [apps/server/src/serverOwnership.ts]
+    from: "A T3 Code background service set up for "
+    to: "Another background service set up for "
+  - files: [apps/server/src/serverOwnership.ts]
+    from: " may still run a release without the ownership lock. On that machine, try \\`t3 update\\` and let it restart (or run \\`t3 service restart\\` if the update is already installed). If the older launcher cannot update, run \\`t3 service uninstall\\`, then reinstall with \\`t3 service install\\` from a current CLI. You can also leave the service uninstalled. Pass \\`--base-dir "
+    to: ". Ask the server owner to stop or update the service before trying again (data directory: "
+  - files: [apps/server/src/serverOwnership.ts]
+    from: "\\` to each command, and use \\`npx t3@latest\\` if \\`t3\\` is not installed or is outdated. Then retry. No server was stopped."
+    to: "). No server was stopped."
+  - files: [apps/server/src/cloud/ConnectReachability.ts]
+    from: "Restart T3 Code. If it stays, run `t3 connect` again."
+    to: "Wait a moment and try again. If it still fails, ask the server owner to check the tunnel and server logs."
+    exact: true
+  - files: [apps/server/src/cloud/ConnectReachability.ts]
+    from: "Run `t3 connect`, then restart T3 Code so it applies the link."
+    to: "Ask the server owner to link remote access and restart Avalon Flow."
+    exact: true
+  - files: [apps/server/src/cloud/ConnectReachability.ts]
+    from: "Link this environment again. Turn T3 Connect off and on in Settings > Sharing & access, or run `t3 connect link` and then restart T3 Code."
+    to: "Ask the server owner to link this environment again and restart Avalon Flow."
+    exact: true
+  - files: [apps/server/src/cloud/CloudLink.ts]
+    from: "Run `t3 connect link` to authorize this environment."
+    to: "Ask the server owner to authorize remote access for this environment."
+    exact: true
+  - files: [apps/server/src/cloud/CliTokenManager.ts]
+    from: ". Run \\`t3 connect login\\` to authorize again."
+    to: ". Ask the server owner to authorize remote access again."
+  - files: [apps/server/src/cloud/relayResponse.ts]
+    from: "Run `t3 connect login` to check this machine's authorization. If the stored credential was revoked, sign out with `t3 connect logout`, then run `t3 connect` again. Restart T3 Code after signing in."
+    to: "Ask the server owner to check the host's authorization. If it was revoked, the owner needs to link the host again and restart Avalon Flow."
+    exact: true
+  - files: [apps/web/src/components/settings/SavedEnvironmentRows.tsx]
+    from: "This environment was removed from T3 Connect. Run \\`t3 connect link\\` on the host to link it again."
+    to: "This environment was removed from remote access. Ask the server owner to link the host again."
+  - files: [apps/web/src/components/settings/SavedEnvironmentRows.tsx]
+    from: "Run \\`t3 connect link\\` on the host, then restart T3 Code there."
+    to: "Ask the server owner to link remote access and restart Avalon Flow on the host."
+  - files: [apps/web/src/components/HostedEmptyState.tsx]
+    from: "t3 connect"
+    to: "node ~/kin-current/apps/server/dist/bin.mjs connect link --headless"
+    exact: true
+  - files: [apps/web/src/components/mcp/UseInAnotherAppDialog.tsx]
+    from: "t3 connect link"
+    to: "node ~/kin-current/apps/server/dist/bin.mjs connect link --headless"
+    exact: true
+  - files: [apps/web/src/components/cloud/ConnectCliAuthSurface.tsx]
+    from: "The link is missing its authorization request. Re-run `t3 connect` in your terminal and open the freshly printed URL."
+    to: "The link is missing its authorization request. Ask the server owner to start linking remote access again, then open the new URL."
+    exact: true
+  - files: [apps/web/src/components/settings/LinkedEnvironmentsSettings.tsx]
+    from: "From Sharing & access there, or t3 pair"
+    to: "From Sharing & access on that machine"
+    exact: true
+  - files:
+      [
+        apps/web/src/components/settings/AddEnvironmentDialog.tsx,
+        apps/mobile/src/features/connection/ConnectionsNewRouteScreen.tsx,
+      ]
+    from: ", in its Settings → Sharing & access or with \\`t3 auth pairing create\\`, and enter it here."
+    to: ", in Settings → Sharing & access, and enter it here."
+  - files: [apps/mobile/src/features/connection/ConnectionsNewRouteScreen.tsx]
+    from: "t3 pair"
+    to: "node ~/kin-current/apps/server/dist/bin.mjs pair"
+    exact: true
+  - files: [packages/client-runtime/src/connection/diagnosis.ts]
+    from: ", check Settings > Sharing & access or run \\`t3 connect status\\`."
+    to: ", check Settings > Sharing & access."
+  - files: [packages/client-runtime/src/connection/diagnosis.ts]
+    from: "Or run \\`t3 auth connect-device approve "
+    to: "If you cannot approve the device showing "
+  - files: [packages/client-runtime/src/connection/diagnosis.ts]
+    from: "\\` on "
+    to: ", ask the server owner to approve it on "
+  - files: [packages/client-runtime/src/connection/diagnosis.ts]
+    from: "Update T3 Code on "
+    to: "Ask the server owner to update Avalon Flow on "
+  - files: [apps/server/src/startupAccess.ts]
+    from: "Run `t3 pair` on this machine to connect a device."
+    to: "Create a pairing code in Settings → Sharing & access to connect a device."
+    exact: true
+  - files: [apps/server/src/binCli.ts]
+    from: "Run T3 Code in this terminal and open it in your browser. To use it from your other devices, run `t3 up`."
+    to: "Run Avalon Flow in this terminal and open it in your browser. For other devices, use the host's remote-access setup."
+    exact: true
+  - files: [apps/server/src/cli/server.ts]
+    from: "Run T3 Code in this terminal without opening a browser, and print pairing details. The background service runs this too, without printing them: pair with `t3 pair`. To set up access from your other devices, run `t3 up`."
+    to: "Run Avalon Flow in this terminal without opening a browser, and print pairing details. If the server is already running, create a code in Settings → Sharing & access."
+    exact: true
+  - files: [apps/server/src/cli/pair.ts]
+    from: "This URL is only reachable from this machine. To reach it from your other devices, run `t3 up`, or re-run with --tailscale."
+    to: "This URL is only reachable from this machine. Use the host’s remote-access setup, or rerun this pairing command with --tailscale."
+    exact: true
+  - files: [apps/server/src/cli/connect.ts]
+    from: "Fix: run `t3 service status`, then `t3 connect status`."
+    to: "Fix: ask the server owner to check that Avalon Flow is running on the host."
+  - files: [apps/server/src/cli/connect.ts]
+    from: "Run `t3 connect unlink` again when the relay is reachable, or deregister it from the T3 Connect page of your T3 account."
+    to: "Try unlinking from Sharing & access again when the relay is reachable."
+  - files: [apps/server/src/cli/connect.ts]
+    from: "Deregister it from the T3 Connect page of your T3 account, or run `t3 connect login` and retry."
+    to: "Ask the server owner to authorize remote access again, then retry unlinking."
+  - files: [apps/server/src/cli/connect.ts]
+    from: "The background service is managed separately with `t3 service`."
+    to: "The Avalon Flow host service is managed separately by the server owner."
+  - files: [apps/server/src/cli/app.ts]
+    from: "Could not reach the T3 Code desktop app. Start or update the desktop app on this machine, then run `t3 app` again. A running T3 Code server is not enough."
+    to: "Could not reach the Avalon Flow desktop app. Start the app on this machine, then retry. A running server is not enough."
+  - files: [apps/server/src/cli/theme.ts]
+    from: "Provide a theme id or file, or run `t3 theme clear` to remove the theme."
+    to: "Provide a theme ID or file, or choose the default theme in Settings."
+    exact: true
+  - files: [apps/server/src/cli/environment.ts]
+    from: "A pairing code from the other environment (`t3 pair` there)."
+    to: "A pairing code from Sharing & access on the other environment."
+    exact: true
+  - files: [apps/server/src/cli/environment.ts]
+    from: "The linked environment's id, from `t3 environment list`."
+    to: "The linked environment's ID, listed in Linked environments."
+    exact: true
+  - files: [apps/server/src/cli/service.ts]
+    from: "Install T3 Code as a background service for this user. `t3 up` also chooses how your other devices reach it."
+    to: "Avalon Flow uses a source-built host service. Ask the server owner to set it up."
+    exact: true
+  - files: [apps/server/src/cli/service.ts]
+    from: "Deprecated. Run `t3 update` to move to a newer release."
+    to: "Avalon Flow host updates are managed by the server owner."
+    exact: true
+  - files: [apps/server/src/cli/service.ts]
+    from: "`t3 service update` is deprecated: run `t3 update` to move to a newer release, or `t3 service install` to repair the service. Repairing now."
+    to: "The server owner updates Avalon Flow with ops/kin/host/update.sh on the host."
+    exact: true
+  - files: [apps/server/src/cli/service.ts]
+    from: "Restart the background service. Picks up a version installed by `t3 update` that was not restarted at the time."
+    to: "Restart the background service, if installed."
+    exact: true
+  - files: [apps/server/src/cli/service.ts]
+    from: " grants none. Run \\`t3 service protect\\`."
+    to: " grants none. Ask the server owner to review memory protection."
+  - files: [apps/server/src/cli/service.ts]
+    from: " (t3 service protect)"
+    to: " (service protection)"
+  - files: [apps/server/src/cli/service.ts]
+    from: "Run `t3 service protect` as the user that runs T3 Code, without sudo. It asks for sudo when it needs root."
+    to: "Manage memory protection from the account that runs the service. Ask the server owner if you do not have access."
+    exact: true
+  - files: [apps/server/src/cli/service.ts]
+    from: "after `t3 service restart`"
+    to: "after the server owner restarts the service"
+  - files: [apps/server/src/cli/service.ts]
+    from: "Undo with `t3 service protect --undo`."
+    to: "Ask the server owner to undo this change."
+  - files: [apps/server/src/cli/service.ts]
+    from: "t3@"
+    to: "version "
+  - files: [apps/server/src/cloud/bootService.ts]
+    from: "t3 service install"
+    to: "ops/kin/host/setup.sh"
+    exact: true
+  - files: [apps/server/src/cloud/bootService.ts]
+    from: "t3 service restart"
+    to: "systemctl --user restart kin-server"
+    exact: true
+  - files: [apps/server/src/cloud/bootService.ts]
+    from: "Refusing to replace t3@"
+    to: "Refusing to replace version "
+  - files: [apps/server/src/cloud/bootService.ts]
+    from: " with older t3@"
+    to: " with older version "
+  - files: [apps/server/src/cloud/bootService.ts]
+    from: " to manage it, or run \\`t3 service uninstall "
+    to: " to inspect it. Ask the server owner before moving it (current options: "
+  - files: [apps/server/src/cloud/bootService.ts]
+    from: "\\` first to move it; both data directories are kept."
+    to: "). Both data directories are kept."
+  - files: [apps/server/src/cloud/selfUpdate.ts]
+    from: "Remote updates require the T3 Code background service. Run `t3 service install` on the server machine."
+    to: "The server owner updates Avalon Flow with ops/kin/host/update.sh on the host."
+    exact: true
+  - files:
+      [
+        apps/server/src/cloud/selfUpdate.ts,
+        apps/server/src/cloud/servicePreflight.ts,
+        packages/client-runtime/src/state/server.ts,
+        apps/web/src/components/ServerUpdateAction.tsx,
+      ]
+    from: "t3@"
+    to: "version "
+  - files: [apps/server/src/cloud/servicePreflight.ts]
+    from: "Check that \\`t3 --version\\` prints "
+    to: "Check which Avalon Flow build is running. Expected version: "
+  - files: [apps/server/src/cloud/servicePreflight.ts]
+    from: " and that \\`which -a t3\\` lists no older t3 (such as an npm or nvm install) first, then run \\`~/.local/bin/t3 service install\\` (the installer's default path)."
+    to: ". Ask the server owner to check the host service."
+  - files: [apps/server/src/cloud/servicePreflight.ts]
+    from: "Updating the desktop app does not update this CLI, and `t3 service update` only repairs the service with whichever CLI runs it."
+    to: "The server owner updates Avalon Flow with ops/kin/host/update.sh on the host."
+    exact: true
+  - files: [apps/server/src/persistence/DatabaseMaintenance.ts]
+    from: "Close other T3 Code apps and t3 commands on this machine, then try again."
+    to: "Close other Avalon Flow clients and server processes using this data directory, then try again."
+  - files: [apps/server/src/policy/policyTemplates.ts]
+    from: 'Run "t3 policy check" on a policy file with the same object to validate it first.'
+    to: "Ask the server owner to validate the policy file before applying it."
+  - files: [apps/server/src/kin/work/exportBundle.ts]
+    from: "Restore it on the computer running Avalon Flow with: t3 kin import --file kin.jsonl --apply"
+    to: "Restore it as the server owner on the host with: node ~/kin-current/apps/server/dist/bin.mjs kin import --file kin.jsonl --apply"
+  - files: [apps/server/src/preview/PreviewBrowserHost.ts]
+    from: "T3 server is running as root; Chrome's sandbox cannot start. Run T3 as a nonroot user. Otherwise set `T3CODE_SERVER_BROWSER_SANDBOX=0` in the T3 server's environment and restart the server; this disables Chrome's sandbox. Manual: `T3CODE_SERVER_BROWSER_SANDBOX=0 t3 serve`. Systemd: add `Environment=T3CODE_SERVER_BROWSER_SANDBOX=0` under `[Service]`, reload systemd, then restart the service. `t3 browser setup` cannot fix root sandboxing."
+    to: "The server is running as root, so Chrome cannot start its sandbox. Ask the server owner to run Avalon Flow as an unprivileged user."
+    exact: true
+
+  - files: [apps/server/src/cli/up.ts]
+    from: ", or use --yes for the default. See \\`t3 up --help\\`."
+    to: ". For a source-built host, ask the server owner to configure remote access."
+  - files: [apps/server/src/cli/up.ts]
+    from: "The installed service was not restarted. Run `t3 service status` to see why."
+    to: "The service was not restarted. Ask the server owner to check the host service."
+  - files: [apps/server/src/cli/up.ts]
+    from: "Set up T3 Connect for this machine. Same as `t3 up --connect`."
+    to: "Link remote access on the host with the connect link subcommand."
+  - files: [apps/server/src/cli/up.ts]
+    from: "Set up remote access and the T3 Code background service."
+    to: "Avalon Flow remote access and its host service are managed by the server owner."
+  - files: [apps/server/src/cli/update.ts]
+    from: "Download a newer t3 and switch this machine to it, including the background service when one is installed."
+    to: "The server owner updates Avalon Flow with ops/kin/host/update.sh on the host."
+  - files: [apps/server/src/cli/uninstall.ts]
+    from: "This t3 runs from a Node script, so it was installed by npm or built from source. Remove it the same way (`npm uninstall -g t3`, or delete the checkout)."
+    to: "Avalon Flow runs from source. Ask the server owner to retire the host without removing its data."
+
   # Mobile: app name, URL schemes, bundle ids. Widgets, sharing and the keychain derive from these.
   - files: [apps/mobile/app.config.ts]
     from: com.t3tools.t3code
@@ -400,9 +656,6 @@ text:
   - files: [apps/server/src/cloud/ConnectReachability.ts]
     from: Restart T3 Code so the tunnel
     to: Restart Avalon Flow so the tunnel
-  - files: [apps/server/src/cloud/ConnectReachability.ts]
-    from: "and then restart T3 Code."
-    to: "and then restart Avalon Flow."
   - files: [apps/server/src/cloud/relayResponse.ts]
     from: "update T3 Code, then restart it."
     to: "update Avalon Flow, then restart it."
@@ -751,9 +1004,6 @@ text:
   - files: [apps/web/src/components/settings/LinkedEnvironmentsSettings.tsx]
     from: wait on threads there
     to: wait on work there
-  - files: [apps/web/src/components/settings/SavedEnvironmentRows.tsx]
-    from: "restart T3 Code there."
-    to: "restart Avalon Flow there."
   # Web chat, local pairing and workspace controls.
   - files: [apps/web/src/components/chat/RightPanelSurfaceContent.tsx]
     from: "Update this environment's T3 Code server to browse issues."

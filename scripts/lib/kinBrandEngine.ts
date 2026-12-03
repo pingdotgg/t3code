@@ -10,13 +10,13 @@ export class KinBrandError extends Schema.TaggedError<KinBrandError>()("KinBrand
   message: Schema.String,
 }) {}
 
-// Rewrites edit raw source text, so a rule's text must not need escaping; see `quoted`.
+// Search text can consume an escaped delimiter; replacement text cannot introduce escapes.
 const RuleText = Schema.String.check(Schema.isPattern(/^[^\\]*$/));
 const Globs = Schema.NonEmptyArray(Schema.String);
 
 const TextRule = Schema.Struct({
   files: Globs,
-  from: RuleText.check(Schema.isMinLength(1)),
+  from: Schema.String.check(Schema.isMinLength(1), Schema.isPattern(/^(?:[^\\]|\\["`])*$/)),
   to: RuleText,
   exact: Schema.optional(Schema.Boolean),
 });
@@ -266,7 +266,11 @@ const neverRewrite = () => {
   throw new Error("a code string is never rewritten");
 };
 
-function scriptLiterals(root: SgNode, edits: Array<Edit>): ReadonlyArray<Literal> {
+function scriptLiterals(
+  root: SgNode,
+  edits: Array<Edit>,
+  joinEscapes: boolean,
+): ReadonlyArray<Literal> {
   const literals: Array<Literal> = [];
   const nodes = root.findAll({
     rule: {
@@ -311,13 +315,36 @@ function scriptLiterals(root: SgNode, edits: Array<Edit>): ReadonlyArray<Literal
         });
         continue;
       }
-      for (const fragment of node.children().filter((c) => c.kind() === "string_fragment")) {
+      const parts = node.children();
+      let first: SgNode | undefined;
+      let last: SgNode | undefined;
+      let text = "";
+      for (const part of parts) {
+        if (
+          part.kind() === "string_fragment" ||
+          (joinEscapes && part.kind() === "escape_sequence")
+        ) {
+          first ??= part;
+          last = part;
+          text += part.text();
+          continue;
+        }
+        if (first === undefined || last === undefined) continue;
+        const start = first.range().start;
+        const end = last.range().end;
         literals.push({
-          text: fragment.text(),
-          line: fragment.range().start.line + 1,
+          text,
+          line: start.line + 1,
           whole: false,
-          replace: (text) => edits.push(fragment.replace(quoted("`", text).slice(1, -1))),
+          replace: (next) =>
+            edits.push({
+              startPos: start.index,
+              endPos: end.index,
+              insertedText: quoted("`", next).slice(1, -1),
+            }),
         });
+        first = last = undefined;
+        text = "";
       }
     } else if (kind === "jsx_text") {
       const raw = node.text();
@@ -459,12 +486,19 @@ export function brandSource(rules: BrandRules, file: string, source: string): Fi
   const matches = new Map<number, number>();
   const edits: Array<Edit> = [];
   const rawEdits: Array<RawEdit> = [];
+  const applicable = rules.text
+    .map((rule, index) => ({ rule, index }))
+    .filter(({ rule }) => matchesAny(file, rule.files));
   let json: { value: unknown } | undefined;
   let root: SgNode | undefined;
   let literals: ReadonlyArray<Literal>;
   if (kind === "script") {
     root = parse(SCRIPT_LANGS[extensionOf(file)]!, source).root();
-    literals = scriptLiterals(root, edits);
+    literals = scriptLiterals(
+      root,
+      edits,
+      applicable.some(({ rule }) => rule.from.includes("\\")),
+    );
   } else if (kind === "html") {
     root = parse(Lang.Html, source).root();
     literals = htmlLiterals(root, edits);
@@ -480,9 +514,6 @@ export function brandSource(rules: BrandRules, file: string, source: string): Fi
     literals = out;
   }
 
-  const applicable = rules.text
-    .map((rule, index) => ({ rule, index }))
-    .filter(({ rule }) => matchesAny(file, rule.files));
   const uncovered: Array<Finding> = [];
   const leaks: Array<Finding & { leak: string }> = [];
   let changed = false;
