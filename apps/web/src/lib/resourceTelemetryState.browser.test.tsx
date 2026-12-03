@@ -427,7 +427,7 @@ describe("loading states", () => {
   const skeletonsIn = (section: string) =>
     document.querySelectorAll(`section[aria-label="${section}"] [data-slot="skeleton"]`).length;
 
-  it("shows placeholders instead of empty copy until history and telemetry settle empty", async () => {
+  it("shows placeholders until history and telemetry first settle, not while they refresh", async () => {
     using fixture = setup();
     const atoms = liveAtoms(fixture);
     await using screen = await render(
@@ -454,75 +454,20 @@ describe("loading states", () => {
     expect(skeletonsIn("Resource timeline")).toBe(0);
     expect(skeletonsIn("Live process tree")).toBe(0);
     expect(skeletonsIn("Instrumented application I/O")).toBe(0);
-  });
-
-  it("keeps loaded rows visible while history and telemetry refresh", async () => {
-    using fixture = setup();
-    const atoms = liveAtoms(fixture);
-    const readAt = fixture.snapshot.readAt;
-    const history: ResourceTelemetryHistory = {
-      ...fixture.history,
-      topProcesses: [
-        {
-          identity: { pid: 42, startTimeMs: 1 },
-          ppid: 1,
-          depth: 0,
-          name: "history-process",
-          command: "history-process",
-          category: "server",
-          firstSeenAt: readAt,
-          lastSeenAt: readAt,
-          currentCpuPercent: 0,
-          avgCpuPercent: 0,
-          maxCpuPercent: 0,
-          cpuTimeMs: 0,
-          currentRssBytes: 0,
-          peakRssBytes: 0,
-          ioReadBytes: 0,
-          ioWriteBytes: 0,
-          ioSemantics: "storage",
-          sampleCount: 1,
-        },
-      ],
-    };
-    const snapshot: ResourceTelemetrySnapshot = {
-      ...fixture.snapshot,
-      attribution: {
-        readAt,
-        entries: [
-          {
-            component: "server-trace",
-            operation: "append",
-            logicalReadBytes: 0,
-            logicalWriteBytes: 10,
-            count: 1,
-            durationMs: 1,
-          },
-        ],
-      },
-    };
-    await act(() => {
-      atoms.registry.set(atoms.history, AsyncResult.success(history));
-      atoms.registry.set(atoms.telemetry, AsyncResult.success(snapshot));
-    });
-    await using screen = await render(
-      <RegistryContext.Provider value={fixture.registry}>
-        <ResourceTelemetryDiagnostics environmentId={environmentId} />
-      </RegistryContext.Provider>,
-    );
-    await expect.element(screen.getByText("history-process")).toBeVisible();
-    await expect.element(screen.getByText("server-trace")).toBeVisible();
 
     await act(() => {
-      atoms.registry.set(atoms.history, AsyncResult.waiting(AsyncResult.success(history)));
-      atoms.registry.set(atoms.telemetry, AsyncResult.waiting(AsyncResult.success(snapshot)));
+      atoms.registry.set(atoms.history, AsyncResult.waiting(AsyncResult.success(fixture.history)));
+      atoms.registry.set(
+        atoms.telemetry,
+        AsyncResult.waiting(AsyncResult.success(fixture.snapshot)),
+      );
     });
 
     await expect
       .element(screen.getByRole("button", { name: "Refresh resource history" }))
       .toBeDisabled();
-    await expect.element(screen.getByText("history-process")).toBeVisible();
-    await expect.element(screen.getByText("server-trace")).toBeVisible();
+    await expect.element(screen.getByText(historyEmpty)).toBeVisible();
+    await expect.element(screen.getByText(attributionEmpty)).toBeVisible();
     expect(skeletonsIn("Resource timeline")).toBe(0);
     expect(skeletonsIn("Instrumented application I/O")).toBe(0);
   });
