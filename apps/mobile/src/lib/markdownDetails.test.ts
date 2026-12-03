@@ -116,9 +116,30 @@ describe("splitMarkdownDetails", () => {
   });
 
   it("reads open only as an attribute name", () => {
-    expect(
-      splitMarkdownDetails('<details title="is open">\n<summary>Plan</summary>\n</details>'),
-    ).toMatchObject([{ kind: "details", open: false }]);
+    for (const [attributes, open] of [
+      ['title="is open"', false],
+      ["open-on-load", false],
+      ["title = open", false],
+      ["data-label=hello\u00a0open", false],
+      ["data-url=https://example.com/?mode=open", false],
+      ['title=foo"open"', false],
+      ["title=foo'open'", false],
+      ['"open"', false],
+      ["'open'", false],
+      ['"open" open', true],
+      ["=open", false],
+      ["=open open", true],
+      ["title=a=b open", true],
+      ["open", true],
+      ['title=preview\tOPEN="false"', true],
+    ] as const) {
+      expect(
+        splitMarkdownDetails(
+          `<details ${attributes}>\n<summary>Example</summary>\nHidden\n</details>`,
+        ),
+        attributes,
+      ).toMatchObject([{ kind: "details", open }]);
+    }
   });
 });
 
