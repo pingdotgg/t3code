@@ -24,12 +24,21 @@ function categoryLabel(category: BotMemoryProposal["category"]): string {
 export function BotMemoryProposalsPanel(props: {
   readonly environmentId: EnvironmentId;
   readonly proposals: ReadonlyArray<BotMemoryProposal>;
+  readonly memoryByBotId?: Readonly<Record<string, string>> | undefined;
   readonly canOperate: boolean;
   readonly busyProposalId: BotMemoryProposal["id"] | null;
   readonly onAccept: (proposalId: BotMemoryProposal["id"]) => void;
   readonly onDelete: (proposalId: BotMemoryProposal["id"]) => void;
 }) {
-  const { environmentId, proposals, canOperate, busyProposalId, onAccept, onDelete } = props;
+  const {
+    environmentId,
+    proposals,
+    memoryByBotId,
+    canOperate,
+    busyProposalId,
+    onAccept,
+    onDelete,
+  } = props;
   const gt = useGT();
   if (proposals.length === 0) return null;
   return (
@@ -62,6 +71,18 @@ export function BotMemoryProposalsPanel(props: {
                       })}
                 </Link>
               </div>
+              {proposal.mode === "replace" && memoryByBotId?.[proposal.botId] !== undefined ? (
+                <div className="mb-2 flex flex-col gap-1">
+                  <span className="text-2xs font-medium uppercase tracking-wide text-muted-foreground">
+                    <T>Current memory (will be replaced)</T>
+                  </span>
+                  <pre className="max-h-40 overflow-y-auto rounded-md border bg-muted/40 p-2 text-xs whitespace-pre-wrap text-muted-foreground">
+                    {memoryByBotId[proposal.botId] === ""
+                      ? gt("(empty)")
+                      : memoryByBotId[proposal.botId]}
+                  </pre>
+                </div>
+              ) : null}
               <p className="mb-2 text-sm whitespace-pre-wrap">{proposal.text}</p>
               {proposal.provenance.fromUntrustedInput ? (
                 <p className="mb-2 flex items-start gap-1.5 rounded-md border border-warning/40 bg-warning/10 px-2 py-1.5 text-2xs">
@@ -144,6 +165,7 @@ function BotMemoryProposalsLoader(props: {
     <BotMemoryProposalsPanel
       environmentId={environmentId}
       proposals={proposals}
+      memoryByBotId={proposalsQuery.data?.memoryByBotId}
       canOperate={canOperate}
       busyProposalId={busyProposalId}
       onAccept={(proposalId) => void run(acceptProposal, proposalId)}

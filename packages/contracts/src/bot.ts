@@ -577,6 +577,17 @@ export type BotsMcpUpdateMemoryInput = typeof BotsMcpUpdateMemoryInput.Type;
 export const BotsMcpUpdateMemoryResult = Schema.Struct({
   botId: BotId,
   memoryBytes: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  /**
+   * Present when memory provenance is on: nothing was written — the update is
+   * a proposal waiting for human review. `memoryBytes` then measures the
+   * unchanged current memory.
+   */
+  review: Schema.optionalKey(
+    Schema.Struct({
+      proposalId: TrimmedNonEmptyString,
+      status: Schema.Literal("pending"),
+    }),
+  ),
 });
 export type BotsMcpUpdateMemoryResult = typeof BotsMcpUpdateMemoryResult.Type;
 

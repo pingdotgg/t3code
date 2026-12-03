@@ -116,7 +116,7 @@ it.effect("propose creates a pending proposal citing the thread and run", () =>
 );
 
 it.effect(
-  "accept writes MEMORY.md with the citation, never SOUL.md, and rejects a second accept",
+  "accept writes MEMORY.md with the citation, never SOUL.md, and a second accept is an idempotent no-op",
   () =>
     withService(true, (service, store) =>
       Effect.gen(function* () {
@@ -129,8 +129,11 @@ it.effect(
         expect(accepted.memoryBytes).toBe(Buffer.byteLength(memory, "utf8"));
         const { soul } = yield* store.get(BotId.make("planner"));
         expect(soul).toBe("");
-        const again = yield* service.accept({ proposalId: proposal.id }).pipe(Effect.result);
-        expect(again._tag).toBe("Failure");
+        // A retried accept (double-click, retried request) succeeds without
+        // appending the text a second time.
+        const again = yield* service.accept({ proposalId: proposal.id });
+        expect(again.proposal.status).toBe("accepted");
+        expect(yield* memoryOf(store)).toBe(memory);
       }),
     ),
 );

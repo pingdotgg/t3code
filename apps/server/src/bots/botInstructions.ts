@@ -37,6 +37,8 @@ export function botInstructions(input: {
   readonly skillsDir: string;
   /** The teams this bot leads; each gets a member list for delegate_to_bot. */
   readonly teams?: ReadonlyArray<BotInstructionsTeam>;
+  /** True when memory updates go through human review before landing in MEMORY.md. */
+  readonly memoryReviewEnabled?: boolean;
 }): string {
   const sections: Array<string> = [];
   if (input.soul.length > 0) {
@@ -44,7 +46,11 @@ export function botInstructions(input: {
   }
   sections.push(
     "## Your memory\n" +
-      "This is your MEMORY.md, kept between runs. When you learn something worth keeping (a user preference, a project fact, a lesson from a mistake), save it with the update_bot_memory tool (on the t3-code MCP server; if your MCP tools are listed separately, look there). Keep it short and current.\n\n" +
+      "This is your MEMORY.md, kept between runs. When you learn something worth keeping (a user preference, a project fact, a lesson from a mistake), save it with the update_bot_memory tool (on the t3-code MCP server; if your MCP tools are listed separately, look there). Keep it short and current." +
+      (input.memoryReviewEnabled === true
+        ? " Memory updates are reviewed by a human before they land here, so a note you save does not appear in MEMORY.md right away - do not save it again, just continue your work."
+        : "") +
+      "\n\n" +
       (input.memory.length > 0 ? input.memory : "(empty)"),
   );
   if (input.skills.length > 0) {

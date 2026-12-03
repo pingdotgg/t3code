@@ -56,10 +56,8 @@ describe("BotUnattendedProfileSection", () => {
     await expect.element(screen.getByText("Max runs per 24h")).toBeVisible();
     await expect.element(screen.getByText("Max duration (minutes)")).toBeVisible();
     await expect.element(screen.getByText("Max concurrent runs")).toBeVisible();
-    await expect.element(screen.getByText(/do not have a dollar cap/)).toBeVisible();
-    await expect
-      .element(screen.getByText(/Run count, duration, and concurrency limits are enforced/))
-      .toBeVisible();
+    await expect.element(screen.getByText(/no dollar cap/)).toBeVisible();
+    await expect.element(screen.getByText(/concurrency are the enforced limits/)).toBeVisible();
   });
 
   it("warns when the approval mode is Full access", async () => {

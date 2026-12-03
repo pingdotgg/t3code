@@ -20,13 +20,14 @@ import {
   type BotRunNowResult,
   type BotSetEnabledInput,
   type BotUpsertInput,
-  type ScheduledTask,
-  type ThreadId,
   botRuntimeMode,
   botThreadTag,
   CommandId,
+  isRuntimeModeAbove,
   MessageId,
   unattendedProfileInstructions,
+  unattendedRuntimeCeiling,
+  UNTRUSTED_INPUT_THREAD_TAG,
   validateUnattendedBotApprovalMode,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -47,7 +48,9 @@ import { botInstructions } from "./botInstructions.ts";
 import { teamsLedBy } from "./botTeams.ts";
 import { botPrompt } from "@t3tools/shared/botPrompt";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { UnattendedBudgetService } from "./UnattendedBudgetService.ts";
+import { armUnattendedDeadline } from "./unattendedDeadline.ts";
 
 function botError(message: string, input?: { botId?: BotId; cause?: unknown }) {
   return new BotError({
@@ -67,17 +70,25 @@ export const botHookLayer = Layer.unwrap(
     const store = yield* BotStore;
     const teamStore = yield* TeamStore;
     const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const hookScope = yield* Effect.scope;
     // Optional so the hook keeps working in tests and graphs without them: the
     // unattended guardrails simply stay off where they cannot be evaluated.
     const settingsOption = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
     const budgetOption = yield* Effect.serviceOption(UnattendedBudgetService);
+    // Optional only so lean test graphs keep building; production always has it.
+    // Deadline enforcement is simply absent where this is missing, so enforcement
+    // tests must wire the real ThreadManagementService.
+    const threadManagementOption = yield* Effect.serviceOption(
+      ThreadManagementService.ThreadManagementService,
+    );
+
+    const settingsRead = Effect.fnUntraced(function* () {
+      if (Option.isNone(settingsOption)) return undefined;
+      return yield* settingsOption.value.getSettings.pipe(Effect.orElseSucceed(() => undefined));
+    });
 
     const unattendedEnabled = Effect.fnUntraced(function* () {
-      if (Option.isNone(settingsOption)) return false;
-      return yield* settingsOption.value.getSettings.pipe(
-        Effect.map((settings) => settings.botUnattendedProfileEnabled),
-        Effect.orElseSucceed(() => false),
-      );
+      return (yield* settingsRead())?.botUnattendedProfileEnabled === true;
     });
 
     const activeUnattendedProfile = Effect.fnUntraced(function* (bot: Bot) {
@@ -92,12 +103,14 @@ export const botHookLayer = Layer.unwrap(
       if (!context.launching && !context.freshContext) return text;
       const entry = yield* store.get(task.botId).pipe(Effect.result);
       if (entry._tag === "Failure") return text;
+      const memoryReviewEnabled = (yield* settingsRead())?.botMemoryProvenanceEnabled === true;
       const base = botInstructions({
         soul: entry.success.soul,
         memory: entry.success.memory,
         skills: entry.success.skills,
         skillsDir: entry.success.skillsDir,
         teams: yield* teamsLedBy(store, teamStore, task.botId),
+        memoryReviewEnabled,
       });
       const unattended = yield* activeUnattendedProfile(entry.success.bot);
       return botPrompt(
@@ -107,27 +120,51 @@ export const botHookLayer = Layer.unwrap(
       );
     });
 
-    const afterLaunch: ScheduledTasks.ScheduledTaskBotHookShape["afterLaunch"] = Effect.fn(
-      "ScheduledTaskBotHook.afterLaunch",
-    )(function* (task, threadId) {
-      if (task.botId === undefined) return;
-      if (Option.isSome(budgetOption)) {
-        const bot = yield* store.find(task.botId).pipe(Effect.orElseSucceed(() => undefined));
-        if (bot !== undefined && (yield* activeUnattendedProfile(bot)) !== undefined) {
-          yield* budgetOption.value
-            .recordRunStarted({
-              botId: task.botId,
-              runKey: threadId,
-              nowMs: DateTime.toEpochMillis(yield* DateTime.now),
-            })
-            .pipe(Effect.ignore);
-        }
+    /**
+     * The atomic admission gate. Never fails: every error becomes a denial
+     * reason (fail closed), because a run whose budget state is unknown must
+     * not happen. Passing here means the occurrence is already counted.
+     */
+    const admitRun: ScheduledTasks.ScheduledTaskBotHookShape["admitRun"] = Effect.fn(
+      "ScheduledTaskBotHook.admitRun",
+    )(function* (task, runKey) {
+      if (task.botId === undefined) return undefined;
+      const bot = yield* store.find(task.botId).pipe(Effect.orElseSucceed(() => undefined));
+      if (bot === undefined) return "Its bot was deleted.";
+      if (!bot.enabled) return "Its bot is disabled.";
+      const unattended = yield* activeUnattendedProfile(bot);
+      if (unattended === undefined) return undefined;
+      const invalid = validateUnattendedBotApprovalMode(bot.approvalMode, unattended);
+      if (invalid !== null) return invalid;
+      if (Option.isNone(budgetOption)) return undefined;
+      const verdict = yield* budgetOption.value
+        .tryAcquireRunSlot({
+          botId: task.botId,
+          profile: unattended,
+          runKey,
+          nowMs: DateTime.toEpochMillis(yield* DateTime.now),
+          // The hook cannot verify cost reporting, so it never claims a dollar cap.
+          providerReportsCost: false,
+        })
+        .pipe(Effect.result);
+      if (verdict._tag === "Failure") return verdict.failure.message;
+      if (!verdict.success.allowed) {
+        return verdict.success.message ?? "The unattended budget is exhausted.";
       }
+      return undefined;
+    });
+
+    const afterDispatch: ScheduledTasks.ScheduledTaskBotHookShape["afterDispatch"] = Effect.fn(
+      "ScheduledTaskBotHook.afterDispatch",
+    )(function* (task, occurrence) {
+      if (task.botId === undefined) return;
+      // Every bot occurrence thread is tagged, launch or bound, keyed per
+      // occurrence so repeats replay and nothing depends on thread identity.
       yield* orchestrator
         .dispatch({
           type: "thread.tag.set",
-          commandId: CommandId.make(`bot-tag:${task.id}:${threadId}`),
-          threadId,
+          commandId: CommandId.make(`bot-tag:${task.id}:${occurrence.messageId}`),
+          threadId: occurrence.threadId,
           tag: botThreadTag(task.botId),
           tagged: true,
         })
@@ -136,6 +173,68 @@ export const botHookLayer = Layer.unwrap(
             Effect.logWarning("Could not tag a bot thread", { taskId: task.id }),
           ),
         );
+      if (occurrence.untrustedInput === true) {
+        yield* orchestrator
+          .dispatch({
+            type: "thread.tag.set",
+            commandId: CommandId.make(`untrusted-taint:${occurrence.messageId}`),
+            threadId: occurrence.threadId,
+            tag: UNTRUSTED_INPUT_THREAD_TAG,
+            tagged: true,
+          })
+          .pipe(
+            Effect.catchCause(() =>
+              Effect.logWarning("Could not tag a webhook-tainted thread", { taskId: task.id }),
+            ),
+          );
+      }
+      const bot = yield* store.find(task.botId).pipe(Effect.orElseSucceed(() => undefined));
+      if (bot === undefined) return;
+      const unattended = yield* activeUnattendedProfile(bot);
+      if (unattended === undefined || Option.isNone(threadManagementOption)) return;
+      // The timer is self-correcting: at fire time it looks the run up by the
+      // occurrence's message id and no-ops when that run already finished.
+      yield* armUnattendedDeadline({
+        projectId: task.projectId,
+        threadId: occurrence.threadId,
+        messageId: occurrence.messageId,
+        durationMinutes: unattended.maxDurationMinutes,
+      }).pipe(
+        Effect.provideService(
+          ThreadManagementService.ThreadManagementService,
+          threadManagementOption.value,
+        ),
+        Effect.forkIn(hookScope),
+      );
+    });
+
+    const onRunFinished: NonNullable<ScheduledTasks.ScheduledTaskBotHookShape["onRunFinished"]> =
+      Effect.fn("ScheduledTaskBotHook.onRunFinished")(function* (task, occurrence) {
+        if (task.botId === undefined || Option.isNone(budgetOption)) return;
+        // Keyed by the occurrence's message id, never the thread: a recurring
+        // task bound to one thread finishes one slot per occurrence.
+        yield* budgetOption.value
+          .recordRunFinished({ botId: task.botId, runKey: occurrence.messageId as string })
+          .pipe(Effect.ignore);
+      });
+
+    const onDispatchFailed: NonNullable<
+      ScheduledTasks.ScheduledTaskBotHookShape["onDispatchFailed"]
+    > = Effect.fn("ScheduledTaskBotHook.onDispatchFailed")(function* (task, runKey) {
+      if (task.botId === undefined || Option.isNone(budgetOption)) return;
+      yield* budgetOption.value
+        .recordRunAbandoned({ botId: task.botId, runKey })
+        .pipe(Effect.ignore);
+    });
+
+    const runtimeCeiling: ScheduledTasks.ScheduledTaskBotHookShape["runtimeCeiling"] = Effect.fn(
+      "ScheduledTaskBotHook.runtimeCeiling",
+    )(function* (task) {
+      if (task.botId === undefined) return undefined;
+      const bot = yield* store.find(task.botId).pipe(Effect.orElseSucceed(() => undefined));
+      if (bot === undefined) return undefined;
+      const unattended = yield* activeUnattendedProfile(bot);
+      return unattended === undefined ? undefined : unattendedRuntimeCeiling(unattended);
     });
 
     const workspaceConfined: ScheduledTasks.ScheduledTaskBotHookShape["workspaceConfined"] =
@@ -160,6 +259,7 @@ export const botHookLayer = Layer.unwrap(
         const invalid = validateUnattendedBotApprovalMode(bot.approvalMode, unattended);
         if (invalid !== null) return invalid;
         if (Option.isSome(budgetOption)) {
+          // Fail closed: an unreadable ledger is a block reason, not a free pass.
           const verdict = yield* budgetOption.value
             .checkBudget({
               botId: task.botId,
@@ -168,9 +268,10 @@ export const botHookLayer = Layer.unwrap(
               // The hook cannot verify cost reporting, so it never claims a dollar cap.
               providerReportsCost: false,
             })
-            .pipe(Effect.orElseSucceed(() => undefined));
-          if (verdict !== undefined && !verdict.allowed) {
-            return verdict.message ?? "The unattended budget is exhausted.";
+            .pipe(Effect.result);
+          if (verdict._tag === "Failure") return verdict.failure.message;
+          if (!verdict.success.allowed) {
+            return verdict.success.message ?? "The unattended budget is exhausted.";
           }
         }
       }
@@ -180,23 +281,16 @@ export const botHookLayer = Layer.unwrap(
     const botExists: ScheduledTasks.ScheduledTaskBotHookShape["botExists"] = (id) =>
       store.find(id).pipe(Effect.map((bot) => bot !== undefined));
 
-    const onRunFinished = Effect.fn("ScheduledTaskBotHook.onRunFinished")(function* (
-      task: ScheduledTask,
-      threadId: ThreadId,
-    ) {
-      if (task.botId === undefined || Option.isNone(budgetOption)) return;
-      yield* budgetOption.value
-        .recordRunFinished({ botId: task.botId, runKey: threadId })
-        .pipe(Effect.ignore);
-    });
-
     return Layer.succeed(ScheduledTasks.ScheduledTaskBotHook, {
       prompt,
-      afterLaunch,
+      admitRun,
+      afterDispatch,
+      onRunFinished,
+      onDispatchFailed,
+      runtimeCeiling,
       workspaceConfined,
       blocked,
       botExists,
-      onRunFinished,
     });
   }),
 );
@@ -230,6 +324,11 @@ export const layer = Layer.effect(
     const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const projectStore = yield* ProjectStore.ProjectStoreV2;
+    const serviceScope = yield* Effect.scope;
+    const budgetOption = yield* Effect.serviceOption(UnattendedBudgetService);
+    const threadManagementOption = yield* Effect.serviceOption(
+      ThreadManagementService.ThreadManagementService,
+    );
 
     const requireProject = Effect.fnUntraced(function* (
       projectId: Bot["projectId"],
@@ -373,39 +472,82 @@ export const layer = Layer.effect(
         const { bot, soul, memory, skills, skillsDir } = yield* store.get(input.id);
         if (!bot.enabled) return yield* botError("Bot is disabled.", { botId: input.id });
         yield* requireProject(bot.projectId, input.id);
+        const featureOn = Option.isSome(settingsOption)
+          ? yield* settingsOption.value.getSettings.pipe(Effect.orElseSucceed(() => undefined))
+          : undefined;
+        const unattended =
+          featureOn?.botUnattendedProfileEnabled === true && bot.unattendedProfile?.enabled === true
+            ? bot.unattendedProfile
+            : undefined;
+        const memoryReviewEnabled = featureOn?.botMemoryProvenanceEnabled === true;
         const commandId =
           input.commandId === undefined
             ? CommandId.make(`bot-run:${input.id}:${DateTime.toEpochMillis(yield* DateTime.now)}`)
             : CommandId.make(`bot-run:${input.id}:${input.commandId}`);
+        const messageId = MessageId.make(`bot-message:${commandId}`);
+        // Manual or not, the run executes unattended automation with no human
+        // watching the keyboard, so the profile's budget applies the same way.
+        const runKey = messageId as string;
+        let admitted = false;
+        if (unattended !== undefined && Option.isSome(budgetOption)) {
+          const verdict = yield* budgetOption.value
+            .tryAcquireRunSlot({
+              botId: input.id,
+              profile: unattended,
+              runKey,
+              nowMs: DateTime.toEpochMillis(yield* DateTime.now),
+              providerReportsCost: false,
+            })
+            .pipe(Effect.mapError((cause) => botError(cause.message, { botId: input.id, cause })));
+          if (!verdict.allowed) {
+            return yield* botError(verdict.message ?? "The unattended budget is exhausted.", {
+              botId: input.id,
+            });
+          }
+          admitted = true;
+        }
+        const ceiling = unattended === undefined ? undefined : unattendedRuntimeCeiling(unattended);
+        const mode = botRuntimeMode(bot.approvalMode);
+        const runtimeMode =
+          ceiling !== undefined && isRuntimeModeAbove(mode, ceiling) ? ceiling : mode;
+        const baseInstructions = botInstructions({
+          soul,
+          memory,
+          skills,
+          skillsDir,
+          teams: yield* teamsLedBy(store, teamStore, input.id),
+          memoryReviewEnabled,
+        });
+        const instructions =
+          unattended === undefined
+            ? baseInstructions
+            : `${baseInstructions}\n\n${unattendedProfileInstructions(unattended)}`;
         const launched = yield* threadLaunch
           .launch({
             commandId,
             projectId: bot.projectId,
             title: `${bot.name}: ${input.prompt.slice(0, 60)}`,
             modelSelection: bot.modelSelection,
-            runtimeMode: botRuntimeMode(bot.approvalMode),
+            runtimeMode,
             interactionMode: bot.interactionMode,
             workspaceStrategy: bot.workspaceStrategy,
-            workspaceConfined: bot.stayInProject,
+            workspaceConfined: unattended !== undefined ? true : bot.stayInProject,
             initialMessage: {
-              messageId: MessageId.make(`bot-message:${commandId}`),
-              text: botPrompt(
-                bot,
-                botInstructions({
-                  soul,
-                  memory,
-                  skills,
-                  skillsDir,
-                  teams: yield* teamsLedBy(store, teamStore, input.id),
-                }),
-                input.prompt,
-              ),
+              messageId,
+              text: botPrompt(bot, instructions, input.prompt),
               attachments: [],
             },
             createdBy: "user",
             creationSource: "web",
           })
           .pipe(
+            Effect.tapError(() =>
+              admitted && Option.isSome(budgetOption)
+                ? budgetOption.value
+                    .recordRunAbandoned({ botId: input.id, runKey })
+                    .pipe(Effect.ignore)
+                : Effect.void,
+            ),
             Effect.mapError((cause) =>
               botError("Could not launch the bot thread.", { botId: input.id, cause }),
             ),
@@ -423,6 +565,57 @@ export const layer = Layer.effect(
               botError("Could not tag the bot thread.", { botId: input.id, cause }),
             ),
           );
+        if (admitted && unattended !== undefined && Option.isSome(threadManagementOption)) {
+          const threadManagement = threadManagementOption.value;
+          // Same enforcement as a scheduled occurrence: the duration deadline…
+          yield* armUnattendedDeadline({
+            projectId: bot.projectId,
+            threadId: launched.threadId,
+            messageId,
+            durationMinutes: unattended.maxDurationMinutes,
+          }).pipe(
+            Effect.provideService(
+              ThreadManagementService.ThreadManagementService,
+              threadManagement,
+            ),
+            Effect.forkIn(serviceScope),
+          );
+          // …and the slot release once the occurrence's own run finishes.
+          const watchFinish = Effect.gen(function* () {
+            const thread = { projectId: bot.projectId, threadId: launched.threadId };
+            for (;;) {
+              const records = yield* threadManagement
+                .getProjectThreadRecords(thread, ["runs"])
+                .pipe(Effect.result);
+              if (records._tag === "Failure") return;
+              const run = records.success.runs.find(
+                (candidate) => (candidate.userMessageId as string) === runKey,
+              );
+              if (run === undefined) return;
+              if (ThreadManagementService.isTerminalRunStatus(run.status)) break;
+              const waited = yield* threadManagement
+                .waitForThread({ ...thread, runId: run.id, timeoutMs: 24 * 60 * 60 * 1_000 })
+                .pipe(Effect.result);
+              if (waited._tag === "Failure") return;
+              if (
+                waited.success.run !== null &&
+                ThreadManagementService.isTerminalRunStatus(waited.success.run.status)
+              )
+                break;
+            }
+            if (Option.isSome(budgetOption)) {
+              yield* budgetOption.value
+                .recordRunFinished({ botId: input.id, runKey })
+                .pipe(Effect.ignore);
+            }
+          });
+          yield* watchFinish.pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Bot run-now finish watcher failed", cause),
+            ),
+            Effect.forkIn(serviceScope),
+          );
+        }
         return { threadId: launched.threadId };
       },
     );
