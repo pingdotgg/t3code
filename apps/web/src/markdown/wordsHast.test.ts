@@ -400,6 +400,21 @@ describe("wordsHast", () => {
     );
   });
 
+  it.each(["tfoot", "tbody"])(
+    "keeps an explicit %s outside implicit table row groups",
+    (section) => {
+      const first = "<tr><td>One</td></tr>";
+      const explicit = `<${section}><tr><td>Total</td></tr></${section}>`;
+      const last = "<tr><td>Two</td></tr>";
+      expect(wordsHtml(`<table>${first}${explicit}</table>`)).toBe(
+        `<table dir="ltr"><tbody>${first}</tbody>${explicit}</table>`,
+      );
+      expect(wordsHtml(`<table>${first}\n${last}${explicit}${last}</table>`)).toBe(
+        `<table dir="ltr"><tbody>${first}\n${last}</tbody>${explicit}<tbody>${last}</tbody></table>`,
+      );
+    },
+  );
+
   it("flattens a preview to one line of text and math, within its length", () => {
     const preview = { fallback: "Thinking", maxLength: 24 };
     const options = { math: true, extensions: { preview } };
