@@ -1,4 +1,7 @@
-import { Command, Component, UiSchema, type View } from "effect/ui";
+import { Command, Component, Subscription, UiSchema, type View } from "effect/ui";
+import * as Clock from "effect/Clock";
+import * as Schedule from "effect/Schedule";
+import * as Stream from "effect/Stream";
 import { formatRelativeTimeLabel } from "../../lib/time.ts";
 import { Html } from "effect/ui/html";
 import {
@@ -82,10 +85,13 @@ export const WorkflowRunFeedModel = Schema.Struct({
   reasons: Schema.Record(Schema.String, Schema.String),
   reasonNeededFor: Schema.Record(Schema.String, Schema.String),
   expanded: Schema.Record(Schema.String, Schema.Boolean),
+  /** The clock the feed reads; null until it first ticks, when the view reads the time itself. */
+  nowMs: Schema.NullOr(Schema.Number),
 });
 export type WorkflowRunFeedModel = typeof WorkflowRunFeedModel.Type;
 
 export const WorkflowRunFeedMessage = UiSchema.TaggedEnum({
+  TickedClock: { nowMs: Schema.Number },
   PickedRow: { key: Schema.String },
   PressedStop: {},
   PressedConfirmStop: {},
@@ -253,8 +259,26 @@ export const WorkflowRunFeed = Html.component({
       reasons: {},
       reasonNeededFor: {},
       expanded: {},
+      nowMs: null,
     }),
+    // apps/web's useRunNowMs: "so far", "wakes in" and "tries again in" count each second while
+    // the run is under way, and each minute after.
+    subscriptions: ({ props, queries }) => {
+      const snapshot = Option.getOrNull(AsyncResult.value(queries.runs));
+      const run = snapshot === null ? null : findNode(snapshot, props.runId).node?.run;
+      const live = run !== undefined && run !== null && run.endedAt === null;
+      return [
+        Subscription.make(
+          `clock:${live ? "second" : "minute"}`,
+          Stream.fromSchedule(Schedule.spaced(live ? "1 second" : "1 minute")).pipe(
+            Stream.mapEffect(() => Clock.currentTimeMillis),
+            Stream.map((nowMs) => WorkflowRunFeedMessage.TickedClock({ nowMs })),
+          ),
+        ),
+      ];
+    },
     update: {
+      TickedClock: ($, { nowMs }) => $.evolve({ nowMs }),
       PickedRow: ($, { key }) => $.evolve({ picked: key }),
       PressedStop: ($) => $.evolve({ confirmingCancel: true, actionError: null }),
       PressedKeepRunning: ($) => $.evolve({ confirmingCancel: false }),
@@ -301,7 +325,7 @@ export const WorkflowRunFeed = Html.component({
       if (node === null) return h.div;
       const { run } = node;
       const m = messagesFor(h.reads.i18n.locale);
-      const clockMs = Date.now();
+      const clockMs = model.nowMs ?? Date.now();
       const ended = run.endedAt !== null;
       const nowMs = ended ? Date.parse(run.endedAt ?? run.updatedAt) : clockMs;
       const parent = all.find((candidate) => candidate.run.runId === run.parentRunId)?.run ?? null;

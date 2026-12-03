@@ -353,11 +353,16 @@ function listState(model: WorkflowsModel, snapshot: WorkflowRunsSnapshot): ListS
           (node) =>
             workflowRunAsksKind(snapshot.workflows, node, kind) || node.run.runId === openRunId,
         );
+  // As apps/web: with no run named, the one shown is one the list has, so a workflow filter
+  // never shows a run of another workflow.
+  const fallback = all.find((node) => node.run.runId === defaultWorkflowRunId(groups)) ?? null;
   const shown =
     model.selectedRunId !== null
       ? selected
       : kind === EVERY_KIND
-        ? (all.find((node) => node.run.runId === defaultWorkflowRunId(groups)) ?? null)
+        ? fallback !== null && listed.some((node) => node.run.runId === listedFor(fallback))
+          ? fallback
+          : (listed[0] ?? null)
         : workflowRunAskingKind(snapshot.workflows, listed, kind);
   return {
     groups,
