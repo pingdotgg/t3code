@@ -458,7 +458,7 @@ export const installThreadNotification = Effect.fn("desktop.ipc.installThreadNot
               return Effect.succeed("unsupported" as const);
             }
             if (Electron.BrowserWindow.getFocusedWindow()) {
-              dismissCurrent("dismiss", "suppressed");
+              dismissCurrent("focus");
               return Effect.succeed("suppressed" as const);
             }
             dismissCurrent("dismiss", "replaced");

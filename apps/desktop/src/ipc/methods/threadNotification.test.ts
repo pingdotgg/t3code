@@ -808,6 +808,56 @@ describe("installThreadNotification", () => {
   );
 
   it.effect(
+    "keeps a clicked toast's activation when a focused show suppresses a newer request",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            yield* installThreadNotification();
+
+            // Toast 1 is up; the user clicks it, which focuses the app and moves
+            // toast 1 to lastFocusDismissed while its activation is still in flight.
+            const firstPromise = harness.invokeShow(
+              sampleAlert({ threadId: ThreadId.make("thread-1") }),
+            );
+            const first = native.notifications[0]!;
+            first.emit("show");
+            expect(yield* Effect.promise(() => firstPromise)).toBe("shown");
+
+            native.appListeners.get("browser-window-focus")!();
+            yield* Queue.take(harness.spawns);
+
+            // The renderer's show for thread-2 arrives while a window is focused.
+            native.getFocusedWindow.mockReturnValue({});
+            expect(
+              yield* Effect.promise(() =>
+                harness.invokeShow(sampleAlert({ threadId: ThreadId.make("thread-2") })),
+              ),
+            ).toBe("suppressed");
+            expect(native.notifications).toHaveLength(1);
+
+            // The in-flight activation for the clicked thread-1 toast still opens its thread.
+            native.getActivationHandler()?.({
+              type: "action",
+              arguments: "type=action&action=0&tag=t3a-1",
+            });
+            expect(harness.sendMock).toHaveBeenCalledTimes(1);
+            expect(harness.sendMock).toHaveBeenLastCalledWith(
+              THREAD_NOTIFICATION_ACTIVATE_CHANNEL,
+              {
+                environmentId: EnvironmentId.make("env-1"),
+                threadId: ThreadId.make("thread-1"),
+              },
+            );
+            const reveal = yield* Queue.take(harness.reveals);
+            expect(reveal.options).toEqual({ forceWindowsForeground: true });
+          }),
+        ).pipe(Effect.provide(harness.layer));
+      }),
+  );
+
+  it.effect(
     "handles userCanceled without close/PowerShell and retains timedOut for native Action Center removal",
     () =>
       Effect.gen(function* () {
