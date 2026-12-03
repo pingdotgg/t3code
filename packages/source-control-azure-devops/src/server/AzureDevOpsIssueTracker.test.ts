@@ -586,4 +586,58 @@ describe("AzureDevOpsIssueTracker", () => {
       expect(candidates.assignees.map((assignee) => assignee.login)).toEqual(["octo@acme.test"]);
     }),
   );
+
+  it.effect("does not list a work item that mentions nobody under Mentioning me", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const queries: string[] = [];
+      const api = yield* AzureDevOpsIssueTracker.make.pipe(
+        Effect.provide(
+          Layer.mock(AzureDevOpsCli.AzureDevOpsCli)({
+            execute: ({ args }) => {
+              const resource = args[args.indexOf("--resource") + 1];
+              if (resource !== "wiql" && resource !== "workitemsbatch") {
+                return Effect.succeed(TestSourceControlHost.processOutput(answer(args)));
+              }
+              return fs.readFileString(args[args.indexOf("--in-file") + 1]!).pipe(
+                Effect.orDie,
+                Effect.map((body) => {
+                  if (resource === "workitemsbatch") {
+                    return TestSourceControlHost.processOutput(
+                      encode({ count: 1, value: [WORK_ITEM] }),
+                    );
+                  }
+                  const { query } = JSON.parse(body) as { query: string };
+                  queries.push(query);
+                  // Azure matches #7, which mentions nobody, only when the query asks for no
+                  // more than the unfiltered list does.
+                  const unfiltered = queries[0] === query;
+                  return TestSourceControlHost.processOutput(
+                    encode({ workItems: unfiltered ? [{ id: 7 }] : [] }),
+                  );
+                }),
+              );
+            },
+          }),
+        ),
+      );
+      const input = {
+        cwd: "/w",
+        host: "dev.azure.com",
+        scope: "acme/Web App",
+        state: "all",
+        sort: "updated",
+        limit: 10,
+      } as const;
+      const everyone = yield* api.listIssues({ ...input, involvement: "all" });
+      expect(everyone.items.map((item) => item.key)).toEqual(["7"]);
+
+      const mentioned = yield* api.listIssues({
+        ...input,
+        involvement: "mentioned",
+        viewer: "julius@acme.test",
+      });
+      expect(mentioned.items.map((item) => item.key)).toEqual([]);
+    }).pipe(Effect.provide(NodeFileSystem.layer)),
+  );
 });
