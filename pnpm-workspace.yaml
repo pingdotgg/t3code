@@ -330,6 +330,8 @@ publicHoistPattern:
 # Wait 3 days before taking a release: hijacked versions are usually pulled within hours.
 minimumReleaseAge: 4320
 minimumReleaseAgeExclude:
+  # Our own packages come from our closed registry and skip the cooldown (home ADR 0012).
+  - "@gils/*"
   - "@legendapp/list@3.9.0"
   - "@effect/tsgo-darwin-arm64@0.67.1"
   - "@effect/tsgo-darwin-x64@0.67.1"

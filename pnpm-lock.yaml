@@ -1501,8 +1501,8 @@ importers:
   packages/client-runtime:
     dependencies:
       '@gils/analytics':
-        specifier: file:deps/gils-analytics-0.5.7.tgz
-        version: file:packages/client-runtime/deps/gils-analytics-0.5.7.tgz
+        specifier: ^0.5.7
+        version: 0.5.7
       '@pierre/diffs':
         specifier: 1.7.0-beta.4
         version: 1.7.0-beta.4(patch_hash=7edcdd484a99c7ec0b2667499c4cb21d113ec9bea1f8570c0b0a030d33bbf1cd)(@shikijs/themes@4.2.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
@@ -4673,9 +4673,8 @@ packages:
   '@generaltranslation/vue-extractor@0.1.23':
     resolution: {integrity: sha512-eGWcDLoFdJCcfNlwc16fBoTcjqfhS9e4UQo68wvceeK/2sMxYm+klGyEbOxC+pIXh5rhG9mK7l8sMzp4p1zVlA==}
 
-  '@gils/analytics@file:packages/client-runtime/deps/gils-analytics-0.5.7.tgz':
-    resolution: {integrity: sha512-u/4YFww0D33xgHRamV9ixizm5PRKFNOE+IIXLiiDgFs5cRNrIf0bhid4QZ4qhqD3e60h52DYov3tn8t+zLGhaw==, tarball: file:packages/client-runtime/deps/gils-analytics-0.5.7.tgz}
-    version: 0.5.7
+  '@gils/analytics@0.5.7':
+    resolution: {integrity: sha512-u/4YFww0D33xgHRamV9ixizm5PRKFNOE+IIXLiiDgFs5cRNrIf0bhid4QZ4qhqD3e60h52DYov3tn8t+zLGhaw==}
     hasBin: true
 
   '@handy-computer/models@0.2.3':
@@ -15506,7 +15505,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@gils/analytics@file:packages/client-runtime/deps/gils-analytics-0.5.7.tgz':
+  '@gils/analytics@0.5.7':
     dependencies:
       web-vitals: 6.2.3
 

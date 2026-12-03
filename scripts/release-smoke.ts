@@ -80,6 +80,12 @@ function copyWorkspaceManifestFixture(targetRoot: string): void {
   if (NodeFS.existsSync(patchesDirectory)) {
     NodeFS.cpSync(patchesDirectory, NodePath.resolve(targetRoot, "patches"), { recursive: true });
   }
+
+  // The registry of our own @gils scope; without it the fixture resolves them on npmjs.
+  const npmrc = NodePath.resolve(repoRoot, ".npmrc");
+  if (NodeFS.existsSync(npmrc)) {
+    NodeFS.cpSync(npmrc, NodePath.resolve(targetRoot, ".npmrc"));
+  }
 }
 
 function writeMacManifestFixtures(targetRoot: string): { arm64Path: string; x64Path: string } {
