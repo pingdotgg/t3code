@@ -7802,7 +7802,7 @@
   "08261c58ec1a416f": "Weitere Agenten in der ACP Registry",
   "6430ada9174619bf": "Durchsuchen",
   "b156823ae5d9c88e": "Setup-Terminal",
-  "6a4a2bd7004b766b": "Prüfe erneut, wenn der Befehl abgeschlossen ist.",
+  "cbd74fb932556cd7": "Prüfe den Befehl und drücke dann Enter, um ihn auszuführen.",
   "a51573ca14539f7d": ["Suche nach Projekten in deinem ", ["sources"], "-Verlauf…"],
   "56f05633314bb1b5": "Noch keine Projekte gefunden. Füge eines über die Seitenleiste hinzu, sobald du loslegst.",
   "c58ba8b3cb30b7ea": "Projekte mit ihren Threads importieren",
@@ -8261,8 +8261,6 @@
     ]
   ],
   "a907887832672b99": "Ältere Kommentare gibt es nur auf dem Host.",
-  "f6948c84154cd3fb": "Commit-SHA",
-  "b2a1ab212e9b5421": ["Commit ", ["sha"], " kopieren"],
   "6c2d0fc2a693a5d9": "Modus des Eingabefelds",
   "ba0cd5615e96a43c": "Kommentar",
   "628f5a2b4d213790": ["Review (", ["count"], ")"],
@@ -8615,6 +8613,23 @@
   "241b98c26ee091c8": "Fragen zum Nachdenken",
   "272aeef8deaa6a25": "Agenten fragen: ",
   "f8962773eb6a6afc": "Fragen",
+  "14ed940d36adb12d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " Autor"],
+        "other": [["formatted"], " Autoren"]
+      }
+    ]
+  ],
+  "706cecbec562025a": "Genehmigt, vor den neuesten Commits",
+  "1878ef25fdc8e3b5": "Änderungen angefordert, vor den neuesten Commits",
+  "ed3e5bfacce01990": "Review verworfen, vor den neuesten Commits",
+  "7b3d7ebcc289c3e4": "Aktivität auf dem Host öffnen",
+  "0458289e876625d8": ["Commit ", ["sha"], " anzeigen"],
+  "7c6198fdd5ff505a": "Unbenannter Commit",
+  "a3435d5c197c7985": "No activity yet.",
   "7bfe6d72241ff293": "Filter",
   "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
   "d56ee365797fccd0": "Ansichten",

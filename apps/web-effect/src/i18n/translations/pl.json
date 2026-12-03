@@ -8464,7 +8464,7 @@
   "08261c58ec1a416f": "Więcej agentów w rejestrze ACP",
   "6430ada9174619bf": "Przeglądaj",
   "b156823ae5d9c88e": "Terminal konfiguracji",
-  "6a4a2bd7004b766b": "Gdy polecenie się zakończy, sprawdź ponownie.",
+  "cbd74fb932556cd7": "Sprawdź polecenie, a następnie naciśnij Enter, aby je uruchomić.",
   "a51573ca14539f7d": [
     "Przeglądanie ",
     ["sources"],
@@ -8961,8 +8961,6 @@
     ]
   ],
   "a907887832672b99": "Starsze komentarze są dostępne tylko na hoście.",
-  "f6948c84154cd3fb": "SHA commita",
-  "b2a1ab212e9b5421": ["Kopiuj commit ", ["sha"]],
   "6c2d0fc2a693a5d9": "Tryb edytora",
   "ba0cd5615e96a43c": "Skomentuj",
   "628f5a2b4d213790": ["Przegląd (", ["count"], ")"],
@@ -9391,6 +9389,25 @@
   "241b98c26ee091c8": "Pytania do rozważenia",
   "272aeef8deaa6a25": "Zapytaj agenta: ",
   "f8962773eb6a6afc": "Zapytaj",
+  "14ed940d36adb12d": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["formatted"], " autorzy"],
+        "many": [["formatted"], " autorów"],
+        "one": [["formatted"], " autor"],
+        "other": [["formatted"], " autorów"]
+      }
+    ]
+  ],
+  "706cecbec562025a": "Zatwierdzono, przed najnowszymi commitami",
+  "1878ef25fdc8e3b5": "Zażądano zmian, przed najnowszymi commitami",
+  "ed3e5bfacce01990": "Odrzucono przegląd, przed najnowszymi commitami",
+  "7b3d7ebcc289c3e4": "Otwórz aktywność na hoście",
+  "0458289e876625d8": ["Pokaż commit ", ["sha"]],
+  "7c6198fdd5ff505a": "Commit bez tytułu",
+  "a3435d5c197c7985": "No activity yet.",
   "7bfe6d72241ff293": "Filtry",
   "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
   "d56ee365797fccd0": "Widoki",

@@ -7780,7 +7780,7 @@
   "08261c58ec1a416f": "Plus d’agents dans l’ACP Registry",
   "6430ada9174619bf": "Parcourir",
   "b156823ae5d9c88e": "Terminal de configuration",
-  "6a4a2bd7004b766b": "Une fois la commande terminée, vérifiez à nouveau.",
+  "cbd74fb932556cd7": "Vérifiez la commande, puis appuyez sur Enter pour l’exécuter.",
   "a51573ca14539f7d": ["Recherche de projets dans votre historique ", ["sources"], "…"],
   "56f05633314bb1b5": "Aucun projet trouvé pour l’instant. Ajoutez-en un depuis la barre latérale une fois lancé.",
   "c58ba8b3cb30b7ea": "Importer les projets et leurs fils",
@@ -8247,8 +8247,6 @@
     ]
   ],
   "a907887832672b99": "Les commentaires plus anciens ne sont disponibles que sur l’hôte.",
-  "f6948c84154cd3fb": "SHA du commit",
-  "b2a1ab212e9b5421": ["Copier le commit ", ["sha"]],
   "6c2d0fc2a693a5d9": "Mode de la zone de saisie",
   "ba0cd5615e96a43c": "Commentaire",
   "628f5a2b4d213790": ["Revue (", ["count"], ")"],
@@ -8618,6 +8616,23 @@
   "241b98c26ee091c8": "Questions à se poser",
   "272aeef8deaa6a25": "Demander à un agent : ",
   "f8962773eb6a6afc": "Demander",
+  "14ed940d36adb12d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " auteur"],
+        "other": [["formatted"], " auteurs"]
+      }
+    ]
+  ],
+  "706cecbec562025a": "Approuvée, avant les derniers commits",
+  "1878ef25fdc8e3b5": "Modifications demandées, avant les derniers commits",
+  "ed3e5bfacce01990": "Revue rejetée, avant les derniers commits",
+  "7b3d7ebcc289c3e4": "Ouvrir l’activité sur l’hôte",
+  "0458289e876625d8": ["Voir le commit ", ["sha"]],
+  "7c6198fdd5ff505a": "Commit sans titre",
+  "a3435d5c197c7985": "No activity yet.",
   "7bfe6d72241ff293": "Filtres",
   "fb9a968239b0bfc2": [["label"], " : ", ["value"]],
   "d56ee365797fccd0": "Vues",

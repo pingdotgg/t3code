@@ -7661,7 +7661,7 @@
   "08261c58ec1a416f": "Fler agenter i ACP Registry",
   "6430ada9174619bf": "Bläddra",
   "b156823ae5d9c88e": "Installationsterminal",
-  "6a4a2bd7004b766b": "Kontrollera igen när kommandot är klart.",
+  "cbd74fb932556cd7": "Granska kommandot och tryck sedan på Enter för att köra det.",
   "a51573ca14539f7d": ["Letar efter projekt i din ", ["sources"], "-historik…"],
   "56f05633314bb1b5": "Inga projekt hittades än. Lägg till ett från sidofältet när du börjar.",
   "c58ba8b3cb30b7ea": "Importera projekt och deras trådar",
@@ -8128,8 +8128,6 @@
     ]
   ],
   "a907887832672b99": "Äldre kommentarer finns bara på värden.",
-  "f6948c84154cd3fb": "Commit-SHA",
-  "b2a1ab212e9b5421": ["Kopiera commit ", ["sha"]],
   "6c2d0fc2a693a5d9": "Läge för inmatningsfältet",
   "ba0cd5615e96a43c": "Kommentar",
   "628f5a2b4d213790": ["Granskning (", ["count"], ")"],
@@ -8497,6 +8495,23 @@
   "241b98c26ee091c8": "Frågor att fundera på",
   "272aeef8deaa6a25": "Fråga en agent: ",
   "f8962773eb6a6afc": "Fråga",
+  "14ed940d36adb12d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " författare"],
+        "other": [["formatted"], " författare"]
+      }
+    ]
+  ],
+  "706cecbec562025a": "Godkänd, före de senaste commitsen",
+  "1878ef25fdc8e3b5": "Ändringar begärda, före de senaste commitsen",
+  "ed3e5bfacce01990": "Granskning avfärdad, före de senaste commitsen",
+  "7b3d7ebcc289c3e4": "Öppna aktiviteten på värden",
+  "0458289e876625d8": ["Visa commit ", ["sha"]],
+  "7c6198fdd5ff505a": "Namnlös commit",
+  "a3435d5c197c7985": "No activity yet.",
   "7bfe6d72241ff293": "Filter",
   "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
   "d56ee365797fccd0": "Vyer",

@@ -7574,7 +7574,7 @@
   "08261c58ec1a416f": "More agents in the ACP Registry",
   "6430ada9174619bf": "Browse",
   "b156823ae5d9c88e": "Setup terminal",
-  "6a4a2bd7004b766b": "When the command finishes, check again.",
+  "cbd74fb932556cd7": "Review the command, then press Enter to run it.",
   "a51573ca14539f7d": ["Looking for projects in your ", ["sources"], " history…"],
   "56f05633314bb1b5": "No projects found yet. Add one from the sidebar once you start.",
   "c58ba8b3cb30b7ea": "Import projects and their threads",
@@ -8041,8 +8041,6 @@
     ]
   ],
   "a907887832672b99": "Older comments are only on the host.",
-  "f6948c84154cd3fb": "Commit SHA",
-  "b2a1ab212e9b5421": ["Copy commit ", ["sha"]],
   "6c2d0fc2a693a5d9": "Composer mode",
   "ba0cd5615e96a43c": "Comment",
   "628f5a2b4d213790": ["Review (", ["count"], ")"],
@@ -8428,6 +8426,23 @@
   "241b98c26ee091c8": "Questions to consider",
   "272aeef8deaa6a25": "Ask an agent: ",
   "f8962773eb6a6afc": "Ask",
+  "14ed940d36adb12d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " author"],
+        "other": [["formatted"], " authors"]
+      }
+    ]
+  ],
+  "706cecbec562025a": "Approved, before the latest commits",
+  "1878ef25fdc8e3b5": "Changes requested, before the latest commits",
+  "ed3e5bfacce01990": "Review dismissed, before the latest commits",
+  "7b3d7ebcc289c3e4": "Open activity on host",
+  "0458289e876625d8": ["View commit ", ["sha"]],
+  "7c6198fdd5ff505a": "Untitled commit",
+  "a3435d5c197c7985": "No activity yet.",
   "7bfe6d72241ff293": "Filters",
   "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
   "d56ee365797fccd0": "Views",
