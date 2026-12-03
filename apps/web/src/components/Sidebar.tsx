@@ -3213,7 +3213,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 !isSearchingThreads &&
                 !selectingThreads && (
                   <SidebarHeaderIconButton
-                    label={gt("Select threads")}
+                    label={gt`Select threads`}
                     onClick={() => setSelectingThreads(true)}
                   >
                     <ListChecksIcon />
@@ -3487,7 +3487,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             {selectingThreads && (
               <div className="flex items-center justify-end gap-1 px-1">
                 <Button size="xs" variant="ghost" onClick={endSelection}>
-                  {gt("Cancel")}
+                  {gt`Cancel`}
                 </Button>
                 <Button
                   size="xs"
@@ -3503,7 +3503,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     endSelection();
                   }}
                 >
-                  {gt("Settle ({count})", { count: settleSelection.length })}
+                  {gt`Settle (${{ count: settleSelection.length }})`}
                 </Button>
               </div>
             )}
