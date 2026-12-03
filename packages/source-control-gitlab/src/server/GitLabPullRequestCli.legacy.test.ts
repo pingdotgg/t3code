@@ -53,6 +53,31 @@ function failure(failureKind: "not-found" | "authentication" | "rate-limited" | 
 afterEach(() => run.mockReset());
 
 layer("legacy GitLab diff requests through GitLabCli", (it) => {
+  it.effect(
+    "reads legacy changes when numeric project routes are needed and /diffs returns 404",
+    () =>
+      Effect.gen(function* () {
+        run
+          .mockReturnValueOnce(failure("not-found"))
+          .mockReturnValueOnce(output({ data: { project: { id: "gid://gitlab/Project/123" } } }))
+          .mockReturnValueOnce(failure("not-found"))
+          .mockReturnValueOnce(failure("not-found"))
+          .mockReturnValueOnce(output({ changes: [file] }));
+        const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
+
+        const result = yield* cli.getMergeRequestDiff({ ...input, host: "legacy.example.com" });
+
+        expect(result.patch).toContain("@@ -1 +1 @@\n-before\n+after\n");
+        expect(run.mock.calls.map(([call]) => call.args[1])).toEqual([
+          "projects/acme%2Fnested%2Fweb/merge_requests/7/diffs?per_page=30&page=1",
+          "graphql",
+          "projects/123/merge_requests/7/diffs?per_page=30&page=1",
+          "projects/acme%2Fnested%2Fweb/merge_requests/7/changes?access_raw_diffs=true",
+          "projects/123/merge_requests/7/changes?access_raw_diffs=true",
+        ]);
+      }),
+  );
+
   it.effect.each([false, true])("accepts an unavailable legacy count (overflow: %s)", (overflow) =>
     Effect.gen(function* () {
       run.mockReturnValueOnce(failure("not-found"));
