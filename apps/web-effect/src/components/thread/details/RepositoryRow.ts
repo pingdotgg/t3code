@@ -1,17 +1,16 @@
-import { Subscription } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import { repositorySectionSummary } from "@t3tools/client-runtime/state/thread-repositories";
-import { VcsStatusResult } from "@t3tools/contracts";
-import * as Effect from "effect/Effect";
+import { EnvironmentId } from "@t3tools/contracts";
+import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 import { FolderGit2 } from "lucide";
 
 import { I18n } from "../../../i18n/I18n.ts";
 import { messagesFor } from "../../../i18n/messages.ts";
-import * as ThreadApi from "../../../services/ThreadApi.ts";
+import { LiveVcsStatus } from "../../../queries/LiveVcsStatus.ts";
 import { icon, LABEL } from "../detailsStyles.ts";
 
 // apps/web ThreadRepositorySections' folded section: one repository the thread changed, with
@@ -19,29 +18,24 @@ import { icon, LABEL } from "../detailsStyles.ts";
 
 export const RepositoryRow = Html.component({
   name: "ThreadDetailsRepository",
-  props: Schema.Struct({ name: Schema.String, cwd: Schema.String }),
-  model: Schema.NullOr(VcsStatusResult),
-  message: Schema.Struct({ status: VcsStatusResult }),
+  props: Schema.Struct({ name: Schema.String, cwd: Schema.String, environmentId: EnvironmentId }),
+  model: Schema.Null,
+  message: Schema.Never,
   reads: { i18n: { owner: I18n, optional: true } },
+  queries: {
+    status: {
+      query: LiveVcsStatus,
+      args: ({ props }) => ({ environmentId: props.environmentId, cwd: props.cwd }),
+      restore: false,
+    },
+  },
 }).make({
   init: () => null,
-  update: ($, { status }) => status,
-  subscriptions: ({ props }) => [
-    Subscription.make(
-      props.cwd,
-      Stream.unwrap(
-        Effect.map(ThreadApi.ThreadApi, (api) =>
-          api.vcsStatus(props.cwd).pipe(
-            Stream.map((status) => ({ status })),
-            Stream.catch(() => Stream.empty),
-          ),
-        ),
-      ),
-    ),
-  ],
-  view: (h, status) => {
+  update: ($) => $.model,
+  view: (h) => {
     const m = messagesFor(h.reads.i18n?.locale);
-    const summary = repositorySectionSummary(status);
+    // A failed status keeps the last one it read; with none, the row shows only its name.
+    const summary = repositorySectionSummary(Option.getOrNull(AsyncResult.value(h.queries.status)));
     return h.div
       .attr("aria-label", m(msg`Repository ${{ name: h.props.name }}`))
       .attr("title", h.props.cwd)

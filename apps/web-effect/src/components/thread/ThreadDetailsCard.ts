@@ -7,6 +7,8 @@ import {
   EditorId,
   EnvironmentId,
   NodeId,
+  type ClientSettings,
+  type ServerConfig as ServerConfigSchema,
   ProjectScript,
   ResolvedKeybindingsConfig,
   RunId,
@@ -19,6 +21,7 @@ import { projectScriptMenuLabel } from "@t3tools/shared/projectScriptsCopy";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg, plural, part as gtPart } from "gt-i18n";
@@ -52,10 +55,16 @@ import {
 } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
+import { LiveClientSettings } from "../../queries/LiveClientSettings.ts";
+import { LivePreviewServers } from "../../queries/LivePreviewServers.ts";
+import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
+import { LiveThreadFacts } from "../../queries/LiveThreadFacts.ts";
+import { LiveThreadRelations } from "../../queries/LiveThreadRelations.ts";
+import { LiveVcsStatus } from "../../queries/LiveVcsStatus.ts";
+import type { ClientError, RpcUnavailableError } from "../../services/Environments.ts";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { resolveShortcutCommand, shortcutLabelForCommand } from "../../lib/keybindings.ts";
 import { storedJson } from "../../lib/storage.ts";
-import * as ServerConfig from "../../services/ServerConfig.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { ProjectScriptItem } from "../../model.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
@@ -154,15 +163,13 @@ export const ThreadDetailsCardProps = Schema.Struct({
   keybindings: Schema.optional(Schema.NullOr(ResolvedKeybindingsConfig)),
 });
 
-const ThreadDetailsCardMessage = UiSchema.TaggedEnum({
-  ReceivedStatus: { status: VcsStatusResult },
-  FailedStatus: {},
-  ReceivedRelations: { relations: ThreadRelations },
+export const ThreadDetailsCardMessage = UiSchema.TaggedEnum({
+  /** Git status for the folder stored a new result. */
+  ReceivedStatus: {},
   ReceivedScriptSettings: { settings: ScriptSettings },
   LoadedBranchChanges: { changes: Schema.NullOr(VcsChanges) },
   RequestedMenu: { menu: OpenMenu },
   PickedEditor: { editor: EditorId },
-  ReceivedEditors: { editors: Schema.Array(EditorId) },
   PressedOpenInEditor: {},
   PressedRunScript: { id: Schema.String },
   PressedAddScript: {},
@@ -182,8 +189,6 @@ const ThreadDetailsCardMessage = UiSchema.TaggedEnum({
   CompletedAction: {},
   FailedAction: { message: Schema.String },
   RequestedComposerInsert: { text: Schema.String },
-  ReceivedItemSettings: { settings: ThreadDetailsItemSettings },
-  ReceivedFacts: { facts: ThreadFacts },
   OpenedItemsMenu: { x: Schema.Number, y: Schema.Number },
   ClosedItemsMenu: {},
   ToggledItem: { id: Schema.String, visible: Schema.Boolean },
@@ -215,7 +220,7 @@ export const ThreadDetailsCardEvents = UiSchema.TaggedEnum({
 });
 
 /** The branch diff is slow on a big branch, so it fills the Changes totals in after status. */
-class LoadBranchChanges extends Command.Service<LoadBranchChanges>()(
+export class LoadBranchChanges extends Command.Service<LoadBranchChanges>()(
   "t3/thread/LoadBranchChanges",
   {
     args: { cwd: Schema.String, threadId: Schema.NullOr(ThreadId) },
@@ -397,23 +402,18 @@ type H = Html.H<ThreadDetailsCardMessage>;
 type Model = typeof ThreadDetailsCardModel.Type;
 
 const ThreadDetailsCardModel = Schema.Struct({
-  status: Schema.NullOr(VcsStatusResult),
-  statusFailed: Schema.Boolean,
   branchChanges: Schema.NullOr(VcsChanges),
-  relations: Schema.NullOr(ThreadRelations),
+  /** The git status revision the branch diff was last loaded for. */
+  branchChangesRevision: Schema.NullOr(Schema.String),
   scriptSettings: Schema.NullOr(ScriptSettings),
   menu: OpenMenu,
-  /** What the server detected on its machine, and the one picked last. */
-  editors: Schema.Array(EditorId),
+  /** The editor picked last; the server's config lists the ones it detected. */
   editor: Schema.NullOr(EditorId),
   pullRequestsExpanded: Schema.Boolean,
   /** Per lineage group: whether it is open (the previous agents start closed) and rows shown. */
   lineageOpen: Schema.Record(Schema.String, Schema.Boolean),
   lineageShown: Schema.Record(Schema.String, Schema.Number),
   scriptEditorOpen: Schema.Boolean,
-  /** Null until client settings answer; the card then shows apps/web's defaults. */
-  itemSettings: Schema.NullOr(ThreadDetailsItemSettings),
-  facts: Schema.NullOr(ThreadFacts),
   /** Where the right-click "Show in thread details" menu opened. */
   itemsMenu: Schema.NullOr(Schema.Struct({ x: Schema.Number, y: Schema.Number })),
   /** Workflow rows (by thread) and their phases (by `thread:index`) the user opened or closed. */
@@ -430,7 +430,45 @@ const DEFAULT_ITEM_SETTINGS: ThreadDetailsItemSettings = {
   threadDetailsItems: {},
   threadDetailsUsageEnabled: false,
 };
-const itemSettingsOrDefault = (model: Model) => model.itemSettings ?? DEFAULT_ITEM_SETTINGS;
+
+/** What the card's queries hold, beside the Model; until each answers, its empty value. */
+interface Fetched {
+  readonly status: VcsStatusResult | null;
+  /** The status stream failed; `status` is still what it showed last. */
+  readonly statusFailed: boolean;
+  readonly editors: ReadonlyArray<EditorId>;
+  readonly relations: ThreadRelations | null;
+  readonly facts: ThreadFacts | null;
+  /** apps/web's defaults until client settings answer. */
+  readonly itemSettings: ThreadDetailsItemSettings;
+}
+
+/** The Model with what the queries hold, for the view and the helpers it calls. */
+type Shown = Model & Fetched;
+
+interface CardQueries {
+  readonly vcs: AsyncResult.AsyncResult<VcsStatusResult, RpcUnavailableError>;
+  readonly config: AsyncResult.AsyncResult<ServerConfigSchema, never>;
+  readonly settings: AsyncResult.AsyncResult<ClientSettings, never>;
+  readonly relations: AsyncResult.AsyncResult<ThreadRelations, ClientError>;
+  readonly facts: AsyncResult.AsyncResult<ThreadFacts, ClientError>;
+}
+
+const itemSettingsFrom = (settings: ClientSettings | null): ThreadDetailsItemSettings =>
+  settings === null ? DEFAULT_ITEM_SETTINGS : itemSettingsOf(settings);
+
+const valueOf = <A, E>(result: AsyncResult.AsyncResult<A, E>): A | null =>
+  Option.getOrNull(AsyncResult.value(result));
+
+const shownOf = (model: Model, queries: CardQueries): Shown => ({
+  ...model,
+  status: valueOf(queries.vcs),
+  statusFailed: AsyncResult.isFailure(queries.vcs),
+  editors: valueOf(queries.config)?.availableEditors ?? [],
+  relations: valueOf(queries.relations),
+  facts: valueOf(queries.facts),
+  itemSettings: itemSettingsFrom(valueOf(queries.settings)),
+});
 
 /** apps/web `primaryProjectScript`: the first script that runs neither on worktree creation nor on settle. */
 const primaryScript = (scripts: ReadonlyArray<ProjectScript>) =>
@@ -438,7 +476,7 @@ const primaryScript = (scripts: ReadonlyArray<ProjectScript>) =>
   scripts.find((script) => !script.runOnSettle) ??
   null;
 
-function projectScripts(model: Model, props: typeof ThreadDetailsCardProps.Type) {
+function projectScripts(model: Shown, props: typeof ThreadDetailsCardProps.Type) {
   const fallback = props.scripts.map((item): ProjectScript => ({
     ...item,
     icon: "play",
@@ -471,24 +509,50 @@ export const ThreadDetailsCard = Html.component({
   message: ThreadDetailsCardMessage,
   events: ThreadDetailsCardEvents,
   reads: { i18n: { owner: I18n, optional: true } },
+  queries: {
+    vcs: {
+      query: LiveVcsStatus,
+      args: ({ props }) => ({ environmentId: props.environmentId, cwd: props.cwd }),
+      restore: false,
+      onChange: (result) =>
+        AsyncResult.isSuccess(result) ? ThreadDetailsCardMessage.ReceivedStatus() : undefined,
+    },
+    config: {
+      query: LiveServerConfig,
+      args: ({ props }) => ({ environmentId: props.environmentId }),
+      restore: false,
+    },
+    settings: { query: LiveClientSettings, args: () => ({}), restore: false },
+    relations: {
+      query: LiveThreadRelations,
+      args: ({ props }) =>
+        props.threadId === null
+          ? undefined
+          : { environmentId: props.environmentId, threadId: props.threadId },
+      restore: false,
+    },
+    facts: {
+      query: LiveThreadFacts,
+      args: ({ props }) =>
+        props.threadId === null
+          ? undefined
+          : { environmentId: props.environmentId, threadId: props.threadId },
+      restore: false,
+    },
+  },
 })
   .make({
     init: ($) =>
       $.set({
-        status: null,
-        statusFailed: false,
         branchChanges: null,
-        relations: null,
+        branchChangesRevision: null,
         scriptSettings: null,
         menu: null,
-        editors: [],
         editor: Option.getOrNull(lastEditor.read()),
         pullRequestsExpanded: false,
         lineageOpen: {},
         lineageShown: {},
         scriptEditorOpen: false,
-        itemSettings: null,
-        facts: null,
         itemsMenu: null,
         workflowOpen: {},
         phaseOpen: {},
@@ -497,18 +561,16 @@ export const ThreadDetailsCard = Html.component({
         commitOpen: false,
       }),
     update: {
-      ReceivedStatus: ($, { status }) => {
-        const changed =
-          $.model.status === null ||
-          branchChangesStatusRevision($.model.status) !== branchChangesStatusRevision(status);
-        const step = $.evolve({ status, statusFailed: false });
-        return changed && status.isRepo
-          ? step.run(LoadBranchChanges.make({ cwd: $.props.cwd, threadId: $.props.threadId }))
-          : step;
+      ReceivedStatus: ($) => {
+        const status = valueOf($.queries.vcs);
+        if (status === null || !status.isRepo) return $;
+        const revision = branchChangesStatusRevision(status) ?? null;
+        return revision === $.model.branchChangesRevision
+          ? $
+          : $.evolve({ branchChangesRevision: revision }).run(
+              LoadBranchChanges.make({ cwd: $.props.cwd, threadId: $.props.threadId }),
+            );
       },
-      // Keep what is shown; a failed refresh says nothing about the branch.
-      FailedStatus: ($) => $.evolve({ statusFailed: true }),
-      ReceivedRelations: ($, { relations }) => $.evolve({ relations }),
       ReceivedScriptSettings: ($, { settings }) => $.evolve({ scriptSettings: settings }),
       LoadedBranchChanges: ($, { changes }) =>
         changes === null ? $ : $.evolve({ branchChanges: changes }),
@@ -519,9 +581,11 @@ export const ThreadDetailsCard = Html.component({
       // As apps/web's panel picker: choosing makes it the preferred editor; the row opens it.
       PickedEditor: ($, { editor }) =>
         $.evolve({ editor, menu: null }).run(lastEditor.save(editor)),
-      ReceivedEditors: ($, { editors }) => $.evolve({ editors }),
       PressedOpenInEditor: ($) => {
-        const editor = preferredEditor($.model.editors, $.model.editor);
+        const editor = preferredEditor(
+          valueOf($.queries.config)?.availableEditors ?? [],
+          $.model.editor,
+        );
         return editor === null
           ? $.evolve({ menu: "editor" })
           : $.evolve({ editor }).run(
@@ -534,7 +598,9 @@ export const ThreadDetailsCard = Html.component({
             );
       },
       PressedRunScript: ($, { id }) => {
-        const script = projectScripts($.model, $.props).find((entry) => entry.id === id);
+        const script = projectScripts(shownOf($.model, $.queries), $.props).find(
+          (entry) => entry.id === id,
+        );
         const step = $.evolve({ menu: null });
         return script === undefined
           ? step
@@ -602,14 +668,12 @@ export const ThreadDetailsCard = Html.component({
       FailedAction: ($, { message }) => $.emit(ThreadDetailsCardEvents.FailedAction({ message })),
       RequestedComposerInsert: ($, { text }) =>
         $.emit(ThreadDetailsCardEvents.RequestedComposerInsert({ text })),
-      ReceivedItemSettings: ($, { settings }) => $.evolve({ itemSettings: settings }),
-      ReceivedFacts: ($, { facts }) => $.evolve({ facts }),
       OpenedItemsMenu: ($, { x, y }) => $.evolve({ itemsMenu: { x, y }, menu: null }),
       ClosedItemsMenu: ($) => $.evolve({ itemsMenu: null }),
       ToggledItem: ($, { id, visible }) =>
         $.run(
           UpdateItemSettings.make({
-            patch: setThreadDetailsItem(itemSettingsOrDefault($.model), id, visible),
+            patch: setThreadDetailsItem(itemSettingsFrom(valueOf($.queries.settings)), id, visible),
           }),
         ),
       PressedResetItems: ($) =>
@@ -623,7 +687,7 @@ export const ThreadDetailsCard = Html.component({
       PressedMergeBack: ($) => {
         const ownThreadId = $.props.threadId;
         if (ownThreadId === null) return $;
-        const merge = $.model.facts?.mergeBack;
+        const merge = valueOf($.queries.facts)?.mergeBack;
         if (merge == null || merge.runId === null || $.model.lineageBusy !== null) return $;
         return $.evolve({ lineageBusy: "merge" }).run(
           RunLineageAction.make({
@@ -644,7 +708,9 @@ export const ThreadDetailsCard = Html.component({
       PressedStopSubagent: ($, { threadId }) => {
         const ownThreadId = $.props.threadId;
         if (ownThreadId === null) return $;
-        const stop = $.model.relations?.lineage.find((row) => row.threadId === threadId)?.stop;
+        const stop = valueOf($.queries.relations)?.lineage.find(
+          (row) => row.threadId === threadId,
+        )?.stop;
         if (stop == null || $.model.lineageBusy !== null) return $;
         return $.evolve({ lineageBusy: threadId }).run(
           RunLineageAction.make({
@@ -656,7 +722,9 @@ export const ThreadDetailsCard = Html.component({
       PressedStopWorkflow: ($, { threadId }) => {
         const ownThreadId = $.props.threadId;
         if (ownThreadId === null) return $;
-        const row = $.model.relations?.lineage.find((entry) => entry.threadId === threadId);
+        const row = valueOf($.queries.relations)?.lineage.find(
+          (entry) => entry.threadId === threadId,
+        );
         const stop = row?.workflow?.stop;
         if (stop == null || $.model.lineageBusy !== null) return $;
         return $.evolve({ lineageBusy: threadId }).run(
@@ -691,64 +759,6 @@ export const ThreadDetailsCard = Html.component({
           ? ThreadDetailsCardMessage.PressedOpenInEditor()
           : undefined;
       }),
-      Subscription.make("status", props.cwd, (cwd) =>
-        Stream.unwrap(
-          Effect.map(ThreadApi.ThreadApi, (api) =>
-            api.vcsStatus(cwd).pipe(
-              Stream.map((status) => ThreadDetailsCardMessage.ReceivedStatus({ status })),
-              Stream.catch(() => Stream.make(ThreadDetailsCardMessage.FailedStatus())),
-            ),
-          ),
-        ),
-      ),
-      props.threadId !== null &&
-        Subscription.make("relations", props.threadId, (threadId) =>
-          Stream.unwrap(
-            Effect.map(ThreadApi.ThreadApi, (api) =>
-              api.threadRelations(threadId).pipe(
-                Stream.map((relations) =>
-                  ThreadDetailsCardMessage.ReceivedRelations({ relations }),
-                ),
-                Stream.catch(() => Stream.empty),
-              ),
-            ),
-          ),
-        ),
-      Subscription.make(
-        "editors",
-        Stream.unwrap(
-          Effect.map(ServerConfig.ServerConfig, (server) =>
-            server.config.pipe(
-              ServerConfig.selectConfig(["availableEditors"], (config) =>
-                ThreadDetailsCardMessage.ReceivedEditors({ editors: config.availableEditors }),
-              ),
-            ),
-          ),
-        ),
-      ),
-      Subscription.make(
-        "itemSettings",
-        Stream.unwrap(
-          Effect.map(SettingsCoreApi.SettingsCoreApi, (core) =>
-            core.clientSettings.pipe(
-              Stream.map(itemSettingsOf),
-              Stream.changesWith((a, b) => JSON.stringify(a) === JSON.stringify(b)),
-              Stream.map((settings) => ThreadDetailsCardMessage.ReceivedItemSettings({ settings })),
-            ),
-          ),
-        ),
-      ),
-      props.threadId !== null &&
-        Subscription.make("facts", props.threadId, (threadId) =>
-          Stream.unwrap(
-            Effect.map(ThreadApi.ThreadApi, (api) =>
-              api.threadFacts(threadId).pipe(
-                Stream.map((facts) => ThreadDetailsCardMessage.ReceivedFacts({ facts })),
-                Stream.catch(() => Stream.empty),
-              ),
-            ),
-          ),
-        ),
       Subscription.make(
         "scriptSettings",
         Stream.unwrap(
@@ -770,15 +780,16 @@ export const ThreadDetailsCard = Html.component({
         ),
       ),
     ],
-    view: (h, model) => {
+    view: (h, card) => {
       const m = messagesFor(h.reads.i18n?.locale);
       const props = h.props;
+      const model = shownOf(card, h.queries);
       const status = model.status;
       const isRepo = status?.isRepo ?? true;
       const scripts = projectScripts(model, props);
       const relations = model.relations;
       const facts = model.facts;
-      const visible = resolveThreadDetailsVisibility(itemSettingsOrDefault(model));
+      const visible = resolveThreadDetailsVisibility(model.itemSettings);
       // apps/web ThreadDetailsPanel: section flags follow the rows that render.
       const repositories =
         visible.gitActions && facts !== null
@@ -870,7 +881,11 @@ export const ThreadDetailsCard = Html.component({
                       repositories.map((repository) =>
                         RepositoryRow(h, {
                           key: `repo:${repository.key}`,
-                          props: { name: repository.name, cwd: repository.cwd },
+                          props: {
+                            name: repository.name,
+                            cwd: repository.cwd,
+                            environmentId: props.environmentId,
+                          },
                         }),
                       ),
                     ),
@@ -879,7 +894,7 @@ export const ThreadDetailsCard = Html.component({
                 props.threadId !== null &&
                 ServersSection(h, {
                   key: "servers",
-                  props: { threadId: props.threadId },
+                  props: { threadId: props.threadId, environmentId: props.environmentId },
                   onEmit: (event) =>
                     event._tag === "RequestedShowPreview"
                       ? ThreadDetailsCardMessage.RequestedShowPreview({ tabId: event.tabId })
@@ -958,6 +973,18 @@ export const ThreadDetailsCard = Html.component({
     Component.provide(RefreshVcsStatus.layer),
     Component.provide(UpdateItemSettings.layer),
     Component.provide(RunLineageAction.layer),
+    // Built under the thread's environment Layer: each query's args name that same environment,
+    // so the router reaches it whether it is the primary or another.
+    Component.provide(
+      Layer.mergeAll(
+        LiveVcsStatus.layer,
+        LiveServerConfig.layer,
+        LiveClientSettings.layer,
+        LiveThreadRelations.layer,
+        LiveThreadFacts.layer,
+        LivePreviewServers.layer,
+      ),
+    ),
   );
 
 const hasVisibleItem = (visible: ThreadDetailsVisibility) =>
@@ -1171,7 +1198,7 @@ function environmentRow(
 }
 
 /** apps/web OpenInPicker in the panel: the detected editors, the file manager, and the ⌘O hint. */
-function editorRow(h: H, m: M, model: Model) {
+function editorRow(h: H, m: M, model: Shown) {
   const preferred = preferredEditor(model.editors, model.editor);
   const label =
     preferred === null
@@ -1249,7 +1276,7 @@ function editorRow(h: H, m: M, model: Model) {
 }
 
 /** apps/web ProjectScriptsControl in the panel: run the primary script, the rest in its menu. */
-function scriptsRow(h: H, m: M, model: Model, scripts: ReadonlyArray<ProjectScript>) {
+function scriptsRow(h: H, m: M, model: Shown, scripts: ReadonlyArray<ProjectScript>) {
   const primary = primaryScript(scripts);
   if (primary === null && scripts.length === 0) {
     const label = m(msg("Add project script"));
@@ -1358,7 +1385,7 @@ function scriptsRow(h: H, m: M, model: Model, scripts: ReadonlyArray<ProjectScri
   });
 }
 
-function branchRow(model: Model, cwd: string, knownBranch: string | null) {
+function branchRow(model: Shown, cwd: string, knownBranch: string | null) {
   const status = model.status;
   // Before status answers, the thread's own branch; "Detached HEAD" only once git says there is
   // none.
@@ -1380,7 +1407,7 @@ function branchRow(model: Model, cwd: string, knownBranch: string | null) {
 function pullRequestRows(
   h: H,
   m: M,
-  model: Model,
+  model: Shown,
   threadId: ThreadId,
   environmentId: EnvironmentId,
   inThisThread: boolean,
@@ -1633,7 +1660,7 @@ function workflowMemberRow(h: H, m: M, member: WorkflowMember) {
   );
 }
 
-function lineageRow(h: H, m: M, row: LineageRow, model: Model) {
+function lineageRow(h: H, m: M, row: LineageRow, model: Shown) {
   const failed = row.status === "failed" || row.status === "error";
   const sideChat = row.group === "sideChats";
   const glyph = sideChat
@@ -1829,7 +1856,7 @@ function lineageRow(h: H, m: M, row: LineageRow, model: Model) {
 
 /** apps/web ThreadRelationshipsPanel's side chats: their own section after the lineage. */
 /** apps/web ThreadRelationshipsPanel's heading menu: disconnect the thread's agent session. */
-function disconnectMenu(h: H, m: M, model: Model) {
+function disconnectMenu(h: H, m: M, model: Shown) {
   const DETACH = "detach";
   const label = m(msg("More thread actions"));
   return Menu.Root(h, {
@@ -1866,7 +1893,7 @@ function disconnectMenu(h: H, m: M, model: Model) {
   });
 }
 
-function sideChatsSection(h: H, m: M, model: Model, relations: ThreadRelations) {
+function sideChatsSection(h: H, m: M, model: Shown, relations: ThreadRelations) {
   const rows = relations.lineage.filter((row) => row.group === "sideChats");
   if (rows.length === 0) return null;
   const running = rows.filter((row) => row.status === "running").length;
@@ -1911,7 +1938,7 @@ function sideChatsSection(h: H, m: M, model: Model, relations: ThreadRelations) 
 function lineageSection(
   h: H,
   m: M,
-  model: Model,
+  model: Shown,
   relations: ThreadRelations,
   facts: ThreadFacts | null,
   visible: ThreadDetailsVisibility,

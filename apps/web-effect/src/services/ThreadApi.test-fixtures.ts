@@ -68,7 +68,8 @@ export const makeMemory = (options?: {
         stopWatchingPullRequest: () => Effect.void,
         threadRelations: (threadId) => {
           const relations = options?.relations?.[threadId];
-          return relations ? Stream.succeed(relations) : Stream.empty;
+          // A live query entry: a thread with no relations yet waits rather than ending.
+          return relations ? Stream.succeed(relations) : Stream.never;
         },
         vcsBranches: () => Effect.succeed([]),
         prefetch: () => Effect.void,
@@ -90,7 +91,7 @@ export const makeMemory = (options?: {
             ? Effect.succeed(options.search)
             : Effect.fail(new Environments.RpcUnavailableError()),
         writeProjectFile: () => Effect.void,
-        threadFacts: () => Stream.empty,
+        threadFacts: () => Stream.never,
         runLineageAction: () => Effect.void,
         vcsRefs: () =>
           Effect.succeed({

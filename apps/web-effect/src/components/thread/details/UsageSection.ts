@@ -5,7 +5,7 @@ import {
   ProviderInstanceId,
   ServerProviders,
   TimestampFormat,
-  UsageLimitSourceSnapshots,
+  type ServerConfig as ServerConfigSchema,
   type ServerProviderUsageWindow,
 } from "@t3tools/contracts";
 import {
@@ -16,7 +16,10 @@ import {
   remainingPercent,
 } from "@t3tools/shared/usageLimits";
 import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
@@ -26,8 +29,8 @@ import { I18n } from "../../../i18n/I18n.ts";
 import { messagesFor } from "../../../i18n/messages.ts";
 import { formatUpcomingTimestamp } from "../../../lib/time.ts";
 import { AppRoute } from "../../../routes.ts";
-import * as ServerConfig from "../../../services/ServerConfig.ts";
-import * as SettingsCoreApi from "../../../services/SettingsCoreApi.ts";
+import { LiveClientSettings } from "../../../queries/LiveClientSettings.ts";
+import { LiveServerConfig } from "../../../queries/LiveServerConfig.ts";
 import * as WorkflowsApi from "../../../services/WorkflowsApi.ts";
 import { Button, Toast, Tooltip } from "../../../ui/index.ts";
 import {
@@ -65,12 +68,9 @@ const UsageSectionProps = Schema.Struct({
 });
 
 const UsageSectionMessage = UiSchema.TaggedEnum({
-  ReceivedConfig: {
-    providers: ServerProviders,
-    sources: UsageLimitSourceSnapshots,
-    nowMs: Schema.Number,
-  },
-  ReceivedTimestampFormat: { format: TimestampFormat },
+  /** The server config changed; resets are measured from the time it arrived. */
+  ReceivedConfig: {},
+  ReadClock: { nowMs: Schema.Number },
   PressedRow: {},
   ReceivedCanAnswerAccess: { canAnswer: Schema.Boolean },
   PressedSetUpAccess: {},
@@ -341,34 +341,59 @@ function contextRow(m: M, locale: string | undefined, usage: ContextWindow): Row
   };
 }
 
+const providersOf = (config: AsyncResult.AsyncResult<ServerConfigSchema, never>) =>
+  Option.getOrElse(
+    Option.map(AsyncResult.value(config), (value) => value.providers),
+    (): ServerProviders => [],
+  );
+
+class ReadNow extends Command.Service<ReadNow>()("t3/thread/details/ReadNow", {
+  args: {},
+  success: UsageSectionMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.succeed(() =>
+      Effect.map(Clock.currentTimeMillis, (nowMs) => UsageSectionMessage.ReadClock({ nowMs })),
+    ),
+  );
+}
+
 export const UsageSection = Html.component({
   name: "ThreadDetailsUsage",
   props: UsageSectionProps,
   model: Schema.Struct({
-    providers: ServerProviders,
-    sources: UsageLimitSourceSnapshots,
     nowMs: Schema.Number,
-    timestampFormat: TimestampFormat,
     canAnswerAccess: Schema.Boolean,
     accessOpen: Schema.Boolean,
     accessDeclined: Schema.Array(Schema.String),
   }),
   message: UsageSectionMessage,
   reads: { i18n: { owner: I18n, optional: true } },
+  queries: {
+    config: {
+      query: LiveServerConfig,
+      args: ({ props }) => (props.showUsage ? { environmentId: props.environmentId } : undefined),
+      restore: false,
+      onChange: (result) =>
+        AsyncResult.isSuccess(result) ? UsageSectionMessage.ReceivedConfig() : undefined,
+    },
+    settings: {
+      query: LiveClientSettings,
+      args: ({ props }) => (props.showUsage ? {} : undefined),
+      restore: false,
+    },
+  },
 })
   .make({
     init: () => ({
-      providers: [],
-      sources: [],
       nowMs: 0,
-      timestampFormat: "locale",
       canAnswerAccess: false,
       accessOpen: false,
       accessDeclined: [],
     }),
     update: {
-      ReceivedConfig: ($, { providers, sources, nowMs }) => $.evolve({ providers, sources, nowMs }),
-      ReceivedTimestampFormat: ($, { format }) => $.evolve({ timestampFormat: format }),
+      ReceivedConfig: ($) => $.run(ReadNow.make()),
+      ReadClock: ($, { nowMs }) => $.evolve({ nowMs }),
       PressedRow: ($) => $.run(Router.push(AppRoute, AppRoute.Usage()).pipe(Command.asNoop)),
       ReceivedCanAnswerAccess: ($, { canAnswer }) => $.evolve({ canAnswerAccess: canAnswer }),
       PressedSetUpAccess: ($) => $.evolve({ accessOpen: true, accessDeclined: [] }),
@@ -381,7 +406,7 @@ export const UsageSection = Html.component({
               : [...declined.filter((entry) => entry !== key), key],
         }),
       PressedAnswerAccess: ($, { allow }) => {
-        const prompt = accessPromptOf($.props, $.model.providers);
+        const prompt = accessPromptOf($.props, providersOf($.queries.config));
         return prompt === null
           ? $.model
           : $.run(
@@ -406,23 +431,6 @@ export const UsageSection = Html.component({
     subscriptions: ({ props }) => [
       props.showUsage &&
         Subscription.make(
-          "usage-config",
-          Stream.unwrap(
-            Effect.map(ServerConfig.ServerConfig, (server) =>
-              server.config.pipe(
-                ServerConfig.selectConfig(["providers", "usageLimitSources"], (config) =>
-                  UsageSectionMessage.ReceivedConfig({
-                    providers: config.providers,
-                    sources: config.usageLimitSources ?? [],
-                    nowMs: Date.now(),
-                  }),
-                ),
-              ),
-            ),
-          ),
-        ),
-      props.showUsage &&
-        Subscription.make(
           "usage-access",
           Stream.unwrap(
             Effect.map(WorkflowsApi.WorkflowsApi, (api) =>
@@ -436,21 +444,18 @@ export const UsageSection = Html.component({
             ),
           ),
         ),
-      props.showUsage &&
-        Subscription.make(
-          "usage-timestamp-format",
-          Stream.unwrap(
-            Effect.map(SettingsCoreApi.SettingsCoreApi, (core) =>
-              core.clientSettings.pipe(
-                Stream.map((settings) => settings.timestampFormat),
-                Stream.changes,
-                Stream.map((format) => UsageSectionMessage.ReceivedTimestampFormat({ format })),
-              ),
-            ),
-          ),
-        ),
     ],
-    view: (h, model) => {
+    view: (h, state) => {
+      const config = Option.getOrNull(AsyncResult.value(h.queries.config));
+      const model = {
+        ...state,
+        providers: providersOf(h.queries.config),
+        sources: config?.usageLimitSources ?? [],
+        timestampFormat: Option.getOrElse(
+          Option.map(AsyncResult.value(h.queries.settings), (settings) => settings.timestampFormat),
+          (): TimestampFormat => "locale",
+        ),
+      };
       const m = messagesFor(h.reads.i18n?.locale);
       const props = h.props;
       const now = model.nowMs;
@@ -547,4 +552,4 @@ export const UsageSection = Html.component({
       );
     },
   })
-  .pipe(Component.provide(SaveUsageAccess.layer));
+  .pipe(Component.provide([SaveUsageAccess.layer, ReadNow.layer]));

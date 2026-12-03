@@ -2,12 +2,16 @@ import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
   allowsPreviewTunnel,
+  EnvironmentId,
+  type ServerConfig as ServerConfigSchema,
   DesktopPortForwardSchema,
   DiscoveredLocalServer,
   ThreadId,
 } from "@t3tools/contracts";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg, plural, part as gtPart } from "gt-i18n";
@@ -16,7 +20,8 @@ import { Cable, Globe, Square } from "lucide";
 import { I18n } from "../../../i18n/I18n.ts";
 import { messagesFor } from "../../../i18n/messages.ts";
 import * as PreviewApi from "../../../services/PreviewApi.ts";
-import * as ServerConfig from "../../../services/ServerConfig.ts";
+import { LivePreviewServers } from "../../../queries/LivePreviewServers.ts";
+import { LiveServerConfig } from "../../../queries/LiveServerConfig.ts";
 import { LucideIcon, PlainButton, Spinner, Tooltip } from "../../../ui/index.ts";
 import { OpenExternal } from "../../pullRequest/listShared.ts";
 import * as PortForwards from "../../../services/desktop/PortForwards.ts";
@@ -38,9 +43,7 @@ const SERVER_PAGE_COUNT = 4;
 const serverKey = (server: DiscoveredLocalServer) => `${server.pid}:${server.port}`;
 
 const ServersSectionMessage = UiSchema.TaggedEnum({
-  ReceivedServers: { servers: Schema.Array(DiscoveredLocalServer) },
-  ReceivedCanStop: { canStop: Schema.Boolean },
-  ReceivedForwardable: { forwardable: Schema.Boolean },
+  ReceivedForwardsPorts: { forwardsPorts: Schema.Boolean },
   ReceivedForwards: { forwards: Schema.Array(DesktopPortForwardSchema) },
   PressedServer: { url: Schema.String, port: Schema.Number, external: Schema.Boolean },
   PressedForward: { port: Schema.Number, forwarded: Schema.Boolean },
@@ -142,52 +145,71 @@ class StopServer extends Command.Service<StopServer>()("t3/thread/details/StopSe
   );
 }
 
+/** The servers this thread's terminals and agent started; the last list while the stream is down. */
+const serversOf = (
+  result: AsyncResult.AsyncResult<
+    ReadonlyArray<DiscoveredLocalServer>,
+    PreviewApi.PreviewRequestError
+  >,
+  threadId: ThreadId,
+) =>
+  Option.getOrElse(AsyncResult.value(result), () => []).filter(
+    (server) => server.terminal?.threadId === threadId || server.agent?.threadId === threadId,
+  );
+
+/** Ports forward when the desktop can reach the environment and its policy allows tunnels. */
+const forwardableOf = (
+  model: { readonly forwardsPorts: boolean },
+  config: AsyncResult.AsyncResult<ServerConfigSchema, never>,
+) =>
+  model.forwardsPorts &&
+  Option.exists(AsyncResult.value(config), (value) => allowsPreviewTunnel(value));
+
 /** Hidden while none run, as apps/web's. */
 export const ServersSection = Html.component({
   name: "ThreadDetailsServers",
-  props: Schema.Struct({ threadId: ThreadId }),
+  props: Schema.Struct({ threadId: ThreadId, environmentId: EnvironmentId }),
   model: Schema.Struct({
-    servers: Schema.Array(DiscoveredLocalServer),
-    canStop: Schema.Boolean,
     stopping: Schema.NullOr(Schema.String),
     visibleCount: Schema.Number,
     /** The desktop forwards this remote environment's ports to this machine. */
-    forwardable: Schema.Boolean,
+    forwardsPorts: Schema.Boolean,
     forwards: Schema.Array(DesktopPortForwardSchema),
     forwarding: Schema.NullOr(Schema.Number),
   }),
   message: ServersSectionMessage,
   events: ServersSectionEvents,
   reads: { i18n: { owner: I18n, optional: true } },
+  queries: {
+    servers: {
+      query: LivePreviewServers,
+      args: ({ props }) => ({ environmentId: props.environmentId }),
+      restore: false,
+    },
+    config: {
+      query: LiveServerConfig,
+      args: ({ props }) => ({ environmentId: props.environmentId }),
+      restore: false,
+    },
+  },
 })
   .make({
     init: () => ({
-      servers: [],
-      canStop: false,
       stopping: null,
       visibleCount: SERVER_PAGE_COUNT,
-      forwardable: false,
+      forwardsPorts: false,
       forwards: [],
       forwarding: null,
     }),
     update: {
-      ReceivedServers: ($, { servers }) =>
-        $.evolve({
-          servers: servers.filter(
-            (server) =>
-              server.terminal?.threadId === $.props.threadId ||
-              server.agent?.threadId === $.props.threadId,
-          ),
-        }),
-      ReceivedCanStop: ($, { canStop }) => $.evolve({ canStop }),
-      ReceivedForwardable: ($, { forwardable }) => $.evolve({ forwardable }),
+      ReceivedForwardsPorts: ($, { forwardsPorts }) => $.evolve({ forwardsPorts }),
       ReceivedForwards: ($, { forwards }) => $.evolve({ forwards }),
       // Like links: modified clicks go to the system browser, which reaches another
       // environment's localhost only through a forward.
       PressedServer: ($, { url, port, external }) =>
         !external
           ? $.run(OpenServer.make({ threadId: $.props.threadId, url }))
-          : $.model.forwardable
+          : forwardableOf($.model, $.queries.config)
             ? $.evolve({ forwarding: port }).run(
                 ToggleForward.make({ port, forwarded: false, openUrl: url }),
               )
@@ -220,7 +242,7 @@ export const ServersSection = Html.component({
           ? $
           : $.evolve({ stopping: `${pid}:${port}` }).run(StopServer.make({ pid, port })),
       PressedMore: ($) => {
-        const hidden = $.model.servers.length - $.model.visibleCount;
+        const hidden = serversOf($.queries.servers, $.props.threadId).length - $.model.visibleCount;
         return $.evolve({
           visibleCount: hidden > 0 ? $.model.visibleCount + SERVER_PAGE_COUNT : SERVER_PAGE_COUNT,
         });
@@ -233,17 +255,6 @@ export const ServersSection = Html.component({
     },
     subscriptions: ({ props }) => [
       Subscription.make(
-        `servers-${props.threadId}`,
-        Stream.unwrap(
-          Effect.map(PreviewApi.PreviewApi, (preview) =>
-            preview.discoveredServers.pipe(
-              Stream.map((servers) => ServersSectionMessage.ReceivedServers({ servers })),
-              Stream.catch(() => Stream.empty),
-            ),
-          ),
-        ),
-      ),
-      Subscription.make(
         "servers-forwards",
         Stream.unwrap(
           Effect.map(PortForwards.PortForwards, (portForwards) =>
@@ -254,44 +265,28 @@ export const ServersSection = Html.component({
         ),
       ),
       Subscription.make(
-        "servers-forwardable",
-        Stream.unwrap(
-          Effect.gen(function* () {
-            const preview = yield* PreviewApi.PreviewApi;
-            const portForwards = yield* PortForwards.PortForwards;
-            const server = yield* ServerConfig.ServerConfig;
-            if (!(yield* portForwards.forwardable(yield* preview.environmentId))) {
-              return Stream.succeed(
-                ServersSectionMessage.ReceivedForwardable({ forwardable: false }),
-              );
-            }
-            return server.config.pipe(
-              ServerConfig.selectConfig(["settings", "managedPolicy"], (config) =>
-                ServersSectionMessage.ReceivedForwardable({
-                  forwardable: allowsPreviewTunnel(config),
-                }),
-              ),
-            );
-          }),
-        ).pipe(Stream.catch(() => Stream.empty)),
-      ),
-      Subscription.make(
-        "servers-can-stop",
-        Stream.unwrap(
-          Effect.map(ServerConfig.ServerConfig, (server) =>
-            server.config.pipe(
-              ServerConfig.selectConfig(["environment"], (config) =>
-                ServersSectionMessage.ReceivedCanStop({
-                  canStop: config.environment.capabilities.localServerStop === true,
-                }),
-              ),
+        `servers-forwardable:${props.environmentId}`,
+        Stream.fromEffect(
+          Effect.flatMap(PortForwards.PortForwards, (portForwards) =>
+            portForwards.forwardable(props.environmentId),
+          ).pipe(
+            Effect.map((forwardsPorts) =>
+              ServersSectionMessage.ReceivedForwardsPorts({ forwardsPorts }),
             ),
           ),
         ),
       ),
     ],
-    view: (h, model) => {
-      if (model.servers.length === 0) return h.div.class("hidden");
+    view: (h, state) => {
+      const servers = serversOf(h.queries.servers, h.props.threadId);
+      if (servers.length === 0) return h.div.class("hidden");
+      const config = Option.getOrNull(AsyncResult.value(h.queries.config));
+      const model = {
+        ...state,
+        servers,
+        canStop: config?.environment.capabilities.localServerStop === true,
+        forwardable: forwardableOf(state, h.queries.config),
+      };
       const m = messagesFor(h.reads.i18n?.locale);
       const external = isMacPlatform(navigator.platform) ? "⌘-click" : "Ctrl-click";
       const hidden = Math.max(0, model.servers.length - model.visibleCount);
