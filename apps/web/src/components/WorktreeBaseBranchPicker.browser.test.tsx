@@ -1,10 +1,27 @@
 import { EnvironmentId, type VcsRef } from "@t3tools/contracts";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 const mocks = vi.hoisted(() => ({
   resolvedQueries: new Set<string>(),
   fetchingNextPage: false,
+  refreshLocalStatus: vi.fn(),
+}));
+const statusAtom = Atom.make<AsyncResult.AsyncResult<unknown, never>>(
+  AsyncResult.initial(true),
+).pipe(Atom.keepAlive);
+
+vi.mock("../state/vcs", async (original) => {
+  const actual = await original<typeof import("../state/vcs")>();
+  return {
+    ...actual,
+    vcsEnvironment: { ...actual.vcsEnvironment, status: () => statusAtom },
+  };
+});
+
+vi.mock(import("../state/use-atom-command"), () => ({
+  useAtomCommand: () => mocks.refreshLocalStatus,
 }));
 
 const REFS: VcsRef[] = ["develop", "main", "origin/main", "origin/feature/main-nav"].map(
@@ -44,11 +61,14 @@ vi.mock(import("../state/queries"), async (original) => ({
 
 import "~/index.css";
 import { render } from "../../test/render";
+import { appAtomRegistry, AppAtomRegistryProvider } from "../rpc/atomRegistry";
 import { WorktreeBaseBranchPicker } from "./WorktreeBaseBranchPicker";
 
 function setup() {
   mocks.resolvedQueries = new Set([""]);
   mocks.fetchingNextPage = false;
+  mocks.refreshLocalStatus.mockReset();
+  appAtomRegistry.set(statusAtom, AsyncResult.initial(true));
 }
 
 function renderPicker() {
@@ -199,5 +219,30 @@ describe("WorktreeBaseBranchPicker", () => {
     expect(document.getElementById("base-ref")?.getAttribute("aria-expanded")).toBe("false");
     await userEvent.click(screen.getByRole("combobox"));
     await expect.element(page.getByPlaceholder("Search refs...")).toHaveValue("");
+  });
+
+  it("reconciles refs only after the open menu's status stream has its first snapshot", async () => {
+    setup();
+    await using screen = await render(
+      <AppAtomRegistryProvider>
+        <WorktreeBaseBranchPicker
+          environmentId={EnvironmentId.make("primary")}
+          cwd="/repo"
+          value=""
+          onValueChange={() => {}}
+          startFromOrigin={false}
+          onStartFromOriginChange={() => {}}
+        />
+      </AppAtomRegistryProvider>,
+    );
+    await userEvent.click(screen.getByRole("combobox"));
+    await expect.element(page.getByPlaceholder("Search refs...")).toBeInTheDocument();
+    expect(mocks.refreshLocalStatus).not.toHaveBeenCalled();
+
+    appAtomRegistry.set(statusAtom, AsyncResult.success({}));
+
+    await expect
+      .poll(() => mocks.refreshLocalStatus.mock.calls)
+      .toEqual([[{ environmentId: "primary", input: { cwd: "/repo" } }]]);
   });
 });
