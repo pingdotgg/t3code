@@ -325,7 +325,7 @@ describe("quiz cards", () => {
         answeredCard: true,
         visibleSinceAnswer: true,
       }),
-    ).toBeDefined();
+    ).toMatch(/already gave your verdict on their answer, don't repeat it/u);
     expect(cardReplyProblem({ reply: "Short.", shownBefore: 0 })).toBeDefined();
   });
   it("refuses a reply that points back when nothing was taught visibly this turn", () => {
@@ -593,11 +593,24 @@ describe("quiz cards", () => {
   });
   it("requires and accepts a worked number answer after I don't know", () => {
     const unknownNumber = { answer: 20.09, tolerance: 0 };
-    expect(
-      cardReplyProblem({
+    for (const visibleSinceAnswer of [false, true]) {
+      const problem = cardReplyProblem({
         reply: "The ratio is about 20.",
         shownBefore: 0,
         unknownNumber,
+        visibleSinceAnswer,
+      });
+      expect(problem).toMatch(/own answer/u);
+      if (visibleSinceAnswer) expect(problem).not.toContain("or verdict");
+    }
+    // Once text is visible the card's verdict is dropped, so it can't carry the worked answer.
+    expect(
+      cardReplyProblem({
+        reply: "Try another.",
+        shownBefore: 0,
+        unknownNumber,
+        visibleSinceAnswer: true,
+        verdict: "60.27 / 3 = 20.09",
       }),
     ).toMatch(/own answer/u);
     expect(

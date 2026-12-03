@@ -36,14 +36,14 @@ export function cardReplyProblem(input: {
   }
   if (input.unknownNumber !== undefined) {
     const numbers =
-      `${input.reply}\n${input.verdict ?? ""}\n${input.shownText ?? ""}`
+      `${input.reply}\n${input.visibleSinceAnswer ? "" : (input.verdict ?? "")}\n${input.shownText ?? ""}`
         .replace(/[−–]/gu, "-")
         .replace(/(?<=\d)(?:,|\{,\})(?=\d{3}\b)/gu, "")
         .match(/-?(?:\d+(?:\.\d*)?|\.\d+)/gu)
         ?.map(Number) ?? [];
     const tolerance = Math.max(input.unknownNumber.tolerance, 1e-9);
     if (!numbers.some((number) => Math.abs(number - input.unknownNumber!.answer) <= tolerance)) {
-      return "After \"I don't know\", work that card's own answer out step by step in visible text or verdict first, ending with its result as a plain decimal (like 1500 or 0.94), before showing a new card.";
+      return `After "I don't know", work that card's own answer out step by step in visible text${input.visibleSinceAnswer ? "" : " or verdict"} first, ending with its result as a plain decimal (like 1500 or 0.94), before showing a new card.`;
     }
   }
   if (input.purpose === undefined && input.shownBefore === 0 && POINTS_BACK.test(input.reply))
@@ -82,7 +82,7 @@ export function cardReplyProblem(input: {
       return "This number card's reply restates a formula the learner has already seen, so the card is plug-in arithmetic. Leave the formula where you taught it, ask a case that needs a step it doesn't give (combine it with an earlier idea, or run it backwards), and give only the new case's facts in reply.";
   }
   if (input.shownBefore + input.reply.trim().length >= MIN_CARD_REPLY_CHARS) return undefined;
-  return "The learner sees only real message text and this reply; thinking, plans, and anything you wrote while thinking are summarized away and never shown. Give any verdict as visible text before the card. Then teach the idea this card tests, why it holds and the facts it needs, in visible text or in reply, and call the card again on a case that needs a step your teaching doesn't do. If this card is the opening check or an explain-back request, set purpose instead.";
+  return `The learner sees only real message text and this reply; thinking, plans, and anything you wrote while thinking are summarized away and never shown. ${input.visibleSinceAnswer ? "If your text above already gave your verdict on their answer, don't repeat it; if not, give it as visible text before the card." : "Give any verdict as visible text before the card."} Then teach the idea this card tests, why it holds and the facts it needs, in visible text or in reply, and call the card again on a case that needs a step your teaching doesn't do. If this card is the opening check or an explain-back request, set purpose instead.`;
 }
 
 // Subscripts and commands dropped, to tell a rule ($f = \mu F_N$) from a value ($R_1 = 10$).
