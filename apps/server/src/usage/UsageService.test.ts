@@ -3268,8 +3268,6 @@ describe("UsageService", () => {
         coveredSince: { [sourceKey]: Date.parse("2026-07-01T00:00:00Z") },
       });
 
-      // The ticker runs once per event-loop turn the scan gives up; count the records the
-      // aggregator takes between two of its runs.
       let turns = 0;
       let seenTurn = 0;
       let sinceTurn = 0;

@@ -93,8 +93,6 @@ const STALE_TEMP_DIRECTORY_MS = 60 * 60 * 1000;
 
 const TRANSCRIPT_READ_CONCURRENCY = 4;
 
-// A summary visits every saved record, millions on a long-lived host. It gives the event loop a
-// turn after about this many records or files, so other requests are served between slices.
 const SCAN_SLICE = 4096;
 
 const transcriptReaders = BUILT_IN_USAGE_DRIVERS.flatMap((driver) =>
@@ -236,8 +234,6 @@ export const make = Effect.gen(function* () {
     const relative = path.relative(dir, filePath);
     return relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative);
   };
-  // True when a directory's saved files are exactly its walked files, in walk order. One pass
-  // over the cache says so, where ordering them would map the whole cache.
   const savedInWalkOrder = (
     provider: UsageProviderKind,
     walked: readonly string[],
@@ -698,7 +694,6 @@ export const make = Effect.gen(function* () {
       cached.mtimeMs === mtimeMs &&
       cached.provider === provider
     ) {
-      // Tens of thousands of unchanged files are answered here without an async step.
       if (++hitsSinceTurn >= SCAN_SLICE) {
         hitsSinceTurn = 0;
         yield* Effect.yieldNow;
@@ -1069,15 +1064,14 @@ export const make = Effect.gen(function* () {
         return within;
       };
     };
-    // The passes below yield, so they read a snapshot another scan cannot reorder under them.
-    const cachedFiles = [...fileCache];
+    const fileCacheSnapshot = [...fileCache];
     const filesByDir: Array<Array<NonNullable<ScannedDir["files"]>[number]>> = [];
     let expectedRecords = 0;
     for (const { provider, dir, files } of scannedDirs) {
       const retainedFiles = [...(files ?? [])];
       const livePaths = new Set(retainedFiles.map((file) => file.path));
       const isRetained = withinDir(dir);
-      for (const [filePath, entry] of cachedFiles) {
+      for (const [filePath, entry] of fileCacheSnapshot) {
         if (sliceDone(1)) yield* nextTurn;
         if (
           entry.provider !== provider ||

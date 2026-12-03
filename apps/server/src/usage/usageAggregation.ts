@@ -75,7 +75,6 @@ export interface AggregateOptions {
   readonly resolution?: UsageResolution;
   readonly sinceTimeMs?: number;
   readonly untilTimeMs?: number;
-  /** Sizes the first-copy table up front, so a large scan never pays for growing it. */
   readonly expectedRecords?: number;
 }
 
@@ -244,12 +243,6 @@ export function keyFingerprint(key: string): number {
   return hash;
 }
 
-/**
- * First copy of each dedupe key, in first-seen order. A scan holds millions of keys, and a Map
- * of them cost most of a warm scan and stalled the event loop for ~150 ms each time it doubled.
- * Open addressing over 32-bit fingerprints in typed arrays costs a fraction of that, and a
- * matching fingerprint still compares the whole key, so a collision never merges two keys.
- */
 class FirstCopies {
   readonly records: UsageRecord[] = [];
   readonly buckets: Array<MutableBucket | null> = [];
@@ -263,28 +256,25 @@ class FirstCopies {
     this.#slots = new Int32Array(2 ** (bits + 1));
   }
 
-  /** The index of the first copy of `key`, or -1. */
-  indexOf(key: string): number {
+  claim(key: string, record: UsageRecord): number {
+    if ((this.records.length + 1) * 2 > 2 ** this.#bits) this.#grow();
     const fingerprint = keyFingerprint(key);
     const slots = this.#slots;
     const mask = 2 ** this.#bits - 1;
     let at = Math.imul(fingerprint, 0x9e3779b1) >>> (32 - this.#bits);
     for (;;) {
       const owner = slots[2 * at + 1]!;
-      if (owner === 0) return -1;
+      if (owner === 0) break;
       if (slots[2 * at] === fingerprint && this.records[owner - 1]!.dedupeKey === key) {
         return owner - 1;
       }
       at = (at + 1) & mask;
     }
-  }
-
-  /** Callers check `indexOf` first, so the key is absent. */
-  append(key: string, record: UsageRecord, bucket: MutableBucket | null): void {
-    if ((this.records.length + 1) * 2 > 2 ** this.#bits) this.#grow();
-    this.#place(keyFingerprint(key), this.records.length + 1);
+    slots[2 * at] = fingerprint;
+    slots[2 * at + 1] = this.records.length + 1;
     this.records.push(record);
-    this.buckets.push(bucket);
+    this.buckets.push(null);
+    return -1;
   }
 
   #place(fingerprint: number, owner: number): void {
@@ -347,22 +337,20 @@ export class UsageAggregator {
     const record = this.#mapModel(input);
     const key = record.dedupeKey;
     const copies = this.#firstCopies;
-    if (key !== null) {
-      const held = copies.indexOf(key);
-      if (held !== -1) {
-        this.#duplicatesDropped += 1;
-        if (copies.buckets[held] !== null) {
-          copies.records[held] =
-            record.provider === "grok"
-              ? smallestGrokCopy(copies.records[held]!, record)
-              : mergeUsageCopies(copies.records[held]!, record);
-        }
-        return false;
+    const held = key === null ? -1 : copies.claim(key, record);
+    if (held !== -1) {
+      this.#duplicatesDropped += 1;
+      if (copies.buckets[held] !== null) {
+        copies.records[held] =
+          record.provider === "grok"
+            ? smallestGrokCopy(copies.records[held]!, record)
+            : mergeUsageCopies(copies.records[held]!, record);
       }
+      return false;
     }
 
     const bucket = this.#placeInWindow(record, sourcePath ?? "");
-    if (key !== null) copies.append(key, record, bucket);
+    if (key !== null) copies.buckets[copies.records.length - 1] = bucket;
     if (bucket === null) {
       this.#outOfWindow += 1;
       return false;
