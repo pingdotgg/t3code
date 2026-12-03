@@ -5,6 +5,7 @@ import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   type ChatAttachment,
 } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -832,16 +833,20 @@ it.layer(NodeServices.layer)("waitForAntigravityProfileMcpServers", (it) => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const profile = yield* writeProfile({ hub: spawnedAt - 1_000 });
+      const checked = yield* Deferred.make<void>();
       const fiber = yield* Effect.forkChild(
-        waitForAntigravityProfileMcpServers(profile, spawnedAt),
+        waitForAntigravityProfileMcpServers(profile, spawnedAt).pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            stat: (file) =>
+              fs.stat(file).pipe(Effect.ensuring(Deferred.succeed(checked, undefined))),
+          }),
+        ),
       );
-      // Real stats run between clock steps, so a wrongly ready server would have returned.
-      for (let step = 0; step < 10; step++) {
-        yield* fs.stat(profile);
-        yield* TestClock.adjust("100 millis");
-      }
+      yield* Deferred.await(checked);
+      yield* Effect.yieldNow;
       expect(fiber.pollUnsafe()).toBeUndefined();
-      yield* TestClock.adjust("4 seconds");
+      yield* TestClock.adjust("5 seconds");
       yield* Fiber.join(fiber);
     }),
   );
