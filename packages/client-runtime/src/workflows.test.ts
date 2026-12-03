@@ -576,29 +576,36 @@ describe("readWorkflowQuestion", () => {
     });
   });
 
-  it("reads what each choice does, which need a reason, and the links that open on the web", () => {
-    expect(
-      readWorkflowQuestion(
-        question("r", {
-          title: "Build this?",
-          choices: ["Yes", "No"],
-          choiceDetails: [{ value: "No", description: "It is closed", requireReason: true }],
-          links: [
-            { label: "The request", url: "https://example.com/1" },
-            { label: "Script", url: "javascript:alert(1)" },
-            { label: " ", url: "https://example.com/2" },
-          ],
-        }),
-      ),
-    ).toEqual({
-      title: "Build this?",
-      choices: [
-        { value: "Yes", description: null, requireReason: false },
-        { value: "No", description: "It is closed", requireReason: true },
-      ],
-      body: null,
-      links: [{ label: "The request", url: "https://example.com/1" }],
-    });
+  it("reads what each choice does, which need a reason, and the links that open on the web even where URL.parse is missing", () => {
+    const parse = URL.parse;
+    Reflect.deleteProperty(URL, "parse");
+    try {
+      expect(
+        readWorkflowQuestion(
+          question("r", {
+            title: "Build this?",
+            choices: ["Yes", "No"],
+            choiceDetails: [{ value: "No", description: "It is closed", requireReason: true }],
+            links: [
+              { label: "The request", url: "https://example.com/1" },
+              { label: "Script", url: "javascript:alert(1)" },
+              { label: "Broken", url: "not a url" },
+              { label: " ", url: "https://example.com/2" },
+            ],
+          }),
+        ),
+      ).toEqual({
+        title: "Build this?",
+        choices: [
+          { value: "Yes", description: null, requireReason: false },
+          { value: "No", description: "It is closed", requireReason: true },
+        ],
+        body: null,
+        links: [{ label: "The request", url: "https://example.com/1" }],
+      });
+    } finally {
+      URL.parse = parse;
+    }
   });
 });
 
@@ -686,18 +693,25 @@ describe("workflow references", () => {
     expect(workflowReferenceIssue(machine)).toBeNull();
   });
 
-  it("opens a thread subject as its thread, and names a web address by its host", () => {
+  it("opens a thread subject as its thread, and names a web address by its host even where URL.canParse is missing", () => {
     expect(
       workflowReferenceThreadId(
         reference({ kind: "thread", key: "t1", address: { threadId: "t1" } }),
       ),
     ).toBe("t1");
     expect(workflowReferenceThreadId(issue("412"))).toBeNull();
-    expect(
-      workflowReferenceLabel(
-        reference({ kind: "url", key: "u", url: "https://status.example.com/incidents/9" }),
-      ),
-    ).toBe("status.example.com");
+    const canParse = URL.canParse;
+    Reflect.deleteProperty(URL, "canParse");
+    try {
+      expect(
+        workflowReferenceLabel(
+          reference({ kind: "url", key: "u", url: "https://status.example.com/incidents/9" }),
+        ),
+      ).toBe("status.example.com");
+      expect(workflowReferenceLabel(reference({ kind: "url", url: "not a url" }))).toBe("url");
+    } finally {
+      URL.canParse = canParse;
+    }
   });
 
   it("gives a step the things it touched", () => {
@@ -729,12 +743,44 @@ describe("workflowOneLine", () => {
     expect(workflowOneLine("- See [the issue](https://x.test/2) first")).toBe(
       "See the issue first",
     );
+    expect(workflowOneLine("See [the issue](https://example.com/file(test)). Fixed.")).toBe(
+      "See the issue.",
+    );
+    expect(
+      workflowOneLine(
+        'Check [docs](<https://example.com/a(b)>) and [fn](https://example.com/foo(bar(1)) "title"). Next.',
+      ),
+    ).toBe("Check docs and fn.");
     expect(workflowOneLine("_italic_ __bold__ *italic* **bold** (_nested_) **yes**_now_.")).toBe(
       "italic bold italic bold (nested) yesnow.",
     );
     expect(workflowOneLine("Fixed **`foo_bar`** and _see `x`_ now.")).toBe(
       "Fixed foo_bar and see x now.",
     );
+    expect(workflowOneLine("#4512 is merged.\nTests pass.")).toBe("#4512 is merged.");
+    expect(workflowOneLine("> ## Summary\n\nAll good.")).toBe("All good.");
+    expect(workflowOneLine("####### Seven hashes.\nok.")).toBe("####### Seven hashes.");
+  });
+
+  it("keeps glob asterisks literal and still strips emphasis", () => {
+    for (const [text, line] of [
+      [
+        "Updated src/**/*.ts and src/*/test/*.ts files.",
+        "Updated src/**/*.ts and src/*/test/*.ts files.",
+      ],
+      ["Lint **/*.ts and **/*.tsx now.", "Lint **/*.ts and **/*.tsx now."],
+      ["Match *.ts,*.tsx and *this*.", "Match *.ts,*.tsx and this."],
+      ["Updated *.ts and *important* files.", "Updated *.ts and important files."],
+      ["Renamed a*.ts and src\\*.{ts,tsx} here.", "Renamed a*.ts and src\\*.{ts,tsx} here."],
+      ["*Moved src/*.ts files* today.", "Moved src/*.ts files today."],
+      ["The build is un*break*able and foo*bar* too.", "The build is unbreakable and foobar too."],
+      ["Passed **12**/12 tests in **README**.md.", "Passed 12/12 tests in README.md."],
+      ["***important*** and **.env** changed.", "important and .env changed."],
+      ["已修复**登录问题**。", "已修复登录问题。"],
+      ["Passed **3** of **4** and *a* *b* here.", "Passed 3 of 4 and a b here."],
+    ]) {
+      expect(workflowOneLine(text!)).toBe(line);
+    }
   });
 
   it("keeps underscores inside identifiers, paths and code", () => {
@@ -743,6 +789,64 @@ describe("workflowOneLine", () => {
     );
     expect(workflowOneLine("Run `__init__`, ``*glob*`` and `[api](url)` now.")).toBe(
       "Run __init__, *glob* and [api](url) now.",
+    );
+  });
+
+  it.each([
+    ["See [A [B [C]]](one) and [D [E]](two). Next.", "See A [B [C]] and D [E]."],
+    ["See [A [`x]`]](one).", "See A [x]]."],
+    [String.raw`See [Review \[draft\] \\ notes](one).`, String.raw`See Review [draft] \ notes.`],
+    ["See [Review ![draft](draft.png) notes](one).", "See Review draft notes."],
+    [String.raw`See [Review \![draft]](one).`, "See Review ![draft]."],
+    ["See ![Review [draft](one)](badge).", "See Review draft."],
+    ["See [before ![foo [bar](one)](badge) after](outer).", "See [before foo bar after](outer)."],
+  ])("keeps balanced brackets in the label of %s", (input, expected) => {
+    expect(workflowOneLine(input)).toBe(expected);
+  });
+
+  it("skips fenced code blocks to read the prose sentence after them", () => {
+    expect(workflowOneLine('```json\n{"ok": true}\n```\nAll good. Next.')).toBe("All good.");
+    expect(workflowOneLine("~~~\nconst x = 1;\n~~~\nDone.")).toBe("Done.");
+    expect(workflowOneLine("> ```sh\n> printf sample\n> ```\n\nBuild passed.")).toBe(
+      "Build passed.",
+    );
+    expect(
+      workflowOneLine("> > ~~~sh\n> > > ~~~\n> > printf sample\n> > ~~~\n\nBuild passed."),
+    ).toBe("Build passed.");
+    expect(workflowOneLine("> ```sh\n> printf sample\n\nBuild passed.")).toBe("Build passed.");
+    expect(workflowOneLine("> ```sh\n> printf sample\n> ```\n>\n>     code\n> Build passed.")).toBe(
+      "Build passed.",
+    );
+    expect(workflowOneLine("> ```sh\n> printf sample\n> ```\n>Build passed.")).toBe(
+      "Build passed.",
+    );
+    expect(workflowOneLine("> #123 is fixed.\nTests pass.")).toBe("#123 is fixed.");
+    expect(workflowOneLine("> |x| is the absolute value of x.\nFallback.")).toBe(
+      "|x| is the absolute value of x.",
+    );
+    expect(workflowOneLine("````md\n```ts\nconst x = 1;\n```\n````\nDone.")).toBe("Done.");
+    expect(workflowOneLine("```ts\nconst a = 1;\nStill inside an unclosed fence.")).toBe("");
+    expect(workflowOneLine("```foo``` is an inline code span. Next.")).toBe(
+      "foo is an inline code span.",
+    );
+    expect(workflowOneLine("## Report\n\n    ```\n\nDeployment succeeded.")).toBe(
+      "Deployment succeeded.",
+    );
+    expect(workflowOneLine("````\ncode\n    ````\nmore\n````\nDeployment succeeded.")).toBe(
+      "Deployment succeeded.",
+    );
+    expect(workflowOneLine("   ```ts\r\ncode\r\n   ``` \t\r\n   Deployment succeeded.")).toBe(
+      "Deployment succeeded.",
+    );
+    expect(workflowOneLine("## Summary\n\n    - Nested bullet item.")).toBe("Nested bullet item.");
+  });
+
+  it.each(["\n", "\r\n", "\r"])("skips a heading before prose with %j line endings", (eol) => {
+    expect(workflowOneLine(`## Report${eol}${eol}Deployment succeeded.`)).toBe(
+      "Deployment succeeded.",
+    );
+    expect(workflowOneLine(`\`\`\`ts${eol}code${eol}\`\`\`${eol}Build passed.`)).toBe(
+      "Build passed.",
     );
   });
 });

@@ -14,6 +14,7 @@ import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "./fileLinks.ts";
 import {
   classifyMarkdownImageSource,
   isMarkdownFileLinkLabel,
+  encodeMarkdownLinkBoundaryWhitespace,
   extractMarkdownLinkHrefs,
   extractInlineCodeSpans,
   inlineCodeFilePathCandidate,
@@ -104,8 +105,8 @@ function markdownThreadFindText(
     : processor;
   const tree = renderer.runSync(renderer.parse(markdown), markdown);
   const paths = [
-    ...extractMarkdownLinkHrefs(renderCodexInlineDirectivesAsMarkdown(markdown)).map(
-      decodeMarkdownLinkEscapes,
+    ...extractMarkdownLinkHrefs(renderCodexInlineDirectivesAsMarkdown(markdown)).map((href) =>
+      encodeMarkdownLinkBoundaryWhitespace(decodeMarkdownLinkEscapes(href), true),
     ),
     ...extractInlineCodeSpans(markdown).flatMap((span) => inlineCodeFilePathCandidate(span) ?? []),
   ].flatMap((href) => {
@@ -119,7 +120,9 @@ function markdownThreadFindText(
     if (text.trim()) segments.push(text);
     text = "";
   };
-  const visit = (node: TextTree, inPre = false, inlineSkills = false) => {
+  const labelText = (node: TextTree): string =>
+    node.value ?? (node.children ?? []).map(labelText).join("");
+  const visit = (node: TextTree, inPre = false, inlineSkills = false, inAnchor = false) => {
     const href = node.properties?.href ?? node.properties?.src;
     if (userMessage && typeof href === "string" && parseComposerContextHref(href)) {
       flush();
@@ -153,16 +156,13 @@ function markdownThreadFindText(
       } else if (
         node.tagName === "code" &&
         !inPre &&
-        node.properties?.dataInlineCode !== undefined
+        !inAnchor &&
+        (!userMessage || node.properties?.dataInlineCode !== undefined)
       ) {
-        candidate = inlineCodeFilePathCandidate(
-          (node.children ?? []).map((child) => child.value ?? "").join(""),
-        );
+        candidate = inlineCodeFilePathCandidate(labelText(node));
       }
       const resolved = candidate ? resolveMarkdownFileLink(candidate, cwd) : null;
       if (candidate && resolved) {
-        const labelText = (node: TextTree): string =>
-          node.value ?? (node.children ?? []).map(labelText).join("");
         const label = labelText(node);
         if (node.tagName === "a" && !isMarkdownFileLinkLabel(label, candidate)) text += `${label} `;
         text += fileLinkLabel(resolved.position, parentSuffixes);
@@ -191,14 +191,14 @@ function markdownThreadFindText(
         }
         value = rendered + value.slice(cursor);
       }
-      text += inPre ? value : value.replace(/\r?\n/g, " ");
+      text += inPre ? value : value.replace(/\r\n|\r|\n/g, " ");
     }
     const renderSkills =
       node.tagName === "code" || node.tagName === "a"
         ? false
         : inlineSkills || node.tagName === "p" || node.tagName === "li";
     for (const child of node.children ?? [])
-      visit(child, inPre || node.tagName === "pre", renderSkills);
+      visit(child, inPre || node.tagName === "pre", renderSkills, inAnchor || node.tagName === "a");
     if (block) flush();
   };
   visit(tree);
@@ -231,7 +231,9 @@ export function searchableMessageSegments(
     return markdownThreadFindText(text, { userMessage: true, cwd, skills, theme });
   }
   if (message.role !== "assistant") return null;
-  return markdownThreadFindText(message.text || (message.streaming ? "" : "(empty response)"), {
+  const text =
+    !message.streaming && message.text.trim().length === 0 ? "(empty response)" : message.text;
+  return markdownThreadFindText(text, {
     cwd,
     skills,
     lineBreaks: shouldPreserveAssistantLineBreaks(message.text),

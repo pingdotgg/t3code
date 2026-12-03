@@ -627,6 +627,25 @@ describe("resolveChatShortcutCommand", () => {
 });
 
 describe("resolveShortcutCommand", () => {
+  it.each(["shift+İ", "shift+'"])("keeps %s ahead of the dotted-I fallback", (key) => {
+    const input = event({ key: "İ", code: "Quote", shiftKey: true });
+    const competing = { key, command: "rightPanel.toggle" } as const;
+    const fallback = { key: "shift+i", command: "sidebar.toggle" } as const;
+    const options = { platform: "Linux" };
+    assert.strictEqual(
+      resolveShortcutCommand(
+        input,
+        compileResolvedKeybindingsConfig([competing, fallback]),
+        options,
+      ),
+      "rightPanel.toggle",
+    );
+    assert.strictEqual(
+      resolveShortcutCommand(input, compileResolvedKeybindingsConfig([fallback]), options),
+      "sidebar.toggle",
+    );
+  });
+
   it.each(["constructor", "!constructor"])(
     "treats inherited object properties in when-condition %s as unset",
     (when) => {
@@ -657,6 +676,20 @@ describe("resolveShortcutCommand", () => {
         context: { terminalFocus: false },
       }),
       "rightPanel.close",
+    );
+  });
+
+  it("maximizes the right panel with mod+alt+e by default", () => {
+    // macOS reports Option+E as the dead key "´", so the physical key decides.
+    const mac = event({ key: "´", code: "KeyE", metaKey: true, altKey: true });
+    const linux = event({ key: "e", code: "KeyE", ctrlKey: true, altKey: true });
+    assert.strictEqual(
+      resolveShortcutCommand(mac, DEFAULT_RESOLVED_KEYBINDINGS, { platform: "MacIntel" }),
+      "rightPanel.toggleMaximized",
+    );
+    assert.strictEqual(
+      resolveShortcutCommand(linux, DEFAULT_RESOLVED_KEYBINDINGS, { platform: "Linux" }),
+      "rightPanel.toggleMaximized",
     );
   });
 

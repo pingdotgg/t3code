@@ -16,7 +16,7 @@ export function viewedOverlay(
   presses: Readonly<Record<string, ViewedPress>>,
   reads: number,
 ): Record<string, boolean> {
-  const overlay: Record<string, boolean> = {};
+  const overlay: Record<string, boolean> = Object.create(null);
   for (const [path, press] of Object.entries(presses))
     if (press.awaitingReadAfter === undefined || press.awaitingReadAfter === reads)
       overlay[path] = press.viewed;
