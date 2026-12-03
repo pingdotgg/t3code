@@ -5,6 +5,7 @@ import { DispatchVerifyCard } from "./DispatchVerifyCard";
 import { GittyConflictCard } from "./GittyConflictCard";
 import { GittyPushCard } from "./GittyPushCard";
 import { Iter8RoundCard } from "./Iter8RoundCard";
+import { JarvisProposalCard } from "./jarvis/JarvisProposalCard";
 import { LivecheckProgressCard } from "./LivecheckProgressCard";
 import { LivecheckResultCard } from "./LivecheckResultCard";
 
@@ -17,4 +18,5 @@ export const cardRenderers: PluginCardRendererMap = {
   "iter8.round": Iter8RoundCard,
   "gitty.push": GittyPushCard,
   "gitty.conflict": GittyConflictCard,
+  "jarvis.proposal": JarvisProposalCard,
 };

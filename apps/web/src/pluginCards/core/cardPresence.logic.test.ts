@@ -2,6 +2,7 @@ import {
   ThreadId,
   type DispatchDecisionCardData,
   type DispatchRunProgressCardData,
+  type JarvisCardState,
   type PluginCard,
   type PluginCardAction,
 } from "@t3tools/contracts";
@@ -174,6 +175,55 @@ const round: PluginCard = {
   data: { round: 1, page: "https://example.test", pagePath: null, notes: [] },
 };
 
+const jarvisProposal = (
+  state: JarvisCardState,
+  title = "Retry pipeline 4567 of group/app",
+): PluginCard => {
+  const id = "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
+  const threadId = ThreadId.make("thread-123");
+  const proposedAt = "2026-12-01T08:02:11.120Z";
+  const effectHash = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
+  return {
+    id: `jarvis.proposal:${id}`,
+    threadId,
+    kind: "jarvis.proposal",
+    placement: { type: "time", at: proposedAt },
+    updatedAt: proposedAt,
+    actions:
+      state === "proposed"
+        ? [
+            { id: `confirm:${effectHash}`, label: "Confirm", type: "command" },
+            { id: `cancel:${effectHash}`, label: "Cancel", type: "command" },
+          ]
+        : [],
+    data: {
+      card: {
+        id,
+        threadId,
+        kind: "retry-pipeline",
+        title,
+        source: "group/app!51",
+        ask: "Retry failed pipeline 4567 on feature-x of group/app (!51): https://gitlab.example.com/group/app/-/pipelines/4567",
+        context: null,
+        options: [],
+        effectText:
+          "glab api --hostname gitlab.example.com --method POST projects/group%2Fapp/pipelines/4567/retry",
+        effectHash,
+        state,
+        reason: "I'd retry it; the failure is the flaky job again.",
+        proposedAt,
+        decidedAt: null,
+        settledAt: null,
+        expiresAt: "2026-12-01T20:02:11.120Z",
+        outcome:
+          state === "proposed" || state === "executing"
+            ? null
+            : { status: state, detail: null, receiptUrl: null },
+      },
+    },
+  };
+};
+
 const approve: PluginCardAction = { id: "approve", label: "Approve", type: "command" };
 
 describe("cardPresence", () => {
@@ -213,6 +263,14 @@ describe("cardPresence", () => {
     ["a push whose pipeline passed", push("done", "passed"), "background"],
     ["a push still pushing", push("running", "running"), "background"],
     ["a review round", round, "background"],
+    ["a proposed Jarvis card", jarvisProposal("proposed"), "needs-you"],
+    ["an executing Jarvis card", jarvisProposal("executing"), "needs-you"],
+    ["a succeeded Jarvis card", jarvisProposal("succeeded"), "needs-you"],
+    ["a failed Jarvis card", jarvisProposal("failed"), "needs-you"],
+    ["an ambiguous Jarvis card", jarvisProposal("ambiguous"), "needs-you"],
+    ["a refused Jarvis card", jarvisProposal("refused"), "needs-you"],
+    ["a cancelled Jarvis card", jarvisProposal("cancelled"), "needs-you"],
+    ["a stale Jarvis card", jarvisProposal("stale"), "needs-you"],
   ] as const)("shows %s as %s", (_label, card, presence) => {
     expect(cardPresence(card, [card])).toBe(presence);
   });
@@ -323,6 +381,18 @@ describe("cardSummary", () => {
       null,
     ],
     ["a draft plan", plan([]), "⟦Plan⟧ · sidebar · ⟦No phases yet⟧", null],
+    [
+      "a proposed Jarvis card with a verbatim title",
+      jarvisProposal("proposed", "  Retry pipeline 8910 of group/app  "),
+      "  Retry pipeline 8910 of group/app  ",
+      null,
+    ],
+    [
+      "a settled Jarvis card",
+      jarvisProposal("succeeded"),
+      "Retry pipeline 4567 of group/app",
+      null,
+    ],
     [
       "a failed run",
       run("r1", { outcome: "failed", phasesTotal: 3 }),
