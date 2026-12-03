@@ -5,7 +5,8 @@ import {
 } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { sortThreads } from "@t3tools/client-runtime/state/thread-sort";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import { isManagedClientSettingPath, type ScopedThreadRef } from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import {
@@ -42,9 +43,10 @@ import { Switch } from "../components/ui/switch";
 import { useComposerDraftStore, type DraftId } from "../composerDraftStore";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useScratchProject } from "../hooks/useScratchProject";
-import { useClientSettings } from "../hooks/useSettings";
+import { updateClientSettings, useClientSettings } from "../hooks/useSettings";
 import { useVisibleThreadShells } from "../state/entities";
 import { usePrimaryEnvironmentId } from "../state/environments";
+import { globalManagedPolicyAtom } from "../state/server";
 import {
   buildDraftThreadRouteParams,
   buildThreadRouteParams,
@@ -60,7 +62,6 @@ import {
   clearActiveWorkspaceMcpItem,
   fetchWorkspaceMcpApps,
   setActiveWorkspaceMcpItem,
-  setWorkspaceMcpAppVisible,
   useWorkspaceMcpAppsState,
   type WorkspaceMcpAppPage,
   type WorkspaceMcpAppSidebarItem,
@@ -265,7 +266,16 @@ export function PlanaSidebar(): ReactNode {
   const activeMcpSlugMatch = /^\/pages\/([^/]+)/.exec(pathname);
   const activeMcpSlug = activeMcpSlugMatch?.[1] ? decodeURIComponent(activeMcpSlugMatch[1]) : null;
   const mcpApps = useWorkspaceMcpAppsState();
-  const visibleMcpApps = mcpApps.pages.filter((page) => !mcpApps.hiddenSlugs.includes(page.slug));
+  const hiddenApps = useClientSettings((settings) => settings.planaHiddenApps);
+  const hiddenAppsLocked = isManagedClientSettingPath(
+    useAtomValue(globalManagedPolicyAtom),
+    "planaHiddenApps",
+  );
+  const visibleMcpApps = mcpApps.pages.filter((page) => !hiddenApps.includes(page.slug));
+  const setMcpAppVisible = (slug: string, visible: boolean) => {
+    const others = hiddenApps.filter((hidden) => hidden !== slug);
+    void updateClientSettings({ planaHiddenApps: visible ? others : [...others, slug] });
+  };
 
   const openMcpApp = (page: WorkspaceMcpAppPage) => {
     closeMobileSidebar();
@@ -456,7 +466,7 @@ export function PlanaSidebar(): ReactNode {
                         </div>
                         <div className="flex flex-col gap-1.5">
                           {mcpApps.pages.map((page) => {
-                            const visible = !mcpApps.hiddenSlugs.includes(page.slug);
+                            const visible = !hiddenApps.includes(page.slug);
                             return (
                               <label
                                 key={page.slug}
@@ -480,8 +490,9 @@ export function PlanaSidebar(): ReactNode {
                                 <Switch
                                   size="sm"
                                   checked={visible}
+                                  disabled={hiddenAppsLocked}
                                   onCheckedChange={(checked) =>
-                                    setWorkspaceMcpAppVisible(page.slug, checked)
+                                    setMcpAppVisible(page.slug, checked)
                                   }
                                 />
                               </label>

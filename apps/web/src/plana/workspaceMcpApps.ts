@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from "react";
 
+import { usePrimarySettings } from "../hooks/useSettings";
+
 export interface WorkspaceMcpAppPage {
   readonly slug: string;
   readonly label: string;
@@ -38,18 +40,18 @@ export interface WorkspaceMcpAppsStatus {
 }
 
 export interface WorkspaceMcpAppsState {
+  /** The `workspaceMcp.url` setting these pages were discovered for. */
+  readonly endpoint: string;
   readonly loading: boolean;
   readonly loaded: boolean;
   readonly eventsConnected: boolean;
   readonly pages: ReadonlyArray<WorkspaceMcpAppPage>;
   readonly sidebarItemsBySlug: Readonly<Record<string, ReadonlyArray<WorkspaceMcpAppSidebarItem>>>;
-  readonly hiddenSlugs: ReadonlyArray<string>;
   readonly status: WorkspaceMcpAppsStatus | null;
   readonly activeItem: WorkspaceMcpActiveItem | null;
   readonly error: string | null;
 }
 
-const HIDDEN_STORAGE_KEY = "plana.hiddenWorkspaceMcpApps";
 const UI_LINK_RE = /^ui:\/\/[^/]+\/([^/]+)(?:\/items\/([^/?#]+)|\/index\.html)?/i;
 
 export function parseWorkspaceMcpUiLink(
@@ -63,40 +65,19 @@ export function parseWorkspaceMcpUiLink(
   };
 }
 
-function readHiddenSlugs(): ReadonlyArray<string> {
-  if (typeof window === "undefined") return [];
-  try {
-    const raw = window.localStorage.getItem(HIDDEN_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed)
-      ? parsed.filter((item): item is string => typeof item === "string")
-      : [];
-  } catch {
-    return [];
-  }
-}
-
-function writeHiddenSlugs(slugs: ReadonlyArray<string>): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(HIDDEN_STORAGE_KEY, JSON.stringify(slugs));
-  } catch {
-    // Ignore storage quota or private-mode errors.
-  }
-}
-
-let state: WorkspaceMcpAppsState = {
+const unconfiguredState: WorkspaceMcpAppsState = {
+  endpoint: "",
   loading: false,
-  loaded: false,
+  loaded: true,
   eventsConnected: false,
   pages: [],
   sidebarItemsBySlug: {},
-  hiddenSlugs: readHiddenSlugs(),
   status: null,
   activeItem: null,
   error: null,
 };
+
+let state: WorkspaceMcpAppsState = unconfiguredState;
 
 const listeners = new Set<() => void>();
 let inFlightFetch: Promise<void> | null = null;
@@ -148,8 +129,19 @@ function ensureEventsSubscribed() {
   });
 }
 
+/** Rediscovers when the endpoint setting changes, so a policy update reaches the sidebar live. */
+function followEndpoint(endpoint: string): void {
+  if (state.endpoint === endpoint) return;
+  inFlightFetch = null;
+  setState(() =>
+    endpoint === "" ? unconfiguredState : { ...unconfiguredState, endpoint, loaded: false },
+  );
+  if (endpoint !== "") void fetchWorkspaceMcpApps(true);
+}
+
 export async function fetchWorkspaceMcpApps(refresh = false): Promise<void> {
   if (inFlightFetch && !refresh) return inFlightFetch;
+  const endpoint = state.endpoint;
   setState((prev) => ({ ...prev, loading: true, error: null }));
   const req = (async () => {
     try {
@@ -162,6 +154,7 @@ export async function fetchWorkspaceMcpApps(refresh = false): Promise<void> {
         sidebarItemsBySlug: Record<string, Array<WorkspaceMcpAppSidebarItem>>;
         status: WorkspaceMcpAppsStatus;
       };
+      if (state.endpoint !== endpoint) return;
       if (data.status.configured) {
         ensureEventsSubscribed();
       }
@@ -194,30 +187,19 @@ export async function fetchWorkspaceMcpApps(refresh = false): Promise<void> {
         };
       });
     } catch (err) {
+      if (state.endpoint !== endpoint) return;
       setState((prev) => ({
         ...prev,
         loading: false,
         loaded: true,
         error: err instanceof Error ? err.message : String(err),
       }));
-    } finally {
-      inFlightFetch = null;
     }
-  })();
+  })().finally(() => {
+    if (inFlightFetch === req) inFlightFetch = null;
+  });
   inFlightFetch = req;
   return req;
-}
-
-export function setWorkspaceMcpAppVisible(slug: string, visible: boolean): void {
-  setState((prev) => {
-    const next = visible
-      ? prev.hiddenSlugs.filter((item) => item !== slug)
-      : prev.hiddenSlugs.includes(slug)
-        ? prev.hiddenSlugs
-        : [...prev.hiddenSlugs, slug];
-    writeHiddenSlugs(next);
-    return { ...prev, hiddenSlugs: next };
-  });
 }
 
 export function setActiveWorkspaceMcpItem(
@@ -244,9 +226,8 @@ export function clearActiveWorkspaceMcpItem(): void {
 }
 
 export function useWorkspaceMcpAppsState(): WorkspaceMcpAppsState {
+  const endpoint = usePrimarySettings((settings) => settings.workspaceMcp.url);
   const snap = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  if (!snap.loaded && !snap.loading && typeof window !== "undefined") {
-    void fetchWorkspaceMcpApps(false);
-  }
-  return snap;
+  if (typeof window !== "undefined") followEndpoint(endpoint);
+  return endpoint === "" ? unconfiguredState : snap;
 }

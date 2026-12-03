@@ -1,7 +1,10 @@
 /**
  * SEP-1865 Workspace MCP Apps HTTP bridge (`/api/workspace-mcp-apps/*`).
- * Configured via `T3CODE_WORKSPACE_MCP_URL` (+ optional `T3CODE_WORKSPACE_MCP_TOKEN`).
+ * Configured by the `workspaceMcp` server setting; `T3CODE_WORKSPACE_MCP_TOKEN` supplies the
+ * token when the setting has none, as a sandbox bootstrap injects it.
  */
+import type { ServerSettings } from "@t3tools/contracts";
+import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import {
   injectMcpAppCookieBootstrap,
   injectMcpAppCsp,
@@ -12,11 +15,16 @@ import {
   readMcpAppCsp,
 } from "@t3tools/shared/mcpApp";
 import * as Clock from "effect/Clock";
+import * as Config from "effect/Config";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as PubSub from "effect/PubSub";
+import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -30,6 +38,9 @@ import {
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { eventStreamResponse } from "../eventStreamResponse.ts";
+import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
+import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
+import * as ServerSettingsService from "../serverSettings.ts";
 
 const NO_STORE = { "cache-control": "no-store" };
 const TOOL_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$/;
@@ -201,22 +212,15 @@ export function hardenWorkspaceMcpHtml(html: string, metaUi: unknown): string | 
   return injectMcpAppCookieBootstrap(injectMcpAppThemeBootstrap(injectMcpAppCsp(html, csp)));
 }
 
-function resolveEndpointConfig(): McpEndpointConfig | null {
-  const rawUrl = process.env.T3CODE_WORKSPACE_MCP_URL?.trim();
-  if (!rawUrl) return null;
-  let parsed: URL;
-  try {
-    parsed = new URL(rawUrl);
-  } catch {
-    return null;
-  }
+/** The endpoint `url` names, or null when it is empty or not an http(s) URL. */
+function parseWorkspaceMcpUrl(rawUrl: string): Omit<McpEndpointConfig, "token"> | null {
+  if (!URL.canParse(rawUrl)) return null;
+  const parsed = new URL(rawUrl);
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
   const trimmed = rawUrl.replace(/\/+$/, "");
-  const mcpUrl = trimmed.endsWith("/mcp") ? trimmed : `${trimmed}/mcp`;
   return {
-    mcpUrl,
+    mcpUrl: trimmed.endsWith("/mcp") ? trimmed : `${trimmed}/mcp`,
     hostLabel: parsed.host,
-    token: process.env.T3CODE_WORKSPACE_MCP_TOKEN?.trim() ?? "",
   };
 }
 
@@ -316,10 +320,40 @@ const requireAuthenticatedSession = Effect.gen(function* () {
   );
 });
 
-export const layer = HttpRouter.use((router) =>
+const routes = HttpRouter.use((router) =>
   Effect.gen(function* () {
     const httpClient = yield* HttpClient.HttpClient;
+    const settingsService = yield* ServerSettingsService.ServerSettingsService;
+    const secretResolver = yield* SecretResolver.SecretResolver;
+    const envToken = yield* Config.option(Config.Redacted("T3CODE_WORKSPACE_MCP_TOKEN")).pipe(
+      Effect.orElseSucceed(() => Option.none<Redacted.Redacted<string>>()),
+    );
     const eventsPubSub = yield* PubSub.unbounded<WorkspaceMcpEvent>();
+
+    // A named secret that cannot be read fails rather than falling back to the environment token.
+    const resolveEndpointConfig = Effect.fn("WorkspaceMcpApps.resolveEndpointConfig")(function* (
+      settings: ServerSettings["workspaceMcp"],
+    ): Effect.fn.Return<McpEndpointConfig | null, WorkspaceMcpRequestError> {
+      const endpoint = parseWorkspaceMcpUrl(settings.url);
+      if (endpoint === null) return null;
+      const settingsToken = yield* requireSettingsSecret(secretResolver, settings.token).pipe(
+        Effect.mapError((error) => new WorkspaceMcpRequestError({ message: error.message })),
+      );
+      const token =
+        settingsToken.trim() ||
+        Option.match(envToken, {
+          onNone: () => "",
+          onSome: (value) => Redacted.value(value).trim(),
+        });
+      return { ...endpoint, token };
+    });
+
+    const currentEndpointConfig = settingsService.getSettings.pipe(
+      Effect.mapError(
+        () => new WorkspaceMcpRequestError({ message: "Could not read server settings" }),
+      ),
+      Effect.flatMap((settings) => resolveEndpointConfig(settings.workspaceMcp)),
+    );
 
     let cachedSession: { mcpUrl: string; token: string; sessionId: string | null } | null = null;
     let discoveryCache: DiscoveryCache | null = null;
@@ -560,7 +594,7 @@ export const layer = HttpRouter.use((router) =>
 
     const upstreamSseLoop = Effect.gen(function* () {
       while ((yield* Ref.get(activeSubscribers)) > 0) {
-        const cfg = resolveEndpointConfig();
+        const cfg = yield* currentEndpointConfig.pipe(Effect.orElseSucceed(() => null));
         if (!cfg) break;
         const ok = yield* Effect.gen(function* () {
           const sid = yield* ensureMcpSession(cfg);
@@ -614,9 +648,36 @@ export const layer = HttpRouter.use((router) =>
     });
 
     const ensureUpstreamSse = Effect.gen(function* () {
-      if (upstreamFiber !== null || resolveEndpointConfig() === null) return;
+      if (upstreamFiber !== null) return;
+      const cfg = yield* currentEndpointConfig.pipe(Effect.orElseSucceed(() => null));
+      if (cfg === null) return;
       upstreamFiber = yield* Effect.forkDetach(upstreamSseLoop);
     });
+
+    // A policy or settings change to the endpoint drops the old session and tells clients to
+    // rediscover, without a server restart.
+    let lastWorkspaceMcp: ServerSettings["workspaceMcp"] | undefined;
+    yield* settingsService.streamChanges.pipe(
+      Stream.runForEach((settings) =>
+        Effect.gen(function* () {
+          const next = settings.workspaceMcp;
+          if (Equal.equals(next, lastWorkspaceMcp)) return;
+          lastWorkspaceMcp = next;
+          cachedSession = null;
+          discoveryCache = null;
+          const previous = upstreamFiber;
+          upstreamFiber = null;
+          if (previous !== null) yield* Fiber.interrupt(previous);
+          const changed: WorkspaceMcpEvent = {
+            type: "resources_changed",
+            ts: yield* Clock.currentTimeMillis,
+          };
+          yield* PubSub.publish(eventsPubSub, changed);
+          if ((yield* Ref.get(activeSubscribers)) > 0) yield* ensureUpstreamSse;
+        }),
+      ),
+      Effect.forkScoped,
+    );
 
     yield* router.add(
       "GET",
@@ -624,7 +685,21 @@ export const layer = HttpRouter.use((router) =>
       Effect.gen(function* () {
         const denied = yield* requireAuthenticatedSession;
         if (denied !== null) return denied;
-        const cfg = resolveEndpointConfig();
+        const resolved = yield* Effect.result(currentEndpointConfig);
+        if (resolved._tag === "Failure") {
+          return HttpServerResponse.jsonUnsafe(
+            {
+              ...unconfiguredPayload,
+              status: {
+                ...unconfiguredPayload.status,
+                configured: true,
+                error: resolved.failure.message,
+              },
+            },
+            { headers: NO_STORE },
+          );
+        }
+        const cfg = resolved.success;
         if (!cfg) {
           return HttpServerResponse.jsonUnsafe(unconfiguredPayload, { headers: NO_STORE });
         }
@@ -644,7 +719,14 @@ export const layer = HttpRouter.use((router) =>
       Effect.gen(function* () {
         const denied = yield* requireAuthenticatedSession;
         if (denied !== null) return denied;
-        const cfg = resolveEndpointConfig();
+        const resolved = yield* Effect.result(currentEndpointConfig);
+        if (resolved._tag === "Failure") {
+          return HttpServerResponse.jsonUnsafe(
+            { error: resolved.failure.message },
+            { status: 502, headers: NO_STORE },
+          );
+        }
+        const cfg = resolved.success;
         if (!cfg) {
           return HttpServerResponse.jsonUnsafe(
             { error: "Workspace MCP Apps server is not configured" },
@@ -716,7 +798,14 @@ export const layer = HttpRouter.use((router) =>
       Effect.gen(function* () {
         const denied = yield* requireAuthenticatedSession;
         if (denied !== null) return denied;
-        const cfg = resolveEndpointConfig();
+        const resolved = yield* Effect.result(currentEndpointConfig);
+        if (resolved._tag === "Failure") {
+          return HttpServerResponse.jsonUnsafe(
+            { error: resolved.failure.message },
+            { status: 502, headers: NO_STORE },
+          );
+        }
+        const cfg = resolved.success;
         if (!cfg) {
           return HttpServerResponse.jsonUnsafe(
             { error: "Workspace MCP Apps server is not configured" },
@@ -786,3 +875,5 @@ export const layer = HttpRouter.use((router) =>
     );
   }),
 );
+
+export const layer = routes.pipe(Layer.provide(SecretResolverLayer.layer));

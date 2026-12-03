@@ -17,6 +17,7 @@ import {
   ServerSettings,
   TextGeneratorConfig,
   UsageLimitSourceConfig,
+  WorkspaceMcpSettings,
   secretSettingsFields,
   type ClientSettings,
   type ClientSettingsPatch,
@@ -384,6 +385,7 @@ const TEXT_GENERATOR_SECRET_FIELDS = secretSettingsFields(TextGeneratorConfig);
 const VOICE_SECRET_FIELDS = secretSettingsFields(CloudSpeechCredentials);
 const EAS_DEVICE_HOST_SECRET_FIELDS = secretSettingsFields(EasDeviceHostConfig);
 const SIMLOCK_DEVICE_HOST_SECRET_FIELDS = secretSettingsFields(SimlockDeviceHostConfig);
+const WORKSPACE_MCP_SECRET_FIELDS = secretSettingsFields(WorkspaceMcpSettings);
 const SETTINGS_SECRET_REDACTED = "\u2022\u2022\u2022\u2022\u2022\u2022";
 
 export interface ValidatedManagedSettingEntry {
@@ -435,6 +437,7 @@ const hasPlaintextSecretField = (fields: unknown, secretFields: ReadonlyArray<st
 
 const hasContractsServerSettingsCredential = (settings: ServerSettings): boolean => {
   if (hasPlaintextSecretField(settings.cloudSpeechCredentials, VOICE_SECRET_FIELDS)) return true;
+  if (hasPlaintextSecretField(settings.workspaceMcp, WORKSPACE_MCP_SECRET_FIELDS)) return true;
   if (
     Object.values(settings.usageLimitSources).some((source) =>
       hasPlaintextSecretField(source, USAGE_LIMIT_SECRET_FIELDS),

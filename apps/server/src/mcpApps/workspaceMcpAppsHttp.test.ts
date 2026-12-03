@@ -1,6 +1,23 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, it as effectIt } from "@effect/vitest";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  type ManagedPolicyDocument,
+  validateManagedServerSettings,
+} from "@t3tools/contracts";
 import { MCP_APP_MAX_HTML_BYTES, MCP_APP_MIME_TYPE } from "@t3tools/shared/mcpApp";
+import * as ConfigProvider from "effect/ConfigProvider";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
 import { describe, expect, it } from "vite-plus/test";
 
+import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as WorkspaceMcpAppsHttp from "./workspaceMcpAppsHttp.ts";
 import {
   buildWorkspaceAppsPayload,
   hardenWorkspaceMcpHtml,
@@ -99,4 +116,148 @@ describe("workspaceMcpAppsHttp", () => {
     expect(hardenWorkspaceMcpHtml("   ", undefined)).toBeNull();
     expect(hardenWorkspaceMcpHtml("a".repeat(MCP_APP_MAX_HTML_BYTES + 1), undefined)).toBeNull();
   });
+});
+
+interface McpCall {
+  readonly url: string;
+  readonly method: string;
+  readonly authorization: string | undefined;
+}
+
+const fakeExecutor = (calls: Array<McpCall>) =>
+  HttpClient.make((request) => {
+    const body =
+      request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "";
+    const method = body === "" ? request.method : (JSON.parse(body) as { method: string }).method;
+    calls.push({ url: request.url, method, authorization: request.headers.authorization });
+    const result =
+      method === "resources/list"
+        ? {
+            resources: [
+              {
+                uri: "ui://executor/plana-mallar/index.html",
+                name: "Plana Mallar",
+                mimeType: MCP_APP_MIME_TYPE,
+              },
+            ],
+          }
+        : {};
+    return Effect.succeed(
+      HttpClientResponse.fromWeb(
+        request,
+        Response.json({ jsonrpc: "2.0", id: 1, result }, { headers: { "mcp-session-id": "s1" } }),
+      ),
+    );
+  });
+
+/** The settings a policy document leaves in force over the built-in defaults. */
+const settingsUnderPolicy = (document: ManagedPolicyDocument) =>
+  ManagedPolicy.fromDocument("/test/policy.json", document).pipe(
+    Effect.map((policy) => policy.settings.applyLocks(DEFAULT_SERVER_SETTINGS)),
+  );
+
+const requestPages = (
+  workspaceMcp: typeof DEFAULT_SERVER_SETTINGS.workspaceMcp,
+  env: Record<string, string>,
+  calls: Array<McpCall>,
+) =>
+  Effect.gen(function* () {
+    const routes = WorkspaceMcpAppsHttp.layer.pipe(
+      Layer.provide(ServerSettings.ServerSettingsService.layerTest({ workspaceMcp })),
+      Layer.provideMerge(
+        Layer.mock(EnvironmentAuth.EnvironmentAuth)({
+          authenticateHttpRequest: () => Effect.succeed({} as never),
+        }),
+      ),
+      Layer.provide(Layer.succeed(HttpClient.HttpClient, fakeExecutor(calls))),
+      Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
+      Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    );
+    const { handler } = yield* Effect.acquireRelease(
+      Effect.sync(() => HttpRouter.toWebHandler(routes, { disableLogger: true })),
+      (web) => Effect.promise(() => web.dispose()),
+    );
+    const response = yield* Effect.promise(() =>
+      handler(new Request("http://localhost/api/workspace-mcp-apps/pages")),
+    );
+    return (yield* Effect.promise(() =>
+      response.json(),
+    )) as WorkspaceMcpAppsHttp.WorkspaceMcpAppsPayload;
+  }).pipe(Effect.scoped);
+
+effectIt.layer(NodeServices.layer)("workspace MCP apps configured by policy", (it) => {
+  it.effect("discovers apps at the URL a policy locks, with the environment token", () =>
+    Effect.gen(function* () {
+      const settings = yield* settingsUnderPolicy({
+        schemaVersion: 1,
+        organization: "Example Corp",
+        settings: {
+          "workspaceMcp.url": { value: "http://executor.test:4799", locked: true },
+        },
+      });
+      const calls: Array<McpCall> = [];
+      const payload = yield* requestPages(
+        settings.workspaceMcp,
+        { T3CODE_WORKSPACE_MCP_TOKEN: "env-token" },
+        calls,
+      );
+      assert.deepEqual(
+        payload.pages.map((page) => page.slug),
+        ["plana-mallar"],
+      );
+      assert.deepEqual(
+        calls.map(({ url, method }) => [url, method]),
+        [
+          ["http://executor.test:4799/mcp", "initialize"],
+          ["http://executor.test:4799/mcp", "resources/list"],
+        ],
+      );
+      assert.isTrue(calls.every((call) => call.authorization === "Bearer env-token"));
+    }),
+  );
+
+  it.effect("turns the apps off when nothing configures a URL", () =>
+    Effect.gen(function* () {
+      const calls: Array<McpCall> = [];
+      const payload = yield* requestPages(
+        DEFAULT_SERVER_SETTINGS.workspaceMcp,
+        { T3CODE_WORKSPACE_MCP_TOKEN: "env-token" },
+        calls,
+      );
+      assert.isFalse(payload.status.configured);
+      assert.deepEqual(payload.pages, []);
+      assert.deepEqual(calls, []);
+    }),
+  );
+
+  it.effect("refuses a policy that puts the token in plain text", () =>
+    Effect.gen(function* () {
+      const refused = yield* settingsUnderPolicy({
+        schemaVersion: 1,
+        organization: "Example Corp",
+        settings: { "workspaceMcp.token": { value: "plaintext-token", locked: true } },
+      }).pipe(Effect.flip);
+      assert.include(refused.reason, "holds a credential");
+      // The cloud control plane validates with the shared contract alone.
+      const shared = validateManagedServerSettings({
+        "workspaceMcp.token": { value: "plaintext-token", locked: true },
+      });
+      assert.equal(shared._tag, "Invalid");
+
+      const byReference = yield* settingsUnderPolicy({
+        schemaVersion: 1,
+        organization: "Example Corp",
+        settings: {
+          "workspaceMcp.token": {
+            value: { provider: "onepassword", reference: "op://Plana/executor/token" },
+            locked: true,
+          },
+        },
+      });
+      assert.deepEqual(byReference.workspaceMcp.token as unknown, {
+        provider: "onepassword",
+        reference: "op://Plana/executor/token",
+      });
+    }),
+  );
 });
