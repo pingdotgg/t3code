@@ -967,6 +967,23 @@ describe("chunked Markdown footnotes", () => {
     expect(footnotes?.chunkRefs.flat()).toEqual(["a", "b", "c", "b", "c", "a", "c", "b"]);
   });
 
+  it("ignores footnote look-alikes inside inline HTML tags but not between or in malformed tags", () => {
+    const text = [
+      "Before <span\n title='x > [^fake]'>text[^inside]</span > and <span title=\"[^literal]",
+      "",
+      "lead ".repeat(900).trimEnd(),
+      "",
+      "# Real[^real]",
+      "",
+      "[^fake]: Fake note",
+      "[^inside]: Inside note",
+      "[^literal]: Literal note",
+      "[^real]: Real note",
+    ].join("\n");
+
+    expect(splitMarkdown(text).footnotes?.chunkRefs).toEqual([["inside", "literal"], ["real"]]);
+  });
+
   it("falls back when footnote definitions exceed the shared cap", () => {
     const sections = Array.from(
       { length: 400 },
