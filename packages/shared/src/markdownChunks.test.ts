@@ -1077,4 +1077,40 @@ describe("chunked Markdown footnotes", () => {
     expect(chunks.length).toBeGreaterThan(1);
     expect(footnotes?.chunkRefs.flat()).toEqual(["b"]);
   });
+
+  it.each([
+    ["escaped closing bracket", "a\\]"],
+    ["escaped opening bracket", "a\\["],
+    ["escaped trailing backslash", "a\\\\"],
+    ["escaped backslash before closing bracket", "a\\\\\\]"],
+  ])("keeps a footnote label with an %s across chunks", (_kind, label) => {
+    const source = `First[^${label}] ${"lead ".repeat(900).trimEnd()}\n\n# Second\n\n[^${label}]: Escaped note`;
+    const { chunks, definitions, footnotes } = splitMarkdown(source);
+    expect(chunks).toHaveLength(2);
+    expect(footnotes?.stubs).toBe(`[^${label}]: .`);
+    expect(footnotes?.chunkRefs).toEqual([[label], []]);
+    expect(footnotes?.definitions).toBe(`[^${label}]: Escaped note`);
+    expect(prepareMarkdownChunk(chunks[0]!.text, 0, definitions, footnotes).text).toContain(
+      `[^${label}]: .`,
+    );
+    expect(buildMarkdownFootnotesSection(definitions, footnotes)?.text).toBe(
+      `[^${label}]\n\n[^${label}]: Escaped note`,
+    );
+  });
+
+  it("honors backslash parity before a closing bracket in footnote labels", () => {
+    const padding = "lead ".repeat(900).trimEnd();
+    const oddSlash = `First[^a\\] ${padding}\n\n# Second\n\n[^a\\]: Escaped closing bracket`;
+    expect(splitMarkdown(oddSlash).footnotes).toBeUndefined();
+
+    const invalidDef = `First[^a\\\\]] ${padding}\n\n# Second\n\n[^a\\\\]]: Not a definition`;
+    expect(splitMarkdown(invalidDef).footnotes).toBeUndefined();
+
+    const validWithTrailingBracket = `First[^a\\\\]] ${padding}\n\n# Second\n\n[^a\\\\]: Slash note`;
+    const { chunks, footnotes } = splitMarkdown(validWithTrailingBracket);
+    expect(chunks).toHaveLength(2);
+    expect(footnotes?.stubs).toBe("[^a\\\\]: .");
+    expect(footnotes?.chunkRefs).toEqual([["a\\\\"], []]);
+    expect(footnotes?.definitions).toBe("[^a\\\\]: Slash note");
+  });
 });
