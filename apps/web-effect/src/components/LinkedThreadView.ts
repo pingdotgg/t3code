@@ -1,17 +1,19 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { Command, Component, Router, Subscription, UiSchema } from "effect/ui";
+import { Command, Component, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { linkedThreadFailure } from "@t3tools/client-runtime/linked-thread";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 
 import { I18n } from "../i18n/I18n.ts";
 import { messagesFor } from "../i18n/messages.ts";
 import { MountWordsMarkdown } from "../lib/wordsMarkdown.ts";
-import { ThreadDetail } from "../model.ts";
+import { GetLinkedEnvironmentNames } from "../queries/GetLinkedEnvironmentNames.ts";
+import { LiveLinkedThread } from "../queries/LiveLinkedThread.ts";
 import * as EnvironmentServices from "../services/EnvironmentServices.ts";
 import * as LinkedThreadsApi from "../services/LinkedThreadsApi.ts";
 import * as Environments from "../services/Environments.ts";
@@ -30,13 +32,7 @@ export type LinkedThreadViewProps = typeof LinkedThreadViewProps.Type;
 
 const ConnectOutcome = Schema.Literals(["connected", "unreachable", "manual"]);
 
-const LinkedThreadViewMessage = UiSchema.TaggedEnum({
-  ReceivedThread: {
-    detail: Schema.NullOr(ThreadDetail),
-    working: Schema.Boolean,
-    error: Schema.Unknown,
-  },
-  ReceivedNames: { label: Schema.NullOr(Schema.String) },
+export const LinkedThreadViewMessage = UiSchema.TaggedEnum({
   PressedRetry: {},
   PressedConnect: {},
   PressedEnterCode: {},
@@ -87,6 +83,25 @@ class ConnectLinked extends Command.Service<ConnectLinked>()("t3/ConnectLinkedEn
   );
 }
 
+/** Reads the linked thread again after its read stopped. */
+export class RetryLinkedThread extends Command.Service<RetryLinkedThread>()(
+  "t3/RetryLinkedThread",
+  {
+    args: LiveLinkedThread.args,
+    success: Component.Noop,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.succeed((args) => LiveLinkedThread.invalidate(args).pipe(Effect.as(Component.noop))),
+  );
+}
+
+const threadArgs = (props: LinkedThreadViewProps) => ({
+  environmentId: props.viaEnvironmentId,
+  linkedEnvironmentId: props.linkedEnvironmentId,
+  threadId: props.threadId,
+});
+
 /**
  * A thread on an environment this client is not connected to, read through one that links to it
  * (apps/web's LinkedThreadPage). It is read-only: replying needs a connection of its own.
@@ -95,33 +110,23 @@ const LinkedThreadViewBase = Html.component({
   name: "LinkedThreadView",
   props: LinkedThreadViewProps,
   model: Schema.Struct({
-    detail: Schema.NullOr(ThreadDetail),
-    working: Schema.Boolean,
-    error: Schema.Unknown,
-    loaded: Schema.Boolean,
-    label: Schema.NullOr(Schema.String),
-    attempt: Schema.Number,
     connect: Schema.Literals(["idle", "connecting", "connected", "unreachable", "manual"]),
     expanded: Schema.Array(Schema.String),
   }),
   message: LinkedThreadViewMessage,
   reads: { i18n: { owner: I18n, optional: true } },
+  queries: {
+    thread: { query: LiveLinkedThread, args: ({ props }) => threadArgs(props), restore: false },
+    names: {
+      query: GetLinkedEnvironmentNames,
+      args: ({ props }) => ({ environmentId: props.viaEnvironmentId }),
+      restore: false,
+    },
+  },
 }).make({
-  init: () => ({
-    detail: null,
-    working: false,
-    error: null,
-    loaded: false,
-    label: null,
-    attempt: 0,
-    connect: "idle",
-    expanded: [],
-  }),
+  init: () => ({ connect: "idle", expanded: [] }),
   update: {
-    ReceivedThread: ($, { detail, working, error }) =>
-      $.evolve({ detail: detail ?? $.model.detail, working, error, loaded: true }),
-    ReceivedNames: ($, { label }) => $.evolve({ label }),
-    PressedRetry: ($) => $.evolve({ error: null, loaded: false, attempt: (n) => n + 1 }),
+    PressedRetry: ($) => $.run(RetryLinkedThread.make(threadArgs($.props))),
     PressedConnect: ($) =>
       $.model.connect === "connecting"
         ? $.model
@@ -141,33 +146,25 @@ const LinkedThreadViewBase = Html.component({
         ).pipe(Command.asNoop),
       ),
   },
-  subscriptions: ({ props, model }) => [
-    Subscription.make(
-      `thread:${props.linkedEnvironmentId}:${props.threadId}:${model.attempt}`,
-      Stream.unwrap(
-        Effect.map(Effect.service(LinkedThreadsApi.LinkedThreadsApi), (api) =>
-          api
-            .follow({ linkedEnvironmentId: props.linkedEnvironmentId, threadId: props.threadId })
-            .pipe(Stream.map((state) => LinkedThreadViewMessage.ReceivedThread(state))),
-        ),
-      ),
-    ),
-    Subscription.make(
-      `names:${props.linkedEnvironmentId}`,
-      Stream.fromEffect(
-        Effect.flatMap(Effect.service(LinkedThreadsApi.LinkedThreadsApi), (api) => api.names).pipe(
-          Effect.map((names) =>
-            LinkedThreadViewMessage.ReceivedNames({
-              label: names.get(props.linkedEnvironmentId) ?? null,
-            }),
-          ),
-          Effect.orElseSucceed(() => LinkedThreadViewMessage.ReceivedNames({ label: null })),
-        ),
-      ),
-    ),
-  ],
-  view: (h, model) => {
+  view: (h, state) => {
     const m = messagesFor(h.reads.i18n?.locale);
+    const thread = Option.getOrNull(AsyncResult.value(h.queries.thread));
+    // A retry reopens the read: until it answers, the failure clears and the reading shows.
+    const retrying = h.queries.thread.waiting || h.isRunning(RetryLinkedThread);
+    const model = {
+      ...state,
+      detail: thread?.detail ?? null,
+      working: thread?.working ?? false,
+      // A retry clears the shown failure while the read starts again.
+      error: retrying ? null : (thread?.error ?? null),
+      loaded: thread !== null && !retrying,
+      // Without names, the label falls back to "a linked environment".
+      label: Option.getOrNull(
+        Option.flatMap(AsyncResult.value(h.queries.names), (names) =>
+          Option.fromNullishOr(names.get(h.props.linkedEnvironmentId)),
+        ),
+      ),
+    };
     const label = model.label ?? m(msg("a linked environment"));
     const via = h.props.viaLabel;
     const failure =
@@ -341,7 +338,10 @@ const LinkedThreadViewBase = Html.component({
 export const LinkedThreadView = Component.provide(LinkedThreadViewBase, {
   key: (props) => props.viaEnvironmentId,
   layer: (viaEnvironmentId: EnvironmentId) =>
-    ConnectLinked.layer.pipe(
+    Layer.mergeAll(ConnectLinked.layer, RetryLinkedThread.layer).pipe(
       Layer.provideMerge(EnvironmentServices.environmentLayer(viaEnvironmentId)),
     ),
-});
+}).pipe(
+  // The queries name their environment, so they are built where the root's services are.
+  Component.provide(Layer.mergeAll(LiveLinkedThread.layer, GetLinkedEnvironmentNames.layer)),
+);

@@ -24,7 +24,7 @@ export interface LinkedThreadState {
   readonly error: unknown;
 }
 
-class LinkedEnvironmentNamesError extends Schema.TaggedError<LinkedEnvironmentNamesError>()(
+export class LinkedEnvironmentNamesError extends Schema.TaggedError<LinkedEnvironmentNamesError>()(
   "LinkedEnvironmentNamesError",
   { cause: Schema.Defect() },
 ) {
