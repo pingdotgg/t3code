@@ -460,5 +460,10 @@ it.effect("pull requests: the guide is a tour whose last stop finishes the revie
     yield* play.click(HtmlLocator.role("button", { name: "Finish review" }));
     yield* play.expect(Locator.text("1 of 1 read")).toExist();
     yield* play.expect(Locator.text("Submit review")).toExist();
+    // The tour resumes where it was when the tab comes back, as apps/web's run store keeps it.
+    yield* play.click(HtmlLocator.role("button", { name: "Summary" }));
+    yield* play.expect(Locator.text("1 of 1 read")).toBeAbsent();
+    yield* play.click(HtmlLocator.role("button", { name: "Guide" }));
+    yield* play.expect(Locator.text("1 of 1 read")).toExist();
   }).pipe(Effect.provide(testLayer)),
 );

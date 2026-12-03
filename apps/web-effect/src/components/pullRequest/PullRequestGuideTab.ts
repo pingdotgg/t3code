@@ -32,7 +32,13 @@ import { RenderReviewDiff } from "../../lib/pierreDiff.ts";
 import { MountWordsMarkdown } from "../../lib/wordsMarkdown.ts";
 import * as SourceControlApi from "../../services/SourceControlApi.ts";
 import { Alert, Badge, Button, Kbd, LucideIcon, PlainButton, Spinner } from "../../ui/index.ts";
-import { excerptPatch } from "./guideTour.ts";
+import {
+  excerptPatch,
+  GuideProgress,
+  guideProgressKey,
+  ReadGuideProgress,
+  SaveGuideProgress,
+} from "./guideTour.ts";
 import { DiffStat, MUTED } from "./presentation.ts";
 import { PullRequestRefArgs, toPullRequestRef } from "./pullRequestRef.ts";
 
@@ -55,6 +61,8 @@ export const PullRequestGuideTabModel = Schema.Struct({
   /** apps/web's tour progress: the stop shown and the stops read. */
   position: Schema.Number,
   seen: Schema.Array(Schema.Number),
+  /** The tour whose saved progress was read, so a reload of the same one keeps the reader's place. */
+  restoredKey: Schema.NullOr(Schema.String),
   /** The stop list on a narrow panel, where the rail folds under the stop header. */
   railOpen: Schema.Boolean,
   /** The guide's files read from the pull request's diff so far, and where reading stopped. */
@@ -70,6 +78,7 @@ export type PullRequestGuideTabModel = typeof PullRequestGuideTabModel.Type;
 
 export const PullRequestGuideTabMessage = UiSchema.TaggedEnum({
   SucceededLoadGuide: { result: PullRequestReviewGuideResult },
+  RestoredProgress: { key: Schema.String, progress: Schema.NullOr(GuideProgress) },
   FailedLoadGuide: { message: Schema.String },
   PressedWriteGuide: {},
   PressedRefreshGuide: {},
@@ -178,6 +187,17 @@ const FAILURE_HINT = msg(
 type Model = PullRequestGuideTabModel;
 
 const guideOf = (model: Model) => model.result?.guide ?? null;
+
+/** Saves where the reader is in the tour, as apps/web's run store keeps it. */
+const saveProgress = (model: Model) =>
+  model.restoredKey === null
+    ? []
+    : [
+        SaveGuideProgress.make({
+          key: model.restoredKey,
+          progress: { position: model.position, seen: model.seen },
+        }),
+      ];
 
 /** The stop shown, kept inside the tour when it shrinks. */
 const positionOf = (model: Model) => {
@@ -623,6 +643,7 @@ export const PullRequestGuideTab = Html.component({
         result: null,
         position: 0,
         seen: [],
+        restoredKey: null,
         railOpen: false,
         diffFiles: [],
         diffCursor: null,
@@ -639,7 +660,27 @@ export const PullRequestGuideTab = Html.component({
         const polled = running
           ? step.run(LoadGuide.make({ reference: $.props.reference, write: false, poll: true }))
           : step;
-        return more === null ? polled : polled.evolve({ diffLoading: true }).run(more);
+        const loaded = more === null ? polled : polled.evolve({ diffLoading: true }).run(more);
+        // A tour read before resumes at its stop; a new head commit is a new tour.
+        const key =
+          result.guide === null ? null : guideProgressKey($.props.reference, result.guide.headSha);
+        return key === null || key === $.model.restoredKey
+          ? loaded
+          : loaded.run(
+              ReadGuideProgress.make({ key }).pipe(
+                Command.map((progress) =>
+                  PullRequestGuideTabMessage.RestoredProgress({ key, progress }),
+                ),
+              ),
+            );
+      },
+      RestoredProgress: ($, { key, progress }) => {
+        const step = $.evolve({
+          restoredKey: key,
+          ...(progress === null ? { position: 0, seen: [] } : progress),
+        });
+        const more = readMoreDiff(step.model, $.props.reference);
+        return more === null ? step : step.evolve({ diffLoading: true }).run(more);
       },
       FailedLoadGuide: ($, { message }) =>
         $.evolve({ loading: false, writing: false, error: message }),
@@ -669,7 +710,8 @@ export const PullRequestGuideTab = Html.component({
           seen: (seen) => (index > current && !seen.includes(current) ? [...seen, current] : seen),
         });
         const more = readMoreDiff(step.model, $.props.reference);
-        return more === null ? step : step.evolve({ diffLoading: true }).run(more);
+        const moved = more === null ? step : step.evolve({ diffLoading: true }).run(more);
+        return moved.run(...saveProgress(moved.model));
       },
       PressedStep: ($, { delta }) => {
         const count = guideOf($.model)?.stops.length ?? 0;
@@ -682,7 +724,8 @@ export const PullRequestGuideTab = Html.component({
           seen: (seen) => (index > current && !seen.includes(current) ? [...seen, current] : seen),
         });
         const more = readMoreDiff(step.model, $.props.reference);
-        return more === null ? step : step.evolve({ diffLoading: true }).run(more);
+        const moved = more === null ? step : step.evolve({ diffLoading: true }).run(more);
+        return moved.run(...saveProgress(moved.model));
       },
       ToggledRail: ($) => $.evolve({ railOpen: (open) => !open }),
       ToggledFile: ($, { path }) =>
@@ -692,9 +735,12 @@ export const PullRequestGuideTab = Html.component({
         }),
       PressedFinishReview: ($) => {
         const current = positionOf($.model);
-        return $.evolve({
+        const read = $.evolve({
           seen: (seen) => (seen.includes(current) ? seen : [...seen, current]),
-        }).emit(PullRequestGuideTabEvents.RequestedFinishReview());
+        });
+        return read
+          .run(...saveProgress(read.model))
+          .emit(PullRequestGuideTabEvents.RequestedFinishReview());
       },
       PressedOpenFile: ($, { path }) =>
         $.emit(PullRequestGuideTabEvents.RequestedOpenFile({ path })),

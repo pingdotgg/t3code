@@ -1,7 +1,12 @@
+import { Command, Component } from "effect/ui";
 import { type DiffRow, excerptRows, rowsToPatch } from "@t3tools/client-runtime/review-guide-tour";
 import type { PullRequestReviewGuideExcerpt } from "@t3tools/contracts";
 
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
 import type { PatchFile } from "../../domain/patch.ts";
+import { type PullRequestRefArgs, pullRequestRefKey } from "./pullRequestRef.ts";
 
 const HUNK = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/u;
 
@@ -47,3 +52,35 @@ export function excerptPatch(file: PatchFile, excerpt: PullRequestReviewGuideExc
     excerptRows(patchRows(file.diffStr), excerpt),
   );
 }
+
+/** apps/web's GuideProgress: the stop shown and the stops read. */
+export const GuideProgress = Schema.Struct({
+  position: Schema.Number,
+  seen: Schema.Array(Schema.Number),
+});
+export type GuideProgress = typeof GuideProgress.Type;
+
+// apps/web keeps it in its in-memory run store: a tour reopened in this tab resumes where it was,
+// and a new head commit starts over.
+const progressByTour = new Map<string, GuideProgress>();
+
+/** apps/web's guideProgressKey: the pull request, in its environment, at one head commit. */
+export const guideProgressKey = (ref: PullRequestRefArgs, headSha: string) =>
+  `${pullRequestRefKey(ref)}:${headSha}`;
+
+export const ReadGuideProgress = Command.make(
+  "ReadGuideProgress",
+  { args: { key: Schema.String } },
+  ({ key }): Effect.Effect<GuideProgress | null> =>
+    Effect.sync(() => progressByTour.get(key) ?? null),
+);
+
+export const SaveGuideProgress = Command.make(
+  "SaveGuideProgress",
+  { args: { key: Schema.String, progress: GuideProgress } },
+  ({ key, progress }) =>
+    Effect.sync(() => {
+      progressByTour.set(key, progress);
+      return Component.noop;
+    }),
+);
