@@ -3166,7 +3166,7 @@ const reviewKeyOf = (props: DiffPanelProps) =>
 
 // apps/web focuses a new draft's field. Pierre's gutter button takes focus as the press that
 // opened the draft ends, so the field focuses itself on the next frame, after that press.
-const FocusCommentField = Mount.make("DiffCommentFocus", { args: {} }, (node: HTMLElement) =>
+export const FocusCommentField = Mount.make("DiffCommentFocus", { args: {} }, (node: HTMLElement) =>
   Effect.gen(function* () {
     const view = node.ownerDocument.defaultView;
     if (view === null) return Component.noop;

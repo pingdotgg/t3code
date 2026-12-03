@@ -1,4 +1,6 @@
+import { ThreadId } from "@t3tools/contracts";
 import { Component } from "effect/ui";
+import { Locator } from "effect/ui/testing";
 // oxlint-disable-next-line no-restricted-imports -- a scene stands in for the editor menu's kit child
 import { Menu, MenuEvents } from "effect/ui/kit";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
@@ -6,10 +8,17 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import { PersistStoredValue } from "../../lib/storage.ts";
-import { DraftReviewComments } from "../composer/reviewComments.ts";
+import {
+  AddReviewComment,
+  DraftReviewComments,
+  RemoveReviewComment,
+  threadReviewCommentsKey,
+} from "../composer/reviewComments.ts";
+import { buildFileReviewComment } from "../panel/reviewCommentContext.ts";
 import * as ServerConfigFixtures from "../../services/ServerConfig.test-fixtures.ts";
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
-import { FilePreviewNoDeps } from "./FilePreview.ts";
+import { FocusFileCommentField, RenderEditableFile } from "./editableFile.ts";
+import { FilePreviewEvents, FilePreviewNoDeps, RecordFileEdit } from "./FilePreview.ts";
 import { OpenRemoteEditorUrl } from "./remoteOpen.ts";
 
 const props = {
@@ -89,5 +98,72 @@ it.effect("a remote environment with no SSH route says so instead of listing edi
       .toExist()
       .expect(HtmlLocator.role("menuitem", { name: "VS Code" }))
       .toBeAbsent();
+  }),
+);
+
+it.effect("file comments sit under their lines, follow edits above them, and each deletes", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("thread-files");
+    const key = threadReviewCommentsKey(props.environmentId, threadId);
+    const contents = "const a = 1;\nconst b = 2;\nconst c = 3;\n";
+    const saved = buildFileReviewComment({
+      id: "saved-1",
+      filePath: props.relativePath,
+      startLine: 2,
+      endLine: 2,
+      text: "Rename b",
+      contents,
+    });
+    const argsOf = (name: string) => {
+      const issued = s.pending.find(({ command }) => command.name === name)?.command;
+      return issued !== undefined && "args" in issued ? issued.args : undefined;
+    };
+    const slot = (line: number) => Locator.attr("slot", `annotation-${line}`);
+    const s = yield* HtmlScene.make(FilePreviewNoDeps, { ...props, commentable: true, threadId });
+    s.shared(DraftReviewComments, [saved])
+      .loaded("config", ServerConfigFixtures.serverConfig())
+      .loaded("remoteOpen", { state: { mode: "local-exec" }, label: null })
+      .loaded("remoteEditors", [])
+      .loaded("writeAccess", true)
+      .loaded("file", {
+        relativePath: props.relativePath,
+        contents,
+        byteLength: contents.length,
+        truncated: false,
+        binary: false,
+      });
+
+    // The draft's comment is projected into Pierre's slot under line 2, as apps/web's annotation.
+    s.expect(Locator.inside(slot(2), Locator.text("Rename b"))).toExist();
+
+    // A line selection opens a draft under its last line.
+    s.mounted(RenderEditableFile, { _tag: "SelectedLines", start: 3, end: 3 }).expectMount(
+      FocusFileCommentField({}),
+    );
+    const field = HtmlLocator.label("Comment on lines L3");
+    s.expect(Locator.inside(slot(3), field)).toExist();
+
+    // A line typed above both moves them down with the text they sit under.
+    s.mounted(RenderEditableFile, {
+      _tag: "Edited",
+      contents: `// header\n${contents}`,
+      lines: [
+        { id: "saved-1", lineNumber: 3 },
+        { id: "draft", lineNumber: 4 },
+      ],
+    });
+    assert.deepStrictEqual(argsOf(AddReviewComment.name), {
+      key,
+      comment: { ...saved, startIndex: 2, endIndex: 2, rangeLabel: "L3" },
+    });
+    s.emitted(FilePreviewEvents.ChangedPendingSave({ pending: true }))
+      .resolve(RecordFileEdit, Component.noop)
+      .resolve(AddReviewComment, Component.noop);
+    s.expect(Locator.inside(slot(4), HtmlLocator.label("Comment on lines L4"))).toExist();
+
+    // The composer owns the comments: Delete asks it to drop this one and its reference.
+    s.click(Locator.inside(slot(2), HtmlLocator.role("button", { name: "Delete comment" })));
+    assert.deepStrictEqual(argsOf(RemoveReviewComment.name), { key, id: "saved-1" });
+    s.resolve(RemoveReviewComment, Component.noop);
   }),
 );

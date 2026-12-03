@@ -1,16 +1,15 @@
-import type { File } from "@pierre/diffs";
+import type { File, FileContents, FileOptions, LineAnnotation } from "@pierre/diffs";
 import type { Editor } from "@pierre/diffs/edit";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Mount } from "effect/ui";
+import { Component, Mount } from "effect/ui";
 
 import {
-  collectLineMatches,
+  COMMENT_ANNOTATION_ATTRIBUTE,
   DIFF_SURFACE_CSS,
   diffThemesFor,
-  FIND_CSS,
   loadDiffs,
   onThemeSyntaxChange,
   PREFERRED_HIGHLIGHTER,
@@ -42,15 +41,49 @@ const REVEAL_CSS = `
   }
 `;
 
-export type EditableFileOutput =
-  | { readonly _tag: "Edited"; readonly contents: string }
-  | { readonly _tag: "PressedGutter"; readonly start: number; readonly end: number };
+/** A file line with comments under it, each named by id; render them with `fileCommentSlot`. */
+export const FileCommentSlot = Schema.Struct({
+  lineNumber: Schema.Number,
+  ids: Schema.Array(Schema.String),
+});
+export type FileCommentSlot = typeof FileCommentSlot.Type;
 
-type FileEditor = Editor<"file", undefined, undefined>;
+/** Pierre's getLineAnnotationName for a file line: the slot its comments are projected into. */
+export const fileCommentSlot = (lineNumber: number) => `annotation-${lineNumber}`;
+
+// apps/web focuses a new draft's field. Pierre's gutter button takes focus as the press that
+// opened the draft ends, so the field focuses itself on the next frame, after that press.
+export const FocusFileCommentField = Mount.make(
+  "FileCommentFocus",
+  { args: {} },
+  (node: HTMLElement) =>
+    Effect.gen(function* () {
+      const view = node.ownerDocument.defaultView;
+      if (view === null) return Component.noop;
+      yield* Effect.acquireRelease(
+        Effect.sync(() => view.requestAnimationFrame(() => node.focus({ preventScroll: true }))),
+        (frame) => Effect.sync(() => view.cancelAnimationFrame(frame)),
+      );
+      return Component.noop;
+    }),
+);
+
+export type EditableFileOutput =
+  | {
+      readonly _tag: "Edited";
+      readonly contents: string;
+      /** Where each comment's line went, as the editor moved it with the text. */
+      readonly lines: ReadonlyArray<{ readonly id: string; readonly lineNumber: number }>;
+    }
+  | { readonly _tag: "SelectedLines"; readonly start: number; readonly end: number };
+
+type CommentGroup = { readonly ids: ReadonlyArray<string> };
+type FileEditor = Editor<"file", CommentGroup, undefined>;
 
 /**
- * apps/web's EditableFileSurface: Pierre's file view with its editor attached while `editable`.
- * A new `contents` replaces the editor's document, so pass one only for a change on disk.
+ * apps/web's EditableFileSurface, in a `DiffsContainer` whose children are the comments under
+ * the lines (Pierre leaves its light DOM to the view). A line selection emits lines to comment
+ * on; each edit reports where the comments moved. Pass a new `contents` only for a disk change.
  */
 export const RenderEditableFile = Mount.makeStream(
   "RenderEditableFile",
@@ -60,52 +93,48 @@ export const RenderEditableFile = Mount.makeStream(
       contents: Schema.String,
       theme: Schema.Literals(["dark", "light"]),
       wrap: Schema.Boolean,
-      query: Schema.String,
-      activeMatch: Schema.Number,
       revealLine: Schema.Number,
       commentable: Schema.Boolean,
-      /** A review comment form is open: the gutter and dismissal step aside, as apps/web's. */
-      commentOpen: Schema.Boolean,
+      slots: Schema.Array(FileCommentSlot),
+      /** The lines an open draft comments on; the gutter, selection and dismissal rest meanwhile. */
+      drafting: Schema.NullOr(Schema.Struct({ start: Schema.Number, end: Schema.Number })),
       editable: Schema.Boolean,
     },
   },
-  (node: HTMLDivElement, initial, changes) =>
+  (node: HTMLElement, initial, changes) =>
     Stream.callback<EditableFileOutput>((queue) =>
       Effect.gen(function* () {
-        if (typeof window === "undefined" || !("innerHTML" in node)) return;
+        if (typeof window === "undefined" || !("attachShadow" in node)) return;
         const diffs = yield* loadDiffs;
         const edit = yield* Effect.promise(() => import("@pierre/diffs/edit"));
-        const highlights =
-          typeof CSS !== "undefined" && "highlights" in CSS ? CSS.highlights : null;
 
         let current = initial;
-        let instance: File<undefined> | null = null;
+        let instance: File<CommentGroup> | null = null;
         let renderedTheme = "";
         let editor: FileEditor | null = null;
         let detachEditor: (() => void) | null = null;
         // The editor's text, which `contents` only replaces when it changes on disk.
         let text = initial.contents;
+        let input: FileContents = { name: initial.fileName, contents: text };
         let replacing = false;
         let lastScrollKey = "";
+        let drawnDrafting = "null";
+        const annotationsOf = (slots: ReadonlyArray<FileCommentSlot>) =>
+          slots.map((slot): LineAnnotation<CommentGroup> => ({
+            lineNumber: slot.lineNumber,
+            metadata: { ids: slot.ids },
+          }));
+        // New objects for each `slots`: mid-edit, Pierre names a slot after the line an
+        // annotation object was first seen on, so a moved comment's slot follows the caller's.
+        let annotations = annotationsOf(initial.slots);
 
-        const fileRoot = (): ParentNode =>
-          node.querySelector(diffs.DIFFS_TAG_NAME)?.shadowRoot ?? node;
+        const fileRoot = (): ParentNode => node.shadowRoot ?? node;
         const column = node.closest<HTMLElement>(`[${FILE_CONTENT_ATTRIBUTE}]`);
         const focusTarget = () =>
           column?.querySelector<HTMLElement>(`[${FILE_CONTENT_FOCUS_ATTRIBUTE}]`) ?? null;
 
         const mark = (args: typeof initial) => {
           const root = fileRoot();
-          if (highlights) {
-            highlights.delete("t3-find");
-            highlights.delete("t3-find-active");
-          }
-          const matches = collectLineMatches(root, args.query);
-          const active = matches[args.activeMatch];
-          if (highlights && matches.length > 0) {
-            highlights.set("t3-find", new Highlight(...matches.map((match) => match.range)));
-            if (active) highlights.set("t3-find-active", new Highlight(active.range));
-          }
           for (const element of root.querySelectorAll(`[${REVEAL_ATTRIBUTE}]`)) {
             element.removeAttribute(REVEAL_ATTRIBUTE);
           }
@@ -119,8 +148,8 @@ export const RenderEditableFile = Mount.makeStream(
               .querySelector(`[data-column-number="${args.revealLine}"]`)
               ?.setAttribute(REVEAL_ATTRIBUTE, "");
           }
-          const target = active?.line ?? revealed;
-          const scrollKey = `${args.query}:${args.activeMatch}:${args.revealLine}`;
+          const target = revealed;
+          const scrollKey = `${args.revealLine}`;
           if (scrollKey !== lastScrollKey && target) {
             lastScrollKey = scrollKey;
             target.scrollIntoView({ block: "center" });
@@ -147,7 +176,9 @@ export const RenderEditableFile = Mount.makeStream(
           if (file === null || editor !== null) return;
           const start = () => {
             if (instance !== file || editor !== null || !current.editable) return;
-            const next: FileEditor = new edit.Editor("file", { searchPanel: "host" });
+            const next: FileEditor = new edit.Editor<"file", CommentGroup, undefined>("file", {
+              searchPanel: "host",
+            });
             editor = next;
             detachEditor = next.edit(file);
             focusEditor();
@@ -162,73 +193,89 @@ export const RenderEditableFile = Mount.makeStream(
           editor = null;
         };
 
-        const create = (args: typeof initial) => {
-          detach();
-          instance?.cleanUp();
-          node.innerHTML = "";
+        // apps/web's beginComment: the editor lets go of its selection and focus for the draft.
+        const selectLines = (range: { readonly start: number; readonly end: number } | null) => {
+          if (range === null) return;
+          const { start, end } = toLineRange(range);
+          editor?.setSelections([]);
+          editor?.blur();
+          Queue.offerUnsafe(queue, { _tag: "SelectedLines", start, end });
+        };
+
+        const optionsOf = (args: typeof initial): FileOptions<CommentGroup, undefined> => {
           const { name, themes } = diffThemesFor(diffs, args.theme);
           renderedTheme = name;
-          const file = new diffs.File<undefined>({
+          const open = args.commentable && args.drafting === null;
+          return {
             theme: themes,
             themeType: args.theme,
             disableFileHeader: true,
             overflow: args.wrap ? "wrap" : "scroll",
             tokenizeMaxLength: 400_000,
             preferredHighlighter: PREFERRED_HIGHLIGHTER,
-            unsafeCSS: `${DIFF_SURFACE_CSS}\n${FIND_CSS}\n${REVEAL_CSS}`,
-            enableGutterUtility: args.commentable && !args.commentOpen,
-            onGutterUtilityClick: (range) => {
-              const { start, end } = toLineRange(range);
-              Queue.offerUnsafe(queue, { _tag: "PressedGutter", start, end });
-            },
+            unsafeCSS: `${DIFF_SURFACE_CSS}\n${REVEAL_CSS}`,
+            enableGutterUtility: open,
+            enableLineSelection: open,
+            // A gutter press or drag ends as a line selection, which opens the draft.
+            onGutterUtilityClick: () => undefined,
+            onLineSelectionEnd: selectLines,
             onEditChange: (event) => {
               const contents = event.file.contents;
               if (replacing || contents === text) return;
               text = contents;
-              Queue.offerUnsafe(queue, { _tag: "Edited", contents });
+              const lines = (event.lineAnnotations ?? []).flatMap((annotation) =>
+                annotation.metadata.ids.map((id) => ({ id, lineNumber: annotation.lineNumber })),
+              );
+              Queue.offerUnsafe(queue, { _tag: "Edited", contents, lines });
             },
             onPostRender: () => mark(current),
+          };
+        };
+
+        const renderInstance = (forceRender: boolean) => {
+          instance?.render({
+            file: input,
+            fileContainer: node,
+            lineAnnotations: annotations,
+            forceRender,
           });
-          instance = file;
-          file.render({ file: { name: args.fileName, contents: text }, containerWrapper: node });
-          if (args.editable) attach();
+        };
+
+        // The draft's lines stay selected while it is open, as apps/web's.
+        const selectDrafting = (file: File<CommentGroup>, args: typeof initial) => {
+          const drafting = JSON.stringify(args.drafting);
+          if (drafting === drawnDrafting) return;
+          drawnDrafting = drafting;
+          file.setSelectedLines(args.drafting === null ? null : { ...args.drafting });
         };
 
         const draw = (args: typeof initial) => {
           const previous = current;
           current = args;
           const file = instance;
-          if (
-            file === null ||
-            previous.fileName !== args.fileName ||
-            previous.theme !== args.theme ||
-            renderedTheme !== diffThemesFor(diffs, args.theme).name
-          ) {
-            if (previous.contents !== args.contents) text = args.contents;
-            create(args);
-            return;
-          }
-          if (
-            previous.wrap !== args.wrap ||
-            previous.commentable !== args.commentable ||
-            previous.commentOpen !== args.commentOpen
-          ) {
-            file.setOptions({
-              ...file.options,
-              overflow: args.wrap ? "wrap" : "scroll",
-              enableGutterUtility: args.commentable && !args.commentOpen,
-            });
-            file.rerender();
-          }
-          if (previous.contents !== args.contents && args.contents !== text) {
+          if (file === null) return;
+          const contentsChanged = previous.contents !== args.contents && args.contents !== text;
+          if (contentsChanged) {
             text = args.contents;
-            replacing = true;
-            try {
-              file.render({ file: { name: args.fileName, contents: args.contents } });
-            } finally {
-              replacing = false;
-            }
+            input = { name: args.fileName, contents: args.contents };
           }
+          if (JSON.stringify(previous.slots) !== JSON.stringify(args.slots)) {
+            annotations = annotationsOf(args.slots);
+          }
+          const optionsChanged =
+            previous.wrap !== args.wrap ||
+            previous.theme !== args.theme ||
+            renderedTheme !== diffThemesFor(diffs, args.theme).name ||
+            previous.commentable !== args.commentable ||
+            (previous.drafting === null) !== (args.drafting === null);
+          if (optionsChanged) file.setOptions(optionsOf(args));
+          replacing = contentsChanged;
+          try {
+            renderInstance(optionsChanged);
+          } finally {
+            replacing = false;
+          }
+          selectDrafting(file, args);
           if (args.editable) attach();
           else detach();
           mark(args);
@@ -238,16 +285,16 @@ export const RenderEditableFile = Mount.makeStream(
         const dismiss = () => {
           editor?.setSelections([]);
           instance?.setSelectedLines(null);
-          const active = node.querySelector(diffs.DIFFS_TAG_NAME)?.shadowRoot?.activeElement;
+          const active = node.shadowRoot?.activeElement;
           if (active instanceof HTMLElement) active.blur();
         };
         const onPointerDown = (event: PointerEvent) => {
-          if (current.commentOpen || event.composedPath().includes(node)) return;
+          if (current.drafting !== null || event.composedPath().includes(node)) return;
           dismiss();
         };
         const onKeyDown = (event: KeyboardEvent) => {
-          if (event.key !== "Escape" || current.commentOpen) return;
-          const active = node.querySelector(diffs.DIFFS_TAG_NAME)?.shadowRoot?.activeElement;
+          if (event.key !== "Escape" || current.drafting !== null) return;
+          const active = node.shadowRoot?.activeElement;
           if (active?.hasAttribute("data-content") !== true) return;
           event.stopImmediatePropagation();
           if (event.isComposing || event.keyCode === 229) return;
@@ -261,31 +308,51 @@ export const RenderEditableFile = Mount.makeStream(
             queueMicrotask(focusEditor);
           }
         };
+        // A press inside a comment is not a line selection or a caret: Pierre listens inside the
+        // shadow root, which a capture listener on its host runs before.
+        const keepCommentPresses = (event: Event) => {
+          const target = event.composedPath()[0];
+          if (target instanceof Element && target.closest(`[${COMMENT_ANNOTATION_ATTRIBUTE}]`)) {
+            event.stopPropagation();
+          }
+        };
 
         yield* Effect.acquireRelease(
           Effect.sync(() => {
             document.addEventListener("pointerdown", onPointerDown, true);
             document.addEventListener("keydown", onKeyDown, true);
             column?.addEventListener("focusin", onFocusIn);
+            node.addEventListener("pointerdown", keepCommentPresses, true);
+            // The panel may have focused the target before this mount started listening.
+            if (document.activeElement === focusTarget()) queueMicrotask(focusEditor);
           }),
           () =>
             Effect.sync(() => {
               document.removeEventListener("pointerdown", onPointerDown, true);
               document.removeEventListener("keydown", onKeyDown, true);
               column?.removeEventListener("focusin", onFocusIn);
-              highlights?.delete("t3-find");
-              highlights?.delete("t3-find-active");
+              node.removeEventListener("pointerdown", keepCommentPresses, true);
               detach();
               instance?.cleanUp();
               instance = null;
             }),
         );
-        create(initial);
+        // Pierre asks its owner to draw again, as on a highlight or a theme load.
+        instance = new diffs.File<CommentGroup>(optionsOf(initial), undefined, () =>
+          renderInstance(false),
+        );
+        renderInstance(false);
+        selectDrafting(instance, initial);
+        if (initial.editable) attach();
         yield* Stream.runForEach(changes, (args) => Effect.sync(() => draw(args))).pipe(
           Effect.forkScoped,
         );
         yield* onThemeSyntaxChange(() => {
-          if (instance !== null) create(current);
+          if (instance === null || diffThemesFor(diffs, current.theme).name === renderedTheme) {
+            return;
+          }
+          instance.setOptions(optionsOf(current));
+          renderInstance(true);
         });
       }),
     ),

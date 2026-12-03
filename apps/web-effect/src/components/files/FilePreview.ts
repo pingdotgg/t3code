@@ -1,5 +1,5 @@
 import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
-import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
+import { Html, HtmlSubscription } from "effect/ui/html";
 import {
   buildRemoteOpenUrl,
   DEFAULT_CLIENT_SETTINGS,
@@ -67,7 +67,10 @@ import {
   RemoveReviewComment,
   threadReviewCommentsKey,
 } from "../composer/reviewComments.ts";
-import { buildFileReviewComment, reviewCommentRangeText } from "../panel/reviewCommentContext.ts";
+import {
+  buildFileReviewComment,
+  type ReviewCommentContext,
+} from "../panel/reviewCommentContext.ts";
 import {
   closedTooltip,
   IconButton,
@@ -96,8 +99,11 @@ import { FileSaves, FileSaveStatus } from "./fileSaves.ts";
 import {
   FILE_CONTENT_ATTRIBUTE,
   FILE_CONTENT_FOCUS_ATTRIBUTE,
+  fileCommentSlot,
+  FocusFileCommentField,
   RenderEditableFile,
 } from "./editableFile.ts";
+import { COMMENT_ANNOTATION_ATTRIBUTE, DiffsContainer } from "../../lib/pierreDiff.ts";
 import { editorIconOptions, isWindowsPlatform } from "./editorIcons.ts";
 import {
   contentKey,
@@ -149,9 +155,6 @@ export const FilePreviewModel = Schema.Struct({
   wordWrap: Schema.Boolean,
   wrapOverride: Schema.NullOr(Schema.Boolean),
   showSource: Schema.Boolean,
-  findOpen: Schema.Boolean,
-  findQuery: Schema.String,
-  activeMatch: Schema.Number,
   copied: Schema.Boolean,
   notice: Schema.NullOr(
     Schema.Struct({ text: Schema.String, tone: Schema.Literals(["success", "error"]) }),
@@ -185,13 +188,6 @@ export const FilePreviewMessage = UiSchema.TaggedEnum({
   ToggledWrap: {},
   ChangedWordWrap: { wordWrap: Schema.Boolean },
   ToggledSource: {},
-  PressedFindShortcut: {},
-  PressedCloseFind: {},
-  UpdatedFindQuery: { value: Schema.String },
-  PressedFindKey: { key: Schema.String, shift: Schema.Boolean },
-  PressedNextMatch: {},
-  PressedPreviousMatch: {},
-  FocusedFindInput: {},
   PressedCopyContents: {},
   PressedOpenInEditor: {},
   SucceededOpenInEditor: {},
@@ -210,12 +206,16 @@ export const FilePreviewMessage = UiSchema.TaggedEnum({
   RequestedOpenTooltip: { id: Schema.String },
   RequestedCloseTooltip: { id: Schema.String },
   ResizedExplorer: { width: Schema.Number },
-  PressedCommentGutter: { start: Schema.Number, end: Schema.Number },
+  SelectedCommentLines: { start: Schema.Number, end: Schema.Number },
   UpdatedComment: { text: Schema.String },
   PressedCancelComment: {},
   SubmittedComment: {},
   PressedRemoveComment: { id: Schema.String },
-  EditedFile: { contents: Schema.String },
+  EditedFile: {
+    contents: Schema.String,
+    /** Where the editor moved each comment's line; DRAFT_COMMENT_ID is the open draft. */
+    lines: Schema.Array(Schema.Struct({ id: Schema.String, lineNumber: Schema.Number })),
+  },
   ToggledMarkdownTask: { markerOffset: Schema.Number, checked: Schema.Boolean },
   ChangedSaveStatus: { status: FileSaveStatus },
   ChangedWriteAccess: { writable: Schema.Boolean },
@@ -233,8 +233,6 @@ export const FilePreviewEvents = UiSchema.TaggedEnum({
   ChangedPendingSave: { pending: Schema.Boolean },
 });
 export type FilePreviewEvents = typeof FilePreviewEvents.Type;
-
-const FindInput = Html.ref("FilePreviewFind", "input");
 
 // apps/web loads its archive, Office and large-text viewers on first use.
 const BinaryPreview = Component.lazy("BinaryPreview", () =>
@@ -367,20 +365,6 @@ const editedFile = (
 });
 
 /** Counts case-insensitive matches line by line, as the renderer highlights them. */
-export function countMatches(contents: string, query: string): number {
-  const needle = query.toLowerCase();
-  if (needle.length === 0) return 0;
-  let count = 0;
-  for (const line of contents.toLowerCase().split("\n")) {
-    let from = line.indexOf(needle);
-    while (from !== -1) {
-      count += 1;
-      from = line.indexOf(needle, from + needle.length);
-    }
-  }
-  return count;
-}
-
 // apps/web's OpenInPicker remembers the editor last picked, for every workspace.
 const storedEditor = storedJson("t3code:last-editor", EditorId);
 const MARKDOWN_RENDER_MAX_BYTES = 64 * 1024 * 1024;
@@ -538,6 +522,46 @@ const reviewKeyOf = (props: FilePreviewProps) =>
     ? ""
     : threadReviewCommentsKey(props.environmentId, props.threadId);
 
+/** The open draft's id among the editor's comment lines. */
+const DRAFT_COMMENT_ID = "draft";
+
+const fileSectionOf = (path: string) => `file:${path}`;
+
+/** apps/web's remapFileCommentAnnotations: a comment keeps its span and ends on its moved line. */
+const movedLines = (start: number, end: number, lineNumber: number | undefined) =>
+  lineNumber === undefined || lineNumber === end
+    ? { start, end }
+    : { start: Math.max(1, lineNumber - (end - start)), end: lineNumber };
+
+/** This file's comments, rebuilt from the edited text at their moved lines, where they changed. */
+const remappedFileComments = (
+  comments: ReadonlyArray<ReviewCommentContext>,
+  path: string,
+  contents: string,
+  lines: ReadonlyMap<string, number>,
+) =>
+  comments.flatMap((comment) => {
+    if (comment.sectionId !== fileSectionOf(path)) return [];
+    const { start, end } = movedLines(
+      comment.startIndex + 1,
+      comment.endIndex + 1,
+      lines.get(comment.id),
+    );
+    const next = buildFileReviewComment({
+      id: comment.id,
+      filePath: path,
+      startLine: start,
+      endLine: end,
+      text: comment.text,
+      contents,
+    });
+    return next.startIndex === comment.startIndex &&
+      next.endIndex === comment.endIndex &&
+      next.diff === comment.diff
+      ? []
+      : [next];
+  });
+
 /** A comment id the draft does not hold yet, from its file and lines. */
 const fileCommentId = (
   path: string,
@@ -554,6 +578,116 @@ const fileCommentId = (
   return `${base}-${n}`;
 };
 
+type FileCommentEntry =
+  | { readonly kind: "comment"; readonly comment: ReviewCommentContext }
+  | { readonly kind: "draft"; readonly draft: typeof CommentDraft.Type };
+
+/** apps/web's DiffCommentAnnotation entries under one file line, in Pierre's slot there. */
+const fileCommentGroupView = (
+  h: Html.H<FilePreviewMessage>,
+  m: M,
+  lineNumber: number,
+  entries: ReadonlyArray<FileCommentEntry>,
+) =>
+  h.div
+    // Keyed by its first comment, so a group the editor moves keeps its elements and focus.
+    .key(entries[0]?.kind === "comment" ? entries[0].comment.id : DRAFT_COMMENT_ID)
+    .attr("slot", fileCommentSlot(lineNumber))
+    .class("block py-1")
+    .children(
+      entries.map((entry) =>
+        entry.kind === "draft"
+          ? fileCommentDraftView(h, m, entry.draft)
+          : h.div
+              .key(entry.comment.id)
+              .attr(COMMENT_ANNOTATION_ATTRIBUTE, "")
+              .class(
+                "group/comment flex min-w-0 items-start gap-2.5 border-s-2 border-primary/55 bg-primary/[0.045] px-3 py-2.5 font-sans text-foreground selection:bg-primary selection:text-primary-foreground",
+              )
+              .children(
+                LucideIcon(h, MessageCircle, { size: 14 }).attr(
+                  "class",
+                  "size-3.5 h-5 shrink-0 text-primary/70",
+                ),
+                h.p
+                  .attr("dir", "auto")
+                  .class("min-w-0 flex-1 whitespace-pre-wrap text-sm leading-5")
+                  .children(entry.comment.text),
+                h.span
+                  .class(
+                    "-my-1 -mr-1 flex shrink-0 opacity-0 transition-opacity group-hover/comment:opacity-100 focus-within:opacity-100 max-sm:opacity-100",
+                  )
+                  .children(
+                    Button(h, {
+                      variant: "ghost-muted",
+                      size: "icon-xs",
+                      onPress: FilePreviewMessage.PressedRemoveComment({ id: entry.comment.id }),
+                    })
+                      .attr("aria-label", m(msg("Delete comment")))
+                      .children(LucideIcon(h, Trash2, { size: 12 }).attr("class", "size-3")),
+                  ),
+              ),
+      ),
+    );
+
+/** apps/web's DiffCommentAnnotation draft: ⌘/Ctrl+Enter comments, Escape cancels. */
+const fileCommentDraftView = (
+  h: Html.H<FilePreviewMessage>,
+  m: M,
+  draft: typeof CommentDraft.Type,
+) =>
+  h.div
+    .key(DRAFT_COMMENT_ID)
+    .attr(COMMENT_ANNOTATION_ATTRIBUTE, "")
+    .class(
+      "px-3 py-2 font-sans text-foreground caret-foreground selection:bg-primary selection:text-primary-foreground",
+    )
+    .children(
+      Textarea(h, { size: "sm" })
+        .onMount(FocusFileCommentField({}))
+        .attr(
+          "aria-label",
+          m(
+            msg`Comment on lines ${{
+              rangeLabel:
+                draft.start === draft.end
+                  ? `L${draft.start}`
+                  : m(msg`L${{ start: String(draft.start) }} to L${{ end: String(draft.end) }}`),
+            }}`,
+          ),
+        )
+        .attr("placeholder", m(msg("Add a comment…")))
+        .attr("dir", "auto")
+        .attr("rows", "3")
+        .value(draft.text)
+        .on("input", ({ value }) => FilePreviewMessage.UpdatedComment({ text: value }))
+        .on(
+          "keydown",
+          ({ key, meta, ctrl }) =>
+            key === "Enter" && (meta || ctrl)
+              ? FilePreviewMessage.SubmittedComment()
+              : key === "Escape"
+                ? FilePreviewMessage.PressedCancelComment()
+                : undefined,
+          { preventDefault: true },
+        ),
+      h.div.class("mt-1.5 flex flex-wrap items-center gap-1").children(
+        h.span
+          .class("mr-auto text-3xs text-muted-foreground/70")
+          .children(m(msg("⌘/Ctrl Enter to send"))),
+        Button(h, {
+          variant: "ghost-muted",
+          size: "xs",
+          onPress: FilePreviewMessage.PressedCancelComment(),
+        }).children(m(msg("Cancel"))),
+        Button(h, {
+          size: "xs",
+          onPress: FilePreviewMessage.SubmittedComment(),
+          disabled: draft.text.trim().length === 0,
+        }).children(m(msg({ context: "verb, submit button" })`Comment`)),
+      ),
+    );
+
 const wrapOf = (model: Pick<FilePreviewModel, "wordWrap" | "wrapOverride">) =>
   model.wrapOverride ?? model.wordWrap;
 
@@ -565,7 +699,7 @@ export const FilePreviewNoDeps = Html.component({
   events: FilePreviewEvents,
   reads: {
     i18n: I18n,
-    // The thread composer's draft comments; this file's are listed above it.
+    // The thread composer's draft comments; this file's sit under their lines.
     reviewComments: { owner: DraftReviewComments, select: (_model, props) => reviewKeyOf(props) },
   },
   queries: {
@@ -612,9 +746,6 @@ export const FilePreviewNoDeps = Html.component({
       wordWrap: DEFAULT_CLIENT_SETTINGS.wordWrap,
       wrapOverride: null,
       showSource,
-      findOpen: false,
-      findQuery: "",
-      activeMatch: 0,
       copied: false,
       notice: null,
       commentDraft: null,
@@ -679,30 +810,6 @@ export const FilePreviewNoDeps = Html.component({
         ...(save === null ? [] : [save]),
         ...(page === null ? [] : [page]),
       );
-    },
-    PressedFindShortcut: ($) =>
-      $.evolve({ findOpen: true, showSource: true }).run(
-        HtmlCommand.focus(FindInput, () => FilePreviewMessage.FocusedFindInput()),
-      ),
-    FocusedFindInput: ($) => $.model,
-    PressedCloseFind: ($) => $.evolve({ findOpen: false, findQuery: "", activeMatch: 0 }),
-    UpdatedFindQuery: ($, { value }) => $.evolve({ findQuery: value, activeMatch: 0 }),
-    PressedFindKey: ($, { key, shift }) => {
-      if (key === "Escape") return $.evolve({ findOpen: false, findQuery: "", activeMatch: 0 });
-      if (key !== "Enter") return $;
-      const total = countMatches(fileOf($.queries.file)?.contents ?? "", $.model.findQuery);
-      if (total === 0) return $;
-      return $.evolve({
-        activeMatch: (index) => (shift ? (index - 1 + total) % total : (index + 1) % total),
-      });
-    },
-    PressedNextMatch: ($) => {
-      const total = countMatches(fileOf($.queries.file)?.contents ?? "", $.model.findQuery);
-      return total === 0 ? $ : $.evolve({ activeMatch: (index) => (index + 1) % total });
-    },
-    PressedPreviousMatch: ($) => {
-      const total = countMatches(fileOf($.queries.file)?.contents ?? "", $.model.findQuery);
-      return total === 0 ? $ : $.evolve({ activeMatch: (index) => (index - 1 + total) % total });
     },
     PressedCopyContents: ($) =>
       fileOf($.queries.file) === null
@@ -774,7 +881,7 @@ export const FilePreviewNoDeps = Html.component({
         },
       }),
     PressedToggleExplorer: ($) => $.emit(FilePreviewEvents.RequestedToggleExplorer()),
-    PressedCommentGutter: ($, { start, end }) =>
+    SelectedCommentLines: ($, { start, end }) =>
       $.evolve({ commentDraft: { start, end, text: "" } }),
     UpdatedComment: ($, { text }) =>
       $.evolve({ commentDraft: (draft) => (draft === null ? null : { ...draft, text }) }),
@@ -797,11 +904,28 @@ export const FilePreviewNoDeps = Html.component({
     },
     PressedRemoveComment: ($, { id }) =>
       $.run(RemoveReviewComment.make({ key: reviewKeyOf($.props), id })),
-    EditedFile: ($, { contents }) => {
+    EditedFile: ($, { contents, lines }) => {
       const previous = fileOf($.queries.file);
       if (previous === null) return $;
-      const step = $.evolve({ edited: contents, save: (save) => ({ ...save, pending: true }) });
-      const recorded = step.run(RecordFileEdit.make({ ...fileArgs($.props), previous, contents }));
+      // apps/web's handleEditChange: comments follow their lines and quote the edited text.
+      const moved = new Map(lines.map(({ id, lineNumber }) => [id, lineNumber]));
+      const key = reviewKeyOf($.props);
+      const comments =
+        key === ""
+          ? []
+          : remappedFileComments($.reads.reviewComments, $.props.relativePath, contents, moved);
+      const step = $.evolve({
+        edited: contents,
+        save: (save) => ({ ...save, pending: true }),
+        commentDraft: (draft) =>
+          draft === null
+            ? null
+            : { ...draft, ...movedLines(draft.start, draft.end, moved.get(DRAFT_COMMENT_ID)) },
+      });
+      const recorded = step.run(
+        RecordFileEdit.make({ ...fileArgs($.props), previous, contents }),
+        ...comments.map((comment) => AddReviewComment.make({ key, comment })),
+      );
       return $.model.save.pending
         ? recorded
         : recorded.emit(FilePreviewEvents.ChangedPendingSave({ pending: true }));
@@ -901,7 +1025,6 @@ export const FilePreviewNoDeps = Html.component({
     const kind = previewKindOf(props.relativePath);
     const markdown = isMarkdownPath(props.relativePath);
     const rendered = renderedKindOf(props.relativePath, markdown);
-    const total = file ? countMatches(file.contents, model.findQuery) : 0;
     const textReady = file !== null && !file.binary;
     const documentPreview = documentKindOf(props.relativePath) !== null || isBinaryKind(kind);
     const rendersOwnSave =
@@ -1124,167 +1247,29 @@ export const FilePreviewNoDeps = Html.component({
           children: icon(FolderTree),
         }),
       );
-    const findBar = model.findOpen
-      ? h.div
-          .class(
-            "flex h-9 shrink-0 items-center gap-1.5 border-b border-border bg-surface-raised px-2 text-muted-foreground",
-          )
-          .children(
-            Icons.search(h, 12),
-            h.input
-              .ref(FindInput)
-              .attr("type", "search")
-              .attr("aria-label", m(msg("Find text")))
-              .attr(
-                "placeholder",
-                m(msg({ context: "placeholder of the find-in-file field" })`Find`),
-              )
-              .class(
-                "min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-placeholder",
-              )
-              .value(model.findQuery)
-              .on("input", ({ value }) => FilePreviewMessage.UpdatedFindQuery({ value }))
-              .on(
-                "keydown",
-                ({ key, shift }) =>
-                  key === "Enter" || key === "Escape"
-                    ? FilePreviewMessage.PressedFindKey({ key, shift })
-                    : undefined,
-                { preventDefault: true },
-              ),
-            h.span
-              .attr("aria-live", "polite")
-              .class("shrink-0 font-mono text-[10px] tabular-nums")
-              .children(
-                model.findQuery.length === 0
-                  ? ""
-                  : total === 0
-                    ? m(msg("No results found."))
-                    : `${model.activeMatch + 1}/${total}`,
-              ),
-            IconButton(h, tips, {
-              id: "find-previous",
-              label: m(msg("Previous match")),
-              onPress: FilePreviewMessage.PressedPreviousMatch(),
-              size: "icon-micro",
-              variant: "ghost-muted",
-              children: h.span.class("rotate-180").children(Icons.chevronDown(h, 12)),
-            }),
-            IconButton(h, tips, {
-              id: "find-next",
-              label: m(msg("Next match")),
-              onPress: FilePreviewMessage.PressedNextMatch(),
-              size: "icon-micro",
-              variant: "ghost-muted",
-              children: Icons.chevronDown(h, 12),
-            }),
-            IconButton(h, tips, {
-              id: "find-close",
-              label: m(msg("Close find")),
-              onPress: FilePreviewMessage.PressedCloseFind(),
-              size: "icon-micro",
-              variant: "ghost-muted",
-              children: Icons.x(h, 12),
-            }),
-          )
-      : null;
 
+    // apps/web's file comment annotations: this file's comments and the open draft, grouped
+    // under the line each ends on and projected into Pierre's slot there.
     const draft = model.commentDraft;
-    const commentForm = draft
-      ? h.form
-          .class("flex shrink-0 flex-col gap-2 border-b border-border bg-surface-raised p-2")
-          .on("submit", () => FilePreviewMessage.SubmittedComment())
-          .children(
-            h.span.class("font-mono text-[10px] text-muted-foreground").children(
-              m(
-                msg`Comment on lines ${{
-                  rangeLabel:
-                    draft.start === draft.end
-                      ? `L${draft.start}`
-                      : m(
-                          msg`L${{ start: String(draft.start) }} to L${{ end: String(draft.end) }}`,
-                        ),
-                }}`,
-              ),
-            ),
-            Textarea(h, { size: "sm" })
-              .attr("aria-label", m(msg("Review comment")))
-              .attr("placeholder", m(msg("Add a comment…")))
-              .attr("rows", "3")
-              .value(draft.text)
-              .on("input", ({ value }) => FilePreviewMessage.UpdatedComment({ text: value }))
-              .on(
-                "keydown",
-                ({ key, meta, ctrl }) =>
-                  key === "Enter" && (meta || ctrl)
-                    ? FilePreviewMessage.SubmittedComment()
-                    : key === "Escape"
-                      ? FilePreviewMessage.PressedCancelComment()
-                      : undefined,
-                { preventDefault: true },
-              ),
-            h.div.class("flex justify-end gap-1.5").children(
-              Button(h, {
-                variant: "ghost",
-                size: "xs",
-                onPress: FilePreviewMessage.PressedCancelComment(),
-              }).children(m(msg("Cancel"))),
-              Button(h, {
-                size: "xs",
-                onPress: FilePreviewMessage.SubmittedComment(),
-                disabled: draft.text.trim().length === 0,
-              }).children(m(msg({ context: "verb, submit button" })`Comment`)),
-            ),
-          )
-      : null;
-
-    // apps/web draws these under their lines; this file view lists them above the file.
-    const fileComments = h.reads.reviewComments.filter(
-      (comment) => comment.sectionId === `file:${props.relativePath}`,
+    const commentGroups = new Map<number, Array<FileCommentEntry>>();
+    for (const comment of h.reads.reviewComments) {
+      if (comment.sectionId !== fileSectionOf(props.relativePath)) continue;
+      const line = comment.endIndex + 1;
+      commentGroups.set(line, [...(commentGroups.get(line) ?? []), { kind: "comment", comment }]);
+    }
+    if (draft !== null) {
+      commentGroups.set(draft.end, [
+        ...(commentGroups.get(draft.end) ?? []),
+        { kind: "draft", draft },
+      ]);
+    }
+    const commentSlots = [...commentGroups].map(([lineNumber, entries]) => ({
+      lineNumber,
+      ids: entries.map((entry) => (entry.kind === "draft" ? DRAFT_COMMENT_ID : entry.comment.id)),
+    }));
+    const commentViews = [...commentGroups].map(([lineNumber, entries]) =>
+      fileCommentGroupView(h, m, lineNumber, entries),
     );
-    const savedComments =
-      fileComments.length === 0
-        ? null
-        : h.ul
-            .class(
-              "flex shrink-0 flex-col divide-y divide-border/30 border-b border-border/60 max-h-48 overflow-y-auto",
-            )
-            .children(
-              fileComments.map((comment) =>
-                h.li
-                  .key(comment.id)
-                  .attr("data-diff-comment-annotation", "")
-                  .class(
-                    "group/comment flex min-w-0 items-start gap-2.5 border-s-2 border-primary/55 bg-primary/[0.045] px-3 py-2.5 font-sans text-foreground",
-                  )
-                  .children(
-                    LucideIcon(h, MessageCircle, { size: 14 }).attr(
-                      "class",
-                      "size-3.5 h-5 shrink-0 text-primary/70",
-                    ),
-                    h.span
-                      .class("h-5 shrink-0 font-mono text-2xs leading-5 text-muted-foreground")
-                      .children(reviewCommentRangeText(comment.rangeLabel, m)),
-                    h.p
-                      .attr("dir", "auto")
-                      .class("min-w-0 flex-1 whitespace-pre-wrap text-sm leading-5")
-                      .children(comment.text),
-                    h.span
-                      .class(
-                        "-my-1 -mr-1 flex shrink-0 opacity-0 transition-opacity group-hover/comment:opacity-100 focus-within:opacity-100 max-sm:opacity-100",
-                      )
-                      .children(
-                        Button(h, {
-                          variant: "ghost-muted",
-                          size: "icon-xs",
-                          onPress: FilePreviewMessage.PressedRemoveComment({ id: comment.id }),
-                        })
-                          .attr("aria-label", m(msg("Delete comment")))
-                          .children(LucideIcon(h, Trash2, { size: 12 }).attr("class", "size-3")),
-                      ),
-                  ),
-              ),
-            );
 
     const mediaOf = (url: string) => {
       const viewer = { url, name: props.relativePath, theme: props.theme };
@@ -1531,47 +1516,41 @@ export const FilePreviewNoDeps = Html.component({
                                 .class("t3-pierre-diff min-h-0 flex-1 overflow-auto bg-background")
                                 .children(
                                   h.pre.class("sr-only").children(file.contents.slice(0, 20000)),
-                                  h.div.onMount(
-                                    RenderEditableFile({
-                                      fileName: props.relativePath,
-                                      contents: model.base ?? file.contents,
-                                      theme: props.theme,
-                                      wrap: wrap,
-                                      query: model.findOpen ? model.findQuery : "",
-                                      activeMatch: model.activeMatch,
-                                      revealLine: props.revealLine,
-                                      commentable: props.commentable,
-                                      commentOpen: model.commentDraft !== null,
-                                      editable: writable && !file.truncated,
-                                    }).pipe(
-                                      Mount.map((output) =>
-                                        output._tag === "Edited"
-                                          ? FilePreviewMessage.EditedFile({
-                                              contents: output.contents,
-                                            })
-                                          : FilePreviewMessage.PressedCommentGutter({
-                                              start: output.start,
-                                              end: output.end,
-                                            }),
+                                  DiffsContainer(h)
+                                    .class("block [&:not(:defined)>*]:hidden")
+                                    .onMount(
+                                      RenderEditableFile({
+                                        fileName: props.relativePath,
+                                        contents: model.base ?? file.contents,
+                                        theme: props.theme,
+                                        wrap: wrap,
+                                        revealLine: props.revealLine,
+                                        commentable: props.commentable,
+                                        slots: commentSlots,
+                                        drafting:
+                                          draft === null
+                                            ? null
+                                            : { start: draft.start, end: draft.end },
+                                        editable: writable && !file.truncated,
+                                      }).pipe(
+                                        Mount.map((output) =>
+                                          output._tag === "Edited"
+                                            ? FilePreviewMessage.EditedFile({
+                                                contents: output.contents,
+                                                lines: output.lines,
+                                              })
+                                            : FilePreviewMessage.SelectedCommentLines({
+                                                start: output.start,
+                                                end: output.end,
+                                              }),
+                                        ),
                                       ),
-                                    ),
-                                  ),
+                                    )
+                                    .children(commentViews),
                                 );
 
     return h.div
       .class("flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background")
-      .on(
-        "keydown",
-        ({ key, meta, ctrl, alt, shift }) => {
-          if (!(meta || ctrl) || alt || shift) return undefined;
-          const lower = key.toLowerCase();
-          if (lower === "f" && textReady && !largeText) {
-            return FilePreviewMessage.PressedFindShortcut();
-          }
-          return undefined;
-        },
-        { preventDefault: true },
-      )
       .children(
         header,
         model.notice !== null
@@ -1634,9 +1613,6 @@ export const FilePreviewNoDeps = Html.component({
                     .attr("aria-label", m(msg("File contents")))
                     .class("sr-only")
                 : null,
-              findBar,
-              commentForm,
-              savedComments,
               body,
             ),
           // apps/web's FileExplorerPane: the workspace tree beside the file, below its header.

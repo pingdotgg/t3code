@@ -1,6 +1,5 @@
 import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { Component } from "effect/ui";
-import { HtmlCommand } from "effect/ui/html";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
@@ -14,7 +13,7 @@ import {
   RemoveReviewComment,
   threadReviewCommentsKey,
 } from "../composer/reviewComments.ts";
-import { DiffPanelMessage, DiffPanelNoDeps } from "./DiffPanel.ts";
+import { FocusCommentField, DiffPanelMessage, DiffPanelNoDeps } from "./DiffPanel.ts";
 import { DiffWhitespaceOverride } from "./diffSession.ts";
 import type { ReviewCommentContext } from "./reviewCommentContext.ts";
 
@@ -98,9 +97,9 @@ it.effect("comments sit under their lines, a gutter press drafts one there, and 
     // The draft's comment is projected into Pierre's slot under line 1, as apps/web's annotation.
     s.expect(Locator.inside(slot(1), Locator.text("Rename this"))).toExist();
 
-    // A gutter press on line 3 opens a draft under that line, focused.
+    // A gutter press on line 3 opens a draft under that line; its field focuses itself on mount.
     const draft = comment("draft-1", 3, "");
-    s.mounted(RenderCommentableReviewDiff, draft).resolve(HtmlCommand.Focus, { found: true });
+    s.mounted(RenderCommentableReviewDiff, draft).mounted(FocusCommentField);
     const field = HtmlLocator.label("Comment on lines +3");
     s.expect(Locator.inside(slot(3), field)).toExist();
     s.type(field, "  Check the bounds  ").keydown(field, "Enter", { meta: true });
@@ -129,8 +128,7 @@ it.effect("Escape cancels a draft without asking the composer for anything", () 
       .loaded("gitDiff", preview)
       // The client's settings arrive with files open; they start collapsed by default.
       .subscription("diffSettings", DiffPanelMessage.ChangedDiffSettings(openFiles));
-    s.mounted(RenderCommentableReviewDiff, comment("draft-2", 2, ""));
-    s.resolve(HtmlCommand.Focus, { found: true });
+    s.mounted(RenderCommentableReviewDiff, comment("draft-2", 2, "")).mounted(FocusCommentField);
     const field = HtmlLocator.label("Comment on lines +2");
     s.type(field, "Never mind").keydown(field, "Escape");
     s.expect(field).toBeAbsent();

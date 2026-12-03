@@ -852,6 +852,12 @@ export const FileBrowserNoDeps = Html.component({
             onSome: FilesApi.filesErrorText,
             onNone: () => Cause.pretty(failure.cause),
           });
+    // apps/web reveals an open file's row and focuses it, so panel focus beside a file lands on
+    // that row; with no file open it lands on the search, as apps/web's tree default.
+    const openFilePath = props.selectedPath.replace(/\/+$/, "");
+    const focusesOpenFile =
+      openFilePath.length > 0 &&
+      rows.some((row) => row.entry.path === openFilePath && row.entry.kind === "file");
     const tabStop = rows.some((row) => row.entry.path === model.focusedPath)
       ? model.focusedPath
       : (rows[0]?.entry.path ?? "");
@@ -884,6 +890,10 @@ export const FileBrowserNoDeps = Html.component({
           .attr("aria-level", String(depth + 1))
           .attr("aria-busy", loading ? "true" : undefined)
           .attr("tabindex", entry.path === tabStop ? "0" : "-1")
+          .attr(
+            "data-workspace-focus-default",
+            focusesOpenFile && entry.path === openFilePath ? "" : undefined,
+          )
           .attr("data-tree-path", entry.path)
           .attr("title", entry.path)
           .class(
@@ -1014,7 +1024,7 @@ export const FileBrowserNoDeps = Html.component({
                   .attr("name", "project-files-search")
                   .attr("aria-label", m(msg`Search ${{ projectName: props.projectName }} files`))
                   .attr("placeholder", m(msg("Search files")))
-                  .attr("data-workspace-focus-default", "")
+                  .attr("data-workspace-focus-default", focusesOpenFile ? undefined : "")
                   .class(
                     "h-6.5 w-full min-w-0 rounded-[inherit] bg-transparent px-[calc(--spacing(2.5)-1px)] text-sm leading-6.5 outline-none placeholder:text-placeholder [&::-webkit-search-cancel-button]:appearance-none",
                   )

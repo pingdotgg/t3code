@@ -90,7 +90,7 @@ const panelProps = {
   turnCount: 2,
 };
 
-it.effect("browses workspace files, opens a file tab and finds in it", () =>
+it.effect("browses workspace files and opens a file tab beside the tree", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedDiffView, panelProps);
 
@@ -102,13 +102,6 @@ it.effect("browses workspace files, opens a file tab and finds in it", () =>
 
     yield* play.expect(HtmlLocator.role("tab", { name: /math\.ts/ })).toExist();
     yield* play.expect(Locator.text("export function clamp")).toExist();
-    // apps/web has no find button in the file header; Mod+F opens find.
-    yield* play.keydown(HtmlLocator.label("File contents"), "f", { meta: true });
-    yield* play.expect(HtmlLocator.role("button", { name: "Close find" })).toExist();
-    yield* play.type(HtmlLocator.label("Find text"), "return");
-    yield* play.expect(Locator.text("1/2")).toExist();
-    yield* play.keydown(HtmlLocator.label("Find text"), "Enter");
-    yield* play.expect(Locator.text("2/2")).toExist();
 
     // The file tab takes the Files tab's place, with the tree beside it as apps/web's explorer.
     yield* play.expect(HtmlLocator.role("tab", { name: "Files" })).toBeAbsent();
