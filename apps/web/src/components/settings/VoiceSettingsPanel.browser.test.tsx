@@ -601,7 +601,7 @@ it("caps progress while downloading, recovers from a failed poll, and reports a 
   );
 });
 
-it("holds the Language row while the model status loads, and drops it if loading fails", async () => {
+it("holds the Language row and Models area while the model status loads, and drops them if loading fails", async () => {
   const target = new PrimaryConnectionTarget({
     environmentId: EnvironmentId.make("voice-language-loading"),
     label: "Test environment",
@@ -643,17 +643,31 @@ it("holds the Language row while the model status loads, and drops it if loading
       );
       await using screen = await render(panel("first"));
       const checking = screen.getByText("Checking which languages the model supports…");
+      const models = screen.getByRole("heading", { name: "Models", exact: true });
+      const modelSearch = screen.getByRole("searchbox", { name: "Search transcription models" });
+      const modelsPlaceholderSkeletons = () =>
+        models
+          .element()
+          .closest('[data-slot="settings-row"]')!
+          .querySelectorAll('[data-slot="skeleton"]').length;
       await expect.element(checking).toBeVisible();
+      await expect.element(models).toBeVisible();
+      await expect.element(modelSearch).not.toBeInTheDocument();
+      expect(modelsPlaceholderSkeletons()).toBeGreaterThan(0);
       pending[0]!.resolve(Response.json(status));
       await expect
         .element(screen.getByRole("combobox", { name: "Transcription language" }))
         .toBeVisible();
       await expect.element(checking).not.toBeInTheDocument();
+      await expect.element(modelSearch).toBeVisible();
+      expect(modelsPlaceholderSkeletons()).toBe(0);
 
       await screen.rerender(panel("reopened"));
       await expect.element(checking).toBeVisible();
+      await expect.element(models).toBeVisible();
       pending[1]!.resolve(new Response(null, { status: 503 }));
       await expect.element(checking).not.toBeInTheDocument();
+      await expect.element(models).not.toBeInTheDocument();
       await expect
         .element(screen.getByRole("combobox", { name: "Transcription language" }))
         .not.toBeInTheDocument();
