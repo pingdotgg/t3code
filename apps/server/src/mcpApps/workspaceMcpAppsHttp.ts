@@ -542,10 +542,17 @@ const routes = HttpRouter.use((router) =>
       cfg: McpEndpointConfig,
       forceRefresh: boolean,
     ) {
-      if (!forceRefresh && upstreamListening && discoveryCache !== null) return discoveryCache;
+      const workspaceKey = workspaceMcpKey(cfg.mcpUrl);
+      if (
+        !forceRefresh &&
+        upstreamListening &&
+        discoveryCache !== null &&
+        discoveryCache.workspaceKey === workspaceKey
+      ) {
+        return discoveryCache;
+      }
       const now = yield* Clock.currentTimeMillis;
       const generation = discoveryGeneration;
-      const workspaceKey = workspaceMcpKey(cfg.mcpUrl);
       const result = yield* mcpRequest(cfg, "resources/list", {}).pipe(
         Effect.map((res): DiscoveryCache => {
           const resources = Array.isArray(res.resources) ? res.resources : [];
