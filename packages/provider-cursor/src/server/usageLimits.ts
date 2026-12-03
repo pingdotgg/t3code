@@ -16,7 +16,7 @@ import {
 import { DEFAULT_CURSOR_API_ENDPOINT, exchangeCursorApiKey } from "./apiKey.ts";
 
 const NO_LIMITS_MESSAGE =
-  "Cursor doesn't report a personal spend limit for this account. Open Cursor's dashboard with the same account to see its usage.";
+  "Grok Build doesn't report a personal spend limit for this account. Open the Cursor dashboard with the same account to see its usage.";
 const CursorInt64 = Schema.Union([Schema.String, Schema.Number]);
 const CursorUsageResponse = Schema.Struct({
   billingCycleStart: Schema.optional(CursorInt64),
@@ -104,7 +104,7 @@ export function cursorUsageResponseToLimits(
   if (windows.length > 0) return makeUsageLimits({ checkedAt, windows });
   return {
     ...makeUnavailableUsageLimits({ checkedAt, reason: "unsupported", message: NO_LIMITS_MESSAGE }),
-    externalUsage: { label: "Cursor usage", url: "https://cursor.com/dashboard?tab=usage" },
+    externalUsage: { label: "Grok Build usage", url: "https://cursor.com/dashboard?tab=usage" },
   };
 }
 
