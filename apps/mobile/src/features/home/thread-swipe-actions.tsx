@@ -311,6 +311,7 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
   const [actionsFor, setActionsFor] = useState<typeof content | null>(null);
   const [isDismissing, setIsDismissing] = useState(false);
   const [collapsedInList, setCollapsedInList] = useState(false);
+  const [restoredDismissals, setRestoredDismissals] = useState(0);
   const dismissing = useSharedValue(false);
   const rowHeight = useSharedValue(0);
   const rowWidth = useSharedValue(props.fullSwipeWidth);
@@ -324,6 +325,7 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
 
   const restoreRow = useCallback(() => {
     if (!mountedRef.current) return;
+    if (dismissalRef.current !== null) setRestoredDismissals((count) => count + 1);
     dismissalRef.current = null;
     setActionsFor(null);
     // RN-to-UI jobs run in order, so this also resets a queued dismissal.
@@ -569,7 +571,7 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
 
   return (
     <View style={collapsedInList ? COLLAPSED_ROW_STYLE : undefined}>
-      <Animated.View style={dismissStyle}>
+      <Animated.View key={restoredDismissals} style={dismissStyle}>
         <View onLayout={onRowLayout}>
           <ReanimatedSwipeable
             ref={swipeableRef}
