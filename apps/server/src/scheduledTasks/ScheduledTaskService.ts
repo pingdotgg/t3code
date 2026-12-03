@@ -350,20 +350,22 @@ function nextRunAt(
 }
 
 /**
- * Next run after an interrupted run. A one-time task counts from the run's start
- * (`lastRunAt`), so a manual run that began before its time does not use it up.
+ * Next run after a run that started at `lastRunAt`. A one-time task counts from that
+ * start, so a manual run that began before its time does not use it up. The others
+ * never count from before it: a wall clock that steps back mid-run (WSL2 does) would
+ * otherwise hand out the slot that just fired again.
  */
 function nextRunAfterRun(
   task: Pick<ScheduledTask, "enabled" | "schedule" | "lastRunAt">,
-  now: DateTime.DateTime,
+  now: DateTime.Zoned,
 ): string | null {
-  const startedAt =
-    task.schedule.type === "once" && task.lastRunAt !== null
-      ? DateTime.make(task.lastRunAt)
-      : Option.none();
+  const startedAt = task.lastRunAt === null ? Option.none() : DateTime.make(task.lastRunAt);
+  if (Option.isNone(startedAt)) return nextRunAt(task, now);
   return nextRunAt(
     task,
-    Option.getOrElse(startedAt, () => now),
+    task.schedule.type === "once"
+      ? startedAt.value
+      : DateTime.max(DateTime.setZone(startedAt.value, now.zone), now),
   );
 }
 
@@ -1232,11 +1234,7 @@ export const layer = Layer.effect(
             ...scheduleSource,
             updatedAt: iso(completedAt),
             lastRunAt: startedAtIso,
-            // A manual run that starts before a one-time run must not use it up.
-            nextRunAt: nextRunAt(
-              scheduleSource,
-              scheduleSource.schedule.type === "once" ? startedAt : completedAt,
-            ),
+            nextRunAt: nextRunAfterRun({ ...scheduleSource, lastRunAt: startedAtIso }, completedAt),
             lastRunStatus,
             lastRunError,
             runCount: scheduleSource.runCount + 1,

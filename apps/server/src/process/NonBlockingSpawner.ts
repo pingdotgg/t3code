@@ -83,6 +83,21 @@ const spawnFailure = (command: ChildProcess.StandardCommand, code: "ENOENT" | "E
   });
 };
 
+// Node throws ENOTDIR synchronously, without the command, and Effect's spawner maps the throw.
+const notDirectoryFailure = (command: ChildProcess.StandardCommand) =>
+  PlatformError.systemError({
+    _tag: "BadResource",
+    module: "ChildProcess",
+    method: "spawn",
+    pathOrDescriptor: CommandLine.display([command.command, ...command.args], { format: "posix" }),
+    syscall: "spawn",
+    cause: Object.assign(new Error("spawn ENOTDIR"), {
+      errno: -20,
+      code: "ENOTDIR",
+      syscall: "spawn",
+    }),
+  });
+
 // The error of the `FileSystem.access(cwd)` Effect's Node spawner runs before it spawns.
 const cwdFailure = (cwd: string, cause: NodeJS.ErrnoException) =>
   PlatformError.systemError({
@@ -130,23 +145,7 @@ const findExecutable = Effect.fnUntraced(function* (
     if (code !== "ENOENT" && code !== "EACCES" && code !== "ENOTDIR") return;
     if (failure !== "EACCES") failure = code;
   }
-  if (failure === "ENOTDIR") {
-    // Node throws this one synchronously, without the command, and Effect's spawner maps the throw.
-    return yield* PlatformError.systemError({
-      _tag: "BadResource",
-      module: "ChildProcess",
-      method: "spawn",
-      pathOrDescriptor: CommandLine.display([command.command, ...command.args], {
-        format: "posix",
-      }),
-      syscall: "spawn",
-      cause: Object.assign(new Error("spawn ENOTDIR"), {
-        errno: -20,
-        code: "ENOTDIR",
-        syscall: "spawn",
-      }),
-    });
-  }
+  if (failure === "ENOTDIR") return yield* notDirectoryFailure(command);
   return yield* spawnFailure(command, failure);
 });
 
@@ -179,6 +178,10 @@ const make = Effect.gen(function* () {
     if (givenCwd !== undefined && cwd !== undefined) {
       const error = yield* check(cwd, givenCwd, NodeFS.constants.F_OK);
       if (error !== undefined) return yield* cwdFailure(givenCwd, error);
+      // Resolving `.` fails as the child's chdir would: ENOTDIR on a file, EACCES unsearchable.
+      const chdirError = yield* check(cwd, `${cwd}/.`, NodeFS.constants.F_OK);
+      if (chdirError?.code === "ENOTDIR") return yield* notDirectoryFailure(command);
+      if (chdirError?.code === "EACCES") return yield* spawnFailure(command, "EACCES");
     }
     yield* findExecutable(ChildProcess.make(command.command, command.args, options), cwd);
     return ChildProcess.make(trampoline.command, trampoline.args, options);
