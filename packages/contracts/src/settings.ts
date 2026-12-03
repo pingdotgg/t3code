@@ -1430,6 +1430,14 @@ export const ServerSettings = Schema.Struct({
   /** macOS only, Labs beta: clone new worktrees from a cached checkout instead of writing every file. */
   fastWorktreeCheckout: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   botSaveProcedureEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /**
+   * Dismissed exceptions-inbox items: item key -> the exact signature it was
+   * dismissed at. Server-synced so a dismiss survives reloads and is shared
+   * across devices; an item resurfaces when its signature changes.
+   */
+  botExceptionDismissals: Schema.Record(Schema.String, Schema.String).pipe(
+    Schema.withDecodingDefault(Effect.succeed({})),
+  ),
   /** Labs beta: structured run result reports for bot, task, and workflow runs. */
   botRunReportsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Server-maintained history keeps old worktrees eligible for cleanup and review diffs. */
@@ -2015,6 +2023,10 @@ export const ServerSettingsPatch = Schema.Struct({
   linkedEnvironmentsEnabled: Schema.optionalKey(Schema.Boolean),
   workflowsEnabled: Schema.optionalKey(Schema.Boolean),
   botSaveProcedureEnabled: Schema.optionalKey(Schema.Boolean),
+  // Merge per entry like usageLimitSources; null removes an entry (restore).
+  botExceptionDismissals: Schema.optionalKey(
+    Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
+  ),
   botDeliverablesEnabled: Schema.optionalKey(Schema.Boolean),
   botEventConnectorEnabled: Schema.optionalKey(Schema.Boolean),
   botMemoryProvenanceEnabled: Schema.optionalKey(Schema.Boolean),

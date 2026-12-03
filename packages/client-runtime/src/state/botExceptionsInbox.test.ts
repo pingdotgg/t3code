@@ -86,7 +86,7 @@ describe("selectBotExceptionsInbox", () => {
     expect(result.counts.total).toBe(0);
   });
 
-  it("classifies a pending approval as waiting_on_person with reply and stop", () => {
+  it("classifies a pending approval as waiting_on_person without a fake reply action", () => {
     const result = selectBotExceptionsInbox(
       input({
         shells: [
@@ -104,7 +104,8 @@ describe("selectBotExceptionsInbox", () => {
     expect(result.items).toHaveLength(1);
     const item = result.items[0]!;
     expect(item.category).toBe("waiting_on_person");
-    expect(item.actions.canReply).toBe(true);
+    // A pending runtime request can only be answered in the thread itself.
+    expect(item.actions.canReply).toBe(false);
     expect(item.botId).toBe(BOT);
     expect(item.botName).toBe("Triage bot");
     expect(item.projectTitle).toBe("Inbox project");
@@ -228,6 +229,8 @@ describe("selectBotExceptionsInbox", () => {
       threadId: null,
       lastRunStatus: "failed" as const,
       lastRunError: "provider exploded",
+      lastRunAt: "2026-06-20T12:00:00.000Z",
+      lastRunThreadId: null,
     };
     const result = selectBotExceptionsInbox(input({ tasks: [task] }));
     expect(result.items).toHaveLength(1);
@@ -242,6 +245,89 @@ describe("selectBotExceptionsInbox", () => {
     );
     expect(withThread.items).toHaveLength(1);
     expect(withThread.items[0]?.sourceKind).toBe("bot_thread");
+
+    // new_thread tasks bind no threadId by design; the dedupe must follow the
+    // thread the failing run actually dispatched to.
+    const newThreadTask = selectBotExceptionsInbox(
+      input({
+        tasks: [{ ...task, lastRunThreadId: THREAD }],
+        shells: [botThread({ status: "failed", lastError: "provider exploded" })],
+      }),
+    );
+    expect(newThreadTask.items).toHaveLength(1);
+    expect(newThreadTask.items[0]?.sourceKind).toBe("bot_thread");
+  });
+
+  it("keeps a dismissed waiting item hidden when only the thread updates", () => {
+    const waitingShell = botThread({
+      id: ThreadId.make("thread-wait"),
+      pendingRuntimeRequest: {
+        id: RuntimeRequestId.make("req-1"),
+        kind: "user_input",
+        createdAt: NOW,
+      },
+    });
+    const before = selectBotExceptionsInbox(input({ shells: [waitingShell] }));
+    const dismissed = dismissExceptionItem(restoreDismissedExceptions(), before.items[0]!);
+
+    const moved = selectBotExceptionsInbox(
+      input({
+        shells: [
+          {
+            ...waitingShell,
+            updatedAt: "2026-06-20T12:00:00.000Z" as never,
+            pendingGuestMessageCount: 0,
+          },
+        ],
+        dismissedSignatures: dismissed,
+      }),
+    );
+    // Same pending request, same exception — the update must not resurrect it.
+    expect(moved.counts.total).toBe(0);
+    expect(moved.dismissedCount).toBe(1);
+
+    const newRequest = selectBotExceptionsInbox(
+      input({
+        shells: [
+          botThread({
+            id: ThreadId.make("thread-wait"),
+            pendingRuntimeRequest: {
+              id: RuntimeRequestId.make("req-2"),
+              kind: "user_input",
+              createdAt: NOW,
+            },
+          }),
+        ],
+        dismissedSignatures: dismissed,
+      }),
+    );
+    expect(newRequest.counts.total).toBe(1);
+  });
+
+  it("resurfaces a dismissed failed task when a newer run fails", () => {
+    const task = {
+      id: ScheduledTaskId.make("task-1"),
+      title: "Nightly triage",
+      botId: BOT,
+      threadId: null,
+      lastRunStatus: "failed" as const,
+      lastRunError: "provider exploded",
+      lastRunAt: "2026-06-20T12:00:00.000Z",
+      lastRunThreadId: null,
+    };
+    const before = selectBotExceptionsInbox(input({ tasks: [task] }));
+    const dismissed = dismissExceptionItem(restoreDismissedExceptions(), before.items[0]!);
+
+    const same = selectBotExceptionsInbox(input({ tasks: [task], dismissedSignatures: dismissed }));
+    expect(same.counts.total).toBe(0);
+
+    const rerun = selectBotExceptionsInbox(
+      input({
+        tasks: [{ ...task, lastRunAt: "2026-06-21T04:00:00.000Z" }],
+        dismissedSignatures: dismissed,
+      }),
+    );
+    expect(rerun.counts.total).toBe(1);
   });
 
   it("groups by project then bot and orders waiting before failed before delivery", () => {

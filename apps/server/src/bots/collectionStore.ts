@@ -10,7 +10,9 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
+import * as Semaphore from "effect/Semaphore";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -51,6 +53,11 @@ export interface CollectionStore<Id extends string, A extends { readonly id: Id 
   readonly find: (id: Id) => Effect.Effect<A | undefined>;
   readonly write: (item: A) => Effect.Effect<void, BotError>;
   readonly remove: (id: Id) => Effect.Effect<void, BotError>;
+  /**
+   * Reserves and returns a free id derived from `name`. The reservation is
+   * held until `write` for that id settles, so concurrent allocations never
+   * collide. A caller that never writes leaks only a slug suffix.
+   */
   readonly allocateId: (name: string) => Effect.Effect<Id>;
   /** Completes once the folder watcher is registered (or has failed to be). */
   readonly watchReady: Effect.Effect<void>;
@@ -72,6 +79,15 @@ export const makeCollectionStore = <Id extends string, A extends { readonly id: 
       items: new Map(),
       loadErrors: [],
     });
+    // Serializes every mutation (write/remove/allocateId) so a reload can
+    // never overwrite newer in-memory state with an older read, and concurrent
+    // writes cannot interleave on disk.
+    const mutationLock = yield* Semaphore.make(1);
+    // Ids handed out by allocateId but not yet written (or whose write
+    // failed). In-memory only: after a restart the files themselves are the
+    // source of truth again.
+    const reservedIds = yield* Ref.make<ReadonlySet<string>>(new Set());
+    const tempCounter = yield* Ref.make(0);
     const scope = yield* Effect.scope;
 
     const entityError = (message: string, cause?: unknown) =>
@@ -124,7 +140,11 @@ export const makeCollectionStore = <Id extends string, A extends { readonly id: 
       return { items, loadErrors };
     });
 
-    const reload = Effect.suspend(() =>
+    // Caller must hold mutationLock (startup excepted: nothing runs yet).
+    // Serialized reloads complete in acquisition order and each one reads the
+    // directory fresh, so the last state set is never older than any earlier
+    // reload's read.
+    const reloadUnlocked = Effect.suspend(() =>
       readAll.pipe(
         Effect.flatMap((next) =>
           next === undefined
@@ -138,6 +158,8 @@ export const makeCollectionStore = <Id extends string, A extends { readonly id: 
         ),
       ),
     );
+
+    const reload = mutationLock.withPermits(1)(reloadUnlocked);
 
     yield* Effect.ignore(fileSystem.makeDirectory(directory, { recursive: true }));
     yield* reload;
@@ -155,43 +177,75 @@ export const makeCollectionStore = <Id extends string, A extends { readonly id: 
     );
 
     const writeFileAtomic = Effect.fnUntraced(function* (target: string, content: string) {
-      const tmp = `${target}.tmp-${process.pid}`;
+      // Unique per write: concurrent writes to the same target must not share
+      // one temp path, or one rename can move another write's half-written
+      // content.
+      const counter = yield* Ref.updateAndGet(tempCounter, (n) => n + 1);
+      const tmp = `${target}.tmp-${process.pid}-${counter}`;
       yield* fileSystem.writeFileString(tmp, content);
       yield* fileSystem.rename(tmp, target);
     });
 
+    const releaseReservation = (id: string) =>
+      Ref.update(reservedIds, (ids) => {
+        if (!ids.has(id)) return ids;
+        const next = new Set(ids);
+        next.delete(id);
+        return next;
+      });
+
     const write = Effect.fn("CollectionStore.write")(function* (item: A) {
-      yield* fileSystem
-        .makeDirectory(directory, { recursive: true })
-        .pipe(
-          Effect.mapError((cause) =>
-            entityError(`Could not create the ${input.kind} folder.`, cause),
-          ),
-        );
-      yield* writeFileAtomic(filePath(item.id), itemJson(item)).pipe(
-        Effect.mapError((cause) => entityError(`Could not write the ${input.kind}.`, cause)),
+      yield* mutationLock.withPermits(1)(
+        Effect.gen(function* () {
+          yield* fileSystem
+            .makeDirectory(directory, { recursive: true })
+            .pipe(
+              Effect.mapError((cause) =>
+                entityError(`Could not create the ${input.kind} folder.`, cause),
+              ),
+            );
+          yield* writeFileAtomic(filePath(item.id), itemJson(item)).pipe(
+            Effect.mapError((cause) => entityError(`Could not write the ${input.kind}.`, cause)),
+          );
+          yield* reloadUnlocked;
+        }).pipe(
+          // The write is settled either way: a success makes the file the
+          // record, a failure means the caller must allocate again. Inside the
+          // lock so a re-allocation can only happen after the release.
+          Effect.ensuring(releaseReservation(item.id)),
+        ),
       );
-      yield* reload;
     });
 
     const remove = Effect.fn("CollectionStore.remove")(function* (id: Id) {
-      yield* fileSystem
-        .remove(filePath(id))
-        .pipe(
-          Effect.mapError((cause) => entityError(`Could not delete the ${input.kind}.`, cause)),
-        );
-      yield* reload;
+      yield* mutationLock.withPermits(1)(
+        Effect.gen(function* () {
+          yield* fileSystem
+            .remove(filePath(id))
+            .pipe(
+              Effect.mapError((cause) => entityError(`Could not delete the ${input.kind}.`, cause)),
+            );
+          yield* reloadUnlocked;
+        }),
+      );
     });
 
     const allocateId = Effect.fn("CollectionStore.allocateId")(function* (name: string) {
-      const base = slugify(name);
-      const current = yield* SubscriptionRef.get(state);
-      for (let suffix = 0; ; suffix++) {
-        const candidate = suffix === 0 ? base : `${base}-${suffix + 1}`;
-        const decoded = input.decodeId(candidate);
-        if (decoded === undefined) continue;
-        if (!current.items.has(decoded)) return decoded;
-      }
+      return yield* mutationLock.withPermits(1)(
+        Effect.gen(function* () {
+          const base = slugify(name);
+          const current = yield* SubscriptionRef.get(state);
+          const reserved = yield* Ref.get(reservedIds);
+          for (let suffix = 0; ; suffix++) {
+            const candidate = suffix === 0 ? base : `${base}-${suffix + 1}`;
+            const decoded = input.decodeId(candidate);
+            if (decoded === undefined) continue;
+            if (current.items.has(decoded) || reserved.has(decoded)) continue;
+            yield* Ref.update(reservedIds, (ids) => new Set(ids).add(decoded));
+            return decoded;
+          }
+        }),
+      );
     });
 
     return {

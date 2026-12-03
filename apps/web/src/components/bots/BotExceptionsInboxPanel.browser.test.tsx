@@ -21,6 +21,9 @@ const at = (minute: number) => new Date(Date.UTC(2026, 10, 1, 0, minute)).toISOS
 
 const state = vi.hoisted(() => ({
   commands: [] as Array<readonly [label: string | undefined, input: unknown]>,
+  // Stands in for the server-synced botExceptionDismissals settings record.
+  dismissals: {} as Record<string, string>,
+  dismissalListeners: new Set<() => void>(),
 }));
 
 vi.mock(import("../../state/use-atom-command"), async (original) => {
@@ -28,10 +31,49 @@ vi.mock(import("../../state/use-atom-command"), async (original) => {
   return {
     useAtomCommand: ((_command: unknown, options: { readonly label: string } | string) =>
       (value: { readonly input: unknown }) => {
-        state.commands.push([typeof options === "string" ? options : options.label, value.input]);
+        const label = typeof options === "string" ? options : options.label;
+        state.commands.push([label, value.input]);
+        // Round-trip the dismissal patch the way the server would: merge the
+        // entries into the settings record and push the new snapshot back.
+        if (label === "inbox dismissals update") {
+          const entries = (
+            value.input as { patch: { botExceptionDismissals: Record<string, string | null> } }
+          ).patch.botExceptionDismissals;
+          const next = { ...state.dismissals };
+          for (const [key, signature] of Object.entries(entries)) {
+            if (signature === null) delete next[key];
+            else next[key] = signature;
+          }
+          state.dismissals = next;
+          for (const listener of state.dismissalListeners) listener();
+        }
         return Promise.resolve({ _tag: "Success", value: undefined });
       }) as never,
     useAtomCommandResult: (() => ({})) as never,
+  };
+});
+vi.mock(import("../../hooks/useSettings"), async (original) => {
+  const mod = await original();
+  const React = await import("react");
+  return {
+    ...mod,
+    useEnvironmentSettings: ((
+      _environmentId: unknown,
+      selector?: (settings: unknown) => unknown,
+    ) => {
+      const dismissals = React.useSyncExternalStore(
+        (listener) => {
+          state.dismissalListeners.add(listener);
+          return () => {
+            state.dismissalListeners.delete(listener);
+          };
+        },
+        () => state.dismissals,
+        () => state.dismissals,
+      );
+      const settings = { botExceptionDismissals: dismissals };
+      return selector ? selector(settings) : settings;
+    }) as never,
   };
 });
 vi.mock(import("../../state/use-orchestration-command"), async (original) => {
@@ -92,6 +134,7 @@ const projects = [{ id: PROJECT, title: "Inbox project" }];
 
 function setup() {
   state.commands = [];
+  state.dismissals = {};
 }
 
 describe("BotExceptionsInboxPanel", () => {
