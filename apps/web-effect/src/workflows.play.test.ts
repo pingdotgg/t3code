@@ -217,10 +217,14 @@ it.effect("leaving a workflow file with unsaved changes asks first", () =>
     yield* play.click(HtmlLocator.role("button", { name: "Cancel" }));
     assert.strictEqual(router.location().url, editing);
 
-    yield* router.push(AppRoute.Usage());
+    // The page's own breadcrumb is a search patch, which the draft stops as well.
+    yield* play.click(HtmlLocator.role("button", { name: "Workflows" }));
+    yield* play
+      .expect(Locator.text("Leave without saving? Your changes to this file are lost."))
+      .toExist();
     yield* play.click(HtmlLocator.role("button", { name: "Leave" }));
     yield* play.expect(HtmlLocator.label("Source of draft.ts")).toBeAbsent();
-    assert.strictEqual(router.location().url, "/usage");
+    assert.strictEqual(router.location().url, "/workflows");
   }).pipe(Effect.provide(makeTestLayer("/workflows"))),
 );
 
