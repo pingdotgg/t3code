@@ -117,6 +117,7 @@ describe("splitPullRequestBody", () => {
       after?.kind === "markdown" ? after.sourceOffset + after.text.indexOf("Also") : -1;
     expect(offset).toBe(body.indexOf("Also"));
   });
+
   it.each([
     ["escaped opening bracket", "a\\[b"],
     ["escaped closing bracket", "a\\]b"],
