@@ -53,16 +53,28 @@ it.effect("an existing session leaves the URL alone", () =>
   }),
 );
 
-const deleteWithWorktree = (removedByServer: boolean) => {
+const deleteWithWorktree = (
+  removedByServer: boolean,
+  threadIds: ReadonlyArray<string> = ["t1"],
+) => {
   const asked: Array<Question> = [];
   const removed: Array<{ cwd: string; path: string }> = [];
+  const calls: Array<string> = [];
   const sidebar = Layer.effect(
     SidebarApi.SidebarApi,
     Effect.map(Effect.service(SidebarApi.SidebarApi), (memory) =>
       SidebarApi.SidebarApi.of({
         ...memory,
-        orphanedWorktree: () =>
-          Effect.succeed({ path: "/repo/.t3/wt-1/", projectCwd: "/repo", removedByServer }),
+        // Every thread in the batch shares the worktree.
+        orphanedWorktree: (threadId, deleted = []) =>
+          Effect.sync(() => {
+            calls.push(`check:${threadId}`);
+            return threadIds.every((id) => id === threadId || deleted.includes(ThreadId.make(id)))
+              ? { path: "/repo/.t3/wt-1/", projectCwd: "/repo", removedByServer }
+              : null;
+          }),
+        stopSessionBeforeDelete: (threadId) =>
+          Effect.sync(() => void calls.push(`stop:${threadId}`)),
         removeWorktree: (input) => Effect.sync(() => void removed.push(input)),
       }),
     ),
@@ -88,10 +100,13 @@ const deleteWithWorktree = (removedByServer: boolean) => {
     ),
   );
   const run = DeleteThread.make({
-    thread: { environmentId: T3ServerFixtures.memoryEnvironmentId, threadId: ThreadId.make("t1") },
+    threads: threadIds.map((id) => ({
+      environmentId: T3ServerFixtures.memoryEnvironmentId,
+      threadId: ThreadId.make(id),
+    })),
     locale: "en",
   }).effect.pipe(Effect.provide(layer));
-  return { asked, removed, run };
+  return { asked, removed, calls, run };
 };
 
 it.effect("deleting a thread offers its unshared worktree by folder name and removes it", () =>
@@ -111,5 +126,15 @@ it.effect("a worktree the server cleans up on delete is neither offered nor remo
     const { asked, removed, run } = deleteWithWorktree(true);
     yield* run;
     assert.deepStrictEqual([asked, removed], [[], []]);
+  }),
+);
+
+it.effect("a batch that shares a worktree asks once, after its other threads are gone", () =>
+  Effect.gen(function* () {
+    const { asked, removed, calls, run } = deleteWithWorktree(false, ["t1", "t2"]);
+    yield* run;
+    assert.deepStrictEqual(calls, ["check:t1", "stop:t1", "check:t2", "stop:t2"]);
+    assert.strictEqual(asked.length, 1);
+    assert.deepStrictEqual(removed, [{ cwd: "/repo", path: "/repo/.t3/wt-1/" }]);
   }),
 );

@@ -596,8 +596,14 @@ export const AppNoDeps = Html.component({
       RequestedMarkThreadUnread: ($, { thread }) =>
         $.run(RunThreadAction.make({ thread, action: "markUnread" })),
       RequestedDeleteThread: ($, { thread }) => {
-        const step = $.run(DeleteThread.make({ thread, locale: $.model.locale }));
+        const step = $.run(DeleteThread.make({ threads: [thread], locale: $.model.locale }));
         return isActive($.model, thread)
+          ? step.run(Router.push(AppRoute, AppRoute.Home()).pipe(Command.asNoop))
+          : step;
+      },
+      RequestedDeleteThreads: ($, { threads }) => {
+        const step = $.run(DeleteThread.make({ threads, locale: $.model.locale }));
+        return threads.some((thread) => isActive($.model, thread))
           ? step.run(Router.push(AppRoute, AppRoute.Home()).pipe(Command.asNoop))
           : step;
       },

@@ -11,6 +11,7 @@ import {
   ProviderInstanceId,
   ScopedProjectRef,
   ScopedThreadRef,
+  type ThreadId,
   WS_METHODS,
 } from "@t3tools/contracts";
 
@@ -193,9 +194,10 @@ const sidebarErrorReason = (error: SidebarApi.SidebarError) =>
 /**
  * apps/web's thread delete: a worktree only this thread uses is offered for removal first, in
  * App's confirm dialog, and removed once the thread is gone. Cleanup failures toast on their own.
+ * A batch deletes in order, and threads it already deleted no longer keep a worktree shared.
  */
 export class DeleteThread extends Command.Service<DeleteThread>()("t3/DeleteThread", {
-  args: { thread: ScopedThreadRef, locale: Schema.String },
+  args: { threads: Schema.Array(ScopedThreadRef), locale: Schema.String },
   success: Schema.Union([AppMessage, Component.Noop]),
 }) {
   static readonly layer = this.toLayer(
@@ -227,10 +229,14 @@ export class DeleteThread extends Command.Service<DeleteThread>()("t3/DeleteThre
           ),
           Effect.orElseSucceed(() => false),
         );
-      return Effect.fn("DeleteThread")(function* ({ thread, locale }) {
-        const m = messagesFor(locale);
-        const { environmentId, threadId } = thread;
-        const worktree = yield* withSidebar(environmentId, (api) => api.orphanedWorktree(threadId));
+      const deleteOne = Effect.fn("DeleteThread.one")(function* (
+        { environmentId, threadId }: ScopedThreadRef,
+        deleted: ReadonlyArray<ThreadId>,
+        m: ReturnType<typeof messagesFor>,
+      ) {
+        const worktree = yield* withSidebar(environmentId, (api) =>
+          api.orphanedWorktree(threadId, deleted),
+        );
         const removeWorktree =
           worktree !== null &&
           !worktree.removedByServer &&
@@ -243,6 +249,7 @@ export class DeleteThread extends Command.Service<DeleteThread>()("t3/DeleteThre
             ].join("\n"),
             destructive: true,
           }));
+        yield* withSidebar(environmentId, (api) => api.stopSessionBeforeDelete(threadId));
         const failure = yield* withServer(environmentId, (server) =>
           server.deleteThread(threadId),
         ).pipe(
@@ -252,9 +259,7 @@ export class DeleteThread extends Command.Service<DeleteThread>()("t3/DeleteThre
               AppMessage.FailedCommand({ message: T3Server.t3ServerErrorText(error) }),
           }),
         );
-        if (failure !== null || !removeWorktree || worktree === null) {
-          return failure ?? Component.noop;
-        }
+        if (failure !== null || !removeWorktree || worktree === null) return failure;
         const path = formatWorktreePathForDisplay(worktree.path);
         const toastFailure = (title: string, description: string) =>
           toaster.add({
@@ -270,7 +275,7 @@ export class DeleteThread extends Command.Service<DeleteThread>()("t3/DeleteThre
           );
         if (!(yield* canRemoveWorktrees(environmentId))) {
           yield* removeFailure(m(msg("This connection can no longer remove worktrees.")));
-          return Component.noop;
+          return null;
         }
         yield* withSidebar(environmentId, (api) =>
           api.removeWorktree({ cwd: worktree.projectCwd, path: worktree.path }).pipe(
@@ -290,7 +295,24 @@ export class DeleteThread extends Command.Service<DeleteThread>()("t3/DeleteThre
             }),
           ),
         );
-        return Component.noop;
+        return null;
+      });
+      return Effect.fn("DeleteThread")(function* ({ threads, locale }) {
+        const m = messagesFor(locale);
+        const deleted: Array<ScopedThreadRef> = [];
+        let firstFailure: AppMessage | null = null;
+        for (const thread of threads) {
+          const failure = yield* deleteOne(
+            thread,
+            deleted
+              .filter((ref) => ref.environmentId === thread.environmentId)
+              .map((ref) => ref.threadId),
+            m,
+          );
+          if (failure === null) deleted.push(thread);
+          else firstFailure ??= failure;
+        }
+        return firstFailure ?? Component.noop;
       });
     }),
   );

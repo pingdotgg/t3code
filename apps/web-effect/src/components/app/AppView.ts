@@ -460,6 +460,8 @@ export function AppView(
                   });
                 case "RequestedDeleteThread":
                   return AppMessage.RequestedDeleteThread({ thread: event.thread });
+                case "RequestedDeleteThreads":
+                  return AppMessage.RequestedDeleteThreads({ threads: event.threads });
                 case "RequestedTogglePinThread":
                   return AppMessage.RequestedTogglePinThread({
                     thread: event.thread,

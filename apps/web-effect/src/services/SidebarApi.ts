@@ -15,6 +15,7 @@ import * as Operations from "@t3tools/client-runtime/operations";
 import { ThreadCommandQueue, ThreadShellUpdates } from "@t3tools/client-runtime/state/threads";
 import { messageSearchTokens } from "@t3tools/shared/paletteSearch";
 import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
+import { scopeThreadShell } from "@t3tools/client-runtime/state/models";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
@@ -304,8 +305,16 @@ export class SidebarApi extends Context.Service<
       readonly cwd: string;
       readonly query: string;
     }) => Effect.Effect<ReadonlyArray<ContentMatch>, SidebarError>;
-    /** apps/web's delete check: null when another thread, or a failed read, keeps the worktree. */
-    readonly orphanedWorktree: (threadId: ThreadId) => Effect.Effect<OrphanedWorktree | null>;
+    /**
+     * apps/web's delete check: null when another thread, or a failed read, keeps the worktree.
+     * Threads in `deleted` (already deleted in the same batch) do not count.
+     */
+    readonly orphanedWorktree: (
+      threadId: ThreadId,
+      deleted?: ReadonlyArray<ThreadId>,
+    ) => Effect.Effect<OrphanedWorktree | null>;
+    /** Stops the thread's agent session when it has one; a failed stop does not block a delete. */
+    readonly stopSessionBeforeDelete: (threadId: ThreadId) => Effect.Effect<void>;
     readonly removeWorktree: (input: {
       readonly cwd: string;
       readonly path: string;
@@ -682,7 +691,10 @@ const make = Effect.gen(function* () {
         text: match.lineContent,
       }));
     }),
-    orphanedWorktree: Effect.fn("SidebarApi.orphanedWorktree")(function* (threadId: ThreadId) {
+    orphanedWorktree: Effect.fn("SidebarApi.orphanedWorktree")(function* (
+      threadId: ThreadId,
+      deleted: ReadonlyArray<ThreadId> = [],
+    ) {
       const environmentId = yield* rpc.environmentId;
       const snapshot = Option.flatten(yield* Stream.runHead(queue.snapshots(environmentId)));
       if (Option.isNone(snapshot)) return null;
@@ -690,13 +702,14 @@ const make = Effect.gen(function* () {
       const thread = threads.find((entry) => entry.id === threadId);
       if (thread === undefined) return null;
       // Deleting a thread also deletes its side chats, which share its worktree.
-      const removed = new Set(
-        threads
+      const removed = new Set([
+        ...deleted,
+        ...threads
           .filter(
             (entry) => entry.lineage.sideChat === true && entry.lineage.parentThreadId === threadId,
           )
           .map((entry) => entry.id),
-      );
+      ]);
       const path = getOrphanedWorktreePathForThread(
         threads.filter((entry) => entry.id === threadId || !removed.has(entry.id)),
         threadId,
@@ -732,6 +745,17 @@ const make = Effect.gen(function* () {
           config !== null &&
           resolveWorktreeCleanup(config.settings, thread.projectId).worktreeOnDelete,
       };
+    }),
+    stopSessionBeforeDelete: Effect.fn("SidebarApi.stopSessionBeforeDelete")(function* (
+      threadId: ThreadId,
+    ) {
+      const environmentId = yield* rpc.environmentId;
+      const snapshot = Option.flatten(yield* Stream.runHead(queue.snapshots(environmentId)));
+      const thread = Option.isSome(snapshot)
+        ? snapshot.value.threads.find((entry) => entry.id === threadId)
+        : undefined;
+      if (thread === undefined || scopeThreadShell(environmentId, thread).runtime === null) return;
+      yield* rpc.run(Operations.stopThreadSession({ threadId })).pipe(Effect.ignore);
     }),
     removeWorktree: Effect.fn("SidebarApi.removeWorktree")(function* ({ cwd, path }) {
       const client = yield* rpc.client;

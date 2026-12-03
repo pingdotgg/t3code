@@ -496,7 +496,7 @@ const deleteThreads = (refs: ReadonlyArray<ScopedThreadRef>) =>
     if (threads.length === 0) return $.evolve({ menu: null });
     if (ctx.props.confirmThreadDelete === false) {
       return $.evolve({ menu: null, selection: [] }).emit(
-        ...threads.map((thread) => SidebarEvents.RequestedDeleteThread({ thread: thread.ref })),
+        SidebarEvents.RequestedDeleteThreads({ threads: threads.map((thread) => thread.ref) }),
       );
     }
     return $.evolve({
@@ -983,7 +983,7 @@ export const confirmDialog = SidebarDef.update(($) => {
     return $.evolve({ confirm: null, undo: archived.undo }).emit(...archived.events);
   }
   return $.evolve({ confirm: null, selection: [] }).emit(
-    ...confirm.threads.map((thread) => SidebarEvents.RequestedDeleteThread({ thread })),
+    SidebarEvents.RequestedDeleteThreads({ threads: confirm.threads }),
   );
 });
 

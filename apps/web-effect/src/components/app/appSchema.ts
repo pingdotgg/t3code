@@ -143,6 +143,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   RequestedUnsnoozeThread: { thread: ScopedThreadRef },
   RequestedMarkThreadUnread: { thread: ScopedThreadRef },
   RequestedDeleteThread: { thread: ScopedThreadRef },
+  RequestedDeleteThreads: { threads: Schema.Array(ScopedThreadRef) },
   RequestedForkThread: { thread: ScopedThreadRef },
   RequestedTogglePinThread: { thread: ScopedThreadRef, pinned: Schema.Boolean },
   /** apps/web openThreadWorkspaceDialog: a folder pick opens the palette, the rest the dialog. */

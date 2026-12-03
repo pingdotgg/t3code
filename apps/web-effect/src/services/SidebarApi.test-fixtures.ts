@@ -124,6 +124,7 @@ export const layerMemory = Layer.succeed(SidebarApi, {
     yield* Effect.void;
     return null;
   }),
+  stopSessionBeforeDelete: memoryNoop,
   removeWorktree: memoryNoop,
   refreshVcsStatus: memoryNoop,
 });

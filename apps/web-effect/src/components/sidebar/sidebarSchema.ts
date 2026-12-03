@@ -438,6 +438,7 @@ export const SidebarEvents = UiSchema.TaggedEnum({
   RequestedSnoozeThread: { thread: ScopedThreadRef },
   RequestedUnsnoozeThread: { thread: ScopedThreadRef },
   RequestedDeleteThread: { thread: ScopedThreadRef },
+  RequestedDeleteThreads: { threads: Schema.Array(ScopedThreadRef) },
   RequestedTogglePinThread: { thread: ScopedThreadRef, pinned: Schema.Boolean },
   RequestedMarkThreadUnread: { thread: ScopedThreadRef },
   RequestedForkThread: { thread: ScopedThreadRef },
