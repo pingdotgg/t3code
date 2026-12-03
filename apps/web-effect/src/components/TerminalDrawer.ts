@@ -1,6 +1,8 @@
-import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
+import { Command, Component, Mount, UiSchema } from "effect/ui";
+import { AsyncResult } from "effect/reactivity";
 import { Html } from "effect/ui/html";
 import {
+  type ClientSettings,
   type ContextMenuItem,
   ContextMenuSource,
   DEFAULT_CODE_FONT_SIZE,
@@ -15,7 +17,6 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
 import {
   Plus,
   Square,
@@ -29,7 +30,9 @@ import {
 import { I18n } from "../i18n/I18n.ts";
 import { messagesFor } from "../i18n/messages.ts";
 import * as FilesApi from "../services/FilesApi.ts";
-import * as SettingsCoreApi from "../services/SettingsCoreApi.ts";
+import { LiveClientSettings } from "../queries/LiveClientSettings.ts";
+import { LiveDevicePreferences } from "../queries/LiveDevicePreferences.ts";
+import type { CoreDevicePreferences } from "../domain/settings/CoreSettingsDomain.ts";
 import { isElectron } from "../lib/desktop.ts";
 import { Button, Confirm, LucideIcon, type LucideIconNode, Menu } from "../ui/index.ts";
 import { nativeMenu, ShowNativeMenu } from "./desktop/menus/nativeMenu.ts";
@@ -115,11 +118,6 @@ export const TerminalDrawerModel = Schema.Struct({
   sessions: Schema.Record(Schema.String, SessionState),
   height: Schema.Number,
   error: Schema.NullOr(Schema.String),
-  /** The `confirmTerminalClose` client setting; apps/web asks before closing unless it's off. */
-  confirmClose: Schema.Boolean,
-  /** apps/web's terminal font: the code font, or the terminal's own with advanced typography. */
-  fontFamily: Schema.String,
-  fontSize: Schema.Number,
   tooltip: OpenTooltip,
   /** The open context menu: the in-page one on the web, the OS one in the desktop app. */
   menu: Schema.NullOr(
@@ -152,11 +150,6 @@ export const TerminalDrawerMessage = UiSchema.TaggedEnum({
   SelectedTerminal: { terminalId: Schema.String },
   PressedCloseTerminal: { terminalId: Schema.String },
   ConfirmedCloseTerminal: { terminalId: Schema.String },
-  ChangedTerminalSettings: {
-    confirm: Schema.Boolean,
-    fontFamily: Schema.String,
-    fontSize: Schema.Number,
-  },
   PressedRestart: { terminalId: Schema.String },
   ResizedDrawer: { height: Schema.Number },
   FailedTerminalCommand: { message: Schema.String },
@@ -239,7 +232,7 @@ const DeliverTerminalContext = Command.make(
 );
 
 // apps/web's terminalCloseConfirm: its in-app confirm dialog, destructive, default focus.
-const ConfirmCloseTerminal = Command.make(
+export const ConfirmCloseTerminal = Command.make(
   "ConfirmCloseTerminal",
   {
     args: {
@@ -294,6 +287,27 @@ const single = (terminalId: string): TerminalGroup => ({
   splitDirection: "horizontal",
 });
 
+/**
+ * apps/web asks before closing a terminal unless `confirmTerminalClose` is off, and draws it in
+ * the code font, or the terminal's own with advanced typography.
+ */
+const terminalSettingsOf = (queries: {
+  readonly client: AsyncResult.AsyncResult<ClientSettings, unknown>;
+  readonly device: AsyncResult.AsyncResult<CoreDevicePreferences, unknown>;
+}) => {
+  const client = Option.getOrNull(AsyncResult.value(queries.client));
+  const advanced = Option.match(AsyncResult.value(queries.device), {
+    onNone: () => false,
+    onSome: (device) => device.typographyAdvanced,
+  });
+  return {
+    confirmClose: client?.confirmTerminalClose ?? true,
+    fontFamily: (advanced ? client?.fontFamilyTerminal : client?.fontFamilyCode) ?? "",
+    fontSize:
+      (advanced ? client?.fontSizeTerminal : client?.fontSizeCode) ?? DEFAULT_CODE_FONT_SIZE,
+  };
+};
+
 export const TerminalDrawer = Html.component({
   name: "TerminalDrawer",
   props: TerminalDrawerProps,
@@ -301,6 +315,10 @@ export const TerminalDrawer = Html.component({
   message: TerminalDrawerMessage,
   events: TerminalDrawerEvents,
   reads: { i18n: I18n },
+  queries: {
+    client: { query: LiveClientSettings, args: () => ({}), restore: false },
+    device: { query: LiveDevicePreferences, args: () => ({}), restore: false },
+  },
   restore: false,
 })
   .make({
@@ -318,9 +336,6 @@ export const TerminalDrawer = Html.component({
         sessions: Object.fromEntries(terminalIds.map((id) => [id, connecting(0)])),
         height: storedHeight.readOr(DEFAULT_HEIGHT),
         error: null,
-        confirmClose: true,
-        fontFamily: "",
-        fontSize: DEFAULT_CODE_FONT_SIZE,
         tooltip: null,
         menu: null,
         menuAction: null,
@@ -424,15 +439,13 @@ export const TerminalDrawer = Html.component({
         return $.run(
           ConfirmCloseTerminal.make({
             terminalId,
-            ask: $.model.confirmClose,
+            ask: terminalSettingsOf($.queries).confirmClose,
             title: m(msg`Close terminal "${{ label }}"?`),
             description: m(msg("This stops the running process and clears its history.")),
             confirmLabel: m(msg("Confirm")),
           }),
         );
       },
-      ChangedTerminalSettings: ($, { confirm, fontFamily, fontSize }) =>
-        $.evolve({ confirmClose: confirm, fontFamily, fontSize }),
       ConfirmedCloseTerminal: ($, { terminalId }) => {
         const close = ControlTerminal.make({ threadId: $.props.threadId, terminalId });
         const order = $.model.groups.flatMap((group) => group.terminalIds);
@@ -470,33 +483,9 @@ export const TerminalDrawer = Html.component({
       ResizedDrawer: ($, { height }) => $.evolve({ height }).run(storedHeight.save(height)),
       FailedTerminalCommand: ($, { message }) => $.evolve({ error: message }),
     },
-    subscriptions: () => [
-      Subscription.make(
-        "terminal-settings",
-        Stream.unwrap(
-          Effect.map(SettingsCoreApi.SettingsCoreApi, (settings) =>
-            Stream.zipLatest(settings.clientSettings, settings.devicePreferences).pipe(
-              Stream.map(([client, device]) => ({
-                confirm: client.confirmTerminalClose,
-                fontFamily: device.typographyAdvanced
-                  ? client.fontFamilyTerminal
-                  : client.fontFamilyCode,
-                fontSize: device.typographyAdvanced ? client.fontSizeTerminal : client.fontSizeCode,
-              })),
-              Stream.changesWith(
-                (a, b) =>
-                  a.confirm === b.confirm &&
-                  a.fontFamily === b.fontFamily &&
-                  a.fontSize === b.fontSize,
-              ),
-              Stream.map((next) => TerminalDrawerMessage.ChangedTerminalSettings(next)),
-            ),
-          ),
-        ),
-      ),
-    ],
     view: (h, model) => {
       const props = h.props;
+      const settings = terminalSettingsOf(h.queries);
       const m = messagesFor(h.reads.i18n.locale);
       const isPanel = props.placement === "panel";
       const activeId = model.activeId;
@@ -787,8 +776,8 @@ export const TerminalDrawer = Html.component({
                     cwd: props.cwd,
                     theme,
                     locale: h.reads.i18n.locale,
-                    fontFamily: model.fontFamily,
-                    fontSize: model.fontSize,
+                    fontFamily: settings.fontFamily,
+                    fontSize: settings.fontSize,
                     menuAction:
                       model.menuAction?.terminalId === terminalId
                         ? { action: model.menuAction.action, seq: model.menuAction.seq }
@@ -906,4 +895,11 @@ export const TerminalDrawer = Html.component({
       );
     },
   })
-  .pipe(Component.provide([ControlTerminal.layer, ShowNativeMenu.layer]));
+  .pipe(
+    Component.provide([
+      ControlTerminal.layer,
+      ShowNativeMenu.layer,
+      LiveClientSettings.layer,
+      LiveDevicePreferences.layer,
+    ]),
+  );
