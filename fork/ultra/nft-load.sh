@@ -38,18 +38,19 @@ function analyze(s,   raw, t, m, n, i) {
 }
 { text = text $0 "\n" }
 END {
-  # Comments end at the end of a line, never inside quotes; a backslash at the end of a line continues it; operators are
-  # words of their own however they are spaced (skuid==0 is skuid == 0); a statement ends at ";" or the end of a line.
+  # Comments end at the end of a line, never inside quotes; a backslash at the end of a line continues it; operators, braces
+  # and quoted strings are words of their own however they are spaced (skuid==0, skuid{0}, skuid"root"); a statement ends
+  # at ";" or the end of a line.
   stmt = ""; inq = 0; incomment = 0
   for (k = 1; k <= length(text); k++) {
     ch = substr(text, k, 1); nx = substr(text, k + 1, 1)
     if (incomment) { if (ch == "\n") { incomment = 0; emit() } continue }
-    if (ch == "\"") { inq = !inq; stmt = stmt ch; continue }
+    if (ch == "\"") { if (!inq) stmt = stmt " "; stmt = stmt ch; inq = !inq; if (!inq) stmt = stmt " "; continue }
     if (inq) { stmt = stmt ch; continue }
     if (ch == "#") { incomment = 1; continue }
     if (ch == "\\" && nx == "\n") { stmt = stmt " "; k++; continue }
     if (ch == ";" || ch == "\n") { emit(); continue }
-    if (index("=!<>&|^", ch)) {
+    if (index("=!<>&|^{}", ch)) {
       if ((ch == "=" || ch == "!" || ch == "<" || ch == ">") && nx == "=") { stmt = stmt " " ch "= "; k++; continue }
       if ((ch == "<" || ch == ">") && nx == ch) { stmt = stmt " " ch ch " "; k++; continue }
       stmt = stmt " " ch " "; continue
@@ -73,6 +74,7 @@ while read -r kind op a b c; do
       # A uid, or a name in quotes: a bare word there is nft's next keyword, the user left out.
       case ${a:-} in "{"* | "@"*) refuse "$kind $a: name each user in a rule of its own" ;; esac
       [[ ${a:-} =~ ^[0-9]+$ || ${a:-} =~ ^\"[a-zA-Z0-9_.-]+\"$ ]] || refuse "$kind '${a:-}': give the user as a uid or a quoted name"
+      [[ ! ${a:-} =~ ^0[0-9] ]] || refuse "$kind $a: a uid with a leading 0 is octal to nft"
       value=${a//\"/}
       if [[ $value =~ ^[0-9]+$ ]]; then id=$value
       elif [ "$kind" = skuid ]; then id=$(id -u -- "$value" 2> /dev/null) || refuse "skuid $value: no such user"
@@ -94,7 +96,7 @@ while read -r kind op a b c; do
       # root's among it, carries.
       [ "$op" != complex ] || refuse "a masked ct mark match: compare the whole mark"
       [ "$op" = "==" ] || refuse "ct mark $op ${a:-}: it holds every other connection, root's among them"
-      [[ ${a:-} =~ ^(0x[0-9a-fA-F]+|[0-9]+)$ ]] || refuse "ct mark '${a:-}': a number"
+      [[ ${a:-} =~ ^(0x[0-9a-fA-F]+|0|[1-9][0-9]*)$ ]] || refuse "ct mark '${a:-}': a hexadecimal or decimal number (a leading 0 is octal to nft)"
       [ "$((a))" -ne 0 ] || refuse "ct mark 0: every unmarked connection carries it, root's among them"
       ;;
   esac

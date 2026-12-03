@@ -102,6 +102,18 @@ for (const [why, rule, said] of [
     /ct mark 0: every unmarked connection/,
   ],
   ["root, written without spaces", "    meta skuid==0 drop", /id 0: root or a system account/],
+  ["root, quoted without a space", '    meta skuid"root" drop', /id 0: root or a system account/],
+  [
+    "a set of users, braced without a space",
+    "    meta skuid{0} drop",
+    /name each user in a rule of its own/,
+  ],
+  ["a set of marks, braced without a space", "    ct mark{0} reject", /ct mark '\{'/],
+  [
+    "a uid with a leading 0 (octal to nft: 512)",
+    "    meta skuid 01000 drop",
+    /a uid with a leading 0 is octal/,
+  ],
   [
     "ct mark 0, written without spaces",
     "    ct mark==0 reject",
@@ -229,25 +241,11 @@ NodeTest.test(
   },
 );
 
-NodeTest.test(
-  "a release refuses a zone set up before its loopback rule, before it writes the unit",
-  () => {
-    const release = NodeFS.readFileSync(
-      NodePath.join(import.meta.dirname, "..", "release-ultra.sh"),
-      "utf8",
-    );
-    const asked = release.indexOf(
-      "test -x /usr/local/sbin/invz-nft-load && test -f $ZONE_ETC/loopback.nft",
-    );
-    const written = release.indexOf("fork/ultra/invz.service |");
-    NodeAssert.ok(
-      asked >= 0 && written > asked,
-      "release-ultra.sh asks for the guard and the rule before writing the unit",
-    );
-    const root = NodeFS.readFileSync(NodePath.join(import.meta.dirname, "release.sh"), "utf8");
-    NodeAssert.match(
-      root,
-      /\[ -x \/usr\/local\/sbin\/invz-nft-load \] && \[ -f "\$ZONE_ETC\/loopback\.nft" \]/,
-    );
-  },
-);
+// The release itself (release-ultra.sh) is tested by running it, in gate.test.ts; here, the host-side check root runs.
+NodeTest.test("root's release refuses a zone set up before its loopback rule", () => {
+  const root = NodeFS.readFileSync(NodePath.join(import.meta.dirname, "release.sh"), "utf8");
+  NodeAssert.match(
+    root,
+    /\[ -x \/usr\/local\/sbin\/invz-nft-load \] && \[ -f "\$ZONE_ETC\/loopback\.nft" \]/,
+  );
+});
