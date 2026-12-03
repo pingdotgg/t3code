@@ -3233,6 +3233,62 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect(
+    "revalidates action-required workflow runs with ETags across reads and credentials",
+    () =>
+      Effect.gen(function* () {
+        let paidRestResponses = 0;
+        let notModifiedResponses = 0;
+        mockedExecute.mockImplementation((call) => {
+          if (call.kind === "graphql") {
+            return Effect.succeed(output(encodeJson(heads([7]))));
+          }
+          if (call.ifNoneMatch === 'W/"runs-v1"') {
+            notModifiedResponses += 1;
+            return Effect.succeed(output("", false, false, {}, 304));
+          }
+          paidRestResponses += 1;
+          return Effect.succeed(
+            output(encodeJson(workflowRuns([10])), false, false, { etag: 'W/"runs-v1"' }),
+          );
+        });
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+        const read = () =>
+          cli.listWorkflowRunsRequiringApproval({
+            cwd: "/w",
+            repository: "acme/web",
+            host: "github.com",
+            number: 7,
+            headSha: "abc123",
+            headBranch: "feat/page",
+            headRepositoryOwner: "octocat",
+            isCrossRepository: true,
+          });
+
+        const first = yield* read();
+        const second = yield* read();
+        mockedCredential.mockImplementation(() =>
+          Effect.succeed({ token: Redacted.make("other"), fingerprint: "github.com:other" }),
+        );
+        const third = yield* read().pipe(
+          Effect.ensuring(
+            Effect.sync(() => mockedCredential.mockImplementation(defaultCredential)),
+          ),
+        );
+
+        assert.deepStrictEqual(second, first);
+        expect(first.map((run) => run.id)).toEqual([10]);
+        expect(third.map((run) => run.id)).toEqual([10]);
+        const restCalls = restCallsTo("actions/runs?");
+        expect(restCalls).toHaveLength(3);
+        expect(restCalls[0]).not.toHaveProperty("ifNoneMatch");
+        expect(restCalls[1]).toMatchObject({ ifNoneMatch: 'W/"runs-v1"' });
+        expect(restCalls[2]).not.toHaveProperty("ifNoneMatch");
+        assert.strictEqual(paidRestResponses, 2);
+        assert.strictEqual(notModifiedResponses, 1);
+      }),
+  );
+
   it.effect.each([true, false])(
     "refuses a stale workflow approval after the head changes (fork: %s)",
     (isCrossRepository) =>

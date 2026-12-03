@@ -1742,7 +1742,8 @@ export const make = Effect.gen(function* () {
       const { owner, name } = parseRepositorySelector(input.repository);
       const runs: GitHubWorkflowRunApproval[] = [];
       for (let page = 1; runs.length <= workflowApprovalLimit; page++) {
-        const read: GitHubWorkflowRunPage = yield* restRead({
+        // Read with every open pull request detail, so revalidate it.
+        const read: GitHubWorkflowRunPage = yield* revalidatedRestRead({
           cwd: input.cwd,
           host: input.host,
           operation: "listWorkflowRunsRequiringApproval",
