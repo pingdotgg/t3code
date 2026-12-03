@@ -102,6 +102,22 @@ describe("splitMarkdownDetails", () => {
         { kind: "markdown", markdown: trailing },
       ]);
     }
+    const fencedAfterEscaped = [
+      "<details>",
+      "<summary>Example</summary>",
+      "\\``",
+      "~~~",
+      "`",
+      "</details>",
+      "~~~",
+      "</details>",
+      "",
+      "After",
+    ].join("\n");
+    expect(splitMarkdownDetails(fencedAfterEscaped)).toMatchObject([
+      { kind: "details", summary: "Example", body: "\n\\``\n~~~\n`\n</details>\n~~~\n" },
+      { kind: "markdown", markdown: "\n\nAfter" },
+    ]);
   });
 
   it("closes a fold at a closing tag that ends a paragraph", () => {
@@ -121,6 +137,44 @@ describe("splitMarkdownDetails", () => {
       { kind: "details", summary: "Example", body },
       { kind: "markdown", markdown: trailing },
     ]);
+  });
+
+  it("treats escaped backticks as literal when finding fold boundaries", () => {
+    const escaped = [
+      "<details>",
+      "<summary>Example</summary>",
+      "\\`",
+      "</details>",
+      "\\`",
+      "",
+      "After",
+    ].join("\n");
+    expect(splitMarkdownDetails(escaped)).toMatchObject([
+      { kind: "details", summary: "Example", body: "\n\\`\n" },
+      { kind: "markdown", markdown: "\n\\`\n\nAfter" },
+    ]);
+
+    for (const line of ["`</details>`", "`</details>\\`", "\\``</details>`", "\\\\`</details>`"]) {
+      const body = `\n${line}\n`;
+      const trailing = "\n\nAfter";
+      expect(
+        splitMarkdownDetails(`<details>\n<summary>Example</summary>${body}</details>${trailing}`),
+      ).toMatchObject([
+        { kind: "details", summary: "Example", body },
+        { kind: "markdown", markdown: trailing },
+      ]);
+    }
+
+    for (const line of ['\\``<a title="`">', '<a title="`">']) {
+      const body = `\n${line}\n`;
+      const trailing = "\n`\nAfter";
+      expect(
+        splitMarkdownDetails(`<details>\n<summary>Example</summary>${body}</details>${trailing}`),
+      ).toMatchObject([
+        { kind: "details", summary: "Example", body },
+        { kind: "markdown", markdown: trailing },
+      ]);
+    }
   });
 
   it("folds the rest of a reply whose closing tag has not streamed yet", () => {
