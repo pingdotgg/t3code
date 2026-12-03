@@ -160,12 +160,15 @@ Set these three GitHub Actions repository variables for the fork's hosted Web, D
 - `T3CODE_WEB_LATEST_DOMAIN` is the Stable deployment's hostname.
 - `T3CODE_WEB_NIGHTLY_DOMAIN` is the Nightly deployment's hostname.
 
-Every build is the fork: leave `T3CODE_DISTRIBUTION` unset or set it to `fork`; any other value fails the build. Use distinct fork-owned domains and set all three together. Without them the fork has no hosted Web: links are not generated and pairing stays on the server. Connect does not need hosted Web, but CLI sign-in opens it, and a release that publishes hosted Web fails its preflight without these domains. Rebuild Desktop and CLI when the origins change.
+Leave `T3CODE_DISTRIBUTION` unset or set it to `fork`. Use distinct fork-owned domains
+and set all three together. With all three unset, direct pairing and the server-bundled Web
+client work, and new hosted links are unavailable. A release that publishes hosted Web
+requires all three domains. Rebuild Desktop and CLI when the origins change.
 The router is also the origin used for copied thread and prompt links. Rebuild
 mobile when the router's hostname changes. Its iOS and Android link associations
 are part of the native build and need matching files on the fork's hosted domain.
-On a server, `T3CODE_HOSTED_APP_URL` can override its hosted Web destination at
-runtime.
+See [Hosted Web and server runtime overrides](./connect-setup.md#hosted-web-and-server-runtime-overrides)
+for the CLI sign-in paths and the local-development override.
 
 Create a fork-owned Vercel project with root directory `apps/web` and Node.js
 24.x. Set the project's Install Command override to the `installCommand` in
@@ -330,7 +333,7 @@ the version.
 
 ## Pull request macOS previews
 
-Labeling a PR `preview:mac` publishes a signed, notarized Apple Silicon DMG with T3 Connect enabled
+The `preview:mac` workflow is designed to publish a signed, notarized Apple Silicon DMG with T3 Connect enabled
 to the rolling `desktop-preview` prerelease, and works for fork PRs. The label is a one-shot request
 for the commit it is applied to: the trusted workflow removes it once the build is in hand, and later
 pushes do not build until a maintainer applies it again. Every signed preview is therefore a
@@ -345,8 +348,10 @@ split so the Developer ID certificate never shares a job with PR code:
   bot, a collaborator, or listed in `.github/VOUCHED.td` (read from the default branch, so a PR cannot vouch
   for itself). It then packages and signs the bundle through `release-desktop.yml` checked out at
   `main`, so packaging, native helpers, and the Electron/desktop dependencies come from `main`, not
-  the PR. Only the version and the public T3 Connect identifiers in `.env.example` are read from the
-  PR commit, as data, so the signed app's passkey entitlement matches the bundle. A PR that changes
+  the PR. The signer reads the version and requires all four public T3 Connect identifiers as
+  active assignments in the PR's `.env.example`, so the passkey entitlement matches the bundle.
+  With the T3CodeJP template copied verbatim, the bundle has Connect disabled and the signing
+  job fails at **Resolve preview version and public configuration**. A PR that changes
   packaging must use the `channel=preview` release train above instead.
 
 Before handing the bundle to the signing runner, the trusted workflow validates its ZIP entries
@@ -375,7 +380,11 @@ The relay is a shared control plane versioned separately from client releases. S
 client builds must point at the same relay so users see the same linked environments when switching
 release channels.
 
-`.github/workflows/deploy-relay.yml` deploys Alchemy stage `prod` on every push to `main`. Stable
+For T3CodeJP, follow the [fork Connect setup](./connect-setup.md#t3codejp-production) for relay
+deployment and build inputs. The upstream release flow below uses a different configuration
+source.
+
+Upstream's `.github/workflows/deploy-relay.yml` deploys Alchemy stage `prod` on every push to `main`. Stable
 and nightly releases read the relay URL and Clerk client configuration from the existing
 `production` GitHub Actions environment before building desktop, CLI, or hosted web artifacts. That
 environment admits only `main` and `v*` tags, so preview releases, which may run from any branch,
@@ -926,7 +935,7 @@ Notes:
 - In-app browser passkeys depend on the same profile. The packager adds each entitlement only when
   the profile grants it, because macOS will not launch an app that claims more than its profile
   allows. The build log reports which ones it enabled.
-  - `keychain-access-groups` (`<TEAM_ID>.com.t3tools.t3code.webauthn`) enables Touch ID passkeys.
+  - `keychain-access-groups` (`<TEAM_ID>.io.github.ymsaki.t3codejp.webauthn`) enables Touch ID passkeys.
     Profiles that grant the team's keychain groups (`<TEAM_ID>.*`) cover it.
   - `com.apple.developer.web-browser.public-key-credential` lets the system passkey sheet (iCloud
     Keychain, password managers, phones, security keys) serve any site. Apple grants it as a
@@ -980,7 +989,7 @@ Checklist:
 
 - macOS build unsigned when expected signed:
   - Check all Apple secrets plus `APPLE_TEAM_ID` are populated and non-empty.
-  - Confirm the provisioning profile belongs to `APPLE_TEAM_ID.com.t3tools.t3code` and includes
+  - Confirm the provisioning profile belongs to `<TEAM_ID>.io.github.ymsaki.t3codejp` and includes
     Associated Domains.
 - Windows build unsigned when expected signed:
   - Check all Azure ATS and auth secrets are populated and non-empty.

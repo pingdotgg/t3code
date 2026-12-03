@@ -111,8 +111,9 @@ DNS-safe sanitization as Alchemy physical resource names, so `prod` uses
 domain override.
 
 The stack's `PublishClientConfig` action ([`src/clientConfig.ts`](./src/clientConfig.ts)) writes the
-deployed relay URL and tracing configuration into the repository-root `.env`, so subsequent source
-builds point at the relay that was just deployed without copying values manually. It runs only when
+deployed relay URL and tracing configuration into the repository-root `.env`. Before building
+clients, supply the [matching Clerk build settings](../../docs/operations/connect-setup.md#public-application-configuration).
+The action runs only when
 one of those outputs changed, and `T3CODE_RELAY_CLIENT_CONFIG_ENV` redirects it to another file.
 
 ### Deployment CI
@@ -151,11 +152,13 @@ The `production` GitHub environment must define these Actions variables:
 - `RELAY_WARNING_NOTIFIER_ID`, optional, the Axiom notifier for relay warnings
 - `CLERK_PUBLISHABLE_KEY`
 - `CLERK_JWT_AUDIENCE`
-- `CLERK_JWT_TEMPLATE`
 - `APNS_ENVIRONMENT`
 - `APNS_TEAM_ID`
 - `APNS_KEY_ID`
 - `APNS_BUNDLE_ID`
+
+The upstream release workflow also reads `CLERK_JWT_TEMPLATE` from this environment
+as a client build input.
 
 The `production` GitHub environment must define these Actions secrets:
 

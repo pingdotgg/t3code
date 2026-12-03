@@ -2,6 +2,7 @@
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import { resolveProductConfig } from "@t3tools/shared/productConfig";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import { loadRepoEnv } from "./public-config.ts";
@@ -17,6 +18,19 @@ afterEach(() => {
 const keyFor = (name: string) => `pk_live_${btoa(`accounts.${name}.example.test$`)}`;
 
 describe("loadRepoEnv", () => {
+  it("keeps Connect and hosted Web disabled when copying the root template", () => {
+    const repoRoot = makeTemporaryDirectory();
+    NodeFS.copyFileSync(
+      new URL("../../.env.example", import.meta.url),
+      NodePath.join(repoRoot, ".env"),
+    );
+
+    expect(resolveProductConfig(loadRepoEnv({ baseEnv: {}, repoRoot }))).toMatchObject({
+      connect: { kind: "disabled" },
+      hostedWeb: { kind: "disabled" },
+    });
+  });
+
   it("applies process, root local, and root precedence in that order", () => {
     const repoRoot = makeTemporaryDirectory();
     NodeFS.writeFileSync(
