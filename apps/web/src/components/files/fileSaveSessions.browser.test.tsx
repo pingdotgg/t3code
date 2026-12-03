@@ -4,9 +4,11 @@ import { AsyncResult } from "effect/reactivity";
 import { StrictMode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-const { runAtomCommand, getUnsavedFile } = vi.hoisted(() => ({
+const { runAtomCommand, getUnsavedFile, getSavedContents, setDraft } = vi.hoisted(() => ({
   runAtomCommand: vi.fn(),
   getUnsavedFile: vi.fn(),
+  getSavedContents: vi.fn(),
+  setDraft: vi.fn(),
 }));
 vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => ({
   ...(await original()),
@@ -28,6 +30,8 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
   ...(await original()),
   confirmProjectFileQueryData: () => true,
   getUnsavedProjectFileQueryData: getUnsavedFile,
+  getSavedProjectFileContents: getSavedContents,
+  setProjectFileQueryData: setDraft,
 }));
 
 import { changeFileSaveSession, useFileSaveSession } from "./fileSaveSessions";
@@ -56,7 +60,7 @@ describe("file save sessions in React", () => {
     runAtomCommand.mockReset().mockImplementation(
       () =>
         new Promise((resolve) => {
-          finishWrite = () => resolve(AsyncResult.success(undefined));
+          finishWrite = () => resolve(AsyncResult.success({ relativePath: target.relativePath }));
         }),
     );
     getUnsavedFile.mockReset().mockReturnValue(null);
@@ -87,5 +91,26 @@ describe("file save sessions in React", () => {
       },
     ]);
     expect(onPendingChange).toHaveBeenLastCalledWith("README.md", false);
+  });
+
+  it("pins the saved contents an edit replaces before the draft overwrites them", async () => {
+    // Until its refetch lands, a confirmed save is only in the draft the next edit replaces.
+    let saved = "saved";
+    getSavedContents.mockReset().mockImplementation(() => saved);
+    setDraft.mockReset().mockImplementation(() => {
+      saved = "stale read";
+    });
+    runAtomCommand
+      .mockReset()
+      .mockResolvedValue(AsyncResult.success({ relativePath: target.relativePath }));
+    getUnsavedFile.mockReset().mockReturnValue(null);
+    await using _screen = await render(<EditorSurface />, { router: false }); // no routes involved; the surface is a bare effect host
+    using _timers = fakeTimers();
+    changeFileSaveSession(target, "edit");
+    await vi.runAllTimersAsync();
+
+    expect(
+      runAtomCommand.mock.calls.map(([, , request]) => request.input.expectedContents),
+    ).toEqual(["saved"]);
   });
 });

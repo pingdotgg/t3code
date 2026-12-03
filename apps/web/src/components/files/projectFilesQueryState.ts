@@ -133,6 +133,25 @@ export function getUnsavedProjectFileQueryData(
   return !optimistic?.saved ? (optimistic?.data ?? null) : null;
 }
 
+/**
+ * The saved contents the editor shows, which a conditional write may replace:
+ * a just-confirmed save until its refetch lands, otherwise the last read.
+ */
+export function getSavedProjectFileContents(
+  environmentId: EnvironmentId,
+  cwd: string,
+  relativePath: string,
+): string | undefined {
+  const read = Option.getOrUndefined(
+    AsyncResult.value(
+      appAtomRegistry.get(getProjectFileQueryAtom(environmentId, cwd, relativePath)),
+    ),
+  );
+  if (!read?.supportsConditionalWrite || read.truncated || read.exists === false) return undefined;
+  const optimistic = appAtomRegistry.get(optimisticFileAtom(environmentId, cwd, relativePath));
+  return optimistic?.saved === true ? optimistic.data.contents : read.contents;
+}
+
 export function confirmProjectFileQueryData(
   environmentId: EnvironmentId,
   cwd: string,

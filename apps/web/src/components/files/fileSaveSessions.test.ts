@@ -20,6 +20,7 @@ function setup() {
   const state = {
     writable: true,
     unsaved: null as string | null,
+    base: undefined as string | undefined,
     onWritable: [] as Array<() => void>,
   };
   const persist = vi.fn<FileSaveSessionDeps["persist"]>(async () => AsyncResult.success(undefined));
@@ -39,6 +40,7 @@ function setup() {
     confirm,
     reportFailure,
     readUnsaved: () => state.unsaved,
+    readBase: () => state.base,
   });
   const writes = () => persist.mock.calls.map(([written, contents]) => [written, contents]);
   return {
@@ -93,6 +95,74 @@ describe("file save sessions", () => {
       [target, "old file edit"],
       [other, "new file edit"],
     ]);
+  });
+
+  it("saves each draft against the saved contents it started from", async () => {
+    using h = setup();
+    const conditionalWrites = () =>
+      h.persist.mock.calls.map(([, contents, base]) => [contents, base]);
+    h.state.base = "original";
+    h.sessions.acquire(target, h.onPendingChange);
+    h.sessions.change(target, "edit");
+    // The file query refetches while the draft is unsaved.
+    h.state.base = "agent rewrite";
+    await vi.advanceTimersByTimeAsync(500);
+    // A clean editor then shows an agent's newer contents.
+    h.state.base = "agent rewrite 2";
+    h.sessions.change(target, "edit 2");
+    h.sessions.change(target, "edit 3");
+    await vi.advanceTimersByTimeAsync(500);
+    expect(conditionalWrites()).toEqual([
+      ["edit", "original"],
+      ["edit 3", "agent rewrite 2"],
+    ]);
+  });
+
+  it("keeps refusing a conflicted draft until it is discarded", async () => {
+    using h = setup();
+    const conditionalWrites = () =>
+      h.persist.mock.calls.map(([, contents, base]) => [contents, base]);
+    h.state.base = "original";
+    h.sessions.acquire(target, h.onPendingChange);
+    const conflict = AsyncResult.failure(Cause.fail(new Error("changed")));
+    h.persist.mockResolvedValueOnce(conflict).mockResolvedValueOnce(conflict);
+    h.sessions.change(target, "edit");
+    await vi.advanceTimersByTimeAsync(500);
+    h.state.base = "agent rewrite";
+    h.sessions.change(target, "edit 2");
+    await vi.advanceTimersByTimeAsync(500);
+    expect(h.onPendingChange).toHaveBeenLastCalledWith("file.txt", true);
+    h.sessions.discard(target);
+    expect(h.onPendingChange).toHaveBeenLastCalledWith("file.txt", false);
+    h.sessions.change(target, "after reload");
+    await vi.advanceTimersByTimeAsync(500);
+    expect(conditionalWrites()).toEqual([
+      ["edit", "original"],
+      ["edit 2", "original"],
+      ["after reload", "agent rewrite"],
+    ]);
+  });
+
+  it("keeps a cached draft's base across read-only reopens", async () => {
+    using h = setup();
+    const conditionalWrites = () =>
+      h.persist.mock.calls.map(([, contents, base]) => [contents, base]);
+    h.state.base = "original";
+    h.state.writable = false;
+    h.sessions.acquire(target, h.onPendingChange)();
+    h.state.unsaved = "edit";
+    h.sessions.change(target, "edit");
+    const releaseFirst = h.sessions.acquire(target, h.onPendingChange);
+    h.sessions.change(target, "edit");
+    releaseFirst();
+    await vi.runAllTimersAsync();
+    h.sessions.acquire(target, h.onPendingChange)();
+    await vi.runAllTimersAsync();
+    h.state.base = "agent rewrite";
+    h.state.writable = true;
+    h.sessions.acquire(target, h.onPendingChange);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(conditionalWrites()).toEqual([["edit", "original"]]);
   });
 
   it("resumes an unsaved draft when a session is created", async () => {
