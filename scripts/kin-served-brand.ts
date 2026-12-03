@@ -234,8 +234,10 @@ export const checkServedBrand = Effect.fn("checkServedBrand")(function* (
   }
 
   // Kin's own icons too, so an icon nothing links yet still has Kin's bytes.
+  // Files only: the folder also holds .well-known, which the hosted app publishes, not an icon.
   for (const file of yield* fs.readDirectory(kinIconsDir))
-    if (!icons.has(file)) icons.set(file, "branding");
+    if (!icons.has(file) && (yield* fs.stat(path.join(kinIconsDir, file))).type === "File")
+      icons.set(file, "branding");
 
   for (const [file, from] of [...icons].toSorted(([a], [b]) => a.localeCompare(b))) {
     const served = yield* servedBytes(file);

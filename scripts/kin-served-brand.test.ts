@@ -137,8 +137,7 @@ describe("checkServedBrand", () => {
         )).replaceAll('"T3 Code"', '"Avalon Flow"');
         for (const [name, edits, problem] of CASES) {
           const client = yield* fs.makeTempDirectoryScoped({ prefix: "kin-served-brand-" });
-          for (const icon of yield* fs.readDirectory(kinIcons))
-            yield* fs.copyFile(path.join(kinIcons, icon), path.join(client, icon));
+          yield* fs.copy(kinIcons, client, { overwrite: true });
           const files = { html: page, manifest };
           for (const edit of edits) edit(files);
           yield* fs.writeFileString(path.join(client, "index.html"), files.html);
@@ -157,8 +156,7 @@ describe("checkServedBrand", () => {
       const checkout = yield* path.fromFileUrl(new URL("..", import.meta.url));
       const kinIcons = path.join(checkout, "branding/assets/apps/web/public");
       const client = yield* fs.makeTempDirectoryScoped({ prefix: "kin-served-brand-" });
-      for (const icon of yield* fs.readDirectory(kinIcons))
-        yield* fs.copyFile(path.join(kinIcons, icon), path.join(client, icon));
+      yield* fs.copy(kinIcons, client, { overwrite: true });
       yield* fs.copyFile(
         path.join(checkout, "assets/dev/blueprint-web-favicon.ico"),
         path.join(client, "favicon.ico"),
