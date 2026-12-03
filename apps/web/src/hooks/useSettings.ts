@@ -79,6 +79,8 @@ let clientSettingsHydrationPromise: Promise<void> | null = null;
 let clientSettingsHydrationGeneration = 0;
 let clientSettingsPersistenceQueue: Promise<void> = Promise.resolve();
 let deferredClientSettingsPatchCount = 0;
+let clientSettingsPatchRevision = 0;
+const latestClientSettingsPatchRevision = new Map<keyof ClientSettings, number>();
 let unsubscribeOtherTabClientSettings: (() => void) | null = null;
 
 function emitClientSettingsChange() {
@@ -213,6 +215,13 @@ export function persistClientSettingsPatch(
   patch: ClientSettingsPatch,
   persist: (settings: ClientSettings) => Promise<void> = defaultClientSettingsPersistence,
 ): Promise<void> {
+  const patchRevision = ++clientSettingsPatchRevision;
+  const patchEntries = Object.entries(patch) as Array<
+    [keyof ClientSettings, ClientSettings[keyof ClientSettings]]
+  >;
+  for (const [key] of patchEntries) {
+    latestClientSettingsPatchRevision.set(key, patchRevision);
+  }
   // Patches queued before hydration must publish before newer optimistic patches.
   const deferPatch =
     clientSettingsHydrationStatus !== "ready" || deferredClientSettingsPatchCount > 0;
@@ -233,10 +242,14 @@ export function persistClientSettingsPatch(
     }
     // Also reapplies an optimistic patch that a refresh from another tab replaced.
     const current = getClientSettingsSnapshot();
-    if (
-      !Object.entries(patch).every(([key, value]) => current[key as keyof ClientSettings] === value)
-    ) {
-      replaceClientSettingsSnapshot({ ...current, ...patch });
+    const activeEntries = patchEntries.filter(
+      ([key]) => latestClientSettingsPatchRevision.get(key) === patchRevision,
+    );
+    if (activeEntries.some(([key, value]) => current[key] !== value)) {
+      replaceClientSettingsSnapshot({ ...current, ...Object.fromEntries(activeEntries) });
+    }
+    for (const [key] of activeEntries) {
+      latestClientSettingsPatchRevision.delete(key);
     }
     await persist(getClientSettingsSnapshot());
   }).catch((error) => {
@@ -813,6 +826,8 @@ export function __resetClientSettingsPersistenceForTests(): void {
   clientSettingsHydrationPromise = null;
   clientSettingsPersistenceQueue = Promise.resolve();
   deferredClientSettingsPatchCount = 0;
+  clientSettingsPatchRevision = 0;
+  latestClientSettingsPatchRevision.clear();
   unsubscribeOtherTabClientSettings?.();
   unsubscribeOtherTabClientSettings = null;
   clientSettingsListeners.clear();
@@ -824,4 +839,5 @@ export function __setClientSettingsForTests(settings: ClientSettings): void {
   clientSettingsSnapshot = settings;
   clientSettingsHydrationStatus = "ready";
   clientSettingsHydrationPromise = null;
+  latestClientSettingsPatchRevision.clear();
 }

@@ -20,6 +20,7 @@ import {
   persistClientSettingsPatch,
   persistClientSettingsUpdate,
   prepareModelPreferencesPatch,
+  subscribeClientSettings,
 } from "./useSettings";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 
@@ -213,6 +214,98 @@ describe("persistClientSettingsPatch", () => {
         ...otherTabSettings,
         wordWrap: false,
       });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps the latest setting visible while an older queued save runs", async () => {
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, wordWrap: true });
+    let finishFirst!: () => void;
+    let markFirstStarted!: () => void;
+    const firstStarted = new Promise<void>((resolve) => {
+      markFirstStarted = resolve;
+    });
+    let finishSecond!: () => void;
+    let markSecondStarted!: () => void;
+    const secondStarted = new Promise<void>((resolve) => {
+      markSecondStarted = resolve;
+    });
+    persistenceMocks.setClientSettings
+      .mockImplementationOnce(() => {
+        markFirstStarted();
+        return new Promise<void>((resolve) => {
+          finishFirst = resolve;
+        });
+      })
+      .mockImplementationOnce(() => {
+        markSecondStarted();
+        return new Promise<void>((resolve) => {
+          finishSecond = resolve;
+        });
+      });
+
+    const observedWordWrap: boolean[] = [];
+    const unsubscribe = subscribeClientSettings(() => {
+      observedWordWrap.push(getClientSettings().wordWrap);
+    });
+    try {
+      const unrelated = persistClientSettingsPatch({ snapShotFlash: false });
+      await firstStarted;
+      const firstToggle = persistClientSettingsPatch({ wordWrap: false });
+      const secondToggle = persistClientSettingsPatch({ wordWrap: true });
+
+      expect(getClientSettings().wordWrap).toBe(true);
+      finishFirst();
+      await secondStarted;
+
+      expect(getClientSettings().wordWrap).toBe(true);
+      expect(observedWordWrap).toEqual([true, false, true]);
+
+      finishSecond();
+      await Promise.all([unrelated, firstToggle, secondToggle]);
+
+      const expected = { ...DEFAULT_CLIENT_SETTINGS, snapShotFlash: false, wordWrap: true };
+      expect(getClientSettings()).toEqual(expected);
+      expect(persistenceMocks.setClientSettings).toHaveBeenNthCalledWith(1, expected);
+      expect(persistenceMocks.setClientSettings).toHaveBeenLastCalledWith(expected);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it("reapplies unsuperseded keys after a cross-tab refresh without reverting newer keys", async () => {
+    vi.stubGlobal("window", new EventTarget());
+    try {
+      await ensureClientSettingsHydrated();
+      let finishRefreshRead!: (settings: ClientSettings) => void;
+      persistenceMocks.getClientSettings.mockReturnValueOnce(
+        new Promise((resolve) => {
+          finishRefreshRead = resolve;
+        }),
+      );
+      window.dispatchEvent(
+        Object.assign(new Event("storage"), { key: "t3code:client-settings:v1" }),
+      );
+
+      const first = persistClientSettingsPatch({ snapShotFlash: false, wordWrap: false });
+      const second = persistClientSettingsPatch({ wordWrap: true });
+      finishRefreshRead({
+        ...DEFAULT_CLIENT_SETTINGS,
+        timestampFormat: "12-hour",
+        wordWrap: true,
+      });
+      await Promise.all([first, second]);
+
+      const expected = {
+        ...DEFAULT_CLIENT_SETTINGS,
+        timestampFormat: "12-hour" as const,
+        snapShotFlash: false,
+        wordWrap: true,
+      };
+      expect(getClientSettings()).toEqual(expected);
+      expect(persistenceMocks.setClientSettings).toHaveBeenNthCalledWith(1, expected);
+      expect(persistenceMocks.setClientSettings).toHaveBeenLastCalledWith(expected);
     } finally {
       vi.unstubAllGlobals();
     }
