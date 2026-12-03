@@ -743,14 +743,14 @@ const browserCase = (id: string) =>
     .map((line) => decodeDeviceCase(line))
     .find((c) => c.id === id)!;
 
-it.each([{ solutionLeads: [] }, { solutionLeads: ["https://physics.acme.example/solutions/"] }])(
+it.each([{ solutionSearch: false }, { solutionSearch: true }])(
   "sends the server prep brief in a top-level thread: %j",
-  ({ solutionLeads }) => {
+  ({ solutionSearch }) => {
     const prepBrief = {
       courseId: "acme-mechanics",
       units: [16],
       pendingSolutionPsets: [{ number: 2, title: "Forces" }],
-      solutionLeads,
+      solutionSearch,
     };
     const testCase: McpToolUseCase = {
       ...childCase,

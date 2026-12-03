@@ -295,6 +295,9 @@ const handlers = {
               .pipe(Effect.mapError(fail));
         }
       }
+      // The prep thread reads the leads from course_problems, so they are saved before it starts.
+      if (solutionLeads.length > 0)
+        yield* service.update({ courseId: course.id, solutionLeads }).pipe(Effect.mapError(fail));
       const title = `Prep: ${course.title}`;
       const pendingSolutionPsets =
         input.solutionLeads !== undefined
@@ -314,7 +317,7 @@ const handlers = {
           number,
           title: pset.title,
         })),
-        solutionLeads,
+        solutionSearch: solutionLeads.length > 0,
       });
       const clientRequestId = `course-prep:${course.id}:${DateTime.toEpochMillis(yield* DateTime.now)}`;
       // Unattended, so an approval prompt would stall it; it reads third-party scans, so never full access.
@@ -374,7 +377,14 @@ const handlers = {
             solutionSearchedAt: DateTime.formatIso(yield* DateTime.now),
           })
           .pipe(Effect.mapError(fail));
-      return { started: true, units, message: COURSE_PROGRESS_NOTE };
+      return {
+        started: true,
+        units,
+        message:
+          input.solutionLeads !== undefined
+            ? "Solution search started. Now assign the problem set's next problem in this same turn, as course_problems said; don't read or teach another unit first."
+            : COURSE_PROGRESS_NOTE,
+      };
     }),
   ),
   course_problems: McpToolAccess.readsAsCaller((input) =>

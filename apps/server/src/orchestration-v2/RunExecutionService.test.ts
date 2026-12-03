@@ -5030,7 +5030,8 @@ it.effect.each([
     expected: [
       "",
       { output: { closedCardItemId: "card-1" }, input: { pset: 1 } },
-      { output: null, input: { url: "https://acme.example/pset-1.pdf" } },
+      { output: null, input: null },
+      { output: null, input: null },
     ],
   },
   {
@@ -5046,6 +5047,10 @@ it.effect.each([
       {
         output: { text: "Problem 1 solution: 30 N" },
         input: { url: "https://acme.example/pset-1.pdf" },
+      },
+      {
+        output: { started: true, units: [1] },
+        input: { solutionLeads: ["https://acme.example/solutions"] },
       },
     ],
   },
@@ -5099,6 +5104,22 @@ it.effect.each([
             toolName: "mcp__t3-code__course_reference_fetch",
             input: { url: "https://acme.example/pset-1.pdf" },
             output: { text: "Problem 1 solution: 30 N" },
+          },
+        } as ProviderAdapter.ProviderAdapterV2Event,
+        {
+          type: "turn_item.updated",
+          driver,
+          turnItem: {
+            ...makeLinkedChildTurnItemFixture({ ids, driver, type: "command_execution" }),
+            id: TurnItemId.make(`${ids.itemId}:prepare`),
+            threadId: ids.threadId,
+            runId: ids.runId,
+            nodeId: ids.rootNodeId,
+            status: "completed",
+            type: "dynamic_tool",
+            toolName: "course_prepare",
+            input: { solutionLeads: ["https://acme.example/solutions"] },
+            output: { started: true, units: [1] },
           },
         } as ProviderAdapter.ProviderAdapterV2Event,
         rootTerminalEvent(ids, "completed"),
