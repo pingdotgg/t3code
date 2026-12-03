@@ -6,6 +6,7 @@ import {
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
+import { cardAnswerDisplayText } from "@t3tools/shared/quizCard";
 
 export const REMOVE_QUEUED_MESSAGE_ACCESSIBILITY_LABEL = msg("Remove queued message");
 
@@ -45,7 +46,10 @@ export function resolveThreadQueueRowControls(input: {
       ? ""
       : assistantCitationsToPlainText(
           composerFileLinksToPlainText(
-            replaceComposerContextReferences(input.text, (reference) => reference.label),
+            replaceComposerContextReferences(
+              cardAnswerDisplayText(input.text),
+              (reference) => reference.label,
+            ),
           ),
         ).trim(),
     isEditing,

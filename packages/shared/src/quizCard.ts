@@ -85,7 +85,7 @@ export function cardReplyProblem(input: {
       return "This number card's reply restates a formula the learner has already seen, so the card is plug-in arithmetic. Leave the formula where you taught it, ask a case that needs a step it doesn't give (combine it with an earlier idea, or run it backwards), and give only the new case's facts in reply.";
   }
   if (input.shownBefore + input.reply.trim().length >= MIN_CARD_REPLY_CHARS) return undefined;
-  return `The learner sees only real message text and this reply; thinking, plans, and anything you wrote while thinking are summarized away and never shown. ${input.cardGraded ? "The card already shows right or wrong; explain why without repeating that judgement." : input.visibleSinceAnswer ? "If your text above already gave your verdict on their answer, don't repeat it; if not, give it as visible text before the card." : "Give any verdict as visible text before the card."} Then teach the idea this card tests, why it holds and the facts it needs, in visible text or in reply, and call the card again on a case that needs a step your teaching doesn't do. If this card is the opening check or an explain-back request, set purpose instead.`;
+  return `The learner sees only real message text and this reply; thinking, plans, and anything you wrote while thinking are summarized away and never shown. ${input.visibleSinceAnswer ? "If your text above already gave your verdict on their answer, don't repeat it; if not, give it as visible text before the card." : input.cardGraded ? "The card already shows right or wrong; explain why without repeating that judgement." : "Give any verdict as visible text before the card."} Then teach the idea this card tests, why it holds and the facts it needs, in visible text or in reply, and call the card again on a case that needs a step your teaching doesn't do. If this card is the opening check or an explain-back request, set purpose instead.`;
 }
 
 // Subscripts and commands dropped, to tell a rule ($f = \mu F_N$) from a value ($R_1 = 10$).
@@ -669,6 +669,8 @@ function withoutShownOptions(text: string) {
 
 export function cardAnswerDisplayText(text: string) {
   const shown = withoutShownOptions(withoutCardAnswerTag(text));
+  // Only a card's own answer carries its tag; a typed look-alike keeps its words.
+  if (shown === withoutShownOptions(text)) return shown;
   if (shown.startsWith("Blanks answer: ")) {
     const thinkingAt = shown.indexOf(" My thinking:");
     const answer = thinkingAt === -1 ? shown : shown.slice(0, thinkingAt);
@@ -683,7 +685,17 @@ export function cardAnswerDisplayText(text: string) {
 const CARD_GRADE =
   /^(?:(?:Quiz|Number) answer: ".*?", (?:right|wrong)\.|Blanks answer: \d+\. [^\n]*?, (?:right|wrong)\.)/su;
 
+/** The card itself shows this answer's grade: a quiz pick, number or blanks, not "I don't know" or a skip. */
+export function cardAnswerGraded(text: string) {
+  const answer = parseCardAnswer(text);
+  return (
+    answer?.kind === "blanks" ||
+    (answer !== undefined && "grade" in answer && answer.grade !== "unknown")
+  );
+}
+
 export function withCardGradeNote(text: string) {
+  if (withoutCardAnswerTag(text) === text) return text;
   return text.replace(
     CARD_GRADE,
     "$& The card already shows the learner this grade; don't restate it.",

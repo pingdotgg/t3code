@@ -3,6 +3,7 @@ import * as DateTime from "effect/DateTime";
 import {
   answeredCardAnswers,
   cardAnswerDisplayText,
+  cardAnswerGraded,
   withCardGradeNote,
   lessonCardAnswers,
   openLessonCardItemId,
@@ -304,7 +305,7 @@ describe("quiz cards", () => {
     ['Quiz answer: "High", right.', 'Quiz answer: "High".'],
     ['Quiz answer: "Low", wrong.', 'Quiz answer: "Low".'],
     [
-      'Quiz answer: "High", right. Confidence: 70%. Options as shown: 1. "Low"; 2. "High". My thinking: it rises\n\n(card card-1)',
+      'Quiz answer: "High", right. Confidence: 70%. Options as shown: 1. "Low"; 2. "High". My thinking: it rises',
       'Quiz answer: "High". Confidence: 70%. My thinking: it rises',
     ],
     [
@@ -328,13 +329,22 @@ describe("quiz cards", () => {
       "A normal message, right. My thinking: unchanged",
     ],
   ])("shows a card answer without its grade: %s", (text, expected) => {
-    expect(cardAnswerDisplayText(text)).toBe(expected);
+    expect(cardAnswerDisplayText(cardAnswerMessage(text, "c-1"))).toBe(expected);
+  });
+
+  it("leaves a typed look-alike of a card answer as written", () => {
+    expect(cardAnswerDisplayText('Number answer: "5", wrong. Why?')).toBe(
+      'Number answer: "5", wrong. Why?',
+    );
+    expect(withCardGradeNote('Number answer: "5", wrong. Why?')).toBe(
+      'Number answer: "5", wrong. Why?',
+    );
   });
 
   it.each([
     [
-      'Number answer: "6 V", wrong. My thinking: bigger share\n\n(card item-1)',
-      `Number answer: "6 V", wrong. The card already shows the learner this grade; don't restate it. My thinking: bigger share\n\n(card item-1)`,
+      'Number answer: "6 V", wrong. My thinking: bigger share',
+      `Number answer: "6 V", wrong. The card already shows the learner this grade; don't restate it. My thinking: bigger share`,
     ],
     [
       'Quiz answer: "Turn right.", right. Confidence: 80%.',
@@ -350,7 +360,21 @@ describe("quiz cards", () => {
     ],
     ["Why is it right?", "Why is it right?"],
   ])("notes a card-graded answer for the tutor: %s", (text, expected) => {
-    expect(withCardGradeNote(text)).toBe(expected);
+    expect(withCardGradeNote(cardAnswerMessage(text, "c-1"))).toBe(
+      cardAnswerMessage(expected, "c-1"),
+    );
+  });
+
+  it.each([
+    ['Quiz answer: "A", wrong.', true],
+    ['Number answer: "2 V", right.', true],
+    ['Blanks answer: 1. "m", right; 2. "x", wrong.', true],
+    ['Quiz answer: I don\'t know. Options as shown: 1. "A".', false],
+    ["I don't know.", false],
+    ["Skipped.", false],
+    ["Why is it right?", false],
+  ])("knows when the card shows the grade: %s", (text, graded) => {
+    expect(cardAnswerGraded(text)).toBe(graded);
   });
 
   it("requires a visible verdict after an answered card", () => {
@@ -398,7 +422,7 @@ describe("quiz cards", () => {
         cardGraded: true,
         visibleSinceAnswer: true,
       }),
-    ).toMatch(/already shows right or wrong.*without repeating/iu);
+    ).toMatch(/already gave your verdict on their answer, don't repeat it/u);
     expect(cardReplyProblem({ reply: "Short.", shownBefore: 0 })).toBeDefined();
   });
   it("refuses a reply that points back when nothing was taught visibly this turn", () => {

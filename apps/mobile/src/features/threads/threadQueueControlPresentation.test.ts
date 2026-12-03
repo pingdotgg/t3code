@@ -49,6 +49,17 @@ describe("threadQueueControlPresentation", () => {
     );
   });
 
+  it("shows a queued card answer without its grade, options or card tag", () => {
+    expect(
+      resolveThreadQueueRowControls({
+        busy: false,
+        canPromoteToSteer: true,
+        canSendNow: false,
+        text: 'Quiz answer: "High", right. Options as shown: 1. "Low"; 2. "High". My thinking: it rises\n\n(card c-1)',
+      }).displayText,
+    ).toBe('Quiz answer: "High". My thinking: it rises');
+  });
+
   it("shows context chips by their labels", () => {
     const environment = formatComposerContextReference({
       kind: "environment",

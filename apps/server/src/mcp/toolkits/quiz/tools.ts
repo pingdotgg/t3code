@@ -13,7 +13,7 @@ import * as ThreadManagementService from "../../../orchestration-v2/ThreadManage
 const verdict = Schema.optional(
   Schema.String.check(Schema.isPattern(/\S/), Schema.isMaxLength(600)).annotate({
     description:
-      "Your verdict on the card the learner just answered (right or wrong, and why, in a line or two), shown first above this card. Required when their last message answered a card and you have not already given the verdict as visible text this turn; leave it out otherwise. It does not count as this card's teaching.",
+      "Your verdict on the card the learner just answered (why, in a line or two; right or wrong only for open answers), shown first above this card. Required when their last message answered a card and you have not given it as visible text this turn; else leave it out. It does not count as this card's teaching.",
   }),
 );
 const reply = Schema.String.check(Schema.isPattern(/\S/), Schema.isMaxLength(2000)).annotate({

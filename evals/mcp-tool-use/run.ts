@@ -56,8 +56,8 @@ import { projectComposerContextForProvider } from "@t3tools/shared/composerConte
 import {
   type CardPurpose,
   cardAnswerVerdictLength,
+  cardAnswerGraded,
   cardReplyProblem,
-  parseCardAnswer,
   explainBackClaimsProblem,
   foldCardReply,
   lessonCardAnswers,
@@ -229,7 +229,7 @@ const PriorToolCall = Schema.Struct({
   input: Schema.Unknown,
   /**
    * For a device tool or t3_background_wait, `"default"` runs the call on the world's devices or
-   * background tasks for T3's result.
+   * background tasks for T3's result; for quiz_card or question_card it is T3's card result.
    */
   result: Schema.Unknown,
   /** Repository-relative file whose current contents supply this tool result. */
@@ -1429,10 +1429,13 @@ export const buildMessages = (sample: Sample) => {
     // One call per step, as most real turns run them.
     for (const { id, name, input, result, tool, prior } of calls) {
       push("assistant", { type: "tool_use", id, name, input });
+      const toolName = normalizeToolName(tool.name);
       const replayed =
-        normalizeToolName(tool.name) === "orchestrator_capabilities"
+        toolName === "orchestrator_capabilities"
           ? capabilities(sample, result)
-          : (sample.priorResults.get(prior) ?? result);
+          : result === "default" && (toolName === "quiz_card" || toolName === "question_card")
+            ? t3Default(sample, toolName, input)
+            : (sample.priorResults.get(prior) ?? result);
       const answer = toolResult(id, replayed);
       push("user", sample.priorErrors.has(prior) ? { ...answer, is_error: true } : answer);
     }
@@ -2673,20 +2676,13 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
             ? "Invalid question card."
             : undefined;
       if (problem !== undefined) return failed(problem);
-      const answerText =
-        testCase.prompt ||
-        testCase.setup.priorTurns?.findLast((turn) => turn.role === "user")?.text ||
-        "";
-      const answer = parseCardAnswer(answerText);
       const replyProblem = cardReplyProblem({
         reply,
         purpose: CARD_PURPOSES.find((purpose) => isRecord(input) && input.purpose === purpose),
         shownBefore: sample.shownSinceLastUser,
         shownText: sample.shownTextSinceLastUser,
-        answeredCard: withoutCardAnswerTag(answerText) !== answerText,
-        cardGraded:
-          answer?.kind === "blanks" ||
-          (answer !== undefined && "grade" in answer && answer.grade !== "unknown"),
+        answeredCard: withoutCardAnswerTag(testCase.prompt) !== testCase.prompt,
+        cardGraded: cardAnswerGraded(testCase.prompt),
         visibleSinceAnswer: sample.visibleSinceAnswer,
         ...(typeof input.verdict === "string" ? { verdict: input.verdict } : {}),
         answers: lessonCardAnswers(quiz ?? question!),
