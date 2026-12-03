@@ -98,7 +98,7 @@ interface LastRead {
   readonly at: number;
   readonly fingerprint: string;
   readonly inFlight: boolean;
-  readonly remarksComplete: boolean;
+  readonly remarksRead: boolean;
   readonly watches: ReadonlySet<string>;
   readonly status: string | null;
   readonly remarks: string | null;
@@ -189,14 +189,14 @@ function planRead(
   if (fingerprint === null) {
     const read =
       last.inFlight ||
-      !last.remarksComplete ||
+      !last.remarksRead ||
       last.fingerprint !== group.fingerprint ||
       now - last.at >= QUIET_REREAD_MS;
     return { detail: read || checksDue, activity: read };
   }
   const activity =
     last.remarks !== fingerprint.remarks ||
-    !last.remarksComplete ||
+    !last.remarksRead ||
     now - last.at >= FINGERPRINT_REREAD_MS;
   return {
     detail:
@@ -224,6 +224,8 @@ function watchesEqual(left: ThreadPullRequestWatch, right: ThreadPullRequestWatc
     (left.approvalAnnounced ?? false) === (right.approvalAnnounced ?? false) &&
     left.remarksThrough === right.remarksThrough &&
     left.remarkIds.join("\n") === right.remarkIds.join("\n") &&
+    left.topLevelRemarkCursor?.through === right.topLevelRemarkCursor?.through &&
+    left.topLevelRemarkCursor?.ids.join("\n") === right.topLevelRemarkCursor?.ids.join("\n") &&
     left.conflicting === right.conflicting &&
     left.rebaseRequired === right.rebaseRequired &&
     left.mergeQueueRemovalId === right.mergeQueueRemovalId &&
@@ -391,9 +393,17 @@ export const make = Effect.gen(function* () {
       now: number,
       rereadMs: number,
     ) {
-      // Comment cursors cannot account for missing threads. Only finish a truncated read
-      // when the host confirms that every thread was listed.
-      if (activity.commentsTruncated && activity.reviewThreadsTruncated !== false) return null;
+      if (activity.reviewThreadsTruncated === true) {
+        threadTails.delete(key);
+        return {
+          topLevel:
+            activity.topLevelCommentsTruncated === false
+              ? activity.comments.filter((comment) => comment.kind !== "review-comment")
+              : [],
+        };
+      }
+      // Older providers can report truncation without saying which list is incomplete.
+      if (activity.commentsTruncated && activity.reviewThreadsTruncated === undefined) return null;
 
       const visibleThrough = activity.comments.reduce(
         (latest, comment) => Math.max(latest, Date.parse(comment.editedAt ?? comment.createdAt)),
@@ -725,7 +735,7 @@ export const make = Effect.gen(function* () {
       ? activityRead.value
       : Option.none<PullRequestActivity>();
 
-    // Never advance the remark watermark past comments an incomplete read could have missed.
+    // A known partial list uses the regular fingerprint cadence. Failed reads retry on the next pass.
     const remarks = Option.isSome(activity)
       ? yield* readRemarks(
           group.key,
@@ -744,7 +754,7 @@ export const make = Effect.gen(function* () {
       inFlight:
         detail.mergeability === "unknown" ||
         detail.checks.some((check) => check.status === "pending"),
-      remarksComplete: plan.activity ? remarks !== null : (last?.remarksComplete ?? false),
+      remarksRead: plan.activity ? remarks !== null : (last?.remarksRead ?? false),
       watches: new Set(group.targets.map(watchKey)),
       status: fingerprint?.status ?? null,
       remarks: fingerprint?.remarks ?? null,

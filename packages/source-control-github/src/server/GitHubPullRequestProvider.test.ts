@@ -947,6 +947,7 @@ describe("getChangeRequestActivity", () => {
         Effect.map((activity) => {
           expect(activity.reviewThreads).toEqual([]);
           expect(activity.reviewThreadsTruncated).toBe(true);
+          expect(activity.topLevelCommentsTruncated).toBe(false);
         }),
         Effect.provide(
           failingThreadRead(

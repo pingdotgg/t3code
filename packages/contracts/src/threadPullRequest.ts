@@ -104,6 +104,10 @@ export const ThreadPullRequestWatch = Schema.Struct({
   remarksThrough: IsoDateTime,
   /** Reported remarks at remarksThrough, so late arrivals at that timestamp still count. */
   remarkIds: Schema.Array(TrimmedNonEmptyString),
+  /** Progress through issue comments and submitted reviews while inline threads are incomplete. */
+  topLevelRemarkCursor: Schema.optional(
+    Schema.Struct({ through: IsoDateTime, ids: Schema.Array(TrimmedNonEmptyString) }),
+  ),
   conflicting: Schema.Boolean,
   rebaseRequired: Schema.optional(Schema.Boolean),
   /** Last removal seen; null after an empty read, absent before the first read. */

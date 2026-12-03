@@ -2122,6 +2122,9 @@ export const make = Effect.gen(function* () {
               comments: activity.comments,
               commentCount: activity.commentCount,
               commentsTruncated: activity.commentsTruncated,
+              ...(activity.topLevelCommentsTruncated === undefined
+                ? {}
+                : { topLevelCommentsTruncated: activity.topLevelCommentsTruncated }),
               ...(activity.reviewThreadsTruncated === undefined
                 ? {}
                 : { reviewThreadsTruncated: activity.reviewThreadsTruncated }),

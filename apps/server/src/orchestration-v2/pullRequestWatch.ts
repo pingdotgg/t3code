@@ -51,6 +51,25 @@ function isReviewAcknowledgement(remark: PullRequestComment): boolean {
   );
 }
 
+type RemarkCursor = NonNullable<ThreadPullRequestWatch["topLevelRemarkCursor"]>;
+type WatchRemarks =
+  | ReadonlyArray<PullRequestComment>
+  | { readonly topLevel: ReadonlyArray<PullRequestComment> }
+  | null;
+
+const remarkTime = (remark: PullRequestComment) => remark.editedAt ?? remark.createdAt;
+
+function advanceRemarkCursor(cursor: RemarkCursor, fresh: ReadonlyArray<PullRequestComment>) {
+  if (fresh.length === 0) return cursor;
+  const through = Date.parse(cursor.through);
+  const latest = Math.max(through, ...fresh.map((remark) => Date.parse(remarkTime(remark))));
+  const atLatest = fresh.filter((remark) => Date.parse(remarkTime(remark)) === latest);
+  return {
+    through: latest === through ? cursor.through : remarkTime(atLatest[0]!),
+    ids: [...(latest === through ? cursor.ids : []), ...atLatest.map((remark) => remark.id)],
+  };
+}
+
 export function evaluatePullRequestWatch(
   watch: ThreadPullRequestWatch,
   detail: Pick<
@@ -64,7 +83,7 @@ export function evaluatePullRequestWatch(
     | "rebaseRequired"
     | "mergeQueueRemoval"
   >,
-  remarks: ReadonlyArray<PullRequestComment> | null,
+  remarks: WatchRemarks,
   now: number,
 ): PullRequestWatchReport {
   const changes: Array<PullRequestWatchChange> = [];
@@ -228,25 +247,27 @@ export function evaluatePullRequestWatch(
   }
 
   const own = (detail.viewer ?? detail.author?.login)?.toLowerCase();
-  const through = Date.parse(watch.remarksThrough);
-  const activeAt = (remark: PullRequestComment) => remark.editedAt ?? remark.createdAt;
+  const cursor = { through: watch.remarksThrough, ids: watch.remarkIds };
+  const topLevelCursor = watch.topLevelRemarkCursor ?? cursor;
+  const topLevelOnly = remarks !== null && "topLevel" in remarks;
+  const entries = topLevelOnly ? remarks.topLevel : (remarks ?? []);
   // Hosts can stamp remarks to the second, so remarks at the boundary time are told apart by ID.
-  const fresh = (remarks ?? []).filter((remark) => {
-    const at = Date.parse(activeAt(remark));
+  const fresh = entries.filter((remark) => {
+    const seen = remark.kind === "review-comment" ? cursor : topLevelCursor;
+    const at = Date.parse(remarkTime(remark));
+    const through = Date.parse(seen.through);
     return (
-      (at > through || (at === through && !watch.remarkIds.includes(remark.id))) &&
+      (at > through || (at === through && !seen.ids.includes(remark.id))) &&
       remark.author?.login.toLowerCase() !== own
     );
   });
   const actionable = fresh.filter((remark) => !isReviewAcknowledgement(remark));
   if (actionable.length > 0) changes.push({ kind: "remarks", remarks: actionable });
-  const latest = Math.max(through, ...fresh.map((remark) => Date.parse(activeAt(remark))));
-  const atLatest = fresh.filter((remark) => Date.parse(activeAt(remark)) === latest);
-  const remarksThrough = latest === through ? watch.remarksThrough : activeAt(atLatest[0]!);
-  const remarkIds = [
-    ...(latest === through ? watch.remarkIds : []),
-    ...atLatest.map((remark) => remark.id),
-  ];
+  const advanced = advanceRemarkCursor(topLevelCursor, fresh);
+  const completeRead = remarks !== null && !topLevelOnly;
+  const nextCursor = completeRead ? advanced : cursor;
+  const topLevelRemarkCursor =
+    topLevelOnly && fresh.length > 0 ? advanced : watch.topLevelRemarkCursor;
 
   // Like a failed check, a conflict or rebase a push did not resolve is news for the new head.
   const toldConflict = !headMoved && watch.conflicting;
@@ -293,8 +314,9 @@ export function evaluatePullRequestWatch(
       owedChecks,
       awaitingApproval,
       approvalAnnounced,
-      remarksThrough,
-      remarkIds,
+      remarksThrough: nextCursor.through,
+      remarkIds: nextCursor.ids,
+      ...(!completeRead && topLevelRemarkCursor !== undefined && { topLevelRemarkCursor }),
       conflicting,
       rebaseRequired,
       mergeQueueRemovalId,
