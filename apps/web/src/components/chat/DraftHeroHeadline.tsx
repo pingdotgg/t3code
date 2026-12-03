@@ -320,7 +320,9 @@ export function DraftHeroHeadline({
     ? gt`Connecting…`
     : shortcutLabelForCommand(keybindings, "chat.newWithoutProject");
   const orStartWithoutProject =
-    pending || scratchTargetEnvironmentId !== null ? (
+    (pending || scratchTargetEnvironmentId !== null) &&
+    !isScratchDraft &&
+    (hasResolvedProject || canChooseProject) ? (
       <Tooltip>
         <TooltipTrigger
           render={
@@ -375,9 +377,11 @@ export function DraftHeroHeadline({
           )}
         </h1>
       )}
-      <p className="mt-2 flex h-6 w-full items-center justify-center text-sm">
-        {isScratchDraft ? projectSelector : orStartWithoutProject}
-      </p>
+      {pending || scratchTargetEnvironmentId !== null ? (
+        <p className="mt-2 flex h-6 w-full items-center justify-center text-sm">
+          {isScratchDraft ? projectSelector : orStartWithoutProject}
+        </p>
+      ) : null}
     </div>
   );
 }
