@@ -1,3 +1,9 @@
+import { ChatEditedMark } from "../../fork/chatMode/ChatEditedMark";
+import {
+  canShowChatAssistantMeta,
+  chatFeedDisplay,
+  chatTerminalAssistantMessageIds,
+} from "../../fork/chatMode/chatFeedPresentation";
 import { CollapsibleUserMessageBody } from "./CollapsibleUserMessageBody";
 import { msg, T, useGT, useLocale, useMessages } from "gt-react-native";
 import { m } from "../../i18n/messages";
@@ -2346,10 +2352,14 @@ function renderFeedEntry(
       message.role === "assistant" &&
       props.unsettledTurnId !== null &&
       message.runId === props.unsettledTurnId;
+    const { showMetaForTurn, canForkForTurn } = canShowChatAssistantMeta(
+      props.chatPresentation,
+      assistantTurnStillInProgress,
+    );
     const showAssistantMeta =
       message.role === "assistant" &&
       props.terminalAssistantMessageIds.has(message.id) &&
-      (props.chatPresentation === true || !assistantTurnStillInProgress) &&
+      showMetaForTurn &&
       !message.streaming;
 
     if (isUser && props.workflowOpening?.messageId === message.id) {
@@ -2797,7 +2807,7 @@ function renderFeedEntry(
               buttonSize={props.replyActionSize.button}
               iconSize={props.replyActionSize.icon}
             />
-            {message.projectedItem ? (
+            {message.projectedItem && canForkForTurn ? (
               <AssistantForkButton
                 environmentId={props.environmentId}
                 iconColor={iconSubtleColor}
@@ -2810,11 +2820,7 @@ function renderFeedEntry(
             <Text className="font-t3-medium text-xs tabular-nums text-foreground-secondary">
               {props.formatMessageTime(message.editedAt ?? message.updatedAt)}
             </Text>
-            {message.editedAt !== undefined ? (
-              <Text className="font-t3-medium text-xs text-foreground-secondary">
-                {m(msg("Edited"))}
-              </Text>
-            ) : null}
+            <ChatEditedMark editedAt={message.editedAt} />
           </View>
         ) : null}
       </Animated.View>
@@ -3100,11 +3106,7 @@ function useThreadFeedPresentation(
       props.activeWorkStartedAt,
       props.runlessWorkActive ?? false,
       feedCache,
-      {
-        toolCallVisibility: props.toolCallVisibility ?? "showAll",
-        revealedMessageId,
-        chatPresentation: props.chatPresentation === true,
-      },
+      chatFeedDisplay(props.toolCallVisibility, revealedMessageId, props.chatPresentation),
       messages,
       locale,
     ),
@@ -4061,13 +4063,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   );
   const failedRunIds = failedFeedRunIds(props.feed, props.latestRun);
   const terminalAssistantMessageIds = (() => {
-    if (props.chatPresentation === true) {
-      return new Set(
-        props.feed.flatMap((entry) =>
-          entry.type === "message" && entry.message.role === "assistant" ? [entry.message.id] : [],
-        ),
-      );
-    }
+    if (props.chatPresentation === true) return chatTerminalAssistantMessageIds(props.feed);
     const terminalIdsByTurn = new Map<RunId, string>();
     for (const entry of props.feed) {
       if (entry.type === "message" && entry.message.role === "assistant" && entry.message.runId) {

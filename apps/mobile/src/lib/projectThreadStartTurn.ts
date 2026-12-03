@@ -75,7 +75,7 @@ export function buildProjectThreadStartTurnInput(spec: ProjectThreadStartTurnSpe
         branch: spec.branch,
         worktreePath: isWorktree ? null : spec.worktreePath,
         createdAt: spec.createdAt,
-        chat: spec.chat ?? true,
+        ...(spec.chat === undefined ? {} : { chat: spec.chat }),
       },
       ...(isWorktree
         ? {

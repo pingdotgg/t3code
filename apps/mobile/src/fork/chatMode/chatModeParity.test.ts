@@ -24,6 +24,11 @@ import {
   encodeQueuedThreadMessage,
   type QueuedThreadMessage,
 } from "../../state/thread-outbox-model";
+import {
+  canShowChatAssistantMeta,
+  chatTerminalAssistantMessageIds,
+  resolveChatFeedDisplay,
+} from "./chatFeedPresentation";
 
 const threadId = ThreadId.make("mobile-chat-thread");
 const runId = RunId.make("run-1");
@@ -328,6 +333,7 @@ describe("mobile Chat mode parity", () => {
           updatedAt: t1,
           completedAt: t1,
           failure: {
+            class: "provider_error",
             code: "provider_error",
             message: "Tool execution timed out",
             retryable: false,
@@ -387,32 +393,113 @@ describe("mobile Chat mode parity", () => {
       },
     ];
 
-    const feed = buildThreadFeed(items);
-    const presented = deriveThreadFeedPresentation(
-      feed,
-      {
-        runId,
-        status: "running",
-        startedAt: "2026-11-21T00:00:00.000Z",
-        completedAt: null,
-      },
-      new Set(),
-      new Set(),
-      null,
-      false,
-      undefined,
-      { toolCallVisibility: "zen", revealedMessageId: null, chatPresentation: true },
-    );
+    const activeRun = {
+      runId,
+      status: "running" as const,
+      startedAt: "2026-11-21T00:00:00.000Z",
+      completedAt: null,
+    };
+    const [userItem, errorItem, approvalItem, userInputItem] = items;
 
-    const visibleActivityTypes = presented
-      .filter(
-        (entry): entry is Extract<(typeof presented)[number], { type: "activity-group" }> =>
-          entry.type === "activity-group",
-      )
-      .flatMap((entry) => entry.activities.map((activity) => activity.projectedItem.item.type));
+    for (const [item, expectedType] of [
+      [errorItem!, "error"],
+      [approvalItem!, "approval_request"],
+      [userInputItem!, "user_input_request"],
+    ] as const) {
+      const feed = buildThreadFeed([userItem!, item]);
+      const chatPresented = deriveThreadFeedPresentation(
+        feed,
+        activeRun,
+        new Set(),
+        new Set(),
+        "2026-11-21T00:00:00.000Z",
+        false,
+        undefined,
+        { toolCallVisibility: "zen", revealedMessageId: null, chatPresentation: true },
+      );
+      const chatActivityTypes = chatPresented
+        .filter(
+          (entry): entry is Extract<(typeof chatPresented)[number], { type: "activity-group" }> =>
+            entry.type === "activity-group",
+        )
+        .flatMap((entry) => entry.activities.map((activity) => activity.projectedItem.item.type));
+      expect(chatActivityTypes).toContain(expectedType);
 
-    expect(visibleActivityTypes).toEqual(
-      expect.arrayContaining(["error", "approval_request", "user_input_request"]),
-    );
+      const classicZenPresented = deriveThreadFeedPresentation(
+        feed,
+        activeRun,
+        new Set(),
+        new Set(),
+        "2026-11-21T00:00:00.000Z",
+        false,
+        undefined,
+        { toolCallVisibility: "zen", revealedMessageId: null, chatPresentation: false },
+      );
+      const classicActivityTypes = classicZenPresented
+        .filter(
+          (
+            entry,
+          ): entry is Extract<(typeof classicZenPresented)[number], { type: "activity-group" }> =>
+            entry.type === "activity-group",
+        )
+        .flatMap((entry) => entry.activities.map((activity) => activity.projectedItem.item.type));
+      expect(classicActivityTypes).not.toContain(expectedType);
+    }
+  });
+
+  it("normalizes Chat feed display to showAll without run folds while leaving Classic untouched", () => {
+    expect(
+      resolveChatFeedDisplay({
+        toolCallVisibility: "zen",
+        revealedMessageId: null,
+        chatPresentation: true,
+      }),
+    ).toEqual({
+      toolCallVisibility: "showAll",
+      revealedMessageId: null,
+      allowRunFolds: false,
+    });
+
+    expect(
+      resolveChatFeedDisplay({
+        toolCallVisibility: "zen",
+        revealedMessageId: MessageId.make("m-1"),
+        chatPresentation: false,
+      }),
+    ).toEqual({
+      toolCallVisibility: "zen",
+      revealedMessageId: MessageId.make("m-1"),
+      allowRunFolds: true,
+    });
+  });
+
+  it("marks every assistant message as terminal in Chat mode and blocks Fork while its run is active (#522)", () => {
+    const ids = chatTerminalAssistantMessageIds([
+      { type: "message", message: { role: "user", id: "u1" } },
+      { type: "message", message: { role: "assistant", id: "chat-reply:1" } },
+      { type: "message", message: { role: "assistant", id: "chat-reply:2" } },
+    ]);
+    expect([...ids]).toEqual(["chat-reply:1", "chat-reply:2"]);
+
+    // Chat mode + active run: copy/timestamp meta stays visible, Fork stays hidden.
+    expect(canShowChatAssistantMeta(true, true)).toEqual({
+      showMetaForTurn: true,
+      canForkForTurn: false,
+    });
+    // Chat mode + settled run: both meta and Fork are visible.
+    expect(canShowChatAssistantMeta(true, false)).toEqual({
+      showMetaForTurn: true,
+      canForkForTurn: true,
+    });
+    // Classic mode + active run: neither meta nor Fork is visible.
+    expect(canShowChatAssistantMeta(false, true)).toEqual({
+      showMetaForTurn: false,
+      canForkForTurn: false,
+    });
+    // Classic mode + settled run: both meta and Fork are visible.
+    expect(canShowChatAssistantMeta(false, false)).toEqual({
+      showMetaForTurn: true,
+      canForkForTurn: true,
+    });
   });
 });

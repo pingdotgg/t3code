@@ -9,6 +9,7 @@ import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import { Atom } from "effect/reactivity";
 import * as DateTime from "effect/DateTime";
 
+import { chatThreadInitialTags } from "../fork/chatMode/chatFeedPresentation";
 import { m, type MessageResolver } from "../i18n/messages";
 import { deriveUnsentThreadTitle } from "../lib/projectThreadStartTurn";
 import { scopedThreadKey } from "../lib/scopedEntities";
@@ -213,6 +214,7 @@ export function pendingThreadCreationShell(
     pinnedAt: null,
     pinOrderKey: null,
     activeOrderKey: null,
+    ...chatThreadInitialTags(creation.chat),
     deletedAt: null,
   });
 }

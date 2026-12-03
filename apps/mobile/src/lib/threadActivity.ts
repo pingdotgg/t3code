@@ -1,3 +1,4 @@
+import { resolveChatFeedDisplay } from "../fork/chatMode/chatFeedPresentation";
 import type {
   ThreadPendingApproval,
   ThreadPendingUserInput,
@@ -1817,11 +1818,10 @@ export function deriveThreadFeedPresentation(
     >
   > = [];
   const retainedFeedIndices: number[] = [];
-  const { toolCallVisibility, revealedMessageId } = display;
+  const { toolCallVisibility, revealedMessageId, allowRunFolds } = resolveChatFeedDisplay(display);
   const isWorking = activeWorkStartedAt !== null && latestRun?.status !== "preparing";
   const activeRunId = unsettledRunId(latestRun);
-  const chatPresentation = display.chatPresentation === true;
-  const zen = toolCallVisibility === "zen" && !chatPresentation;
+  const zen = toolCallVisibility === "zen";
   const answering = isWorking && latestRun?.turnEnded !== true;
   const zenAnswerIds = zen
     ? zenAnswerMessageIds(feed, start, answering, answering ? activeRunId : null)
@@ -1881,16 +1881,16 @@ export function deriveThreadFeedPresentation(
       compactionItemRunIds.add(entry.runId);
     }
   }
-  const foldsByAnchorId =
-    zen || chatPresentation
-      ? new Map<string, ThreadFeedRunFold>()
-      : deriveThreadFeedRunFolds(
-          sourceFeed,
-          latestRun,
-          isWorking && runlessWorkActive,
-          failedRunIds,
-          resolve,
-        );
+  const skipRunFolds = zen || !allowRunFolds;
+  const foldsByAnchorId = skipRunFolds
+    ? new Map<string, ThreadFeedRunFold>()
+    : deriveThreadFeedRunFolds(
+        sourceFeed,
+        latestRun,
+        isWorking && runlessWorkActive,
+        failedRunIds,
+        resolve,
+      );
   const collapsedEntryIds = new Set<string>();
   for (const fold of foldsByAnchorId.values()) {
     if (!expandedRunIds.has(fold.runId)) {

@@ -105,6 +105,7 @@ import { ConnectionStatusDot } from "../connection/ConnectionStatusDot";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { mobilePreferencesAtom } from "../../state/preferences";
 
+import { ClassicThreadHint } from "../../fork/chatMode/ClassicThreadToggle";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 
 // Below this (keyboard up on iPad, phone landscape) the hero cannot fit above the composer,
@@ -798,6 +799,7 @@ export function NewTaskDraftScreen(props: {
       <Text className="text-center text-2xl font-t3-medium tracking-tight text-foreground">
         <T>What should we work on?</T>
       </Text>
+      <ClassicThreadHint />
       <View className="flex-row flex-wrap items-center justify-center gap-x-1">
         <ComposerInlineControl
           accessibilityHint={gt`Opens the project picker`}
@@ -841,6 +843,7 @@ export function NewTaskDraftScreen(props: {
             {headingAfter}
           </Text>
         </View>
+        <ClassicThreadHint />
       </View>
 
       {environmentControl}
@@ -927,6 +930,7 @@ export function NewTaskDraftScreen(props: {
           }
         />
       </View>
+      <ClassicThreadHint />
     </View>
   );
 

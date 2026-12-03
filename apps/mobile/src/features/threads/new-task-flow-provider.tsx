@@ -318,6 +318,7 @@ export function NewTaskFlowProvider(
     draftKey: activeDraftKey,
     submitting,
     expandedProvider,
+    classicThread,
   } = flowState;
   // Continuations read the flow at use time, with the route's draft applied.
   const readFlow = (): NewTaskFlowState => {
@@ -797,8 +798,6 @@ export function NewTaskFlowProvider(
     };
   };
 
-  const [classicThread, setClassicThread] = useState(false);
-
   const buildPendingTaskMessage = (
     metadata: TurnCommandMetadata,
     options?: {
@@ -866,7 +865,7 @@ export function NewTaskFlowProvider(
           ? { startFromOrigin: true }
           : {}),
         ...(mode === "worktree" ? worktreeCreation(workspaceSelection.repositories) : {}),
-        chat: options?.chat ?? !classicThread,
+        chat: options?.chat ?? !readFlow().classicThread,
       },
       createdAt: metadata.createdAt,
     };
@@ -1015,7 +1014,7 @@ export function NewTaskFlowProvider(
     },
     loadBranches,
     setRuntimeMode,
-    setClassicThread,
+    setClassicThread: (value: boolean) => updateFlow({ classicThread: value }),
     setSelectedModelOptions,
     setExpandedProvider: (value: string | null) => updateFlow({ expandedProvider: value }),
   } satisfies NewTaskFlowContextValue;

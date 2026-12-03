@@ -49,6 +49,8 @@ import {
   getProjectScopeSelectionTarget,
   resolveNewTaskScratchOption,
 } from "./new-task-project-selection";
+import { ClassicThreadToggle } from "../../fork/chatMode/ClassicThreadToggle";
+import { stagePendingClassicDraft } from "../../fork/chatMode/classicThreadHandoff";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 
 type NewTaskRouteParams = {
@@ -174,7 +176,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
   const m = useMessages();
   const projects = useProjects();
   const [searchText, setSearchText] = useState("");
-  const { projectScopes, selectedEnvironmentId, setProject } = useNewTaskFlow();
+  const { classicThread, projectScopes, selectedEnvironmentId, setProject } = useNewTaskFlow();
   const { state: catalogState } = useWorkspaceState();
   const navigation = useNavigation();
   const selectDetail = useSelectWorkspaceDetail();
@@ -294,16 +296,16 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
       return;
     }
     const draftId = retargeted ? routeDraftId : undefined;
+    const draft = {
+      environmentId: String(project.environmentId),
+      projectId: String(project.id),
+      draftId,
+      incomingShareId: incomingShare?.id,
+    };
+    if (classicThread) stagePendingClassicDraft(draft);
     selectDetail({
       name: "Thread",
-      params: {
-        draft: {
-          environmentId: String(project.environmentId),
-          projectId: String(project.id),
-          draftId,
-          incomingShareId: incomingShare?.id,
-        },
-      },
+      params: { draft },
     });
   }
 
@@ -642,6 +644,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
               })}
             </View>
           )}
+          {listScopes.length > 0 && searchText.trim().length === 0 ? <ClassicThreadToggle /> : null}
         </ScrollView>
       </ScreenContent>
     </View>

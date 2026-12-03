@@ -11,6 +11,7 @@ import {
   isDraftThreadRoute,
   type NewTaskDraftRouteParams,
 } from "./thread-route-state";
+import { applyPendingClassicDraft } from "../../fork/chatMode/classicThreadHandoff";
 
 /** The flow a provider serves while no draft route is on the stack. */
 export const INACTIVE_FLOW_KEY = "inactive";
@@ -30,6 +31,7 @@ export interface NewTaskFlowState {
   readonly draftKey: string | null;
   readonly submitting: boolean;
   readonly expandedProvider: string | null;
+  readonly classicThread: boolean;
 }
 
 export const INITIAL_NEW_TASK_FLOW_STATE: NewTaskFlowState = {
@@ -38,6 +40,7 @@ export const INITIAL_NEW_TASK_FLOW_STATE: NewTaskFlowState = {
   draftKey: null,
   submitting: false,
   expandedProvider: null,
+  classicThread: false,
 };
 
 // Every draft route on the stack keeps its flow, not just the one the provider
@@ -165,6 +168,7 @@ export function pruneNewTaskFlowStates(state: NavigationRoutes): void {
   const flows = appAtomRegistry.get(flowStatesAtom);
   const live = liveNewTaskFlowKeys(state);
   const kept = Object.entries(flows).filter(([flowKey]) => live.has(flowKey));
-  if (kept.length === Object.keys(flows).length) return;
-  appAtomRegistry.set(flowStatesAtom, Object.fromEntries(kept));
+  const next = applyPendingClassicDraft(kept, live, INITIAL_NEW_TASK_FLOW_STATE);
+  if (next === null && kept.length === Object.keys(flows).length) return;
+  appAtomRegistry.set(flowStatesAtom, next ?? Object.fromEntries(kept));
 }

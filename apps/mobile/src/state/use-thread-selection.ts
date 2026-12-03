@@ -58,7 +58,7 @@ function latestUserMessageAt(
   return null;
 }
 
-function threadDetailToShell(
+export function threadDetailToShell(
   environmentId: EnvironmentId,
   projection: OrchestrationV2ThreadProjection,
 ): EnvironmentThreadShell {
@@ -109,6 +109,7 @@ function threadDetailToShell(
     pinOrderKey: thread.pinOrderKey,
     snoozedUntil: thread.snoozedUntil ?? null,
     snoozedAt: thread.snoozedAt ?? null,
+    ...(thread.tags !== undefined ? { tags: thread.tags } : {}),
     deletedAt: thread.deletedAt,
   });
 }
