@@ -1807,8 +1807,15 @@ describe("DesktopBrowserHost", () => {
 
       // The page awaits a timer before it clicks a download link, so this never answers here.
       yield* command(host, 1, "Runtime.evaluate");
+      yield* settle;
       now += 6_000;
       expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(false);
+
+      debuggee.release();
+      yield* settle;
+      expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(false);
+      now += 6_000;
+      expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(true);
     }),
   );
 
