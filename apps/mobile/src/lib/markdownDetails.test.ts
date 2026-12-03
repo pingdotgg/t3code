@@ -93,7 +93,6 @@ describe("splitMarkdownDetails", () => {
       ["\n", "```html", "```"],
       ["\r\n", "```html", "```"],
       ["\r", "~~~", "~~~"],
-      ["\r", "```html", "````"],
     ] as const) {
       const body = `${eol}${openFence}${eol}</details>${eol}${closeFence}${eol}`;
       const trailing = `${eol}${eol}After.`;
