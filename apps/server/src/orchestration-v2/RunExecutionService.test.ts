@@ -4,6 +4,7 @@ import {
   ChatAttachmentId,
   ChatFileAttachment,
   CommandId,
+  IssueTrackerKind,
   MessageId,
   NodeId,
   type OrchestrationV2AppThread,
@@ -19,6 +20,7 @@ import {
   type OrchestrationV2StoredEvent,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
+  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
@@ -917,13 +919,52 @@ it.effect("rechecks run ownership immediately before calling the provider", () =
   }).pipe(Effect.provide(layerRunExecutionTest)),
 );
 
-it.effect("passes the thread's MCP app context to the provider under a safe key", () =>
+const appContextUpdatedAt = "2026-11-23T14:02:17.000Z";
+const mcpAppContextEntry = {
+  key: "mcp_app_turn-item_provider_codex_native-item_call-1",
+  text: "2 overdue",
+  updatedAt: appContextUpdatedAt,
+};
+const appContextThreadId = ThreadId.make("thread:run-execution-app-context");
+
+const layerAppContextTest = (threadFactsEnabled: boolean, withMcpNote = true) =>
+  RunExecutionService.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        PreviewAgentActivity.layer,
+        withMcpNote
+          ? Layer.mock(McpAppModelContext.McpAppModelContext)({
+              forThread: () =>
+                Effect.succeed([
+                  {
+                    itemId: "turn-item:provider:codex:native-item:call-1",
+                    server: "my tools>",
+                    tool: "list",
+                    text: "2 overdue",
+                    updatedAt: appContextUpdatedAt,
+                  },
+                ]),
+            })
+          : McpAppModelContext.layerEmpty,
+        Layer.mock(CheckpointService.CheckpointServiceV2)({ captureBaseline: () => Effect.void }),
+        layerTurnItemPositionsTest,
+        mockEventSink({}),
+        IdAllocator.layer,
+        ThreadCommandExecutor.layer,
+        Layer.mock(ProviderEventIngestor.ProviderEventIngestorV2)({
+          ingestNormalized: () => Effect.succeed([]),
+        }),
+        ServerSettings.layerTest({ threadFactsEnabled }),
+      ),
+    ),
+  );
+
+const startRootRunWithAppContext = (appThread: OrchestrationV2AppThread, ordinal = 1) =>
   Effect.gen(function* () {
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const started = yield* Deferred.make<ProviderAdapter.ProviderAdapterV2TurnInput>();
-    const threadId = ThreadId.make("thread:run-execution-app-context");
     const providerInstanceId = ProviderInstanceId.make("codex");
-    const attemptId = RunAttemptId.make("attempt:run-execution-app-context");
+    const attemptId = RunAttemptId.make(`attempt:run-execution-app-context:${ordinal}`);
     const session = {
       events: Stream.never,
       startTurn: (input: ProviderAdapter.ProviderAdapterV2TurnInput) =>
@@ -931,18 +972,18 @@ it.effect("passes the thread's MCP app context to the provider under a safe key"
     } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime;
 
     yield* runExecution.startRootRun({
-      commandId: CommandId.make("command:run-execution-app-context"),
-      appThread: rootAppThread(threadId),
+      commandId: CommandId.make(`command:run-execution-app-context:${ordinal}`),
+      appThread,
       providerSessionId: ProviderSessionId.make("session:run-execution-app-context"),
       session,
       run: {
-        id: RunId.make("run:run-execution-app-context"),
-        threadId,
-        ordinal: 1,
+        id: RunId.make(`run:run-execution-app-context:${ordinal}`),
+        threadId: appThread.id,
+        ordinal,
         providerInstanceId,
       } as OrchestrationV2Run,
       rootNode: {
-        id: NodeId.make("node:run-execution-app-context"),
+        id: NodeId.make(`node:run-execution-app-context:${ordinal}`),
       } as OrchestrationV2ExecutionNode,
       checkpointScope: {
         id: CheckpointScopeId.make("checkpoint-scope:run-execution-app-context"),
@@ -953,9 +994,9 @@ it.effect("passes the thread's MCP app context to the provider under a safe key"
       } as OrchestrationV2ProviderThread,
       attempt: { id: attemptId, providerTurnId: null } as OrchestrationV2RunAttempt,
       attemptId,
-      providerTurnOrdinal: 1,
+      providerTurnOrdinal: ordinal,
       message: {
-        messageId: MessageId.make("message:run-execution-app-context"),
+        messageId: MessageId.make(`message:run-execution-app-context:${ordinal}`),
         text: "What is on my list?",
         attachments: [],
         createdBy: "user",
@@ -965,48 +1006,125 @@ it.effect("passes the thread's MCP app context to the provider under a safe key"
       runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: process.cwd() },
     });
 
-    const input = yield* Deferred.await(started);
-    assert.deepEqual(input.appContext, [
-      {
-        key: "mcp_app_turn-item_provider_codex_native-item_call-1",
-        text: "2 overdue",
-        updatedAt: "2026-11-23T14:02:17.000Z",
+    return (yield* Deferred.await(started)).appContext;
+  });
+
+it.effect("passes the thread's MCP app context to the provider under a safe key", () =>
+  Effect.gen(function* () {
+    const appContext = yield* startRootRunWithAppContext(rootAppThread(appContextThreadId));
+    assert.deepEqual(appContext, [mcpAppContextEntry]);
+  }).pipe(Effect.provide(layerAppContextTest(false))),
+);
+
+const threadFactsEntry = {
+  key: "rucode_thread_facts",
+  text: `RuCode thread facts (current as of this message):
+Worktree: /worktrees/widgets
+Branch: feature/widgets
+Pull requests:
+- #42 https://github.com/acme/widgets/pull/42 (watched)
+Issues: ENG-17`,
+};
+const appThreadWithoutFacts = {
+  ...rootAppThread(appContextThreadId),
+  projectId: ProjectId.make("widgets"),
+  worktreePath: null,
+  branch: null,
+};
+const appThreadWithFacts: OrchestrationV2AppThread = {
+  ...appThreadWithoutFacts,
+  worktreePath: "/worktrees/widgets",
+  branch: "feature/widgets",
+  pullRequests: [
+    {
+      host: "github.com",
+      repository: "acme/widgets",
+      number: 42,
+      url: "https://github.com/acme/widgets/pull/42",
+      source: "manual",
+      linkedAt: appContextUpdatedAt,
+      snapshot: null,
+      stack: null,
+      watch: {
+        startedAt: appContextUpdatedAt,
+        headSha: null,
+        failedChecks: [],
+        passed: false,
+        passedChecks: [],
+        awaitingApproval: [],
+        remarksThrough: appContextUpdatedAt,
+        remarkIds: [],
+        conflicting: false,
+        wakes: 0,
       },
-    ]);
-  }).pipe(
-    Effect.provide(
-      RunExecutionService.layer.pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            PreviewAgentActivity.layer,
-            Layer.mock(McpAppModelContext.McpAppModelContext)({
-              forThread: () =>
-                Effect.succeed([
-                  {
-                    itemId: "turn-item:provider:codex:native-item:call-1",
-                    server: "my tools>",
-                    tool: "list",
-                    text: "2 overdue",
-                    updatedAt: "2026-11-23T14:02:17.000Z",
-                  },
-                ]),
-            }),
-            Layer.mock(CheckpointService.CheckpointServiceV2)({
-              captureBaseline: () => Effect.void,
-            }),
-            layerTurnItemPositionsTest,
-            mockEventSink({}),
-            IdAllocator.layer,
-            ThreadCommandExecutor.layer,
-            Layer.mock(ProviderEventIngestor.ProviderEventIngestorV2)({
-              ingestNormalized: () => Effect.succeed([]),
-            }),
-            ServerSettings.layerTest(),
-          ),
-        ),
-      ),
-    ),
-  ),
+    },
+  ],
+  issues: [
+    {
+      projectId: appThreadWithoutFacts.projectId,
+      tracker: IssueTrackerKind.make("linear"),
+      host: "linear.app",
+      scope: "widgets",
+      key: "17",
+      displayKey: "ENG-17",
+      url: "https://linear.app/acme/issue/ENG-17",
+      title: "Widget issue",
+      source: "manual",
+      linkedAt: appContextUpdatedAt,
+    },
+  ],
+};
+
+it.effect.each([
+  {
+    scenario: "thread facts appended after MCP notes on successive starts",
+    threadFactsEnabled: true,
+    appThread: appThreadWithFacts,
+    withMcpNote: true,
+    ordinals: [1, 2],
+    expected: [mcpAppContextEntry, threadFactsEntry],
+  },
+  {
+    scenario: "thread facts alone when there are no MCP notes",
+    threadFactsEnabled: true,
+    appThread: appThreadWithFacts,
+    withMcpNote: false,
+    ordinals: [1],
+    expected: [threadFactsEntry],
+  },
+  {
+    scenario: "MCP notes alone when the thread has no facts",
+    threadFactsEnabled: true,
+    appThread: appThreadWithoutFacts,
+    withMcpNote: true,
+    ordinals: [1],
+    expected: [mcpAppContextEntry],
+  },
+  {
+    scenario: "MCP notes alone with thread facts disabled",
+    threadFactsEnabled: false,
+    appThread: appThreadWithFacts,
+    withMcpNote: true,
+    ordinals: [1],
+    expected: [mcpAppContextEntry],
+  },
+  {
+    scenario: "no app context with thread facts disabled and no MCP notes",
+    threadFactsEnabled: false,
+    appThread: appThreadWithFacts,
+    withMcpNote: false,
+    ordinals: [1],
+    expected: undefined,
+  },
+])(
+  "passes $scenario to the provider",
+  ({ threadFactsEnabled, appThread, withMcpNote, ordinals, expected }) =>
+    Effect.gen(function* () {
+      for (const ordinal of ordinals) {
+        const appContext = yield* startRootRunWithAppContext(appThread, ordinal);
+        assert.deepEqual(appContext, expected);
+      }
+    }).pipe(Effect.provide(layerAppContextTest(threadFactsEnabled, withMcpNote))),
 );
 
 it.effect("fails the run when its ownership check cannot be read before calling the provider", () =>
