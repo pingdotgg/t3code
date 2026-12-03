@@ -731,6 +731,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     deleted: false,
     hiddenText: false,
     inTable: false,
+    pageBreakBefore: false,
     bold: false,
     italic: false,
     underline: false,
@@ -768,6 +769,17 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   let nestedRowEnd = -1;
   let run = "";
   let fallback = 0;
+  // \pagebb is a paragraph property, so every paragraph until \pard starts a new page. The first
+  // paragraph has no page to leave, and inside a footnote html holds the note, not the page.
+  let paragraphStart = true;
+  const startText = () => {
+    if (noteDepth !== undefined || !paragraphStart) return;
+    paragraphStart = false;
+    if (state.pageBreakBefore && html) finishPage();
+  };
+  const endParagraph = () => {
+    if (noteDepth === undefined) paragraphStart = true;
+  };
   const hidden = () => state.skip || state.deleted || state.hiddenText;
   // A table cell's lines share its column, so the row stays on one line.
   const lineBreak = () => (state.inTable ? " " : "<br>");
@@ -800,6 +812,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       return;
     }
     if (skip) return;
+    startText();
     decodeBytes();
     run += escape(value);
     if (completedLength + html.length + run.length > 8 * 1024 * 1024)
@@ -807,7 +820,10 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   };
   const emitByte = (value: number) => {
     if (fallback > 0) fallback--;
-    else if (!hidden()) encoded[encodedLength++] = value;
+    else if (!hidden()) {
+      startText();
+      encoded[encodedLength++] = value;
+    }
   };
   const nestedTablePropertiesHeader = /[\r\n]*\\\*[\r\n]*\\nesttableprops(?![A-Za-z])/y;
   const keptOptionalDestination = /\*[\r\n]*\\(?:shpinst|footnote)(?![A-Za-z])/y;
@@ -882,7 +898,10 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         // A backslash before a line break is \par; TextEdit ends paragraphs this way.
         else if (next === "\n" || next === "\r") {
           if (fallback > 0) fallback--;
-          else if (!hidden()) html += lineBreak();
+          else if (!hidden()) {
+            html += lineBreak();
+            endParagraph();
+          }
         }
         i++;
         continue;
@@ -988,7 +1007,10 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       else if (word === "deleted") state.deleted = arg !== 0;
       else if (word === "v") state.hiddenText = arg !== 0;
       // \intbl is a paragraph property, so it lasts until \pard resets the paragraph.
-      else if (word === "intbl" || word === "pard") state.inTable = word === "intbl";
+      else if (word === "intbl" || word === "pard") {
+        state.inTable = word === "intbl";
+        state.pageBreakBefore = false;
+      } else if (word === "pagebb") state.pageBreakBefore = arg !== 0;
       else if (word === "plain")
         state = {
           ...state,
@@ -1020,10 +1042,6 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       } else if (word === "chftn" && !hidden())
         html += `<sup>${noteDepth === undefined ? ++noteCount : noteCount}</sup>`;
       else if (!hidden() && word === "page" && noteDepth === undefined) finishPage();
-      // \pagebb starts the paragraph on a new page; the first paragraph has no page to leave,
-      // and inside a footnote html holds the note, not the page.
-      else if (!hidden() && word === "pagebb" && arg !== 0 && html && noteDepth === undefined)
-        finishPage();
       else if (word === "cell" || word === "nestcell") emit("\t", state.skip);
       else if (word === "nestrow" && (!state.skip || state.nestedTableProperties)) {
         html += "<br>";
@@ -1034,7 +1052,10 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
           html = html.slice(0, nestedRowEnd);
         else html += "<br>";
         nestedRowEnd = -1;
-      } else if (!hidden() && (word === "par" || word === "line")) html += lineBreak();
+      } else if (!hidden() && (word === "par" || word === "line")) {
+        html += lineBreak();
+        if (word === "par") endParagraph();
+      }
       // Writers usually end the paragraph before these breaks; a second break would add a blank line.
       // A footnote has no page of its own, so its \page is one of these breaks.
       else if (!hidden() && (word === "sect" || word === "column" || word === "page")) {
