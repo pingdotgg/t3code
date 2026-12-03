@@ -468,14 +468,22 @@ function queryTokens(normalizedQuery: string) {
 }
 
 // Where `word` ends when it is at `at` in folded `text`, or -1. A separate accent
-// inside the word is skipped: "resume" is at "re\u0301sume\u0301".
+// inside the word is skipped: "resume" is at "re\u0301sume\u0301". Only marks the word
+// does not hold are skipped, and only after a letter, so a run of marks is read once.
 function wordEndAt(text: string, word: string, at: number): number {
   let end = at;
+  let afterLetter = false;
   for (let index = 0; index < word.length; index++) {
-    if (index > 0 && word[index] !== text[end]) {
-      while (end < text.length && COMBINING_ACCENT.test(text[end]!)) end++;
+    while (
+      afterLetter &&
+      end < text.length &&
+      word[index] !== text[end] &&
+      COMBINING_ACCENT.test(text[end]!)
+    ) {
+      end++;
     }
     if (word[index] !== text[end]) return -1;
+    if (!COMBINING_ACCENT.test(text[end]!)) afterLetter = ALPHANUMERIC.test(text[end]!);
     end++;
   }
   return end;

@@ -463,6 +463,21 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     expect(
       scoreThreadSearch(insideWord, { title: "Open re\u0301sume\u0301s", activityAt: null }, 0),
     ).toBeNull();
+    // NFC folds the dot below into the query's letter; the acute it keeps must still match.
+    expect(
+      scoreThreadSearch(
+        foldSearchQuery('"open e\u0323\u0301ko"'),
+        { title: "Open e\u0323\u0301ko", activityAt: null },
+        0,
+      ),
+    ).toMatchObject({ ranges: [{ start: 0, end: 10 }] });
+    expect(
+      scoreThreadSearch(
+        foldSearchQuery('"\u0301a open"'),
+        { title: `${"\u0301".repeat(64)} other`, activityAt: null },
+        0,
+      ),
+    ).toBeNull();
     expect(
       scoreThreadSearch(
         foldSearchQuery('"кафе install"'),
