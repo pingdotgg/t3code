@@ -42,6 +42,7 @@ import {
   OrchestratorDispatchError,
   OrchestratorProjectionError,
   OrchestratorProviderSelectionBusyError,
+  OrchestratorQueuedMessageChangedError,
 } from "../../orchestration-v2/Orchestrator.ts";
 
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
@@ -322,6 +323,15 @@ it("bounds public command rejections and redacts internal dispatch causes", () =
     threadId,
   });
   expect(dispatchFailure(busy)).toMatchObject({ code: "invalid_request", message: busy.message });
+  const changed = new OrchestratorQueuedMessageChangedError({
+    commandId: command.commandId,
+    threadId,
+    runId: RunId.make("mcp-core-queued-run"),
+  });
+  expect(dispatchFailure(changed)).toMatchObject({
+    code: "queued_message_changed",
+    message: changed.message,
+  });
   for (const cause of [
     undefined,
     "",
@@ -585,6 +595,38 @@ it.effect("t3_queue list and read load only the queued runs and their messages",
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(NodeCrypto.layer),
         Layer.provide(historyReads(reads)),
+      ),
+    ),
+  );
+});
+
+it.effect("t3_queue cancel passes expectedText only when the caller gives it", () => {
+  const dispatched: Array<unknown> = [];
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    for (const extra of [{}, { expectedText: "Queued text" }]) {
+      const result = yield* server
+        .callTool({
+          name: "t3_queue",
+          arguments: { action: "cancel", queuedRunId: "run:queued", ...extra },
+        })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+      expect(result.isError).not.toBe(true);
+    }
+    expect(dispatched).toMatchObject([
+      { type: "queued-run.cancel", runId: "run:queued" },
+      { type: "queued-run.cancel", runId: "run:queued", expectedText: "Queued text" },
+    ]);
+    expect(dispatched[0]).not.toHaveProperty("expectedText");
+  }).pipe(
+    Effect.provide(
+      layerThreadToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(historyReads([], { attachments: [], dispatched })),
       ),
     ),
   );

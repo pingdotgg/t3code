@@ -409,6 +409,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               ...common,
               type: "queued-run.cancel",
               runId,
+              ...(input.expectedText === undefined ? {} : { expectedText: input.expectedText }),
             }));
         }
       }),

@@ -359,6 +359,15 @@ export class OrchestratorProviderSelectionBusyError extends Schema.TaggedError<O
   }
 }
 
+export class OrchestratorQueuedMessageChangedError extends Schema.TaggedError<OrchestratorQueuedMessageChangedError>()(
+  "OrchestratorQueuedMessageChangedError",
+  { commandId: CommandId, threadId: ThreadId, runId: RunId },
+) {
+  override get message(): string {
+    return `Queued run ${this.runId} changed after it was read and was not cancelled. Read it again before you cancel it.`;
+  }
+}
+
 const isOrchestratorDispatchError = Schema.is(OrchestratorDispatchError);
 
 /** The ceiling refusal under however many dispatch errors wrapped it on the way out. */
@@ -426,6 +435,7 @@ export const OrchestratorV2Error = Schema.Union([
   OrchestratorThreadAboveModeLimitError,
   OrchestratorProviderSelectionBusyError,
   OrchestratorRuntimeModeAboveCeilingError,
+  OrchestratorQueuedMessageChangedError,
 ]);
 export type OrchestratorV2Error = typeof OrchestratorV2Error.Type;
 
@@ -13137,6 +13147,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const queuedMessage = projection.messages.find(
       (candidate) => candidate.id === queuedRun.userMessageId,
     );
+    if (command.expectedText !== undefined && queuedMessage?.text !== command.expectedText) {
+      return yield* new OrchestratorQueuedMessageChangedError({
+        commandId: command.commandId,
+        threadId: command.threadId,
+        runId: command.runId,
+      });
+    }
     const now = yield* DateTime.now;
     if (queuedMessage?.delegatedCompletion !== undefined) {
       yield* disposeDelegatedCompletionCohort({

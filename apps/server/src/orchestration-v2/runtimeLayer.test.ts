@@ -12783,6 +12783,90 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       assert.equal(cancelAgainError._tag, "OrchestratorDispatchError");
     }),
   );
+
+  it.effect("cancels a queued run with expected text only while its text is unchanged", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("runtime-layer-conditional-cancel-thread");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("runtime-layer-conditional-cancel-create"),
+        threadId,
+        projectId: ProjectId.make("runtime-layer-conditional-cancel-project"),
+        title: "Cancel queued work",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: "/tmp/runtime-layer-conditional-cancel",
+      });
+      const send = (name: string, type: "start_immediately" | "queue_after_active") =>
+        orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`runtime-layer-conditional-cancel-${name}`),
+          threadId,
+          messageId: MessageId.make(`runtime-layer-conditional-cancel-${name}`),
+          text: `Queued ${name}.`,
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type },
+        });
+      yield* send("active", "start_immediately");
+      yield* send("edited", "queue_after_active");
+      yield* send("unchanged", "queue_after_active");
+      const queued = (yield* orchestrator.getThreadProjection(threadId)).runs.filter(
+        (run) => run.status === "queued",
+      );
+      const [edited, unchanged] = queued;
+      assert.isDefined(edited);
+      assert.isDefined(unchanged);
+      const status = (runId: RunId) =>
+        Effect.map(
+          orchestrator.getThreadProjection(threadId),
+          (projection) => projection.runs.find((run) => run.id === runId)?.status,
+        );
+
+      yield* orchestrator.dispatch({
+        type: "queued-run.edit",
+        commandId: CommandId.make("runtime-layer-conditional-cancel-edit"),
+        threadId,
+        runId: edited.id,
+        text: "Someone changed this.",
+      });
+      const refused = yield* orchestrator
+        .dispatch({
+          type: "queued-run.cancel",
+          commandId: CommandId.make("runtime-layer-conditional-cancel-stale"),
+          threadId,
+          runId: edited.id,
+          expectedText: "Queued edited.",
+        })
+        .pipe(Effect.flip);
+      assert.equal(refused._tag, "OrchestratorQueuedMessageChangedError");
+      assert.equal(yield* status(edited.id), "queued");
+
+      yield* orchestrator.dispatch({
+        type: "queued-run.cancel",
+        commandId: CommandId.make("runtime-layer-conditional-cancel-current"),
+        threadId,
+        runId: unchanged.id,
+        expectedText: "Queued unchanged.",
+      });
+      assert.equal(yield* status(unchanged.id), "cancelled");
+
+      yield* orchestrator.dispatch({
+        type: "queued-run.cancel",
+        commandId: CommandId.make("runtime-layer-conditional-cancel-unconditional"),
+        threadId,
+        runId: edited.id,
+      });
+      assert.equal(yield* status(edited.id), "cancelled");
+    }),
+  );
 });
 
 it.layer(
