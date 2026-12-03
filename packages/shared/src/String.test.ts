@@ -28,6 +28,16 @@ describe("truncate", () => {
     expect(truncate("Trip 🇯🇵🇰🇷 plans", 7)).toBe("Trip 🇯🇵...");
   });
 
+  it("moves the cut back so Indic conjuncts stay whole", () => {
+    expect(truncate("नमस्ते", 4)).toBe("नम...");
+    expect(truncate("Go क्ष्मा notes", 7)).toBe("Go...");
+    expect(truncate("Go ক্ষমা notes", 5)).toBe("Go...");
+    expect(truncate("Go क्षमा notes", 6)).toBe("Go क्ष...");
+    expect(truncate("Go क्\u200dष notes", 5)).toBe("Go...");
+    expect(truncate("Go क्\u200dष notes", 6)).toBe("Go...");
+    expect(truncate("Go क्\u200cष notes", 6)).toBe("Go क्\u200c...");
+  });
+
   it("keeps Thai and Lao AM vowels with their consonant", () => {
     expect(truncate("Go \u0e01\u0e33 notes", 4)).toBe("Go...");
     expect(truncate("Go \u0e81\u0eb3 notes", 4)).toBe("Go...");
