@@ -146,6 +146,7 @@ function curatedCauseMessages(cause: unknown): {
         case "ClaudeConversationNotFoundError":
         case "CursorModelUnavailableError":
         case "CodexGoalObjectiveTooLongError":
+        case "CodexAppServerInitializeTimeoutError":
         case "CodexAppServerUnresponsiveError":
         case "CodexAppServerRetiredError":
         case "ProviderSetupError":
@@ -254,6 +255,15 @@ function processExitStatus(exited: object): string {
  */
 export function knownProviderFailureMessage(cause: unknown): string | undefined {
   return curatedCauseMessages(cause).known;
+}
+
+/**
+ * The curated message of a domain error or provider-stage wrapper in a
+ * failure's cause chain, if any.
+ */
+export function curatedProviderFailureMessage(cause: unknown): string | undefined {
+  const curated = curatedCauseMessages(cause);
+  return curated.known ?? curated.category;
 }
 
 function stringField(value: unknown, key: "message" | "code"): string | undefined {
