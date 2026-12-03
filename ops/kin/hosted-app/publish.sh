@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build only, or explicitly publish one preview of the already-built output.
+# Build only, or publish the already-built output as a preview or as production.
 set -euo pipefail
 
 repo="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.." && pwd)"
@@ -42,8 +42,15 @@ case "${1:-}" in
     vercel link --project "$project" --scope "$scope" --yes
     vercel deploy --prebuilt --target=preview --scope "$scope"
     ;;
+  --production)
+    [[ $# == 2 && -f "$2/.vercel/output/static/index.html" ]] || exit 2
+    unset VERCEL_PROJECT_ID VERCEL_ORG_ID VERCEL_PROJECT_NAME
+    cd "$2"
+    vercel link --project "$project" --scope "$scope" --yes
+    vercel deploy --prebuilt --prod --scope "$scope"
+    ;;
   *)
-    echo "Usage: $0 --build-only | --preview <prebuilt-directory>" >&2
+    echo "Usage: $0 --build-only | --preview <prebuilt-directory> | --production <prebuilt-directory>" >&2
     exit 2
     ;;
 esac
