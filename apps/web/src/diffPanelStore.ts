@@ -245,10 +245,11 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
 
 interface DiffPanelSessionStoreState {
   collapsedFileKeysByScopeKey: Record<string, ReadonlySet<string>>;
-  // Every file the default folded by the user's last fold change; only files outside it fold anew.
+  // Every file present at a fold change; a file outside it starts folded as the default says.
   knownFileKeysByScopeKey: Record<string, ReadonlySet<string>>;
   updateCollapsedFileKeys: (
     scopeKey: string,
+    fileKeys: ReadonlyArray<string>,
     defaults: ReadonlySet<string>,
     update: (current: ReadonlySet<string>) => ReadonlySet<string>,
   ) => void;
@@ -262,7 +263,7 @@ interface DiffPanelSessionStoreState {
 export const useDiffPanelSessionStore = create<DiffPanelSessionStoreState>()((set) => ({
   collapsedFileKeysByScopeKey: {},
   knownFileKeysByScopeKey: {},
-  updateCollapsedFileKeys: (scopeKey, defaults, update) =>
+  updateCollapsedFileKeys: (scopeKey, fileKeys, defaults, update) =>
     set((state) => {
       const current = withNewFilesFolded(
         state.collapsedFileKeysByScopeKey[scopeKey],
@@ -271,12 +272,12 @@ export const useDiffPanelSessionStore = create<DiffPanelSessionStoreState>()((se
       );
       const next = update(current);
       if (next === current) return state;
-      const known = state.knownFileKeysByScopeKey[scopeKey];
+      const known = state.knownFileKeysByScopeKey[scopeKey] ?? [];
       return {
         collapsedFileKeysByScopeKey: { ...state.collapsedFileKeysByScopeKey, [scopeKey]: next },
         knownFileKeysByScopeKey: {
           ...state.knownFileKeysByScopeKey,
-          [scopeKey]: known ? new Set([...known, ...defaults]) : defaults,
+          [scopeKey]: new Set([...known, ...fileKeys]),
         },
       };
     }),
