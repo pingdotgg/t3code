@@ -102,6 +102,18 @@ for (const [why, rule, said] of [
     /ct mark 0: every unmarked connection/,
   ],
   ["root, written without spaces", "    meta skuid==0 drop", /id 0: root or a system account/],
+  ["root, quoted without a space", '    meta skuid"root" drop', /id 0: root or a system account/],
+  [
+    "a set of users, braced without a space",
+    "    meta skuid{0} drop",
+    /name each user in a rule of its own/,
+  ],
+  ["a set of marks, braced without a space", "    ct mark{0} reject", /ct mark '\{'/],
+  [
+    "a uid with a leading 0 (octal to nft: 512)",
+    "    meta skuid 01000 drop",
+    /a uid with a leading 0 is octal/,
+  ],
   [
     "ct mark 0, written without spaces",
     "    ct mark==0 reject",
