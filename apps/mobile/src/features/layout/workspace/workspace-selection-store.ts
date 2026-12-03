@@ -61,6 +61,26 @@ let launchLink: Promise<string | null> | null = null;
 let launchLinkRead: { readonly url: string | null } | null = null;
 const removedEnvironmentIds = new Set<string>();
 
+function firstStringParam(value: unknown): string | undefined {
+  if (typeof value === "string") return value;
+  if (Array.isArray(value) && typeof value[0] === "string") return value[0];
+  return undefined;
+}
+
+function environmentIdInParams(params: unknown): string | undefined {
+  if (params === null || typeof params !== "object") return undefined;
+  const record = params as {
+    readonly environmentId?: unknown;
+    readonly draft?: { readonly environmentId?: unknown } | null;
+  };
+  const direct = firstStringParam(record.environmentId);
+  if (direct !== undefined) return direct;
+  if (record.draft !== null && typeof record.draft === "object") {
+    return firstStringParam(record.draft.environmentId);
+  }
+  return undefined;
+}
+
 function stripEnvironmentFromSelections(
   current: WorkspaceSelections,
   environmentId: string,
@@ -84,6 +104,10 @@ function stripEnvironmentFromSelections(
   }
   if (next.issues?.environmentId === environmentId) {
     delete next.issues;
+    changed = true;
+  }
+  if (environmentIdInParams(next.threadsDraft?.params) === environmentId) {
+    delete next.threadsDraft;
     changed = true;
   }
   return { changed, next };
@@ -262,12 +286,7 @@ function environmentPresent(environmentId: string): boolean {
 }
 
 function routeEnvironmentId(route: NavigationState["routes"][number]): string | undefined {
-  const params = route.params;
-  if (params !== null && typeof params === "object" && "environmentId" in params) {
-    const value = (params as { readonly environmentId?: unknown }).environmentId;
-    return typeof value === "string" ? value : undefined;
-  }
-  return undefined;
+  return environmentIdInParams(route.params);
 }
 
 /**
