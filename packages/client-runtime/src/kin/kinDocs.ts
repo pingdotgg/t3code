@@ -52,6 +52,7 @@ import {
 } from "./kinWork.ts";
 import { kinWorkReadState, type KinWorkReadState } from "./kinWorkForms.ts";
 import { kinCount } from "./kinCount.ts";
+import { kinDaysBetween } from "./kinDays.ts";
 import { kinIsMine, type KinMineCount, type KinMineHeld } from "./kinWorkClients.ts";
 import { kinSectionNamed, kinSectionOn } from "./kinShell.ts";
 import type { KinShell } from "@t3tools/contracts";
@@ -284,18 +285,15 @@ const upperFirst = (word: string) => word.charAt(0).toUpperCase() + word.slice(1
 
 // When and who
 
-const DAY_MS = 24 * 60 * 60 * 1000;
 const clockFormat = kinWhenFormat("time");
 const dayFormat = kinWhenFormat("date");
 const dayYearFormat = kinWhenFormat("dateYear");
-const startOfDay = (date: Date) =>
-  new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
 
 /** "today 14:02", "yesterday 09:10", "12 Nov", or "12 Nov 2025" for another year. */
 function kinDocWhen(at: string, now: Date): string {
   const date = new Date(at);
   if (Number.isNaN(date.getTime())) return "";
-  const days = Math.round((startOfDay(date) - startOfDay(now)) / DAY_MS);
+  const days = kinDaysBetween(now, date);
   if (days === 0) return `today ${clockFormat.format(date)}`;
   if (days === -1) return `yesterday ${clockFormat.format(date)}`;
   return date.getFullYear() === now.getFullYear()
