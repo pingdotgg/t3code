@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ProjectId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -37,9 +38,32 @@ const makeSnapshotLayer = (
   options?: {
     readonly existingTurnItemAttachmentId?: string;
     readonly existingTurnItemViewedImagePath?: string;
+    readonly onFileLookup?: (filePath: string) => void;
   },
 ) => {
   const layerBase = Layer.merge(NodeServices.layer, NodeCrypto.layer);
+  const layerFs =
+    options?.onFileLookup === undefined
+      ? layerBase
+      : Layer.merge(
+          layerBase,
+          Layer.effect(
+            FileSystem.FileSystem,
+            Effect.map(FileSystem.FileSystem, (base) =>
+              FileSystem.FileSystem.of({
+                ...base,
+                realPath: (filePath) => {
+                  options.onFileLookup?.(filePath);
+                  return base.realPath(filePath);
+                },
+                stat: (filePath) => {
+                  options.onFileLookup?.(filePath);
+                  return base.stat(filePath);
+                },
+              }),
+            ),
+          ).pipe(Layer.provide(layerBase)),
+        );
   const layerConfig = ServerConfig.ServerConfig.layerTest(process.cwd(), {
     prefix: "t3-viewed-image-snapshot-test-",
   }).pipe(Layer.provide(layerBase));
@@ -64,7 +88,7 @@ const makeSnapshotLayer = (
   const layerProjects = Layer.mock(ProjectStore.ProjectStoreV2)({
     get: () => Effect.succeedSome({ workspaceRoot } as never),
   });
-  const layerDeps = Layer.mergeAll(layerBase, layerConfig, layerProjections, layerProjects);
+  const layerDeps = Layer.mergeAll(layerFs, layerConfig, layerProjections, layerProjects);
   return Layer.merge(layerDeps, ViewedImageSnapshot.layer.pipe(Layer.provide(layerDeps)));
 };
 
@@ -224,24 +248,30 @@ describe("ViewedImageSnapshot", () => {
       expect(svgResult).not.toBeNull();
       expect(yield* fs.exists(path.join(config.attachmentsDir, `${svgResult!}.svg`))).toBe(true);
 
-      // Malformed/placeholder inline base64 falls through to the valid disk image.
-      const invalidInlineResult = yield* snapshotter.snapshot({
-        threadId,
-        viewedImagePath: imagePath,
-        output: {
-          content: [
-            {
-              type: "image",
-              source: {
-                type: "base64",
-                media_type: "image/png",
-                data: "[omitted]",
+      // Malformed, non-image, or MIME-mismatched inline base64 falls through to the valid disk image.
+      for (const data of [
+        "[omitted]",
+        Buffer.from("not-an-image").toString("base64"),
+        Buffer.from([0xff, 0xd8, 0xff, 0xe0]).toString("base64"),
+      ]) {
+        const invalidInlineResult = yield* snapshotter.snapshot({
+          threadId,
+          viewedImagePath: imagePath,
+          output: {
+            content: [
+              {
+                type: "image",
+                source: {
+                  type: "base64",
+                  media_type: "image/png",
+                  data,
+                },
               },
-            },
-          ],
-        },
-      });
-      expect(invalidInlineResult).toBe(diskOnlyResult);
+            ],
+          },
+        });
+        expect(invalidInlineResult).toBe(diskOnlyResult);
+      }
     }).pipe(Effect.provide(makeSnapshotLayer(process.cwd())), Effect.scoped),
   );
 
@@ -352,15 +382,41 @@ describe("ViewedImageSnapshot", () => {
         expect(
           yield* Effect.flatMap(ViewedImageSnapshot.ViewedImageSnapshot, (svc) =>
             svc.snapshot({ threadId, viewedImagePath: "relative.png" }),
-          ).pipe(Effect.provide(makeSnapshotLayer("   "))),
+          ).pipe(Effect.provide(makeSnapshotLayer("   "), { local: true })),
         ).toBeNull();
-        expect(
-          yield* snapshotter.snapshot({ threadId, viewedImagePath: "\\\\evil-host\\share\\x.png" }),
-        ).toBeNull();
+        const lookedUpPaths: Array<string> = [];
+        const allowedPng = path.join(root, "allowed.png");
+        yield* fs.writeFile(allowedPng, makePngBytes(16, 16));
+        yield* Effect.gen(function* () {
+          const observed = yield* ViewedImageSnapshot.ViewedImageSnapshot;
+          expect(
+            yield* observed.snapshot({ threadId, viewedImagePath: allowedPng }),
+          ).not.toBeNull();
+          expect(lookedUpPaths).toContain(allowedPng);
+          lookedUpPaths.length = 0;
+
+          expect(
+            yield* observed.snapshot({ threadId, viewedImagePath: "//evil-host/share/x.png" }),
+          ).toBeNull();
+          if ((yield* HostProcess.Platform) === "win32") {
+            expect(
+              yield* observed.snapshot({
+                threadId,
+                viewedImagePath: "\\\\evil-host\\share\\x.png",
+              }),
+            ).toBeNull();
+          }
+          expect(lookedUpPaths.some((entry) => entry.includes("evil-host"))).toBe(false);
+        }).pipe(
+          Effect.provide(
+            makeSnapshotLayer(root, { onFileLookup: (entry) => lookedUpPaths.push(entry) }),
+            { local: true },
+          ),
+        );
         expect(
           yield* Effect.flatMap(ViewedImageSnapshot.ViewedImageSnapshot, (svc) =>
             svc.snapshot({ threadId, viewedImagePath: "..\\other\\x.png" }),
-          ).pipe(Effect.provide(makeSnapshotLayer("\\\\evil-host\\share\\repo"))),
+          ).pipe(Effect.provide(makeSnapshotLayer("\\\\evil-host\\share\\repo"), { local: true })),
         ).toBeNull();
       }).pipe(Effect.provide(makeSnapshotLayer(process.cwd())), Effect.scoped),
   );

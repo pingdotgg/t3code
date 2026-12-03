@@ -1,6 +1,7 @@
 import type { ThreadId, TurnItemId } from "@t3tools/contracts";
 import { parseFileUrlHref } from "@t3tools/shared/fileLinks";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { safeDecodeURIComponent } from "@t3tools/shared/markdownLinks";
 import { mediaMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
 import { stripSlashPrefixedWindowsDrive } from "@t3tools/shared/path";
@@ -95,14 +96,18 @@ function readOutputInlineImage(output: unknown): SnapshotPayload | null {
   if (image?.data === undefined || image.data.length > MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH) {
     return null;
   }
-  const extension = inferImageExtension({ mimeType: image.mimeType });
-  if (!SAFE_IMAGE_FILE_EXTENSIONS.has(extension)) return null;
+  const declaredMimeType = image.mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  const normalizedDeclared = declaredMimeType === "image/jpg" ? "image/jpeg" : declaredMimeType;
   const decoded = Base64.decode(image.data);
   if (decoded._tag !== "Success") return null;
   const bytes = decoded.success;
   if (bytes.byteLength === 0 || bytes.byteLength > VIEWED_IMAGE_SNAPSHOT_MAX_BYTES) {
     return null;
   }
+  const detectedMimeType = imageMimeTypeFromBytes(bytes);
+  if (detectedMimeType === null || detectedMimeType !== normalizedDeclared) return null;
+  const extension = inferImageExtension({ mimeType: detectedMimeType });
+  if (!SAFE_IMAGE_FILE_EXTENSIONS.has(extension)) return null;
   return { bytes, extension };
 }
 
