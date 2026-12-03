@@ -46,10 +46,11 @@ export function moveDraftToProject(draftId: DraftId, project: EnvironmentProject
         projectRef,
         draftId,
       );
-  fileUnder(project);
   // A record the shell has not synced yet lacks the repository identity and project settings.
+  const syncedRecord = readProject(projectRef);
+  fileUnder(syncedRecord ?? project);
   const synced =
-    readProject(projectRef) !== null
+    syncedRecord !== null
       ? Promise.resolve()
       : waitForProject(projectRef).then(
           (record) => {
