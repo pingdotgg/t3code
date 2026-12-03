@@ -1034,8 +1034,10 @@ function splitMarkdownBlocks(
             content.slice(leading.length);
           if (quotedBlock.closes(relative)) quotedBlock = undefined;
         } else if (isBodyLine[lineIndex]) {
-          if (!quoteBlank && itemIndents) {
+          if (!quoteBlank && itemIndents?.length && itemIndents.at(-1)! > indent) {
             while (itemIndents.length && itemIndents.at(-1)! > indent) itemIndents.pop();
+            // Leaving an item ends its paragraph, so a sibling item numbered 2 is not an interruption.
+            quotedParagraphDepth = 0;
           }
           let itemIndent = itemIndents?.at(-1) ?? 0;
           let relative =
@@ -1075,8 +1077,12 @@ function splitMarkdownBlocks(
             isBodyLine[lineIndex] = 0;
             quotedParagraphDepth = 0;
           } else {
+            const endsSetextHeading =
+              quotedParagraphDepth === depth && SETEXT_UNDERLINE.test(relative);
             quotedParagraphDepth =
-              !BLANK_LINE.test(relative) && !opensNonParagraph(relative) ? depth : 0;
+              !BLANK_LINE.test(relative) && !opensNonParagraph(relative) && !endsSetextHeading
+                ? depth
+                : 0;
           }
         }
       }

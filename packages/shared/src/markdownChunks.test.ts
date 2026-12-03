@@ -914,6 +914,14 @@ describe("chunked Markdown footnotes", () => {
       ["> - - ~~~", ">     [^fake]", ">     ~~~", "> Outside[^real]"],
     ],
     [
+      "an ordered sibling item opens a fence",
+      ["> 1. item", "> 2. ~~~", ">    [^fake]", ">    ~~~", "> After[^real]"],
+    ],
+    [
+      "a setext heading precedes an ordered item with a fence",
+      ["> Heading", "> ===", "> 2. ~~~", ">    [^fake]", ">    ~~~", "> After[^real]"],
+    ],
+    [
       "an HTML comment ends",
       ["> <!--", "> ~~~", "> -->", "> Quoted prose[^real]", "> ~~~", "> [^fake]", "> ~~~"],
     ],
