@@ -83,3 +83,41 @@ it("joins missing glyphs only across runs styled alike, with clusters into the j
   expect(joined?.glyphs.map((glyph) => glyph.cluster)).toEqual([0, 3]);
   expect(outlined).toMatchObject({ text: "ษ", textOutline: true });
 });
+
+it("copies every page's text, a line per paragraph and page, once the layout finishes", async () => {
+  const paragraph = (text: string, pageBreak = false) =>
+    `<w:p>${pageBreak ? "<w:pPr><w:pageBreakBefore/></w:pPr>" : ""}<w:r><w:t>${text}</w:t></w:r></w:p>`;
+  const bytes = await new JSZip()
+    .file(
+      "[Content_Types].xml",
+      '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+    )
+    .file(
+      "_rels/.rels",
+      `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${relationship("rId1", "officeDocument", "word/document.xml")}</Relationships>`,
+    )
+    .file(
+      "word/document.xml",
+      `<w:document ${ns}><w:body>${paragraph("Opening page")}${paragraph("Second line")}${Array.from(
+        { length: 8 },
+        (_, index) => paragraph(`Section ${index + 2}`, true),
+      ).join(
+        "",
+      )}${paragraph("Closing page", true)}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr></w:body></w:document>`,
+    )
+    .generateAsync({ type: "uint8array" });
+  const opened = await openWordDocument(bytes, document.fonts);
+
+  const pages: string[] = [];
+  for (let from: number | undefined = 0; from !== undefined;) {
+    const batch: ReturnType<typeof opened.copyText> = opened.copyText(from);
+    pages.push(...batch.pages);
+    from = batch.next;
+  }
+
+  expect(pages).toEqual([
+    "Opening page\nSecond line",
+    ...Array.from({ length: 8 }, (_, index) => `Section ${index + 2}`),
+    "Closing page",
+  ]);
+});
