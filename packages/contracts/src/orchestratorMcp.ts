@@ -707,6 +707,7 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
   modelSelection: ModelSelection,
   runtimeMode: Schema.optional(RuntimeMode),
   interactionMode: Schema.optional(ProviderInteractionMode),
+  pin: Schema.optional(Schema.Struct({ orderKey: Schema.NullOr(TrimmedNonEmptyString) })),
   /** The checkout the thread works in here, already prepared. Omit for the project root. */
   worktreePath: Schema.optional(TrimmedNonEmptyString),
   branch: Schema.optional(GitRefName),

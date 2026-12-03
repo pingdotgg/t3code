@@ -422,6 +422,7 @@ const make = Effect.gen(function* () {
           modelSelection: thread.modelSelection,
           runtimeMode: yield* modeWithinLink(handoff.environmentId, thread.runtimeMode),
           interactionMode: thread.interactionMode,
+          ...(thread.pinnedAt == null ? {} : { pin: { orderKey: thread.pinOrderKey ?? null } }),
           messages: yield* conversation(threadId),
           continuationPrompt:
             handoff.continuationPrompt ??

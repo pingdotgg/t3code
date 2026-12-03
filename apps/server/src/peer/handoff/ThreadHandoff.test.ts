@@ -516,7 +516,7 @@ it.live("finishes the original thread move after disconnecting during packaging"
 );
 
 it.live.each([0, 2])(
-  "a thread moves with its conversation and work after %i lost import replies",
+  "a thread moves with its conversation, work and pin after %i lost import replies",
   (lost) =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -530,6 +530,12 @@ it.live.each([0, 2])(
         const a = yield* makeLaptop(laptopRepo, laptopTurns, undefined, dropped);
         yield* linkTo(a.links, b, "full-access");
         yield* seedThread(a, laptopRepo);
+        yield* a.orchestrator.dispatch({
+          type: "thread.pin",
+          commandId: CommandId.make("command:pin:laptop-login"),
+          threadId,
+          orderKey: "m",
+        });
 
         // The thread's work on the laptop: an unpushed commit, then uncommitted edits.
         yield* git(laptopRepo, ["checkout", "--quiet", "-b", "fix/login"]);
@@ -569,6 +575,8 @@ it.live.each([0, 2])(
         // On the box: the thread, its history, its first run with that context.
         const there = yield* idle(b.orchestrator, moved.threadId);
         expect(there.thread.historyOrigin).toBe("v1_import");
+        expect(there.thread.pinnedAt).not.toBeNull();
+        expect(there.thread.pinOrderKey).toBe("m");
         expect(there.messages.some((message) => message.text.includes("LAPTOP_QUESTION"))).toBe(
           true,
         );
