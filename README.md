@@ -32,7 +32,7 @@ The [user guide](docs/user/kin.md) covers each of these.
 
 ## Run it
 
-You need [Vite+](https://viteplus.dev/guide/) (`vp`) and [Claude Code](https://claude.com/product/claude-code), signed in. From a clone of this repository (its default branch is `kin`):
+You need [Vite+](https://viteplus.dev/guide/) (`vp`) and [Claude Code](https://claude.com/product/claude-code), signed in. From a clone of this repository (its default branch is `main`):
 
 ```sh
 vp i
@@ -51,7 +51,7 @@ KIN_ENABLED=true node apps/server/src/bin.ts kin lead create --base-dir .t3 \
 
 ## The repository
 
-The code keeps the product's earlier name, Kin, in its identifiers: the `kin` branch and command, `KIN_*` settings, `kin_*` tools, and folders such as `docs/kin/`. `main` mirrors T3 Code and is never committed to.
+The code keeps the product's earlier name, Kin, in its identifiers: the `kin` command, `KIN_*` settings, `kin_*` tools, and folders such as `docs/kin/`. The fork's `main` is Avalon Flow's trunk; `upstream/main` is T3 Code's.
 
 - [docs/kin/KT.md](docs/kin/KT.md) is the handover brief: what exists, where it lives and how to run it. Start there.
 - [docs/kin/VISION.md](docs/kin/VISION.md) is the end goal, [DESIGN.md](docs/kin/DESIGN.md) the design, [PLAN.md](docs/kin/PLAN.md) the roadmap, and [specs/](docs/kin/specs/) each area as built.

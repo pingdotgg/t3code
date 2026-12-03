@@ -1,13 +1,12 @@
 # Avalon Flow
 
-`kin` is the trunk for Avalon Flow: the place where a team's people and AI agents work together in chats, built on this fork of [T3 Code](https://github.com/pingdotgg/t3code). New to Avalon Flow? Start with the [handover brief](docs/kin/KT.md). The design is in [docs/kin/DESIGN.md](docs/kin/DESIGN.md), the phase 1 plan in [docs/kin/PLAN.md](docs/kin/PLAN.md) and the specs in [docs/kin/specs/](docs/kin/specs/). The mistakes a check now refuses, and which check, are in [docs/kin/RULES.md](docs/kin/RULES.md). The earlier lineages design and code are kept at the tag `archive/kin-lineages-2026-11-07`.
+`main` is the trunk for Avalon Flow: the place where a team's people and AI agents work together in chats, built on this fork of [T3 Code](https://github.com/pingdotgg/t3code). New to Avalon Flow? Start with the [handover brief](docs/kin/KT.md). The design is in [docs/kin/DESIGN.md](docs/kin/DESIGN.md), the phase 1 plan in [docs/kin/PLAN.md](docs/kin/PLAN.md) and the specs in [docs/kin/specs/](docs/kin/specs/). The mistakes a check now refuses, and which check, are in [docs/kin/RULES.md](docs/kin/RULES.md). The earlier lineages design and code are kept at the tag `archive/kin-lineages-2026-11-07`.
 
-- `main` mirrors upstream `pingdotgg/t3code` and only fast-forwards. Never commit to it.
-- Avalon Flow work lands on `kin`.
+- Avalon Flow work lands on the fork's `main` (`origin/main` or `mine/main`, depending on your remote name). T3 Code's branch is `upstream/main`; never reset the fork's `main` to it.
 - Put Avalon Flow code in its own files (`packages/contracts/src/kinChat.ts`, `apps/server/src/kin/`, `apps/mobile/src/features/chats/`, `apps/web/src/kin/`). Touch shared upstream files only with the smallest hook you can, such as one line in a layer list or a route map.
 - **Don't rename upstream's text in source.** T3 Code's own files keep T3 Code's name, so merges never conflict over branding. `scripts/kin-brand.ts` rewrites that text at build time from `branding/rules.yaml`, and applies Avalon Flow's icons and app identities (below).
 - **Avalon Flow's own text says Avalon Flow in source.** What a person reads in Avalon Flow's own files (screens, notices, terminal output, host set-up text, docs) uses the name directly.
-- **Identifiers keep `kin`.** The product was called Kin, and its identifiers keep that name: the `kin` terminal command and `t3 kin` subcommands, folder and file names (`apps/server/src/kin/`, `docs/kin/`, this file), `KIN_*` environment variables, `kin_*` tool names, `kin://` links, bundle ids, `~/.kin`, branch names, script names (`scripts/kin-brand.ts`, `pnpm kin:*`), the `/kin` call and the `kin` label on GitHub. Don't rename them.
+- **Identifiers keep `kin`.** The product was called Kin, and its identifiers keep that name: the `kin` terminal command and `t3 kin` subcommands, folder and file names (`apps/server/src/kin/`, `docs/kin/`, this file), `KIN_*` environment variables, `kin_*` tool names, `kin://` links, bundle ids, `~/.kin`, branch prefixes such as `kin/write/`, script names (`scripts/kin-brand.ts`, `pnpm kin:*`), the `/kin` call and the `kin` label on GitHub. Don't rename them.
 
 ## Branding at build time
 
@@ -51,14 +50,16 @@ No upstream secrets exist here. CI's task cache token is optional, so CI runs wi
 A sync takes hours, not minutes. Measured from the merge commit to the merged sync PR (elapsed time, not hours worked): 339 upstream commits on 20 Nov conflicted in 34 files and 60 hunks and took 3.4 hours; 2,212 on 17 Nov conflicted in 63 files and 148 hunks and took 6.2 hours. That is about an hour plus two minutes a conflicting hunk, so a week of upstream (about 1,300 commits) costs about six hours. The hunks are Avalon Flow's lines inside T3's files, most of them Avalon Flow's cases in T3's test files and Avalon Flow's part of the eval runner. Sync often, since the hunks grow with the commits taken, and move Avalon Flow's code out of T3's files (the footprint rule in [RULES.md](docs/kin/RULES.md)): each move is a conflict the next sync doesn't have.
 
 ```sh
-git switch kin
+git fetch origin
 git fetch upstream
-git branch -f main upstream/main
-git merge upstream/main -m "Merge upstream/main into kin" -m "Sync-upstream: $(git rev-parse --short upstream/main)"
+git switch -c "sync/upstream-$(git rev-parse --short upstream/main)" origin/main
+git merge upstream/main -m "Merge upstream/main into main" -m "Sync-upstream: $(git rev-parse --short upstream/main)"
 sed -i.bak -E 's/runs-on: blacksmith-[0-9]+vcpu-macos-[0-9]+/runs-on: macos-26/' .github/workflows/ci.yml .github/workflows/mobile-fingerprint-check.yml && sed -i.bak -E 's/runs-on: blacksmith-[0-9]+vcpu-ubuntu-2404/runs-on: ubuntu-24.04/' .github/workflows/mobile-fingerprint-check.yml && rm .github/workflows/*.bak
 vp i
 vp run check:changed upstream/main
 (cd apps/server && vp test run kin-contract)
 node scripts/kin-brand.ts --target /tmp/kin-brand-sync --check && rm -rf /tmp/kin-brand-sync  # every sync: the drift list and the copy's typecheck
-git push origin main kin
+git push -u origin HEAD
 ```
+
+Open the sync PR against the fork's `main`.

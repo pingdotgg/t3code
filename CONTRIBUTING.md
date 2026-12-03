@@ -15,9 +15,7 @@ instead, as [SECURITY.md](SECURITY.md) describes.
 
 ## Making a change
 
-- Pick a task from the [roadmap](docs/kin/PLAN.md), or an issue. Branch from `kin`, the trunk, and
-  open the pull request against `kin` on this repository. `main` mirrors T3 Code and is never
-  committed to.
+- Pick a task from the [roadmap](docs/kin/PLAN.md), or an issue. Branch from the fork's `main` and open the pull request against it. T3 Code's branch is `upstream/main`.
 - Put Avalon Flow's code in its own files and touch T3 Code's files only with the smallest hook you
   can. [KIN.md](KIN.md) has this rule and the branding rules: T3 Code's text stays as it is in
   source, Avalon Flow's own text says Avalon Flow, and identifiers keep the earlier name `kin`.
@@ -38,9 +36,9 @@ and docs. Cleanup, refactors and a second fix go in their own pull requests.
 
 ### Show that it works
 
-- Run `vp run check:changed <remote>/kin` and the tests beside your change before you push. Don't
+- Run `vp run check:changed <remote>/main` and the tests beside your change before you push. Don't
   run repo-wide checks; CI runs them.
-- `node scripts/kin-branch-checks.ts <remote>/kin` runs the fork's own branch checks.
+- `node scripts/kin-branch-checks.ts <remote>/main` runs the fork's own branch checks.
   [docs/kin/RULES.md](docs/kin/RULES.md) lists what they refuse.
 - Use Conventional Commits titles (`feat(kin): …`). A branch that changes what a person or an agent
   reads or sees says so in a `People-change:` line in its last commit message.

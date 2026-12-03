@@ -255,7 +255,7 @@ check "Node $NODE_VERSION via mise" as_kin sh -c "mise exec node@$NODE_VERSION -
 check "vp" as_kin vp --version
 check "Claude Code CLI" as_kin claude --version
 check "Codex CLI" as_kin codex --version
-check "clone at $CHECKOUT on branch kin" as_kin sh -c "[ \"\$(git -C '$CHECKOUT' branch --show-current)\" = kin ]"
+check "clone at $CHECKOUT on branch main" as_kin sh -c "[ \"\$(git -C '$CHECKOUT' branch --show-current)\" = main ]"
 check "clone has .env (T3 Connect build config)" test -f "$CHECKOUT/.env"
 check "a build is current ($CURRENT)" test -f "$CURRENT/apps/server/dist/bin.mjs"
 check "kin command on kin's PATH" as_kin sh -c 'command -v kin'

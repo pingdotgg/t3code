@@ -19,7 +19,7 @@ Make leads act on their own, on time, without a person asking:
 
 ## What exists in T3
 
-Verified on branch `kin` (upstream `main`, 7 Nov 2026).
+Verified on the Avalon Flow trunk (merged with `upstream/main`, 7 Nov 2026).
 
 **Scheduled tasks.** `packages/contracts/src/scheduledTask.ts` defines `ScheduledTaskSchedule` with four types: `interval` (`everyMs`, min 60 000), `fixed_time` (`timeOfDay` "HH:MM", optional `weekdays` 0–6), `once` (`runAt`, ISO with offset) and `webhook` (`signature`, `maxDeliveryAgeMinutes`, `dedupe`, `filters`). `ScheduledTaskService` (`apps/server/src/scheduledTasks/ScheduledTaskService.ts`) has `upsert`, `setEnabled`, `delete`, `runNow`, `rotateWebhookToken`, `listWebhookDeliveries`, `getWebhookDelivery`, `triggerWebhook`.
 
@@ -419,7 +419,7 @@ Avalon Flow runs on one always-on machine, the **Avalon Flow host**. The laptop 
 - Node 26 (the repo's `engines`) through `mise`, which the host already uses, and `vp`.
 - A dedicated `kin` user (`sudo useradd -m kin`). The Avalon Flow server runs as this user, never as the owner's account. Its GitHub credentials are the owner's `gh` login, connected from the phone (Settings → Connections → GitHub), and a memory repo deploy key kept outside `~/.ssh` and passed to memory git alone through `KIN_MEMORY_SSH_COMMAND` ([host README](../../../ops/kin/host/README.md#memory-repo-access)). Only owner-only turns that have read no outside text get a shell with that login (lead spec, security notes).
 - The providers' CLIs (Claude Code, Codex) installed for the `kin` user and signed in to the owner's plans.
-- As `kin`: clone `Questili/avalon-flow` to `~/t3code`, `git switch kin`, `cp .env.example .env` (it holds the production relay URL), then `ops/kin/host/update.sh <commit>`, which makes the first build.
+- As `kin`: clone `Questili/avalon-flow` to `~/t3code`, `git switch main`, `cp .env.example .env` (it holds the production relay URL), then `ops/kin/host/update.sh <commit>`, which makes the first build.
 - `sudo /root/kin-ops/ops/kin/host/setup.sh`, run only from that root-owned clone, creates the user, turns on linger, masks sleep, installs and enables the units, and prints a pass/fail checklist of everything above. It is safe to re-run, and `--dry-run` shows every action. Steps: [`ops/kin/host/README.md`](../../../ops/kin/host/README.md).
 
 **Run:**
