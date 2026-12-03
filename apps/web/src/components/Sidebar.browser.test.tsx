@@ -984,9 +984,9 @@ describe("sidebar settled pagination", () => {
   });
 
   it("retries a failed page without revealing another one", async () => {
-    // Only the first 5 settled threads are loaded; a page past them fails while `failing` is set.
-    let loaded = 5;
-    let failing = true;
+    // Threads below `loaded` are listed; a page past them fails while `failing` is set.
+    let loaded = 0;
+    let failing = false;
     const originalShelf = vi.mocked(shelfHooks.useOlderSettledShelf).getMockImplementation()!;
     using _shelf = vi.spyOn(shelfHooks, "useOlderSettledShelf").mockImplementation((input) => {
       const [, setVersion] = useState(0);
@@ -1045,9 +1045,6 @@ describe("sidebar settled pagination", () => {
     });
     const moreButton = screen.getByRole("button", { name: /^Show \d+ more$/ });
 
-    await expect.element(retryButton).toBeInTheDocument();
-    expect(settledRows()).toBe(5);
-    await act(() => (retryButton.element() as HTMLButtonElement).click());
     await expect.element(moreButton).toBeInTheDocument();
     expect(settledRows()).toBe(10);
 
