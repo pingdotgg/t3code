@@ -12,6 +12,7 @@ import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 
@@ -26,6 +27,8 @@ export class McpClientOAuthError extends Schema.TaggedError<McpClientOAuthError>
     detail: Schema.String,
     /** T3 refused where the server sends its sign-in; no other client may sign it in either. */
     untrusted: Schema.optional(Schema.Boolean),
+    /** The authorization server refused the grant or client; retrying won't help. */
+    rejected: Schema.optional(Schema.Boolean),
   },
 ) {}
 
@@ -95,9 +98,44 @@ const OAUTH_ERROR_CODES: ReadonlySet<string> = new Set([
   "temporarily_unavailable",
 ]);
 const DISCOVERY_TTL_MS = 10 * 60_000;
+/** Metadata and token responses are small JSON; a larger body is not one T3 will hold. */
+const MAX_RESPONSE_BYTES = 256 * 1024;
+/** Token errors that mean the grant or client is gone for good, not that the server is down. */
+const TERMINAL_OAUTH_ERRORS: ReadonlySet<string> = new Set([
+  "invalid_grant",
+  "invalid_client",
+  "unauthorized_client",
+]);
 const REQUEST_TIMEOUT = "15 seconds";
 
 const stringOf = (value: unknown) => (typeof value === "string" ? value : undefined);
+
+/** The body as text, or undefined once it passes `MAX_RESPONSE_BYTES`; it is read no further. */
+const readCapped = <E>(body: Stream.Stream<Uint8Array, E>) =>
+  Effect.suspend(() => {
+    const chunks: Array<Uint8Array> = [];
+    let size = 0;
+    let over = false;
+    return body.pipe(
+      Stream.takeWhile((chunk) => {
+        size += chunk.byteLength;
+        over = size > MAX_RESPONSE_BYTES;
+        if (!over) chunks.push(chunk);
+        return !over;
+      }),
+      Stream.runDrain,
+      Effect.map(() => {
+        if (over) return undefined;
+        const bytes = new Uint8Array(size);
+        let offset = 0;
+        for (const chunk of chunks) {
+          bytes.set(chunk, offset);
+          offset += chunk.byteLength;
+        }
+        return new TextDecoder().decode(bytes);
+      }),
+    );
+  });
 
 /** A pasted address may lack its scheme. */
 function parsePasted(text: string): URL | undefined {
@@ -190,10 +228,12 @@ function discoveryFrom(
     scopes: Array.isArray(scopes)
       ? scopes.filter((scope): scope is string => typeof scope === "string")
       : [],
+    // RFC 8414 §2: without the list, the server takes `client_secret_basic`.
     basicAuthOnly:
-      Array.isArray(methods) &&
-      methods.includes("client_secret_basic") &&
-      !methods.includes("client_secret_post"),
+      methods === undefined ||
+      (Array.isArray(methods) &&
+        methods.includes("client_secret_basic") &&
+        !methods.includes("client_secret_post")),
   };
 }
 
@@ -230,10 +270,16 @@ const make = Effect.gen(function* () {
   const discovered = new Map<string, { readonly at: number; readonly value: Discovery | null }>();
   // Per server, so one slow sign-in server never holds another server's requests.
   const refreshLock = yield* KeyedLock.make<string>();
+  /** Grants a refresh rotated that couldn't be saved yet; they stay authoritative until saved. */
+  const unsaved = new Map<string, StoredToken>();
 
+  // Name and URL: two projects can give one name different servers, each with its own grant.
   const keyOf = (server: ResolvedMcpServer) =>
     digest
-      .digestHex(Digest.sha256, new TextEncoder().encode(server.name))
+      .digestHex(
+        Digest.sha256,
+        new TextEncoder().encode(`${server.name}\u0000${urlOf(server) ?? ""}`),
+      )
       .pipe(Effect.map((hex) => `mcp-client-oauth-${hex.slice(0, 32)}`));
   const urlOf = (server: ResolvedMcpServer) =>
     server.transport.type === "http" ? server.transport.url : undefined;
@@ -256,14 +302,34 @@ const make = Effect.gen(function* () {
       // Span attributes would record discovered and configured URLs.
       Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
       Effect.flatMap((response) =>
-        response.text.pipe(
+        readCapped(response.stream).pipe(
           Effect.map((text) => ({
             status: response.status,
-            body: Option.getOrUndefined(decodeJsonObject(text)),
+            body: text === undefined ? undefined : Option.getOrUndefined(decodeJsonObject(text)),
           })),
         ),
       ),
       Effect.timeout(REQUEST_TIMEOUT),
+    );
+
+  /**
+   * A server may name its resource metadata only in the challenge to an unauthenticated request
+   * (MCP authorization, RFC 9728 §5.1). Only an address on the server's own origin is followed.
+   */
+  const challengedMetadata = (resource: URL) =>
+    http.execute(HttpClientRequest.get(resource.toString())).pipe(
+      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+      Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+      Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
+      Effect.timeout(REQUEST_TIMEOUT),
+      Effect.map((response) => {
+        const challenge = response.headers["www-authenticate"] ?? "";
+        const named = /resource_metadata="([^"]+)"/i.exec(challenge)?.[1];
+        const url = named === undefined ? undefined : parseCredentialDestination(named);
+        return response.status === 401 && url?.origin === resource.origin ? url : undefined;
+      }),
+      Effect.orElseSucceed(() => undefined),
+      Effect.flatMap((url) => (url === undefined ? Effect.undefined : metadata(url.toString()))),
     );
 
   const metadata = (url: string) =>
@@ -282,7 +348,8 @@ const make = Effect.gen(function* () {
     const resourcePath = resource.pathname === "/" ? "" : resource.pathname;
     const protectedResource =
       (yield* metadata(`${resource.origin}/.well-known/oauth-protected-resource${resourcePath}`)) ??
-      (yield* metadata(`${resource.origin}/.well-known/oauth-protected-resource`));
+      (yield* metadata(`${resource.origin}/.well-known/oauth-protected-resource`)) ??
+      (yield* challengedMetadata(resource));
     // A resource document naming another resource describes some other server (RFC 9728 §3.3).
     const named = stringOf(protectedResource?.resource);
     if (named !== undefined && !sameIdentifier(named, url)) {
@@ -297,17 +364,27 @@ const make = Effect.gen(function* () {
     const issuerPath = issuer.pathname === "/" ? "" : issuer.pathname;
     const authServer =
       (yield* metadata(`${issuer.origin}/.well-known/oauth-authorization-server${issuerPath}`)) ??
-      (yield* metadata(`${issuer.origin}/.well-known/openid-configuration${issuerPath}`));
+      (yield* metadata(`${issuer.origin}/.well-known/openid-configuration${issuerPath}`)) ??
+      // OpenID Connect Discovery appends to an issuer's path instead.
+      (issuerPath === ""
+        ? undefined
+        : yield* metadata(`${issuer.origin}${issuerPath}/.well-known/openid-configuration`));
     const value = discoveryFrom(issuer.toString(), protectedResource, authServer);
     discovered.set(url, { at: now, value });
     return value;
   });
 
   const readStored = Effect.fn("McpClientOAuth.readStored")(function* (server: ResolvedMcpServer) {
-    const bytes = yield* store
-      .get(yield* keyOf(server))
-      .pipe(Effect.orElseSucceed(() => Option.none<Uint8Array>()));
-    return Option.flatMap(bytes, (value) => decodeStored(new TextDecoder().decode(value))).pipe(
+    const key = yield* keyOf(server);
+    const held = unsaved.get(key);
+    const stored =
+      held !== undefined
+        ? Option.some(held)
+        : Option.flatMap(
+            yield* store.get(key).pipe(Effect.orElseSucceed(() => Option.none<Uint8Array>())),
+            (value) => decodeStored(new TextDecoder().decode(value)),
+          );
+    return stored.pipe(
       Option.filter((token) => token.url === urlOf(server) && grantMatches(server, token)),
     );
   });
@@ -319,7 +396,11 @@ const make = Effect.gen(function* () {
     yield* store.set(yield* keyOf(server), new TextEncoder().encode(text));
   });
   const forget = (server: ResolvedMcpServer) =>
-    keyOf(server).pipe(Effect.flatMap(store.remove), Effect.ignore);
+    keyOf(server).pipe(
+      Effect.tap((key) => Effect.sync(() => unsaved.delete(key))),
+      Effect.flatMap(store.remove),
+      Effect.ignore,
+    );
 
   /** Only for a grant `readStored` matched to the current client. */
   const clientSecretOf = (server: ResolvedMcpServer, token: StoredToken) =>
@@ -363,12 +444,16 @@ const make = Effect.gen(function* () {
     // The server's error code only: some descriptions echo the request.
     const sent = stringOf(response.body?.error);
     const code = sent !== undefined && OAUTH_ERROR_CODES.has(sent) ? sent : "";
-    return yield* fail(
-      server,
-      code === "invalid_client"
-        ? `${server.name} didn't accept the client. Check its client ID and secret.`
-        : `${server.name} didn't accept the sign-in${code ? ` (${code})` : ""}. Start again.`,
-    );
+    return yield* new McpClientOAuthError({
+      server: server.name,
+      ...((response.status === 400 || response.status === 401) && TERMINAL_OAUTH_ERRORS.has(code)
+        ? { rejected: true }
+        : {}),
+      detail:
+        code === "invalid_client"
+          ? `${server.name} didn't accept the client. Check its client ID and secret.`
+          : `${server.name} didn't accept the sign-in${code ? ` (${code})` : ""}. Start again.`,
+    });
   });
 
   const register = Effect.fn("McpClientOAuth.register")(function* (
@@ -521,7 +606,7 @@ const make = Effect.gen(function* () {
       },
       attempt.discovery.basicAuthOnly,
     );
-    yield* writeStored(server, {
+    const grant: StoredToken = {
       ...granted,
       tokenEndpoint: attempt.discovery.tokenEndpoint,
       clientId: attempt.clientId,
@@ -533,7 +618,14 @@ const make = Effect.gen(function* () {
         : { issuedClientSecret: attempt.issuedClientSecret }),
       resource: attempt.url,
       url: attempt.url,
-    }).pipe(Effect.mapError(() => fail(server, `Couldn't save the sign-in to ${server.name}.`)));
+    };
+    // Under the refresh lock: a refresh already running must not overwrite the new grant.
+    yield* refreshLock
+      .withLock(
+        key,
+        writeStored(server, grant).pipe(Effect.tap(() => Effect.sync(() => unsaved.delete(key)))),
+      )
+      .pipe(Effect.mapError(() => fail(server, `Couldn't save the sign-in to ${server.name}.`)));
     pending.delete(key);
   });
 
@@ -550,6 +642,12 @@ const make = Effect.gen(function* () {
             const stored = yield* readStored(server);
             if (Option.isNone(stored)) return undefined;
             const token = stored.value;
+            if (unsaved.has(key)) {
+              yield* writeStored(server, token).pipe(
+                Effect.tap(() => Effect.sync(() => unsaved.delete(key))),
+                Effect.ignore,
+              );
+            }
             const now = yield* Clock.currentTimeMillis;
             const rejected = refused !== undefined && refused === token.accessToken;
             if (
@@ -558,32 +656,53 @@ const make = Effect.gen(function* () {
             ) {
               return token;
             }
-            const refreshed =
-              token.refreshToken === undefined
-                ? Option.none()
-                : yield* tokenRequest(
-                    server,
-                    token.tokenEndpoint,
-                    {
-                      grant_type: "refresh_token",
-                      refresh_token: token.refreshToken,
-                      resource: token.resource,
-                    },
-                    { id: token.clientId, secret: clientSecretOf(server, token) },
-                    token.basicAuth === true,
-                  ).pipe(Effect.option);
-            if (Option.isNone(refreshed)) {
+            if (token.refreshToken === undefined) {
               // A token that still works lasts until it expires; then the user signs in again.
               if (!rejected && token.expiresAt !== undefined && token.expiresAt > now) return token;
               yield* forget(server);
               return undefined;
             }
+            const refreshed = yield* tokenRequest(
+              server,
+              token.tokenEndpoint,
+              {
+                grant_type: "refresh_token",
+                refresh_token: token.refreshToken,
+                resource: token.resource,
+              },
+              { id: token.clientId, secret: clientSecretOf(server, token) },
+              token.basicAuth === true,
+            ).pipe(Effect.result);
+            if (refreshed._tag === "Failure") {
+              const usable =
+                !rejected && token.expiresAt !== undefined && token.expiresAt > now
+                  ? token
+                  : undefined;
+              // Only a refused grant is forgotten; an outage keeps it for the next try.
+              if (refreshed.failure.rejected === true && usable === undefined) {
+                yield* forget(server);
+              }
+              return usable;
+            }
+            // A refresh without `expires_in` leaves no expiry, not the old token's.
+            const { expiresAt: _previous, ...kept } = token;
             const next: StoredToken = {
-              ...token,
-              ...refreshed.value,
-              refreshToken: refreshed.value.refreshToken ?? token.refreshToken,
+              ...kept,
+              ...refreshed.success,
+              refreshToken: refreshed.success.refreshToken ?? token.refreshToken,
             };
-            yield* writeStored(server, next).pipe(Effect.ignore);
+            // The issuer may already have retired the old refresh token: until the new grant is
+            // saved, it stays the one this process uses.
+            yield* writeStored(server, next).pipe(
+              Effect.tap(() => Effect.sync(() => unsaved.delete(key))),
+              Effect.catch(() =>
+                Effect.sync(() => unsaved.set(key, next)).pipe(
+                  Effect.andThen(
+                    Effect.logWarning("mcp-client-oauth.save-failed", { server: server.name }),
+                  ),
+                ),
+              ),
+            );
             return next;
           }),
         ),

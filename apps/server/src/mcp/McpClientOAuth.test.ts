@@ -29,6 +29,11 @@ const oauthServer = (
     readonly issuer?: string;
     readonly basicOnly?: boolean;
     readonly tokenError?: string;
+    /** Where the metadata lives: the usual well-knowns, only under an issuer's path (OpenID
+     * Connect), or only in the challenge to an unauthenticated request. */
+    readonly discovery?: "standard" | "oidc-appended" | "challenge";
+    /** Metadata past the size T3 reads. */
+    readonly oversizedMetadata?: boolean;
   } = {},
 ) =>
   Effect.acquireRelease(
@@ -39,8 +44,11 @@ const oauthServer = (
           readonly url: string;
           readonly grants: Array<string>;
           readonly tokenRequests: Array<TokenRequest>;
+          /** What the next refresh answers; a normal grant when unset. */
+          refresh: { readonly status: number; readonly body: unknown } | undefined;
           readonly close: () => void;
         }>((resolve) => {
+          const discovery = options.discovery ?? "standard";
           const grants: Array<string> = [];
           const tokenRequests: Array<TokenRequest> = [];
           const server = NodeHttp.createServer((request, response) => {
@@ -53,15 +61,33 @@ const oauthServer = (
                 response.end(JSON.stringify(value));
               };
               const path = (request.url ?? "").split("?")[0] ?? "";
+              const issuer =
+                options.issuer ?? (discovery === "oidc-appended" ? `${base}/tenant` : base);
+              const resourceDocument = {
+                resource: `${base}/mcp`,
+                authorization_servers: [options.authorizationServer ?? issuer],
+              };
               if (path.startsWith("/.well-known/oauth-protected-resource")) {
-                return json(200, {
-                  resource: `${base}/mcp`,
-                  authorization_servers: [options.authorizationServer ?? base],
-                });
+                return discovery === "challenge" ? json(404, {}) : json(200, resourceDocument);
               }
-              if (path === "/.well-known/oauth-authorization-server") {
+              if (discovery === "challenge" && path === "/prm") return json(200, resourceDocument);
+              if (discovery === "challenge" && path === "/mcp" && request.method === "GET") {
+                response.writeHead(401, {
+                  "www-authenticate": `Bearer resource_metadata="${base}/prm"`,
+                });
+                return response.end();
+              }
+              const metadataPath =
+                discovery === "oidc-appended"
+                  ? "/tenant/.well-known/openid-configuration"
+                  : "/.well-known/oauth-authorization-server";
+              if (path === metadataPath) {
+                if (options.oversizedMetadata) {
+                  response.writeHead(200, { "content-type": "application/json" });
+                  return response.end(JSON.stringify({ issuer, padding: "x".repeat(1024 * 1024) }));
+                }
                 return json(200, {
-                  issuer: options.issuer ?? base,
+                  issuer,
                   authorization_endpoint: `${base}/authorize`,
                   token_endpoint: `${options.tokenEndpointBase ?? base}/token`,
                   registration_endpoint: `${base}/register`,
@@ -82,6 +108,9 @@ const oauthServer = (
                 if (options.tokenError !== undefined) {
                   return json(400, { error: options.tokenError });
                 }
+                if (form.get("grant_type") === "refresh_token" && mock.refresh !== undefined) {
+                  return json(mock.refresh.status, mock.refresh.body);
+                }
                 return form.get("grant_type") === "refresh_token"
                   ? json(200, { access_token: "second", expires_in: 3600 })
                   : json(200, { access_token: "first", expires_in: 60, refresh_token: "r" });
@@ -89,15 +118,18 @@ const oauthServer = (
               return json(404, {});
             });
           });
+          const mock = {
+            base: "",
+            url: "",
+            grants,
+            tokenRequests,
+            refresh: undefined as { readonly status: number; readonly body: unknown } | undefined,
+            close: () => server.close(),
+          };
           server.listen(0, "127.0.0.1", () => {
-            const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-            resolve({
-              base,
-              url: `${base}/mcp`,
-              grants,
-              tokenRequests,
-              close: () => server.close(),
-            });
+            mock.base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+            mock.url = `${mock.base}/mcp`;
+            resolve(mock);
           });
         }),
     ),
@@ -296,5 +328,97 @@ it.effect("refuses a token endpoint off the trusted issuer's origin unless setti
     assert.isUndefined(yield* oauth.accessToken(server()));
     assert.deepStrictEqual(elsewhere.grants, ["authorization_code"]);
     assert.deepStrictEqual(mock.grants, []);
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+const signedIn = Effect.fn("signedIn")(function* (server: ResolvedMcpServer) {
+  const oauth = yield* McpClientOAuth.McpClientOAuth;
+  yield* oauth.complete(server, approve((yield* oauth.start(server)).authorizationUrl).toString());
+  return oauth;
+});
+
+it.effect("keeps a grant through a token-endpoint outage, and forgets one the issuer refuses", () =>
+  Effect.gen(function* () {
+    const mock = yield* oauthServer();
+    const server: ResolvedMcpServer = {
+      name: "flaky",
+      transport: { type: "http", url: mock.url, headers: [] },
+    };
+    const oauth = yield* signedIn(server);
+
+    // The upstream refused "first" and the token endpoint is down: no token now, grant kept.
+    mock.refresh = { status: 503, body: {} };
+    assert.isUndefined(yield* oauth.accessToken(server, "first"));
+    assert.isTrue(yield* oauth.holdsToken(server));
+
+    // Back up, and answering without `expires_in`: the new token carries no old expiry.
+    mock.refresh = { status: 200, body: { access_token: "third" } };
+    assert.strictEqual(yield* oauth.accessToken(server, "first"), "third");
+    assert.strictEqual(yield* oauth.accessToken(server), "third");
+
+    // The issuer says the grant is gone for good: it is forgotten.
+    mock.refresh = { status: 400, body: { error: "invalid_grant" } };
+    assert.isUndefined(yield* oauth.accessToken(server, "third"));
+    assert.isFalse(yield* oauth.holdsToken(server));
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("keeps one grant per server address, even when two share a name", () =>
+  Effect.gen(function* () {
+    const first = yield* oauthServer();
+    const second = yield* oauthServer();
+    const named = (url: string): ResolvedMcpServer => ({
+      name: "notes",
+      transport: { type: "http", url, headers: [] },
+    });
+    const oauth = yield* signedIn(named(first.url));
+    yield* signedIn(named(second.url));
+    assert.isTrue(yield* oauth.holdsToken(named(first.url)));
+    assert.isTrue(yield* oauth.holdsToken(named(second.url)));
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("finds metadata under an issuer's path and in a sign-in challenge", () =>
+  Effect.gen(function* () {
+    for (const discovery of ["oidc-appended", "challenge"] as const) {
+      const mock = yield* oauthServer({ discovery });
+      const oauth = yield* McpClientOAuth.McpClientOAuth;
+      const server: ResolvedMcpServer = {
+        name: `found-${discovery}`,
+        transport: { type: "http", url: mock.url, headers: [] },
+      };
+      assert.strictEqual(yield* oauth.status(server), "signedOut", discovery);
+    }
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("reads no metadata past its size limit", () =>
+  Effect.gen(function* () {
+    const mock = yield* oauthServer({ oversizedMetadata: true });
+    const oauth = yield* McpClientOAuth.McpClientOAuth;
+    const server: ResolvedMcpServer = {
+      name: "huge",
+      transport: { type: "http", url: mock.url, headers: [] },
+    };
+    assert.isUndefined(yield* oauth.status(server));
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("authenticates a confidential client with Basic when the server lists no method", () =>
+  Effect.gen(function* () {
+    const mock = yield* oauthServer();
+    const server: ResolvedMcpServer = {
+      name: "default-basic",
+      transport: {
+        type: "http",
+        url: mock.url,
+        headers: [],
+        oauth: { clientId: "mine", clientSecret: { value: "client-secret", sensitive: true } },
+      },
+    };
+    yield* signedIn(server);
+    assert.deepStrictEqual(mock.tokenRequests, [
+      { grant: "authorization_code", basic: true, secretInBody: false },
+    ]);
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
