@@ -1,4 +1,4 @@
-import type { Component } from "effect/ui";
+import type { Component, Renderer } from "effect/ui";
 import type { Html } from "effect/ui/html";
 import { mFallback, msg } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
@@ -57,6 +57,8 @@ export const Group = <M>(
     readonly suffix?: string | undefined;
     /** `false` leaves out the decrease and increase buttons, as apps/web's bare input groups. */
     readonly steppers?: boolean | undefined;
+    /** Names the input, so the owner can focus it with `HtmlCommand.focus`. */
+    readonly ref?: Renderer.Ref<HTMLInputElement> | undefined;
   },
 ) =>
   numberField
@@ -79,7 +81,7 @@ export const Group = <M>(
             .children(Icons.minus(h, 16)),
       numberField.input(
         withBaseClass(
-          h.input
+          (options.ref === undefined ? h.input : h.input.ref(options.ref))
             .attr("data-slot", "number-field-input")
             .attr("aria-label", options.label)
             .attr("size", options.suffix === undefined ? undefined : "5"),

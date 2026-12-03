@@ -1,6 +1,6 @@
 import { ProjectId } from "@t3tools/contracts";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import { Html, HtmlCommand } from "effect/ui/html";
 import type {
   BranchNamingMode,
   WorktreeCleanupRules,
@@ -21,7 +21,12 @@ import {
 import * as ServerConfig from "../../services/ServerConfig.ts";
 import { dataSettingsSubscription } from "./dataServerSettings.ts";
 import { InheritanceBadge } from "./DataSettingInheritance.ts";
-import { clampRetentionDays, DataRetentionControl, RETENTION_DRAFT_DAYS } from "./DataUi.ts";
+import {
+  clampRetentionDays,
+  DataRetentionControl,
+  RETENTION_DRAFT_DAYS,
+  RetentionInput,
+} from "./DataUi.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
 import { Alert, Input, Settings, Switch, Textarea } from "../../ui/index.ts";
 import { msg } from "gt-i18n";
@@ -237,7 +242,7 @@ export const WorktreesSettings = Html.component({
         if (enabled) {
           return $.evolve({
             retentionDrafts: { ...retentionDrafts, [key]: RETENTION_DRAFT_DAYS },
-          });
+          }).run(HtmlCommand.focus(RetentionInput.at(key), () => Component.noop));
         }
         const patch = cleanupRulePatch($.model, projectScopeMembers($.props), { [key]: null });
         return scopedWrite(

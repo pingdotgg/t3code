@@ -1,27 +1,17 @@
-import { Component, Mount } from "effect/ui";
 import type { View } from "effect/ui";
-import type { Html } from "effect/ui/html";
-import * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
+import { Html } from "effect/ui/html";
 
 import { ChevronRight } from "lucide";
 
-import { LucideIcon, NumberField, Switch } from "../../ui/index.ts";
+import { Collapsible, LucideIcon, NumberField, Switch } from "../../ui/index.ts";
 import { msg, plural } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 
 /** apps/web's `RetentionControl`: turning a rule on opens an unsaved 8-day draft. */
 export const RETENTION_DRAFT_DAYS = 8;
 
-/** Focuses a rule's age field as it appears for a rule just switched on (React's autoFocus). */
-const FocusRetentionInput = Mount.make(
-  "FocusRetentionInput",
-  { args: { focus: Schema.Boolean } },
-  (node: HTMLElement, { focus }) =>
-    Effect.sync(() => {
-      if (focus) node.querySelector("input")?.focus();
-    }).pipe(Effect.as(Component.noop)),
-);
+/** A rule's age field, which the page focuses as the rule switches on (React's autoFocus). */
+export const RetentionInput = Html.ref("RetentionInput", "input");
 
 /** A day count that can be off, like apps/web's `RetentionControl`. */
 export const DataRetentionControl = <M>(
@@ -49,7 +39,7 @@ export const DataRetentionControl = <M>(
     )
     .children(
       on
-        ? h.div.onMount(FocusRetentionInput({ focus: options.value === null })).children(
+        ? h.div.children(
             NumberField.Root(h, {
               key: `retention-${options.key}`,
               props: {
@@ -68,6 +58,7 @@ export const DataRetentionControl = <M>(
                     label: options.m(msg`${{ label: options.label }} in days`),
                     size: "sm",
                     resolve: options.m,
+                    ref: RetentionInput.at(options.key),
                   }).class("w-28"),
                   h.span
                     .class("text-xs")
@@ -108,45 +99,48 @@ export const FoldedCard = <M, C extends View.Children<M>>(
     readonly children: C;
   },
 ) =>
-  h.section
-    .attr("id", options.id)
-    .attr("tabindex", "-1")
-    .class("outline-none")
-    .children(
-      h.div
-        .class(
-          "relative overflow-visible rounded-xl border border-border/60 bg-card/40 text-foreground shadow-xs/5",
-        )
+  Collapsible.Root(h, {
+    key: options.id,
+    props: { open: options.open },
+    onEmit: Collapsible.events(h, { onToggle: () => options.onToggle }),
+    view: (fold) =>
+      fold
+        .root(h.section.attr("id", options.id).attr("tabindex", "-1").class("outline-none"))
         .children(
-          h.div.class("flex flex-wrap items-center gap-x-4 px-3 sm:px-4").children(
-            h.button
-              .attr("type", "button")
-              .attr("aria-expanded", options.open ? "true" : "false")
-              .class(
-                "flex min-h-11 min-w-0 flex-1 basis-40 cursor-pointer items-center gap-2 rounded-md py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-              )
-              .on("click", options.onToggle)
-              .children(
-                LucideIcon(h, ChevronRight, { size: 16 }).attr(
-                  "class",
-                  options.open
-                    ? "size-4 shrink-0 rotate-90 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none"
-                    : "size-4 shrink-0 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none",
+          h.div
+            .class(
+              "relative overflow-visible rounded-xl border border-border/60 bg-card/40 text-foreground shadow-xs/5",
+            )
+            .children(
+              h.div
+                .class("flex flex-wrap items-center gap-x-4 px-3 sm:px-4")
+                .children(
+                  fold
+                    .trigger(
+                      h.button.class(
+                        "group flex min-h-11 min-w-0 flex-1 basis-40 cursor-pointer items-center gap-2 rounded-md py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                      ),
+                    )
+                    .children(
+                      LucideIcon(h, ChevronRight, { size: 16 }).attr(
+                        "class",
+                        "size-4 shrink-0 text-muted-foreground transition-transform duration-150 group-data-panel-open:rotate-90 motion-reduce:transition-none",
+                      ),
+                      h.span.class("shrink-0 text-sm font-medium").children(options.title),
+                      options.summary
+                        ? h.span
+                            .class("min-w-0 truncate text-xs text-muted-foreground")
+                            .children(options.summary)
+                        : null,
+                    ),
                 ),
-                h.span.class("shrink-0 text-sm font-medium").children(options.title),
-                options.summary
-                  ? h.span
-                      .class("min-w-0 truncate text-xs text-muted-foreground")
-                      .children(options.summary)
-                  : null,
-              ),
-          ),
-          options.open
-            ? h.div
-                .class(
-                  "border-t border-border/50 *:not-first:border-t *:not-first:border-border/50 [&>[data-slot=settings-row]]:rounded-none",
+              fold
+                .panel(
+                  h.div.class(
+                    "border-t border-border/50 *:not-first:border-t *:not-first:border-border/50 [&>[data-slot=settings-row]]:rounded-none",
+                  ),
                 )
-                .children(options.children)
-            : null,
+                ?.children(options.children) ?? null,
+            ),
         ),
-    );
+  });

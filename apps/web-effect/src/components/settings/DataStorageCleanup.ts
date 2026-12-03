@@ -1,5 +1,5 @@
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import { Html, HtmlCommand } from "effect/ui/html";
 import {
   databaseReclaimMinutes,
   shouldRecommendDatabaseCompaction,
@@ -18,6 +18,7 @@ import {
   DataRetentionControl,
   FoldedCard,
   RETENTION_DRAFT_DAYS,
+  RetentionInput,
 } from "./DataUi.ts";
 import { Button, Settings } from "../../ui/index.ts";
 import { msg, plural, part } from "gt-i18n";
@@ -245,7 +246,11 @@ export const DataStorageCleanup = Html.component({
       ReceivedDatabase: ($, { database }) => $.evolve({ database }),
       ToggledRetention: ($, { key, enabled }) => {
         const { [key]: _dropped, ...drafts } = $.model.drafts;
-        if (enabled) return $.evolve({ drafts: { ...drafts, [key]: RETENTION_DRAFT_DAYS } });
+        if (enabled) {
+          return $.evolve({ drafts: { ...drafts, [key]: RETENTION_DRAFT_DAYS } }).run(
+            HtmlCommand.focus(RetentionInput.at(key), () => Component.noop),
+          );
+        }
         const step = $.evolve({ drafts });
         return $.props.settings.storageCleanup[key] === null
           ? step
