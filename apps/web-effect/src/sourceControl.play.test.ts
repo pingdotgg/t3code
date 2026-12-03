@@ -90,7 +90,7 @@ it.effect("pull requests: groups, filters, reviews, replies and merges", () =>
     yield* play.expect(HtmlLocator.label("Pull request #142 files")).toExist();
 
     yield* play.click(HtmlLocator.role("button", { name: "Toggle right panel" }));
-    yield* play.expect(Locator.text("Stack merge request completed")).toBeAbsent();
+    yield* play.expect(HtmlLocator.label("Pull request #142 files")).toBeAbsent();
 
     // Filters live in radio submenus, as in apps/web.
     yield* play.click(HtmlLocator.role("button", { name: "Filters" }));

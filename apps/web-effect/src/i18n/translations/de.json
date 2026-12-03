@@ -9267,6 +9267,26 @@
   "024ec064a9f0b185": "Leitfaden",
   "74e3163daa24f352": "Zeitleiste",
   "260d3f90ee2189e8": "Code",
+  "56e440e355fc998b": "Merge-Anfrage für den Stack abgeschlossen",
+  "1a3f40c2574ecb68": "Auto-Merge für den Stack aktiviert",
+  "028adc9cc35bdcf4": "Rebase des Stacks abgeschlossen",
+  "85e6bebce921bac6": [
+    ["host"],
+    " hat den Stack gemergt oder in seine Merge-Warteschlange aufgenommen."
+  ],
+  "48c646af7f5e8712": [
+    ["host"],
+    " mergt den Stack bis #",
+    ["number"],
+    ", sobald die Anforderungen erfüllt sind."
+  ],
+  "76dc133052545af2": "Der Stack konnte nicht gemergt werden",
+  "ada1e0284f14e997": "Auto-Merge für den Stack konnte nicht aktiviert werden",
+  "253b49d79f6c9a18": "Auto-Merge für den Stack konnte nicht abgebrochen werden",
+  "09ffb557af18f3b8": "Der Stack konnte nicht rebased werden",
+  "e912f0e5c452958a": "Der Host hat den Rebase abgelehnt. Ein Rebase hält beim ersten Commit an, der sich nicht sauber anwenden lässt.",
+  "61b6cb85c6bb0640": "Der Host hat das Abbrechen des Auto-Merge abgelehnt. Aktualisiere und versuche es erneut.",
+  "2b820a4804d61410": "Der Host hat den Merge abgelehnt. Prüfe, ob du Schreibzugriff hast, die erforderlichen Checks bestanden sind und der Branch keine Konflikte hat.",
   "9d7869aadd7bd073": "Weitere Kommentare konnten nicht geladen werden",
   "22c11a0a71dcce05": "Hier ausgecheckt",
   "08fe3f80641d31db": "Ausgecheckt",
@@ -9282,6 +9302,9 @@
       }
     ]
   ],
+  "4c4f2c77259ba591": "Stack wird gemergt...",
+  "ec57a04292f780c5": "Auto-Merge für den Stack wird aktiviert...",
+  "ed96875ff06f129b": "Stack wird rebased...",
   "5fbd76212177eb49": "Mit dem Thread verknüpft",
   "6c7bdfc67e558cc8": "Zeilenkommentar veröffentlicht",
   "b38504e4dca45597": ["Zu deinem Review hinzugefügt (", ["count"], " ausstehend)"],
@@ -9593,10 +9616,7 @@
   "aa33f1bf18961089": "Review angefordert",
   "37305383d6d62f7a": "Andere",
   "e83073ccb3b6534b": "Pull Request mit einem Thread verknüpfen",
-  "56e440e355fc998b": "Merge-Anfrage für den Stack abgeschlossen",
-  "1a3f40c2574ecb68": "Auto-Merge für den Stack aktiviert",
   "b60c6f5596506089": "Stack auto-merge cancelled",
-  "028adc9cc35bdcf4": "Rebase des Stacks abgeschlossen",
   "30f9faf608c0b074": [
     [
       "term",
@@ -9614,10 +9634,6 @@
   "ef5af6cbafb645c5": "Unterhaltung gelöst",
   "060ff01193b4ad9a": "Unterhaltung wieder geöffnet",
   "40cd5bf6c72971aa": "Review-Anfrage entfernt",
-  "76dc133052545af2": "Der Stack konnte nicht gemergt werden",
-  "ada1e0284f14e997": "Auto-Merge für den Stack konnte nicht aktiviert werden",
-  "253b49d79f6c9a18": "Auto-Merge für den Stack konnte nicht abgebrochen werden",
-  "09ffb557af18f3b8": "Der Stack konnte nicht rebased werden",
   "909ecbe2bc11a886": "Der Kommentar konnte nicht veröffentlicht werden",
   "3b15f9504d621ef8": "Das Review konnte nicht abgeschickt werden",
   "af31ac2ec89b2b15": "Der Titel konnte nicht gespeichert werden",
@@ -9637,7 +9653,6 @@
   "e5fcab747adf049d": "Sofort bereit für Review",
   "9cf3a541a162820a": "Sofort wieder öffnen",
   "774af37e90d640ec": "Der Host hat es abgelehnt. Prüfe, ob du Schreibzugriff hast oder ihn selbst geöffnet hast.",
-  "2b820a4804d61410": "Der Host hat den Merge abgelehnt. Prüfe, ob du Schreibzugriff hast, die erforderlichen Checks bestanden sind und der Branch keine Konflikte hat.",
   "e2f91d4dfb703df5": "Der Host hat es abgelehnt. Prüfe, ob du Schreibzugriff auf dieses Repository hast.",
   "471da38f91b98ad2": "Der Host hat es abgelehnt. Prüfe, ob du Schreibzugriff hast und der Branch noch existiert.",
   "8dcb6743dc763353": "Latest",

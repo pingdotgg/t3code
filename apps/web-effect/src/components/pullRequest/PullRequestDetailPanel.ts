@@ -1,5 +1,6 @@
 import { Command, Component, Subscription } from "effect/ui";
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import type { ProjectId, ScopedProjectRef, SourceControlProviderKind } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -13,7 +14,7 @@ import { messagesFor } from "../../i18n/messages.ts";
 import * as SourceControlApi from "../../services/SourceControlApi.ts";
 import { ArrowDownUp, CircleDot, GitCommitHorizontal, MessageSquare } from "lucide";
 
-import { Button, Empty, LucideIcon, SegmentedControl } from "../../ui/index.ts";
+import { Button, Empty, LucideIcon, SegmentedControl, Toast } from "../../ui/index.ts";
 import { PullRequestCodeTab } from "./PullRequestCodeTab.ts";
 import { Composer, SummaryTab } from "./PullRequestConversation.ts";
 import { TimelineTab } from "./PullRequestTimelineTab.ts";
@@ -157,6 +158,18 @@ const noAction = {
   expectedHeadSha: null,
   stack: null,
 } as const;
+
+const stackToastId = (reference: { readonly repository: string; readonly number: number }) =>
+  `pr-stack:${reference.repository}#${reference.number}`;
+
+const hostLabelOf = (
+  result: AsyncResult.AsyncResult<
+    { readonly detail: { readonly provider: SourceControlProviderKind } },
+    unknown
+  >,
+) =>
+  sourceControlClients.get(AsyncResult.isSuccess(result) ? result.value.detail.provider : undefined)
+    .label;
 
 const termOfDetail = (
   result: AsyncResult.AsyncResult<
@@ -308,6 +321,45 @@ export const PullRequestDetailPanel = Html.component({
       CheckedPullRequestHead: ($, { read, headChanged }) =>
         $.evolve({ unseenHeadSha: headChanged ? (read.detail.headSha ?? null) : null }),
       SucceededWritePullRequest: ($, { write }) => {
+        if (write._tag === "Action" && write.stack !== null) {
+          // apps/web's stack menu reports in a toast: the loading one turns into the result.
+          const m = messagesFor($.reads.i18n.locale);
+          const host = hostLabelOf($.queries.detail);
+          const step = $.evolve({
+            pending: null,
+            armed: null,
+            stackOpen: false,
+            unseenHeadSha: null,
+          });
+          return write.action === "disable-auto-merge"
+            ? step
+            : step.send(
+                Toast.Owner,
+                Toast.update(stackToastId($.props.reference), {
+                  variant: "success",
+                  title: m(
+                    write.action === "merge"
+                      ? msg("Stack merge request completed")
+                      : write.action === "enable-auto-merge"
+                        ? msg("Stack auto-merge enabled")
+                        : msg("Stack rebased"),
+                  ),
+                  ...(write.action === "merge"
+                    ? {
+                        description: m(
+                          msg`${{ host }} merged the stack or added it to its merge queue.`,
+                        ),
+                      }
+                    : write.action === "enable-auto-merge"
+                      ? {
+                          description: m(
+                            msg`${{ host }} merges the stack through #${{ number: $.props.reference.number }} once its requirements are met.`,
+                          ),
+                        }
+                      : {}),
+                }),
+              );
+        }
         const step = $.evolve({
           pending: null,
           armed: null,
@@ -350,8 +402,42 @@ export const PullRequestDetailPanel = Html.component({
             )
           : step;
       },
-      FailedWritePullRequest: ($, { write, message }) =>
-        $.evolve({
+      FailedWritePullRequest: ($, { write, message }) => {
+        if (write._tag === "Action" && write.stack !== null) {
+          const m = messagesFor($.reads.i18n.locale);
+          const step = $.evolve({ pending: null, armed: null });
+          const title = m(
+            write.action === "merge"
+              ? msg("Could not merge the stack")
+              : write.action === "enable-auto-merge"
+                ? msg("Could not enable stack auto-merge")
+                : write.action === "disable-auto-merge"
+                  ? msg("Could not cancel stack auto-merge")
+                  : msg("Could not rebase the stack"),
+          );
+          const description =
+            message.trim() !== ""
+              ? message
+              : m(
+                  write.action === "update-branch"
+                    ? msg(
+                        "The host refused the rebase. A rebase stops at the first commit that does not apply cleanly.",
+                      )
+                    : write.action === "disable-auto-merge"
+                      ? msg("The host refused to cancel auto-merge. Refresh and try again.")
+                      : msg(
+                          "The host refused the merge. Check that you have write access, that the checks it requires have passed, and that the branch is not conflicting.",
+                        ),
+                );
+          const id = stackToastId($.props.reference);
+          return step.send(
+            Toast.Owner,
+            write.action === "disable-auto-merge"
+              ? Toast.add({ id, variant: "error", title, description })
+              : Toast.update(id, { variant: "error", title, description }),
+          );
+        }
+        return $.evolve({
           pending: null,
           armed: null,
           // A title the host refused comes back into the editor, as apps/web keeps the draft.
@@ -365,7 +451,8 @@ export const PullRequestDetailPanel = Html.component({
             messagesFor($.reads.i18n.locale),
           ),
           notice: null,
-        }),
+        });
+      },
       SucceededLoadLabelCandidates: ($, { candidates }) =>
         $.evolve({ labelCandidates: candidates, pickerError: null }),
       SucceededLoadReviewerCandidates: ($, { candidates }) =>
@@ -525,6 +612,7 @@ export const PullRequestDetailPanel = Html.component({
         $.model.pending !== null ? $ : $.evolve({ stackConfirm: action, stackOpen: false }),
       CancelledStackAction: ($) => $.evolve({ stackConfirm: null }),
       ConfirmedStackAction: ($) => {
+        const m = messagesFor($.reads.i18n.locale);
         const loaded = loadedOf($.queries);
         const action = $.model.stackConfirm;
         if (loaded === null || loaded.stack === null || action === null || $.model.pending !== null)
@@ -537,22 +625,37 @@ export const PullRequestDetailPanel = Html.component({
           pending: `stack:${action}`,
           notice: null,
           writeError: null,
-        }).run(
-          WritePullRequest.make({
-            reference: $.props.reference,
-            write: PullRequestWrite.Action({
-              action,
-              mergeMethod: merging ? mergeMethodOf($.model.mergeMethod, methods) : null,
-              updateMethod: merging ? null : "rebase",
-              expectedHeadSha: action === "merge" ? (loaded.detail.headSha ?? null) : null,
-              stack: {
-                number: loaded.stack.number,
-                target: merging ? loaded.detail.number : plan.top,
-                heads: merging ? plan.mergeHeads : plan.rebaseHeads,
-              },
+        })
+          .run(
+            WritePullRequest.make({
+              reference: $.props.reference,
+              write: PullRequestWrite.Action({
+                action,
+                mergeMethod: merging ? mergeMethodOf($.model.mergeMethod, methods) : null,
+                updateMethod: merging ? null : "rebase",
+                expectedHeadSha: action === "merge" ? (loaded.detail.headSha ?? null) : null,
+                stack: {
+                  number: loaded.stack.number,
+                  target: merging ? loaded.detail.number : plan.top,
+                  heads: merging ? plan.mergeHeads : plan.rebaseHeads,
+                },
+              }),
             }),
-          }),
-        );
+          )
+          .send(
+            Toast.Owner,
+            Toast.add({
+              id: stackToastId($.props.reference),
+              variant: "loading",
+              title: m(
+                action === "merge"
+                  ? msg("Merging stack...")
+                  : action === "enable-auto-merge"
+                    ? msg("Enabling stack auto-merge...")
+                    : msg("Rebasing stack..."),
+              ),
+            }),
+          );
       },
       PressedCancelStackAutoMerge: ($) => {
         const loaded = loadedOf($.queries);
