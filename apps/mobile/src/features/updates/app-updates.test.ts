@@ -10,13 +10,6 @@ import {
   type AppUpdateEnvironment,
 } from "./app-updates";
 
-vi.mock("expo-updates", () => ({
-  isEnabled: true,
-  checkForUpdateAsync: vi.fn(),
-  fetchUpdateAsync: vi.fn(),
-  reloadAsync: vi.fn(),
-}));
-
 vi.mock("react-native", () => ({
   AppState: {
     currentState: "active",

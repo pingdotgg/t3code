@@ -2,10 +2,7 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import * as Application from "expo-application";
 import Constants from "expo-constants";
-import * as Updates from "expo-updates";
 import { useAtomValue } from "@effect/atom-react";
-import * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { T, useGT } from "gt-react-native";
 import { useState } from "react";
@@ -28,50 +25,21 @@ import { SettingsSection } from "../settings/components/SettingsSection";
 import { SettingsSwitchRow } from "../settings/components/SettingsSwitchRow";
 import {
   formatStartupCrashReport,
-  parseStartupCrashRecords,
   type StartupCrashRecord,
 } from "./crash-log-model";
-
-// expo-updates retains only seven days of logs.
-const LOG_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
 type CrashLogState =
   | { readonly status: "loading" }
   | { readonly status: "unavailable" }
   | { readonly status: "ready"; readonly records: ReadonlyArray<StartupCrashRecord> };
 
-class CrashLogReadError extends Schema.TaggedError<CrashLogReadError>()("CrashLogReadError", {
-  cause: Schema.Defect(),
-}) {
-  override get message(): string {
-    return "Could not read the expo-updates log.";
-  }
-}
-
-// Not kept alive: each visit to the screen re-reads the log.
-const crashLogAtom = Atom.make(
-  Effect.tryPromise({
-    try: () => Updates.readLogEntriesAsync(LOG_WINDOW_MS),
-    catch: (cause) => new CrashLogReadError({ cause }),
-  }).pipe(
-    Effect.map((entries): CrashLogState => ({
-      status: "ready",
-      records: parseStartupCrashRecords(entries),
-    })),
-    Effect.catch((error) =>
-      Effect.logWarning("[diagnostics] could not read the expo-updates log", error).pipe(
-        Effect.as<CrashLogState>({ status: "unavailable" }),
-      ),
-    ),
-  ),
-).pipe(Atom.withLabel("mobile:diagnostics-crash-log"));
-
 const UNAVAILABLE_CRASH_LOG_ATOM = Atom.make(
   AsyncResult.success<CrashLogState>({ status: "unavailable" }),
 );
 
 function useCrashLogState(): CrashLogState {
-  const result = useAtomValue(Updates.isEnabled ? crashLogAtom : UNAVAILABLE_CRASH_LOG_ATOM);
+  // OTA updates (expo-updates) are removed in mTalk, so startup OTA crash logs are unavailable.
+  const result = useAtomValue(UNAVAILABLE_CRASH_LOG_ATOM);
   return AsyncResult.isSuccess(result) ? result.value : { status: "loading" };
 }
 

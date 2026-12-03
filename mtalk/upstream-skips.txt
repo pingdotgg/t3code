@@ -1,0 +1,3 @@
+# Upstream commits intentionally skipped by mTalk.
+# Format: <40-char-sha> # reason
+# scripts/mtalk/sync-upstream.ts automatically reverts any commit listed here after merging upstream/main.

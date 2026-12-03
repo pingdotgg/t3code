@@ -1,7 +1,13 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import * as Updates from "expo-updates";
 // Metro namespace imports evaluate unrelated React Native getters, including unavailable native modules.
 import { AppState } from "react-native";
+
+const DISABLED_APP_UPDATE_CLIENT: AppUpdateClient = {
+  isEnabled: false,
+  checkForUpdateAsync: async () => ({ isAvailable: false, isRollBackToEmbedded: false }),
+  fetchUpdateAsync: async () => ({ isNew: false, isRollBackToEmbedded: false }),
+  reloadAsync: async () => {},
+};
 import { msg } from "gt-react-native";
 
 import {
@@ -113,7 +119,7 @@ export function registerHiddenUpdateTap(count: number): {
 }
 
 export async function runAppUpdateCheck(options: AppUpdateCheckOptions = {}): Promise<void> {
-  const client = options.client ?? Updates;
+  const client = options.client ?? DISABLED_APP_UPDATE_CLIENT;
   if (!isAppUpdateCheckAvailable(client)) return;
 
   if (appUpdateCheckInFlight) {
@@ -497,7 +503,7 @@ function shouldRecheckAppUpdateOnForeground(
  * from a long stay in the background.
  */
 export function installAppUpdateChecks(
-  client: AppUpdateClient = Updates,
+  client: AppUpdateClient = DISABLED_APP_UPDATE_CLIENT,
   deferral: AppUpdateDeferral = appUpdateDeferral,
 ): () => void {
   if (!isAppUpdateCheckAvailable(client)) return () => undefined;
