@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { EventId, ProjectId, ThreadId } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -34,8 +35,8 @@ const layerProjectMetadata = ProjectEnrichmentService.layer.pipe(
   Layer.provideMerge(WorkspacePaths.layer),
 );
 const layerRestore = WorktreeRestore.layerThreadWorktreeRestore.pipe(
-  Layer.provide(RuntimeLayer.layerProjectService.pipe(Layer.provide(layerProjectMetadata))),
-  Layer.provide(
+  Layer.provideMerge(RuntimeLayer.layerProjectService.pipe(Layer.provide(layerProjectMetadata))),
+  Layer.provideMerge(
     TaskFolders.layer.pipe(
       Layer.provide(
         Layer.mergeAll(TaskFolderStore.layer, ProjectionStore.layer, LayoutCommandApprovals.layer),
@@ -377,14 +378,19 @@ it.effect(
     }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect.each(["restart", "setup marker write failure"] as const)(
-  "runs setup after a failed post-checkout hook without a submodule marker (%s)",
+it.effect.each([
+  "restart",
+  "restart without submodule marker",
+  "setup marker write failure",
+  "cancel during setup marker write",
+] as const)(
+  "runs setup after a failed post-checkout hook (%s)",
   (scenario) =>
     Effect.gen(function* () {
       const { fs, path, git, workspaceRoot, worktreePath, restore, thread } = yield* fixture;
       const hooks = path.join(workspaceRoot, ".git", "hooks");
       const hook = path.join(hooks, "post-checkout");
-      yield* git(workspaceRoot, ["branch", thread.branch]);
+      if (scenario !== "restart") yield* git(workspaceRoot, ["branch", thread.branch]);
       yield* fs.makeDirectory(hooks, { recursive: true });
       yield* fs.writeFileString(hook, "#!/bin/sh\nexit 1\n");
       yield* fs.chmod(hook, 0o755);
@@ -394,13 +400,35 @@ it.effect.each(["restart", "setup marker write failure"] as const)(
         yield* fs.makeDirectory(stateDir, { recursive: true });
         yield* fs.writeFileString(setupDir, "block marker creation");
       }
-      const failed = yield* Effect.flip(restore.restore(thread));
-      assert.equal(failed._tag, "WorktreeRecreateError");
+      if (scenario === "cancel during setup marker write") {
+        const writing = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const recreate = yield* WorktreeRestore.makeRestoreMissingWorktree((checkout) =>
+          Deferred.succeed(writing, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.andThen(restore.markSetupPending(checkout)),
+          ),
+        );
+        const restoring = yield* recreate(thread).pipe(Effect.forkChild());
+        yield* Deferred.await(writing);
+        const cancelling = yield* Fiber.interrupt(restoring).pipe(
+          Effect.forkChild({ startImmediately: true }),
+        );
+        yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(cancelling);
+        const stopped = yield* Fiber.await(restoring);
+        assert.isTrue(stopped._tag === "Failure" && Cause.hasInterrupts(stopped.cause));
+      } else {
+        const failed = yield* Effect.flip(restore.restore(thread));
+        assert.equal(failed._tag, "WorktreeRecreateError");
+      }
       if (scenario === "setup marker write failure") yield* fs.remove(setupDir);
       assert.equal(yield* git(worktreePath, ["branch", "--show-current"]), thread.branch);
-      const admin = yield* git(worktreePath, ["rev-parse", "--absolute-git-dir"]);
-      // Simulate a failed Git admin directory write without relying on Unix permissions.
-      yield* fs.remove(path.join(admin, "t3-submodules-pending"));
+      if (scenario !== "restart") {
+        // Simulate a failed Git admin directory write without relying on Unix permissions.
+        const admin = yield* git(worktreePath, ["rev-parse", "--absolute-git-dir"]);
+        yield* fs.remove(path.join(admin, "t3-submodules-pending"));
+      }
 
       const notes = path.join(worktreePath, "notes.md");
       yield* fs.writeFileString(notes, "kept in the original checkout");
@@ -410,15 +438,18 @@ it.effect.each(["restart", "setup marker write failure"] as const)(
         assert.equal(yield* fs.readFileString(notes), "kept in the original checkout");
         assert.equal((yield* service.pendingSetup(thread))?.worktreePath, worktreePath);
         const setupFile = path.join(worktreePath, "setup-ready");
+        const setup = fs.writeFileString(setupFile, "ready");
         yield* service.runSetupOnce(
           worktreePath,
-          fs.writeFileString(setupFile, "ready").pipe(Effect.andThen(service.setupDone(worktreePath))),
+          setup.pipe(Effect.andThen(service.setupDone(worktreePath))),
           { recreated: false },
         );
         assert.equal(yield* fs.readFileString(setupFile), "ready");
         yield* service.restore(thread);
         assert.isUndefined(yield* service.pendingSetup(thread));
       });
-      yield* scenario === "restart" ? retry.pipe(Effect.provide(Layer.fresh(layerRestore))) : retry;
+      yield* scenario === "setup marker write failure"
+        ? retry
+        : retry.pipe(Effect.provide(Layer.fresh(layerRestore)));
     }).pipe(Effect.provide(layerTest)),
 );

@@ -353,13 +353,14 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
         Effect.andThen(
           recreateMissingWorktree({ cwd: project.workspaceRoot, worktreePath, branch }),
         ),
-        // A failed post-checkout hook can leave a usable checkout before setup runs.
+        // A failed hook can leave a usable checkout. Record its pending setup even if the turn stops.
         Effect.tapError(() =>
           fileSystem.exists(path.join(worktreePath, ".git")).pipe(
             Effect.orElseSucceed(() => false),
             Effect.flatMap((checkedOut) =>
               checkedOut ? markSetupPending(worktreePath) : Effect.void,
             ),
+            Effect.uninterruptible,
           ),
         ),
         Effect.mapError((cause) =>
