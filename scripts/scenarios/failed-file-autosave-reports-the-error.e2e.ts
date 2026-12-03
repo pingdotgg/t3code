@@ -64,11 +64,7 @@ test(
         .waitFor({ state: "attached" });
 
       try {
-        await expect(
-          screen
-            .getByText(/(?:Could not|Failed to) (?:save|write)|(?:Permission|Access) denied/i)
-            .first(),
-        ).toBeVisible();
+        await expect(screen.getByText("Could not save file", { exact: true })).toBeVisible();
       } finally {
         await app.screenshot("editor-after-failed-autosave");
       }

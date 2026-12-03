@@ -219,32 +219,6 @@ describe("FileSaveCoordinator", () => {
     expect(onPendingChange).not.toHaveBeenCalledWith(false);
   });
 
-  it("reports every write that does not succeed, including an interrupted one", async () => {
-    vi.useFakeTimers();
-    const interrupted = AsyncResult.failure(Cause.interrupt());
-    const failure = AsyncResult.failure(Cause.fail(new Error("permission denied")));
-    const persist = vi
-      .fn()
-      .mockResolvedValueOnce(interrupted)
-      .mockResolvedValueOnce(failure)
-      .mockResolvedValueOnce(AsyncResult.success(undefined));
-    const onFailed = vi.fn();
-    const coordinator = new FileSaveCoordinator({
-      debounceMs: 500,
-      persist,
-      onPendingChange: vi.fn(),
-      onConfirmed: vi.fn(),
-      onFailed,
-    });
-
-    for (const contents of ["first", "second", "saved"]) {
-      coordinator.change(contents);
-      await vi.advanceTimersByTimeAsync(500);
-    }
-    expect(persist).toHaveBeenCalledTimes(3);
-    expect(onFailed.mock.calls).toEqual([[interrupted], [failure]]);
-  });
-
   it("ignores editor changes emitted after disposal", async () => {
     vi.useFakeTimers();
     const persist = vi

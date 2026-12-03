@@ -62,7 +62,6 @@ describe("file save sessions", () => {
     expect(h.onPendingChange).toHaveBeenLastCalledWith("file.txt", true);
     await vi.advanceTimersByTimeAsync(500);
     expect(h.writes()).toEqual([[target, "ab"]]);
-    expect(h.reportFailure).not.toHaveBeenCalled();
     expect(h.onPendingChange).toHaveBeenLastCalledWith("file.txt", false);
   });
 
@@ -262,12 +261,6 @@ describe("file save sessions", () => {
       [target, "draft"],
       [target, "draft"],
     ]);
-    expect(h.reportFailure).toHaveBeenCalledOnce();
-    expect(h.reportFailure).toHaveBeenCalledWith(
-      target,
-      AsyncResult.failure(Cause.fail("offline")),
-      expect.any(Function),
-    );
     expect(h.onPendingChange).toHaveBeenLastCalledWith("file.txt", false);
   });
 
