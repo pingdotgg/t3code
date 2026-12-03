@@ -10791,17 +10791,35 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             yield* Ref.set(snapshot, emptySnapshotState());
             yield* reportStartupPhase("launch");
             yield* reportStartupPhase("resume");
-            const activated = yield* startAcpRuntime(threadId, resumeSessionId).pipe(
-              Effect.onError(() =>
-                Effect.andThen(
-                  reportStartupPhase(undefined),
-                  previousSnapshot === undefined
-                    ? Effect.void
-                    : Ref.set(snapshot, previousSnapshot),
-                ),
-              ),
+            const activated = yield* Effect.uninterruptibleMask((restore) =>
+              Effect.gen(function* () {
+                // Fence off the old runtime and clear the marker before spawning so a
+                // termination of the new runtime during startup or drain stays recorded.
+                yield* runtimeCallbackPermit.withPermit(
+                  Effect.andThen(
+                    advanceRuntimeCallbackGeneration,
+                    Ref.set(runtimeRestartRequired, false),
+                  ),
+                );
+                return yield* restore(
+                  startAcpRuntime(threadId, resumeSessionId).pipe(
+                    Effect.tap(() => runtime.drainEvents),
+                  ),
+                ).pipe(
+                  Effect.onExit((exit) =>
+                    Exit.isSuccess(exit)
+                      ? Effect.void
+                      : Effect.gen(function* () {
+                          yield* Ref.set(runtimeRestartRequired, true);
+                          if (previousSnapshot !== undefined) {
+                            yield* Ref.set(snapshot, previousSnapshot);
+                          }
+                          yield* reportStartupPhase(undefined);
+                        }),
+                  ),
+                );
+              }),
             );
-            yield* runtime.drainEvents;
             if (
               previousSnapshot !== undefined &&
               activated.sessionId === resumeSessionId &&
@@ -10809,7 +10827,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             ) {
               yield* Ref.set(snapshot, previousSnapshot);
             }
-            yield* Ref.set(runtimeRestartRequired, false);
             yield* reportStartupPhase(undefined);
             yield* Ref.set(activeSessionId, activated.sessionId);
             yield* Ref.set(loadingSessionId, null);
@@ -10827,10 +10844,25 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             return { restarted: true as const, activated };
           }
           yield* reportStartupPhase("launch");
-          yield* restartAcpRuntime(threadId).pipe(
-            Effect.onError(() => reportStartupPhase(undefined)),
+          yield* Effect.uninterruptibleMask((restore) =>
+            Effect.gen(function* () {
+              yield* runtimeCallbackPermit.withPermit(
+                Effect.andThen(
+                  advanceRuntimeCallbackGeneration,
+                  Ref.set(runtimeRestartRequired, false),
+                ),
+              );
+              yield* restore(restartAcpRuntime(threadId)).pipe(
+                Effect.onExit((exit) =>
+                  Exit.isSuccess(exit)
+                    ? Effect.void
+                    : Ref.set(runtimeRestartRequired, true).pipe(
+                        Effect.andThen(reportStartupPhase(undefined)),
+                      ),
+                ),
+              );
+            }),
           );
-          yield* Ref.set(runtimeRestartRequired, false);
           yield* Ref.set(activeSessionId, null);
           yield* Ref.set(activeSessionSetup, null);
           yield* resetPublishedCatalogKey;

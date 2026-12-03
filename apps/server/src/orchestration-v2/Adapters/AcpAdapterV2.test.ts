@@ -14356,6 +14356,108 @@ describe("AcpAdapterV2", () => {
         );
       }).pipe(Effect.provide(layerTest)),
   );
+
+  it.effect(
+    "preserves runtimeRestartRequired when a replacement runtime terminates during restart drain",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const selfInvocation = yield* resolveSelfInvocation();
+        const mockAgentPath = yield* bundledMockAgentPath;
+        const instanceId = ProviderInstanceId.make("acp-test-restart-drain-termination");
+        const threadId = ThreadId.make("thread-acp-restart-drain-termination");
+        const promptRuntimes: Array<number> = [];
+        const onTerminations = new Map<number, AcpAdapterV2RuntimeInput["onTermination"]>();
+        let nextRuntime = 0;
+        const baseMakeRuntime = makeMockRuntime({
+          childProcessSpawner,
+          mockAgentPath,
+          wrapRuntime: (runtime, runtimeOrdinal) => ({
+            ...runtime,
+            drainEvents:
+              runtimeOrdinal === 2
+                ? runtime.drainEvents.pipe(
+                    Effect.andThen(
+                      onTerminations.get(2)?.(
+                        new EffectAcpErrors.AcpTransportError({
+                          detail: "replacement runtime exited during drain",
+                          cause: new Error("exited"),
+                        }),
+                      ) ?? Effect.void,
+                    ),
+                  )
+                : runtime.drainEvents,
+            prompt: (_payload, promptOptions) =>
+              Effect.gen(function* () {
+                promptRuntimes.push(runtimeOrdinal);
+                if (promptOptions?.dispatched !== undefined) {
+                  yield* Deferred.succeed(promptOptions.dispatched, undefined);
+                }
+                return { stopReason: "end_turn" as const };
+              }),
+          }),
+        });
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          selfInvocation,
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            maxRuntimeAgeBeforeTurn: "45 minutes",
+            makeRuntime: (runtimeInput) =>
+              Effect.sync(() => {
+                nextRuntime += 1;
+                onTerminations.set(nextRuntime, runtimeInput.onTermination);
+              }).pipe(Effect.andThen(baseMakeRuntime(runtimeInput))),
+          },
+        });
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const session = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-acp-drain-termination"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThread = yield* session.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const runTurn = (ordinal: number) =>
+          Effect.gen(function* () {
+            yield* session.startTurn(
+              makeTurnInput({
+                threadId,
+                providerThread,
+                instanceId,
+                runtimePolicy,
+                now: yield* DateTime.now,
+                ordinal,
+              }),
+            );
+            const events = Array.from(
+              yield* session.events.pipe(
+                Stream.takeUntil((event) => event.type === "turn.terminal"),
+                Stream.runCollect,
+              ),
+            );
+            const terminal = events.at(-1);
+            assert.equal(terminal?.type === "turn.terminal" ? terminal.status : null, "completed");
+          });
+
+        yield* runTurn(1);
+        yield* TestClock.adjust("50 minutes");
+        // Runtime 2 terminates during drainEvents; Turn 3 must not reuse it.
+        yield* runTurn(2);
+        yield* runTurn(3);
+        assert.deepEqual(promptRuntimes, [1, 2, 3]);
+      }).pipe(Effect.provide(layerTest)),
+  );
 });
 
 describe("acpPostSettleContinuationOfferEvidence", () => {
