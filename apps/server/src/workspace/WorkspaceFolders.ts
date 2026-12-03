@@ -627,16 +627,13 @@ const make = Effect.gen(function* () {
                   .execute({
                     operation: "WorkspaceFolders.list.hasCommits",
                     cwd: folder.path,
-                    // Any ref, not only HEAD: an unborn HEAD still starts from a base it has.
-                    args: ["rev-list", "-n", "1", "--all"],
+                    args: ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
                     allowNonZeroExit: true,
                   })
                   .pipe(
-                    // A broken repository exits non-zero; only a readable, empty one has none.
+                    // With `--quiet`, an unresolved HEAD exits 1; a broken repository exits 128.
                     Effect.map((result) =>
-                      result.exitCode === 0 && result.stdout.trim() === ""
-                        ? { ...folder, hasCommits: false }
-                        : folder,
+                      result.exitCode === 1 ? { ...folder, hasCommits: false } : folder,
                     ),
                     // Unknown: leave it to the worktree plan, which checks again.
                     Effect.orElseSucceed(() => folder),

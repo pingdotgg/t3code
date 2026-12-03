@@ -1052,17 +1052,12 @@ it.live("selects every tracked repository up to eight and none beyond", () =>
       yield* run(unborn, "init", "-b", "main");
       state.trackedFolders = tracked(...folders.slice(0, 8), unborn, plain);
       assert.lengthOf((yield* taskFolders.plan({ projectId }))!.repositories, 8);
-      // One on an unborn branch that has the base does, as the clients' checklist lists it.
+      // Nor does one on an unborn branch, which still comes along when it has the base.
       yield* run(folders[8]!, "switch", "--orphan", "new-history");
-      state.trackedFolders = tracked(...folders.slice(1), plain);
-      assert.lengthOf(
-        (yield* taskFolders.plan({ projectId, baseBranch: "refs/heads/main" }))!.repositories,
-        8,
-      );
       state.trackedFolders = tracked(...folders, plain);
       assert.lengthOf(
         (yield* taskFolders.plan({ projectId, baseBranch: "refs/heads/main" }))!.repositories,
-        0,
+        9,
       );
       yield* run(folders[8]!, "switch", "main");
 

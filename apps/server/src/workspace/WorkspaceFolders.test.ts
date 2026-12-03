@@ -498,14 +498,16 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
         path: path.join(workspaceRoot, "scratch"),
         discovered: true,
       };
+      // Commits on another branch give a worktree no start when no base names that branch.
+      const orphan = { name: "orphan", path: path.join(workspaceRoot, "orphan"), discovered: true };
 
       yield* Effect.gen(function* () {
         yield* gitRepository(api.path);
         yield* gitRepository(scratch.path, true);
-        // An unborn branch still counts the commits its other branches have.
+        yield* gitRepository(orphan.path);
         yield* (yield* GitVcsDriver.GitVcsDriver).execute({
           operation: "workspace-folders-test",
-          cwd: api.path,
+          cwd: orphan.path,
           args: ["switch", "--orphan", "new-history"],
         });
         const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
@@ -513,6 +515,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
           folders: [
             { ...api, state: "git" },
             { ...broken, state: "git" },
+            { ...orphan, state: "git", hasCommits: false },
             { ...scratch, state: "git", hasCommits: false },
           ],
         });

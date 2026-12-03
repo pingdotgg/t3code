@@ -663,23 +663,31 @@ const make = Effect.gen(function* () {
       tracked.map((folder) => folder.path),
     );
     const reachable = tracked.filter((folder) => !unreachable.includes(folder.path));
-    // An unborn `HEAD` still starts from the base or default branch when the repository has one;
-    // a repository with neither has nothing to branch from, so it is left out.
-    const withStart = (folders: ReadonlyArray<ProjectTrackedFolder>) =>
-      Effect.filter(
+    // Whether `HEAD` has a commit, as clients see it, and whether the worktree has a start at all:
+    // an unborn `HEAD` still starts from the base or default branch when the repository has one.
+    const startability = (folders: ReadonlyArray<ProjectTrackedFolder>) =>
+      Effect.forEach(
         folders,
         (folder) =>
           Effect.gen(function* () {
-            if (yield* git.hasCommit({ cwd: folder.path, refName: "HEAD" })) return true;
-            return (yield* localStart(folder.path, input.baseBranch)) !== "HEAD";
-          }).pipe(Effect.orElseSucceed(() => true)),
+            const born = yield* git.hasCommit({ cwd: folder.path, refName: "HEAD" });
+            const startable = born || (yield* localStart(folder.path, input.baseBranch)) !== "HEAD";
+            return { folder, born, startable };
+          }).pipe(Effect.orElseSucceed(() => ({ folder, born: true, startable: true }))),
         { concurrency: REPOSITORY_CONCURRENCY },
+      );
+    const withCommits = (folders: ReadonlyArray<ProjectTrackedFolder>) =>
+      startability(folders).pipe(
+        Effect.map((all) => all.filter((entry) => entry.startable).map((entry) => entry.folder)),
       );
     let repositories: ReadonlyArray<ProjectTrackedFolder>;
     if (input.repositories === undefined) {
-      // The clients' checklist lists at least these, so taking all of them is never above its count.
-      const eligible = yield* withStart(reachable);
-      repositories = eligible.length <= TASK_FOLDER_DEFAULT_REPOSITORIES_MAX ? eligible : [];
+      // Counted after the unborn ones go, as the clients' checklist counts them.
+      const all = yield* startability(reachable);
+      repositories =
+        all.filter((entry) => entry.born).length <= TASK_FOLDER_DEFAULT_REPOSITORIES_MAX
+          ? all.filter((entry) => entry.startable).map((entry) => entry.folder)
+          : [];
     } else {
       const selected = new Map<string, ProjectTrackedFolder>();
       for (const requested of input.repositories) {
@@ -704,7 +712,7 @@ const make = Effect.gen(function* () {
         }
         selected.set(folder.path, folder);
       }
-      repositories = yield* withStart([...selected.values()]);
+      repositories = yield* withCommits([...selected.values()]);
     }
     return {
       projectId: project.projectId,
