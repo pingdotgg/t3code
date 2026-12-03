@@ -209,9 +209,10 @@ const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
 // Marks, joiners, presentation selectors and skin tones draw on the character before them.
 const ATTACHED = /^[\p{Mark}\p{Emoji_Modifier}\u200d]/u;
 
-const isSimpleGrapheme = (code: number) => code < 0x80 || (code >= 0x4e00 && code <= 0x9fff);
+// ASCII, the Katakana block, and basic Han break between one another, except for CRLF.
+const isSimpleGrapheme = (code: number) =>
+  code < 0x80 || (code >= 0x30a0 && code <= 0x30ff) || (code >= 0x4e00 && code <= 0x9fff);
 
-// ASCII and basic Han ideographs break between one another, except for CRLF.
 function hasSimpleGraphemesAround(text: string, index: number): boolean {
   return isSimpleGrapheme(text.charCodeAt(index - 1)) && isSimpleGrapheme(text.charCodeAt(index));
 }
