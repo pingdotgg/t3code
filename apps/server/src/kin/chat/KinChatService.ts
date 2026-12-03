@@ -2244,6 +2244,7 @@ const make = Effect.gen(function* () {
       widgetId: widget.widgetId,
       revision: request.revision,
       actionId: request.actionId,
+      text: settled.said,
       handled: true,
       ask: true,
     }).pipe(Effect.mapError(() => invalidState));

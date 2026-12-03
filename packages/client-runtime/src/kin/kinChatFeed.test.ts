@@ -383,6 +383,7 @@ describe("rows", () => {
             text: 'Tapped "Confirm" on statement st_1. Recorded 1 payment on invoices.',
           }),
         ),
+        tap("ask", JSON.stringify({ actionId: "submit", ask: true, text: "Monday" })),
         tap("ship", JSON.stringify({ text: 'Chose "Ship it" on "Ship?"' })),
         tap(
           "reminder",
