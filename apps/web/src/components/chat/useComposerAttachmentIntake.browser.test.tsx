@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import {
   EnvironmentId,
   ProjectId,
@@ -9,8 +9,12 @@ import {
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { makeThreadRequestsResolvedAnnouncer } from "@t3tools/client-runtime/state/thread-requests";
 import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
 import { AsyncResult } from "effect/reactivity";
 
+import { resetConfirmDialogForTests } from "~/confirmDialog";
+import { imageContextReference } from "~/lib/composerContextRecords";
+import { formatInlineContextReference } from "~/lib/composerContextReferences";
 import { act, render } from "../../../test/render";
 import {
   type ComposerImageAttachment,
@@ -22,6 +26,8 @@ import {
 import { showThreadUndoNotice } from "../../hooks/showThreadUndoNotice";
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
 import { questionAttachmentDraftId } from "../../questionAttachments";
+import { type ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
+import { ConfirmDialogHost } from "../ConfirmDialogHost";
 import { readComposerImageBytes } from "./composerAttachmentFiles";
 import {
   getPreparingComposerImages,
@@ -398,3 +404,87 @@ it.each(["thread", "session"] as const)(
     expect(restored?.images).toEqual([]);
   },
 );
+
+it("returns focus to the composer editor after confirming removal of a referenced image", async () => {
+  resetConfirmDialogForTests();
+  const target = DraftId.make("intake-confirmed-remove-focus");
+  const file = pastedImage();
+  const initialImage: ComposerImageAttachment = {
+    type: "image",
+    id: "img-1",
+    name: "pic1.png",
+    mimeType: "image/png",
+    sizeBytes: file.size,
+    previewUrl: "blob:pic1",
+    file,
+  };
+  const promptRef = {
+    current: `Compare ${formatInlineContextReference(imageContextReference(initialImage))}`,
+  };
+  const composerImagesRef = { current: [initialImage] as ComposerImageAttachment[] };
+  const composerEditorRef: { current: ComposerPromptEditorHandle | null } = { current: null };
+
+  function RemovalHarness() {
+    const [images, setImages] = useState<ComposerImageAttachment[]>([initialImage]);
+    const intake = useComposerAttachmentIntake({
+      activeThreadId: ThreadId.make("thread"),
+      activePendingProgress: null,
+      activePendingIsResponding: false,
+      pendingUserInputs: [],
+      supportsQuestionAttachments: false,
+      isLiteralPendingAnswer: false,
+      projectSelectionRequired: false,
+      questionAttachmentTarget: null,
+      attachmentTargetKey: target,
+      fileStagingLimit: null,
+      promptRef,
+      composerImagesRef,
+      composerFilesRef: { current: [] },
+      composerEditorRef,
+      isRevertingCheckpointRef: { current: false },
+      setThreadError: () => {},
+      countReservedAttachments: () => images.length,
+      addComposerImage: () => [],
+      addComposerImagesToDraft: () => [],
+      addComposerFilesToDraft: () => ({ addedIds: [], committedIds: [] }),
+      removeComposerImageFromDraft: (id) => {
+        composerImagesRef.current = composerImagesRef.current.filter((image) => image.id !== id);
+        setImages(composerImagesRef.current);
+      },
+      insertAttachmentReferences: () => false,
+    });
+    return (
+      <>
+        {images.map((image) => (
+          <button key={image.id} type="button" onClick={() => intake.removeComposerImage(image.id)}>
+            Remove {image.name}
+          </button>
+        ))}
+        <div
+          role="textbox"
+          aria-label="Composer"
+          tabIndex={0}
+          ref={(element) => {
+            composerEditorRef.current = element
+              ? ({ focus: () => element.focus() } as unknown as ComposerPromptEditorHandle)
+              : null;
+          }}
+        />
+      </>
+    );
+  }
+
+  await using screen = await render(
+    <>
+      <RemovalHarness />
+      <ConfirmDialogHost />
+    </>,
+  );
+
+  await act(() => screen.getByRole("button", { name: "Remove pic1.png" }).element().focus());
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByRole("button", { name: "Cancel", exact: true })).toHaveFocus();
+  await userEvent.keyboard("{Tab}{Enter}");
+  await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("textbox", { name: "Composer" })).toHaveFocus();
+});

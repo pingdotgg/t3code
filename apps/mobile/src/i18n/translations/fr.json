@@ -5983,6 +5983,7 @@
   "8f4c4946ba647529": ["Échec de l’envoi de « ", ["name"], " » (", ["status"], ")."],
   "6d25f6996ff2f18f": ["Échec de l’envoi de « ", ["name"], " »."],
   "35325225704f953e": "Réessayez ou supprimez la pièce jointe en échec",
+  "730db67b8fa5c1ac": [["label"], " · indisponible"],
   "79da500ca91c35a5": [
     "Retirez des éléments de contexte pour n’en garder que ",
     ["max"],
