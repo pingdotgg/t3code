@@ -568,7 +568,8 @@ export const make = Effect.gen(function* () {
               host: input.host,
               repository: input.repository,
               number: input.number,
-              error,
+              error: error._tag,
+              cause: error,
             }).pipe(
               Effect.as({
                 comments: [],
