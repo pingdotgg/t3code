@@ -39,6 +39,7 @@ import {
   GitBranch,
   History,
   Copy,
+  Download,
   PanelBottom,
   PanelRight,
   Pin,
@@ -133,6 +134,8 @@ import {
   worktreeChoicesStore,
 } from "./newThread/newThreadWorktree.ts";
 import { WorktreeRepositoriesControl } from "./newThread/WorktreeRepositoriesControl.ts";
+import { CollapseContextStripLabels } from "./newThread/contextStripLabels.ts";
+import { DraftNotice } from "./newThread/DraftNotice.ts";
 import {
   type AddProjectTarget,
   AddProjectToMachineDialog,
@@ -394,6 +397,17 @@ export const NewThreadModel = Schema.Struct({
   heldSend: Schema.NullOr(Schema.Struct({ submission: Submission, moving: Schema.Boolean })),
   /** "Add to another machine" is open, on the machine picked in the submenu if any. */
   addToMachine: Schema.NullOr(Schema.Struct({ targetEnvironmentId: Schema.NullOr(EnvironmentId) })),
+  /**
+   * apps/web's useProjectFileCopy: the ignored files still owed to a cloned project, which hold
+   * sends while copying, and a failed copy's banner until dismissed.
+   */
+  fileCopy: Schema.NullOr(
+    Schema.Struct({
+      project: ScopedProjectRef,
+      failures: Schema.NullOr(Schema.Array(Schema.String)),
+      targetLabel: Schema.String,
+    }),
+  ),
 });
 export type NewThreadModel = typeof NewThreadModel.Type;
 
@@ -425,6 +439,8 @@ export const NewThreadMessage = UiSchema.TaggedEnum({
   LoadedRefs: { cwd: Schema.String, refs: Schema.Array(ComposerApi.DraftRef) },
   SubmittedComposerPrompt: Submission.fields,
   PickedAutoEnvironment: {},
+  /** The draft's saved composer holds attachments, which stay on the machine they're on. */
+  ReadAutoEnvironmentAttachments: { attached: Schema.Boolean },
   /** The interval at which an unbalanced draft checks the machines again (apps/web's freshness). */
   ElapsedMachineCheckInterval: {},
   FocusedWindow: {},
@@ -444,7 +460,12 @@ export const NewThreadMessage = UiSchema.TaggedEnum({
     subdirectory: Schema.String,
     reads: Schema.Array(CopiedFileRead),
   },
-  CopiedProjectFiles: { failures: Schema.Array(Schema.String), targetLabel: Schema.String },
+  CopiedProjectFiles: {
+    project: ScopedProjectRef,
+    failures: Schema.Array(Schema.String),
+    targetLabel: Schema.String,
+  },
+  DismissedFileCopyFailure: {},
   SucceededLaunchThread: { threadId: ThreadId, background: Schema.Boolean },
   FailedLaunchThread: { message: Schema.String },
   MintedDraft: { draftId: DraftId },
@@ -522,6 +543,27 @@ export class LaunchThreads extends Command.Service<LaunchThreads>()("t3/NewThrea
           }),
         );
     }),
+  );
+}
+
+/**
+ * apps/web's composerHasAttachments for "Auto balance": the draft's saved composer, which the
+ * composer writes once typing pauses. Files still uploading count too.
+ */
+export class ReadDraftAttachments extends Command.Service<ReadDraftAttachments>()(
+  "t3/NewThreadReadDraftAttachments",
+  { args: { draftKey: Schema.String }, success: NewThreadMessage },
+) {
+  static readonly layer = this.toLayer(
+    Effect.succeed(({ draftKey }) =>
+      Effect.sync(() => {
+        const draft = ComposerApi.readStoredDraft(draftKey);
+        return NewThreadMessage.ReadAutoEnvironmentAttachments({
+          attached:
+            draft !== null && (draft.attachments.length > 0 || (draft.files ?? []).length > 0),
+        });
+      }),
+    ),
   );
 }
 
@@ -890,7 +932,7 @@ export class CopyProjectFiles extends Command.Service<CopyProjectFiles>()(
                 Effect.orElseSucceed(() => false),
               );
             if (!finished)
-              return NewThreadMessage.CopiedProjectFiles({ failures: [], targetLabel });
+              return NewThreadMessage.CopiedProjectFiles({ project, failures: [], targetLabel });
             const files = yield* FilesApi;
             const failures = yield* Effect.forEach(reads, (read) =>
               read.contents === null
@@ -910,7 +952,11 @@ export class CopyProjectFiles extends Command.Service<CopyProjectFiles>()(
                       ),
                     ),
             );
-            return NewThreadMessage.CopiedProjectFiles({ failures: failures.flat(), targetLabel });
+            return NewThreadMessage.CopiedProjectFiles({
+              project,
+              failures: failures.flat(),
+              targetLabel,
+            });
           }),
         );
     }),
@@ -1539,8 +1585,8 @@ const retargetAuto = (model: NewThreadModel, option: EnvironmentOption) => ({
   machineCheck: "done" as const,
 });
 
-/** apps/web's loadBalancingSendWarning, without its attached-threads case. */
-const loadBalancingSendWarning = (m: Messages, pending: boolean) =>
+/** apps/web's loadBalancingSendWarning; `unreadableThreads` is its attached-threads case. */
+const loadBalancingSendWarning = (m: Messages, pending: boolean, unreadableThreads = false) =>
   pending
     ? {
         title: m(msg("Checking machine resources")),
@@ -1550,12 +1596,29 @@ const loadBalancingSendWarning = (m: Messages, pending: boolean) =>
       }
     : {
         title: m(msg("Choose a machine to continue")),
-        description: m(
-          msg(
-            "No eligible machine has available resources. Choose a machine in the composer to override.",
-          ),
-        ),
+        description: unreadableThreads
+          ? m(
+              msg(
+                "No machine can read every attached thread. Choose a machine in the composer or remove the threads.",
+              ),
+            )
+          : m(
+              msg(
+                "No eligible machine has available resources. Choose a machine in the composer to override.",
+              ),
+            ),
       };
+
+/** The machines the prompt's attached threads live on; a thread without one is on the draft's. */
+const mentionedEnvironments = (model: NewThreadModel, mentions: ReadonlyArray<ThreadMention>) =>
+  mentions.map((mention) => mention.environmentId ?? model.selectedEnvironmentId);
+
+/** apps/web's candidate filter: a machine can read every attached thread only if they're on it. */
+const readsEveryThread = (environmentId: EnvironmentId, threads: ReadonlyArray<EnvironmentId>) =>
+  threads.every((thread) => thread === environmentId);
+
+const sameProject = (a: ScopedProjectRef, b: ScopedProjectRef) =>
+  a.environmentId === b.environmentId && a.projectId === b.projectId;
 
 /**
  * apps/web's useAddProjectTargets: connected machines that don't have the project yet and that
@@ -1967,6 +2030,7 @@ export const NewThreadViewNoDeps = Html.component({
       machineCheck: "checking",
       heldSend: null,
       addToMachine: null,
+      fileCopy: null,
     });
     if (draftId === null && $.props.draftRouting === true) {
       return step.run(MintDraft.make({ session }));
@@ -2001,12 +2065,44 @@ export const NewThreadViewNoDeps = Html.component({
     },
     SelectedProject: ($, { project }) =>
       $.evolve({ ...retarget($.model, project), loadBalancedEnvironmentId: null }),
-    // apps/web's onAutoEnvironment: load balancing picks again, from a fresh check.
+    // apps/web's onAutoEnvironment, once the draft's attachments are read.
     PickedAutoEnvironment: ($) => {
       const facts = environmentFactsOf($.queries);
       const balancing = loadBalancingOf($.queries);
-      if (!offersAutoBalance($.model, $.props, facts, balancing) || $.model.heldSend !== null) {
+      const draftId = $.model.draftId;
+      if (
+        draftId === null ||
+        !offersAutoBalance($.model, $.props, facts, balancing) ||
+        $.model.heldSend !== null
+      ) {
         return $.evolve({ picker: "none" });
+      }
+      return $.evolve({ picker: "none" }).run(
+        ReadDraftAttachments.make({ draftKey: draftComposerKey(draftId) }),
+      );
+    },
+    // Load balancing picks again, from a fresh check. Attachments stay on their machine.
+    ReadAutoEnvironmentAttachments: ($, { attached }) => {
+      const facts = environmentFactsOf($.queries);
+      const balancing = loadBalancingOf($.queries);
+      if (!offersAutoBalance($.model, $.props, facts, balancing) || $.model.heldSend !== null) {
+        return $.model;
+      }
+      if (attached) {
+        const m = messagesFor($.reads.i18n.locale);
+        return $.send(
+          Toast.Owner,
+          Toast.add({
+            id: "load-balancing-attachments",
+            variant: "warning",
+            title: m(msg("Keep attachments on this machine")),
+            description: m(
+              msg(
+                "Remove attachments before choosing automatic routing, then attach them on the selected machine.",
+              ),
+            ),
+          }),
+        );
       }
       const wasChecking =
         automaticEnvironmentOf($.model, $.props, facts, balancing) &&
@@ -2094,29 +2190,18 @@ export const NewThreadViewNoDeps = Html.component({
       });
       return reads.length === 0
         ? moved
-        : moved.run(CopyProjectFiles.make({ project, cwd, subdirectory, targetLabel, reads }));
+        : moved
+            .evolve({ fileCopy: { project, failures: null, targetLabel } })
+            .run(CopyProjectFiles.make({ project, cwd, subdirectory, targetLabel, reads }));
     },
-    CopiedProjectFiles: ($, { failures, targetLabel }) => {
-      if (failures.length === 0) return $.model;
-      const m = messagesFor($.reads.i18n.locale);
-      return $.send(
-        Toast.Owner,
-        Toast.add({
-          id: `copy-project-files:${targetLabel}`,
-          variant: "error",
-          title: m(
-            msg`Could not copy ${plural(
-              { count: failures.length },
-              {
-                one: part`${{ count: failures.length }} file`,
-                other: part`${{ count: failures.length }} files`,
-              },
-            )} to ${{ target: targetLabel }}`,
-          ),
-          description: failures.map((failure) => m(failure)).join("\n"),
-        }),
-      );
-    },
+    // apps/web keeps a failed copy on the cloned project's composer until it is dismissed.
+    CopiedProjectFiles: ($, { project, failures, targetLabel }) =>
+      $.model.fileCopy !== null && !sameProject($.model.fileCopy.project, project)
+        ? $.model
+        : $.evolve({
+            fileCopy: failures.length === 0 ? null : { project, failures, targetLabel },
+          }),
+    DismissedFileCopyFailure: ($) => $.evolve({ fileCopy: null }),
     SelectedComposerModel: ($, { provider, model }) =>
       $.evolve({ pickedModel: { provider, model }, extraModels: [] }).run(
         StickyModel.save({ provider, model }),
@@ -2306,25 +2391,43 @@ export const NewThreadViewNoDeps = Html.component({
       const submission = { text, attachments, modelOptions, threadMentions, background };
       const facts = environmentFactsOf($.queries);
       const balancing = loadBalancingOf($.queries);
-      if ($.model.heldSend === null && automaticEnvironmentOf($.model, $.props, facts, balancing)) {
-        // apps/web's needsLoadBalancing: no machine is picked yet, so nothing is sent.
-        if ($.model.loadBalancedEnvironmentId === null) {
-          const m = messagesFor($.reads.i18n.locale);
-          return $.evolve(promptHandedBack($.model, text, attachments)).send(
+      const unbalanced = $.model.loadBalancedEnvironmentId === null;
+      // apps/web's automaticEnvironment: attachments keep an unbalanced draft where it is.
+      if (
+        $.model.heldSend === null &&
+        automaticEnvironmentOf($.model, $.props, facts, balancing) &&
+        (attachments.length === 0 || !unbalanced)
+      ) {
+        const threads = mentionedEnvironments($.model, threadMentions);
+        const m = messagesFor($.reads.i18n.locale);
+        const handBack = (pending: boolean, unreadableThreads: boolean) =>
+          $.evolve(promptHandedBack($.model, text, attachments)).send(
             Toast.Owner,
             Toast.add({
               id: "load-balancing-send",
               variant: "warning",
-              ...loadBalancingSendWarning(m, $.model.machineCheck === "checking"),
+              ...loadBalancingSendWarning(m, pending, unreadableThreads),
             }),
           );
+        // apps/web's needsLoadBalancing: no machine is picked yet, so nothing is sent.
+        if (unbalanced) {
+          const machines = projectEnvironments($.props, projectOf($.model, $.props, facts), false);
+          return handBack(
+            $.model.machineCheck === "checking",
+            threads.length > 0 &&
+              !machines.some((env) => readsEveryThread(env.environmentId, threads)),
+          );
         }
-        // apps/web's refreshBeforeSend: the machines are checked again first. Attachments stay
-        // on the machine they were uploaded to.
+        // apps/web's refreshBeforeSend: the machines that can read every attached thread are
+        // checked again first. Attachments stay on the machine they were uploaded to.
         const args = machineCheckArgs($.model, $.props, facts, balancing, $.reads.now, true);
         if (args !== null && attachments.length === 0) {
+          const candidates = args.candidates.filter((candidate) =>
+            readsEveryThread(candidate.environmentId, threads),
+          );
+          if (candidates.length === 0) return handBack(false, threads.length > 0);
           return $.evolve({ heldSend: { submission, moving: false }, error: null }).run(
-            CheckMachines.make(args),
+            CheckMachines.make({ ...args, candidates }),
           );
         }
       }
@@ -2710,6 +2813,18 @@ export const NewThreadViewNoDeps = Html.component({
     // Reading and approving the worktree commands is part of the send, so it shows as sending.
     const launching =
       h.isRunning(LaunchThreads) || model.pendingLaunch !== null || model.heldSend !== null;
+    // apps/web's useProjectFileCopy, for the project the copy belongs to.
+    const fileCopy =
+      model.fileCopy !== null &&
+      project !== undefined &&
+      sameProject(model.fileCopy.project, projectRefOf(project))
+        ? model.fileCopy
+        : null;
+    const copyingFiles = fileCopy !== null && fileCopy.failures === null;
+    const fileCopyFailure =
+      fileCopy?.failures == null
+        ? null
+        : { failures: fileCopy.failures, targetLabel: fileCopy.targetLabel };
     const isRepo = isRepoOf(model);
     const repositories = repositoriesOf(h.queries.repositories);
     const workspaces = offersWorkspaceModes(
@@ -2964,15 +3079,17 @@ export const NewThreadViewNoDeps = Html.component({
       },
     });
 
-    // apps/web's ComposerContextLabel: a narrow strip keeps only its controls' icons.
+    // apps/web's ComposerContextLabel: once the labels stop fitting, the strip
+    // (`CollapseContextStripLabels`) keeps only its controls' icons.
     const stripLabel = (text: string) =>
       h.span
         .attr("data-composer-label", "")
-        .class("min-w-0 max-w-[240px] @max-sm/composer-surface:max-w-0")
+        .class("min-w-0 max-w-[240px] group-data-[compact]/composer-context:max-w-0")
         .children(
           h.span
+            .attr("data-composer-label-motion", "")
             .class(
-              "block w-full min-w-0 max-w-[240px] truncate transition-opacity duration-180 ease-drawer motion-reduce:transition-none @max-sm/composer-surface:opacity-0",
+              "block w-full min-w-0 max-w-[240px] truncate transition-opacity duration-180 ease-drawer motion-reduce:transition-none group-data-[compact]/composer-context:opacity-0",
             )
             .children(text),
         );
@@ -4013,7 +4130,9 @@ export const NewThreadViewNoDeps = Html.component({
                       modelFallback: modelFallbackOf(model, h.props, facts, h.reads.now),
                       ...(project ? { projectId: project.id } : {}),
                       ...(project
-                        ? {}
+                        ? copyingFiles
+                          ? { sendDisabledReason: msg("Copying files") }
+                          : {}
                         : {
                             sendDisabledReason: msg("Choose a project above to start a thread"),
                             placeholder: msg("Choose a project above to start a thread"),
@@ -4064,8 +4183,9 @@ export const NewThreadViewNoDeps = Html.component({
                       h.div
                         .attr("data-slot", "composer-context-strip")
                         .class(
-                          "surface-glass relative flex w-full items-center gap-1 overflow-x-clip px-2 pt-2 text-xs font-normal text-muted-foreground",
+                          "group/composer-context surface-glass relative flex w-full items-center gap-1 overflow-x-clip px-2 pt-2 text-xs font-normal text-muted-foreground",
                         )
+                        .onMount(CollapseContextStripLabels({}))
                         .children(
                           workspaces &&
                             h.div
@@ -4110,13 +4230,36 @@ export const NewThreadViewNoDeps = Html.component({
                     ),
                   // apps/web's composer banners: below the composer, out of flow so the composer never
                   // moves; short windows keep them in flow, using the space above.
-                  model.error &&
+                  (model.error || fileCopyFailure !== null) &&
                     h.div
                       .class(
                         "absolute inset-x-0 top-full flex flex-col gap-1 px-5 pt-4 [@media(max-height:34rem)]:static",
                       )
                       .children(
-                        Alert(h, { variant: "error", size: "sm" }).children(m(model.error)),
+                        model.error &&
+                          Alert(h, { variant: "error", size: "sm" }).children(m(model.error)),
+                        fileCopyFailure !== null &&
+                          DraftNotice(h, {
+                            id: "project-file-copy",
+                            variant: "error",
+                            icon: LucideIcon(h, Download, { size: 12 }),
+                            title: m(
+                              msg`Could not copy ${plural(
+                                { count: fileCopyFailure.failures.length },
+                                {
+                                  one: part`${{ count: fileCopyFailure.failures.length }} file`,
+                                  other: part`${{ count: fileCopyFailure.failures.length }} files`,
+                                },
+                              )} to ${{ target: fileCopyFailure.targetLabel }}`,
+                            ),
+                            description: fileCopyFailure.failures
+                              .map((failure) => m(failure))
+                              .join("\n"),
+                            dismiss: {
+                              label: m(msg("Dismiss warning")),
+                              message: NewThreadMessage.DismissedFileCopyFailure(),
+                            },
+                          }),
                       ),
                 ),
                 h.div
@@ -4143,8 +4286,9 @@ export const NewThreadViewNoDeps = Html.component({
               targets: addTargets,
               initialTargetId: model.addToMachine.targetEnvironmentId,
             },
+            // `Ready` only follows `waitUntilReady`, which a draft doesn't ask for.
             onEmit: (event) =>
-              event._tag === "Closed"
+              event._tag !== "StartedClone"
                 ? NewThreadMessage.ClosedAddToMachine()
                 : NewThreadMessage.StartedCloneToMachine({
                     project: event.project,
@@ -4246,6 +4390,7 @@ export const NewThreadView = Component.provide(NewThreadViewNoDeps, {
       CheckMachines.layer,
       CopyProjectFiles.layer,
       StartCloneToMachine.layer,
+      ReadDraftAttachments.layer,
     ),
   ),
 );

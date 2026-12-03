@@ -38,6 +38,7 @@ import {
   MintDraftThread,
   NewThreadMessage,
   NewThreadViewNoDeps,
+  ReadDraftAttachments,
   RefreshWorktreeRepositories,
   RememberWorktreeChoice,
 } from "./NewThreadView.ts";
@@ -856,22 +857,152 @@ describe("NewThreadView", () => {
           [s.model.addToMachine, s.model.selectedEnvironmentId, s.model.environmentSelection],
           [null, cloned.environmentId, "manual"],
         );
-        // A file that could not be copied is reported once the copy ends.
+        // Sends wait for the copy; a file that could not be copied stays on the draft until
+        // dismissed, as apps/web's composer banner.
+        assert.deepStrictEqual(s.model.fileCopy, {
+          project: cloned,
+          failures: null,
+          targetLabel: "Laptop",
+        });
         s.resolve(
           CopyProjectFiles,
           NewThreadMessage.CopiedProjectFiles({
+            project: cloned,
             failures: [".env: denied"],
             targetLabel: "Laptop",
+          }),
+        );
+        assert.deepStrictEqual(s.model.fileCopy?.failures, [".env: denied"]);
+        s.send(NewThreadMessage.DismissedFileCopyFailure());
+        assert.isNull(s.model.fileCopy);
+      }),
+    );
+
+    it.effect("Auto balance keeps a draft with attachments on its machine", () =>
+      Effect.gen(function* () {
+        const s = yield* balancedStory;
+        s.given((model) => ({ ...model, environmentSelection: "manual" }))
+          .send(NewThreadMessage.PickedAutoEnvironment())
+          .expectExact(ReadDraftAttachments)
+          .resolve(
+            ReadDraftAttachments,
+            NewThreadMessage.ReadAutoEnvironmentAttachments({ attached: true }),
+          )
+          .sent(
+            Toast.Owner,
+            Toast.add({
+              id: "load-balancing-attachments",
+              variant: "warning",
+              title: "Keep attachments on this machine",
+              description:
+                "Remove attachments before choosing automatic routing, then attach them on the selected machine.",
+            }),
+          );
+        assert.strictEqual(s.model.environmentSelection, "manual");
+      }),
+    );
+
+    it.effect("a send checks only the machines that can read its attached threads", () =>
+      Effect.gen(function* () {
+        const s = yield* balancedStory;
+        s.given((model) => ({
+          ...model,
+          environmentSelection: "auto",
+          loadBalancedEnvironmentId: memoryEnvironmentId,
+        }))
+          .send(
+            NewThreadMessage.SubmittedComposerPrompt({
+              ...submitted,
+              threadMentions: [
+                {
+                  threadId: ThreadId.make("remote-thread"),
+                  title: "Remote",
+                  environmentId: remoteEnvironmentId,
+                },
+              ],
+            }),
+          )
+          .expectExact(CheckMachines);
+        assert.deepStrictEqual(checked(s)?.machines, [remoteEnvironmentId]);
+        s.resolve(
+          CheckMachines,
+          NewThreadMessage.CheckedMachines({ environmentId: null, failed: false, forSend: true }),
+        ).sent(
+          Toast.Owner,
+          Toast.add({
+            id: "load-balancing-send",
+            variant: "warning",
+            title: "Choose a machine to continue",
+            description:
+              "No eligible machine has available resources. Choose a machine in the composer to override.",
+          }),
+        );
+      }),
+    );
+
+    it.effect("a send no machine can read every attached thread stays in the composer", () =>
+      Effect.gen(function* () {
+        const s = yield* balancedStory;
+        s.send(
+          NewThreadMessage.SubmittedComposerPrompt({
+            ...submitted,
+            threadMentions: [
+              { threadId: ThreadId.make("a"), title: "A" },
+              { threadId: ThreadId.make("b"), title: "B", environmentId: remoteEnvironmentId },
+            ],
           }),
         ).sent(
           Toast.Owner,
           Toast.add({
-            id: "copy-project-files:Laptop",
-            variant: "error",
-            title: "Could not copy 1 file to Laptop",
-            description: ".env: denied",
+            id: "load-balancing-send",
+            variant: "warning",
+            title: "Checking machine resources",
+            description:
+              "Resource checks are still running. You can choose a machine in the composer.",
           }),
         );
+        s.given((model) => ({ ...model, machineCheck: "done" }))
+          .send(
+            NewThreadMessage.SubmittedComposerPrompt({
+              ...submitted,
+              threadMentions: [
+                { threadId: ThreadId.make("a"), title: "A" },
+                { threadId: ThreadId.make("b"), title: "B", environmentId: remoteEnvironmentId },
+              ],
+            }),
+          )
+          .sent(
+            Toast.Owner,
+            Toast.add({
+              id: "load-balancing-send",
+              variant: "warning",
+              title: "Choose a machine to continue",
+              description:
+                "No machine can read every attached thread. Choose a machine in the composer or remove the threads.",
+            }),
+          );
+      }),
+    );
+
+    it.effect("an unbalanced send with attachments starts on the draft's machine", () =>
+      Effect.gen(function* () {
+        const s = yield* balancedStory;
+        s.send(
+          NewThreadMessage.SubmittedComposerPrompt({
+            ...submitted,
+            attachments: [
+              {
+                type: "image",
+                id: "img-1",
+                name: "shot.png",
+                mimeType: "image/png",
+                sizeBytes: 1,
+              },
+            ],
+          }),
+        ).expectExact(LaunchThreads);
+        assert.deepStrictEqual(launched(s), ["codex/gpt-5 in app"]);
+        s.resolve(LaunchThreads, NewThreadMessage.FailedLaunchThread({ message: "stop" }));
       }),
     );
   });
