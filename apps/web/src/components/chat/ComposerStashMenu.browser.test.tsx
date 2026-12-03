@@ -2,6 +2,7 @@ import { StrictMode, useRef, useState } from "react";
 import { expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+import "~/index.css";
 import { act, render } from "../../../test/render";
 import { Dialog, DialogPopup } from "../ui/dialog";
 import { ComposerStashMenu } from "./ComposerStashMenu";
@@ -10,17 +11,19 @@ function Composer({
   dialog = false,
   disabled = false,
   initialOpen = true,
+  firstPrompt = "first prompt",
 }: {
   dialog?: boolean;
   disabled?: boolean;
   initialOpen?: boolean;
+  firstPrompt?: string;
 }) {
   const composerFormRef = useRef<HTMLFormElement>(null);
   const [entries, setEntries] = useState(
     ["first", "second"].map((id) => ({
       id,
       createdAt: "2026-10-01T00:00:00.000Z",
-      prompt: `${id} prompt`,
+      prompt: id === "first" ? firstPrompt : "second prompt",
       attachments: [],
       droppedImageNames: [],
     })),
@@ -93,6 +96,21 @@ const editor = () => page.getByRole("textbox", { name: "Message" });
 const stash = () => page.getByRole("list", { name: "Stashed prompts" });
 const press = (keys: string) => userEvent.keyboard(keys);
 const focus = (element: Element) => act(async () => (element as HTMLElement).focus());
+
+it("places the timestamp to the left of an RTL prompt and to the right of an LTR prompt", async () => {
+  await page.viewport(960, 720);
+  const firstPrompt = "Review בבקשה בדוק את כל השינויים.";
+  await using _screen = await render(<Composer firstPrompt={firstPrompt} />);
+
+  const [rtlRow, ltrRow] = stash().getByRole("listitem").elements();
+  const rtlPrompt = rtlRow!.querySelector("[data-stash-restore]")!.getBoundingClientRect();
+  const rtlTime = rtlRow!.querySelector("time")!.getBoundingClientRect();
+  const ltrPrompt = ltrRow!.querySelector("[data-stash-restore]")!.getBoundingClientRect();
+  const ltrTime = ltrRow!.querySelector("time")!.getBoundingClientRect();
+  expect(rtlTime.width).toBeGreaterThan(0);
+  expect(rtlTime.right).toBeLessThan(rtlPrompt.left);
+  expect(ltrTime.left).toBeGreaterThan(ltrPrompt.right);
+});
 
 it("leaves dialog, unrelated input and question button shortcuts alone while the stash is open", async () => {
   await using _screen = await render(<Composer dialog />);
