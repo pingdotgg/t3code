@@ -44,19 +44,17 @@ test(
     await screen.getByRole("treeitem", "events.csv").tap();
     await browser.locator('html[data-held-file-url="true"]').waitFor();
     await screen.getByRole("status", "Loading file").waitFor();
-    const canCopy = await browser
-      .locator('button[aria-label="Copy contents"]:enabled:not([aria-disabled="true"])')
-      .count();
-    let outcome = "Copy gives no feedback";
+    let explained = false;
     try {
-      if (canCopy) await screen.getByRole("button", "Copy contents", { exact: true }).tap();
+      await screen.getByRole("button", "Copy contents", { exact: true }).tap();
+      explained = await screen
+        .getByText("The file is still loading. Try again in a moment.", { exact: true })
+        .waitFor({ timeout: 5_000 })
+        .then(
+          () => true,
+          () => false,
+        );
       await app.screenshot("copy-contents-while-file-is-loading");
-      if (canCopy) {
-        const feedback = await screen
-          .getByText("The file is still loading. Try again in a moment.", { exact: true })
-          .count();
-        outcome = feedback ? "Copy explains its status" : "Copy gives no feedback";
-      }
     } finally {
       await browser.evaluate(() => {
         document.dispatchEvent(new Event("release-file-url"));
@@ -64,6 +62,6 @@ test(
       });
     }
     await screen.getByText(/6,500 rows · 2 columns ·/).waitFor();
-    expect(outcome).not.toBe("Copy gives no feedback");
+    expect(explained, "Copy contents explains that the file is still loading").toBe(true);
   },
 );
