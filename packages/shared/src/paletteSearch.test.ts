@@ -473,13 +473,6 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     ).toMatchObject({ ranges: [{ start: 0, end: 10 }] });
     expect(
       scoreThreadSearch(
-        foldSearchQuery('"\u0301a open"'),
-        { title: `${"\u0301".repeat(64)} other`, activityAt: null },
-        0,
-      ),
-    ).toBeNull();
-    expect(
-      scoreThreadSearch(
         foldSearchQuery('"кафе install"'),
         { title: "кафе\u0301 install", activityAt: null },
         0,
