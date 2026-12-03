@@ -71,13 +71,13 @@ const brand = (
     readonly guards?: ReadonlyArray<Guard>;
     readonly useDefaultGuards?: boolean;
     readonly scan?: boolean;
-    readonly scope?: string;
+    readonly scope?: ReadonlyArray<string>;
     readonly inPlace?: boolean;
   } = {},
 ) =>
   kinBrand({
     scan: options.scan ?? false,
-    scope: Option.fromUndefinedOr(options.scope),
+    scope: options.scope ?? [],
     inPlace: options.inPlace ?? false,
     repoRoot: repo,
     target: Option.some(target),
@@ -421,7 +421,7 @@ describe("kin-brand", () => {
     }).pipe(Effect.provide(TestLayer)),
   );
 
-  it.live("brands the real web scope in place, only in a checkout git can undo, once", () =>
+  it.live("brands web and host together without changing host identities", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -433,17 +433,24 @@ describe("kin-brand", () => {
       const rules = yield* parseBrandRules(
         yield* fs.readFileString(path.join(checkout, "branding/rules.yaml")),
       );
-      const inScope = (file: string) => matchesAny(file, rules.scopes?.web?.files ?? []);
+      const scope = ["web", "host"];
+      const inScope = (file: string) =>
+        scope.some((name) => matchesAny(file, rules.scopes?.[name]?.files ?? []));
       // The scope's own files, as upstream has them, the onboarding its name check reads, and one
       // the full brand rewrites.
-      const outside = "apps/mobile/app.config.ts";
+      const outside = [
+        "apps/mobile/app.config.ts",
+        "apps/server/src/httpCors.ts",
+        "apps/server/src/terminal/Manager.ts",
+        "packages/shared/src/remote.ts",
+      ];
       const files = [
         ...(yield* git(checkout, "ls-files"))
           .split("\n")
           .filter(
             (file) => inScope(file) || file.startsWith("apps/web/src/components/onboarding/"),
           ),
-        outside,
+        ...outside,
       ];
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "kin-brand-test-" });
       const repo = path.join(root, "repo");
@@ -453,14 +460,18 @@ describe("kin-brand", () => {
       }
       yield* fs.copy(path.join(checkout, "branding"), path.join(repo, "branding"));
       yield* git(repo, "init", "-q");
-      yield* git(repo, "add", "apps", "assets");
+      yield* git(repo, "add", "apps", "assets", "packages");
       const target = path.join(root, "unused");
       assert.include(
         yield* failure(brand(repo, target, { inPlace: true })),
-        "--in-place brands one --scope",
+        "--in-place needs at least one --scope",
       );
       assert.include(
-        yield* failure(brand(repo, target, { inPlace: true, scope: "web" })),
+        yield* failure(brand(repo, target, { inPlace: true, scope: ["web", "typo"] })),
+        'rules.yaml has no scope "typo"',
+      );
+      assert.include(
+        yield* failure(brand(repo, target, { inPlace: true, scope })),
         "without uncommitted changes",
       );
       yield* git(
@@ -478,7 +489,12 @@ describe("kin-brand", () => {
         yield* fs.readFileString(path.join(repo, "branding/version.json")),
       );
       const assertBranded = Effect.fn("assertBranded")(function* () {
-        // Every icon the web app ships and every one the server build copies over them is Kin's.
+        const read = (file: string) => fs.readFileString(path.join(repo, file));
+        const reachability = yield* read("apps/server/src/cloud/ConnectReachability.ts");
+        assert.include(reachability, "yield* changedConnectReachabilityLog(result)");
+        assert.notInclude(reachability, "run `t3 connect`");
+        assert.notInclude(yield* read("apps/server/src/serverOwnership.ts"), "t3 update");
+        // Both scopes copy their assets, including the icons the server build packages.
         const icons = (yield* fs.readDirectory(assets, { recursive: true })).filter(inScope);
         assert.includeMembers(icons, [
           "apps/web/public/favicon.ico",
@@ -502,18 +518,39 @@ describe("kin-brand", () => {
           yield* fs.readFileString(path.join(repo, "apps/web/src/branding.ts")),
           `export const APP_DISPLAY_VERSION = ${JSON.stringify(version)};`,
         );
-        assert.strictEqual(
-          yield* fs.readFileString(path.join(repo, outside)),
-          yield* fs.readFileString(path.join(checkout, outside)),
+        assert.include(
+          yield* read("apps/web/src/components/settings/SavedEnvironmentRows.tsx"),
+          "Ask the server owner to link the host again.",
         );
+        for (const file of [
+          "apps/server/src/cloud/publicConfig.ts",
+          "packages/shared/src/connectAuth.ts",
+          "packages/shared/src/providerAuthReturnUrl.ts",
+        ]) {
+          assert.include(yield* read(file), "https://app.avalonflow.app", file);
+        }
+        const bootService = yield* read("apps/server/src/cloud/bootService.ts");
+        assert.include(bootService, 'const BOOT_SERVICE_NAME = "t3code"');
+        assert.include(bootService, "com.t3tools.t3code.service");
+        assert.include(bootService, "Ask the server owner to check the Avalon Flow service");
+        assert.include(
+          yield* read("packages/shared/src/providerAuthReturnUrl.ts"),
+          '["t3code:", "t3code-dev:"]',
+        );
+        for (const file of outside) {
+          assert.strictEqual(
+            yield* read(file),
+            yield* fs.readFileString(path.join(checkout, file)),
+          );
+        }
       });
       // Outside the scope nothing changes, and its rules don't count as matching nothing.
-      yield* brand(repo, target, { inPlace: true, scope: "web", useDefaultGuards: true });
+      yield* brand(repo, target, { inPlace: true, scope, useDefaultGuards: true });
       yield* assertBranded();
       assert.isFalse(yield* fs.exists(target));
       // A second run refuses the branded tree rather than branding it twice.
       assert.include(
-        yield* failure(brand(repo, target, { inPlace: true, scope: "web" })),
+        yield* failure(brand(repo, target, { inPlace: true, scope })),
         "without uncommitted changes",
       );
       yield* assertBranded();

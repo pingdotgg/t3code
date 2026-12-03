@@ -136,10 +136,12 @@ export const GUARDS: ReadonlyArray<Guard> = [
   {
     file: "apps/server/src/cloud/bootService.ts",
     reason: "Tell readers to check Avalon Flow, not the upstream service.",
-    pattern:
-      "`The service is not running. Check the service log (on Linux, also \\`systemctl --user status kin.service\\`), then run \\`${commands.install}\\`.`",
+    pattern: {
+      context: 'switch (problem) { case "service-stopped": return $MESSAGE; }',
+      selector: "switch_case",
+    },
     replace:
-      '"The service is not running. Ask the server owner to check the Avalon Flow service and its logs."',
+      'case "service-stopped": return "The service is not running. Ask the server owner to check the Avalon Flow service and its logs.";',
   },
   {
     file: "apps/server/src/cloud/bootService.ts",
@@ -180,6 +182,13 @@ export const GUARDS: ReadonlyArray<Guard> = [
     reason: "`t3 update` would find, download and switch this machine to T3 Code's latest release.",
     span: "cli.update.run",
     error: `new CliUpdateError({ reason: ${JSON.stringify(NO_RELEASES)} })`,
+  },
+  {
+    file: "apps/server/src/cli/update.ts",
+    reason: "The preview warning must not suggest switching back via the upstream release CLI.",
+    pattern:
+      "`  will have to switch back to ${currentChannel} yourself with \\`t3 update --channel ${currentChannel} --allow-downgrade\\`.`",
+    replace: '"  Ask the server owner to switch back to the previous build."',
   },
   {
     file: "apps/server/src/cli/install.ts",
