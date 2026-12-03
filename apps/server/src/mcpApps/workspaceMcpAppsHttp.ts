@@ -6,11 +6,17 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest for a URL cache key.
 import * as NodeCrypto from "node:crypto";
 
-import type { ServerSettings } from "@t3tools/contracts";
+import {
+  type AuthEnvironmentScope,
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  type ServerSettings,
+} from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import {
   injectMcpAppCookieBootstrap,
   injectMcpAppCsp,
+  injectMcpAppDocumentBootstrap,
   injectMcpAppThemeBootstrap,
   MCP_APP_EXTENSION_ID,
   MCP_APP_MAX_HTML_BYTES,
@@ -50,6 +56,8 @@ const IMMUTABLE = "private, max-age=31536000, immutable";
 // Matches the iframe's sandbox, so the document gets an opaque origin even when opened directly.
 const UI_DOCUMENT_SANDBOX = "sandbox allow-scripts allow-forms allow-downloads";
 const UI_PATH = "/api/workspace-mcp-apps/ui";
+// Part of every UI URL and of the immutable check. Bump it whenever hardenWorkspaceMcpHtml changes.
+const UI_DOCUMENT_REVISION = "2";
 const TOOL_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$/;
 const ROOT_URI_RE = /^ui:\/\/[^/]+\/([^/]+)\/index\.html$/i;
 const ITEM_URI_RE = /^ui:\/\/[^/]+\/([^/]+)\/items\/(.+)$/i;
@@ -128,7 +136,8 @@ interface McpEndpointConfig {
 
 class WorkspaceMcpRequestError extends Schema.TaggedError<WorkspaceMcpRequestError>()(
   "WorkspaceMcpRequestError",
-  { message: Schema.String },
+  // Set when the server no longer knows the session the request carried.
+  { message: Schema.String, sessionExpired: Schema.optional(Schema.Boolean) },
 ) {}
 
 const decodeUnknownJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
@@ -170,7 +179,7 @@ function workspaceMcpKey(mcpUrl: string): string {
 }
 
 function workspaceMcpUiUrl(slug: string, workspaceKey: string, version?: string): string {
-  const params = new URLSearchParams({ slug, w: workspaceKey });
+  const params = new URLSearchParams({ slug, w: workspaceKey, r: UI_DOCUMENT_REVISION });
   if (version !== undefined) params.set("v", version);
   return `${UI_PATH}?${params.toString()}`;
 }
@@ -240,7 +249,10 @@ export function hardenWorkspaceMcpHtml(html: string, metaUi: unknown): string | 
     return null;
   }
   const csp = Predicate.isObject(metaUi) ? readMcpAppCsp(metaUi.csp) : undefined;
-  return injectMcpAppCookieBootstrap(injectMcpAppThemeBootstrap(injectMcpAppCsp(html, csp)));
+  // The document bootstrap goes last so it is the document's first script, as upstream applies it.
+  return injectMcpAppDocumentBootstrap(
+    injectMcpAppCookieBootstrap(injectMcpAppThemeBootstrap(injectMcpAppCsp(html, csp))),
+  );
 }
 
 /** The endpoint `url` names, or null when it is empty or not an http(s) URL. */
@@ -342,15 +354,25 @@ interface ExecutorCallResultEntry {
   readonly error?: unknown;
 }
 
-const requireAuthenticatedSession = Effect.gen(function* () {
+const requireSessionScope = Effect.fn("WorkspaceMcpApps.requireSessionScope")(function* (
+  scope: AuthEnvironmentScope,
+) {
   const request = yield* HttpServerRequest.HttpServerRequest;
   const auth = yield* EnvironmentAuth.EnvironmentAuth;
-  return yield* auth.authenticateHttpRequest(request).pipe(
-    Effect.as(null),
-    Effect.orElseSucceed(() =>
-      HttpServerResponse.jsonUnsafe({ error: "Unauthorized" }, { status: 401, headers: NO_STORE }),
-    ),
-  );
+  const session = yield* auth.authenticateHttpRequest(request).pipe(Effect.option);
+  if (Option.isNone(session)) {
+    return HttpServerResponse.jsonUnsafe(
+      { error: "Unauthorized" },
+      { status: 401, headers: NO_STORE },
+    );
+  }
+  if (!session.value.scopes.includes(scope)) {
+    return HttpServerResponse.jsonUnsafe(
+      { error: `Requires the ${scope} scope` },
+      { status: 403, headers: NO_STORE },
+    );
+  }
+  return null;
 });
 
 const routes = HttpRouter.use((router) =>
@@ -442,6 +464,7 @@ const routes = HttpRouter.use((router) =>
       if (res.status < 200 || res.status >= 300) {
         return yield* new WorkspaceMcpRequestError({
           message: `MCP HTTP ${res.status} on ${method}`,
+          sessionExpired: res.status === 404 && sessionId !== null,
         });
       }
       const nextSid = res.headers["mcp-session-id"] ?? sessionId;
@@ -511,9 +534,10 @@ const routes = HttpRouter.use((router) =>
         }
         return (json.result as Record<string, unknown>) ?? {};
       });
+      // Only a request the server never ran is safe to repeat, so a tool call never runs twice.
       return yield* attempt.pipe(
         Effect.catch((err) => {
-          if (!retry) return Effect.fail(err);
+          if (!retry || err.sessionExpired !== true) return Effect.fail(err);
           cachedSession = null;
           return mcpRequest(cfg, method, params, false);
         }),
@@ -524,10 +548,17 @@ const routes = HttpRouter.use((router) =>
       cfg: McpEndpointConfig,
       forceRefresh: boolean,
     ) {
-      if (!forceRefresh && upstreamListening && discoveryCache !== null) return discoveryCache;
+      const workspaceKey = workspaceMcpKey(cfg.mcpUrl);
+      if (
+        !forceRefresh &&
+        upstreamListening &&
+        discoveryCache !== null &&
+        discoveryCache.workspaceKey === workspaceKey
+      ) {
+        return discoveryCache;
+      }
       const now = yield* Clock.currentTimeMillis;
       const generation = discoveryGeneration;
-      const workspaceKey = workspaceMcpKey(cfg.mcpUrl);
       const result = yield* mcpRequest(cfg, "resources/list", {}).pipe(
         Effect.map((res): DiscoveryCache => {
           const resources = Array.isArray(res.resources) ? res.resources : [];
@@ -656,7 +687,14 @@ const routes = HttpRouter.use((router) =>
             return false;
           }
           let buffer = "";
+          // A list fetched before the stream opened, or while it was down, may have missed a change.
           upstreamListening = true;
+          invalidateDiscovery();
+          const opened: WorkspaceMcpEvent = {
+            type: "resources_changed",
+            ts: yield* Clock.currentTimeMillis,
+          };
+          yield* PubSub.publish(eventsPubSub, opened);
           yield* res.stream.pipe(
             Stream.decodeText(),
             Stream.runForEach((chunk) =>
@@ -733,7 +771,7 @@ const routes = HttpRouter.use((router) =>
       "GET",
       "/api/workspace-mcp-apps/pages",
       Effect.gen(function* () {
-        const denied = yield* requireAuthenticatedSession;
+        const denied = yield* requireSessionScope(AuthOrchestrationReadScope);
         if (denied !== null) return denied;
         const resolved = yield* Effect.result(currentEndpointConfig);
         if (resolved._tag === "Failure") {
@@ -767,7 +805,7 @@ const routes = HttpRouter.use((router) =>
       "GET",
       UI_PATH,
       Effect.gen(function* () {
-        const denied = yield* requireAuthenticatedSession;
+        const denied = yield* requireSessionScope(AuthOrchestrationReadScope);
         if (denied !== null) return denied;
         const resolved = yield* Effect.result(currentEndpointConfig);
         if (resolved._tag === "Failure") {
@@ -836,7 +874,8 @@ const routes = HttpRouter.use((router) =>
         const immutable =
           result.version !== undefined &&
           requestedVersion === result.version &&
-          params.get("w") === workspaceMcpKey(cfg.mcpUrl);
+          params.get("w") === workspaceMcpKey(cfg.mcpUrl) &&
+          params.get("r") === UI_DOCUMENT_REVISION;
         return HttpServerResponse.text(result.html, {
           contentType: "text/html; charset=utf-8",
           headers: {
@@ -852,7 +891,7 @@ const routes = HttpRouter.use((router) =>
       "POST",
       "/api/workspace-mcp-apps/call-tool",
       Effect.gen(function* () {
-        const denied = yield* requireAuthenticatedSession;
+        const denied = yield* requireSessionScope(AuthOrchestrationOperateScope);
         if (denied !== null) return denied;
         const resolved = yield* Effect.result(currentEndpointConfig);
         if (resolved._tag === "Failure") {
@@ -873,7 +912,15 @@ const routes = HttpRouter.use((router) =>
           slug?: unknown;
           name?: unknown;
           arguments?: unknown;
+          workspace?: unknown;
         };
+        // A frame loaded for another endpoint must not reach this one through a shared slug.
+        if (body.workspace !== workspaceMcpKey(cfg.mcpUrl)) {
+          return HttpServerResponse.jsonUnsafe(
+            { error: "The workspace changed. Reload the app." },
+            { status: 409, headers: NO_STORE },
+          );
+        }
         const slug = typeof body.slug === "string" ? body.slug.trim() : "";
         const name = typeof body.name === "string" ? body.name.trim() : "";
         const toolArgs = Predicate.isObject(body.arguments)
@@ -912,16 +959,21 @@ const routes = HttpRouter.use((router) =>
       "GET",
       "/api/workspace-mcp-apps/events",
       Effect.gen(function* () {
-        const denied = yield* requireAuthenticatedSession;
+        const denied = yield* requireSessionScope(AuthOrchestrationReadScope);
         if (denied !== null) return denied;
         const ts = yield* Clock.currentTimeMillis;
         const stream = Stream.unwrap(
           Effect.acquireRelease(
             Effect.gen(function* () {
+              // Subscribe before the upstream stream can open, so its catch-up event is not lost.
+              const subscription = yield* PubSub.subscribe(eventsPubSub);
               yield* Ref.update(activeSubscribers, (count) => count + 1);
               yield* ensureUpstreamSse;
               const connectedEvent: WorkspaceMcpEvent = { type: "connected", ts };
-              return Stream.concat(Stream.make(connectedEvent), Stream.fromPubSub(eventsPubSub));
+              return Stream.concat(
+                Stream.make(connectedEvent),
+                Stream.fromSubscription(subscription),
+              );
             }),
             () => Ref.update(activeSubscribers, (count) => Math.max(0, count - 1)),
           ),
