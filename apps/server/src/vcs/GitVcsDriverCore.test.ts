@@ -7172,7 +7172,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }).pipe(
           Effect.provideService(HostProcess.Environment, {
             ...(yield* HostProcess.Environment),
-            GIT_SSH: sshWrapperPath,
+            GIT_SSH_COMMAND: sshWrapperPath,
             GCM_INTERACTIVE: "always",
             GIT_ASKPASS: "git-askpass",
             GIT_TERMINAL_PROMPT: "1",
