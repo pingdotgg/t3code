@@ -225,7 +225,7 @@ const BrowserSettingsMessage = UiSchema.TaggedEnum({
   },
   PickedSearchEngine: { engine: BrowserSearchEngine },
   UpdatedCustomSearchUrl: { value: Schema.String },
-  BlurredCustomSearchUrl: {},
+  CommittedCustomSearchUrl: {},
   PressedResetSearchEngine: {},
 });
 
@@ -233,6 +233,8 @@ const BrowserSettingsMessage = UiSchema.TaggedEnum({
 const DisabledSelect = <M>(h: Html.H<M>, label: string, ariaLabel: string, width = "sm:w-40") =>
   h.button
     .attr("type", "button")
+    .attr("role", "combobox")
+    .attr("aria-expanded", "false")
     .attr("aria-label", ariaLabel)
     .attr("data-slot", "select-trigger")
     .disabled(true)
@@ -358,7 +360,7 @@ export const BrowserSettings = Html.component({
         ),
       UpdatedCustomSearchUrl: ($, { value }) =>
         $.evolve({ customUrlDraft: value.slice(0, BROWSER_CUSTOM_SEARCH_URL_MAX_LENGTH) }),
-      BlurredCustomSearchUrl: ($) => {
+      CommittedCustomSearchUrl: ($) => {
         const draft = $.model.customUrlDraft;
         if (draft === null) return $.model;
         const customUrl = draft.trim();
@@ -580,7 +582,8 @@ export const BrowserSettings = Html.component({
               ? Settings.Row(h, {
                   title: m(msg("Custom search URL")),
                   description: m(msg("Use %s where the search terms go.")),
-                  status: isValidSearchUrlTemplate(model.customUrlDraft ?? model.customUrl)
+                  // apps/web judges the saved URL, so the hint doesn't flicker while typing.
+                  status: isValidSearchUrlTemplate(model.customUrl)
                     ? null
                     : m(
                         msg(
@@ -596,8 +599,14 @@ export const BrowserSettings = Html.component({
                     .attr("placeholder", "https://example.com/search?q=%s")
                     .attr("autocapitalize", "none")
                     .attr("spellcheck", "false")
+                    .attr("maxlength", String(BROWSER_CUSTOM_SEARCH_URL_MAX_LENGTH))
                     .class("w-full sm:w-64")
-                    .on("blur", BrowserSettingsMessage.BlurredCustomSearchUrl()),
+                    .on("blur", BrowserSettingsMessage.CommittedCustomSearchUrl())
+                    .on("keydown", ({ key, composing }) =>
+                      key === "Enter" && !composing
+                        ? BrowserSettingsMessage.CommittedCustomSearchUrl()
+                        : undefined,
+                    ),
                 })
               : null,
             Settings.AdvancedFold(h, {

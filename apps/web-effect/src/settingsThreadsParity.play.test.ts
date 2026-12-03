@@ -1,0 +1,93 @@
+import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
+import { Locator } from "effect/ui/testing";
+import { assert, it } from "@effect/vitest";
+import { ProjectId, ProviderInstanceId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
+
+import { draftToUpsert, newTaskDraft } from "./components/settings/DataScheduledTasks.ts";
+import type { SettingsSectionProps } from "./components/settings/SettingsSectionProps.ts";
+import { ThreadsSettings } from "./components/settings/ThreadsSettings.ts";
+import * as SettingsDataApi from "./services/SettingsDataApi.ts";
+import * as SettingsDataApiFixtures from "./services/SettingsDataApi.test-fixtures.ts";
+import * as LayersFixtures from "./services/layers.test-fixtures.ts";
+import { underI18n } from "./i18n/I18n.test-fixtures.ts";
+
+const project = {
+  id: ProjectId.make("proj-1"),
+  environmentId: memoryEnvironmentId,
+  title: "codething-mvp",
+  workspaceRoot: "/workspace/codething-mvp",
+  defaultProvider: ProviderInstanceId.make("codex"),
+  defaultModel: "gpt-5.5",
+};
+
+const props: SettingsSectionProps = {
+  serverSummary: { cwd: "/workspace", environmentId: memoryEnvironmentId, providers: [] },
+  environmentId: null,
+  projects: [project],
+};
+
+const testLayer = () =>
+  LayersFixtures.makeTestWith({ url: "/settings/threads" }, SettingsDataApiFixtures.makeMemory());
+
+const currentSettings = Effect.flatMap(SettingsDataApi.SettingsDataApi, (api) =>
+  api.settings.pipe(Stream.take(1), Stream.runHead, Effect.map(Option.getOrThrow)),
+);
+
+const days = HtmlLocator.label("Days of inactivity before auto-settle");
+
+it.effect("threads: auto-settle days out of range revert instead of clamping", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(underI18n(ThreadsSettings), props);
+
+    yield* play.change(days, "0");
+    yield* play.expect(days).toHaveValue("7");
+    yield* play.change(days, "2.5");
+    yield* play.expect(days).toHaveValue("7");
+    assert.strictEqual((yield* currentSettings).sidebarAutoSettleAfterDays, 7);
+
+    yield* play.change(days, "12");
+    assert.strictEqual((yield* currentSettings).sidebarAutoSettleAfterDays, 12);
+  }).pipe(Effect.provide(testLayer())),
+);
+
+it.effect("threads: Add option stays focusable but inert at the snooze option limit", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(underI18n(ThreadsSettings), props);
+    const add = HtmlLocator.role("button", { name: "Add option" });
+
+    for (let added = 0; added < 3; added++) yield* play.click(add);
+    yield* play.expect(add).toHaveAttribute("aria-disabled", "true");
+    yield* play.expect(Locator.text("Up to 8 options")).toExist();
+    yield* play.click(add);
+    yield* play.expectIgnored();
+    assert.strictEqual((yield* currentSettings).snoozePresets.length, 8);
+  }).pipe(Effect.provide(testLayer())),
+);
+
+it("scheduled tasks: a new task runs on weekdays and names what is missing as apps/web does", () => {
+  const draft = newTaskDraft(project);
+  assert.deepStrictEqual(draft.weekdays, [1, 2, 3, 4, 5]);
+  assert.strictEqual(draft.intervalMinutes, "15");
+
+  const incomplete = draftToUpsert(draft, false);
+  assert.deepStrictEqual("problems" in incomplete ? incomplete.problems : [], [
+    {
+      title: "Scheduled task is incomplete",
+      description: "Add a title, prompt, project, and model.",
+    },
+  ]);
+
+  // No day picked runs every day.
+  const everyDay = draftToUpsert(
+    { ...draft, title: "Triage", prompt: "Look at new issues", weekdays: [] },
+    false,
+  );
+  assert.deepStrictEqual("input" in everyDay ? everyDay.input.schedule : null, {
+    type: "fixed_time",
+    timeOfDay: "09:00",
+  });
+});

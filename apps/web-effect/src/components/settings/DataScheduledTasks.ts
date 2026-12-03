@@ -27,6 +27,7 @@ import {
   type ScheduledTaskSchedule,
   type ScheduledTaskUpsertInput,
   type ScheduledTaskUpsertSchedule,
+  type ScheduledTaskWebhookFilter,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
@@ -132,9 +133,10 @@ export function newTaskDraft(project: ProjectItem | undefined): TaskDraft {
     enabled: true,
     projectId: project?.id ?? null,
     scheduleMode: "fixed",
-    intervalMinutes: "60",
+    intervalMinutes: "15",
     timeOfDay: "09:00",
-    weekdays: [...ALL_WEEKDAYS],
+    // apps/web starts a new task on weekdays.
+    weekdays: [1, 2, 3, 4, 5],
     runAt: "",
     savedRunAt: "",
     workspaceMode: "worktree",
@@ -178,7 +180,7 @@ export function taskToDraft(task: ScheduledTask, threadTitle = ""): TaskDraft {
     projectId: task.projectId,
     scheduleMode: schedule.type === "fixed_time" ? "fixed" : schedule.type,
     intervalMinutes:
-      schedule.type === "interval" ? String(Math.max(1, schedule.everyMs / 60_000)) : "60",
+      schedule.type === "interval" ? String(Math.max(1, schedule.everyMs / 60_000)) : "15",
     timeOfDay: schedule.type === "fixed_time" ? schedule.timeOfDay.padStart(5, "0") : "09:00",
     weekdays:
       schedule.type === "fixed_time" && schedule.weekdays && schedule.weekdays.length > 0
@@ -219,71 +221,65 @@ export function taskToDraft(task: ScheduledTask, threadTitle = ""): TaskDraft {
 
 export const defaultWebhookPrompt = DEFAULT_WEBHOOK_PROMPT;
 
-function webhookScheduleFromDraft(
-  draft: TaskDraft,
-  hasSecretDraft: boolean,
-  resolve: M,
-): ScheduledTaskUpsertSchedule | string {
-  const maxDeliveryAgeMinutes = parseMaxDeliveryAge(draft.maxDeliveryAgeMinutes);
-  if (maxDeliveryAgeMinutes === undefined)
-    return resolve(
-      msg`Enter whole minutes from 1 to ${{ max: MAX_WEBHOOK_DELIVERY_AGE_MINUTES }}, or leave it blank.`,
-    );
-  if (
-    draft.signatureEnabled &&
-    (!draft.signatureHeader.trim() || (!hasSecretDraft && !draft.hasStoredSecret))
-  )
-    return resolve(msg("Enter the signature header and secret."));
-  const replayKey = draft.replayKey.trim();
-  const coalesceKey = draft.coalesceKey.trim();
-  if (replayKey && !isWebhookDedupeTemplate(replayKey))
-    return resolve(msg("Duplicate request key must contain a valid request placeholder."));
-  if (coalesceKey && !isWebhookDedupeTemplate(coalesceKey))
-    return resolve(msg("Coalesce key must contain a valid request placeholder."));
-  const windowText = draft.coalesceWindowSeconds.trim();
-  const coalesceWindowSeconds = windowText ? Number(windowText) : undefined;
-  if (
-    coalesceWindowSeconds !== undefined &&
-    (!Number.isInteger(coalesceWindowSeconds) ||
-      coalesceWindowSeconds < 10 ||
-      coalesceWindowSeconds > 3600)
-  )
-    return resolve(msg("Coalesce window must be whole seconds from 10 to 3600."));
-  const parsed = parseWebhookFilterDrafts(draft.filters, resolve);
-  if ("error" in parsed) return parsed.error;
-  return {
-    type: "webhook",
-    signature: draft.signatureEnabled
-      ? {
-          header: draft.signatureHeader.trim(),
-          encoding: draft.signatureEncoding,
-          prefix: draft.signaturePrefix,
-        }
-      : null,
-    maxDeliveryAgeMinutes,
-    dedupe: {
-      ...(replayKey ? { replayKey } : {}),
-      ...(coalesceKey ? { coalesceKey } : {}),
-      ...(coalesceWindowSeconds === undefined ? {} : { coalesceWindowSeconds }),
-    },
-    // Only edited filters are sent; the server keeps the stored ones otherwise.
-    ...(webhookFilterDraftsChanged(draft.savedFilters, draft.filters)
-      ? { filters: parsed.filters }
-      : {}),
-  };
+/** Why a draft can't be saved, as apps/web's toast titles and describes it. */
+export interface DraftProblem {
+  readonly title: string;
+  readonly description: string;
 }
 
+/** apps/web's scheduleDraftErrors: every problem with the draft's schedule, in its order. */
+function scheduleProblems(draft: TaskDraft, resolve: M): ReadonlyArray<DraftProblem> {
+  const invalidRunTime = (description: string) => [
+    { title: resolve(msg("Invalid run time")), description },
+  ];
+  if (draft.scheduleMode === "once") {
+    const runAt = new Date(draft.runAt);
+    if (Number.isNaN(runAt.getTime())) return invalidRunTime(resolve(msg("Pick a date and time.")));
+    // A time skipped by a daylight saving change parses to a different clock time.
+    if (toDateTimeLocalValue(runAt) !== draft.runAt)
+      return invalidRunTime(resolve(msg("That time does not exist in your time zone.")));
+    return [];
+  }
+  if (draft.scheduleMode === "fixed" && !/^([01]?\d|2[0-3]):([0-5]\d)$/.test(draft.timeOfDay))
+    return invalidRunTime(resolve(msg("Pick a time.")));
+  if (draft.scheduleMode !== "webhook") return [];
+  if (parseMaxDeliveryAge(draft.maxDeliveryAgeMinutes) === undefined)
+    return [
+      {
+        title: resolve(msg("Invalid age limit")),
+        description: resolve(
+          msg`Enter whole minutes from 1 to ${{ max: MAX_WEBHOOK_DELIVERY_AGE_MINUTES }}, or leave it blank.`,
+        ),
+      },
+    ];
+  const problems: Array<DraftProblem> = [];
+  for (const [description, value] of [
+    [msg("Duplicate request key must contain a valid request placeholder."), draft.replayKey],
+    [msg("Coalesce key must contain a valid request placeholder."), draft.coalesceKey],
+  ] as const) {
+    if (value.trim() && !isWebhookDedupeTemplate(value.trim()))
+      problems.push({
+        title: resolve(msg("Invalid webhook settings")),
+        description: resolve(description),
+      });
+  }
+  const window = draft.coalesceWindowSeconds.trim();
+  if (window && (!Number.isInteger(Number(window)) || Number(window) < 10 || Number(window) > 3600))
+    problems.push({
+      title: resolve(msg("Invalid webhook settings")),
+      description: resolve(msg("Coalesce window must be whole seconds from 10 to 3600.")),
+    });
+  return problems;
+}
+
+/** The schedule a draft saves; call only once `scheduleProblems` found nothing. */
 function scheduleFromDraft(
   draft: TaskDraft,
-  hasSecretDraft: boolean,
-  resolve: M,
-): ScheduledTaskUpsertSchedule | string {
+  filters: ReadonlyArray<ScheduledTaskWebhookFilter>,
+): ScheduledTaskUpsertSchedule {
   switch (draft.scheduleMode) {
     case "once": {
       const runAt = new Date(draft.runAt);
-      if (Number.isNaN(runAt.getTime())) return resolve(msg("Pick a date and time."));
-      if (toDateTimeLocalValue(runAt) !== draft.runAt)
-        return resolve(msg("That time does not exist in your time zone."));
       const saved = draft.savedRunAt ? new Date(draft.savedRunAt) : null;
       return {
         type: "once",
@@ -293,19 +289,34 @@ function scheduleFromDraft(
             : runAt.toISOString(),
       };
     }
-    case "interval": {
-      const everyMs = Math.round(Number(draft.intervalMinutes) * 60_000);
-      if (!Number.isSafeInteger(everyMs) || everyMs < MIN_SCHEDULED_TASK_INTERVAL_MS)
-        return resolve(msg("Enter an interval of at least one minute."));
-      return { type: "interval", everyMs };
+    case "interval":
+      return { type: "interval", everyMs: Math.round(Number(draft.intervalMinutes) * 60_000) };
+    case "webhook": {
+      const replayKey = draft.replayKey.trim();
+      const coalesceKey = draft.coalesceKey.trim();
+      const windowText = draft.coalesceWindowSeconds.trim();
+      return {
+        type: "webhook",
+        signature: draft.signatureEnabled
+          ? {
+              header: draft.signatureHeader.trim(),
+              encoding: draft.signatureEncoding,
+              prefix: draft.signaturePrefix,
+            }
+          : null,
+        maxDeliveryAgeMinutes: parseMaxDeliveryAge(draft.maxDeliveryAgeMinutes) ?? null,
+        dedupe: {
+          ...(replayKey ? { replayKey } : {}),
+          ...(coalesceKey ? { coalesceKey } : {}),
+          ...(windowText ? { coalesceWindowSeconds: Number(windowText) } : {}),
+        },
+        // Only edited filters are sent; the server keeps the stored ones otherwise.
+        ...(webhookFilterDraftsChanged(draft.savedFilters, draft.filters) ? { filters } : {}),
+      };
     }
-    case "webhook":
-      return webhookScheduleFromDraft(draft, hasSecretDraft, resolve);
     case "fixed": {
-      if (!/^([01]?\d|2[0-3]):([0-5]\d)$/.test(draft.timeOfDay))
-        return resolve(msg("Pick a time."));
-      if (draft.weekdays.length === 0) return resolve(msg("Pick at least one day."));
-      const everyDay = draft.weekdays.length === 7;
+      // No day picked runs every day, as all seven do.
+      const everyDay = draft.weekdays.length === 0 || draft.weekdays.length === 7;
       return {
         type: "fixed_time",
         timeOfDay: draft.timeOfDay,
@@ -315,12 +326,20 @@ function scheduleFromDraft(
   }
 }
 
-/** The upsert a draft saves, or the reason it can't be saved yet. */
+/**
+ * The upsert a draft saves, or why it can't be saved yet, checked in apps/web's order so the
+ * same draft names the same problems.
+ */
 export function draftToUpsert(
   draft: TaskDraft,
   hasSecretDraft: boolean,
   resolve: M = mFallback,
-): { readonly input: Omit<ScheduledTaskUpsertInput, "commandId"> } | { readonly error: string } {
+):
+  | { readonly input: Omit<ScheduledTaskUpsertInput, "commandId"> }
+  | { readonly problems: ReadonlyArray<DraftProblem> } {
+  const problem = (title: string, description: string) => ({
+    problems: [{ title, description }],
+  });
   if (
     !draft.title.trim() ||
     !draft.prompt.trim() ||
@@ -328,13 +347,40 @@ export function draftToUpsert(
     !draft.model.trim() ||
     draft.modelInstanceId === null
   ) {
-    return { error: resolve(msg("Add a title, prompt, project, and model.")) };
+    return problem(
+      resolve(msg("Scheduled task is incomplete")),
+      resolve(msg("Add a title, prompt, project, and model.")),
+    );
+  }
+  const parsed = parseWebhookFilterDrafts(draft.filters, resolve);
+  if (draft.scheduleMode === "webhook" && "error" in parsed)
+    return problem(resolve(msg("Invalid filter")), parsed.error);
+  const problems = scheduleProblems(draft, resolve);
+  if (problems.length > 0) return { problems };
+  if (
+    draft.scheduleMode === "webhook" &&
+    draft.signatureEnabled &&
+    (!draft.signatureHeader.trim() || (!hasSecretDraft && !draft.hasStoredSecret))
+  )
+    return problem(
+      resolve(msg("Signing secret is required")),
+      resolve(msg("Enter the signature header and secret.")),
+    );
+  if (draft.scheduleMode === "interval") {
+    const everyMs = Math.round(Number(draft.intervalMinutes) * 60_000);
+    if (!Number.isSafeInteger(everyMs) || everyMs < MIN_SCHEDULED_TASK_INTERVAL_MS)
+      return problem(
+        resolve(msg("Invalid interval")),
+        resolve(msg("Enter an interval of at least one minute.")),
+      );
   }
   if (draft.workspaceMode === "existing_worktree" && !draft.existingWorktreePath.trim()) {
-    return { error: resolve(msg("Enter the path of the checkout to run in.")) };
+    return problem(
+      resolve(msg("Checkout path is required")),
+      resolve(msg("Enter the path of the checkout to run in.")),
+    );
   }
-  const schedule = scheduleFromDraft(draft, hasSecretDraft, resolve);
-  if (typeof schedule === "string") return { error: schedule };
+  const schedule = scheduleFromDraft(draft, "error" in parsed ? [] : parsed.filters);
   const modelSelection: ModelSelection = {
     instanceId: draft.modelInstanceId,
     model: draft.model.trim(),

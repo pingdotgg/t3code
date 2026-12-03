@@ -395,7 +395,9 @@ const ModelListPopup = (
                 h.div
                   .attr("role", "listbox")
                   .attr("aria-label", m(msg("Models")))
-                  .class("min-h-0 flex-1 overflow-y-auto overscroll-y-contain py-1.5 pr-px pl-3")
+                  .class(
+                    "min-h-0 flex-1 overflow-y-auto overscroll-y-contain py-1.5 pr-1.5 pl-3 [scrollbar-gutter:stable]",
+                  )
                   .children(
                     rows.length === 0
                       ? h.div
@@ -568,13 +570,17 @@ export const DataModelPicker = Html.component({
           !$.model.favorites.some((fav) =>
             sameModel(fav, { provider: active.provider, model: active.model }),
           );
-        return $.evolve({
-          open: picker,
+        const expandedLegacy = legacyActive && active ? [active.provider] : [];
+        // apps/web's combobox opens with the current model highlighted.
+        const highlight = visibleRows(modelRows($.props.models, "", tab, $.model.favorites), {
+          searching: false,
           tab,
-          query: "",
-          highlight: -1,
-          expandedLegacy: legacyActive && active ? [active.provider] : [],
-        });
+          favorites: $.model.favorites,
+          expanded: expandedLegacy,
+        }).rows.findIndex(
+          (row) => row.provider === current?.instanceId && row.model === current?.model,
+        );
+        return $.evolve({ open: picker, tab, query: "", highlight, expandedLegacy });
       },
       RequestedClosePicker: ($) => $.evolve({ open: null, query: "", highlight: -1 }),
       PickedModel: ($, { instanceId, model }) =>

@@ -29,12 +29,11 @@ import {
 import type { AgentsDeviceState } from "../../domain/settings/AgentsModel.ts";
 import { GetAgentsDevices } from "../../queries/settings/GetAgentsDevices.ts";
 import { AgentsBanner } from "./AgentsSettingsUi.ts";
-import { ChevronDown, EllipsisVertical, Plus } from "lucide";
+import { Check as CheckMark, ChevronDown, EllipsisVertical, Plus, X } from "lucide";
 
 import {
   Button,
   Dialog,
-  Field,
   Input,
   inlineButtonClass,
   LucideIcon,
@@ -69,7 +68,6 @@ const Draft = Schema.Struct({
   idleMinutes: Schema.String,
   maxLeases: Schema.String,
   maxLeaseMinutes: Schema.String,
-  attempted: Schema.Boolean,
 });
 type Draft = typeof Draft.Type;
 
@@ -294,7 +292,6 @@ const EMPTY_DRAFT: Omit<Draft, "kind"> = {
   idleMinutes: "10",
   maxLeases: "2",
   maxLeaseMinutes: "60",
-  attempted: false,
 };
 
 const decodeSsh = Schema.decodeUnknownOption(SshDeviceHostConfig);
@@ -472,40 +469,47 @@ const hostsOf = (model: {
   readonly hosts: AsyncResult.AsyncResult<AgentsDeviceHosts, SettingsAgentsApi.SettingsAgentsError>;
 }) => (AsyncResult.isSuccess(model.hosts) ? model.hosts.value : null);
 
-function tokenDescription(value: SettingsSecretValue | undefined, m: M): string {
-  if (value === undefined || value === "") return m(msg("No token saved."));
+/** What the saved token is; apps/web shows nothing when there is none. */
+function tokenDescription(value: SettingsSecretValue | undefined, m: M): string | null {
+  if (value === undefined || value === "") return null;
   if (isSecretReference(value)) {
     return m(msg`Reads from secret provider ${{ provider: value.provider }}.`);
   }
   return m(msg("A token is saved. Leave this blank to keep it."));
 }
 
+// apps/web's editors label each field with a plain wrapping label, not a Field.
 const DraftInput = (
   h: H,
   options: {
     readonly field: DraftField;
     readonly label: string;
     readonly value: string;
+    readonly disabled: boolean;
     readonly placeholder?: string;
     readonly type?: string;
+    readonly range?: readonly [number, number];
+    readonly autofocus?: boolean;
   },
 ) =>
-  Field.Root(h, {
-    key: options.field,
-    view: (field) =>
-      Field.Item(h, field).children(
-        Field.Label(h, field).children(options.label),
-        Input(h, {
-          element: field.control(h.input),
-          value: options.value,
-          onUpdate: (value) =>
-            DeviceSourcesMessage.ChangedDraftField({ field: options.field, value }),
-        })
-          .attr("type", options.type ?? "text")
-          .attr("spellcheck", "false")
-          .attr("placeholder", options.placeholder ?? ""),
-      ),
-  });
+  h.label
+    .key(options.field)
+    .class("block space-y-1.5 text-sm")
+    .children(
+      h.span.children(options.label),
+      Input(h, {
+        value: options.value,
+        disabled: options.disabled,
+        onUpdate: (value) =>
+          DeviceSourcesMessage.ChangedDraftField({ field: options.field, value }),
+      })
+        .attr("type", options.type ?? "text")
+        .attr("spellcheck", "false")
+        .attr("placeholder", options.placeholder ?? "")
+        .attr("min", options.range === undefined ? undefined : String(options.range[0]))
+        .attr("max", options.range === undefined ? undefined : String(options.range[1]))
+        .attr("autofocus", options.autofocus ? "" : undefined),
+    );
 
 const TokenField = (
   h: H,
@@ -513,24 +517,40 @@ const TokenField = (
     readonly label: string;
     readonly value: Redacted.Redacted<string>;
     readonly placeholder: string;
+    readonly disabled: boolean;
+    /** apps/web's clear button beside the field, shown while a token is saved. */
+    readonly clearLabel: string | null;
   },
 ) =>
-  Field.Root(h, {
-    key: "token",
-    view: (field) =>
-      Field.Item(h, field).children(
-        Field.Label(h, field).children(options.label),
+  h.div
+    .key("token")
+    .class("space-y-1.5 text-sm")
+    .children(
+      h.span.attr("aria-hidden", "true").children(options.label),
+      h.div.class("flex items-center gap-2").children(
         Input(h, {
-          element: field.control(h.input),
           value: Redacted.value(options.value),
+          disabled: options.disabled,
           onUpdate: (value) =>
             DeviceSourcesMessage.ChangedDraftToken({ value: Redacted.make(value) }),
         })
           .attr("type", "password")
           .attr("spellcheck", "false")
-          .attr("placeholder", options.placeholder),
+          .attr("aria-label", options.label)
+          .attr("placeholder", options.placeholder)
+          .class("min-w-0 flex-1"),
+        options.clearLabel === null
+          ? null
+          : Button(h, {
+              variant: "ghost-destructive",
+              size: "icon-sm",
+              disabled: options.disabled,
+              onPress: DeviceSourcesMessage.PressedClearToken(),
+            })
+              .attr("aria-label", options.clearLabel)
+              .children(LucideIcon(h, X, { size: 14 })),
       ),
-  });
+    );
 
 const CheckLine = (h: H, check: Check | undefined, m: M) =>
   check === undefined
@@ -551,14 +571,128 @@ const CheckLine = (h: H, check: Check | undefined, m: M) =>
             .join(" · "),
         );
 
+/** The SSH draft as apps/web tests it: a blank name falls back to the target. */
+const sshTestHost = (draft: Draft) =>
+  buildSsh({ ...draft, label: draft.label.trim() || draft.target }, draft.originalId ?? "draft");
+
+/** apps/web keys connection results by what they tested, so editing the target drops them. */
+const sshCheckKey = (draft: Draft) =>
+  `draft:${JSON.stringify([draft.target.trim(), draft.port.trim(), draft.identityFile.trim()])}`;
+
+/** apps/web's connection check box: a summary, Test connection, and this environment's result. */
+const SshCheckPanel = (
+  h: H,
+  options: {
+    readonly check: Check | undefined;
+    readonly environment: string | null;
+    readonly busy: boolean;
+    readonly testable: boolean;
+    readonly m: M;
+  },
+) => {
+  const { check, m } = options;
+  const summary =
+    check === undefined
+      ? m(msg("Check access before saving"))
+      : check.pending
+        ? m(msg("Checking environments…"))
+        : check.ok
+          ? m(msg("Connection checks passed"))
+          : m(msg`${{ failed: 1 }} of ${{ total: 1 }} failed`);
+  return h.div.class("rounded-lg border border-border/60").children(
+    h.div.class("flex items-center justify-between gap-3 px-3 py-2.5").children(
+      h.p.attr("role", "status").class("text-xs text-muted-foreground").children(summary),
+      Button(h, {
+        variant: "outline",
+        size: "sm",
+        disabled: options.busy || check?.pending === true || !options.testable,
+        onPress: DeviceSourcesMessage.PressedTestDraft(),
+      }).children(
+        check?.pending === true ? Spinner(h, { size: 12, resolve: m }) : null,
+        m(msg("Test connection")),
+      ),
+    ),
+    check === undefined
+      ? null
+      : h.ul
+          .class("divide-y divide-border/40 border-t border-border/60")
+          .children(
+            h.li
+              .class("px-3 py-2.5 text-xs")
+              .children(
+                h.div
+                  .class("flex items-center justify-between gap-3")
+                  .children(
+                    h.span.class("truncate font-medium").children(options.environment ?? ""),
+                    h.span
+                      .class(
+                        "flex shrink-0 items-center gap-1.5",
+                        !check.pending && !check.ok ? "text-destructive" : "text-muted-foreground",
+                      )
+                      .children(
+                        check.pending
+                          ? [Spinner(h, { size: 12, resolve: m }), m(msg("Checking…"))]
+                          : check.ok
+                            ? [LucideIcon(h, CheckMark, { size: 12 }), m(msg("Connected"))]
+                            : [
+                                LucideIcon(h, X, { size: 12 }),
+                                m(msg({ context: "connection check status" })`Failed`),
+                              ],
+                      ),
+                  ),
+                !check.pending && !check.ok
+                  ? h.details
+                      .class("mt-1.5 text-muted-foreground")
+                      .children(
+                        h.summary.class("cursor-pointer").children(m(msg("Show error"))),
+                        h.p
+                          .class("mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-words")
+                          .children(check.detail ?? m(msg("Can't connect"))),
+                      )
+                  : check.ok && check.detail !== null
+                    ? h.p.class("mt-1.5 text-muted-foreground").children(check.detail)
+                    : null,
+              ),
+          ),
+  );
+};
+
+/** apps/web's Expo account box: who the check signed in as, or why it couldn't. */
+const EasAccountPanel = (h: H, check: Check | undefined, busy: boolean, m: M) =>
+  h.div
+    .class("flex items-center justify-between gap-3 rounded-lg border border-border/60 px-3 py-2.5")
+    .children(
+      h.p
+        .attr("role", "status")
+        .class("min-w-0 text-xs text-muted-foreground [overflow-wrap:anywhere]")
+        .children(
+          check === undefined
+            ? m(msg("Check the Expo account before choosing a project."))
+            : [check.message === "" ? null : m(check.message), check.detail]
+                .filter((part) => part !== null && part !== "")
+                .join(" · "),
+        ),
+      Button(h, {
+        variant: "outline",
+        size: "sm",
+        disabled: busy || check?.pending === true,
+        onPress: DeviceSourcesMessage.PressedCheckEasAccount(),
+      }).children(
+        check?.pending === true ? Spinner(h, { size: 12, resolve: m }) : null,
+        m(msg("Check account")),
+      ),
+    );
+
 const DraftEditor = (
   h: H,
   draft: Draft,
   hosts: AgentsDeviceHosts,
   model: DeviceSourcesModel,
+  environmentLabel: string | null,
   m: M,
 ) => {
   const isNew = draft.originalId === null;
+  const busy = model.busy;
   const title = m(
     draft.kind === "ssh"
       ? isNew
@@ -572,124 +706,148 @@ const DraftEditor = (
           ? msg("Add Simlock host")
           : msg("Edit Simlock host"),
   );
+  const description =
+    draft.kind === "ssh"
+      ? environmentLabel === null
+        ? m(msg("Connect from this environment. Hosts on the same machine are skipped."))
+        : `${m(msg`Connect from ${{ environment: environmentLabel }}.`)} ${m(msg("Hosts on the same machine are skipped."))}`
+      : draft.kind === "eas"
+        ? m(
+            msg(
+              "The environment's server signs in to Expo and starts the sessions. Without a token here it uses EXPO_TOKEN, then its eas login.",
+            ),
+          )
+        : m(
+            msg(
+              "The environment's server leases devices from your Simlock gateway and releases them when they close.",
+            ),
+          );
   const valid = Option.isSome(draftPatch(draft, hosts));
+  const sshCheck = draft.kind === "ssh" ? model.checks[sshCheckKey(draft)] : undefined;
+  const checking = sshCheck?.pending === true;
+  // apps/web: Expo names what is wrong whenever Save is off; Simlock once a gateway is typed.
+  const problem =
+    valid || draft.kind === "ssh" || (draft.kind === "simlock" && draft.gatewayUrl.trim() === "")
+      ? null
+      : draftProblem(draft);
   const savedEas =
     draft.kind === "eas" ? hosts.eas.find((host) => host.id === draft.originalId) : undefined;
   const savedSimlock =
     draft.kind === "simlock"
       ? hosts.simlock.find((host) => host.id === draft.originalId)
       : undefined;
+  const tokenState = (saved: SettingsSecretValue | undefined) =>
+    draft.clearToken ? m(msg("The saved token will be cleared.")) : tokenDescription(saved, m);
+  const nameInput = (placeholder?: string) =>
+    DraftInput(h, {
+      field: "label",
+      label: m(msg("Name")),
+      value: draft.label,
+      disabled: busy,
+      autofocus: true,
+      ...(placeholder === undefined ? {} : { placeholder }),
+    });
   const fields =
     draft.kind === "ssh"
       ? [
-          h.p
-            .class("text-xs text-muted-foreground")
-            .children(
-              m(msg("Connect from this environment. Hosts on the same machine are skipped.")),
-            ),
-          DraftInput(h, { field: "label", label: m(msg("Name")), value: draft.label }),
+          nameInput("Mac mini"),
           DraftInput(h, {
             field: "target",
             label: m(msg("SSH target")),
             value: draft.target,
+            disabled: busy,
             placeholder: m(msg("user@host or SSH alias")),
           }),
-          h.div.class("grid grid-cols-2 gap-3").children(
-            DraftInput(h, {
-              field: "identityFile",
-              label: m(msg("Identity file")),
-              value: draft.identityFile,
-              placeholder: m(msg("SSH config default")),
-            }),
-            DraftInput(h, {
-              field: "port",
-              label: m(msg("Port")),
-              value: draft.port,
-              placeholder: m(msg({ context: "uses the default SSH port" })`Default`),
-              type: "number",
-            }),
-          ),
-          h.div.class("flex items-center gap-2").children(
-            Button(h, {
-              variant: "outline",
-              size: "compact",
-              disabled: model.checks["draft"]?.pending === true || !valid,
-              onPress: DeviceSourcesMessage.PressedTestDraft(),
-            }).children(m(msg("Test connection"))),
-          ),
-          CheckLine(h, model.checks["draft"], m),
+          h.details
+            .attr("open", savedHasSshOptions(hosts, draft.originalId) ? "" : undefined)
+            .class("text-sm")
+            .children(
+              h.summary
+                .class("cursor-pointer text-muted-foreground")
+                .children(m(msg("SSH options"))),
+              h.div.class("mt-3 grid grid-cols-[minmax(0,1fr)_7rem] gap-3").children(
+                DraftInput(h, {
+                  field: "identityFile",
+                  label: m(msg("Identity file")),
+                  value: draft.identityFile,
+                  disabled: busy,
+                  placeholder: m(msg("SSH config default")),
+                }),
+                DraftInput(h, {
+                  field: "port",
+                  label: m(msg("Port")),
+                  value: draft.port,
+                  disabled: busy,
+                  placeholder: m(msg({ context: "uses the default SSH port" })`Default`),
+                  type: "number",
+                  range: [1, 65535],
+                }),
+              ),
+              h.p
+                .class("mt-2 text-xs text-muted-foreground")
+                .children(m(msg("Optional. Resolved separately on each environment."))),
+            ),
+          SshCheckPanel(h, {
+            check: sshCheck,
+            environment: environmentLabel,
+            busy,
+            testable: Option.isSome(sshTestHost(draft)),
+            m,
+          }),
         ]
       : draft.kind === "eas"
         ? [
-            h.p
-              .class("text-xs text-muted-foreground")
-              .children(
-                m(
-                  msg(
-                    "The environment's server signs in to Expo and starts the sessions. Without a token here it uses EXPO_TOKEN, then its eas login.",
-                  ),
-                ),
-              ),
-            DraftInput(h, { field: "label", label: m(msg("Name")), value: draft.label }),
+            nameInput(),
             TokenField(h, {
               label: m(msg("Expo access token")),
               value: draft.token,
               placeholder: m(msg("Optional")),
+              disabled: busy,
+              clearLabel:
+                savedEas && savedEas.accessToken !== "" && !draft.clearToken
+                  ? m(msg("Clear access token"))
+                  : null,
             }),
-            h.div.class("flex flex-wrap items-center gap-2 text-xs text-muted-foreground").children(
-              h.span.children(
-                draft.clearToken
-                  ? m(msg("The saved token will be cleared."))
-                  : tokenDescription(savedEas?.accessToken, m),
-              ),
-              savedEas && savedEas.accessToken !== "" && !draft.clearToken
-                ? Button(h, {
-                    variant: "ghost-muted",
-                    size: "micro",
-                    onPress: DeviceSourcesMessage.PressedClearToken(),
-                  }).children(m(msg("Clear access token")))
-                : null,
-            ),
-            h.div.class("flex items-center gap-2").children(
-              Button(h, {
-                variant: "outline",
-                size: "compact",
-                disabled: model.checks["draft"]?.pending === true,
-                onPress: DeviceSourcesMessage.PressedCheckEasAccount(),
-              }).children(m(msg("Check account"))),
-            ),
-            CheckLine(h, model.checks["draft"], m),
-            h.div.class("block space-y-1.5 text-sm").children(
+            tokenState(savedEas?.accessToken) === null
+              ? null
+              : h.p
+                  .class("text-xs text-muted-foreground")
+                  .children(tokenState(savedEas?.accessToken)),
+            EasAccountPanel(h, model.checks["draft"], busy, m),
+            h.div.class("space-y-1.5 text-sm").children(
               h.span.children(m(msg("Expo project"))),
               SettingsSelect(h, {
                 key: "eas-app",
                 label: m(msg("Expo project")),
                 width: "w-full",
-                value: draft.appId,
+                disabled: busy,
+                value: draft.appId === "" ? FROM_THREAD_PROJECT : draft.appId,
                 options: [
-                  { value: "", label: m(msg("From the thread's project")) },
-                  ...(model.easApps?.apps ?? []).map((app) => ({
-                    value: app.id,
-                    label: app.fullName,
-                  })),
+                  { value: FROM_THREAD_PROJECT, label: m(msg("From the thread's project")) },
                   ...(draft.appId !== "" &&
                   !model.easApps?.apps.some((app) => app.id === draft.appId)
                     ? [{ value: draft.appId, label: draft.appId }]
                     : []),
+                  ...(model.easApps?.apps ?? []).map((app) => ({
+                    value: app.id,
+                    label: app.fullName,
+                  })),
                 ],
                 onChange: (value) =>
-                  DeviceSourcesMessage.ChangedDraftField({ field: "appId", value }),
+                  DeviceSourcesMessage.ChangedDraftField({
+                    field: "appId",
+                    value: value === FROM_THREAD_PROJECT ? "" : value,
+                  }),
               }),
-              h.span
-                .class("block text-xs text-muted-foreground")
+              h.p
+                // The select before it is display:contents, so the group's spacing skips it.
+                .class("mt-1.5 text-xs text-muted-foreground")
                 .children(
-                  model.easApps === null
-                    ? m(msg("Check the Expo account before choosing a project."))
-                    : m(
-                        msg(
-                          "Sessions bill the project's Expo account. \"From the thread's project\" reads extra.eas.projectId from the project's app config.",
-                        ),
-                      ),
+                  m(
+                    msg(
+                      "Sessions bill the project's Expo account. \"From the thread's project\" reads extra.eas.projectId from the project's app config.",
+                    ),
+                  ),
                 ),
             ),
             h.div.class("grid grid-cols-3 gap-3").children(
@@ -697,19 +855,25 @@ const DraftEditor = (
                 field: "maxConcurrentSessions",
                 label: m(msg("Sessions at once")),
                 value: draft.maxConcurrentSessions,
+                disabled: busy,
                 type: "number",
+                range: [1, 20],
               }),
               DraftInput(h, {
                 field: "maxSessionMinutes",
                 label: m(msg("Session minutes")),
                 value: draft.maxSessionMinutes,
+                disabled: busy,
                 type: "number",
+                range: [1, 115],
               }),
               DraftInput(h, {
                 field: "idleMinutes",
                 label: m(msg("Idle minutes")),
                 value: draft.idleMinutes,
+                disabled: busy,
                 type: "number",
+                range: [1, 60],
               }),
             ),
             h.p
@@ -726,60 +890,69 @@ const DraftEditor = (
               ),
           ]
         : [
-            DraftInput(h, { field: "label", label: m(msg("Name")), value: draft.label }),
+            nameInput(),
             DraftInput(h, {
               field: "gatewayUrl",
               label: m(msg("Gateway URL")),
               value: draft.gatewayUrl,
+              disabled: busy,
               placeholder: "https://gateway.example.ts.net:4700",
+              type: "url",
             }),
-            TokenField(h, {
-              label: m(msg("Agent token")),
-              value: draft.token,
-              placeholder: m(msg("Optional")),
-            }),
-            h.div.class("flex flex-wrap items-center gap-2 text-xs text-muted-foreground").children(
-              h.span.children(
-                draft.clearToken
-                  ? m(msg("The saved token will be cleared."))
-                  : tokenDescription(savedSimlock?.agentToken, m),
-              ),
-              savedSimlock && savedSimlock.agentToken !== "" && !draft.clearToken
-                ? Button(h, {
-                    variant: "ghost-muted",
-                    size: "micro",
-                    onPress: DeviceSourcesMessage.PressedClearToken(),
-                  }).children(m(msg("Clear agent token")))
-                : null,
-              Button(h, {
-                variant: "outline",
-                size: "compact",
-                disabled: model.checks["draft"]?.pending === true || draft.gatewayUrl.trim() === "",
-                onPress: DeviceSourcesMessage.PressedCheckSimlockToken(),
-              }).children(m(msg("Check token"))),
-            ),
-            CheckLine(h, model.checks["draft"], m),
-            h.p
-              .class("text-xs text-muted-foreground")
-              .children(
-                m(
-                  msg(
-                    "Leases, drives, and streams devices. Create one with simlock --gateway token create --role agent, or leave it blank to add it later. A blank token uses the machine's AGENT_DEVICE_DAEMON_AUTH_TOKEN when its AGENT_DEVICE_DAEMON_BASE_URL is this gateway.",
+            h.div.class("space-y-3").children(
+              TokenField(h, {
+                label: m(msg("Agent token")),
+                value: draft.token,
+                placeholder: m(msg("Optional")),
+                disabled: busy,
+                clearLabel:
+                  savedSimlock && savedSimlock.agentToken !== "" && !draft.clearToken
+                    ? m(msg("Clear agent token"))
+                    : null,
+              }),
+              h.div
+                .class("flex flex-wrap items-center gap-2 text-xs text-muted-foreground")
+                .children(
+                  h.span
+                    .class("min-w-0 flex-1")
+                    .children(tokenState(savedSimlock?.agentToken) ?? ""),
+                  Button(h, {
+                    variant: "outline",
+                    size: "sm",
+                    disabled:
+                      busy ||
+                      model.checks["draft"]?.pending === true ||
+                      draft.gatewayUrl.trim() === "",
+                    onPress: DeviceSourcesMessage.PressedCheckSimlockToken(),
+                  }).children(m(msg("Check token"))),
+                ),
+              CheckLine(h, model.checks["draft"], m),
+              h.p
+                .class("text-xs text-muted-foreground")
+                .children(
+                  m(
+                    msg(
+                      "Leases, drives, and streams devices. Create one with simlock --gateway token create --role agent, or leave it blank to add it later. A blank token uses the machine's AGENT_DEVICE_DAEMON_AUTH_TOKEN when its AGENT_DEVICE_DAEMON_BASE_URL is this gateway.",
+                    ),
                   ),
                 ),
-              ),
+            ),
             h.div.class("grid grid-cols-2 gap-3").children(
               DraftInput(h, {
                 field: "maxLeases",
                 label: m(msg("Devices at once")),
                 value: draft.maxLeases,
+                disabled: busy,
                 type: "number",
+                range: [1, 20],
               }),
               DraftInput(h, {
                 field: "maxLeaseMinutes",
                 label: m(msg("Lease minutes")),
                 value: draft.maxLeaseMinutes,
+                disabled: busy,
                 type: "number",
+                range: [5, 240],
               }),
             ),
             h.p
@@ -798,37 +971,43 @@ const DraftEditor = (
     key: "device-host-editor",
     props: { open: true },
     onEmit: Dialog.events(h, {
-      onClose: () => (model.busy ? undefined : DeviceSourcesMessage.PressedCancelDraft()),
+      onClose: () => (busy ? undefined : DeviceSourcesMessage.PressedCancelDraft()),
     }),
     view: (dialog) =>
       Dialog.Content(h, dialog, {
-        showClose: !model.busy,
+        showClose: !busy,
         resolve: m,
         children: [
-          Dialog.Header(h).children(Dialog.Title(h, dialog).children(title)),
+          Dialog.Header(h).children(
+            Dialog.Title(h, dialog).children(title),
+            Dialog.Description(h, dialog).children(description),
+          ),
           Dialog.Panel(h).children(
             ...fields,
-            draft.attempted && !valid
-              ? h.p
-                  .attr("role", "alert")
-                  .class("text-xs text-destructive")
-                  .children(m(draftProblem(draft)))
-              : null,
+            problem === null
+              ? null
+              : h.p.attr("role", "alert").class("text-xs text-destructive").children(m(problem)),
           ),
           Dialog.Footer(h).children(
             Button(h, {
-              variant: "outline",
-              disabled: model.busy,
+              variant: "ghost",
+              disabled: busy,
               onPress: DeviceSourcesMessage.PressedCancelDraft(),
             }).children(m(msg("Cancel"))),
             Button(h, {
-              disabled: model.busy,
+              disabled: busy || checking || !valid,
               onPress: DeviceSourcesMessage.PressedSaveDraft(),
-            }).children(model.busy ? m(msg("Saving…")) : m(msg("Save host"))),
+            }).children(busy ? Spinner(h, { size: 12, resolve: m }) : null, m(msg("Save host"))),
           ),
         ],
       }),
   });
+};
+
+/** apps/web opens "SSH options" when the saved host already sets one. */
+const savedHasSshOptions = (hosts: AgentsDeviceHosts, id: string | null) => {
+  const host = id === null ? undefined : hosts.ssh.find((entry) => entry.id === id);
+  return host !== undefined && (host.port !== undefined || host.identityFile !== undefined);
 };
 
 interface SourceRow {
@@ -1089,16 +1268,59 @@ const save = (patch: Parameters<typeof SaveDeviceHosts.make>[0]["patch"]) =>
   );
 
 const withoutDraftCheck = (checks: { readonly [key: string]: Check }) =>
-  Object.fromEntries(Object.entries(checks).filter(([key]) => key !== "draft"));
+  Object.fromEntries(Object.entries(checks).filter(([key]) => !key.startsWith("draft")));
 
 const evolveDraft = (draft: Draft | null, update: Partial<Draft>) =>
   draft === null ? null : { ...draft, ...update };
+
+const NEW_DRAFT = (kind: HostKind): Draft => ({
+  ...EMPTY_DRAFT,
+  kind,
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- the product name seeds the host name
+  label: kind === "eas" ? "Expo Simulators" : "",
+});
+
+// An empty select value draws as a placeholder, so "From the thread's project" gets a stand-in.
+const FROM_THREAD_PROJECT = "__thread-project__";
+
+const EAS_CHECKING: Check = {
+  ok: false,
+  pending: true,
+  message: msg("Checking the Expo account…"),
+  detail: null,
+};
+
+/**
+ * Checks the credential the draft would save, as apps/web does: a typed token, else the saved
+ * one, else none at all (sent empty, so the server doesn't fall back to a token Save drops).
+ */
+const checkEasAccount = (draft: Draft, hosts: AgentsDeviceHosts | null) => {
+  const typed = typedToken(draft);
+  const saved = hosts?.eas.find((host) => host.id === draft.originalId)?.accessToken;
+  const useSaved = typed === null && !draft.clearToken && saved !== undefined && saved !== "";
+  return CheckEasAccount.make({
+    hostId: useSaved ? draft.originalId : null,
+    accessToken: typed ?? (useSaved ? null : emptyToken),
+  }).pipe(
+    Command.match({
+      onSuccess: (account) =>
+        DeviceSourcesMessage.CompletedCheckEasAccount({ account, error: null }),
+      onFailure: (error) =>
+        DeviceSourcesMessage.CompletedCheckEasAccount({
+          account: null,
+          error: SettingsAgentsApi.settingsAgentsErrorText(error),
+        }),
+    }),
+  );
+};
 
 /** The SSH, Expo and Simlock host lists from apps/web's DeviceSourcesSettings. */
 export const AgentsDeviceSources = Html.component({
   name: "AgentsDeviceSources",
   props: Schema.Struct({
     environmentId: Schema.NullOr(EnvironmentId),
+    /** The environment the SSH test runs from, named as apps/web's editor names it. */
+    environmentLabel: Schema.NullOr(Schema.String),
     devicesEnabled: Schema.Boolean,
   }),
   model: DeviceSourcesModel,
@@ -1132,15 +1354,19 @@ export const AgentsDeviceSources = Html.component({
         const closed = $.evolve({ menu: null });
         if (menu === "add") {
           const kind = HostKind.literals.find((candidate) => candidate === value);
-          return kind === undefined
-            ? closed
-            : closed.evolve({
-                // oxlint-disable-next-line t3code/no-untranslated-copy -- the product name seeds the host name
-                draft: { ...EMPTY_DRAFT, kind, label: kind === "eas" ? "Expo Simulators" : "" },
-                removing: null,
-                easApps: null,
-                checks: withoutDraftCheck,
-              });
+          if (kind === undefined) return closed;
+          const draft = NEW_DRAFT(kind);
+          const opened = closed.evolve({
+            draft,
+            removing: null,
+            easApps: null,
+            checks: (checks) =>
+              kind === "eas"
+                ? { ...withoutDraftCheck(checks), draft: EAS_CHECKING }
+                : withoutDraftCheck(checks),
+          });
+          // apps/web checks the Expo account as the editor opens.
+          return kind === "eas" ? opened.run(checkEasAccount(draft, hostsOf($.queries))) : opened;
         }
         const hosts = hostsOf($.queries);
         const [kindText, ...idParts] = menu.split(":");
@@ -1179,27 +1405,49 @@ export const AgentsDeviceSources = Html.component({
             ),
           );
       },
-      PressedAddHost: ($, { kind }) =>
-        $.evolve({
-          // oxlint-disable-next-line t3code/no-untranslated-copy -- the product name seeds the host name
-          draft: { ...EMPTY_DRAFT, kind, label: kind === "eas" ? "Expo Simulators" : "" },
+      PressedAddHost: ($, { kind }) => {
+        const draft = NEW_DRAFT(kind);
+        const opened = $.evolve({
+          draft,
           removing: null,
           easApps: null,
-          checks: withoutDraftCheck,
-        }),
+          checks: (checks) =>
+            kind === "eas"
+              ? { ...withoutDraftCheck(checks), draft: EAS_CHECKING }
+              : withoutDraftCheck(checks),
+        });
+        return kind === "eas" ? opened.run(checkEasAccount(draft, hostsOf($.queries))) : opened;
+      },
       PressedEditHost: ($, { kind, id }) => {
         const hosts = hostsOf($.queries);
         const draft = hosts ? draftFromHost(kind, id, hosts) : null;
-        return draft
-          ? $.evolve({ draft, removing: null, easApps: null, checks: withoutDraftCheck })
-          : $.model;
+        if (draft === null) return $.model;
+        const opened = $.evolve({
+          draft,
+          removing: null,
+          easApps: null,
+          checks: (checks) =>
+            kind === "eas"
+              ? { ...withoutDraftCheck(checks), draft: EAS_CHECKING }
+              : withoutDraftCheck(checks),
+        });
+        return kind === "eas" ? opened.run(checkEasAccount(draft, hosts)) : opened;
       },
       ChangedDraftField: ($, { field, value }) =>
         $.evolve({ draft: (draft) => evolveDraft(draft, { [field]: value }) }),
+      // A check answers for the token it was asked about, so editing the token drops it.
       ChangedDraftToken: ($, { value }) =>
-        $.evolve({ draft: (draft) => evolveDraft(draft, { token: value }) }),
+        $.evolve({
+          draft: (draft) => evolveDraft(draft, { token: value }),
+          checks: withoutDraftCheck,
+          easApps: null,
+        }),
       PressedClearToken: ($) =>
-        $.evolve({ draft: (draft) => evolveDraft(draft, { clearToken: true, token: emptyToken }) }),
+        $.evolve({
+          draft: (draft) => evolveDraft(draft, { clearToken: true, token: emptyToken }),
+          checks: withoutDraftCheck,
+          easApps: null,
+        }),
       PressedCancelDraft: ($) => $.evolve({ draft: null }),
       PressedSaveDraft: ($) => {
         const draft = $.model.draft;
@@ -1207,7 +1455,7 @@ export const AgentsDeviceSources = Html.component({
         if (draft === null || hosts === null || $.model.busy) return $.model;
         const patch = draftPatch(draft, hosts);
         return Option.isNone(patch)
-          ? $.evolve({ draft: { ...draft, attempted: true } })
+          ? $.model
           : $.evolve({ busy: true, error: null }).run(save(patch.value));
       },
       CompletedSaveHosts: ($, { error }) =>
@@ -1235,15 +1483,16 @@ export const AgentsDeviceSources = Html.component({
       PressedTestDraft: ($) => {
         const draft = $.model.draft;
         if (draft === null) return $.model;
-        const host = buildSsh(draft, draft.originalId ?? "draft");
-        return Option.isNone(host)
-          ? $.evolve({ draft: { ...draft, attempted: true } })
+        const host = sshTestHost(draft);
+        const key = sshCheckKey(draft);
+        return Option.isNone(host) || $.model.checks[key]?.pending === true
+          ? $.model
           : $.evolve({
               checks: (checks) => ({
                 ...checks,
-                draft: { ok: false, pending: true, message: msg("Checking…"), detail: null },
+                [key]: { ok: false, pending: true, message: msg("Checking…"), detail: null },
               }),
-            }).run(TestSshDeviceHost.make({ host: host.value }).pipe(testResult("draft")));
+            }).run(TestSshDeviceHost.make({ host: host.value }).pipe(testResult(key)));
       },
       PressedTestHost: ($, { id }) => {
         const host = hostsOf($.queries)?.ssh.find((entry) => entry.id === id);
@@ -1282,63 +1531,42 @@ export const AgentsDeviceSources = Html.component({
       PressedCheckEasAccount: ($) => {
         const draft = $.model.draft;
         if (draft === null) return $.model;
-        const token = typedToken(draft);
-        return $.evolve({
-          checks: (checks) => ({
-            ...checks,
-            draft: {
-              ok: false,
-              pending: true,
-              message: msg("Checking the Expo account…"),
-              detail: null,
-            },
-          }),
-        }).run(
-          CheckEasAccount.make({
-            hostId: token === null && !draft.clearToken ? draft.originalId : null,
-            accessToken: token,
-          }).pipe(
-            Command.match({
-              onSuccess: (account) =>
-                DeviceSourcesMessage.CompletedCheckEasAccount({ account, error: null }),
-              onFailure: (error) =>
-                DeviceSourcesMessage.CompletedCheckEasAccount({
-                  account: null,
-                  error: SettingsAgentsApi.settingsAgentsErrorText(error),
-                }),
-            }),
-          ),
+        return $.evolve({ checks: (checks) => ({ ...checks, draft: EAS_CHECKING }) }).run(
+          checkEasAccount(draft, hostsOf($.queries)),
         );
       },
+      // A token edit since the check started dropped its pending line; its answer is stale.
       CompletedCheckEasAccount: ($, { account, error }) =>
-        $.evolve({
-          easApps: account,
-          checks: (checks) => ({
-            ...checks,
-            draft:
-              account === null
-                ? error === null
-                  ? {
-                      ok: false,
-                      pending: false,
-                      message: msg("Could not check the Expo account"),
-                      detail: null,
-                    }
-                  : { ok: false, pending: false, message: "", detail: error }
-                : {
-                    ok: true,
-                    pending: false,
-                    message: asText(
-                      account.credentialSource === "env"
-                        ? msg`Signed in as ${{ account: account.signedInAs }} with EXPO_TOKEN on the server.`
-                        : account.credentialSource === "eas-login"
-                          ? msg`Signed in as ${{ account: account.signedInAs }} with the server's eas login.`
-                          : msg`Signed in as ${{ account: account.signedInAs }} with the access token saved here.`,
-                    ),
-                    detail: null,
-                  },
-          }),
-        }),
+        $.model.checks["draft"]?.pending !== true
+          ? $.model
+          : $.evolve({
+              easApps: account,
+              checks: (checks) => ({
+                ...checks,
+                draft:
+                  account === null
+                    ? error === null
+                      ? {
+                          ok: false,
+                          pending: false,
+                          message: msg("Could not check the Expo account"),
+                          detail: null,
+                        }
+                      : { ok: false, pending: false, message: "", detail: error }
+                    : {
+                        ok: true,
+                        pending: false,
+                        message: asText(
+                          account.credentialSource === "env"
+                            ? msg`Signed in as ${{ account: account.signedInAs }} with EXPO_TOKEN on the server.`
+                            : account.credentialSource === "eas-login"
+                              ? msg`Signed in as ${{ account: account.signedInAs }} with the server's eas login.`
+                              : msg`Signed in as ${{ account: account.signedInAs }} with the access token saved here.`,
+                        ),
+                        detail: null,
+                      },
+              }),
+            }),
       PressedCheckSimlockToken: ($) => {
         const draft = $.model.draft;
         if (draft === null) return $.model;
@@ -1456,7 +1684,9 @@ export const AgentsDeviceSources = Html.component({
                 HostRow(h, row, state, model, h.props.devicesEnabled, m),
               ),
             }),
-            model.draft === null ? null : DraftEditor(h, model.draft, hosts, model, m),
+            model.draft === null
+              ? null
+              : DraftEditor(h, model.draft, hosts, model, h.props.environmentLabel, m),
             model.error === null
               ? null
               : AgentsBanner(h, {

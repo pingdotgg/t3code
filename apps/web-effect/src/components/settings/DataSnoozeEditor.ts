@@ -353,13 +353,14 @@ export const SnoozePresetList = <M>(
             : m(msg`Menu now: ${{ options: menuOrder.join(" · ") }}`),
         ),
       h.div.children(
+        // Focusable while disabled: dropping focus would read as leaving the list, which sorts it.
         Button(h, {
           variant: "ghost-muted",
           size: "compact",
-          ...(full ? {} : { onPress: handlers.onAdd }),
-        })
-          .attr("aria-disabled", full ? "true" : undefined)
-          .children(Icons.plus(h, 14), m(msg("Add option"))),
+          disabled: full,
+          focusableWhenDisabled: true,
+          onPress: handlers.onAdd,
+        }).children(Icons.plus(h, 16), m(msg("Add option"))),
         full
           ? h.span
               .class("ps-2 text-xs text-muted-foreground")

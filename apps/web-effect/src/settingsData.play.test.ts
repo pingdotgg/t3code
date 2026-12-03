@@ -15,7 +15,10 @@ import { ArchivedSettings } from "./components/settings/ArchivedSettings.ts";
 import { DiagnosticsSettings } from "./components/settings/DiagnosticsSettings.ts";
 import { MaintenanceSettings } from "./components/settings/MaintenanceSettings.ts";
 import { scopeProjectKey } from "./components/settings/CoreScopeSentence.ts";
+import { ProjectsImportRow } from "./components/settings/ProjectsImportRow.ts";
 import { ProjectsSettings } from "./components/settings/ProjectsSettings.ts";
+import { I18n } from "./i18n/I18n.ts";
+import { messagesFor } from "./i18n/messages.ts";
 import { ScheduledTasksSettings } from "./components/settings/ScheduledTasksSettings.ts";
 import { SettingsSectionProps } from "./components/settings/SettingsSectionProps.ts";
 import { ThreadsSettings } from "./components/settings/ThreadsSettings.ts";
@@ -63,6 +66,20 @@ const HostedArchivedSettings = Html.component({
   view: (h) =>
     Toast.Provider(h, {
       children: [h.div.children(ArchivedSettings(h, { props: h.props }))],
+    }),
+});
+
+const HostedScheduledTasksSettings = Html.component({
+  name: "HostedScheduledTasksSettings",
+  props: SettingsSectionProps,
+  model: Schema.Null,
+  message: Schema.Never,
+}).make({
+  init: () => null,
+  update: ($) => $.model,
+  view: (h) =>
+    Toast.Provider(h, {
+      children: [h.div.children(ScheduledTasksSettings(h, { props: h.props }))],
     }),
 });
 
@@ -199,7 +216,7 @@ it.effect("archived threads unarchive and confirm before deleting", () =>
 
 it.effect("scheduled tasks create, pause and run", () =>
   Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(underI18n(ScheduledTasksSettings), props);
+    const play = yield* HtmlPlay.make(underI18n(HostedScheduledTasksSettings), props);
 
     yield* play.expect(Locator.text("No scheduled tasks")).toExist();
     yield* play.click(HtmlLocator.role("button", { name: "New task" }));
@@ -242,6 +259,90 @@ it.effect("projects rename, pin and add an action", () =>
       (yield* projectScripts).map((script) => script.id),
       ["dev-server"],
     );
+  }).pipe(Effect.provide(makeTestLayer())),
+);
+
+const HostedImportRow = Html.component({
+  name: "HostedImportRow",
+  props: Schema.Struct({}),
+  model: Schema.Null,
+  message: Schema.Never,
+  reads: { i18n: I18n },
+}).make({
+  init: () => null,
+  update: ($) => $.model,
+  view: (h) =>
+    h.div.children(
+      ProjectsImportRow(h, messagesFor(h.reads.i18n.locale), {
+        environmentId: memoryEnvironmentId,
+        label: "Build box",
+      }),
+    ),
+});
+
+it.effect("projects: the import row opens the welcome page's import for its environment", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(underI18n(HostedImportRow), {});
+    yield* play.expect(Locator.text("Import projects and their threads")).toExist();
+    yield* play.expect(Locator.text("Build box")).toExist();
+    yield* play
+      .expect(HtmlLocator.role("link", { name: "Open" }))
+      .toHaveAttribute("href", `/welcome#projects:${memoryEnvironmentId}`);
+  }).pipe(Effect.provide(makeTestLayer())),
+);
+
+it.effect("worktrees: a project's reset clears its override instead of pinning the default", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(underI18n(WorktreesSettings), projectProps);
+
+    yield* play.expect(HtmlLocator.role("textbox", { name: "Worktree location" })).toBeAbsent();
+    yield* play.click(HtmlLocator.role("button", { name: "Reset branch naming to default" }));
+
+    const settings = yield* currentSettings;
+    const overrides = settings.projectSettingsOverrides[ProjectId.make("proj-1")] ?? {};
+    assert.isFalse(Object.hasOwn(overrides, "branchNamingMode"));
+    assert.isTrue(overrides.newWorktreesStartFromOrigin);
+    yield* play
+      .expect(HtmlLocator.role("button", { name: "Reset branch naming to default" }))
+      .toBeAbsent();
+  }).pipe(
+    Effect.provide(
+      makeTestLayer({
+        settings: {
+          projectSettingsOverrides: {
+            [ProjectId.make("proj-1")]: {
+              branchNamingMode: "semantic",
+              newWorktreesStartFromOrigin: true,
+            },
+          },
+        },
+      }),
+    ),
+  ),
+);
+
+it.effect("all projects edits the environment's default actions", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(underI18n(HostedProjectsSettings), props);
+
+    yield* play.expect(Locator.text("No actions configured.")).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Add action" }));
+    yield* play.type(HtmlLocator.label("Name"), "Lint");
+    yield* play.type(HtmlLocator.label("Command"), "bun lint");
+    yield* play.click(Locator.text("Save action"));
+    yield* play.expect(Locator.text("bun lint")).toExist();
+
+    const defaults = Effect.flatMap(SettingsCoreApi.SettingsCoreApi, (core) =>
+      core.serverState.pipe(
+        Stream.runHead,
+        Effect.map((state) => Option.getOrThrow(state).settings.defaultProjectScripts),
+      ),
+    );
+    assert.deepStrictEqual(
+      (yield* defaults).map((script) => script.id),
+      ["lint"],
+    );
+    assert.deepStrictEqual(yield* projectScripts, []);
   }).pipe(Effect.provide(makeTestLayer())),
 );
 
@@ -296,7 +397,7 @@ it.effect(
   "webhook tasks save filters and a redacted signing secret, and show delivery detail",
   () =>
     Effect.gen(function* () {
-      const play = yield* HtmlPlay.make(underI18n(ScheduledTasksSettings), props);
+      const play = yield* HtmlPlay.make(underI18n(HostedScheduledTasksSettings), props);
 
       yield* play.click(HtmlLocator.role("button", { name: "New task" }));
       yield* play.type(HtmlLocator.label("Name"), "Triage PRs");

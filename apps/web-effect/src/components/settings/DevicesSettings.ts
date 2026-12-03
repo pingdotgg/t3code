@@ -349,6 +349,11 @@ export const DevicesSettings = Html.component({
         AgentsDeviceSources(h, {
           props: {
             environmentId: h.props.environmentId,
+            environmentLabel:
+              h.props.environmentId === null ||
+              h.props.environmentId === h.props.serverSummary?.environmentId
+                ? (h.props.serverSummary?.environmentLabel ?? null)
+                : null,
             devicesEnabled:
               AsyncResult.isSuccess(h.queries.environment) &&
               h.queries.environment.value.enableDeviceSupport,

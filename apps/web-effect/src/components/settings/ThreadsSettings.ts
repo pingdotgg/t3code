@@ -45,6 +45,7 @@ import {
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
 import { Alert, Input, Settings, Switch, Textarea } from "../../ui/index.ts";
 import { msg } from "gt-i18n";
+import { resolvePastedPath } from "@t3tools/shared/path";
 import type { Marked } from "@t3tools/client-runtime/errors";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
@@ -109,6 +110,7 @@ export const ThreadsSettingsMessage = UiSchema.TaggedEnum({
   FailedUpdateDataSettings: { message: Schema.String },
   UpdatedDraft: { key: DraftKey, value: Schema.String },
   CommittedDraft: { key: DraftKey, value: Schema.String },
+  DiscardedDraft: { key: DraftKey },
   PickedModel: { slot: ModelSlot, instanceId: ProviderInstanceId, model: Schema.String },
   ChangedModelOptions: { slot: ModelSlot, options: OptionValues },
   SelectedSnoozeWhen: { key: Schema.Number, when: Schema.String },
@@ -174,14 +176,15 @@ function draftPatch(key: DraftKey, value: string): SettingsDataApi.DataSettingsP
     case "threadTitleInstructions":
       return { threadTitleInstructions: value.trim() };
     case "sidebarAutoSettleAfterDays": {
-      const days = Math.round(Number(value));
-      if (!Number.isFinite(days)) return null;
-      return {
-        sidebarAutoSettleAfterDays: Math.min(
-          MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
-          Math.max(MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS, days),
-        ),
-      };
+      // As apps/web: a value outside the allowed whole days reverts instead of clamping.
+      const days = value.trim() === "" ? Number.NaN : Number(value);
+      if (
+        !Number.isInteger(days) ||
+        days < MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS ||
+        days > MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS
+      )
+        return null;
+      return { sidebarAutoSettleAfterDays: days };
     }
   }
 }
@@ -371,6 +374,10 @@ export const ThreadsSettings = ThreadsSettingsDef.make({
             : rows,
       }),
     UpdatedDraft: ($, { key, value }) => $.evolve({ drafts: (d) => ({ ...d, [key]: value }) }),
+    DiscardedDraft: ($, { key }) => {
+      const { [key]: _discarded, ...drafts } = $.model.drafts;
+      return $.evolve({ drafts });
+    },
     CommittedDraft: ($, { key, value }) => {
       const { [key]: _committed, ...drafts } = $.model.drafts;
       const patch = draftPatch(key, value);
@@ -591,8 +598,15 @@ export const ThreadsSettings = ThreadsSettingsDef.make({
               size: "sm",
               width: "w-full sm:w-72",
               value: draft("addProjectBaseDirectory", settings.addProjectBaseDirectory),
+              // A pasted quoted path (as a terminal copies it) drops its quotes, as in apps/web.
               onUpdate: (value) =>
-                ThreadsSettingsMessage.UpdatedDraft({ key: "addProjectBaseDirectory", value }),
+                ThreadsSettingsMessage.UpdatedDraft({
+                  key: "addProjectBaseDirectory",
+                  value: resolvePastedPath(
+                    draft("addProjectBaseDirectory", settings.addProjectBaseDirectory),
+                    value,
+                  ),
+                }),
             })
               .attr("type", "text")
               .attr("aria-label", m(msg("Add project base directory")))
@@ -892,6 +906,20 @@ export const ThreadsSettings = ThreadsSettingsDef.make({
                       key: "sidebarAutoSettleAfterDays",
                       value,
                     }),
+                  )
+                  // An unhandled Escape closes settings, and the blur that follows would save.
+                  .on(
+                    "keydown",
+                    ({ key, composing }) =>
+                      key === "Escape" &&
+                      !composing &&
+                      model.drafts.sidebarAutoSettleAfterDays !== undefined
+                        ? ThreadsSettingsMessage.DiscardedDraft({
+                            key: "sidebarAutoSettleAfterDays",
+                          })
+                        : undefined,
+                    // A prevented Escape doesn't reach the settings dialog.
+                    { preventDefault: true },
                   ),
               })
             : null,
@@ -969,26 +997,30 @@ export const ThreadsSettings = ThreadsSettingsDef.make({
                       })
                     : null,
                 children: [
-                  Textarea(h, { size: "sm" })
-                    .attr("aria-label", m(msg("Thread title instructions")))
-                    .attr(
-                      "placeholder",
-                      m(msg("Keep titles to a few words. Lead with the main subject.")),
-                    )
-                    .class("mt-3")
-                    .value(draft("threadTitleInstructions", settings.threadTitleInstructions))
-                    .on("input", ({ value }) =>
-                      ThreadsSettingsMessage.UpdatedDraft({
-                        key: "threadTitleInstructions",
-                        value,
-                      }),
-                    )
-                    .on("change", ({ value }) =>
-                      ThreadsSettingsMessage.CommittedDraft({
-                        key: "threadTitleInstructions",
-                        value,
-                      }),
-                    ),
+                  h.div.class("mt-3 max-w-2xl pb-3.5").children(
+                    Textarea(h)
+                      .attr("aria-label", m(msg("Thread title instructions")))
+                      .attr(
+                        "placeholder",
+                        m(msg("Keep titles to a few words. Lead with the main subject.")),
+                      )
+                      .attr("rows", "4")
+                      // apps/web sizes `rows={4}` as a minimum height: 4 lines plus the field's padding.
+                      .class("min-h-[calc(4lh+2*(var(--spacing)*1.5-1px))]")
+                      .value(draft("threadTitleInstructions", settings.threadTitleInstructions))
+                      .on("input", ({ value }) =>
+                        ThreadsSettingsMessage.UpdatedDraft({
+                          key: "threadTitleInstructions",
+                          value,
+                        }),
+                      )
+                      .on("change", ({ value }) =>
+                        ThreadsSettingsMessage.CommittedDraft({
+                          key: "threadTitleInstructions",
+                          value,
+                        }),
+                      ),
+                  ),
                 ],
               }),
               Settings.Row(h, {
@@ -1005,7 +1037,7 @@ export const ThreadsSettings = ThreadsSettingsDef.make({
                     : null,
                 control: SettingsSelect(h, {
                   key: "select-4",
-                  width: "w-full sm:w-auto sm:min-w-40",
+                  width: "w-full sm:w-56",
                   label: m(msg("Response streaming")),
                   value: settings.responseStreamingMode,
                   options: STREAMING_CHOICES.map((choice) => ({

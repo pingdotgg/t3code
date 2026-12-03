@@ -2,6 +2,7 @@ import type { View } from "effect/ui";
 import { Command, Component, Router, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
+  MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
   MAX_WEBHOOK_FILTERS,
   ScheduledTaskThreadMode,
   ScheduledTaskUpsertInput,
@@ -40,11 +41,13 @@ import {
   Skeleton,
   Switch,
   Textarea,
+  Toast,
   ToggleGroup,
 } from "../../ui/index.ts";
 import { Icons } from "../Icons.ts";
 import {
   defaultWebhookPrompt,
+  type DraftProblem,
   draftToUpsert,
   newFilterDraft,
   newTaskDraft,
@@ -696,7 +699,22 @@ export const ScheduledTasksSettings = Html.component({
           $.model.secret !== null,
           messagesFor($.reads.i18n.locale),
         );
-        if ("error" in result) return $.evolve({ draftError: result.error });
+        // apps/web reports each problem as an error toast and keeps the form as it is.
+        if ("problems" in result) {
+          const toast = (problem: DraftProblem, index: number) =>
+            Toast.add({
+              id: `scheduled-task-problem-${index}`,
+              variant: "error",
+              title: problem.title,
+              description: problem.description,
+            });
+          const [first, ...rest] = result.problems;
+          if (first === undefined) return $.model;
+          return rest.reduce(
+            (next, problem, index) => next.send(Toast.Owner, toast(problem, index + 1)),
+            $.evolve({ draftError: null }).send(Toast.Owner, toast(first, 0)),
+          );
+        }
         const project = $.props.projects.find(
           (candidate) => candidate.id === result.input.projectId,
         );
@@ -716,8 +734,18 @@ export const ScheduledTasksSettings = Html.component({
           draft: null,
           secret: null,
         }),
-      FailedSaveScheduledTask: ($, { message }) =>
-        $.evolve({ saving: false, draftError: messagesFor($.reads.i18n.locale)(message) }),
+      FailedSaveScheduledTask: ($, { message }) => {
+        const m = messagesFor($.reads.i18n.locale);
+        return $.evolve({ saving: false }).send(
+          Toast.Owner,
+          Toast.add({
+            id: "scheduled-task-save",
+            variant: "error",
+            title: m(msg("Could not save scheduled task")),
+            description: m(message),
+          }),
+        );
+      },
       PressedTaskAction: ($, { id, action }) => {
         const task = taskRefOf($.model, id);
         return task === null || $.model.pending.includes(id)
@@ -1019,11 +1047,14 @@ export const ScheduledTasksSettings = Html.component({
             readonly placeholder?: string;
             readonly type?: string;
             readonly width?: string;
+            readonly range?: readonly [number, number];
           } = {},
         ) =>
           Input(h, { value: draft[field], width: options.width, onUpdate: text(field) })
             .attr("type", options.type ?? "text")
             .attr("aria-label", label)
+            .attr("min", options.range ? String(options.range[0]) : undefined)
+            .attr("max", options.range ? String(options.range[1]) : undefined)
             .attr("placeholder", options.placeholder);
         const providerChoices = [
           ...providers.map((provider) => ({
@@ -1205,6 +1236,7 @@ export const ScheduledTasksSettings = Html.component({
               field("maxDeliveryAgeMinutes", m(msg("Skip requests older than")), {
                 type: "number",
                 placeholder: m(msg("Run every request")),
+                range: [1, MAX_WEBHOOK_DELIVERY_AGE_MINUTES],
               }),
             ],
             m(msg("minutes, optional")),
@@ -1300,7 +1332,11 @@ export const ScheduledTasksSettings = Html.component({
           FormField(
             h,
             m(msg("Coalesce key")),
-            [field("coalesceKey", m(msg("Coalesce key")), { placeholder: "{{body.id}}" })],
+            [
+              field("coalesceKey", m(msg("Coalesce key")), {
+                placeholder: "{{body.id}}",
+              }),
+            ],
             m(msg("template, optional")),
           ),
           FormField(
@@ -1310,6 +1346,7 @@ export const ScheduledTasksSettings = Html.component({
               field("coalesceWindowSeconds", m(msg("Coalesce window")), {
                 type: "number",
                 placeholder: "120",
+                range: [10, 3600],
               }),
             ],
             m(msg("seconds, 10–3600")),
