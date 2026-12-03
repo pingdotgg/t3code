@@ -9,7 +9,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
-import { CircleCheck, MessageCircleQuestion, ShieldQuestion } from "lucide";
+import { CircleAlert, CircleCheck, MessageCircleQuestion, ShieldQuestion } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { isElectron } from "../../lib/desktop.ts";
@@ -28,7 +28,14 @@ import {
   threadNotificationTag,
 } from "./systemNotifications.ts";
 
-export const ThreadNotificationKind = Schema.Literals(["completion", "approval", "input"]);
+export const ThreadNotificationKind = Schema.Literals([
+  "completion",
+  "approval",
+  "input",
+  "failed",
+  "limited",
+  "request",
+]);
 export type ThreadNotificationKind = typeof ThreadNotificationKind.Type;
 
 /** One thread event worth a toast. */
@@ -60,7 +67,11 @@ export const threadToastIcon = <M>(h: Html.H<M>, kind: ThreadNotificationKind) =
     ? LucideIcon(h, CircleCheck).attr("class", "size-4 text-success-foreground")
     : kind === "approval"
       ? LucideIcon(h, ShieldQuestion).attr("class", "size-4 text-warning-foreground")
-      : LucideIcon(h, MessageCircleQuestion).attr("class", "size-4 text-info-foreground");
+      : kind === "limited"
+        ? LucideIcon(h, CircleAlert).attr("class", "size-4 text-warning-foreground")
+        : kind === "failed"
+          ? LucideIcon(h, CircleAlert).attr("class", "size-4 text-destructive-foreground")
+          : LucideIcon(h, MessageCircleQuestion).attr("class", "size-4 text-info-foreground");
 
 export const ThreadNotificationsMessage = UiSchema.TaggedEnum({
   ReceivedShells: {},
@@ -75,8 +86,12 @@ export const ThreadNotificationsMessage = UiSchema.TaggedEnum({
 const SeenThread = Schema.Struct({
   approval: Schema.Boolean,
   completedAt: Schema.NullOr(Schema.String),
+  failed: Schema.Boolean,
+  guestMessages: Schema.Number,
 });
 type SeenThread = typeof SeenThread.Type;
+
+const threadFailed = (thread: ThreadItem) => thread.status === "failed" || !!thread.lastError;
 
 export const notificationKindOf = (
   thread: ThreadItem,
@@ -85,6 +100,12 @@ export const notificationKindOf = (
   if (thread.hasPendingApproval && !prev.approval) {
     return thread.pendingRequestKind === "user_input" ? "input" : "approval";
   }
+  // apps/web's coordinator also announces a run that failed or hit a usage limit, and a guest's
+  // new message waiting for the host.
+  if (threadFailed(thread) && !prev.failed) {
+    return thread.lastErrorClass === "usage_limit" ? "limited" : "failed";
+  }
+  if ((thread.pendingGuestMessageCount ?? 0) > prev.guestMessages) return "request";
   // A run that newly completed, as apps/web's coordinator hears it; marking unread is no news.
   const completed =
     thread.latestRunCompletedAt != null &&
@@ -106,7 +127,13 @@ const notificationTitle = (m: ReturnType<typeof messagesFor>, kind: ThreadNotifi
     ? m(msg("Thread completed"))
     : kind === "approval"
       ? m(msg("Approval needed"))
-      : m(msg("Input needed"));
+      : kind === "limited"
+        ? m(msg("Usage limit reached"))
+        : kind === "failed"
+          ? m(msg("Thread failed"))
+          : kind === "request"
+            ? m(msg("Guest request"))
+            : m(msg("Input needed"));
 
 class ClearPending extends Command.Service<ClearPending>()("t3/ClearPendingNotifications", {
   args: {},
@@ -253,26 +280,34 @@ export const ThreadNotificationsNoDeps = Html.component({
         seen[threadKey(threadRefOf(thread))] = {
           approval: thread.hasPendingApproval === true,
           completedAt: thread.latestRunCompletedAt ?? null,
+          failed: threadFailed(thread),
+          guestMessages: thread.pendingGuestMessageCount ?? 0,
         };
       }
       const step = $.evolve({ seen });
       const enabled = $.props.inAppNotifications || $.props.notificationMode !== "off";
       if (!enabled || Object.keys($.model.seen).length === 0) return step;
-      // The first thread, other than the open one, that newly finished or started waiting.
-      for (const thread of threads) {
+      // Every thread, other than the open one, that newly finished or started waiting.
+      const notifications = threads.flatMap((thread) => {
         const ref = threadRefOf(thread);
-        if (sameThreadRef(ref, $.props.activeThread)) continue;
+        if (sameThreadRef(ref, $.props.activeThread)) return [];
         const prev = $.model.seen[threadKey(ref)];
-        if (prev === undefined) continue;
-        const kind = notificationKindOf(thread, prev);
-        if (kind === null) continue;
-        const notification = { thread: ref, title: thread.title, kind };
-        const checked = step.run(CheckPageInView.make({ notification }));
-        return hasNotificationSound($.props.notificationMode)
-          ? checked.run(PlaySound.make({ kind: kind === "completion" ? "completion" : "input" }))
-          : checked;
-      }
-      return step;
+        const kind = prev === undefined ? null : notificationKindOf(thread, prev);
+        return kind === null ? [] : [{ thread: ref, title: thread.title, kind }];
+      });
+      const sound = hasNotificationSound($.props.notificationMode);
+      return step.run(
+        ...notifications.flatMap((notification) => [
+          CheckPageInView.make({ notification }),
+          ...(sound
+            ? [
+                PlaySound.make({
+                  kind: notification.kind === "completion" ? "completion" : "input",
+                }),
+              ]
+            : []),
+        ]),
+      );
     },
     CheckedPageInView: ($, { notification, inView }) => {
       const m = messagesFor($.reads.i18n.locale);
@@ -282,7 +317,12 @@ export const ThreadNotificationsNoDeps = Html.component({
           Toast.Owner,
           Toast.add({
             id: toastId(notification.kind, notification.thread),
-            variant: notification.kind === "completion" ? "success" : "warning",
+            variant:
+              notification.kind === "completion"
+                ? "success"
+                : notification.kind === "failed"
+                  ? "error"
+                  : "warning",
             title,
             description: notification.title,
           }),
@@ -306,6 +346,9 @@ export const ThreadNotificationsNoDeps = Html.component({
       $.send(Toast.Owner, Toast.close(toastId("completion", thread)))
         .send(Toast.Owner, Toast.close(toastId("approval", thread)))
         .send(Toast.Owner, Toast.close(toastId("input", thread)))
+        .send(Toast.Owner, Toast.close(toastId("failed", thread)))
+        .send(Toast.Owner, Toast.close(toastId("limited", thread)))
+        .send(Toast.Owner, Toast.close(toastId("request", thread)))
         .run(CloseThreadNotification.make({ thread })),
   },
   subscriptions: ({ props, model }) => [
