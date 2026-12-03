@@ -20,6 +20,7 @@ import {
   type VcsStatusResult,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -52,7 +53,24 @@ const state = vi.hoisted(() => ({
   checkpoints: [] as unknown[],
   checkpointDiff: null as Partial<OrchestrationGetTurnDiffResult> | null,
   editorOpens: [] as string[],
+  worker: { held: false, release: Promise.resolve() },
 }));
+
+vi.mock(import("@pierre/diffs/worker"), async (original) => {
+  const module = await original();
+  class HeldWorkerPoolManager extends module.WorkerPoolManager {
+    override isInitialized() {
+      return !state.worker.held && super.isInitialized();
+    }
+    override async initialize(
+      ...args: Parameters<InstanceType<typeof module.WorkerPoolManager>["initialize"]>
+    ) {
+      await state.worker.release;
+      return super.initialize(...args);
+    }
+  }
+  return { ...module, WorkerPoolManager: HeldWorkerPoolManager };
+});
 
 vi.mock("~/state/server", () => ({
   serverEnvironment: { configValueAtom: () => state.config },
@@ -816,4 +834,132 @@ it("selects the first matching base ref on Enter after searching", async () => {
     });
     expect(useDiffPanelStore.getState().branchBaseRefByThreadKey[key]).toBe("origin/orphan");
   });
+});
+
+it("keeps the diff skeleton while the diff worker starts", async () => {
+  using context = setup(null);
+  const path = "held.txt";
+  const metadata = preview();
+  const source = {
+    ...metadata.sources[0]!,
+    files: [{ path, previousPath: null, additions: 1, deletions: 0 }],
+  };
+  state.previews.set(null, Atom.make(AsyncResult.success({ ...metadata, sources: [source] })));
+  const release = Promise.withResolvers<void>();
+  state.worker = { held: true, release: release.promise };
+  using _worker = {
+    [Symbol.dispose]() {
+      state.worker = { held: false, release: Promise.resolve() };
+    },
+  };
+  await using screen = await render(
+    <RegistryContext.Provider value={context.registry}>
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
+      </div>
+    </RegistryContext.Provider>,
+  );
+  await expect.element(screen.getByRole("status", { name: "Loading changes..." })).toBeVisible();
+  expect(screen.getByText("Loading code...").query()).toBeNull();
+  expect(screen.getByText(path, { exact: true }).query()).toBeNull();
+  await act(async () => {
+    state.worker = { held: false, release: Promise.resolve() };
+    release.resolve();
+  });
+  await expect.element(screen.getByText(path, { exact: true })).toBeVisible();
+});
+
+it("keeps the skeleton in place until untracked files arrive or fail", async () => {
+  using context = setup(null);
+  const metadata = preview();
+  const tracked: ReviewDiffPreviewResult = {
+    ...metadata,
+    incomplete: true,
+    sources: [{ ...metadata.sources[0]!, kind: "working-tree" }],
+  };
+  const previewAtom = Atom.make<AsyncResult.AsyncResult<ReviewDiffPreviewResult, Error>>(
+    AsyncResult.initial(true),
+  );
+  state.previews.set(null, previewAtom);
+  useDiffPanelStore.getState().selectGitScope(context.threadRef, "unstaged");
+  await using screen = await render(
+    <RegistryContext.Provider value={context.registry}>
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
+      </div>
+    </RegistryContext.Provider>,
+  );
+  const skeleton = screen.getByRole("status", { name: "Loading uncommitted changes..." });
+  await expect.element(skeleton).toBeVisible();
+  const top = skeleton.element().getBoundingClientRect().top;
+  await act(async () => {
+    context.registry.set(previewAtom, AsyncResult.success(tracked, { waiting: true }));
+  });
+  await expect.element(skeleton).toBeVisible();
+  expect(screen.getByText(/Showing tracked changes/).query()).toBeNull();
+  expect(skeleton.element().getBoundingClientRect().top).toBe(top);
+  await act(async () => {
+    context.registry.set(
+      previewAtom,
+      AsyncResult.fail(new Error("Untracked read failed."), {
+        previousSuccess: Option.some(AsyncResult.success(tracked)),
+      }),
+    );
+  });
+  await expect
+    .element(
+      screen.getByText(
+        "Showing tracked changes. Untracked changes could not be loaded. Refresh to retry.",
+      ),
+    )
+    .toBeVisible();
+});
+
+it("opens the Commits submenu on the same side while its commits load", async () => {
+  using context = setup(null);
+  const commitsAtom = Atom.make<AsyncResult.AsyncResult<ReviewBranchCommitsResult, Error>>(
+    AsyncResult.initial(true),
+  );
+  state.commits = commitsAtom;
+  await using screen = await render(
+    <RegistryContext.Provider value={context.registry}>
+      <div
+        style={{
+          position: "fixed",
+          top: 0,
+          right: 0,
+          width: 480,
+          height: 600,
+          display: "flex",
+          flexDirection: "column",
+        }}
+      >
+        <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
+      </div>
+    </RegistryContext.Provider>,
+  );
+  await userEvent.click(screen.getByRole("button", { name: /Diff scope/ }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Commits" }));
+  await expect.element(page.getByText("Loading commits...")).toBeVisible();
+  const submenu = () => document.querySelector('[data-slot="menu-sub-content"]')!;
+  const loadingLeft = submenu().getBoundingClientRect().left;
+  await act(async () => {
+    context.registry.set(
+      commitsAtom,
+      AsyncResult.success({
+        commits: Array.from({ length: 10 }, (_, index) => ({
+          sha: `${index}`.repeat(40),
+          subject: `A commit subject long enough to fill the menu row ${index}`,
+          committedAt: "2026-10-30T00:00:00Z",
+        })),
+        truncated: false,
+      }),
+    );
+  });
+  await expect
+    .element(page.getByText("A commit subject long enough to fill the menu row 9"))
+    .toBeVisible();
+  await vi.waitFor(() =>
+    expect(Math.abs(submenu().getBoundingClientRect().left - loadingLeft)).toBeLessThanOrEqual(1),
+  );
 });
