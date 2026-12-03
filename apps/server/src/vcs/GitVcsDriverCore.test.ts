@@ -3088,7 +3088,13 @@ it.effect("cancels a slow submodule checkout without reporting best-effort succe
           () => Deferred.succeed(updateStopped, undefined),
         );
       }
-      return Effect.succeed(makeSuccessfulHandle(""));
+      return Effect.succeed(
+        makeSuccessfulHandle(
+          ChildProcess.isStandardCommand(command) && command.args[0] === "ls-tree"
+            ? "100644 blob 0000000000000000000000000000000000000000\t.gitmodules\0"
+            : "",
+        ),
+      );
     });
     const driver = yield* makeGitVcsDriverCore().pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
@@ -8654,6 +8660,62 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.include(results[0]!.detail, "GitVcsDriver.createWorktree.updateSubmodules");
         // A submodule that did clone must not be left as a bare gitdir that reads as modified.
         assert.equal(yield* git(worktreePath, ["status", "--porcelain"]), "");
+        // Resuming is best effort too: an unreachable submodule must not fail every later turn.
+        yield* driver.updateWorktreeSubmodules(worktreePath);
+      }).pipe(withGitFileProtocol),
+    );
+
+    it.effect("resumes submodule clones that stopped before checkout, keeping edits", () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const pathService = yield* Path.Path;
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const inner = yield* makeTmpDir("git-submodule-inner-");
+        yield* initRepoWithCommit(inner);
+        for (const name of ["lib[1]", "lib1"]) {
+          const repo = yield* makeTmpDir("git-submodule-");
+          yield* initRepoWithCommit(repo);
+          if (name === "lib1") {
+            yield* git(repo, ["submodule", "add", NodeURL.pathToFileURL(inner).href, "inner"]);
+            yield* git(repo, ["commit", "-m", "add nested submodule"]);
+          }
+          yield* git(cwd, ["submodule", "add", NodeURL.pathToFileURL(repo).href, name]);
+        }
+        // A declared path that is no gitlink, here the repository itself, must not be recursed into.
+        yield* git(cwd, ["config", "-f", ".gitmodules", "submodule.self.path", "."]);
+        yield* git(cwd, ["config", "-f", ".gitmodules", "submodule.self.url", "./"]);
+        yield* git(cwd, ["add", ".gitmodules"]);
+        yield* git(cwd, ["commit", "-m", "add submodules"]);
+        const worktreePath = pathService.join(yield* makeTmpDir("git-worktrees-"), "resume");
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* driver.createWorktree({
+          cwd,
+          path: worktreePath,
+          refName: initialBranch,
+          newRefName: "feature/resume-submodules",
+        });
+        // What a clone stopped before checkout leaves: HEAD at the gitlink, no index, no files.
+        const stopBeforeCheckout = (submoduleDir: string) =>
+          Effect.gen(function* () {
+            const index = yield* git(submoduleDir, ["rev-parse", "--git-path", "index"]);
+            yield* fileSystem.remove(pathService.resolve(submoduleDir, index));
+            yield* fileSystem.remove(pathService.join(submoduleDir, "README.md"));
+          });
+        const stopped = pathService.join(worktreePath, "lib[1]");
+        const nested = pathService.join(worktreePath, "lib1", "inner");
+        yield* stopBeforeCheckout(stopped);
+        yield* stopBeforeCheckout(nested);
+        // A configured merge would leave the existing clone as it is.
+        yield* git(worktreePath, ["config", "submodule.lib[1].update", "merge"]);
+        const edit = pathService.join(worktreePath, "lib1", "README.md");
+        yield* fileSystem.writeFileString(edit, "local edit\n");
+
+        yield* driver.updateWorktreeSubmodules(worktreePath);
+
+        assert.equal(yield* fileSystem.exists(pathService.join(stopped, "README.md")), true);
+        assert.equal(yield* fileSystem.exists(pathService.join(nested, "README.md")), true);
+        assert.equal(yield* fileSystem.readFileString(edit), "local edit\n");
       }).pipe(withGitFileProtocol),
     );
 

@@ -575,6 +575,15 @@ effectIt.effect("hands a checkout left by a failed recreate to the next restore 
                   target.startsWith(worktreePath) ? checkedOut : pendingSetupMarkers.has(target),
                 ),
               realPath: (target: string) => Effect.succeed(normalize(target)),
+              readFileString: (target: string) =>
+                Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "NotFound",
+                    module: "FileSystem",
+                    method: "readFileString",
+                    pathOrDescriptor: target,
+                  }),
+                ),
               makeDirectory: () => Effect.void,
               writeFileString: (target: string) =>
                 Effect.sync(() => pendingSetupMarkers.add(target)),
@@ -1473,6 +1482,9 @@ function makeLocalCommandHarness(input: {
         runtimeMode: thread.runtimeMode,
       } as never),
   );
+  const updateWorktreeSubmodules = vi.fn<
+    GitWorkflow.GitWorkflowService["Service"]["updateWorktreeSubmodules"]
+  >(() => Effect.void);
   const createWorktree = vi.fn<GitWorkflow.GitWorkflowService["Service"]["createWorktree"]>(() =>
     Effect.succeed({} as never),
   );
@@ -1580,6 +1592,7 @@ function makeLocalCommandHarness(input: {
               pruneWorktrees: () => Effect.void,
               listLocalBranchNames: () => Effect.succeed(["feature/restore"]),
               createWorktree,
+              updateWorktreeSubmodules,
             })
           : Layer.succeed(GitWorkflow.GitWorkflowService, input.gitWorkflow),
         Layer.mock(ProjectService.ProjectService)({
@@ -1647,6 +1660,7 @@ function makeLocalCommandHarness(input: {
     },
     resolveRuntimePolicy,
     createWorktree,
+    updateWorktreeSubmodules,
     markSetupPending,
     setupDone,
     open,
@@ -2136,7 +2150,7 @@ effectIt.effect("preserves a replacement committed before exhausted start settle
 );
 
 effectIt.effect(
-  "recovers the local or pushed thread tip, else the current branch, remote default, or detached HEAD",
+  "recovers the local or newest pushed thread tip, else the current branch, remote default, or detached HEAD",
   () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -2146,6 +2160,7 @@ effectIt.effect(
       const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-recreate-repo-" });
       const workspaceRoot = path.join(root, "project");
       const originRoot = path.join(root, "origin.git");
+      const publishRoot = path.join(root, "publish.git");
       const worktreesDir = path.join(root, "worktrees");
       const worktreePath = path.join(worktreesDir, "project", "restore");
       yield* fileSystem.makeDirectory(workspaceRoot);
@@ -2171,6 +2186,14 @@ effectIt.effect(
       yield* git(worktreePath, ["add", "."]);
       yield* git(worktreePath, ["commit", "-m", "thread tip"]);
       const threadTip = yield* git(worktreePath, ["rev-parse", "HEAD"]);
+      const newerTip = yield* git(workspaceRoot, [
+        "commit-tree",
+        `${threadTip}^{tree}`,
+        "-p",
+        threadTip,
+        "-m",
+        "newer thread tip",
+      ]);
       yield* git(workspaceRoot, ["switch", "-c", "project-current"]);
       yield* fileSystem.writeFileString(
         path.join(workspaceRoot, "project.txt"),
@@ -2190,6 +2213,25 @@ effectIt.effect(
         // A failed removal can leave the folder behind with only dependencies inside.
         leftover: { tip: threadTip, file: "thread.txt", upstream: null, base: "" },
         deleted: { tip: projectTip, file: "project.txt", upstream: null, base: "project-current" },
+        "pushed-push-remote": {
+          tip: threadTip,
+          file: "thread.txt",
+          upstream: "refs/remotes/publish/feature/restore",
+          base: "",
+        },
+        // Deleting the branch also deletes its pushRemote override.
+        "pushed-branch-push-remote": {
+          tip: threadTip,
+          file: "thread.txt",
+          upstream: "refs/remotes/publish/feature/restore",
+          base: "",
+        },
+        "pushed-newer-primary": {
+          tip: newerTip,
+          file: "thread.txt",
+          upstream: "refs/remotes/origin/feature/restore",
+          base: "",
+        },
         pushed: {
           tip: threadTip,
           file: "thread.txt",
@@ -2214,8 +2256,27 @@ effectIt.effect(
       // Reuse the workflow across turns so recovery cannot select a cached project branch.
       for (const scenario of Object.keys(expectedTips) as Array<keyof typeof expectedTips>) {
         const expected = expectedTips[scenario];
+        if (scenario === "pushed-push-remote") {
+          yield* git(root, ["init", "--bare", "-b", "main", publishRoot]);
+          yield* git(workspaceRoot, ["remote", "add", "publish", publishRoot]);
+          yield* git(workspaceRoot, ["config", "remote.pushDefault", "publish"]);
+          yield* git(workspaceRoot, ["push", "publish", `${threadTip}:refs/heads/feature/restore`]);
+          yield* git(workspaceRoot, ["push", "origin", `${baseTip}:refs/heads/feature/restore`]);
+          yield* git(workspaceRoot, ["fetch", "--all"]);
+        }
+        if (scenario === "pushed-branch-push-remote") {
+          yield* git(workspaceRoot, ["config", "--unset", "remote.pushDefault"]);
+          yield* git(workspaceRoot, ["config", "branch.feature/restore.pushRemote", "publish"]);
+        }
+        if (scenario === "pushed-newer-primary") {
+          yield* git(workspaceRoot, ["config", "remote.pushDefault", "publish"]);
+          yield* git(workspaceRoot, ["push", "origin", `${newerTip}:refs/heads/feature/restore`]);
+          yield* git(workspaceRoot, ["fetch", "origin"]);
+        }
         if (scenario === "pushed") {
-          yield* git(workspaceRoot, ["push", "origin", `${threadTip}:refs/heads/feature/restore`]);
+          yield* git(workspaceRoot, ["config", "--unset", "remote.pushDefault"]);
+          yield* git(workspaceRoot, ["remote", "remove", "publish"]);
+          yield* git(workspaceRoot, ["push", "origin", `+${threadTip}:refs/heads/feature/restore`]);
           yield* git(workspaceRoot, ["fetch", "origin"]);
         }
         if (scenario === "pushed-detached") {
@@ -2484,6 +2545,65 @@ effectIt.effect(
       ]);
       expect(JSON.stringify(harness.events)).not.toContain("private git diagnostic");
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+effectIt.effect("finishes the submodules of a recreation a stopped turn left unfinished", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const worktreesDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-recreate-stop-" });
+    const worktreePath = path.join(worktreesDir, "project", "restore");
+    const adminDir = path.join(worktreesDir, "admin");
+    const runSetup = vi.fn(() => Effect.succeed({ status: "no-script" as const }));
+    const harness = makeLocalCommandHarness({
+      text: "Continue",
+      worktreesDir,
+      worktreePath,
+      fileSystem,
+      failReadsAfterRunning: true,
+      runSetup,
+    });
+    // Stopped after the checkout exists, while Git still initializes its submodules.
+    harness.createWorktree.mockImplementationOnce((_input, options) =>
+      Effect.gen(function* () {
+        yield* fileSystem.makeDirectory(adminDir, { recursive: true });
+        yield* fileSystem.makeDirectory(worktreePath, { recursive: true });
+        yield* fileSystem.writeFileString(path.join(worktreePath, ".git"), `gitdir: ${adminDir}\n`);
+        yield* options?.progress?.onWorktreeClaimed?.(worktreePath) ?? Effect.void;
+        return yield* Effect.interrupt;
+      }).pipe(Effect.orDie),
+    );
+    harness.updateWorktreeSubmodules.mockImplementationOnce(() =>
+      Effect.fail(
+        new GitCommandError({
+          operation: "submodule-update",
+          command: "git submodule update",
+          cwd: worktreePath,
+          detail: "fatal: could not lock config file",
+        }),
+      ),
+    );
+
+    const stopped = yield* Effect.exit(harness.start);
+    expect(stopped._tag === "Failure" && Cause.hasInterruptsOnly(stopped.cause)).toBe(true);
+    expect(yield* fileSystem.readDirectory(adminDir)).toHaveLength(1);
+
+    const failed = yield* Effect.result(harness.startWithRetry);
+    expect(failed._tag).toBe("Failure");
+    expect(yield* fileSystem.readDirectory(adminDir)).toHaveLength(1);
+    expect(runSetup).not.toHaveBeenCalled();
+
+    yield* harness.start;
+    expect(harness.updateWorktreeSubmodules).toHaveBeenCalledTimes(2);
+    expect(harness.updateWorktreeSubmodules).toHaveBeenLastCalledWith({
+      cwd: "/tmp/native-account-project",
+      worktreePath,
+    });
+    expect(harness.createWorktree).toHaveBeenCalledOnce();
+    expect(yield* fileSystem.readDirectory(adminDir)).toEqual([]);
+    expect(runSetup).toHaveBeenCalledWith(expect.objectContaining({ worktreePath }));
+    expect(harness.open).toHaveBeenCalledTimes(1);
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
 effectIt.effect("recovers an abandoned failed turn before continuing its native conversation", () =>
@@ -3294,11 +3414,10 @@ effectIt.effect.each(["cleanup-first", "startup-first"])(
       yield* Fiber.join(startup);
       if (laterCleanup !== undefined) yield* Fiber.join(laterCleanup);
       if (order === "cleanup-first") {
-        expect(harness.createWorktree).toHaveBeenCalledWith({
-          cwd: "/tmp/native-account-project",
-          refName: "feature/restore",
-          path: worktreePath,
-        });
+        expect(harness.createWorktree).toHaveBeenCalledWith(
+          { cwd: "/tmp/native-account-project", refName: "feature/restore", path: worktreePath },
+          expect.anything(),
+        );
       }
       expect(harness.resolveRuntimePolicy).toHaveBeenCalledWith(
         expect.objectContaining({

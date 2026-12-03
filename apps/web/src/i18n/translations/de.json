@@ -21121,7 +21121,6 @@
       }
     ]
   ],
-  "05c953d942199bee": "Update bereit zum Herunterladen",
   "bf9b64067962d8fa": "Was ist neu",
   "bfb881c6040ecffa": [
     "Änderungen in ",
@@ -21839,6 +21838,7 @@
   "e9fa2a9e07bc739a": "Auf eigener Seite öffnen",
   "8d190462c2dd9550": "Bereich schließen",
   "c39d3d15fe08b066": "Diese Ausführung führt es nicht mehr auf.",
+  "cfb5a6c51e948b3f": "Dieser Link nennt nicht die Ausführung, aus der das stammt.",
   "115c69de3202f664": "Öffnen",
   "a7cada74ffde72c4": [
     [
@@ -22304,5 +22304,19 @@
   "9ed416604a3e6a5f": "Der Gesprächsverlauf bleibt im Thread. Die Dateien bleiben in ihrem aktuellen Ordner.",
   "6837963e9a802a65": "Aktueller Ordner",
   "cf13d3cec58613fb": "Kein Projekt",
-  "dbdefddd97dbdbac": "Thread verschieben"
+  "dbdefddd97dbdbac": "Thread verschieben",
+  "1d45e88138b4a837": "Update bereit zum Herunterladen",
+  "f44a122983fb1952": "Update bereit zum Installieren",
+  "c8bac68c57d8335f": [
+    "Server auf",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ]
 }
