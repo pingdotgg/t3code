@@ -405,7 +405,7 @@ it.effect("refuses thin teaching after a verdict and picture without repeating i
     yield* TestClock.adjust("1 second");
     expect((yield* Fiber.join(thinTeaching)).at(-1)?.result).toMatchObject({
       code: "invalid_request",
-      message: expect.stringMatching(/already gave your verdict on their answer, don't repeat it/u),
+      message: expect.stringMatching(/already shows right or wrong.*without repeating/iu),
     });
 
     // The verdict "Correct, 20 N." is on screen, so a new card answered 20 N copies it.

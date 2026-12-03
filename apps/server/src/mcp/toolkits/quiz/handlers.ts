@@ -153,9 +153,8 @@ const refuseCardProblem = Effect.fn("quiz.refuseCardProblem")(function* (input: 
     if (shown === undefined) return { shown, problem: undefined };
     let unknownNumber: { answer: number; tolerance: number } | undefined;
     let checksExplainBack = false;
-    const skipped =
-      shown.answeredCardText !== undefined &&
-      parseCardAnswer(shown.answeredCardText)?.kind === "skipped";
+    const answer = parseCardAnswer(shown.answeredCardText ?? "");
+    const skipped = answer?.kind === "skipped";
     const unkeyed = input.purpose === undefined && input.answers.length === 0;
     if (shown.answeredCardId !== undefined && (skipped || unkeyed)) {
       const { caller, threads } = yield* loadCaller();
@@ -192,6 +191,9 @@ const refuseCardProblem = Effect.fn("quiz.refuseCardProblem")(function* (input: 
       earlierText: shown.earlierText,
       previousText: shown.previousText,
       answeredCard: shown.answeredCard,
+      cardGraded:
+        answer?.kind === "blanks" ||
+        (answer !== undefined && "grade" in answer && answer.grade !== "unknown"),
       visibleSinceAnswer: shown.visibleSinceAnswer,
       checksExplainBack,
       ...(unknownNumber === undefined ? {} : { unknownNumber }),

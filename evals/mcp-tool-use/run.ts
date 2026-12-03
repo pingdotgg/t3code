@@ -57,6 +57,7 @@ import {
   type CardPurpose,
   cardAnswerVerdictLength,
   cardReplyProblem,
+  parseCardAnswer,
   explainBackClaimsProblem,
   foldCardReply,
   lessonCardAnswers,
@@ -2666,12 +2667,20 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
             ? "Invalid question card."
             : undefined;
       if (problem !== undefined) return failed(problem);
+      const answerText =
+        testCase.prompt ||
+        testCase.setup.priorTurns?.findLast((turn) => turn.role === "user")?.text ||
+        "";
+      const answer = parseCardAnswer(answerText);
       const replyProblem = cardReplyProblem({
         reply,
         purpose: CARD_PURPOSES.find((purpose) => isRecord(input) && input.purpose === purpose),
         shownBefore: sample.shownSinceLastUser,
         shownText: sample.shownTextSinceLastUser,
-        answeredCard: withoutCardAnswerTag(testCase.prompt) !== testCase.prompt,
+        answeredCard: withoutCardAnswerTag(answerText) !== answerText,
+        cardGraded:
+          answer?.kind === "blanks" ||
+          (answer !== undefined && "grade" in answer && answer.grade !== "unknown"),
         visibleSinceAnswer: sample.visibleSinceAnswer,
         ...(typeof input.verdict === "string" ? { verdict: input.verdict } : {}),
         answers: lessonCardAnswers(quiz ?? question!),

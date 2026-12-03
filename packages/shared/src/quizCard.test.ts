@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import * as DateTime from "effect/DateTime";
 import {
   answeredCardAnswers,
+  cardAnswerDisplayText,
   lessonCardAnswers,
   openLessonCardItemId,
   statesAnswer,
@@ -298,6 +299,37 @@ describe("quiz cards", () => {
       }),
     ).toBeUndefined();
   });
+  it.each([
+    ['Quiz answer: "High", right.', 'Quiz answer: "High".'],
+    ['Quiz answer: "Low", wrong.', 'Quiz answer: "Low".'],
+    [
+      'Quiz answer: "High", right. Confidence: 70%. Options as shown: 1. "Low"; 2. "High". My thinking: it rises\n\n(card card-1)',
+      'Quiz answer: "High". Confidence: 70%. My thinking: it rises',
+    ],
+    [
+      'Quiz answer: I don\'t know. Options as shown: 1. "Low". My thinking: unsure',
+      "Quiz answer: I don't know. My thinking: unsure",
+    ],
+    [
+      'Number answer: "9.8 m/s²", right. My thinking: gravity',
+      'Number answer: "9.8 m/s²". My thinking: gravity',
+    ],
+    [
+      'Blanks answer: 1. "m", right; 2. "x", wrong. My thinking: units',
+      'Blanks answer: 1. "m"; 2. "x". My thinking: units',
+    ],
+    [
+      'Blanks answer: 1. "m", right. My thinking: 1. "x", wrong.',
+      'Blanks answer: 1. "m". My thinking: 1. "x", wrong.',
+    ],
+    [
+      "A normal message, right. My thinking: unchanged",
+      "A normal message, right. My thinking: unchanged",
+    ],
+  ])("shows a card answer without its grade: %s", (text, expected) => {
+    expect(cardAnswerDisplayText(text)).toBe(expected);
+  });
+
   it("requires a visible verdict after an answered card", () => {
     expect(
       cardReplyProblem({
@@ -326,6 +358,24 @@ describe("quiz cards", () => {
         visibleSinceAnswer: true,
       }),
     ).toMatch(/already gave your verdict on their answer, don't repeat it/u);
+    expect(
+      cardReplyProblem({
+        reply: "Short.",
+        purpose: "opening-check",
+        shownBefore: 0,
+        answeredCard: true,
+        cardGraded: true,
+      }),
+    ).toMatch(/already shows right or wrong.*explain why.*without repeating/iu);
+    expect(
+      cardReplyProblem({
+        reply: "Short.",
+        shownBefore: 0,
+        answeredCard: true,
+        cardGraded: true,
+        visibleSinceAnswer: true,
+      }),
+    ).toMatch(/already shows right or wrong.*without repeating/iu);
     expect(cardReplyProblem({ reply: "Short.", shownBefore: 0 })).toBeDefined();
   });
   it("refuses a reply that points back when nothing was taught visibly this turn", () => {
