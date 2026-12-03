@@ -106,8 +106,10 @@ export const make = Effect.gen(function* () {
     const selected = snapshots.find((provider) => provider.instanceId === selection.instanceId);
     const selectedDisabled = selected?.enabled === false;
     // Only a failed probe counts: a pending one is also not installed yet.
+    // A missing snapshot means the instance failed to build and is not in the registry.
     const unusable =
       textGeneratorCannotRun ||
+      selected === undefined ||
       selectedDisabled ||
       (selected?.enabled === true &&
         (!isProviderTextGenerationCapable(selected) ||
