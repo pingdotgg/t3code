@@ -86,6 +86,10 @@ jobs:
       - name: Build JS bundle
         run: vp run build:desktop:bundle
 
+      # CI's copy of this check can sit queued while a release publishes.
+      - name: Verify preload bundle output
+        run: node apps/desktop/scripts/verify-preload-bundle.mjs
+
       - name: Apply web client branding
         run: node scripts/apply-web-brand-assets.ts production apps/server/dist/client
 
@@ -168,6 +172,10 @@ jobs:
 
       - name: Build JS bundle
         run: vp run build:desktop:bundle
+
+      # CI's copy of this check can sit queued while a release publishes.
+      - name: Verify preload bundle output
+        run: node apps/desktop/scripts/verify-preload-bundle.mjs
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master

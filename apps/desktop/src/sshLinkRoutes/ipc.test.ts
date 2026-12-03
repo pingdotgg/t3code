@@ -3,7 +3,6 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
-import { vi } from "vite-plus/test";
 
 import * as DesktopIpc from "../ipc/DesktopIpc.ts";
 import {
@@ -191,55 +190,22 @@ describe("SSH link routes preload bridge", () => {
     return { ipcRenderer, listeners, invocations, push };
   };
 
-  it("delivers a valid state and drops one that fails validation", () => {
-    using _warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  it("forwards each pushed payload unchanged", () => {
     const renderer = makeRenderer();
-    const received: Array<SshLinkRoutesState> = [];
+    const received: Array<unknown> = [];
     makeSshLinkRoutesBridge(renderer.ipcRenderer as never).onState((state) => {
       received.push(state);
     });
 
     renderer.push(DISABLED_STATE);
-    renderer.push({ enabled: "yes", routes: [] });
-    renderer.push({ enabled: true, routes: [{ key: "x", status: "ready" }] });
     renderer.push(null);
-    renderer.push(ENABLED_STATE);
 
-    assert.deepStrictEqual(received, [DISABLED_STATE, ENABLED_STATE]);
-  });
-
-  it("rejects a ready route that carries a reason", () => {
-    using _warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const renderer = makeRenderer();
-    const received: Array<SshLinkRoutesState> = [];
-    makeSshLinkRoutesBridge(renderer.ipcRenderer as never).onState((state) => {
-      received.push(state);
-    });
-    const [route] = ENABLED_STATE.routes;
-    assert.isDefined(route);
-
-    renderer.push({ enabled: true, routes: [{ ...route, reason: "auth" }] });
-
-    assert.deepStrictEqual(received, []);
-  });
-
-  it("warns once per bridge with the channel name and never the payload", () => {
-    using warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const renderer = makeRenderer();
-    makeSshLinkRoutesBridge(renderer.ipcRenderer as never).onState(() => undefined);
-
-    renderer.push({ secret: "payload-marker" });
-    renderer.push({ secret: "payload-marker" });
-
-    assert.strictEqual(warn.mock.calls.length, 1);
-    const logged = warn.mock.calls[0]?.join(" ") ?? "";
-    assert.include(logged, SSH_LINK_ROUTES_STATE_CHANNEL);
-    assert.notInclude(logged, "payload-marker");
+    assert.deepStrictEqual(received, [DISABLED_STATE, null]);
   });
 
   it("stops delivering after the returned unsubscribe runs", () => {
     const renderer = makeRenderer();
-    const received: Array<SshLinkRoutesState> = [];
+    const received: Array<unknown> = [];
     const unsubscribe = makeSshLinkRoutesBridge(renderer.ipcRenderer as never).onState((state) => {
       received.push(state);
     });

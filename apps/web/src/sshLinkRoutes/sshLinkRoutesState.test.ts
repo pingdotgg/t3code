@@ -1,5 +1,5 @@
 import { EnvironmentId, type SshLinkRoute, type SshLinkRoutesState } from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   bumpSshLinkRouteRevisions,
@@ -224,17 +224,17 @@ const DISABLED: SshLinkRoutesState = { enabled: false, routes: [] };
 
 function fakeBridge() {
   const getState = Promise.withResolvers<SshLinkRoutesState>();
-  const listeners = new Set<(state: SshLinkRoutesState) => void>();
+  const listeners = new Set<(state: unknown) => void>();
   return {
     getState,
     listeners,
-    push: (state: SshLinkRoutesState) => {
+    push: (state: unknown) => {
       for (const listener of listeners) listener(state);
     },
     bridge: {
       getState: () => getState.promise,
       setEnabled: async () => DISABLED,
-      onState: (listener: (state: SshLinkRoutesState) => void) => {
+      onState: (listener: (state: unknown) => void) => {
         listeners.add(listener);
         return () => {
           listeners.delete(listener);
@@ -300,5 +300,33 @@ describe("connectSshLinkRoutesState", () => {
     await Promise.resolve();
     fake.push(READY);
     expect(applied).toEqual([READY]);
+  });
+
+  it("drops pushes that fail validation and applies the valid ones", () => {
+    using _warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const fake = fakeBridge();
+    const applied: Array<SshLinkRoutesState> = [];
+    connectSshLinkRoutesState(fake.bridge, (state) => applied.push(state));
+
+    fake.push(DISABLED);
+    fake.push({ enabled: "yes", routes: [] });
+    fake.push({ enabled: true, routes: [{ key: "x", status: "ready" }] });
+    fake.push({ enabled: true, routes: [{ ...route(), reason: "auth" }] });
+    fake.push(null);
+    fake.push(READY);
+
+    expect(applied).toEqual([DISABLED, READY]);
+  });
+
+  it("warns once per connection and never logs the payload", () => {
+    using warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const fake = fakeBridge();
+    connectSshLinkRoutesState(fake.bridge, () => undefined);
+
+    fake.push({ secret: "payload-marker" });
+    fake.push({ secret: "payload-marker" });
+
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]?.join(" ")).not.toContain("payload-marker");
   });
 });
