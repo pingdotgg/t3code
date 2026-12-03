@@ -438,7 +438,8 @@ export const make = Effect.gen(function* () {
     ),
   );
 
-  const launchRelativeDirectories = (folders: Effect.Effect<ReadonlySet<string>>) =>
+  // Lists launch folders at most once per scan, and only when a reader asks.
+  const launchRelativeResolver = Effect.map(Effect.cached(launchFolders), (folders) =>
     Effect.fnUntraced(function* (relativePath: string) {
       const directories = new Set<string>();
       for (const folder of yield* folders) {
@@ -447,22 +448,25 @@ export const make = Effect.gen(function* () {
         if (Option.isSome(info) && info.value.type === "Directory") directories.add(directory);
       }
       return [...directories];
-    });
+    }),
+  );
 
   // Enabled instances nobody has answered for yet. Finding a transcript folder only resolves paths.
   const accessRequests = Effect.fn("UsageService.accessRequests")(function* (
     settings: ServerSettingsValue,
   ) {
     const requests: Array<UsageAccessRequest> = [];
+    const resolveLaunchRelative = yield* launchRelativeResolver;
     for (const driver of BUILT_IN_USAGE_DRIVERS) {
       const reader = driver.usage;
       if (reader === undefined) continue;
       for (const instance of yield* usageInstances(driver, settings, "unasked")) {
         const paths =
           reader.kind === "transcripts"
-            ? (yield* reader.directories(instance, { awaitRefresh: false })).flatMap((entry) =>
-                entry.refreshing ? [] : [entry.dir],
-              )
+            ? (yield* reader.directories(instance, {
+                awaitRefresh: false,
+                resolveLaunchRelative,
+              })).flatMap((entry) => (entry.refreshing ? [] : [entry.dir]))
             : [];
         requests.push({
           instanceId: instance.instanceId,
@@ -483,7 +487,7 @@ export const make = Effect.gen(function* () {
     const dirs: Array<TranscriptSource> = [];
     const pending: Array<ScannedDir> = [];
     const seen = new Set<string>();
-    const resolveLaunchRelative = launchRelativeDirectories(yield* Effect.cached(launchFolders));
+    const resolveLaunchRelative = yield* launchRelativeResolver;
     const sources = yield* Effect.forEach(transcriptReaders, ({ driver, reader }) =>
       Effect.gen(function* () {
         const directories = yield* Effect.forEach(
