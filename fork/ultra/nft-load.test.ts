@@ -32,10 +32,14 @@ for (const [why, rule] of [
     '    socket cgroupv2 level 2 "system.slice/invz-inv2a.service" accept',
   ],
   [
-    "everything outside a unit's cgroup, bounded by its user's ct mark",
-    '    iifname "lo" ct mark 0x7a0003f2 ct direction original socket cgroupv2 level 2 != "system.slice/invz-inv2a.service" reject',
+    "a zone's loopback pair: its own cgroup accepted, the rest of its marked traffic refused",
+    '    iifname "lo" ct mark 0x7a0003f2 ct direction original socket cgroupv2 level 2 "system.slice/invz-inv2a.service" accept\n    iifname "lo" ct mark 0x7a0003f2 ct direction original reject',
   ],
   ["no user or cgroup match at all", '    oifname "lo" accept'],
+  [
+    "a comment that names root, after a rule that doesn't",
+    "    meta skuid 1010 goto confined # not meta skuid 0",
+  ],
 ] as const)
   NodeTest.test(`${why} is loaded`, () => {
     const run = validate(rule);
@@ -73,26 +77,47 @@ for (const [why, rule, said] of [
     /a negated user or group match/,
   ],
   [
-    "everything outside a cgroup, unbounded",
+    "a negated cgroup (no cgroup at its level, init.scope's sockets, passes it)",
     '    socket cgroupv2 level 2 != "system.slice/invz-inv2a.service" reject',
-    /no ct mark match: it holds every other process/,
+    /a negated cgroup match lets through every socket with no cgroup at its level/,
   ],
   [
-    "a cgroup bounded only by setting a mark, not matching one",
-    '    ct mark set 0x1 socket cgroupv2 level 2 != "system.slice/invz-inv2a.service" reject',
-    /no ct mark match/,
+    "a negated cgroup, even with a ct mark match beside it",
+    '    ct mark 0x7a0003f2 socket cgroupv2 level 2 != "system.slice/invz-inv2a.service" reject',
+    /a negated cgroup match/,
   ],
+  [
+    "a quoted # that would hide a rule from a guard reading comments naively",
+    '    log prefix "#" meta skuid 0 drop',
+    /id 0: root or a system account/,
+  ],
+  [
+    "two rules on one line, the second unbounded",
+    "    meta skuid 1010 accept; meta skuid 0 drop",
+    /id 0: root or a system account/,
+  ],
+  [
+    "ct mark 0, which unmarked traffic carries",
+    "    ct mark 0 reject",
+    /ct mark 0: every unmarked connection/,
+  ],
+  [
+    "a negated ct mark",
+    "    ct mark != 0x7a0003f2 reject",
+    /ct mark != 0x7a0003f2: it holds every other connection/,
+  ],
+  ["a masked ct mark", "    ct mark and 0xff == 0x1 reject", /a masked ct mark match/],
   [
     "a whole slice",
-    '    socket cgroupv2 level 1 != "system.slice" reject',
+    '    socket cgroupv2 level 1 "system.slice" accept',
     /a whole slice or the root/,
   ],
   [
     "a path shallower than its level",
-    '    socket cgroupv2 level 2 != "system.slice" reject',
+    '    socket cgroupv2 level 2 "system.slice" accept',
     /isn't 2 levels deep/,
   ],
-  ["an empty cgroup path", '    socket cgroupv2 level 2 != "" reject', /cgroupv2 path ''/],
+  ["an empty cgroup path", '    socket cgroupv2 level 2 "" accept', /cgroupv2 path ''/],
 ] as const)
   NodeTest.test(`${why} is refused`, () => {
     const run = validate(rule);
@@ -142,7 +167,7 @@ NodeTest.test(
     NodeAssert.equal(run.status, 0, run.stderr);
     NodeAssert.match(
       render("invz-loopback.nft"),
-      /ct mark 0x7a0003f2 .*socket cgroupv2 level 2 != "system\.slice\/invz-inv2a\.service"/,
+      /ct mark 0x7a0003f2 ct direction original socket cgroupv2 level 2 "system\.slice\/invz-inv2a\.service" accept\n\s*iifname "lo" ct mark 0x7a0003f2 ct direction original reject/,
     );
     const marks =
       render("invz-egress.nft").match(/tcp dport 32768-60999 ct mark set 0x7a0003f2 accept/g) ?? [];
@@ -174,9 +199,14 @@ NodeTest.test(
       env: { PATH: "/usr/bin:/bin" },
     });
     NodeAssert.equal(run.status, 1);
-    NodeAssert.match(
-      run.stderr,
-      /it includes .*inner\.nft.*: every rule must be in the file checked/,
-    );
+    NodeAssert.match(run.stderr, /it includes a file: every rule must be in the file checked/);
+    // After another statement on the same line too.
+    NodeFS.writeFileSync(outer, `table inet harmless {}; include "${inner}"\n`);
+    const after = NodeChildProcess.spawnSync("bash", [GUARD, "--validate", outer], {
+      encoding: "utf8",
+      env: { PATH: "/usr/bin:/bin" },
+    });
+    NodeAssert.equal(after.status, 1);
+    NodeAssert.match(after.stderr, /it includes a file/);
   },
 );

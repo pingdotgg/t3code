@@ -37,6 +37,8 @@ umask 022
 # The mark a zone's loopback connections carry is its own (from its uid), so one zone's rule never judges another's.
 ZONE_UID=$(id -u "$ZONE_USER")
 [ "$ZONE_UID" -ge 1000 ] || { echo "$ZONE_USER is uid $ZONE_UID: not a zone's" >&2; exit 1; }
+# 0x7a and 24 bits of uid: a mark of 32 bits, one per zone.
+[ "$ZONE_UID" -le 16777215 ] || { echo "$ZONE_USER is uid $ZONE_UID: more than a mark's 24 bits hold" >&2; exit 1; }
 MARK=$(printf '0x7a%06x' "$ZONE_UID")
 # Every nft rule of a zone loads through the guard: none may match root, a system account, nothing or a whole slice. A new
 # rule file is checked before it takes the place of the one the zone's units load (one command a line: set -e). The loopback
@@ -48,6 +50,10 @@ for rules in egress loopback; do
 done
 nft -c -f "$ZONE_ETC/.egress.nft"
 for rules in egress loopback; do mv "$ZONE_ETC/.$rules.nft" "$ZONE_ETC/$rules.nft"; done
+# A zone that runs takes its new rules now (each file is one transaction: the old table goes as the new one comes), not at
+# its next start: the egress rule while its unit is up, the loopback rule while the zone's is (it names that unit's cgroup).
+if systemctl is-active --quiet "invz-$INVAPP_ZONE-egress.service"; then /usr/local/sbin/invz-nft-load "$ZONE_ETC/egress.nft"; fi
+if systemctl is-active --quiet "$ZONE_UNIT"; then /usr/local/sbin/invz-nft-load "$ZONE_ETC/loopback.nft"; fi
 sed -e "s#@ZONE@#$INVAPP_ZONE#g" "$HERE/invz-egress.service" > "/etc/systemd/system/.invz-$INVAPP_ZONE-egress.service"
 mv "/etc/systemd/system/.invz-$INVAPP_ZONE-egress.service" "/etc/systemd/system/invz-$INVAPP_ZONE-egress.service"
 systemctl daemon-reload
