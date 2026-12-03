@@ -1,5 +1,5 @@
 import { Command, Component, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import { Html, HtmlSubscription } from "effect/ui/html";
 import { managedRuntimeModeCeilingMessage } from "@t3tools/client-runtime/contract-labels";
 import {
   AuthMcpApprovalDetails,
@@ -19,10 +19,22 @@ import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import * as OnboardingApi from "../../services/OnboardingApi.ts";
 import { StandalonePage, StandalonePageHeader } from "./standalonePage.ts";
-import { Alert, Button, Input, PlainButton, Spinner } from "../../ui/index.ts";
+import { Eye, Lock, PenLine, ShieldCheck, ShieldOff } from "lucide";
+
+import { Alert, Button, Input, LucideIcon, type LucideIconNode, Spinner } from "../../ui/index.ts";
+import * as RadioGroup from "../../ui/RadioGroup.ts";
 
 const ARM_DELAY = "700 millis";
 const UNSAFE_REDIRECT = msg("The environment returned an address this page will not open.");
+
+/** apps/web's accessConfig icons, runtimeModeConfig's for the run modes. */
+const ACCESS_ICON: Record<AuthMcpClientAccess, LucideIconNode> = {
+  "read-only": Eye,
+  "approval-required": Lock,
+  "auto-accept-edits": PenLine,
+  auto: ShieldCheck,
+  "full-access": ShieldOff,
+};
 
 export const ACCESS_CONFIG: Record<
   AuthMcpClientAccess,
@@ -121,6 +133,7 @@ export const ConnectAgentMessage = UiSchema.TaggedEnum({
   },
   FailedLoadApproval: { message: Schema.String },
   CompletedArm: {},
+  RequestedRearm: {},
   SelectedAccess: { access: AuthMcpClientAccess },
   UpdatedCode: { value: Schema.String },
   SubmittedApproval: {},
@@ -211,10 +224,14 @@ class DecideApproval extends Command.Service<DecideApproval>()("auth/DecideMcpAp
   );
 }
 
-/** Keeps Approve off briefly after the page shows, so a click aimed at another window cannot land on it. */
+/**
+ * Keeps Approve off briefly after the page shows or regains focus, so a click aimed at another
+ * window cannot land on it. A new arm replaces the running one.
+ */
 class ArmApprove extends Command.Service<ArmApprove>()("auth/ArmApprove", {
   args: {},
   success: ConnectAgentMessage,
+  mode: "switch",
 }) {
   static readonly layer = this.toLayer(
     Effect.succeed(() => Effect.as(Effect.sleep(ARM_DELAY), ConnectAgentMessage.CompletedArm())),
@@ -241,6 +258,14 @@ export const ConnectAgentView = Html.component({
   reads: { i18n: I18n },
 })
   .make({
+    // apps/web re-arms Approve when the window regains focus or the page shows again.
+    subscriptions: ({ model }) =>
+      model.loaded._tag === "Ready"
+        ? [
+            HtmlSubscription.onWindow("focus", ConnectAgentMessage.RequestedRearm()),
+            HtmlSubscription.onVisibility(ConnectAgentMessage.RequestedRearm()),
+          ]
+        : [],
     init: ($) =>
       $.set({
         query: {},
@@ -257,6 +282,7 @@ export const ConnectAgentView = Html.component({
       FailedLoadApproval: ($, { message }) =>
         $.evolve({ loaded: { _tag: "Invalid", message }, pending: null }),
       CompletedArm: ($) => $.evolve({ armed: true }),
+      RequestedRearm: ($) => $.evolve({ armed: false }).run(ArmApprove.make({})),
       SelectedAccess: ($, { access }) => $.evolve({ requestedAccess: access }),
       UpdatedCode: ($, { value }) => $.evolve({ code: value }),
       SubmittedApproval: ($) => {
@@ -397,49 +423,66 @@ export const ConnectAgentView = Html.component({
                     .attr("id", "connect-agent-access-label")
                     .class("text-sm font-medium")
                     .children(m(msg("What it may do"))),
-                  h.div
-                    .attr("role", "radiogroup")
-                    .attr("aria-labelledby", "connect-agent-access-label")
-                    .class("flex flex-col gap-2")
-                    .children(
-                      AuthMcpClientAccess.literals.map((option) => {
-                        const selected = option === access;
-                        const disabledReason = ceilingReason(details, option, m);
-                        return PlainButton(h, {
-                          onPress: ConnectAgentMessage.SelectedAccess({ access: option }),
-                          props: { disabled: disabledReason !== undefined },
-                        })
-                          .key(option)
-                          .attr("role", "radio")
-                          .attr("aria-checked", selected ? "true" : "false")
-                          .class(
-                            "flex items-start gap-3 rounded-lg border px-3 py-2.5 text-left transition disabled:opacity-50",
-                            selected
-                              ? "border-primary bg-primary/10"
-                              : "border-border hover:bg-surface-raised/50",
-                          )
-                          .children(
-                            h.span
-                              .attr("aria-hidden", "true")
-                              .class(
-                                "mt-1 size-3 shrink-0 rounded-full border-2",
-                                selected
-                                  ? "border-primary bg-primary"
-                                  : "border-muted-foreground/50",
-                              ),
-                            h.span
-                              .class("min-w-0")
+                  // apps/web's RadioGroup of AccessOption cards: arrow keys move between levels.
+                  RadioGroup.Root(h, {
+                    key: "connect-agent-access",
+                    props: {
+                      value: access,
+                      items: AuthMcpClientAccess.literals.map((option) => ({
+                        value: option,
+                        disabled: ceilingReason(details, option, m) !== undefined,
+                      })),
+                    },
+                    onEmit: ({ value }) => {
+                      const picked = AuthMcpClientAccess.literals.find(
+                        (option) => option === value,
+                      );
+                      return picked === undefined
+                        ? undefined
+                        : ConnectAgentMessage.SelectedAccess({ access: picked });
+                    },
+                    view: (radioGroup) =>
+                      radioGroup
+                        .root(h.div.class("flex flex-col gap-2"))
+                        .attr("aria-labelledby", "connect-agent-access-label")
+                        .children(
+                          AuthMcpClientAccess.literals.map((option) => {
+                            const selected = option === access;
+                            const disabledReason = ceilingReason(details, option, m);
+                            return radioGroup
+                              .radio({
+                                element: h.button.class(
+                                  "flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5 text-left outline-none transition-[background-color,border-color,box-shadow] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background data-disabled:cursor-not-allowed data-disabled:opacity-50",
+                                  selected
+                                    ? "border-primary bg-background ring-2 ring-inset ring-primary/25 dark:border-transparent dark:bg-primary/10 dark:ring-1 dark:ring-primary/30"
+                                    : "border-border bg-background hover:bg-muted/50 dark:border-transparent dark:bg-white/[0.035] dark:hover:bg-accent",
+                                ),
+                                value: option,
+                              })
+                              .key(option)
                               .children(
                                 h.span
-                                  .class("block text-sm font-medium text-foreground")
-                                  .children(m(ACCESS_CONFIG[option].label)),
+                                  .class(
+                                    "mt-0.5 shrink-0",
+                                    selected ? "text-primary" : "text-muted-foreground",
+                                  )
+                                  .children(LucideIcon(h, ACCESS_ICON[option], { size: 16 })),
                                 h.span
-                                  .class("block text-xs text-muted-foreground")
-                                  .children(disabledReason ?? m(ACCESS_CONFIG[option].description)),
-                              ),
-                          );
-                      }),
-                    ),
+                                  .class("min-w-0")
+                                  .children(
+                                    h.span
+                                      .class("block text-sm font-medium text-foreground")
+                                      .children(m(ACCESS_CONFIG[option].label)),
+                                    h.span
+                                      .class("block text-xs text-muted-foreground")
+                                      .children(
+                                        disabledReason ?? m(ACCESS_CONFIG[option].description),
+                                      ),
+                                  ),
+                              );
+                          }),
+                        ),
+                  }),
                   h.p
                     .class("text-xs text-muted-foreground")
                     .children(

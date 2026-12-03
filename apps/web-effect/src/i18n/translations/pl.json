@@ -7169,18 +7169,6 @@
   "4963c6955bddfb92": "Wczytywanie wątku…",
   "357c7867ce2cd6fd": "Wyślij wiadomość, aby rozpocząć rozmowę.",
   "17b875b68b15c9d7": "Przewiń na koniec",
-  "a4207f6bc2774754": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [["count"], " w kolejce"],
-        "many": [["count"], " w kolejce"],
-        "one": [["count"], " w kolejce"],
-        "other": [["count"], " w kolejce"]
-      }
-    ]
-  ],
   "c2c58c0234355f79": "Subagent",
   "4cf9f622f256004d": "Brak folderu roboczego",
   "1d71de619ed453a1": "Przygotowywanie worktree",

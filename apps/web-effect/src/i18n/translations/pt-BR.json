@@ -6482,16 +6482,6 @@
   "4963c6955bddfb92": "Carregando a thread…",
   "357c7867ce2cd6fd": "Envie uma mensagem para iniciar a conversa.",
   "17b875b68b15c9d7": "Rolar até o fim",
-  "a4207f6bc2774754": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " na fila"],
-        "other": [["count"], " na fila"]
-      }
-    ]
-  ],
   "c2c58c0234355f79": "Subagente",
   "4cf9f622f256004d": "Pasta de trabalho ausente",
   "1d71de619ed453a1": "Preparando o worktree",

@@ -6539,16 +6539,6 @@
   "4963c6955bddfb92": "Thread wird geladen…",
   "357c7867ce2cd6fd": "Sende eine Nachricht, um die Unterhaltung zu beginnen.",
   "17b875b68b15c9d7": "Zum Ende scrollen",
-  "a4207f6bc2774754": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " eingereiht"],
-        "other": [["count"], " eingereiht"]
-      }
-    ]
-  ],
   "c2c58c0234355f79": "Subagent",
   "4cf9f622f256004d": "Arbeitsordner fehlt",
   "1d71de619ed453a1": "Worktree wird vorbereitet",

@@ -6527,16 +6527,6 @@
   "4963c6955bddfb92": "Chargement du fil…",
   "357c7867ce2cd6fd": "Envoyez un message pour démarrer la conversation.",
   "17b875b68b15c9d7": "Faire défiler jusqu’à la fin",
-  "a4207f6bc2774754": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " en file d’attente"],
-        "other": [["count"], " en file d’attente"]
-      }
-    ]
-  ],
   "c2c58c0234355f79": "Sous-agent",
   "4cf9f622f256004d": "Dossier de travail introuvable",
   "1d71de619ed453a1": "Préparation du worktree",

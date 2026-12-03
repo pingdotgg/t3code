@@ -6433,16 +6433,6 @@
   "4963c6955bddfb92": "Läser in tråden…",
   "357c7867ce2cd6fd": "Skicka ett meddelande för att starta konversationen.",
   "17b875b68b15c9d7": "Rulla till slutet",
-  "a4207f6bc2774754": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " i kö"],
-        "other": [["count"], " i kö"]
-      }
-    ]
-  ],
   "c2c58c0234355f79": "Subagent",
   "4cf9f622f256004d": "Arbetsmappen saknas",
   "1d71de619ed453a1": "Förbereder worktree",

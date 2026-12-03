@@ -180,17 +180,24 @@ export function AppView(
 
   // apps/web renders onboarding full-page, outside the app shell.
   if (model.route._tag === "Welcome") {
-    return WelcomeView(h, {
-      fallback: pageFallback(h, m),
-      props: {
-        keybindings: model.keybindings,
-        primaryEnvironmentId: model.environments.find((env) => env.primary)?.environmentId ?? null,
-      },
-      onEmit: (event) =>
-        event._tag === "Finished"
-          ? AppMessage.RequestedGoHome()
-          : AppMessage.RequestedSettingsSection({ section: "providers" }),
-    });
+    // apps/web mounts its app hosts on Welcome too, so signing in there opens the Connect wizard.
+    return h.div.class("contents").children(
+      WelcomeView(h, {
+        fallback: pageFallback(h, m),
+        props: {
+          keybindings: model.keybindings,
+          primaryEnvironmentId:
+            model.environments.find((env) => env.primary)?.environmentId ?? null,
+        },
+        onEmit: (event) =>
+          event._tag === "Finished"
+            ? AppMessage.RequestedGoHome()
+            : AppMessage.RequestedSettingsSection({ section: "providers" }),
+      }),
+      hasCloudPublicConfig()
+        ? T3ConnectGlobalDialogs(h, { key: "t3-connect-dialogs", props: {} })
+        : null,
+    );
   }
 
   const activeThread = activeThreadOf(model);

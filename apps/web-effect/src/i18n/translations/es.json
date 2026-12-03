@@ -6482,16 +6482,6 @@
   "4963c6955bddfb92": "Cargando el hilo…",
   "357c7867ce2cd6fd": "Envía un mensaje para empezar la conversación.",
   "17b875b68b15c9d7": "Desplazarse al final",
-  "a4207f6bc2774754": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " en cola"],
-        "other": [["count"], " en cola"]
-      }
-    ]
-  ],
   "c2c58c0234355f79": "Subagente",
   "4cf9f622f256004d": "Falta la carpeta de trabajo",
   "1d71de619ed453a1": "Preparando el worktree",
