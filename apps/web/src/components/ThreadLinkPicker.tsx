@@ -34,7 +34,7 @@ export function ThreadLinkPicker({
   const [query, setQuery] = useState("");
   // Mounts older settled threads matching the query, which shells may leave out.
   const localSearch = useThreadSearch([environmentId], query, { titlesOnly: true });
-  useThreadSearch(otherEnvironmentIds, query, { titlesOnly: true });
+  const otherSearch = useThreadSearch(otherEnvironmentIds, query, { titlesOnly: true });
   const projectNames = new Map(
     projects.map((project) => [
       scopedProjectKey(scopeProjectRef(project.environmentId, project.id)),
@@ -47,11 +47,13 @@ export function ThreadLinkPicker({
   const { candidates, matchesElsewhere } = threadLinkCandidates(threads, environmentId, (thread) =>
     matches(`${thread.title} ${projectNameFor(thread) ?? ""}`),
   );
-  const searchStatus = localSearch.isPending
-    ? gt`Searching…`
-    : localSearch.failed
-      ? gt`Search failed`
-      : null;
+  // An older match elsewhere only reaches the shells once its environment answers.
+  const searchStatus =
+    localSearch.isPending || (otherSearch.isPending && !matchesElsewhere)
+      ? gt`Searching…`
+      : localSearch.failed
+        ? gt`Search failed`
+        : null;
   return (
     <Command mode="none" value={query} onValueChange={setQuery} aria-label={gt`Choose a thread`}>
       <CommandInput placeholder={gt`Search threads or projects...`} disabled={pending} />
