@@ -62,6 +62,8 @@ export function setLaunchHint(_hint: string): void {}
 
 export function forgetLaunchHint(_environmentId: string): void {}
 
+export function forgetRelayLaunchHint(): void {}
+
 export function earlyConnectionStatus(): EarlyConnectionStatus | undefined {
   return undefined;
 }

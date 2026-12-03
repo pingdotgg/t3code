@@ -6,6 +6,7 @@ import type { EnvironmentId } from "@t3tools/contracts";
 
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import {
+  clearBootSnapshot,
   readBootSnapshotSync,
   type BootSnapshotHomeFirstScreen,
   type BootSnapshotHomeRowPreview,
@@ -223,46 +224,55 @@ export function readHomeBootFirstScreenSync(filterKey: string): HydratedHomeBoot
     return lastHydrated;
   }
 
-  const snapshotFilterKey = snapshot.filterKey ?? "all:all";
   let result: HydratedHomeBootFirstScreen | null = null;
-  if (
-    snapshotFilterKey === filterKey &&
-    Array.isArray(snapshot.shells) &&
-    snapshot.shells.length > 0
-  ) {
-    const threads: EnvironmentThreadShell[] = [];
-    for (const raw of snapshot.shells) {
-      const parsed = parseThreadShell(raw);
-      if (parsed) threads.push(parsed);
-    }
-    if (threads.length > 0) {
-      const projects: EnvironmentProject[] = [];
-      if (Array.isArray(snapshot.projects)) {
-        for (const raw of snapshot.projects) {
-          const parsed = parseProject(raw);
-          if (parsed) projects.push(parsed);
-        }
+  try {
+    const snapshotFilterKey = snapshot.filterKey ?? "all:all";
+    if (
+      snapshotFilterKey === filterKey &&
+      Array.isArray(snapshot.shells) &&
+      snapshot.shells.length > 0
+    ) {
+      const threads: EnvironmentThreadShell[] = [];
+      for (const raw of snapshot.shells) {
+        const parsed = parseThreadShell(raw);
+        if (parsed) threads.push(parsed);
       }
-      const settlementEnvironmentIds = new Set<EnvironmentId>();
-      if (Array.isArray(snapshot.settlementEnvironmentIds)) {
-        for (const id of snapshot.settlementEnvironmentIds) {
-          if (typeof id === "string" && id.length > 0) {
-            settlementEnvironmentIds.add(id as EnvironmentId);
+      if (threads.length > 0) {
+        const projects: EnvironmentProject[] = [];
+        if (Array.isArray(snapshot.projects)) {
+          for (const raw of snapshot.projects) {
+            const parsed = parseProject(raw);
+            if (parsed) projects.push(parsed);
           }
         }
+        const settlementEnvironmentIds = new Set<EnvironmentId>();
+        if (Array.isArray(snapshot.settlementEnvironmentIds)) {
+          for (const id of snapshot.settlementEnvironmentIds) {
+            if (typeof id === "string" && id.length > 0) {
+              settlementEnvironmentIds.add(id as EnvironmentId);
+            }
+          }
+        }
+        result = {
+          filterKey: snapshotFilterKey,
+          threads,
+          projects,
+          shelfCounts: {
+            working: readShelfCount(snapshot.shelfCounts, "working"),
+            snoozed: readShelfCount(snapshot.shelfCounts, "snoozed"),
+            settled: readShelfCount(snapshot.shelfCounts, "settled"),
+          },
+          settlementEnvironmentIds,
+        };
       }
-      result = {
-        filterKey: snapshotFilterKey,
-        threads,
-        projects,
-        shelfCounts: {
-          working: readShelfCount(snapshot.shelfCounts, "working"),
-          snoozed: readShelfCount(snapshot.shelfCounts, "snoozed"),
-          settled: readShelfCount(snapshot.shelfCounts, "settled"),
-        },
-        settlementEnvironmentIds,
-      };
     }
+  } catch {
+    // Discard a malformed snapshot so Frame 1 cannot crash-loop across launches.
+    clearBootSnapshot();
+    lastSnapshotRef = undefined;
+    lastFilterKey = null;
+    lastHydrated = null;
+    return null;
   }
 
   lastSnapshotRef = snapshot;

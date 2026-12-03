@@ -13,6 +13,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import * as Effect from "effect/Effect";
 
+import { forgetRelayLaunchHints } from "../../connection/launch-hint";
 import { runtime } from "../../lib/runtime";
 import { appAtomRegistry } from "../../state/atom-registry";
 import {
@@ -38,6 +39,7 @@ type ClerkInstance = ReturnType<typeof getClerkInstance>;
 export function deactivateCloudRelayAccount(): void {
   setAgentAwarenessRelayTokenProvider(null);
   setManagedRelaySession(appAtomRegistry, null);
+  forgetRelayLaunchHints();
   forgetRelayAccount();
 }
 

@@ -1,7 +1,4 @@
-import {
-  credentialConnectionId,
-  type PreparedConnection,
-} from "@t3tools/client-runtime/connection";
+import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 
 export const MAX_LAUNCH_HINT_BOOTSTRAP_FRAMES = 8;
@@ -17,7 +14,7 @@ export interface LaunchHint {
   readonly url: string;
   readonly protocols: ReadonlyArray<string>;
   readonly environmentId: string;
-  readonly scheme: "Bearer" | "DPoP";
+  readonly scheme: "DPoP";
   readonly credential: {
     readonly store: "credentials" | "remoteDpopTokens";
     readonly key: string;
@@ -110,8 +107,9 @@ export function validateBootstrapFrames(
 }
 
 /**
- * The launch hint for a validated header socket, or null when it must not open early: only an
- * address that names its own host (TLS or loopback) may get a credential or bootstrap frames.
+ * The launch hint for a validated header socket, or null when it must not open early: only
+ * key-bound DPoP credentials on an address that names its own host (TLS or loopback) may open
+ * before `GET /.well-known/t3/environment` verifies `environmentId`.
  */
 export function launchHintFor(
   prepared: PreparedConnection,
@@ -121,26 +119,19 @@ export function launchHintFor(
   const authorization = prepared.httpAuthorization;
   if (
     authorization === null ||
+    authorization._tag !== "Dpop" ||
     !addressKeepsItsHost(prepared.httpBaseUrl) ||
     !isSafeEarlySocketUrl(socketUrl)
   ) {
     return null;
   }
-  const scheme = authorization._tag === "Bearer" ? "Bearer" : "DPoP";
-  const token = authorization._tag === "Bearer" ? authorization.token : authorization.accessToken;
+  const scheme = "DPoP" as const;
+  const token = authorization.accessToken;
   if (authorizationHeader(prepared.socketHeaders) !== `${scheme} ${token}`) return null;
   const credential =
-    authorization._tag === "Dpop"
-      ? authorization.directConnection !== undefined
-        ? { store: "credentials" as const, key: authorization.directConnection.connectionId }
-        : { store: "remoteDpopTokens" as const, key: prepared.environmentId }
-      : prepared.target._tag === "BearerConnectionTarget"
-        ? {
-            store: "credentials" as const,
-            key: credentialConnectionId(prepared.target.connectionId),
-          }
-        : null;
-  if (credential === null) return null;
+    authorization.directConnection !== undefined
+      ? { store: "credentials" as const, key: authorization.directConnection.connectionId }
+      : { store: "remoteDpopTokens" as const, key: prepared.environmentId };
   const bootstrapFrames = validateBootstrapFrames(options?.bootstrapFrames);
   return {
     url: socketUrl,

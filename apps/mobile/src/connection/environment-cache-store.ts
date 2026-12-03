@@ -536,18 +536,35 @@ const makeInternal = Effect.fn("MobileEnvironmentCacheStore.make")(function* () 
           )
           .pipe(Effect.mapError(mapDatabaseError("save-shell")));
         const existingCursor = readBootSnapshotSync()?.syncCursors?.[environmentId];
-        const nextIdentities =
-          origin?.knownProjectIdentities ?? existingCursor?.knownProjectIdentities;
-        updateBootSnapshot({
-          syncCursors: {
-            [environmentId]: {
-              ...existingCursor,
-              shellSequence: snapshot.snapshotSequence,
-              origin: origin ?? existingCursor?.origin ?? null,
-              ...(nextIdentities !== undefined ? { knownProjectIdentities: nextIdentities } : {}),
+        if (origin !== undefined) {
+          const nextIdentities =
+            origin.knownProjectIdentities ?? existingCursor?.knownProjectIdentities;
+          updateBootSnapshot({
+            syncCursors: {
+              [environmentId]: {
+                ...existingCursor,
+                shellSequence: snapshot.snapshotSequence,
+                origin,
+                ...(nextIdentities !== undefined ? { knownProjectIdentities: nextIdentities } : {}),
+              },
             },
-          },
-        });
+          });
+        } else {
+          // Never carry an older origin forward onto an origin-less shell save.
+          const {
+            origin: _origin,
+            knownProjectIdentities: _knownProjectIdentities,
+            ...restCursor
+          } = existingCursor ?? {};
+          updateBootSnapshot({
+            syncCursors: {
+              [environmentId]: {
+                ...restCursor,
+                shellSequence: snapshot.snapshotSequence,
+              },
+            },
+          });
+        }
         refreshLaunchHintForEnvironment(environmentId);
       },
     ),

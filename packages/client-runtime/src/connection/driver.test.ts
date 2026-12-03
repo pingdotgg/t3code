@@ -916,6 +916,7 @@ describe("ConnectionDriver", () => {
                       remembered.push([url, Option.isSome(descriptor), keepsItsHost]);
                     }),
                 }),
+                Layer.succeed(RpcSession.WebSocketUpgradeHeaders, true),
                 Layer.succeed(HttpClient.HttpClient, client),
               ),
             ),
@@ -1175,6 +1176,281 @@ describe("ConnectionDriver", () => {
 
           yield* Scope.close(leaseScope, Exit.void);
         }).pipe(Effect.provide(TestClock.layer())),
+    );
+
+    it.effect(
+      "keeps the full 2500ms first descriptor timeout on web/desktop (upgrade headers disabled)",
+      () =>
+        Effect.gen(function* () {
+          let plainCalls = 0;
+          let abortedFirst = false;
+          const slowUrl = "https://slow-web.example.test/";
+          const client = HttpClient.make((request) => {
+            if (!request.url.startsWith(slowUrl)) {
+              return Effect.never;
+            }
+            plainCalls += 1;
+            return Effect.sleep("900 millis").pipe(
+              Effect.onInterrupt(() =>
+                Effect.sync(() => {
+                  abortedFirst = true;
+                }),
+              ),
+              Effect.as(
+                HttpClientResponse.fromWeb(
+                  request,
+                  Response.json({
+                    environmentId: environment.environmentId,
+                    label: "Slow Web Host",
+                    platform: { os: "linux", arch: "x64" },
+                    serverVersion: "0.0.0-test",
+                    capabilities: { repositoryIdentity: true },
+                  }),
+                ),
+              ),
+            );
+          });
+          const driver = yield* ConnectionDriver.make.pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                Layer.mock(ConnectionResolver.ConnectionResolver)({
+                  prepareConnect: (entry) =>
+                    Effect.succeed({
+                      prepared: {
+                        environmentId: entry.target.environmentId,
+                        label: entry.target.label,
+                        httpBaseUrl: slowUrl,
+                        socketUrl: "wss://slow-web.example.test/ws",
+                        httpAuthorization: null,
+                        target: entry.target,
+                      },
+                      skipDescriptor: false,
+                    }),
+                }),
+                Layer.mock(RpcSession.RpcSessionFactory)({
+                  connect: (prepared) =>
+                    Effect.succeed({
+                      initialConfig: Effect.succeed({
+                        environment: {
+                          environmentId: prepared.environmentId,
+                          label: "Slow Web Host",
+                          orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+                        },
+                      }),
+                      ready: Effect.void,
+                      closed: Effect.never,
+                    } as unknown as RpcSession.RpcSession),
+                }),
+                Layer.mock(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization)({
+                  rememberCheckedDescriptor: () => Effect.void,
+                }),
+                Layer.succeed(HttpClient.HttpClient, client),
+              ),
+            ),
+          );
+
+          const slowRoute = {
+            target: new BearerConnectionTarget({ ...environment, connectionId: "slow-web" }),
+            profile: Option.some(
+              new BearerConnectionProfile({
+                connectionId: "slow-web",
+                environmentId: environment.environmentId,
+                label: environment.label,
+                httpBaseUrl: slowUrl,
+                wsBaseUrl: "wss://slow-web.example.test/",
+              }),
+            ),
+          };
+          const deadAlternate = {
+            target: new BearerConnectionTarget({ ...environment, connectionId: "dead-alt" }),
+            profile: Option.some(
+              new BearerConnectionProfile({
+                connectionId: "dead-alt",
+                environmentId: environment.environmentId,
+                label: environment.label,
+                httpBaseUrl: "http://192.168.1.99:3773/",
+                wsBaseUrl: "ws://192.168.1.99:3773/",
+              }),
+            ),
+          };
+          const fiber = yield* driver
+            .connect(
+              {
+                target: slowRoute.target,
+                profile: slowRoute.profile,
+                enabled: true,
+                alternateRoutes: [deadAlternate],
+              },
+              () => Effect.void,
+            )
+            .pipe(Effect.scoped, Effect.forkChild);
+
+          yield* TestClock.adjust("900 millis");
+          const lease = yield* Fiber.join(fiber);
+          expect(abortedFirst).toBe(false);
+          expect(plainCalls).toBe(1);
+          expect(lease.prepared.target).toBe(slowRoute.target);
+        }).pipe(Effect.provide(TestClock.layer())),
+    );
+
+    it.effect(
+      "fetches descriptor and returns unsupported blocked error when header upgrade fails with HTTP 426",
+      () =>
+        Effect.gen(function* () {
+          const outdatedHostUrl = "https://outdated.example.test/";
+          let descriptorFetches = 0;
+          const client = HttpClient.make((request) => {
+            if (request.url.includes("/.well-known/t3/environment")) {
+              descriptorFetches += 1;
+              return Effect.succeed(
+                HttpClientResponse.fromWeb(
+                  request,
+                  Response.json({
+                    environmentId: environment.environmentId,
+                    label: "Outdated Host",
+                    platform: { os: "darwin", arch: "arm64" },
+                    serverVersion: "0.0.45",
+                    orchestrationProtocolVersion: 1,
+                    capabilities: { repositoryIdentity: true, serverSelfUpdate: "respawn" },
+                  }),
+                ),
+              );
+            }
+            return Effect.never;
+          });
+          const driver = yield* ConnectionDriver.make.pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                Layer.mock(ConnectionResolver.ConnectionResolver)({
+                  prepareConnect: (entry) =>
+                    Effect.succeed({
+                      prepared: {
+                        environmentId: entry.target.environmentId,
+                        label: entry.target.label,
+                        httpBaseUrl: outdatedHostUrl,
+                        socketUrl: "wss://outdated.example.test/ws",
+                        socketHeaders: { authorization: "DPoP token", dpop: "proof" },
+                        httpAuthorization: {
+                          _tag: "Dpop",
+                          accessToken: "token",
+                          expiresAtEpochMs: Number.MAX_SAFE_INTEGER,
+                        },
+                        target: entry.target,
+                      },
+                      skipDescriptor: true,
+                    }),
+                }),
+                Layer.mock(RpcSession.RpcSessionFactory)({
+                  connect: () =>
+                    Effect.fail(
+                      new ConnectionTransientError({
+                        reason: "transport",
+                        detail: "HTTP 426 Upgrade Required",
+                        httpStatus: 426,
+                      }),
+                    ),
+                }),
+                Layer.mock(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization)({
+                  rememberCheckedDescriptor: () => Effect.void,
+                }),
+                Layer.succeed(HttpClient.HttpClient, client),
+              ),
+            ),
+          );
+
+          const target = new RelayConnectionTarget({
+            environmentId: environment.environmentId,
+            label: "Outdated Host",
+          });
+          const failure = yield* driver
+            .connect({ target, profile: Option.none(), enabled: true }, () => Effect.void)
+            .pipe(Effect.scoped, Effect.flip);
+
+          expect(descriptorFetches).toBe(1);
+          expect(failure).toBeInstanceOf(ConnectionBlockedError);
+          expect(failure).toMatchObject({
+            _tag: "ConnectionBlockedError",
+            reason: "unsupported",
+            serverUpdateRequired: true,
+          });
+        }).pipe(Effect.provide(TestClock.layer())),
+    );
+
+    it.effect(
+      "defers HeaderSocketValidated on speculative dials until commitValidatedLease is called",
+      () =>
+        Effect.gen(function* () {
+          const validated: Array<string> = [];
+          const driver = yield* ConnectionDriver.make.pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                Layer.mock(ConnectionResolver.ConnectionResolver)({
+                  prepareConnect: (entry) =>
+                    Effect.succeed({
+                      prepared: {
+                        environmentId: entry.target.environmentId,
+                        label: entry.target.label,
+                        httpBaseUrl: "https://relay.example.test/",
+                        socketUrl: "wss://relay.example.test/ws",
+                        socketHeaders: { authorization: "DPoP token", dpop: "proof" },
+                        httpAuthorization: {
+                          _tag: "Dpop",
+                          accessToken: "token",
+                          expiresAtEpochMs: Number.MAX_SAFE_INTEGER,
+                        },
+                        target: entry.target,
+                      },
+                      skipDescriptor: true,
+                    }),
+                }),
+                Layer.mock(RpcSession.RpcSessionFactory)({
+                  connect: (prepared) =>
+                    Effect.succeed({
+                      initialConfig: Effect.succeed({
+                        environment: {
+                          environmentId: prepared.environmentId,
+                          label: "Relay Host",
+                          orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+                        },
+                      }),
+                      ready: Effect.void,
+                      closed: Effect.never,
+                    } as unknown as RpcSession.RpcSession),
+                }),
+                Layer.mock(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization)({
+                  rememberCheckedDescriptor: () => Effect.void,
+                  renewDpopBeforeExpiry: () => Effect.never,
+                }),
+                Layer.succeed(RpcSession.HeaderSocketValidated, ({ socketUrl }) =>
+                  Effect.sync(() => {
+                    validated.push(socketUrl);
+                  }),
+                ),
+                Layer.succeed(
+                  HttpClient.HttpClient,
+                  HttpClient.make(() => Effect.never),
+                ),
+              ),
+            ),
+          );
+
+          const entry: ConnectionCatalogEntry = {
+            target: new RelayConnectionTarget({
+              environmentId: environment.environmentId,
+              label: "Relay Host",
+            }),
+            profile: Option.none(),
+            enabled: true,
+          };
+
+          const lease = yield* driver
+            .connect(entry, () => Effect.void, { speculative: true })
+            .pipe(Effect.scoped);
+          expect(validated).toEqual([]);
+
+          yield* driver.commitValidatedLease?.(lease) ?? Effect.void;
+          expect(validated).toEqual([RpcSession.sessionSocketUrl(lease.prepared.socketUrl)]);
+        }),
     );
   });
 });

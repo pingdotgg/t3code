@@ -214,6 +214,8 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
   const prepareCount = yield* Ref.make(0);
   const sessionCount = yield* Ref.make(0);
   const releaseCount = yield* Ref.make(0);
+  const committedLeaseCount = yield* Ref.make(0);
+  const speculativeConnectCount = yield* Ref.make(0);
   const wakeups = yield* SubscriptionRef.make<{
     readonly sequence: number;
     readonly reason: ConnectionWakeups.ConnectionWakeup;
@@ -290,7 +292,14 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
   const connect = Effect.fn("TestConnectionDriver.connect")(function* (
     entry: ConnectionCatalogEntry,
     reportProgress: (progress: ConnectionDriver.ConnectionDriverProgress) => Effect.Effect<void>,
+    connectOptions?: {
+      readonly lastRouteId?: string | undefined;
+      readonly speculative?: boolean | undefined;
+    },
   ) {
+    if (connectOptions?.speculative) {
+      yield* Ref.update(speculativeConnectCount, (count) => count + 1);
+    }
     yield* reportProgress({ stage: "preparing" });
     return yield* ConnectionDriver.connectOverRoutes(entry, checkRoute, (route) =>
       connectRoute(route.target, reportProgress),
@@ -316,6 +325,7 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
       ConnectionDriver.ConnectionDriver,
       ConnectionDriver.ConnectionDriver.of({
         connect,
+        commitValidatedLease: () => Ref.update(committedLeaseCount, (count) => count + 1),
         preflight: (_entry, route) =>
           options?.preflight?.(route) ??
           checkRoute(route).pipe(
@@ -335,6 +345,8 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
     prepareCount,
     sessionCount,
     releaseCount,
+    committedLeaseCount,
+    speculativeConnectCount,
     setNetworkStatus: (status: NetworkStatus) => SubscriptionRef.set(networkStatus, status),
     wake: (reason: ConnectionWakeups.ConnectionWakeup) =>
       SubscriptionRef.update(wakeups, (event) => ({
@@ -1359,7 +1371,7 @@ describe("EnvironmentSupervisor", () => {
 
         yield* awaitState(supervisor.state, (state) => state.phase === "connected");
         yield* harness.wake("network-changed");
-        yield* TestClock.adjust("199 millis");
+        yield* TestClock.adjust("499 millis");
         expect(yield* Ref.get(harness.sessionCount)).toBe(1);
 
         yield* TestClock.adjust("1 millis");
@@ -1381,7 +1393,7 @@ describe("EnvironmentSupervisor", () => {
 
       yield* awaitState(supervisor.state, (state) => state.phase === "connected");
       yield* harness.wake("network-changed");
-      yield* TestClock.adjust("1199 millis");
+      yield* TestClock.adjust("2499 millis");
       expect(yield* Ref.get(harness.sessionCount)).toBe(1);
 
       yield* TestClock.adjust("1 millis");
@@ -1532,8 +1544,8 @@ describe("EnvironmentSupervisor", () => {
       yield* harness.wake("network-changed");
       yield* TestClock.adjust("50 millis");
       yield* Ref.update(frames, (count) => count + 1);
-      // The frame cancels the in-flight speculative dial at 200 ms, then a fresh default 1200 ms check runs.
-      yield* TestClock.adjust("1249 millis");
+      // The frame cancels the in-flight speculative dial at 200 ms, then a fresh default 2500 ms check runs.
+      yield* TestClock.adjust("2549 millis");
       expect(yield* Ref.get(harness.sessionCount)).toBe(1);
 
       yield* TestClock.adjust("1 millis");
@@ -1564,32 +1576,41 @@ describe("EnvironmentSupervisor", () => {
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
-  it.effect("retries checkHost once immediately after attempt #1 fails, then sleeps 1s", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeSilentSocketHarness({
-        checkHost: (check) => (check <= 2 ? "silent" : "answered"),
-      });
-      const supervisor = yield* EnvironmentSupervisor.make(LAN_ENTRY, {
-        initiallyDesired: true,
-      }).pipe(Effect.provide(harness.dependencies));
+  it.effect(
+    "retries checkHost once immediately after attempt #1 fails on mobile, then sleeps 1s",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeSilentSocketHarness({
+          checkHost: (check) => (check <= 2 ? "silent" : "answered"),
+        });
+        const supervisor = yield* EnvironmentSupervisor.make(LAN_ENTRY, {
+          initiallyDesired: true,
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              harness.dependencies,
+              Layer.succeed(RpcSession.WebSocketUpgradeHeaders, true),
+            ),
+          ),
+        );
 
-      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
-      yield* harness.wake("network-changed");
-      yield* TestClock.adjust("200 millis");
-      // Attempt #1 and immediate 0ms retry Attempt #2 both ran at 200ms without sleeping.
-      expect(yield* Ref.get(harness.hostChecks)).toHaveLength(2);
-      expect(yield* Ref.get(harness.sessionCount)).toBe(1);
+        yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+        yield* harness.wake("network-changed");
+        yield* TestClock.adjust("500 millis");
+        // Attempt #1 and immediate 0ms retry Attempt #2 both ran at 500ms without sleeping.
+        expect(yield* Ref.get(harness.hostChecks)).toHaveLength(2);
+        expect(yield* Ref.get(harness.sessionCount)).toBe(1);
 
-      yield* TestClock.adjust("999 millis");
-      expect(yield* Ref.get(harness.sessionCount)).toBe(1);
+        yield* TestClock.adjust("999 millis");
+        expect(yield* Ref.get(harness.sessionCount)).toBe(1);
 
-      yield* TestClock.adjust("1 millis");
-      yield* awaitState(
-        supervisor.state,
-        (state) => state.phase === "connected" && state.generation === 2,
-      );
-      expect(yield* Ref.get(harness.hostChecks)).toHaveLength(3);
-    }).pipe(Effect.provide(TestClock.layer())),
+        yield* TestClock.adjust("1 millis");
+        yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "connected" && state.generation === 2,
+        );
+        expect(yield* Ref.get(harness.hostChecks)).toHaveLength(3);
+      }).pipe(Effect.provide(TestClock.layer())),
   );
 
   it.effect("leaves a web or desktop foreground probe to its own deadline", () =>
@@ -1623,7 +1644,7 @@ describe("EnvironmentSupervisor", () => {
       yield* harness.wake("application-active");
       yield* TestClock.adjust("100 millis");
       yield* harness.wake("network-changed");
-      yield* TestClock.adjust("199 millis");
+      yield* TestClock.adjust("499 millis");
       expect(yield* Ref.get(harness.sessionCount)).toBe(1);
 
       yield* TestClock.adjust("1 millis");
@@ -4018,7 +4039,7 @@ describe("EnvironmentSupervisor speculative warm resume and keep-alive eviction"
   );
 
   it.effect(
-    "closes an in-flight speculative dial scope cleanly when the existing WS disconnects",
+    "closes a hung in-flight speculative dial scope cleanly at establishmentTimeout after the existing WS disconnects",
     () =>
       Effect.gen(function* () {
         const speculativeSessionReady = yield* Deferred.make<void>();
@@ -4043,8 +4064,14 @@ describe("EnvironmentSupervisor speculative warm resume and keep-alive eviction"
         yield* Deferred.await(speculativeSessionReady);
         expect(yield* Ref.get(harness.sessionCount)).toBe(2);
 
-        // Old WS (index 0) disconnects while speculative dial (index 1) is in flight.
+        // Old WS (index 0) disconnects while speculative dial (index 1) is in flight;
+        // supervisor keeps waiting for the in-flight replacement up to establishmentTimeout.
         yield* harness.closeSession(0);
+        yield* TestClock.adjust("14879 millis");
+        expect(yield* Ref.get(harness.sessionCount)).toBe(2);
+
+        // Once establishmentTimeout (15s from wake) elapses, hung speculative scope closes cleanly and session 3 connects.
+        yield* TestClock.adjust("1 millis");
         yield* awaitState(
           supervisor.state,
           (state) => state.phase === "connected" && state.generation === 2,
@@ -4053,6 +4080,134 @@ describe("EnvironmentSupervisor speculative warm resume and keep-alive eviction"
         // Sessions 1 (closed) and 2 (aborted speculative) are both released; only session 3 lives.
         expect(yield* Ref.get(harness.sessionCount)).toBe(3);
         expect(yield* Ref.get(harness.releaseCount)).toBe(2);
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect(
+    "keeps a healthy in-flight speculative dial alive when the old WS closes and adopts it without redialing",
+    () =>
+      Effect.gen(function* () {
+        const spans: Array<Tracer.NativeSpan> = [];
+        const tracer = Tracer.make({
+          span(options) {
+            const span = new Tracer.NativeSpan(options);
+            spans.push(span);
+            return span;
+          },
+        });
+        const harness = yield* makeHarness({
+          prepare: (attempt, target) =>
+            attempt === 2
+              ? Effect.sleep("250 millis").pipe(Effect.as(preparedFor(target)))
+              : Effect.succeed(preparedFor(target)),
+          probe: (attempt) => (attempt === 1 ? Effect.never : Effect.void),
+        });
+        const supervisor = yield* EnvironmentSupervisor.make(RELAY_ENTRY, {
+          initiallyDesired: true,
+        }).pipe(Effect.provide(harness.dependencies), Effect.withTracer(tracer));
+
+        yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+        const firstSession = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
+
+        yield* harness.wake("application-active-probe");
+        yield* TestClock.adjust("120 millis");
+        expect(yield* Ref.get(harness.prepareCount)).toBe(2);
+        expect(yield* Ref.get(harness.speculativeConnectCount)).toBe(1);
+
+        // Old WS closes 50ms into the speculative dial; the in-flight replacement must finish and adopt.
+        yield* TestClock.adjust("50 millis");
+        yield* harness.closeSession(0);
+        yield* TestClock.adjust("200 millis");
+
+        const swapped = yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "connected" && state.generation === 2,
+        );
+        expect(Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session))).not.toBe(
+          firstSession,
+        );
+        expect(swapped.attempt).toBe(1);
+        expect(swapped.lastFailure).toBeNull();
+        expect(yield* Ref.get(harness.prepareCount)).toBe(2);
+        expect(yield* Ref.get(harness.sessionCount)).toBe(2);
+        expect(yield* Ref.get(harness.releaseCount)).toBe(1);
+        expect(yield* Ref.get(harness.committedLeaseCount)).toBe(1);
+        expect(
+          spans.filter((span) => span.name === "EnvironmentSupervisor.connectionLost"),
+        ).toEqual([]);
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect(
+    "keeps an in-flight slow-link speculative dial alive past the 1.5s long-resume probe deadline and adopts it",
+    () =>
+      Effect.gen(function* () {
+        const speculativeDialStarted = yield* Deferred.make<void>();
+        const harness = yield* makeHarness({
+          prepare: (attempt, target) =>
+            attempt === 2
+              ? Deferred.succeed(speculativeDialStarted, undefined).pipe(
+                  Effect.andThen(Effect.sleep("1800 millis")),
+                  Effect.as(preparedFor(target)),
+                )
+              : Effect.succeed(preparedFor(target)),
+          probe: (attempt) => (attempt === 1 ? Effect.never : Effect.void),
+        });
+        const supervisor = yield* EnvironmentSupervisor.make(RELAY_ENTRY, {
+          initiallyDesired: true,
+        }).pipe(Effect.provide(harness.dependencies));
+
+        yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+        const firstSession = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
+
+        yield* harness.wake("application-active-long");
+        yield* Deferred.await(speculativeDialStarted);
+        expect(yield* Ref.get(harness.prepareCount)).toBe(2);
+
+        // At 1500ms the old probe times out, but the in-flight replacement must NOT be aborted.
+        yield* TestClock.adjust("1500 millis");
+        expect(yield* Ref.get(harness.prepareCount)).toBe(2);
+        expect(yield* Ref.get(harness.sessionCount)).toBe(1);
+        expect(yield* Ref.get(harness.committedLeaseCount)).toBe(0);
+
+        // At 1800ms the slow replacement completes and is adopted directly without dialing a 3rd socket.
+        yield* TestClock.adjust("300 millis");
+        const swapped = yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "connected" && state.generation === 2,
+        );
+        expect(Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session))).not.toBe(
+          firstSession,
+        );
+        expect(swapped.attempt).toBe(1);
+        expect(yield* Ref.get(harness.prepareCount)).toBe(2);
+        expect(yield* Ref.get(harness.sessionCount)).toBe(2);
+        expect(yield* Ref.get(harness.releaseCount)).toBe(1);
+        expect(yield* Ref.get(harness.committedLeaseCount)).toBe(1);
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect(
+    "does not commit validated lease for a losing speculative dial when the existing probe answers",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
+          ready: (attempt) => (attempt === 2 ? Effect.sleep("500 millis") : Effect.void),
+          probe: (attempt) => (attempt === 1 ? Effect.sleep("300 millis") : Effect.void),
+        });
+        const supervisor = yield* EnvironmentSupervisor.make(RELAY_ENTRY, {
+          initiallyDesired: true,
+        }).pipe(Effect.provide(harness.dependencies));
+
+        yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+        yield* harness.wake("application-active-probe");
+        yield* TestClock.adjust("120 millis");
+        expect(yield* Ref.get(harness.speculativeConnectCount)).toBe(1);
+
+        yield* TestClock.adjust("200 millis");
+        expect(yield* Ref.get(harness.committedLeaseCount)).toBe(0);
+        expect(yield* Ref.get(harness.releaseCount)).toBe(1);
       }).pipe(Effect.provide(TestClock.layer())),
   );
 
@@ -4088,7 +4243,7 @@ describe("EnvironmentSupervisor speculative warm resume and keep-alive eviction"
   );
 
   it.effect(
-    "evicts a stale keep-alive checkHost at 500ms and retries immediately (0ms sleep) on RequestUnanswered",
+    "evicts a stale keep-alive checkHost at 500ms on mobile and retries immediately (0ms sleep) on RequestUnanswered",
     () =>
       Effect.gen(function* () {
         const checkCalls: Array<{ readonly timeoutMs: number | undefined; readonly atMs: number }> =
@@ -4115,13 +4270,20 @@ describe("EnvironmentSupervisor speculative warm resume and keep-alive eviction"
         });
         const supervisor = yield* EnvironmentSupervisor.make(RELAY_ENTRY, {
           initiallyDesired: true,
-        }).pipe(Effect.provide(harness.dependencies));
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              harness.dependencies,
+              Layer.succeed(RpcSession.WebSocketUpgradeHeaders, true),
+            ),
+          ),
+        );
 
         yield* awaitState(supervisor.state, (state) => state.phase === "connected");
         // RequestUnanswered triggers after 2 ticks of UNANSWERED_REQUEST_CHECK_EVERY (2000ms).
-        // Then SILENT_SOCKET_CHECK_AFTER (200ms) -> Attempt #1 (500ms timeout) -> 0ms sleep
-        // -> Attempt #2 (50ms) = 750ms, then waits out REMOTE_SILENT_SOCKET_AFTER (1200ms).
-        yield* TestClock.adjust("2750 millis");
+        // Then SILENT_SOCKET_CHECK_AFTER (500ms) -> Attempt #1 (500ms timeout) -> 0ms sleep
+        // -> Attempt #2 (50ms) = 1050ms, then waits out REMOTE_SILENT_SOCKET_AFTER (2500ms).
+        yield* TestClock.adjust("3050 millis");
         expect(yield* Ref.get(harness.sessionCount)).toBe(1);
         expect(checkCalls).toHaveLength(2);
         expect(checkCalls[0]?.timeoutMs).toBe(500);
@@ -4129,7 +4291,7 @@ describe("EnvironmentSupervisor speculative warm resume and keep-alive eviction"
         // Immediate 0ms retry: Attempt #2 started at the exact millisecond Attempt #1 timed out.
         expect(checkCalls[1]!.atMs - checkCalls[0]!.atMs).toBe(500);
 
-        yield* TestClock.adjust("449 millis");
+        yield* TestClock.adjust("1449 millis");
         expect(yield* Ref.get(harness.sessionCount)).toBe(1);
 
         yield* TestClock.adjust("1 millis");

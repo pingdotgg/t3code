@@ -1,5 +1,6 @@
 import {
   BearerConnectionTarget,
+  RelayConnectionTarget,
   type PreparedConnection,
 } from "@t3tools/client-runtime/connection";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -7,9 +8,10 @@ import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2"
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-const { setLaunchHintMock, forgetLaunchHintMock } = vi.hoisted(() => ({
+const { setLaunchHintMock, forgetLaunchHintMock, forgetRelayLaunchHintMock } = vi.hoisted(() => ({
   setLaunchHintMock: vi.fn(),
   forgetLaunchHintMock: vi.fn(),
+  forgetRelayLaunchHintMock: vi.fn(),
 }));
 
 let mockBootSnapshot: Record<string, unknown> | null = null;
@@ -17,6 +19,7 @@ let mockBootSnapshot: Record<string, unknown> | null = null;
 vi.mock("../native/nativeWebSocket", () => ({
   setLaunchHint: setLaunchHintMock,
   forgetLaunchHint: forgetLaunchHintMock,
+  forgetRelayLaunchHint: forgetRelayLaunchHintMock,
 }));
 
 vi.mock("../persistence/boot-snapshot", () => ({
@@ -27,6 +30,7 @@ import { validateBootstrapFrames } from "../native/nativeWebSocketLaunchHint";
 import {
   buildBootstrapFramesForEnvironment,
   forgetEnvironmentLaunchHint,
+  forgetRelayLaunchHints,
   MOBILE_RPC_SESSION_OPTIONS,
   recordValidatedHeaderSocket,
   refreshActiveLaunchHint,
@@ -48,8 +52,13 @@ function makePrepared(httpBaseUrl: string, socketUrl: string): PreparedConnectio
     label: "Dev Host",
     httpBaseUrl,
     socketUrl,
-    httpAuthorization: { _tag: "Bearer", token: "secret-token" },
-    socketHeaders: { authorization: "Bearer secret-token" },
+    httpAuthorization: {
+      _tag: "Dpop",
+      accessToken: "dpop-access-token",
+      expiresAtEpochMs: Number.MAX_SAFE_INTEGER,
+      directConnection: { connectionId: "conn-1", httpBaseUrl },
+    },
+    socketHeaders: { authorization: "DPoP dpop-access-token", dpop: "proof" },
     target,
   };
 }
@@ -62,6 +71,7 @@ describe("launch-hint", () => {
     mockBootSnapshot = null;
     setLaunchHintMock.mockReset();
     forgetLaunchHintMock.mockReset();
+    forgetRelayLaunchHintMock.mockReset();
   });
 
   afterEach(() => {
@@ -237,5 +247,44 @@ describe("launch-hint", () => {
 
     forgetEnvironmentLaunchHint(ENV_ID);
     expect(forgetLaunchHintMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("forgets relay launch hints synchronously on sign-out while preserving direct DPoP hints", () => {
+    const relayEnvId = EnvironmentId.make("env-relay-1");
+    const relayPrepared: PreparedConnection = {
+      environmentId: relayEnvId,
+      label: "Relay Host",
+      httpBaseUrl: "https://relay.example.test",
+      socketUrl: "wss://relay.example.test/ws?t3_frame_parts=1",
+      httpAuthorization: {
+        _tag: "Dpop",
+        accessToken: "relay-token",
+        expiresAtEpochMs: Number.MAX_SAFE_INTEGER,
+      },
+      socketHeaders: { authorization: "DPoP relay-token", dpop: "proof" },
+      target: new RelayConnectionTarget({ environmentId: relayEnvId, label: "Relay Host" }),
+    };
+
+    recordValidatedHeaderSocket({
+      prepared: makePrepared(
+        "https://direct.example.test",
+        "wss://direct.example.test/ws?t3_frame_parts=1",
+      ),
+      socketUrl: "wss://direct.example.test/ws?t3_frame_parts=1",
+    });
+    recordValidatedHeaderSocket({
+      prepared: relayPrepared,
+      socketUrl: relayPrepared.socketUrl,
+    });
+    expect(setLaunchHintMock).toHaveBeenCalledTimes(2);
+
+    forgetRelayLaunchHints();
+    expect(forgetLaunchHintMock).toHaveBeenCalledWith(relayEnvId);
+    expect(forgetLaunchHintMock).not.toHaveBeenCalledWith(ENV_ID);
+    expect(forgetRelayLaunchHintMock).toHaveBeenCalledTimes(1);
+
+    // Refreshing the forgotten relay env does not re-write a stale hint.
+    refreshLaunchHintForEnvironment(relayEnvId);
+    expect(setLaunchHintMock).toHaveBeenCalledTimes(2);
   });
 });
