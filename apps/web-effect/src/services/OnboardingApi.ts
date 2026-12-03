@@ -483,7 +483,7 @@ const make = Effect.gen(function* () {
         (cause) => new OnboardingRequestError({ operation: "runSetupCommand", cause }),
       ),
     );
-    yield* client[WS_METHODS.terminalWrite]({ ...session, data: `${input.command}\r` }).pipe(
+    yield* client[WS_METHODS.terminalWrite]({ ...session, data: input.command }).pipe(
       Effect.mapError(
         (cause) => new OnboardingRequestError({ operation: "runSetupCommand", cause }),
       ),

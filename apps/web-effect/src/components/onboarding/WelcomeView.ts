@@ -894,7 +894,9 @@ export const WelcomeView = Html.component({
                             .children(
                               h.span
                                 .class("min-w-0 flex-1")
-                                .children(m(msg("When the command finishes, check again."))),
+                                .children(
+                                  m(msg("Review the command, then press Enter to run it.")),
+                                ),
                               Button(h, {
                                 variant: "outline",
                                 size: "compact",
