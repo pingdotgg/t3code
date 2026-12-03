@@ -397,6 +397,8 @@ interface ActivePiTurn {
   /** Steers Pi queued in send order; it reads them at a step boundary, after running tools return. */
   readonly unreadSteers: Array<MessageId>;
   stopTreeRefs?: PiTurnTreeRefs | null;
+  /** Set once Pi's live sessionFile was read before finalization. */
+  sessionFileVerified?: true;
   /** The provider/model Pi reported on its latest assistant message. */
   reportedModel?: string;
 }
@@ -976,6 +978,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           extensionStatusReset = reset;
           sessionApprovals.clear();
           return yield* Effect.gen(function* () {
+            // Dialogs from here on carry no grant; earlier ones belong to the session being left.
+            yield* cancelPendingPrompts(yield* DateTime.now);
             // RPC responses bypass the pump. Reset after all earlier native notifications.
             if (
               !(yield* Queue.offer(connection.events, { type: "t3.extension_status_reset", reset }))
@@ -2120,6 +2124,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           }
         }
         yield* cancelPendingPrompts(completedAt);
+        // Native commands can switch sessions unseen; keep grants only when the session was confirmed.
+        if (turn.sessionFileVerified !== true) sessionApprovals.clear();
         // Stop clears Pi's queue, so an unread steer was dropped; otherwise Pi read it before settling.
         for (const messageId of turn.unreadSteers.splice(0)) {
           yield* emitSteerStatus(turn, messageId, interrupted ? "cancelled" : "completed");
@@ -2224,6 +2230,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       const adoptLiveSessionFile = (state: PiThreadState, stateData: unknown) => {
         const sessionFile = recordString(stateData, "sessionFile");
         const previousFile = state.providerThread.nativeThreadRef?.nativeId;
+        if (sessionFile !== undefined && state.activeTurn !== null)
+          state.activeTurn.sessionFileVerified = true;
         if (sessionFile === undefined || sessionFile === previousFile) return;
         // Grants belong to the native session they were given in.
         sessionApprovals.clear();
@@ -3195,8 +3203,6 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             lastNativeThreadId = resumeId ?? lastNativeThreadId;
             // Failed lifecycle operations can still change native sessions; invalidate bindings and defaults.
             threadState = null;
-            sessionApprovals.clear();
-            yield* cancelPendingPrompts(yield* DateTime.now);
             appliedModel = null;
             appliedThinking = null;
             appliedSessionName = null;

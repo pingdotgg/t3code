@@ -5828,7 +5828,7 @@ describe("PiAdapterV2", () => {
         }).pipe(Effect.scoped, Effect.provide(layerTest)),
     );
 
-    it.effect.each(["settled", "command"] as const)(
+    it.effect.each(["settled", "command", "unverified command"] as const)(
       "keeps a grant within a native session, then asks again after a native switch at %s",
       (path) =>
         Effect.gen(function* () {
@@ -5846,7 +5846,11 @@ describe("PiAdapterV2", () => {
             );
             yield* fake.takeRequest("prompt");
             // An extension (ctx.newSession) moves Pi to another native session mid-turn.
-            if (ordinal === 2) fake.reloadExtensions("/fake/other.jsonl");
+            if (ordinal === 2) {
+              // An unreadable session file cannot prove the turn stayed in the granting session.
+              if (path === "unverified command") fake.failNextState();
+              else fake.reloadExtensions("/fake/other.jsonl");
+            }
             if (path === "settled") {
               yield* fake.emit({ type: "agent_start" });
               yield* fake.emit({ type: "agent_settled" });
