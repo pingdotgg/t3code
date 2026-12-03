@@ -37,7 +37,11 @@ import {
   startOpeningEnvironmentThread,
   threadEnvironment,
 } from "../../../state/threads";
-import { newTaskFlowKey, readNewTaskFlowState } from "../../threads/new-task-flow-state";
+import {
+  newTaskFlowKey,
+  readNewTaskFlowState,
+  registerNewTaskFlowUpdatedListener,
+} from "../../threads/new-task-flow-state";
 import { workspaceRoutesOf } from "../workspace-overlay-routes";
 import {
   rememberedSettingsPage,
@@ -62,6 +66,31 @@ let startedOpeningLaunchThreadKey: string | null = null;
 let launchLink: Promise<string | null> | null = null;
 let launchLinkRead: { readonly url: string | null } | null = null;
 const removedEnvironmentIds = new Set<string>();
+const MAX_REMEMBERED_DRAFT_FLOWS = 32;
+const rememberedDraftFlows = new Map<
+  string,
+  { readonly draftKey: string | null; readonly environmentId: string | null }
+>();
+
+function rememberDraftFlow(
+  flowKey: string,
+  state: { readonly draftKey: string | null; readonly environmentId: string | null },
+): void {
+  if (state.draftKey === null && state.environmentId === null) return;
+  if (rememberedDraftFlows.has(flowKey)) {
+    rememberedDraftFlows.delete(flowKey);
+  }
+  rememberedDraftFlows.set(flowKey, {
+    draftKey: state.draftKey,
+    environmentId: state.environmentId,
+  });
+  if (rememberedDraftFlows.size > MAX_REMEMBERED_DRAFT_FLOWS) {
+    const oldest = rememberedDraftFlows.keys().next().value;
+    if (oldest !== undefined) rememberedDraftFlows.delete(oldest);
+  }
+}
+
+registerNewTaskFlowUpdatedListener(rememberDraftFlow);
 
 function firstStringParam(value: unknown): string | undefined {
   if (typeof value === "string") return value;
@@ -77,9 +106,14 @@ function resolveRouteEnvironmentId(key: string | undefined, params: unknown): st
   };
   if (record.draft !== null && typeof record.draft === "object") {
     const flowKey = key !== undefined ? newTaskFlowKey({ key, params: record }) : undefined;
-    const flow = flowKey !== undefined ? readNewTaskFlowState(flowKey) : undefined;
-    if (flow?.draftKey !== null && flow?.draftKey !== undefined) {
-      const fromFlowDraft = resolveComposerDraftEnvironment(flow.draftKey);
+    const liveFlow = flowKey !== undefined ? readNewTaskFlowState(flowKey) : undefined;
+    if (flowKey !== undefined && liveFlow !== undefined) {
+      rememberDraftFlow(flowKey, liveFlow);
+    }
+    const rememberedFlow = flowKey !== undefined ? rememberedDraftFlows.get(flowKey) : undefined;
+    const boundDraftKey = liveFlow?.draftKey ?? rememberedFlow?.draftKey ?? null;
+    if (boundDraftKey !== null) {
+      const fromFlowDraft = resolveComposerDraftEnvironment(boundDraftKey);
       if (fromFlowDraft !== undefined) return fromFlowDraft;
     }
     const routeDraftId = firstStringParam(record.draft.draftId);
@@ -87,8 +121,9 @@ function resolveRouteEnvironmentId(key: string | undefined, params: unknown): st
       const fromRouteDraft = resolveComposerDraftEnvironment(routeDraftId);
       if (fromRouteDraft !== undefined) return fromRouteDraft;
     }
-    if (flow?.environmentId !== null && flow?.environmentId !== undefined) {
-      return flow.environmentId;
+    const boundEnvironmentId = liveFlow?.environmentId ?? rememberedFlow?.environmentId ?? null;
+    if (boundEnvironmentId !== null) {
+      return boundEnvironmentId;
     }
     return firstStringParam(record.draft.environmentId) ?? firstStringParam(record.environmentId);
   }
@@ -471,4 +506,5 @@ export function resetWorkspaceSelectionStoreForTests(): void {
   launchLink = null;
   launchLinkRead = null;
   removedEnvironmentIds.clear();
+  rememberedDraftFlows.clear();
 }
