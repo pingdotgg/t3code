@@ -29,6 +29,7 @@ export const THREAD_DETAILS_ITEMS = [
     defaultVisible: true,
   },
   { id: "sideChats", label: msg("Side chats"), defaultVisible: true },
+  { id: "tasks", label: msg("Agent tasks"), defaultVisible: false },
   { id: "usage", label: msg("Usage limits"), defaultVisible: false },
   { id: "context", label: msg("Context window"), defaultVisible: false },
   {
@@ -79,9 +80,10 @@ export function resolveThreadDetailsVisibility(
     automations: visible(THREAD_DETAILS_ITEMS[7]),
     lineage: visible(THREAD_DETAILS_ITEMS[8]),
     sideChats: visible(THREAD_DETAILS_ITEMS[9]),
-    usage: visible(THREAD_DETAILS_ITEMS[10]),
-    context: visible(THREAD_DETAILS_ITEMS[11]),
-    machineLoad: visible(THREAD_DETAILS_ITEMS[12]),
+    tasks: visible(THREAD_DETAILS_ITEMS[10]),
+    usage: visible(THREAD_DETAILS_ITEMS[11]),
+    context: visible(THREAD_DETAILS_ITEMS[12]),
+    machineLoad: visible(THREAD_DETAILS_ITEMS[13]),
   };
 }
 

@@ -110,3 +110,28 @@ it.effect(
         .toExist();
     }),
 );
+
+it.effect("draws the agent tasks block only when it is turned on and the agent has a list", () =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(ThreadDetailsCard, props);
+    const tasksBlock = HtmlLocator.role("button", { name: "Move Agent tasks" });
+    s.shared(I18n, { locale: "en" })
+      .keepPending("vcs")
+      .keepPending("config")
+      .keepPending("relations")
+      .keepPending("facts")
+      .loaded("settings", DEFAULT_CLIENT_SETTINGS)
+      .expect(tasksBlock)
+      .toBeAbsent();
+
+    s.loaded("settings", { ...DEFAULT_CLIENT_SETTINGS, threadDetailsItems: { tasks: true } })
+      .loaded("taskList", null)
+      .expect(tasksBlock)
+      .toBeAbsent()
+      .loaded("taskList", {
+        steps: [{ id: "1", text: "Write the fix", status: "running" }],
+      })
+      .expect(tasksBlock)
+      .toExist();
+  }),
+);

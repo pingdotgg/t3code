@@ -59,6 +59,7 @@ import { LivePreviewServers } from "../../queries/LivePreviewServers.ts";
 import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
 import { LiveThreadFacts } from "../../queries/LiveThreadFacts.ts";
 import { LiveThreadRelations } from "../../queries/LiveThreadRelations.ts";
+import { LiveThreadTaskList } from "../../queries/LiveThreadTaskList.ts";
 import { LiveVcsStatus } from "../../queries/LiveVcsStatus.ts";
 import { GetTaskFolder } from "../../queries/GetTaskFolder.ts";
 import { ListProjectFolders } from "../../queries/ListProjectFolders.ts";
@@ -124,6 +125,7 @@ import {
 } from "./details/branchCheckout.ts";
 import { RepositoriesSection } from "./details/RepositoriesSection.ts";
 import { ServersSection } from "./details/ServersSection.ts";
+import { TasksSection } from "./details/TasksSection.ts";
 import { DetailsPullRequest, DetailsPullRequestProps } from "./detailsPullRequest.ts";
 import { DetailsScriptEditor, ScriptSettings } from "./detailsScriptEditor.ts";
 import {
@@ -800,6 +802,16 @@ export const ThreadDetailsCard = Html.component({
       },
       restore: false,
     },
+    // Off by default, so most cards never follow the thread's plans.
+    taskList: {
+      query: LiveThreadTaskList,
+      args: ({ props, queries }) =>
+        props.threadId === null ||
+        !resolveThreadDetailsVisibility(itemSettingsFrom(valueOf(queries.settings))).tasks
+          ? undefined
+          : { environmentId: props.environmentId, threadId: props.threadId },
+      restore: false,
+    },
   },
 })
   .make({
@@ -1195,6 +1207,7 @@ export const ThreadDetailsCard = Html.component({
       const scripts = projectScripts(model, props);
       const relations = model.relations;
       const facts = model.facts;
+      const taskList = valueOf(h.queries.taskList);
       const visible = resolveThreadDetailsVisibility(model.itemSettings);
       const order = resolveThreadDetailsOrder(model.itemSettings);
       const itemsDefault =
@@ -1336,7 +1349,11 @@ export const ThreadDetailsCard = Html.component({
             relations !== null &&
             sideChatsSection(h, m, model, relations),
         ],
-        tasks: [],
+        tasks: [
+          visible.tasks &&
+            taskList !== null &&
+            TasksSection(h, { key: "tasks", props: { steps: taskList.steps } }),
+        ],
         usage: [visible.usage && usageSection("usage")],
         context: [visible.context && facts?.context != null && usageSection("context")],
         machineLoad: [
@@ -1498,6 +1515,7 @@ export const ThreadDetailsCard = Html.component({
         LiveClientSettings.layer,
         LiveThreadRelations.layer,
         LiveThreadFacts.layer,
+        LiveThreadTaskList.layer,
         LivePreviewServers.layer,
         GetTaskFolder.layer,
         ListProjectFolders.layer,
