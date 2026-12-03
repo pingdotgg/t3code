@@ -25,6 +25,7 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ControlPill } from "../../components/ui/ControlPill";
 import { Menu } from "../../components/ui/Menu";
+import { Notice } from "../../components/ui/Notice";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { environmentPresentations } from "../../state/presentation";
 import { useEnvironmentQuery } from "../../state/query";
@@ -257,6 +258,11 @@ function ProviderAccount({
   const usesCredentials =
     provider.driver === "antigravity" &&
     (provider.auth.type === "gemini-api-key" || provider.auth.type === "agent-platform");
+  // Server returns an idle "Signed out locally..." message when remote revocation could not be confirmed.
+  const logoutWarning =
+    !signedIn && state?.phase === "idle" && state.message?.startsWith("Signed out locally.")
+      ? state.message
+      : null;
   const status =
     active || state?.phase === "failed" || state?.phase === "cancelled"
       ? state.message
@@ -434,6 +440,7 @@ function ProviderAccount({
       interaction?.type === "terminal" ||
       interaction?.type === "credentials" ||
       showCallback ||
+      logoutWarning ||
       error ||
       auth.error ? (
         <View className="gap-2 px-4 pb-3">
@@ -502,6 +509,7 @@ function ProviderAccount({
               />
             </>
           ) : null}
+          {logoutWarning ? <Notice message={logoutWarning} /> : null}
           {error || auth.error ? (
             <Text accessibilityRole="alert" className="text-danger-foreground">
               {error ?? auth.error}
