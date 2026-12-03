@@ -1,0 +1,32 @@
+# What Ultra's CI runner for amiriteorg/invincible and every job it runs may reach (user invci): root's own,
+# /etc/invci/egress.nft, loaded by the runner's unit before it starts (ExecStartPre=+, fork/ultra/runner/setup.sh), with
+# @UNIT@ the unit whose cgroup the jobs live in.
+# - The internet and DNS (127.0.0.53).
+# - Loopback's ephemeral ports (32768-60999) only where the listener is a job's own, in the runner's cgroup (chain in): its
+#   tests' servers, never the old fork's live server's or anyone else's, whichever port they hold.
+# - No private, Tailscale, link-local or container network, and nothing else on this machine, its own addresses included.
+table inet invci
+delete table inet invci
+table inet invci {
+  chain out {
+    type filter hook output priority 0; policy accept;
+    meta skuid "invci" goto confined
+  }
+  chain confined {
+    ct state established,related accept
+    ip daddr 127.0.0.53 oifname "lo" meta l4proto { tcp, udp } th dport 53 accept
+    oifname "lo" ip daddr 127.0.0.1 tcp dport 32768-60999 ct mark set 0x696e7663 accept
+    oifname "lo" ip6 daddr ::1 tcp dport 32768-60999 ct mark set 0x696e7663 accept
+    oifname "lo" reject
+    ip daddr { 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16 } reject with icmp port-unreachable
+    ip6 daddr { ::1, fc00::/7, fe80::/10 } reject with icmpv6 port-unreachable
+  }
+  chain in {
+    type filter hook input priority 0; policy accept;
+    # A connection the runner's user opened on loopback, judged once on its first packet (whose lookup finds the full
+    # listening socket): a listener of the runner's own unit is accepted, any other (another user's, init.scope's, one with
+    # no cgroup at that level) refused.
+    iifname "lo" ct mark 0x696e7663 ct state new socket cgroupv2 level 2 "system.slice/@UNIT@" accept
+    iifname "lo" ct mark 0x696e7663 ct state new reject with tcp reset
+  }
+}

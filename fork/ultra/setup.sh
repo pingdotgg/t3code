@@ -26,7 +26,8 @@ if [ ! -x "$ZONE_BASE/node-$NODE/bin/node" ]; then
   T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
   curl -fsS -o "$T/node.tar.xz" "https://nodejs.org/dist/$NODE/node-$NODE-linux-x64.tar.xz"
   echo "$SUM  $T/node.tar.xz" | sha256sum --check --quiet
-  mkdir "$T/node" && tar -xJf "$T/node.tar.xz" -C "$T/node" --strip-components=1 --no-same-owner
+  mkdir "$T/node"
+  tar -xJf "$T/node.tar.xz" -C "$T/node" --strip-components=1 --no-same-owner
   mv -T "$T/node" "$ZONE_BASE/node-$NODE"
 fi
 chown -hR root:root "$ZONE_BASE/node-$NODE"; chmod -R go-w,u+rwX,go+rX "$ZONE_BASE/node-$NODE"
@@ -53,8 +54,8 @@ for rules in egress loopback; do mv "$ZONE_ETC/.$rules.nft" "$ZONE_ETC/$rules.nf
 # its next start: the egress rule while its unit is up, the loopback rule while the zone's is (it names that unit's cgroup).
 if systemctl is-active --quiet "invz-$INVAPP_ZONE-egress.service"; then /usr/local/sbin/invz-nft-load "$ZONE_ETC/egress.nft"; fi
 if systemctl is-active --quiet "$ZONE_UNIT"; then /usr/local/sbin/invz-nft-load "$ZONE_ETC/loopback.nft"; fi
-sed -e "s#@ZONE@#$INVAPP_ZONE#g" "$HERE/invz-egress.service" > "/etc/systemd/system/.invz-$INVAPP_ZONE-egress.service" &&
-  mv "/etc/systemd/system/.invz-$INVAPP_ZONE-egress.service" "/etc/systemd/system/invz-$INVAPP_ZONE-egress.service"
+sed -e "s#@ZONE@#$INVAPP_ZONE#g" "$HERE/invz-egress.service" > "/etc/systemd/system/.invz-$INVAPP_ZONE-egress.service"
+mv "/etc/systemd/system/.invz-$INVAPP_ZONE-egress.service" "/etc/systemd/system/invz-$INVAPP_ZONE-egress.service"
 systemctl daemon-reload
 systemctl enable --now "invz-$INVAPP_ZONE-egress.service"
 nft list table inet "$ZONE_TABLE" > /dev/null
@@ -69,5 +70,6 @@ INVAPP_PUBLIC_URL=\$(cat $ZONE_ETC/public-url 2>/dev/null)
 [ "\$(id -u)" = 0 ] || { echo "invapp-$INVAPP_ZONE: as root or as $ZONE_USER" >&2; exit 1; }
 cd / && exec runuser -u $ZONE_USER -- env -i HOME=/home/$ZONE_USER USER=$ZONE_USER LOGNAME=$ZONE_USER SHELL=/bin/bash LANG=C.UTF-8 TERM="\${TERM:-dumb}" NODE_DISABLE_COMPILE_CACHE=1 INVAPP_PUBLIC_URL="\$INVAPP_PUBLIC_URL" PATH=/usr/bin:/bin \$BIN "\$@"
 CMD
-chmod 755 "/usr/local/bin/.invapp-$INVAPP_ZONE" && mv "/usr/local/bin/.invapp-$INVAPP_ZONE" "/usr/local/bin/invapp-$INVAPP_ZONE"
+chmod 755 "/usr/local/bin/.invapp-$INVAPP_ZONE"
+mv "/usr/local/bin/.invapp-$INVAPP_ZONE" "/usr/local/bin/invapp-$INVAPP_ZONE"
 echo "zone $INVAPP_ZONE ready: user $ZONE_USER ($(id -u "$ZONE_USER")), port $INVAPP_PORT, $("$ZONE_BASE/node/bin/node" -v); next: fork/release-ultra.sh"

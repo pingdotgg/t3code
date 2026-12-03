@@ -24,7 +24,7 @@ VERSION=$(node -p 'require("./apps/desktop/package.json").version')
 gate install; nice -n 10 pnpm install --frozen-lockfile --network-concurrency 8 --filter 't3...' --filter '@t3tools/web...' --filter '@t3tools/desktop...' --filter '@t3tools/monorepo' --filter '@t3tools/scripts' 2>&1 | tail -4
 export PATH=$W/$1/node_modules/.bin:$PATH
 node fork/icons.mjs
-node fork/reword.mjs scripts/build-desktop-artifact.ts
+node fork/reword.mjs scripts/build-desktop-artifact.ts scripts/prepare-server-compile-cache.cjs
 gate rust; nice -n 10 cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml 2>&1 | tail -2
 gate build; nice -n 10 node scripts/build-desktop-artifact.ts --platform mac --target "${2:-zip}" --arch arm64 --build-version "$VERSION" --verbose 2>&1 | tail -60
 node fork/check-dist.mjs apps/server/dist apps/desktop/dist-electron

@@ -1,0 +1,76 @@
+name: Ultra
+
+# Every commit that lands on main gets the whole release gate on Ultra, by Ultra's own runner (label invincible-ultra, in
+# amiriteorg's runner group "invincible"; fork/ultra/runner/), so a release never waits for a gate run by hand: the commit in
+# a folder of its own (/home/invci/gates/inv2-<sha12>), its install, every suite and the typecheck as upstream's CI runs them
+# (fork/ultra/tests.sh --release, recorded in gate-out/<sha>), its build, and fork/ultra/gate.sh's verdict. A commit that
+# passed goes into zone inv2a (sudo -n /usr/local/sbin/invz-deploy: root's copy of fork/ultra/runner/deploy.sh, which asks the
+# gate again and installs nothing else). Never from a pull request: every job says so, and the runner's job-started hook
+# refuses anything but main's own commits; pull requests run on GitHub's runners (ci.yml).
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ultra-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    name: Gate on Ultra
+    if: github.event_name != 'pull_request' && github.repository == 'amiriteorg/invincible'
+    runs-on: [self-hosted, invincible-ultra]
+    timeout-minutes: 150
+    steps:
+      # With git, and no token at all (the repository is public); a gate is of a commit, in a folder made new for it.
+      - name: This commit, in a gate folder of its own
+        run: |
+          gate=$HOME/gates/inv2-${GITHUB_SHA:0:12}
+          [ ! -e "$gate" ] || { echo "$gate is there already: a commit's gate is run once" >&2; exit 1; }
+          src=$RUNNER_TEMP/src && rm -rf "$src" && git init -q "$src"
+          git -C "$src" fetch -q --no-tags --depth 1 "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          [ "$(git -C "$src" rev-parse FETCH_HEAD)" = "$GITHUB_SHA" ]
+          mkdir -p "$gate" && git -C "$src" archive FETCH_HEAD -- . ':!.repos' | tar -x -C "$gate"
+          printf '%s\n' "$GITHUB_SHA" > "$gate/.fork-tree" && rm -rf "$src"
+          echo "GATE=$gate" >> "$GITHUB_ENV"
+
+      - name: The runner's walls, from inside
+        run: bash "$GATE/fork/ultra/runner/walls.sh"
+
+      - name: Install
+        run: bash "$GATE/fork/ultra/build.sh" "$GATE" --install
+
+      - name: Every suite and the typecheck
+        run: bash "$GATE/fork/ultra/tests.sh" "$GATE" --release
+
+      - name: Build
+        run: bash "$GATE/fork/ultra/build.sh" "$GATE"
+
+      - name: Verdict
+        run: |
+          bash "$GATE/fork/ultra/gate.sh" "$GATE" "$GITHUB_SHA" | tee "$RUNNER_TEMP/verdict"
+          tail -1 "$RUNNER_TEMP/verdict" | grep -Eqx "gate passed: $GITHUB_SHA \([0-9]+ suites\)"
+
+      # A gate's folder holds a whole install: the three newest stay.
+      - name: Keep the three newest gates
+        if: always()
+        run: ls -1dt "$HOME"/gates/inv2-* | tail -n +4 | xargs -r rm -rf
+
+  deploy:
+    name: Into zone inv2a
+    needs: gate
+    if: github.event_name != 'pull_request' && github.repository == 'amiriteorg/invincible'
+    runs-on: [self-hosted, invincible-ultra]
+    timeout-minutes: 60
+    concurrency:
+      group: zone-inv2a
+      cancel-in-progress: false
+    steps:
+      - name: Deploy this commit, if its gate passed
+        run: sudo -n /usr/local/sbin/invz-deploy inv2a "$GITHUB_SHA"

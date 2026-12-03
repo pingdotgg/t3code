@@ -69,13 +69,15 @@ Names and ids are set in `fork/ids.ts`; `node --test fork/rebrand.test.ts` holds
 
 ## Upstream files edited
 
-38 files, one row each; `fork/upstream-merge.sh` fails where this table and the edits differ.
+39 files, one row each; `fork/upstream-merge.sh` fails where this table and the edits differ.
 
 | File                                                  | Why                                                                                                                                                                                                                                                 |
 | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `.github/README.md`                                   | Added: the repository's front page: what this is, unofficial, no T3 marks; the root README stays upstream's                                                                                                                                         |
 | `.github/workflows/fork.yml`                          | Added: the fork's own checks on every pull request and on main: its tests, its table of upstream files, a bundle looked through by `fork/check-dist.mjs`                                                                                            |
+| `.github/workflows/release-mac.yml`                   | Added: a `v*` tag builds the Mac app unsigned on a GitHub-hosted Mac (`fork/mac/build.sh`), then the Mac mini's release runner signs, notarizes and staples it (`fork/mac/release.sh`), kept as the run's artifact                                  |
 | `.github/workflows/upstream-sync.yml`                 | Added: once a day, upstream's main merged on an `upstream-sync/` branch (`fork/upstream-merge.sh`) and opened as a pull request that lands itself when clean and green; the sync App's token is used by a job that runs nothing of the repository's |
+| `.github/workflows/ultra.yml`                         | Added: on every push to main, Ultra's own runner gates the commit (`fork/ultra/tests.sh --release`) and puts it in zone inv2a if it passed; never from a pull request                                                                               |
 | `.github/workflows/ci.yml`                            | Hosted runners, not Blacksmith's: `ubuntu-24.04`, and `macos-15-intel` for Mobile Native Static Analysis (arm64 Macs went unacquired); on 4 vCPUs (upstream's 8) Test runs packages two at a time and has 20 minutes; task cache stays upstream's   |
 | `apps/desktop/package.json`                           | Product name `Invincible` (Electron's app name and data folder)                                                                                                                                                                                     |
 | `apps/desktop/scripts/electron-launcher.mjs`          | A desktop run from source is `Invincible (Dev)`, id `sh.invincible.desk.dev.*`, not T3 Code's                                                                                                                                                       |
@@ -114,23 +116,25 @@ Names and ids are set in `fork/ids.ts`; `node --test fork/rebrand.test.ts` holds
 
 ## The fork's own files
 
-| Path                                                                                                                                                                                                                                            | What                                                     |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
-| `fork/ids.ts`, `fork/attribution.ts`                                                                                                                                                                                                            | Names and ids; the sentence About shows                  |
-| `fork/rebrand.ts`, `fork/rebrand.test.ts`                                                                                                                                                                                                       | The wording of a build, and its test                     |
-| `fork/check-dist.mjs`                                                                                                                                                                                                                           | Fails a build that still names T3                        |
-| `fork/test-names.ts`, `fork/test-names.test.ts`                                                                                                                                                                                                 | The fork's names in upstream's tests, as they are loaded |
-| `fork/icons.mjs`, `fork/reword.mjs`, `fork/mac/app-icon.icon/`                                                                                                                                                                                  | A built copy's icons and packaging words                 |
-| `fork/upstream-merge.sh`                                                                                                                                                                                                                        | Taking upstream's changes                                |
-| `fork/sync-ultra.sh`, `fork/ultra/build.sh`, `fork/ultra/tests.sh`, `fork/ultra/failures.mjs`, `fork/ultra/verdict.mjs`, `fork/ultra/known-failing.txt`, `fork/ultra/left.sh`                                                                   | Building and testing on Ultra                            |
-| `fork/release-ultra.sh`, `fork/ultra/gate.sh`, `fork/ultra/gate.test.ts`, `fork/ultra/zone.sh`, `fork/ultra/release.sh`, `fork/ultra/setup.sh`, `fork/ultra/invz.service`, `fork/ultra/invz-egress.{nft,service}`, `fork/ultra/node-writes.mjs` | Releasing a gated commit to a zone                       |
-| `fork/ultra/nft-load.sh`, `fork/ultra/nft-load.test.ts`                                                                                                                                                                                         | nft rules load only if none can wall root                |
-| `fork/ultra/invz-loopback.nft`                                                                                                                                                                                                                  | A zone reaches only its own loopback listeners           |
-| `fork/ultra/agent-proof.sh`                                                                                                                                                                                                                     | Shows a real agent session works in a zone               |
-| `fork/mini-build.sh`, `fork/mac/`                                                                                                                                                                                                               | The Mac app: built on the mini, signed on the MacBook    |
-| `fork/mobile/`                                                                                                                                                                                                                                  | The phone app's identity and look-through                |
-| `fork/push/`                                                                                                                                                                                                                                    | A zone's Apple push sender                               |
-| `fork/optimus-runner.md`                                                                                                                                                                                                                        | Design only: a walled runner on optimus                  |
+| Path                                                                                                                                                                                                                                            | What                                                                                                   |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `fork/ids.ts`, `fork/attribution.ts`                                                                                                                                                                                                            | Names and ids; the sentence About shows                                                                |
+| `fork/rebrand.ts`, `fork/rebrand.test.ts`                                                                                                                                                                                                       | The wording of a build, and its test                                                                   |
+| `fork/check-dist.mjs`                                                                                                                                                                                                                           | Fails a build that still names T3                                                                      |
+| `fork/test-names.ts`, `fork/test-names.test.ts`                                                                                                                                                                                                 | The fork's names in upstream's tests, as they are loaded                                               |
+| `fork/icons.mjs`, `fork/reword.mjs`, `fork/mac/app-icon.icon/`                                                                                                                                                                                  | A built copy's icons and packaging words                                                               |
+| `fork/upstream-merge.sh`                                                                                                                                                                                                                        | Taking upstream's changes                                                                              |
+| `fork/sync-ultra.sh`, `fork/ultra/build.sh`, `fork/ultra/tests.sh`, `fork/ultra/failures.mjs`, `fork/ultra/verdict.mjs`, `fork/ultra/known-failing.txt`, `fork/ultra/left.sh`                                                                   | Building and testing on Ultra                                                                          |
+| `fork/release-ultra.sh`, `fork/ultra/gate.sh`, `fork/ultra/gate.test.ts`, `fork/ultra/zone.sh`, `fork/ultra/release.sh`, `fork/ultra/setup.sh`, `fork/ultra/invz.service`, `fork/ultra/invz-egress.{nft,service}`, `fork/ultra/node-writes.mjs` | Releasing a gated commit to a zone                                                                     |
+| `fork/ultra/runner/` (`setup.sh`, `egress.nft`, `job-started.sh`, `walls.sh`, `deploy.sh`), `fork/ultra/runner.test.ts`                                                                                                                         | Ultra's CI runner: gates main, deploys to a zone                                                       |
+| `fork/ultra/nft-load.sh`, `fork/ultra/nft-load.test.ts`                                                                                                                                                                                         | nft rules load only if none can wall root                                                              |
+| `fork/ultra/invz-loopback.nft`                                                                                                                                                                                                                  | A zone reaches only its own loopback listeners                                                         |
+| `fork/ultra/agent-proof.sh`                                                                                                                                                                                                                     | Shows a real agent session works in a zone                                                             |
+| `fork/ultra/invz-unit.test.ts`                                                                                                                                                                                                                  | A zone's unit keeps its confinement                                                                    |
+| `fork/mini-build.sh`, `fork/mac/` (`build.sh`, `release.sh`, the release runner's `runner-job-started.sh` and `runner-job-completed.sh`)                                                                                                        | The Mac app: built on a GitHub-hosted Mac (or the mini), signed on the release runner (or the MacBook) |
+| `fork/mobile/`                                                                                                                                                                                                                                  | The phone app's identity and look-through                                                              |
+| `fork/push/`                                                                                                                                                                                                                                    | A zone's Apple push sender                                                                             |
+| `fork/optimus-runner.md`                                                                                                                                                                                                                        | Design only: a walled runner on optimus                                                                |
 
 ## Taking upstream's changes
 
@@ -169,7 +173,43 @@ All builds and tests run on Ultra as `invbuild` (`fork/sync-ultra.sh`), never on
   scripts refuse to touch the old fork's live server (user `invapp`, unit `invincible-app`, port 7480). A connection the
   zone's user opens to a loopback ephemeral port is marked, and lands only on a listener of the zone's own unit
   (`fork/ultra/invz-loopback.nft`, loaded by that unit, whose cgroup it names); every nft rule loads through
-  `fork/ultra/nft-load.sh`, which refuses one that could match root, a system account, nothing or a whole slice.
+  `fork/ultra/nft-load.sh`, which refuses one that could match root, a system account, nothing or a whole slice. The zone's
+  unit holds no capabilities and keeps the kernel, devices and all but systemd's service syscalls (and the mount family
+  bubblewrap needs) out of reach (`systemd-analyze security` 2.4); `fork/ultra/agent-proof.sh` shows an agent still works there.
+
+## Ultra's CI runner
+
+`.github/workflows/ultra.yml` runs on a self-hosted runner on Ultra (`invincible-ultra`, in amiriteorg's runner group
+`invincible`, which serves this repository alone): on every push to main it gates the commit in a folder of its own
+(`/home/invci/gates/inv2-<sha12>`: install, `fork/ultra/tests.sh --release`, build, `fork/ultra/gate.sh`), so a release never
+waits for a gate run by hand, and a commit that passed goes into zone inv2a (`sudo -n /usr/local/sbin/invz-deploy`, the
+runner user's one root command: root's copy of `fork/ultra/runner/deploy.sh`, which asks main and the gate again, builds as
+`invrelease` from the commit fetched anew, and installs with root's own copies of the zone's scripts). Never from a pull
+request: every job says `if: github.event_name != 'pull_request'`, and the runner's job-started hook
+(`fork/ultra/runner/job-started.sh`, root's, `node --test fork/ultra/runner.test.ts`) refuses all but main's own commits.
+Its user `invci` reaches the internet and DNS, and on loopback only listeners of its own unit (`fork/ultra/runner/egress.nft`:
+a connection it opens is marked, and the listener's cgroup must be the runner's); not the tailnet, private ranges, Docker's
+bridge, this machine's other ports or the old fork's live server, whichever port they hold. `fork/ultra/runner/walls.sh`
+shows it from inside each gate job. `fork/ultra/runner/setup.sh` makes it all, as root, with a registration token on stdin.
+
+## The Mac release
+
+A `v*` tag runs `.github/workflows/release-mac.yml` in two jobs, so that the code that builds the app never runs where the
+signing key is. "Build" runs on a GitHub-hosted Mac, which holds nothing to take: `fork/mac/build.sh` installs the
+dependencies and builds the app unsigned, with the fork's icons and words, the compile cache's script reworded too, and no
+update feed, and hands it on as an artifact. "Sign" runs on a self-hosted runner on the Mac mini (user `galahad`,
+`~/actions-runner-invincible`, a LaunchAgent at nice 10, its one label `invincible-release`), where `fork/mac/release.sh`
+runs Apple's tools and the fork's signing scripts alone. It signs the app with the Developer ID in
+`~/Library/Keychains/invincible-signing.keychain-db`, unlocked only to sign and notarize, then locked again, and set to
+lock itself after an idle hour. Neither the identity, the team nor the password is printed. It then notarizes the app
+with that keychain's profile `invincible-notary`, staples it, and keeps the zip as the run's artifact. A pull request
+that changes the release builds the app unsigned and signs nothing.
+
+The runner's job-started hook (`fork/mac/runner-job-started.sh`, `node --test fork/mac/runner.test.ts`) locks the keychain,
+then refuses every job but a `v*` tag of this repository running that workflow, of a commit on main, before its first
+step. It checks main by reading main's history, without files, from GitHub. So no pull request, branch or commit that
+didn't land reaches the keychain. Its job-completed hook (`fork/mac/runner-job-completed.sh`) locks the keychain again
+however the job ended.
 
 ## Left out of inv2, for now
 
