@@ -59,6 +59,8 @@ const clientLaunchHarness = (input: {
   readonly newWorktreesStartFromOrigin?: boolean;
   readonly defaultThreadEnvMode?: "local" | "worktree";
   readonly fallbackModel?: ModelSelection;
+  /** The app-wide default in Settings; the project then has no default of its own. */
+  readonly appDefaultModel?: ModelSelection;
   readonly providers?: readonly ServerProvider[];
   /** Where Settings saves a project's model; the legacy project field stays null. */
   readonly overrideModel?: ModelSelection;
@@ -79,7 +81,10 @@ const clientLaunchHarness = (input: {
   };
   // The project's own default model, which a test can clear between launches.
   const projectDefaults: { model: ModelSelection | null } = {
-    model: input.overrideModel === undefined ? modelSelection : null,
+    model:
+      input.overrideModel === undefined && input.appDefaultModel === undefined
+        ? modelSelection
+        : null,
   };
   const layerDependencies = Layer.mergeAll(
     Layer.mock(ProviderRegistry.ProviderRegistry)({
@@ -88,6 +93,9 @@ const clientLaunchHarness = (input: {
     }),
     ServerSettings.layerTest({
       fallbackModelSelection: input.fallbackModel ?? null,
+      ...(input.appDefaultModel === undefined
+        ? {}
+        : { defaultModelSelection: input.appDefaultModel }),
       ...(input.defaultRuntimeMode === undefined
         ? {}
         : { defaultRuntimeMode: input.defaultRuntimeMode }),
@@ -624,6 +632,124 @@ it.effect(
         ],
       ]);
     }),
+);
+
+it.effect("an agent's launch that names no effort takes the app default's effort", () =>
+  Effect.gen(function* () {
+    const claude = ProviderInstanceId.make("claudeAgent");
+    const effort = (values: ReadonlyArray<string>) => ({
+      optionDescriptors: [
+        {
+          id: "effort",
+          label: "Effort",
+          type: "select" as const,
+          options: values.map((id) => ({ id, label: id, isDefault: id === "medium" })),
+        },
+      ],
+    });
+    const providers: ServerProvider[] = [
+      {
+        instanceId: claude,
+        driver: ProviderDriverKind.make("claudeAgent"),
+        enabled: true,
+        installed: true,
+        status: "ready",
+        version: null,
+        auth: { status: "authenticated" },
+        checkedAt: "2026-01-01T00:00:00Z",
+        models: [
+          {
+            slug: "claude-opus-5-5",
+            name: "Opus",
+            isCustom: false,
+            capabilities: effort(["low", "medium", "high"]),
+          },
+          {
+            slug: "claude-haiku-5-5",
+            name: "Haiku",
+            isCustom: false,
+            capabilities: effort(["low", "medium"]),
+          },
+        ],
+        slashCommands: [],
+        skills: [],
+      },
+    ];
+    const launchWith = Effect.fn("test.launchWith")(function* (input: {
+      readonly appDefaultModel: ModelSelection;
+      readonly modelSelection?: ModelSelection;
+      readonly callerModel?: ModelSelection;
+    }) {
+      const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+      const { projectId, dependencies } = clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched,
+        providers,
+        appDefaultModel: input.appDefaultModel,
+        ...(input.callerModel === undefined
+          ? {}
+          : {
+              callerThread: {
+                id: ThreadId.make("thread:caller"),
+                projectId: ProjectId.make("project:client-target"),
+                modelSelection: input.callerModel,
+                runtimeMode: "full-access",
+                interactionMode: "default",
+                providerInstanceId: claude,
+                activeRunId: "run:caller",
+                archivedAt: null,
+                deletedAt: null,
+              } as unknown as OrchestrationV2ThreadShell,
+            }),
+      });
+      const toolkit = yield* ProjectToolkit.pipe(
+        Effect.provide(
+          McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+            Layer.provide(dependencies),
+          ),
+        ),
+      );
+      yield* toolkit
+        .handle("t3_thread_launch", {
+          projectId,
+          title: "Worker",
+          ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
+        })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+      expect(launched).toHaveLength(1);
+      return launched[0]?.modelSelection;
+    });
+    const opus = { instanceId: claude, model: "claude-opus-5-5" };
+    const highDefault = { ...opus, options: [{ id: "effort", value: "high" }] };
+
+    // The agent names the model but no effort.
+    expect(yield* launchWith({ appDefaultModel: highDefault, modelSelection: opus })).toEqual(
+      highDefault,
+    );
+    // The agent names nothing, so the new thread inherits its calling thread's selection.
+    expect(yield* launchWith({ appDefaultModel: highDefault, callerModel: opus })).toEqual(
+      highDefault,
+    );
+    // An effort the agent picks stays.
+    const low = { ...opus, options: [{ id: "effort", value: "low" }] };
+    expect(yield* launchWith({ appDefaultModel: highDefault, modelSelection: low })).toEqual(low);
+    // A model that does not offer the default's effort keeps its catalog default.
+    const haiku = { instanceId: claude, model: "claude-haiku-5-5" };
+    expect(yield* launchWith({ appDefaultModel: highDefault, modelSelection: haiku })).toEqual(
+      haiku,
+    );
+    // A default on another provider instance says nothing about this one's effort.
+    expect(
+      yield* launchWith({
+        appDefaultModel: {
+          instanceId: ProviderInstanceId.make("codex"),
+          model: "gpt-5.4",
+          options: [{ id: "effort", value: "high" }],
+        },
+        modelSelection: opus,
+      }),
+    ).toEqual(opus);
+  }),
 );
 
 it.effect("only a full-access client may pick the agent's own mode at launch", () =>

@@ -420,7 +420,7 @@ function capabilityModelOption(descriptor: ProviderOptionDescriptor): Orchestrat
 
 const ACP_DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
 
-const advertisedModel = (provider: ServerProvider, model: string) =>
+export const advertisedModel = (provider: ServerProvider, model: string) =>
   provider.models.find((candidate) => candidate.slug === model) ??
   provider.models.find((candidate) =>
     candidate.aliases?.some((alias) => alias.toLowerCase() === model.toLowerCase()),

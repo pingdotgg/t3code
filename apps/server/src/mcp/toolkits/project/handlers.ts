@@ -33,6 +33,7 @@ import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as DateTime from "effect/DateTime";
+import { REASONING_EFFORT_OPTION_IDS } from "@t3tools/shared/model";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import {
   resolveProjectFileBackedSetting,
@@ -183,6 +184,41 @@ const defaultWorktreeStrategy = Effect.fn("mcp.defaultWorktreeStrategy")(functio
   return { type: "worktree" as const, baseRef: branch };
 });
 
+/**
+ * A thread opened by hand starts from the default selection, effort included. A launch that
+ * names no effort takes the default's, when the default is on the same provider instance and
+ * its value is one the launched model offers.
+ */
+function withDefaultEffort(
+  selection: ModelSelection,
+  defaultSelection: ModelSelection | null,
+  providers: ReadonlyArray<ServerProvider>,
+): ModelSelection {
+  if (defaultSelection === null || defaultSelection.instanceId !== selection.instanceId)
+    return selection;
+  const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
+  const descriptors =
+    provider === undefined
+      ? undefined
+      : OrchestrationMcp.advertisedModel(provider, selection.model)?.capabilities
+          ?.optionDescriptors;
+  const filled = (descriptors ?? []).flatMap((descriptor) => {
+    if (
+      descriptor.type !== "select" ||
+      (descriptor.role !== "reasoning" && !REASONING_EFFORT_OPTION_IDS.includes(descriptor.id)) ||
+      selection.options?.some((option) => option.id === descriptor.id)
+    )
+      return [];
+    const value = defaultSelection.options?.find((option) => option.id === descriptor.id)?.value;
+    return typeof value === "string" && descriptor.options.some((choice) => choice.id === value)
+      ? [{ id: descriptor.id, value }]
+      : [];
+  });
+  return filled.length === 0
+    ? selection
+    : { ...selection, options: [...(selection.options ?? []), ...filled] };
+}
+
 /** A fixed-length id, so a long key fits in the scratch folder name derived from it. */
 const launchCommandId = Effect.fn("mcp.launchCommandId")(function* (
   namespace: string,
@@ -330,16 +366,16 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                 ),
               }
             : input.workspaceStrategy;
+        // The thread runs in this folder, whose own provider config can add models.
+        const cwd =
+          workspaceStrategy?.type === "existing_worktree"
+            ? workspaceStrategy.worktreePath
+            : project?.workspaceRoot;
         let validatedModelSelection = input.modelSelection;
         if (!replaying && input.modelSelection !== undefined) {
           const requestedSelection = input.modelSelection;
           const { instanceId, model } = requestedSelection;
           const registry = yield* ProviderRegistry.ProviderRegistry;
-          // The thread runs in this folder, whose own provider config can add models.
-          const cwd =
-            workspaceStrategy?.type === "existing_worktree"
-              ? workspaceStrategy.worktreePath
-              : project?.workspaceRoot;
           const validateSelection = Effect.fn("mcp.validateLaunchModelSelection")(function* (
             providers: ReadonlyArray<ServerProvider>,
           ): Effect.fn.Return<ModelSelection, OrchestratorMcpFailure> {
@@ -442,10 +478,21 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         // project's effective defaults, as the composer does. Its mode stays
         // within the ceiling it was approved with.
         const projectDefaults = caller === undefined ? projectSettings : undefined;
+        const pickedSelection = validatedModelSelection ?? caller?.modelSelection;
         const modelSelection =
           launchedModel ??
-          validatedModelSelection ??
-          caller?.modelSelection ??
+          (pickedSelection === undefined || projectSettings === undefined
+            ? pickedSelection
+            : withDefaultEffort(
+                pickedSelection,
+                projectSettings.defaultModelSelection,
+                OrchestrationMcp.withWorkspaceModels(
+                  yield* ProviderRegistry.ProviderRegistry.pipe(
+                    Effect.flatMap((registry) => registry.getProviders),
+                  ),
+                  cwd,
+                ),
+              )) ??
           (projectDefaults
             ? resolveNewThreadModelSelection({
                 defaultSelection: projectDefaults.defaultModelSelection,
