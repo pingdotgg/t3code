@@ -550,6 +550,11 @@ export const PermissionsChip = (
      * mode only to screen readers.
      */
     readonly iconOnly?: boolean;
+    /**
+     * apps/web's icon-only footer block: the label leaves the flow but keeps its width, so the
+     * footer's measurement knows when it fits again.
+     */
+    readonly compact?: boolean;
     /** The mode differs from the user's default, so the icon takes the label's color. */
     readonly emphasized?: boolean;
   },
@@ -599,9 +604,17 @@ export const PermissionsChip = (
                         options.emphasized === true ? "size-3 text-current" : "size-3",
                       )
                     : RuntimeModeIcon(h, options.mode, 16),
-                  h.span
-                    .class(options.iconOnly === true ? "sr-only" : "")
-                    .children(options.m(RUNTIME_MODE_CONFIG[options.mode].label)),
+                  options.iconOnly === true
+                    ? h.span
+                        .class("sr-only")
+                        .children(options.m(RUNTIME_MODE_CONFIG[options.mode].label))
+                    : h.span
+                        .attr("data-composer-control-label", "true")
+                        .class(
+                          options.compact === true &&
+                            "pointer-events-none invisible absolute w-max max-w-none",
+                        )
+                        .children(options.m(RUNTIME_MODE_CONFIG[options.mode].label)),
                 ),
             }),
         Menu.Popup(h, menu).children(PermissionsSection(h, menu, options)),

@@ -1048,7 +1048,7 @@ it.effect("a reply names the response in a banner and sends it as context", () =
   }).pipe(Effect.provide(composerLayers({ onSend: (input) => sent.push(input) })));
 });
 
-// apps/web measures the footer: the chip moves into the menu once it no longer fits.
+// apps/web measures the footer: the chip drops its label, then moves into the menu.
 it.effect("a narrow footer's More composer controls menu holds the permissions", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, {
@@ -1057,7 +1057,11 @@ it.effect("a narrow footer's More composer controls menu holds the permissions",
     });
     yield* play.expect(HtmlLocator.role("button", { name: "More composer controls" })).toBeAbsent();
     yield* play.expect(HtmlLocator.role("button", { name: /^Permissions:/ })).toExist();
-    yield* play.mounted(MeasurePermissionsFit, true);
+    // First the label leaves, as apps/web's icon-only block; the chip keeps its name.
+    yield* play.mounted(MeasurePermissionsFit, { overflow: false, compact: true });
+    yield* play.expect(HtmlLocator.role("button", { name: /^Permissions:/ })).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: "More composer controls" })).toBeAbsent();
+    yield* play.mounted(MeasurePermissionsFit, { overflow: true, compact: false });
     yield* play.expect(HtmlLocator.role("button", { name: /^Permissions:/ })).toBeAbsent();
     yield* play.click(HtmlLocator.role("button", { name: "More composer controls" }));
     yield* play.click(HtmlLocator.role("menuitemradio", { name: /^Full access/ }));

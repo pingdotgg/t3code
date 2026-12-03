@@ -34,6 +34,31 @@ const naturalWidth = (element: HTMLElement) => {
   return Math.min(width + hidden, Number.isFinite(max) ? max : Infinity);
 };
 
+/** The row's flex items: a `display: contents` wrapper (a keyed model picker) lays out its children. */
+const laidOutChildren = (element: Element): ReadonlyArray<HTMLElement> =>
+  [...element.children].flatMap((child) =>
+    !(child instanceof HTMLElement)
+      ? []
+      : getComputedStyle(child).display === "contents"
+        ? laidOutChildren(child)
+        : [child],
+  );
+
+/**
+ * apps/web's controlBlockWidths for the chip: its width with the label and with the icon alone.
+ * A compact chip's label is out of flow but keeps its width; the resting chip has no measured label.
+ */
+const chipStepWidths = (chip: HTMLElement) => {
+  const width = outerWidth(chip);
+  const label = chip.querySelector<HTMLElement>("[data-composer-control-label]");
+  if (label === null) return { natural: width, iconOnly: width };
+  const gap = Number.parseFloat(getComputedStyle(label.parentElement ?? label).columnGap) || 0;
+  if (getComputedStyle(label).position === "absolute") {
+    return { natural: width + label.scrollWidth + gap, iconOnly: width };
+  }
+  return { natural: width, iconOnly: width - label.getBoundingClientRect().width - gap };
+};
+
 const contentWidth = (element: HTMLElement) => {
   const style = getComputedStyle(element);
   return (
@@ -44,20 +69,21 @@ const contentWidth = (element: HTMLElement) => {
 };
 
 /**
- * apps/web's useRestingComposerControlsLayout: whether the permissions chip still fits beside the
- * model picker at its natural width, or moves into "More composer controls". `host` gives the row's
+ * apps/web's useRestingComposerControlsLayout: whether the permissions chip fits beside the model
+ * picker at its natural width, fits as its icon alone, or moves into "More composer controls". `host` gives the row's
  * width: the row itself in the footer, its parent in the resting row, which sizes to its content.
  */
 export const MeasurePermissionsFit = Mount.makeStream(
   "MeasurePermissionsFit",
   { args: { host: Schema.Literals(["self", "parent"]) } },
   (node: HTMLElement, args) =>
-    Stream.callback<boolean>((queue) =>
+    Stream.callback<{ readonly overflow: boolean; readonly compact: boolean }>((queue) =>
       Effect.acquireRelease(
         Effect.sync(() => {
           const view = node.ownerDocument.defaultView ?? window;
           const host = args.host === "self" ? node : (node.parentElement ?? node);
-          let overflow: boolean | null = null;
+          // apps/web's resting-controls steps: 0 the full chip, 1 its icon alone, 2 the "…" menu.
+          let step: number | null = null;
           const measure = () => {
             const width = contentWidth(host);
             // A kept-alive thread in the background measures 0; its last layout stands.
@@ -68,18 +94,26 @@ export const MeasurePermissionsFit = Mount.makeStream(
             const gap = Number.parseFloat(getComputedStyle(node).columnGap) || 0;
             let fixed = 0;
             let count = 0;
-            for (const child of node.children) {
-              if (child === chip || child === menu || !(child instanceof HTMLElement)) continue;
+            for (const child of laidOutChildren(node)) {
+              if (child === chip || child === menu) continue;
               const childWidth = naturalWidth(child);
               if (childWidth === 0) continue;
               fixed += childWidth;
               count += 1;
             }
-            const needed = fixed + outerWidth(chip) + gap * count;
-            const next = needed > width - (overflow === true ? SLACK_PX : 0);
-            if (next !== overflow) {
-              overflow = next;
-              Queue.offerUnsafe(queue, next);
+            const chipWidths = chipStepWidths(chip);
+            const widths = [chipWidths.natural, chipWidths.iconOnly, outerWidth(menu)];
+            let next = 0;
+            while (
+              next < 2 &&
+              fixed + gap * count + (widths[next] ?? 0) >
+                width - (step !== null && next < step ? SLACK_PX : 0)
+            ) {
+              next += 1;
+            }
+            if (next !== step) {
+              step = next;
+              Queue.offerUnsafe(queue, { overflow: next === 2, compact: next === 1 });
             }
           };
           const resize = new view.ResizeObserver(measure);
@@ -87,9 +121,11 @@ export const MeasurePermissionsFit = Mount.makeStream(
             resize.disconnect();
             resize.observe(host);
             resize.observe(node);
-            for (const child of node.children) resize.observe(child);
+            for (const child of laidOutChildren(node)) resize.observe(child);
             const label = node.querySelector("[data-chat-provider-model-picker-label]");
             if (label !== null) resize.observe(label);
+            const chipLabel = node.querySelector("[data-composer-control-label]");
+            if (chipLabel !== null) resize.observe(chipLabel);
             measure();
           };
           // A new model name or mode swaps the row's elements, which the observer must follow.

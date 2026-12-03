@@ -556,6 +556,8 @@ export const ComposerModel = Schema.Struct({
   replyTo: Schema.NullOr(ResponseContextRecord),
   /** apps/web's measured controls row: the permissions chip no longer fits beside the picker. */
   permissionsOverflow: Schema.Boolean,
+  /** apps/web's icon-only block: the footer chip drops its label before it moves into "…". */
+  permissionsCompact: Schema.Boolean,
   /** Workspaces (`provider\u0000cwd`) whose skill scan finished, found or not. */
   scannedWorkspaces: Schema.Array(Schema.String),
   /**
@@ -801,7 +803,7 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   PressedRestingPrompt: {},
   ToggledRuntimeMenu: {},
   /** The controls row measured whether the permissions chip still fits. */
-  ChangedPermissionsFit: { overflow: Schema.Boolean },
+  ChangedPermissionsFit: { overflow: Schema.Boolean, compact: Schema.Boolean },
   PickedRuntimeMode: { runtimeMode: RuntimeModeValue },
   FailedSetThreadRuntimeMode: { message: Schema.String },
   FailedSend: {

@@ -1739,6 +1739,7 @@ const FOOTER_FIELDS = [
   "folderPickable",
   "scannedWorkspaces",
   "permissionsOverflow",
+  "permissionsCompact",
   "sendAfterUpload",
   "notices",
   "voiceTarget",
@@ -1981,7 +1982,7 @@ const StopButton = (h: Html.H<ComposerMessage>, m: Messages, stopping: boolean) 
  */
 const permissionsFit = (host: "self" | "parent") =>
   MeasurePermissionsFit({ host }).pipe(
-    Mount.map((overflow) => ComposerMessage.ChangedPermissionsFit({ overflow })),
+    Mount.map((fit) => ComposerMessage.ChangedPermissionsFit(fit)),
   );
 
 /**
@@ -2262,6 +2263,7 @@ function ComposerFooter(
                         open: model.panel === "runtime",
                         mode: runtimeMode,
                         modes: runtimeModes,
+                        compact: model.permissionsCompact,
                       }),
                     ),
                   showPermissions &&
@@ -5108,6 +5110,7 @@ export const ComposerNoDeps = ComposerDef.make({
       dismissedFallback: null,
       scannedWorkspaces: [],
       permissionsOverflow: false,
+      permissionsCompact: false,
       usageLimits: null,
       typingEdits: 0,
       shownQuestion: null,
@@ -6041,7 +6044,8 @@ export const ComposerNoDeps = ComposerDef.make({
       $.emit(ComposerEvents.DismissedBranchMismatch({ key })),
     PressedHandoffAction: ($, { action }) => $.emit(ComposerEvents.RequestedHandoff({ action })),
     DismissedHandoff: ($, { handoffId }) => $.emit(ComposerEvents.DismissedHandoff({ handoffId })),
-    ChangedPermissionsFit: ($, { overflow }) => $.evolve({ permissionsOverflow: overflow }),
+    ChangedPermissionsFit: ($, { overflow, compact }) =>
+      $.evolve({ permissionsOverflow: overflow, permissionsCompact: compact }),
     ToggledRuntimeMenu: ($) =>
       $.props.runtimeMode === undefined
         ? $.model
