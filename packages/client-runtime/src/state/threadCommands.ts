@@ -621,6 +621,14 @@ export function createThreadEnvironmentAtoms<R, E>(
   const snooze = optimistic.wrap(commands.snooze, (thread, input, now, accepted) =>
     applySnooze(thread, input.snoozedUntil, now, accepted),
   );
+  const hide = optimistic.wrap(commands.hide, (thread, _input, now) => ({
+    ...thread,
+    hiddenAt: thread.hiddenAt ?? now,
+    pinnedAt: null,
+    pinOrderKey: null,
+    snoozedUntil: null,
+    snoozedAt: null,
+  }));
   const disconnectedAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
       const connection = AsyncResult.getOrElse(
@@ -723,14 +731,9 @@ export function createThreadEnvironmentAtoms<R, E>(
       pinnedAt: null,
       pinOrderKey: null,
     })),
-    hide: optimistic.wrap(commands.hide, (thread, _input, now) => ({
-      ...thread,
-      hiddenAt: thread.hiddenAt ?? now,
-      pinnedAt: null,
-      pinOrderKey: null,
-      snoozedUntil: null,
-      snoozedAt: null,
-    })),
+    hide,
+    /** Undoes a snooze that unhid the thread: a snooze still queued is cancelled, so the server never unhid it. */
+    hideAgain: triage.cancelQueued(hide, "snooze"),
     unhide: optimistic.wrap(commands.unhide, (thread) => ({
       ...thread,
       hiddenAt: null,

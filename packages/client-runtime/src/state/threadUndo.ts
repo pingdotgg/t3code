@@ -35,6 +35,11 @@ export function invalidate(kind: string, threadKey: string) {
   notify();
 }
 
+/** Undos that restore a thread's place in the list; pinning, archiving or deleting it ends them. */
+export function invalidatePlacement(threadKey: string) {
+  for (const kind of ["settle", "snooze", "pin", "hide"]) invalidate(kind, threadKey);
+}
+
 export type ThreadUndoStep =
   | { readonly action: "unsettle"; readonly restoreUnsettledAt?: string | null }
   | { readonly action: "unsnooze" }

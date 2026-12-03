@@ -274,13 +274,6 @@ export function useAcknowledgeThreadWoke() {
   };
 }
 
-// These Undos restore a thread's place in the list, which archiving or deleting it ends.
-const LIST_PLACEMENT_UNDO_KINDS = ["settle", "snooze", "pin", "hide"];
-
-function expireThreadUndos(target: ScopedThreadRef, kinds: readonly string[]) {
-  for (const kind of kinds) ThreadUndo.invalidate(kind, scopedThreadKey(target));
-}
-
 function clearDeletedThreadPanelState(ref: ScopedThreadRef) {
   clearThreadPreviewState(ref);
   useRightPanelStore.getState().removeThread(ref);
@@ -342,6 +335,9 @@ export function useThreadActions() {
     reportFailure: false,
   });
   const hideThreadMutation = useOrchestrationCommand(threadEnvironment.hide, {
+    reportFailure: false,
+  });
+  const hideAgainThreadMutation = useOrchestrationCommand(threadEnvironment.hideAgain, {
     reportFailure: false,
   });
   const unhideThreadMutation = useOrchestrationCommand(threadEnvironment.unhide, {
@@ -465,7 +461,7 @@ export function useThreadActions() {
       action.finish();
       return archiveResult;
     }
-    expireThreadUndos(threadRef, LIST_PLACEMENT_UNDO_KINDS);
+    ThreadUndo.invalidatePlacement(scopedThreadKey(threadRef));
     const wokeAt = threadWokeAt(thread, { now: new Date().toISOString() });
     if (wokeAt !== null) {
       markThreadVisited(scopedThreadKey(threadRef), wokeAt);
@@ -531,7 +527,8 @@ export function useThreadActions() {
           releaseComposerDraftUploads(ref);
           clearComposerDraftForThread(ref);
         }
-        expireThreadUndos(target, [...LIST_PLACEMENT_UNDO_KINDS, "archive"]);
+        ThreadUndo.invalidatePlacement(scopedThreadKey(target));
+        ThreadUndo.invalidate("archive", scopedThreadKey(target));
         refreshArchivedThreadsForEnvironment(target.environmentId);
         clearTerminalUiState(target);
         clearDeletedThreadPanelState(target);
@@ -663,7 +660,8 @@ export function useThreadActions() {
     if (deleteResult._tag === "Failure") {
       return deleteResult;
     }
-    expireThreadUndos(threadRef, [...LIST_PLACEMENT_UNDO_KINDS, "archive"]);
+    ThreadUndo.invalidatePlacement(scopedThreadKey(threadRef));
+    ThreadUndo.invalidate("archive", scopedThreadKey(threadRef));
     refreshArchivedThreadsForEnvironment(threadRef.environmentId);
     releaseComposerDraftUploads(threadRef);
     clearComposerDraftForThread(threadRef);
@@ -815,11 +813,7 @@ export function useThreadActions() {
     }
     const orderKey =
       opts.orderKey === undefined ? topOfPinnedRunOrderKey() : (opts.orderKey ?? undefined);
-    ThreadUndo.invalidate("pin", scopedThreadKey(target));
-    // Pinning clears snooze and hide, so older Settled, Snoozed or Hidden undos would fight this pin.
-    ThreadUndo.invalidate("settle", scopedThreadKey(target));
-    ThreadUndo.invalidate("snooze", scopedThreadKey(target));
-    ThreadUndo.invalidate("hide", scopedThreadKey(target));
+    ThreadUndo.invalidatePlacement(scopedThreadKey(target));
     return pinThreadMutation({
       environmentId: target.environmentId,
       input: {
@@ -1093,7 +1087,7 @@ export function useThreadActions() {
           case "unhide":
             return unhideThread(target);
           case "hide":
-            return hideThreadMutation({
+            return hideAgainThreadMutation({
               environmentId: target.environmentId,
               input: { threadId: target.threadId },
             });

@@ -213,7 +213,7 @@ function useThreadActionExecutor(
       }
       onSucceeded?.(result.value);
       if (action === "archive" || action === "delete") {
-        for (const kind of ["settle", "snooze", "pin"]) ThreadUndo.invalidate(kind, key);
+        ThreadUndo.invalidatePlacement(key);
       }
       if (action === "archive" || action === "unarchive" || action === "delete") {
         refreshArchivedThreadsForEnvironment(thread.environmentId);
@@ -278,6 +278,7 @@ export function useThreadListActions(): {
   const pinMutation = useAtomCommand(threadEnvironment.pin, { reportFailure: false });
   const unpinMutation = useAtomCommand(threadEnvironment.unpin, { reportFailure: false });
   const hideMutation = useAtomCommand(threadEnvironment.hide, { reportFailure: false });
+  const hideAgainMutation = useAtomCommand(threadEnvironment.hideAgain, { reportFailure: false });
   const settleMutation = useAtomCommand(threadEnvironment.settle, { reportFailure: false });
   const unhideMutation = useAtomCommand(threadEnvironment.unhide, { reportFailure: false });
   const setAutoSettleMutation = useAtomCommand(threadEnvironment.setAutoSettle, {
@@ -333,7 +334,8 @@ export function useThreadListActions(): {
                   return unhideThread(thread);
                 case "hide":
                 case "settle": {
-                  const result = await (step.action === "hide" ? hideMutation : settleMutation)({
+                  const mutation = step.action === "hide" ? hideAgainMutation : settleMutation;
+                  const result = await mutation({
                     environmentId: thread.environmentId,
                     input: { threadId: thread.id },
                   });
@@ -548,11 +550,7 @@ export function useThreadListActions(): {
       restoreOrderKey === undefined
         ? (pinOrderKeyBetween(null, firstKey) ?? undefined)
         : (restoreOrderKey ?? undefined);
-    ThreadUndo.invalidate("pin", scopedThreadKey(thread.environmentId, thread.id));
-    // Pinning clears snooze and hide, so older Settled, Snoozed or Hidden undos would fight this pin.
-    ThreadUndo.invalidate("settle", scopedThreadKey(thread.environmentId, thread.id));
-    ThreadUndo.invalidate("snooze", scopedThreadKey(thread.environmentId, thread.id));
-    ThreadUndo.invalidate("hide", scopedThreadKey(thread.environmentId, thread.id));
+    ThreadUndo.invalidatePlacement(scopedThreadKey(thread.environmentId, thread.id));
     const result = await withThreadDismissal(
       scopedThreadKey(thread.environmentId, thread.id),
       () =>
@@ -880,10 +878,7 @@ export function useThreadListActions(): {
           const orderKey = assignments.find(
             ({ id }) => id === scopedThreadKey(thread.environmentId, thread.id),
           )?.orderKey;
-          // Same as pinThread: older Unpinned, Settled, or Snoozed undos would fight this pin.
-          ThreadUndo.invalidate("pin", scopedThreadKey(thread.environmentId, thread.id));
-          ThreadUndo.invalidate("settle", scopedThreadKey(thread.environmentId, thread.id));
-          ThreadUndo.invalidate("snooze", scopedThreadKey(thread.environmentId, thread.id));
+          ThreadUndo.invalidatePlacement(scopedThreadKey(thread.environmentId, thread.id));
           const result = await pinMutation({
             environmentId: thread.environmentId,
             input: { threadId: thread.id, ...(orderKey === undefined ? {} : { orderKey }) },
