@@ -329,10 +329,9 @@ export default function BinaryViewer(props: {
             </div>
             <FileSurfaceAction
               label={gt`Previous rows`}
-              disabled={page === 0}
-              onPress={() => {
-                if (!busy) selectPage(page - 1);
-              }}
+              disabled={busy || page === 0}
+              focusableWhenDisabled
+              onPress={() => selectPage(page - 1)}
             >
               <ChevronLeftIcon className="size-3.5" />
             </FileSurfaceAction>
@@ -343,10 +342,9 @@ export default function BinaryViewer(props: {
             </span>
             <FileSurfaceAction
               label={gt`Next rows`}
-              disabled={(page + 1) * SQLITE_PAGE_SIZE >= table.count}
-              onPress={() => {
-                if (!busy) selectPage(page + 1);
-              }}
+              disabled={busy || (page + 1) * SQLITE_PAGE_SIZE >= table.count}
+              focusableWhenDisabled
+              onPress={() => selectPage(page + 1)}
             >
               <ChevronRightIcon className="size-3.5" />
             </FileSurfaceAction>
