@@ -81,7 +81,12 @@ it.effect("draws a sent message's references as chips and opens its images in th
       .expect(HtmlLocator.role("button", { name: "Preview preview-annotation-sidebar.png" }))
       .toBeAbsent();
 
-    yield* play.click(HtmlLocator.role("button", { name: "Image attachment, b.png, 2 KB" }));
+    // apps/web ImageChipButton: the chip shows the tile's minted URL as its thumbnail.
+    const imageChip = HtmlLocator.role("button", { name: "Image attachment, b.png, 2 KB" });
+    yield* play
+      .expect(Locator.inside(imageChip, Locator.tag("img")))
+      .toHaveAttribute("src", "/assets/b");
+    yield* play.click(imageChip);
     yield* play.expect(Locator.text("b.png (2/2)")).toExist();
     yield* play.click(HtmlLocator.role("button", { name: "Previous media" }));
     yield* play.expect(Locator.text("a.png (1/2)")).toExist();

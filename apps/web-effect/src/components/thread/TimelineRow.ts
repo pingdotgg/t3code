@@ -109,7 +109,7 @@ import {
 } from "../../ui/index.ts";
 import { FileTypeIcon } from "../panel/panelIcons.ts";
 import { AttachmentTarget } from "../panel/panelRequest.ts";
-import { ExpandImages, OpenAttachment } from "./attachmentCommands.ts";
+import { ExpandImages, guestAttachmentUrl, OpenAttachment } from "./attachmentCommands.ts";
 import {
   BUBBLE_CHIP_INK,
   CHIP,
@@ -215,6 +215,7 @@ export const TimelineRowMessage = UiSchema.TaggedEnum({
   PressedOpenThread: { threadId: ThreadId },
   PressedCitation: { path: Schema.String },
   PressedImage: { attachmentId: Schema.String },
+  ResolvedImageUrl: { attachmentId: Schema.String, url: Schema.String },
   PressedVideo: { attachmentId: Schema.String, name: Schema.String },
   PressedAttachment: { attachmentId: Schema.String, name: Schema.String, download: Schema.Boolean },
   SettledAttachment: { name: Schema.String, download: Schema.Boolean, opened: Schema.Boolean },
@@ -337,6 +338,8 @@ const TimelineRowModel = Schema.Struct({
   /** The save-to-workspace dialog shows; the path is where it last saved, for the next opening. */
   savingPlan: Schema.Boolean,
   lastPlanPath: Schema.String,
+  /** A sent image's minted URL, from its tile, which its inline chip shows as a thumbnail. */
+  imageUrls: Schema.Record(Schema.String, Schema.String),
 });
 
 const LONG_USER_MESSAGE_CHARS = 900;
@@ -847,6 +850,11 @@ function renderUserMessage(
                   gallery: images,
                   sentIn,
                 },
+                onEmit: (event) =>
+                  TimelineRowMessage.ResolvedImageUrl({
+                    attachmentId: image.attachmentId,
+                    url: event.url,
+                  }),
               }),
             ),
         ),
@@ -891,6 +899,13 @@ function renderUserMessage(
     if (chip.kind === "image" && attachmentId !== null) {
       const image = images.find((candidate) => candidate.attachmentId === attachmentId);
       const size = formatAttachmentSize(image?.sizeBytes ?? 0, m);
+      // apps/web ImageChipButton: the tile's URL as a thumbnail, the image glyph until it has one.
+      const previewUrl =
+        image === undefined
+          ? undefined
+          : props.guestShareId !== null
+            ? guestAttachmentUrl(props.guestShareId, attachmentId)
+            : model.imageUrls[attachmentId];
       return h.button
         .key(key)
         .attrs(CHIP_ATTRS)
@@ -898,7 +913,16 @@ function renderUserMessage(
         .attr("type", "button")
         .attr("aria-label", m(msg`Image attachment, ${{ name: label }}, ${{ size }}`))
         .on("click", TimelineRowMessage.PressedImage({ attachmentId }))
-        .children(glyph("image"), chipLabel(size));
+        .children(
+          previewUrl === undefined
+            ? glyph("image")
+            : h.img
+                .key(previewUrl)
+                .attr("src", previewUrl)
+                .attr("alt", "")
+                .class("size-[1em] shrink-0 self-center rounded-sm object-cover"),
+          chipLabel(size),
+        );
     }
     if (chip.kind === "file" && attachmentId !== null) {
       const file = row.attachments.find((candidate) => candidate.attachmentId === attachmentId);
@@ -2646,6 +2670,7 @@ export const TimelineRow = Html.component({
       approvalMenuOpen: false,
       savingPlan: false,
       lastPlanPath: "",
+      imageUrls: {},
     }),
     update: {
       ToggledItem: ($, { disclosure, open }) =>
@@ -2746,6 +2771,10 @@ export const TimelineRow = Html.component({
           ? $
           : $.run(ExpandImages.make({ images, index, guestShareId: $.props.guestShareId }));
       },
+      ResolvedImageUrl: ($, { attachmentId, url }) =>
+        $.model.imageUrls[attachmentId] === url
+          ? $
+          : $.evolve({ imageUrls: (urls) => ({ ...urls, [attachmentId]: url }) }),
       PressedVideo: ($, { attachmentId, name }) =>
         $.run(
           ExpandImages.make({
