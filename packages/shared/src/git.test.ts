@@ -8,6 +8,7 @@ import {
   buildTemporaryWorktreeBranchName,
   flattenTemporaryWorktreeBranchName,
   isBareGitConfig,
+  isHostedGitRemote,
   isTemporaryWorktreeBranch,
   normalizeGitRemoteUrl,
   parseOriginUrlFromGitConfig,
@@ -106,6 +107,35 @@ describe("normalizeGitRemoteUrl", () => {
       "https://git.example.com/repo",
     );
     expect(normalizeGitRemoteUrl("/srv/git/Repo.git")).toBe("/srv/git/repo");
+  });
+});
+
+describe("isHostedGitRemote", () => {
+  it("accepts repository addresses on a host", () => {
+    for (const remote of [
+      "https://github.com/owner/repo.git",
+      "https://github.com/owner/repo",
+      "ssh://git@github.com/owner/repo.git",
+      "git@github.com:owner/repo.git",
+      "git@gitlab.example.com:group/sub/repo.git",
+    ]) {
+      expect(isHostedGitRemote(remote), remote).toBe(true);
+    }
+  });
+
+  it("refuses local paths, bare names and anything Git could read as an option", () => {
+    for (const remote of [
+      "",
+      "owner/repo",
+      "/home/me/repo",
+      "C:/repos/app",
+      "https://github.com/owner",
+      "https://github.com/owner/repo extra",
+      "-oProxyCommand=touch:a/b",
+      "ssh://-oProxyCommand=touch/a/b",
+    ]) {
+      expect(isHostedGitRemote(remote), remote).toBe(false);
+    }
   });
 });
 

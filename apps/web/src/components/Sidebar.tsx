@@ -222,6 +222,7 @@ import { useSplitThreadStore } from "../splitThreadStore";
 import type { SidebarThreadSummary } from "../types";
 import { cn } from "~/lib/utils";
 import { ProjectEnvironmentBadge } from "./ProjectEnvironmentBadge";
+import { openProjectOrigin, projectOriginTarget } from "./ProjectOriginDialog";
 import { ProjectRowActions } from "./ProjectComboboxRow";
 import {
   buildDraftActionMenuItems,
@@ -1501,6 +1502,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       : { id: "pin", label: gt("Pin project"), icon: "pin" },
                   ]
                 : []),
+              ...(projectOriginTarget(group.memberProjects) === null
+                ? []
+                : [{ id: "origin", label: gt("GitHub repository…"), icon: "git-branch" }]),
               { id: "project-settings", label: gt("Project settings"), icon: "settings" },
               // The scratch project holds every "No project" thread, so it is never removed here.
               ...(group.memberProjects.some((member) => member.isScratch)
@@ -1537,6 +1541,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           case "unpin":
             setProjectGroupPinned(group, clicked.value === "pin");
             return;
+          case "origin": {
+            const target = projectOriginTarget(group.memberProjects);
+            if (target !== null) openProjectOrigin(target);
+            return;
+          }
           case "project-settings":
             openProjectSettings(group);
             return;

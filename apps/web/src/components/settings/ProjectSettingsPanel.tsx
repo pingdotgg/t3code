@@ -22,6 +22,7 @@ import {
 import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
 import { refreshProjectFaviconUrl } from "../../state/assets";
 import { ProjectFavicon } from "../ProjectFavicon";
+import { openProjectOrigin, useProjectOriginTarget } from "../ProjectOriginDialog";
 import { Alert, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -333,6 +334,16 @@ function ProjectDetail({
     setIsSavingFavicon(false);
   };
 
+  const originTarget = useProjectOriginTarget(group.memberProjects);
+  const originIdentity =
+    originTarget === null
+      ? null
+      : (group.memberProjects.find(
+          (member) =>
+            member.environmentId === originTarget.environmentId &&
+            member.id === originTarget.projectId,
+        )?.repositoryIdentity ?? null);
+
   const hasMultipleCheckouts = group.memberProjects.length > 1;
   const canResetScratchTitle =
     group.memberProjects.every((member) => member.isScratch) &&
@@ -559,6 +570,21 @@ function ProjectDetail({
               </div>
             }
           />
+          {originTarget !== null ? (
+            <SettingsRow
+              title={gt("GitHub repository")}
+              description={
+                originIdentity
+                  ? (originIdentity.displayName ?? originIdentity.locator.remoteUrl)
+                  : gt("Not linked yet. Pushing and pulling need one.")
+              }
+              control={
+                <Button size="sm" variant="outline" onClick={() => openProjectOrigin(originTarget)}>
+                  {originIdentity ? <T>Change…</T> : <T>Link…</T>}
+                </Button>
+              }
+            />
+          ) : null}
           {canOrganize ? (
             <>
               <SettingsRow

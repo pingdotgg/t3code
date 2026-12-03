@@ -240,6 +240,7 @@ import { readWorkflowScript } from "./orchestration-v2/workflowScriptQuery.ts";
 import * as WorkspacePaths from "./workspace/WorkspacePaths.ts";
 import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
 import * as VcsProvisioningService from "./vcs/VcsProvisioningService.ts";
+import * as VcsOrigin from "./vcs/VcsOrigin.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import { assertCheckoutIdle } from "./git/sharedCheckoutGuard.ts";
 import { refreshPushedPullRequests } from "./git/refreshPushedPullRequests.ts";
@@ -1610,6 +1611,7 @@ export const layerWsRpc = (
       const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
       const review = yield* ReviewService.ReviewService;
       const vcsProvisioning = yield* VcsProvisioningService.VcsProvisioningService;
+      const vcsOrigin = yield* VcsOrigin.VcsOrigin;
       const vcsStatusBroadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
       const terminalManager = yield* TerminalManager.TerminalManager;
       const prepareTerminalLaunch = yield* makePrepareTerminalLaunch(
@@ -3511,6 +3513,21 @@ export const layerWsRpc = (
           ),
         [WS_METHODS.vcsInit]: (input) =>
           vcsProvisioning.initRepository(input).pipe(Effect.tap(() => refreshGitStatus(input.cwd))),
+        [WS_METHODS.vcsOrigin]: (input) => vcsOrigin.read(input),
+        [WS_METHODS.vcsSetOrigin]: (input) =>
+          vcsOrigin.set(input).pipe(
+            // A failure after `git init` still leaves a new repository.
+            Effect.ensuring(
+              repositoryIdentityResolver.resolve(input.cwd, { refresh: true }).pipe(
+                Effect.andThen(refreshGitStatus(input.cwd)),
+                // Clients group and label projects by the repository enrichment names.
+                Effect.andThen(projectEnrichment.invalidate([input.cwd])),
+                Effect.andThen(projectEnrichment.request(input.cwd)),
+                Effect.ignoreCause({ log: true }),
+              ),
+            ),
+          ),
+        [WS_METHODS.vcsTestRemote]: (input) => vcsOrigin.test(input),
         [WS_METHODS.reviewGetBranchCommits]: (input) => review.getBranchCommits(input),
         [WS_METHODS.reviewGetDiffPreview]: (input) => review.getDiffPreview(input),
         [WS_METHODS.reviewGetDiffFileContents]: (input) => review.getDiffFileContents(input),
