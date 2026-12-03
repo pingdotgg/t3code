@@ -8,8 +8,6 @@ import {
   type WorkflowRunsSnapshot,
 } from "@t3tools/contracts";
 import {
-  dismissExceptionItem,
-  restoreDismissedExceptions,
   selectBotExceptionsInbox,
   type BotExceptionCategory,
   type BotExceptionItem,
@@ -318,7 +316,24 @@ export function BotExceptionsInboxPanel(props: BotExceptionsInboxPanelProps) {
   const gt = useGT();
   const messages = useMessages();
   const [filter, setFilter] = useState<BotExceptionCategory | "all">("all");
-  const [dismissed, setDismissed] = useState<Readonly<Record<string, string>>>({});
+  // Dismissals live in server settings: they survive reloads, sync across
+  // devices, and merge per key so two clients dismissing at once both win.
+  const dismissed = useEnvironmentSettings(
+    props.environmentId,
+    (settings) => settings.botExceptionDismissals,
+  );
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
+    label: "inbox dismissals update",
+  });
+  const writeDismissals = (entries: Readonly<Record<string, string | null>>) => {
+    void updateSettings({
+      environmentId: props.environmentId,
+      input: { patch: { botExceptionDismissals: entries } },
+    }).then((result) => {
+      if (result._tag === "Failure")
+        reportFailure(gt("Could not update the dismissals."), squashAtomCommandFailure(result));
+    });
+  };
   const snapshot = selectBotExceptionsInbox({
     environmentId: props.environmentId,
     shells: props.shells,
@@ -362,7 +377,9 @@ export function BotExceptionsInboxPanel(props: BotExceptionsInboxPanelProps) {
           <Button
             size="xs"
             variant="ghost"
-            onClick={() => setDismissed(restoreDismissedExceptions())}
+            onClick={() =>
+              writeDismissals(Object.fromEntries(Object.keys(dismissed).map((key) => [key, null])))
+            }
           >
             <RotateCcwIcon className="size-3" />
             <T>
@@ -398,9 +415,7 @@ export function BotExceptionsInboxPanel(props: BotExceptionsInboxPanelProps) {
                             item.threadId === null ? undefined : threadById.get(item.threadId)
                           }
                           canOperate={props.canOperate}
-                          onDismiss={() =>
-                            setDismissed((current) => dismissExceptionItem(current, item))
-                          }
+                          onDismiss={() => writeDismissals({ [item.key]: item.signature })}
                         />
                       ))}
                     </ul>
