@@ -134,10 +134,16 @@ const MERGED_DETAIL_CACHE_TTL = Duration.minutes(10);
 const detailTimeToLive = (state: PullRequestState | undefined) =>
   state === "merged" ? MERGED_DETAIL_CACHE_TTL : DETAIL_CACHE_TTL;
 const CHECKS_CACHE_TTL = Duration.seconds(15);
-// An ended pull request no longer changes on its own; a reopen, a write or a refresh moves its epoch.
-const isEnded = (state: PullRequestState) => state === "merged" || state === "closed";
+// A merged pull request cannot change again, and one closed this long ago is rarely reopened (the
+// sync reactor stops reading it too); a refresh, a write or a turn moves either one's epoch.
+const CLOSED_FINAL_AFTER_MS = 24 * 60 * 60 * 1_000;
+const isFinal = (detail: PullRequestDetail, nowMs: number) =>
+  detail.state === "merged" ||
+  (detail.state === "closed" &&
+    detail.closedAt !== null &&
+    nowMs - Date.parse(detail.closedAt) >= CLOSED_FINAL_AFTER_MS);
 const checksSettled = (value: PullRequestChecks) =>
-  isEnded(value.state) &&
+  value.state === "merged" &&
   (value.workflowApprovalsRequired ?? 0) === 0 &&
   value.checks.every(
     (check) =>
@@ -158,6 +164,8 @@ const isPullRequestProviderError = Schema.is(PullRequestProviderError);
 const LIST_CACHE_CAPACITY = 64;
 const LIST_STATS_CACHE_CAPACITY = 32;
 const DETAIL_CACHE_CAPACITY = 128;
+// Ended pull requests stay cached, so these hold every one a busy project keeps linked.
+const DETAIL_AND_CHECKS_CACHE_CAPACITY = 512;
 const DIFF_CACHE_CAPACITY = 128;
 // Each holder stays within this UTF-16 patch budget as well as its entry-count bound.
 const DIFF_CACHE_PATCH_BUDGET_BYTES = 32 * 1024 * 1024;
@@ -3468,7 +3476,7 @@ export const make = Effect.gen(function* () {
       );
     },
     {
-      capacity: DETAIL_CACHE_CAPACITY,
+      capacity: DETAIL_AND_CHECKS_CACHE_CAPACITY,
       // Expire from the read's start so checks seeded from a slow detail read keep their age.
       timeToLive: (exit) =>
         !Exit.isSuccess(exit)
@@ -3553,11 +3561,11 @@ export const make = Effect.gen(function* () {
       );
     },
     {
-      capacity: DETAIL_CACHE_CAPACITY,
+      capacity: DETAIL_AND_CHECKS_CACHE_CAPACITY,
       timeToLive: (exit) =>
         !Exit.isSuccess(exit)
           ? Duration.zero
-          : isEnded(exit.value.state)
+          : isFinal(exit.value, clock.currentTimeMillisUnsafe())
             ? Duration.infinity
             : DETAIL_CACHE_TTL,
     },

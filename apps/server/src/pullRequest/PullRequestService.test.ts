@@ -4457,17 +4457,95 @@ it.effect.each(["merged", "closed"] as const)(
             getChangeRequest: () =>
               Effect.sync(() => {
                 reads += 1;
-                return { ...hostedChangeRequest("body"), state };
+                return {
+                  ...hostedChangeRequest("body"),
+                  state,
+                  closedAt: "2026-07-02T00:00:00Z",
+                  mergedAt: state === "merged" ? "2026-07-02T00:00:00Z" : null,
+                };
               }),
           }),
         ],
       });
+      yield* TestClock.setTime(Date.parse("2026-07-04T00:00:00Z"));
       yield* service.detail(reference);
       yield* TestClock.adjust("11 minutes");
       yield* service.detail(reference);
       yield* Effect.yieldNow;
       expect(reads).toBe(1);
     }),
+);
+
+it.effect("reads a recently closed pull request again, since it can reopen", () =>
+  Effect.gen(function* () {
+    let reads = 0;
+    const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequest: () =>
+            Effect.sync(() => {
+              reads += 1;
+              return {
+                ...hostedChangeRequest("body"),
+                state: reads === 1 ? ("closed" as const) : ("open" as const),
+                closedAt: reads === 1 ? "2026-07-02T00:00:00Z" : null,
+              };
+            }),
+        }),
+      ],
+    });
+    yield* TestClock.setTime(Date.parse("2026-07-02T01:00:00Z"));
+    yield* service.detail({ ...reference, allowStale: false });
+    yield* TestClock.adjust("61 seconds");
+    const reopened = yield* service.detail({ ...reference, allowStale: false });
+    expect(reads).toBe(2);
+    expect(reopened.state).toBe("open");
+  }),
+);
+
+it.effect("keeps every merged pull request cached when more than 128 are shown", () =>
+  Effect.gen(function* () {
+    const reads = new Map<number, number>();
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequest: ({ number }) =>
+            Effect.sync(() => {
+              reads.set(number, (reads.get(number) ?? 0) + 1);
+              return {
+                ...hostedChangeRequest("body"),
+                number,
+                state: "merged" as const,
+                mergedAt: "2026-07-02T00:00:00Z",
+              };
+            }),
+          getChangeRequestChecks: ({ number }) =>
+            Effect.sync(() => {
+              reads.set(-number, (reads.get(-number) ?? 0) + 1);
+              return { state: "merged" as const, checks: [] };
+            }),
+        }),
+      ],
+    });
+    const showAll = Effect.forEach(
+      Array.from({ length: 200 }, (_, index) => index + 1),
+      (number) => {
+        const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number };
+        return Effect.andThen(service.detail(reference), service.checks(reference));
+      },
+      { discard: true },
+    );
+    yield* showAll;
+    yield* TestClock.adjust("11 minutes");
+    yield* showAll;
+    yield* Effect.yieldNow;
+    // GitHub detail carries the checks, so the checks cache is filled without a read of its own.
+    expect(reads.size).toBe(200);
+    expect([...reads.values()].every((count) => count === 1)).toBe(true);
+  }),
 );
 
 it.effect("does not read a merged pull request's checks from the host again", () =>
