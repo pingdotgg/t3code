@@ -165,9 +165,18 @@ export const MuseDriver: ProviderDriver<
           }
           const report = yield* Ref.get(latestUsage);
           if (!report) return provider;
+          // The usage belongs to the last account read, so keep its email for pooling across hosts.
+          const email = provider.auth.status === "unknown" ? account?.auth.email : undefined;
           return {
             ...provider,
-            ...(report.authLabel ? { auth: { ...provider.auth, label: report.authLabel } } : {}),
+            auth:
+              email || report.authLabel
+                ? {
+                    ...provider.auth,
+                    ...(email ? { email } : {}),
+                    ...(report.authLabel ? { label: report.authLabel } : {}),
+                  }
+                : provider.auth,
             usageLimits: makeUsageLimits({
               checkedAt: report.checkedAt,
               windows: report.windows,

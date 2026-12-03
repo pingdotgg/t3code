@@ -304,6 +304,38 @@ it.layer(layerTest)("MuseDriver usage", (it) => {
     }),
   );
 
+  it.effect("keeps an email login's limits pooled when a later probe cannot read the account", () =>
+    Effect.gen(function* () {
+      using fake = yield* fakeMuse();
+      fake.muse.account = accountLogin("alice@meta.com");
+      const laptop = yield* createMuse("muse-laptop");
+      const desktop = yield* createMuse("muse-desktop");
+      yield* publish(
+        yield* openSession(laptop, fake.hosts, "laptop"),
+        reading(1791447761610, 10, "tier-2"),
+      );
+      yield* publish(
+        yield* openSession(desktop, fake.hosts, "desktop"),
+        reading(1791447762610, 30, "tier-2"),
+      );
+
+      fake.muse.account = olderHostAccount;
+      const unreadable = yield* desktop.snapshot.refresh;
+      const accounts = collectLimitAccounts(
+        linkedEnvironments([yield* laptop.snapshot.getSnapshot, unreadable]),
+      );
+
+      expect(unreadable.auth.status).toBe("unknown");
+      expect(unreadable.auth.email).toBe("alice@meta.com");
+      expect(unreadable.auth.label).toBe("tier-2");
+      expect(accounts).toHaveLength(1);
+      expect(accounts[0]?.environments.map((environment) => environment.label)).toEqual([
+        "Machine 0",
+        "Machine 1",
+      ]);
+    }),
+  );
+
   it.effect("shows a login labelled without an email once and keeps other logins apart", () =>
     Effect.gen(function* () {
       using fake = yield* fakeMuse();
