@@ -37,9 +37,10 @@ const SPANNING_BLOCKS: ReadonlyArray<readonly [open: RegExp, close: RegExp]> = [
 // CommonMark type-6 block tags start an HTML block even with trailing text or across lines.
 const HTML_BLOCK_TAG =
   /^ {0,3}<\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?=[ \t>]|\/>|\r?$)/i;
+const INLINE_HTML_TAG =
+  /(?:<[A-Za-z][A-Za-z0-9-]*(?:[ \t\r\n]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:[ \t\r\n]*=[ \t\r\n]*(?:[^ \t\r\n"'=<>`]+|'[^']*'|"[^"]*"))?)*[ \t\r\n]*\/?>|<\/[A-Za-z][A-Za-z0-9-]*[ \t\r\n]*>)/y;
 // CommonMark type-7 HTML blocks require a complete standalone open or closing tag on the line.
-const HTML_STANDALONE_TAG =
-  /^ {0,3}(?:<[A-Za-z][A-Za-z0-9-]*(?:[ \t]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:[ \t]*=[ \t]*(?:[^ \t\r"'=<>`]+|'[^']*'|"[^"]*"))?)*[ \t]*\/?>|<\/[A-Za-z][A-Za-z0-9-]*[ \t]*>)[ \t]*\r?$/;
+const HTML_STANDALONE_TAG = new RegExp(`^ {0,3}${INLINE_HTML_TAG.source}[ \t]*\r?$`);
 const BLANK_LINE = /^[ \t]*\r?$/;
 const closesAtBlankLine = (next: string) => BLANK_LINE.test(next);
 const neverCloses = () => false;
@@ -362,7 +363,7 @@ function linkDestinationEnd(text: string, start: number): number {
   return -1;
 }
 
-/** Finds matching footnote references in body prose, skipping escapes, code spans, inline math, HTML comments, and link destinations. */
+/** Finds matching footnote references in body prose, skipping escapes, code spans, inline math, HTML tags and comments, and link destinations. */
 function extractFootnoteRefs(text: string, definedKeys: ReadonlySet<string>): string[] {
   if (!text.includes("[^")) return [];
   const refs: string[] = [];
@@ -442,13 +443,20 @@ function extractFootnoteRefs(text: string, definedKeys: ReadonlySet<string>): st
         mathUnclosedUntil = j;
       }
     }
-    if (ch === "<" && !commentUnclosed && text.startsWith("<!--", i)) {
-      const close = text.indexOf("-->", i + 4);
-      if (close !== -1) {
-        i = close + 2;
+    if (ch === "<") {
+      INLINE_HTML_TAG.lastIndex = i;
+      if (INLINE_HTML_TAG.test(text)) {
+        i = INLINE_HTML_TAG.lastIndex - 1;
         continue;
       }
-      commentUnclosed = true;
+      if (!commentUnclosed && text.startsWith("<!--", i)) {
+        const close = text.indexOf("-->", i + 4);
+        if (close !== -1) {
+          i = close + 2;
+          continue;
+        }
+        commentUnclosed = true;
+      }
     }
     if (ch === "[" && text[i + 1] !== "^") openBrackets++;
     if (ch === "]" && openBrackets > 0) {
