@@ -30,6 +30,10 @@ vi.mock(import("~/state/server"), async (original) => {
     },
   };
 });
+vi.mock(import("~/hooks/useHandleNewThread"), async (original) => ({
+  ...(await original()),
+  useNewThreadHandler: (() => () => {}) as never,
+}));
 vi.mock(import("~/state/entities"), async (original) => ({
   ...(await original()),
   useQuietThreadShell: (() => ({ pullRequests: state.links })) as never,
@@ -39,6 +43,7 @@ vi.mock(import("~/state/entities"), async (original) => ({
 import * as rpc from "~/rpc/reviewAsk";
 import { act, render } from "../../../test/render";
 import { ComposerBannerStack } from "../chat/ComposerBannerStack";
+import { ThreadDetailsPrRow } from "../chat/ThreadDetailsPrRow";
 import { ReviewAskMenuItem, useReviewAskPaletteItem } from "./ReviewAskMenuItem";
 import { ReviewAskPanel } from "./ReviewAskPanel";
 import { useReviewAskBanner, type ReviewAskRecord } from "./useReviewAskBanner";
@@ -842,6 +847,27 @@ it("says an approved merge request is approved without timing it", async () => {
 
   await expect.element(screen.getByText("!42 approved")).toBeVisible();
   await expect.element(screen.getByText(/after you asked/)).not.toBeInTheDocument();
+});
+
+it("keeps Ask for review on a pull request row that has nothing else to show", async () => {
+  using env = setup({ record: { ...emptyRecord, dismissed: true } });
+  await using screen = await render(
+    <RegistryContext.Provider value={env.registry}>
+      <ThreadDetailsPrRow
+        environmentId={threadRef.environmentId}
+        pr={null}
+        number={link.number}
+        reference={link}
+        status={null}
+        project={null}
+        label="#42: Fix review state"
+        onOpen={() => {}}
+        composerTarget={threadRef}
+      />
+    </RegistryContext.Provider>,
+  );
+
+  await expect.element(screen.getByRole("button", { name: "Ask for review" })).toBeVisible();
 });
 
 it("renders no bar, panel, row item or palette entry while review asks are off", async () => {

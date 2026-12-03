@@ -10,15 +10,13 @@ import { ITEM_ICON_CLASS, type CommandPaletteActionItem } from "../CommandPalett
 import { ThreadDetailsControl } from "../chat/ThreadDetailsControl";
 import { useReviewAsk } from "./useReviewAskBanner";
 
-/** "Ask for review" on the thread's own pull request row, for after the bar is dismissed or cleared. */
-export function ReviewAskMenuItem({
-  composerTarget,
-  reference,
-}: {
-  composerTarget: ComposerThreadTarget | undefined;
-  reference: Pick<PullRequestRef, "host" | "repository" | "number"> | null | undefined;
-}) {
-  const gt = useGT();
+type RowReference = Pick<PullRequestRef, "host" | "repository" | "number"> | null | undefined;
+
+/** Opens the editor from a pull request row, or null when that row cannot ask for review. */
+export function useReviewAskRowEntry(
+  composerTarget: ComposerThreadTarget | undefined,
+  reference: RowReference,
+): (() => void) | null {
   const threadRef = typeof composerTarget === "object" ? composerTarget : null;
   const thread = useQuietThreadShell(threadRef);
   const state = useReviewAsk(threadRef, thread?.pullRequests);
@@ -32,14 +30,22 @@ export function ReviewAskMenuItem({
   ) {
     return null;
   }
+  return state.openEditor;
+}
+
+/** "Ask for review" on the thread's own pull request row, for after the bar is dismissed or cleared. */
+export function ReviewAskMenuItem({
+  composerTarget,
+  reference,
+}: {
+  composerTarget: ComposerThreadTarget | undefined;
+  reference: RowReference;
+}) {
+  const gt = useGT();
+  const open = useReviewAskRowEntry(composerTarget, reference);
+  if (open === null) return null;
   return (
-    <ThreadDetailsControl
-      type="button"
-      variant="ghost"
-      size="sm"
-      part="meta"
-      onClick={state.openEditor}
-    >
+    <ThreadDetailsControl type="button" variant="ghost" size="sm" part="meta" onClick={open}>
       {gt("Ask for review")}
     </ThreadDetailsControl>
   );
