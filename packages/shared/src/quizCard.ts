@@ -955,6 +955,8 @@ export function withTermMeanings(input: {
   );
   const above = asRead(`${input.earlier ?? ""}\n${input.around}`);
   const replyProse = withoutCodeOrTags(input.reply);
+  const original = `${above}\n${asRead(input.reply)}`;
+  const originalProse = withoutCodeOrTags(original);
   let reply = input.reply;
   const insertions: Array<{ at: number; text: string }> = [];
   const lines: Array<string> = [];
@@ -976,8 +978,7 @@ export function withTermMeanings(input: {
     // Greek and symbol names keep their case: Ω is not ω, μ is not the micro sign µ.
     const flags = names.some(wordLike) ? "iu" : "u";
     const builtIn = symbols.some((symbol) => symbol.term === term);
-    const original = `${above}\n${asRead(input.reply)}`;
-    const text = builtIn ? withoutCodeOrTags(original) : original;
+    const text = builtIn ? originalProse : original;
     const use = new RegExp(at, flags).exec(text);
     // Most of the meaning's words right by the first use: the card already says it another way.
     const nearby =
