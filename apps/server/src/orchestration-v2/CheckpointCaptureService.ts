@@ -26,6 +26,10 @@ import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 
 // Git processes are already capped server-wide; this keeps one thread from taking every slot.
 const REPOSITORY_CAPTURE_CONCURRENCY = 6;
+// The next turn waits on this lane, so however many repositories a project holds, their captures
+// together hold it no longer than a turn-start baseline. One still running then has no checkpoint
+// for this run; the next turn's baseline snapshots it.
+const REPOSITORY_CAPTURE_BUDGET = "5 seconds";
 
 export class CheckpointCaptureExecutionError extends Schema.TaggedError<CheckpointCaptureExecutionError>()(
   "CheckpointCaptureExecutionError",
@@ -198,16 +202,41 @@ export const layer: Layer.Layer<
           onSome: (capture) => [{ scope: changed ? target : null, ...capture }],
         });
       });
-      const [{ threadStartCheckpoint, baselineCheckpoint, checkpoint }, repositoryCaptures] =
-        yield* Effect.all(
-          [
-            captureRoot,
-            Effect.forEach(repositoryScopes, captureRepository, {
-              concurrency: REPOSITORY_CAPTURE_CONCURRENCY,
-            }),
-          ],
-          { concurrency: 2 },
-        );
+      // Indexed by scope, so what finished in time is recorded in the order the scopes came in.
+      const repositoryCaptures: Array<
+        Effect.Success<ReturnType<typeof captureRepository>> | undefined
+      > = [];
+      const captureRepositories = Effect.forEach(
+        repositoryScopes,
+        (prepared, index) =>
+          captureRepository(prepared).pipe(
+            Effect.tap((captured) =>
+              Effect.sync(() => {
+                repositoryCaptures[index] = captured;
+              }),
+            ),
+          ),
+        { concurrency: REPOSITORY_CAPTURE_CONCURRENCY, discard: true },
+      ).pipe(
+        Effect.timeoutOption(REPOSITORY_CAPTURE_BUDGET),
+        Effect.tap((finished) =>
+          Option.isSome(finished)
+            ? Effect.void
+            : Effect.logWarning(
+                "orchestration V2 repository checkpoints ran out of time; the rest have none this run",
+                {
+                  threadId: input.threadId,
+                  runId: input.runId,
+                  scopeCount: repositoryScopes.length,
+                  capturedCount: repositoryCaptures.filter((entry) => entry !== undefined).length,
+                },
+              ),
+        ),
+      );
+      const [{ threadStartCheckpoint, baselineCheckpoint, checkpoint }] = yield* Effect.all(
+        [captureRoot, captureRepositories],
+        { concurrency: 2 },
+      );
       const commandId = CommandId.make(`command:effect:checkpoint.capture:${run.id}`);
       const checkpointEvent = (payload: OrchestrationV2Checkpoint) =>
         Effect.map(ids.allocate.event({ threadId: input.threadId, commandId }), (id) => ({
@@ -221,27 +250,29 @@ export const layer: Layer.Layer<
           occurredAt: capturedAt,
           payload,
         }));
-      const repositoryEvents = yield* Effect.forEach(repositoryCaptures.flat(), (capture) =>
-        Effect.gen(function* () {
-          return [
-            ...(capture.scope === null
-              ? []
-              : [
-                  {
-                    id: yield* ids.allocate.event({ threadId: input.threadId, commandId }),
-                    type: "checkpoint-scope.created" as const,
-                    threadId: input.threadId,
-                    runId: run.id,
-                    nodeId: rootNode.id,
-                    providerInstanceId: run.providerInstanceId,
-                    occurredAt: capturedAt,
-                    payload: capture.scope,
-                  },
-                ]),
-            ...(capture.baseline === null ? [] : [yield* checkpointEvent(capture.baseline)]),
-            yield* checkpointEvent(capture.checkpoint),
-          ];
-        }),
+      const repositoryEvents = yield* Effect.forEach(
+        repositoryCaptures.flatMap((captured) => captured ?? []),
+        (capture) =>
+          Effect.gen(function* () {
+            return [
+              ...(capture.scope === null
+                ? []
+                : [
+                    {
+                      id: yield* ids.allocate.event({ threadId: input.threadId, commandId }),
+                      type: "checkpoint-scope.created" as const,
+                      threadId: input.threadId,
+                      runId: run.id,
+                      nodeId: rootNode.id,
+                      providerInstanceId: run.providerInstanceId,
+                      occurredAt: capturedAt,
+                      payload: capture.scope,
+                    },
+                  ]),
+              ...(capture.baseline === null ? [] : [yield* checkpointEvent(capture.baseline)]),
+              yield* checkpointEvent(capture.checkpoint),
+            ];
+          }),
       );
       // Stop and deletion may commit while Git captures; reread under their lock before finalizing.
       yield* threadCommands.withLock(
