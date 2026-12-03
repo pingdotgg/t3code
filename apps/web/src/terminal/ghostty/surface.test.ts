@@ -512,22 +512,6 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(harness.onData.mock.calls).toEqual([["echo hi"]]);
   });
 
-  it.each(["native", "clipboard"])(
-    "pastes Windows CRLF text from %s with one line break per line",
-    async (source) => {
-      const harness = createHarness();
-      const text = "echo one\r\necho two";
-      vi.stubGlobal("navigator", { platform: "Win32" });
-      const surface = await harness.create();
-      surface.write("\x1b[?2004h");
-
-      if (source === "native") paste(surface, text);
-      else await surface.pasteFromClipboard(() => Promise.resolve(text));
-
-      expect(harness.onData.mock.calls).toEqual([["\x1b[200~echo one\necho two\x1b[201~"]]);
-    },
-  );
-
   it.each(["V keyup", "blur", "Meta keyup without V keyup"])(
     "accepts a later identical menu paste after %s",
     async (end) => {

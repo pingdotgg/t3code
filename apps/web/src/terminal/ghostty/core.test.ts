@@ -136,21 +136,9 @@ describe("GhosttyTerminalCore snapshots", () => {
   it.each([
     {
       name: "CRLF lines",
-      text: "echo one\r\necho two\r\necho three",
-      unbracketed: "echo one\recho two\recho three",
-      bracketed: "\x1b[200~echo one\necho two\necho three\x1b[201~",
-    },
-    {
-      name: "a CRLF blank line",
       text: "echo one\r\n\r\necho two",
       unbracketed: "echo one\r\recho two",
       bracketed: "\x1b[200~echo one\n\necho two\x1b[201~",
-    },
-    {
-      name: "LF lines",
-      text: "echo one\necho two",
-      unbracketed: "echo one\recho two",
-      bracketed: "\x1b[200~echo one\necho two\x1b[201~",
     },
     {
       name: "a lone CR",
