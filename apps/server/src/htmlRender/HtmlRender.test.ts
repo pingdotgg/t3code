@@ -178,6 +178,8 @@ describe("HtmlRender", () => {
         "<math><mtext><![CDATA[text><textarea>]]></mtext></math><style>main{height:100vh}</style>",
         '<math><annotation-xml encoding encoding="text/html"><textarea><div style="height:100vh">',
         "<svg><g><div><![CDATA[text><style>main{height:100vh}</style></div>",
+        '<svg><g><title></g><textarea><main style="height:100vh"></main></svg>',
+        "<math><mrow><mtext></mrow><textarea><style>main{height:100vh}</style></math>",
         '<math><svg><title><textarea><div style="height:100vh">Content</div>',
         '<math><mtext><tr><mglyph><textarea><div style="height:100vh">',
         '<math><mtext><p><div></div><mglyph><textarea><div style="height:100vh">',

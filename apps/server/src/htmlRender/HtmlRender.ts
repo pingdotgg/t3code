@@ -273,7 +273,6 @@ const rejectViewportHeight = Effect.fn("rejectViewportHeight")(function* (html: 
     }
     const opensForeign = tag === "svg" || tag === "math";
     const opensMathAnnotation = foreignNamespace === "math" && tag === "annotation-xml";
-    const opensMathTextException = foreignNamespace === "math" && isMathTextException;
     const opensHtmlWrapper =
       foreignNamespace === undefined &&
       !opensForeign &&
@@ -289,12 +288,7 @@ const rejectViewportHeight = Effect.fn("rejectViewportHeight")(function* (html: 
       : tag === "svg" && parent?.tag === "annotation-xml"
         ? "svg"
         : (foreignNamespace ?? (opensForeign ? tag : undefined));
-    if (
-      namespace !== undefined &&
-      (opensHtmlWrapper ||
-        (!selfClosing &&
-          (opensForeign || opensIntegrationPoint || opensMathAnnotation || opensMathTextException)))
-    ) {
+    if (namespace !== undefined && (opensHtmlWrapper || !selfClosing)) {
       const previousIndex = foreignTagIndices.get(tag);
       const nextIndex = foreignStack.length;
       const openPIndex =
