@@ -4399,8 +4399,32 @@ export const OrchestrationV2DispatchCommandResult = Schema.Struct({
 });
 export type OrchestrationV2DispatchCommandResult = typeof OrchestrationV2DispatchCommandResult.Type;
 
+const OrchestrationV2ProjectionRecordField = Schema.Literals([
+  "runs",
+  "attempts",
+  "nodes",
+  "subagents",
+  "providerSessions",
+  "providerThreads",
+  "providerTurns",
+  "runtimeRequests",
+  "messages",
+  "plans",
+  "turnItems",
+  "checkpointScopes",
+  "checkpoints",
+  "contextHandoffs",
+  "contextTransfers",
+]);
+
 export const OrchestrationV2GetThreadProjectionInput = Schema.Struct({
   threadId: ThreadId,
+  /** Optional record slices to load alongside `thread`; omitted loads the bounded snapshot. */
+  fields: Schema.optionalKey(Schema.Array(OrchestrationV2ProjectionRecordField)),
+  /** Narrow `"subagents"` to one subagent when `fields` includes it. */
+  subagentId: Schema.optionalKey(NodeId),
+  /** Omit checkpoint file arrays when callers only resolve checkpoint IDs and ordinals. */
+  omitCheckpointFiles: Schema.optionalKey(Schema.Boolean),
 });
 export type OrchestrationV2GetThreadProjectionInput =
   typeof OrchestrationV2GetThreadProjectionInput.Type;
@@ -4914,6 +4938,8 @@ export class OrchestrationGetWorkflowScriptError extends Schema.TaggedError<Orch
 export const OrchestrationV2SearchThreadInput = Schema.Struct({
   threadId: ThreadId,
   theme: Schema.optionalKey(Schema.Literals(["dark", "light"])),
+  /** Provider whose catalog supplies skill labels when `skills` is omitted; defaults to the thread's provider. */
+  providerInstanceId: Schema.optionalKey(ProviderInstanceId),
   skills: Schema.optionalKey(
     Schema.Array(
       Schema.Struct({

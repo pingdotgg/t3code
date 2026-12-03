@@ -477,3 +477,28 @@ it("sends a fresh open when returning to a thread within the ten-minute dedupe w
     { threadId: t.ref.threadId, visitedAt: at(10), opened: true },
   ]);
 });
+
+it("coalesces streaming updates to at least 60s while clearing unseen completions immediately", () => {
+  expect(VISIT_DISPATCH_THROTTLE_MS).toBeGreaterThanOrEqual(60_000);
+  using t = setup("thread-coalesce-60s", {
+    updatedAt: at(1),
+    lastVisitedAt: at(0),
+    latestRun: null,
+  });
+  t.mount();
+  expect(t.visits).toHaveLength(1);
+
+  for (const seconds of [10, 20, 30, 40, 50]) {
+    vi.advanceTimersByTime(10_000);
+    t.update({ updatedAt: at(seconds) });
+  }
+  expect(t.visits).toHaveLength(1);
+
+  vi.advanceTimersByTime(VISIT_DISPATCH_THROTTLE_MS - 50_000);
+  expect(t.visits.slice(1)).toEqual([{ threadId: t.ref.threadId, visitedAt: at(50) }]);
+
+  // An unseen completion still clears immediately right after a throttled visit.
+  vi.advanceTimersByTime(2_000);
+  t.update({ updatedAt: at(52), latestRun: { completedAt: at(52) } });
+  expect(t.visits.slice(2)).toEqual([{ threadId: t.ref.threadId, visitedAt: at(52) }]);
+});
