@@ -19,6 +19,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { autoFinishedSideChats } from "../../telemetry/FeatureUsage.ts";
 import { withWorkspaceLease } from "../../workspace/workspaceLease.ts";
 import * as Orchestrator from "../Orchestrator.ts";
+import * as EffectWorker from "../EffectWorker.ts";
 import {
   buildSideChatNotesSummaryText,
   isSideChatNotesHandoff,
@@ -487,6 +488,98 @@ describe("side-chat notes", () => {
       }).pipe(Effect.scoped),
   );
 
+  it.effect.each(["lesson", "side chat", "newer delivery"] as const)(
+    "a dropped %s prompt restores only its own side-chat note delivery",
+    (recipient) =>
+      Effect.gen(function* () {
+        const harness = yield* makeSideChatHarness(`side-chat-notes-dropped-prompt-${recipient}`);
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const root = yield* harness.createLesson("Teach me RL environments.");
+          const lesson =
+            recipient !== "side chat"
+              ? root
+              : yield* harness.openSideChat({ parentThreadId: root, label: BOX });
+          if (recipient === "side chat") yield* harness.send(lesson, BOX_QUESTION);
+          const space = yield* harness.openSideChat({ parentThreadId: lesson, label: SPACE });
+          yield* harness.send(space, SPACE_QUESTION);
+          const requestId = yield* finishWithNote(
+            harness,
+            space,
+            SPACE,
+            { text: SPACE_NOTE },
+            "ready",
+          );
+          const after = yield* harness.mark;
+          const question = yield* harness.send(lesson, "[hold] Continue the lesson.");
+          yield* harness.awaitEvent(
+            after,
+            (event) =>
+              event.type === "context-handoff.updated" &&
+              event.threadId === lesson &&
+              event.payload.sideChatNoteDeliveries?.[space] === requestId &&
+              event.payload.delivery?.status === "inline",
+          );
+          assert.equal((yield* harness.thread(lesson)).sideChatNoteDeliveries?.[space], requestId);
+          if (recipient === "newer delivery") {
+            const thread = yield* harness.thread(lesson);
+            const now = yield* DateTime.now;
+            yield* EventSink.EventSinkV2.use((sink) =>
+              sink.write({
+                events: [
+                  {
+                    id: EventId.make("event:newer-note-delivery"),
+                    type: "thread.metadata-updated",
+                    threadId: lesson,
+                    providerInstanceId: thread.providerInstanceId,
+                    occurredAt: now,
+                    payload: {
+                      ...thread,
+                      sideChatNoteDeliveries: {
+                        ...thread.sideChatNoteDeliveries,
+                        [space]: "newer-request",
+                      },
+                    },
+                  },
+                ],
+              }),
+            );
+          }
+          yield* harness.dropHeldPrompt(lesson);
+          yield* harness.awaitRun(after, question, "interrupted");
+          yield* worker.drain();
+
+          if (recipient === "newer delivery") {
+            assert.equal(
+              (yield* harness.thread(lesson)).sideChatNoteDeliveries?.[space],
+              "newer-request",
+            );
+            return;
+          }
+          assert.isUndefined((yield* harness.thread(lesson)).sideChatNoteDeliveries?.[space]);
+          const restored = (yield* orchestrator.getThreadProjection(lesson)).contextHandoffs.find(
+            (handoff) => handoff.sideChatNoteDeliveries?.[space] === requestId,
+          );
+          assert.isUndefined(restored?.delivery);
+          const beforeRetry = yield* harness.mark;
+          const retry = yield* harness.send(lesson, "Try again.", { await: "running" });
+          yield* harness.awaitEvent(
+            beforeRetry,
+            (event) =>
+              event.type === "context-handoff.updated" &&
+              event.threadId === lesson &&
+              event.payload.sideChatNoteDeliveries?.[space] === requestId &&
+              event.payload.delivery?.status === "inline",
+          );
+          assert.include(harness.prompts(lesson).at(-1) ?? "", spaceLine);
+          assert.equal((yield* harness.thread(lesson)).sideChatNoteDeliveries?.[space], requestId);
+          yield* harness.finishHeldTurn(lesson);
+          yield* harness.awaitRun(beforeRetry, retry, "completed");
+        }).pipe(Effect.provide(harness.layer));
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("a lesson message leaves a side chat that is still answering open", () =>
     Effect.gen(function* () {
       const harness = yield* makeSideChatHarness("side-chat-notes-auto-done-answering");
@@ -507,34 +600,68 @@ describe("side-chat notes", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("a lesson steer requeued after its turn leaves an answered side chat open", () =>
+  it.effect("a lesson message leaves a side chat open until its checkpoint capture commits", () =>
     Effect.gen(function* () {
-      const harness = yield* makeSideChatHarness("side-chat-notes-requeued-steer");
+      const harness = yield* makeSideChatHarness("side-chat-notes-auto-done-capture");
       yield* Effect.gen(function* () {
         const lesson = yield* harness.createLesson("Teach me RL environments.");
-        const after = yield* harness.mark;
-        const steer = yield* harness.send(lesson, "Explain rewards.");
-        const run = yield* harness.awaitRun(after, steer, "completed");
         const space = yield* harness.openSideChat({ parentThreadId: lesson, label: SPACE });
-        yield* harness.send(space, SPACE_QUESTION);
+        const after = yield* harness.mark;
+        const question = yield* harness.send(space, `[hold] ${SPACE_QUESTION}`);
+        const gate = yield* Deferred.make<void>();
+        harness.holdCheckpointCapture(space, gate);
+        yield* harness.finishHeldTurn(space);
+        yield* harness.awaitEvent(
+          after,
+          (event) =>
+            event.type === "run.updated" &&
+            event.payload.userMessageId === question &&
+            event.payload.status === "completed" &&
+            event.payload.checkpointId === null,
+        );
 
-        const orchestrator = yield* Orchestrator.OrchestratorV2;
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          commandId: CommandId.make(`command:unread-steer:${run.id}:${steer}`),
-          threadId: lesson,
-          messageId: steer,
-          steerFollowUpOfRunId: run.id,
-          text: "Explain rewards.",
-          attachments: [],
-          dispatchMode: { type: "queue_after_active" },
-          createdBy: "user",
-          creationSource: "web",
-        });
-
+        yield* harness.send(lesson, "Continue the lesson.");
         assert.isNull((yield* harness.thread(space)).sideChat?.done);
+        assert.equal(headerCount(harness.prompts(lesson).at(-1) ?? ""), 0);
+
+        yield* Deferred.succeed(gate, undefined);
+        yield* harness.awaitRun(after, question, "completed");
       }).pipe(Effect.provide(harness.layer));
     }).pipe(Effect.scoped),
+  );
+
+  it.effect.each(["run id", "run ordinal"] as const)(
+    "a lesson steer requeued after its turn leaves an answered side chat open (%s)",
+    (marker) =>
+      Effect.gen(function* () {
+        const harness = yield* makeSideChatHarness("side-chat-notes-requeued-steer");
+        yield* Effect.gen(function* () {
+          const lesson = yield* harness.createLesson("Teach me RL environments.");
+          const after = yield* harness.mark;
+          const steer = yield* harness.send(lesson, "Explain rewards.");
+          const run = yield* harness.awaitRun(after, steer, "completed");
+          const space = yield* harness.openSideChat({ parentThreadId: lesson, label: SPACE });
+          yield* harness.send(space, SPACE_QUESTION);
+
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`command:unread-steer:${run.id}:${steer}`),
+            threadId: lesson,
+            messageId: steer,
+            ...(marker === "run id"
+              ? { steerFollowUpOfRunId: run.id }
+              : { steerFollowUpAfterRunOrdinal: run.ordinal }),
+            text: "Explain rewards.",
+            attachments: [],
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+
+          assert.isNull((yield* harness.thread(space)).sideChat?.done);
+        }).pipe(Effect.provide(harness.layer));
+      }).pipe(Effect.scoped),
   );
 
   it.effect(
