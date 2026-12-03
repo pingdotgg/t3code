@@ -280,7 +280,10 @@ function InstanceSessionManagement(
     const threadId = isAcpRegistryOperationError(error) ? error.threadId : undefined;
     if (threadId !== undefined) {
       // The thread now owns the native session; only its history copy needs a retry.
-      recordOwnership(session.sessionId, { importedThreadId: threadId, nativeHistoryPending: true });
+      recordOwnership(session.sessionId, {
+        importedThreadId: threadId,
+        nativeHistoryPending: true,
+      });
     }
     reportFailure(gt`Could not import ACP session`, result);
   };

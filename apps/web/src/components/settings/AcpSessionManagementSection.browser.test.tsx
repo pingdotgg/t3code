@@ -235,9 +235,7 @@ it.each([
   await act(async () =>
     finishRefresh({ _tag: "Success", value: { sessions: [session], nextCursor: null } }),
   );
-  await expect
-    .element(screen.getByRole("button", { name: "Delete", exact: true }))
-    .toBeDisabled();
+  await expect.element(screen.getByRole("button", { name: "Delete", exact: true })).toBeDisabled();
   await expect
     .element(screen.getByRole("button", { name: importLabel, exact: true }))
     .toBeInTheDocument();
