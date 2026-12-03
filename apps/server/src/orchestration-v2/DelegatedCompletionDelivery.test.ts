@@ -59,6 +59,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
+import * as ServerActivation from "../serverActivation.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { limitRecoveryCommand } from "./UsageLimitRecoveryWorker.ts";
 import * as ProviderTurnStartServiceTestkit from "./ProviderTurnStartService.testkit.ts";
@@ -6939,6 +6940,49 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         const parent = yield* orchestrator.getThreadProjection(parentThreadId);
         assert.equal(heldWakes(parent, taskId).length, 1);
       }).pipe(
+        Effect.provide(
+          DelegatedTaskHoldReactor.layer.pipe(
+            Layer.provide(ProjectionStore.layer),
+            Layer.provide(NodeCrypto.layer),
+          ),
+        ),
+      ),
+    );
+
+    it.effect("a hold made before server activation still wakes its owner", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const eventSink = yield* EventSink.EventSinkV2;
+          const reactor = yield* DelegatedTaskHoldReactor.DelegatedTaskHoldReactor;
+          const activation = yield* Deferred.make<void>();
+          // As at startup: the reactor starts, recovery holds a run, then the server activates.
+          yield* reactor
+            .start()
+            .pipe(
+              Effect.provideService(ServerActivation.ServerActivation, Deferred.await(activation)),
+            );
+          const { parentThreadId, taskId } = yield* holdClientFollowUp("held-before-activation", {
+            parentBusy: true,
+          });
+          const activatedSequence = yield* eventSink.latestSequence();
+          yield* Deferred.succeed(activation, undefined);
+          yield* eventSink
+            .stream({ afterSequence: activatedSequence, eventType: "message.updated" })
+            .pipe(
+              Stream.filter(
+                (stored) =>
+                  stored.event.type === "message.updated" &&
+                  stored.event.threadId === parentThreadId &&
+                  stored.event.payload.notification?.source.kind === "delegated_task",
+              ),
+              Stream.take(1),
+              Stream.runDrain,
+            );
+          const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+          assert.equal(heldWakes(parent, taskId).length, 1);
+        }),
+      ).pipe(
         Effect.provide(
           DelegatedTaskHoldReactor.layer.pipe(
             Layer.provide(ProjectionStore.layer),

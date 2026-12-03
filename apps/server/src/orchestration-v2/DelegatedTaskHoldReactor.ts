@@ -95,8 +95,10 @@ const make = Effect.gen(function* () {
   )(function* () {
     // Keyed by owner, so a busy owner's lock delays only its own wakes.
     const ownerReactions = yield* KeyedLock.makeRunner<ThreadId>();
+    // Read from before activation: startup recovery can hold a delegated run before then.
+    const events = yield* engine.domainEventsFromNow.pipe(Effect.orDie);
     yield* forkParked(
-      Stream.runForEach(engine.streamDomainEvents, (event) =>
+      Stream.runForEach(events, (event) =>
         event.type === "subagent.updated"
           ? ownerReactions.run(event.payload.threadId, handle(event))
           : Effect.void,
