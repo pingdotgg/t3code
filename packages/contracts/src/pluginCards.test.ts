@@ -38,6 +38,40 @@ const base = {
   ],
 } as const;
 
+const jarvisEffectHash = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
+const jarvisProposal = {
+  id: "jarvis.proposal:0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+  threadId,
+  kind: "jarvis.proposal",
+  placement: { type: "time", at: "2026-12-01T08:02:11.120Z" },
+  updatedAt: "2026-12-01T08:02:11.120Z",
+  actions: [
+    { id: `confirm:${jarvisEffectHash}`, label: "Confirm", type: "command" },
+    { id: `cancel:${jarvisEffectHash}`, label: "Cancel", type: "command" },
+  ],
+  data: {
+    card: {
+      id: "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+      threadId,
+      kind: "retry-pipeline",
+      title: "Retry pipeline 4567",
+      source: "group/app",
+      ask: "Retry failed pipeline 4567.",
+      context: null,
+      options: [],
+      effectText: "Retry the pipeline",
+      effectHash: jarvisEffectHash,
+      state: "proposed",
+      reason: null,
+      proposedAt: "2026-12-01T08:02:11.120Z",
+      decidedAt: null,
+      settledAt: null,
+      expiresAt: null,
+      outcome: null,
+    },
+  },
+} as const;
+
 const decisionData = {
   decisionId: "d1",
   dir: "/repo",
@@ -189,6 +223,7 @@ const cardOfEachKind: ReadonlyArray<PluginCardType> = [
       resolutions: [{ key: "ours", label: "Keep ours", predictedOutcome: "builds" }],
     },
   },
+  jarvisProposal,
 ];
 
 const decode = Schema.decodeUnknownSync(PluginCard);
@@ -196,6 +231,8 @@ const decodeExit = Schema.decodeUnknownExit(PluginCard);
 const encode = Schema.encodeSync(PluginCard);
 const encodeAsset = Schema.encodeSync(PluginCardAsset);
 const decodeAsset = Schema.decodeUnknownSync(PluginCardAsset);
+const decodeError = Schema.decodeUnknownSync(PluginCardError);
+const decodeErrorReason = Schema.decodeUnknownSync(PluginCardErrorReason);
 const wire = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
 
 describe("PluginCard", () => {
@@ -211,6 +248,36 @@ describe("PluginCard", () => {
       expect(decode(wire(encode(card)))).toEqual(card);
     },
   );
+
+  const settledJarvisProposal = {
+    ...jarvisProposal,
+    updatedAt: "2026-12-01T09:14:03.020Z",
+    actions: [],
+    data: {
+      card: {
+        ...jarvisProposal.data.card,
+        state: "succeeded",
+        decidedAt: "2026-12-01T09:14:02.310Z",
+        settledAt: "2026-12-01T09:14:03.020Z",
+        outcome: { status: "succeeded", detail: null, receiptUrl: null },
+      },
+    },
+  } as const;
+
+  it.each([
+    ["a proposed Jarvis card with both ordered actions", jarvisProposal],
+    ["a settled Jarvis card with an outcome and no actions", settledJarvisProposal],
+  ] as const)("decodes %s from JSON", (_name, card) => {
+    expect(decode(wire(card))).toStrictEqual(card);
+  });
+
+  it.each([
+    ["missing", {}],
+    ["null", { card: null }],
+    ["malformed", { card: { ...jarvisProposal.data.card, effectHash: "bad-hash" } }],
+  ] as const)("rejects a %s nested Jarvis card", (_name, data) => {
+    expect(Exit.isFailure(decodeExit(wire({ ...jarvisProposal, data })))).toBe(true);
+  });
 
   it("decodes a decision with no apply-after time and no default option", () => {
     const decoded = decode(
@@ -407,6 +474,30 @@ describe("PluginCardError", () => {
       (reason) => new PluginCardError({ reason }).message,
     );
     expect(new Set(messages).size).toBe(PluginCardErrorReason.literals.length);
+  });
+
+  const jarvisMessages = [
+    ["jarvis-unavailable", "Jarvis isn't reachable, so nothing ran."],
+    ["jarvis-card-changed", "This card changed or was already decided, so nothing ran."],
+    ["jarvis-action-failed", "Jarvis ran it and it failed."],
+    ["jarvis-refused", "Jarvis refused to run it."],
+    ["jarvis-outcome-unknown", "Jarvis may have run it; the outcome isn't known yet."],
+  ] as const;
+
+  it.each(jarvisMessages)("decodes %s with its exact message", (reason, message) => {
+    const error = decodeErrorReason(reason);
+    expect(new PluginCardError({ reason: error }).message).toBe(message);
+  });
+
+  it.each(jarvisMessages)("keeps the CLI detail verbatim for %s", (reason, message) => {
+    const detail = "Jarvis's explanation.\nIt has two lines.";
+    const error = decodeError({
+      _tag: "PluginCardError",
+      reason,
+      detail,
+    });
+    expect(error.detail).toBe(detail);
+    expect(error.message).toBe(`${message} ${detail}`);
   });
 
   it.each(["consult-missing", "close-refused"] as const)(

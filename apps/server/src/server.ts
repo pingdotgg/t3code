@@ -127,6 +127,8 @@ import * as ProcessRunner from "./processRunner.ts";
 import * as PluginCards from "./pluginCards/core/PluginCards.ts";
 import * as InitiativeBoard from "./pluginCards/live/InitiativeBoard.ts";
 import * as Iter8Review from "./iter8/Iter8Review.ts";
+import * as JarvisCli from "./jarvis/JarvisCli.ts";
+import * as JarvisToday from "./jarvis/JarvisToday.ts";
 import * as ClaudeSessionRegistry from "./cliSessions/ClaudeSessionRegistry.ts";
 import * as CliSessionHandOff from "./cliSessions/CliSessionHandOff.ts";
 import * as CliSessionSync from "./cliSessions/CliSessionSync.ts";
@@ -582,11 +584,17 @@ const layerDevice = DeviceService.layer.pipe(
   Layer.provide(NetService.layer),
 );
 
+// Built once: it registers the morning task handler, and plugin cards read the same instance.
+const layerJarvisToday = JarvisToday.layer.pipe(
+  Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
+);
+
 // Decision sources read the session holds once at construction, so they are provided beneath.
 const layerPluginCards = PluginCards.layer.pipe(
   Layer.provide(CliSessionSync.layerHolds),
   Layer.provide(ProcessRunner.layer),
   Layer.provide(ProjectionStoreV2.layer),
+  Layer.provide(layerJarvisToday),
 );
 
 const layerInitiativeBoard = InitiativeBoard.layer.pipe(Layer.provide(ProcessRunner.layer));
@@ -803,6 +811,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   layerPluginCards,
   layerInitiativeBoard,
   Iter8Review.layer,
+  // Its morning task and launches need the orchestration runtime merged in below.
+  layerJarvisToday,
   StorageCleanup.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
   DatabaseStorage.layer.pipe(
     Layer.provide(ProjectionMaintenance.layer),
@@ -901,6 +911,8 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
       ResetCreditCoordinator.layer,
       ProviderLatestVersions.layer,
       McpProviderSessions.layer,
+      // Below provider hydration, so the Claude adapter, plugin cards and today's thread share one.
+      JarvisCli.layer.pipe(Layer.provide(layerServerSettings)),
     ),
   ),
   Layer.provideMerge(

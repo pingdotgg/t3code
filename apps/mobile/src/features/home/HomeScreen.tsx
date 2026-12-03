@@ -92,6 +92,7 @@ import {
 } from "../threads/threadListV2";
 import { useThreadListV2ShelfPreferences } from "../threads/use-thread-list-v2-shelf-preferences";
 import type { HomeListFilterMenuEnvironment } from "./home-list-filter-menu";
+import { useJarvisHomeEntry } from "../jarvis/JarvisHomeEntry";
 import {
   buildHomeProjectScopes,
   findHomeProjectScope,
@@ -645,11 +646,15 @@ export function HomeScreen(props: HomeScreenProps) {
       : (props.savedConnectionsById[props.selectedEnvironmentId]?.environmentLabel ??
         "this environment");
   const emptyState = deriveHomeEmptyState(props.catalogState, props.projects.length, m);
+  const jarvisEntry = useJarvisHomeEntry(props.visible);
 
   if (!hasAnyThreads) {
     return (
       <View className={containerClassName}>
         <ScreenContent surface={sidebarSurface ? "drawer" : "screen"}>
+          {jarvisEntry === null ? null : (
+            <View style={{ paddingTop: emptyTopInset }}>{jarvisEntry}</View>
+          )}
           <View
             className={cn(
               "flex-1 items-center justify-center px-8",
@@ -658,7 +663,7 @@ export function HomeScreen(props: HomeScreenProps) {
             style={{
               paddingBottom:
                 Platform.OS === "ios" ? iosBottomClearance : Math.max(insets.bottom, 24),
-              paddingTop: emptyTopInset,
+              paddingTop: jarvisEntry === null ? emptyTopInset : 0,
               paddingLeft: 32 + (contentSideInsets?.left ?? 0),
               paddingRight: 32 + (contentSideInsets?.right ?? 0),
             }}
@@ -698,6 +703,7 @@ export function HomeScreen(props: HomeScreenProps) {
 
   const v2ListHeader = (
     <>
+      {jarvisEntry}
       {listHeader}
       {Platform.OS === "ios" && workspace ? (
         <ThreadListFilters
@@ -767,6 +773,7 @@ export function HomeScreen(props: HomeScreenProps) {
   if (Platform.OS === "android" && threadListV2Items.length === 0) {
     return (
       <ScreenContent surface="screen">
+        {jarvisEntry}
         <View
           className="flex-1 items-center justify-center px-4"
           style={{ paddingBottom: insets.bottom }}

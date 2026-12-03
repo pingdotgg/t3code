@@ -12,6 +12,7 @@ import {
   type RuntimeModeOption,
 } from "./ComposerFooterControls";
 import {
+  isJarvisThread,
   type EnvironmentId,
   type ModelSelection,
   type ProviderDriverKind,
@@ -31,6 +32,7 @@ import {
 } from "./ComposerModelEffort";
 import type { useComposerProviderModel } from "./useComposerProviderModel";
 import { resolveComposerControlsOwnership } from "./composerControlsOwnership";
+import { useThreadShell } from "../../state/entities";
 
 /**
  * The composer footer controls: the model picker (which also holds effort, speed and
@@ -132,6 +134,7 @@ export function ComposerControlsBar(props: {
     modelPickerIconClassName,
     getModelDisabledReason,
   } = props;
+  const isJarvis = isJarvisThread({ tags: useThreadShell(routeThreadRef)?.source.tags });
   const accessMatchesDefault = compatibleRuntimeMode === defaultRuntimeMode;
   const {
     accessDisplay,
@@ -141,7 +144,7 @@ export function ComposerControlsBar(props: {
     overflowShowsPermissions,
     pickerOwnsModeShortcut,
   } = resolveComposerControlsOwnership({
-    matchesDefault: accessMatchesDefault || props.permissionsShownInStrip,
+    matchesDefault: isJarvis || accessMatchesDefault || props.permissionsShownInStrip,
     collapsed: composerControlsCollapsed,
     measuredHiddenBlockCount,
   });
@@ -165,24 +168,19 @@ export function ComposerControlsBar(props: {
     onPromptEdit,
   });
   const effort = describeComposerEffort(traitsInput, props.effortDisplay, controlSize, m);
-  const restingBlockDefs = showModeBlock
-    ? [
-        {
-          id: "mode",
-          content: (
-            <ComposerFooterModeControls
-              runtimeMode={compatibleRuntimeMode}
-              runtimeModeOptions={compatibleRuntimeModeOptions}
-              size={controlSize}
-              hidden={composerControlsHidden || restingHiddenBlockCount > 0}
-              accessDisplay={accessDisplay}
-              emphasized={!accessMatchesDefault}
-              onRuntimeModeChange={handleRuntimeModeChange}
-            />
-          ),
-        },
-      ]
-    : [];
+  const modeControl = (
+    <ComposerFooterModeControls
+      isJarvis={isJarvis}
+      runtimeMode={compatibleRuntimeMode}
+      runtimeModeOptions={compatibleRuntimeModeOptions}
+      size={controlSize}
+      hidden={composerControlsHidden || restingHiddenBlockCount > 0}
+      accessDisplay={accessDisplay}
+      emphasized={!accessMatchesDefault}
+      onRuntimeModeChange={handleRuntimeModeChange}
+    />
+  );
+  const restingBlockDefs = showModeBlock ? [{ id: "mode", content: modeControl }] : [];
   // Its own element, so typing (which rebuilds the controls around it) leaves it cached.
   const composerModelPicker = (
     <ComposerModelPicker
@@ -222,14 +220,14 @@ export function ComposerControlsBar(props: {
       triggerSuffix={effort.suffix}
       triggerDetail={effort.detail}
       triggerShortcuts={
-        pickerOwnsModeShortcut ? "composer.effort composer.mode" : "composer.effort"
+        !isJarvis && pickerOwnsModeShortcut ? "composer.effort composer.mode" : "composer.effort"
       }
       effortColumn={<ComposerEffortColumn traits={traitsInput} />}
       footer={
         <ComposerPickerFooter
           traits={traitsInput}
           runtimeMode={compatibleRuntimeMode}
-          runtimeModeOptions={compatibleRuntimeModeOptions}
+          runtimeModeOptions={isJarvis ? [] : compatibleRuntimeModeOptions}
           onRuntimeModeChange={handleRuntimeModeChange}
         />
       }
@@ -248,7 +246,7 @@ export function ComposerControlsBar(props: {
       onOpenProviderSetup={onOpenProviderSetup}
     />
   );
-  return showProviderUnavailable ? (
+  const modelControl = showProviderUnavailable ? (
     <ComposerControl
       type="button"
       disabled={!providerSetupInstanceId}
@@ -264,9 +262,17 @@ export function ComposerControlsBar(props: {
       {providerSetupInstanceId ? gt("Open provider settings") : gt("No provider available")}
     </ComposerControl>
   ) : (
-    <>
-      {composerModelPicker}
+    composerModelPicker
+  );
 
+  return showProviderUnavailable || isJarvis ? (
+    <>
+      {modelControl}
+      {isJarvis ? modeControl : null}
+    </>
+  ) : (
+    <>
+      {modelControl}
       <>
         {restingBlockDefs.map((def, index) => {
           const hidden = index >= restingBlockDefs.length - restingHiddenBlockCount;

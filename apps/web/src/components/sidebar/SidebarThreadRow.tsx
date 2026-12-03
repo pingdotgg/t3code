@@ -30,6 +30,7 @@ import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environ
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import {
   AuthOrchestrationOperateScope,
+  isJarvisThread,
   type ContextMenuSource,
   type EnvironmentId,
   type EnvironmentMachineKind,
@@ -74,7 +75,9 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react";
+import { formatJarvisDay, jarvisRowDay } from "./jarvisSidebar.logic";
+import { SidebarJarvisCount, useJarvisWaitingCount } from "./SidebarJarvisCount";
 
 import type { MessageResolver } from "../../i18n/messages";
 
@@ -805,6 +808,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   } = props;
   const threadRef = scopeThreadRef(thread.environmentId, thread.id);
   const threadKey = scopedThreadKey(threadRef);
+  const locale = useLocale();
+  const jarvisDay = jarvisRowDay(thread.source);
+  const jarvisDayLabel = jarvisDay === null ? null : formatJarvisDay(jarvisDay, locale);
+  const displayTitle =
+    jarvisDayLabel === null ? thread.title : gt("Jarvis · {day}", { day: jarvisDayLabel });
+  const jarvisWaitingCount = useJarvisWaitingCount(
+    props.isPinned && isJarvisThread(thread.source) ? threadRef : null,
+  );
   const canOperateThread = useEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
   const canTriageThread = !useEnvironmentScopeDenied(
     thread.environmentId,
@@ -1205,13 +1216,22 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     ) : null;
 
   const inTerminalLabel = gt("In terminal");
+  const jarvisWaitingLabel =
+    jarvisWaitingCount !== null && jarvisWaitingCount > 0
+      ? gt("{count, plural, one {# waiting on you} other {# waiting on you}}", {
+          count: jarvisWaitingCount,
+        })
+      : null;
   const accessibility = resolveSidebarRowAccessibility({
-    title: thread.title,
-    statusLabel: pendingSync
-      ? gt("Pending")
-      : [topStatus?.label, cliSession === null ? null : inTerminalLabel]
-          .filter(Boolean)
-          .join(", ") || null,
+    title: displayTitle,
+    statusLabel:
+      [
+        pendingSync ? gt("Pending") : topStatus?.label,
+        pendingSync || cliSession === null ? null : inTerminalLabel,
+        jarvisWaitingLabel,
+      ]
+        .filter(Boolean)
+        .join(", ") || null,
     projectDisplayName: props.projectDisplayName,
     isActive: props.isActive,
   });
@@ -1266,11 +1286,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                       : "text-secondary-label/70",
               ),
       )}
-      dir={textDirection(thread.title)}
+      dir={textDirection(displayTitle)}
     >
-      {thread.title}
+      {displayTitle}
       {isRegeneratingTitle ? (
-        <ActivityShimmerOverlay className="truncate">{thread.title}</ActivityShimmerOverlay>
+        <ActivityShimmerOverlay className="truncate">{displayTitle}</ActivityShimmerOverlay>
       ) : null}
     </span>
   );
@@ -1843,6 +1863,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             {title}
             {multiline ? titleLineItems : null}
             {pinIndicator}
+            <SidebarJarvisCount count={jarvisWaitingCount} />
             {hostPressureIcon}
             {multiline || !shows("terminals") ? null : terminalStatusIcon}
             {multiline || !shows("issues") ? null : issueBadge}
@@ -2063,6 +2084,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               {/* Left of the status slot, the pin would slide when hover swaps the
                   label for the wider row controls. */}
               {pinIndicator}
+              <SidebarJarvisCount count={jarvisWaitingCount} />
               {pinButton}
               {hostPressureIcon}
               {renderLine("top", topTokens.slice(leadingTopTokens))}
