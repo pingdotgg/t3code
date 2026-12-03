@@ -2145,11 +2145,11 @@ export function mergeReviewerStates(
     ...assigned.map((reviewer) => {
       const match = byLogin.get(reviewer.login.toLowerCase());
       return match === undefined
-        ? reviewer
+        ? { ...reviewer, isRequested: true }
         : {
             ...reviewer,
             ...match,
-            isRequested: reviewer.isRequested,
+            isRequested: true,
             avatarUrl: match.avatarUrl ?? reviewer.avatarUrl,
           };
     }),
