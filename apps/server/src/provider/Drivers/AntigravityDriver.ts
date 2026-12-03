@@ -49,6 +49,7 @@ import {
   removeAntigravityRuntimeSessionFiles,
   withUserAgyState,
 } from "../../fork/antigravityCliRuntime/antigravityCliRuntime.ts";
+import { hasAntigravityUsageHub } from "../../fork/antigravityUsageSource/antigravityHub.ts";
 import { makeAntigravityAuth, type AntigravityAuth } from "../AntigravityAuth.ts";
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
 import { brokenRuntimeError } from "../providerCompatibility.ts";
@@ -759,16 +760,18 @@ export const AntigravityDriver: ProviderDriver<
       };
     });
 
-    const usage = yield* makeAntigravityUsageProbe({
-      profileDirectory,
-      authMethod: auth.authMethod,
-      environment: processEnvironment,
-      executable: installation.acquire(settings.binaryPath, processEnvironment),
-    }).pipe(
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(Path.Path, path),
-      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-    );
+    const usage = hasAntigravityUsageHub(processEnvironment)
+      ? undefined
+      : yield* makeAntigravityUsageProbe({
+          profileDirectory,
+          authMethod: auth.authMethod,
+          environment: processEnvironment,
+          executable: installation.acquire(settings.binaryPath, processEnvironment),
+        }).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
     const provider = yield* makeAntigravityProvider(settings, {
       environment: processEnvironment,
       stampIdentity: classifyModels,
@@ -798,8 +801,7 @@ export const AntigravityDriver: ProviderDriver<
         ),
       ),
       probe,
-      probeUsage: usage.probe,
-      clearUsage: usage.clear,
+      ...(usage ? { probeUsage: usage.probe, clearUsage: usage.clear } : {}),
       auth: { type: auth.authMethod, label: antigravityAuthLabel(auth.authMethod) },
       ...(rememberedRuntimeModes ? { rememberedRuntimeModes } : {}),
       rememberRuntimeModes: (modes) =>

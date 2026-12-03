@@ -67,6 +67,14 @@ function allowListedApiCallUrls(raw: string | undefined): ReadonlySet<string> {
   return urls;
 }
 
+/**
+ * Returns true when at least one valid HTTP(S) Antigravity usage hub URL is allow-listed in
+ * `T3CODE_HUB_ANTIGRAVITY_USAGE_URLS`.
+ */
+export function hasAntigravityUsageHub(environment: NodeJS.ProcessEnv): boolean {
+  return allowListedApiCallUrls(environment.T3CODE_HUB_ANTIGRAVITY_USAGE_URLS).size > 0;
+}
+
 function iso(value: string | undefined): string | undefined {
   const parsed = value ? DateTime.make(value) : Option.none();
   return Option.isSome(parsed) ? DateTime.formatIso(parsed.value) : undefined;

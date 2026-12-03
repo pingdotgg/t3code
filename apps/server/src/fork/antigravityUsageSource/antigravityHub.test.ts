@@ -23,6 +23,7 @@ import {
 
 import { makeCliproxyApi } from "../../usage/cliproxyApi.ts";
 import { hubPoolResetAt } from "../../usage/UsageLimitSources.ts";
+import { hasAntigravityUsageHub } from "./antigravityHub.ts";
 
 const snapshotHub = {
   kind: "cliproxy",
@@ -100,6 +101,41 @@ function fixture(options: {
 }
 
 describe("Antigravity through endpoint-scoped CLIProxyAPI usage sources", () => {
+  it.each([
+    { name: "unset", env: {}, expected: false },
+    { name: "empty", env: { T3CODE_HUB_ANTIGRAVITY_USAGE_URLS: "" }, expected: false },
+    {
+      name: "whitespace only",
+      env: { T3CODE_HUB_ANTIGRAVITY_USAGE_URLS: " ,  " },
+      expected: false,
+    },
+    { name: "non-URL value", env: { T3CODE_HUB_ANTIGRAVITY_USAGE_URLS: "1" }, expected: false },
+    { name: "wildcard", env: { T3CODE_HUB_ANTIGRAVITY_USAGE_URLS: "*" }, expected: false },
+    {
+      name: "non-HTTP scheme",
+      env: { T3CODE_HUB_ANTIGRAVITY_USAGE_URLS: "ftp://snapshot.test:8317" },
+      expected: false,
+    },
+    {
+      name: "single HTTP hub URL",
+      env: { T3CODE_HUB_ANTIGRAVITY_USAGE_URLS: "http://snapshot.test:8317" },
+      expected: true,
+    },
+    {
+      name: "HTTPS management URL",
+      env: { T3CODE_HUB_ANTIGRAVITY_USAGE_URLS: "https://snapshot.test/management.html" },
+      expected: true,
+    },
+    {
+      name: "comma-separated list with valid entry",
+      env: {
+        T3CODE_HUB_ANTIGRAVITY_USAGE_URLS: " , not-a-url , http://snapshot.test:8317/team/ ",
+      },
+      expected: true,
+    },
+  ])("hasAntigravityUsageHub returns $expected when allow-list is $name", ({ env, expected }) => {
+    expect(hasAntigravityUsageHub(env)).toBe(expected);
+  });
   it.effect.each([
     { name: "unset", env: {} },
     { name: "non-URL value", env: { T3CODE_HUB_ANTIGRAVITY_USAGE_URLS: "1" } },
