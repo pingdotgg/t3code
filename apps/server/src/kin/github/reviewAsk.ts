@@ -90,21 +90,22 @@ export const ASK_REFUSAL = {
     `${name} and ${agent} can't message each other. The owner can lift that. ${NOTHING}`,
   limit: (name: string) =>
     `${name} has reached today's limit. They can ask again later. ${NOTHING}`,
-  disconnected: `GitHub isn't connected to Kin. The owner or a co-owner connects it in Settings, Connections, GitHub. ${NOTHING}`,
-  unreachable: `Kin couldn't reach GitHub just now. ${NOTHING}`,
-  memory: (repo: string) => `${repo} is Kin's memory repo, which Kin never reviews. ${NOTHING}`,
+  disconnected: `GitHub isn't connected to Avalon Flow. The owner or a co-owner connects it in Settings, Connections, GitHub. ${NOTHING}`,
+  unreachable: `Avalon Flow couldn't reach GitHub just now. ${NOTHING}`,
+  memory: (repo: string) =>
+    `${repo} is Avalon Flow's memory repo, which it never reviews. ${NOTHING}`,
   unwatched: (repo: string, ownerLevel: boolean) =>
-    `${repo} isn't a repo Kin watches, so nothing was started. ${ownerLevel ? "They add it in Settings, Connections." : "Only the owner can add it, in Settings, Connections: pass them that one step now with kin_relay, the step and the repo first, then who asked. Nothing brings it back to you: tell the asker it is with them and to ask again once it is added."}`,
+    `${repo} isn't a repo Avalon Flow watches, so nothing was started. ${ownerLevel ? "They add it in Settings, Connections." : "Only the owner can add it, in Settings, Connections: pass them that one step now with kin_relay, the step and the repo first, then who asked. Nothing brings it back to you: tell the asker it is with them and to ask again once it is added."}`,
   noLogin: (name: string) =>
-    `Kin can review only named public repos for ${name} until the owner or a co-owner sets a GitHub username in Team. ${NOTHING}`,
+    `Avalon Flow can review only named public repos for ${name} until the owner or a co-owner sets a GitHub username in Team. ${NOTHING}`,
 } as const;
 export const PULL_REFUSAL = {
-  missing: `Kin can't find this pull request. ${NOTHING}`,
+  missing: `Avalon Flow can't find this pull request. ${NOTHING}`,
   closed: `It isn't open. ${NOTHING}`,
   draft: `It is a draft: mark it ready and ask again. ${NOTHING}`,
-  kins: `Kin wrote it, so Kin doesn't review it. ${NOTHING}`,
-  capped: `Kin has worked on it ${PER_THREAD_HOURLY} times this past hour. Ask again later. ${NOTHING}`,
-  diff: `Kin couldn't read that pull request's changes just now. ${NOTHING}`,
+  kins: `Avalon Flow wrote it, so it doesn't review it. ${NOTHING}`,
+  capped: `Avalon Flow has worked on it ${PER_THREAD_HOURLY} times this past hour. Ask again later. ${NOTHING}`,
+  diff: `Avalon Flow couldn't read that pull request's changes just now. ${NOTHING}`,
   underWay: "a review of this head is already under way",
   refused: "GitHub refused for now",
   already: (sha: string) => `already reviewed at ${short(sha)}; nothing new since`,
@@ -115,9 +116,9 @@ export const POST_REFUSAL = {
   only: (ref: string) => `This turn reviews only ${ref}. Nothing was posted.`,
   again: (ref: string) => `The review of ${ref} is already posted. Nothing more was posted.`,
   unsure: (ref: string) =>
-    `A review of ${ref} was sent and GitHub never said whether it took it, so Kin sends no other. Nothing was posted.`,
+    `A review of ${ref} was sent and GitHub never said whether it took it, so Avalon Flow sends no other. Nothing was posted.`,
   unknown: (ref: string) =>
-    `GitHub didn't say whether it took the review of ${ref}, so Kin won't send it again. It may be on the pull request.`,
+    `GitHub didn't say whether it took the review of ${ref}, so Avalon Flow won't send it again. It may be on the pull request.`,
 } as const;
 
 const OpenPull = Schema.Struct({
@@ -454,7 +455,7 @@ export const askReview = Effect.fn("KinGitHubReviewAsk.ask")(function* (
   const refusedNote =
     refused === undefined
       ? ""
-      : ` GitHub refused Kin's requests for now, so ${pulls
+      : ` GitHub refused Avalon Flow's requests for now, so ${pulls
           .filter((pull) => pull.outcome === PULL_REFUSAL.refused)
           .map((pull) => `${pull.repo}#${pull.number}`)
           .join(", ")} weren't queued${
@@ -465,14 +466,14 @@ export const askReview = Effect.fn("KinGitHubReviewAsk.ask")(function* (
   const cutNote =
     cut.length === 0
       ? ""
-      : ` ${cut.join(", ")} has more than ${LIST_PAGE} open pull requests and Kin read only the newest ${LIST_PAGE}: for another, ask by number.`;
+      : ` ${cut.join(", ")} has more than ${LIST_PAGE} open pull requests and Avalon Flow read only the newest ${LIST_PAGE}: for another, ask by number.`;
   return {
     pulls,
     next:
       (pulls.length === 0
         ? `${asker.name} has no open pull requests there. ${NOTHING}`
         : queued > 0
-          ? "Tell them each line as it reads. You haven't read a queued one yet: Kin tells them in this chat when its review is posted, or that it didn't finish."
+          ? "Tell them each line as it reads. You haven't read a queued one yet: Avalon Flow tells them in this chat when its review is posted, or that it didn't finish."
           : "Tell them each line as it reads.") +
       refusedNote +
       cutNote,
@@ -496,13 +497,13 @@ export const DiffResult = Schema.Struct({
 export const DIFF_REFUSAL = {
   unbound:
     "kin_github_diff reads only the pull request a review turn is for; read any other with gh. Nothing was read.",
-  unread: "Kin couldn't read that pull request's changes just now. Nothing was read.",
+  unread: "Avalon Flow couldn't read that pull request's changes just now. Nothing was read.",
 } as const;
 /** How `kin_github_diff` ends: the diff's end, or as far as GitHub's answer went. */
 export const DIFF_NEXT = {
   end: "That is the end of the diff.",
   partial:
-    "That is as far as Kin could read: GitHub's answer stopped there, so the rest of the diff stays unread and your review is partial.",
+    "That is as far as Avalon Flow could read: GitHub's answer stopped there, so the rest of the diff stays unread and your review is partial.",
 } as const;
 const decodeRange = Schema.decodeUnknownOption(
   Schema.Struct({
@@ -603,7 +604,7 @@ export const postReview = Effect.fn("KinGitHubReviewAsk.post")(function* (
       receipt._tag === "posted" ? POST_REFUSAL.again(ref) : POST_REFUSAL.unsure(ref),
     );
   if (bound.head === undefined || bound.head === "")
-    return yield* refuse("Kin couldn't read the pull request's head. Nothing was posted.");
+    return yield* refuse("Avalon Flow couldn't read the pull request's head. Nothing was posted.");
   const claimed = yield* sql`UPDATE kin_github_handled SET review_url = ${POSTING}
     WHERE org_id = ${lead.orgId} AND trigger_key = ${bound.key} AND review_url IS NULL
     RETURNING trigger_key`;

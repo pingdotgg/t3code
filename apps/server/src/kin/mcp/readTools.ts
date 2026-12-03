@@ -53,7 +53,7 @@ export const layer = McpHttpServer.toolCallAround((effect, { target }) =>
           const kin = yield* Effect.serviceOption(KinServer);
           const services = Option.flatMap(kin, (one) => one.services);
           // No answer without its mark: one that can't be written fails the call.
-          if (Option.isNone(services)) return yield* Effect.die("Kin is unavailable.");
+          if (Option.isNone(services)) return yield* Effect.die("Avalon Flow is unavailable.");
           yield* Effect.all([
             Effect.forEach(marks, sensitiveShown, { discard: true }),
             Effect.forEach(

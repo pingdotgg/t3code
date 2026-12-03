@@ -4051,8 +4051,8 @@ const main = Effect.gen(function* () {
   if (values.help) {
     process.stdout.write(
       "Usage: node mcp-tool-use/run.ts [--model <id>] [--cases <file>] [--out <dir>]\n" +
-        "  --kin-placement <system|first_block>  Placement for Claude Kin conversations (default: first_block). " +
-        "Works with both Kin layouts; non-Claude models are unchanged.\n",
+        "  --kin-placement <system|first_block>  Placement for Claude Avalon Flow conversations (default: first_block). " +
+        "Works with both Avalon Flow layouts; non-Claude models are unchanged.\n",
     );
     return;
   }
@@ -4106,7 +4106,9 @@ const main = Effect.gen(function* () {
       )
     : matching;
   if (runnable.length < matching.length)
-    yield* Effect.log(`Skipped ${matching.length - runnable.length} cases that are not Kin leads.`);
+    yield* Effect.log(
+      `Skipped ${matching.length - runnable.length} cases that are not Avalon Flow leads.`,
+    );
   const selectedCases = flags["first-per-area"]
     ? runnable.filter((one, i) => runnable.findIndex(({ area }) => area === one.area) === i)
     : runnable;

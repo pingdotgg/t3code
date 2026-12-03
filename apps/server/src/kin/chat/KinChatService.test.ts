@@ -1764,8 +1764,8 @@ describe("KinChatService", () => {
         for (const [change, fix] of [
           [{ title: " " }, "needs a title"],
           [{ title: "x".repeat(121) }, "120 or fewer"],
-          [{ html: "<button><strong>Confirm</strong></button>" }, "Kin shows those itself"],
-          [{ html: "<input type=submit value=Pay>" }, "Kin shows those itself"],
+          [{ html: "<button><strong>Confirm</strong></button>" }, "Avalon Flow shows those itself"],
+          [{ html: "<input type=submit value=Pay>" }, "Avalon Flow shows those itself"],
           [{ html: "  " }, "page is empty"],
           [{ html: "x".repeat(5 * 1024 * 1024 + 1) }, "the limit is 5 MiB"],
           [{ html: '<img src="kin-file:kin-chat-not-here">' }, "is not a file in this chat"],

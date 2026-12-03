@@ -1679,7 +1679,10 @@ const make = Effect.gen(function* () {
             message:
               "Avalon Flow org `kin-default` exists without owner person `kin-default-owner`; restore it or recreate the tables.",
           });
-        if (org.value.name !== input.orgName || owner.value.handle !== input.ownerHandle)
+        const matchesOrgName =
+          org.value.name === input.orgName ||
+          (org.value.name === "Kin" && input.orgName === "Avalon Flow");
+        if (!matchesOrgName || owner.value.handle !== input.ownerHandle)
           yield* Effect.logInfo(
             "Kin identity configuration differs from stored org name or owner handle; keeping stored identity.",
           );

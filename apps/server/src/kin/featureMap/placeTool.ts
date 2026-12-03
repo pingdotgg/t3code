@@ -91,15 +91,15 @@ const PlaceResult = Schema.Struct({
 
 const NO_PLACE = {
   matches: [],
-  note: "Kin's map has no place for that. A Confirm card has its own Cancel; a card that asks someone has its own Dismiss. For anything else, say you don't know where it is in Kin; don't guess a path.",
+  note: "Avalon Flow's map has no place for that. A Confirm card has its own Cancel; a card that asks someone has its own Dismiss. For anything else, say you don't know where it is in Avalon Flow; don't guess a path.",
 } as const;
 const CARD_BUTTON = {
   matches: [],
-  note: "Kin's map has no place for that. If it is a button on a card, that card's own buttons do it. Don't guess a path.",
+  note: "Avalon Flow's map has no place for that. If it is a button on a card, that card's own buttons do it. Don't guess a path.",
 } as const;
 
 const CANDIDATES_NOTE =
-  "Candidates from Kin's map. Use one only when its name is what the person asked for. If none is, say you don't know where that is in Kin and do not name these.";
+  "Candidates from Avalon Flow's map. Use one only when its name is what the person asked for. If none is, say you don't know where that is in Avalon Flow and do not name these.";
 const GENERIC_PATHS = new Set(["", "Chats", ...Object.values(RECORD_STEPS)]);
 
 type Place = (typeof KIN_PLACES)[number];
@@ -193,7 +193,7 @@ const enabled = McpToolAccess.threadBoundGate(() => {
 export const KinPlaceToolkit = Toolkit.make(
   Tool.make("kin_place", {
     description:
-      "Where something lives in Kin, for a person to do it themselves: the place on web and phone for what they asked, as Kin's own map gives it. Only for what no tool of yours does. about: their words.",
+      "Where something lives in Avalon Flow, for a person to do it themselves: the place on web and phone for what they asked, as Avalon Flow's own map gives it. Only for what no tool of yours does. about: their words.",
     parameters: Schema.Struct({ about: Schema.String.check(Schema.isMaxLength(80)) }),
     success: PlaceResult,
     failure: KinChatError,
@@ -225,7 +225,7 @@ export const handlers = McpToolAccess.toLayer(KinPlaceToolkit, {
           ? error
           : new KinChatError({
               reason: "unavailable",
-              message: "Kin's map is unavailable right now.",
+              message: "Avalon Flow's map is unavailable right now.",
             }),
       ),
     ),

@@ -59,7 +59,7 @@ export const feedTurnText = (
   source: string,
   period: string,
 ) =>
-  `Record ${namedList(numbers)} from ${encoded(source)} as of ${period}. If this is the first run, record up to 28 days back. If the source can't be read, say so in one line and record nothing. When it is recorded, end with kin_skip: a fetch that worked needs no message, and Kin tells you separately if a number is outside its limit.`;
+  `Record ${namedList(numbers)} from ${encoded(source)} as of ${period}. If this is the first run, record up to 28 days back. If the source can't be read, say so in one line and record nothing. When it is recorded, end with kin_skip: a fetch that worked needs no message, and Avalon Flow tells you separately if a number is outside its limit.`;
 
 /** How often a feed runs, as the keeper's prompt line says it. */
 export const cadenceText = (every: "day" | "week" | "month") =>
@@ -178,7 +178,7 @@ export const SHARED_LIMIT = "The team sees this number and its limit.";
 export const howLine = (how: string) => `How: ${how}`;
 
 export const WATCH_NEXT =
-  "Nothing is watched yet. Kin showed this on a card in this chat; it applies when they tap Confirm. Say so in one line.";
+  "Nothing is watched yet. Avalon Flow showed this on a card in this chat; it applies when they tap Confirm. Say so in one line.";
 /** The tool's answer for numbers not watched yet: each line of the owner's card, and what to say. */
 export const proposedAnswer = (
   numbers: ReadonlyArray<CardNumber>,

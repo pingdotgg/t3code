@@ -78,7 +78,7 @@ const listLine = (list: ListShown) =>
       .join(", ")}`,
     ...(list.check === undefined
       ? []
-      : [`Kin warns when ${list.check.field} is ${list.check.side} ${list.check.other}`]),
+      : [`Avalon Flow warns when ${list.check.field} is ${list.check.side} ${list.check.other}`]),
     ...(list.remindOn === undefined
       ? []
       : [list.remindOn === OWN_DATE ? "reminds on its date" : `reminds on ${list.remindOn}`]),

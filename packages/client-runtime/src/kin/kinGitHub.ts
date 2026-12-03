@@ -752,7 +752,7 @@ export function kinGitHubInstantRow(
         label: "Events to tick",
         detail: [
           instant.missing.length === 0
-            ? "On GitHub, tick the events Kin needs on the App's Permissions & events page."
+            ? "On GitHub, tick the events Avalon Flow needs on the App's Permissions & events page."
             : `On GitHub, tick ${quotedList(instant.missing)} under Subscribe to events on the App's Permissions & events page.`,
           "Also make sure Active is ticked under Webhook on the App's General page: GitHub doesn't let Avalon Flow check that.",
           everyMinute,

@@ -225,7 +225,7 @@ export class KinTurnContent extends Context.Service<
             if (isPdf(attachment)) {
               const bytes = yield* fs.readFile(file).pipe(Effect.orElseSucceed(() => undefined));
               if (bytes === undefined) {
-                lines.push(`[Kin couldn't read the PDF "${name}".]`);
+                lines.push(`[Avalon Flow couldn't read the PDF "${name}".]`);
                 continue;
               }
               const read: PdfRead = yield* Effect.promise(() =>
@@ -262,7 +262,7 @@ export class KinTurnContent extends Context.Service<
                 lines.push(`[The PDF "${name}" has no text layer: read it from its pages.]`);
               else
                 lines.push(
-                  `[Kin couldn't read the PDF "${name}": ${
+                  `[Avalon Flow couldn't read the PDF "${name}": ${
                     read._tag === "scanned"
                       ? "it is scanned pages with no text layer, and they couldn't be drawn here. Ask for photos of the pages."
                       : read._tag === "unreadable"

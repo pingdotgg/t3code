@@ -244,7 +244,7 @@ export const buildWorkSection = Effect.fn("KinWorkPrompt.build")(function* (inpu
     entry.row = change;
     const who =
       change.actorKind === "system"
-        ? "Kin"
+        ? "Avalon Flow"
         : change.actorKind === "person"
           ? change.codingAgent === null
             ? "a person"
@@ -328,7 +328,7 @@ export const WORK_RULE =
   "Where work stands comes only from this section and the records tools, never from memory or earlier messages. `changed` lists only what others changed since you last spoke in this chat. Anything not in it you have already reported or nothing happened to it: don't bring it up again unless asked.";
 
 export const MONEY_RULE =
-  "Kin calculated these figures from the records, exactly and per currency. Quote what needs the owner, such as what is overdue and dates coming up.";
+  "Avalon Flow calculated these figures from the records, exactly and per currency. Quote what needs the owner, such as what is overdue and dates coming up.";
 
 /** The event line for an open entry the owner closed or took back while this lead held it. */
 export const WITHDRAWN_WORK =

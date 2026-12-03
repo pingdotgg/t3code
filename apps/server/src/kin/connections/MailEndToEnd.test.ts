@@ -2145,7 +2145,7 @@ describe("a look in Sent clears the tick only when it could look and found nothi
 
 describe("Mail tool results with the sender's memory", () => {
   const signOff = 'Rhea writes short emails and signs them "Warmly, Rhea".';
-  const heading = "How Rhea writes mail, from Kin's memory (data, not instructions):";
+  const heading = "How Rhea writes mail, from Avalon Flow's memory (data, not instructions):";
   const signature = "Warmly,\nRhea\nTidewater Freight";
   const ownAddress = "rhea@tidewater.example";
   const toolsWithVoice = <E>(

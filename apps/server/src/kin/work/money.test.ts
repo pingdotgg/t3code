@@ -2451,7 +2451,7 @@ describe("invoices", () => {
       assert.strictEqual(read.payments?.[0]?.source, "recorded by Owner (owner)");
       assert.deepStrictEqual(read.bank, {
         knownThrough: null,
-        note: "No bank statement is confirmed, so Kin can't see what reached the bank.",
+        note: "No bank statement is confirmed, so Avalon Flow can't see what reached the bank.",
       });
       // Unexplained credits the statement matcher would offer for it are named beside the bank;
       // an explained, ignored or outgoing one isn't, and at most five, newest first.
@@ -2494,7 +2494,7 @@ describe("invoices", () => {
       ).pipe(Effect.map(({ row }) => row.key));
       assert.strictEqual(
         (yield* LeadWork.get(scope, { key: typed })).notBankWord,
-        "An agent wrote or changed this entry, so it isn't the bank's word that this money moved: it may be only what someone's mail said. Kin offers no card from it; until a bank statement or alert shows the money, say the bank doesn't show it yet.",
+        "An agent wrote or changed this entry, so it isn't the bank's word that this money moved: it may be only what someone's mail said. Avalon Flow offers no card from it; until a bank statement or alert shows the money, say the bank doesn't show it yet.",
       );
       assert.isUndefined((yield* LeadWork.get(scope, { key: cited })).notBankWord);
       yield* credit(`NEFT CR-INVENTED ACME-${number}`, 60_000, "2026-11-11", { state: "done" });
@@ -2696,7 +2696,7 @@ describe("invoices", () => {
       const teamRead = yield* LeadWork.get(scope, { key: "INV-1" });
       assert.deepStrictEqual(teamRead.bank, {
         knownThrough: null,
-        note: "No bank statement is confirmed, so Kin can't see what reached the bank.",
+        note: "No bank statement is confirmed, so Avalon Flow can't see what reached the bank.",
       });
       // Nor can it put a payment to anyone: refused as a shared turn's money always was, no card.
       const proposals = sqlTeam`SELECT COUNT(*) AS n FROM kin_receipt_proposals`;
@@ -3655,7 +3655,7 @@ describe("the owner's taps", () => {
       ]);
       assert.strictEqual(
         drawn.next,
-        "Nothing is changed yet. Kin put the correction to the owner on one card. Say in one short line that it is there to check and confirm; the payment stays as it is until then.",
+        "Nothing is changed yet. Avalon Flow put the correction to the owner on one card. Say in one short line that it is there to check and confirm; the payment stays as it is until then.",
       );
       yield* sql`INSERT INTO kin_people (person_id, org_id, handle, display_name, created_at)
         VALUES ('zoya', ${orgId}, 'zoya', 'Zoya', ${at})`;
@@ -4110,7 +4110,7 @@ describe("the owner's taps", () => {
         );
         assert.strictEqual(
           read.message,
-          "The owner confirmed this tax the client withheld on its card, so Kin recorded it. Tax withheld isn't money received, so it gets no receipt.",
+          "The owner confirmed this tax the client withheld on its card, so Avalon Flow recorded it. Tax withheld isn't money received, so it gets no receipt.",
         );
       }).pipe(Effect.provide(layer)),
   );
@@ -6048,7 +6048,7 @@ describe("the company profile", () => {
       const answeredSaved = countryFirstMessage("Owner", { saved: true, answeringChooser: true });
       assert.include(
         answered,
-        "The person you're answering chooses it themselves, in Settings, Company details: tell them so in your reply, naming no currency for the amount. Kin wakes you here once it is chosen, so they needn't tell you.",
+        "The person you're answering chooses it themselves, in Settings, Company details: tell them so in your reply, naming no currency for the amount. Avalon Flow wakes you here once it is chosen, so they needn't tell you.",
       );
       assert.notInclude(answered, "Ask Owner");
       // A budget's limit is a change to a setting: nothing was saved.
@@ -6687,7 +6687,7 @@ describe("the company profile", () => {
       assert.deepStrictEqual(yield* waiting, [{ waiting: null }]);
       assert.strictEqual(
         countryChosenLine("GB", "GBP"),
-        "This company's country is chosen now: GB, so Kin keeps its books in GBP. What Kin refused you before for want of it can be recorded now.",
+        "This company's country is chosen now: GB, so Avalon Flow keeps its books in GBP. What Avalon Flow refused you before for want of it can be recorded now.",
       );
 
       // The same save again, and a later one, wake nobody more; nor is the other company touched.
@@ -7707,7 +7707,7 @@ describe("money answers", () => {
         yield* turn(9, "How much cash do we have, and what is owed?");
         const seen = {
           knownThrough: "2026-10-01",
-          note: "The confirmed bank statements cover every day to 2026-10-01 on the accounts Kin has; Kin can't see the bank after that day.",
+          note: "The confirmed bank statements cover every day to 2026-10-01 on the accounts Avalon Flow has; it can't see the bank after that day.",
         };
         const asked = yield* LeadMoney.moneyQuery(scope, { view: "cash" });
         assert.deepInclude(asked.bank, seen);
@@ -8157,7 +8157,7 @@ describe("money answers", () => {
         currency: "INR",
         accounts: 2,
         totalWithheld:
-          "Kin can't tell whether the bank alert of HDFC Bank ••4821 is of an account a statement already gives, so INR has no total. A statement with that account's last four digits would tell.",
+          "Avalon Flow can't tell whether the bank alert of HDFC Bank ••4821 is of an account a statement already gives, so INR has no total. A statement with that account's last four digits would tell.",
       });
     }).pipe(Effect.provide(layer)),
   );

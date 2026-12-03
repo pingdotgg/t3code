@@ -57,7 +57,7 @@ const denied = (message: string) => new KinChatError({ reason: "not_allowed", me
 const sha256 = (value: string) => NodeCrypto.createHash("sha256").update(value).digest("hex");
 /** A recipe for a document of money or terms: what it is written from is private whatever it reads. */
 const MONEY_RECIPE = /quote|invoice|receipt|statement|contract|proposal/i;
-const PAUSED = "Kin is paused by the owner, so nothing new is made until they resume it.";
+const PAUSED = "Avalon Flow is paused by the owner, so nothing new is made until they resume it.";
 type Result = typeof DocumentResult.Type;
 const answer = (result: Result) => result;
 
@@ -151,7 +151,7 @@ export const fileDocument = leadTool("KinAgentFiles.document", (lead, input: Doc
     if (yield* isOrgPaused(lead.orgId)) return yield* denied(PAUSED);
     if (input.file === undefined)
       return yield* invalid(
-        "Nothing was filed. Without a recipe, make the file with your own tools and give its full path in file; kin_recipes lists the files Kin makes itself.",
+        "Nothing was filed. Without a recipe, make the file with your own tools and give its full path in file; kin_recipes lists the files Avalon Flow makes itself.",
       );
     if (
       (input.inputs !== undefined && Object.keys(input.inputs).length > 0) ||
@@ -205,19 +205,19 @@ const encodeReferences = Schema.encodeEffect(ReferencesJson);
 const referencesGuide = (references: ReadonlyArray<Reference>) =>
   [
     `References: the owner sent ${references.length === 1 ? "a file" : "these files"} showing the look the documents should have, read-only in in/references/: ${references.map((one) => one.name).join(", ")}. Open each with your Read tool, which shows PDFs and images.`,
-    "Copy the look, never the data: the layout, where the logo sits, colours, fonts, column order and labels, header and footer blocks, wording of fixed text such as terms. Every name, address, number, tax id and amount in them is real and stays out of the recipe: those come from Kin's inputs, and sample.json holds invented values. Kin refuses a sample holding the company's or a client's real details.",
+    "Copy the look, never the data: the layout, where the logo sits, colours, fonts, column order and labels, header and footer blocks, wording of fixed text such as terms. Every name, address, number, tax id and amount in them is real and stays out of the recipe: those come from Avalon Flow's inputs, and sample.json holds invented values. Avalon Flow refuses a sample holding the company's or a client's real details.",
     `Never copy a reference file into the recipe. The only exception is an image the template shows, up to ${REFERENCE_CAPS.shownImageBytes / 1048576} MB, such as a signature the owner sent; the company logo comes from company.logo, not a file.`,
   ].join("\n");
 
-const RECIPE_GUIDE = `A recipe is a folder: RECIPE.md, template.typ (for a PDF), sample.json and anything the template shows, such as a logo or a font. Kin renders it itself; nothing in it runs but the template, in Typst 0.15 with no packages and no network.
-RECIPE.md starts with YAML front matter between --- lines: name (the folder's name), kind (typst, or table for CSVs and a workbook), title, description (one line the agent reads), list (when it is for one entry of a list, such as invoices), numbered (true when it shows the entry's issued number), sensitive (Kin labels a file confidential by where its inputs come from, such as amounts, bank details, tax ids or a sensitive entry; true here labels it so anyway), inputs, computed (typst), sheets and workbook (table), and outputs (for typst each PDF's name; for table each file's name, {month} for an input's value).
-Each input has a type (text, integer, decimal, money, date, boolean, code for a SAC or HSN code of 4 to 8 digits, month or table with columns), required (default true for stored values, false for the agent's), a description, and from: where Kin reads it. Leave from out for the agent's own words; otherwise one of entry.key|title|state|amount|tax|date|due|notes|number, entry.fields.<field>, client.name|address|gstin|placeOfSupply|terms, company.legalName|tradeName|address|gstin|pan|placeOfSupply|sac, company.bank.accountName|accountNumber|ifsc|bankName|branch|upi, company.logo (text: the logo's path, such as /brand/logo.png, or null when the company has none; show it with image(d.logo, height: 16mm)), company.brand.primaryColor|secondaryColor|font|footer (text: colours as #RRGGBB for rgb(), a font name, a footer line; each may be null, so keep a default), system.number|draft|today, rows.<list> (a table of that list's entries in a month, with period naming a month input, and states to keep only some of Kin's own states; columns from key, title, state, stateKey (Kin's own state), amount, tax, taxable (amount less tax, blank without a tax), date, due, client, clientGstin, placeOfSupply, category, number, matched (what a bank row was confirmed as), field_<field>), entry.payments (a table of the entry's live payments: receipt, amount, paidOn, kind, which is advance, received or tds; entry.advances keeps only the advances), payments (a table of money received in a month: invoice, client, amount, paidOn, receipt), tds (the same columns, for tax clients deducted), or reimbursements (a table of paid expenses a partner funded that were owed to them at the month's end or repaid in it: key, title, date, partner, state, repaidOn, amount).
-Every figure the document shows that Kin doesn't store is a computed field, worked out by Kin in exact integers, in order, each one function: times [amount, factor], percent [amount, rate] (round: half-up, half-even, down or up), sum [amounts, or table.column], minus [a, b], first [values], each { rows: <table>, set: { <column>: <field> } } (each column it sets is one value per row: text, a number or an amount, never a table), words <amount>, date [<day>, "D MMM YYYY" | "D MMMM YYYY" | "DD/MM/YYYY" | "MMMM YYYY"], gst { taxable, total, recordedTax, rate, lines (a table with amount and taxRate: one tax line per rate), supplierGstin, supplierPlace, clientGstin, clientPlace, exportUnderLut } and markdown <text>. Arguments name inputs or earlier fields, or are literals.
+const RECIPE_GUIDE = `A recipe is a folder: RECIPE.md, template.typ (for a PDF), sample.json and anything the template shows, such as a logo or a font. Avalon Flow renders it itself; nothing in it runs but the template, in Typst 0.15 with no packages and no network.
+RECIPE.md starts with YAML front matter between --- lines: name (the folder's name), kind (typst, or table for CSVs and a workbook), title, description (one line the agent reads), list (when it is for one entry of a list, such as invoices), numbered (true when it shows the entry's issued number), sensitive (Avalon Flow labels a file confidential by where its inputs come from, such as amounts, bank details, tax ids or a sensitive entry; true here labels it so anyway), inputs, computed (typst), sheets and workbook (table), and outputs (for typst each PDF's name; for table each file's name, {month} for an input's value).
+Each input has a type (text, integer, decimal, money, date, boolean, code for a SAC or HSN code of 4 to 8 digits, month or table with columns), required (default true for stored values, false for the agent's), a description, and from: where Avalon Flow reads it. Leave from out for the agent's own words; otherwise one of entry.key|title|state|amount|tax|date|due|notes|number, entry.fields.<field>, client.name|address|gstin|placeOfSupply|terms, company.legalName|tradeName|address|gstin|pan|placeOfSupply|sac, company.bank.accountName|accountNumber|ifsc|bankName|branch|upi, company.logo (text: the logo's path, such as /brand/logo.png, or null when the company has none; show it with image(d.logo, height: 16mm)), company.brand.primaryColor|secondaryColor|font|footer (text: colours as #RRGGBB for rgb(), a font name, a footer line; each may be null, so keep a default), system.number|draft|today, rows.<list> (a table of that list's entries in a month, with period naming a month input, and states to keep only some of Avalon Flow's own states; columns from key, title, state, stateKey (Avalon Flow's own state), amount, tax, taxable (amount less tax, blank without a tax), date, due, client, clientGstin, placeOfSupply, category, number, matched (what a bank row was confirmed as), field_<field>), entry.payments (a table of the entry's live payments: receipt, amount, paidOn, kind, which is advance, received or tds; entry.advances keeps only the advances), payments (a table of money received in a month: invoice, client, amount, paidOn, receipt), tds (the same columns, for tax clients deducted), or reimbursements (a table of paid expenses a partner funded that were owed to them at the month's end or repaid in it: key, title, date, partner, state, repaidOn, amount).
+Every figure the document shows that Avalon Flow doesn't store is a computed field, which it works out in exact integers, in order, each one function: times [amount, factor], percent [amount, rate] (round: half-up, half-even, down or up), sum [amounts, or table.column], minus [a, b], first [values], each { rows: <table>, set: { <column>: <field> } } (each column it sets is one value per row: text, a number or an amount, never a table), words <amount>, date [<day>, "D MMM YYYY" | "D MMMM YYYY" | "DD/MM/YYYY" | "MMMM YYYY"], gst { taxable, total, recordedTax, rate, lines (a table with amount and taxRate: one tax line per rate), supplierGstin, supplierPlace, clientGstin, clientPlace, exportUnderLut } and markdown <text>. Arguments name inputs or earlier fields, or are literals.
 When the entry's client accounts for the tax, gst charges none and gives customerAccounts { line, taxIdLabel, taxNumber } for the document to print.
-A numbered recipe declares amount: the figure its document asks to be paid, which is what Kin issues its entry with, such as amount: { total: tax.total, tax: tax.tax, taxes: tax.taxes } for a gst field named tax, or { total: amount } for a receipt. Kin keeps no numbered recipe without it.
+A numbered recipe declares amount: the figure its document asks to be paid, which is what Avalon Flow issues its entry with, such as amount: { total: tax.total, tax: tax.tax, taxes: tax.taxes } for a gst field named tax, or { total: amount } for a receipt. Avalon Flow keeps no numbered recipe without it.
 template.typ reads #let d = json("/inputs.json"): every input and computed field, money as {minor, currency, text}; it shows money by its text and never does arithmetic on it. sys.inputs.output is the PDF being made. Put wording the owner may change in #let lines at its top. Fonts: Poppins (geometric sans) and Mukta (humanist sans), both with Devanagari and ₹, Libertinus Serif, New Computer Modern and DejaVu Sans Mono, or a font file kept in the folder; name a fallback list such as (d.brandFont, "Poppins") when the font comes from the brand. Page size, margins, columns, their order and labels, header and footer blocks, a second page for terms (pagebreak()) and a signature image are all the template's: lay them out as the owner's format has them. Print a signatory block only with the owner's signature image; without one, print only the line that it needs no signature, naming what it is ("This is a computer-generated receipt and needs no signature."), never both. default: true in the front matter marks the recipe the agent uses for its list unless the owner asks for another, such as invoice beside invoice-export.
 A table recipe's sheets each have a name, the table input they show, a CSV file name, columns (header and field, amount.currency for a money column's currency), leaveOutOfTotals, and totalsBy (a field to total per value, such as field_direction); workbook names the XLSX.
-sample.json holds invented values for every input, as Kin would give them: money as {"minor": <integer>, "currency": "INR"}, days as 2026-11-12. Never a real company's or client's details. Give a logo input any non-null text and Kin renders the sample with the company's logo, or a stand-in when it has none.
+sample.json holds invented values for every input, as Avalon Flow would give them: money as {"minor": <integer>, "currency": "INR"}, days as 2026-11-12. Never a real company's or client's details. Give a logo input any non-null text and Avalon Flow renders the sample with the company's logo, or a stand-in when it has none.
 The body after the front matter is notes for the agent on when and how to use it.`;
 
 type Draft = {
@@ -228,7 +228,7 @@ type Draft = {
 };
 
 const kept = (name: string, folder: string) =>
-  `Edit recipes/${name}/ in ${folder} with your own tools, then call kin_document again with writeRecipe and recipe ${name} to keep it: Kin checks RECIPE.md, renders the sample and commits only that folder. Read recipes/ there for working examples: recipes/invoice/ shows computed fields, the logo and brand colours, and a template.`;
+  `Edit recipes/${name}/ in ${folder} with your own tools, then call kin_document again with writeRecipe and recipe ${name} to keep it: Avalon Flow checks RECIPE.md, renders the sample and commits only that folder. Read recipes/ there for working examples: recipes/invoice/ shows computed fields, the logo and brand colours, and a template.`;
 
 /**
  * `kin_document` with `writeRecipe`: the first call prepares a folder holding the workspace's
@@ -307,11 +307,11 @@ export const writeRecipe = leadTool("KinAgentFiles.writeRecipe", (lead, input: D
         if (copied !== undefined) return copied;
         return yield* sampleLeak(lead.orgId, change.sample);
       },
-      Effect.orElseSucceed(() => "Kin couldn't check its sample; try again"),
+      Effect.orElseSucceed(() => "Avalon Flow couldn't check its sample; try again"),
     );
     const refused = (reason: string) =>
       invalid(
-        `Kin didn't keep the ${name} recipe: ${reason}. Fix it in ${folder} with your own tools, then call again.`,
+        `Avalon Flow didn't keep the ${name} recipe: ${reason}. Fix it in ${folder} with your own tools, then call again.`,
       );
     // git can't stage a folder that isn't there yet: nothing has been written.
     const written = yield* fs.exists(path.join(folder, "recipes", name));
@@ -414,7 +414,7 @@ export const writeRecipe = leadTool("KinAgentFiles.writeRecipe", (lead, input: D
       draft: false,
       documents,
       ...(sensitive ? { sensitive: true as const } : {}),
-      next: `Kin rendered the ${name} recipe's sample and committed it (${change.commit.slice(0, 12)})${change.left.length === 0 ? "" : `; it left out ${change.left.join(", ")}`}. Make documents with it with kin_document; kin_recipe_undo with recipe ${name} puts the look back as it was.`,
+      next: `Avalon Flow rendered the ${name} recipe's sample and committed it (${change.commit.slice(0, 12)})${change.left.length === 0 ? "" : `; it left out ${change.left.join(", ")}`}. Make documents with it with kin_document; kin_recipe_undo with recipe ${name} puts the look back as it was.`,
     });
   }),
 );

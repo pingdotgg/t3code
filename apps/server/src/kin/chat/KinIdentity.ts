@@ -36,7 +36,9 @@ export class KinIdentityConfig extends Context.Service<
   static readonly layer = Layer.effect(
     KinIdentityConfig,
     Config.all({
-      orgName: Config.schema(TrimmedNonEmptyString, "KIN_ORG_NAME").pipe(Config.withDefault("Kin")),
+      orgName: Config.schema(TrimmedNonEmptyString, "KIN_ORG_NAME").pipe(
+        Config.withDefault("Avalon Flow"),
+      ),
       ownerHandle: Config.schema(TrimmedNonEmptyString, "KIN_OWNER_HANDLE").pipe(
         Config.withDefault("owner"),
       ),

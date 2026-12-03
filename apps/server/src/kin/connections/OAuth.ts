@@ -190,7 +190,7 @@ export const register = Effect.fn("KinOAuth.register")(function* (
       HttpClientRequest.post(server.registrationEndpoint).pipe(
         HttpClientRequest.acceptJson,
         HttpClientRequest.bodyJsonUnsafe({
-          client_name: "Kin",
+          client_name: "Avalon Flow",
           redirect_uris: [redirectUri],
           grant_types: ["authorization_code", "refresh_token"],
           response_types: ["code"],

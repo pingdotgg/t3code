@@ -144,10 +144,10 @@ it("accepts a placement-only pair and refuses a pair whose grading differs", () 
   };
   const result = compare(a, [b]);
   assert.isTrue(result.pass);
-  assert.include(report(result), "Kin instruction placement: system → first_block");
+  assert.include(report(result), "Avalon Flow instruction placement: system → first_block");
   assert.include(
     compare(a, [{ ...b, manifest: { ...b.manifest, commit: "another" } }]).refused,
-    "Kin instruction placement comparisons require the same clean checkout",
+    "Avalon Flow instruction placement comparisons require the same clean checkout",
   );
   assert.include(
     compare(a, [{ ...b, manifest: { ...b.manifest, grader: "other" } }]).refused[0],

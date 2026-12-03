@@ -2151,7 +2151,7 @@ it.effect("answers kin_place without a mock in both layouts", () =>
           if (expectedIds.length === 0) {
             assert.equal(
               expected.note,
-              "Kin's map has no place for that. A Confirm card has its own Cancel; a card that asks someone has its own Dismiss. For anything else, say you don't know where it is in Kin; don't guess a path.",
+              "Avalon Flow's map has no place for that. A Confirm card has its own Cancel; a card that asks someone has its own Dismiss. For anything else, say you don't know where it is in Avalon Flow; don't guess a path.",
             );
           }
         }

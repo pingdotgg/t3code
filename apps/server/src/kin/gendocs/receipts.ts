@@ -668,7 +668,7 @@ type ReceiptAsk = {
 
 /** An agent's receipt judged to move no money finds that it would, in its own transaction. */
 const MOVED_SINCE =
-  "What this receipt stands on changed while Kin was making it, so nothing was made or recorded. Call kin_receipt again.";
+  "What this receipt stands on changed while Avalon Flow was making it, so nothing was made or recorded. Call kin_receipt again.";
 
 /** The receipt recorded and numbered, on the money it stands on; no PDF yet. */
 export const recordReceipt = Effect.fn("KinReceipts.record")(function* (input: ReceiptAsk) {

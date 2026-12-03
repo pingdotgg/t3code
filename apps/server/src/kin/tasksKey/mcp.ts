@@ -353,7 +353,7 @@ export const TasksKeyToolkit = Toolkit.make(
   Tool.make("list_tasks", {
     ...shared,
     description:
-      "List the tasks the person this key belongs to can see in Kin, everyone's, soonest due first: by holder (a name from list_people), project key, or state (open, doing, waiting or done; all but done when left out). Each row gives the task's key, and its holder when that is not the person. A page at a time: pass next back as cursor.",
+      "List the tasks the person this key belongs to can see in Avalon Flow, everyone's, soonest due first: by holder (a name from list_people), project key, or state (open, doing, waiting or done; all but done when left out). Each row gives the task's key, and its holder when that is not the person. A page at a time: pass next back as cursor.",
     parameters: Schema.Struct({
       holder: Schema.optional(PersonName.annotate({ description: "Only tasks this one holds." })),
       project: Schema.optional(ProjectKey),
@@ -378,7 +378,7 @@ export const TasksKeyToolkit = Toolkit.make(
   Tool.make("create_task", {
     ...shared,
     description:
-      "Make a task in Kin as the person this key belongs to, marked as from their coding agent, as they would in the app: whoever holds it is told, and an agent given it starts on it. holder is a name from list_people; left out, the task is the person's own. The same request again from this key makes nothing new and answers with the same task, by its key.",
+      "Make a task in Avalon Flow as the person this key belongs to, marked as from their coding agent, as they would in the app: whoever holds it is told, and an agent given it starts on it. holder is a name from list_people; left out, the task is the person's own. The same request again from this key makes nothing new and answers with the same task, by its key.",
     parameters: Schema.Struct({
       title: TaskTitle.annotate({ description: "What to do, in a few words." }),
       brief: Schema.optional(Brief),
@@ -445,7 +445,7 @@ export const TasksKeyToolkit = Toolkit.make(
   Tool.make("create_client", {
     ...shared,
     description:
-      "Add a client, a prospect or a vendor in Kin as the person this key belongs to, marked as from their coding agent, as their Clients screen adds one, with its first contact if given. The same request again adds nothing new. Answers as open_client does, with the client's key.",
+      "Add a client, a prospect or a vendor in Avalon Flow as the person this key belongs to, marked as from their coding agent, as their Clients screen adds one, with its first contact if given. The same request again adds nothing new. Answers as open_client does, with the client's key.",
     parameters: Schema.Struct({
       name: Name,
       prospect: Schema.optional(
@@ -511,7 +511,7 @@ export const TasksKeyToolkit = Toolkit.make(
   Tool.make("list_deals", {
     ...shared,
     description:
-      "List the deals the person can see in Kin, open ones unless a state is asked: by client key, holder (a name from list_people) or state (open, won or lost). Each gives its key, client, stage, value, expected day and holder.",
+      "List the deals the person can see in Avalon Flow, open ones unless a state is asked: by client key, holder (a name from list_people) or state (open, won or lost). Each gives its key, client, stage, value, expected day and holder.",
     parameters: Schema.Struct({
       client: Schema.optional(ClientKey),
       holder: Schema.optional(PersonName),
@@ -549,7 +549,7 @@ export const TasksKeyToolkit = Toolkit.make(
   Tool.make("update_deal", {
     ...shared,
     description:
-      "Change a deal by its key as the person may, marked as from their coding agent: title, notes, value, expected day, its stage, won or reopen, and a next step. What is left out stays; null clears value or expected day. Marking a deal lost is done in Kin.",
+      "Change a deal by its key as the person may, marked as from their coding agent: title, notes, value, expected day, its stage, won or reopen, and a next step. What is left out stays; null clears value or expected day. Marking a deal lost is done in Avalon Flow.",
     parameters: Schema.Struct({
       key: KinRecordKey.annotate({ description: "The deal's key." }),
       title: Schema.optional(TaskTitle),
@@ -638,7 +638,7 @@ export const TasksKeyToolkit = Toolkit.make(
   Tool.make("open_invoice", {
     ...shared,
     description:
-      "Open one invoice by its key: client, amount, state, due day, notes and its lines. Issuing it, sending it and recording a payment stay a tap in Kin.",
+      "Open one invoice by its key: client, amount, state, due day, notes and its lines. Issuing it, sending it and recording a payment stay a tap in Avalon Flow.",
     parameters: Schema.Struct({
       key: KinRecordKey.annotate({ description: "The invoice's key." }),
     }),
@@ -656,7 +656,7 @@ export const TasksKeyToolkit = Toolkit.make(
   Tool.make("draft_invoice", {
     ...shared,
     description:
-      "For owners and co-owners with Money: draft an invoice for a client from its lines, as their New invoice form does, marked as from their coding agent. It stays a draft that nobody owes until the person issues it in Kin; nothing is numbered or sent. problems says what the draft lacks. The same request again drafts nothing new.",
+      "For owners and co-owners with Money: draft an invoice for a client from its lines, as their New invoice form does, marked as from their coding agent. It stays a draft that nobody owes until the person issues it in Avalon Flow; nothing is numbered or sent. problems says what the draft lacks. The same request again drafts nothing new.",
     parameters: Schema.Struct({
       client: ClientKey,
       title: TaskTitle,
@@ -674,7 +674,7 @@ export const TasksKeyToolkit = Toolkit.make(
   Tool.make("list_lists", {
     ...shared,
     description:
-      "List the company's own lists the person can see in Kin (not tasks, clients or money, which have their own tools): each list's id, name, states, categories and fields, for list_entries, add_entry and update_entry.",
+      "List the company's own lists the person can see in Avalon Flow (not tasks, clients or money, which have their own tools): each list's id, name, states, categories and fields, for list_entries, add_entry and update_entry.",
     success: Schema.Struct({
       lists: Schema.Array(
         Schema.Struct({
@@ -752,7 +752,7 @@ export const TasksKeyToolkit = Toolkit.make(
   Tool.make("read_numbers", {
     ...shared,
     description:
-      "The numbers the company watches that the person can see: without number, each with its key, latest value and whether it is late; with a number's key, its values between from and to. A number Kin works out from its own records (computed) is listed by name only.",
+      "The numbers the company watches that the person can see: without number, each with its key, latest value and whether it is late; with a number's key, its values between from and to. A number Avalon Flow works out from its own records (computed) is listed by name only.",
     parameters: Schema.Struct({
       number: Schema.optional(KinRecordKey.annotate({ description: "A number's key." })),
       from: Schema.optional(Day),
@@ -802,7 +802,7 @@ export const TasksKeyToolkit = Toolkit.make(
   Tool.make("list_waiting", {
     ...shared,
     description:
-      "What waits on the person now, as their Needs you list shows it: cards to answer, their late or due tasks, and news, each saying what it is; anything about an entry the key can't reach is left out, and what clients owe is money_summary's. Cards are answered by the person in Kin, never here.",
+      "What waits on the person now, as their Needs you list shows it: cards to answer, their late or due tasks, and news, each saying what it is; anything about an entry the key can't reach is left out, and what clients owe is money_summary's. Cards are answered by the person in Avalon Flow, never here.",
     success: Schema.Struct({
       waiting: Schema.Array(
         Schema.Struct({
@@ -823,7 +823,7 @@ export const TasksKeyToolkit = Toolkit.make(
   Tool.make("ask_agent", {
     ...shared,
     description:
-      "Send a message to one of Kin's agents (a name from list_people), as the person, in their own chat with it; it starts that agent's turn as their message would, and the chat shows it came from their coding agent. Use it for what an agent does for them: remember something, set a reminder, draft a quote or a new doc, look into something. The agent answers in the person's Kin chat with it, not here: nothing of its reply comes back through this key. To learn facts, read them with this key's own tools (list_tasks, list_waiting, money_summary, find). Anything the agent then wants that needs the person's Confirm becomes a card for them in Kin.",
+      "Send a message to one of Avalon Flow's agents (a name from list_people), as the person, in their own chat with it; it starts that agent's turn as their message would, and the chat shows it came from their coding agent. Use it for what an agent does for them: remember something, set a reminder, draft a quote or a new doc, look into something. The agent answers in the person's Avalon Flow chat with it, not here: nothing of its reply comes back through this key. To learn facts, read them with this key's own tools (list_tasks, list_waiting, money_summary, find). Anything the agent then wants that needs the person's Confirm becomes a card for them in Avalon Flow.",
     parameters: Schema.Struct({
       agent: PersonName.annotate({ description: "The agent's name, as list_people gives it." }),
       text: KinTrimmedText.check(Schema.isMinLength(1), Schema.isMaxLength(8_000)).annotate({
@@ -843,7 +843,7 @@ export const TasksKeyToolkit = Toolkit.make(
   Tool.make("list_my_tasks", {
     ...shared,
     description:
-      "List the open Kin tasks the person this key belongs to holds or is on, soonest due first: key, title, state, due date, project, and holder when someone else holds it. For everyone's tasks, or by holder, project or state: list_tasks.",
+      "List the open Avalon Flow tasks the person this key belongs to holds or is on, soonest due first: key, title, state, due date, project, and holder when someone else holds it. For everyone's tasks, or by holder, project or state: list_tasks.",
     success: Schema.Struct({
       tasks: Schema.Array(TaskSummary),
       more: Schema.Boolean,
@@ -857,7 +857,7 @@ export const TasksKeyToolkit = Toolkit.make(
   Tool.make("get_task", {
     ...shared,
     description:
-      "Read one task the person this key belongs to can see in Kin, by its key: title, brief, state, due date, project, holder and the newest comments. One they can't see is not found.",
+      "Read one task the person this key belongs to can see in Avalon Flow, by its key: title, brief, state, due date, project, holder and the newest comments. One they can't see is not found.",
     parameters: Schema.Struct({ key: TaskKey }),
     success: TaskDetail,
   })
@@ -868,7 +868,7 @@ export const TasksKeyToolkit = Toolkit.make(
   Tool.make("comment_on_task", {
     ...shared,
     description:
-      "Add a comment to a task the person this key belongs to can see in Kin. It is posted as them, marked as from their coding agent, and whoever holds the task and whoever asked for it are told, as for a comment made in the app. The same text again posts nothing new.",
+      "Add a comment to a task the person this key belongs to can see in Avalon Flow. It is posted as them, marked as from their coding agent, and whoever holds the task and whoever asked for it are told, as for a comment made in the app. The same text again posts nothing new.",
     parameters: Schema.Struct({
       key: TaskKey,
       text: KinTrimmedText.check(Schema.isMaxLength(4_000)).annotate({
@@ -898,7 +898,7 @@ export const TasksKeyToolkit = Toolkit.make(
   Tool.make("tick_task_step", {
     ...shared,
     description:
-      "Tick or untick one step of a task as the person may in Kin. Pass the step title and its zero-based index from get_task.",
+      "Tick or untick one step of a task as the person may in Avalon Flow. Pass the step title and its zero-based index from get_task.",
     parameters: KinWorkTickStepInput.mapFields(Struct.pick(["key", "index", "title", "done"])),
     success: Schema.Struct({ key: KinRecordKey, checklist: KinWorkSteps, material: Schema.String }),
   })
@@ -931,7 +931,7 @@ export const TasksKeyToolkit = Toolkit.make(
   Tool.make("hand_over_tasks", {
     ...shared,
     description:
-      "Give all reachable open tasks from one holder to another, by names from list_people. In Kin, only owners and co-owners can give someone else’s tasks away.",
+      "Give all reachable open tasks from one holder to another, by names from list_people. In Avalon Flow, only owners and co-owners can give someone else’s tasks away.",
     parameters: Schema.Struct({ from: PersonName, to: PersonName }),
     success: KinWorkHandOverResult,
   })
@@ -942,7 +942,7 @@ export const TasksKeyToolkit = Toolkit.make(
   Tool.make("add_link", {
     ...shared,
     description:
-      "Add an HTTP or HTTPS link to an entry the person may edit in Kin, with an optional name. Invoices, quotes and other money entries refuse it.",
+      "Add an HTTP or HTTPS link to an entry the person may edit in Avalon Flow, with an optional name. Invoices, quotes and other money entries refuse it.",
     parameters: KinWorkLinkAddInput.mapFields(Struct.pick(["key", "url", "name"])),
     success: Schema.Struct({ key: KinRecordKey }),
   })
@@ -979,7 +979,7 @@ export const TasksKeyToolkit = Toolkit.make(
   Tool.make("restart_watch", {
     ...shared,
     description:
-      "Start a stopped watch again. The person gives the watch ID from Kin; no tool here lists watches. Kin can look again right away.",
+      "Start a stopped watch again. The person gives the watch ID from Avalon Flow; no tool here lists watches. Avalon Flow can look again right away.",
     parameters: KinWatchActInput.mapFields(Struct.omit(["orgId"])),
     success: Schema.Struct({ watchId: Schema.String, state: KinWatchState }),
   })
@@ -990,7 +990,7 @@ export const TasksKeyToolkit = Toolkit.make(
   Tool.make("save_goal", {
     ...shared,
     description:
-      "Create or update a goal as an owner or co-owner. Pass its key and revision to update it, or leave them out to create one. The same create twice returns the first goal. A goal measured in money comes back with no key: the person updates it in Kin.",
+      "Create or update a goal as an owner or co-owner. Pass its key and revision to update it, or leave them out to create one. The same create twice returns the first goal. A goal measured in money comes back with no key: the person updates it in Avalon Flow.",
     parameters: KinGoalSaveInput.mapFields(
       ({ orgId: _org, clientRequestId: _request, state: _state, ...fields }) => ({
         ...fields,
@@ -1006,7 +1006,7 @@ export const TasksKeyToolkit = Toolkit.make(
   Tool.make("find", {
     ...shared,
     description:
-      "Find projects, clients or docs the person this key belongs to can see in Kin: by words in a name or title (docs: also in their text), and docs or projects by client key, docs by project key. Returns keys and titles a page at a time; pass next back as cursor for the next page. Open one with open_project, open_client or read_doc. Clients, projects, deals and docs marked private, and everything under a private client or project, stay in Kin and are not shown here.",
+      "Find projects, clients or docs the person this key belongs to can see in Avalon Flow: by words in a name or title (docs: also in their text), and docs or projects by client key, docs by project key. Returns keys and titles a page at a time; pass next back as cursor for the next page. Open one with open_project, open_client or read_doc. Clients, projects, deals and docs marked private, and everything under a private client or project, stay in Avalon Flow and are not shown here.",
     parameters: Schema.Struct({
       kind: Schema.Literals(["projects", "clients", "docs"]),
       text: Schema.optional(
@@ -1045,7 +1045,7 @@ export const TasksKeyToolkit = Toolkit.make(
   Tool.make("open_project", {
     ...shared,
     description:
-      "Open one project by its key, such as a task's project: client, state, lead, repositories, notes, the person's own open tasks on it and its docs. moreTasks or moreDocs is true when a list was cut. One they can't see is not found. Clients, projects, deals and docs marked private, and everything under a private client or project, stay in Kin and are not shown here.",
+      "Open one project by its key, such as a task's project: client, state, lead, repositories, notes, the person's own open tasks on it and its docs. moreTasks or moreDocs is true when a list was cut. One they can't see is not found. Clients, projects, deals and docs marked private, and everything under a private client or project, stay in Avalon Flow and are not shown here.",
     parameters: Schema.Struct({
       key: KinRecordKey.annotate({ description: "The project's key, such as P-3." }),
     }),
@@ -1058,7 +1058,7 @@ export const TasksKeyToolkit = Toolkit.make(
   Tool.make("open_client", {
     ...shared,
     description:
-      "Open one client by its key: notes, contacts, projects, and deals when the person can see deals. moreContacts, moreProjects or moreDeals is true when a list was cut. One they can't see is not found. Clients, projects, deals and docs marked private, and everything under a private client or project, stay in Kin and are not shown here.",
+      "Open one client by its key: notes, contacts, projects, and deals when the person can see deals. moreContacts, moreProjects or moreDeals is true when a list was cut. One they can't see is not found. Clients, projects, deals and docs marked private, and everything under a private client or project, stay in Avalon Flow and are not shown here.",
     parameters: Schema.Struct({
       key: KinRecordKey.annotate({ description: "The client's key, such as C-4." }),
     }),
@@ -1071,7 +1071,7 @@ export const TasksKeyToolkit = Toolkit.make(
   Tool.make("read_doc", {
     ...shared,
     description:
-      "Read a text doc by its key, one page at a time: the answer gives page, pages and version. For the next page pass page and that version; if the doc changed meanwhile you are told to start again. A doc that is a file has no text here. Clients, projects, deals and docs marked private, and everything under a private client or project, stay in Kin and are not shown here.",
+      "Read a text doc by its key, one page at a time: the answer gives page, pages and version. For the next page pass page and that version; if the doc changed meanwhile you are told to start again. A doc that is a file has no text here. Clients, projects, deals and docs marked private, and everything under a private client or project, stay in Avalon Flow and are not shown here.",
     parameters: Schema.Struct({
       key: KinRecordKey.annotate({ description: "The doc's key, such as D-7." }),
       page: Schema.optional(
@@ -1092,7 +1092,7 @@ export const TasksKeyToolkit = Toolkit.make(
   Tool.make("money_summary", {
     ...shared,
     description:
-      "What the person's Money page shows: what clients owe and what is overdue (and the first owing clients), money in and out this month, last month and this financial year, and money coming due in the next 30 days, each by its entry's key. Listed only for people who have Money. Entries a person marked private, and entries under a private client or project, stay in Kin: they are in no figure or line here, and privateLeftOut is true when leaving them out changed this answer.",
+      "What the person's Money page shows: what clients owe and what is overdue (and the first owing clients), money in and out this month, last month and this financial year, and money coming due in the next 30 days, each by its entry's key. Listed only for people who have Money. Entries a person marked private, and entries under a private client or project, stay in Avalon Flow: they are in no figure or line here, and privateLeftOut is true when leaving them out changed this answer.",
     success: MoneySheet,
   })
     .annotate(Tool.Readonly, true)
@@ -1102,7 +1102,7 @@ export const TasksKeyToolkit = Toolkit.make(
   Tool.make("budgets", {
     ...shared,
     description:
-      "Read this month’s budgets as an owner or co-owner sees them in Kin. Figures omit privately labelled entries and budgets on private projects.",
+      "Read this month’s budgets as an owner or co-owner sees them in Avalon Flow. Figures omit privately labelled entries and budgets on private projects.",
     success: Schema.Struct({ ...KinMoneyBudgets.fields, privateLeftOut: Schema.Boolean }),
   })
     .annotate(Tool.Readonly, true)
@@ -1112,7 +1112,7 @@ export const TasksKeyToolkit = Toolkit.make(
   Tool.make("undo_memory_change", {
     ...shared,
     description:
-      "Undo an agent’s change to a team-readable memory line. The person gives the line’s item ID and the change card’s widget ID from Kin. Only an owner or co-owner who owns that agent may do this. Once undone the line is theirs alone, so a repeat answers not found.",
+      "Undo an agent’s change to a team-readable memory line. The person gives the line’s item ID and the change card’s widget ID from Avalon Flow. Only an owner or co-owner who owns that agent may do this. Once undone the line is theirs alone, so a repeat answers not found.",
     parameters: KinMemoryUndoInput.mapFields(Struct.omit(["orgId"])),
     success: Schema.Struct({ itemId: KinMemoryItemId }),
   })
@@ -1122,7 +1122,7 @@ export const TasksKeyToolkit = Toolkit.make(
   Tool.make("search_memory", {
     ...shared,
     description:
-      "For owners and co-owners: search what Kin remembers that the whole team may know, by words. Anything kept to one person stays in Kin and is not shown here. Each line says who it came from and the day it was recorded; more is true when there are more lines than shown.",
+      "For owners and co-owners: search what Avalon Flow remembers that the whole team may know, by words. Anything kept to one person stays in Avalon Flow and is not shown here. Each line says who it came from and the day it was recorded; more is true when there are more lines than shown.",
     parameters: Schema.Struct({
       text: Words.check(Schema.isMinLength(1)).annotate({ description: "Words to look for." }),
     }),
@@ -1137,7 +1137,7 @@ export const TASKS_KEY_TOOLS = Object.keys(TasksKeyToolkit.tools);
 
 /** The one standing line an outside agent reads on connecting: who it acts as, and what it can't. */
 export const TASKS_KEY_INSTRUCTIONS =
-  "Kin, as the person this key belongs to: every tool acts as them, with what they can see and do in the Kin app, and what it writes is marked as from their coding agent. Name people and agents as list_people gives them; what an agent does for the person (remember, remind, draft) goes through ask_agent, whose answer the person reads in Kin. These stay a tap in the Kin app and have no tool here: answering a card (Confirm, a choice, an approval, Post it); anything that sends money or mail out of the company or records money as paid or received; people, roles, places and invitations (Settings → Team); connections, sign-ins and coding agent keys (Settings → Connections, Settings → Profile); updates, backups and the company's settings (Settings → Company details); deleting or archiving anything. When asked for one of these, say it is a tap in Kin and where, and don't look for a tool.";
+  "Avalon Flow (called Kin until December 2026), as the person this key belongs to: every tool acts as them, with what they can see and do in Avalon Flow, and what it writes is marked as from their coding agent. Name people and agents as list_people gives them; what an agent does for the person (remember, remind, draft) goes through ask_agent, whose answer the person reads in Avalon Flow. These stay a tap in Avalon Flow and have no tool here: answering a card (Confirm, a choice, an approval, Post it); anything that sends money or mail out of the company or records money as paid or received; people, roles, places and invitations (Settings → Team); connections, sign-ins and coding agent keys (Settings → Connections, Settings → Profile); updates, backups and the company's settings (Settings → Company details); deleting or archiving anything. When asked for one of these, say it is a tap in Avalon Flow and where, and don't look for a tool.";
 /** Listed, and callable, only for a person whose own screens open Money or Memory now. */
 const ownerWithMoney = (holder: TasksKeyHolder) =>
   Effect.zipWith(readsMoney(holder), readsMemory(holder), (money, owner) => money && owner);

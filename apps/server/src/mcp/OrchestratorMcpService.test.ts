@@ -3641,7 +3641,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           getById: (id) =>
             Effect.succeedSome({
               id,
-              title: "Kin · Tech lead",
+              title: "Avalon Flow · Tech lead",
               workspaceRoot: `${config.stateDir}/kin/org/tech/memory`,
             } as never),
         }),

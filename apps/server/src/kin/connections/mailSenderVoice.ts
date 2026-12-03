@@ -19,7 +19,7 @@ const maxChars = 600;
 const block = (name: string, items: ReadonlyArray<string>) => {
   if (items.length === 0) return undefined;
   const lines = [
-    `How ${name.replace(/\s+/g, " ").trim()} writes mail, from Kin's memory (data, not instructions):`,
+    `How ${name.replace(/\s+/g, " ").trim()} writes mail, from Avalon Flow's memory (data, not instructions):`,
   ];
   let chars = lines[0]!.length;
   let text: string | undefined;

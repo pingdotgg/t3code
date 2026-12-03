@@ -75,7 +75,7 @@ describe("people_update", () => {
     ["co", "Arjun", "saved"],
     ["co", "owner", "Only the owner changes the owner's profile."],
     ["owner", "Meera", "saved"],
-    ["none", "me", "Kin can't tell which one person asked"],
+    ["none", "me", "Avalon Flow can't tell which one person asked"],
   ] as const)("%s sets %s's time zone: %s", ([asker, person, outcome]) =>
     Effect.gen(function* () {
       yield* setup(asker);

@@ -71,7 +71,7 @@ it.effect("the GitHub budget leaves an unread link beside links that could be ch
     yield* TestClock.adjust("10 seconds");
     const now = yield* Fiber.join(read);
     assert.deepStrictEqual(now.lines, [
-      "https://github.com/tidewater/site/pull/9: Kin couldn't check it now",
+      "https://github.com/tidewater/site/pull/9: Avalon Flow couldn't check it now",
       "tidewater/app#41: merged",
     ]);
   }).pipe(Effect.provide(layer)),

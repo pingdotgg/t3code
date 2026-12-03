@@ -10,7 +10,7 @@ export const title =
   "Your loose morning check-in, a fact it tells once, and a post that waits until its reader is free";
 
 export const guide =
-  "Your check-in is set “around 9:00”: it may come any time from 8:55 to 9:20, the same minute however often Kin works it out. Each box is where today's check-in stands; each arrow is something that happens: time passes, Kin's host sleeps or wakes, its clock is set forward or back, you move the check-in to 9:10, and a fact about a member's overdue task is held (“I've got it”) or clears. A fact is told once, and again only when it changed. An omitted fact can be offered at the next check-in. Something nobody asked for that comes in your quiet hours, a message passed on to you included, waits for them to end; one for a member waits, on her own clock, through her quiet hours and outside her working hours. The model covers two days, one outage, one clock change and one move. Red boxes are where a rule below breaks.";
+  "Your check-in is set “around 9:00”: it may come any time from 8:55 to 9:20, the same minute however often Avalon Flow works it out. Each box is where today's check-in stands; each arrow is something that happens: time passes, Avalon Flow's host sleeps or wakes, its clock is set forward or back, you move the check-in to 9:10, and a fact about a member's overdue task is held (“I've got it”) or clears. A fact is told once, and again only when it changed. An omitted fact can be offered at the next check-in. Something nobody asked for that comes in your quiet hours, a message passed on to you included, waits for them to end; one for a member waits, on her own clock, through her quiet hours and outside her working hours. The model covers two days, one outage, one clock change and one move. Red boxes are where a rule below breaks.";
 
 /** The chart is drawn on one day without clock changes; the rules are checked on the full bound. */
 export const chartConstants = { Days: "1", MaxJumps: "0" };
@@ -19,10 +19,10 @@ export const rules: Record<string, string> = {
   OncePerDay: "A day's check-in comes at most once, across restarts and clock changes.",
   NeverBeforeWindow: "A check-in never comes before its window opens.",
   InsideWindow:
-    "The minute Kin picks for a check-in is inside its window; one Kin only noticed after the window closed comes at once, never later still.",
+    "The minute Avalon Flow picks for a check-in is inside its window; one Avalon Flow only noticed after the window closed comes at once, never later still.",
   StaysMoved: "A check-in you moved stays where you put it.",
   FiresWhenUp:
-    "If Kin is running at any time in the window, that day's check-in happens, even when the host woke too late for T3's scheduler.",
+    "If Avalon Flow is running at any time in the window, that day's check-in happens, even when the host woke too late for T3's scheduler.",
   FactNeverAbsent:
     "A fact you haven't been told as it stands now, even one someone has in hand, is offered to that day's check-in.",
   HandleKeepsTask: "Holding a fact (“I've got it”) never hides the member's task from them.",
@@ -31,7 +31,7 @@ export const rules: Record<string, string> = {
   HeldDeliveredOnce:
     "A post held through your quiet hours, or left for your next check-in, reaches you exactly once.",
   HeldNeverLost:
-    "A held post is never lost, even when Kin restarts before your quiet hours end or a check-in says nothing.",
+    "A held post is never lost, even when Avalon Flow restarts before your quiet hours end or a check-in says nothing.",
   QuietIsQuiet:
     "Nothing anyone didn't ask for lands in their quiet hours, on their own clock: yours, or a member's half a day ahead.",
   OffHoursWait:
@@ -54,7 +54,7 @@ export const variants = [
   {
     name: "no-catch-up",
     breaks: "FiresWhenUp",
-    what: "Kin no longer catches up a check-in T3's scheduler skipped as late (the code before this change)",
+    what: "Avalon Flow no longer catches up a check-in T3's scheduler skipped as late (the code before this change)",
   },
   {
     name: "late-offset",
@@ -133,7 +133,8 @@ const checkInState = (vars: Vars) => {
   const into = clock % DAY;
   const slot = Number(vars["slot"]);
   if (into > slot + 5) return `${name}Window passed, no check-in`;
-  if (into >= slot) return `${name}Window open${vars["up"] === false ? ", Kin is down" : ""}`;
+  if (into >= slot)
+    return `${name}Window open${vars["up"] === false ? ", Avalon Flow is down" : ""}`;
   return `${name}Before the window`;
 };
 
@@ -146,12 +147,12 @@ export const step = (action: string, from: Vars, to: Vars) => {
         ? "The host's clock jumps 15 minutes forward"
         : "The host's clock jumps 15 minutes back";
     case "GoesDown":
-      return "Kin's host sleeps";
+      return "Avalon Flow's host sleeps";
     case "ComesUp":
-      return "Kin wakes";
+      return "Avalon Flow wakes";
     case "SlotRuns": {
       if (Number(from["clock"]) - Number(from["nextRun"]) > 2)
-        return "Kin finds it more than 10 minutes late and skips it";
+        return "Avalon Flow finds it more than 10 minutes late and skips it";
       const fact = from["fact"];
       return fact === "open"
         ? "The slot comes up, the fact open"
@@ -160,7 +161,7 @@ export const step = (action: string, from: Vars, to: Vars) => {
           : "The slot comes up, nothing open";
     }
     case "CatchUp":
-      return "Kin notices today's check-in never ran and sends it now";
+      return "Avalon Flow notices today's check-in never ran and sends it now";
     case "AgentWakes": {
       const day = [0, 1].find((d) => ofDay(from["woke"], d) !== ofDay(to["woke"], d));
       const result = day === undefined ? undefined : ofDay(to["told"], day);
@@ -171,7 +172,7 @@ export const step = (action: string, from: Vars, to: Vars) => {
     case "OwnerMoves":
       return "You move it to around 9:10";
     case "SeedFollows":
-      return "Kin follows your time zone";
+      return "Avalon Flow follows your time zone";
     case "FactHeld":
       return "Someone says “I've got it” about the fact";
     case "FactClears":

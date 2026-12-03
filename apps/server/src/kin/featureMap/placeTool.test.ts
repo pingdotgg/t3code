@@ -50,7 +50,7 @@ describe("kin_place", () => {
     [
       "turn on github reviews",
       "github-review-settings",
-      "Settings › Connections › GitHub › Repos Kin watches",
+      "Settings › Connections › GitHub › Repos Avalon Flow watches",
     ],
     ["remove a section", "sections-settings", "Settings › Sections"],
     ["rename a section", "sections-settings", "Settings › Sections"],
@@ -90,7 +90,7 @@ describe("kin_place", () => {
     const { matches, note } = findPlaces(about, "owner");
     const first = matches[0];
     expect(note).toBe(
-      "Candidates from Kin's map. Use one only when its name is what the person asked for. If none is, say you don't know where that is in Kin and do not name these.",
+      "Candidates from Avalon Flow's map. Use one only when its name is what the person asked for. If none is, say you don't know where that is in Avalon Flow and do not name these.",
     );
     expect(first).toMatchObject({ id, say, reach: "yes" });
     expect(first?.phone).toBe(say.startsWith("Settings") ? settingsGear : undefined);
@@ -153,12 +153,12 @@ describe("kin_place", () => {
 
   const noPlace = {
     matches: [],
-    note: "Kin's map has no place for that. A Confirm card has its own Cancel; a card that asks someone has its own Dismiss. For anything else, say you don't know where it is in Kin; don't guess a path.",
+    note: "Avalon Flow's map has no place for that. A Confirm card has its own Cancel; a card that asks someone has its own Dismiss. For anything else, say you don't know where it is in Avalon Flow; don't guess a path.",
   };
 
   const cardButton = {
     matches: [],
-    note: "Kin's map has no place for that. If it is a button on a card, that card's own buttons do it. Don't guess a path.",
+    note: "Avalon Flow's map has no place for that. If it is a button on a card, that card's own buttons do it. Don't guess a path.",
   };
 
   describe.each(["owner", "member"] as const)("as %s", (role) => {

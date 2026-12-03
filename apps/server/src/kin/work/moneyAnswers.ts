@@ -517,7 +517,7 @@ export const cashAnswer = (cash: CashPosition) => {
   if (!cash.known && cash.alertAccounts.length === 0)
     return {
       known: false as const,
-      note: "Kin has no balance of record: no bank statement the owner confirmed gives one, so the cash balance is unknown. The owner can send one in this chat and confirm it on its card.",
+      note: "Avalon Flow has no balance of record: no bank statement the owner confirmed gives one, so the cash balance is unknown. The owner can send one in this chat and confirm it on its card.",
       ...notOfRecord,
       ...fromAlerts,
     };
@@ -568,10 +568,10 @@ export const cashAnswer = (cash: CashPosition) => {
             ? { totalOfTheseAccounts: formatMinor(figures.balance.minor, currency) }
             : named?.withheld !== undefined
               ? {
-                  totalWithheld: `Kin can't tell whether the bank alert of ${named.unsure.join(" or ")} is of an account a statement already gives, so ${currency} has no total. A statement with that account's last four digits would tell.`,
+                  totalWithheld: `Avalon Flow can't tell whether the bank alert of ${named.unsure.join(" or ")} is of an account a statement already gives, so ${currency} has no total. A statement with that account's last four digits would tell.`,
                 }
               : {
-                  totalWithheld: `Kin can't tell apart balances that may be one account's, so ${currency} has no total. A statement that opens on another's closing balance links them.`,
+                  totalWithheld: `Avalon Flow can't tell apart balances that may be one account's, so ${currency} has no total. A statement that opens on another's closing balance links them.`,
                 }),
           ...(legacy === undefined
             ? {
@@ -600,7 +600,7 @@ export const cashAnswer = (cash: CashPosition) => {
         };
       }),
     basis:
-      "closingBalance is the bank's own figure on that day, from a statement the owner confirmed; a bankAlert after it is that account's balance instead, and totalOfTheseAccounts adds each account's newest, with accounts known only from alerts. A read not confirmed, undone, or whose totals don't check out is never a balance. Kin's payments and expenses carry no account, so recordedSince is per currency, after the oldest of those balances' days, and estimate, given only when that balance is a statement's over a week old with no alert since, adds them up under the assumption it states. These are the accounts Kin has statements or alerts for, not necessarily all the company's.",
+      "closingBalance is the bank's own figure on that day, from a statement the owner confirmed; a bankAlert after it is that account's balance instead, and totalOfTheseAccounts adds each account's newest, with accounts known only from alerts. A read not confirmed, undone, or whose totals don't check out is never a balance. Avalon Flow's payments and expenses carry no account, so recordedSince is per currency, after the oldest of those balances' days, and estimate, given only when that balance is a statement's over a week old with no alert since, adds them up under the assumption it states. These are the accounts Avalon Flow has statements or alerts for, not necessarily all the company's.",
   };
 };
 
@@ -1324,7 +1324,7 @@ export const outlookAnswer = (view: Outlook) => ({
   ...(view.incomplete.length === 0
     ? {}
     : {
-        incomplete: `Expected out is short: ${view.incomplete.join(", ")} repeat${view.incomplete.length === 1 ? "s" : ""} more often than Kin projects ahead (${REPEATS_PER_ENTRY} dates each), so later dates aren't counted.`,
+        incomplete: `Expected out is short: ${view.incomplete.join(", ")} repeat${view.incomplete.length === 1 ? "s" : ""} more often than Avalon Flow projects ahead (${REPEATS_PER_ENTRY} dates each), so later dates aren't counted.`,
       }),
   ...(view.datesWithoutAmount.length === 0
     ? {}
@@ -1357,10 +1357,10 @@ export const outlookAnswer = (view: Outlook) => ({
           why:
             one.balance === null
               ? one.withheld
-                ? "Kin can't tell this currency's accounts apart, so it has no total cash to divide."
+                ? "Avalon Flow can't tell this currency's accounts apart, so it has no total cash to divide."
                 : "No confirmed bank statement gives a balance in this currency."
               : !one.enoughHistory
-                ? `Kin's records in ${one.currency} start ${one.historySince ?? "nowhere"}: not three complete months from ${one.months[0]!.month}-01 yet.`
+                ? `Avalon Flow's records in ${one.currency} start ${one.historySince ?? "nowhere"}: not three complete months from ${one.months[0]!.month}-01 yet.`
                 : "These months brought in at least what went out, so cash isn't running down.",
         }
       : {
@@ -1368,5 +1368,5 @@ export const outlookAnswer = (view: Outlook) => ({
         }),
   })),
   basis:
-    "Expected in is issued invoices' unpaid balances by due date; overdue ones are listed, never counted. Expected out is open amounts we owe by due date, past-due ones counted, what partners are owed back for expenses they paid, and the next dates of entries set to repeat. Paid personally, not yet said: imported expenses an address paid that nobody has said are owed, counted as the company's own until an owner says. Runway is cash divided by the average monthly net of the last three complete months, from payments and paid expenses recorded in Kin; a partner's expense counts on the day it was paid back, never before; TDS is never cash.",
+    "Expected in is issued invoices' unpaid balances by due date; overdue ones are listed, never counted. Expected out is open amounts we owe by due date, past-due ones counted, what partners are owed back for expenses they paid, and the next dates of entries set to repeat. Paid personally, not yet said: imported expenses an address paid that nobody has said are owed, counted as the company's own until an owner says. Runway is cash divided by the average monthly net of the last three complete months, from payments and paid expenses recorded in Avalon Flow; a partner's expense counts on the day it was paid back, never before; TDS is never cash.",
 });

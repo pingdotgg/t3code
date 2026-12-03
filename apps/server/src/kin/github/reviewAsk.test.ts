@@ -441,7 +441,7 @@ it.effect(
         arjun: yield* directOf("arjun"),
       };
       const titles = github.world.items.map((item) => item.title);
-      const cutNote = ` ${BUSY} has more than 100 open pull requests and Kin read only the newest 100: for another, ask by number.`;
+      const cutNote = ` ${BUSY} has more than 100 open pull requests and Avalon Flow read only the newest 100: for another, ask by number.`;
       const fail = (path: string) => () => {
         github.world.failing = [path];
       };
@@ -1022,7 +1022,7 @@ it.effect(
       assert.isTrue(done.ok, JSON.stringify(done.value));
       assert.strictEqual(
         done.value.next,
-        `Posted on the PR. Tell the person who asked, in one or two sentences, what it found, with the link. Kin added this line to the review: "${checks}" Say it as written; you ran no tests.`,
+        `Posted on the PR. Tell the person who asked, in one or two sentences, what it found, with the link. Avalon Flow added this line to the review: "${checks}" Say it as written; you ran no tests.`,
       );
       assert.strictEqual(
         (yield* post(APP, posted)).value.message,
@@ -1525,7 +1525,7 @@ it.effect(
       assert.isTrue(done.ok, JSON.stringify(done.value));
       assert.strictEqual(
         done.value.next,
-        "Posted on the PR as a comment. Kin tells the owner itself if it blocks; write nothing more.",
+        "Posted on the PR as a comment. Avalon Flow tells the owner itself if it blocks; write nothing more.",
       );
       yield* end("completed");
       assert.deepStrictEqual(
@@ -1690,7 +1690,7 @@ it.effect(
       const refusedRefs = told.slice(2).map(([ref]) => ref);
       assert.include(
         String(answer.next),
-        ` GitHub refused Kin's requests for now, so ${refusedRefs.join(", ")} weren't queued; GitHub takes requests again in about 10 minutes`,
+        ` GitHub refused Avalon Flow's requests for now, so ${refusedRefs.join(", ")} weren't queued; GitHub takes requests again in about 10 minutes`,
       );
     }).pipe(Effect.provide(layer));
   },
@@ -2397,7 +2397,7 @@ const TRIAGE_DENIED =
   "This turn can only read this repo's code with kin_github_read and post its one comment on this issue with kin_github_comment. Nothing else ran.";
 const TRIAGE_NEXT = "Posted on the issue. Nothing you write now goes anywhere.";
 const TRIAGE_INSIDE_NEXT =
-  "Posted on the issue. Kin tells the owner itself when you set owner: end with kin_skip.";
+  "Posted on the issue. Avalon Flow tells the owner itself when you set owner: end with kin_skip.";
 
 const tidewater = Effect.fn("test.tidewater")(function* (github: FakeGitHub, appOn: boolean) {
   github.addRepo({
@@ -2679,13 +2679,13 @@ it.effect(
       const ref = `${TRIAGE_REPO}#${unknown.number}`;
       assert.strictEqual(
         (yield* postTriage("Digest arrives early.")).value.message,
-        `GitHub didn't say whether it took the comment on ${ref}, so Kin won't send it again. It may be on the issue.`,
+        `GitHub didn't say whether it took the comment on ${ref}, so Avalon Flow won't send it again. It may be on the issue.`,
       );
       assert.deepStrictEqual(yield* handled(unknown.key), [{ outcome: "woke", url: POSTING }]);
       github.world.failing = [];
       assert.strictEqual(
         (yield* postTriage("Digest arrives early.")).value.message,
-        `A comment on ${ref} was sent and GitHub never said whether it took it, so Kin sends no other. Nothing was posted.`,
+        `A comment on ${ref} was sent and GitHub never said whether it took it, so Avalon Flow sends no other. Nothing was posted.`,
       );
     }).pipe(Effect.provide(layer));
   },

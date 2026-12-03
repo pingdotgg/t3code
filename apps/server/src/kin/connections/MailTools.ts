@@ -221,7 +221,7 @@ const attachments = {
   items: { type: "string" },
   maxItems: 5,
   description:
-    "Kin's own files to attach, by key: an invoice, quote, receipt or credit note entry (its latest PDF) or a doc key.",
+    "Avalon Flow's own files to attach, by key: an invoice, quote, receipt or credit note entry (its latest PDF) or a doc key.",
 };
 const listed = (
   annotations: typeof read,
@@ -238,7 +238,7 @@ const attachmentTools = listed(write, [
     name: MAIL_TOOL.saveAttachment,
     title: "Save a mail attachment to Docs",
     description:
-      "Copy one attachment from this mailbox into Docs, only when someone asks to save or keep the file. Kin never reads the file's text, so saving won't show what it says. Use messageId and attachmentId from mail_read_thread on this mailbox; returns the Doc's key and title, also when it was already saved.",
+      "Copy one attachment from this mailbox into Docs, only when someone asks to save or keep the file. Avalon Flow never reads the file's text, so saving won't show what it says. Use messageId and attachmentId from mail_read_thread on this mailbox; returns the Doc's key and title, also when it was already saved.",
     inputSchema: {
       type: "object",
       properties: { messageId: { type: "string" }, attachmentId: { type: "string" } },
@@ -379,7 +379,7 @@ const sendTools = (vendor: MailVendor) => {
     {
       name: MAIL_TOOL.deleteEvent,
       title: "Delete a calendar event",
-      description: `Propose deleting one event from this account's ${words.calendar}. Nothing is deleted until the calendar's owner taps Confirm on a card showing it. For a repeating event, give the id of one occurrence; Kin can't delete a whole series.`,
+      description: `Propose deleting one event from this account's ${words.calendar}. Nothing is deleted until the calendar's owner taps Confirm on a card showing it. For a repeating event, give the id of one occurrence; Avalon Flow can't delete a whole series.`,
       inputSchema: {
         type: "object",
         properties: {

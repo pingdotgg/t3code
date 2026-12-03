@@ -1552,7 +1552,7 @@ it.effect(
         assert.deepStrictEqual(yield* sideways, {
           to: "Dev Kulkarni",
           sent: true,
-          note: "Dev Kulkarni hasn't signed in to Kin yet: it waits in their chat with you and reaches them when they do. Nobody was alerted.",
+          note: "Dev Kulkarni hasn't signed in to Avalon Flow yet: it waits in their chat with you and reaches them when they do. Nobody was alerted.",
         });
         assert.deepStrictEqual(
           (yield* passedOn((yield* chatOf("dev"))!)).map(({ body }) => body),
@@ -1593,7 +1593,7 @@ it.effect(
         assert.deepStrictEqual(yield* handoff.relay(scopeFor(chief), atCheckIn, postTo), {
           to: me,
           sent: true,
-          note: `Left for ${me}'s next check-in with you (Afternoon check-in, Tue 17 Nov, 15:30 on the company's clock), which Kin gives it to tell once; if none tells it by the day after, it is sent as a message. Tell Zoya Sheikh ${me} hears it then.`,
+          note: `Left for ${me}'s next check-in with you (Afternoon check-in, Tue 17 Nov, 15:30 on the company's clock), which Avalon Flow gives it to tell once; if none tells it by the day after, it is sent as a message. Tell Zoya Sheikh ${me} hears it then.`,
         });
         assert.deepStrictEqual(
           yield* sql`SELECT chat_id AS "chatId", person_id AS "personId", body FROM kin_held_posts
@@ -1840,7 +1840,7 @@ it.effect(
         const passed = {
           to: "Tech lead",
           passed: true,
-          note: "Kin has posted a line in this chat telling Meera it went to Tech lead, who answers them in their chat with it, so don't say that again. If you have nothing to add, end with kin_skip.",
+          note: "Avalon Flow has posted a line in this chat telling Meera it went to Tech lead, who answers them in their chat with it, so don't say that again. If you have nothing to add, end with kin_skip.",
         };
         assert.deepStrictEqual(yield* mate.pass("Tech lead"), passed);
         // A retry, by domain too, is the same hand-off; another agent for it is refused.
@@ -2303,7 +2303,7 @@ it.effect(
         assert.deepStrictEqual(yield* mate.pass("Tech lead"), {
           to: "Tech lead",
           passed: true,
-          note: `${me} let Meera message Tech lead on Thu 1 Jan 12:00 am, and this request was put in Meera's chat with Tech lead for Tech lead to answer. Kin has posted a line in this chat telling Meera it went to Tech lead, who answers them in their chat with it, so don't say that again. If you have nothing to add, end with kin_skip.`,
+          note: `${me} let Meera message Tech lead on Thu 1 Jan 12:00 am, and this request was put in Meera's chat with Tech lead for Tech lead to answer. Avalon Flow has posted a line in this chat telling Meera it went to Tech lead, who answers them in their chat with it, so don't say that again. If you have nothing to add, end with kin_skip.`,
         });
 
         // Not this time, on another such card: she is told, and a retry says so.
@@ -2318,7 +2318,7 @@ it.effect(
         });
         assert.deepStrictEqual(yield* mate.pass("Ops", "meera-second"), {
           passed: false,
-          note: `${me} said not this time on Thu 1 Jan 12:00 am to this request of Meera's for Ops, so nothing was passed on. Kin posted that answer in this chat. Tell Meera it was declined; Meera may message Ops now, so they can ask it directly.`,
+          note: `${me} said not this time on Thu 1 Jan 12:00 am to this request of Meera's for Ops, so nothing was passed on. Avalon Flow posted that answer in this chat. Tell Meera it was declined; Meera may message Ops now, so they can ask it directly.`,
         });
 
         // A teammate removed before the tap: nothing changes.
@@ -2402,7 +2402,7 @@ it.effect.each([
         passed: false,
         note:
           how === "declined, then cleared"
-            ? `The card about this request of Meera's for Tech lead ${said}, so nothing was passed on. Kin posted that answer in this chat. Tell Meera it was declined; ${directly}`
+            ? `The card about this request of Meera's for Tech lead ${said}, so nothing was passed on. Avalon Flow posted that answer in this chat. Tell Meera it was declined; ${directly}`
             : `The card asking ${me} about this request of Meera's for Tech lead ${said}, so nothing was passed on. Tell Meera so; ${directly}`,
       });
       assert.lengthOf(yield* ownerCard(ctx), how === "expired" ? 1 : 0);

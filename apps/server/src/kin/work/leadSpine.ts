@@ -42,7 +42,7 @@ const From = Schema.NullOr(
   }),
 ).annotate({
   description:
-    "The doc and section id (doc_read's outline) it came from; Kin flags the task when that section changes, and giving it again re-anchors it. null clears.",
+    "The doc and section id (doc_read's outline) it came from; Avalon Flow flags the task when that section changes, and giving it again re-anchors it. null clears.",
 });
 /** A new row's `from`: a plan's doc section, or where a promise was made. */
 export const CreateFrom = Schema.Union([

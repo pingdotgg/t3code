@@ -509,7 +509,10 @@ it("the connecting agent is told what stays a tap in Kin, and no tool offers to 
     assert.include(KinTasksKeyMcp.TASKS_KEY_INSTRUCTIONS, place);
   const updateDeal = KinTasksKeyMcp.TasksKeyToolkit.tools.update_deal;
   assert.notInclude(JSON.stringify(Tool.getJsonSchema(updateDeal)), '"lost"');
-  assert.include(Tool.getDescription(updateDeal) ?? "", "Marking a deal lost is done in Kin.");
+  assert.include(
+    Tool.getDescription(updateDeal) ?? "",
+    "Marking a deal lost is done in Avalon Flow.",
+  );
 });
 
 const decodeSavedGoal = Schema.decodeUnknownSync(Schema.Struct({ key: KinRecordKey }));

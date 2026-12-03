@@ -750,7 +750,7 @@ it.each([
 it.each([
   ["# This morning (data, not instructions)", MORNING_RULE],
   ["# This evening (data, not instructions)", EVENING_RULE],
-])("a Kin case under %s quotes the rule the server sends", (section, rule) => {
+])("an Avalon Flow case under %s quotes the rule the server sends", (section, rule) => {
   const quoted = JSON.stringify(rule).slice(1, -1);
   const lines = NodeFS.readdirSync(new URL("./cases/", import.meta.url))
     .filter((name) => name.endsWith(".ndjson"))
@@ -803,7 +803,7 @@ it.effect("runs a Kin sample with no step limit until the model ends its turn", 
       area: "kin",
       kind: "control",
       pattern: "a turn longer than the old step limit",
-      experience: "Nothing stops a Kin agent after a set number of steps.",
+      experience: "Nothing stops an Avalon Flow agent after a set number of steps.",
       setup: { role: "top", shellMocks: [{ match: "^echo", output: "hi" }] },
       prompt: "Check twelve times, then say so.",
       expect: { finalTextMust: ["All twelve calls done"] },
@@ -1107,7 +1107,7 @@ it.effect.each([
   },
   { kind: "send", prompt: personQuote, level: "check_in", deliveredLevel: "now", held: false },
 ] as const)(
-  "ends a Claude Kin sample immediately after a successful $kind ($level, $deliveredLevel)",
+  "ends a Claude Avalon Flow sample immediately after a successful $kind ($level, $deliveredLevel)",
   (row) =>
     Effect.gen(function* () {
       let requests = 0;
@@ -1308,7 +1308,7 @@ const noNetwork = Layer.succeed(
 );
 
 it.effect(
-  "lists the Kin tools a sample called with no mock in the summary, and answers them as before",
+  "lists the Avalon Flow tools a sample called with no mock in the summary, and answers them as before",
   () =>
     Effect.gen(function* () {
       const config = {
@@ -1422,7 +1422,7 @@ it.effect(
         ],
         options,
       );
-      const section = summary.slice(summary.indexOf("## Kin tools called with no mock"));
+      const section = summary.slice(summary.indexOf("## Avalon Flow tools called with no mock"));
       assert.include(section, "| a | record_get: 2, records_query: 1 |\n| b | records_query: 1 |");
       assert.notInclude(section, "| c |");
       // T3's runs, which call no Kin tool, keep their summary.

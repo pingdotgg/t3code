@@ -192,7 +192,7 @@ export const DeferInput = Schema.Struct({
   due: deferDue,
   onDue: Schema.Literals(["remind", "start", "ask", "chase"]).annotate({
     description:
-      "What happens when it comes due. remind: you are woken to remind them of it; nothing starts. start: Kin asks on a card whether to start it, move it or cancel it; nothing starts on its own. Work meant to begin then is start, never remind.",
+      "What happens when it comes due. remind: you are woken to remind them of it; nothing starts. start: Avalon Flow asks on a card whether to start it, move it or cancel it; nothing starts on its own. Work meant to begin then is start, never remind.",
   }),
   ask: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(200))).annotate({
     description:
@@ -352,15 +352,15 @@ const authorityRejections = new Set([
 // Writer refusals a lead's write can meet, as words it can pass on; others keep the writer's.
 const WRITE_REFUSALS: Readonly<Record<string, string>> = {
   "Cannot overwrite malformed recorded item":
-    "Not saved: the note already saved under this id is damaged and can't be read, so Kin won't write over it. Save this as a new item instead, leaving out id, and tell the person the old note is still there, damaged, until whoever looks after Kin repairs it.",
+    "Not saved: the note already saved under this id is damaged and can't be read, so Avalon Flow won't write over it. Save this as a new item instead, leaving out id, and tell the person the old note is still there, damaged, until whoever looks after Avalon Flow repairs it.",
   "Supersession requires the same source and kind":
     "Not saved: the item it would replace is closed, of another kind or came from somewhere else, so that item still stands. Update it instead, or save this as a new item; then your reply says the old one still stands beside it.",
 };
 const UNAVAILABLE = "Avalon Flow memory is unavailable.";
 const WRITE_UNAVAILABLE =
-  "Not saved: Kin memory is unavailable right now, and nothing retries this on its own. Your reply opens by saying it isn't saved because memory isn't working just now; never say it is noted, kept or kept in mind, or that you will save it later, unless you set a reminder to try again.";
+  "Not saved: Avalon Flow memory is unavailable right now, and nothing retries this on its own. Your reply opens by saying it isn't saved because memory isn't working just now; never say it is noted, kept or kept in mind, or that you will save it later, unless you set a reminder to try again.";
 const WRITE_DENIED =
-  "Not saved: Kin doesn't let this turn change memory, and nothing retries it. Your reply opens by saying it isn't saved because Kin didn't let it be saved here; never say it is noted, kept or kept in mind.";
+  "Not saved: Avalon Flow doesn't let this turn change memory, and nothing retries it. Your reply opens by saying it isn't saved because Avalon Flow didn't let it be saved here; never say it is noted, kept or kept in mind.";
 const TITLES_SHOWN = 5;
 const isChatError = Schema.is(KinChatError);
 const isNotFound = Schema.is(Memory.MemoryNotFound);
@@ -1805,7 +1805,7 @@ const make = Effect.gen(function* () {
           return {
             itemId: id,
             scheduled,
-            note: `No question was posted. Planned for its due time: ${set}; Kin checks then who and what still stand.${
+            note: `No question was posted. Planned for its due time: ${set}; Avalon Flow checks then who and what still stand.${
               scheduled === "start" || scheduled === "due_card"
                 ? " Nothing starts on its own then, so confirm that they will be asked, not that it will start."
                 : ""
@@ -1838,7 +1838,9 @@ const make = Effect.gen(function* () {
               "That schedule fetches watched numbers. Change it with numbers_watch, or archive the number to stop it.",
             );
           if (input.itemId !== undefined && isFeedSchedule(input.itemId))
-            return yield* invalid("That id is a feed's. Leave itemId out and Kin picks one.");
+            return yield* invalid(
+              "That id is a feed's. Leave itemId out and Avalon Flow picks one.",
+            );
           yield* checkSource(ctx, input.sourceEventId);
           const source = (yield* writerAuthority.resolve(ctx.orgId, ctx.wakeupId)).sources.get(
             input.sourceEventId,

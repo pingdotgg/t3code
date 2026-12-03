@@ -1,49 +1,49 @@
 {
-  "mcpToolListJsonBytes": 69632,
-  "kinToolListJsonBytes": 3103,
+  "mcpToolListJsonBytes": 69656,
+  "kinToolListJsonBytes": 3127,
   "kinInstructionsBytes": {
-    "owner": 33376,
-    "confined": 33324
+    "owner": 33925,
+    "confined": 33865
   },
-  "kinSharedInstructionsHash": "3d1a882d0a792ff86e93240857bff3f69253677890246643d0dbe57d886c083a",
+  "kinSharedInstructionsHash": "cd59dce2b65d61e9501b3feed280e61eea6df53beda4de5a652fb60fb2fe8502",
   "kinLeadToolListJsonBytes": {
-    "engineering": 146195,
-    "engineeringBesideFinanceAndSales": 126257,
-    "finance": 125373,
-    "shared": 71954,
-    "social": 128102,
-    "socialBesideFinanceAndSales": 108164,
-    "support": 125373
+    "engineering": 146811,
+    "engineeringBesideFinanceAndSales": 126625,
+    "finance": 126001,
+    "shared": 72244,
+    "social": 128762,
+    "socialBesideFinanceAndSales": 108576,
+    "support": 126001
   },
   "kinLeadOwnerNativeTools": ["Bash", "Read", "Edit", "Write", "WebSearch"],
-  "kinLeadAlwaysLoadedToolBytes": 28323,
+  "kinLeadAlwaysLoadedToolBytes": 28395,
   "kinLeadToolBytes": {
     "agent_update": {
       "desc": 91,
       "schema": 132
     },
     "away_set": {
-      "desc": 359,
+      "desc": 367,
       "schema": 179
     },
     "bill_cut": {
-      "desc": 263,
+      "desc": 271,
       "schema": 623
     },
     "bill_read": {
-      "desc": 237,
+      "desc": 245,
       "schema": 1166
     },
     "bill_recut": {
-      "desc": 201,
+      "desc": 209,
       "schema": 587
     },
     "bill_set": {
-      "desc": 628,
+      "desc": 636,
       "schema": 1074
     },
     "bills_add": {
-      "desc": 487,
+      "desc": 495,
       "schema": 146
     },
     "bills_list": {
@@ -59,12 +59,12 @@
       "schema": 75
     },
     "company_profile": {
-      "desc": 840,
+      "desc": 856,
       "schema": 809
     },
     "company_sections": {
-      "desc": 413,
-      "schema": 591
+      "desc": 429,
+      "schema": 607
     },
     "dates_query": {
       "desc": 311,
@@ -75,11 +75,11 @@
       "schema": 46
     },
     "doc_create": {
-      "desc": 1089,
+      "desc": 1097,
       "schema": 1541
     },
     "doc_edit": {
-      "desc": 762,
+      "desc": 770,
       "schema": 1005
     },
     "doc_history": {
@@ -103,7 +103,7 @@
       "schema": 395
     },
     "doc_rewrite": {
-      "desc": 308,
+      "desc": 316,
       "schema": 467
     },
     "docs_search": {
@@ -127,15 +127,15 @@
       "schema": 330
     },
     "kin_chat_read": {
-      "desc": 222,
+      "desc": 230,
       "schema": 211
     },
     "kin_computer": {
-      "desc": 290,
+      "desc": 298,
       "schema": 46
     },
     "kin_connection_call": {
-      "desc": 1040,
+      "desc": 1058,
       "schema": 178
     },
     "kin_connection_note": {
@@ -147,19 +147,19 @@
       "schema": 83
     },
     "kin_connection_tools": {
-      "desc": 974,
+      "desc": 982,
       "schema": 88
     },
     "kin_defer": {
       "desc": 640,
-      "schema": 843
+      "schema": 851
     },
     "kin_document": {
-      "desc": 1189,
+      "desc": 1205,
       "schema": 1194
     },
     "kin_github_comment": {
-      "desc": 348,
+      "desc": 356,
       "schema": 269
     },
     "kin_github_diff": {
@@ -171,7 +171,7 @@
       "schema": 109
     },
     "kin_github_read": {
-      "desc": 663,
+      "desc": 679,
       "schema": 596
     },
     "kin_github_review": {
@@ -179,19 +179,19 @@
       "schema": 451
     },
     "kin_github_review_ask": {
-      "desc": 738,
+      "desc": 770,
       "schema": 134
     },
     "kin_github_watch": {
-      "desc": 336,
+      "desc": 344,
       "schema": 142
     },
     "kin_hand_off": {
-      "desc": 1451,
+      "desc": 1459,
       "schema": 294
     },
     "kin_issue": {
-      "desc": 1227,
+      "desc": 1243,
       "schema": 405
     },
     "kin_journal": {
@@ -203,11 +203,11 @@
       "schema": 46
     },
     "kin_picture": {
-      "desc": 3458,
+      "desc": 3482,
       "schema": 344
     },
     "kin_place": {
-      "desc": 195,
+      "desc": 211,
       "schema": 79
     },
     "kin_react": {
@@ -215,23 +215,23 @@
       "schema": 221
     },
     "kin_receipt": {
-      "desc": 1075,
+      "desc": 1099,
       "schema": 817
     },
     "kin_recipe_undo": {
-      "desc": 215,
+      "desc": 223,
       "schema": 81
     },
     "kin_recipes": {
-      "desc": 396,
-      "schema": 199
+      "desc": 403,
+      "schema": 206
     },
     "kin_relay": {
-      "desc": 875,
-      "schema": 291
+      "desc": 883,
+      "schema": 299
     },
     "kin_schedule": {
-      "desc": 745,
+      "desc": 753,
       "schema": 907
     },
     "kin_send": {
@@ -243,20 +243,20 @@
       "schema": 57
     },
     "kin_take_private": {
-      "desc": 313,
+      "desc": 321,
       "schema": 58
     },
     "kin_visual": {
-      "desc": 2421,
+      "desc": 2429,
       "schema": 138
     },
     "kin_widget_upsert": {
-      "desc": 250,
+      "desc": 266,
       "schema": 1281
     },
     "list_define": {
       "desc": 642,
-      "schema": 2174
+      "schema": 2190
     },
     "mail_rule": {
       "desc": 446,
@@ -287,19 +287,19 @@
       "schema": 117
     },
     "money_in_check": {
-      "desc": 734,
-      "schema": 280
+      "desc": 774,
+      "schema": 288
     },
     "money_propose": {
-      "desc": 753,
+      "desc": 769,
       "schema": 292
     },
     "money_query": {
-      "desc": 938,
-      "schema": 571
+      "desc": 970,
+      "schema": 579
     },
     "money_summary": {
-      "desc": 416,
+      "desc": 432,
       "schema": 46
     },
     "number_record": {
@@ -311,15 +311,15 @@
       "schema": 133
     },
     "numbers_watch": {
-      "desc": 382,
-      "schema": 1059
+      "desc": 398,
+      "schema": 1067
     },
     "payment_record": {
-      "desc": 1252,
+      "desc": 1268,
       "schema": 858
     },
     "people_read": {
-      "desc": 270,
+      "desc": 278,
       "schema": 46
     },
     "people_update": {
@@ -327,7 +327,7 @@
       "schema": 543
     },
     "pipeline_read": {
-      "desc": 715,
+      "desc": 723,
       "schema": 113
     },
     "project_note": {
@@ -335,19 +335,19 @@
       "schema": 135
     },
     "pulse_handle": {
-      "desc": 847,
+      "desc": 855,
       "schema": 1014
     },
     "pulse_nudge": {
-      "desc": 283,
+      "desc": 291,
       "schema": 151
     },
     "pulse_read": {
-      "desc": 275,
+      "desc": 283,
       "schema": 529
     },
     "record_assign": {
-      "desc": 542,
+      "desc": 550,
       "schema": 943
     },
     "record_comment": {
@@ -355,11 +355,11 @@
       "schema": 208
     },
     "record_create": {
-      "desc": 2845,
-      "schema": 4400
+      "desc": 2853,
+      "schema": 4416
     },
     "record_get": {
-      "desc": 992,
+      "desc": 1000,
       "schema": 183
     },
     "record_hand_back": {
@@ -379,7 +379,7 @@
       "schema": 1501
     },
     "social_draft": {
-      "desc": 430,
+      "desc": 446,
       "schema": 218
     },
     "social_lookup": {
@@ -387,11 +387,11 @@
       "schema": 85
     },
     "social_pack": {
-      "desc": 325,
+      "desc": 333,
       "schema": 271
     },
     "social_read": {
-      "desc": 452,
+      "desc": 460,
       "schema": 111
     },
     "social_week": {
@@ -399,19 +399,19 @@
       "schema": 105
     },
     "statement_read": {
-      "desc": 1365,
-      "schema": 1956
+      "desc": 1389,
+      "schema": 1980
     },
     "statement_rows": {
-      "desc": 659,
+      "desc": 667,
       "schema": 444
     },
     "team_open": {
-      "desc": 439,
+      "desc": 447,
       "schema": 319
     },
     "team_say": {
-      "desc": 520,
+      "desc": 528,
       "schema": 1053
     },
     "touch_log": {
@@ -419,18 +419,18 @@
       "schema": 581
     },
     "web_page": {
-      "desc": 494,
+      "desc": 510,
       "schema": 75
     }
   },
   "kinLeadPromptBytes": {
-    "ownerReply": 1588,
-    "setUp": 3175,
+    "ownerReply": 1596,
+    "setUp": 3199,
     "checkIn": 3168,
     "pulse": 3208,
     "scheduled": 3456,
-    "reminder": 3627,
-    "groupReply": 3100,
-    "teamRoom": 2745
+    "reminder": 3635,
+    "groupReply": 3108,
+    "teamRoom": 2761
   }
 }

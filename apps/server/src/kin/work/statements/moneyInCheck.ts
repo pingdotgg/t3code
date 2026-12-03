@@ -47,7 +47,7 @@ export const MoneyInCheckInput = Schema.Struct({
     description: "One bank account, by its last four digits.",
   }),
   client: Schema.optional(Schema.String.check(Schema.isMaxLength(80))).annotate({
-    description: "One client's Kin key, such as C-3.",
+    description: "One client's Avalon Flow key, such as C-3.",
   }),
 });
 type Input = typeof MoneyInCheckInput.Type;

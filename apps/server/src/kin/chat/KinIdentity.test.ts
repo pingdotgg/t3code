@@ -576,7 +576,7 @@ describe("KinIdentity", () => {
   it.effect("loads bootstrap defaults and configured names without personal data", () =>
     Effect.gen(function* () {
       for (const [env, expected] of [
-        [{}, { orgName: "Kin", ownerHandle: "owner", ownerDisplayName: "Owner" }],
+        [{}, { orgName: "Avalon Flow", ownerHandle: "owner", ownerDisplayName: "Owner" }],
         [
           {
             KIN_ORG_NAME: "Example",

@@ -106,10 +106,10 @@ const startedWords = (event: StartedBy): string | undefined => {
     case "routine":
       return "a scheduled brief";
     case "watchdog":
-      return "Kin's watch";
+      return "Avalon Flow's watch";
     case "pulse":
       return event.checkIn === undefined
-        ? "something Kin noticed in its records"
+        ? "something Avalon Flow noticed in its records"
         : (CHECK_IN_WORDS[event.checkIn.scheduleId] ?? "a check-in");
     case "record.changed":
       return event.reason === "assigned" ? "work given to you" : "a change to work you hold";
@@ -120,7 +120,7 @@ const startedWords = (event: StartedBy): string | undefined => {
     case "bills.read":
       return "bills to read";
     case "resume":
-      return "Kin resuming after a pause";
+      return "Avalon Flow resuming after a pause";
     default:
       return undefined;
   }
@@ -180,7 +180,7 @@ export const SEND_REFUSALS = {
   "no check-in": "Nothing was sent: no check-in is on. Use now or quiet to send it to the chat.",
   "not running": "Nothing was sent: this turn is no longer running.",
   "not posted":
-    "Nothing was sent: Kin could not post this message in this chat. Send it once more only if you changed it; otherwise end the turn.",
+    "Nothing was sent: Avalon Flow could not post this message in this chat. Send it once more only if you changed it; otherwise end the turn.",
   repeat:
     "Nothing was sent: this turn already posted those words in this chat. End the turn, or send only what is new.",
 } as const;
