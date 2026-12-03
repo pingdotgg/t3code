@@ -216,7 +216,6 @@ const make = Effect.gen(function* () {
   const updateServer = Effect.fn("UpdateFleet.updateServer")(
     function* (target: ServerUpdateTarget, m: M) {
       const id = target.environmentId;
-      const context = yield* Effect.context<never>();
       if (pending.has(id)) return { status: "skipped" } as const;
       pending.add(id);
       let config: ServerConfig | null = yield* currentConfig(id);
@@ -237,7 +236,7 @@ const make = Effect.gen(function* () {
           },
         },
         currentConfig: () => config,
-        setState: (state) => Effect.runSyncWith(context)(setState(id, state)),
+        setState: (state) => setState(id, state),
       }).pipe(
         Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, registry),
         Effect.exit,

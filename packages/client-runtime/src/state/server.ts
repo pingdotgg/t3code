@@ -481,7 +481,7 @@ export interface ServerUpdateRunOptions {
   /** The environment's config as the client has it now; read at the start and again on accept. */
   readonly currentConfig: () => ServerConfig | null;
   /** Receives each progress state; the run ends idle on success or interruption, else failed. */
-  readonly setState: (state: ServerUpdateState) => void;
+  readonly setState: (state: ServerUpdateState) => Effect.Effect<void>;
   /** Wraps the request up to the server's acceptance, e.g. to serialize it with config writes. */
   readonly serializeAccept?: <A, E, R>(accept: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
 }
@@ -501,14 +501,14 @@ export const runServerUpdate = Effect.fn("ServerUpdate.run")(function (
   let fromVersion = options.currentConfig()?.environment.serverVersion ?? targetVersion;
   let currentStage: ServerUpdateStage = "downloading";
   let desktopCommitLostTransport = false;
-  setState({
-    status: "running",
-    stage: currentStage,
-    fromVersion,
-    targetVersion,
-  });
 
   return Effect.gen(function* () {
+    yield* setState({
+      status: "running",
+      stage: currentStage,
+      fromVersion,
+      targetVersion,
+    });
     const environmentRegistry = yield* EnvironmentRegistry.EnvironmentRegistry;
     const desktopCommitStarting = yield* Deferred.make<void>();
     const desktopReconnectObserverArmed = yield* Deferred.make<void>();
@@ -540,7 +540,7 @@ export const runServerUpdate = Effect.fn("ServerUpdate.run")(function (
       Effect.gen(function* () {
         const currentConfig = options.currentConfig();
         fromVersion = currentConfig?.environment.serverVersion ?? targetVersion;
-        setState({
+        yield* setState({
           status: "running",
           stage: currentStage,
           fromVersion,
@@ -594,7 +594,7 @@ export const runServerUpdate = Effect.fn("ServerUpdate.run")(function (
                 )
                 .pipe(
                   Stream.runForEach((event) =>
-                    Effect.sync(() => {
+                    Effect.suspend(() => {
                       receivedProgress ||= event.type === "progress";
                       const state = serverUpdateStateForProgressEvent(
                         fromVersion,
@@ -602,7 +602,7 @@ export const runServerUpdate = Effect.fn("ServerUpdate.run")(function (
                         event,
                       );
                       currentStage = state.stage;
-                      setState(state);
+                      return setState(state);
                     }).pipe(
                       Effect.andThen(
                         event.type === "complete"
@@ -677,7 +677,7 @@ export const runServerUpdate = Effect.fn("ServerUpdate.run")(function (
         targetVersion = updateResult.targetVersion;
 
         currentStage = "resuming";
-        setState({
+        yield* setState({
           status: "running",
           stage: currentStage,
           fromVersion,
@@ -695,7 +695,7 @@ export const runServerUpdate = Effect.fn("ServerUpdate.run")(function (
       result.desktopUpdateToken === undefined &&
       result.targetVersion === fromVersion
     ) {
-      setState(IDLE_SERVER_UPDATE_STATE);
+      yield* setState(IDLE_SERVER_UPDATE_STATE);
       return result;
     }
 
@@ -752,27 +752,24 @@ export const runServerUpdate = Effect.fn("ServerUpdate.run")(function (
         : yield* nextReady;
     yield* validateServerUpdateReadyEvent(result, resumed);
 
-    setState(IDLE_SERVER_UPDATE_STATE);
+    yield* setState(IDLE_SERVER_UPDATE_STATE);
     return result;
   }).pipe(
-    Effect.onExit((exit) =>
-      Effect.sync(() => {
-        if (Exit.isSuccess(exit)) {
-          return;
-        }
-        if (Cause.hasInterruptsOnly(exit.cause)) {
-          setState(IDLE_SERVER_UPDATE_STATE);
-          return;
-        }
-        setState({
-          status: "failed",
-          stage: currentStage,
-          fromVersion,
-          targetVersion,
-          ...serverUpdateFailure(Cause.squash(exit.cause)),
-        });
-      }),
-    ),
+    Effect.onExit((exit) => {
+      if (Exit.isSuccess(exit)) {
+        return Effect.void;
+      }
+      if (Cause.hasInterruptsOnly(exit.cause)) {
+        return setState(IDLE_SERVER_UPDATE_STATE);
+      }
+      return setState({
+        status: "failed",
+        stage: currentStage,
+        fromVersion,
+        targetVersion,
+        ...serverUpdateFailure(Cause.squash(exit.cause)),
+      });
+    }),
   );
 });
 
@@ -886,7 +883,7 @@ export function createServerEnvironmentAtoms<R, E>(
       return runServerUpdate({
         target,
         currentConfig: () => atomRegistry.get(configValueAtom(target.environmentId)),
-        setState: (state) => atomRegistry.set(stateAtom, state),
+        setState: (state) => Effect.sync(() => atomRegistry.set(stateAtom, state)),
         serializeAccept: (accept) =>
           configScheduler.schedule(atomRegistry, configConcurrency, target, accept),
       });
