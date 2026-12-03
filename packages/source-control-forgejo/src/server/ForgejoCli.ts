@@ -835,16 +835,20 @@ export const make = Effect.gen(function* () {
       });
     if (hostOnly)
       return { command, login: login.name, repository: "", baseUrl: login.url.replace(/\/+$/, "") };
-    const path =
-      referenceRemote?.path ??
-      (input.repository && !parseForgejoRemote(input.repository)
+    const bareRepository =
+      !referenceRemote && input.repository && !parseForgejoRemote(input.repository)
         ? input.repository
-        : remote?.path) ??
-      "";
+        : undefined;
+    const path = referenceRemote?.path ?? bareRepository ?? remote?.path ?? "";
     const basePath = normalizeForgejoHttpPathname(new URL(login.url).pathname);
+    const segments = path.split("/");
+    const mountDepth = basePath.split("/").length;
+    const mount = segments.slice(0, mountDepth).join("/");
     const relativePath =
-      basePath && path.split("/").length > 2 && path.startsWith(`${basePath}/`)
-        ? path.slice(basePath.length + 1)
+      basePath &&
+      segments.length > Math.max(2, mountDepth) &&
+      (bareRepository ? normalizeForgejoHttpPathname(mount) : mount) === basePath
+        ? path.slice(mount.length + 1)
         : path;
     const repositoryPath = relativePath.replace(/\/pulls\/\d+.*$/, "").replace(/\.git$/, "");
     if (command === "fj" && !repositoryPath.includes("/")) {

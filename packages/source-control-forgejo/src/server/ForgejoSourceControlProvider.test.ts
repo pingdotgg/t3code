@@ -2306,14 +2306,15 @@ it.effect("routes mounted Forgejo repositories without repeating the mount in AP
     });
     assert.strictEqual(escapedMountRepository.baseUrl, "https://code.test/forgejo");
     assert.strictEqual(escapedMountRepository.repository, "maria/project");
-    for (const path of [
-      "repos/forgejo/maria/project/pulls?state=open",
-      "repos/forgejo/maria/project",
-      "repos/reviewer/project/contents/file.ts",
-    ]) {
+    for (const [repository, path] of [
+      ["forgejo/maria/project", "repos/forgejo/maria/project/pulls?state=open"],
+      ["forgejo/maria/project", "repos/forgejo/maria/project"],
+      ["forgejo/maria/project", "repos/reviewer/project/contents/file.ts"],
+      ["%66orgejo/maria/project", "repos/%2566orgejo/maria/project"],
+    ] as const) {
       const result = yield* cli.api({
         cwd: "/repo",
-        repository: "forgejo/maria/project",
+        repository,
         context: {
           provider: {
             kind: SourceControlProviderKind.make("forgejo"),
