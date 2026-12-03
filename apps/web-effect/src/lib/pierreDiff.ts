@@ -496,10 +496,15 @@ const REVIEW_DIFF_ARGS = {
 };
 
 function reviewDiffStream<A extends ReviewDiffArgs>(
-  node: HTMLDivElement,
+  node: HTMLElement,
   initial: A,
   changes: Stream.Stream<A>,
   loadContents: LoadContents | null,
+  /**
+   * Draw into `node`'s shadow root and leave its light DOM to the view: each annotation is a
+   * `<slot>` its card is projected into (apps/web's component-managed annotations).
+   */
+  slotted = false,
 ): Stream.Stream<ReviewDiffEvent> {
   return Stream.callback<ReviewDiffEvent>((queue) =>
     Effect.gen(function* () {
@@ -528,10 +533,11 @@ function reviewDiffStream<A extends ReviewDiffArgs>(
       const draw = () => {
         instance?.cleanUp();
         instance = null;
-        node.innerHTML = "";
+        if (!slotted) node.innerHTML = "";
         node.style.minHeight = "";
         const fileDiff = buildFileDiffMetadata(diffs, { ...args, oldStr: "", newStr: "" });
         if (!fileDiff) {
+          if (slotted) return;
           const empty = document.createElement("div");
           empty.className = "px-3 py-2 font-mono text-xs opacity-60";
           empty.textContent =
@@ -554,21 +560,28 @@ function reviewDiffStream<A extends ReviewDiffArgs>(
           enableGutterUtility: args.commentable,
           onGutterUtilityClick: (range) =>
             Queue.offerUnsafe(queue, { _tag: "Gutter", range: toLineRange(range) }),
-          renderAnnotation: (annotation) =>
-            annotation.metadata === undefined
-              ? undefined
-              : annotationElement(annotation.metadata, (event) => Queue.offerUnsafe(queue, event)),
+          ...(slotted
+            ? {}
+            : {
+                renderAnnotation: (annotation: { readonly metadata?: DiffThreadAnnotation }) =>
+                  annotation.metadata === undefined
+                    ? undefined
+                    : annotationElement(annotation.metadata, (event) =>
+                        Queue.offerUnsafe(queue, event),
+                      ),
+              }),
           ...(expandable ? { hunkSeparators: "line-info" as const, loadDiffFiles } : {}),
         });
-        instance.render({
-          fileDiff,
-          containerWrapper: node,
-          lineAnnotations: (args.annotations ?? []).map((annotation) => ({
-            side: annotation.side,
-            lineNumber: annotation.lineNumber,
-            metadata: annotation,
-          })),
-        });
+        const lineAnnotations = (args.annotations ?? []).map((annotation) => ({
+          side: annotation.side,
+          lineNumber: annotation.lineNumber,
+          metadata: annotation,
+        }));
+        instance.render(
+          slotted
+            ? { fileDiff, fileContainer: node, lineAnnotations }
+            : { fileDiff, containerWrapper: node, lineAnnotations },
+        );
       };
 
       node.style.minHeight = `${estimateHeight(args.diffStr)}px`;
@@ -643,6 +656,33 @@ export const DiffAnnotationSlot = Schema.Struct({
   lineNumber: Schema.Number,
 });
 export type DiffAnnotationSlot = typeof DiffAnnotationSlot.Type;
+
+/**
+ * `RenderReviewDiff` in a `DiffsContainer` whose children are the cards under the lines `slots`
+ * names, as apps/web's Code tab draws review conversations: the cards are ordinary view
+ * elements, so they reply, resolve and load more like the Summary tab's. Emits gutter presses.
+ */
+export const RenderSlottedReviewDiff = Mount.makeStream(
+  "RenderSlottedReviewDiff",
+  { args: { ...REVIEW_DIFF_ARGS, slots: Schema.Array(DiffAnnotationSlot) } },
+  (node: HTMLElement, initial, changes) => {
+    const withSlots = (args: typeof initial) => ({
+      ...args,
+      annotations: args.slots.map((slot) => ({
+        side: slot.side,
+        lineNumber: slot.lineNumber,
+        threads: [],
+      })),
+    });
+    return reviewDiffStream(
+      node,
+      withSlots(initial),
+      Stream.map(changes, withSlots),
+      null,
+      true,
+    ).pipe(Stream.filterMap(gutterRange));
+  },
+);
 
 /** Pierre's getLineAnnotationName: the slot a line's annotation is projected into. */
 export const diffAnnotationSlot = ({ side, lineNumber }: DiffAnnotationSlot) =>

@@ -1,4 +1,5 @@
 import type { View } from "effect/ui";
+import type { Html } from "effect/ui/html";
 import { canEditPullRequestComment } from "@t3tools/client-runtime/pull-request-editing";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { canReactPullRequestComment } from "@t3tools/client-runtime/pull-request-reactions";
@@ -49,6 +50,7 @@ import {
   type LucideIconNode,
   Textarea,
 } from "../../ui/index.ts";
+import { identity } from "effect/Function";
 import * as ToggleGroup from "../../ui/ToggleGroup.ts";
 import { Icons } from "../Icons.ts";
 import {
@@ -95,8 +97,8 @@ export function reviewStateLabel(state: string | null): string | null {
   }
 }
 
-export function Markdown(
-  h: DetailH,
+export function Markdown<M>(
+  h: Html.H<M>,
   input: {
     readonly key: string;
     readonly markdown: string;
@@ -236,15 +238,36 @@ const moreReplies = (count: number, m: M) =>
     msg`${plural({ count }, { one: part`${{ formatted: count.toLocaleString() }} more reply`, other: part`${{ formatted: count.toLocaleString() }} more replies` })}`,
   );
 
-export function ThreadCard(
-  h: DetailH,
-  model: DetailState,
-  loaded: PullRequestLoaded,
-  thread: PullRequestConversationThread,
+/** What a conversation card reads of the panel's state. */
+export type ThreadCardState = Pick<
+  DetailState,
+  "replyThreadId" | "replyDraft" | "pending" | "replies"
+>;
+
+/**
+ * A review conversation: its comments, Resolve, more replies and a reply form. Generic in its
+ * messages, so the Code tab draws it under a diff line and forwards what it sends to the panel.
+ */
+export function ThreadCard<Out>(
+  h: Html.H<Out>,
+  model: ThreadCardState,
+  detail: PullRequestLoaded["detail"],
+  thread: Pick<
+    PullRequestConversationThread,
+    | "id"
+    | "path"
+    | "line"
+    | "isOutdated"
+    | "isResolved"
+    | "canResolve"
+    | "comments"
+    | "commentCount"
+    | "nextCommentsCursor"
+  >,
   theme: "dark" | "light",
   m: M,
+  wrap: (message: PullRequestDetailPanelMessage) => Out,
 ) {
-  const { detail } = loaded;
   const replying = model.replyThreadId === thread.id;
   const canResolve =
     detail.capabilities.review.resolve &&
@@ -282,10 +305,12 @@ export function ThreadCard(
                 variant: "ghost-muted",
                 size: "micro",
                 disabled: model.pending === `resolve:${thread.id}`,
-                onPress: Msg.PressedResolveThread({
-                  threadId: thread.id,
-                  resolved: !thread.isResolved,
-                }),
+                onPress: wrap(
+                  Msg.PressedResolveThread({
+                    threadId: thread.id,
+                    resolved: !thread.isResolved,
+                  }),
+                ),
               }).children(thread.isResolved ? m(msg("Unresolve")) : m(msg("Resolve")))
             : null,
         ),
@@ -322,7 +347,7 @@ export function ThreadCard(
               variant: "ghost-muted",
               size: "micro",
               disabled: extra?.loading === true,
-              onPress: Msg.PressedLoadMoreReplies({ threadId: thread.id, cursor }),
+              onPress: wrap(Msg.PressedLoadMoreReplies({ threadId: thread.id, cursor })),
             })
               .class("self-start")
               .children(
@@ -345,18 +370,18 @@ export function ThreadCard(
                 .attr("aria-label", m(msg("Reply to this conversation")))
                 .attr("placeholder", m(msg({ context: "noun, placeholder" })`Reply`))
                 .value(model.replyDraft)
-                .on("input", ({ value }) => Msg.UpdatedReplyDraft({ value })),
+                .on("input", ({ value }) => wrap(Msg.UpdatedReplyDraft({ value }))),
               h.div.class("flex justify-end gap-2").children(
                 Button(h, {
                   variant: "outline",
                   size: "compact",
-                  onPress: Msg.PressedCancelReply(),
+                  onPress: wrap(Msg.PressedCancelReply()),
                 }).children(m(msg("Cancel"))),
                 Button(h, {
                   variant: "default",
                   size: "compact",
                   disabled: model.pending === "reply" || model.replyDraft.trim().length === 0,
-                  onPress: Msg.PressedSendReply(),
+                  onPress: wrap(Msg.PressedSendReply()),
                 }).children(
                   model.pending === "reply"
                     ? m(msg("Posting..."))
@@ -367,7 +392,7 @@ export function ThreadCard(
           : Button(h, {
               variant: "ghost-muted",
               size: "micro",
-              onPress: Msg.PressedReply({ threadId: thread.id }),
+              onPress: wrap(Msg.PressedReply({ threadId: thread.id })),
             })
               .class("mt-2")
               .children(m(msg({ context: "verb, button" })`Reply`))
@@ -952,7 +977,7 @@ export function SummaryTab(
                 orderedItems.map((item) =>
                   item.kind === "comment"
                     ? CommentCard(h, model, loaded, item.comment, theme, m)
-                    : ThreadCard(h, model, loaded, item.thread, theme, m),
+                    : ThreadCard(h, model, loaded.detail, item.thread, theme, m, identity),
                 ),
               ),
         activity?.commentsTruncated

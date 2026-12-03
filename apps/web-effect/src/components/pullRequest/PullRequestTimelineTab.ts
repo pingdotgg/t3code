@@ -1,4 +1,5 @@
 import type { View } from "effect/ui";
+import { identity } from "effect/Function";
 import {
   pullRequestConversationThreads,
   type PullRequestActor,
@@ -463,7 +464,7 @@ export function TimelineTab(
                           top: "top-6 -translate-y-1/2",
                         },
                       ),
-                      ThreadCard(h, model, loaded, event.thread, theme, m),
+                      ThreadCard(h, model, loaded.detail, event.thread, theme, m, identity),
                     );
                 case "comment": {
                   const outcome = reviewOutcomeOf(event.comment.reviewState);

@@ -4,6 +4,7 @@ import {
   DEFAULT_CLIENT_SETTINGS,
   DiffLayout,
   PullRequestCommit,
+  PullRequestDetail,
   PullRequestReviewCommentDraft,
   PullRequestReviewThread,
   SourceControlProviderKind,
@@ -35,6 +36,9 @@ import { messagesFor } from "../../i18n/messages.ts";
 import {
   type DiffThreadAnnotation,
   RenderAnnotatedReviewDiff,
+  RenderSlottedReviewDiff,
+  DiffsContainer,
+  diffAnnotationSlot,
   type ReviewDiffEvent,
 } from "../../lib/pierreDiff.ts";
 import { storedJson } from "../../lib/storage.ts";
@@ -66,7 +70,12 @@ import {
   type TreeRow,
 } from "./codeTree.ts";
 import { changeRequestTerm, DiffStat, MUTED } from "./presentation.ts";
-import { PendingReviewComment } from "./pullRequestDetailSchema.ts";
+import {
+  PendingReviewComment,
+  PullRequestDetailPanelMessage,
+  PullRequestDetailPanelModel,
+} from "./pullRequestDetailSchema.ts";
+import { ThreadCard } from "./PullRequestConversation.ts";
 import {
   findReviewPosition,
   hideWhitespaceChanges,
@@ -79,6 +88,19 @@ import {
 export const PullRequestCodeTabProps = Schema.Struct({
   reference: PullRequestRefArgs,
   theme: Schema.Literals(["dark", "light"]),
+  /**
+   * The panel's conversation state, so the conversations under the lines reply, resolve and load
+   * more as the Summary tab's do; what they send goes back to the panel.
+   */
+  conversation: Schema.optional(
+    Schema.Struct({
+      detail: PullRequestDetail,
+      replyThreadId: PullRequestDetailPanelModel.fields.replyThreadId,
+      replyDraft: Schema.String,
+      pending: Schema.NullOr(Schema.String),
+      replies: PullRequestDetailPanelModel.fields.replies,
+    }),
+  ),
   /** The host, for its word ("merge request" on GitLab). */
   provider: Schema.optional(SourceControlProviderKind),
   headSha: Schema.NullOr(Schema.String),
@@ -158,6 +180,7 @@ export const PullRequestCodeTabModel = Schema.Struct({
 export type PullRequestCodeTabModel = typeof PullRequestCodeTabModel.Type;
 
 export const PullRequestCodeTabMessage = UiSchema.TaggedEnum({
+  ForwardedToPanel: { message: PullRequestDetailPanelMessage },
   SucceededLoadDiff: {
     commit: Schema.NullOr(Schema.String),
     patch: Schema.String,
@@ -205,6 +228,8 @@ export const PullRequestCodeTabMessage = UiSchema.TaggedEnum({
 export type PullRequestCodeTabMessage = typeof PullRequestCodeTabMessage.Type;
 
 export const PullRequestCodeTabEvents = UiSchema.TaggedEnum({
+  /** A conversation card's own message, for the panel that holds its state. */
+  ForwardedToPanel: { message: PullRequestDetailPanelMessage },
   PostedLineComment: {},
   AddedPendingComment: { comment: PendingReviewComment },
   RequestedResolveThread: { threadId: Schema.String, resolved: Schema.Boolean },
@@ -229,7 +254,7 @@ const DEFAULT_SETTINGS: DiffSettings = {
   filesCollapsed: DEFAULT_CLIENT_SETTINGS.diffFilesCollapsed,
 };
 
-class LoadPullRequestDiff extends Command.Service<LoadPullRequestDiff>()(
+export class LoadPullRequestDiff extends Command.Service<LoadPullRequestDiff>()(
   "pullRequests/LoadPullRequestDiff",
   {
     args: {
@@ -606,6 +631,8 @@ export const PullRequestCodeTab = Html.component({
         }).run(SetFileViewed.make({ reference: $.props.reference, path, viewed }));
       },
       SucceededMarkViewed: ($) => $,
+      ForwardedToPanel: ($, { message }) =>
+        $.emit(PullRequestCodeTabEvents.ForwardedToPanel({ message })),
       PressedResolveThread: ($, input) =>
         $.emit(PullRequestCodeTabEvents.RequestedResolveThread(input)),
       PressedFixThread: ($, { threadId }) =>
@@ -1065,7 +1092,7 @@ export const PullRequestCodeTab = Html.component({
           ),
         );
 
-      const withToolbar = (body: View.Content<PullRequestCodeTabMessage>) =>
+      const withToolbar = <R>(body: View.Content<PullRequestCodeTabMessage, R>) =>
         h.div.class("flex h-full min-h-0 flex-1 flex-col").children(toolbar, body);
 
       if (model.loading) {
@@ -1182,6 +1209,86 @@ export const PullRequestCodeTab = Html.component({
         return [...bySlot.values()];
       };
       const commentable = h.props.canInlineComment && model.commit === null;
+      const conversation = h.props.conversation;
+      // apps/web's component-managed annotations: each line's conversations are ordinary cards,
+      // projected into the slot Pierre leaves under the line.
+      const SlottedDiff = (
+        file: PullRequestFile,
+        state: NonNullable<PullRequestCodeTabProps["conversation"]>,
+      ) => {
+        const threads = placed.get(file.path) ?? [];
+        const slotOf = (thread: PullRequestReviewThread) => ({
+          side: thread.side === "left" ? ("deletions" as const) : ("additions" as const),
+          lineNumber: thread.line ?? 0,
+        });
+        const slots = [
+          ...new Map(
+            threads.map((thread) => {
+              const slot = slotOf(thread);
+              return [diffAnnotationSlot(slot), slot] as const;
+            }),
+          ).values(),
+        ];
+        return DiffsContainer(h)
+          .key(`diff:${file.path}:${h.props.theme}:${layout}:${wrap}:${ignoreWhitespace}`)
+          .class("block")
+          .onMount(
+            RenderSlottedReviewDiff({
+              fileName: file.path,
+              diffStr: ignoreWhitespace ? hideWhitespaceChanges(file.patch) : file.patch,
+              theme: h.props.theme,
+              diffStyle: layout === "split" ? "split" : "unified",
+              wrap,
+              commentable,
+              slots,
+            }).pipe(
+              Mount.map((range) =>
+                PullRequestCodeTabMessage.PressedGutter({
+                  path: file.path,
+                  side: range.side === "deletions" ? "left" : "right",
+                  start: range.start,
+                  end: range.end,
+                }),
+              ),
+            ),
+          )
+          .children(
+            slots.map((slot) =>
+              h.div
+                .key(diffAnnotationSlot(slot))
+                .attr("slot", diffAnnotationSlot(slot))
+                .class("flex flex-col gap-2 px-3 py-2 font-sans")
+                .children(
+                  threads
+                    .filter((thread) => {
+                      const own = slotOf(thread);
+                      return own.side === slot.side && own.lineNumber === slot.lineNumber;
+                    })
+                    .map((thread) =>
+                      h.div
+                        .key(thread.id)
+                        .class("flex flex-col gap-1")
+                        .children(
+                          ThreadCard(h, state, state.detail, thread, h.props.theme, m, (message) =>
+                            PullRequestCodeTabMessage.ForwardedToPanel({ message }),
+                          ),
+                          thread.isResolved
+                            ? null
+                            : Button(h, {
+                                variant: "ghost-muted",
+                                size: "micro",
+                                onPress: PullRequestCodeTabMessage.PressedFixThread({
+                                  threadId: thread.id,
+                                }),
+                              })
+                                .class("self-start")
+                                .children(m(msg("Fix in a thread"))),
+                        ),
+                    ),
+                ),
+            ),
+          );
+      };
 
       const draftForm = (draft: LineDraft) =>
         h.div.class("flex flex-col gap-2 border-y border-border bg-card px-4 py-3").children(
@@ -1395,37 +1502,43 @@ export const PullRequestCodeTab = Html.component({
             : h.div.class("t3-pierre-diff").children(
                 // Plain-text stand-in until the highlighted diff renders; capped to keep the DOM small.
                 h.pre.class("sr-only").children(file.patch.slice(0, 4000)),
-                h.div
-                  .key(`diff:${file.path}:${h.props.theme}:${layout}:${wrap}:${ignoreWhitespace}`)
-                  .onMount(
-                    RenderAnnotatedReviewDiff({
-                      fileName: file.path,
-                      diffStr: ignoreWhitespace ? hideWhitespaceChanges(file.patch) : file.patch,
-                      theme: h.props.theme,
-                      diffStyle: layout === "split" ? "split" : "unified",
-                      wrap,
-                      commentable,
-                      annotations: annotationsOf(file.path),
-                    }).pipe(
-                      Mount.map((event: ReviewDiffEvent) =>
-                        event._tag === "Gutter"
-                          ? PullRequestCodeTabMessage.PressedGutter({
-                              path: file.path,
-                              side: event.range.side === "deletions" ? "left" : "right",
-                              start: event.range.start,
-                              end: event.range.end,
-                            })
-                          : event.action === "fix"
-                            ? PullRequestCodeTabMessage.PressedFixThread({
-                                threadId: event.threadId,
-                              })
-                            : PullRequestCodeTabMessage.PressedResolveThread({
-                                threadId: event.threadId,
-                                resolved: event.action === "resolve",
-                              }),
-                      ),
-                    ),
-                  ),
+                conversation === undefined
+                  ? h.div
+                      .key(
+                        `diff:${file.path}:${h.props.theme}:${layout}:${wrap}:${ignoreWhitespace}`,
+                      )
+                      .onMount(
+                        RenderAnnotatedReviewDiff({
+                          fileName: file.path,
+                          diffStr: ignoreWhitespace
+                            ? hideWhitespaceChanges(file.patch)
+                            : file.patch,
+                          theme: h.props.theme,
+                          diffStyle: layout === "split" ? "split" : "unified",
+                          wrap,
+                          commentable,
+                          annotations: annotationsOf(file.path),
+                        }).pipe(
+                          Mount.map((event: ReviewDiffEvent) =>
+                            event._tag === "Gutter"
+                              ? PullRequestCodeTabMessage.PressedGutter({
+                                  path: file.path,
+                                  side: event.range.side === "deletions" ? "left" : "right",
+                                  start: event.range.start,
+                                  end: event.range.end,
+                                })
+                              : event.action === "fix"
+                                ? PullRequestCodeTabMessage.PressedFixThread({
+                                    threadId: event.threadId,
+                                  })
+                                : PullRequestCodeTabMessage.PressedResolveThread({
+                                    threadId: event.threadId,
+                                    resolved: event.action === "resolve",
+                                  }),
+                          ),
+                        ),
+                      )
+                  : SlottedDiff(file, conversation),
               ),
           draft !== null ? draftForm(draft) : null,
         );

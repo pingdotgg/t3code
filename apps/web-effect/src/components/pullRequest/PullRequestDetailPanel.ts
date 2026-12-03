@@ -1174,6 +1174,13 @@ export const PullRequestDetailPanel = Html.component({
                 changedFiles: detail.changedFiles,
                 reviewThreads: activity?.reviewThreads ?? [],
                 pendingComments: model.pendingComments,
+                conversation: {
+                  detail,
+                  replyThreadId: model.replyThreadId,
+                  replyDraft: model.replyDraft,
+                  pending: model.pending,
+                  replies: model.replies,
+                },
                 canInlineComment:
                   detail.capabilities.review.inlineComment && detail.viewerPermissions.comment,
                 canRangeComment: detail.capabilities.review.rangeComment === true,
@@ -1188,6 +1195,8 @@ export const PullRequestDetailPanel = Html.component({
                   (entry) => "threadId" in event && entry.id === event.threadId,
                 );
                 switch (event._tag) {
+                  case "ForwardedToPanel":
+                    return event.message;
                   case "PostedLineComment":
                     return Msg.PostedCodeLineComment();
                   case "AddedPendingComment":
