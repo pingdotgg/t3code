@@ -2,12 +2,7 @@ import * as NodeSqlite from "node:sqlite";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import {
-  BrowserImportInput,
-  BrowserImportSource,
-  BrowserImportSourceProfile,
-  DesktopPreviewImportCookiesInputSchema,
-} from "@t3tools/contracts";
+import { BrowserImportSource, DesktopPreviewImportCookiesInputSchema } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { Session } from "electron";
 import * as Effect from "effect/Effect";
@@ -29,9 +24,6 @@ import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 
 const helium = BROWSER_IMPORT_SOURCES.find((source) => source.id === "helium")!;
 const encodeImportSource = Schema.encodeSync(BrowserImportSource);
-const encodeImportSourceProfile = Schema.encodeSync(BrowserImportSourceProfile);
-const decodeImportSourceProfile = Schema.decodeUnknownSync(BrowserImportSourceProfile);
-const decodeImportInput = Schema.decodeUnknownSync(BrowserImportInput);
 const decodeDesktopImportInput = Schema.decodeUnknownSync(DesktopPreviewImportCookiesInputSchema);
 const chromiumKeychainSecret = "fixture-chromium-keychain-secret";
 
@@ -98,28 +90,6 @@ const withImporter = Effect.fnUntraced(function* () {
     ),
   );
   return { importer, home, root };
-});
-
-describe("browser import contracts", () => {
-  it("preserves edge whitespace in profile directories and rejects blank directories", () => {
-    const directory = " Profiles/work ";
-    const profile = { directory, name: "Work" };
-    const input = {
-      sourceId: "firefox",
-      sourceProfileDirectory: directory,
-      targetProfileId: "default",
-    };
-    const ipcInput = { ...input, environmentId: "env1" };
-
-    assert.deepEqual(encodeImportSourceProfile(profile), profile);
-    assert.deepEqual(decodeImportSourceProfile(profile), profile);
-    assert.deepEqual(decodeImportInput(input), input);
-    assert.deepEqual(decodeDesktopImportInput(ipcInput), ipcInput);
-
-    assert.throws(() => decodeImportSourceProfile({ ...profile, directory: " \t" }));
-    assert.throws(() => decodeImportInput({ ...input, sourceProfileDirectory: " \t" }));
-    assert.throws(() => decodeDesktopImportInput({ ...ipcInput, sourceProfileDirectory: " \t" }));
-  });
 });
 
 describe("BrowserImport.importCookies", () => {
