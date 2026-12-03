@@ -373,7 +373,7 @@ export function WorkflowsPage() {
               />
             </Suspense>
           ) : starting ? (
-            <p className="p-6 text-sm text-muted-foreground" role="status">
+            <p className="p-6 text-body text-muted-foreground" role="status">
               {editing ? <T>Loading the workflow files…</T> : <T>Loading workflow runs…</T>}
             </p>
           ) : away !== null ? (
