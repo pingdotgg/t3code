@@ -28,7 +28,7 @@ import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { I18n } from "../i18n/I18n.ts";
 import { messagesFor } from "../i18n/messages.ts";
 import { ThemeMode, ThemePaletteId } from "../lib/theme.ts";
-import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import {
   EnvironmentId,
@@ -106,6 +106,7 @@ import {
 import type { StoredDraft } from "../domain/composer/composerSchemas.ts";
 import { BrowseFilesystem } from "../queries/BrowseFilesystem.ts";
 import { GetSourceControlDiscovery } from "../queries/GetSourceControlDiscovery.ts";
+import { LiveProjectFavicon } from "../queries/LiveProjectFavicon.ts";
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
 import { LiveTheme } from "../queries/LiveTheme.ts";
 import {
@@ -133,6 +134,7 @@ import {
 import {
   MENU_ICONS,
   ProjectAvatar,
+  ProviderGlyph,
   SearchMatchExcerpt,
   SearchMatchHintText,
 } from "./sidebar/sidebarVisuals.ts";
@@ -157,6 +159,8 @@ import {
   type PaletteGroup,
   type PaletteItem,
   submenuTitle,
+  type ThreadStatusPill,
+  type ThreadSubtitle,
 } from "./sidebar/paletteLogic.ts";
 import { SidebarProject, SidebarThread, sidebarThreadOf } from "./sidebar/sidebarLogic.ts";
 import { projectGroupMembers } from "../lib/projectGroups.ts";
@@ -825,6 +829,7 @@ interface PaletteResults {
   readonly messages: Component.KeyedResults<typeof SearchThreadMessages>;
   readonly theme: AsyncResult.AsyncResult<CoreThemeState, never>;
   readonly configs: Component.KeyedResults<typeof LiveServerConfig>;
+  readonly favicons: Component.KeyedResults<typeof LiveProjectFavicon>;
   readonly draft: AsyncResult.AsyncResult<StoredDraft | null, never>;
   readonly browse: AsyncResult.AsyncResult<
     FilesystemBrowseResult,
@@ -867,6 +872,39 @@ function messageSearchOf(results: PaletteResults["messages"]) {
   searchedThreads.set(results, search);
   return search;
 }
+
+/** Found folder icons by `projectKey`. */
+type ProjectFaviconUrls = ReadonlyMap<string, string>;
+
+const faviconMaps = new WeakMap<
+  PaletteResults["favicons"],
+  { readonly projects: ReadonlyArray<SidebarProject>; readonly urls: ProjectFaviconUrls }
+>();
+const faviconsOf = (
+  projects: ReadonlyArray<SidebarProject>,
+  results: PaletteResults["favicons"],
+) => {
+  const cached = faviconMaps.get(results);
+  if (cached?.projects === projects) return cached.urls;
+  const urls = new Map<string, string>();
+  for (const project of projects) {
+    const url = results.find(
+      ({ args }) =>
+        args.environmentId === project.ref.environmentId && args.cwd === project.workspaceRoot,
+    );
+    const found = url === undefined ? null : Option.getOrNull(AsyncResult.value(url.result));
+    if (found != null) urls.set(projectKey(project.ref), found);
+  }
+  faviconMaps.set(results, { projects, urls });
+  return urls;
+};
+
+const withFavicon = (project: SidebarProject | undefined, favicons: ProjectFaviconUrls) => {
+  const url = project === undefined ? undefined : favicons.get(projectKey(project.ref));
+  return url === undefined || project === undefined || project.icon != null
+    ? project
+    : { ...project, faviconUrl: url };
+};
 
 const configIn = (configs: PaletteResults["configs"], environmentId: EnvironmentId | null) => {
   const entry = configs.find((candidate) => candidate.args.environmentId === environmentId);
@@ -1386,17 +1424,24 @@ const ACTION_ICONS: Record<string, LucideIconNode> = {
   "theme:dark": Moon,
 };
 
+/** What rows draw besides their item: project icons and each thread's provider. */
+interface RowLook {
+  readonly projects: ReadonlyArray<SidebarProject>;
+  readonly favicons: ProjectFaviconUrls;
+  readonly configs: PaletteResults["configs"];
+  readonly dark: boolean;
+}
+
 /** apps/web's per-row icon: a muted 16px Lucide glyph, or the project's avatar. */
-function rowIcon(
-  h: Html.H<CommandPaletteMessage>,
-  item: PaletteItem,
-  projects: ReadonlyArray<SidebarProject>,
-) {
+function rowIcon(h: Html.H<CommandPaletteMessage>, item: PaletteItem, look: RowLook) {
   const action = item.action;
   if (action._tag === "CreateThread" && item.id !== "action:new-thread") {
     return ProjectAvatar(
       h,
-      projects.find((project) => sameProjectRef(project.ref, action.project)),
+      withFavicon(
+        look.projects.find((project) => sameProjectRef(project.ref, action.project)),
+        look.favicons,
+      ),
       16,
     );
   }
@@ -1435,20 +1480,74 @@ function RowLabel(h: Html.H<CommandPaletteMessage>, item: PaletteItem) {
   ];
 }
 
-/** apps/web's ThreadCommandSubtitle branch: a worktree or local-checkout icon before it. */
-function WorkspaceSubtitle(
+const metaDot = (h: Html.H<CommandPaletteMessage>) =>
+  h.span.class("shrink-0 text-muted-foreground/50").children("·");
+
+/** apps/web's ThreadCommandSubtitle: project · machine · checkout · provider · current. */
+function ThreadSubtitleLine(
   h: Html.H<CommandPaletteMessage>,
-  workspace: NonNullable<PaletteItem["workspace"]>,
+  m: M,
+  item: PaletteItem,
+  subtitle: ThreadSubtitle,
+  look: RowLook,
 ) {
-  return [
-    workspace.lead.length > 0 && `${workspace.lead} · `,
-    h.span.class("inline-flex min-w-0 items-center gap-1 align-bottom").children(
-      LucideIcon(h, workspace.worktree ? FolderGit2 : Folder, { size: 12 })
-        .attr("class", "size-3 shrink-0 text-muted-foreground/70")
-        .attr("aria-hidden", "true"),
-      h.span.class("min-w-0 truncate").children(workspace.branch),
-    ),
-  ];
+  const thread = item.thread;
+  const driver =
+    thread === undefined
+      ? undefined
+      : configIn(look.configs, thread.ref.environmentId)?.providers.find(
+          (provider) => provider.instanceId === thread.provider,
+        )?.driver;
+  const harness = ProviderGlyph(h, driver, look.dark);
+  const { projectTitle, branch } = subtitle;
+  return h.span
+    .class("inline-flex min-w-0 max-w-full items-center gap-1 text-xs text-muted-foreground/70")
+    .children(
+      projectTitle !== null &&
+        h.span
+          .class("inline-flex min-w-0 items-center gap-1")
+          .children(
+            subtitle.project !== undefined &&
+              ProjectAvatar(h, withFavicon(subtitle.project, look.favicons), 12),
+            h.span.class("min-w-0 truncate").children(projectTitle),
+            metaDot(h),
+            h.span.class("shrink-0").children(subtitle.environment),
+          ),
+      branch !== null && [
+        projectTitle !== null && metaDot(h),
+        h.span.class("inline-flex min-w-0 items-center gap-1").children(
+          LucideIcon(h, subtitle.worktree ? FolderGit2 : Folder, { size: 12 })
+            .attr("class", "size-3 shrink-0 text-muted-foreground/70")
+            .attr("aria-hidden", "true"),
+          h.span.class("min-w-0 truncate").children(branch),
+        ),
+      ],
+      harness !== null && [
+        (projectTitle !== null || branch !== null) && metaDot(h),
+        harness.attr("class", "size-3 shrink-0 opacity-70"),
+      ],
+      subtitle.current && [
+        (projectTitle !== null || branch !== null || harness !== null) && metaDot(h),
+        h.span.class("shrink-0").children(m(msg("Current thread"))),
+      ],
+    );
+}
+
+/** apps/web's ThreadStatusLabel: a dot and, from the md breakpoint, the status. */
+function StatusPill(h: Html.H<CommandPaletteMessage>, status: ThreadStatusPill) {
+  return h.span
+    .attr("role", "img")
+    .attr("aria-label", status.label)
+    .attr("title", status.label)
+    .class("inline-flex shrink-0 items-center gap-1 text-3xs", status.colorClass)
+    .children(
+      h.span.class(
+        "h-1.5 w-1.5 rounded-full",
+        status.dotClass,
+        status.pulse && "motion-safe:animate-status-pulse",
+      ),
+      h.span.class("hidden md:inline").children(status.label),
+    );
 }
 
 function PaletteRow(
@@ -1457,22 +1556,31 @@ function PaletteRow(
   options: {
     readonly active: boolean;
     readonly index: number;
-    readonly projects: ReadonlyArray<SidebarProject>;
+    readonly look: RowLook;
     readonly m: M;
   },
 ) {
-  const icon = rowIcon(h, item, options.projects);
+  const icon = rowIcon(h, item, options.look);
   const subtitle =
     item.match !== undefined
       ? SearchMatchExcerpt(h, options.m, item.match)
       : item.hint !== undefined
         ? SearchMatchHintText(h, options.m, item.hint)
-        : item.workspace !== undefined
-          ? WorkspaceSubtitle(h, item.workspace)
+        : item.subtitle !== undefined
+          ? ThreadSubtitleLine(h, options.m, item, item.subtitle, options.look)
           : item.description;
+  const title =
+    item.status === undefined
+      ? RowLabel(h, item)
+      : [StatusPill(h, item.status), h.span.class("truncate").children(RowLabel(h, item))];
+  const titleClass =
+    item.status === undefined
+      ? "truncate text-sm text-foreground"
+      : "flex min-w-0 items-center gap-1.5 text-sm text-foreground";
   const hasDescription =
     item.match !== undefined ||
     item.hint !== undefined ||
+    item.subtitle !== undefined ||
     (item.description !== undefined && item.description.length > 0);
   return (
     PlainButton(h, { onPress: CommandPaletteMessage.PressedItem({ paletteItemId: item.id }) })
@@ -1501,14 +1609,12 @@ function PaletteRow(
           ? h.span
               .class("flex min-w-0 flex-1 flex-col")
               .children(
-                h.span.class("truncate text-sm text-foreground").children(RowLabel(h, item)),
+                h.span.class(titleClass).children(title),
                 h.span
                   .class("min-w-0 truncate text-xs text-muted-foreground/70")
                   .children(subtitle),
               )
-          : h.span
-              .class("min-w-0 flex-1 truncate text-sm text-foreground")
-              .children(RowLabel(h, item)),
+          : h.span.class("min-w-0 flex-1", titleClass).children(title),
         item.trailing !== undefined &&
           h.span.class("ms-auto shrink-0 text-xs text-muted-foreground/70").children(item.trailing),
         // apps/web's Setup Required button; the row itself opens the host's settings here.
@@ -1594,6 +1700,21 @@ const CommandPaletteDef = Html.component({
         if (props.primaryEnvironmentId != null) ids.add(props.primaryEnvironmentId);
         return [...ids].map((environmentId) => ({ environmentId }));
       },
+      restore: false,
+    },
+    // Folder icons for the project rows and thread subtitles; a project's own icon wins.
+    favicons: {
+      queryMany: LiveProjectFavicon,
+      args: ({ props }) =>
+        props.open
+          ? props.projects
+              .filter((project) => project.icon == null)
+              .map((project) => ({
+                environmentId: project.ref.environmentId,
+                cwd: project.workspaceRoot,
+                faviconPath: project.faviconPath ?? null,
+              }))
+          : [],
       restore: false,
     },
     // The folders under a typed path, on the machine it browses.
@@ -2377,6 +2498,12 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
         const activeIndex = Math.min(model.activeIndex, Math.max(0, items.length - 1));
         const activeId = items[activeIndex]?.id;
         const indexById = new Map(items.map((item, index) => [item.id, index]));
+        const look: RowLook = {
+          projects: h.props.projects,
+          favicons: faviconsOf(h.props.projects, h.queries.favicons),
+          configs: h.queries.configs,
+          dark: h.props.theme === "dark",
+        };
         const title = submenuTitle(model.submenu, m);
         const searchMode = isSearchMode(model.submenu);
         const browse = browseOf(h.props, model, m, h.queries, activeId);
@@ -2588,7 +2715,7 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                             PaletteRow(h, item, {
                               active: item.id === activeId,
                               index: indexById.get(item.id) ?? 0,
-                              projects: h.props.projects,
+                              look,
                               m,
                             }),
                           ),
@@ -2663,6 +2790,7 @@ export const CommandPalette = CommandPaletteNoDeps.pipe(
   Component.provide(SearchThreadMessages.layer),
   Component.provide(LiveTheme.layer),
   Component.provide(LiveServerConfig.layer),
+  Component.provide(LiveProjectFavicon.layer),
   Component.provide(SearchProjectFiles.layer),
   Component.provide(StartTriage.layer),
   Component.provide(SelectInstalledTheme.layer),

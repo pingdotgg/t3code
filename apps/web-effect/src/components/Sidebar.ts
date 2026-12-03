@@ -127,6 +127,7 @@ import {
 } from "./sidebar/sidebarSchema.ts";
 import { SidebarDef } from "./sidebar/sidebarDef.ts";
 import { listedDrafts, shelfKeyOf, TreeButtonRef, treeKeyOf } from "./sidebar/sidebarTree.ts";
+import { branchCheckOf } from "./sidebar/SidebarBranchMismatch.ts";
 import {
   clampWidth,
   maxWidthOf,
@@ -1282,6 +1283,15 @@ export const SidebarNoDeps = SidebarDef.make({
     const previewProvider = model.environment.providers.find(
       (provider) => provider.instanceId === previewThread?.provider,
     );
+    const previewAvatar = previewThread
+      ? avatarProject(
+          previewThread,
+          projectOf(derived, previewThread.groupProject),
+          previewThread.memberProject === undefined
+            ? null
+            : (model.favicons[projectKey(previewThread.memberProject.ref)] ?? null),
+        )
+      : undefined;
 
     const listChildren = derived.searching
       ? [
@@ -1855,15 +1865,11 @@ export const SidebarNoDeps = SidebarDef.make({
           previewThread !== undefined || model.previewThread === null
             ? ThreadPreviewCard(h, m, {
                 thread: previewThread,
-                project: previewThread
-                  ? avatarProject(
-                      previewThread,
-                      projectOf(derived, previewThread.groupProject),
-                      previewThread.memberProject === undefined
-                        ? null
-                        : (model.favicons[projectKey(previewThread.memberProject.ref)] ?? null),
-                    )
-                  : undefined,
+                project: previewAvatar,
+                branchCheck:
+                  previewThread === undefined
+                    ? null
+                    : branchCheckOf(previewThread, previewAvatar?.workspaceRoot),
                 projectLabel: previewThread
                   ? (projectOf(derived, previewThread.groupProject)?.repoName ??
                     projectOf(derived, previewThread.groupProject)?.title ??

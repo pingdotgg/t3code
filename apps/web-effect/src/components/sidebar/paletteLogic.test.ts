@@ -133,7 +133,7 @@ describe("command palette rows", () => {
     assert.isTrue(groups.some((group) => group.id === "threads"));
   });
 
-  it("mark whether a thread's branch is checked out in a worktree", () => {
+  it("describe a thread row as apps/web's subtitle and status pill do", () => {
     const row = (id: string, worktreePath: string | null) =>
       sidebarThreadOf({
         id: ThreadId.make(id),
@@ -151,14 +151,39 @@ describe("command palette rows", () => {
         hasPendingApproval: false,
         lastError: null,
         worktreePath,
+        lastVisitedAt: "2026-11-30T00:00:00.000Z",
+        latestRunCompletedAt: id === "b" ? "2026-12-01T00:00:00.000Z" : null,
       });
-    const groups = buildPaletteGroups(input({ threads: [row("a", "/repo/wt"), row("b", null)] }));
+    const groups = buildPaletteGroups(
+      input({
+        threads: [row("a", "/repo/wt"), row("b", null)],
+        environments: [{ id: memoryEnvironmentId, label: "Laptop", primary: true }],
+      }),
+    );
     const recent = groups.find((group) => group.id === "recent-threads")?.items ?? [];
     assert.deepStrictEqual(
-      recent.map((item) => item.workspace),
+      recent.map((item) => ({
+        project: item.subtitle?.projectTitle,
+        environment: item.subtitle?.environment,
+        branch: item.subtitle?.branch,
+        worktree: item.subtitle?.worktree,
+        status: item.status?.label,
+      })),
       [
-        { lead: "App", branch: "feature", worktree: true },
-        { lead: "App", branch: "feature", worktree: false },
+        {
+          project: "App",
+          environment: "Local",
+          branch: "feature",
+          worktree: true,
+          status: undefined,
+        },
+        {
+          project: "App",
+          environment: "Local",
+          branch: "feature",
+          worktree: false,
+          status: "Completed",
+        },
       ],
     );
   });

@@ -68,6 +68,8 @@ import {
   canSnoozeNow,
   inferProjectTitleFromPath,
   isSnoozedNow,
+  isUnreadThread,
+  resolveThreadStatus,
   sortProjects,
   type SidebarProject,
   type SidebarThread,
@@ -172,6 +174,8 @@ export interface PaletteEnvironment {
   readonly id: EnvironmentId;
   readonly label: string;
   readonly primary: boolean;
+  /** A backend the desktop app runs, which apps/web labels "<name> (Local)". */
+  readonly desktopLocal?: boolean | undefined;
 }
 
 /** What the environments' server configs allow, for the rows that depend on them. */
@@ -215,10 +219,10 @@ export interface PaletteItem {
   /** A part of `label` the row sets in semibold, such as the project in "New thread in X". */
   readonly strong?: string | undefined;
   readonly description?: string | undefined;
-  /** A thread row's description split around its branch, which shows its checkout's icon. */
-  readonly workspace?:
-    | { readonly lead: string; readonly branch: string; readonly worktree: boolean }
-    | undefined;
+  /** A thread row's second line, apps/web's ThreadCommandSubtitle. */
+  readonly subtitle?: ThreadSubtitle | undefined;
+  /** A thread row's status before its title, apps/web's ThreadRowLeadingStatus pill. */
+  readonly status?: ThreadStatusPill | undefined;
   /** Muted text after the title, such as "Current" on the theme in use. */
   readonly trailing?: string | undefined;
   readonly shortcut?: string | undefined;
@@ -245,6 +249,103 @@ export interface PaletteItem {
         readonly query: string;
       }
     | undefined;
+}
+
+export interface ThreadSubtitle {
+  readonly project: SidebarProject | undefined;
+  readonly projectTitle: string | null;
+  readonly environment: string;
+  readonly branch: string | null;
+  readonly worktree: boolean;
+  readonly current: boolean;
+}
+
+export interface ThreadStatusPill {
+  readonly label: string;
+  readonly colorClass: string;
+  readonly dotClass: string;
+  readonly pulse: boolean;
+}
+
+const pill = (label: string, colorClass: string, dotClass: string, pulse = false) => ({
+  label,
+  colorClass,
+  dotClass,
+  pulse,
+});
+
+/**
+ * apps/web's resolveThreadStatusPill from what the shell row carries. Plan-ready needs the
+ * thread's proposed plan, which the shell leaves out, so it doesn't show here.
+ */
+export function threadStatusPill(thread: SidebarThread, m: M): ThreadStatusPill | null {
+  const status = resolveThreadStatus(thread);
+  switch (status) {
+    case "approval":
+      return pill(
+        m(msg("Pending Approval")),
+        "text-amber-600 dark:text-amber-300/90",
+        "bg-amber-500 dark:bg-amber-300/90",
+      );
+    case "input":
+      return pill(
+        m(msg("Awaiting Input")),
+        "text-indigo-600 dark:text-indigo-300/90",
+        "bg-indigo-500 dark:bg-indigo-300/90",
+      );
+    case "request":
+      return pill(m(msg("Guest Request")), "text-guest-foreground", "bg-guest");
+    case "preparing":
+    case "working":
+    case "waiting":
+      return thread.status === "running" || thread.status === "waiting"
+        ? pill(
+            m(msg("Working")),
+            "text-sky-600 dark:text-sky-300/80",
+            "bg-sky-500 dark:bg-sky-300/80",
+            true,
+          )
+        : pill(
+            m(msg("Connecting")),
+            "text-sky-600 dark:text-sky-300/80",
+            "bg-sky-500 dark:bg-sky-300/80",
+            true,
+          );
+    case "failed":
+    case "limited":
+      return pill(
+        m(msg("Failed")),
+        "text-red-600 dark:text-red-300/90",
+        "bg-red-500 dark:bg-red-300/90",
+      );
+    case "ready":
+      return isUnreadThread(thread)
+        ? pill(
+            m(msg("Completed")),
+            "text-emerald-600 dark:text-emerald-300/90",
+            "bg-emerald-500 dark:bg-emerald-300/90",
+          )
+        : null;
+  }
+}
+
+/** apps/web's projectEnvironmentLocationById label: Local for this device, else the machine's. */
+function environmentLocation(input: PaletteContext, thread: SidebarThread) {
+  const environment = input.environments?.find((entry) => entry.id === thread.ref.environmentId);
+  if (
+    environment?.primary === true ||
+    (environment === undefined && thread.ref.environmentId === input.primaryEnvironmentId)
+  ) {
+    return input.m(msg({ context: "machine location" })`Local`);
+  }
+  if (environment?.desktopLocal === true) {
+    return input.m(msg`${{ label: environment.label }} (Local)`);
+  }
+  return (
+    environment?.label ??
+    thread.environmentLabel ??
+    input.m(msg({ context: "machine location" })`Remote`)
+  );
 }
 
 export interface PaletteGroup {
@@ -901,6 +1002,7 @@ function threadItem(input: PaletteContext, thread: SidebarThread, group: string)
   );
   const branch = thread.branch?.trim() || null;
   const meta = branch === null ? lead : [...lead, branch];
+  const statusPill = threadStatusPill(thread, input.m);
   const trailing = [
     status,
     thread.pullRequest ? `#${thread.pullRequest.number}` : null,
@@ -910,15 +1012,15 @@ function threadItem(input: PaletteContext, thread: SidebarThread, group: string)
     id: `${group}:${threadKey(thread.ref)}`,
     label: thread.title,
     description: meta.join(" · "),
-    ...(branch === null
-      ? {}
-      : {
-          workspace: {
-            lead: lead.join(" · "),
-            branch,
-            worktree: (thread.worktreePath?.trim() ?? "").length > 0,
-          },
-        }),
+    subtitle: {
+      project,
+      projectTitle: project?.title.trim() || null,
+      environment: environmentLocation(input, thread),
+      branch,
+      worktree: (thread.worktreePath?.trim() ?? "").length > 0,
+      current: sameThreadRef(thread.ref, input.activeThread),
+    },
+    ...(statusPill === null ? {} : { status: statusPill }),
     ...(trailing.length > 0 ? { trailing: trailing.join(" · ") } : {}),
     keywords: [],
     thread,

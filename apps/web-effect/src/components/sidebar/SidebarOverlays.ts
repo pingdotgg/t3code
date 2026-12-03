@@ -55,6 +55,7 @@ import {
 import { MenuIcon, ProjectAvatar, ProviderGlyph } from "./sidebarVisuals.ts";
 import { PullRequestMiniList } from "./sidebarLinkedItems.ts";
 import { draftRowId, TreeButtonRef, treeKeyOf } from "./sidebarTree.ts";
+import { SidebarBranchMismatch } from "./SidebarBranchMismatch.ts";
 import {
   SidebarMessage,
   type SidebarMenu,
@@ -655,6 +656,8 @@ export function ThreadPreviewCard(
     readonly dark: boolean;
     /** The machine-load note when this thread's agent is among the heaviest on a pressed host. */
     readonly hostPressureNote: string | null;
+    /** The checkout a local thread's branch is compared with, from `branchCheckOf`. */
+    readonly branchCheck: { readonly cwd: string; readonly branch: string } | null;
   },
 ) {
   const { thread, project } = options;
@@ -684,126 +687,116 @@ export function ThreadPreviewCard(
         : undefined;
     },
     view: (previewCard) =>
-      h.div
-        .class("contents")
-        .children(
-          previewCard
-            .portal(h.div)
-            ?.children(
-              previewCard
-                .positioner(h.div.class("z-[140] max-w-(--available-width)"))
-                .children(
-                  previewCard
-                    .popup(
-                      h.div.class(
-                        "dropdown-glass relative flex w-max max-w-80 origin-(--transform-origin) rounded-md text-left text-xs leading-snug whitespace-normal text-popover-foreground shadow-xl shadow-black/25 outline-none transition-[scale,opacity] [overflow-wrap:anywhere] data-starting-style:scale-98 data-starting-style:opacity-0 data-ending-style:scale-98 data-ending-style:opacity-0",
-                      ),
-                    )
-                    .children(
-                      thread !== undefined &&
-                        h.div
-                          .class("min-w-0 px-2 py-1")
-                          .children(
-                            h.div
-                              .class("flex min-w-0 max-w-80 flex-col gap-2 px-1 py-2")
-                              .children(
-                                h.div
-                                  .class(
-                                    "min-w-0 truncate text-xs leading-tight font-medium text-foreground",
-                                  )
-                                  .children(thread.title),
-                                h.div
-                                  .class("grid gap-1.5 pl-0.5 text-xs text-muted-foreground")
-                                  .children(
-                                    project !== undefined &&
-                                      h.div
-                                        .class(PREVIEW_ROW)
-                                        .children(
-                                          ProjectAvatar(h, project, 12),
-                                          h.div
-                                            .class(PREVIEW_TEXT)
-                                            .children(options.projectLabel ?? project.title),
-                                        ),
-                                    options.environmentLabel !== null &&
-                                      h.div
-                                        .class(PREVIEW_ROW)
-                                        .children(
-                                          icon(Laptop),
-                                          h.div
-                                            .class(PREVIEW_TEXT)
-                                            .children(options.environmentLabel),
-                                        ),
-                                    thread.branch &&
-                                      h.div
-                                        .class(PREVIEW_ROW)
-                                        .children(
-                                          icon(GitBranch),
-                                          h.div.class(PREVIEW_TEXT).children(thread.branch),
-                                        ),
-                                    thread.worktreePath &&
-                                      h.div
-                                        .class(PREVIEW_ROW)
-                                        .children(
-                                          icon(FolderGit2),
-                                          h.div
-                                            .class(PREVIEW_TEXT)
-                                            .children(
-                                              formatWorktreePathForDisplay(thread.worktreePath),
-                                            ),
-                                        ),
-                                    options.hostPressureNote !== null &&
-                                      h.div
-                                        .class("flex min-w-0 items-start gap-2 text-warning")
-                                        .children(
-                                          LucideIcon(h, TriangleAlert, { size: 12 }).attr(
-                                            "class",
-                                            "mt-0.5 size-3 shrink-0 stroke-current",
-                                          ),
-                                          h.div
-                                            .class("min-w-0 flex-1 wrap-break-word")
-                                            .children(options.hostPressureNote),
-                                        ),
-                                    provider !== null &&
-                                      h.div
-                                        .class(PREVIEW_ROW)
-                                        .children(
-                                          provider.attr("class", "size-3 shrink-0 opacity-60"),
-                                          h.div.class(PREVIEW_TEXT).children(options.modelLabel),
-                                        ),
-                                    thread.lastError &&
-                                      h.div
-                                        .class(
-                                          PREVIEW_ROW,
-                                          thread.lastErrorClass === "usage_limit"
-                                            ? "text-warning"
-                                            : "text-error",
-                                        )
-                                        .children(
-                                          LucideIcon(h, CircleAlert, { size: 12 }).attr(
-                                            "class",
-                                            "size-3 shrink-0 stroke-current",
-                                          ),
-                                          h.div
-                                            .class("min-w-0 truncate")
-                                            .children(
-                                              thread.lastErrorClass === "usage_limit"
-                                                ? m(msg("Usage limit reached"))
-                                                : m(msg("Error occurred")),
-                                            ),
-                                        ),
-                                  ),
-                                (thread.pullRequests?.length ?? 0) > 0 &&
-                                  h.div
-                                    .class(
-                                      "border-t border-border/60 pt-2 pl-0.5 text-xs text-muted-foreground",
-                                    )
-                                    .children(PullRequestMiniList(h, m, thread, thread.title)),
-                              ),
-                          ),
-                    ),
+      h.div.class("contents").children(
+        previewCard.portal(h.div)?.children(
+          previewCard.positioner(h.div.class("z-[140] max-w-(--available-width)")).children(
+            previewCard
+              .popup(
+                h.div.class(
+                  "dropdown-glass relative flex w-max max-w-80 origin-(--transform-origin) rounded-md text-left text-xs leading-snug whitespace-normal text-popover-foreground shadow-xl shadow-black/25 outline-none transition-[scale,opacity] [overflow-wrap:anywhere] data-starting-style:scale-98 data-starting-style:opacity-0 data-ending-style:scale-98 data-ending-style:opacity-0",
                 ),
-            ) ?? null,
-        ),
+              )
+              .children(
+                thread !== undefined &&
+                  h.div.class("min-w-0 px-2 py-1").children(
+                    h.div.class("flex min-w-0 max-w-80 flex-col gap-2 px-1 py-2").children(
+                      h.div
+                        .class("min-w-0 truncate text-xs leading-tight font-medium text-foreground")
+                        .children(thread.title),
+                      h.div.class("grid gap-1.5 pl-0.5 text-xs text-muted-foreground").children(
+                        project !== undefined &&
+                          h.div
+                            .class(PREVIEW_ROW)
+                            .children(
+                              ProjectAvatar(h, project, 12),
+                              h.div
+                                .class(PREVIEW_TEXT)
+                                .children(options.projectLabel ?? project.title),
+                            ),
+                        options.environmentLabel !== null &&
+                          h.div
+                            .class(PREVIEW_ROW)
+                            .children(
+                              icon(Laptop),
+                              h.div.class(PREVIEW_TEXT).children(options.environmentLabel),
+                            ),
+                        thread.branch &&
+                          h.div
+                            .class(PREVIEW_ROW)
+                            .children(
+                              icon(GitBranch),
+                              h.div.class(PREVIEW_TEXT).children(thread.branch),
+                            ),
+                        thread.worktreePath &&
+                          h.div
+                            .class(PREVIEW_ROW)
+                            .children(
+                              icon(FolderGit2),
+                              h.div
+                                .class(PREVIEW_TEXT)
+                                .children(formatWorktreePathForDisplay(thread.worktreePath)),
+                            ),
+                        options.hostPressureNote !== null &&
+                          h.div
+                            .class("flex min-w-0 items-start gap-2 text-warning")
+                            .children(
+                              LucideIcon(h, TriangleAlert, { size: 12 }).attr(
+                                "class",
+                                "mt-0.5 size-3 shrink-0 stroke-current",
+                              ),
+                              h.div
+                                .class("min-w-0 flex-1 wrap-break-word")
+                                .children(options.hostPressureNote),
+                            ),
+                        options.branchCheck !== null &&
+                          SidebarBranchMismatch(h, {
+                            key: `branch-mismatch:${threadKey(thread.ref)}`,
+                            props: {
+                              environmentId: thread.ref.environmentId,
+                              ...options.branchCheck,
+                            },
+                          }),
+                        provider !== null &&
+                          h.div
+                            .class(PREVIEW_ROW)
+                            .children(
+                              provider.attr("class", "size-3 shrink-0 opacity-60"),
+                              h.div.class(PREVIEW_TEXT).children(options.modelLabel),
+                            ),
+                        thread.lastError &&
+                          h.div
+                            .class(
+                              PREVIEW_ROW,
+                              thread.lastErrorClass === "usage_limit"
+                                ? "text-warning"
+                                : "text-error",
+                            )
+                            .children(
+                              LucideIcon(h, CircleAlert, { size: 12 }).attr(
+                                "class",
+                                "size-3 shrink-0 stroke-current",
+                              ),
+                              h.div
+                                .class("min-w-0 truncate")
+                                .children(
+                                  thread.lastErrorClass === "usage_limit"
+                                    ? m(msg("Usage limit reached"))
+                                    : m(msg("Error occurred")),
+                                ),
+                            ),
+                      ),
+                      (thread.pullRequests?.length ?? 0) > 0 &&
+                        h.div
+                          .class(
+                            "border-t border-border/60 pt-2 pl-0.5 text-xs text-muted-foreground",
+                          )
+                          .children(PullRequestMiniList(h, m, thread, thread.title)),
+                    ),
+                  ),
+              ),
+          ),
+        ) ?? null,
+      ),
   });
 }
 
