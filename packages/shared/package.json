@@ -399,6 +399,10 @@
       "types": "./src/imageDimensions.ts",
       "import": "./src/imageDimensions.ts"
     },
+    "./fileTreeIcons": {
+      "types": "./src/fileTreeIcons.ts",
+      "import": "./src/fileTreeIcons.ts"
+    },
     "./video": {
       "types": "./src/video.ts",
       "import": "./src/video.ts"

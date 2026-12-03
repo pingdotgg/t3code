@@ -1,4 +1,9 @@
 import { createFileTreeIconResolver, getBuiltInSpriteSheet } from "@pierre/trees";
+import {
+  DOCUMENT_ICON_COLORS,
+  T3_FILE_ICON_SPRITE,
+  T3_PIERRE_ICONS,
+} from "@t3tools/shared/fileTreeIcons";
 
 // Pierre's coloured file-type icons (as apps/web's tree draws them) as an inline style, so any
 // view, code-block header included, can paint one onto a span.
@@ -42,30 +47,15 @@ const ICON_COLORS: Readonly<Record<string, readonly [string, string]>> = {
   zip: ["#d47628", "#ffa359"],
 };
 
-// apps/web's T3_PIERRE_ICONS file names that map onto Pierre's built-in icons. Its own sprite's
-// icons (pnpm, vitest, rolldown, …) aren't here.
-const resolver = createFileTreeIconResolver({
-  set: "complete",
-  colored: true,
-  byFileName: {
-    "package.json": "file-tree-builtin-npm",
-    "tsconfig.json": "file-tree-builtin-typescript",
-    ".oxlintrc.jsonc": "file-tree-builtin-oxc",
-    "oxlint.config.ts": "file-tree-builtin-oxc",
-    "oxlint.config.mts": "file-tree-builtin-oxc",
-    ".oxfmtrc.json": "file-tree-builtin-oxc",
-    ".oxfmtrc.jsonc": "file-tree-builtin-oxc",
-    "oxfmt.config.ts": "file-tree-builtin-oxc",
-    "oxfmt.config.mts": "file-tree-builtin-oxc",
-  },
-});
+// apps/web's resolver: Pierre's set plus T3 Code's own document, test and language icons.
+const resolver = createFileTreeIconResolver(T3_PIERRE_ICONS);
 let symbolMasks: Map<string, string> | null = null;
 
-/** Each sprite symbol as a standalone SVG mask, parsed once from Pierre's built-in sheet. */
+/** Each sprite symbol as a standalone SVG image, parsed once from Pierre's sheet and T3 Code's. */
 function symbolMask(name: string): string | undefined {
   if (symbolMasks === null) {
     symbolMasks = new Map();
-    const sheet = getBuiltInSpriteSheet("complete");
+    const sheet = `${getBuiltInSpriteSheet("complete")}${T3_FILE_ICON_SPRITE}`;
     for (const match of sheet.matchAll(
       /<symbol id="([^"]+)" viewBox="([^"]+)"[^>]*>([\s\S]*?)<\/symbol>/g,
     )) {
@@ -84,6 +74,12 @@ export const fileTypeIconStyle = (path: string, size = 14): string | null => {
   const icon = resolver.resolveIcon("file-tree-icon-file", path);
   const mask = symbolMask(icon.name);
   if (mask === undefined) return null;
+  const documentColor = DOCUMENT_ICON_COLORS[icon.name];
+  // T3 Code's own icons draw in their own colours, which a mask would flatten.
+  if (documentColor === undefined && icon.name.startsWith("t3-file-icon-")) {
+    return `width:${size}px;height:${size}px;background-image:${mask};background-repeat:no-repeat;background-size:contain;background-position:center`;
+  }
   const [light, dark] = ICON_COLORS[icon.token ?? "default"] ?? ICON_COLORS.default!;
-  return `width:${size}px;height:${size}px;background-color:light-dark(${light},${dark});mask-image:${mask};-webkit-mask-image:${mask};mask-repeat:no-repeat;-webkit-mask-repeat:no-repeat;mask-size:contain;-webkit-mask-size:contain;mask-position:center;-webkit-mask-position:center`;
+  const color = documentColor ?? `light-dark(${light},${dark})`;
+  return `width:${size}px;height:${size}px;background-color:${color};mask-image:${mask};-webkit-mask-image:${mask};mask-repeat:no-repeat;-webkit-mask-repeat:no-repeat;mask-size:contain;-webkit-mask-size:contain;mask-position:center;-webkit-mask-position:center`;
 };
