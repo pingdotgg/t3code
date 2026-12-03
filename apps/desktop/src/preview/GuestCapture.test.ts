@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { captureGuestPage } from "./GuestCapture.ts";
+import { captureGuestPage, captureNativePage } from "./GuestCapture.ts";
 
 const nativePage = () =>
   ({
@@ -37,6 +37,26 @@ describe("captureGuestPage", () => {
     const result = await captureGuestPage(page, debuggee, {});
     expect(result).toEqual({ data: Buffer.from("current frame").toString("base64") });
   });
+
+  it.each(["resolve", "reject"] as const)(
+    "blocks screenshots until an earlier nudge settles (%s)",
+    async (settlement) => {
+      const page = nativePage();
+      const pending = Promise.withResolvers<Electron.NativeImage>();
+      const original = page.capturePage;
+      page.capturePage = vi.fn(() => pending.promise);
+      const nudge = captureNativePage(page, false);
+      await expect(captureGuestPage(page, unavailableDebugger, {})).rejects.toThrow(
+        "native capture is still in progress",
+      );
+      expect(page.capturePage).toHaveBeenCalledTimes(1);
+      if (settlement === "resolve") pending.resolve(await original());
+      else pending.reject(new Error("nudge failed"));
+      await nudge.catch(() => {});
+      page.capturePage = original;
+      await expect(captureGuestPage(page, unavailableDebugger, {})).resolves.toBeDefined();
+    },
+  );
 
   it("retains JPEG quality for remote viewer still frames", async () => {
     const result = await captureGuestPage(nativePage(), unavailableDebugger, {
