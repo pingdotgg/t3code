@@ -315,7 +315,7 @@ const refineRepositoryIdentity: NonNullable<
   });
   if (context?.provider.kind !== "forgejo") return identity;
   const baseUrl = context.provider.baseUrl.replace(/\/+$/, "");
-  const basePath = new URL(baseUrl).pathname.replace(/^\/+|\/+$/g, "");
+  const basePath = ForgejoCli.normalizeForgejoHttpPathname(new URL(baseUrl).pathname);
   const path =
     !remote.ssh && basePath && remote.path.startsWith(`${basePath}/`)
       ? remote.path.slice(basePath.length + 1)

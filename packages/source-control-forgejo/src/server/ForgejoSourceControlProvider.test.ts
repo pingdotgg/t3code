@@ -928,6 +928,13 @@ it.effect("gives Forgejo identities the browser URL of the login that serves the
     );
     assert.strictEqual(
       (yield* refine!({
+        identity: identity("http://forge.test:3000/%67it/team/repo.git"),
+        resolveContext: served("http://forge.test:3000/git/"),
+      })).webUrl,
+      "http://forge.test:3000/git/team/repo",
+    );
+    assert.strictEqual(
+      (yield* refine!({
         identity: identity("ssh://git@ssh.forge.test/team/repo.git"),
         resolveContext: served("http://forge.test:3000/git"),
       })).webUrl,
@@ -1741,12 +1748,44 @@ it.effect("does not choose a default Forgejo login across ambiguous SSH server p
     }));
     assert.isUndefined(ForgejoCli.matchForgejoLogin(mounted, hostOnly!, undefined, true));
     const rootAndMounted = [logins[1]!, { ...logins[0]!, url: "http://forgejo.local:4000/gitea" }];
-    const underMount = ForgejoCli.parseForgejoRemote(
+    for (const remoteUrl of [
       "http://forgejo.local:4000/gitea/maria/project.git",
+      "http://forgejo.local:4000/%67itea/maria/project.git",
+    ]) {
+      const underMount = ForgejoCli.parseForgejoRemote(remoteUrl);
+      assert.strictEqual(
+        ForgejoCli.matchForgejoLogin(rootAndMounted, underMount!)?.url,
+        "http://forgejo.local:4000/gitea",
+      );
+      assert.strictEqual(
+        ForgejoCli.matchForgejoLogin([rootAndMounted[1]!], underMount!)?.url,
+        "http://forgejo.local:4000/gitea",
+      );
+    }
+    const encodedSlash = ForgejoCli.parseForgejoRemote(
+      "http://forgejo.local:4000/gitea%2Fmaria/project.git",
     );
     assert.strictEqual(
-      ForgejoCli.matchForgejoLogin(rootAndMounted, underMount!)?.url,
-      "http://forgejo.local:4000/gitea",
+      ForgejoCli.matchForgejoLogin(rootAndMounted, encodedSlash!)?.url,
+      "http://forgejo.local:4000",
+    );
+    const wrongCaseMount = ForgejoCli.parseForgejoRemote(
+      "http://forgejo.local:4000/%47itea/maria/project.git",
+    );
+    assert.strictEqual(
+      ForgejoCli.matchForgejoLogin(rootAndMounted, wrongCaseMount!)?.url,
+      "http://forgejo.local:4000",
+    );
+    const dotGitMount = [
+      logins[1]!,
+      { ...logins[0]!, url: "http://forgejo.local:4000/proxy%2Egit" },
+    ];
+    assert.strictEqual(
+      ForgejoCli.matchForgejoLogin(
+        dotGitMount,
+        ForgejoCli.parseForgejoRemote("http://forgejo.local:4000/proxy%2Egit/maria/project.git")!,
+      )?.url,
+      "http://forgejo.local:4000/proxy%2Egit",
     );
   }),
 );
@@ -2261,6 +2300,12 @@ it.effect("routes mounted Forgejo repositories without repeating the mount in AP
     });
     assert.strictEqual(mountedRepository.baseUrl, "https://code.test/forgejo");
     assert.strictEqual(mountedRepository.repository, "maria/project");
+    const escapedMountRepository = yield* cli.resolveRepository({
+      cwd: "/repo",
+      repository: "https://code.test/%66orgejo/maria/project.git",
+    });
+    assert.strictEqual(escapedMountRepository.baseUrl, "https://code.test/forgejo");
+    assert.strictEqual(escapedMountRepository.repository, "maria/project");
     for (const path of [
       "repos/forgejo/maria/project/pulls?state=open",
       "repos/forgejo/maria/project",

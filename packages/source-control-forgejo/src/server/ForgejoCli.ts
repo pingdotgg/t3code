@@ -247,7 +247,15 @@ export const gtAccountArgs = (repository: Pick<ForgejoRepository, "login" | "bas
   ...(repository.login ? ["--user", repository.login] : []),
 ];
 
-export function parseForgejoRemote(value: string) {
+export const normalizeForgejoHttpPathname = (pathname: string) =>
+  pathname
+    .replace(/%([0-9a-f]{2})/gi, (match, hex: string) => {
+      const ch = String.fromCharCode(Number.parseInt(hex, 16));
+      return /^[A-Za-z0-9\-._~]$/.test(ch) ? ch : match;
+    })
+    .replace(/^\/+|\/+$/g, "");
+
+export function parseForgejoRemote(value: string, stripCloneSuffix = true) {
   if (/^(?:https?|ssh):\/\//i.test(value)) {
     try {
       const url = new URL(value);
@@ -255,7 +263,10 @@ export function parseForgejoRemote(value: string) {
         host: url.host.toLowerCase(),
         hostname: url.hostname.toLowerCase(),
         ssh: url.protocol === "ssh:",
-        path: url.pathname.replace(/^\/+|\/+$/g, "").replace(/\.git$/, ""),
+        path: (url.protocol === "ssh:"
+          ? url.pathname.replace(/^\/+|\/+$/g, "")
+          : normalizeForgejoHttpPathname(url.pathname)
+        ).replace(stripCloneSuffix ? /\.git$/ : /(?!)/, ""),
       };
     } catch {
       return null;
@@ -283,7 +294,7 @@ export function matchForgejoLogin(
     ...new Map(
       logins
         .filter((login) => {
-          const url = parseForgejoRemote(login.url);
+          const url = parseForgejoRemote(login.url, false);
           if (!url) return false;
           if (requestedHost !== undefined && url.host !== requestedHost.toLowerCase()) return false;
           return remote.ssh
@@ -302,7 +313,7 @@ export function matchForgejoLogin(
   if (!remote.ssh && remote.path) {
     // A root login matches every path on its host; the instance mounted deepest owns the remote.
     const depth = (login: (typeof matches)[number]) =>
-      parseForgejoRemote(login.url)?.path.length ?? 0;
+      parseForgejoRemote(login.url, false)?.path.length ?? 0;
     const deepest = Math.max(...matches.map(depth));
     matches = matches.filter((login) => depth(login) === deepest);
   }
@@ -827,7 +838,7 @@ export const make = Effect.gen(function* () {
         ? input.repository
         : remote?.path) ??
       "";
-    const basePath = new URL(login.url).pathname.replace(/^\/+|\/+$/g, "");
+    const basePath = normalizeForgejoHttpPathname(new URL(login.url).pathname);
     const relativePath =
       basePath && path.split("/").length > 2 && path.startsWith(`${basePath}/`)
         ? path.slice(basePath.length + 1)
