@@ -586,9 +586,15 @@ it.effect("the hook confines unattended bots and blocks them when the budget is 
       expect(yield* hook.workspaceConfined(task)).toBe(true);
       expect(yield* hook.blocked(task)).toBeUndefined();
 
-      // One recorded start inside the window exhausts a one-run daily budget.
+      // One admitted occurrence inside the window exhausts a one-run daily budget.
       const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-      yield* budget.recordRunStarted({ botId: "bot-one" as never, runKey: "run-1", nowMs });
+      yield* budget.tryAcquireRunSlot({
+        botId: "bot-one" as never,
+        profile: unattendedOn({ maxRunsPerDay: 1, maxConcurrentRuns: 10 }),
+        runKey: "run-1",
+        nowMs,
+        providerReportsCost: false,
+      });
       const reason = yield* hook.blocked(task);
       expect(reason).toContain("at most 1 run");
 
@@ -636,7 +642,7 @@ it.effect("the hook leaves bots without the feature untouched", () =>
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect("afterLaunch reserves a concurrency slot that onRunFinished releases", () =>
+it.effect("admission reserves a slot that finishing the occurrence releases", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "simplycode-botsvc-" });
@@ -667,18 +673,34 @@ it.effect("afterLaunch reserves a concurrency slot that onRunFinished releases",
         approvalMode: "ask",
         unattendedProfile: unattendedOn({ maxConcurrentRuns: 1, maxRunsPerDay: 10 }),
       });
+      yield* store.write({
+        ...profileFixture("bot-two"),
+        approvalMode: "ask",
+        unattendedProfile: unattendedOn({ maxConcurrentRuns: 10, maxRunsPerDay: 1 }),
+      });
       const hook = yield* ScheduledTasks.ScheduledTaskBotHook;
       const task = taskWith("task-a", "bot-one");
-      const threadId = ThreadId.make("thread-1");
 
       expect(yield* hook.blocked(task)).toBeUndefined();
-      yield* hook.afterLaunch(task, threadId);
+      const runKey = "message-1";
+      expect(yield* hook.admitRun(task, runKey)).toBeUndefined();
       const whileActive = yield* hook.blocked(task);
       expect(whileActive).toContain("at most 1 at once");
+      // A second occurrence is denied while the first holds the only slot.
+      expect(yield* hook.admitRun(task, "message-2")).toContain("at most 1 at once");
 
       expect(hook.onRunFinished).toBeDefined();
-      yield* hook.onRunFinished!(task, threadId);
+      yield* hook.onRunFinished!(task, {
+        threadId: ThreadId.make("thread-1"),
+        messageId: runKey as never,
+      });
       expect(yield* hook.blocked(task)).toBeUndefined();
+
+      // A failed dispatch refunds both the slot and the rolling-window count.
+      const dailyTask = taskWith("task-b", "bot-two");
+      expect(yield* hook.admitRun(dailyTask, "message-3")).toBeUndefined();
+      yield* hook.onDispatchFailed!(dailyTask, "message-3");
+      expect(yield* hook.admitRun(dailyTask, "message-4")).toBeUndefined();
     }).pipe(
       Effect.provide(Layer.mergeAll(hookLayer, botStoreLayer, budgetTestLayer)),
       Effect.scoped,

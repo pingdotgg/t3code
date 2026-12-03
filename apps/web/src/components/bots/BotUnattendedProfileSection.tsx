@@ -174,8 +174,10 @@ export function BotUnattendedProfileSection({
 
           <p className="text-xs text-muted-foreground">
             <T>
-              Providers without reliable cost data do not have a dollar cap. Run count, duration,
-              and concurrency limits are enforced.
+              Runs past these limits do not run, and the task shows why it was skipped. A run still
+              going at the duration limit is interrupted. Providers do not report reliable dollar
+              cost, so there is no dollar cap: run count, duration, and concurrency are the enforced
+              limits.
             </T>
           </p>
 

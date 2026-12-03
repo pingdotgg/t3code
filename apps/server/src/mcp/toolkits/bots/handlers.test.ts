@@ -544,10 +544,12 @@ it.effect("update_bot_memory proposes instead of writing when provenance is on",
       text: "Ask before posting.",
     });
     expect(result.isError).not.toBe(true);
-    // The MCP contract stays backward-compatible: memoryBytes of the unchanged memory.
+    // The result tells the model explicitly that nothing was saved yet: the
+    // memory awaits human review, so it does not retry the write.
     expect(result.structuredContent).toMatchObject({
       botId: "planner",
       memoryBytes: Buffer.byteLength("Existing note.", "utf8"),
+      review: { proposalId: "proposal-1", status: "pending" },
     });
     // A proposal citing the caller's thread was created instead of a direct write.
     expect(proposals).toHaveLength(1);
@@ -581,6 +583,59 @@ it.effect("update_bot_memory replaces the whole memory", () => {
       memoryBytes: Buffer.byteLength("Only Friday.", "utf8"),
     });
   }).pipe(Effect.provide(layer));
+});
+
+it.effect("update_bot_memory rejects blank and oversized text before anything runs", () => {
+  const { layer } = layerToolkit({
+    bots: [plannerBot()],
+    memories: new Map([[BotId.make("planner"), "Existing note."]]),
+    callerTags: [botThreadTag(BotId.make("planner"))],
+  });
+  return Effect.gen(function* () {
+    const blank = declaredFailure(
+      yield* callTool("update_bot_memory", { mode: "append", text: "   \n  " }),
+    );
+    expect(blank).toMatchObject({ code: "invalid_request" });
+    const oversized = declaredFailure(
+      yield* callTool("update_bot_memory", { mode: "replace", text: "x".repeat(16_385) }),
+    );
+    expect(oversized).toMatchObject({ code: "invalid_request" });
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("update_bot_memory marks proposals from untrusted-input threads", () => {
+  const { layer } = layerToolkit({
+    bots: [plannerBot()],
+    memories: new Map([[BotId.make("planner"), "Existing note."]]),
+    callerTags: [botThreadTag(BotId.make("planner")), "untrusted-input"],
+  });
+  const proposals: Array<Record<string, unknown>> = [];
+  const layerProvenance = Layer.mock(MemoryProvenanceService)({
+    propose: (input) => {
+      proposals.push(input as unknown as Record<string, unknown>);
+      return Effect.succeed({
+        id: "proposal-1",
+        ...input,
+        status: "pending",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        resolvedAt: null,
+      } as never);
+    },
+  });
+  const layerSettings = Layer.mock(ServerSettingsService)({
+    getSettings: Effect.succeed({
+      ...DEFAULT_SERVER_SETTINGS,
+      botMemoryProvenanceEnabled: true,
+    }),
+  });
+  return Effect.gen(function* () {
+    yield* callTool("update_bot_memory", { mode: "append", text: "Verify before trusting." });
+    expect(proposals).toHaveLength(1);
+    expect(
+      (proposals[0] as { provenance: { fromUntrustedInput: boolean } }).provenance
+        .fromUntrustedInput,
+    ).toBe(true);
+  }).pipe(Effect.provide(Layer.mergeAll(layer, layerProvenance, layerSettings)));
 });
 
 it.effect("update_bot_memory refuses when the result would exceed the cap", () => {

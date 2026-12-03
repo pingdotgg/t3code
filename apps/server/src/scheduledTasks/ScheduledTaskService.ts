@@ -29,7 +29,9 @@ import {
   scheduledTaskThreadMode,
   managedRuntimeModeDenial,
   classifyRunOutcomeFromOutput,
+  isRuntimeModeAbove,
   type BotRunReportEvidence,
+  type RuntimeMode,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -319,6 +321,13 @@ export class ScheduledTaskService extends Context.Service<
  * no-op so upstream code paths and tests are unchanged; the bots layer provides
  * the live one where this service's layer is built.
  */
+export interface ScheduledTaskBotHookOccurrence {
+  readonly threadId: ThreadId;
+  readonly messageId: MessageId;
+  /** True when the occurrence carries untrusted external input (a webhook payload). */
+  readonly untrustedInput?: boolean;
+}
+
 export interface ScheduledTaskBotHookShape {
   /** Wraps the run prompt with the bot's soul for new-thread and fresh-session runs. */
   readonly prompt: (
@@ -326,10 +335,30 @@ export interface ScheduledTaskBotHookShape {
     prompt: string,
     context: { readonly freshContext: boolean; readonly launching: boolean },
   ) => Effect.Effect<string>;
-  /** Runs after a run launched a new thread, such as tagging it `bot:<id>`. */
-  readonly afterLaunch: (task: ScheduledTask, threadId: ThreadId) => Effect.Effect<void>;
-  /** Runs once a launched run reaches a terminal status, releasing anything afterLaunch reserved. */
-  readonly onRunFinished?: (task: ScheduledTask, threadId: ThreadId) => Effect.Effect<void>;
+  /**
+   * The admission gate, evaluated once per occurrence before dispatch. Admission
+   * already includes the budget accounting (crash-safe). Implementations never
+   * fail: errors become denial reasons (fail closed).
+   */
+  readonly admitRun: (task: ScheduledTask, runKey: string) => Effect.Effect<string | undefined>;
+  /**
+   * Runs after every successfully dispatched occurrence, on a new thread or a
+   * bound one. Where per-occurrence bookkeeping happens: tagging, deadline
+   * arming. Keyed by the occurrence's message id, never the thread.
+   */
+  readonly afterDispatch: (
+    task: ScheduledTask,
+    occurrence: ScheduledTaskBotHookOccurrence,
+  ) => Effect.Effect<void>;
+  /** Runs once the occurrence's own run reaches a terminal status. */
+  readonly onRunFinished?: (
+    task: ScheduledTask,
+    occurrence: ScheduledTaskBotHookOccurrence,
+  ) => Effect.Effect<void>;
+  /** Runs when dispatch failed after admission: the occurrence never happened. */
+  readonly onDispatchFailed?: (task: ScheduledTask, runKey: string) => Effect.Effect<void>;
+  /** The broadest runtime mode the task's bot may launch with, or undefined for none. */
+  readonly runtimeCeiling: (task: ScheduledTask) => Effect.Effect<RuntimeMode | undefined>;
   /** Whether the bot's new thread is confined to its project's files; false for tasks with no bot. */
   readonly workspaceConfined: (task: ScheduledTask) => Effect.Effect<boolean>;
   /** The reason the task cannot run because of its bot, or undefined when it can. */
@@ -342,7 +371,9 @@ export class ScheduledTaskBotHook extends Context.Reference<ScheduledTaskBotHook
   {
     defaultValue: (): ScheduledTaskBotHookShape => ({
       prompt: (_task, prompt) => Effect.succeed(prompt),
-      afterLaunch: () => Effect.void,
+      admitRun: () => Effect.undefined,
+      afterDispatch: () => Effect.void,
+      runtimeCeiling: () => Effect.undefined,
       workspaceConfined: () => Effect.succeed(false),
       blocked: () => Effect.undefined,
       botExists: () => Effect.succeed(true),
@@ -1048,7 +1079,7 @@ export const layer = Layer.effect(
       });
       if (run === null || !ThreadManagementService.isTerminalRunStatus(run.status)) return;
       if (botHook.onRunFinished !== undefined) {
-        yield* botHook.onRunFinished(active, threadId).pipe(Effect.ignore);
+        yield* botHook.onRunFinished(active, { threadId, messageId }).pipe(Effect.ignore);
       }
       if (run.status === "completed") {
         const finishedTask = yield* findTask(taskId).pipe(Effect.orElseSucceed(() => null));
@@ -1225,6 +1256,27 @@ export const layer = Layer.effect(
           if (reason !== null) return yield* new WebhookDeliverySkipped({ reason });
         }
 
+        const fireKey =
+          webhook === undefined
+            ? `${active.id}:${DateTime.toEpochMillis(startedAt)}:${trigger}`
+            : `${active.id}:webhook:${webhook.deliveryId}`;
+        const commandId = CommandId.make(`scheduled-task:${fireKey}`);
+        const messageId = MessageId.make(`scheduled-task-message:${fireKey}`);
+        const runKey = messageId as string;
+        // The atomic budget admission: passing here means the occurrence is
+        // already counted, so a crash can never lose the accounting, and a
+        // denial consumes nothing. Admission precedes markRunning because the
+        // denial early-returns below never clear the running marker.
+        const admissionDenial = yield* botHook.admitRun(active, runKey);
+        if (admissionDenial !== undefined) {
+          if (webhook !== undefined)
+            return yield* new WebhookDeliverySkipped({ reason: admissionDenial });
+          if (trigger !== "scheduled")
+            return yield* taskError(admissionDenial, { taskId: task.id });
+          yield* rescheduleMissedRun(active, startedAt, admissionDenial);
+          return { task: active, threadId: null, dispatchFailed: false };
+        }
+
         if (webhook === undefined) yield* markRunning(active.id, startedAtIso);
         else
           yield* sql
@@ -1243,12 +1295,6 @@ export const layer = Layer.effect(
 
         yield* notifyChanged;
 
-        const fireKey =
-          webhook === undefined
-            ? `${active.id}:${DateTime.toEpochMillis(startedAt)}:${trigger}`
-            : `${active.id}:webhook:${webhook.deliveryId}`;
-        const commandId = CommandId.make(`scheduled-task:${fireKey}`);
-        const messageId = MessageId.make(`scheduled-task-message:${fireKey}`);
         const threadMode = scheduledTaskThreadMode(active);
         const basePrompt = webhook?.prompt ?? active.prompt;
         const prompt = yield* botHook
@@ -1257,6 +1303,15 @@ export const layer = Layer.effect(
             launching: active.threadId === null,
           })
           .pipe(Effect.orElseSucceed(() => basePrompt));
+
+        // The profile's ceiling narrows the launch mode; never widens it.
+        const runtimeCeiling = yield* botHook
+          .runtimeCeiling(active)
+          .pipe(Effect.orElseSucceed(() => undefined));
+        const launchRuntimeMode =
+          runtimeCeiling !== undefined && isRuntimeModeAbove(active.runtimeMode, runtimeCeiling)
+            ? runtimeCeiling
+            : active.runtimeMode;
 
         // A bound thread can move to another project (No project to a project) while
         // this fires. Follow it; one move needs at most two retries. Same ids replay safely.
@@ -1305,7 +1360,7 @@ export const layer = Layer.effect(
                     projectId: active.projectId,
                     title: active.title,
                     modelSelection: active.modelSelection,
-                    runtimeMode: active.runtimeMode,
+                    runtimeMode: launchRuntimeMode,
                     interactionMode: active.interactionMode,
                     workspaceStrategy: active.workspaceStrategy,
                     workspaceConfined: yield* botHook.workspaceConfined(active),
@@ -1324,7 +1379,21 @@ export const layer = Layer.effect(
                       (threadMode === "new_thread"
                         ? Effect.void
                         : bindThread(active, threadId)
-                      ).pipe(Effect.andThen(botHook.afterLaunch(active, threadId))),
+                      ).pipe(
+                        Effect.andThen(
+                          botHook
+                            .afterDispatch(active, {
+                              threadId,
+                              messageId,
+                              untrustedInput: webhook !== undefined,
+                            })
+                            .pipe(
+                              Effect.catchCause((cause) =>
+                                Effect.logWarning("Bot after-dispatch bookkeeping failed", cause),
+                              ),
+                            ),
+                        ),
+                      ),
                     ),
                   ),
               )
@@ -1332,11 +1401,36 @@ export const layer = Layer.effect(
                 // The stored selection only seeds fresh threads. A bound run
                 // follows the thread's current provider, so it passes none.
                 sendBound(ThreadId.make(active.threadId), active.projectId, 2).pipe(
+                  Effect.tap(() =>
+                    botHook
+                      .afterDispatch(active, {
+                        threadId: ThreadId.make(active.threadId as string),
+                        messageId,
+                        untrustedInput: webhook !== undefined,
+                      })
+                      .pipe(
+                        Effect.catchCause((cause) =>
+                          Effect.logWarning("Bot after-dispatch bookkeeping failed", cause),
+                        ),
+                      ),
+                  ),
                   Effect.as(ThreadId.make(active.threadId)),
                 ),
               );
 
         const runSucceeded = result._tag === "Success";
+        if (!runSucceeded && botHook.onDispatchFailed !== undefined) {
+          // The occurrence was admitted but never dispatched: refund both the
+          // concurrency slot and the rolling-window timestamp.
+          yield* botHook.onDispatchFailed(active, runKey).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Could not refund an undispatched scheduled run", {
+                taskId: active.id,
+                cause,
+              }),
+            ),
+          );
+        }
         if (webhook !== undefined && runSucceeded) yield* Ref.set(webhook.dispatched, true);
         const completedAt = yield* localNow;
         const lastRunStatus = runSucceeded ? ("succeeded" as const) : ("failed" as const);

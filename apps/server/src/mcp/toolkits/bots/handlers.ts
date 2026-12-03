@@ -4,6 +4,7 @@ import {
   BOT_MEMORY_MAX_BYTES,
   botThreadTag,
   CommandId,
+  hasUntrustedInputThreadTag,
   type ModelSelection,
   OrchestratorMcpFailure,
   type OrchestrationV2ThreadShell,
@@ -246,6 +247,15 @@ const handlers = {
         .get(botId)
         .pipe(Effect.mapError(() => invalidRequest("Bot not found.")));
       const memoryBytes = Buffer.byteLength(memory, "utf8");
+      const text = input.text.trim();
+      if (text.length === 0) {
+        return yield* invalidRequest("Memory text cannot be blank.");
+      }
+      if (Buffer.byteLength(text, "utf8") > BOT_MEMORY_MAX_BYTES) {
+        return yield* invalidRequest(
+          `That memory text is ${Buffer.byteLength(text, "utf8")} bytes; even a full replacement is limited to ${BOT_MEMORY_MAX_BYTES} bytes. Condense it first.`,
+        );
+      }
       // With provenance on, the note is a proposal for a human to accept: the
       // bot never rewrites its own MEMORY.md, and nothing ever touches SOUL.md.
       const settingsOption = yield* Effect.serviceOption(ServerSettingsService);
@@ -255,32 +265,38 @@ const handlers = {
           Effect.mapError((error) => invalidRequest(error.message)),
         );
         if (settings.botMemoryProvenanceEnabled === true) {
-          yield* provenanceOption.value
+          const proposal = yield* provenanceOption.value
             .propose({
               botId,
               projectId: caller.projectId,
               mode: input.mode,
               category: "lesson",
-              text: input.text,
+              text,
               provenance: {
                 threadId: caller.id,
                 ...(caller.latestRunId === null ? {} : { runId: caller.latestRunId }),
-                // No creation source marks a webhook today; the check stays forward-compatible.
+                // The untrusted-input thread tag is how webhook-triggered
+                // occurrences mark their threads; issues stay as a second
+                // source. creationSource has no webhook value today; the check
+                // stays forward-compatible.
                 fromUntrustedInput:
+                  hasUntrustedInputThreadTag(caller.tags) ||
                   (caller.creationSource as string) === "webhook" ||
                   (caller.issues?.length ?? 0) > 0,
               },
             })
             .pipe(Effect.mapError((error) => invalidRequest(error.message)));
-          return { botId, memoryBytes };
+          // Explicit pending-review result: the model must see that nothing
+          // was saved yet, so it does not retry or rewrite.
+          return {
+            botId,
+            memoryBytes,
+            review: { proposalId: proposal.id, status: "pending" as const },
+          };
         }
       }
       const next =
-        input.mode === "replace"
-          ? input.text
-          : memory.length === 0
-            ? input.text
-            : `${memory}\n\n${input.text}`;
+        input.mode === "replace" ? text : memory.length === 0 ? text : `${memory}\n\n${text}`;
       if (Buffer.byteLength(next, "utf8") > BOT_MEMORY_MAX_BYTES) {
         return yield* invalidRequest(
           "That would put the memory over its 16 KB limit. Condense it and use replace.",

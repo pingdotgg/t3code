@@ -82,7 +82,7 @@ const DelegateToBotTool = Tool.make("delegate_to_bot", {
 
 const UpdateBotMemoryTool = Tool.make("update_bot_memory", {
   description:
-    "Save to your persistent bot memory (MEMORY.md), which is shown to you at the start of every run. Use append for a new fact or lesson; use replace to rewrite or condense the whole memory. Only works when you are running as a bot.",
+    "Save to your persistent bot memory (MEMORY.md), which is shown to you at the start of every run. Use append for a new fact or lesson; use replace to rewrite or condense the whole memory. When the server has memory review on, your update becomes a proposal a human reviews before it is saved: the result then carries `review` with the proposal id and your memory does not change yet. Do not retry or rewrite it, just continue your work. Only works when you are running as a bot.",
   parameters: BotsMcpUpdateMemoryInput,
   success: BotsMcpUpdateMemoryResult,
   failure: OrchestratorMcpFailure,
