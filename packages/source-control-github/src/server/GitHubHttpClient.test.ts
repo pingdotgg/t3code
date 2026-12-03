@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A real server answers the proxied request.
 import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
@@ -66,6 +67,19 @@ describe("GitHubHttpClient", () => {
     );
   });
 
+  it.each([
+    ["ghe.corp.internal", "ghe.corp.internal", true],
+    ["localhost, .corp.internal", "ghe.corp.internal", true],
+    ["corp.internal", "GHE.corp.internal", true],
+    ["*", "github.com", true],
+    ["::1", "[::1]", true],
+    ["internal", "ghe.corp.internal", true],
+    ["corp.internal", "notcorp.internal", false],
+    ["", "github.com", false],
+  ])("NO_PROXY %j sends %j direct: %j", (noProxy, hostname, direct) => {
+    expect(GitHubHttpClient.bypassesProxy(noProxy, hostname)).toBe(direct);
+  });
+
   it.live("sends a host's requests through the proxy git uses for that host", () =>
     Effect.gen(function* () {
       const seen: Array<string | undefined> = [];
@@ -117,13 +131,21 @@ describe("GitHubHttpClient", () => {
         );
         expect(yield* direct.json).toEqual({ login: "enterprise-user" });
         expect(targets).toEqual(["github.acme.test:80"]);
+        // 127.0.0.1 is in NO_PROXY, so git's proxy is never looked up for it.
         expect(gitConfigReads).toEqual([
           ["config", "--get-urlmatch", "http.proxy", "http://github.acme.test"],
-          ["config", "--get-urlmatch", "http.proxy", `http://127.0.0.1:${apiPort}`],
         ]);
       }).pipe(
         Effect.provide(
-          GitHubHttpClient.layer.pipe(Layer.provide(Layer.merge(host, FetchHttpClient.layer))),
+          GitHubHttpClient.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                host,
+                FetchHttpClient.layer,
+                ConfigProvider.layer(ConfigProvider.fromEnv({ env: { NO_PROXY: "127.0.0.1" } })),
+              ),
+            ),
+          ),
         ),
       );
     }).pipe(Effect.scoped),
