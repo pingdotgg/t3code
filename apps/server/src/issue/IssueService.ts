@@ -301,6 +301,27 @@ const make = Effect.gen(function* () {
       }),
     );
 
+  const reconcileRepositoryScope = Effect.fn("IssueService.reconcileRepositoryScope")(function* (
+    project: SupportedProject,
+    onHost: ReadonlyArray<SupportedProject>,
+    scope: string,
+  ) {
+    const lookup = project.api.getRepositoryIdentity;
+    if (lookup === undefined) return null;
+    const target = yield* lookup({ host: project.host, scope }).pipe(Effect.option);
+    if (Option.isNone(target)) return null;
+    for (const candidate of onHost) {
+      if (candidate.host !== project.host) continue;
+      const identity = yield* lookup({ host: project.host, scope: candidate.scope }).pipe(
+        Effect.option,
+      );
+      if (Option.isSome(identity) && identity.value.id === target.value.id) {
+        return { ...candidate, scope: identity.value.scope };
+      }
+    }
+    return null;
+  });
+
   /**
    * The project whose checkout and credentials serve a reference, and whether the reference is
    * one of the project's own scopes. A reference naming another scope on the same tracker and
@@ -311,22 +332,28 @@ const make = Effect.gen(function* () {
     ref: IssueScopeRef,
   ): Effect.Effect<SupportedProject & { readonly writable: boolean }, IssueError> =>
     listProjects({ projectId: ref.projectId }).pipe(
-      Effect.flatMap(({ supported }) => {
-        const host = ref.host?.trim().toLowerCase();
-        const onHost = supported.filter(
-          (candidate) =>
-            candidate.tracker === ref.tracker && (host === undefined || candidate.host === host),
-        );
-        const scope = ref.scope.trim();
-        const own = onHost.find(
-          (candidate) => candidate.scope.toLowerCase() === scope.toLowerCase(),
-        );
-        const served = own ?? onHost[0];
-        if (served === undefined) {
-          return Effect.fail(new IssueUnavailableError({ reason: "tracker-unsupported" }));
-        }
-        return Effect.succeed({ ...served, scope, writable: own !== undefined });
-      }),
+      Effect.flatMap(
+        Effect.fnUntraced(function* ({ supported }) {
+          const host = ref.host?.trim().toLowerCase();
+          const onHost = supported.filter(
+            (candidate) =>
+              candidate.tracker === ref.tracker && (host === undefined || candidate.host === host),
+          );
+          const scope = ref.scope.trim();
+          const own = onHost.find(
+            (candidate) => candidate.scope.toLowerCase() === scope.toLowerCase(),
+          );
+          if (own !== undefined) return { ...own, scope, writable: true };
+          const served = onHost[0];
+          if (served === undefined) {
+            return yield* new IssueUnavailableError({ reason: "tracker-unsupported" });
+          }
+          const reconciled = yield* reconcileRepositoryScope(served, onHost, scope);
+          return reconciled === null
+            ? { ...served, scope, writable: false }
+            : { ...reconciled, writable: true };
+        }),
+      ),
     );
 
   const requireWritable = (ref: IssueScopeRef, operation: string) =>
