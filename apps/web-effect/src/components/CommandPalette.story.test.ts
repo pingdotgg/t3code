@@ -1,8 +1,9 @@
+import { Component } from "effect/ui";
 import { HtmlCommand } from "effect/ui/html";
 import { Story } from "effect/ui/testing";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 
 import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
 import { Toast } from "../ui/index.ts";
@@ -11,6 +12,7 @@ import {
   CommandPaletteEvents,
   CommandPaletteMessage,
   CommandPaletteNoDeps,
+  RunPortForward,
 } from "./CommandPalette.ts";
 import { SidebarOperation } from "./sidebar/sidebarSchema.ts";
 
@@ -165,5 +167,66 @@ describe("CommandPalette", () => {
           CommandPaletteEvents.RequestedClose(),
         );
       }),
+  );
+
+  it.effect("a forwarded port's row stops it, and a new forward names its local address", () =>
+    Effect.gen(function* () {
+      const remote = EnvironmentId.make("devbox");
+      const s = yield* Story.make(CommandPaletteNoDeps, props);
+      s.keepPending("theme").keepPending("configs");
+      s.send(CommandPaletteMessage.Ticked({ now: NOW }))
+        .send(
+          CommandPaletteMessage.ReceivedPortForwards({
+            forwards: [{ environmentId: remote, remotePort: 3000, localPort: 3001 }],
+          }),
+        )
+        .send(CommandPaletteMessage.PressedItem({ paletteItemId: "action:port-forwards" }))
+        .expectExact(HtmlCommand.Focus)
+        .resolve(HtmlCommand.Focus, { found: true })
+        .send(CommandPaletteMessage.PressedItem({ paletteItemId: `port-forward:${remote}:3000` }))
+        .expectExact(HtmlCommand.Focus)
+        .resolve(HtmlCommand.Focus, { found: true })
+        .send(CommandPaletteMessage.PressedItem({ paletteItemId: "port-forward:stop" }))
+        .expectExact(RunPortForward.make({ environmentId: remote, port: 3000, stop: true }))
+        .emitted(CommandPaletteEvents.RequestedClose())
+        .resolve(RunPortForward, Component.noop);
+
+      s.send(CommandPaletteMessage.ForwardedPort({ port: 5173, localPort: 5174 })).sent(
+        Toast.Owner,
+        Toast.add({
+          id: "palette-port-forward:5173",
+          variant: "success",
+          title: "Forwarded port 5173",
+          description: "Apps on this machine reach it at localhost:5174.",
+        }),
+      );
+    }),
+  );
+
+  it.effect("dragging a thread row out closes the palette, so a composer can take the drop", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(CommandPaletteNoDeps, props);
+      s.keepPending("theme").keepPending("configs");
+      s.send(CommandPaletteMessage.UpdatedQuery({ value: "review" }))
+        .send(CommandPaletteMessage.StartedThreadDrag())
+        .emitted(CommandPaletteEvents.RequestedClose());
+      assert.strictEqual(s.model.query, "");
+    }),
+  );
+
+  it.effect("a session that can't read folders browses nothing, as apps/web", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(CommandPaletteNoDeps, props);
+      s.keepPending("theme").keepPending("configs");
+      s.send(CommandPaletteMessage.Ticked({ now: NOW }))
+        .send(
+          CommandPaletteMessage.ReceivedBrowseAccess({
+            environmentId: memoryEnvironmentId,
+            readable: false,
+          }),
+        )
+        .send(CommandPaletteMessage.UpdatedQuery({ value: "/work/" }));
+      assert.isUndefined(s.queryInfo.find((info) => info.name === "browse")?.args);
+    }),
   );
 });

@@ -1,4 +1,4 @@
-import { ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "../../lib/keybindings.ts";
@@ -95,6 +95,69 @@ describe("command palette rows", () => {
       "action:workflows",
       "action:new-project",
     ]);
+  });
+
+  it("offer Open WSL folder for the desktop's WSL backend, browsing a path on it", () => {
+    assert.notInclude(ids(input()), "action:add-project:wsl-folder");
+    const wslId = EnvironmentId.make("wsl-ubuntu");
+    const groups = buildPaletteGroups(
+      input({
+        environments: [
+          { id: memoryEnvironmentId, label: "Local", primary: true },
+          { id: wslId, label: "Ubuntu", primary: false, desktopLocal: true, wsl: true },
+        ],
+      }),
+    );
+    const row = groups
+      .flatMap((group) => group.items)
+      .find((item) => item.id === "action:add-project:wsl-folder");
+    assert.strictEqual(row?.label, "Open WSL folder");
+    assert.strictEqual(row?.description, "Ubuntu");
+    assert.deepStrictEqual(row?.action, {
+      _tag: "EnterInput",
+      mode: "add-project-path",
+      environmentId: wslId,
+    });
+  });
+
+  it("list forwarded ports with their actions, and forward a thread's server or a typed port", () => {
+    assert.notInclude(ids(input()), "action:port-forwards");
+    const remote = EnvironmentId.make("devbox");
+    const portForwards = {
+      forwards: [
+        { environmentId: remote, remotePort: 3000, localPort: 3001, url: "http://localhost:3001/" },
+      ],
+      sources: [{ id: remote, label: "Devbox" }],
+      threadServers: [{ environmentId: remote, port: 5173, processName: "vite" }],
+    };
+    const environments = [{ id: remote, label: "Devbox", primary: false }];
+    assert.include(ids(input({ portForwards, environments })), "action:port-forwards");
+
+    const submenu = buildPaletteGroups(
+      input({ portForwards, environments, submenu: "port-forwards" }),
+    );
+    assert.deepStrictEqual(
+      submenu.map((group) => [group.label, group.items.map((item) => item.label)]),
+      [
+        ["Forwarded", ["localhost:3001"]],
+        ["Forward a port", ["Forward localhost:5173"]],
+      ],
+    );
+    const typed = buildPaletteGroups(
+      input({ portForwards, environments, submenu: "port-forwards", query: "8080" }),
+    ).flatMap((group) => group.items);
+    assert.deepStrictEqual(
+      typed.map((item) => item.action),
+      [{ _tag: "ForwardPort", environmentId: remote, port: 8080 }],
+    );
+
+    const actions = buildPaletteGroups(
+      input({ portForwards, environments, submenu: `port-forward:${remote}:3000` }),
+    ).flatMap((group) => group.items);
+    assert.deepStrictEqual(
+      actions.map((item) => item.label),
+      ["Open in browser", "Copy address", "Stop forwarding"],
+    );
   });
 
   it("list No project among the picker's projects, which take the jump keys", () => {

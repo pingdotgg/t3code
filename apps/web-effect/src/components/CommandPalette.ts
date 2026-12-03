@@ -31,6 +31,10 @@ import { ThemeMode, ThemePaletteId } from "../lib/theme.ts";
 import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import {
+  allowsPreviewTunnel,
+  AuthFilesystemReadScope,
+  AuthTerminalOperateScope,
+  DesktopPortForwardSchema,
   EnvironmentId,
   ProviderInstanceId,
   ScopedProjectRef,
@@ -44,6 +48,10 @@ import { OlderSettledCut, sameProjectRef, sameThreadRef } from "../model.ts";
 import { AppRoute } from "../routes.ts";
 import * as ComposerApi from "../services/ComposerApi.ts";
 import * as Environments from "../services/Environments.ts";
+import * as PortForwards from "../services/desktop/PortForwards.ts";
+import { LivePreviewServers } from "../queries/LivePreviewServers.ts";
+import { OpenExternal } from "./pullRequest/listShared.ts";
+import { THREAD_DRAG_TYPE } from "./sidebar/SidebarRows.ts";
 import * as SettingsCoreApi from "../services/SettingsCoreApi.ts";
 import * as SidebarApi from "../services/SidebarApi.ts";
 import * as DesktopHost from "../services/DesktopHost.ts";
@@ -80,6 +88,10 @@ import {
   Settings,
   SquarePen,
   SquareTerminal,
+  Cable,
+  ClipboardCopy,
+  ExternalLink,
+  Square,
   Sun,
   TextSearch,
   Workflow,
@@ -151,6 +163,7 @@ import {
   paletteBrowse,
   NO_CAPABILITIES,
   type PaletteCapabilities,
+  type PalettePortForwards,
   type PaletteInputMode,
   buildPaletteGroups,
   flattenPalette,
@@ -229,6 +242,7 @@ const PaletteEnvironmentSchema = Schema.Struct({
   address: Schema.optional(Schema.NullOr(Schema.String)),
   /** A backend the desktop app runs, such as its WSL one, whose folders the native picker sees. */
   desktopLocal: Schema.optional(Schema.Boolean),
+  wsl: Schema.optional(Schema.Boolean),
 });
 
 const InputMode = Schema.Literals([
@@ -296,6 +310,13 @@ export const CommandPaletteModel = Schema.Struct({
   workspaceMoves: Schema.NullOr(
     Schema.Struct({ environmentId: EnvironmentId, canMove: Schema.Boolean }),
   ),
+  /** The desktop's port forwards, and the remote environments this session may forward from. */
+  portForwards: Schema.Array(DesktopPortForwardSchema),
+  forwardableEnvironments: Schema.Array(EnvironmentId),
+  /** Whether this session may read folders on the machine a typed path browses. */
+  browseAccess: Schema.NullOr(
+    Schema.Struct({ environmentId: EnvironmentId, readable: Schema.Boolean }),
+  ),
 });
 export type CommandPaletteModel = typeof CommandPaletteModel.Type;
 
@@ -339,6 +360,17 @@ export const CommandPaletteMessage = UiSchema.TaggedEnum({
   FailedProjectSearch: { query: Schema.String, message: Schema.String },
   ReceivedEnvironmentFeatures: { features: EnvironmentFeatures },
   ReceivedEnvironments: { environments: Schema.Array(PaletteEnvironmentSchema) },
+  ReceivedPortForwards: { forwards: Schema.Array(DesktopPortForwardSchema) },
+  ReceivedBrowseAccess: { environmentId: EnvironmentId, readable: Schema.Boolean },
+  /** A thread row began dragging out, toward a composer. */
+  StartedThreadDrag: {},
+  ReceivedForwardableEnvironments: { environmentIds: Schema.Array(EnvironmentId) },
+  ForwardedPort: { port: Schema.Number, localPort: Schema.Number },
+  FailedPortForward: {
+    port: Schema.Number,
+    reason: Schema.Literals(["same-machine", "unreachable", "failed"]),
+    detail: Schema.String,
+  },
   /** A keybinding pressed in the search field, which picks the row it labels. */
   PressedShortcut: { command: Schema.String },
   RestartedAgentSession: {},
@@ -629,6 +661,58 @@ export class RestartAgentSession extends Command.Service<RestartAgentSession>()(
   );
 }
 
+/**
+ * apps/web's port-forward sources: environments on another machine the desktop can tunnel to,
+ * whose session lets this client operate terminals.
+ */
+const forwardableEnvironmentsOf = Effect.fn("forwardableEnvironmentsOf")(function* (
+  environmentIds: ReadonlyArray<EnvironmentId>,
+) {
+  const portForwards = yield* PortForwards.PortForwards;
+  const environments = yield* Environments.Environments;
+  const allowed = yield* Effect.forEach(environmentIds, (environmentId) =>
+    Effect.gen(function* () {
+      if (!(yield* portForwards.forwardable(environmentId))) return false;
+      const grants = yield* environments.sessionGrants(environmentId);
+      return grants.authenticated && grants.scopes.includes(AuthTerminalOperateScope);
+    }).pipe(Effect.orElseSucceed(() => false)),
+  );
+  return CommandPaletteMessage.ReceivedForwardableEnvironments({
+    environmentIds: environmentIds.filter((_, index) => allowed[index] === true),
+  });
+});
+
+/** apps/web's forwardPort / stopPortForward from the Forwarded ports submenu. */
+export class RunPortForward extends Command.Service<RunPortForward>()(
+  "commandPalette/RunPortForward",
+  {
+    args: { environmentId: EnvironmentId, port: Schema.Number, stop: Schema.Boolean },
+    success: Schema.Union([CommandPaletteMessage, Component.Noop]),
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(PortForwards.PortForwards, (portForwards) => ({ environmentId, port, stop }) => {
+      const failed = (error: PortForwards.PortForwardError) =>
+        CommandPaletteMessage.FailedPortForward({
+          port,
+          reason: error.reason,
+          detail: error.detail,
+        });
+      return stop
+        ? portForwards
+            .stop(environmentId, port)
+            .pipe(Effect.match({ onSuccess: () => Component.noop, onFailure: failed }))
+        : portForwards.forward(environmentId, port).pipe(
+            Effect.match({
+              onSuccess: (forward) =>
+                CommandPaletteMessage.ForwardedPort({ port, localPort: forward.localPort }),
+              onFailure: failed,
+            }),
+          );
+    }),
+  );
+}
+
 export class SearchProjectFiles extends Command.Service<SearchProjectFiles>()(
   "commandPalette/SearchProjectFiles",
   {
@@ -839,6 +923,10 @@ interface PaletteResults {
     Query.Query.Success<typeof GetSourceControlDiscovery>,
     Query.Query.Error<typeof GetSourceControlDiscovery>
   >;
+  readonly servers: AsyncResult.AsyncResult<
+    Query.Query.Success<typeof LivePreviewServers>,
+    Query.Query.Error<typeof LivePreviewServers>
+  >;
 }
 
 const NO_MATCHES = { matches: [], threads: [], pending: false, error: null } as const;
@@ -977,6 +1065,51 @@ function promptLinksFor(props: CommandPaletteProps, results: PaletteResults) {
   });
 }
 
+/** The forwardable environments whose servers serve the preview tunnel, as apps/web's canForwardPorts. */
+const forwardSourceIds = (
+  model: Pick<CommandPaletteModel, "forwardableEnvironments">,
+  configs: PaletteResults["configs"],
+): ReadonlyArray<EnvironmentId> =>
+  model.forwardableEnvironments.filter((environmentId) => {
+    const config = configIn(configs, environmentId);
+    return config !== null && allowsPreviewTunnel(config);
+  });
+
+/** apps/web's Forwarded ports rows: the forwards, the sources, and the open thread's servers. */
+function portForwardsOf(
+  props: CommandPaletteProps,
+  model: CommandPaletteModel,
+  results: PaletteResults,
+): PalettePortForwards {
+  const sources = forwardSourceIds(model, results.configs);
+  const thread = props.activeThread ?? null;
+  const threadServers =
+    thread === null || !sources.includes(thread.environmentId)
+      ? []
+      : Option.getOrElse(AsyncResult.value(results.servers), () => [])
+          .filter(
+            (server) =>
+              server.terminal?.threadId === thread.threadId ||
+              server.agent?.threadId === thread.threadId,
+          )
+          .map((server) => ({
+            environmentId: thread.environmentId,
+            port: server.port,
+            processName: server.processName,
+          }));
+  return {
+    forwards: model.portForwards.map((forward) => ({
+      ...forward,
+      url: PortForwards.forwardedUrl(forward),
+    })),
+    sources: sources.map((id) => ({
+      id,
+      label: model.environments.find((environment) => environment.id === id)?.label ?? id,
+    })),
+    threadServers,
+  };
+}
+
 /** The primary server's keymap, which the rows' shortcut labels and in-palette keys follow. */
 const keybindingsIn = (props: CommandPaletteProps, configs: PaletteResults["configs"]) => {
   const entry = configs.find(
@@ -1050,6 +1183,33 @@ function browseInputOf(
   };
 }
 
+/** This session can't read folders on `environmentId`, as apps/web's useFilesystemReadAccess. */
+const browseDenied = (model: CommandPaletteModel, environmentId: EnvironmentId | null) =>
+  model.browseAccess !== null &&
+  model.browseAccess.environmentId === environmentId &&
+  !model.browseAccess.readable;
+
+/** The machine whose folder access to check: the one a typed path or path step browses. */
+const browseAccessTarget = (props: CommandPaletteProps, model: CommandPaletteModel) => {
+  if (!props.open) return null;
+  const pathStep = model.inputMode !== null && !NON_PATH_MODES.has(model.inputMode);
+  const typedPath =
+    model.inputMode === null &&
+    !isSearchMode(model.submenu) &&
+    isFilesystemBrowseQuery(model.query.trim());
+  return pathStep || typedPath ? browseEnvironmentOf(props, model) : null;
+};
+
+const readsFolders = Effect.fn("readsFolders")(function* (environmentId: EnvironmentId) {
+  const environments = yield* Environments.Environments;
+  const readable = yield* environments.sessionGrants(environmentId).pipe(
+    Effect.map((grants) => grants.authenticated && grants.scopes.includes(AuthFilesystemReadScope)),
+    // An unreadable session leaves the browse to report its own failure.
+    Effect.orElseSucceed(() => true),
+  );
+  return CommandPaletteMessage.ReceivedBrowseAccess({ environmentId, readable });
+});
+
 /** The typed path's folder rows and what Enter and Tab do with it; `highlighted` only sets Tab. */
 function browseOf(
   props: CommandPaletteProps,
@@ -1102,7 +1262,8 @@ function groupsFor(
     built.results.configs === results.configs &&
     built.results.draft === results.draft &&
     built.results.browse === results.browse &&
-    built.results.discovery === results.discovery
+    built.results.discovery === results.discovery &&
+    built.results.servers === results.servers
   ) {
     return built.groups;
   }
@@ -1165,6 +1326,7 @@ function buildGroups(
           .offeredSourceControlProviders,
         m,
       ),
+      portForwards: portForwardsOf(props, model, results),
     },
     m,
   );
@@ -1198,6 +1360,13 @@ type Resolution =
   | { readonly kind: "project-settings"; readonly projectKey: string }
   | { readonly kind: "focus-area"; readonly backward: boolean }
   | { readonly kind: "theme"; readonly themeId: string; readonly half: "light" | "dark" | null }
+  | {
+      readonly kind: "port-forward";
+      readonly environmentId: EnvironmentId;
+      readonly port: number;
+      readonly stop: boolean;
+    }
+  | { readonly kind: "open-url"; readonly url: string }
   | { readonly kind: "none" };
 
 function resolveThreadAction(
@@ -1353,6 +1522,22 @@ function resolveAction(props: CommandPaletteProps, action: PaletteAction, now: s
       return resolveThreadAction(props, action.thread, action.action, now);
     case "Operation":
       return { kind: "operations", operations: [action.operation] };
+    case "ForwardPort":
+      return {
+        kind: "port-forward",
+        environmentId: action.environmentId,
+        port: action.port,
+        stop: false,
+      };
+    case "StopPortForward":
+      return {
+        kind: "port-forward",
+        environmentId: action.environmentId,
+        port: action.port,
+        stop: true,
+      };
+    case "OpenExternalUrl":
+      return { kind: "open-url", url: action.url };
     case "Submenu":
       return { kind: "submenu", submenu: action.submenu };
     case "BrowseTo":
@@ -1418,6 +1603,10 @@ const ACTION_ICONS: Record<string, LucideIconNode> = {
   "action:link-pull-request": Link2,
   "action:open-thread-pull-requests": Link2,
   "action:new-thread-without-project": MessageSquareDashed,
+  "action:port-forwards": Cable,
+  "port-forward:open": ExternalLink,
+  "port-forward:copy": ClipboardCopy,
+  "port-forward:stop": Square,
   "add:local": FolderPlus,
   "add:new": FolderPlus,
   "theme:light": Sun,
@@ -1582,8 +1771,19 @@ function PaletteRow(
     item.hint !== undefined ||
     item.subtitle !== undefined ||
     (item.description !== undefined && item.description.length > 0);
+  const row = PlainButton(h, {
+    onPress: CommandPaletteMessage.PressedItem({ paletteItemId: item.id }),
+  });
+  const action = item.action;
+  // apps/web drags a thread row out onto a composer as context; the palette closes as it starts.
+  const draggableRow =
+    action._tag === "SelectThread"
+      ? row
+          .draggable({ [THREAD_DRAG_TYPE]: threadKey(action.thread) }, { effectAllowed: "move" })
+          .on("dragstart", () => CommandPaletteMessage.StartedThreadDrag())
+      : row;
   return (
-    PlainButton(h, { onPress: CommandPaletteMessage.PressedItem({ paletteItemId: item.id }) })
+    draggableRow
       .key(item.id)
       .ref(PaletteRowRef.at(item.id))
       .attr("id", `palette-item-${item.id}`)
@@ -1726,6 +1926,7 @@ const CommandPaletteDef = Html.component({
       args: ({ props, model, queries }) => {
         const input = browseInputOf(props, model, queries.configs);
         if (!input.enabled || input.environmentId === null) return undefined;
+        if (browseDenied(model, input.environmentId)) return undefined;
         const target = paletteBrowse({
           query: model.query,
           enabled: true,
@@ -1746,6 +1947,20 @@ const CommandPaletteDef = Html.component({
       args: ({ props, model }) => {
         const environmentId = props.open ? sourcesEnvironmentOf(props, model) : null;
         return environmentId === null ? undefined : { environmentId };
+      },
+      restore: false,
+    },
+    // The open thread's servers, offered to forward while its environment is a forward source.
+    servers: {
+      query: LivePreviewServers,
+      args: ({ props, model, queries }) => {
+        const environmentId = props.activeThread?.environmentId;
+        return props.open &&
+          model.submenu === "port-forwards" &&
+          environmentId !== undefined &&
+          forwardSourceIds(model, queries.configs).includes(environmentId)
+          ? { environmentId }
+          : undefined;
       },
       restore: false,
     },
@@ -1879,6 +2094,20 @@ const choose = (item: PaletteItem | undefined) =>
       case "theme":
         return $.evolve(reset)
           .run(SelectInstalledTheme.make({ themeId: resolution.themeId, half: resolution.half }))
+          .emit(CommandPaletteEvents.RequestedClose());
+      case "port-forward":
+        return $.evolve(reset)
+          .run(
+            RunPortForward.make({
+              environmentId: resolution.environmentId,
+              port: resolution.port,
+              stop: resolution.stop,
+            }),
+          )
+          .emit(CommandPaletteEvents.RequestedClose());
+      case "open-url":
+        return $.evolve(reset)
+          .run(OpenExternal.make({ url: resolution.url }))
           .emit(CommandPaletteEvents.RequestedClose());
       case "restart":
         return $.evolve(reset)
@@ -2063,6 +2292,9 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
     environments: [],
     now: "",
     workspaceMoves: null,
+    portForwards: [],
+    forwardableEnvironments: [],
+    browseAccess: null,
   }),
   update: {
     UpdatedQuery: ($, { value }) => {
@@ -2213,6 +2445,44 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
         CommandPaletteEvents.RequestedClose(),
       ),
     ReceivedEnvironments: ($, { environments }) => $.evolve({ environments }),
+    ReceivedPortForwards: ($, { forwards }) => $.evolve({ portForwards: forwards }),
+    ReceivedBrowseAccess: ($, { environmentId, readable }) =>
+      $.evolve({ browseAccess: { environmentId, readable } }),
+    StartedThreadDrag: ($) => $.evolve(reset).emit(CommandPaletteEvents.RequestedClose()),
+    ReceivedForwardableEnvironments: ($, { environmentIds }) =>
+      $.evolve({ forwardableEnvironments: environmentIds }),
+    ForwardedPort: ($, { port, localPort }) => {
+      const m = messagesFor($.reads.i18n.locale);
+      return $.send(
+        Toast.Owner,
+        Toast.add({
+          id: `palette-port-forward:${port}`,
+          variant: "success",
+          title: m(msg`Forwarded port ${{ port }}`),
+          description: m(msg`Apps on this machine reach it at localhost:${{ port: localPort }}.`),
+        }),
+      );
+    },
+    FailedPortForward: ($, { port, reason, detail }) => {
+      const m = messagesFor($.reads.i18n.locale);
+      const why =
+        reason === "same-machine"
+          ? m(
+              msg`This environment runs on this computer, so localhost:${{ port }} already reaches it.`,
+            )
+          : reason === "unreachable"
+            ? m(msg("This environment can't be reached right now. Try again once it reconnects."))
+            : detail;
+      return $.send(
+        Toast.Owner,
+        Toast.add({
+          id: `palette-port-forward:${port}`,
+          variant: "error",
+          title: m(msg`Could not forward port ${{ port }}`),
+          description: why,
+        }),
+      );
+    },
     OpenedInMode: ($, { mode }) => {
       const search = searchStep($.props, mode, "");
       const step = $.evolve({ ...reset, submenu: mode, searching: search.searching }).run(
@@ -2384,7 +2654,7 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
     ReceivedWorkspaceMoves: ($, { environmentId, canMove }) =>
       $.evolve({ workspaceMoves: { environmentId, canMove } }),
   },
-  subscriptions: ({ props }) => [
+  subscriptions: ({ props, model }) => [
     // Row ages, snooze presets and ranking read the time; it ticks only while the palette shows.
     props.open &&
       Subscription.make(
@@ -2411,12 +2681,36 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                     primary: entry.primary,
                     address: entry.address,
                     desktopLocal: desktopBackendIdOf(entry.address) !== null,
+                    wsl: desktopBackendIdOf(entry.address)?.startsWith("wsl:") === true,
                   })),
               }),
             ),
           ),
         ),
       ),
+    ),
+    // apps/web's Forwarded ports: only the desktop forwards, so elsewhere these stay empty.
+    props.open &&
+      Subscription.make(
+        "port-forwards",
+        Stream.unwrap(
+          Effect.map(PortForwards.PortForwards, (portForwards) =>
+            portForwards.forwards.pipe(
+              Stream.map((forwards) => CommandPaletteMessage.ReceivedPortForwards({ forwards })),
+            ),
+          ),
+        ),
+      ),
+    props.open &&
+      Subscription.make(
+        "forwardable-environments",
+        model.environments
+          .filter((environment) => !environment.primary)
+          .map((environment) => environment.id),
+        (ids) => Stream.fromEffect(forwardableEnvironmentsOf(ids)),
+      ),
+    Subscription.make("browse-access", browseAccessTarget(props, model), (environmentId) =>
+      environmentId === null ? Stream.empty : Stream.fromEffect(readsFolders(environmentId)),
     ),
     Subscription.make("workspaceMoves", screenEnvironmentId(props), (environmentId) =>
       environmentId === null
@@ -2668,6 +2962,13 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                 .class("border-y border-error/30 bg-error-surface px-4 py-2 text-xs text-error")
                 .children(model.error),
             browse.target !== null &&
+              browseDenied(model, browseEnvironmentOf(h.props, model)) &&
+              h.div
+                .attr("role", "alert")
+                .class("px-4 py-3 text-sm text-muted-foreground")
+                .children(m(msg("This connection cannot browse host folders."))),
+            browse.target !== null &&
+              !browseDenied(model, browseEnvironmentOf(h.props, model)) &&
               AsyncResult.isInitial(h.queries.browse) &&
               h.div
                 .attr("role", "status")
@@ -2787,6 +3088,8 @@ export const CommandPalette = CommandPaletteNoDeps.pipe(
   Component.provide(BrowseFilesystem.layer),
   Component.provide(GetSourceControlDiscovery.layer),
   Component.provide(RestartAgentSession.layer),
+  Component.provide(RunPortForward.layer),
+  Component.provide(LivePreviewServers.layer),
   Component.provide(SearchThreadMessages.layer),
   Component.provide(LiveTheme.layer),
   Component.provide(LiveServerConfig.layer),

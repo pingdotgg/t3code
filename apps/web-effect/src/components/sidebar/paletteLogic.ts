@@ -134,6 +134,14 @@ export type PaletteAction =
   | { readonly _tag: "LinkPullRequest"; readonly thread: ScopedThreadRef }
   | { readonly _tag: "ThreadAction"; readonly thread: ScopedThreadRef; readonly action: string }
   | { readonly _tag: "Operation"; readonly operation: SidebarOperation }
+  /** apps/web's Forwarded ports rows: forward a remote port here, or stop or open a forward. */
+  | { readonly _tag: "ForwardPort"; readonly environmentId: EnvironmentId; readonly port: number }
+  | {
+      readonly _tag: "StopPortForward";
+      readonly environmentId: EnvironmentId;
+      readonly port: number;
+    }
+  | { readonly _tag: "OpenExternalUrl"; readonly url: string }
   | { readonly _tag: "Submenu"; readonly submenu: string }
   /** A folder row or `..` while a path is typed: the field becomes `query`, and stays open. */
   | { readonly _tag: "BrowseTo"; readonly query: string }
@@ -176,6 +184,29 @@ export interface PaletteEnvironment {
   readonly primary: boolean;
   /** A backend the desktop app runs, which apps/web labels "<name> (Local)". */
   readonly desktopLocal?: boolean | undefined;
+  /** The desktop app's WSL backend, which gets its own "Open WSL folder" row. */
+  readonly wsl?: boolean | undefined;
+}
+
+/** A port the desktop forwards from another environment, and its address on this machine. */
+export interface PalettePortForward {
+  readonly environmentId: EnvironmentId;
+  readonly remotePort: number;
+  readonly localPort: number;
+  readonly url: string;
+}
+
+/** apps/web's Forwarded ports submenu: the desktop's forwards and what it may forward from. */
+export interface PalettePortForwards {
+  readonly forwards: ReadonlyArray<PalettePortForward>;
+  /** Remote environments this session may forward ports from. */
+  readonly sources: ReadonlyArray<{ readonly id: EnvironmentId; readonly label: string }>;
+  /** The open thread's servers, when its environment is a source. */
+  readonly threadServers: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly port: number;
+    readonly processName: string | null;
+  }>;
 }
 
 /** What the environments' server configs allow, for the rows that depend on them. */
@@ -389,6 +420,8 @@ export interface PaletteInput {
   readonly keybindings: ResolvedKeybindingsConfig;
   /** The add-project sources' clone hosts for the machine shown, as `addProjectRemoteSources`. */
   readonly remoteSources?: ReadonlyArray<PaletteRemoteSource> | undefined;
+  /** The desktop's port forwards; absent or empty outside the desktop app. */
+  readonly portForwards?: PalettePortForwards | undefined;
 }
 
 /** The input plus the resolvers every label goes through, so search matches the shown text. */
@@ -778,6 +811,7 @@ function actionItems(input: PaletteContext): ReadonlyArray<PaletteItem> {
       caps.projectOrganization.includes(member.environmentId),
     );
   const newProjectEnvironments = newProjectEnvironmentsOf(input);
+  const wslEnvironment = sortedEnvironments(input).find((environment) => environment.wsl === true);
   const rows: ReadonlyArray<PaletteItem | false> = [
     hasProjects &&
       project !== undefined && {
@@ -816,6 +850,12 @@ function actionItems(input: PaletteContext): ReadonlyArray<PaletteItem> {
         keywords: ["find", "search", "messages", "plans"],
         action: { _tag: "FindInThread" },
       },
+    portForwardsShown(input) && {
+      id: "action:port-forwards",
+      label: m(msg("Forwarded ports")),
+      keywords: ["forward port", "port forwarding", "forwarded ports", "ports", "tunnel"],
+      action: { _tag: "Submenu", submenu: PORT_FORWARDS_SUBMENU },
+    },
     ...currentThreadLeadItems(input),
     ...currentThreadItems(input),
     {
@@ -865,6 +905,17 @@ function actionItems(input: PaletteContext): ReadonlyArray<PaletteItem> {
         "environment",
       ],
       action: { _tag: "Submenu", submenu: "add-project" },
+    },
+    wslEnvironment !== undefined && {
+      id: "action:add-project:wsl-folder",
+      label: m(msg("Open WSL folder")),
+      description: wslEnvironment.label,
+      keywords: ["add project", "open", "wsl", "linux", "folder", "directory"],
+      action: {
+        _tag: "EnterInput",
+        mode: "add-project-path",
+        ...(wslEnvironment.primary ? {} : { environmentId: wslEnvironment.id }),
+      },
     },
     {
       id: "action:theme",
@@ -1183,6 +1234,136 @@ function environmentItem(
   };
 }
 
+const PORT_FORWARDS_SUBMENU = "port-forwards";
+const PORT_FORWARD_SUBMENU_PREFIX = "port-forward:";
+
+const portForwardsShown = (input: PaletteContext) =>
+  input.portForwards !== undefined &&
+  (input.portForwards.forwards.length > 0 || input.portForwards.sources.length > 0);
+
+const portForwardSubmenu = (forward: PalettePortForward) =>
+  `${PORT_FORWARD_SUBMENU_PREFIX}${forward.environmentId}:${forward.remotePort}`;
+
+const environmentLabelOf = (input: PaletteContext, environmentId: EnvironmentId) =>
+  input.environments?.find((environment) => environment.id === environmentId)?.label ??
+  environmentId;
+
+const parsePort = (query: string) => {
+  const trimmed = query.trim();
+  if (!/^\d{1,5}$/.test(trimmed)) return null;
+  const port = Number(trimmed);
+  return port >= 1 && port <= 65_535 ? port : null;
+};
+
+/** apps/web's useCommandPalettePortForwardItem: each forward, then ports to forward. */
+function portForwardGroups(input: PaletteContext): ReadonlyArray<PaletteGroup> {
+  const { m } = input;
+  const state = input.portForwards;
+  if (state === undefined) return [];
+  const forwarded = (environmentId: EnvironmentId, port: number) =>
+    state.forwards.some(
+      (forward) => forward.environmentId === environmentId && forward.remotePort === port,
+    );
+  const start: Array<PaletteItem> = [];
+  for (const server of state.threadServers) {
+    if (forwarded(server.environmentId, server.port)) continue;
+    start.push({
+      id: `port-forward:start:${server.environmentId}:${server.port}`,
+      label: m(msg`Forward localhost:${{ port: server.port }}`),
+      description: [environmentLabelOf(input, server.environmentId), server.processName]
+        .filter(Boolean)
+        .join(" · "),
+      keywords: [String(server.port), server.processName ?? "", "forward"],
+      action: { _tag: "ForwardPort", environmentId: server.environmentId, port: server.port },
+    });
+  }
+  const typed = parsePort(input.query);
+  if (typed !== null) {
+    for (const source of state.sources) {
+      const id = `port-forward:start:${source.id}:${typed}`;
+      if (forwarded(source.id, typed) || start.some((item) => item.id === id)) continue;
+      start.push({
+        id,
+        label: m(msg`Forward port ${{ port: typed }} from ${{ environment: source.label }}`),
+        keywords: [String(typed), "forward"],
+        action: { _tag: "ForwardPort", environmentId: source.id, port: typed },
+      });
+    }
+  }
+  if (start.length === 0 && state.sources.length > 0) {
+    start.push({
+      id: "port-forward:hint",
+      label: m(msg("Type a port number to forward it")),
+      keywords: [],
+      action: { _tag: "Submenu", submenu: PORT_FORWARDS_SUBMENU },
+      disabled: true,
+    });
+  }
+  return [
+    {
+      id: "port-forwards:forwarded",
+      label: m(msg("Forwarded")),
+      items: state.forwards.map((forward) => {
+        const address = `localhost:${forward.localPort}`;
+        const environment = environmentLabelOf(input, forward.environmentId);
+        return {
+          id: `port-forward:${forward.environmentId}:${forward.remotePort}`,
+          label: address,
+          description: m(msg`Port ${{ port: forward.remotePort }} on ${{ environment }}`),
+          keywords: [address, String(forward.remotePort), environment, "forwarded port"],
+          action: { _tag: "Submenu", submenu: portForwardSubmenu(forward) },
+        };
+      }),
+    },
+    { id: "port-forwards:start", label: m(msg("Forward a port")), items: start },
+  ];
+}
+
+/** One forward's actions: open it, copy its address, or stop forwarding. */
+function portForwardActionGroups(
+  input: PaletteContext,
+  submenu: string,
+): ReadonlyArray<PaletteGroup> {
+  const { m } = input;
+  const forward = input.portForwards?.forwards.find(
+    (candidate) => portForwardSubmenu(candidate) === submenu,
+  );
+  if (forward === undefined) return [];
+  return [
+    {
+      id: "port-forward-actions",
+      label: `localhost:${forward.localPort}`,
+      items: [
+        {
+          id: "port-forward:open",
+          label: m(msg("Open in browser")),
+          keywords: ["open", "browser"],
+          action: { _tag: "OpenExternalUrl", url: forward.url },
+        },
+        {
+          id: "port-forward:copy",
+          label: m(msg("Copy address")),
+          keywords: ["copy", "address", "url"],
+          action: {
+            _tag: "Operation",
+            operation: SidebarOperation.CopyText({ text: forward.url }),
+          },
+        },
+        {
+          id: "port-forward:stop",
+          label: m(msg("Stop forwarding")),
+          keywords: ["stop", "remove", "close"],
+          action: {
+            _tag: "StopPortForward",
+            environmentId: forward.environmentId,
+            port: forward.remotePort,
+          },
+        },
+      ],
+    },
+  ];
+}
+
 /** apps/web's resolveAddProjectEntry: connect one, pick one, or go straight to the sources. */
 function addProjectGroups(input: PaletteContext): ReadonlyArray<PaletteGroup> {
   const { m } = input;
@@ -1253,7 +1434,11 @@ function submenuGroups(input: PaletteContext, submenu: string): ReadonlyArray<Pa
       return [
         { id: "appearance", label: m(msg("Change appearance")), items: appearanceItems(input) },
       ];
+    case PORT_FORWARDS_SUBMENU:
+      return portForwardGroups(input);
     default: {
+      if (submenu.startsWith(PORT_FORWARD_SUBMENU_PREFIX))
+        return portForwardActionGroups(input, submenu);
       if (submenu.startsWith("add-project:")) {
         const id = submenu.slice("add-project:".length);
         const environment = input.environments?.find((candidate) => candidate.id === id);
@@ -1296,7 +1481,10 @@ export function submenuTitle(submenu: string | null, resolve: M = mFallback): st
       return resolve(msg("Go to file"));
     case "contents":
       return resolve(msg("Search project contents"));
+    case PORT_FORWARDS_SUBMENU:
+      return resolve(msg("Forwarded ports"));
     default:
+      if (submenu.startsWith(PORT_FORWARD_SUBMENU_PREFIX)) return resolve(msg("Forwarded ports"));
       return submenu.startsWith("add-project:")
         ? resolve(msg("Add project"))
         : submenu.startsWith("thread:")
