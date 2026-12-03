@@ -314,7 +314,7 @@ describe("brandMobileConfig", () => {
     "const config = {",
     '  slug: "t3-code",',
     '  updates: { enabled: on !== "0", url: "https://u.expo.dev/d763fcb8" },',
-    '  ios: { appleTeamId: "ARK85ZXQ4Z", associatedDomains: [`applinks:${host}`] },',
+    '  ios: { appleTeamId: "ARK85ZXQ4Z", associatedDomains: [`applinks:${HOSTED_APP_HOST}`] },',
     "  android: { intentFilters: [{ autoVerify: true }] },",
     '  extra: { eas: { projectId: "d763fcb8", observe: {} } },',
     '  owner: "pingdotgg",',
@@ -328,7 +328,10 @@ describe("brandMobileConfig", () => {
     assert.notInclude(output, "ARK85ZXQ4Z");
     assert.notInclude(output, "d763fcb8");
     assert.notInclude(output, "clerk.t3.codes");
-    assert.include(output, "associatedDomains: []");
+    assert.include(
+      output,
+      'associatedDomains: APP_VARIANT === "production" && !isIosPersonalTeamBuild ? [`applinks:${HOSTED_APP_HOST}`] : []',
+    );
     assert.include(output, "intentFilters: [{ autoVerify: true }]");
     assert.include(output, 'slug: "kin"');
     assert.include(output, "owner: process.env.KIN_EXPO_OWNER");

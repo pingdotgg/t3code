@@ -66,9 +66,15 @@ export function brandMobileConfig(source: string): {
   set(root, "slug", 1, () => `"kin"`);
   set(root, "owner", 1, () => env("KIN_EXPO_OWNER"));
   set(root, "appleTeamId", 1, () => env("KIN_APPLE_TEAM_ID"));
-  // iOS universal links need an Associated Domains entitlement and an updated signing profile.
   set(root, "relyingParty", 3, () => "undefined");
-  set(root, "associatedDomains", 1, () => "[]");
+  // The hosted association lists only the store bundle ID.
+  set(
+    root,
+    "associatedDomains",
+    1,
+    () =>
+      'APP_VARIANT === "production" && !isIosPersonalTeamBuild ? [`applinks:${HOSTED_APP_HOST}`] : []',
+  );
 
   const updates = within(root, problems, "updates");
   if (updates) {
