@@ -798,6 +798,31 @@ describe("question answer paths", () => {
           absent: ["Skipped document part"],
         },
         {
+          ext: "epub",
+          parts: {
+            "META-INF/container.xml": '<container><rootfile full-path="book.opf"/></container>',
+            "book.opf":
+              '<package><manifest><item id="schedule" href="schedule.csv" media-type="text/csv" fallback="data"/>' +
+              '<item id="data" href="schedule.xml" media-type="application/vnd.example.schedule+xml" fallback="book"/>' +
+              '<item id="book" href="schedule.dtb" media-type="application/x-dtbook+xml" fallback="text"/>' +
+              '<item id="text" href="departures.xhtml" media-type="application/xhtml+xml" fallback="arrival"/>' +
+              '<item id="arrival" href="arrival.svg" media-type="image/svg+xml"/>' +
+              '<item id="loop" href="loop.csv" media-type="text/csv" fallback="loop"/></manifest>' +
+              '<spine><itemref idref="schedule"/><itemref idref="arrival"/><itemref idref="loop"/></spine></package>',
+            "schedule.csv": "departure,07:15",
+            "schedule.xml": "<data>Raw schedule metadata</data>",
+            "schedule.dtb": "<dtbook><p>Unloaded DTBook copy</p></dtbook>",
+            "departures.xhtml": "<html><body><p>Take the 07:15 ferry.</p></body></html>",
+            "arrival.svg":
+              '<svg xmlns="http://www.w3.org/2000/svg"><text>Meet at Pier 8.</text></svg>',
+          },
+          expected: [
+            "## Chapter 1\nTake the 07:15 ferry.\n\n## Chapter 2\nMeet at Pier 8.",
+            "[Skipped document part: chapter 3 (missing or invalid XML).]",
+          ],
+          absent: ["Raw schedule metadata"],
+        },
+        {
           ext: "docx",
           bounded: true,
           parts: {
