@@ -10,10 +10,11 @@ import {
 } from "@t3tools/contracts";
 import { Component, Router } from "effect/ui";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
-import { Locator } from "effect/ui/testing";
+import { Locator, TestHost } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
@@ -30,6 +31,7 @@ import {
   type PromptEditorEvent,
 } from "./components/composer/promptEditor/PromptEditor.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
+import * as T3ServerFixtures from "./services/T3Server.test-fixtures.ts";
 
 // TestHost runs no mounts, so the prompt editor's reports are sent as its mount would send them.
 const edited = (value: string): PromptEditorEvent => ({
