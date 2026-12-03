@@ -3,21 +3,25 @@ import {
   CHAT_REPLY_TURN_ITEM_ID_PREFIX,
   CHAT_THREAD_TAG,
   WHILE_IDLE_COMPACTION_ID_PREFIX,
+  type ChatAttachment,
   isChatReplyMessageId,
   isChatReplyTurnItemId,
   isChatThread,
   type MessageId,
+  type OrchestrationMessageContext,
   type OrchestrationV2AppThread,
   OrchestrationV2AppThreadJson,
+  OrchestrationV2ConversationMessageJson,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
   OrchestrationV2TurnItemJson,
-  type RunId,
+  RunId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -39,6 +43,7 @@ import {
 import { projectTurnItemForWire } from "../../orchestration-v2/WireProjection.ts";
 import {
   chatIndexedMessageGuardSql,
+  isChatVisibleMessage,
   isChatVisibleTurnItem,
   redactChatTurnItem,
 } from "./ChatFilter.ts";
@@ -110,6 +115,10 @@ const NEWEST: ChatBound = {
 const decodeTurnItem = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2TurnItemJson),
 );
+const decodeConversationMessage = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(OrchestrationV2ConversationMessageJson),
+);
+const decodeForkRunIds = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array(RunId)));
 const decodeThreadSegmentFields = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
     OrchestrationV2AppThreadJson.mapFields(
@@ -1052,5 +1061,183 @@ export const chatTimelineMessagePage = Effect.fn("ChatHistory.timelineMessagePag
         ? matching.length > page.length
         : (inView.at(-1)?.position ?? -1) >= before,
     hasEarlier: (inView[0]?.position ?? Number.POSITIVE_INFINITY) < pageStart,
+  };
+});
+
+export const CHAT_EXTERNAL_AUTHOR_CONTEXT_ID = "chat-author" as const;
+export const CHAT_EXTERNAL_AUTHOR_CONTEXT_KIND = "chat-author" as const;
+
+export interface ChatPublishedMessageRecord {
+  readonly id: MessageId;
+  readonly sourceThreadId: ThreadId;
+  readonly role: "user" | "agent";
+  readonly text: string;
+  readonly author?: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly editedAt?: string;
+  readonly attachments: ReadonlyArray<ChatAttachment>;
+}
+
+function extractChatMessageAuthor(
+  context: OrchestrationMessageContext | undefined,
+): string | undefined {
+  if (context === undefined) return undefined;
+  if (context.guest !== undefined) return context.guest.name;
+  for (const record of context.records) {
+    if (
+      record.kind === CHAT_EXTERNAL_AUTHOR_CONTEXT_KIND &&
+      record.contextId === CHAT_EXTERNAL_AUTHOR_CONTEXT_ID
+    ) {
+      return record.label;
+    }
+  }
+  return undefined;
+}
+
+const inheritedChatFork: ForkOf = (thread) =>
+  thread.forkedFrom?.type === "run" && thread.lineage.sideChat !== true ? thread.forkedFrom : null;
+
+const readChatForkSourceRunIds = Effect.fn("ChatHistory.readForkSourceRunIds")(function* (
+  sql: SqlClient.SqlClient,
+  threadId: ThreadId,
+) {
+  const rows = yield* sql<{ readonly run_ids: string }>`
+    SELECT COALESCE(fork.fork_run_ids_json, (
+      SELECT json_group_array(run.run_id)
+      FROM orchestration_v2_projection_runs AS run
+      WHERE run.thread_id = json_extract(fork.payload_json, '$.forkedFrom.threadId')
+        AND run.ordinal <= (
+          SELECT ordinal FROM orchestration_v2_projection_runs
+          WHERE run_id = json_extract(fork.payload_json, '$.forkedFrom.runId')
+        )
+        AND NOT COALESCE(
+          run.status = 'rolled_back' AND julianday(run.completed_at) < julianday(fork.created_at), 0
+        )
+    )) AS run_ids
+    FROM orchestration_v2_projection_threads AS fork
+    WHERE fork.thread_id = ${threadId}
+  `;
+  return yield* decodeForkRunIds(rows[0]?.run_ids ?? "[]");
+});
+
+export const listChatPublishedMessages = Effect.fn("ChatHistory.listPublishedMessages")(function* (
+  sql: SqlClient.SqlClient,
+  threadId: ThreadId,
+  options: {
+    readonly limit: number;
+    readonly before?: string | undefined;
+    readonly after?: string | undefined;
+  },
+) {
+  const result = yield* chatSegments(sql, threadId, inheritedChatFork, (id) =>
+    readChatForkSourceRunIds(sql, id),
+  );
+  if (result.kind !== "chat") return result;
+
+  const allMessages: Array<ChatPublishedMessageRecord> = [];
+  const seenMessageIds = new Set<string>();
+  for (const segment of result.segments.toReversed()) {
+    const rows = yield* sql<{
+      readonly item_payload_json: string;
+      readonly message_payload_json: string | null;
+    }>`
+      SELECT
+        item.payload_json AS item_payload_json,
+        msg.payload_json AS message_payload_json
+      FROM orchestration_v2_projection_turn_items AS item
+      LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = item.run_id
+      LEFT JOIN orchestration_v2_projection_messages AS msg
+        ON msg.thread_id = item.thread_id
+        AND msg.message_id = json_extract(item.payload_json, '$.messageId')
+      WHERE item.thread_id = ${segment.threadId}
+        AND (${chatVisibleUserTurnItemSql(sql, "item")} OR ${chatVisibleAssistantTurnItemSql(sql, "item")})
+        AND ${segmentVisibleSql(sql, segment)}
+      ORDER BY item.ordinal ASC, item.turn_item_id ASC
+    `;
+    for (const row of rows) {
+      const item = yield* decodeTurnItem(row.item_payload_json);
+      if (item.type !== "user_message" && item.type !== "assistant_message") continue;
+      if (!isChatVisibleTurnItem(item, { forLive: false })) continue;
+      const msg =
+        row.message_payload_json === null
+          ? null
+          : yield* decodeConversationMessage(row.message_payload_json);
+      if (msg !== null && !isChatVisibleMessage(msg)) continue;
+      if (seenMessageIds.has(item.messageId)) continue;
+      seenMessageIds.add(item.messageId);
+
+      const createdAt =
+        msg !== null
+          ? DateTime.formatIso(msg.createdAt)
+          : DateTime.formatIso(item.startedAt ?? item.completedAt ?? item.updatedAt);
+      const updatedAt =
+        msg !== null ? DateTime.formatIso(msg.updatedAt) : DateTime.formatIso(item.updatedAt);
+      if (item.type === "user_message") {
+        const context = msg?.context ?? item.context;
+        const author = extractChatMessageAuthor(context);
+        const text = context?.guest !== undefined ? context.guest.text : (msg?.text ?? item.text);
+        allMessages.push({
+          id: item.messageId,
+          sourceThreadId: segment.threadId,
+          role: "user",
+          text,
+          ...(author === undefined ? {} : { author }),
+          createdAt,
+          updatedAt,
+          attachments: msg?.attachments ?? item.attachments,
+        });
+      } else {
+        const editedAt = msg?.editedAt ?? item.editedAt;
+        allMessages.push({
+          id: item.messageId,
+          sourceThreadId: segment.threadId,
+          role: "agent",
+          text: msg?.text ?? item.text,
+          createdAt,
+          updatedAt,
+          ...(editedAt === undefined ? {} : { editedAt }),
+          attachments: msg?.attachments ?? item.attachments ?? [],
+        });
+      }
+    }
+  }
+
+  const segmentThreadIds = result.segments.map((segment) => segment.threadId);
+  let startIndex = 0;
+  let endIndex = allMessages.length;
+  if (options.after !== undefined) {
+    const afterIndex = allMessages.findIndex((message) => message.id === options.after);
+    if (afterIndex === -1) {
+      return {
+        kind: "chat" as const,
+        segmentThreadIds,
+        messages: [] as ReadonlyArray<ChatPublishedMessageRecord>,
+      };
+    }
+    startIndex = afterIndex + 1;
+  }
+  if (options.before !== undefined) {
+    const beforeIndex = allMessages.findIndex((message) => message.id === options.before);
+    if (beforeIndex === -1) {
+      return {
+        kind: "chat" as const,
+        segmentThreadIds,
+        messages: [] as ReadonlyArray<ChatPublishedMessageRecord>,
+      };
+    }
+    endIndex = beforeIndex;
+  }
+  const sliced =
+    startIndex >= endIndex
+      ? []
+      : options.after !== undefined
+        ? allMessages.slice(startIndex, Math.min(endIndex, startIndex + options.limit))
+        : allMessages.slice(Math.max(startIndex, endIndex - options.limit), endIndex);
+
+  return {
+    kind: "chat" as const,
+    segmentThreadIds,
+    messages: sliced,
   };
 });

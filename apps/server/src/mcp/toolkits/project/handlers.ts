@@ -5,7 +5,10 @@ import {
   ThreadId,
   OrchestratorMcpFailure,
   type OrchestrationV2ThreadLaunchWorkspaceStrategy,
+  type OrchestrationV2ThreadShell,
   ProjectId,
+  type ProviderInteractionMode,
+  type RuntimeMode,
   type TaskFolderError,
   type Project as ProjectRecord,
   type ServerProvider,
@@ -224,6 +227,174 @@ const withSavedProjectSettingsAfterCreate = withSavedProjectSettings.pipe(
   Effect.orElseSucceed(() => (project: ProjectRecord) => project),
 );
 
+export const resolveThreadLaunchDefaults = Effect.fn("mcp.resolveThreadLaunchDefaults")(
+  function* (input: {
+    readonly projectId: ProjectId;
+    readonly project: ProjectRecord | undefined;
+    readonly replaying: boolean;
+    readonly launchedModel: ModelSelection | undefined;
+    readonly caller: OrchestrationV2ThreadShell | undefined;
+    readonly callerRuntimeMode: RuntimeMode;
+    readonly runtimeMode: RuntimeMode;
+    readonly requestedRuntimeMode: RuntimeMode | undefined;
+    readonly interactionMode: ProviderInteractionMode;
+    readonly requestedModelSelection: ModelSelection | undefined;
+    readonly workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
+  }) {
+    const { projectId, project, replaying, launchedModel, caller, workspaceStrategy } = input;
+    let validatedModelSelection = input.requestedModelSelection;
+    if (!replaying && input.requestedModelSelection !== undefined) {
+      const requestedSelection = input.requestedModelSelection;
+      const { instanceId, model } = requestedSelection;
+      const registry = yield* ProviderRegistry.ProviderRegistry;
+      // The thread runs in this folder, whose own provider config can add models.
+      const cwd =
+        workspaceStrategy?.type === "existing_worktree"
+          ? workspaceStrategy.worktreePath
+          : project?.workspaceRoot;
+      const validateSelection = Effect.fn("mcp.validateLaunchModelSelection")(function* (
+        providers: ReadonlyArray<ServerProvider>,
+      ): Effect.fn.Return<ModelSelection, OrchestratorMcpFailure> {
+        const provider = OrchestrationMcp.withWorkspaceModels(providers, cwd).find(
+          (candidate) => candidate.instanceId === instanceId,
+        );
+        // Checked with the same provider snapshot that validates the options below.
+        yield* refuseAgentModePick({
+          callerRuntimeMode: input.callerRuntimeMode,
+          picked: requestedSelection.options,
+          descriptors: providerOptionDescriptors(provider),
+          held:
+            caller?.modelSelection.instanceId === instanceId
+              ? caller.modelSelection.options
+              : undefined,
+        });
+        if (provider === undefined) return requestedSelection;
+        yield* OrchestrationMcp.requireAdvertisedModel(provider, model);
+        const options = yield* OrchestrationMcp.validateModelOptions(
+          provider,
+          model,
+          requestedSelection.options,
+        );
+        return options === undefined || options === requestedSelection.options
+          ? requestedSelection
+          : { ...requestedSelection, options };
+      });
+      const checked = validateSelection(yield* registry.getProviders);
+      validatedModelSelection = yield* cwd === undefined
+        ? checked
+        : checked.pipe(
+            Effect.catchIf(
+              (error) => error.code === "model_unavailable",
+              () =>
+                Project.ProjectService.pipe(
+                  Effect.flatMap((projects) => projects.workspaceScanDirectory(cwd)),
+                  Effect.flatMap((scanCwd) =>
+                    registry.refreshWorkspaceSnapshot({ instanceId, cwd, scanCwd }),
+                  ),
+                  Effect.flatMap(validateSelection),
+                ),
+            ),
+          );
+    }
+    const projectSettings =
+      replaying || project === undefined
+        ? undefined
+        : yield* ServerSettings.ServerSettingsService.pipe(
+            Effect.flatMap((settings) => settings.getSettings),
+            Effect.mapError(unavailable),
+            Effect.map((settings) => resolveProjectSettings(settings, projectId, project).settings),
+          );
+    // An outside caller that names no workspace follows the new-threads-in-a-worktree
+    // default, as the composer does.
+    const requestedStrategy =
+      workspaceStrategy === undefined &&
+      caller === undefined &&
+      project !== undefined &&
+      projectSettings !== undefined &&
+      (projectSettings.defaultThreadEnvMode ??
+        (yield* projectFileThreadEnvMode(project.workspaceRoot))) === "worktree"
+        ? yield* defaultWorktreeStrategy(project.workspaceRoot)
+        : workspaceStrategy;
+    // An omitted startFromOrigin follows the new-worktree setting, as the composer and
+    // t3_worktree_handoff do. Otherwise a stale local branch silently becomes the base.
+    const strategy =
+      projectSettings !== undefined &&
+      requestedStrategy?.type === "worktree" &&
+      requestedStrategy.startFromOrigin === undefined
+        ? {
+            ...requestedStrategy,
+            startFromOrigin: projectSettings.newWorktreesStartFromOrigin,
+          }
+        : requestedStrategy;
+    // Reject unresolved base refs and blocked branch names before accepting a launch; worktree provisioning happens later.
+    if (!replaying && strategy?.type === "worktree")
+      yield* ThreadLaunch.ThreadLaunchService.pipe(
+        Effect.flatMap((launches) =>
+          launches.checkWorktreeBase({ projectId, workspaceStrategy: strategy }),
+        ),
+        Effect.mapError(
+          (error) =>
+            new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: `${error.message} No thread was created. ${worktreeCheckHint(error, strategy)}`,
+            }),
+        ),
+      );
+    // A caller outside a thread has nothing to inherit, so it starts with the
+    // project's effective defaults, as the composer does. Its mode stays
+    // within the ceiling it was approved with.
+    const projectDefaults = caller === undefined ? projectSettings : undefined;
+    const modelSelection =
+      launchedModel ??
+      validatedModelSelection ??
+      caller?.modelSelection ??
+      (projectDefaults
+        ? resolveNewThreadModelSelection({
+            defaultSelection: projectDefaults.defaultModelSelection,
+            fallbackSelection: projectDefaults.fallbackModelSelection,
+            providers: yield* ProviderRegistry.ProviderRegistry.pipe(
+              Effect.flatMap((registry) => registry.getProviders),
+            ),
+            settings: projectDefaults,
+            projectId,
+            now: DateTime.toEpochMillis(yield* DateTime.now),
+          }).selection
+        : null) ??
+      undefined;
+    if (modelSelection === undefined)
+      return yield* new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message:
+          "Pass modelSelection: the project has no default model. orchestrator_capabilities lists providers and models.",
+      });
+    let startedRuntimeMode =
+      projectDefaults !== undefined && input.requestedRuntimeMode === undefined
+        ? yield* resolveRuntimeMode(input.runtimeMode, projectDefaults.defaultRuntimeMode).pipe(
+            Effect.orElseSucceed(() => input.runtimeMode),
+          )
+        : input.runtimeMode;
+    if (!replaying) {
+      const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
+      startedRuntimeMode = yield* resolveRuntimeMode(
+        startedRuntimeMode,
+        input.requestedRuntimeMode,
+        {
+          modelSelection,
+          supportedRuntimeModes: providers.find(
+            (provider) => provider.instanceId === modelSelection.instanceId,
+          )?.supportedRuntimeModes,
+        },
+      );
+    }
+    return {
+      modelSelection,
+      runtimeMode: startedRuntimeMode,
+      interactionMode: input.interactionMode,
+      workspaceStrategy: strategy ?? ({ type: "root" } as const),
+    };
+  },
+);
+
 export const layer = McpToolAccess.toLayer(ProjectToolkit, {
   t3_thread_launch: McpToolAccess.startsThreads(
     (input) => input,
@@ -330,148 +501,19 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                 ),
               }
             : input.workspaceStrategy;
-        let validatedModelSelection = input.modelSelection;
-        if (!replaying && input.modelSelection !== undefined) {
-          const requestedSelection = input.modelSelection;
-          const { instanceId, model } = requestedSelection;
-          const registry = yield* ProviderRegistry.ProviderRegistry;
-          // The thread runs in this folder, whose own provider config can add models.
-          const cwd =
-            workspaceStrategy?.type === "existing_worktree"
-              ? workspaceStrategy.worktreePath
-              : project?.workspaceRoot;
-          const validateSelection = Effect.fn("mcp.validateLaunchModelSelection")(function* (
-            providers: ReadonlyArray<ServerProvider>,
-          ): Effect.fn.Return<ModelSelection, OrchestratorMcpFailure> {
-            const provider = OrchestrationMcp.withWorkspaceModels(providers, cwd).find(
-              (candidate) => candidate.instanceId === instanceId,
-            );
-            // Checked with the same provider snapshot that validates the options below.
-            yield* refuseAgentModePick({
-              callerRuntimeMode: context.limits.runtimeMode,
-              picked: requestedSelection.options,
-              descriptors: providerOptionDescriptors(provider),
-              held:
-                caller?.modelSelection.instanceId === instanceId
-                  ? caller.modelSelection.options
-                  : undefined,
-            });
-            if (provider === undefined) return requestedSelection;
-            yield* OrchestrationMcp.requireAdvertisedModel(provider, model);
-            const options = yield* OrchestrationMcp.validateModelOptions(
-              provider,
-              model,
-              requestedSelection.options,
-            );
-            return options === undefined || options === requestedSelection.options
-              ? requestedSelection
-              : { ...requestedSelection, options };
-          });
-          const checked = validateSelection(yield* registry.getProviders);
-          validatedModelSelection = yield* cwd === undefined
-            ? checked
-            : checked.pipe(
-                Effect.catchIf(
-                  (error) => error.code === "model_unavailable",
-                  () =>
-                    Project.ProjectService.pipe(
-                      Effect.flatMap((projects) => projects.workspaceScanDirectory(cwd)),
-                      Effect.flatMap((scanCwd) =>
-                        registry.refreshWorkspaceSnapshot({ instanceId, cwd, scanCwd }),
-                      ),
-                      Effect.flatMap(validateSelection),
-                    ),
-                ),
-              );
-        }
-        const projectSettings =
-          replaying || project === undefined
-            ? undefined
-            : yield* ServerSettings.ServerSettingsService.pipe(
-                Effect.flatMap((settings) => settings.getSettings),
-                Effect.mapError(unavailable),
-                Effect.map(
-                  (settings) => resolveProjectSettings(settings, projectId, project).settings,
-                ),
-              );
-        // An outside caller that names no workspace follows the new-threads-in-a-worktree
-        // default, as the composer does.
-        const requestedStrategy =
-          workspaceStrategy === undefined &&
-          caller === undefined &&
-          project !== undefined &&
-          projectSettings !== undefined &&
-          (projectSettings.defaultThreadEnvMode ??
-            (yield* projectFileThreadEnvMode(project.workspaceRoot))) === "worktree"
-            ? yield* defaultWorktreeStrategy(project.workspaceRoot)
-            : workspaceStrategy;
-        // An omitted startFromOrigin follows the new-worktree setting, as the composer and
-        // t3_worktree_handoff do. Otherwise a stale local branch silently becomes the base.
-        const strategy =
-          projectSettings !== undefined &&
-          requestedStrategy?.type === "worktree" &&
-          requestedStrategy.startFromOrigin === undefined
-            ? {
-                ...requestedStrategy,
-                startFromOrigin: projectSettings.newWorktreesStartFromOrigin,
-              }
-            : requestedStrategy;
-        // Reject unresolved base refs and blocked branch names before accepting a launch; worktree provisioning happens later.
-        if (!replaying && strategy?.type === "worktree")
-          yield* ThreadLaunch.ThreadLaunchService.pipe(
-            Effect.flatMap((launches) =>
-              launches.checkWorktreeBase({ projectId, workspaceStrategy: strategy }),
-            ),
-            Effect.mapError(
-              (error) =>
-                new OrchestratorMcpFailure({
-                  code: "invalid_request",
-                  message: `${error.message} No thread was created. ${worktreeCheckHint(error, strategy)}`,
-                }),
-            ),
-          );
-        // A caller outside a thread has nothing to inherit, so it starts with the
-        // project's effective defaults, as the composer does. Its mode stays
-        // within the ceiling it was approved with.
-        const projectDefaults = caller === undefined ? projectSettings : undefined;
-        const modelSelection =
-          launchedModel ??
-          validatedModelSelection ??
-          caller?.modelSelection ??
-          (projectDefaults
-            ? resolveNewThreadModelSelection({
-                defaultSelection: projectDefaults.defaultModelSelection,
-                fallbackSelection: projectDefaults.fallbackModelSelection,
-                providers: yield* ProviderRegistry.ProviderRegistry.pipe(
-                  Effect.flatMap((registry) => registry.getProviders),
-                ),
-                settings: projectDefaults,
-                projectId,
-                now: DateTime.toEpochMillis(yield* DateTime.now),
-              }).selection
-            : null) ??
-          undefined;
-        if (modelSelection === undefined)
-          return yield* new OrchestratorMcpFailure({
-            code: "invalid_request",
-            message:
-              "Pass modelSelection: the project has no default model. orchestrator_capabilities lists providers and models.",
-          });
-        let startedRuntimeMode =
-          projectDefaults !== undefined && input.runtimeMode === undefined
-            ? yield* resolveRuntimeMode(runtimeMode, projectDefaults.defaultRuntimeMode).pipe(
-                Effect.orElseSucceed(() => runtimeMode),
-              )
-            : runtimeMode;
-        if (!replaying) {
-          const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
-          startedRuntimeMode = yield* resolveRuntimeMode(startedRuntimeMode, input.runtimeMode, {
-            modelSelection,
-            supportedRuntimeModes: providers.find(
-              (provider) => provider.instanceId === modelSelection.instanceId,
-            )?.supportedRuntimeModes,
-          });
-        }
+        const defaults = yield* resolveThreadLaunchDefaults({
+          projectId,
+          project,
+          replaying,
+          launchedModel,
+          caller,
+          callerRuntimeMode: context.limits.runtimeMode,
+          runtimeMode,
+          requestedRuntimeMode: input.runtimeMode,
+          interactionMode,
+          requestedModelSelection: input.modelSelection,
+          workspaceStrategy,
+        });
         const result = yield* ThreadMessageIntake.launchThread({
           commandId,
           threadId,
@@ -479,13 +521,13 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           title: firstLineTitle(input.title) ?? input.title,
           ...(input.generateTitle === undefined ? {} : { generateTitle: input.generateTitle }),
           ...(input.generateTitle === true ? {} : { titleRenamed: true }),
-          modelSelection,
-          runtimeMode: startedRuntimeMode,
-          interactionMode,
+          modelSelection: defaults.modelSelection,
+          runtimeMode: defaults.runtimeMode,
+          interactionMode: defaults.interactionMode,
           ...(input.chat === undefined ? {} : { chat: input.chat }),
           // A worker gets its caller's tools as they are now; later changes stay with the caller.
           ...(caller?.toolOverrides === undefined ? {} : { toolOverrides: caller.toolOverrides }),
-          workspaceStrategy: strategy ?? { type: "root" },
+          workspaceStrategy: defaults.workspaceStrategy,
           // A blank message is no message: clients that fill every optional field send "".
           ...(!input.message?.trim() && attachments.length === 0
             ? {}
