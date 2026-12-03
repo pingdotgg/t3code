@@ -25,6 +25,7 @@ import {
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Context from "effect/Context";
+import { ChildProcessSpawner } from "effect/process";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -39,7 +40,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as AssetSigner from "../../assets/AssetSigner.ts";
 import * as NativeAppIconResolver from "../../assets/NativeAppIconResolver.ts";
 import * as WorkspacePreviewRevisions from "../../assets/WorkspacePreviewRevisions.ts";
-import { createAttachmentId } from "../../attachmentStore.ts";
+import { createAttachmentId, createPendingAttachmentId } from "../../attachmentStore.ts";
 import * as EnvironmentAuth from "../../auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../config.ts";
@@ -257,7 +258,13 @@ function makeRunRecord(input: {
 const makeChatHttpHarness = Effect.fn("test.makeChatHttpHarness")(function* (options?: {
   readonly defaultModelSelection?: typeof DEFAULT_MODEL | null;
   readonly defaultRuntimeMode?: "approval-required" | "auto-accept-edits" | "auto" | "full-access";
+  readonly defaultThreadEnvMode?: "local" | "worktree";
+  readonly supportedRuntimeModes?: ReadonlyArray<
+    "approval-required" | "auto-accept-edits" | "auto" | "full-access"
+  >;
   readonly scratchProjectId?: ProjectId | null;
+  readonly scratchError?: ManagedProjectFolders.ScratchError;
+  readonly gitExecute?: GitVcsDriver.GitVcsDriver["Service"]["execute"];
 }) {
   const layerConfig = ServerConfig.ServerConfig.layerTest(process.cwd(), {
     prefix: "t3-chat-http-test-",
@@ -271,6 +278,9 @@ const makeChatHttpHarness = Effect.fn("test.makeChatHttpHarness")(function* (opt
     defaultModelSelection:
       options?.defaultModelSelection === undefined ? DEFAULT_MODEL : options.defaultModelSelection,
     defaultRuntimeMode: options?.defaultRuntimeMode ?? "auto-accept-edits",
+    ...(options?.defaultThreadEnvMode === undefined
+      ? {}
+      : { defaultThreadEnvMode: options.defaultThreadEnvMode }),
   });
 
   const platformLayer = Layer.mergeAll(
@@ -333,15 +343,26 @@ const makeChatHttpHarness = Effect.fn("test.makeChatHttpHarness")(function* (opt
     ensureScratchProject:
       options?.scratchProjectId !== undefined && options.scratchProjectId !== null
         ? Effect.succeed({ projectId: options.scratchProjectId })
-        : Effect.fail(new ManagedProjectFolders.ScratchUnavailableError({ baseDir: "/tmp" })),
+        : Effect.fail(
+            options?.scratchError ??
+              new ManagedProjectFolders.ScratchUnavailableError({ baseDir: "/tmp" }),
+          ),
     isScratchProject: () => Effect.succeed(false),
     folderForThread: () => Effect.succeedNone,
   });
 
+  const provider: ServerProvider =
+    options?.supportedRuntimeModes === undefined
+      ? advertisedProvider
+      : { ...advertisedProvider, supportedRuntimeModes: options.supportedRuntimeModes };
   const providerRegistryLayer = Layer.mock(ProviderRegistry.ProviderRegistry)({
-    getProviders: Effect.succeed([advertisedProvider]),
-    refreshWorkspaceSnapshot: () => Effect.succeed([advertisedProvider]),
+    getProviders: Effect.succeed([provider]),
+    refreshWorkspaceSnapshot: () => Effect.succeed([provider]),
   });
+
+  const gitVcsDriverLayer = Layer.mock(GitVcsDriver.GitVcsDriver)(
+    options?.gitExecute === undefined ? {} : { execute: options.gitExecute },
+  );
 
   const threadLaunchLayer = ThreadLaunch.layer.pipe(
     Layer.provide(
@@ -369,7 +390,7 @@ const makeChatHttpHarness = Effect.fn("test.makeChatHttpHarness")(function* (opt
           generateBranchName: () => Effect.succeed({ branch: "gen" }),
         }),
         Layer.mock(TaskFolders.TaskFolders)({ plan: () => Effect.succeed(null) }),
-        Layer.mock(GitVcsDriver.GitVcsDriver)({}),
+        gitVcsDriverLayer,
       ),
     ),
   );
@@ -409,7 +430,9 @@ const makeChatHttpHarness = Effect.fn("test.makeChatHttpHarness")(function* (opt
     WorkspacePreviewRevisions.layer,
     Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
     Layer.succeed(BuiltInDrivers.SourceControlDrivers, []),
-    Layer.mock(DocumentText.DocumentText)({}),
+    Layer.mock(DocumentText.DocumentText)({
+      ensure: () => Effect.undefined,
+    }),
   ).pipe(Layer.provide(baseLayer));
 
   const fullLayer = Layer.mergeAll(
@@ -420,7 +443,7 @@ const makeChatHttpHarness = Effect.fn("test.makeChatHttpHarness")(function* (opt
     authLayer,
     providerRegistryLayer,
     assetLayers,
-    Layer.mock(GitVcsDriver.GitVcsDriver)({}),
+    gitVcsDriverLayer,
   );
 
   const services = yield* Layer.build(fullLayer);
@@ -439,7 +462,11 @@ const makeChatHttpHarness = Effect.fn("test.makeChatHttpHarness")(function* (opt
   const threadManagement = Context.get(services, ThreadManagement.ThreadManagementService);
 
   let projectSequence = 0;
-  const seedProject = (input: { readonly id: string; readonly title: string }) =>
+  const seedProject = (input: {
+    readonly id: string;
+    readonly title: string;
+    readonly archivedAt?: DateTime.Utc | null;
+  }) =>
     Effect.gen(function* () {
       projectSequence += 1;
       const workspaceRoot = path.join(config.baseDir, input.id);
@@ -466,6 +493,13 @@ const makeChatHttpHarness = Effect.fn("test.makeChatHttpHarness")(function* (opt
           updatedAt: baseTimeIso,
         },
       });
+      if (input.archivedAt !== undefined && input.archivedAt !== null) {
+        yield* sql`
+          UPDATE projection_projects
+          SET archived_at = ${DateTime.formatIso(input.archivedAt)}
+          WHERE project_id = ${input.id}
+        `;
+      }
       return ProjectId.make(input.id);
     });
 
@@ -1440,6 +1474,7 @@ it.effect(
         const harness = yield* makeChatHttpHarness({
           defaultModelSelection: DEFAULT_MODEL,
           defaultRuntimeMode: "auto-accept-edits",
+          scratchProjectId: ProjectId.make("proj-default"),
         });
         const defaultProj = yield* harness.seedProject({
           id: "proj-default",
@@ -1682,6 +1717,460 @@ it.effect(
           WHERE thread_id = ${threadId}
         `;
         expect(countRows[0]?.n).toBe(1);
+      }),
+    ),
+);
+
+it.effect(
+  "scopes requestId idempotency per authenticated caller across thread creation and message sends (#533)",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* makeChatHttpHarness();
+        const proj = yield* harness.seedProject({ id: "proj-scope", title: "Scoped Project" });
+
+        const createA = yield* harness.request("POST", "/api/chat/threads", {
+          token: "full-token",
+          body: {
+            projectId: proj,
+            title: "Caller A Thread",
+            text: "Hello from caller A",
+            requestId: "shared-launch-id",
+          },
+        });
+        expect(createA.status).toBe(200);
+        const createAJson = yield* jsonBody<CreateOrSendJson>(createA);
+
+        const createB = yield* harness.request("POST", "/api/chat/threads", {
+          token: "operate-token",
+          body: {
+            projectId: proj,
+            title: "Caller B Thread",
+            text: "Hello from caller B",
+            requestId: "shared-launch-id",
+          },
+        });
+        expect(createB.status).toBe(200);
+        const createBJson = yield* jsonBody<CreateOrSendJson>(createB);
+
+        expect(createBJson.threadId).not.toBe(createAJson.threadId);
+        expect(createBJson.messageId).not.toBe(createAJson.messageId);
+        expect(createBJson.runId).not.toBe(createAJson.runId);
+
+        const replayA = yield* harness.request("POST", "/api/chat/threads", {
+          token: "full-token",
+          body: {
+            projectId: proj,
+            title: "Caller A Thread",
+            text: "Hello from caller A",
+            requestId: "shared-launch-id",
+          },
+        });
+        expect(replayA.status).toBe(200);
+        expect(yield* jsonBody<CreateOrSendJson>(replayA)).toEqual(createAJson);
+
+        const sendA = yield* harness.request(
+          "POST",
+          `/api/chat/threads/${encodeURIComponent(createAJson.threadId)}/messages`,
+          {
+            token: "full-token",
+            body: { text: "Message from A", requestId: "shared-send-id" },
+          },
+        );
+        expect(sendA.status).toBe(200);
+        const sendAJson = yield* jsonBody<CreateOrSendJson>(sendA);
+
+        const sendB = yield* harness.request(
+          "POST",
+          `/api/chat/threads/${encodeURIComponent(createAJson.threadId)}/messages`,
+          {
+            token: "operate-token",
+            body: { text: "Message from B", requestId: "shared-send-id" },
+          },
+        );
+        expect(sendB.status).toBe(200);
+        const sendBJson = yield* jsonBody<CreateOrSendJson>(sendB);
+
+        expect(sendBJson.messageId).not.toBe(sendAJson.messageId);
+        expect(sendBJson.runId).not.toBe(sendAJson.runId);
+
+        const replaySendA = yield* harness.request(
+          "POST",
+          `/api/chat/threads/${encodeURIComponent(createAJson.threadId)}/messages`,
+          {
+            token: "full-token",
+            body: { text: "Message from A", requestId: "shared-send-id" },
+          },
+        );
+        expect(replaySendA.status).toBe(200);
+        expect(yield* jsonBody<CreateOrSendJson>(replaySendA)).toEqual(sendAJson);
+
+        const replaySendB = yield* harness.request(
+          "POST",
+          `/api/chat/threads/${encodeURIComponent(createAJson.threadId)}/messages`,
+          {
+            token: "operate-token",
+            body: { text: "Message from B", requestId: "shared-send-id" },
+          },
+        );
+        expect(replaySendB.status).toBe(200);
+        expect(yield* jsonBody<CreateOrSendJson>(replaySendB)).toEqual(sendBJson);
+
+        const stored = yield* harness.threadManagement.getProjectThreadRecords(
+          { projectId: proj, threadId: ThreadId.make(createAJson.threadId) },
+          ["messages"],
+        );
+        expect(stored.messages.map((m) => m.text)).toEqual([
+          "Hello from caller A",
+          "Message from A",
+          "Message from B",
+        ]);
+      }),
+    ),
+);
+
+it.effect(
+  "fails explicitly instead of falling back to unrelated or archived projects when Scratch setup fails (#530)",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const unavailableHarness = yield* makeChatHttpHarness({
+          scratchError: new ManagedProjectFolders.ScratchUnavailableError({ baseDir: "/tmp" }),
+        });
+        const activeProj = yield* unavailableHarness.seedProject({
+          id: "proj-active",
+          title: "Active Project",
+        });
+        yield* unavailableHarness.seedProject({
+          id: "proj-archived",
+          title: "Archived Project",
+          archivedAt: BASE_TIME,
+        });
+
+        const omittedUnavailable = yield* unavailableHarness.request("POST", "/api/chat/threads", {
+          body: { title: "Should not land in active or archived" },
+        });
+        expect(omittedUnavailable.status).toBe(400);
+
+        const countAfterUnavailable = yield* unavailableHarness.sql<{ readonly n: number }>`
+          SELECT COUNT(*) AS n FROM orchestration_v2_projection_threads
+        `;
+        expect(countAfterUnavailable[0]?.n).toBe(0);
+
+        const explicitOk = yield* unavailableHarness.request("POST", "/api/chat/threads", {
+          body: { projectId: activeProj, title: "Explicit Project Works" },
+        });
+        expect(explicitOk.status).toBe(200);
+
+        const archivedOnlyHarness = yield* makeChatHttpHarness({
+          scratchError: new ManagedProjectFolders.ScratchUnavailableError({ baseDir: "/tmp" }),
+        });
+        yield* archivedOnlyHarness.seedProject({
+          id: "proj-only-archived",
+          title: "Only Archived",
+          archivedAt: BASE_TIME,
+        });
+        const omittedArchived = yield* archivedOnlyHarness.request("POST", "/api/chat/threads", {
+          body: { title: "Should not land in archived" },
+        });
+        expect(omittedArchived.status).toBe(400);
+
+        const folderErrHarness = yield* makeChatHttpHarness({
+          scratchError: new ManagedProjectFolders.ScratchFolderError({
+            folder: "/tmp/scratch",
+            cause: new Error("EACCES"),
+          }),
+        });
+        yield* folderErrHarness.seedProject({
+          id: "proj-existing",
+          title: "Existing Project",
+        });
+        const omittedInternalErr = yield* folderErrHarness.request("POST", "/api/chat/threads", {
+          body: { title: "Should fail 500 on Scratch error" },
+        });
+        expect(omittedInternalErr.status).toBe(500);
+
+        const countAfterErr = yield* folderErrHarness.sql<{ readonly n: number }>`
+          SELECT COUNT(*) AS n FROM orchestration_v2_projection_threads
+        `;
+        expect(countAfterErr[0]?.n).toBe(0);
+      }),
+    ),
+);
+
+it.effect(
+  "replays accepted POST /api/chat/* requests without re-claiming swept pending uploads (#532)",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* makeChatHttpHarness();
+        const proj = yield* harness.seedProject({ id: "proj-upload", title: "Upload Project" });
+        yield* harness.fs.makeDirectory(harness.config.attachmentsDir, { recursive: true });
+
+        const createPendingId = ChatAttachmentId.make(createPendingAttachmentId());
+        const createPendingPath = harness.path.join(
+          harness.config.attachmentsDir,
+          `${createPendingId}.png`,
+        );
+        yield* harness.fs.writeFile(createPendingPath, PNG_BYTES);
+        const createAttachment = {
+          type: "image" as const,
+          id: createPendingId,
+          name: "initial.png",
+          mimeType: "image/png",
+          sizeBytes: PNG_BYTES.byteLength,
+        };
+
+        const firstCreate = yield* harness.request("POST", "/api/chat/threads", {
+          body: {
+            projectId: proj,
+            title: "Thread With Upload",
+            text: "See attached",
+            attachments: [createAttachment],
+            requestId: "create-upload-1",
+          },
+        });
+        expect(firstCreate.status).toBe(200);
+        const firstCreateJson = yield* jsonBody<CreateOrSendJson>(firstCreate);
+        expect(firstCreateJson.messageId).toBeTruthy();
+        expect(firstCreateJson.runId).toBeTruthy();
+
+        // Simulate the pending-upload sweeper deleting the original pending file.
+        yield* harness.fs.remove(createPendingPath);
+
+        const retryCreate = yield* harness.request("POST", "/api/chat/threads", {
+          body: {
+            projectId: proj,
+            title: "Thread With Upload",
+            text: "See attached",
+            attachments: [createAttachment],
+            requestId: "create-upload-1",
+          },
+        });
+        expect(retryCreate.status).toBe(200);
+        expect(yield* jsonBody<CreateOrSendJson>(retryCreate)).toEqual(firstCreateJson);
+
+        const createReadResp = yield* harness.request(
+          "GET",
+          `/api/chat/threads/${encodeURIComponent(firstCreateJson.threadId)}/messages`,
+        );
+        expect(createReadResp.status).toBe(200);
+        const createReadBody = yield* jsonBody<{ readonly messages: ReadonlyArray<MessageJson> }>(
+          createReadResp,
+        );
+        expect(createReadBody.messages).toHaveLength(1);
+        expect(createReadBody.messages[0]?.attachments).toHaveLength(1);
+        expect(createReadBody.messages[0]?.attachments[0]?.assetUrl).toMatch(
+          /^\/api\/assets\/.+\/initial\.png$/,
+        );
+
+        const emptyThread = yield* harness.request("POST", "/api/chat/threads", {
+          body: { projectId: proj, title: "Thread For Send Upload" },
+        });
+        expect(emptyThread.status).toBe(200);
+        const emptyThreadJson = yield* jsonBody<CreateOrSendJson>(emptyThread);
+
+        const sendPendingId = ChatAttachmentId.make(createPendingAttachmentId());
+        const sendPendingPath = harness.path.join(
+          harness.config.attachmentsDir,
+          `${sendPendingId}.png`,
+        );
+        yield* harness.fs.writeFile(sendPendingPath, PNG_BYTES);
+        const sendAttachment = {
+          type: "image" as const,
+          id: sendPendingId,
+          name: "followup.png",
+          mimeType: "image/png",
+          sizeBytes: PNG_BYTES.byteLength,
+        };
+
+        const firstSend = yield* harness.request(
+          "POST",
+          `/api/chat/threads/${encodeURIComponent(emptyThreadJson.threadId)}/messages`,
+          {
+            body: {
+              text: "Follow-up with image",
+              attachments: [sendAttachment],
+              requestId: "send-upload-1",
+            },
+          },
+        );
+        expect(firstSend.status).toBe(200);
+        const firstSendJson = yield* jsonBody<CreateOrSendJson>(firstSend);
+
+        // Simulate pending-upload sweep before retry.
+        yield* harness.fs.remove(sendPendingPath);
+
+        const retrySend = yield* harness.request(
+          "POST",
+          `/api/chat/threads/${encodeURIComponent(emptyThreadJson.threadId)}/messages`,
+          {
+            body: {
+              text: "Follow-up with image",
+              attachments: [sendAttachment],
+              requestId: "send-upload-1",
+            },
+          },
+        );
+        expect(retrySend.status).toBe(200);
+        expect(yield* jsonBody<CreateOrSendJson>(retrySend)).toEqual(firstSendJson);
+
+        const sendReadResp = yield* harness.request(
+          "GET",
+          `/api/chat/threads/${encodeURIComponent(emptyThreadJson.threadId)}/messages`,
+        );
+        expect(sendReadResp.status).toBe(200);
+        const sendReadBody = yield* jsonBody<{ readonly messages: ReadonlyArray<MessageJson> }>(
+          sendReadResp,
+        );
+        expect(sendReadBody.messages).toHaveLength(1);
+        expect(sendReadBody.messages[0]?.attachments).toHaveLength(1);
+        expect(sendReadBody.messages[0]?.attachments[0]?.assetUrl).toMatch(
+          /^\/api\/assets\/.+\/followup\.png$/,
+        );
+      }),
+    ),
+);
+
+it.effect(
+  "rejects mismatched initial text or attachments when replaying a title-only POST /api/chat/threads requestId (#528)",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* makeChatHttpHarness();
+        const proj = yield* harness.seedProject({ id: "proj-title-only", title: "Title Only" });
+
+        const created = yield* harness.request("POST", "/api/chat/threads", {
+          body: { projectId: proj, title: "Empty Initial", requestId: "title-only-1" },
+        });
+        expect(created.status).toBe(200);
+        const createdJson = yield* jsonBody<CreateOrSendJson>(created);
+        expect(createdJson.messageId).toBeUndefined();
+        expect(createdJson.runId).toBeUndefined();
+
+        const replayWithText = yield* harness.request("POST", "/api/chat/threads", {
+          body: {
+            projectId: proj,
+            title: "Empty Initial",
+            text: "Unexpected extra message",
+            requestId: "title-only-1",
+          },
+        });
+        expect(replayWithText.status).toBe(400);
+
+        const pendingId = ChatAttachmentId.make(createPendingAttachmentId(".png"));
+        const replayWithAttachment = yield* harness.request("POST", "/api/chat/threads", {
+          body: {
+            projectId: proj,
+            title: "Empty Initial",
+            attachments: [
+              {
+                type: "image",
+                id: pendingId,
+                name: "x.png",
+                mimeType: "image/png",
+                sizeBytes: PNG_BYTES.byteLength,
+              },
+            ],
+            requestId: "title-only-1",
+          },
+        });
+        expect(replayWithAttachment.status).toBe(400);
+
+        const exactReplay = yield* harness.request("POST", "/api/chat/threads", {
+          body: { projectId: proj, title: "Empty Initial", requestId: "title-only-1" },
+        });
+        expect(exactReplay.status).toBe(200);
+        expect(yield* jsonBody<CreateOrSendJson>(exactReplay)).toEqual(createdJson);
+
+        const msgCount = yield* harness.sql<{ readonly n: number }>`
+          SELECT COUNT(*) AS n FROM orchestration_v2_projection_messages
+          WHERE thread_id = ${createdJson.threadId}
+        `;
+        const runCount = yield* harness.sql<{ readonly n: number }>`
+          SELECT COUNT(*) AS n FROM orchestration_v2_projection_runs
+          WHERE thread_id = ${createdJson.threadId}
+        `;
+        expect(msgCount[0]?.n).toBe(0);
+        expect(runCount[0]?.n).toBe(0);
+      }),
+    ),
+);
+
+it.effect(
+  "resolves HTTP launch defaults for model validation, missing default model, and runtime mode limits (#531)",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const noDefaultHarness = yield* makeChatHttpHarness({ defaultModelSelection: null });
+        const noDefaultProj = yield* noDefaultHarness.seedProject({
+          id: "proj-no-model",
+          title: "No Default Model",
+        });
+
+        const missingModel = yield* noDefaultHarness.request("POST", "/api/chat/threads", {
+          body: { projectId: noDefaultProj, title: "Missing Model" },
+        });
+        expect(missingModel.status).toBe(400);
+
+        const unknownModel = yield* noDefaultHarness.request("POST", "/api/chat/threads", {
+          body: {
+            projectId: noDefaultProj,
+            title: "Unknown Model",
+            modelSelection: { instanceId: INSTANCE_ID, model: "does-not-exist" },
+          },
+        });
+        expect(unknownModel.status).toBe(400);
+
+        const narrowHarness = yield* makeChatHttpHarness({
+          defaultModelSelection: DEFAULT_MODEL,
+          defaultRuntimeMode: "full-access",
+          supportedRuntimeModes: ["approval-required", "auto-accept-edits"],
+        });
+        const narrowProj = yield* narrowHarness.seedProject({
+          id: "proj-narrow",
+          title: "Narrow Provider",
+        });
+
+        const rejectedMode = yield* narrowHarness.request("POST", "/api/chat/threads", {
+          body: {
+            projectId: narrowProj,
+            title: "Explicit Unsupported Mode",
+            runtimeMode: "full-access",
+          },
+        });
+        expect(rejectedMode.status).toBe(400);
+
+        const steppedDown = yield* narrowHarness.request("POST", "/api/chat/threads", {
+          body: { projectId: narrowProj, title: "Stepped Down Default Mode" },
+        });
+        expect(steppedDown.status).toBe(200);
+        const steppedDownJson = yield* jsonBody<CreateOrSendJson>(steppedDown);
+        const shell = yield* narrowHarness.threadManagement.getThreadShell(
+          ThreadId.make(steppedDownJson.threadId),
+        );
+        expect(shell?.runtimeMode).toBe("auto-accept-edits");
+
+        const worktreeHarness = yield* makeChatHttpHarness({
+          defaultModelSelection: DEFAULT_MODEL,
+          defaultThreadEnvMode: "worktree",
+          gitExecute: () =>
+            Effect.succeed({
+              exitCode: ChildProcessSpawner.ExitCode(128),
+              stdout: "",
+              stderr: "fatal: not a git repository (or any of the parent directories): .git",
+              stdoutTruncated: false,
+              stderrTruncated: false,
+            }),
+        });
+        const nonRepoProj = yield* worktreeHarness.seedProject({
+          id: "proj-non-repo",
+          title: "Plain Folder",
+        });
+        const nonRepoRes = yield* worktreeHarness.request("POST", "/api/chat/threads", {
+          body: { projectId: nonRepoProj, title: "Plain Folder Chat" },
+        });
+        expect(nonRepoRes.status).toBe(200);
       }),
     ),
 );

@@ -55,17 +55,17 @@ import {
 } from "../../auth/http.ts";
 import { API_MAX_BODY_BYTES } from "../../http.ts";
 import { firstLineTitle } from "../../mcp/firstLineTitle.ts";
-import { resolveThreadLaunchDefaults } from "../../mcp/toolkits/project/handlers.ts";
 import * as AttachmentClaims from "../../orchestration-v2/AttachmentClaims.ts";
 import { isProviderSignOutPrompt } from "../../orchestration-v2/CommandPolicy.ts";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../orchestration-v2/Orchestrator.ts";
-import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
+import * as ThreadLaunch from "../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadMessageIntake from "../../orchestration-v2/ThreadMessageIntake.ts";
 import * as ManagedProjectFolders from "../../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
 import { requestUrl } from "../../requestUrl.ts";
 import * as ChatHistory from "./ChatHistory.ts";
+import { resolveChatHttpLaunchDefaults } from "./launchDefaults.ts";
 
 const CHAT_THREADS_PATH = "/api/chat/threads" as const;
 const CHAT_THREAD_MESSAGES_PATH = "/api/chat/threads/:threadId/messages" as const;
@@ -516,20 +516,15 @@ const listMessagesRoute = HttpRouter.add(
 
 const resolveDefaultProjectId = Effect.fn("ChatModeHttp.resolveDefaultProjectId")(function* () {
   const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
-  const scratch = yield* folders.ensureScratchProject.pipe(
+  return yield* folders.ensureScratchProject.pipe(
     Effect.map((result) => result.projectId),
-    Effect.orElseSucceed(() => undefined),
+    Effect.catch(
+      (error): Effect.Effect<never, ChatHttpBadRequestError | EnvironmentInternalError> =>
+        error._tag === "ScratchUnavailableError"
+          ? badRequest(`${error.message} Pass projectId explicitly.`)
+          : failEnvironmentInternal("internal_error", error),
+    ),
   );
-  if (scratch !== undefined) return scratch;
-  const projects = yield* ProjectStore.ProjectStoreV2;
-  const listed = yield* projects
-    .list()
-    .pipe(Effect.catch((cause) => failEnvironmentInternal("internal_error", cause)));
-  const candidate = listed.find((project) => project.archivedAt === null) ?? listed[0];
-  if (candidate === undefined) {
-    return yield* badRequest("Pass projectId: no default project is available.");
-  }
-  return candidate.projectId;
 });
 
 const createThreadRoute = HttpRouter.add(
@@ -566,11 +561,13 @@ const createThreadRoute = HttpRouter.add(
       const commandId =
         body.requestId === undefined
           ? yield* randomCommandId("chat-http:launch")
-          : yield* deterministicCommandId("chat-http:launch", [body.requestId]);
+          : yield* deterministicCommandId("chat-http:launch", [session.sessionId, body.requestId]);
       const threadId = ThreadId.make(commandId);
       const messageId = MessageId.make(commandId);
 
       const threads = yield* ThreadManagement.ThreadManagementService;
+      const hasLaunchReceipt =
+        body.requestId === undefined ? false : yield* threads.hasReceipt(commandId);
       const launched =
         body.requestId === undefined
           ? null
@@ -592,6 +589,17 @@ const createThreadRoute = HttpRouter.add(
         return yield* badRequest("A launch retry must use the original project.");
       }
 
+      if (hasLaunchReceipt && launched !== null && launched.deletedAt === null) {
+        const existingMessages = yield* threads
+          .getMessagesById(threadId, [messageId])
+          .pipe(Effect.catch((cause) => failEnvironmentInternal("internal_error", cause)));
+        if (hasInitialMessage && !existingMessages.has(messageId)) {
+          return yield* badRequest(
+            "A launch retry cannot add an initial message to a title-only thread.",
+          );
+        }
+      }
+
       const project = replaying
         ? undefined
         : yield* ProjectService.ProjectService.pipe(
@@ -605,18 +613,14 @@ const createThreadRoute = HttpRouter.add(
             ),
           );
 
-      const defaults = yield* resolveThreadLaunchDefaults({
+      const defaults = yield* resolveChatHttpLaunchDefaults({
         projectId,
         project,
         replaying,
         launchedModel,
-        caller: undefined,
-        callerRuntimeMode: "full-access",
-        runtimeMode: body.runtimeMode ?? "full-access",
         requestedRuntimeMode: body.runtimeMode,
-        interactionMode: body.interactionMode ?? "default",
+        requestedInteractionMode: body.interactionMode,
         requestedModelSelection: body.modelSelection,
-        workspaceStrategy: undefined,
       }).pipe(
         Effect.catch(
           (error): Effect.Effect<never, ChatHttpBadRequestError | EnvironmentInternalError> =>
@@ -630,7 +634,7 @@ const createThreadRoute = HttpRouter.add(
       );
 
       const authorContext = buildExternalAuthorContext(body.author);
-      const result = yield* ThreadMessageIntake.launchThread({
+      const launchInput: ThreadLaunch.ThreadLaunchInput = {
         commandId,
         threadId,
         projectId,
@@ -653,7 +657,13 @@ const createThreadRoute = HttpRouter.add(
             }),
         createdBy: "user",
         creationSource: "mcp",
-      }).pipe(
+      };
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const result = yield* (
+        hasLaunchReceipt
+          ? launches.launch(launchInput)
+          : ThreadMessageIntake.launchThread(launchInput)
+      ).pipe(
         Effect.catch(
           (error): Effect.Effect<never, ChatHttpBadRequestError | EnvironmentInternalError> => {
             if (error._tag === "AttachmentClaimError") {
@@ -745,11 +755,16 @@ const sendMessageRoute = HttpRouter.add(
       const commandId =
         body.requestId === undefined
           ? yield* randomCommandId("chat-http:send")
-          : yield* deterministicCommandId("chat-http:send", [shell.id, body.requestId]);
+          : yield* deterministicCommandId("chat-http:send", [
+              session.sessionId,
+              shell.id,
+              body.requestId,
+            ]);
       const messageId = MessageId.make(commandId);
       const authorContext = buildExternalAuthorContext(body.author);
-
-      const result = yield* ThreadMessageIntake.sendToThread({
+      const hasReceipt =
+        body.requestId === undefined ? false : yield* threads.hasReceipt(commandId);
+      const sendInput: ThreadManagement.ThreadManagementSendInput = {
         projectId: shell.projectId,
         commandId,
         threadId: shell.id,
@@ -760,7 +775,11 @@ const sendMessageRoute = HttpRouter.add(
         mode: "auto",
         createdBy: "user",
         creationSource: "mcp",
-      }).pipe(
+      };
+
+      const result = yield* (
+        hasReceipt ? threads.sendToThread(sendInput) : ThreadMessageIntake.sendToThread(sendInput)
+      ).pipe(
         Effect.catch(
           (
             error,
@@ -774,6 +793,7 @@ const sendMessageRoute = HttpRouter.add(
               error._tag === "ThreadManagementProviderInstanceDisabledError" ||
               error._tag === "ThreadManagementRunOutputRejectedError" ||
               error._tag === "OrchestratorCommandRejectedError" ||
+              error._tag === "OrchestratorCommandPreviouslyRejectedError" ||
               error._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
               error._tag === "OrchestratorProviderSelectionBusyError"
             ) {
