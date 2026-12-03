@@ -20,8 +20,10 @@ import { userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
+import { ensureClientSettingsHydrated, persistClientSettingsPatch } from "../../hooks/useSettings";
 import { makeThreadProjectionFixture } from "../../test-fixtures";
+import { formatDayAwareTimestamp } from "../../timestampFormat";
 import { GuestPage } from "./GuestPage";
 
 const SHARE_ID = "share-1";
@@ -425,5 +427,47 @@ describe("GuestPage", () => {
       await expectAtEnd();
       await expect.element(screen.getByText("Logout reply")).toBeInTheDocument();
     }
+  });
+
+  it("formats timeline timestamps with the Time format setting", async () => {
+    await ensureClientSettingsHydrated();
+    const setFormat = (timestampFormat: "locale" | "12-hour" | "24-hour") =>
+      act(() => persistClientSettingsPatch({ timestampFormat }, async () => {}));
+    await using _restore = {
+      [Symbol.asyncDispose]: () => setFormat("locale"),
+    };
+    await setFormat("24-hour");
+
+    const afternoon = DateTime.makeUnsafe(new Date(2025, 9, 23, 15, 5, 0).toISOString());
+    const afternoonIso = DateTime.formatIso(afternoon);
+    const afternoonReply = {
+      ...reply("reply-time", 0, "Afternoon check"),
+      startedAt: afternoon,
+      completedAt: afternoon,
+      updatedAt: afternoon,
+    };
+
+    using _page = visit(`/guest?share=${SHARE_ID}`);
+    using _session = vi
+      .spyOn(window, "fetch")
+      .mockImplementation(async () => new Response(null, { status: 204 }));
+    using _stream = vi
+      .spyOn(window, "EventSource")
+      .mockImplementation(
+        fakeEventSource(opening([run("run-1", 1, "completed")], [afternoonReply])) as never,
+      );
+    const container = document.createElement("div");
+    container.style.cssText = "height: 600px; width: 900px; display: flex; flex-direction: column;";
+    await using screen = await render(<GuestPage />, { container });
+
+    await expect.element(screen.getByText("Afternoon check")).toBeVisible();
+    await expect
+      .element(screen.getByText(formatDayAwareTimestamp(afternoonIso, "24-hour")))
+      .toBeVisible();
+
+    await setFormat("12-hour");
+    await expect
+      .element(screen.getByText(formatDayAwareTimestamp(afternoonIso, "12-hour")))
+      .toBeVisible();
   });
 });
