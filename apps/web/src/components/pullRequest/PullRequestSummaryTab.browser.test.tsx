@@ -389,22 +389,17 @@ it("keeps a collapsed section closed when the right panel remounts the tab", asy
     .toHaveAttribute("aria-expanded", "false");
 });
 
-let checksRevealAttempt = 0;
-
 it("does not replay another pull request's Checks reveal onto a collapsed Checks section", async () => {
   setup();
-  checksRevealAttempt += 1;
-  const prANumber = 1000 + checksRevealAttempt * 2;
-  const prBNumber = prANumber + 1;
   const prA: PullRequestDetailView = {
     ...detail,
-    number: prANumber,
-    url: `https://github.com/owner/repo/pull/${prANumber}`,
+    number: 1001,
+    url: "https://github.com/owner/repo/pull/1001",
   };
   const prB: PullRequestDetailView = {
     ...detail,
-    number: prBNumber,
-    url: `https://github.com/owner/repo/pull/${prBNumber}`,
+    number: 1002,
+    url: "https://github.com/owner/repo/pull/1002",
   };
   await using screen = await render(prA);
   const checksButton = () => screen.getByRole("button", { name: "Checks", exact: true });
