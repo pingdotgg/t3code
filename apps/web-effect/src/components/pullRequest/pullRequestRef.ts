@@ -23,12 +23,18 @@ export function toPullRequestRef(ref: PullRequestRefArgs): InEnvironment<PullReq
   };
 }
 
+/**
+ * apps/web's pullRequestEntryKey: one row per environment, so a repository cloned on two
+ * machines lists its pull requests under each.
+ */
 export function pullRequestRefKey(ref: {
+  readonly environmentId?: EnvironmentId | undefined;
   readonly host: string;
   readonly repository: string;
   readonly number: number;
 }): string {
-  return `${ref.host.toLowerCase()}:${ref.repository.toLowerCase()}#${ref.number}`;
+  const scope = ref.environmentId === undefined ? "" : `${ref.environmentId}:`;
+  return `${scope}${ref.host.toLowerCase()}:${ref.repository.toLowerCase()}#${ref.number}`;
 }
 
 export const PullRequestFile = Schema.Struct({

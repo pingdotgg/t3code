@@ -264,13 +264,16 @@ export class GetPullRequestStats extends Query.Service<GetPullRequestStats>()(
       const api = yield* SourceControlApi.SourceControlApi;
       return ({ refs }) => {
         const byRepositoryNumber = new Map(
-          refs.map((ref) => [`${ref.repository}#${ref.number}`, ref] as const),
+          refs.map((ref) => [`${ref.environmentId}:${ref.repository}#${ref.number}`, ref] as const),
         );
         return api.pullRequestListStats({ refs: refs.map(toPullRequestRef) }).pipe(
           Effect.map((result) =>
             result.stats.map((stat) => ({
               key: pullRequestRefKey({
-                host: byRepositoryNumber.get(`${stat.repository}#${stat.number}`)?.host ?? "",
+                environmentId: stat.environmentId,
+                host:
+                  byRepositoryNumber.get(`${stat.environmentId}:${stat.repository}#${stat.number}`)
+                    ?.host ?? "",
                 repository: stat.repository,
                 number: stat.number,
               }),
