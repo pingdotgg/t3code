@@ -2134,11 +2134,9 @@ function UnavailableCopy(props: {
   message: string;
 }) {
   const { message } = props;
-  useImperativeHandle(
-    props.copyContents,
-    () => () => Promise.reject(new Error(message)),
-    [message],
-  );
+  useImperativeHandle(props.copyContents, () => () => Promise.reject(new Error(message)), [
+    message,
+  ]);
   return null;
 }
 
