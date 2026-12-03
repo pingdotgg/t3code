@@ -107,11 +107,11 @@ describe("kinTasksKeyMade", () => {
     expect(panel.setups.map((setup) => [setup.agent, setup.text])).toEqual([
       [
         "Claude Code",
-        'claude mcp add --transport http --scope user kin https://kin.ambermill.example/kin/you/mcp --header "Authorization: Bearer sekret-123"',
+        'claude mcp add --transport http --scope user avalon-flow https://kin.ambermill.example/kin/you/mcp --header "Authorization: Bearer sekret-123"',
       ],
       [
         "Codex",
-        `[mcp_servers.kin]
+        `[mcp_servers.avalon-flow]
 url = "https://kin.ambermill.example/kin/you/mcp"
 http_headers = { "Authorization" = "Bearer sekret-123" }`,
       ],
@@ -119,7 +119,7 @@ http_headers = { "Authorization" = "Bearer sekret-123" }`,
         "Cursor",
         `{
   "mcpServers": {
-    "kin": {
+    "avalon-flow": {
       "url": "https://kin.ambermill.example/kin/you/mcp",
       "headers": {
         "Authorization": "Bearer sekret-123"
@@ -181,7 +181,7 @@ describe("kinTasksKeyGuide", () => {
       1, 1, 1, 1,
     ]);
     expect(guide?.setups[0]?.text).toBe(
-      'claude mcp add --transport http --scope user kin https://kin.ambermill.example/kin/you/mcp --header "Authorization: Bearer YOUR_KEY"',
+      'claude mcp add --transport http --scope user avalon-flow https://kin.ambermill.example/kin/you/mcp --header "Authorization: Bearer YOUR_KEY"',
     );
     expect(guide?.setups[1]?.text).toContain('"Authorization" = "Bearer YOUR_KEY"');
   });

@@ -12,8 +12,8 @@ import { formatKinTime } from "./kinScreenState.ts";
 
 /** The longest label the host takes for a key. */
 export const KIN_TASKS_KEY_LABEL_MAX = 60;
-// The name each setup below gives Kin's server in the coding agent's own config.
-const SERVER_NAME = "kin";
+// A free label in the coding agent's own config: set-ups made while it was "kin" keep working.
+const SERVER_NAME = "avalon-flow";
 /** Where the key goes in the setup lines the section always shows. */
 export const KIN_TASKS_KEY_STAND_IN = "YOUR_KEY";
 const ADDRESS_UNKNOWN = "The connection dropped before the address could be shown.";

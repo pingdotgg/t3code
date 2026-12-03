@@ -5,8 +5,9 @@ chat list. Agents are contacts like anyone else. You ask them for things in plai
 keep Tasks, Money, Clients and Docs current for you.
 
 Avalon Flow was called Kin before, and a few names you type or see keep that name: the `/kin` call on
-GitHub, the `t3 kin` commands, `[mcp_servers.kin]` in a coding agent's settings, and the `Kin-Agent:`
-line on agents' commits. Use them as shown here.
+GitHub, the `t3 kin` commands and the `Kin-Agent:` line on agents' commits. Use them as shown here.
+A coding agent you set up earlier has Avalon Flow under the name `kin` in its settings; that keeps
+working, so there is no need to add it again under the new name.
 
 Avalon Flow has five places: **Chats**, **Tasks**, **Money**, **Clients** and **Docs**. On the phone they
 are the dock; on the web and the desktop app they sit at the top of the sidebar, which in a narrow

@@ -612,7 +612,7 @@ export const kinDated = <
   testCase: McpToolUseCase,
   given: B,
 ): B => {
-  // A person's own coding agent with their key: the "kin" server's tools and instructions.
+  // A person's own coding agent with their key: the "avalon-flow" server's tools and instructions.
   const base = testCase.setup.world?.kinKey === true ? kinKeyed(given) : given;
   const day = isKinCase(testCase) ? kinOwnerDay(testCase) : undefined;
   if (day === undefined) return base;
@@ -638,11 +638,11 @@ export const kinDated = <
 };
 
 /**
- * A person's own coding agent with their Kin key: Kin's `/kin/you/mcp` server, named "kin" as its
+ * A person's own coding agent with their Kin key: Kin's `/kin/you/mcp` server, named "avalon-flow" as its
  * setup lines name it, lists these tools and gives its instructions on connect, which Claude Code
  * adds to the system prompt. Its tools wait behind ToolSearch as any MCP server's do.
  */
-export const KIN_KEY_PREFIX = "mcp__kin__";
+export const KIN_KEY_PREFIX = "mcp__avalon-flow__";
 const KIN_KEY_TOOLS: ReadonlyArray<ApiTool> = Object.values(TasksKeyToolkit.tools).map(
   (tool: Tool.Any) => ({
     name: `${KIN_KEY_PREFIX}${tool.name}`,
@@ -654,7 +654,7 @@ const KIN_KEY_INSTRUCTIONS = `# MCP Server Instructions
 
 The following MCP servers have provided instructions for how to use their tools and resources:
 
-## kin
+## avalon-flow
 ${TASKS_KEY_INSTRUCTIONS}`;
 const DEFERRED_HEADER = /(The following deferred tools are now available via ToolSearch\.[^\n]*\n)/;
 const kinKeyed = <

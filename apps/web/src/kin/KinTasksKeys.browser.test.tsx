@@ -111,7 +111,7 @@ describe("coding agent keys on your own profile", () => {
     await expect
       .element(guide.getByLabelText("Claude Code", { exact: true }))
       .toHaveValue(
-        'claude mcp add --transport http --scope user kin https://kin.ambermill.example/kin/you/mcp --header "Authorization: Bearer YOUR_KEY"',
+        'claude mcp add --transport http --scope user avalon-flow https://kin.ambermill.example/kin/you/mcp --header "Authorization: Bearer YOUR_KEY"',
       );
 
     await userEvent.click(page.getByRole("button", { name: "Make a coding agent key" }));
@@ -127,7 +127,7 @@ describe("coding agent keys on your own profile", () => {
     await expect
       .element(dialog.getByLabelText("Claude Code", { exact: true }))
       .toHaveValue(
-        'claude mcp add --transport http --scope user kin https://kin.ambermill.example/kin/you/mcp --header "Authorization: Bearer sekret-123"',
+        'claude mcp add --transport http --scope user avalon-flow https://kin.ambermill.example/kin/you/mcp --header "Authorization: Bearer sekret-123"',
       );
 
     await userEvent.click(dialog.getByRole("button", { name: "Done" }));

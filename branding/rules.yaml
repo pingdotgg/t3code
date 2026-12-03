@@ -1001,7 +1001,6 @@ scopes:
       - apps/web/src/kin/kinWebOnly.ts
       # The server build copies these over the client's icons (applyDevelopmentIconOverrides).
       - assets/dev/blueprint-web-*
-    # apps/web/public/kin-icon.png stays one release for tabs that still link it; then delete it.
 
 # New files in branding/assets that upstream has no path for.
 addAssets:

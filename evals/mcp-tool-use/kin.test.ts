@@ -1663,8 +1663,8 @@ it("cuts only model-facing MCP descriptions longer than 4,096 characters in Clau
   const limit = "z".repeat(4096);
   const tools = [
     { name: "mcp__t3-code__record_create", description: long },
-    { name: "mcp__kin__note", description: limit, defer_loading: true },
-    { name: "mcp__kin__other", description: long, defer_loading: true },
+    { name: "mcp__avalon-flow__note", description: limit, defer_loading: true },
+    { name: "mcp__avalon-flow__other", description: long, defer_loading: true },
     { name: "Bash", description: long },
     { name: "mcp__select_sight__term_Bash", description: long },
   ];
