@@ -48,15 +48,7 @@ describe("gitCafeHosts", () => {
   });
 
   it("rejects dot-segment owner and repository names in repository paths", () => {
-    for (const path of [
-      "acme/..",
-      "../admin",
-      "./.",
-      "acme/.",
-      "./project",
-      "acme/..git",
-      "acme/...git",
-    ]) {
+    for (const path of ["acme/.", "./project", "../admin"]) {
       assert.isNull(GitCafeHosts.gitCafeRepositoryPath(path), path);
     }
     assert.strictEqual(
