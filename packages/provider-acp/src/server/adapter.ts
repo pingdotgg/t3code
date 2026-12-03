@@ -7825,14 +7825,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
 
         const beginApprovalRequest = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
-          params: EffectAcpSchema.RequestPermissionRequest,
+          request: {
+            readonly nativeRequestId: string;
+            readonly requestKind: ProviderRequestKind;
+            readonly prompt: string | undefined;
+            readonly options: ReadonlyArray<ProviderApprovalOption> | undefined;
+          },
           generation: number,
           transportRequestId: string,
         ) {
           yield* closeTextStreams(context);
-          const parsed = parsePermissionRequest(params);
-          const approvalOptions = flavor.approvalOptions?.(params);
-          const nativeRequestId = params.toolCall.toolCallId;
+          const { nativeRequestId, requestKind, prompt, options: approvalOptions } = request;
           const requestId = yield* idAllocator.allocate.runtimeRequest({
             driver,
             providerTurnId: context.providerTurnId,
@@ -7850,7 +7853,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           );
           const now = yield* DateTime.now;
           const nodeId = idAllocator.derive.approvalNode({ requestId });
-          const requestKind = providerRequestKind(parsed.kind);
           const nativeItemRef = { driver, nativeId: nativeRequestId, strength: "weak" as const };
           const ordinal = yield* resolveItemOrdinal(
             context,
@@ -7905,7 +7907,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             type: "approval_request",
             requestId,
             requestKind,
-            ...(parsed.detail === undefined ? {} : { prompt: parsed.detail }),
+            ...(prompt === undefined ? {} : { prompt }),
             ...(approvalOptions === undefined ? {} : { options: approvalOptions }),
           };
           yield* Ref.update(pendingRuntimeRequests, (current) => {
@@ -8915,11 +8917,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           : ({ outcome: { outcome: "selected", optionId } } as const),
                     };
                   }
+                  const parsed = parsePermissionRequest(params);
                   return {
                     _tag: "Pending" as const,
                     pending: yield* beginApprovalRequest(
                       yield* activeContext,
-                      params,
+                      {
+                        nativeRequestId: params.toolCall.toolCallId,
+                        requestKind: providerRequestKind(parsed.kind),
+                        prompt: parsed.detail,
+                        options: flavor.approvalOptions?.(params),
+                      },
                       handlerGeneration,
                       transportRequestId,
                     ),
@@ -9087,6 +9095,77 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 return { action: "decline" } as const;
               }
               const nativeForm = flavor.extractElicitationForm?.(params);
+              // A form with no fields asks only for consent, so the user approves or declines it.
+              const requestedProperties = unknownRecord(params.requestedSchema)?.properties;
+              if (
+                nativeForm === undefined &&
+                (requestedProperties === undefined ||
+                  Object.keys(unknownRecord(requestedProperties) ?? {}).length === 0)
+              ) {
+                if (!(yield* awaitRequestTurn(handlerGeneration))) {
+                  return { action: "cancel" } as const;
+                }
+                const pending = yield* runRuntimeCallbackAtGeneration(
+                  handlerGeneration,
+                  Effect.gen(function* () {
+                    const context = yield* activeContext;
+                    const ordinal = yield* Ref.getAndUpdate(
+                      nextElicitationOrdinal,
+                      (current) => current + 1,
+                    );
+                    return yield* beginApprovalRequest(
+                      context,
+                      {
+                        nativeRequestId: `${context.nativeTurnId}:elicitation:${ordinal}`,
+                        requestKind: "mcp-elicitation",
+                        prompt: params.message,
+                        options: [
+                          { decision: "cancel", label: "Cancel" },
+                          { decision: "decline", label: "Decline" },
+                          { decision: "accept", label: "Approve" },
+                        ],
+                      },
+                      handlerGeneration,
+                      transportRequestId,
+                    );
+                  }),
+                ).pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new EffectAcpErrors.AcpTransportError({
+                        detail: "Failed to handle an ACP elicitation request",
+                        cause,
+                      }),
+                  ),
+                );
+                if (Option.isNone(pending)) return yield* Effect.never;
+                const { decision, requestId } = pending.value;
+                const answered = yield* Deferred.await(decision).pipe(
+                  Effect.ensuring(
+                    runRuntimeCallbackAtGeneration(
+                      handlerGeneration,
+                      Ref.update(pendingRuntimeRequests, (current) => {
+                        const updated = new Map(current);
+                        updated.delete(String(requestId));
+                        return updated;
+                      }),
+                    ).pipe(Effect.asVoid),
+                  ),
+                );
+                const checked = yield* runRuntimeCallbackAtGeneration(
+                  handlerGeneration,
+                  Effect.succeed(
+                    answered === "cancel"
+                      ? ({ action: "cancel" } as const)
+                      : answered === "decline"
+                        ? ({ action: "decline" } as const)
+                        : ({ action: "accept", content: {} } as const),
+                  ),
+                );
+                if (Option.isNone(checked)) return yield* Effect.never;
+                yield* acknowledgeNativeResponse(handlerGeneration, transportRequestId);
+                return checked.value;
+              }
               const parsedForm =
                 nativeForm === undefined
                   ? parseElicitationForm(params.requestedSchema, params.message, {
