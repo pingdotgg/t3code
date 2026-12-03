@@ -510,6 +510,13 @@ export default function ChatView(props: ChatViewProps) {
   const handleNewThread = useNewThreadHandler();
   const routeThreadRef = scopeThreadRef(environmentId, threadId);
   const routeThreadKey = scopedThreadKey(routeThreadRef);
+  const ui = useUiSurfaces(environmentId);
+  const gitVisible = ui.visible("git");
+  const devVisible = ui.visible("dev");
+  const accessControlsVisible = ui.visible("accessControls");
+  const workspaceDetailsVisible = ui.visible("workspaceDetails");
+  // The shell is app-wide; the sidebar and index read the same global policy.
+  const planaShell = usePrimaryUiSurfaces().shell === "plana";
   const currentRouteThreadKeyRef = useRef<string | null>(routeThreadKey);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed route thread key to a ref that async handlers check before applying results
   useLayoutEffect(() => {
@@ -1213,14 +1220,6 @@ export default function ChatView(props: ChatViewProps) {
   );
   const canReuseTerminal = activeThreadKnownSessionsRaw !== null;
   const previewPanelOpen = activeRightPanelKind === "preview" && browserAvailable;
-  // A panel saved open or maximized must not take the chat's space once `dev` is hidden.
-  const ui = useUiSurfaces(environmentId);
-  const gitVisible = ui.visible("git");
-  const devVisible = ui.visible("dev");
-  const accessControlsVisible = ui.visible("accessControls");
-  const workspaceDetailsVisible = ui.visible("workspaceDetails");
-  // The shell is app-wide; the sidebar and index read the same global policy.
-  const planaShell = usePrimaryUiSurfaces().shell === "plana";
   // A panel saved open or maximized must not take the chat's space once `dev` is hidden.
   const rightPanelOpen = devVisible && rightPanelState.isOpen;
   const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =

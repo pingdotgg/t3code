@@ -37,6 +37,7 @@ import {
   getThreadAutoSettlementSearchAvailability,
   isSettingsSearchScopeAvailable,
   movedSettingsPath,
+  SETTINGS_SECTION_LABELS,
 } from "../components/settings/settingsSearch";
 
 function RestoreDeviceDefaultsButton({ onRestored }: { onRestored: () => void }) {
@@ -158,13 +159,17 @@ function SettingsContentLayout() {
       : JSON.stringify(search);
   const [restoreSignal, setRestoreSignal] = useState(0);
   const { settingsSectionVisible } = usePrimaryUiSurfaces();
-  const firstVisibleSection = useAtomValue(globalUiPolicyAtom)?.settingsSections?.[0];
+  const allowedSections = useAtomValue(globalUiPolicyAtom)?.settingsSections;
   if (
-    firstVisibleSection !== undefined &&
+    allowedSections !== undefined &&
     navPathname.startsWith("/settings") &&
     !settingsSectionVisible(navPathname)
   ) {
-    return <Navigate replace to={firstVisibleSection} />;
+    // An allowlist entry that names no page would redirect forever.
+    const target =
+      allowedSections.find((section) => Object.hasOwn(SETTINGS_SECTION_LABELS, section)) ??
+      "/settings/general";
+    if (target !== navPathname) return <Navigate replace to={target} />;
   }
 
   return (
