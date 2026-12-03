@@ -6772,6 +6772,7 @@
     ]
   ],
   "7d512c292d0ce812": "Chats actifs",
+  "ab152e8eae9c5eb3": [["_gt_1"], " (obsolète : l’agent a terminé un tour sans le mettre à jour)"],
   "629174f94aa4bb83": "Envoyer quand même le prompt rapide",
   "0462710704f77d56": "Système",
   "4aba6b8ab9dc0484": "Clair",
@@ -10378,6 +10379,14 @@
   "f7a70ef48552c98f": "Ouvrir la question",
   "9ac6bebc42b426de": "Reprendre",
   "426354e32729bb5a": "Effacer",
+  "960c52b8d97eea57": [
+    "Mis à jour ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "bfcd232c96847018": "Obsolète : l’agent a terminé un tour sans le mettre à jour",
   "0e3886b02fb92ae3": "L’agent ne répond pas à l’arrêt",
   "a9586d74868273b7": "Arrêt",
   "aae1e87a3919b642": "Il manque peut-être de mémoire. Forcer l’arrêt tue ses processus.",

@@ -3,7 +3,7 @@ import { type EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 import {
   formatThreadStatus,
   threadStatusDigest,
-  threadStatusSummary,
+  threadStatusRowText,
   type ThreadStatusState,
 } from "@t3tools/shared/threadStatus";
 import { useNavigate } from "@tanstack/react-router";
@@ -124,7 +124,11 @@ export function useCommandPaletteStatusBoardItem(
         value: "status-board",
         label: gt`Working chats`,
         items: rows.map(({ thread, digest }) => {
-          const summary = threadStatusSummary(digest);
+          const rowText = threadStatusRowText(digest);
+          const summary =
+            digest.status !== null && digest.briefStale
+              ? gt`${rowText} (out of date: the agent finished a turn without updating it)`
+              : rowText;
           return {
             kind: "action" as const,
             value: `status:${thread.environmentId}:${thread.id}`,

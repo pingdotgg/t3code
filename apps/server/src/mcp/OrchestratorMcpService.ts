@@ -1074,7 +1074,12 @@ function threadBrief(
   return brief == null
     ? {}
     : {
-        brief: { goal: brief.goal, next: brief.next, updatedAt: brief.updatedAt },
+        brief: {
+          goal: brief.goal,
+          next: brief.next,
+          ...(brief.status == null ? {} : { status: brief.status }),
+          updatedAt: brief.updatedAt,
+        },
       };
 }
 

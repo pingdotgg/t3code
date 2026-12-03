@@ -30,7 +30,9 @@ import {
 } from "lucide-react";
 import { Fragment } from "react";
 import { m, type MessageResolver } from "~/i18n/messages";
+import { cn } from "~/lib/utils";
 import { tickTextContent } from "~/lib/tickTextContent";
+import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { BackgroundWorkDetails } from "./BackgroundWorkDetails";
 import { Button, InlineButton } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
@@ -165,7 +167,8 @@ export function briefNowItem(
   resolve: MessageResolver = m,
 ): ThreadNowItem | null {
   const digest = threadStatusDigest({ shell: input.shell, nowMs: input.nowMs });
-  if (input.shell.brief == null) return null;
+  const brief = input.shell.brief;
+  if (brief == null) return null;
   const headline = digest.next ?? digest.goal;
   if (headline === null) return null;
   return {
@@ -182,8 +185,35 @@ export function briefNowItem(
           padding="compact"
           aria-label={resolve(msg("Thread status"))}
         >
-          <p className="whitespace-pre-wrap wrap-anywhere text-sm" data-thread-status="true">
-            {formatThreadStatus(digest)}
+          {digest.status === null ? null : (
+            <p
+              className="whitespace-pre-wrap wrap-anywhere text-sm"
+              data-thread-status-prose="true"
+            >
+              {digest.status}
+            </p>
+          )}
+          <p className="mt-1 text-xs text-muted-foreground" data-thread-status-age="true">
+            <T>
+              Updated <Var>{formatRelativeTimeLabel(brief.updatedAt, input.nowMs, resolve)}</Var>
+            </T>
+            {digest.briefStale ? (
+              <>
+                {" · "}
+                <span className="text-warning-foreground" data-thread-status-stale="true">
+                  <T>Out of date: the agent finished a turn without updating it</T>
+                </span>
+              </>
+            ) : null}
+          </p>
+          <p
+            className={cn(
+              "whitespace-pre-wrap wrap-anywhere text-sm",
+              digest.status === null ? null : "mt-2 text-muted-foreground",
+            )}
+            data-thread-status="true"
+          >
+            {formatThreadStatus(digest, { omitStatus: true })}
           </p>
         </PopoverPopup>
       </Popover>

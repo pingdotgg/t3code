@@ -6,6 +6,8 @@ import {
   isCheckCommand,
   lastMessageLine,
   threadStatusDigest,
+  threadBriefStale,
+  threadStatusRowText,
   threadStatusState,
   threadStatusSummary,
   type ThreadStatusShell,
@@ -22,6 +24,8 @@ const shell = (overrides: Partial<ThreadStatusShell> = {}): ThreadStatusShell =>
   pullRequests: [],
   goal: null,
   brief: null,
+  latestRunStartedAt: null,
+  latestRunCompletedAt: null,
   ...overrides,
 });
 
@@ -158,6 +162,76 @@ describe("threadStatusDigest", () => {
     });
     expect(digest.goal).toBe("Ship the importer");
     expect(digest.next).toBeNull();
+  });
+});
+
+describe("the agent's plain-language status", () => {
+  const at = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
+  const STATUS =
+    "We are fixing the sync stall.\nTwo of three fixes are in.\nNothing for you to do.";
+  const withBrief = (updatedAt: number, overrides: Partial<ThreadStatusShell> = {}) =>
+    shell({
+      brief: { goal: "Fix the stall", next: "Land #12", status: STATUS, updatedAt: at(updatedAt) },
+      ...overrides,
+    });
+
+  it("leads a formatted status with the prose and its age, then T3's live facts", () => {
+    const digest = threadStatusDigest({
+      nowMs: NOW,
+      shell: withBrief(NOW - 12 * 60_000, {
+        pullRequests: [pullRequest(12, { checksState: "pending" })],
+      }),
+    });
+    expect(digest.status).toBe(STATUS);
+    expect(formatThreadStatus(digest).split("\n")).toEqual([
+      "Fix the sync stall: idle",
+      "Status (updated 12m ago):",
+      ...STATUS.split("\n"),
+      "Goal: Fix the stall",
+      "Next: Land #12 (set 12m ago)",
+      "PRs: #12 open, checks pending",
+    ]);
+    expect(formatThreadStatus(digest, { omitStatus: true })).not.toContain("Two of three");
+  });
+
+  it("shows the prose on a list row, and the digest summary when there is none", () => {
+    const now = threadStatusDigest({ nowMs: NOW, shell: withBrief(NOW) });
+    expect(threadStatusRowText(now)).toBe(STATUS.replace(/\n/g, " "));
+    const without = threadStatusDigest({
+      nowMs: NOW,
+      shell: shell({ brief: { goal: "Fix the stall", next: "Land #12", updatedAt: at(NOW) } }),
+    });
+    expect(without.status).toBeNull();
+    expect(threadStatusRowText(without)).toBe("Next: Land #12");
+  });
+
+  it("marks a brief stale once a turn that began after it has finished", () => {
+    const briefAt = NOW - 30 * 60_000;
+    const finishedTurn = {
+      latestRunStartedAt: DateTime.makeUnsafe(NOW - 10 * 60_000),
+      latestRunCompletedAt: DateTime.makeUnsafe(NOW - 5 * 60_000),
+    };
+    expect(threadBriefStale(withBrief(briefAt, finishedTurn))).toBe(true);
+    const digest = threadStatusDigest({ nowMs: NOW, shell: withBrief(briefAt, finishedTurn) });
+    expect(digest.briefStale).toBe(true);
+    expect(formatThreadStatus(digest)).toContain(
+      "Status (updated 30m ago; out of date: the agent finished a turn without updating it):",
+    );
+  });
+
+  it("does not mark a brief stale when it was set during the latest turn or that turn is still running", () => {
+    const run = {
+      latestRunStartedAt: DateTime.makeUnsafe(NOW - 10 * 60_000),
+      latestRunCompletedAt: DateTime.makeUnsafe(NOW - 5 * 60_000),
+    };
+    expect(threadBriefStale(withBrief(NOW - 7 * 60_000, run))).toBe(false);
+    expect(
+      threadBriefStale(withBrief(NOW - 30 * 60_000, { ...run, latestRunCompletedAt: null })),
+    ).toBe(false);
+    expect(
+      threadBriefStale(withBrief(NOW - 30 * 60_000, { ...run, latestRunBackgroundWake: true })),
+    ).toBe(false);
+    expect(threadBriefStale(shell(run))).toBe(false);
   });
 });
 

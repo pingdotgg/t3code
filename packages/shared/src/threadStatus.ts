@@ -4,6 +4,8 @@ import type {
   ThreadPullRequestWireLink,
 } from "@t3tools/contracts";
 
+import * as DateTime from "effect/DateTime";
+
 import { backgroundWorkHoldsCompletion } from "./orchestrationV2PendingBackgroundWork.ts";
 import { threadPullRequestUpdatedAtMs, visibleThreadPullRequests } from "./threadPullRequests.ts";
 
@@ -23,6 +25,9 @@ export type ThreadStatusShell = Pick<
   | "pullRequests"
   | "goal"
   | "brief"
+  | "latestRunStartedAt"
+  | "latestRunCompletedAt"
+  | "latestRunBackgroundWake"
 >;
 
 export interface ThreadStatusExtras {
@@ -60,6 +65,10 @@ export interface ThreadStatusDigest {
   readonly next: string | null;
   /** Milliseconds since the agent last set its brief; null when it never did. */
   readonly briefAgeMs: number | null;
+  /** The agent's own plain-language answer to "where are we"; null when it set none. */
+  readonly status: string | null;
+  /** The agent finished a turn after it last set its brief, so the brief and status may be out of date. */
+  readonly briefStale: boolean;
   readonly state: ThreadStatusState;
   readonly needsYou: string | null;
   readonly pullRequests: ReadonlyArray<ThreadStatusPullRequest>;
@@ -75,6 +84,7 @@ export interface ThreadStatusDigest {
 }
 
 const LINE_MAX_CHARS = 160;
+const BRIEF_STALE_NOTE = "out of date: the agent finished a turn without updating it";
 const SHOWN_PULL_REQUESTS = 5;
 const SHOWN_CHILDREN = 6;
 const SHOWN_BACKGROUND = 4;
@@ -110,6 +120,26 @@ export function lastMessageLine(text: string | null | undefined): string | null 
     .filter((line) => line.length > 0 && !/^`{3,}/.test(line));
   const last = lines.at(-1);
   return last === undefined ? null : threadStatusLine(last);
+}
+
+function epochMs(value: unknown): number | null {
+  if (value === null || value === undefined) return null;
+  const ms = DateTime.isDateTime(value) ? DateTime.toEpochMillis(value) : Date.parse(String(value));
+  return Number.isNaN(ms) ? null : ms;
+}
+
+/**
+ * The agent ended its latest turn without touching its brief: that turn began after the brief
+ * was set and has finished. A brief set during the turn, as agents do, is not stale. A turn that
+ * only answers a background-work wake need not change it.
+ */
+export function threadBriefStale(shell: ThreadStatusShell): boolean {
+  const brief = shell.brief;
+  if (brief == null || shell.latestRunBackgroundWake === true) return false;
+  const briefAt = epochMs(brief.updatedAt);
+  const startedAt = epochMs(shell.latestRunStartedAt);
+  const completedAt = epochMs(shell.latestRunCompletedAt);
+  return briefAt !== null && startedAt !== null && completedAt !== null && briefAt < startedAt;
 }
 
 function needsYou(shell: ThreadStatusShell): string | null {
@@ -213,6 +243,8 @@ export function threadStatusDigest(input: {
       brief === null
         ? null
         : Math.max(0, input.nowMs - (Date.parse(brief.updatedAt) || input.nowMs)),
+    status: brief?.status?.trim() ? brief.status.trim() : null,
+    briefStale: threadBriefStale(shell),
     state: ownState === "idle" && counts.running > 0 ? "waiting" : ownState,
     needsYou: needsYou(shell),
     pullRequests,
@@ -278,19 +310,36 @@ export function threadStatusSummary(digest: ThreadStatusDigest): string {
     .join(" · ");
 }
 
-/** Plain text, one fact per line, for an agent's context or a copied status. */
+/** What a list row shows: the agent's own status prose on one line, else the digest's summary. */
+export function threadStatusRowText(digest: ThreadStatusDigest): string {
+  if (digest.status === null) return threadStatusSummary(digest);
+  return digest.status.replace(/\s+/g, " ").trim();
+}
+
+/**
+ * Plain text, one fact per line, for an agent's context or a copied status. `omitStatus` leaves the
+ * agent's prose and the brief's age out, for a view that shows both above these lines.
+ */
 export function formatThreadStatus(
   digest: ThreadStatusDigest,
-  options: { readonly link?: string } = {},
+  options: { readonly link?: string; readonly omitStatus?: boolean } = {},
 ): string {
   const lines = [
     `${options.link ?? digest.title}: ${STATE_LABELS[digest.state]}${digest.needsYou ? ` (${digest.needsYou})` : ""}`,
   ];
+  if (digest.status !== null && options.omitStatus !== true) {
+    lines.push(
+      `Status${digest.briefAgeMs === null ? "" : ` (updated ${formatAge(digest.briefAgeMs)}${digest.briefStale ? `; ${BRIEF_STALE_NOTE}` : ""})`}:`,
+      digest.status,
+    );
+  }
   if (digest.goal !== null) lines.push(`Goal: ${digest.goal}`);
   if (digest.next !== null) {
-    lines.push(
-      `Next: ${digest.next}${digest.briefAgeMs === null ? "" : ` (set ${formatAge(digest.briefAgeMs)})`}`,
-    );
+    const age =
+      digest.briefAgeMs === null || options.omitStatus === true
+        ? ""
+        : ` (set ${formatAge(digest.briefAgeMs)}${digest.briefStale && digest.status === null ? `; ${BRIEF_STALE_NOTE}` : ""})`;
+    lines.push(`Next: ${digest.next}${age}`);
   }
   if (digest.pullRequests.length > 0) {
     lines.push(`PRs: ${digest.pullRequests.map(pullRequestStatusText).join("; ")}`);

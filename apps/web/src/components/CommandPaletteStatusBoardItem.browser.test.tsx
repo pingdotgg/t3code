@@ -1,5 +1,6 @@
 import { EnvironmentId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import * as DateTime from "effect/DateTime";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
@@ -13,6 +14,7 @@ import { CommandPalette } from "./CommandPalette";
 
 const harness = vi.hoisted(() => ({
   threads: [] as ReadonlyArray<Thread>,
+  copied: [] as Array<string>,
   startTurn: vi.fn(async (_value: unknown) => ({ _tag: "Success" as const, value: undefined })),
   confirm: vi.fn(async (_message: string) => true),
 }));
@@ -21,6 +23,12 @@ vi.mock("../state/entities", async (original) => ({
   useProjects: () => [],
   useVisibleThreadShells: () => harness.threads,
   useDelegatedUnderParent: () => new Set<string>(),
+}));
+vi.mock("../hooks/useCopyToClipboard", async (original) => ({
+  ...(await original<typeof import("../hooks/useCopyToClipboard")>()),
+  writeTextToClipboard: async (text: string) => {
+    harness.copied.push(text);
+  },
 }));
 vi.mock("../state/use-orchestration-command", () => ({
   useOrchestrationCommand: () => harness.startTurn,
@@ -80,4 +88,49 @@ it("answers where every working chat is from T3's own state, sending nothing", a
   await expect.element(page.getByText("Send quick prompt anyway")).toBeVisible();
   expect(harness.startTurn).not.toHaveBeenCalled();
   expect(harness.confirm).not.toHaveBeenCalled();
+});
+
+it("shows each chat's own plain status, marks a stale one, and copies the prose with every status", async () => {
+  useCommandPaletteStore.setState(useCommandPaletteStore.getInitialState(), true);
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, quickPrompt: "/bro where we at" });
+  harness.copied = [];
+  harness.threads = [
+    working("deploys", {
+      brief: {
+        goal: "Ship the deploy fix",
+        next: "Wait for #12 checks",
+        status: "We are shipping the deploy fix.\nOne check is still running.",
+        updatedAt: "2026-03-01T00:00:00.000Z",
+      },
+      // The latest turn began after the brief was set and has finished: nobody updated it.
+      latestRunStartedAt: DateTime.makeUnsafe("2026-03-01T00:01:00.000Z"),
+      latestRunCompletedAt: DateTime.makeUnsafe("2026-03-01T00:02:00.000Z"),
+    }),
+    working("flaky-tests", {
+      brief: { goal: "Quiet the flaky tests", next: null, updatedAt: "2026-03-01T00:00:00.000Z" },
+    }),
+  ];
+  await using _screen = await render(
+    <CommandPalette>
+      <div />
+    </CommandPalette>,
+  );
+
+  openCommandPalette({ query: "Status of working chats" });
+  await page.getByRole("option", { name: /Status of working chats/ }).click();
+
+  await expect
+    .element(page.getByText(/We are shipping the deploy fix\. One check is still running\./))
+    .toBeVisible();
+  await expect
+    .element(page.getByText(/out of date: the agent finished a turn without updating it/))
+    .toBeVisible();
+  // A chat with no prose keeps T3's own digest.
+  await expect.element(page.getByText("Quiet the flaky tests")).toBeVisible();
+
+  await page.getByRole("option", { name: /Copy all statuses/ }).click();
+  expect(harness.copied).toHaveLength(1);
+  expect(harness.copied[0]).toContain(
+    "We are shipping the deploy fix.\nOne check is still running.",
+  );
 });

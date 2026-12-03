@@ -6668,6 +6668,7 @@
     ]
   ],
   "7d512c292d0ce812": "Arbetande chattar",
+  "ab152e8eae9c5eb3": [["_gt_1"], " (inaktuell: agenten avslutade en tur utan att uppdatera den)"],
   "629174f94aa4bb83": "Skicka snabbprompten ändå",
   "0462710704f77d56": "System",
   "4aba6b8ab9dc0484": "Ljust",
@@ -10266,6 +10267,14 @@
   "f7a70ef48552c98f": "Öppna fråga",
   "9ac6bebc42b426de": "Återuppta",
   "426354e32729bb5a": "Rensa",
+  "960c52b8d97eea57": [
+    "Uppdaterad ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "bfcd232c96847018": "Inaktuell: agenten avslutade en tur utan att uppdatera den",
   "0e3886b02fb92ae3": "Agenten svarar inte på Stoppa",
   "a9586d74868273b7": "Stoppar",
   "aae1e87a3919b642": "Den kan ha ont om minne. Tvångsstopp dödar dess processer.",

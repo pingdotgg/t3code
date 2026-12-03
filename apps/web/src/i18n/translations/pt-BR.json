@@ -6731,6 +6731,7 @@
     ]
   ],
   "7d512c292d0ce812": "Chats em andamento",
+  "ab152e8eae9c5eb3": [["_gt_1"], " (desatualizado: o agente terminou um turno sem atualizar)"],
   "629174f94aa4bb83": "Enviar o prompt rápido mesmo assim",
   "0462710704f77d56": "Sistema",
   "4aba6b8ab9dc0484": "Claro",
@@ -10342,6 +10343,14 @@
   "f7a70ef48552c98f": "Abrir pergunta",
   "9ac6bebc42b426de": "Retomar",
   "426354e32729bb5a": "Limpar",
+  "960c52b8d97eea57": [
+    "Atualizado ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "bfcd232c96847018": "Desatualizado: o agente terminou um turno sem atualizar",
   "0e3886b02fb92ae3": "O agente não está respondendo ao Parar",
   "a9586d74868273b7": "Parando",
   "aae1e87a3919b642": "Talvez esteja com pouca memória. Forçar parada encerra os processos dele.",

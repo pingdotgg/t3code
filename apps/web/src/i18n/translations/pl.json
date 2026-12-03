@@ -7449,6 +7449,7 @@
     ]
   ],
   "7d512c292d0ce812": "Pracujące czaty",
+  "ab152e8eae9c5eb3": [["_gt_1"], " (nieaktualne: agent zakończył turę bez aktualizacji)"],
   "629174f94aa4bb83": "Mimo to wyślij szybki prompt",
   "0462710704f77d56": "Systemowy",
   "4aba6b8ab9dc0484": "Jasny",
@@ -11278,6 +11279,14 @@
   "f7a70ef48552c98f": "Otwórz pytanie",
   "9ac6bebc42b426de": "Wznów",
   "426354e32729bb5a": "Wyczyść",
+  "960c52b8d97eea57": [
+    "Zaktualizowano ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "bfcd232c96847018": "Nieaktualne: agent zakończył turę bez aktualizacji",
   "0e3886b02fb92ae3": "Agent nie odpowiada na Zatrzymaj",
   "a9586d74868273b7": "Zatrzymywanie",
   "aae1e87a3919b642": "Może brakować mu pamięci. Wymuszone zatrzymanie kończy jego procesy.",

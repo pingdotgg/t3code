@@ -224,6 +224,12 @@ it("readThread preserves caller access errors and matches shell status and lates
                         ...projection.thread,
                         ...shellState,
                         pinnedAt: now,
+                        brief: {
+                          goal: "Ship the parent work",
+                          next: "Wait for the subagent",
+                          status: "We are waiting on one helper.\nNothing for you to do.",
+                          updatedAt: "2026-08-04T12:00:00.000Z",
+                        },
                         blockedOnThreadWait: true,
                         pendingBackgroundTasks,
                       } as unknown as OrchestrationV2ThreadShell)
@@ -266,6 +272,11 @@ it("readThread preserves caller access errors and matches shell status and lates
     ]);
     // The first page answers "where is it" from the shell, with no transcript paging.
     expect(result.thread.statusDigest).toContain("Background: subagent");
+    // The agent's own plain answer comes back with the read, for another agent asked about it.
+    expect(result.thread.statusDigest).toContain("We are waiting on one helper.");
+    expect(result.thread.brief?.status).toBe(
+      "We are waiting on one helper.\nNothing for you to do.",
+    );
     // Every page read must not repeat each linked PR, and an open PR shows whether it is watched.
     // A thread with many open PRs previews a few, watched first, then newest.
     const listed = result.thread.pullRequests ?? [];

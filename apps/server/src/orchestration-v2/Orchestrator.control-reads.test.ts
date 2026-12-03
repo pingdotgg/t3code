@@ -1450,11 +1450,23 @@ it.effect("keeps an agent's brief on the thread and answers status from T3's own
       type: "thread.metadata.update",
       commandId: CommandId.make("brief-parent"),
       threadId: parentThreadId,
-      brief: { goal: "Sync never stalls on a slow owner", next: "Verify the fix in a child" },
+      brief: {
+        goal: "Sync never stalls on a slow owner",
+        next: "Verify the fix in a child",
+        status: "We are making sync stop stalling.\nThe fix is written; a helper is checking it.",
+      },
     });
     const briefed = yield* projections.getThreadProjection(parentThreadId);
     assert.equal(briefed.thread.brief?.goal, "Sync never stalls on a slow owner");
     assert.equal(briefed.thread.brief?.next, "Verify the fix in a child");
+    assert.equal(
+      briefed.thread.brief?.status,
+      "We are making sync stop stalling.\nThe fix is written; a helper is checking it.",
+    );
+    assert.equal(
+      (yield* orchestrator.getThreadShell(parentThreadId))?.brief?.status,
+      briefed.thread.brief?.status,
+    );
     assert.equal(
       (yield* orchestrator.getThreadShell(parentThreadId))?.brief?.goal,
       briefed.thread.brief?.goal,
@@ -1501,8 +1513,19 @@ it.effect("keeps an agent's brief on the thread and answers status from T3's own
     assert.isNotNull(status);
     assert.include(status!.text, "Goal: Sync never stalls on a slow owner");
     assert.include(status!.text, "Next: Verify the fix in a child");
+    assert.include(status!.text, "Status (updated");
+    assert.include(status!.text, "The fix is written; a helper is checking it.");
     assert.include(status!.text, "Subagents: 1 running, 0 done");
     assert.include(status!.text, "Reproduce the stall on main");
+
+    // A later brief that leaves the status out clears it, so old prose never looks fresh.
+    yield* orchestrator.dispatch({
+      type: "thread.metadata.update",
+      commandId: CommandId.make("brief-parent-again"),
+      threadId: parentThreadId,
+      brief: { goal: "Sync never stalls on a slow owner", next: "Land it" },
+    });
+    assert.isUndefined((yield* orchestrator.getThreadShell(parentThreadId))?.brief?.status);
 
     yield* orchestrator.dispatch({
       type: "thread.metadata.update",

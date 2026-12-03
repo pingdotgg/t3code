@@ -6798,6 +6798,10 @@
     ]
   ],
   "7d512c292d0ce812": "Aktive Chats",
+  "ab152e8eae9c5eb3": [
+    ["_gt_1"],
+    " (veraltet: Der Agent hat einen Durchgang beendet, ohne es zu aktualisieren)"
+  ],
   "629174f94aa4bb83": "Schnell-Prompt trotzdem senden",
   "0462710704f77d56": "System",
   "4aba6b8ab9dc0484": "Hell",
@@ -10412,6 +10416,14 @@
   "f7a70ef48552c98f": "Frage öffnen",
   "9ac6bebc42b426de": "Fortsetzen",
   "426354e32729bb5a": "Löschen",
+  "960c52b8d97eea57": [
+    "Aktualisiert ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "bfcd232c96847018": "Veraltet: Der Agent hat einen Durchgang beendet, ohne es zu aktualisieren",
   "0e3886b02fb92ae3": "Agent reagiert nicht auf Stopp",
   "a9586d74868273b7": "Wird gestoppt",
   "aae1e87a3919b642": "Möglicherweise ist der Speicher knapp. „Stopp erzwingen“ beendet seine Prozesse.",

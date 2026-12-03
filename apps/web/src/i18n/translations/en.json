@@ -6595,6 +6595,7 @@
     ]
   ],
   "7d512c292d0ce812": "Working chats",
+  "ab152e8eae9c5eb3": [["_gt_1"], " (out of date: the agent finished a turn without updating it)"],
   "629174f94aa4bb83": "Send quick prompt anyway",
   "0462710704f77d56": "System",
   "4aba6b8ab9dc0484": "Light",
@@ -10144,6 +10145,14 @@
   "f7a70ef48552c98f": "Open question",
   "9ac6bebc42b426de": "Resume",
   "426354e32729bb5a": "Clear",
+  "960c52b8d97eea57": [
+    "Updated ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "bfcd232c96847018": "Out of date: the agent finished a turn without updating it",
   "0e3886b02fb92ae3": "Agent not responding to Stop",
   "a9586d74868273b7": "Stopping",
   "aae1e87a3919b642": "It may be short on memory. Force stop kills its processes.",
