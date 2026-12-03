@@ -1,0 +1,41 @@
+diff --git a/dist/connection-diagnostics.js b/dist/connection-diagnostics.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..e9162b7179a343764bff854a5bbc77c28822a28d
+--- /dev/null
++++ b/dist/connection-diagnostics.js
+@@ -0,0 +1,18 @@
++/**
++ * @param {ReturnType<typeof import('vitest/node').createDebugger>} debug
++ * @param {import('ws').WebSocket} ws
++ * @param {string} sessionId
++ * @param {string} rpcId
++ * @param {'tester' | 'orchestrator'} type
++ */
++export function observeBrowserApi(debug, ws, sessionId, rpcId, type) {
++	if (!debug) return;
++	// Query values and close reasons can contain credentials; only UUIDs are printable.
++	/** @param {string} value */
++	const id = (value) => /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value) ? value : '[redacted]';
++	const connection = { sessionId: id(sessionId), rpcId: id(rpcId), type };
++	debug('Browser API connection %o', connection);
++	ws.on('close', (code, reason) => {
++		debug('Browser API close %o', { ...connection, code, reason: reason.length ? '[redacted]' : '', reasonBytes: reason.length });
++	});
++}
+diff --git a/dist/index.js b/dist/index.js
+index d3cdc28d2d759eb9c292e277121986379f00cacf..6486b9cafdc8bf347466625289865b806d6f2342 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -1,3 +1,4 @@
++import { observeBrowserApi } from './connection-diagnostics.js';
+ import fs, { promises, existsSync, readFileSync, createReadStream } from 'node:fs';
+ import { createRequire } from 'node:module';
+ import { ManualMockedModule, RedirectedModule, AutomockedModule, AutospiedModule, MockerRegistry } from '@vitest/mocker';
+@@ -2865,6 +2866,7 @@ function setupBrowserRpc(globalServer, defaultMockerRegistry) {
+ 			return error(new Error(`[vitest] Project "${projectName}" not found.`));
+ 		}
+ 		wss.handleUpgrade(request, socket, head, (ws) => {
++			observeBrowserApi(debug, ws, sessionId, rpcId, type);
+ 			// the pool closed this instance, its pages can still reconnect while they close
+ 			if (!project.browser?.provider) {
+ 				ws.terminate();
