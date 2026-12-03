@@ -2112,10 +2112,7 @@ function OpenCommandPaletteDialog(props: {
       }
     }
   };
-  const addProjectForEnvironment = async (
-    input: AddProjectInput,
-    closeProjectView: () => void,
-  ) => {
+  const addProjectForEnvironment = async (input: AddProjectInput, closeProjectView: () => void) => {
     const environment = environments.find(
       (candidate) => candidate.environmentId === input.environmentId,
     );
