@@ -14938,7 +14938,16 @@
   "739c6af9b23c2762": "Could not disable auto-merge",
   "4567f447ab644255": "The host refused it. Check that you have write access, and that the base branch has not diverged in a way the host cannot merge.",
   "5aeab156de5a401f": "The host refused it. Check that auto-merge is enabled for this repository and that you have write access.",
-  "359ab84295216d99": ["Closed ", ["closed"], " of ", ["total"], " pull requests"],
+  "7d63b633f9abbc41": [
+    [
+      "total",
+      "plural",
+      {
+        "one": ["Closed ", ["closed"], " of ", ["total"], " pull request"],
+        "other": ["Closed ", ["closed"], " of ", ["total"], " pull requests"]
+      }
+    ]
+  ],
   "57ea90f3b2eb4784": [
     [
       "closed",
@@ -21474,6 +21483,7 @@
   "e9fa2a9e07bc739a": "Open on its own page",
   "8d190462c2dd9550": "Close the pane",
   "c39d3d15fe08b066": "This run no longer lists it.",
+  "cfb5a6c51e948b3f": "This link does not say which run this is from.",
   "115c69de3202f664": "Open",
   "a7cada74ffde72c4": [
     [

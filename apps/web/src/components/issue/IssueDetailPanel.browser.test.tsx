@@ -352,6 +352,7 @@ describe("IssueDetailPanel", () => {
 
     await send.click();
     await expect.element(field).toHaveValue("");
+    await expect.element(field).toHaveFocus();
     await expect.element(internal).toBeInTheDocument();
     expect(state.comment).toHaveBeenLastCalledWith(
       expect.objectContaining({ input: expect.objectContaining({ body, audience: "public" }) }),
