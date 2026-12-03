@@ -50,6 +50,7 @@ const fixture = vi.hoisted(() => ({
     _pid = 123,
   ) => {},
   surfaceOptions: [] as GhosttyTerminalSurfaceOptions[],
+  surfaceMounts: [] as HTMLElement[],
   reportedSize: null as { cols: number; rows: number } | null,
   resizeCommand: {},
   runWrite: (): Promise<{ _tag: "Success" } | AsyncResult.Failure<void, unknown>> =>
@@ -80,9 +81,10 @@ const fakeSurface: object = new Proxy(
 );
 vi.mock("~/terminal/ghostty/surface", () => ({
   GhosttyTerminalSurface: {
-    create: (_mount: HTMLElement, options: GhosttyTerminalSurfaceOptions) =>
+    create: (mount: HTMLElement, options: GhosttyTerminalSurfaceOptions) =>
       new Promise((resolve) => {
         fixture.surfaceOptions.push(options);
+        fixture.surfaceMounts.push(mount);
         fixture.pendingSurfaces.push(() => {
           fixture.typeIntoSurface = options.onData;
           fixture.pressKey = options.beforeKey ?? null;
@@ -308,6 +310,7 @@ function setup(originalStatus: "starting" | "exited" = "exited") {
   fixture.writes = [];
   fixture.messages = [];
   fixture.surfaceOptions = [];
+  fixture.surfaceMounts = [];
   fixture.reportedSize = null;
   fixture.runResize = () => Promise.resolve(AsyncResult.success(undefined));
   fixture.runWrite = () => Promise.resolve({ _tag: "Success" });
@@ -362,6 +365,26 @@ it("switches terminals from a click anywhere on an inactive terminal tab", async
   await userEvent.click(tab, { position: { x: width - 3, y: height / 2 } });
   await userEvent.click(tab, { position: { x: width / 2, y: 1 } });
   expect(onActiveTerminalChange.mock.calls).toEqual([["term-1"], ["term-1"]]);
+});
+
+it("activates a split pane whose running app stops pointer events for mouse reporting", async () => {
+  const { original } = setup();
+  const onActiveTerminalChange = vi.fn();
+  await using _screen = await render(
+    <Drawer
+      threadRef={original}
+      onCloseTerminal={() => {}}
+      terminalIds={["term-1", "term-2"]}
+      activeTerminalId="term-2"
+      onActiveTerminalChange={onActiveTerminalChange}
+    />,
+  );
+  expect(fixture.surfaceMounts).toHaveLength(2);
+  for (const mount of fixture.surfaceMounts) {
+    mount.addEventListener("pointerdown", (event) => event.stopPropagation());
+    mount.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
+  }
+  expect(onActiveTerminalChange.mock.calls).toEqual([["term-1"]]);
 });
 
 it("closes an exited terminal on its own thread after navigating to one reusing its ID", async () => {
