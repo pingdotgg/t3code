@@ -34,8 +34,10 @@ import {
 
 type NetworkInterfacesMap = ReturnType<typeof NodeOS.networkInterfaces>;
 
-// Stay below the config discovery timeout so slow Tailscale drops only the tailnet name.
-const TAILSCALE_ENDPOINT_TIMEOUT = Duration.seconds(3);
+// Together these stay below the config discovery timeout, so slow Tailscale drops only the
+// tailnet entries, and a slow Serve only its https URL.
+const TAILSCALE_STATUS_TIMEOUT = Duration.millis(2_500);
+const TAILSCALE_SERVE_PROBE_TIMEOUT = Duration.seconds(2);
 
 interface TailnetState {
   /** This machine's MagicDNS name while Tailscale runs. */
@@ -43,7 +45,6 @@ interface TailnetState {
   /** The Tailscale Serve https URL, once it answers as this server. */
   readonly servedUrl: string | null;
 }
-const NO_TAILNET: TailnetState = { magicDnsName: null, servedUrl: null };
 
 export class DirectEndpoints extends Context.Service<
   DirectEndpoints,
@@ -202,7 +203,7 @@ export const make = Effect.gen(function* () {
     : Effect.succeed(false);
   yield* Effect.forkDetach(onCloudVm);
 
-  const tailnet = yield* Ref.make<TailnetState>(NO_TAILNET);
+  const tailnet = yield* Ref.make<TailnetState>({ magicDnsName: null, servedUrl: null });
 
   const boundEndpoints = Effect.fn("DirectEndpoints.boundEndpoints")(function* (
     magicDnsName: string | null,
@@ -239,27 +240,28 @@ export const make = Effect.gen(function* () {
       (endpoint) => endpoint.kind === "tailnet",
     );
     if (!listensOnTailnet && !config.tailscaleServeEnabled) return;
-    const next = yield* Effect.gen(function* () {
-      const status = yield* readTailscaleStatus;
-      const magicDnsName = status.running === false ? null : status.magicDnsName;
-      if (magicDnsName === null || !config.tailscaleServeEnabled) {
-        return { magicDnsName, servedUrl: null } satisfies TailnetState;
-      }
+    const status = yield* readTailscaleStatus.pipe(
+      Effect.timeoutOption(TAILSCALE_STATUS_TIMEOUT),
+      Effect.map(Option.getOrNull),
+      Effect.orElseSucceed(() => null),
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    );
+    const magicDnsName = status === null || status.running === false ? null : status.magicDnsName;
+    let servedUrl: string | null = null;
+    if (magicDnsName !== null && config.tailscaleServeEnabled) {
       const httpBaseUrl = buildTailscaleHttpsBaseUrl({
         magicDnsName,
         servePort: config.tailscaleServePort,
       });
       // Serve setup can fail without stopping startup; advertise only after it answers as this server.
-      const reachable = yield* probeTailscaleHttpsEndpoint({ baseUrl: httpBaseUrl, environmentId });
-      return { magicDnsName, servedUrl: reachable ? httpBaseUrl : null } satisfies TailnetState;
-    }).pipe(
-      Effect.timeoutOption(TAILSCALE_ENDPOINT_TIMEOUT),
-      Effect.map(Option.getOrElse(() => NO_TAILNET)),
-      Effect.orElseSucceed(() => NO_TAILNET),
-      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-      Effect.provideService(HttpClient.HttpClient, httpClient),
-    );
-    yield* Ref.set(tailnet, next);
+      const reachable = yield* probeTailscaleHttpsEndpoint({
+        baseUrl: httpBaseUrl,
+        environmentId,
+        timeout: TAILSCALE_SERVE_PROBE_TIMEOUT,
+      }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
+      if (reachable) servedUrl = httpBaseUrl;
+    }
+    yield* Ref.set(tailnet, { magicDnsName, servedUrl });
   });
 
   return DirectEndpoints.of({
