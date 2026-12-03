@@ -243,6 +243,11 @@ export interface CheckpointServiceV2Shape {
     readonly baselineCapturedAt: DateTime.Utc;
     readonly baselineRecorded: boolean;
     readonly excludePaths?: ReadonlyArray<string>;
+    /**
+     * Completes when there is no more time to learn whether the run changed the repository. One
+     * still unknown then gets an `error` checkpoint; one found changed is captured in full.
+     */
+    readonly probeDeadline?: Effect.Effect<void>;
   }) => Effect.Effect<
     Option.Option<{
       readonly baseline: OrchestrationV2Checkpoint | null;
@@ -1069,7 +1074,7 @@ export const layer: Layer.Layer<
       const { cwd, id } = input.scope;
       const baselineOrdinal = input.ordinalWithinScope - 1;
       const capturesBeforeLock = capturesSoFar(cwd);
-      const start = yield* withWorkspaceLock(
+      const probe = withWorkspaceLock(
         cwd,
         Effect.gen(function* () {
           const cleanHead = yield* checkpointStore
@@ -1123,6 +1128,49 @@ export const layer: Layer.Layer<
           return { changed: true as const, cleanHead };
         }),
       );
+      const probed =
+        input.probeDeadline === undefined
+          ? Option.some(yield* probe)
+          : yield* Effect.raceFirst(
+              Effect.asSome(probe),
+              Effect.as(input.probeDeadline, Option.none()),
+            );
+      if (Option.isNone(probed)) {
+        repositoryStates.delete(id);
+        yield* Effect.logWarning(
+          "orchestration V2 repository checkpoint skipped: out of time to check it",
+          { scopeId: id, ordinalWithinScope: input.ordinalWithinScope },
+        );
+        const ids = yield* Effect.all({
+          id: checkpointIdForScopeOrdinal(idAllocator, {
+            scopeId: id,
+            ordinalWithinScope: input.ordinalWithinScope,
+          }),
+          parentCheckpointId: checkpointIdForScopeOrdinal(idAllocator, {
+            scopeId: id,
+            ordinalWithinScope: baselineOrdinal,
+          }),
+        }).pipe(Effect.mapError((cause) => new CheckpointCaptureError({ scopeId: id, cause })));
+        return Option.some({
+          baseline: null,
+          checkpoint: makeCheckpoint({
+            ...ids,
+            scope: input.scope,
+            runId: input.runId,
+            nodeId: input.nodeId,
+            ordinalWithinScope: input.ordinalWithinScope,
+            appRunOrdinal: null,
+            ref: yield* checkpointRefFor({
+              scopeId: id,
+              ordinalWithinScope: input.ordinalWithinScope,
+            }),
+            status: "error",
+            files: [],
+            capturedAt: input.capturedAt,
+          }),
+        });
+      }
+      const start = probed.value;
       const settled = { ordinal: input.ordinalWithinScope, cleanHead: start.cleanHead };
       if (!start.changed) {
         yield* noteRepositoryState(id, settled);

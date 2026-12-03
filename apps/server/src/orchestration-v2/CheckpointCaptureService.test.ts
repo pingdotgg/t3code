@@ -1486,8 +1486,9 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
       readonly diffs: CheckpointDiffQuery.CheckpointDiffQuery["Service"];
       /** The git commands run since the last call, each as its subcommand and arguments. */
       readonly takeGitCommands: Effect.Effect<ReadonlyArray<ReadonlyArray<string>>>;
-      /** Git under this folder never returns from now on; undefined lets it run again. */
-      readonly stallGit: (cwd: string | undefined) => Effect.Effect<void>;
+      /** Git under this folder, or only its `subcommand`, waits from now on until `releaseGit`. */
+      readonly stallGit: (cwd: string, subcommand?: string) => Effect.Effect<void>;
+      readonly releaseGit: Effect.Effect<void>;
       /** Done once a git command has stalled. */
       readonly gitStalled: Deferred.Deferred<void>;
     }) => Effect.Effect<A, E, R>,
@@ -1504,8 +1505,9 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
       const committed = yield* Ref.make<ReadonlyArray<OrchestrationV2DomainEvent>>([]);
       const layerNode = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
       let gitCommands: Array<ReadonlyArray<string>> = [];
-      let stalledCwd: string | undefined;
+      let stall: { readonly cwd: string; readonly subcommand?: string } | undefined;
       const gitStalled = yield* Deferred.make<void>();
+      const gitReleased = yield* Deferred.make<void>();
       const layerVcsProcess = Layer.effect(
         VcsProcess.VcsProcess,
         Effect.map(VcsProcess.VcsProcess, (inner) =>
@@ -1513,8 +1515,13 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
             run: (input) =>
               Effect.suspend(() => {
                 gitCommands.push(input.args);
-                return stalledCwd !== undefined && input.cwd?.startsWith(stalledCwd)
-                  ? Deferred.succeed(gitStalled, undefined).pipe(Effect.andThen(Effect.never))
+                return stall !== undefined &&
+                  input.cwd?.startsWith(stall.cwd) &&
+                  (stall.subcommand === undefined || gitSubcommand(input.args) === stall.subcommand)
+                  ? Deferred.succeed(gitStalled, undefined).pipe(
+                      Effect.andThen(Deferred.await(gitReleased)),
+                      Effect.andThen(inner.run(input)),
+                    )
                   : inner.run(input);
               }),
           }),
@@ -1791,10 +1798,13 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
             gitCommands = [];
             return taken;
           }),
-          stallGit: (cwd) =>
+          stallGit: (cwd, subcommand) =>
             Effect.sync(() => {
-              stalledCwd = cwd;
+              stall = subcommand === undefined ? { cwd } : { cwd, subcommand };
             }),
+          releaseGit: Effect.sync(() => {
+            stall = undefined;
+          }).pipe(Effect.andThen(Deferred.succeed(gitReleased, undefined))),
           gitStalled,
         });
       }).pipe(Effect.provide(layer), Effect.scoped);
@@ -1983,22 +1993,19 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
     ),
   );
 
-  it.effect("settles the run when a repository's checkpoint outlasts its budget", () =>
-    withTrackedRepositories("capture-budget", (thread) =>
+  // The thread folder's own probe can time out on the same test clock, so only repositories are
+  // compared in a turn that outlasts the budget.
+  const repositoriesOnly = <T extends { readonly label: string }>(entries: ReadonlyArray<T>) =>
+    entries.filter((entry) => entry.label !== "root");
+
+  it.effect("marks a repository it had no time to check as an error and settles the run", () =>
+    withTrackedRepositories("capture-probe-budget", (thread) =>
       Effect.gen(function* () {
         const { root } = thread;
         yield* thread.initRepository(`${root}/web`);
         yield* Ref.set(thread.folders, [
           { name: "web", path: `${root}/web`, isGitRepository: true },
         ]);
-        const missingRoot = (ordinal: number, run: boolean) => ({
-          type: "checkpoint",
-          label: "root",
-          ordinal,
-          run,
-          status: "missing",
-          files: [],
-        });
 
         const stalledTurn = yield* thread
           .turn(
@@ -2011,37 +2018,47 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           .pipe(Effect.forkChild);
         yield* Deferred.await(thread.gitStalled);
         yield* TestClock.adjust("5 seconds");
-        // The run settles without `web`. The thread folder's own probe can time out on the same
-        // clock, so only the repositories are compared.
-        const settled = yield* Fiber.join(stalledTurn);
-        assert.deepEqual(
-          settled.filter((entry) => entry.label !== "root"),
-          [],
-        );
-        assert.strictEqual(yield* Ref.get(thread.commits), 1);
-
-        // The next turn's baseline snapshots what the stalled capture missed.
-        yield* thread.stallGit(undefined);
-        assert.deepEqual(yield* thread.turn(2, thread.write(`${root}/web/second.md`, "second\n")), [
+        assert.deepEqual(repositoriesOnly(yield* Fiber.join(stalledTurn)), [
           { type: "scope", label: "web" },
+          { type: "checkpoint", label: "web", ordinal: 1, run: true, status: "error", files: [] },
+        ]);
+        assert.strictEqual(yield* Ref.get(thread.commits), 1);
+      }),
+    ),
+  );
+
+  it.effect("finishes capturing a changed repository that outlasts the budget", () =>
+    withTrackedRepositories("capture-changed-budget", (thread) =>
+      Effect.gen(function* () {
+        const { root } = thread;
+        yield* thread.initRepository(`${root}/web`);
+        yield* Ref.set(thread.folders, [
+          { name: "web", path: `${root}/web`, isGitRepository: true },
+        ]);
+
+        const slowTurn = yield* thread
+          .turn(
+            1,
+            Effect.andThen(
+              thread.write(`${root}/web/first.md`, "first\n"),
+              thread.stallGit(`${root}/web`, "add"),
+            ),
+          )
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(thread.gitStalled);
+        yield* TestClock.adjust("5 seconds");
+        yield* thread.releaseGit;
+        assert.deepEqual(repositoriesOnly(yield* Fiber.join(slowTurn)), [
+          { type: "scope", label: "web" },
+          { type: "checkpoint", label: "web", ordinal: 0, run: false, status: "ready", files: [] },
           {
             type: "checkpoint",
             label: "web",
             ordinal: 1,
-            run: false,
-            status: "ready",
-            files: [],
-          },
-          {
-            type: "checkpoint",
-            label: "web",
-            ordinal: 2,
             run: true,
             status: "ready",
-            files: ["second.md"],
+            files: ["first.md"],
           },
-          missingRoot(0, false),
-          missingRoot(2, true),
         ]);
       }),
     ),
