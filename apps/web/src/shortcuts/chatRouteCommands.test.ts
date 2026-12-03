@@ -101,6 +101,7 @@ describe("preview commands", () => {
   });
 
   it.each([
+    { command: "preview.toggle", action: "toggle-panel" },
     { command: "preview.find", action: "find" },
     { command: "preview.refresh", action: "refresh" },
     { command: "preview.focusUrl", action: "focus-url" },
@@ -116,6 +117,9 @@ describe("preview commands", () => {
     stack.defer(() => useComposerDraftStore.getState().clearDraftThread(draftId));
     using _focus = vi.spyOn(previewFocus, "isPanelFindAvailable").mockReturnValue(true);
     using _scope = vi.spyOn(session, "readEnvironmentScope").mockReturnValue(true);
+    using _browser = vi
+      .spyOn(entities, "readEnvironmentSupportsServerBrowser")
+      .mockReturnValue(true);
     using dispatch = vi.spyOn(previewActions, "dispatchPreviewAction").mockImplementation(() => {});
     using register = vi.spyOn(dispatcher, "registerCommands").mockReturnValue(() => {});
     const router = {
