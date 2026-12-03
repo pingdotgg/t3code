@@ -20,7 +20,7 @@ const issue = (message: string) => new SchemaIssue.InvalidValue({ message });
 
 // An offset is allowed; the instant is stored in UTC.
 const ISO_INSTANT =
-  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(?:Z|[+-](\d{2}):(\d{2}))$/;
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(Z|[+-](\d{2}):(\d{2}))$/;
 
 const daysInMonth = (year: number, month: number) =>
   month === 2
@@ -31,32 +31,50 @@ const daysInMonth = (year: number, month: number) =>
       ? 30
       : 31;
 
-// Date.parse rolls an impossible field such as Feb 30 or 24:00 into the next one, so each is checked.
-const isIsoInstant = (value: string) => {
+/**
+ * Parses an ISO 8601 instant with a `Z` or `±hh:mm` offset into UTC epoch milliseconds, rounding
+ * any non-zero sub-millisecond fraction up so a wake never becomes eligible early.
+ */
+export function parseIdleWakeAtMs(value: string): number | undefined {
   const match = ISO_INSTANT.exec(value);
-  if (match === null) return false;
-  const [year, month, day, hour, minute, second, offsetHour, offsetMinute] = match
-    .slice(1)
-    .map((part) => Number(part ?? 0));
-  return (
-    month! >= 1 &&
-    month! <= 12 &&
-    day! >= 1 &&
-    day! <= daysInMonth(year!, month!) &&
-    hour! <= 23 &&
-    minute! <= 59 &&
-    second! <= 59 &&
-    offsetHour! <= 23 &&
-    offsetMinute! <= 59 &&
-    Number.isFinite(Date.parse(value))
-  );
-};
+  if (match === null) return undefined;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = Number(match[6]);
+  const fraction = match[7] ?? "";
+  const zone = match[8]!;
+  const offsetHour = Number(match[9] ?? 0);
+  const offsetMinute = Number(match[10] ?? 0);
+  if (
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > daysInMonth(year, month) ||
+    hour > 23 ||
+    minute > 59 ||
+    second > 59 ||
+    offsetHour > 23 ||
+    offsetMinute > 59
+  ) {
+    return undefined;
+  }
+  const wholeMs = fraction.slice(0, 3).padEnd(3, "0");
+  const subFraction = fraction.slice(3);
+  const baseIso = `${match[1]}-${match[2]}-${match[3]}T${match[4]}:${match[5]}:${match[6]}.${wholeMs}${zone}`;
+  const baseMs = Date.parse(baseIso);
+  if (!Number.isFinite(baseMs)) return undefined;
+  const subMs = subFraction.length === 0 ? 0 : Number(`0.${subFraction}`);
+  return baseMs + Math.ceil(subMs);
+}
 
 /** An ISO 8601 instant with a `Z` or `±hh:mm` offset. */
 export const IdleWakeAt = Schema.String.check(
   Schema.makeFilter(
     (value: string) =>
-      isIsoInstant(value) ||
+      parseIdleWakeAtMs(value) !== undefined ||
       issue("wakeAt must be an ISO 8601 timestamp with a Z or ±hh:mm offset"),
     { identifier: "IdleWakeAt" },
   ),
