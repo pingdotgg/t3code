@@ -650,7 +650,7 @@ describe("CloudManagedEndpointRuntime", () => {
 
   it.effect("requires post-quantum key agreement unless the user set it themselves", () =>
     Effect.gen(function* () {
-      for (const chosen of [undefined, "false"]) {
+      for (const chosen of [undefined, " ", "false"]) {
         yield* Effect.gen(function* () {
           const fixture = yield* makeTransportSpawner();
           const runtime = yield* buildCloudManagedEndpointRuntime(
@@ -661,7 +661,9 @@ describe("CloudManagedEndpointRuntime", () => {
             chosen === undefined ? {} : { TUNNEL_POST_QUANTUM: chosen },
           );
           yield* runtime.applyConfig(tunnelConfig);
-          expect(fixture.spawned[0]!.options.env?.TUNNEL_POST_QUANTUM).toBe(chosen ?? "true");
+          expect(fixture.spawned[0]!.options.env?.TUNNEL_POST_QUANTUM).toBe(
+            chosen?.trim() ? chosen : "true",
+          );
         }).pipe(Effect.scoped);
       }
     }),
