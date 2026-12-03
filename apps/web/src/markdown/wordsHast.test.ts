@@ -596,7 +596,11 @@ describe("wordsHast", () => {
     ],
     [
       ':codex-followup[read :codex-file-citation[a]{path="a.ts"}] end',
-      ":codex-followup[read [a.ts](<a.ts>)] end",
+      ':codex-followup[read :codex-file-citation[a]{path="a.ts"}] end',
+    ],
+    [
+      ':codex-followup[read :codex-file-citation[a]{path="a.ts"}]{prompt="   "} end',
+      ':codex-followup[read :codex-file-citation[a]{path="a.ts"}]{prompt="   "} end',
     ],
     [
       "Before :codex-followup[[Guide](https://example.com/a]b)]{prompt=go} after",
