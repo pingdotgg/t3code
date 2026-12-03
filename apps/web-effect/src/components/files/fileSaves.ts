@@ -39,7 +39,7 @@ interface Session {
   saving: boolean;
   /** A flush runs every queued write back to back instead of waiting out the debounce. */
   flushing: boolean;
-  /** Set when a flush lands during a write, so a failed write is retried once. */
+  /** Set when a flush lands during a write, so a failed write of the newest draft is retried once. */
   retryFailedWrite: boolean;
   error: string | null;
 }
@@ -88,6 +88,7 @@ export class FileSaves extends Context.Service<
       const settle = (key: string, session: Session) =>
         Effect.suspend(() => {
           session.flushing = false;
+          session.retryFailedWrite = false;
           // A saved session holds nothing; the next edit starts a fresh one.
           if (session.revision === session.confirmed && session.error === null) {
             sessions.delete(key);
@@ -126,9 +127,11 @@ export class FileSaves extends Context.Service<
             Effect.flatMap((succeeded) =>
               Effect.gen(function* () {
                 session.saving = false;
-                const retry = session.retryFailedWrite && !succeeded;
-                session.retryFailedWrite = false;
-                if (revision === session.revision && !retry) return yield* settle(key, session);
+                const wroteLatest = revision === session.revision;
+                const retry = session.retryFailedWrite && !succeeded && wroteLatest;
+                // Keep the retry for the newest draft when an older write finished first.
+                if (wroteLatest) session.retryFailedWrite = false;
+                if (wroteLatest && !retry) return yield* settle(key, session);
                 yield* publish(key);
                 if (session.flushing) return yield* persistLatest(key);
                 const now = yield* Clock.currentTimeMillis;

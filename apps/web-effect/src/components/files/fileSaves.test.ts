@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -39,4 +40,47 @@ it.effect("writes an edit once typing stops, and flushes unsaved edits when it c
     yield* Scope.close(scope, Exit.void);
     expect(yield* read).toBe("# Two\n");
   }),
+);
+
+it.effect.each([true, false])(
+  "retries the newest draft once when the editor closes after an older write settles (succeeded=%s)",
+  (olderSucceeded) =>
+    Effect.gen(function* () {
+      const scope = yield* Scope.make();
+      const memory = yield* Layer.buildWithScope(layerMemory, scope);
+      const files = Context.get(memory, FilesApi.FilesApi);
+      const inFlight = yield* Deferred.make<boolean>();
+      const writes: Array<string> = [];
+      const failure = new FilesApi.FilesRequestError({
+        operation: "writeFile",
+        target: "README.md",
+        cause: new Error("write failed"),
+      });
+      const scripted = Layer.succeed(FilesApi.FilesApi, {
+        ...files,
+        writeFile: (input) =>
+          Effect.gen(function* () {
+            writes.push(input.contents);
+            const succeeded =
+              writes.length === 1 ? yield* Deferred.await(inFlight) : writes.length > 2;
+            if (!succeeded) return yield* failure;
+            yield* files.writeFile(input);
+          }),
+      });
+      const context = yield* Layer.buildWithScope(
+        Layer.provideMerge(FileSaves.layer, scripted),
+        scope,
+      );
+      const saves = Context.get(context, FileSaves);
+
+      yield* saves.change(target, "first");
+      yield* TestClock.adjust("500 millis");
+      yield* saves.change(target, "latest");
+      yield* saves.flush(target);
+      yield* Deferred.succeed(inFlight, olderSucceeded);
+      yield* TestClock.adjust("1 second");
+
+      expect(writes).toEqual(["first", "latest", "latest"]);
+      yield* Scope.close(scope, Exit.void);
+    }),
 );
