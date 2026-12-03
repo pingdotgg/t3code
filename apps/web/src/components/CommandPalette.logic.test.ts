@@ -24,17 +24,19 @@ describe("linked pull request thread navigation", () => {
     const id = ThreadId.make("archived-thread");
     const runThread = vi.fn(async () => {});
     const query = "https://github.com/acme/web/pull/42";
-    const linkedThreads = {
-      environmentId,
-      threads: [
-        {
-          id,
-          projectId: ProjectId.make("project"),
-          title: "Completed work",
-          archivedAt: "2026-09-01T00:00:00.000Z",
-        },
-      ],
-    };
+    const linkedThreads = [
+      {
+        environmentId,
+        threads: [
+          {
+            id,
+            projectId: ProjectId.make("project"),
+            title: "Completed work",
+            archivedAt: "2026-09-01T00:00:00.000Z",
+          },
+        ],
+      },
+    ];
     const state = reduceCommandPaletteUiState(
       { open: false, mode: "command", openIntent: null, session: 0 },
       {
@@ -44,7 +46,7 @@ describe("linked pull request thread navigation", () => {
       },
     );
     expect(state.openIntent).toEqual({ kind: "search", query, linkedThreads });
-    const items = buildLinkedThreadActionItems({ ...linkedThreads, query, icon: null, runThread });
+    const items = buildLinkedThreadActionItems({ linkedThreads, query, icon: null, runThread });
     const groups = filterCommandPaletteGroups({
       activeGroups: [],
       query,
@@ -926,17 +928,19 @@ describe("returning from file and content search", () => {
     linkedThreadSearch: {
       kind: "search" as const,
       query,
-      linkedThreads: {
-        environmentId: EnvironmentId.make("remote"),
-        threads: [
-          {
-            id: ThreadId.make("linked-thread"),
-            projectId: ProjectId.make("project"),
-            title: "Completed work",
-            archivedAt: "2026-09-01T00:00:00.000Z",
-          },
-        ],
-      },
+      linkedThreads: [
+        {
+          environmentId: EnvironmentId.make("remote"),
+          threads: [
+            {
+              id: ThreadId.make("linked-thread"),
+              projectId: ProjectId.make("project"),
+              title: "Completed work",
+              archivedAt: "2026-09-01T00:00:00.000Z",
+            },
+          ],
+        },
+      ],
     },
   };
 
