@@ -224,6 +224,32 @@ describe("buildPendingUserInputAnswers", () => {
     ).toBeNull();
   });
 
+  it("waits for the provider's minimum number of checked options", () => {
+    const targets = {
+      id: "targets",
+      header: "Targets",
+      question: "Where should the tests run?",
+      options: [{ label: "Web" }, { label: "Desktop" }, { label: "Mobile" }],
+      multiSelect: true,
+      minSelections: 2,
+    } as const;
+    const answers = (selectedOptionValues: ReadonlyArray<string>) =>
+      buildPendingUserInputAnswers([targets], { targets: { selectedOptionValues } });
+
+    expect(answers([])).toEqual({ targets: [] });
+    expect(answers(["Web"])).toBeNull();
+    expect(answers(["Web", "Web"])).toBeNull();
+    expect(answers(["Web", "Mobile"])).toEqual({ targets: ["Web", "Mobile"] });
+    expect(answers(["Web", "Desktop", "Mobile"])).toEqual({
+      targets: ["Web", "Desktop", "Mobile"],
+    });
+    expect(
+      buildPendingUserInputAnswers([{ ...targets, required: true }], {
+        targets: { selectedOptionValues: [] },
+      }),
+    ).toBeNull();
+  });
+
   it("omits an unselected optional single choice and keeps explicit false and empty choices", () => {
     const extras = {
       id: "extras",
