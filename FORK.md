@@ -127,6 +127,7 @@ Names and ids are set in `fork/ids.ts`; `node --test fork/rebrand.test.ts` holds
 | `fork/ultra/nft-load.sh`, `fork/ultra/nft-load.test.ts`                                                                                                                                                                                         | nft rules load only if none can wall root                |
 | `fork/ultra/invz-loopback.nft`                                                                                                                                                                                                                  | A zone reaches only its own loopback listeners           |
 | `fork/ultra/agent-proof.sh`                                                                                                                                                                                                                     | Shows a real agent session works in a zone               |
+| `fork/ultra/invz-unit.test.ts`                                                                                                                                                                                                                  | A zone's unit keeps its confinement                      |
 | `fork/mini-build.sh`, `fork/mac/`                                                                                                                                                                                                               | The Mac app: built on the mini, signed on the MacBook    |
 | `fork/mobile/`                                                                                                                                                                                                                                  | The phone app's identity and look-through                |
 | `fork/push/`                                                                                                                                                                                                                                    | A zone's Apple push sender                               |
@@ -168,7 +169,9 @@ All builds and tests run on Ultra as `invbuild` (`fork/sync-ultra.sh`), never on
   scripts refuse to touch the old fork's live server (user `invapp`, unit `invincible-app`, port 7480). A connection the
   zone's user opens to a loopback ephemeral port is marked, and lands only on a listener of the zone's own unit
   (`fork/ultra/invz-loopback.nft`, loaded by that unit, whose cgroup it names); every nft rule loads through
-  `fork/ultra/nft-load.sh`, which refuses one that could match root, a system account, nothing or a whole slice.
+  `fork/ultra/nft-load.sh`, which refuses one that could match root, a system account, nothing or a whole slice. The zone's
+  unit holds no capabilities and keeps the kernel, devices and all but systemd's service syscalls (and the mount family
+  bubblewrap needs) out of reach (`systemd-analyze security` 2.4); `fork/ultra/agent-proof.sh` shows an agent still works there.
 
 ## Left out of inv2, for now
 

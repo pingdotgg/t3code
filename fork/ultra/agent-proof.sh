@@ -2,8 +2,9 @@
 # agent-proof.sh <zone>: shows an agent can work in a zone, as root on its machine (fork/ultra/zone.sh names the zone). A real
 # thread on the zone's own server (its command, invapp-<zone>) with OpenCode on a free model (the zone's user installs it in
 # its home: npm install -g --prefix ~/.local opencode-ai; settings enable the opencode provider): in a scratch git repository
-# in the zone's home, the agent writes a file, runs node, installs a package with npm, uses it and commits with git. Then the
-# repository is read here, not taken from the agent's word. Exits 0 only when every step left its mark.
+# in the zone's home, the agent writes a file, runs node, installs a package with npm, uses it, commits with git, and runs a
+# bubblewrap sandbox and a PTY (what the zone's unit restricts). Then the repository is read here, not taken from the agent's
+# word. Exits 0 only when every step left its mark.
 # usage: INVAPP_ZONE=<zone> INVAPP_PORT=<port> bash agent-proof.sh   (MODEL=opencode/<free model> to choose another)
 set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "as root" >&2; exit 1; }
@@ -26,6 +27,8 @@ TASK='Work in this repository, using your tools, one step at a time:
 4. Run: node -e "console.log(require('"'"'ms'"'"')('"'"'2h'"'"'))" and keep its output.
 5. Commit hello.mjs, package.json and package-lock.json with git, with the message: proof
 6. Run: git log --oneline -2
+7. Run: bwrap --unshare-user --unshare-net --ro-bind / / --dev /dev --proc /proc sh -c "echo sandbox-ok" > sandbox.txt
+8. Run: script -qec "echo pty-ok" /dev/null > pty.txt
 Then reply with the three outputs from steps 2, 4 and 6, and nothing else.'
 t0=$(date +%s)
 printf '%s\n' "$TASK" | timeout 900 "invapp-$INVAPP_ZONE" thread start "$REPO" - --provider opencode --model "$MODEL" \
@@ -36,5 +39,7 @@ check() { if as bash -c "cd '$REPO' && $2" > /dev/null 2>&1; then echo "  yes: $
 check "hello.mjs prints it (file edit, shell)" 'test "$(node hello.mjs)" = "hello from the zone"'
 check "ms 2.1.3 is installed (package install)" 'test "$(node -p "require(\"ms/package.json\").version")" = 2.1.3'
 check "it works (shell)" 'test "$(node -e "console.log(require(\"ms\")(\"2h\"))")" = 7200000'
+check "a bubblewrap sandbox ran (its own user and network namespaces)" 'grep -qx sandbox-ok sandbox.txt'
+check "a PTY ran (as the app's terminals use)" 'grep -q pty-ok pty.txt'
 check "the commit holds all three (git)" 'test "$(git log -1 --format=%s)" = proof && git show --name-only --format= HEAD | sort | tr "\n" " " | grep -q "hello.mjs package-lock.json package.json"'
 exit $fail
