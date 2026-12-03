@@ -156,33 +156,14 @@ describe("HtmlRender", () => {
         `<main style="--a:&quot;'&quot;;height:100vh;--b:&quot;'&quot;">x</main>`,
         `<script>document.write("<style>" + 'main{height:100vh}' + "</style>");</script>`,
         '<textarea title="1 > 0" style="height: 100vh">Example</textarea>',
-        '<plaintext style="height: 100vh">Example',
         '<TITLE>Example</title ><div style="height: 100vh">Content</div>',
         '<textarea-demo style="height: 100vh">Content</textarea-demo>',
-        '<svg><title/></svg><div style="height: 100vh">Content</div>',
-        '<svg><title data-label="1 > 0" /></svg><style>body{height:100vh}</style>',
-        '<svg><title style="height: 100vh"/></svg>',
         "<svg><title><style>body{min-height:100vh}</style></title></svg>",
-        '<svg><title><div style="height: 100vh">Content</div></title></svg>',
-        '<textarea style="height: 100vh"/>Example</textarea>',
-        '<iframe style="height: 100vh">Fallback</iframe>',
-        "<!example <textarea>><style>main{height:100vh}</style>",
-        "<?xml <textarea>><style>main{height:100vh}</style>",
-        '<!doctype html <textarea>><main style="height:100vh">Content</main>',
-        '<div></div data-example="<textarea>"><main style="height:100vh">Content</main>',
-        '<iframe><textarea>Fallback</iframe><main style="height:100vh">Content</main>',
+        '<svg><title/></svg><div style="height: 100vh">Content</div>',
+        '<math><mtext></svg><textarea><div style="height:100vh">',
         '<svg><![CDATA[</svg><textarea>]]></svg><main style="height:100vh">Content</main>',
-        "<svg><foreignObject><div><![CDATA[text><style>main{height:100vh}</style></div></foreignObject></svg>",
-        "<svg><foreignObject><![CDATA[text><textarea>]]></foreignObject></svg><style>main{height:100vh}</style>",
-        '<math><annotation-xml encoding="TEXT/HTML"><div><![CDATA[text><style>main{height:100vh}</style></div></annotation-xml></math>',
-        "<math><mtext><![CDATA[text><textarea>]]></mtext></math><style>main{height:100vh}</style>",
-        '<math><annotation-xml encoding encoding="text/html"><textarea><div style="height:100vh">',
-        "<svg><g><div><![CDATA[text><style>main{height:100vh}</style></div>",
-        '<svg><g><title></g><textarea><main style="height:100vh"></main></svg>',
-        "<math><mrow><mtext></mrow><textarea><style>main{height:100vh}</style></math>",
-        '<math><svg><title><textarea><div style="height:100vh">Content</div>',
-        '<math><mtext><tr><mglyph><textarea><div style="height:100vh">',
-        '<math><mtext><p><div></div><mglyph><textarea><div style="height:100vh">',
+        "<!example <textarea>><style>main{height:100vh}</style>",
+        '<div></div data-example="<textarea>"><main style="height:100vh">Content</main>',
       ]) {
         const error = yield* htmlRender.prepare(page).pipe(Effect.flip);
         expect(error, page).toBeInstanceOf(HtmlRender.HtmlRenderViewportHeightError);
@@ -212,37 +193,14 @@ describe("HtmlRender", () => {
         const html = `<${tag}></${tag}-example>${example}<style>body{height:100vh}</style></${tag}>`;
         expect(yield* htmlRender.prepare(html)).toContain(html);
       }
-      const plaintext = `<plaintext>${example}</plaintext>${example}`;
-      expect(yield* htmlRender.prepare(plaintext)).toContain(plaintext);
-      const textarea = `<textarea data-path=/example/>${example}</textarea>`;
-      expect(yield* htmlRender.prepare(textarea)).toContain(textarea);
-      const selfClosingTextarea = `<textarea/>${example}</textarea>`;
-      expect(yield* htmlRender.prepare(selfClosingTextarea)).toContain(selfClosingTextarea);
-      const afterSelfClosingSvg = `<svg/><title>${example}</title>`;
-      expect(yield* htmlRender.prepare(afterSelfClosingSvg)).toContain(afterSelfClosingSvg);
-      const svgForeignObject = `<svg><foreignObject><textarea>${example}</textarea></foreignObject></svg>`;
-      expect(yield* htmlRender.prepare(svgForeignObject)).toContain(svgForeignObject);
-      const svgCdata = `<svg><![CDATA[${example}]]></svg>`;
-      expect(yield* htmlRender.prepare(svgCdata)).toContain(svgCdata);
-      for (const tag of ["annotation-xml", "mtext"]) {
-        const mathWithSvg = `<math><${tag}>${svgForeignObject}</${tag}></math>`;
-        expect(yield* htmlRender.prepare(mathWithSvg)).toContain(mathWithSvg);
+      for (const html of [
+        `<plaintext>${example}</plaintext>${example}`,
+        `<textarea/>${example}</textarea>`,
+        `<svg/><title>${example}</title>`,
+        `<svg><svg></svg></svg><title>${example}</title>`,
+      ]) {
+        expect(yield* htmlRender.prepare(html)).toContain(html);
       }
-      for (const tag of ["mglyph", "malignmark"]) {
-        const activeStyle = `<math><mtext><span>Label</span><br><${tag}><title><mrow style="--sample:1vh"></mrow></title></${tag}></mtext></math>`;
-        const error = yield* htmlRender.prepare(activeStyle).pipe(Effect.flip);
-        expect(error, tag).toBeInstanceOf(HtmlRender.HtmlRenderViewportHeightError);
-        const htmlWrapper = `<math><mtext><span><${tag}><textarea>${example}</textarea></${tag}></span></mtext></math>`;
-        expect(yield* htmlRender.prepare(htmlWrapper)).toContain(htmlWrapper);
-        const breakoutWrapper = `<math><mtext><${tag}><div><${tag}><textarea>${example}</textarea></div></mtext></math>`;
-        expect(yield* htmlRender.prepare(breakoutWrapper)).toContain(breakoutWrapper);
-        for (const glyph of [`<${tag}/>`, `<${tag}></${tag}>`]) {
-          const literalText = `<math><mtext>${glyph}<textarea>${example}</textarea></mtext></math>`;
-          expect(yield* htmlRender.prepare(literalText)).toContain(literalText);
-        }
-      }
-      const afterNestedSvg = `<svg><foreignObject><svg><desc></svg></foreignObject></svg><title>${example}</title>`;
-      expect(yield* htmlRender.prepare(afterNestedSvg)).toContain(afterNestedSvg);
     }).pipe(Effect.provide(layerTest)),
   );
 

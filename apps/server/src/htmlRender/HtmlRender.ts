@@ -105,6 +105,7 @@ export class HtmlRenderViewportHeightError extends Schema.TaggedError<HtmlRender
 }
 
 // Check stylesheets, style attributes, and scripts (which may write either); skip comments whole.
+// End tags are consumed whole so a `<` in their attributes does not open a tag.
 // Consume unclosed comments, tags, or quotes through EOF to keep every pattern linear.
 const HTML_CSS_ATTRIBUTE_VALUE = String.raw`=\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*)`;
 const HTML_CSS_TAG_ATTRIBUTES = String.raw`(?:${HTML_CSS_ATTRIBUTE_VALUE}|[^>])*`;
@@ -116,6 +117,7 @@ const HTML_CSS_SOURCE = new RegExp(
     String.raw`|<([a-z][^\t\n\f\r />]*)(${HTML_TEXT_TAG_ATTRIBUTES})(\/?)(?:>|$)`,
   "gi",
 );
+// Text-only elements whose body the browser never parses as markup in HTML content.
 const HTML_TEXT_END_PATTERNS = new Map(
   ["textarea", "title", "xmp", "iframe", "noembed", "noframes", "noscript"].map((tag) => [
     tag,
@@ -126,18 +128,6 @@ const HTML_TEXT_END_PATTERNS = new Map(
 // A quote opens a value only right after `=`; an unquoted value such as `it's` or `a="b` runs to a space.
 const TAG_STYLE =
   /\sstyle\s*=\s*(?:"([^"]*)(?:"|$)|'([^']*)(?:'|$)|([^\s>]+))|=\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*)/gi;
-const TAG_ENCODING =
-  /\s(encoding)(?:[\t\n\f\r ]*=\s*(?:"([^"]*)(?:"|$)|'([^']*)(?:'|$)|([^\s>]*))|(?=[\t\n\f\r /]|$))|=\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*)/gi;
-const TAG_FONT_HTML_ATTRIBUTE =
-  /\s(color|face|size)(?=[\t\n\f\r =/]|$)|=\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*)/gi;
-const FOREIGN_HTML_START_TAG =
-  /^(?:b|big|blockquote|body|br|center|code|dd|div|dl|dt|em|embed|h[1-6]|head|hr|i|img|li|listing|menu|meta|nobr|ol|p|pre|ruby|s|small|span|strong|strike|sub|sup|table|tt|u|ul|var)$/;
-const MATH_TEXT_INTEGRATION_POINT = /^(?:mi|mo|mn|ms|mtext)$/;
-const HTML_NON_CONTAINER_TAG =
-  /^(?:area|base|basefont|bgsound|body|br|caption|col|colgroup|embed|frame|frameset|head|hr|html|img|input|keygen|link|meta|param|source|tbody|td|tfoot|th|thead|tr|track|wbr)$/;
-const HTML_P_CLOSING_TAG =
-  /^(?:address|article|aside|blockquote|details|dialog|dd|div|dl|dt|fieldset|figcaption|figure|footer|form|h[1-6]|header|hgroup|hr|li|main|menu|nav|ol|p|pre|search|section|table|ul)$/;
-const HTML_P_SCOPE_BOUNDARY = /^(?:applet|caption|html|marquee|object|table|td|template|th)$/;
 // A script is not markup, so take any style block or attribute it spells out.
 const SCRIPT_STYLE =
   /<!--[\s\S]*?(?:-->|$)|<style(?=[\s/>])[^>]*(?:>|$)([\s\S]*?)(?:<\/style\s*>|$)|\sstyle\s*=\s*(?:"([^"]*)(?:"|$)|'([^']*)(?:'|$)|([^\s>]+))/gi;
@@ -173,66 +163,24 @@ const findViewportHeight = (source: string, pattern: RegExp) => {
   return undefined;
 };
 
-const mathAnnotationIntegratesHtml = (attributes: string) => {
-  for (const [, name, doubleQuoted, singleQuoted, bare] of attributes.matchAll(TAG_ENCODING)) {
-    if (name === undefined) continue;
-    const value = doubleQuoted ?? singleQuoted ?? bare ?? "";
-    const encoding = decodeHtmlAttribute(value, true).toLowerCase();
-    return encoding === "text/html" || encoding === "application/xhtml+xml";
-  }
-  return false;
-};
-
-const rejectViewportHeight = Effect.fn("rejectViewportHeight")(function* (html: string) {
+// Inside inline SVG or MathML a textarea or title body is markup, so it is checked like any other.
+// Leaving foreign content only on its own end tag errs towards checking more.
+const rejectViewportHeight = (html: string) => {
   const pattern = new RegExp(HTML_CSS_SOURCE.source, HTML_CSS_SOURCE.flags);
-  const foreignStack: Array<{
-    readonly tag: string;
-    readonly namespace: "svg" | "math" | "html";
-    readonly integrationPoint: boolean;
-    readonly openPIndex: number | undefined;
-    readonly previousIndex: number | undefined;
-  }> = [];
-  const foreignTagIndices = new Map<string, number>();
-  const popForeignTag = () => {
-    const entry = foreignStack.pop()!;
-    if (entry.previousIndex === undefined) foreignTagIndices.delete(entry.tag);
-    else foreignTagIndices.set(entry.tag, entry.previousIndex);
-  };
-  const exitForeignContent = () => {
-    for (let current = foreignStack.at(-1); current; current = foreignStack.at(-1)) {
-      if (current.namespace === "html" || current.integrationPoint) break;
-      popForeignTag();
-    }
-  };
+  const foreign: Array<string> = [];
   for (let match = pattern.exec(html); match !== null; match = pattern.exec(html)) {
     const [, cdata, scriptTag, script, sheet, closeTag, tagName, tagAttributes, selfClosing] =
       match;
-    const tag = tagName?.toLowerCase();
-    let parent = foreignStack.at(-1);
-    const isMathTextException = tag === "mglyph" || tag === "malignmark";
-    const mathTextParent =
-      parent?.namespace === "math" &&
-      parent.integrationPoint &&
-      MATH_TEXT_INTEGRATION_POINT.test(parent.tag);
-    let foreignNamespace =
-      parent &&
-      parent.namespace !== "html" &&
-      (!parent.integrationPoint || (isMathTextException && mathTextParent))
-        ? parent.namespace
-        : undefined;
     if (cdata !== undefined) {
-      const foreignCdata = cdata === "CDATA" && parent !== undefined && parent.namespace !== "html";
-      const end = foreignCdata ? "]]>" : ">";
+      const end = cdata === "CDATA" && foreign.length > 0 ? "]]>" : ">";
       const endIndex = html.indexOf(end, pattern.lastIndex);
       if (endIndex === -1) break;
       pattern.lastIndex = endIndex + end.length;
       continue;
     }
     if (closeTag !== undefined) {
-      const closed = closeTag.toLowerCase();
-      if (closed === "p" || closed === "br") exitForeignContent();
-      const index = foreignTagIndices.get(closed);
-      if (index !== undefined) while (foreignStack.length > index) popForeignTag();
+      const index = foreign.lastIndexOf(closeTag.toLowerCase());
+      if (index !== -1) foreign.length = index;
       continue;
     }
     const found =
@@ -242,72 +190,23 @@ const rejectViewportHeight = Effect.fn("rejectViewportHeight")(function* (html: 
         : tagAttributes !== undefined
           ? findViewportHeight(tagAttributes, TAG_STYLE)
           : findInCss(sheet ?? "");
-    if (found !== undefined) return yield* new HtmlRenderViewportHeightError({ found });
+    if (found !== undefined) return Effect.fail(new HtmlRenderViewportHeightError({ found }));
+    const tag = tagName?.toLowerCase();
     if (tag === undefined) continue;
-    if (
-      foreignNamespace !== undefined &&
-      (FOREIGN_HTML_START_TAG.test(tag) ||
-        (tag === "font" &&
-          Array.from((tagAttributes ?? "").matchAll(TAG_FONT_HTML_ATTRIBUTE)).some(
-            ([, attr]) => attr !== undefined,
-          )))
-    ) {
-      exitForeignContent();
-      parent = foreignStack.at(-1);
-      foreignNamespace = undefined;
+    if (tag === "svg" || tag === "math") {
+      if (!selfClosing) foreign.push(tag);
+      continue;
     }
-    if (foreignNamespace === undefined) {
-      if (tag === "plaintext") break;
-      const endPattern = HTML_TEXT_END_PATTERNS.get(tag);
-      if (endPattern !== undefined) {
-        endPattern.lastIndex = pattern.lastIndex;
-        if (endPattern.exec(html) === null) break;
-        pattern.lastIndex = endPattern.lastIndex;
-        continue;
-      }
-      if (parent?.openPIndex !== undefined && HTML_P_CLOSING_TAG.test(tag)) {
-        const pIndex = parent.openPIndex;
-        while (foreignStack.length > pIndex) popForeignTag();
-        parent = foreignStack.at(-1);
-      }
-    }
-    const opensForeign = tag === "svg" || tag === "math";
-    const opensMathAnnotation = foreignNamespace === "math" && tag === "annotation-xml";
-    const opensHtmlWrapper =
-      foreignNamespace === undefined &&
-      !opensForeign &&
-      (parent?.integrationPoint || parent?.namespace === "html") &&
-      !HTML_NON_CONTAINER_TAG.test(tag);
-    const opensIntegrationPoint =
-      (foreignNamespace === "svg" &&
-        (tag === "title" || tag === "desc" || tag === "foreignobject")) ||
-      (foreignNamespace === "math" && MATH_TEXT_INTEGRATION_POINT.test(tag)) ||
-      (opensMathAnnotation && mathAnnotationIntegratesHtml(tagAttributes ?? ""));
-    const namespace = opensHtmlWrapper
-      ? "html"
-      : tag === "svg" && parent?.tag === "annotation-xml"
-        ? "svg"
-        : (foreignNamespace ?? (opensForeign ? tag : undefined));
-    if (namespace !== undefined && (opensHtmlWrapper || !selfClosing)) {
-      const previousIndex = foreignTagIndices.get(tag);
-      const nextIndex = foreignStack.length;
-      const openPIndex =
-        namespace !== "html" || HTML_P_SCOPE_BOUNDARY.test(tag)
-          ? undefined
-          : tag === "p"
-            ? nextIndex
-            : parent?.openPIndex;
-      foreignTagIndices.set(tag, nextIndex);
-      foreignStack.push({
-        tag,
-        namespace,
-        integrationPoint: opensIntegrationPoint,
-        openPIndex,
-        previousIndex,
-      });
-    }
+    if (foreign.length > 0) continue;
+    if (tag === "plaintext") break;
+    const endPattern = HTML_TEXT_END_PATTERNS.get(tag);
+    if (endPattern === undefined) continue;
+    endPattern.lastIndex = pattern.lastIndex;
+    if (endPattern.exec(html) === null) break;
+    pattern.lastIndex = endPattern.lastIndex;
   }
-});
+  return Effect.void;
+};
 
 export class HtmlRenderStoreError extends Schema.TaggedError<HtmlRenderStoreError>()(
   "HtmlRenderStoreError",
