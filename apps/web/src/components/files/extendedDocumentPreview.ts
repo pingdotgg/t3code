@@ -24,6 +24,8 @@ const TABLE_PREVIEW_MAX_ROWS = 500;
 const TABLE_PREVIEW_MAX_COLUMNS = 50;
 // Window-title (OSC) controls; terminalOutputPlainText strips only CSI.
 const NOTEBOOK_OSC_PATTERN = /\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/gu;
+const notebookPlainText = (text: string) =>
+  terminalOutputPlainText(text).replaceAll(NOTEBOOK_OSC_PATTERN, "");
 
 function base64ImageFits(base64: string) {
   return (
@@ -635,7 +637,7 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
         if (group.kind === "stream") {
           return {
             kind: "text" as const,
-            text: notebookStreamText(group.text),
+            text: notebookStreamText(group.text, notebookPlainText),
           };
         }
         const output = record(group.output);
@@ -650,9 +652,7 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
         const html = notebookText(data["text/html"]);
         if (html.trim() && htmlImagesFit(html)) return { kind: "html" as const, text: html };
         // Jupyter writes an empty or control-only text/plain beside the Markdown it renders.
-        const plainIsBlank = !terminalOutputPlainText(notebookText(data["text/plain"]))
-          .replaceAll(NOTEBOOK_OSC_PATTERN, "")
-          .trim();
+        const plainIsBlank = !notebookPlainText(notebookText(data["text/plain"])).trim();
         const raw = notebookText(
           output.text ??
             (plainIsBlank ? undefined : data["text/plain"]) ??
@@ -660,11 +660,13 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
             tracebackLines(output.traceback),
         );
         const text =
-          output.output_type === "stream" ? notebookStreamText(raw) : terminalOutputPlainText(raw);
+          output.output_type === "stream"
+            ? notebookStreamText(raw, notebookPlainText)
+            : notebookPlainText(raw);
         if (text.trim() || output.output_type !== "error") return { kind: "text" as const, text };
         const summary = [output.ename, output.evalue]
           .filter((part) => typeof part === "string")
-          .map((part) => terminalOutputPlainText(notebookText(part)))
+          .map((part) => notebookPlainText(notebookText(part)))
           .filter((part) => part.trim().length > 0)
           .join(": ");
         return { kind: "text" as const, text: summary };
