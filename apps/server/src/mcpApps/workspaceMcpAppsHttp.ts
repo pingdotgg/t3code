@@ -6,7 +6,12 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest for a URL cache key.
 import * as NodeCrypto from "node:crypto";
 
-import type { ServerSettings } from "@t3tools/contracts";
+import {
+  type AuthEnvironmentScope,
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  type ServerSettings,
+} from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import {
   injectMcpAppCookieBootstrap,
@@ -342,15 +347,25 @@ interface ExecutorCallResultEntry {
   readonly error?: unknown;
 }
 
-const requireAuthenticatedSession = Effect.gen(function* () {
+const requireSessionScope = Effect.fn("WorkspaceMcpApps.requireSessionScope")(function* (
+  scope: AuthEnvironmentScope,
+) {
   const request = yield* HttpServerRequest.HttpServerRequest;
   const auth = yield* EnvironmentAuth.EnvironmentAuth;
-  return yield* auth.authenticateHttpRequest(request).pipe(
-    Effect.as(null),
-    Effect.orElseSucceed(() =>
-      HttpServerResponse.jsonUnsafe({ error: "Unauthorized" }, { status: 401, headers: NO_STORE }),
-    ),
-  );
+  const session = yield* auth.authenticateHttpRequest(request).pipe(Effect.option);
+  if (Option.isNone(session)) {
+    return HttpServerResponse.jsonUnsafe(
+      { error: "Unauthorized" },
+      { status: 401, headers: NO_STORE },
+    );
+  }
+  if (!session.value.scopes.includes(scope)) {
+    return HttpServerResponse.jsonUnsafe(
+      { error: `Requires the ${scope} scope` },
+      { status: 403, headers: NO_STORE },
+    );
+  }
+  return null;
 });
 
 const routes = HttpRouter.use((router) =>
@@ -733,7 +748,7 @@ const routes = HttpRouter.use((router) =>
       "GET",
       "/api/workspace-mcp-apps/pages",
       Effect.gen(function* () {
-        const denied = yield* requireAuthenticatedSession;
+        const denied = yield* requireSessionScope(AuthOrchestrationReadScope);
         if (denied !== null) return denied;
         const resolved = yield* Effect.result(currentEndpointConfig);
         if (resolved._tag === "Failure") {
@@ -767,7 +782,7 @@ const routes = HttpRouter.use((router) =>
       "GET",
       UI_PATH,
       Effect.gen(function* () {
-        const denied = yield* requireAuthenticatedSession;
+        const denied = yield* requireSessionScope(AuthOrchestrationReadScope);
         if (denied !== null) return denied;
         const resolved = yield* Effect.result(currentEndpointConfig);
         if (resolved._tag === "Failure") {
@@ -852,7 +867,7 @@ const routes = HttpRouter.use((router) =>
       "POST",
       "/api/workspace-mcp-apps/call-tool",
       Effect.gen(function* () {
-        const denied = yield* requireAuthenticatedSession;
+        const denied = yield* requireSessionScope(AuthOrchestrationOperateScope);
         if (denied !== null) return denied;
         const resolved = yield* Effect.result(currentEndpointConfig);
         if (resolved._tag === "Failure") {
@@ -912,7 +927,7 @@ const routes = HttpRouter.use((router) =>
       "GET",
       "/api/workspace-mcp-apps/events",
       Effect.gen(function* () {
-        const denied = yield* requireAuthenticatedSession;
+        const denied = yield* requireSessionScope(AuthOrchestrationReadScope);
         if (denied !== null) return denied;
         const ts = yield* Clock.currentTimeMillis;
         const stream = Stream.unwrap(

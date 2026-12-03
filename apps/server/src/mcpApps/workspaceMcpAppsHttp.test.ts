@@ -2,6 +2,9 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it as effectIt } from "@effect/vitest";
 import {
+  type AuthEnvironmentScope,
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   DEFAULT_SERVER_SETTINGS,
   type ManagedPolicyDocument,
   validateManagedServerSettings,
@@ -163,13 +166,17 @@ const workspaceRoutes = (
   workspaceMcp: typeof DEFAULT_SERVER_SETTINGS.workspaceMcp,
   env: Record<string, string>,
   executor: HttpClient.HttpClient,
+  scopes: ReadonlyArray<AuthEnvironmentScope> = [
+    AuthOrchestrationReadScope,
+    AuthOrchestrationOperateScope,
+  ],
 ) =>
   Effect.gen(function* () {
     const routes = WorkspaceMcpAppsHttp.layer.pipe(
       Layer.provide(ServerSettings.ServerSettingsService.layerTest({ workspaceMcp })),
       Layer.provideMerge(
         Layer.mock(EnvironmentAuth.EnvironmentAuth)({
-          authenticateHttpRequest: () => Effect.succeed({} as never),
+          authenticateHttpRequest: () => Effect.succeed({ scopes } as never),
         }),
       ),
       Layer.provide(Layer.succeed(HttpClient.HttpClient, executor)),
@@ -180,7 +187,8 @@ const workspaceRoutes = (
       Effect.sync(() => HttpRouter.toWebHandler(routes, { disableLogger: true })),
       (web) => Effect.promise(() => web.dispose()),
     );
-    return (path: string) => Effect.promise(() => handler(new Request(`http://localhost${path}`)));
+    return (path: string, init?: RequestInit) =>
+      Effect.promise(() => handler(new Request(`http://localhost${path}`, init)));
   });
 
 const readPages = (response: Response) =>
@@ -351,6 +359,30 @@ effectIt.layer(NodeServices.layer)("workspace MCP apps configured by policy", (i
         reference: "op://Plana/executor/token",
       });
     }),
+  );
+});
+
+effectIt.layer(NodeServices.layer)("workspace MCP app access", (it) => {
+  const workspaceMcp = { url: "http://executor.test:4799", token: "" };
+  const callTool = {
+    method: "POST",
+    body: JSON.stringify({ slug: "plana-mallar", name: "templates.list", arguments: {} }),
+  };
+
+  it.effect("needs the read scope to list apps and the operate scope to call a tool", () =>
+    Effect.gen(function* () {
+      const calls: Array<McpCall> = [];
+      const unscoped = yield* workspaceRoutes(workspaceMcp, {}, fakeExecutor(calls), []);
+      assert.equal((yield* unscoped("/api/workspace-mcp-apps/pages")).status, 403);
+
+      const readOnly = yield* workspaceRoutes(workspaceMcp, {}, fakeExecutor(calls), [
+        AuthOrchestrationReadScope,
+      ]);
+      assert.equal((yield* readOnly("/api/workspace-mcp-apps/pages")).status, 200);
+      const listed = calls.length;
+      assert.equal((yield* readOnly("/api/workspace-mcp-apps/call-tool", callTool)).status, 403);
+      assert.equal(calls.length, listed, "a refused tool call never reaches the workspace server");
+    }).pipe(Effect.scoped),
   );
 });
 
