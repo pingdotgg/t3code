@@ -13854,5 +13854,8 @@
   "0ee67c40e79362f8": "Brak folderu roboczego",
   "2df76011417604dd": "Ten wątek będzie kontynuowany w pustym folderze. Historia rozmowy zostanie tutaj.",
   "9ed416604a3e6a5f": "Historia rozmowy zostanie w wątku. Pliki pozostaną w bieżącym folderze.",
-  "6837963e9a802a65": "Bieżący folder"
+  "6837963e9a802a65": "Bieżący folder",
+  "5a880d5a7ba95979": "Pomiń kompaktowanie i wyślij",
+  "d2df20a7faeba496": ["Pomiń kompaktowanie i wyślij, wiadomość w kolejce ", ["number"]],
+  "7f5ef0f6ded1ffa7": "Pomiń i wyślij"
 }

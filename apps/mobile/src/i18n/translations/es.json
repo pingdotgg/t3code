@@ -12818,5 +12818,8 @@
   "0ee67c40e79362f8": "Falta la carpeta de trabajo",
   "2df76011417604dd": "Este hilo continuará en una carpeta vacía. La conversación se queda aquí.",
   "9ed416604a3e6a5f": "La conversación sigue en el hilo. Los archivos se quedan en su carpeta actual.",
-  "6837963e9a802a65": "Carpeta actual"
+  "6837963e9a802a65": "Carpeta actual",
+  "5a880d5a7ba95979": "Omitir la compactación y enviar",
+  "d2df20a7faeba496": ["Omitir la compactación y enviar, mensaje en cola ", ["number"]],
+  "7f5ef0f6ded1ffa7": "Omitir y enviar"
 }

@@ -12610,5 +12610,8 @@
   "0ee67c40e79362f8": "Workspace folder missing",
   "2df76011417604dd": "This thread will continue in an empty folder. Its conversation stays here.",
   "9ed416604a3e6a5f": "The conversation stays with the thread. Files stay in their current folder.",
-  "6837963e9a802a65": "Current folder"
+  "6837963e9a802a65": "Current folder",
+  "5a880d5a7ba95979": "Skip compaction and send",
+  "d2df20a7faeba496": ["Skip compaction and send, queued message ", ["number"]],
+  "7f5ef0f6ded1ffa7": "Skip & send"
 }

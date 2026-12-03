@@ -12863,5 +12863,8 @@
   "0ee67c40e79362f8": "Dossier de travail introuvable",
   "2df76011417604dd": "Cette conversation continuera dans un dossier vide. Son historique reste ici.",
   "9ed416604a3e6a5f": "L’historique de la conversation est conservé. Les fichiers restent dans leur dossier actuel.",
-  "6837963e9a802a65": "Dossier actuel"
+  "6837963e9a802a65": "Dossier actuel",
+  "5a880d5a7ba95979": "Passer le compactage et envoyer",
+  "d2df20a7faeba496": ["Passer le compactage et envoyer le message en file d’attente ", ["number"]],
+  "7f5ef0f6ded1ffa7": "Passer et envoyer"
 }
