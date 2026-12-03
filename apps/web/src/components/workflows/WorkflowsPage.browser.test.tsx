@@ -81,3 +81,26 @@ it("waits for the server's config instead of saying no environment is connected"
     watcher.disconnect();
   }
 });
+
+it("says an environment the link names but the app does not know is not connected", async () => {
+  await deleteConnectionCache();
+  using _environment = installFakeEnvironment([], { settings: { workflowsEnabled: true } });
+  using _runs = answerRpc(WS_METHODS.workflowsSubscribe, () =>
+    Stream.make({ workflows: [], runs: [], questions: [] }),
+  );
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  using _auth = vi
+    .spyOn(primaryAuth, "resolveInitialServerAuthGateState")
+    .mockResolvedValue({ status: "authenticated" });
+  await page.viewport(1400, 900);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: ["/workflows?env=does-not-exist"] }),
+  );
+  await router.load();
+  await using screen = await render(<AppRoot router={router} />, { router: false });
+
+  await expect.element(screen.getByText("does-not-exist is not connected")).toBeVisible();
+});
