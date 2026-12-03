@@ -1,0 +1,5 @@
+# What fails on upstream's own commit on Ultra, as invbuild (fork/sync-ultra.sh --baseline), one line each:
+# <suite>	<file>	<test>	<why>. Seen on upstream 450925de8a674dec21afdf94b9e661ca116b7932, 3 Dec 2026, in two runs.
+# A flaky test is never listed: it is fixed or run again. Anything not listed here fails the gate.
+pkg-apps-desktop	apps/desktop/scripts/browser-secret-native.test.mjs	(the file failed: )	Ultra has no libsecret-1 headers (pkg-config libsecret-1 fails); upstream CI installs them
+web	apps/web/src/components/files/AttachmentFilePreview.browser.test.tsx	large text preview recovery keeps row height and vertical position stable across horizontal scroll, fresh row arrays, resize, and typography changes	A row measures 29 px, not over 40, in Ultra's headless Chromium (its fonts); fails the same on upstream's commit in every run here
