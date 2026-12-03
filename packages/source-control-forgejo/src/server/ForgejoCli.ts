@@ -259,14 +259,15 @@ export function parseForgejoRemote(value: string, stripCloneSuffix = true) {
   if (/^(?:https?|ssh):\/\//i.test(value)) {
     try {
       const url = new URL(value);
+      const ssh = url.protocol === "ssh:";
+      const path = ssh
+        ? url.pathname.replace(/^\/+|\/+$/g, "")
+        : normalizeForgejoHttpPathname(url.pathname);
       return {
         host: url.host.toLowerCase(),
         hostname: url.hostname.toLowerCase(),
-        ssh: url.protocol === "ssh:",
-        path: (url.protocol === "ssh:"
-          ? url.pathname.replace(/^\/+|\/+$/g, "")
-          : normalizeForgejoHttpPathname(url.pathname)
-        ).replace(stripCloneSuffix ? /\.git$/ : /(?!)/, ""),
+        ssh,
+        path: stripCloneSuffix ? path.replace(/\.git$/, "") : path,
       };
     } catch {
       return null;
