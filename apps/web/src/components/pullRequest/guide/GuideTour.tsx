@@ -84,7 +84,10 @@ export function GuideTour({
     setRailOpen(false);
     scrollRef.current?.scrollTo({ top: 0 });
   };
-  const step = (delta: 1 | -1) => goTo(stepTourPosition(position, delta, stopCount));
+  const step = (delta: 1 | -1) => {
+    const next = stepTourPosition(position, delta, stopCount);
+    if (next !== position) goTo(next);
+  };
 
   const stepFromKey = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;

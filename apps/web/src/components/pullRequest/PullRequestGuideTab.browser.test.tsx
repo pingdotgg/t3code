@@ -335,3 +335,41 @@ it("counts a one-line excerpt as one diff line", async () => {
     expect(header.element().textContent).toBe(expected);
   }
 });
+
+it("keeps focus and scroll position when pressing J or K at the first or last stop", async () => {
+  await using screen = await render(
+    <GuideTour
+      environmentId={EnvironmentId.make("environment")}
+      reference={{ ...reference, number: 4 }}
+      guide={{ ...threeStopGuide, stops: threeStopGuide.stops.slice(0, 2) }}
+      banner={<div style={{ height: 400 }} />}
+      active
+      commenting={null}
+      onAsk={null}
+      onFinish={() => {}}
+      onOpenFile={() => {}}
+    />,
+  );
+
+  const scroller = screen.container.querySelector<HTMLElement>("[data-workspace-focus-default]")!;
+  scroller.style.cssText = "height: 160px; overflow-y: auto";
+
+  const assertBoundaryNoOp = (name: string, key: "j" | "k") => {
+    const button = screen.getByRole("button", { name }).element();
+    button.focus();
+    scroller.scrollTop = 120;
+    expect(scroller.scrollTop).toBe(120);
+    expect(document.activeElement).toBe(button);
+
+    const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+    button.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(button);
+    expect(scroller.scrollTop).toBe(120);
+  };
+
+  assertBoundaryNoOp("Next stop", "k");
+  await userEvent.keyboard("j");
+  await expect.element(screen.getByText("Prose for the second stop.")).toBeVisible();
+  assertBoundaryNoOp("Finish review", "j");
+});
