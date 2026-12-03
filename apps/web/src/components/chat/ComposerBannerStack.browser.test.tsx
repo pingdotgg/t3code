@@ -7,6 +7,9 @@ import "~/index.css";
 
 import { render } from "../../../test/render";
 import { ComposerBanner } from "./ComposerBanner";
+import { ComposerStashBadge } from "./ComposerStashBadge";
+import { LIMIT_RECOVERY_ACTIONS_CLASSNAME } from "./UsageLimitRecoveryBanner";
+import { InlineButton } from "../ui/button";
 import {
   ComposerBannerStack,
   NoticeText,
@@ -147,5 +150,55 @@ it("opens the details of a long notice right above its button", async () => {
       popup.element().getBoundingClientRect().bottom;
     expect(gap).toBeGreaterThanOrEqual(0);
     expect(gap).toBeLessThan(8);
+  });
+});
+
+it("keeps usage-limit actions inside a narrow banner and shows one details button", async () => {
+  await using screen = await render(
+    <div
+      data-testid="pane"
+      className="[--chat-composer-drawer-inset:1.375rem]"
+      style={{ width: 200 }}
+    >
+      <ComposerBanner.Dock>
+        <ComposerBanner.Column>
+          <ComposerBannerStack
+            items={[
+              {
+                id: "usage-limit",
+                variant: "warning",
+                icon: <InfoIcon />,
+                title: "Usage limit reached",
+                description: "Resets tomorrow at 17:30",
+                actions: (
+                  <span className={LIMIT_RECOVERY_ACTIONS_CLASSNAME}>
+                    <InlineButton touchTarget="padded">Cancel auto-resume</InlineButton>
+                    <InlineButton touchTarget="padded">Snooze until reset</InlineButton>
+                  </span>
+                ),
+              },
+            ]}
+          />
+        </ComposerBanner.Column>
+        <ComposerStashBadge count={1} menuOpen={false} pulseKey={0} onToggleMenu={() => {}} />
+      </ComposerBanner.Dock>
+    </div>,
+  );
+
+  const banner = screen.getByRole("alert").element();
+  await vi.waitFor(() => {
+    const bannerBox = banner.getBoundingClientRect();
+    const actions = [...banner.querySelectorAll('[data-slot="inline-button"]')];
+    expect(actions).toHaveLength(2);
+    for (const action of actions) {
+      const box = action.getBoundingClientRect();
+      expect(box.left).toBeGreaterThanOrEqual(bannerBox.left - 0.5);
+      expect(box.right).toBeLessThanOrEqual(bannerBox.right + 0.5);
+    }
+
+    const details = banner.querySelectorAll(
+      'button[aria-label^="Show full title"], button[aria-label^="Show details"]',
+    );
+    expect(details).toHaveLength(1);
   });
 });

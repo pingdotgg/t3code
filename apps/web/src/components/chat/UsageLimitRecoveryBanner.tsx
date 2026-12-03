@@ -149,6 +149,9 @@ export function usageLimitRecoveryBannerItem(
   };
 }
 
+export const LIMIT_RECOVERY_ACTIONS_CLASSNAME =
+  "flex min-w-0 max-w-full flex-wrap items-center justify-end gap-x-3 gap-y-1 px-1 [--inline-button-white-space:normal] [--inline-button-text-align:start] [&_[data-slot=inline-button]]:max-w-full [&_[data-slot=inline-button]]:min-w-0 [&_[data-slot=inline-button]]:shrink";
+
 function RecoveryActions({ runId, resetAt, recovery, snoozedUntil, onChange }: RecoveryProps) {
   const gt = useGT();
   const [pending, setPending] = useState(false);
@@ -193,7 +196,7 @@ function RecoveryActions({ runId, resetAt, recovery, snoozedUntil, onChange }: R
   }
   // Inline errors would widen the actions column and crush the title.
   return (
-    <span className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1">
+    <span className={LIMIT_RECOVERY_ACTIONS_CLASSNAME}>
       <InlineButton touchTarget="padded" disabled={pending} onClick={() => void toggle("resume")}>
         {pending
           ? gt`Saving...`
