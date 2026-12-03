@@ -295,7 +295,11 @@ function ExtendedOfficeViewer(props: {
       ? ` · ${fileSize === 0 ? gt`0 bytes` : formatAttachmentSize(fileSize, messages)}`
       : "";
   return (
-    <div ref={viewer} tabIndex={-1} className="flex min-h-0 flex-1 flex-col outline-none">
+    <div
+      ref={viewer}
+      tabIndex={-1}
+      className="flex min-h-0 flex-1 flex-col outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+    >
       {count > 0 ? (
         <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border/60 px-3 text-xs">
           <FileSurfaceAction
