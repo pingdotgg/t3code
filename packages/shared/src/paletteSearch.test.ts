@@ -427,6 +427,22 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     expect(
       scoreThreadSearch(query, { title: "Cafe\u093f install", activityAt: null }, 0),
     ).toBeNull();
+    const lastWord = foldSearchQuery('"open cafe"');
+    expect(
+      scoreThreadSearch(lastWord, { title: "Open Cafe\u0301teria", activityAt: null }, 0),
+    ).toBeNull();
+    expect(
+      scoreThreadSearch(lastWord, { title: "Open Cafe\u0301 today", activityAt: null }, 0),
+    ).toMatchObject({ ranges: [{ start: 0, end: 10 }] });
+    expect(
+      scoreThreadSearch(lastWord, { title: "Open Cafe\u1ab0teria", activityAt: null }, 0),
+    ).toBeNull();
+    expect(
+      scoreThreadSearch(lastWord, { title: "Open CaféTools", activityAt: null }, 0),
+    ).toMatchObject({ ranges: [{ start: 0, end: 9 }] });
+    expect(
+      scoreThreadSearch(lastWord, { title: "Open Cafe\u0301Tools", activityAt: null }, 0),
+    ).toMatchObject({ ranges: [{ start: 0, end: 10 }] });
     expect(
       scoreThreadSearch(
         foldSearchQuery('"кафе install"'),
