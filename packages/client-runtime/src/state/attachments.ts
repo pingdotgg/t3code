@@ -213,24 +213,27 @@ export function formatAttachmentSize(sizeBytes: number, resolve: M = mFallback):
     : resolve(msg`${{ size: kilobytes }} KB`);
 }
 
+export function formatAttachmentLimit(maxUploadBytes: number, resolve: M = mFallback): string {
+  return maxUploadBytes >= 1024 * 1024 && maxUploadBytes % (1024 * 1024) === 0
+    ? resolve(msg`${{ count: maxUploadBytes / (1024 * 1024) }} MB`)
+    : maxUploadBytes >= 1024 && maxUploadBytes % 1024 === 0
+      ? resolve(msg`${{ count: maxUploadBytes / 1024 }} KB`)
+      : resolve(
+          msg`${plural(
+            { count: maxUploadBytes },
+            {
+              one: part`${{ count: maxUploadBytes }} byte`,
+              other: part`${{ count: maxUploadBytes }} bytes`,
+            },
+          )}`,
+        );
+}
+
 export function fileAttachmentTooLargeMessage(
   name: string,
   maxUploadBytes: number,
   resolve: M = mFallback,
 ): string {
-  const size =
-    maxUploadBytes >= 1024 * 1024 && maxUploadBytes % (1024 * 1024) === 0
-      ? resolve(msg`${{ count: maxUploadBytes / (1024 * 1024) }} MB`)
-      : maxUploadBytes >= 1024 && maxUploadBytes % 1024 === 0
-        ? resolve(msg`${{ count: maxUploadBytes / 1024 }} KB`)
-        : resolve(
-            msg`${plural(
-              { count: maxUploadBytes },
-              {
-                one: part`${{ count: maxUploadBytes }} byte`,
-                other: part`${{ count: maxUploadBytes }} bytes`,
-              },
-            )}`,
-          );
+  const size = formatAttachmentLimit(maxUploadBytes, resolve);
   return resolve(msg`'${{ name }}' exceeds the ${{ size }} attachment limit.`);
 }
