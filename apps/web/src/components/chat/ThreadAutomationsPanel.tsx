@@ -154,11 +154,16 @@ export function ThreadAutomationsPanel(props: {
           <Settings2Icon />
         </ThreadDetailsControl>
       }
+      squeeze={{
+        id: "automations",
+        active: boundTasks.some((task) => task.lastRunStatus === "running"),
+      }}
       data-thread-automations-panel
     >
       <ThreadDetailsSqueezeList
         id="automations"
         threadKey={`${props.environmentId}:${props.threadId}`}
+        active={boundTasks.some((task) => task.lastRunStatus === "running")}
         rows={boundTasks.map((task) => (
           <div key={task.id} className={`${THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS} min-h-9`}>
             <ThreadDetailsControl

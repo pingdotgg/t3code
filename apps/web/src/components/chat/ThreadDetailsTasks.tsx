@@ -30,6 +30,7 @@ export function ThreadDetailsTasks({
   const current =
     plan.steps.find((step) => step.status === "running") ??
     plan.steps.find((step) => step.status === "pending");
+  const squeeze = { id: "tasks", active: current !== undefined, count: plan.steps.length };
   const count = (
     <span
       className={cn(
@@ -43,7 +44,7 @@ export function ThreadDetailsTasks({
 
   if (compact) {
     return (
-      <ThreadDetailsSection title={gt`Tasks`} summary={count}>
+      <ThreadDetailsSection title={gt`Tasks`} summary={count} squeeze={squeeze}>
         <div className="flex h-6 min-w-0 items-center gap-2 px-2.5 text-meta">
           <span className="min-w-0 flex-1 truncate text-foreground/80">
             {current?.text ?? gt`All done`}
@@ -56,6 +57,7 @@ export function ThreadDetailsTasks({
   return (
     <ThreadDetailsSection
       title={gt`Tasks`}
+      squeeze={squeeze}
       action={
         <Button
           variant="ghost-muted"

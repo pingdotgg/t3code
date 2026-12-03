@@ -204,6 +204,7 @@ function ThreadLineageGroup<Row extends LineageRow>(props: {
   readonly threadKey: string;
   readonly label: string | null;
   readonly rows: ReadonlyArray<Row>;
+  readonly active?: boolean;
   readonly expanded?: boolean;
   readonly onExpandedChange?: ((expanded: boolean) => void) | undefined;
   readonly children: (rows: ReadonlyArray<Row>) => ReadonlyArray<ReactNode>;
@@ -236,6 +237,8 @@ function ThreadLineageGroup<Row extends LineageRow>(props: {
           : {
               id: `lineage:${props.id}`,
               threadKey: props.threadKey,
+              // Running children and running side chats keep their rows longest.
+              active: props.id === "active" || props.active === true,
               squeezable: visibleCount === THREAD_LINEAGE_INITIAL_COUNT,
               moreCount: hiddenCount,
               moreRows: () => props.children(props.rows.slice(visibleRows.length)),
@@ -1441,6 +1444,14 @@ export function ThreadRelationshipsPanel(props: {
               </Menu>
             ) : undefined
           }
+          squeeze={{
+            id: "lineage",
+            active:
+              unlinkedRunningCount +
+                (groups.find((group) => group.id === "active")?.rows.length ?? 0) >
+              0,
+            count: groups.reduce((sum, group) => sum + group.rows.length, 0),
+          }}
           data-thread-relationships-panel
         >
           {delegatedFrom === undefined ? null : (
@@ -1505,6 +1516,7 @@ export function ThreadRelationshipsPanel(props: {
               ? gt({ context: "running side chats" })`${{ count: runningSideChats }} running`
               : undefined
           }
+          squeeze={{ id: "side-chats", active: runningSideChats > 0, count: sideChats.length }}
           data-thread-side-chats-panel
         >
           <ThreadLineageGroup
@@ -1513,6 +1525,7 @@ export function ThreadRelationshipsPanel(props: {
             threadKey={threadScopeKey}
             label={null}
             rows={sideChats}
+            active={runningSideChats > 0}
           >
             {(visibleRows) => visibleRows.map(renderRelationshipRow)}
           </ThreadLineageGroup>

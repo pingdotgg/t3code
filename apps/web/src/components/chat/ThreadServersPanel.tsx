@@ -181,6 +181,7 @@ function ThreadServersList(props: ThreadServersPanelProps) {
     <ThreadDetailsSection
       title={gt({ context: "thread details section: running dev servers" })`Servers`}
       summary={gt({ context: "running dev servers" })`${{ count: servers.length }} running`}
+      squeeze={{ id: "servers", active: true }}
     >
       <ul className="m-0 list-none p-0">
         {servers.slice(0, visibleCount).map((server, index) => {

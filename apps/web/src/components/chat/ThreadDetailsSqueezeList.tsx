@@ -1,11 +1,30 @@
 import { createContext, use, useRef, useState, type ReactNode } from "react";
 
 import { cn } from "../../lib/utils";
-import type { ThreadDetailsListBudgets } from "./threadDetailsCardLayout";
+import type { ThreadDetailsSqueeze } from "./threadDetailsCardLayout";
 import { ThreadDetailsMoreButton } from "./ThreadDetailsControl";
 
-/** Rows each list of a squeezed inline card shows; empty when every list is whole. */
-export const ThreadDetailsListBudgetsContext = createContext<ThreadDetailsListBudgets>({});
+/** How a squeezed inline card shortens its lists, folds and drops its cards; empty when whole. */
+export const ThreadDetailsSqueezeContext = createContext<
+  ThreadDetailsSqueeze & {
+    readonly threadKey: string | null;
+    /** False inside a card the user opened from its header line: its lists stay whole. */
+    readonly squeezable: boolean;
+    /** Inside a card whose header line opens its lists, which then end without Show N more. */
+    readonly peeking: boolean;
+    /** A card opened or folded back keeps its size, so the squeezed card measures again. */
+    readonly onOpenChange: () => void;
+  }
+>({
+  cut: new Set(),
+  budgets: {},
+  peeks: new Set(),
+  headers: {},
+  threadKey: null,
+  squeezable: true,
+  peeking: false,
+  onOpenChange: () => {},
+});
 
 // Rows past the budget stay laid out under the clip, so the card can still measure the full
 // list; hidden, they leave the tab order. Class names must be literal for Tailwind.
@@ -37,6 +56,8 @@ export function ThreadDetailsSqueezeList(props: {
   readonly footer?: ReactNode;
   /** False once the user paged or expanded the list itself: it is then never shortened or cut. */
   readonly squeezable?: boolean | undefined;
+  /** It shows running or waiting things, so it keeps its rows longest. */
+  readonly active?: boolean | undefined;
   /** The list element around rows; an opened list draws its rows in two, around Show less. */
   readonly renderRows: (
     rows: ReadonlyArray<ReactNode>,
@@ -44,10 +65,11 @@ export function ThreadDetailsSqueezeList(props: {
     shortened: boolean,
   ) => ReactNode;
 }) {
-  const budget = use(ThreadDetailsListBudgetsContext)[props.id];
+  const squeeze = use(ThreadDetailsSqueezeContext);
+  const budget = squeeze.budgets[props.id];
   const [opened, setOpened] = useState<{ threadKey: string; rows: number } | null>(null);
   const refocus = useRef(false);
-  const squeezable = props.squeezable ?? true;
+  const squeezable = (props.squeezable ?? true) && squeeze.squeezable;
   const total = props.rows.length + (props.moreCount ?? 0);
   if (opened?.threadKey === props.threadKey) {
     const all = [...props.rows, ...(props.moreRows?.() ?? [])];
@@ -73,6 +95,7 @@ export function ThreadDetailsSqueezeList(props: {
     <>
       <div
         data-thread-details-list={squeezable ? props.id : undefined}
+        data-thread-details-list-active={(squeezable && props.active) || undefined}
         data-thread-details-open-list={squeezable ? undefined : true}
         className={cn(
           shortened &&
@@ -86,7 +109,7 @@ export function ThreadDetailsSqueezeList(props: {
           {props.footer}
         </div>
       </div>
-      {shortened ? (
+      {shortened && !squeeze.peeking ? (
         <ThreadDetailsMoreButton
           // Show less folds the list back to the full card first; focus waits for this row.
           ref={(node) => {
