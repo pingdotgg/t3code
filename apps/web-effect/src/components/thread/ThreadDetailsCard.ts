@@ -18,9 +18,7 @@ import {
   VcsStatusResult,
   ThreadId,
 } from "@t3tools/contracts";
-import { joinPath } from "@t3tools/shared/fileLinks";
 import { deriveLocalBranchNameFromRemoteRef } from "@t3tools/shared/git";
-import { isWindowsAbsolutePath } from "@t3tools/shared/path";
 import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import { projectScriptMenuLabel } from "@t3tools/shared/projectScriptsCopy";
 import * as Effect from "effect/Effect";
@@ -64,6 +62,7 @@ import { LiveThreadRelations } from "../../queries/LiveThreadRelations.ts";
 import { LiveVcsStatus } from "../../queries/LiveVcsStatus.ts";
 import { GetTaskFolder } from "../../queries/GetTaskFolder.ts";
 import { ListProjectFolders } from "../../queries/ListProjectFolders.ts";
+import { LiveProjectTracksFolders } from "../../queries/LiveProjectTracksFolders.ts";
 import { LiveShells } from "../../queries/LiveShells.ts";
 import type { ClientError, RpcUnavailableError } from "../../services/Environments.ts";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
@@ -145,6 +144,8 @@ import {
 import { accessOf, canCreateFeatureBranch, GetGitAccess, type GitAccess } from "./gitAccess.ts";
 import { gitActionsControl, pendingDefaultBranchDialog } from "./gitActionViews.ts";
 import {
+  changedFileTarget,
+  editorUnavailableToast,
   ExpireGitSuccess,
   featureBranchRefused,
   gitControlFields,
@@ -152,7 +153,10 @@ import {
   threadToastScope,
   gitRunMessages,
   initialGitControl,
+  OpenChangedFile,
+  openFileMessages,
   planGitRun,
+  preferredEditor,
   quickRun,
   RunGitAction,
   type GitRun,
@@ -208,6 +212,10 @@ export const ThreadDetailsCardProps = Schema.Struct({
   worktreePath: Schema.NullOr(Schema.String),
   /** A new-thread draft's project, which has no thread relations to name it. */
   projectId: Schema.optional(ProjectId),
+  /** A New worktree draft's base, as its branch picker names it ("From main (remote)"). */
+  branchLabel: Schema.optional(Schema.String),
+  /** A new-thread draft owns its branch: a picked ref is reported, not checked out here. */
+  draftPicksBranch: Schema.optional(Schema.Boolean),
 });
 
 export const ThreadDetailsCardMessage = UiSchema.TaggedEnum({
@@ -237,6 +245,7 @@ export const ThreadDetailsCardMessage = UiSchema.TaggedEnum({
   PressedAbortDefaultBranch: {},
   PressedContinueDefaultBranch: { featureBranch: Schema.Boolean },
   ...gitRunMessages,
+  ...openFileMessages,
   PressedChanges: {},
   ToggledPullRequests: {},
   ToggledLineageGroup: { group: Schema.String },
@@ -284,6 +293,8 @@ export const ThreadDetailsCardEvents = UiSchema.TaggedEnum({
   RequestedOpenSideChat: { threadId: ThreadId },
   FailedAction: { message: Schema.String },
   RequestedComposerInsert: { text: Schema.String },
+  /** The draft's branch, picked in this card's branch menu (apps/web's shared branch selector). */
+  PickedDraftBranch: { branch: Schema.String },
   /** A server opened in a browser tab of this thread; the right panel should show that tab. */
   RequestedShowPreview: { tabId: Schema.String },
   /** A pull request or issue row: it opens in the right panel, or `url` in the browser. */
@@ -591,12 +602,6 @@ function editorLabel(editor: EditorId, m: M) {
   return m(msg({ context: "the Linux file manager app" })`Files`);
 }
 
-/** apps/web preferred editor: the last one picked while the server still offers it, else the first in EDITORS order. */
-const preferredEditor = (editors: ReadonlyArray<EditorId>, picked: EditorId | null) =>
-  picked !== null && editors.includes(picked)
-    ? picked
-    : (EDITORS.find((entry) => editors.includes(entry.id))?.id ?? null);
-
 const ADD_SCRIPT = "\u0000add-script";
 const LINEAGE_INITIAL_COUNT = 6;
 const LINEAGE_PAGE_COUNT = 12;
@@ -785,6 +790,16 @@ export const ThreadDetailsCard = Html.component({
           : { environmentId: props.environmentId, worktreePath: props.worktreePath },
       restore: false,
     },
+    tracksFolders: {
+      query: LiveProjectTracksFolders,
+      args: ({ props, queries }) => {
+        const projectId = valueOf(queries.relations)?.projectId ?? props.projectId;
+        return projectId === undefined
+          ? undefined
+          : { environmentId: props.environmentId, projectId };
+      },
+      restore: false,
+    },
   },
 })
   .make({
@@ -863,29 +878,31 @@ export const ThreadDetailsCard = Html.component({
       PressedAddScript: ($) => $.evolve({ menu: null, scriptEditorOpen: true }),
       ClosedScriptEditor: ($) => $.evolve({ scriptEditorOpen: false }),
       SwitchedBranch: ($, { ref }) =>
-        $.props.threadId === null
-          ? $.run(
-              RunVcsAction.make({
-                cwd: $.props.cwd,
-                threadId: null,
-                action: { _tag: "switch", refName: ref.name },
-              }),
-            )
-          : $.run(
-              SwitchThreadRef.make({
-                threadId: $.props.threadId,
-                cwd: $.props.cwd,
-                worktreePath: $.props.worktreePath,
-                projectCheckoutRoot:
-                  $.props.worktreePath === null
-                    ? (valueOf($.queries.vcs)?.workingTree.rootPath ?? null)
-                    : null,
-                ref,
-                stopSession: valueOf($.queries.facts)?.canDetach ?? false,
-                turnRunning: valueOf($.queries.facts)?.canInterrupt ?? false,
-                locale: $.reads.i18n.locale ?? "en",
-              }),
-            ),
+        $.props.draftPicksBranch === true
+          ? $.emit(ThreadDetailsCardEvents.PickedDraftBranch({ branch: ref.name }))
+          : $.props.threadId === null
+            ? $.run(
+                RunVcsAction.make({
+                  cwd: $.props.cwd,
+                  threadId: null,
+                  action: { _tag: "switch", refName: ref.name },
+                }),
+              )
+            : $.run(
+                SwitchThreadRef.make({
+                  threadId: $.props.threadId,
+                  cwd: $.props.cwd,
+                  worktreePath: $.props.worktreePath,
+                  projectCheckoutRoot:
+                    $.props.worktreePath === null
+                      ? (valueOf($.queries.vcs)?.workingTree.rootPath ?? null)
+                      : null,
+                  ref,
+                  stopSession: valueOf($.queries.facts)?.canDetach ?? false,
+                  turnRunning: valueOf($.queries.facts)?.canInterrupt ?? false,
+                  locale: $.reads.i18n.locale ?? "en",
+                }),
+              ),
       CreatedBranch: ($, { refName }) =>
         $.run(
           RunVcsAction.make({
@@ -926,34 +943,19 @@ export const ThreadDetailsCard = Html.component({
           featureBranch,
         ),
       RequestedOpenChangedFile: ($, { path }) => {
-        const root = valueOf($.queries.vcs)?.workingTree.rootPath ?? null;
-        const editor = preferredEditor(
-          valueOf($.queries.config)?.availableEditors ?? [],
-          $.model.editor,
-        );
-        if (root === null || editor === null) {
-          const m = messagesFor($.reads.i18n.locale);
-          return $.send(
-            Toast.Owner,
-            Toast.add({
-              id: "git-open-file",
-              variant: "error",
-              title: m(msg("Editor opening is unavailable.")),
-            }),
-          );
-        }
-        return $.run(
-          RunVcsAction.make({
-            cwd: $.props.cwd,
-            threadId: $.props.threadId,
-            action: {
-              _tag: "open",
-              editor,
-              path: joinPath(root, path, isWindowsAbsolutePath(root) ? "\\" : "/"),
-            },
-          }),
-        );
+        const target = changedFileTarget({
+          root: valueOf($.queries.vcs)?.workingTree.rootPath ?? null,
+          path,
+          editors: valueOf($.queries.config)?.availableEditors ?? [],
+          picked: $.model.editor,
+        });
+        return target === null
+          ? $.send(Toast.Owner, editorUnavailableToast(messagesFor($.reads.i18n.locale)))
+          : $.run(OpenChangedFile.make(target));
       },
+      OpenedChangedFile: ($) => $,
+      FailedOpenChangedFile: ($, { message }) =>
+        $.emit(ThreadDetailsCardEvents.FailedAction({ message })),
       PressedPublishRepository: ($) => $.evolve({ menu: null, publishOpen: true }),
       ClosedPublishDialog: ($) => $.evolve({ publishOpen: false }),
       PressedAbortDefaultBranch: ($) => $.evolve({ pendingDefaultBranch: null }),
@@ -1228,7 +1230,10 @@ export const ThreadDetailsCard = Html.component({
             visible.branch &&
             BranchMenu(h, {
               key: "branch",
-              props: branchRow(model, props.cwd, props.branch),
+              props: {
+                ...branchRow(model, props.cwd, props.branch),
+                ...(props.branchLabel === undefined ? {} : { label: props.branchLabel }),
+              },
               onEmit: (event) =>
                 event._tag === "Switched"
                   ? ThreadDetailsCardMessage.SwitchedBranch({ ref: event.ref })
@@ -1243,9 +1248,10 @@ export const ThreadDetailsCard = Html.component({
         ],
         git: [
           visible.gitActions &&
-            // A plain folder holding a task folder's repositories is not asked to become one.
+            // A plain folder that tracks repositories, or holds a task folder's, is not asked to become one.
             (!isRepo
               ? taskFolder === null &&
+                valueOf(h.queries.tracksFolders) === false &&
                 PlainButton(h, {
                   onPress: ThreadDetailsCardMessage.PressedQuickAction({ action: "init" }),
                 })
@@ -1291,6 +1297,7 @@ export const ThreadDetailsCard = Html.component({
                 changed: facts?.repositories ?? [],
                 explainsEmpty: !isRepo,
                 showActions: visible.gitActions,
+                editor: model.editor,
               },
               onEmit: (event) => ThreadDetailsCardMessage.FailedAction({ message: event.message }),
             }),
@@ -1474,6 +1481,7 @@ export const ThreadDetailsCard = Html.component({
     Component.provide(LoadBranchChanges.layer.pipe(Layer.provide(DiffQueries.GitDiffQuery.layer))),
     Component.provide(RunVcsAction.layer),
     Component.provide(RunGitAction.layer),
+    Component.provide(OpenChangedFile.layer),
     Component.provide(ExpireGitSuccess.layer),
     Component.provide(GetGitAccess.layer),
     Component.provide(SwitchThreadRef.layer),
@@ -1494,6 +1502,7 @@ export const ThreadDetailsCard = Html.component({
         GetTaskFolder.layer,
         ListProjectFolders.layer,
         LiveShells.layer,
+        LiveProjectTracksFolders.layer,
       ),
     ),
   );

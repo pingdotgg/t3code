@@ -1,6 +1,8 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { Command, UiSchema } from "effect/ui";
 import {
+  EDITORS,
+  EditorId,
   GitStackedAction,
   ThreadId,
   WS_METHODS,
@@ -8,6 +10,8 @@ import {
   type VcsStatusResult,
   type EnvironmentId,
 } from "@t3tools/contracts";
+import { joinPath } from "@t3tools/shared/fileLinks";
+import { isWindowsAbsolutePath } from "@t3tools/shared/path";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -18,6 +22,7 @@ import type { M } from "gt-i18n";
 import { nextId } from "../../lib/clientIds.ts";
 import { failureReason } from "../../lib/failureReason.ts";
 import * as T3Rpc from "../../services/T3Rpc.ts";
+import * as ThreadApi from "../../services/ThreadApi.ts";
 import { Toast } from "../../ui/index.ts";
 import { canCreateFeatureBranch, type GitAccess } from "./gitAccess.ts";
 import { GIT_ACTION_SUCCESS_VISIBLE_MS, GitProgress, GitSuccess } from "./gitActionViews.ts";
@@ -380,3 +385,58 @@ export const gitFailureToast = (
 /** apps/web tags git toasts with the thread (`data.threadRef`): they show only while it's open. */
 export const threadToastScope = (environmentId: EnvironmentId, threadId: ThreadId | null) =>
   threadId === null ? null : scopedThreadKey({ environmentId, threadId });
+
+/** apps/web preferred editor: the last one picked while the server still offers it, else the first in EDITORS order. */
+export const preferredEditor = (editors: ReadonlyArray<EditorId>, picked: EditorId | null) =>
+  picked !== null && editors.includes(picked)
+    ? picked
+    : (EDITORS.find((entry) => editors.includes(entry.id))?.id ?? null);
+
+/** Where a commit dialog's changed file opens, or null when no editor or working tree is known. */
+export function changedFileTarget(options: {
+  readonly root: string | null;
+  readonly path: string;
+  readonly editors: ReadonlyArray<EditorId>;
+  readonly picked: EditorId | null;
+}) {
+  const editor = preferredEditor(options.editors, options.picked);
+  const root = options.root;
+  return root === null || editor === null
+    ? null
+    : { editor, path: joinPath(root, options.path, isWindowsAbsolutePath(root) ? "\\" : "/") };
+}
+
+export const editorUnavailableToast = (m: M) =>
+  Toast.add({
+    id: "git-open-file",
+    variant: "error",
+    title: m(msg("Editor opening is unavailable.")),
+  });
+
+export const openFileMessages = {
+  OpenedChangedFile: {},
+  FailedOpenChangedFile: { message: Schema.String },
+};
+const OpenFileMessage = UiSchema.TaggedEnum(openFileMessages);
+
+/** Opens a commit dialog's changed file in the editor. */
+export class OpenChangedFile extends Command.Service<OpenChangedFile>()(
+  "t3/thread/OpenChangedFile",
+  { args: { editor: EditorId, path: Schema.String }, success: OpenFileMessage },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ThreadApi.ThreadApi;
+      return ({ editor, path }) =>
+        api.openInEditor({ cwd: path, editor }).pipe(
+          Effect.match({
+            onSuccess: () => OpenFileMessage.OpenedChangedFile(),
+            onFailure: (error) =>
+              OpenFileMessage.FailedOpenChangedFile({
+                message: `${error.message}: ${String(error.cause)}`,
+              }),
+          }),
+        );
+    }),
+  );
+}

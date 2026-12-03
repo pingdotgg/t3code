@@ -3,9 +3,11 @@ import { Html } from "effect/ui/html";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import { repositorySectionSummary } from "@t3tools/client-runtime/state/thread-repositories";
 import {
+  EditorId,
   EnvironmentId,
   GitStackedAction,
   ThreadId,
+  type ServerConfig,
   type VcsStatusResult,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -25,6 +27,8 @@ import { icon, LABEL, ROW, TONE_MUTED } from "../detailsStyles.ts";
 import { accessOf, canCreateFeatureBranch, GetGitAccess, type GitAccess } from "../gitAccess.ts";
 import { gitActionsControl, pendingDefaultBranchDialog } from "../gitActionViews.ts";
 import {
+  changedFileTarget,
+  editorUnavailableToast,
   ExpireGitSuccess,
   featureBranchRefused,
   gitControlFields,
@@ -32,6 +36,8 @@ import {
   threadToastScope,
   gitRunMessages,
   initialGitControl,
+  OpenChangedFile,
+  openFileMessages,
   planGitRun,
   quickRun,
   RunGitAction,
@@ -65,6 +71,8 @@ export const RepositoryRowProps = Schema.Struct({
   /** Past the first few, shown only after "Show N more". */
   overflow: Schema.Boolean,
   showActions: Schema.Boolean,
+  /** The editor picked last in the card. */
+  editor: Schema.NullOr(EditorId),
 });
 
 const RepositoryRowMessage = UiSchema.TaggedEnum({
@@ -79,17 +87,20 @@ const RepositoryRowMessage = UiSchema.TaggedEnum({
     featureBranch: Schema.Boolean,
     filePaths: Schema.NullOr(Schema.Array(Schema.String)),
   },
+  RequestedOpenChangedFile: { path: Schema.String },
   PressedPublishRepository: {},
   ClosedPublishDialog: {},
   PressedAbortDefaultBranch: {},
   PressedContinueDefaultBranch: { featureBranch: Schema.Boolean },
   ...gitRunMessages,
+  ...openFileMessages,
 });
 type RepositoryRowMessage = typeof RepositoryRowMessage.Type;
 
 export const RepositoryRowEvents = UiSchema.TaggedEnum({
   Toggled: { key: Schema.String },
   Removed: { key: Schema.String },
+  FailedAction: { message: Schema.String },
 });
 
 class RefreshRepositoryStatus extends Command.Service<RefreshRepositoryStatus>()(
@@ -117,6 +128,7 @@ type RowStep = Component.Update<
   readonly queries: {
     readonly status: AsyncResult.AsyncResult<VcsStatusResult, unknown>;
     readonly access: AsyncResult.AsyncResult<GitAccess, unknown>;
+    readonly config: AsyncResult.AsyncResult<ServerConfig, never>;
   };
 };
 
@@ -201,6 +213,20 @@ export const RepositoryRow = Html.component({
           },
           featureBranch,
         ),
+      RequestedOpenChangedFile: ($, { path }) => {
+        const target = changedFileTarget({
+          root: valueOf($.queries.status)?.workingTree.rootPath ?? null,
+          path,
+          editors: valueOf($.queries.config)?.availableEditors ?? [],
+          picked: $.props.editor,
+        });
+        return target === null
+          ? $.send(Toast.Owner, editorUnavailableToast(messagesFor($.reads.i18n.locale)))
+          : $.run(OpenChangedFile.make(target));
+      },
+      OpenedChangedFile: ($) => $,
+      FailedOpenChangedFile: ($, { message }) =>
+        $.emit(RepositoryRowEvents.FailedAction({ message })),
       PressedPublishRepository: ($) => $.evolve({ menuOpen: false, publishOpen: true }),
       ClosedPublishDialog: ($) => $.evolve({ publishOpen: false }),
       PressedAbortDefaultBranch: ($) => $.evolve({ pendingDefaultBranch: null }),
@@ -346,8 +372,8 @@ export const RepositoryRow = Html.component({
                 initialMessage: model.commitDraft,
                 canCommit: access.sourceControlWrite,
                 canCreateBranch: canCreateFeatureBranch(access, props.threadId),
-                // Files open from the card's own folder, where the editor choice lives.
-                canOpenFiles: false,
+                canOpenFiles:
+                  access.orchestrationOperate && status.workingTree.rootPath !== undefined,
               },
               onEmit: (event) =>
                 event._tag === "RequestedCommit"
@@ -356,7 +382,9 @@ export const RepositoryRow = Html.component({
                       featureBranch: event.featureBranch,
                       filePaths: event.filePaths,
                     })
-                  : RepositoryRowMessage.ClosedCommitDialog(),
+                  : event._tag === "RequestedOpenFile"
+                    ? RepositoryRowMessage.RequestedOpenChangedFile({ path: event.path })
+                    : RepositoryRowMessage.ClosedCommitDialog(),
             }),
           model.publishOpen &&
             PublishRepositoryDialog(h, {
@@ -390,6 +418,7 @@ export const RepositoryRow = Html.component({
   })
   .pipe(
     Component.provide(RunGitAction.layer),
+    Component.provide(OpenChangedFile.layer),
     Component.provide(ExpireGitSuccess.layer),
     Component.provide(RefreshRepositoryStatus.layer),
   );

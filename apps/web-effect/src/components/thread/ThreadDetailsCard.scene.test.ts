@@ -1,4 +1,4 @@
-import { DEFAULT_CLIENT_SETTINGS, ThreadId } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS, ProjectId, ThreadId } from "@t3tools/contracts";
 import { Component } from "effect/ui";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import type { Locator } from "effect/ui/testing";
@@ -74,4 +74,38 @@ it.effect("draws blocks in the saved order and saves a dropped or arrow-key move
       )
       .resolve(UpdateItemSettings, Component.noop);
   }),
+);
+
+it.effect(
+  "offers Initialize Git for a plain folder only while its project tracks no repositories",
+  () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ThreadDetailsCard, {
+        ...props,
+        threadId: null,
+        projectId: ProjectId.make("project-1"),
+      });
+      s.shared(I18n, { locale: "en" })
+        .keepPending("access")
+        .keepPending("config")
+        .keepPending("settings")
+        .loaded("vcs", {
+          isRepo: false,
+          hasPrimaryRemote: false,
+          isDefaultRef: false,
+          refName: null,
+          hasWorkingTreeChanges: false,
+          workingTree: { files: [], insertions: 0, deletions: 0 },
+          hasUpstream: false,
+          aheadCount: 0,
+          behindCount: 0,
+          pr: null,
+        })
+        .loaded("tracksFolders", true)
+        .expect(HtmlLocator.role("button", { name: "Initialize Git" }))
+        .toBeAbsent();
+      s.loaded("tracksFolders", false)
+        .expect(HtmlLocator.role("button", { name: "Initialize Git" }))
+        .toExist();
+    }),
 );

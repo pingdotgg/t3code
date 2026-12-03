@@ -43,6 +43,8 @@ const BranchMenuProps = Schema.Struct({
   /** The checked-out branch; null while unknown or detached. */
   branch: Schema.NullOr(Schema.String),
   trigger: Schema.Literals(["name", "loading", "blank", "detached"]),
+  /** Named instead of the checkout: a draft's new worktree base, as apps/web's resolveBranchTriggerLabel. */
+  label: Schema.optional(Schema.String),
 });
 
 const BranchMenuMessage = UiSchema.TaggedEnum({
@@ -142,7 +144,10 @@ export const BranchMenu = Html.component({
               : ref.isDefault
                 ? m(msg({ context: "git ref badge, the default branch" })`default`)
                 : null;
-      const label = props.branch ?? (props.trigger === "detached" ? m(msg("Detached HEAD")) : "");
+      const label =
+        props.label ??
+        props.branch ??
+        (props.trigger === "detached" ? m(msg("Detached HEAD")) : "");
       return Menu.Root(h, {
         props: {
           open: model.open,
@@ -173,13 +178,15 @@ export const BranchMenu = Html.component({
               .class(ROW)
               .children(
                 icon(h, GitBranch),
-                props.trigger === "loading"
-                  ? Skeleton(h).class("h-3.5 w-32")
-                  : props.trigger === "blank"
-                    ? h.span.class("flex-1")
-                    : props.trigger === "detached"
-                      ? h.span.class("min-w-0 flex-1 truncate", LABEL).children(label)
-                      : branchName(h, label),
+                props.label !== undefined
+                  ? branchName(h, label)
+                  : props.trigger === "loading"
+                    ? Skeleton(h).class("h-3.5 w-32")
+                    : props.trigger === "blank"
+                      ? h.span.class("flex-1")
+                      : props.trigger === "detached"
+                        ? h.span.class("min-w-0 flex-1 truncate", LABEL).children(label)
+                        : branchName(h, label),
                 icon(h, ChevronDown),
               ),
             Menu.Popup(h, menu, { minWidth: "264px", padding: "none" })

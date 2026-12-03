@@ -37,6 +37,7 @@ const props = {
   changed: [],
   explainsEmpty: true,
   showActions: true,
+  editor: null,
 };
 
 describe("RepositoryList", () => {

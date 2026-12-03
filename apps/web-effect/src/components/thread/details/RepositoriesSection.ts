@@ -8,6 +8,7 @@ import {
   type ThreadRepositorySections,
 } from "@t3tools/client-runtime/state/thread-repositories";
 import {
+  EditorId,
   EnvironmentId,
   ProjectId,
   TaskFolder,
@@ -57,6 +58,8 @@ const SectionsProps = Schema.Struct({
   /** Says so when no repository is listed, instead of leaving the section blank. */
   explainsEmpty: Schema.Boolean,
   showActions: Schema.Boolean,
+  /** The editor picked last in the card; a changed file opens in it as from the card's own dialog. */
+  editor: Schema.NullOr(EditorId),
 });
 
 export const RepositoriesSectionEvents = UiSchema.TaggedEnum({
@@ -231,11 +234,14 @@ export const RepositoryList = Html.component({
               removable: section.origin === "pinned",
               overflow: index >= THREAD_REPOSITORY_SECTIONS_VISIBLE,
               showActions: props.showActions,
+              editor: props.editor,
             },
             onEmit: (event) =>
               event._tag === "Toggled"
                 ? ListMessage.ToggledSection({ key: event.key })
-                : ListMessage.RemovedSection({ key: event.key }),
+                : event._tag === "Removed"
+                  ? ListMessage.RemovedSection({ key: event.key })
+                  : ListMessage.FailedAction({ message: event.message }),
           }),
         ),
         (sections.hidden.length > 0 ||

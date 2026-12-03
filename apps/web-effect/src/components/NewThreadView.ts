@@ -2300,12 +2300,23 @@ export const NewThreadViewNoDeps = Html.component({
                         LucideIcon(h, RefreshCw, { size: 12 }).attr("class", "size-3 shrink-0"),
                         h.span.class("truncate").children(m(msg("Start from remote"))),
                       ),
-                    Switch(h, {
-                      checked: model.startFromOrigin,
-                      size: "sm",
-                      label: m(msg("Start worktree from remote")),
-                      onCheckedChange: (startFromOrigin) =>
-                        NewThreadMessage.ToggledStartFromOrigin({ startFromOrigin }),
+                    Tooltip.Trigger(h, {
+                      key: "start-from-remote-tip",
+                      label: m(
+                        msg(
+                          "Uses the latest commit of the base branch’s tracked remote branch, even if its name differs. Otherwise uses the same-named branch on origin. Uses your local branch if that remote branch is missing.",
+                        ),
+                      ),
+                      popupClass: "max-w-72",
+                      render: (trigger) =>
+                        Switch(h, {
+                          checked: model.startFromOrigin,
+                          size: "sm",
+                          label: m(msg("Start worktree from remote")),
+                          onCheckedChange: (startFromOrigin) =>
+                            NewThreadMessage.ToggledStartFromOrigin({ startFromOrigin }),
+                          element: trigger(h.button),
+                        }),
                     }),
                   ),
             ],
@@ -2635,7 +2646,13 @@ export const NewThreadViewNoDeps = Html.component({
                 branch: model.selectedBranch,
                 worktreePath: model.worktreePath,
                 projectId: project.id,
+                ...(startsNewWorktree ? { branchLabel } : {}),
+                draftPicksBranch: true,
               },
+              onEmit: (event) =>
+                event._tag === "PickedDraftBranch"
+                  ? NewThreadMessage.PickedBranch({ branch: event.branch })
+                  : undefined,
             }),
           ),
         h.div

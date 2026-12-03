@@ -30,6 +30,9 @@ export const WorktreeLayoutApprovalDialog = <Msg>(
   },
 ) => {
   const { m, state } = options;
+  const [beforeFile = "", afterFile = ""] = m(
+    msg`${{ project: state?.projectTitle ?? "" }} sets up worktree threads with its own commands from ${{ file: "\u0000" }}. They run on this environment's machine with your permissions, outside any agent sandbox. You are asked again whenever their text changes.`,
+  ).split("\u0000");
   return Dialog.AlertRoot(h, {
     key: "worktree-layout-approval",
     props: { open: state?.open === true },
@@ -41,9 +44,9 @@ export const WorktreeLayoutApprovalDialog = <Msg>(
           Dialog.Header(h).children(
             Dialog.Title(h, dialog).children(m(msg("Let this project run its worktree commands?"))),
             Dialog.Description(h, dialog).children(
-              m(
-                msg`${{ project: state?.projectTitle ?? "" }} sets up worktree threads with its own commands from t3.json. They run on this environment's machine with your permissions, outside any agent sandbox. You are asked again whenever their text changes.`,
-              ),
+              beforeFile,
+              h.code.children("t3.json"),
+              afterFile,
             ),
             h.div.class("flex flex-col gap-3 pt-2 text-left").children(
               (state?.commands ?? []).map((command) =>
