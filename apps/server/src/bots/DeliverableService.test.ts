@@ -9,6 +9,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
+import * as TestClock from "effect/testing/TestClock";
+
 import * as AssetSigner from "../assets/AssetSigner.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -117,13 +119,18 @@ it.effect("publish signs, verify succeeds while valid, fails after revoke", () =
       const { deliverable } = yield* service.index(indexInput);
       const published = yield* service.publish({ id: deliverable.id, ttlSeconds: 3600 });
       expect(published.deliverable.visibility).toBe("signed_link");
-      expect(published.deliverable.signedToken).toBeDefined();
+      // The bearer token is never in the read model; the URL is surfaced once.
+      expect(published.deliverable.signedToken).toBeUndefined();
       expect(published.deliverable.signedExpiresAt).toBeDefined();
+      expect(published.signedUrl).toContain("/api/bot-deliverables/");
 
-      const token = published.deliverable.signedToken!;
+      const token = published.signedUrl.split("/").pop()!;
       expect(yield* service.verifySignedToken(token)).toBe(true);
+      const resolved = yield* service.resolveSignedDeliverable(token);
+      expect(resolved?.deliverable.id).toBe(deliverable.id);
       // A tampered token never verifies.
       expect(yield* service.verifySignedToken(`${token}tampered`)).toBe(false);
+      expect(yield* service.resolveSignedDeliverable(`${token}tampered`)).toBeNull();
 
       yield* service.revokePublish({ id: deliverable.id });
       expect(yield* service.verifySignedToken(token)).toBe(false);
@@ -142,7 +149,7 @@ it.effect("publish rejects a past expiry through ttl bounds and verification hon
       const { deliverable } = yield* service.index(indexInput);
       // ttl lower than the minimum is clamped up to 60 seconds, not down.
       const published = yield* service.publish({ id: deliverable.id, ttlSeconds: 1 });
-      const token = published.deliverable.signedToken!;
+      const token = published.signedUrl.split("/").pop()!;
       expect(yield* service.verifySignedToken(token)).toBe(true);
       const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
       const expiresAtMs = Date.parse(published.deliverable.signedExpiresAt!);
@@ -177,4 +184,23 @@ it.effect("list filters by project, bot and kind", () =>
       ).toHaveLength(0);
     }),
   ),
+);
+
+it.effect(
+  "expiry and token hygiene: resolution dies with the clock, list never carries the token",
+  () =>
+    withService(true, (service) =>
+      Effect.gen(function* () {
+        const { deliverable } = yield* service.index(indexInput);
+        const published = yield* service.publish({ id: deliverable.id, ttlSeconds: 60 });
+        const token = published.signedUrl.split("/").pop()!;
+        expect(yield* service.resolveSignedDeliverable(token)).not.toBeNull();
+        const listed = (yield* service.list({})).deliverables.find((e) => e.id === deliverable.id);
+        expect(listed?.visibility).toBe("signed_link");
+        expect(listed && "signedToken" in listed ? listed.signedToken : undefined).toBeUndefined();
+        yield* TestClock.adjust("61 seconds");
+        expect(yield* service.verifySignedToken(token)).toBe(false);
+        expect(yield* service.resolveSignedDeliverable(token)).toBeNull();
+      }),
+    ),
 );
