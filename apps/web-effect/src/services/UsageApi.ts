@@ -83,9 +83,12 @@ export interface UsageApi {
   ) => Stream.Stream<UsageSummary, UsageError>;
   /**
    * The providers and quota sources that report rate limits, live from the config stream;
-   * `refresh` asks each provider to read them again first.
+   * `refresh` asks each provider to read them again first, at most once per 5 minutes unless
+   * `allowLimitsRefresh` ran since.
    */
   readonly limitSource: (refresh: boolean) => Stream.Stream<LimitSource, UsageRequestError>;
+  /** Lets the next `limitSource(true)` refresh at once, as apps/web's Refresh does. */
+  readonly allowLimitsRefresh: Effect.Effect<void>;
   readonly consumeResetCredit: (
     input: ProviderConsumeResetCreditInput,
   ) => Effect.Effect<ProviderConsumeResetCreditResult, UsageRequestError>;
@@ -110,6 +113,8 @@ export interface UsageApi {
 }
 
 const SUMMARY_KEEP_MS = 60_000;
+// apps/web's refreshUsageLimits: an automatic refresh waits this long after the last one.
+const LIMITS_REFRESH_MS = 5 * 60_000;
 
 /** What a kept answer is filed under: the whole request, the model filter included. */
 function summaryKey(request: UsageSummaryInput): string {
@@ -167,6 +172,8 @@ export const make = Effect.fn("UsageApi.make")(function* () {
   const kept = yield* Ref.make(
     new Map<string, { readonly at: number; readonly summary: UsageSummary }>(),
   );
+  // Infinity while a refresh is in flight, so a second one waits for the next window.
+  const limitsRefreshAfter = yield* Ref.make(0);
 
   // The session's config subscription already holds it, as apps/web reads it: no request.
   const readConfig = Stream.runHead(liveConfig).pipe(
@@ -243,19 +250,31 @@ export const make = Effect.fn("UsageApi.make")(function* () {
         Stream.map(limitSourceOf),
         Stream.mapError((cause) => new UsageRequestError({ operation: "readConfig", cause })),
       );
-      return refresh
-        ? Stream.unwrap(
-            client.pipe(
-              // apps/web asks for limits only; a full provider refresh re-probes every agent.
-              Effect.flatMap((c) => c[WS_METHODS.serverRefreshProviders]({ limitsOnly: true })),
-              Effect.mapError(
-                (cause) => new UsageRequestError({ operation: "refreshProviders", cause }),
-              ),
-              Effect.as(live),
+      if (!refresh) return live;
+      const refreshNow = Effect.gen(function* () {
+        yield* Ref.set(limitsRefreshAfter, Number.POSITIVE_INFINITY);
+        yield* client.pipe(
+          // apps/web asks for limits only; a full provider refresh re-probes every agent.
+          Effect.flatMap((c) => c[WS_METHODS.serverRefreshProviders]({ limitsOnly: true })),
+          Effect.mapError((cause) => new UsageRequestError({ operation: "refreshProviders", cause })),
+          Effect.ensuring(
+            Effect.flatMap(Clock.currentTimeMillis, (now) =>
+              Ref.set(limitsRefreshAfter, now + LIMITS_REFRESH_MS),
             ),
-          )
-        : live;
+          ),
+        );
+      });
+      return Stream.unwrap(
+        Effect.gen(function* () {
+          const now = yield* Clock.currentTimeMillis;
+          if (now >= (yield* Ref.get(limitsRefreshAfter))) yield* refreshNow;
+          return live;
+        }),
+      );
     },
+    allowLimitsRefresh: Ref.update(limitsRefreshAfter, (after) =>
+      after === Number.POSITIVE_INFINITY ? after : 0,
+    ),
     consumeResetCredit: Effect.fn("UsageApi.consumeResetCredit")(function* (
       input: ProviderConsumeResetCreditInput,
     ) {

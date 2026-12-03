@@ -254,14 +254,35 @@ class RefreshUsageSummaries extends Command.Service<RefreshUsageSummaries>()(
   static readonly layer = this.toLayer(Effect.succeed(() => Effect.succeed(Component.noop)));
 }
 
-/** Asks each environment's providers for their limits again, once the tab already does. */
+/**
+ * Asks each environment's providers for their limits again, once the tab already does: past the
+ * 5-minute wait an automatic refresh keeps, as apps/web's Refresh.
+ */
 class RefreshUsageLimits extends Command.Service<RefreshUsageLimits>()("usage/RefreshUsageLimits", {
   args: { environmentIds: Schema.Array(EnvironmentId) },
   success: Component.Noop,
   invalidates: ({ environmentIds }) =>
     environmentIds.map((environmentId) => LiveUsageLimits.entry({ environmentId, refresh: true })),
 }) {
-  static readonly layer = this.toLayer(Effect.succeed(() => Effect.succeed(Component.noop)));
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const services = yield* EnvironmentServices.EnvironmentServices;
+      const primary = yield* WorkflowsApi.WorkflowsApi;
+      return ({ environmentIds }) =>
+        Effect.forEach(
+          environmentIds,
+          (environmentId) =>
+            EnvironmentServices.inEnvironment(environmentId)(
+              Effect.flatMap(WorkflowsApi.WorkflowsApi, (api) => api.usage.allowLimitsRefresh),
+            ).pipe(Effect.ignore),
+          { discard: true },
+        ).pipe(
+          Effect.provideService(EnvironmentServices.EnvironmentServices, services),
+          Effect.provideService(WorkflowsApi.WorkflowsApi, primary),
+          Effect.as(Component.noop),
+        );
+    }),
+  );
 }
 
 interface Answer {
@@ -660,9 +681,9 @@ const UsageViewBase = Html.component({
       RequestedCloseModelDialog: ($) => $.evolve({ selectedModel: null }),
       PressedRefresh: ($) =>
         $.model.metric === "limits"
-          ? $.model.limitsRefreshed
-            ? $.run(RefreshUsageLimits.make({ environmentIds: selectedKeys($.props) }))
-            : $.evolve({ limitsRefreshed: true })
+          ? $.evolve({ limitsRefreshed: true }).run(
+              RefreshUsageLimits.make({ environmentIds: selectedKeys($.props) }),
+            )
           : $.model.refreshed
             ? $.run(
                 RefreshUsageSummaries.make({

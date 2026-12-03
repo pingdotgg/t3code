@@ -165,6 +165,7 @@ export const makeMemory = Effect.fn("UsageApi.makeMemory")(function* (
         untilDay: input.untilDay,
         accessRequests,
       }),
+    allowLimitsRefresh: Effect.void,
     limitSource: () =>
       Stream.fromEffect(
         Effect.map(Ref.get(credits), (left) => ({
