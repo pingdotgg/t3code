@@ -8,6 +8,7 @@ import {
   EnvironmentMachineKind,
   ProjectId,
   ProjectIgnoredFile,
+  type ProjectCloneSnapshot,
   ScopedProjectRef,
   type ServerConfig,
   WS_METHODS,
@@ -89,6 +90,11 @@ export const AddProjectToMachineProps = Schema.Struct({
   targets: Schema.Array(AddProjectTarget),
   /** The machine picked in the composer's submenu; null lets the dialog offer every target. */
   initialTargetId: Schema.NullOr(EnvironmentId),
+  /**
+   * apps/web's `onReady`: the caller uses the project as soon as it exists there, so the dialog
+   * stays open until the clone finishes and its files are copied, then emits `Ready`.
+   */
+  waitUntilReady: Schema.optional(Schema.Boolean),
 });
 export type AddProjectToMachineProps = typeof AddProjectToMachineProps.Type;
 
@@ -102,6 +108,8 @@ export const AddProjectToMachineEvents = UiSchema.TaggedEnum({
     subdirectory: Schema.String,
     reads: Schema.Array(CopiedFileRead),
   },
+  /** With `waitUntilReady`: the clone finished and its files are in place. */
+  Ready: { project: ScopedProjectRef },
 });
 export type AddProjectToMachineEvents = typeof AddProjectToMachineEvents.Type;
 
@@ -124,6 +132,7 @@ export const AddProjectToMachineMessage = UiSchema.TaggedEnum({
     reads: Schema.Array(CopiedFileRead),
   },
   FailedStartClone: { message: Schema.String },
+  SucceededCloneReady: { projectId: ProjectId },
   RequestedClose: {},
 });
 export type AddProjectToMachineMessage = typeof AddProjectToMachineMessage.Type;
@@ -158,6 +167,10 @@ export class StartCloneToMachine extends Command.Service<StartCloneToMachine>()(
       remoteUrl: Schema.String,
       destinationPath: Schema.String,
       files: Schema.Array(Schema.String),
+      /** Where the project sits below its repository root, for the copied files' paths. */
+      subdirectory: Schema.optional(Schema.String),
+      /** Wait for the clone and the copies, failing when either fails (apps/web's waitUntilReady). */
+      waitUntilReady: Schema.optional(Schema.Boolean),
     },
     success: AddProjectToMachineMessage,
   },
@@ -193,7 +206,7 @@ export class StartCloneToMachine extends Command.Service<StartCloneToMachine>()(
             { concurrency: "unbounded" },
           );
           const createdAt = DateTime.formatIso(yield* DateTime.now);
-          return yield* route
+          const started = yield* route
             .effect(
               input.targetEnvironmentId,
               Effect.flatMap(T3Rpc.T3Rpc, (rpc) => rpc.client).pipe(
@@ -208,22 +221,87 @@ export class StartCloneToMachine extends Command.Service<StartCloneToMachine>()(
                 ),
               ),
             )
-            .pipe(
-              Effect.match({
-                onSuccess: (started) =>
-                  AddProjectToMachineMessage.SucceededStartClone({
-                    projectId: started.projectId,
-                    cwd: started.cwd,
-                    reads,
-                  }),
-                onFailure: (cause) =>
-                  AddProjectToMachineMessage.FailedStartClone({ message: failureReason(cause) }),
-              }),
-            );
+            .pipe(Effect.result);
+          if (started._tag === "Failure") {
+            return AddProjectToMachineMessage.FailedStartClone({
+              message: failureReason(started.failure),
+            });
+          }
+          const { projectId, cwd } = started.success;
+          if (input.waitUntilReady !== true) {
+            return AddProjectToMachineMessage.SucceededStartClone({ projectId, cwd, reads });
+          }
+          const failure = yield* route.effect(
+            input.targetEnvironmentId,
+            finishClone({ projectId, cwd, subdirectory: input.subdirectory ?? "", reads }),
+          );
+          return failure === null
+            ? AddProjectToMachineMessage.SucceededCloneReady({ projectId })
+            : AddProjectToMachineMessage.FailedStartClone({ message: failure });
         });
     }),
   );
 }
+
+/**
+ * apps/web's addProjectToMachine `finish` with waitUntilReady: waits on the target until the clone
+ * is done, then writes the copied files. Null when all went well, else what failed.
+ */
+const finishClone = Effect.fn("AddProjectToMachine.finishClone")(function* (input: {
+  readonly projectId: ProjectId;
+  readonly cwd: string;
+  readonly subdirectory: string;
+  readonly reads: ReadonlyArray<CopiedFileRead>;
+}) {
+  const rpc = yield* T3Rpc.T3Rpc;
+  const clone = yield* rpc
+    .follow((client) => client[WS_METHODS.subscribeProjectClones]({}))
+    .pipe(
+      Stream.scan(
+        () => ({ seen: false, settled: Option.none<ProjectCloneSnapshot | null>() }),
+        (state, clones) => {
+          const found = clones.find((entry) => entry.projectId === input.projectId);
+          const seen = state.seen || found !== undefined;
+          return {
+            seen,
+            settled:
+              found !== undefined && found.phase !== "running"
+                ? Option.some(found)
+                : found === undefined && seen
+                  ? Option.some(null)
+                  : Option.none(),
+          };
+        },
+      ),
+      Stream.map((state) => state.settled),
+      Stream.filter(Option.isSome),
+      Stream.runHead,
+      Effect.map((settled) => (Option.isSome(settled) ? settled.value.value : null)),
+      Effect.orElseSucceed(() => null),
+    );
+  if (clone?.phase !== "done") return clone?.error ?? msg("Could not start the clone.");
+  const files = yield* FilesApi;
+  const failed = yield* Effect.forEach(input.reads, (read) =>
+    read.contents === null
+      ? Effect.succeed([`${read.relativePath}: ${read.error ?? ""}`])
+      : files
+          .writeFile({
+            cwd: input.cwd,
+            relativePath: input.subdirectory
+              ? `${input.subdirectory}/${read.relativePath}`
+              : read.relativePath,
+            contents: read.contents,
+          })
+          .pipe(
+            Effect.as([]),
+            Effect.catch((error) =>
+              Effect.succeed([`${read.relativePath}: ${failureReason(error.cause)}`]),
+            ),
+          ),
+  );
+  const failures = failed.flat();
+  return failures.length === 0 ? null : failures.join("\n");
+});
 
 /**
  * A project can be rooted below its repository's top folder. The clone lands at the top, so
@@ -387,8 +465,27 @@ export const AddProjectToMachineDialog = Html.component({
           remoteUrl: remoteUrlOf($.model, sourceUrlOf(project)),
           destinationPath,
           files: selectedFilesOf($.model, $.queries).map((file) => file.path),
+          ...($.props.waitUntilReady === true
+            ? {
+                waitUntilReady: true,
+                subdirectory: projectSubdirectory(
+                  project.repositoryIdentity?.rootPath,
+                  project.workspaceRoot,
+                ),
+              }
+            : {}),
         }),
       );
+    },
+    SucceededCloneReady: ($, { projectId }) => {
+      const target = targetOf($.model, $.props);
+      return target === null
+        ? $.emit(AddProjectToMachineEvents.Closed())
+        : $.emit(
+            AddProjectToMachineEvents.Ready({
+              project: { environmentId: target.environmentId, projectId },
+            }),
+          );
     },
     SucceededStartClone: ($, { projectId, cwd, reads }) => {
       const target = targetOf($.model, $.props);

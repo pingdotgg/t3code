@@ -52,6 +52,8 @@ const isClone = Schema.is(
   }),
 );
 
+const waitsUntilReady = Schema.is(Schema.Struct({ waitUntilReady: Schema.Literal(true) }));
+
 describe("AddProjectToMachineDialog", () => {
   it.effect("clones into the target's folder, bringing the env files by default", () =>
     Effect.gen(function* () {
@@ -115,5 +117,28 @@ describe("AddProjectToMachineDialog", () => {
       );
       assert.strictEqual(s.model.error, "Destination is not empty");
     }),
+  );
+
+  it.effect(
+    "waitUntilReady waits for the clone and hands back the project (apps/web onReady)",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* Story.make(AddProjectToMachineDialog, { ...props, waitUntilReady: true });
+        s.shared(I18n, { locale: "en" })
+          .loaded("sourceConfig", ServerConfigFixtures.serverConfig())
+          .loaded("targetConfig", ServerConfigFixtures.serverConfig())
+          .send(AddProjectToMachineMessage.Submitted())
+          .expectExact(StartCloneToMachine);
+        const args = s.pending[0]?.command.args;
+        assert.isTrue(waitsUntilReady(args));
+        s.resolve(
+          StartCloneToMachine,
+          AddProjectToMachineMessage.SucceededCloneReady({ projectId: ProjectId.make("cloned") }),
+        ).emitted(
+          AddProjectToMachineEvents.Ready({
+            project: { environmentId: buildBox, projectId: ProjectId.make("cloned") },
+          }),
+        );
+      }),
   );
 });

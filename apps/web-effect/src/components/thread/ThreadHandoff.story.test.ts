@@ -1,12 +1,23 @@
-import { EnvironmentId, ProjectId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+  RepositoryIdentity,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import { Story } from "effect/ui/testing";
+
+import * as ServerConfigFixtures from "../../services/ServerConfig.test-fixtures.ts";
 
 import {
   AcceptHandoffRequest,
   DeclineHandoffRequest,
   HandoffRequestCardMessage,
+  LinkAndAcceptHandoffRequest,
   HandoffRequestCardNoDeps,
   ThreadHandoffDialogEvents,
   ThreadHandoffDialogMessage,
@@ -59,6 +70,7 @@ describe("ThreadHandoffDialog", () => {
           ],
         },
       ])
+        .loaded("cloneAccess", [])
         .send(ThreadHandoffDialogMessage.PressedMove())
         .check((current) => assert.deepStrictEqual(current.emitted, []))
         .send(ThreadHandoffDialogMessage.PickedProject({ value: project }))
@@ -83,11 +95,16 @@ const cardProps = {
   canAnswer: true,
 };
 
+const emptyShell = { projects: [], threads: [] };
+const decodeRepositoryIdentity = Schema.decodeEffect(RepositoryIdentity);
+
 describe("HandoffRequestCard", () => {
   it.effect("Move answers the agent's request on the machine it suggested", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(HandoffRequestCardNoDeps, cardProps);
       s.loaded("options", [option(studio, "Studio"), option(laptop, "Laptop")])
+        .loaded("links", [])
+        .loaded("sourceShell", emptyShell)
         .send(HandoffRequestCardMessage.PressedMove())
         .expectExact(
           AcceptHandoffRequest.make({
@@ -108,9 +125,105 @@ describe("HandoffRequestCard", () => {
     Effect.gen(function* () {
       const s = yield* Story.make(HandoffRequestCardNoDeps, cardProps);
       s.loaded("options", [option(laptop, "Laptop")])
+        .loaded("links", [])
+        .loaded("sourceShell", emptyShell)
         .send(HandoffRequestCardMessage.PressedDecline())
         .expectExact(DeclineHandoffRequest.make({ threadId, turnItemId: itemId }))
         .resolve(DeclineHandoffRequest, HandoffRequestCardMessage.SucceededAnswer());
+    }),
+  );
+
+  it.effect("a machine that isn't linked yet links first, then moves (Link and move)", () =>
+    Effect.gen(function* () {
+      const project = ProjectId.make("project-app");
+      const s = yield* Story.make(HandoffRequestCardNoDeps, {
+        ...cardProps,
+        suggestedProjectId: project,
+      });
+      const machine = { environmentId: laptop, label: "Laptop", urls: ["https://laptop.ts.net"] };
+      s.loaded("options", [option(studio, "Studio")])
+        .loaded("links", [machine])
+        .loaded("sourceShell", emptyShell)
+        .send(HandoffRequestCardMessage.ChangedAccess({ access: "full-access" }))
+        .send(HandoffRequestCardMessage.PressedMove())
+        .expectExact(
+          LinkAndAcceptHandoffRequest.make({
+            thread: { environmentId: here, threadId },
+            environmentId: laptop,
+            projectId: project,
+            turnItemId: itemId,
+            machine,
+            access: "full-access",
+          }),
+        )
+        .resolve(LinkAndAcceptHandoffRequest, HandoffRequestCardMessage.SucceededAnswer());
+    }),
+  );
+
+  it.effect("a machine without the project clones it there, then moves into the clone", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(HandoffRequestCardNoDeps, {
+        ...cardProps,
+        suggestedEnvironmentId: studio,
+      });
+      const source = {
+        id: ProjectId.make("project-app"),
+        environmentId: here,
+        title: "app",
+        workspaceRoot: "/src/app",
+        defaultProvider: null,
+        defaultModel: null,
+        repositoryIdentity: yield* decodeRepositoryIdentity({
+          canonicalKey: "github.com/t3tools/app",
+          locator: {
+            source: "git-remote",
+            remoteName: "origin",
+            remoteUrl: "git@github.com:t3tools/app.git",
+          },
+        }),
+      };
+      const thread = {
+        id: threadId,
+        environmentId: here,
+        projectId: source.id,
+        title: "Thread",
+        status: "idle",
+        provider: ProviderInstanceId.make("codex"),
+        model: "gpt-5",
+        interactionMode: "default",
+        runtimeMode: "full-access",
+        branch: null,
+        updatedAt: "2026-12-01T00:00:00.000Z",
+        latestMessagePreview: null,
+        hasPendingApproval: false,
+        lastError: null,
+      };
+      const cloned = ProjectId.make("project-app-studio");
+      s.loaded("options", [
+        {
+          ...option(studio, "Studio", "This project is not on Studio"),
+          projectSelectionRequired: true,
+        },
+      ])
+        .loaded("links", [])
+        .loaded("sourceShell", { projects: [source], threads: [thread] })
+        .loaded("targetShell", emptyShell)
+        .loaded("cloneAccess", [studio])
+        .loaded("targetConfig", ServerConfigFixtures.serverConfig())
+        .send(HandoffRequestCardMessage.PressedMove())
+        .check((current) => assert.isTrue(current.model.cloning))
+        .loaded("sourceConfig", ServerConfigFixtures.serverConfig())
+        .send(HandoffRequestCardMessage.ClonedProject({ projectId: cloned }))
+        .expectExact(
+          AcceptHandoffRequest.make({
+            thread: { environmentId: here, threadId },
+            environmentId: studio,
+            projectId: cloned,
+            turnItemId: itemId,
+          }),
+        )
+        .resolve(AcceptHandoffRequest, HandoffRequestCardMessage.SucceededAnswer());
+      assert.isFalse(s.model.cloning);
     }),
   );
 });
