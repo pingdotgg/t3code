@@ -389,7 +389,7 @@ const HTML_TAG_SCAN = new RegExp(
   "gm",
 );
 
-// Masks whole tags, attribute links included, keeping offsets and line breaks.
+// Masks whole tags with a non-whitespace, non-URL-boundary placeholder, keeping offsets and line breaks.
 function maskHtmlTags(markdown: string) {
   if (!/<[A-Za-z][A-Za-z0-9-]*\s/.test(markdown)) return markdown;
   const pattern = new RegExp(HTML_TAG_SCAN);
@@ -406,7 +406,7 @@ function maskHtmlTags(markdown: string) {
       const spanEnd = findCodeSpanEnd(markdown, match.index, ticks.length, lines, lineIndex);
       if (spanEnd !== -1) pattern.lastIndex = spanEnd;
     } else if (match[0].startsWith("<") && (match[0].includes("`") || hasThreadLinks(match[0]))) {
-      masked += markdown.slice(cursor, match.index) + match[0].replace(/[^\r\n]/g, "x");
+      masked += markdown.slice(cursor, match.index) + match[0].replace(/[^\r\n]/g, ";");
       cursor = pattern.lastIndex;
     }
   }

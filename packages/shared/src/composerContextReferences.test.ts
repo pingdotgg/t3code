@@ -708,6 +708,17 @@ describe("threadLinkContextReferences", () => {
     });
   });
 
+  it("still converts bare thread URLs immediately adjacent to a masked HTML tag", () => {
+    const url = "https://app.t3.codes/threads/env/id";
+    const tag = `<span title="${url}">`;
+    const chip = reference("env", "id", "Target");
+    const pasted = threadLinkContextReferences(`${url}${tag}${url}</span>`, [], () => "Target");
+    expect(pasted).toEqual({
+      text: `${chip}${tag}${chip}</span>`,
+      records: [threadContextRecord(thread("env", "id"), "Target")],
+    });
+  });
+
   it("makes a chip of a copied link, a v2 link, and a labeled link, titled here", () => {
     const pasted = threadLinkContextReferences(
       [
