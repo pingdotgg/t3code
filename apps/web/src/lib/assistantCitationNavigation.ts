@@ -32,6 +32,11 @@ function assistantCitationHash(citation: AssistantCitation) {
   return `${CITATION_HASH_PREFIX}${Base64Url.encode(formatAssistantCitationHref(citation))}`;
 }
 
+/** Whether an href carries a citation hash; selecting less re-renders readers on every navigation. */
+export function hrefHasAssistantCitation(href: string) {
+  return href.includes(`#${CITATION_HASH_PREFIX}`);
+}
+
 export function assistantCitationFromLocation(href: string) {
   const hashIndex = href.indexOf("#");
   if (hashIndex === -1) return null;

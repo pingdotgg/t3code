@@ -22,13 +22,11 @@ import type {
   SourceControlCloneProtocol,
   SourceControlProviderDiscoveryItem,
   SourceControlPublishRepositoryResult,
-  ReviewDiffPreviewSource,
   SourceControlRepositoryVisibility,
   VcsStatusResult,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
 import { memo, useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { useDeadlinePassed } from "../hooks/useDeadline";
 import { useNowSecond } from "../hooks/useNowSecond";
@@ -104,7 +102,7 @@ import {
 import { useQuietThreadProjection, useQuietThreadShell } from "~/state/entities";
 import { useProjectClone } from "~/state/projectClones";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
-import { useEnvironmentQuery, useEnvironmentQuerySelector } from "~/state/query";
+import { useEnvironmentQuery } from "~/state/query";
 import { useFilesystemReadAccess } from "~/state/filesystem";
 import { reviewEnvironment } from "~/state/review";
 import {
@@ -1002,14 +1000,6 @@ export const GitActionsControl = memo(function GitActionsControl(props: GitActio
   return <CheckoutGitActionsControl key={checkoutKey} {...props} />;
 });
 
-// Selected so the preview's refetch on every thread switch, which only flips `waiting`, renders nothing.
-function selectBranchRangePreview<E>(
-  result: AsyncResult.AsyncResult<{ readonly sources: ReadonlyArray<ReviewDiffPreviewSource> }, E>,
-): ReviewDiffPreviewSource | null {
-  const preview = AsyncResult.getOrElse(result, () => null);
-  return preview?.sources.find((source) => source.kind === "branch-range") ?? null;
-}
-
 function CheckoutGitActionsControl({
   target,
   threadRef: activeThreadRef,
@@ -1082,7 +1072,7 @@ function CheckoutGitActionsControl({
   // Same input and workspace revision as the Diff panel's branch query, so both read one
   // cached result, under the same status detail.
   const changesStatusRevision = branchChangesStatusRevision(gitStatusForActions) ?? null;
-  const branchRangePreview = useEnvironmentQuerySelector(
+  const changesPreview = useEnvironmentQuery(
     showChanges &&
       isRepo &&
       canReadFiles &&
@@ -1104,9 +1094,11 @@ function CheckoutGitActionsControl({
           { detail: changesStatusRevision },
         )
       : null,
-    selectBranchRangePreview,
   );
-  const resolvedChangesTotals = resolveChangesTotals(gitStatusForActions, branchRangePreview);
+  const resolvedChangesTotals = resolveChangesTotals(
+    gitStatusForActions,
+    changesPreview.data?.sources.find((source) => source.kind === "branch-range"),
+  );
   const changesTotals = resolvedChangesTotals ?? { insertions: 0, deletions: 0 };
   const changesBreakdown = resolvedChangesTotals?.breakdown ?? null;
   const changesBaseLabel = resolvedChangesTotals

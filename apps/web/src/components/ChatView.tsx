@@ -157,6 +157,7 @@ import { WorkspaceMutationIdContext } from "./chat/ChatMarkdownMedia";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
   assistantCitationFromLocation,
+  hrefHasAssistantCitation,
   useSideChatCitationReveal,
 } from "../lib/assistantCitationNavigation";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
@@ -722,11 +723,16 @@ export default function ChatView(props: ChatViewProps) {
   const clientSettingsHydrated = useClientSettingsHydrated();
   const timestampFormat = settings.timestampFormat;
   const navigate = useNavigate();
-  // Selects primitives: an object here is new on every router store update, which
-  // re-renders ChatView on unrelated navigation state changes.
-  const citationHref = useLocation({ select: (location) => location.href });
+  // Selects only a citation's href and key: the pending location of a thread switch would
+  // otherwise re-render this view with the thread it is leaving.
+  const citationHref = useLocation({
+    select: (location) => (hrefHasAssistantCitation(location.href) ? location.href : ""),
+  });
   const citationKey = useLocation({
-    select: (location) => location.state.assistantCitationActivation ?? location.state.__TSR_key,
+    select: (location) =>
+      hrefHasAssistantCitation(location.href)
+        ? (location.state.assistantCitationActivation ?? location.state.__TSR_key)
+        : undefined,
   });
   const citationLocation = { href: citationHref, key: citationKey };
   const locationCitation = assistantCitationFromLocation(citationLocation.href);
