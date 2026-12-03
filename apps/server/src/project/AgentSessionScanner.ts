@@ -73,6 +73,9 @@ class CodexStateReadError extends Schema.TaggedError<CodexStateReadError>()("Cod
 }
 const METADATA_READ_BYTES = 8 * 1024;
 const MAX_TRANSCRIPT_SCAN_BYTES = 1024 * 1024;
+// File-history snapshots before a Claude session's first message grow with each resume, so its
+// first cwd can sit past 1 MiB; a quarter of the source budget keeps room for other transcripts.
+const MAX_CLAUDE_TRANSCRIPT_SCAN_BYTES = 16 * 1024 * 1024;
 const MAX_CODEX_SESSION_INDEX_BYTES = 1024 * 1024;
 const MAX_CODEX_PROJECT_ROOT_ROWS = 100_000;
 
@@ -1371,10 +1374,12 @@ export const make = Effect.gen(function* () {
             const readLastRecord = () =>
               !recordStarted || !reserveRecord() ? null : finishRecord();
 
-            // Claude reads to its first message: file-history snapshots before it grow with each
-            // resume, so a long-lived session can put its first cwd past any fixed byte limit.
-            const maxBytes =
-              source === "claudeAgent" ? size : Math.min(MAX_TRANSCRIPT_SCAN_BYTES, size);
+            const maxBytes = Math.min(
+              source === "claudeAgent"
+                ? MAX_CLAUDE_TRANSCRIPT_SCAN_BYTES
+                : MAX_TRANSCRIPT_SCAN_BYTES,
+              size,
+            );
             while (bytesRead < maxBytes) {
               if (budget.bytesRemaining === 0 || budget.operationsRemaining === 0) {
                 budget.truncated = true;
