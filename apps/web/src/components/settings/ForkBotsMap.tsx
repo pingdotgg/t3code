@@ -12,7 +12,7 @@ import { cn } from "~/lib/utils";
 import { useForkBots } from "~/state/forkBots";
 import { environmentThreadShells } from "~/state/threads";
 import { buildThreadRouteParams } from "../../threadRoutes";
-import { BotAsksBadge, BotOwedCount, ForkBotIcon } from "../Sidebar.forkBots";
+import { BotAsksBadge, BotTodosBadge, ForkBotIcon } from "../Sidebar.forkBots";
 import { RelativeTimeLabel } from "../sidebar/SidebarThreadRow";
 import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
@@ -340,7 +340,7 @@ export function ForkBotsMap(props: { readonly environmentId: EnvironmentId | nul
                     </span>
                   </span>
                   <BotAsksBadge count={node.count} due={node.due} />
-                  <BotOwedCount count={node.owed} asks={node.count} due={node.due} />
+                  <BotTodosBadge count={node.owed} asks={node.count} due={node.due} />
                 </button>
               );
             })}

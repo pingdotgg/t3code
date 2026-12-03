@@ -209,7 +209,7 @@
   "3e707505cd7d6d4c": "Strömmande förhandsvisning av filer är inte tillgänglig i den här körmiljön.",
   "95ac1a1921fd831d": "Bot icon",
   "64a676562d4c4788": "Asks",
-  "0da905364846e5e6": "Owed",
+  "751493ddb261d70e": "To-dos",
   "92cfbde47f450292": "Status line",
   "afb67b894e12f1aa": "Next run",
   "3ee1ed582df66dd4": "Group",
@@ -7547,27 +7547,36 @@
   "bad214bc0e98fd75": "Show all bots",
   "a5fe158d1e9cb647": "Open the bots map",
   "f2c2d92538d121a6": "Misslyckades",
-  "ae2642a250fe4630": [
+  "834125b5ab2a8c26": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " ask, due soon"],
-        "other": [["count"], " asks, due soon"]
+        "one": [["count"], " decision waiting on you, due soon"],
+        "other": [["count"], " decisions waiting on you, one due soon"]
       }
     ]
   ],
-  "d6cf70809522e27c": [
+  "17ee7baed3d039a5": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " ask"],
-        "other": [["count"], " asks"]
+        "one": [["count"], " decision waiting on you"],
+        "other": [["count"], " decisions waiting on you"]
       }
     ]
   ],
-  "9dd0d65b2ca60e88": [["count"], " owed"],
+  "1218fc86846c40b8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " to-do only you can do, like a reply or a call"],
+        "other": [["count"], " to-dos only you can do, like replies or calls"]
+      }
+    ]
+  ],
   "4cb546c7fcd2ea84": [
     "Last run ",
     {
@@ -8248,6 +8257,8 @@
     "-versioner. Granska uppdateringsspåret i Inställningar för att slutföra bytet."
   ],
   "da7dbb06eb0521bc": "Uppdaterad",
+  "1d45e88138b4a837": "Uppdatering redo att laddas ned",
+  "f44a122983fb1952": "Uppdatering redo att installeras",
   "3ac5c5f3a546423a": [
     "Installera uppdateringen ",
     ["version"],
@@ -10916,6 +10927,7 @@
   "a3edb5a4f8bb2dce": "Stäng felet för röstinmatning",
   "991e292dfcee7568": ["Stäng (", ["shortcut"], ")"],
   "670c758e070f7814": "Kunde inte lista mikrofoner. Systemets standard fungerar fortfarande.",
+  "fa38abe377bfcea4": "Sparad mikrofon",
   "2d305326dda2e5da": "Systemstandard",
   "0dc5834118cf4447": "Konfigurera röstinmatning",
   "578735bb1c0efe74": "Röstinmatning är redo",
@@ -17321,7 +17333,6 @@
   "ad4c0dc7cb149010": "Starta om och stäng av",
   "6cf55bab5d92fa90": "Starta om och aktivera",
   "cf6dd5eb5d624b4b": "Mikrofoner, föredragen först",
-  "fa38abe377bfcea4": "Sparad mikrofon",
   "77ed3a8ee4c895f3": ["Flytta upp ", ["name"]],
   "efea9381e4240de0": ["Flytta ned ", ["name"]],
   "83cae9e2273bb008": ["Glöm ", ["name"]],
@@ -18535,6 +18546,7 @@
   "75824e151ce4baeb": "Promptens teckensnitt",
   "116978c1acb7c03c": "Kodens teckensnitt",
   "4cd47a014ad813a1": "Terminalens teckensnitt",
+  "00a02d9f361fedee": "Teckenutjämning",
   "0379c50b189c248a": "Webbläsarens visningsyta",
   "16e9aabb21d65288": "Webbläsarens zoom",
   "f8117eec5bb99dd1": "Webbläsarens utseende",
@@ -18611,6 +18623,7 @@
   "d5110e041bd41b25": "Snooze-alternativ",
   "ce4c1599719b5fd0": "Radbrytning",
   "50ae4184e50fc9f0": "Kontext i inmatningsfältet",
+  "5b0e2687bc15a535": "Sidofältets trådrader",
   "7ab7e47220db2448": "Standardläge för filer i diffar",
   "705185649eb930eb": "Blankstegsändringar i diffar",
   "462923364881e9ec": "Öppna panelerna för pull requests och ändringar proaktivt",
@@ -20192,7 +20205,6 @@
   "5d3d77350b09e739": "Teckenstorlek i terminalen",
   "c5523964c6410c74": "Använd tunnare utjämning av text i gråskala i stället för macOS-standarden.",
   "72459557623bb3a4": "Återställ typsnittsutjämning till standard",
-  "00a02d9f361fedee": "Teckenutjämning",
   "59fc7da969abeb76": "Bryt långa rader i kodblock, diffar och förhandsvisningar av filer som standard.",
   "2f235e2cee4e0fa0": "Återställ radbrytning till standard",
   "dd67785d7253cec3": "Bryt rader i kod, diffar och förhandsvisningar av filer som standard",
@@ -20594,7 +20606,6 @@
   "a85e5014889a9732": "bred full bredd kolumn layout meddelanden inmatningsfält skärm",
   "43641551d79f7e37": "bred full bredd inbäddad sida rendera diagram instrumentpanel artefakt centrerad",
   "817c75fd131771b6": "anpassa visa dölj panel kort miljö redigerare skript gren pull request git ändringar servrar automatiseringar härkomst användning gränser 5 timmar vecka kvot token kontextfönster",
-  "5b0e2687bc15a535": "Sidofältets trådrader",
   "b5c67211f1634ede": "anpassa layout sidofält tråd rad kort gren worktree miljö dator projekt pull request ärenden terminaler agenter dölj flytta",
   "a9c3ac6e1ee4a822": "resonemang ansträngning tänkande staplar diagram ord etikett nivå inmatningsfält",
   "d588ba32a73e7116": "latex tex katex ekvationer formler markdown",
@@ -21151,6 +21162,18 @@
     ]
   ],
   "14eb31f3eb6dda11": "Uppdatera",
+  "c8bac68c57d8335f": [
+    "Servrar till",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
   "3d9a2f6b9c114039": "Leverantörer",
   "f4baf8deafbb227d": "Överhoppad",
   "f938bb483eb3d189": "startar om sist",
@@ -21760,8 +21783,8 @@
   "4d5b104acfa26dae": "Öppna som en hel tråd",
   "e9fa2a9e07bc739a": "Öppna på en egen sida",
   "8d190462c2dd9550": "Stäng panelen",
-  "c39d3d15fe08b066": "Körningen listar det inte längre.",
   "cfb5a6c51e948b3f": "Länken säger inte vilken körning det kommer från.",
+  "c39d3d15fe08b066": "Körningen listar det inte längre.",
   "115c69de3202f664": "Öppna",
   "a7cada74ffde72c4": [
     [
@@ -22067,6 +22090,7 @@
   "0e8e6c1fcc13f183": "Bilden kunde inte ritas.",
   "b8699141a765d996": "Dold bild",
   "cc8f5047ecbc7757": "Arbetsboken har inga synliga blad.",
+  "e89641b1ab544173": "Bladet kunde inte öppnas.",
   "8884cc0b9558c120": [
     [
       "count",
@@ -22077,7 +22101,6 @@
       }
     ]
   ],
-  "e89641b1ab544173": "Bladet kunde inte öppnas.",
   "b59e148b58063f63": "Cellerna kunde inte ritas. Försök rulla till ett annat område.",
   "47c6aaf52712cbf0": "Cellerna kunde inte ritas.",
   "949398bd7daa657e": "Ändrar storlek på förhandsvisningen...",
@@ -22210,19 +22233,5 @@
   "8a7fde7c3ead39fc": "Granskningsguiden är klar",
   "6d7f7e9d1c304fbf": "Granskningsguiden misslyckades",
   "3c0251c48f1b09b1": "Öppna guiden",
-  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide",
-  "1d45e88138b4a837": "Uppdatering redo att laddas ned",
-  "f44a122983fb1952": "Uppdatering redo att installeras",
-  "c8bac68c57d8335f": [
-    "Servrar till",
-    " ",
-    {
-      "t": "span",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    }
-  ]
+  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide"
 }

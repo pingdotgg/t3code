@@ -213,7 +213,7 @@
   "3e707505cd7d6d4c": "Les aperçus de fichiers en streaming ne sont pas disponibles dans cet environnement d’exécution.",
   "95ac1a1921fd831d": "Bot icon",
   "64a676562d4c4788": "Asks",
-  "0da905364846e5e6": "Owed",
+  "751493ddb261d70e": "To-dos",
   "92cfbde47f450292": "Status line",
   "afb67b894e12f1aa": "Next run",
   "3ee1ed582df66dd4": "Group",
@@ -7656,27 +7656,36 @@
   "bad214bc0e98fd75": "Show all bots",
   "a5fe158d1e9cb647": "Open the bots map",
   "f2c2d92538d121a6": "Échec",
-  "ae2642a250fe4630": [
+  "834125b5ab2a8c26": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " ask, due soon"],
-        "other": [["count"], " asks, due soon"]
+        "one": [["count"], " decision waiting on you, due soon"],
+        "other": [["count"], " decisions waiting on you, one due soon"]
       }
     ]
   ],
-  "d6cf70809522e27c": [
+  "17ee7baed3d039a5": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " ask"],
-        "other": [["count"], " asks"]
+        "one": [["count"], " decision waiting on you"],
+        "other": [["count"], " decisions waiting on you"]
       }
     ]
   ],
-  "9dd0d65b2ca60e88": [["count"], " owed"],
+  "1218fc86846c40b8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " to-do only you can do, like a reply or a call"],
+        "other": [["count"], " to-dos only you can do, like replies or calls"]
+      }
+    ]
+  ],
   "4cb546c7fcd2ea84": [
     "Last run ",
     {
@@ -8349,6 +8358,8 @@
     ". Vérifiez le canal de mise à jour dans les Réglages pour terminer le changement."
   ],
   "da7dbb06eb0521bc": "À jour",
+  "1d45e88138b4a837": "Mise à jour prête à être téléchargée",
+  "f44a122983fb1952": "Mise à jour prête à être installée",
   "3ac5c5f3a546423a": [
     "Installer la mise à jour ",
     ["version"],
@@ -11028,6 +11039,7 @@
   "a3edb5a4f8bb2dce": "Ignorer l’erreur de saisie vocale",
   "991e292dfcee7568": ["Ignorer (", ["shortcut"], ")"],
   "670c758e070f7814": "Impossible de lister les micros. Le micro par défaut du système fonctionne toujours.",
+  "fa38abe377bfcea4": "Microphone enregistré",
   "2d305326dda2e5da": "Par défaut du système",
   "0dc5834118cf4447": "Configurer la saisie vocale",
   "578735bb1c0efe74": "La saisie vocale est prête",
@@ -17492,7 +17504,6 @@
   "ad4c0dc7cb149010": "Redémarrer et désactiver",
   "6cf55bab5d92fa90": "Redémarrer et activer",
   "cf6dd5eb5d624b4b": "Microphones, par ordre de préférence",
-  "fa38abe377bfcea4": "Microphone enregistré",
   "77ed3a8ee4c895f3": ["Monter ", ["name"]],
   "efea9381e4240de0": ["Descendre ", ["name"]],
   "83cae9e2273bb008": ["Oublier ", ["name"]],
@@ -18725,6 +18736,7 @@
   "75824e151ce4baeb": "Police du prompt",
   "116978c1acb7c03c": "Police du code",
   "4cd47a014ad813a1": "Police du terminal",
+  "00a02d9f361fedee": "Lissage des polices",
   "0379c50b189c248a": "Fenêtre d’affichage du navigateur",
   "16e9aabb21d65288": "Zoom du navigateur",
   "f8117eec5bb99dd1": "Apparence du navigateur",
@@ -18801,6 +18813,7 @@
   "d5110e041bd41b25": "Options de report",
   "ce4c1599719b5fd0": "Retour à la ligne",
   "50ae4184e50fc9f0": "Contexte de la zone de saisie",
+  "5b0e2687bc15a535": "Lignes de fil de la barre latérale",
   "7ab7e47220db2448": "État par défaut des fichiers du diff",
   "705185649eb930eb": "Modifications d’espaces dans le diff",
   "462923364881e9ec": "Ouvrir proactivement les panneaux des pull requests et des modifications",
@@ -20391,7 +20404,6 @@
   "5d3d77350b09e739": "Taille de police du terminal",
   "c5523964c6410c74": "Utilise un lissage du texte en niveaux de gris plus fin au lieu de celui de macOS par défaut.",
   "72459557623bb3a4": "Réinitialiser le lissage des polices à la valeur par défaut",
-  "00a02d9f361fedee": "Lissage des polices",
   "59fc7da969abeb76": "Renvoie à la ligne les lignes longues dans les blocs de code, les diffs et les aperçus de fichiers par défaut.",
   "2f235e2cee4e0fa0": "Réinitialiser le retour à la ligne à la valeur par défaut",
   "dd67785d7253cec3": "Renvoyer à la ligne le code, les diffs et les aperçus de fichiers par défaut",
@@ -20804,7 +20816,6 @@
   "a85e5014889a9732": "large pleine largeur colonne mise en page messages zone de saisie écran",
   "43641551d79f7e37": "large pleine largeur intégré page rendu graphique tableau de bord artefact centré",
   "817c75fd131771b6": "personnaliser afficher masquer panneau carte environnement éditeur scripts branche pull request modifications git serveurs automatisations lignée utilisation limites 5 heures hebdomadaire quota jetons fenêtre de contexte",
-  "5b0e2687bc15a535": "Lignes de fil de la barre latérale",
   "b5c67211f1634ede": "personnaliser disposition barre latérale fil ligne carte branche worktree environnement machine projet pull request tickets terminaux agents masquer déplacer",
   "a9c3ac6e1ee4a822": "effort de raisonnement réflexion barres graphique mot libellé niveau zone de saisie",
   "d588ba32a73e7116": "latex tex katex équations formules markdown",
@@ -21366,6 +21377,18 @@
     ]
   ],
   "14eb31f3eb6dda11": "Mettre à jour",
+  "c8bac68c57d8335f": [
+    "Serveurs vers",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
   "3d9a2f6b9c114039": "Fournisseurs",
   "f4baf8deafbb227d": "Ignorés",
   "f938bb483eb3d189": "redémarre en dernier",
@@ -22004,8 +22027,8 @@
   "4d5b104acfa26dae": "Ouvrir comme fil complet",
   "e9fa2a9e07bc739a": "Ouvrir sur sa propre page",
   "8d190462c2dd9550": "Fermer le panneau",
-  "c39d3d15fe08b066": "Cette exécution ne le mentionne plus.",
   "cfb5a6c51e948b3f": "Ce lien n’indique pas de quelle exécution cela provient.",
+  "c39d3d15fe08b066": "Cette exécution ne le mentionne plus.",
   "115c69de3202f664": "Ouvrir",
   "a7cada74ffde72c4": [
     [
@@ -22311,6 +22334,7 @@
   "0e8e6c1fcc13f183": "Cette diapositive n’a pas pu être affichée.",
   "b8699141a765d996": "Diapositive masquée",
   "cc8f5047ecbc7757": "Ce classeur n’a aucune feuille visible.",
+  "e89641b1ab544173": "Cette feuille n’a pas pu être ouverte.",
   "8884cc0b9558c120": [
     [
       "count",
@@ -22321,7 +22345,6 @@
       }
     ]
   ],
-  "e89641b1ab544173": "Cette feuille n’a pas pu être ouverte.",
   "b59e148b58063f63": "Ces cellules n’ont pas pu être affichées. Essayez de faire défiler vers une autre zone.",
   "47c6aaf52712cbf0": "Ces cellules n’ont pas pu être affichées.",
   "949398bd7daa657e": "Redimensionnement de l’aperçu...",
@@ -22455,19 +22478,5 @@
   "8a7fde7c3ead39fc": "Guide de revue prêt",
   "6d7f7e9d1c304fbf": "Échec du guide de revue",
   "3c0251c48f1b09b1": "Ouvrir le guide",
-  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",
-  "1d45e88138b4a837": "Mise à jour prête à être téléchargée",
-  "f44a122983fb1952": "Mise à jour prête à être installée",
-  "c8bac68c57d8335f": [
-    "Serveurs vers",
-    " ",
-    {
-      "t": "span",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    }
-  ]
+  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue"
 }

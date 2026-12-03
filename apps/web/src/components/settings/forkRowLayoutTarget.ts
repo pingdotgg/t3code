@@ -2,7 +2,7 @@ import {
   BotIcon,
   CalendarClockIcon,
   CircleDotIcon,
-  HandIcon,
+  ListTodoIcon,
   FolderTreeIcon,
   MessageSquareTextIcon,
   RadioTowerIcon,
@@ -34,7 +34,7 @@ export const ForkRowLayoutTargetContext = createContext<ForkRowLayoutTarget | nu
 export const FORK_BOT_ITEM_ICONS: Record<ForkBotRowItemId, typeof BotIcon> = {
   botIcon: BotIcon,
   botAsks: CircleDotIcon,
-  botOwed: HandIcon,
+  botOwed: ListTodoIcon,
   botStatus: MessageSquareTextIcon,
   botNextRun: CalendarClockIcon,
   botGroup: FolderTreeIcon,

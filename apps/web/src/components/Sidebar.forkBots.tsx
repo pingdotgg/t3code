@@ -11,10 +11,11 @@ import {
   EyeIcon,
   EyeOffIcon,
   HistoryIcon,
+  ListTodoIcon,
   NetworkIcon,
 } from "lucide-react";
 import { Link } from "@tanstack/react-router";
-import { createElement, lazy, Suspense, useState } from "react";
+import { createElement, lazy, type ReactNode, Suspense, useState } from "react";
 
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { useClientSettings } from "../hooks/useSettings";
@@ -307,60 +308,93 @@ function BotFailedStatus() {
   );
 }
 
-/** How many questions the bot has for the user; tinted when one is due within 48 hours. */
-export function BotAsksBadge(props: { readonly count: number; readonly due: boolean }) {
-  const gt = useGT();
-  if (props.count === 0) return null;
+/** A count on a bot's row, explained on hover; tinted when something is due within 48 hours. */
+function BotCountPill(props: {
+  readonly label: string;
+  readonly due: boolean;
+  readonly outlined?: boolean;
+  readonly icon?: ReactNode;
+  readonly children: ReactNode;
+}) {
   return (
-    <span
-      role="img"
-      aria-label={
-        props.due
-          ? gt`${plural(
-              { count: props.count },
-              {
-                one: part`${{ count: props.count }} ask, due soon`,
-                other: part`${{ count: props.count }} asks, due soon`,
-              },
-            )}`
-          : gt`${plural(
-              { count: props.count },
-              {
-                one: part`${{ count: props.count }} ask`,
-                other: part`${{ count: props.count }} asks`,
-              },
-            )}`
-      }
-      className={cn(
-        "inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1.5 text-2xs font-semibold tabular-nums",
-        props.due
-          ? "bg-warning/20 text-warning-foreground"
-          : "bg-secondary text-secondary-foreground",
-      )}
-    >
-      {props.count}
-    </span>
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span
+            role="img"
+            aria-label={props.label}
+            className={cn(
+              "inline-flex h-4 min-w-4 shrink-0 items-center justify-center gap-0.5 rounded-full px-1.5 text-2xs font-semibold tabular-nums",
+              props.outlined
+                ? props.due
+                  ? "border border-warning/50 text-warning-foreground"
+                  : "border border-border text-muted-foreground"
+                : props.due
+                  ? "bg-warning/20 text-warning-foreground"
+                  : "bg-secondary text-secondary-foreground",
+            )}
+          />
+        }
+      >
+        {props.icon}
+        {props.children}
+      </TooltipTrigger>
+      <TooltipPopup side="top">{props.label}</TooltipPopup>
+    </Tooltip>
   );
 }
 
-/** What the bot says is the user's own to do: quieter than asks, and tinted only when it alone is due. */
-export function BotOwedCount(props: {
+/** Decisions only the user can make. */
+export function BotAsksBadge(props: { readonly count: number; readonly due: boolean }) {
+  const gt = useGT();
+  if (props.count === 0) return null;
+  const label = props.due
+    ? gt`${plural(
+        { count: props.count },
+        {
+          one: part`${{ count: props.count }} decision waiting on you, due soon`,
+          other: part`${{ count: props.count }} decisions waiting on you, one due soon`,
+        },
+      )}`
+    : gt`${plural(
+        { count: props.count },
+        {
+          one: part`${{ count: props.count }} decision waiting on you`,
+          other: part`${{ count: props.count }} decisions waiting on you`,
+        },
+      )}`;
+  return (
+    <BotCountPill label={label} due={props.due}>
+      {props.count}
+    </BotCountPill>
+  );
+}
+
+/** To-dos only the user can do, such as replies and calls: an outlined pill beside the asks. */
+export function BotTodosBadge(props: {
   readonly count: number;
   readonly asks: number;
   readonly due: boolean;
 }) {
   const gt = useGT();
   if (props.count === 0) return null;
+  const label = gt`${plural(
+    { count: props.count },
+    {
+      one: part`${{ count: props.count }} to-do only you can do, like a reply or a call`,
+      other: part`${{ count: props.count }} to-dos only you can do, like replies or calls`,
+    },
+  )}`;
   return (
-    <span
-      className={cn(
-        "shrink-0 text-2xs tabular-nums whitespace-nowrap",
-        props.due && props.asks === 0 ? "text-warning-foreground" : "text-muted-foreground",
-      )}
+    <BotCountPill
+      label={label}
+      // The asks pill already carries the tint when both are counted.
+      due={props.due && props.asks === 0}
+      outlined
+      icon={<ListTodoIcon aria-hidden className="size-2.5 shrink-0" />}
     >
-      {props.asks > 0 ? "· " : ""}
-      {gt({ context: "acts only the user can do, e.g. 5 owed" })`${{ count: props.count }} owed`}
-    </span>
+      {props.count}
+    </BotCountPill>
   );
 }
 
@@ -445,7 +479,7 @@ export function BotGroupHeader(props: {
         </span>
         <span className="min-w-0 truncate text-sm font-medium">{group.name}</span>
         {group.open ? null : <BotAsksBadge count={group.asks} due={group.due} />}
-        {group.open ? null : <BotOwedCount count={group.owed} asks={group.asks} due={group.due} />}
+        {group.open ? null : <BotTodosBadge count={group.owed} asks={group.asks} due={group.due} />}
         <span className="flex-1" />
         {group.open ? null : <BotGroupSignal group={group} />}
       </button>
@@ -512,9 +546,9 @@ export function sidebarBotRow(
         );
       case "botOwed":
         return collapsed ? (
-          <BotOwedCount count={group.owed} asks={group.asks} due={group.due} />
+          <BotTodosBadge count={group.owed} asks={group.asks} due={group.due} />
         ) : (
-          <BotOwedCount
+          <BotTodosBadge
             count={botRowOwed(state, thread)}
             asks={botRowAsks(state, thread)}
             due={botAsksDue(thread)}

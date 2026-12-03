@@ -7,7 +7,10 @@ import type { StoredSidebarRowLayout } from "./threadRowLayout.ts";
 export const FORK_BOT_ROW_ITEMS = [
   { id: "botIcon", label: msg("Bot icon") },
   { id: "botAsks", label: msg({ context: "how many questions a bot has for the user" })`Asks` },
-  { id: "botOwed", label: msg({ context: "how many acts only the user can do" })`Owed` },
+  {
+    id: "botOwed",
+    label: msg({ context: "acts only the user can do, like replies or calls" })`To-dos`,
+  },
   { id: "botStatus", label: msg({ context: "a bot's one-line note" })`Status line` },
   { id: "botNextRun", label: msg({ context: "when a bot's schedule runs next" })`Next run` },
   { id: "botGroup", label: msg({ context: "the group a bot belongs to" })`Group` },
