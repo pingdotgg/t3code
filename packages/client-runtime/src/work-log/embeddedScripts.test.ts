@@ -92,6 +92,14 @@ describe("embeddedScripts", () => {
   });
 
   it.each([
+    `fish -C 'echo init' -c 'echo hi'`,
+    `fish -d debug -D 3 -c 'echo hi'`,
+    `fish --profile-startup startup.log --debug-output=debug.log -ic 'echo hi'`,
+  ])("finds the fish inline script after value options: %s", (command) => {
+    expect(scriptsOf(command)).toEqual([["fish", "echo hi", "echo hi"]]);
+  });
+
+  it.each([
     [`bash -Ec 'echo hi'`, "shellscript", "echo hi"],
     [`bash -euo pipefail -c 'echo hi'`, "shellscript", "echo hi"],
     [`bash +x -c 'echo hi'`, "shellscript", "echo hi"],
@@ -130,6 +138,13 @@ describe("embeddedScripts", () => {
     [`node --experimental-loader ./loader.mjs -e 'console.log(1)'`, "javascript", "console.log(1)"],
     [`node --title 'build job' -e 'console.log(42)'`, "javascript", "console.log(42)"],
     [`node --inspect-port 9234 -e 'console.log(42)'`, "javascript", "console.log(42)"],
+    [
+      `node --disable-warning ExperimentalWarning -e 'console.log(42)'`,
+      "javascript",
+      "console.log(42)",
+    ],
+    [`node --unhandled-rejections strict -e 'console.log(42)'`, "javascript", "console.log(42)"],
+    [`node --redirect-warnings /dev/null -e 'console.log(42)'`, "javascript", "console.log(42)"],
     [`ruby -e 'puts 1'`, "ruby", "puts 1"],
     [`ruby -I lib -e 'puts 1'`, "ruby", "puts 1"],
     [`ruby -ne 'print if /foo/' input.txt`, "ruby", "print if /foo/"],
