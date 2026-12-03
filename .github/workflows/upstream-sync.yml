@@ -1,0 +1,239 @@
+name: Upstream sync
+
+# Once a day, upstream's main is merged into a branch of the fork's (fork/upstream-merge.sh) and a pull request is opened
+# for it. A clean merge lands by itself once its required checks pass (auto-merge, a merge commit); a conflict is committed
+# with its markers, or a merge whose fork checks failed is opened as it is: such a pull request lists why, for a person or
+# an agent, and never lands on its own. One sync pull request is open at a time.
+#
+# Two jobs, so that no job that runs the repository's code holds a key: "merge" merges and checks (fork/upstream-merge.sh)
+# with no token that can write; "publish" makes the same merge of the same two commits with git alone, pushes it and opens
+# its pull request with the sync App's token (vars.SYNC_APP_ID; the key is the upstream-sync environment's secret
+# SYNC_APP_PRIVATE_KEY, which only main may use, so no workflow of a sync branch, upstream's changes included, can read it).
+# Without the App the workflow is skipped. GITHUB_TOKEN can't push a merge that changes upstream's workflows, and its pull
+# request would start no checks.
+
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
+
+# bash -eo pipefail: a failed command anywhere in a pipe stops the step.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  merge:
+    name: Merge upstream
+    if: vars.SYNC_APP_ID != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      state: ${{ steps.merge.outputs.state }}
+      branch: ${{ steps.merge.outputs.branch }}
+      main: ${{ steps.merge.outputs.main }}
+      upstream: ${{ steps.merge.outputs.upstream }}
+      tree: ${{ steps.merge.outputs.tree }}
+    steps:
+      # main, whichever branch the run was started from.
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: main
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      # Node alone: the fork's tests need nothing installed.
+      - name: Setup Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: package.json
+
+      - name: Merge upstream's main
+        id: merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "invincible-upstream-sync"
+          git config user.email "upstream-sync@users.noreply.github.com"
+          # Upstream's main alone, its files fetched when read.
+          git remote add -t main upstream https://github.com/pingdotgg/t3code.git
+          git config remote.upstream.promisor true
+          git config remote.upstream.partialclonefilter blob:none
+          git fetch --no-tags upstream
+          new=$(git rev-parse --short=12 upstream/main)
+          if [ "$(git merge-base HEAD upstream/main)" = "$(git rev-parse upstream/main)" ]; then
+            echo "upstream/main ($new) is merged already"; exit 0
+          fi
+          # Only this repository's own branches into main count: a fork's pull request named alike doesn't hold the sync.
+          open=$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --base main --limit 1000 \
+            --json headRefName,isCrossRepository \
+            --jq '[.[] | select((.isCrossRepository | not) and (.headRefName | startswith("upstream-sync/")))][0].headRefName // ""')
+          if [ -n "$open" ]; then echo "$open is still open: one sync at a time"; exit 0; fi
+          branch="upstream-sync/$new" main=$(git rev-parse HEAD)
+          git switch -c "$branch"
+          set +e; fork/upstream-merge.sh > "$RUNNER_TEMP/merge.log" 2>&1; code=$?; set -e
+          cat "$RUNNER_TEMP/merge.log"
+          conflicts=$(git diff --name-only --diff-filter=U)
+          if [ -n "$conflicts" ]; then
+            git add -A
+            git commit --no-edit --no-verify -m "Merge upstream/main $new, with conflicts to resolve"
+            echo "state=conflict" >> "$GITHUB_OUTPUT"
+          elif [ "$code" != 0 ]; then
+            echo "state=failed" >> "$GITHUB_OUTPUT"
+          else
+            echo "state=clean" >> "$GITHUB_OUTPUT"
+          fi
+          # A merge or nothing: a run that stopped before merging (a fetch that failed) publishes nothing.
+          git rev-parse -q --verify HEAD^2 > /dev/null || { echo "no merge was made" >&2; exit 1; }
+          [ "$(git rev-parse HEAD^1)" = "$main" ] || { echo "the merge isn't on main's head" >&2; exit 1; }
+          {
+            echo "branch=upstream-sync/$(git rev-parse HEAD^2 | cut -c1-12)"
+            echo "main=$main"
+            echo "upstream=$(git rev-parse HEAD^2)"
+            echo "tree=$(git rev-parse 'HEAD^{tree}')"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Keep the merge's log
+        if: steps.merge.outputs.branch != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: upstream-sync
+          path: ${{ runner.temp }}/merge.log
+          retention-days: 7
+          if-no-files-found: error
+
+  publish:
+    name: Open the pull request
+    needs: merge
+    if: needs.merge.outputs.branch != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: {}
+    # The App's key lives here, and the environment takes main alone.
+    environment: upstream-sync
+    steps:
+      - name: Sync App token
+        id: app
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        with:
+          app-id: ${{ vars.SYNC_APP_ID }}
+          private-key: ${{ secrets.SYNC_APP_PRIVATE_KEY }}
+
+      - name: Fetch the merge's log
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: upstream-sync
+          path: ${{ runner.temp }}/sync
+
+      - name: Checkout main as the merge found it
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.merge.outputs.main }}
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      # Git and gh alone: nothing of the repository's runs here.
+      - name: Merge, push and open the pull request
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          STATE: ${{ needs.merge.outputs.state }}
+          UPSTREAM: ${{ needs.merge.outputs.upstream }}
+          MAIN: ${{ needs.merge.outputs.main }}
+          TREE: ${{ needs.merge.outputs.tree }}
+        run: |
+          git config user.name "invincible-upstream-sync"
+          git config user.email "upstream-sync@users.noreply.github.com"
+          git remote add -t main upstream https://github.com/pingdotgg/t3code.git
+          git config remote.upstream.promisor true
+          git config remote.upstream.partialclonefilter blob:none
+          git fetch -q --no-tags upstream
+          git fetch -q --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          # The merge job ran upstream's code (the fork's checks), so what it hands over is checked here: two commits of
+          # upstream's main and of main, a tree, a state; the branch is named here.
+          for sha in "$UPSTREAM" "$MAIN" "$TREE"; do [[ $sha =~ ^[0-9a-f]{40}$ ]] || { echo "not a commit id: $sha" >&2; exit 1; }; done
+          case "$STATE" in clean | conflict | failed) ;; *) echo "not a state: $STATE" >&2; exit 1 ;; esac
+          git merge-base --is-ancestor "$UPSTREAM" upstream/main || { echo "$UPSTREAM isn't upstream's" >&2; exit 1; }
+          git merge-base --is-ancestor "$MAIN" origin/main || { echo "$MAIN isn't main's" >&2; exit 1; }
+          BRANCH="upstream-sync/${UPSTREAM:0:12}"
+          # The merge job's upstream commit, under the name it merged (a conflict's markers carry it).
+          git update-ref refs/remotes/upstream/main "$UPSTREAM"
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          push() { git -c "http.extraheader=AUTHORIZATION: basic $auth" push -q "$@" "https://github.com/$GITHUB_REPOSITORY.git" "$BRANCH:refs/heads/$BRANCH"; }
+          # A run before may have pushed this branch and stopped before its pull request: the same merge is used as it is;
+          # this sync's own merge of the same upstream onto an older main is replaced, with a lease on it; anything else
+          # (a person's commit on it) stops the run.
+          # A lookup that fails stops the run; it never reads as "no branch".
+          found=$(git ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY.git" "refs/heads/$BRANCH") || {
+            code=$?; [ "$code" = 2 ] || { echo "couldn't look up $BRANCH (git ls-remote exited $code)" >&2; exit 1; }
+            found=
+          }
+          existing=$(printf '%s' "$found" | cut -f1)
+          if [ -n "$existing" ]; then
+            git fetch -q --no-tags origin "$existing" || { echo "couldn't fetch $BRANCH's $existing" >&2; exit 1; }
+          fi
+          parent() { git rev-parse -q --verify "$existing^$1" 2> /dev/null || true; }
+          fresh=1
+          if [ -n "$existing" ] && [ "$(parent 1)" = "$MAIN" ] && [ "$(parent 2)" = "$UPSTREAM" ]; then
+            echo "$BRANCH is pushed already, as this merge: opening its pull request"
+            git switch -q --detach "$existing"
+            fresh=
+          elif [ -n "$existing" ] && ! { [ "$(parent 2)" = "$UPSTREAM" ] &&
+            git merge-base --is-ancestor "$(parent 1)" "$MAIN" &&
+            [ "$(git log -1 --format=%an "$existing")" = "invincible-upstream-sync" ]; }; then
+            echo "$BRANCH holds commits that aren't this sync's merge: left as it is" >&2; exit 1
+          else
+            git switch -q -c "$BRANCH"
+            if ! git merge -q --no-ff --no-edit -m "Merge upstream/main ${UPSTREAM:0:12}" upstream/main; then
+              [ "$STATE" = conflict ] || { echo "this merge conflicts, but the merge job's didn't" >&2; exit 1; }
+              git add -A
+              git commit -q --no-edit --no-verify -m "Merge upstream/main ${UPSTREAM:0:12}, with conflicts to resolve"
+            fi
+          fi
+          # Only the tree the merge job made, and checked, is published.
+          if [ "$(git rev-parse 'HEAD^{tree}')" != "$TREE" ]; then
+            echo "this isn't the tree the merge job made: nothing published" >&2; exit 1
+          fi
+          if [ -n "$fresh" ] && [ -n "$existing" ]; then push "--force-with-lease=refs/heads/$BRANCH:$existing"; elif [ -n "$fresh" ]; then push; fi
+          {
+            echo "Upstream's main merged by \`fork/upstream-merge.sh\` ($STATE)."
+            echo
+            case "$STATE" in
+              clean) echo "It lands by itself once every required check passes (a merge commit)." ;;
+              conflict) echo "**Conflicts, committed with their markers: resolve them on this branch** (FORK.md says what the fork changed in each). It never lands by itself." ;;
+              *) echo "**The merge went through but the fork's checks failed**: see the log below. It never lands by itself." ;;
+            esac
+            echo
+            echo '```'
+            tail -60 "$RUNNER_TEMP/sync/merge.log"
+            echo '```'
+          } > "$RUNNER_TEMP/body.md"
+          url=$(gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" \
+            --title "chore: merge upstream/main ${BRANCH#upstream-sync/}" --body-file "$RUNNER_TEMP/body.md")
+          echo "$url"
+          # Auto-merge for this head alone: a push to the branch after this doesn't land unseen.
+          if [ "$STATE" = clean ]; then
+            gh pr merge "$url" --repo "$GITHUB_REPOSITORY" --auto --merge --match-head-commit "$(git rev-parse HEAD)"
+          fi
