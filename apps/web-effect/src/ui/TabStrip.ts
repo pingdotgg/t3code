@@ -1,6 +1,5 @@
-import { Component, Mount, type View } from "effect/ui";
-import type { Html } from "effect/ui/html";
-import * as Effect from "effect/Effect";
+import { Component, UiSchema, type View } from "effect/ui";
+import { Html, HtmlCommand } from "effect/ui/html";
 import * as Schema from "effect/Schema";
 import { mFallback, msg } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
@@ -40,16 +39,62 @@ export interface TabStripRename<M> {
   readonly onCancel: () => M;
 }
 
-const SelectOnMount = Mount.make(
-  "TabStripSelectOnMount",
-  { args: { id: Schema.String } },
-  (node: HTMLInputElement) =>
-    Effect.sync(() => {
-      node.focus();
-      node.select();
-      return Component.noop;
-    }),
-);
+const RenameInput = Html.ref("TabStripRename", "input");
+
+export const RenameFieldMessage = UiSchema.TaggedEnum({
+  TypedName: { value: Schema.String },
+  PressedEnter: {},
+  PressedEscape: {},
+  BlurredField: {},
+});
+
+export const RenameFieldEvents = UiSchema.TaggedEnum({
+  Typed: { value: Schema.String },
+  Committed: {},
+  Cancelled: {},
+});
+
+/** The rename field; it takes focus with its text selected when it appears. */
+export const RenameField = Html.component({
+  name: "TabStripRenameField",
+  props: Schema.Struct({ value: Schema.String, label: Schema.String }),
+  model: Schema.Struct({}),
+  message: RenameFieldMessage,
+  events: RenameFieldEvents,
+  restore: false,
+}).make({
+  init: ($) =>
+    $.set({}).run(
+      HtmlCommand.focus(RenameInput, () => Component.noop),
+      HtmlCommand.select(RenameInput, () => Component.noop),
+    ),
+  update: {
+    TypedName: ($, { value }) => $.emit(RenameFieldEvents.Typed({ value })),
+    PressedEnter: ($) => $.emit(RenameFieldEvents.Committed()),
+    PressedEscape: ($) => $.emit(RenameFieldEvents.Cancelled()),
+    BlurredField: ($) => $.emit(RenameFieldEvents.Committed()),
+  },
+  view: (h) =>
+    h.input
+      .ref(RenameInput)
+      .attr("aria-label", h.props.label)
+      .class("w-24 min-w-0 rounded-sm bg-background px-1 outline-none ring-1 ring-inset ring-ring")
+      .value(h.props.value)
+      .on("input", ({ value }) => RenameFieldMessage.TypedName({ value }))
+      .on(
+        "keydown",
+        ({ key, composing }) =>
+          composing
+            ? undefined
+            : key === "Enter"
+              ? RenameFieldMessage.PressedEnter()
+              : key === "Escape"
+                ? RenameFieldMessage.PressedEscape()
+                : undefined,
+        { preventDefault: true },
+      )
+      .on("blur", RenameFieldMessage.BlurredField()),
+});
 
 export type TabStripSize = "sm" | "default";
 
@@ -227,27 +272,16 @@ export const TabStrip = <M>(
               return draggable.children(
                 panelLead,
                 renaming !== null
-                  ? h.input
-                      .attr("aria-label", renaming.label)
-                      .class(
-                        "w-24 min-w-0 rounded-sm bg-background px-1 outline-none ring-1 ring-inset ring-ring",
-                      )
-                      .value(renaming.value)
-                      .onMount(SelectOnMount({ id: tab.id }))
-                      .on("input", ({ value }) => renaming.onInput(value))
-                      .on(
-                        "keydown",
-                        ({ key, composing }) =>
-                          composing
-                            ? undefined
-                            : key === "Enter"
-                              ? renaming.onCommit()
-                              : key === "Escape"
-                                ? renaming.onCancel()
-                                : undefined,
-                        { preventDefault: true },
-                      )
-                      .on("blur", () => renaming.onCommit())
+                  ? RenameField(h, {
+                      key: `rename:${tab.id}`,
+                      props: { value: renaming.value, label: renaming.label },
+                      onEmit: (event) =>
+                        event._tag === "Typed"
+                          ? renaming.onInput(event.value)
+                          : event._tag === "Committed"
+                            ? renaming.onCommit()
+                            : renaming.onCancel(),
+                    })
                   : tabs
                       .tab({
                         element: h.button
