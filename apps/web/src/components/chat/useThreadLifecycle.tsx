@@ -606,12 +606,21 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
   };
   const sendStandaloneCommandStable = useStableCallback(sendStandaloneCommand);
   const activeGoal = activeThreadShell?.goal ?? null;
+  const goalInstanceId = activeGoal === null ? undefined : activeThread?.modelSelection.instanceId;
+  const goalDriver = useAtomValue(
+    serverEnvironment.providersValueAtom(environmentId),
+    (providers) =>
+      goalInstanceId === undefined
+        ? undefined
+        : providers?.find((provider) => provider.instanceId === goalInstanceId)?.driver,
+  );
   const goalNow =
     activeThread && activeGoal !== null
       ? goalNowItem(
           {
             threadId: activeThread.id,
             goal: activeGoal,
+            driver: goalDriver,
             isWorking,
             onSendCommand: sendStandaloneCommandStable,
           },
