@@ -2832,7 +2832,7 @@ it.effect("a busy embedded frame does not hold a copy key back from the page", (
 
 it.effect.each([
   { name: "surrogate pair", suggested: `${"a".repeat(254)}😀.csv`, fileName: "a".repeat(254) },
-  { name: "joined emoji", suggested: `${"a".repeat(253)}👩‍💻.csv`, fileName: "a".repeat(253) },
+  { name: "skin-tone emoji", suggested: `${"a".repeat(253)}👍🏽.csv`, fileName: "a".repeat(253) },
   { name: "failed delete", suggested: "report.csv", fileName: "report.csv", deleteFails: true },
 ])(
   "a page download is saved, offered to the controller, and listed for the agent ($name)",
