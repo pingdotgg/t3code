@@ -1,5 +1,5 @@
 import { Command, Component, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import { Html, HtmlFiles } from "effect/ui/html";
 import {
   GUEST_RENDER_ROUTE,
   GUEST_SHARE_PARAM,
@@ -211,25 +211,19 @@ const WaitBeforeCopyReset = Command.make(
 const DownloadPlan = Command.make(
   "t3/thread/DownloadPlan",
   { args: { markdown: Schema.String } },
-  ({ markdown }) =>
-    Effect.sync(() => {
-      if (typeof document === "undefined") return Component.noop;
-      const slug =
-        (proposedPlanTitle(markdown) ?? "plan")
-          .toLowerCase()
-          .replace(/[`'".,!?()[\]{}]+/g, "")
-          .replace(/[^a-z0-9]+/g, "-")
-          .replace(/^-+|-+$/g, "") || "plan";
-      const url = URL.createObjectURL(
-        new Blob([`${markdown.trimEnd()}\n`], { type: "text/markdown;charset=utf-8" }),
-      );
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = `${slug}.md`;
-      anchor.click();
-      queueMicrotask(() => URL.revokeObjectURL(url));
-      return Component.noop;
-    }),
+  ({ markdown }) => {
+    const slug =
+      (proposedPlanTitle(markdown) ?? "plan")
+        .toLowerCase()
+        .replace(/[`'".,!?()[\]{}]+/g, "")
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "") || "plan";
+    return HtmlFiles.download(
+      new File([`${markdown.trimEnd()}\n`], `${slug}.md`, {
+        type: "text/markdown;charset=utf-8",
+      }),
+    ).pipe(Effect.as(Component.noop));
+  },
 );
 
 type H = Html.H<TimelineRowMessage>;

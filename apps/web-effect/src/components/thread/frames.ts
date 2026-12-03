@@ -1,3 +1,4 @@
+import { HtmlFiles } from "effect/ui/html";
 import { ThreadId, TurnItemId } from "@t3tools/contracts";
 import { Component, Mount } from "effect/ui";
 import {
@@ -189,15 +190,6 @@ function attachDocumentLink(
   };
 }
 
-function saveBlob(blob: Blob, name: string) {
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = name;
-  anchor.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
-}
-
 /**
  * The promise callbacks client-runtime's MCP Apps host takes, run in the mount's scope: when the
  * row goes, a tool call or confirm still in flight is interrupted and its promise rejects.
@@ -381,7 +373,7 @@ export const MountMcpApp = Mount.make(
             if (bytes.byteLength > MAX_DOWNLOAD_BYTES) {
               throw new McpAppHostRefusal({ message: `${file.name} is too large to save.` });
             }
-            saveBlob(new Blob([bytes.slice()], { type: mimeType }), file.name);
+            await run(HtmlFiles.download(new File([bytes.slice()], file.name, { type: mimeType })));
           }
         },
         onRequestTeardown: () => {
