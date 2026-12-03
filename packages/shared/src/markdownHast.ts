@@ -173,6 +173,7 @@ export function rehypePreserveImageSourceMeta() {
 const IMAGE_SRC_PROTOCOLS = [...(defaultSchema.protocols?.src ?? []), "file", "t3-context"];
 const NORMALIZED_HREF_SCHEMES = new Set([...(defaultSchema.protocols?.href ?? []), "file"]);
 
+// The sanitizer compares schemes case-sensitively, so lowercase accepted link schemes first.
 function normalizeHrefScheme(href: string): string {
   return href.replace(/^([a-z][a-z0-9+.-]*):/i, (match, scheme: string) => {
     const lower = scheme.toLowerCase();
@@ -180,7 +181,6 @@ function normalizeHrefScheme(href: string): string {
   });
 }
 
-// The sanitizer compares schemes case-sensitively, so lowercase accepted link schemes first.
 function normalizeLocalFileHref(href: string): string {
   if (/^sandbox:/i.test(href)) {
     return parseMarkdownSandboxFileLink(href) ? href.replace(/^sandbox:/i, "sandbox:") : "";
