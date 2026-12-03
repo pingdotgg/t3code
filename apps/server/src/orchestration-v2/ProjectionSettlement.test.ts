@@ -370,6 +370,60 @@ it.effect(
     }).pipe(Effect.provide(layerSql)),
 );
 
+it.effect("sql: a failed thread holding a queued user message is not a settlement candidate", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = yield* createThread("failed-with-queued");
+    const failedRunId = yield* createRun(threadId, "failed");
+    const messageId = MessageId.make("message:settlement:queued-after-failure");
+    yield* store.apply({
+      id: EventId.make("event:settlement:queued-after-failure:message"),
+      type: "message.updated",
+      threadId,
+      occurredAt: old,
+      payload: {
+        createdBy: "user",
+        creationSource: "web",
+        id: messageId,
+        threadId,
+        runId: null,
+        nodeId: null,
+        role: "user",
+        text: "Queued while the last turn failed",
+        attachments: [],
+        streaming: false,
+        createdAt: old,
+        updatedAt: old,
+      },
+    });
+    const failedRun = (yield* store.getThreadProjection(threadId)).runs.find(
+      (run) => run.id === failedRunId,
+    )!;
+    yield* store.apply({
+      id: EventId.make("event:settlement:queued-after-failure:run"),
+      type: "run.created",
+      threadId,
+      occurredAt: old,
+      payload: {
+        ...failedRun,
+        id: RunId.make("run:settlement:queued-after-failure"),
+        ordinal: 2,
+        userMessageId: messageId,
+        status: "queued",
+        startedAt: null,
+        completedAt: null,
+        queueHeld: true,
+      },
+    });
+
+    // thread.auto-settle rejects this thread ("has a queued message"), so the sweep must skip it.
+    const candidate = (yield* store.getSettlementCandidates()).find(
+      (thread) => thread.id === threadId,
+    )!;
+    assert.isFalse(isAutoSettlementCandidate(candidate, DateTime.toEpochMillis(now)));
+  }).pipe(Effect.provide(layerSql)),
+);
+
 it.effect("sql: the resuming message time counts MCP sends and ignores agent notifications", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
