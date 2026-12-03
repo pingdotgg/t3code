@@ -253,8 +253,9 @@ describe("withGatewayHeader", () => {
   };
 
   it("names the tool and no service for a tool without a service prefix", () => {
-    const header = withGatewayHeader(generic(GENERIC_COMMAND), GENERIC_COMMAND);
-    expect(header).toMatchObject({ kind: "generic", toolName: "get-pipeline-jobs" });
+    const command = "mcp-gateway call list-dashboards -a limit=5";
+    const header = withGatewayHeader(generic(command), command);
+    expect(header).toMatchObject({ kind: "generic", toolName: "list-dashboards" });
     expect(header).not.toHaveProperty("service");
   });
 
@@ -262,6 +263,7 @@ describe("withGatewayHeader", () => {
     ["jira_search", "Jira"],
     ["slack_list_channels", "Slack"],
     ["confluence_get_page", "Confluence"],
+    ["get-pipeline-jobs", "GitLab"],
   ])("names the %s tool and its %s service", (tool, service) => {
     const command = `mcp-gateway call ${tool} -a limit=5`;
     expect(withGatewayHeader(generic(command), command)).toMatchObject({

@@ -93,6 +93,12 @@ import {
   CommandSummaryMark,
   useCommandSummaryText,
 } from "./commandViews/CommandSummaryLine";
+import {
+  CommandRunCallFacts,
+  CommandRunCallLabel,
+  CommandRunMarkIcon,
+} from "./commandViews/CommandRunCall";
+import { commandCallDetail, commandRunMarkKey } from "./commandViews/commandRun.logic";
 
 const NO_TARGET_ENVIRONMENT = Atom.make(null);
 const readThreadTitles = (result: AsyncResult.AsyncResult<Record<ThreadId, string>, unknown>) =>
@@ -297,6 +303,8 @@ type WorkEntryRowProps = {
   workspaceRoot: string | undefined;
   displayLabel?: string | undefined;
   onToggleEntry?: (() => void) | undefined;
+  /** Set inside a command run card, which names the call by its verb and arguments. */
+  commandRun?: { readonly showMark: boolean } | undefined;
 };
 
 export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEntryRowProps) {
@@ -377,6 +385,19 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   )?.child;
   const commandSummary = workEntryCommandSummary(workEntry);
   const commandSummaryText = useCommandSummaryText(commandSummary?.model ?? null);
+  const runCall =
+    props.commandRun && commandSummary && commandSummaryText && commandItem
+      ? {
+          showMark: props.commandRun.showMark,
+          running: commandSummary.model.variant === "running",
+          detail: commandCallDetail(commandItem.input),
+          markKey:
+            workEntry.structuredPayload?.type === "command_execution" &&
+            workEntry.structuredPayload.summary
+              ? commandRunMarkKey(workEntry.structuredPayload.summary)
+              : undefined,
+        }
+      : null;
   const createdThread =
     workEntry.projectedItem?.item.type === "thread_created"
       ? workEntry.projectedItem.item
@@ -648,7 +669,18 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       toggle={rowToggleProps}
       wrapLabel={wrapLabel}
       icon={
-        commandSummary ? (
+        runCall ? (
+          runCall.showMark && runCall.markKey ? (
+            <span
+              className={cn(
+                "flex transition-colors duration-300 ease-out",
+                runCall.running ? "text-info-foreground" : "text-icon-muted",
+              )}
+            >
+              <CommandRunMarkIcon markKey={runCall.markKey} />
+            </span>
+          ) : undefined
+        ) : commandSummary ? (
           <CommandSummaryMark model={commandSummary.model} />
         ) : (
           <span
@@ -666,7 +698,15 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         )
       }
       label={
-        commandSummary && commandSummaryText ? (
+        runCall && commandSummary && commandSummaryText ? (
+          <CommandRunCallLabel
+            detail={runCall.detail}
+            fallback={commandSummaryText}
+            running={runCall.running}
+            rawCommand={commandSummary.rawCommand}
+            expanded={expanded}
+          />
+        ) : commandSummary && commandSummaryText ? (
           <CommandSummaryLine
             text={commandSummaryText}
             rawCommand={commandSummary.rawCommand}
@@ -736,7 +776,14 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       }
       trailing={
         <>
-          {commandSummary ? (
+          {runCall && commandSummary && commandSummaryText ? (
+            <CommandRunCallFacts
+              model={commandSummary.model}
+              chips={commandSummaryText.chips}
+              startedAtMs={commandSummary.startedAtMs}
+              durationSeconds={commandSummary.durationSeconds}
+            />
+          ) : commandSummary ? (
             <CommandSummaryFacts
               model={commandSummary.model}
               startedAtMs={commandSummary.startedAtMs}
