@@ -454,7 +454,6 @@ effectIt.layer(NodeServices.layer)("workspace MCP app discovery and UI caching",
       const events = yield* request("/api/workspace-mcp-apps/events");
       const reader = events.body!.getReader();
       yield* Effect.promise(() => executor.streamOpened);
-      executor.notifyListChanged();
       yield* readUntil(reader, "resources_changed");
       yield* pages();
       yield* pages();

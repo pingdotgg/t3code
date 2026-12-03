@@ -681,7 +681,14 @@ const routes = HttpRouter.use((router) =>
             return false;
           }
           let buffer = "";
+          // A list fetched before the stream opened, or while it was down, may have missed a change.
           upstreamListening = true;
+          invalidateDiscovery();
+          const opened: WorkspaceMcpEvent = {
+            type: "resources_changed",
+            ts: yield* Clock.currentTimeMillis,
+          };
+          yield* PubSub.publish(eventsPubSub, opened);
           yield* res.stream.pipe(
             Stream.decodeText(),
             Stream.runForEach((chunk) =>
@@ -943,10 +950,15 @@ const routes = HttpRouter.use((router) =>
         const stream = Stream.unwrap(
           Effect.acquireRelease(
             Effect.gen(function* () {
+              // Subscribe before the upstream stream can open, so its catch-up event is not lost.
+              const subscription = yield* PubSub.subscribe(eventsPubSub);
               yield* Ref.update(activeSubscribers, (count) => count + 1);
               yield* ensureUpstreamSse;
               const connectedEvent: WorkspaceMcpEvent = { type: "connected", ts };
-              return Stream.concat(Stream.make(connectedEvent), Stream.fromPubSub(eventsPubSub));
+              return Stream.concat(
+                Stream.make(connectedEvent),
+                Stream.fromSubscription(subscription),
+              );
             }),
             () => Ref.update(activeSubscribers, (count) => Math.max(0, count - 1)),
           ),
