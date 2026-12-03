@@ -247,6 +247,7 @@ interface ScheduledTaskRow {
   readonly updated_at: string;
   readonly next_run_at: string | null;
   readonly last_run_at: string | null;
+  readonly last_run_thread_id: string | null;
   readonly last_run_status: string;
   readonly last_run_error: string | null;
   readonly run_count: number;
@@ -556,6 +557,8 @@ const decodeRow = Effect.fnUntraced(
       updatedAt: row.updated_at,
       nextRunAt: row.next_run_at,
       lastRunAt: row.last_run_at,
+      // Omitted while null so exact-shape comparisons predating the column hold.
+      ...(row.last_run_thread_id === null ? {} : { lastRunThreadId: row.last_run_thread_id }),
       lastRunStatus: row.last_run_status,
       lastRunError: row.last_run_error,
       runCount: row.run_count,
@@ -700,6 +703,7 @@ export const layer = Layer.effect(
         updated_at,
         next_run_at,
         last_run_at,
+        last_run_thread_id,
         last_run_status,
         last_run_error,
         run_count,
@@ -743,6 +747,7 @@ export const layer = Layer.effect(
         updated_at,
         next_run_at,
         last_run_at,
+        last_run_thread_id,
         last_run_status,
         last_run_error,
         run_count,
@@ -933,7 +938,8 @@ export const layer = Layer.effect(
             last_run_at = ${startedAtIso},
             last_run_webhook_delivery_id = ${webhookDeliveryId ?? null},
             last_run_status = 'running',
-            last_run_error = NULL
+            last_run_error = NULL,
+            last_run_thread_id = NULL
         WHERE task_id = ${id}
         RETURNING task_id
       `.pipe(
@@ -952,6 +958,7 @@ export const layer = Layer.effect(
       readonly status: "succeeded" | "failed";
       readonly error: string | null;
       readonly startedAtIso: string;
+      readonly threadId: string | null;
     }) =>
       sql`
         UPDATE scheduled_tasks
@@ -959,6 +966,7 @@ export const layer = Layer.effect(
             next_run_at = ${input.nextRunAtIso},
             last_run_status = ${input.status},
             last_run_error = ${input.error},
+            last_run_thread_id = ${input.threadId},
             run_count = run_count + 1
         WHERE task_id = ${input.id}
           AND last_run_status = 'running'
@@ -1468,6 +1476,7 @@ export const layer = Layer.effect(
             status: lastRunStatus,
             error: lastRunError,
             startedAtIso,
+            threadId,
           });
           let written = false;
           if (webhook === undefined) written = yield* completion;

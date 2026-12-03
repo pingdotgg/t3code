@@ -54,6 +54,18 @@ const renderPanel = (overrides?: Partial<Parameters<typeof BotProceduresPanel>[0
           environmentId={"env-1" as never}
           procedures={[skillRecord, routineRecord]}
           bots={[{ id: "dev", name: "Dev" }]}
+          shells={[
+            {
+              id: "thread-9",
+              title: "Digest drafting thread",
+              tags: ["bot:dev"],
+            } as never,
+            {
+              id: "thread-foreign",
+              title: "Someone else's thread",
+              tags: ["bot:other"],
+            } as never,
+          ]}
           canOperate
           busyId={null}
           onUndo={(id) => undone.push(id)}
@@ -91,7 +103,10 @@ describe("BotProceduresPanel", () => {
     await screen.getByLabelText(/Bot/).selectOptions(["dev"]);
     await screen.getByLabelText(/Name/).fill("weekly-digest");
     await screen.getByLabelText(/Description/).fill("Write the weekly digest");
-    await screen.getByLabelText(/Source thread id/).fill("thread-9");
+    // The picker only offers the chosen bot's own threads, never free text.
+    const threadSelect = screen.getByLabelText(/Source thread/);
+    await expect.element(threadSelect).not.toHaveTextContent("Someone else's thread");
+    await threadSelect.selectOptions(["thread-9"]);
     await screen.getByLabelText(/Steps/).fill("1. Collect notes");
     await screen.getByRole("button", { name: "Save procedure" }).click();
 

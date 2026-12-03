@@ -462,7 +462,13 @@ const layerPipelineServiceProvided = PipelineService.layer.pipe(
   ),
 );
 const layerProcedureServiceProvided = ProcedureService.layer.pipe(
-  Layer.provide(Layer.mergeAll(layerBotStoreProvided, layerScheduledTaskProvided)),
+  Layer.provide(
+    Layer.mergeAll(
+      layerBotStoreProvided,
+      layerScheduledTaskProvided,
+      layerThreadManagementProvided,
+    ),
+  ),
 );
 // The provider registry is ambient (provideMerge'd at the server layer), so
 // it propagates here as a requirement instead of being provided explicitly.

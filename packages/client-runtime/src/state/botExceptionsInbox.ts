@@ -89,7 +89,17 @@ export interface BotExceptionsInboxInput {
   readonly shells: ReadonlyArray<OrchestrationV2ThreadShell>;
   readonly bots: ReadonlyArray<Pick<Bot, "id" | "name" | "threadTag">>;
   readonly tasks: ReadonlyArray<
-    Pick<ScheduledTask, "id" | "title" | "botId" | "threadId" | "lastRunStatus" | "lastRunError">
+    Pick<
+      ScheduledTask,
+      | "id"
+      | "title"
+      | "botId"
+      | "threadId"
+      | "lastRunStatus"
+      | "lastRunError"
+      | "lastRunAt"
+      | "lastRunThreadId"
+    >
   >;
   readonly projects: ReadonlyArray<{ readonly id: ProjectId; readonly title: string }>;
   readonly workflowSnapshot?: WorkflowRunsSnapshot | null;
@@ -173,13 +183,27 @@ function botThreadItems(input: BotExceptionsInboxInput): ReadonlyArray<BotExcept
         makeItem({
           ...base,
           key: `bot_thread:${shell.id}:waiting`,
-          signature: signatureOf([shell.id, "waiting", iso(shell.updatedAt), String(guestCount)]),
+          // The pending request's own id is the exception's identity: a new
+          // request resurfaces, unrelated thread movement does not.
+          signature: signatureOf([
+            shell.id,
+            "waiting",
+            pending?.id ?? (shell.hasActionableProposedPlan ? "plan" : null),
+            String(guestCount),
+          ]),
           category: "waiting_on_person",
           sourceKind: "bot_thread",
           title: shell.title,
           detail: resolve(reason),
           occurredAt,
-          actions: { canReply: true, canResume: false, canStop: shell.activeRunId !== null },
+          actions: {
+            // A pending runtime request (approval or structured question) can
+            // only be answered with the real response flow in the thread — an
+            // inline reply would leave the exception open while looking done.
+            canReply: pending === null,
+            canResume: false,
+            canStop: shell.activeRunId !== null,
+          },
         }),
       );
     } else if (failed) {
@@ -187,11 +211,13 @@ function botThreadItems(input: BotExceptionsInboxInput): ReadonlyArray<BotExcept
         makeItem({
           ...base,
           key: `bot_thread:${shell.id}:failed`,
+          // A newer run failing again IS a materially new exception; unrelated
+          // thread updates between the two must not resurrect the old one.
           signature: signatureOf([
             shell.id,
             "failed",
             shell.lastError ?? null,
-            iso(shell.updatedAt),
+            iso(shell.latestRunCompletedAt),
           ]),
           category: "failed",
           sourceKind: "bot_thread",
@@ -206,7 +232,7 @@ function botThreadItems(input: BotExceptionsInboxInput): ReadonlyArray<BotExcept
         makeItem({
           ...base,
           key: `bot_thread:${shell.id}:delivery`,
-          signature: signatureOf([shell.id, "delivery", iso(shell.updatedAt)]),
+          signature: signatureOf([shell.id, "delivery", iso(shell.latestRunCompletedAt)]),
           category: "important_delivery",
           sourceKind: "bot_thread",
           title: shell.title,
@@ -333,8 +359,11 @@ function scheduledTaskItems(
   const items: BotExceptionItem[] = [];
   for (const task of input.tasks) {
     if (task.botId === undefined || task.lastRunStatus !== "failed") continue;
-    // The task's own thread already reports the failure; a second row would say it twice.
-    if (task.threadId !== null && failedThreadIds.has(task.threadId)) continue;
+    // The run's thread already reports the failure; a second row would say it
+    // twice. `lastRunThreadId` covers new_thread tasks too, whose bound
+    // `threadId` is null by design.
+    const runThreadId = task.lastRunThreadId ?? task.threadId;
+    if (runThreadId !== null && failedThreadIds.has(runThreadId)) continue;
     items.push(
       makeItem({
         environmentId: input.environmentId,
@@ -343,13 +372,15 @@ function scheduledTaskItems(
         botId: task.botId,
         botName: botName.get(task.botId) ?? null,
         key: `scheduled_task:${task.id}:failed`,
-        signature: signatureOf([task.id, "failed", task.lastRunError ?? null]),
+        // lastRunAt distinguishes two runs that failed with the same error, so
+        // dismissing the first does not hide the recurrence.
+        signature: signatureOf([task.id, "failed", task.lastRunError ?? null, task.lastRunAt]),
         category: "failed",
         sourceKind: "scheduled_task",
         title: task.title,
         detail: task.lastRunError ?? resolve(COPY.taskFailed),
-        occurredAt: null,
-        threadId: task.threadId,
+        occurredAt: task.lastRunAt,
+        threadId: runThreadId,
         workflowRunId: null,
         workflowQuestionName: null,
         workflowQuestionChoices: [],
