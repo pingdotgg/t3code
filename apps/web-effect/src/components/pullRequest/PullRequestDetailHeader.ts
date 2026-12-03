@@ -39,9 +39,11 @@ import {
   ScrollText,
   Trash2,
   TriangleAlert,
+  X,
 } from "lucide";
 import { shortcutLabelForCommand } from "../../lib/keybindings.ts";
 
+import * as Dialog from "../../ui/Dialog.ts";
 import {
   Alert,
   Badge,
@@ -66,8 +68,10 @@ import {
   pullRequestCheckoutCommand,
   pullRequestStateKey,
   pullRequestStateLabel,
+  providerPresentation,
   StateBadge,
 } from "./presentation.ts";
+import type { PullRequestLoaded } from "./pullRequestWrites.ts";
 import {
   PullRequestDetailPanelMessage as Msg,
   type PullRequestDetailPanelMessage,
@@ -139,8 +143,6 @@ export const CONFIRMED_ACTIONS = new Set<string>([
   "revert",
   "enable-auto-merge",
   "approve-workflows",
-  "stack:merge",
-  "stack:update-branch",
 ]);
 
 const CONFIRM_LABEL: Record<string, string> = {
@@ -150,8 +152,6 @@ const CONFIRM_LABEL: Record<string, string> = {
   revert: msg("Confirm revert?"),
   "enable-auto-merge": msg("Confirm auto-merge?"),
   "approve-workflows": msg("Confirm approve?"),
-  "stack:merge": msg("Confirm stack merge?"),
-  "stack:update-branch": msg("Confirm stack rebase?"),
 };
 
 export function allowedMergeMethods(
@@ -188,21 +188,66 @@ export function stackMergePlan(stack: PullRequestStack, number: number) {
   };
 }
 
-function armedLabel(model: DetailState, key: string, label: string, m: M) {
-  const confirm = CONFIRM_LABEL[key];
-  return model.armed === key && confirm !== undefined ? m(confirm) : label;
+/** apps/web's stack gating: who may merge, rebase or arm the stack through this layer. */
+export function stackControls(detail: PullRequestDetail, loaded: PullRequestLoaded) {
+  const actions = allowedActions(detail);
+  const methods = allowedMergeMethods(detail);
+  const supportsStackActions =
+    detail.capabilities.stacks === true && detail.capabilities.stackActions === true;
+  const stackAutoMerge = supportsStackActions && detail.capabilities.stackAutoMerge === true;
+  return {
+    supportsStackActions,
+    /** A stack takes over merging, so the single Merge and auto-merge step aside. */
+    ownsMerge: supportsStackActions && loaded.stack !== null,
+    /** Membership is still unknown, so a single merge waits (apps/web's mergeBlockedReason). */
+    blockedReason:
+      supportsStackActions && loaded.stack === null && (loaded.stackStale || loaded.stackFailed)
+        ? loaded.stackFailed
+          ? msg("Couldn't check stack membership")
+          : msg("Checking stack membership…")
+        : null,
+    canMerge: supportsStackActions && actions.has("merge") && methods.length > 0,
+    canRebase: supportsStackActions && detail.viewerPermissions.stackRebase === true,
+    canAutoMerge: stackAutoMerge && actions.has("enable-auto-merge") && methods.length > 0,
+    autoMergeArmed: stackAutoMerge && detail.autoMergeEnabled === true,
+    canCancelAutoMerge: stackAutoMerge && actions.has("disable-auto-merge"),
+  };
 }
 
 function StackPopover(
   h: DetailH,
   model: DetailState,
-  detail: PullRequestDetail,
+  loaded: PullRequestLoaded,
   stack: PullRequestStack,
   m: M,
 ) {
+  const { detail } = loaded;
   const plan = stackMergePlan(stack, detail.number);
-  const canAct =
-    detail.capabilities.stackActions === true && detail.viewerPermissions.stackRebase !== false;
+  const controls = stackControls(detail, loaded);
+  const busy = model.pending !== null;
+  const stale = loaded.stackStale;
+  const mergeDisabled = busy || stale || plan.mergeBlocked;
+  const rebaseDisabled = busy || stale || plan.rebaseBlocked;
+  const mergeLayers = plan.mergeHeads.length;
+  const unmergedAhead = stack.layers
+    .slice(0, plan.position)
+    .filter((layer) => layer.state !== "merged");
+  const blockedByLayer = unmergedAhead.some(
+    (layer) => layer.state !== "open" || layer.isDraft === true,
+  );
+  const item = (
+    key: string,
+    label: string,
+    icon: LucideIconNode,
+    disabled: boolean,
+    onPress: PullRequestDetailPanelMessage,
+  ) =>
+    Button(h, { variant: "ghost", size: "compact", align: "start", disabled, onPress })
+      .key(key)
+      .class("w-full")
+      .children(LucideIcon(h, icon, { size: 14 }), h.span.children(label));
+  const hasActions =
+    controls.canMerge || controls.canRebase || controls.canAutoMerge || controls.canCancelAutoMerge;
   return Popover.Root(h, {
     key: "stack",
     props: { open: model.stackOpen, side: "bottom", align: "start" },
@@ -214,8 +259,8 @@ function StackPopover(
       h.span.class("inline-flex").children(
         Button(h, {
           element: popover.trigger({ element: h.button }),
-          variant: "outline",
-          size: "micro",
+          variant: "ghost",
+          size: "xs",
         })
           .attr(
             "aria-label",
@@ -223,7 +268,19 @@ function StackPopover(
               msg`Stack ${{ number: stack.number }}, layer ${{ position: plan.position }} of ${{ size: stack.layers.length }}`,
             ),
           )
-          .children(Icons.layers(h, 11), `${plan.position}/${stack.layers.length}`),
+          .attr(
+            "title",
+            m(
+              msg`View stack #${{ number: stack.number }}, layer ${{ position: plan.position }} of ${{ size: stack.layers.length }}`,
+            ),
+          )
+          .children(
+            Icons.layers(h, 14),
+            `${plan.position}/${stack.layers.length}`,
+            loaded.stackFailed
+              ? h.span.class("text-warning").children(LucideIcon(h, TriangleAlert, { size: 12 }))
+              : null,
+          ),
         Popover.Content(h, popover, {
           popupClass: "w-80",
           children: [
@@ -234,13 +291,22 @@ function StackPopover(
                 .children(Icons.externalLink(h, 10)),
             ),
             Popover.Description(h, popover).children(m(msg`Based on ${{ branch: stack.base }}`)),
+            loaded.stackFailed
+              ? item(
+                  "retry",
+                  m(msg("Retry stack refresh")),
+                  RefreshCw,
+                  busy,
+                  Msg.PressedRetryStack(),
+                )
+              : null,
             h.ol.class("mt-2 flex flex-col gap-0.5").children(
               stack.layers.toReversed().map((layer) =>
                 Button(h, {
                   variant: layer.number === detail.number ? "secondary" : "ghost",
                   size: "compact",
                   align: "start",
-                  disabled: layer.number === detail.number,
+                  disabled: layer.number === detail.number || busy,
                   onPress: Msg.PressedStackLayer({ number: layer.number }),
                 })
                   .key(String(layer.number))
@@ -256,38 +322,182 @@ function StackPopover(
                   ),
               ),
             ),
-            canAct
-              ? h.div.class("mt-3 flex flex-wrap gap-2 border-t border-border pt-3").children(
-                  Button(h, {
-                    variant: "default",
-                    size: "compact",
-                    disabled: plan.mergeBlocked || model.pending !== null,
-                    onPress: Msg.PressedStackAction({ action: "merge" }),
-                  }).children(
-                    model.pending === "stack:merge"
-                      ? m(msg("Merging stack..."))
-                      : armedLabel(
-                          model,
-                          "stack:merge",
-                          m(msg`Merge stack through #${{ number: detail.number }}`),
-                          m,
-                        ),
-                  ),
-                  Button(h, {
-                    variant: "outline",
-                    size: "compact",
-                    disabled: plan.rebaseBlocked || model.pending !== null,
-                    onPress: Msg.PressedStackAction({ action: "update-branch" }),
-                  }).children(
-                    model.pending === "stack:update-branch"
-                      ? m(msg("Rebasing stack..."))
-                      : armedLabel(model, "stack:update-branch", m(msg("Rebase stack")), m),
-                  ),
-                )
+            hasActions
+              ? h.div
+                  .class("mt-2 flex flex-col gap-0.5 border-t border-border pt-2")
+                  .children(
+                    controls.canMerge && !controls.autoMergeArmed
+                      ? item(
+                          "merge",
+                          m(msg`Merge stack (${{ count: mergeLayers }})`),
+                          GitMerge,
+                          mergeDisabled,
+                          Msg.PressedStackAction({ action: "merge" }),
+                        )
+                      : null,
+                    controls.canAutoMerge && !controls.autoMergeArmed
+                      ? item(
+                          "auto-merge",
+                          m(msg`Auto-merge stack (${{ count: mergeLayers }})`),
+                          Clock,
+                          mergeDisabled,
+                          Msg.PressedStackAction({ action: "enable-auto-merge" }),
+                        )
+                      : null,
+                    controls.autoMergeArmed && controls.canCancelAutoMerge
+                      ? item(
+                          "cancel-auto-merge",
+                          m(msg("Cancel stack auto-merge")),
+                          X,
+                          busy,
+                          Msg.PressedCancelStackAutoMerge(),
+                        )
+                      : null,
+                    controls.canRebase
+                      ? item(
+                          "rebase",
+                          m(msg("Rebase stack")),
+                          RefreshCw,
+                          rebaseDisabled,
+                          Msg.PressedStackAction({ action: "update-branch" }),
+                        )
+                      : null,
+                    blockedByLayer
+                      ? h.p
+                          .class(`px-2 py-1 text-xs ${MUTED}`)
+                          .children(
+                            m(msg("Every layer being merged must be open and ready for review.")),
+                          )
+                      : null,
+                  )
               : null,
           ],
         }),
       ),
+  });
+}
+
+/** apps/web's header button for a stack: Merge stack, or Auto-merge stack while checks run. */
+function StackPrimary(
+  h: DetailH,
+  model: DetailState,
+  loaded: PullRequestLoaded,
+  stack: PullRequestStack,
+  m: M,
+) {
+  const { detail } = loaded;
+  const controls = stackControls(detail, loaded);
+  const plan = stackMergePlan(stack, detail.number);
+  const checks = checksSummary(detail.checks).state;
+  const leadsWithAutoMerge = controls.canAutoMerge && checks !== null && checks !== "passing";
+  const selected = stack.layers[plan.position - 1];
+  if (
+    !(leadsWithAutoMerge || controls.canMerge) ||
+    controls.autoMergeArmed ||
+    selected?.state !== "open"
+  )
+    return null;
+  const stale = loaded.stackStale;
+  const disabled = model.pending !== null || stale || plan.mergeBlocked;
+  const count = plan.mergeHeads.length;
+  const label = stale
+    ? m(msg("Checking the stack with the host…"))
+    : m(
+        msg`${plural({ count }, { one: part`Merge stack through #${{ number: detail.number }} into ${{ base: stack.base }} (${{ count }} ${select({ term: "pr" }, { mr: "merge request", cr: "change request", other: "pull request" })})`, other: part`Merge stack through #${{ number: detail.number }} into ${{ base: stack.base }} (${{ count }} ${select({ term: "pr" }, { mr: "merge requests", cr: "change requests", other: "pull requests" })})` })}`,
+      );
+  return Tooltip.Trigger(h, {
+    key: "stack-primary",
+    label,
+    render: (trigger) =>
+      Button(h, {
+        element: trigger(h.button),
+        variant: "default",
+        size: "xs",
+        disabled,
+        onPress: Msg.PressedStackAction({
+          action: leadsWithAutoMerge ? "enable-auto-merge" : "merge",
+        }),
+      }).children(
+        LucideIcon(h, leadsWithAutoMerge ? Clock : GitMerge, { size: 14 }),
+        h.span.children(leadsWithAutoMerge ? m(msg("Auto-merge stack")) : m(msg("Merge stack"))),
+      ),
+  });
+}
+
+/** apps/web's stack confirm dialog: what the action does and every layer it lands. */
+export function StackConfirmDialog(
+  h: DetailH,
+  model: DetailState,
+  loaded: PullRequestLoaded | null,
+  m: M,
+) {
+  const action = model.stackConfirm;
+  const stack = loaded?.stack ?? null;
+  if (action === null || loaded === null || stack === null) return null;
+  const { detail } = loaded;
+  const position = stack.layers.findIndex((layer) => layer.number === detail.number) + 1;
+  const layers =
+    action === "update-branch"
+      ? stack.layers.filter((layer) => layer.state !== "merged")
+      : stack.layers.slice(0, position).filter((layer) => layer.state !== "merged");
+  const count = layers.length;
+  const methods = allowedMergeMethods(detail);
+  const method = model.mergeMethod ?? methods[0] ?? "merge";
+  const host = providerPresentation(detail.provider).name;
+  const title =
+    action === "merge"
+      ? msg`${plural({ count }, { one: part`Merge ${{ count }} ${select({ term: "pr" }, { mr: "merge request", cr: "change request", other: "pull request" })}?`, other: part`Merge ${{ count }} ${select({ term: "pr" }, { mr: "merge requests", cr: "change requests", other: "pull requests" })}?` })}`
+      : action === "enable-auto-merge"
+        ? msg`${plural({ count }, { one: part`Auto-merge ${{ count }} ${select({ term: "pr" }, { mr: "merge request", cr: "change request", other: "pull request" })}?`, other: part`Auto-merge ${{ count }} ${select({ term: "pr" }, { mr: "merge requests", cr: "change requests", other: "pull requests" })}?` })}`
+        : msg`${plural({ count }, { one: part`Rebase ${{ count }} ${select({ term: "pr" }, { mr: "merge request", cr: "change request", other: "pull request" })}?`, other: part`Rebase ${{ count }} ${select({ term: "pr" }, { mr: "merge requests", cr: "change requests", other: "pull requests" })}?` })}`;
+  const description =
+    action === "merge"
+      ? msg`Merge #${{ number: detail.number }} and its unmerged layers below into ${{ base: stack.base }} using ${{ method }}. ${{ host }} checks their rules before merging or queueing them and rebases the remaining stack after merging.`
+      : action === "enable-auto-merge"
+        ? msg`Merge #${{ number: detail.number }} and its unmerged layers below into ${{ base: stack.base }} using ${{ method }} once every one of them meets the requirements on ${{ host }}. This may happen immediately.`
+        : msg`Rebase the remote branches from bottom to top onto ${{ base: stack.base }}. This rewrites branch history and may restart checks. If a layer fails, earlier updates remain.`;
+  return Dialog.Root(h, {
+    key: "stack-confirm",
+    props: { open: true },
+    onEmit: Dialog.events(h, { onClose: () => Msg.CancelledStackAction() }),
+    view: (dialog) =>
+      Dialog.Content(h, dialog, {
+        resolve: m,
+        children: [
+          Dialog.Header(h).children(
+            Dialog.Title(h, dialog).children(m(title)),
+            Dialog.Description(h, dialog).children(m(description)),
+          ),
+          Dialog.Panel(h).children(
+            h.ul.class("max-h-48 space-y-1 overflow-y-auto text-sm").children(
+              layers.map((layer) =>
+                h.li
+                  .key(String(layer.number))
+                  .class("flex items-center gap-2 rounded-md bg-muted/50 px-3 py-2")
+                  .children(
+                    StateBadge(h, { state: layer.state, isDraft: layer.isDraft === true }, m),
+                    h.span.class(`font-mono ${MUTED}`).children(`#${layer.number}`),
+                    h.span
+                      .class("min-w-0 flex-1 truncate")
+                      .children(layer.title ?? layer.headBranch),
+                  ),
+              ),
+            ),
+          ),
+          Dialog.Footer(h).children(
+            Button(h, { variant: "outline", onPress: Msg.CancelledStackAction() }).children(
+              m(msg("Cancel")),
+            ),
+            Button(h, { onPress: Msg.ConfirmedStackAction() }).children(
+              action === "merge"
+                ? m(msg("Merge stack"))
+                : action === "enable-auto-merge"
+                  ? m(msg("Enable auto-merge"))
+                  : m(msg("Rebase stack")),
+            ),
+          ),
+        ],
+      }),
   });
 }
 
@@ -713,7 +923,18 @@ export function PullRequestDetailHeader(
   const menuActions = headerActions(model, detail, m, keybindings);
   const nowMs = Date.now();
 
-  const primaryKind = resolvePrimaryControl(detail, actions, methods.length > 0);
+  const stackGate = stackControls(detail, loaded);
+  const stackBlocked = stackGate.blockedReason;
+  // A stack owns merging, so the single Merge and auto-merge give way to its controls.
+  const primaryKind = resolvePrimaryControl(
+    detail,
+    stackGate.ownsMerge
+      ? new Set(
+          [...actions].filter((action) => action !== "merge" && action !== "enable-auto-merge"),
+        )
+      : actions,
+    methods.length > 0,
+  );
   const autoMergeLabel = detail.autoMergeMethod
     ? m(AUTO_MERGE_LABEL[detail.autoMergeMethod])
     : m(msg("Auto-merge"));
@@ -961,22 +1182,49 @@ export function PullRequestDetailHeader(
             )
             .children(`#${detail.number}`, LucideIcon(h, ExternalLink, { size: 10 })),
         ),
-      h.div
-        .class("mr-4 flex h-7 shrink-0 select-none items-center justify-end gap-1")
-        .children(
-          detail.visibility === "private"
-            ? Badge(h, { variant: "outline", size: "lg" }).children(
-                h.span
-                  .class("flex items-center gap-1 text-muted-foreground")
-                  .children(LucideIcon(h, Lock, { size: 14 }), m(msg("Private"))),
-              )
-            : null,
-          stack !== null ? StackPopover(h, model, detail, stack, m) : null,
-          armedAlongside,
-          primary,
-          checkoutMenu,
-          actionsMenu,
-        ),
+      h.div.class("mr-4 flex h-7 shrink-0 select-none items-center justify-end gap-1").children(
+        detail.visibility === "private"
+          ? Badge(h, { variant: "outline", size: "lg" }).children(
+              h.span
+                .class("flex items-center gap-1 text-muted-foreground")
+                .children(LucideIcon(h, Lock, { size: 14 }), m(msg("Private"))),
+            )
+          : null,
+        stack !== null ? StackPopover(h, model, loaded, stack, m) : null,
+        stack !== null ? StackPrimary(h, model, loaded, stack, m) : null,
+        armedAlongside,
+        stackBlocked !== null && (primaryKind === "merge" || primaryKind === "enable-auto-merge")
+          ? Tooltip.Trigger(h, {
+              key: "merge-blocked",
+              label: m(stackBlocked),
+              render: (trigger) =>
+                Button(h, {
+                  element: trigger(h.button),
+                  variant: "default",
+                  size: "xs",
+                  disabled: true,
+                }).children(
+                  LucideIcon(h, GitMerge, { size: 14 }),
+                  h.span
+                    .class("@max-[30rem]/pr-header:hidden")
+                    .children(
+                      primaryKind === "merge" && mergeMethod !== null
+                        ? m(MERGE_METHOD_LABEL[mergeMethod])
+                        : m(msg("Auto-merge")),
+                    ),
+                ),
+            })
+          : primary,
+        loaded.stackFailed && stack === null && stackBlocked !== null
+          ? Button(h, {
+              variant: "ghost",
+              size: "xs",
+              onPress: Msg.PressedRetryStack(),
+            }).children(m(msg("Retry stack lookup")))
+          : null,
+        checkoutMenu,
+        actionsMenu,
+      ),
       h.div.class("col-span-2 mt-1 min-w-0 px-4 pb-4").children(
         model.editingTitle !== null
           ? h.div

@@ -25,6 +25,7 @@ import {
   EditTitleButton,
   PullRequestDetailHeader,
   stackMergePlan,
+  StackConfirmDialog,
 } from "./PullRequestDetailHeader.ts";
 import { OpenExternal } from "./listShared.ts";
 import { keybindingsOf, resolveHandledCommand } from "../../lib/keybindings.ts";
@@ -123,6 +124,8 @@ function loadedOf(queries: DetailResults): PullRequestLoaded | null {
   return {
     ...read,
     stack: AsyncResult.getOrElse(stack, () => null),
+    stackStale: AsyncResult.isWaiting(stack),
+    stackFailed: AsyncResult.isFailure(stack),
     linkedThreads: AsyncResult.getOrElse(linked, () => []),
     guidesEnabled: AsyncResult.getOrElse(guides, () => false),
   };
@@ -188,6 +191,7 @@ export const PullRequestDetailPanel = Html.component({
         armed: null,
         mergeMethod: null,
         stackOpen: false,
+        stackConfirm: null,
         headerMenu: null,
         composerOpen: false,
         composerMode: "comment",
@@ -476,22 +480,31 @@ export const PullRequestDetailPanel = Html.component({
       RequestedCloseStack: ($) => $.evolve({ stackOpen: false, armed: null }),
       PressedStackLayer: ($, { number }) =>
         $.evolve({ stackOpen: false }).emit(Events.RequestedSelectPullRequest({ number })),
-      PressedStackAction: ($, { action }) => {
+      // apps/web's stack confirm dialog, which lists the layers the action lands.
+      PressedStackAction: ($, { action }) =>
+        $.model.pending !== null ? $ : $.evolve({ stackConfirm: action, stackOpen: false }),
+      CancelledStackAction: ($) => $.evolve({ stackConfirm: null }),
+      ConfirmedStackAction: ($) => {
         const loaded = loadedOf($.queries);
-        if (loaded === null || loaded.stack === null || $.model.pending !== null) return $;
-        const key = `stack:${action}`;
-        if ($.model.armed !== key) return $.evolve({ armed: key });
+        const action = $.model.stackConfirm;
+        if (loaded === null || loaded.stack === null || action === null || $.model.pending !== null)
+          return $.evolve({ stackConfirm: null });
         const plan = stackMergePlan(loaded.stack, loaded.detail.number);
-        const merging = action === "merge";
+        const merging = action !== "update-branch";
         const methods = allowedMergeMethods(loaded.detail);
-        return $.evolve({ pending: key, armed: null, notice: null, writeError: null }).run(
+        return $.evolve({
+          stackConfirm: null,
+          pending: `stack:${action}`,
+          notice: null,
+          writeError: null,
+        }).run(
           WritePullRequest.make({
             reference: $.props.reference,
             write: PullRequestWrite.Action({
               action,
               mergeMethod: merging ? ($.model.mergeMethod ?? methods[0] ?? null) : null,
               updateMethod: merging ? null : "rebase",
-              expectedHeadSha: null,
+              expectedHeadSha: action === "merge" ? (loaded.detail.headSha ?? null) : null,
               stack: {
                 number: loaded.stack.number,
                 target: merging ? loaded.detail.number : plan.top,
@@ -501,6 +514,26 @@ export const PullRequestDetailPanel = Html.component({
           }),
         );
       },
+      PressedCancelStackAutoMerge: ($) => {
+        const loaded = loadedOf($.queries);
+        if (loaded === null || loaded.stack === null || $.model.pending !== null) return $;
+        return $.evolve({
+          pending: "stack:disable-auto-merge",
+          stackOpen: false,
+          notice: null,
+          writeError: null,
+        }).run(
+          WritePullRequest.make({
+            reference: $.props.reference,
+            write: PullRequestWrite.Action({
+              ...noAction,
+              action: "disable-auto-merge",
+              stack: { number: loaded.stack.number, target: loaded.detail.number, heads: null },
+            }),
+          }),
+        );
+      },
+      PressedRetryStack: ($) => $.run(reload($.props.reference, true)),
       PressedCopyNumberShortcut: ($) =>
         $.run(
           CopyToClipboard.make({
@@ -1057,6 +1090,7 @@ export const PullRequestDetailPanel = Html.component({
             .class("shrink-0 border-b border-border/60")
             .children(
               PullRequestDetailHeader(h, state, m, keybindingsOf(h.queries.config)),
+              StackConfirmDialog(h, state, state.loaded, m),
               h.div
                 .class("flex flex-col gap-2 px-4 empty:hidden [&:not(:empty)]:pb-2")
                 .children(...PullRequestDetailBanners(h, state, m)),

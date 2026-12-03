@@ -67,6 +67,9 @@ export const PullRequestThreadPicker = Schema.Struct({
   error: Schema.NullOr(Schema.String),
 });
 
+export const StackAction = Schema.Literals(["merge", "enable-auto-merge", "update-branch"]);
+export type StackAction = typeof StackAction.Type;
+
 export const PullRequestDetailPanelModel = Schema.Struct({
   /** apps/web's "Link to thread" picker, while it is open. */
   threadPicker: Schema.NullOr(PullRequestThreadPicker),
@@ -81,6 +84,8 @@ export const PullRequestDetailPanelModel = Schema.Struct({
   armed: Schema.NullOr(Schema.String),
   mergeMethod: Schema.NullOr(PullRequestMergeMethod),
   stackOpen: Schema.Boolean,
+  /** The stack action waiting on its confirm dialog, which lists the layers it lands. */
+  stackConfirm: Schema.NullOr(StackAction),
   headerMenu: Schema.NullOr(Schema.Literals(["actions", "checkout", "freshness"])),
   composerOpen: Schema.Boolean,
   composerMode: Schema.Literals(["comment", "review"]),
@@ -149,7 +154,11 @@ export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
   RequestedOpenStack: {},
   RequestedCloseStack: {},
   PressedStackLayer: { number: Schema.Number },
-  PressedStackAction: { action: Schema.Literals(["merge", "update-branch"]) },
+  PressedStackAction: { action: StackAction },
+  ConfirmedStackAction: {},
+  CancelledStackAction: {},
+  PressedCancelStackAutoMerge: {},
+  PressedRetryStack: {},
   PressedCopy: { text: Schema.String, label: Schema.String },
   PressedCheckout: { mode: Schema.Literals(["worktree", "local"]) },
   PressedLaunchReviewThread: {},

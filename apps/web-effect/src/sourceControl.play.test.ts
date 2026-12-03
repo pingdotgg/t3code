@@ -74,9 +74,14 @@ it.effect("pull requests: groups, filters, reviews, replies and merges", () =>
     yield* play.click(Locator.text("Submit review"));
     yield* play.expect(Locator.text("Pull request approved")).toExist();
 
-    yield* play.click(HtmlLocator.role("button", { name: "Squash and merge" }));
-    yield* play.click(HtmlLocator.role("button", { name: "Confirm merge?" }));
-    yield* play.expect(Locator.text("Merge requested")).toExist();
+    // The first row is a stack's bottom layer, so the stack owns its merge, as in apps/web.
+    yield* play.expect(HtmlLocator.role("button", { name: "Squash and merge" })).toBeAbsent();
+    yield* play.click(HtmlLocator.role("button", { name: "Merge stack" }));
+    yield* play.expect(Locator.text("Merge 1 pull request?")).toExist();
+    yield* play.click(
+      Locator.inside(Locator.attr("data-slot", "dialog-popup"), Locator.text("Merge stack")),
+    );
+    yield* play.expect(Locator.text("Stack merge request completed")).toExist();
 
     yield* play.click(HtmlLocator.role("button", { name: "Code" }));
     yield* play.expect(Locator.text("apps/web-effect/src/routes.ts")).toExist();
@@ -85,7 +90,7 @@ it.effect("pull requests: groups, filters, reviews, replies and merges", () =>
     yield* play.expect(HtmlLocator.label("Pull request #142 files")).toExist();
 
     yield* play.click(HtmlLocator.role("button", { name: "Toggle right panel" }));
-    yield* play.expect(Locator.text("Merge requested")).toBeAbsent();
+    yield* play.expect(Locator.text("Stack merge request completed")).toBeAbsent();
 
     // Filters live in radio submenus, as in apps/web.
     yield* play.click(HtmlLocator.role("button", { name: "Filters" }));
@@ -379,4 +384,23 @@ it.effect("issues: a failed refresh keeps the issue and says why", () =>
       ),
     ),
   ),
+);
+
+it.effect("pull requests: a stack rebases through a confirm that lists its layers", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(underI18n(PullRequestsView), { theme: "dark" });
+    yield* play.click(HtmlLocator.role("button", { name: /^#138 / }));
+    yield* play.click(HtmlLocator.role("button", { name: "Stack 7, layer 2 of 2" }));
+    // That layer is a draft, so the stack can't merge through it yet; apps/web says why.
+    yield* play
+      .expect(Locator.text("Every layer being merged must be open and ready for review."))
+      .toExist();
+    yield* play.click(Locator.text("Rebase stack"));
+    yield* play.expect(Locator.text("Rebase 2 pull requests?")).toExist();
+    yield* play.click(
+      Locator.inside(Locator.attr("data-slot", "dialog-popup"), Locator.text("Rebase stack")),
+    );
+    yield* play.expect(Locator.text("Rebase 2 pull requests?")).toBeAbsent();
+    yield* play.expect(Locator.text("Stack rebased")).toExist();
+  }).pipe(Effect.provide(testLayer)),
 );

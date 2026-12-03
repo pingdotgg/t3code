@@ -46,7 +46,8 @@ export const PullRequestWrite = UiSchema.TaggedEnum({
       Schema.Struct({
         number: Schema.Number,
         target: Schema.Number,
-        heads: Schema.Array(PullRequestStackHead),
+        /** The heads the action pins; null sends none, as cancelling auto-merge does. */
+        heads: Schema.NullOr(Schema.Array(PullRequestStackHead)),
       }),
     ),
   },
@@ -89,6 +90,10 @@ export interface PullRequestLoaded {
   /** The server's review-guide setting: apps/web shows the Guide tab and "Write guide" only with it. */
   readonly guidesEnabled: boolean;
   readonly stack: PullRequestStack | null;
+  /** The stack read is re-checking with the host, so stack actions wait (apps/web's `stale`). */
+  readonly stackStale: boolean;
+  /** The stack read failed: membership is unknown, so a single merge waits for a retry. */
+  readonly stackFailed: boolean;
 }
 
 const PullRequestHostRead = Schema.Struct({
@@ -349,7 +354,11 @@ export function writeNotice(write: PullRequestWrite, m: M): string {
         ? m(ACTION_SUCCESS[write.action])
         : write.action === "merge"
           ? m(msg("Stack merge request completed"))
-          : m(msg("Stack rebased"));
+          : write.action === "enable-auto-merge"
+            ? m(msg("Stack auto-merge enabled"))
+            : write.action === "disable-auto-merge"
+              ? m(msg("Stack auto-merge cancelled"))
+              : m(msg("Stack rebased"));
     case "Reaction":
       return write.reacted ? m(msg("Reaction added")) : m(msg("Reaction removed"));
     case "Comment":
@@ -385,7 +394,11 @@ export function writeFailure(write: PullRequestWrite, detail: string, m: M): str
           ? m(ACTION_FAILURE[write.action])
           : write.action === "merge"
             ? m(msg("Could not merge the stack"))
-            : m(msg("Could not rebase the stack"));
+            : write.action === "enable-auto-merge"
+              ? m(msg("Could not enable stack auto-merge"))
+              : write.action === "disable-auto-merge"
+                ? m(msg("Could not cancel stack auto-merge"))
+                : m(msg("Could not rebase the stack"));
       case "Reaction":
         return m(msg("The reaction could not be saved"));
       case "Comment":
@@ -436,7 +449,9 @@ export class WritePullRequest extends Command.Service<WritePullRequest>()(
                   : {
                       number: write.stack.target,
                       stackNumber: write.stack.number,
-                      expectedStackHeads: write.stack.heads,
+                      ...(write.stack.heads === null
+                        ? {}
+                        : { expectedStackHeads: write.stack.heads }),
                     }),
                 action: write.action,
                 ...(write.mergeMethod === null ? {} : { mergeMethod: write.mergeMethod }),

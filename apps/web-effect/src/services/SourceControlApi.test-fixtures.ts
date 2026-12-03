@@ -94,6 +94,7 @@ const memoryPermissions: PullRequestDetail["viewerPermissions"] = {
   requestReviewers: true,
   labels: true,
   editChangeRequest: true,
+  stackRebase: true,
 };
 
 interface MemoryPullRequest {
