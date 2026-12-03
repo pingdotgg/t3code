@@ -86,6 +86,26 @@ async function gunzip(bytes: ArrayBuffer) {
   return new Uint8Array(await new Blob(members).arrayBuffer());
 }
 
+// Historic SunOS/BSD tar summed header bytes as signed chars, so accept either sum. A blank
+// field reads as 0, which high-bit bytes can bring the signed sum to, so 0 never matches it.
+function tarChecksumMatches(bytes: Uint8Array<ArrayBuffer>, offset: number, stored: number) {
+  let checksum = 0;
+  let signedChecksum = 0;
+  for (let index = 0; index < 512; index++) {
+    const byte = index >= 148 && index < 156 ? 32 : bytes[offset + index]!;
+    checksum += byte;
+    signedChecksum += byte < 128 ? byte : byte - 256;
+  }
+  return stored === checksum || (stored !== 0 && stored === signedChecksum);
+}
+
+// A TAR gzipped under a plain .gz name is recognized by a first header whose checksum holds.
+function startsWithTarHeader(bytes: Uint8Array<ArrayBuffer>) {
+  if (bytes.length < 512) return false;
+  const field = new TextDecoder().decode(bytes.subarray(148, 156)).split("\0", 1)[0]!.trim();
+  return /^[0-7]+$/.test(field) && tarChecksumMatches(bytes, 0, Number.parseInt(field, 8));
+}
+
 function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
   const entries: ArchiveEntry[] = [];
   // EF BB BF at the start of a TAR field is part of the name, not a stream BOM.
@@ -114,17 +134,7 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
     if (bytes.subarray(offset, offset + 512).every((byte) => byte === 0)) break;
     if (entries.length >= ARCHIVE_MAX_ENTRIES)
       throw new PreviewError({ code: "archive-too-many-entries" });
-    // Historic SunOS/BSD tar summed header bytes as signed chars, so accept either sum. A blank
-    // field reads as 0, which high-bit bytes can bring the signed sum to, so 0 never matches it.
-    let checksum = 0;
-    let signedChecksum = 0;
-    for (let index = 0; index < 512; index++) {
-      const byte = index >= 148 && index < 156 ? 32 : bytes[offset + index]!;
-      checksum += byte;
-      signedChecksum += byte < 128 ? byte : byte - 256;
-    }
-    const storedChecksum = number(offset + 148, 8);
-    if (storedChecksum !== checksum && (storedChecksum === 0 || storedChecksum !== signedChecksum))
+    if (!tarChecksumMatches(bytes, offset, number(offset + 148, 8)))
       throw new PreviewError({ code: "tar-header-damaged" });
     const type = text(offset + 156, 1);
     const metadata = type === "L" || type === "K" || type === "x" || type === "g";
@@ -309,7 +319,11 @@ async function handle(input: Exclude<BinaryWorkerRequest, { type: "unlock" }>, p
           directory: file.directory,
           // ZIP stores wall-clock time without a zone, while JSZip reads those fields as UTC.
           // Omitting "Z" marks the timestamp as wall-clock so the viewer formats its calendar date.
-          modified: Number.isNaN(file.date.getTime()) ? null : file.date.toISOString().slice(0, -1),
+          // DOS dates start in 1980; an unset (all zero) field reads as 30 Nov 1979, so it has none.
+          modified:
+            Number.isNaN(file.date.getTime()) || file.date.getUTCFullYear() < 1980
+              ? null
+              : file.date.toISOString().slice(0, -1),
         };
       });
     } else if (
@@ -320,7 +334,7 @@ async function handle(input: Exclude<BinaryWorkerRequest, { type: "unlock" }>, p
       if (/\.(tar\.gz|tgz)$/i.test(input.name)) entries = tarEntries(bytes);
       else {
         const path = input.name.replace(/\.gz$/i, "") || "contents";
-        if (/\.tar$/i.test(path)) entries = tarEntries(bytes);
+        if (/\.tar$/i.test(path) || startsWithTarHeader(bytes)) entries = tarEntries(bytes);
         else {
           files.set(path, bytes);
           entries = [{ path, size: bytes.length, directory: false, modified: null }];
