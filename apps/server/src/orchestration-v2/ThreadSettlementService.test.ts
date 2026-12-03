@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   ProjectId,
   ProviderInstanceId,
+  RunId,
   RuntimeRequestId,
   ThreadId,
   type OrchestrationV2ThreadShell,
@@ -155,6 +156,29 @@ describe("isAutoSettlementCandidate", () => {
     ).toBe(true);
     expect(
       ThreadSettlementService.isSnoozed(shell({ ...snoozed, snoozedUntil: at(-1) }), NOW_MS),
+    ).toBe(false);
+  });
+
+  it("allows failed delegated threads to settle while keeping ordinary failures and queued runs active", () => {
+    const subagentLineage = {
+      rootThreadId: ThreadId.make("parent-1"),
+      parentThreadId: ThreadId.make("parent-1"),
+      relationshipToParent: "subagent" as const,
+    };
+    expect(
+      ThreadSettlementService.isAutoSettlementCandidate(shell({ status: "failed" }), NOW_MS),
+    ).toBe(false);
+    expect(
+      ThreadSettlementService.isAutoSettlementCandidate(
+        shell({ status: "failed", lineage: subagentLineage }),
+        NOW_MS,
+      ),
+    ).toBe(true);
+    expect(
+      ThreadSettlementService.isAutoSettlementCandidate(
+        shell({ status: "queued", lineage: subagentLineage }),
+        NOW_MS,
+      ),
     ).toBe(false);
   });
 });
