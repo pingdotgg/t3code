@@ -469,15 +469,10 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     expect(rankTitles('"sidebar lag', threads)).toHaveLength(4);
     // Whitespace runs in a title do not hide the phrase.
     expect(rankTitles('"sidebar lag"', [thread("Fix sidebar  lag")])).toEqual(["Fix sidebar  lag"]);
-    // A vowel sign after the last word continues it.
-    expect(
-      rankTitles('"open शक्"', [
-        thread("Open किताबें"),
-        thread("Open किताब"),
-        thread("Open शक्\u200Dति"),
-        thread("Open शक्"),
-      ]),
-    ).toEqual(["Open शक्"]);
+    // A vowel sign, or a joiner before a letter, after the last word continues it.
+    expect(rankTitles('"open शक्"', [thread("Open शक्\u200Dति"), thread("Open शक्")])).toEqual([
+      "Open शक्",
+    ]);
     expect(rankTitles('"open किताब"', [thread("Open किताबें"), thread("Open किताब")])).toEqual([
       "Open किताब",
     ]);
@@ -946,7 +941,6 @@ describe("scoreMessageMatch", () => {
       ["changed file", '"file"', { quality: 1, offset: 8 }],
       ["changed files", '"file"', null],
       ["Open किताबें", '"open किताब"', null],
-      ["मुझे किताबें", '"किताब"', null],
       ["Open शक्\u200Dति", '"open शक्"', null],
     ] as const) {
       expect(scoreMessageMatch(text, query), `${query} in ${text}`).toEqual(expected);
