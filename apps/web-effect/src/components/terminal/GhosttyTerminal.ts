@@ -189,7 +189,8 @@ export const MountGhosttyTerminal = Mount.makeStream(
                       }),
                     );
                   },
-                  beforeKey: () => true,
+                  // A key the app took in the capture phase (F6, Back) isn't the shell's too.
+                  beforeKey: (event) => !event.defaultPrevented,
                   onLinkActivate: (text) => {
                     if (URL_LINK.test(text)) {
                       window.open(text, "_blank", "noopener,noreferrer");

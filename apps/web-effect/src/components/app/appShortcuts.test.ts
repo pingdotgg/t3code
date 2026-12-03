@@ -98,10 +98,14 @@ describe("App shortcuts", () => {
   it.effect("F6 moves between areas, and Escape leaves the pull requests page", () =>
     Effect.gen(function* () {
       const s = yield* appStory(AppRoute.PullRequests());
+      // The terminal stops its keys from bubbling, so F6 is taken in the capture phase, as apps/web.
       assert.deepStrictEqual(
-        shortcut(s.model, press("F6", { shift: true }), "bubble"),
+        shortcut(s.model, press("F6", { shift: true }), "capture"),
         AppMessage.PressedWorkspaceFocusKey({ backward: true }),
       );
+      assert.isUndefined(shortcut(s.model, press("F6"), "bubble"));
+      const recording = { ...s.model, focus: { ...s.model.focus, keybindingCapture: true } };
+      assert.isUndefined(shortcut(recording, press("F6"), "capture"));
       assert.deepStrictEqual(
         shortcut(s.model, press("Escape"), "bubble"),
         AppMessage.PressedEscapeOnPullRequests(),

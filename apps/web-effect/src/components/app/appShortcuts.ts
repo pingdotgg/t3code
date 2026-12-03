@@ -59,7 +59,8 @@ export function shortcutOf(
       rightPanelOpen: rightPanelOpen(model, stores),
     },
   };
-  if (phase === "bubble") {
+  // Capture, as apps/web: the terminal stops its keys from bubbling, and F6 must still leave it.
+  if (phase === "capture" && !model.focus.keybindingCapture) {
     const focus = resolveHandledCommand(press, WORKSPACE_FOCUS, options);
     if (focus !== null) {
       return AppMessage.PressedWorkspaceFocusKey({
