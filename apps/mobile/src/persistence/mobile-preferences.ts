@@ -29,6 +29,7 @@ import type { ComposerEnterBehavior } from "../lib/composerEnterBehavior";
 import type { FollowUpBehavior } from "../lib/followUpBehavior";
 import { isMicrophoneKind, type MicrophoneEntry } from "../lib/microphonePriority";
 import { MOBILE_THEME_IDS, type MobileThemeId, type MobileThemeMode } from "../lib/mobileTheme";
+import { resolveComposerDraftEnvironment } from "../state/new-task-draft-key";
 import {
   readBootSnapshotSync,
   updateBootSnapshot,
@@ -138,14 +139,17 @@ function draftEnvironmentId(params: unknown): string | undefined {
   if (params === null || typeof params !== "object") return undefined;
   const record = params as {
     readonly environmentId?: unknown;
-    readonly draft?: { readonly environmentId?: unknown } | null;
+    readonly draft?: { readonly draftId?: unknown; readonly environmentId?: unknown } | null;
   };
-  const direct = firstStringParam(record.environmentId);
-  if (direct !== undefined) return direct;
   if (record.draft !== null && typeof record.draft === "object") {
-    return firstStringParam(record.draft.environmentId);
+    const routeDraftId = firstStringParam(record.draft.draftId);
+    if (routeDraftId !== undefined) {
+      const fromDraft = resolveComposerDraftEnvironment(routeDraftId);
+      if (fromDraft !== undefined) return fromDraft;
+    }
+    return firstStringParam(record.draft.environmentId) ?? firstStringParam(record.environmentId);
   }
-  return undefined;
+  return firstStringParam(record.environmentId);
 }
 
 export function stripWorkspaceSelectionsForEnvironment(
