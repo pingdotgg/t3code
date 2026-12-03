@@ -1274,6 +1274,11 @@ describe("question answer paths", () => {
             "fig.svg":
               '<svg xmlns="http://www.w3.org/2000/svg"><metadata>Standalone SVG metadata</metadata>' +
               '<g style="display:none !important"><text>Superseded gate</text></g>' +
+              '<g style="transform: translate(10px); display: none !important"><text>Closed ferry berth</text></g>' +
+              '<g style="filter: drop-shadow(0 0 1px red); display: none !important"><text>Old pier</text></g>' +
+              '<g style="--map-options: {; display: none !important; }"><text>Harbour light</text></g>' +
+              '<g style="display: none !important; --a: url(/*a); display: inline !important; --b: url(b*/)"><text>Ferry timetable</text></g>' +
+              '<g style="filter: url(/maps/legend[old.svg); display: none !important"><text>Old legend</text></g>' +
               '<text style="display:none!important;display:inline!important">Standalone chart</text></svg>',
           },
           expected: [
@@ -1282,6 +1287,8 @@ describe("question answer paths", () => {
             "Q4 Revenue",
             "Foreign metadata",
             "Prefixed label",
+            "Harbour light",
+            "Ferry timetable",
             "Standalone chart",
           ],
           absent: [
@@ -1291,6 +1298,9 @@ describe("question answer paths", () => {
             "Prefixed SVG metadata",
             "Standalone SVG metadata",
             "Superseded gate",
+            "Closed ferry berth",
+            "Old pier",
+            "Old legend",
           ],
         },
         {
