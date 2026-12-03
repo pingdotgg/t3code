@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { resolveModelAliases, UsageAggregator } from "./usageAggregation.ts";
+import { resolveModelAliases, UsageAggregator, usageTimestampFilter } from "./usageAggregation.ts";
 import type { RateTable } from "./usagePricing.ts";
 import type { UsageRecord } from "@t3tools/provider-core/server/usage";
 
@@ -288,6 +288,32 @@ describe("UsageAggregator", () => {
     expect(result.buckets[0]?.records).toBe(2);
     expect(result.buckets[0]?.costUsd).toBeCloseTo(0.00925, 9);
     expect(result.buckets[0]?.unpricedRecords).toBe(0);
+  });
+
+  it("skips records with out-of-range or non-finite timestamps instead of failing", () => {
+    const valid = record({ dedupeKey: "grok:ok" });
+    const result = aggregate([
+      valid,
+      record({ dedupeKey: "grok:above-max", timestampMs: 8_640_000_000_000_001 }),
+      record({ dedupeKey: "grok:below-min", timestampMs: -8_640_000_000_000_001 }),
+      record({ dedupeKey: "grok:nan", timestampMs: Number.NaN }),
+      record({ dedupeKey: "grok:inf", timestampMs: Number.POSITIVE_INFINITY }),
+      record({ dedupeKey: "grok:at-max", timestampMs: 8_640_000_000_000_000 }),
+    ]);
+
+    expect(result.buckets).toHaveLength(1);
+    expect(result.buckets[0]?.records).toBe(1);
+    expect(result.outOfWindow).toBe(5);
+
+    const inWindow = usageTimestampFilter({
+      timeZone: "UTC",
+      sinceDay: "2026-08-01",
+      untilDay: "2026-08-31",
+    });
+    expect(inWindow(valid.timestampMs)).toBe(true);
+    expect(inWindow(8_640_000_000_000_001)).toBe(false);
+    expect(inWindow(Number.NaN)).toBe(false);
+    expect(inWindow(8_640_000_000_000_000)).toBe(false);
   });
 });
 
