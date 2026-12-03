@@ -343,6 +343,8 @@ export const StreamServerBrowser = Mount.makeStream(
                 }
                 canvas.addEventListener("wheel", onWheel, { passive: false });
                 canvas.addEventListener("contextmenu", preventMenu);
+                // A canvas click would move focus off the page's input onto the body.
+                canvas.addEventListener("mousedown", preventMenu);
                 input.addEventListener("keydown", onKey);
                 input.addEventListener("keyup", onKey);
                 input.addEventListener("paste", onPaste);
