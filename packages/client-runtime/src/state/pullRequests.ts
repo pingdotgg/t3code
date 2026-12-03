@@ -1573,7 +1573,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
               ? [
                   ...actors.map((actor) =>
                     selectedLogins.has(actor.login.toLowerCase()) && actor.state !== undefined
-                      ? { ...actor, state: "requested" as const }
+                      ? { ...actor, state: "requested" as const, isRequested: true }
                       : actor,
                   ),
                   ...selected
@@ -1599,6 +1599,15 @@ export function createPullRequestEnvironmentAtoms<R, E>(
               missingIdentities,
             );
           }
+          updateCached(
+            registry,
+            checks(target),
+            (value) =>
+              value === null
+                ? value
+                : { ...value, reviewers: updateReviewers(value.reviewers ?? []) },
+            missingIdentities,
+          );
           updateCached(
             registry,
             activity(target),

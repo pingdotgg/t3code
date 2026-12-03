@@ -102,6 +102,24 @@ describe("mobile overview review status", () => {
         .title,
     ).toBe("Reviews");
   });
+  it("falls back to the same reviewer list the expanded row shows", () => {
+    const other = { ...author, login: "ada" };
+    const some = pullRequestReviewSummary(
+      { reviewers: [author] },
+      { ...activity([]), reviewers: [author, other] },
+    );
+    expect(some.title).toBe("Awaiting review");
+    expect(some.count).toBe("2 requested");
+    const none = pullRequestReviewSummary(
+      { reviewers: [author] },
+      { ...activity([]), reviewers: [] },
+    );
+    expect(none.title).toBe("Request a review");
+    expect(none.count).toBe("None assigned");
+    expect(pullRequestReviewSummary({ reviewers: [author] }, activity([])).count).toBe(
+      "1 requested",
+    );
+  });
 });
 
 describe("mobile review state spelling", () => {

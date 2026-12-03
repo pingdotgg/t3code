@@ -53,6 +53,8 @@ import {
   decodeMaintainerEditsPermissionJson,
   decodeLabelNameJson,
   decodeLabelPermissionJson,
+  mergeReviewerStates,
+  resolveReviewerAvatars,
   decodeMergeMessagesJson,
   decodeMergeRequestDetailJson,
   decodeMergeRequestDiffsJson,
@@ -2469,7 +2471,10 @@ export const make = Effect.gen(function* () {
         const labeled = {
           ...read,
           labels: colourLabels(read.labels, extras.labels),
-          reviewers: extras.reviewers ?? read.reviewers,
+          reviewers: mergeReviewerStates(
+            read.reviewers,
+            resolveReviewerAvatars(extras.reviewers, read.url),
+          ),
         };
         const viewerCanEditLabels = extras.viewerCanEditLabels;
         // Only a closed or merged merge request offers its branch for deletion, and only an open

@@ -365,14 +365,14 @@ export function pullRequestReviewSummary(
       reviews,
     } as const;
   return {
-    title: pr.reviewers.length ? resolve(msg("Awaiting review")) : resolve(msg("Request a review")),
-    count: pr.reviewers.length
+    title: reviewers.length ? resolve(msg("Awaiting review")) : resolve(msg("Request a review")),
+    count: reviewers.length
       ? resolve(
           msg`${plural(
-            { count: pr.reviewers.length },
+            { count: reviewers.length },
             {
-              one: part`${{ count: pr.reviewers.length }} requested`,
-              other: part`${{ count: pr.reviewers.length }} requested`,
+              one: part`${{ count: reviewers.length }} requested`,
+              other: part`${{ count: reviewers.length }} requested`,
             },
           )}`,
         )

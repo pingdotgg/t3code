@@ -1542,6 +1542,29 @@ describe("decodeMergeRequestWatchFingerprintJson", () => {
   });
 });
 
+it("resolves relative reviewer avatars against the merge request URL", () => {
+  const result = expectSuccess(
+    decodeLabelPermissionJson(
+      JSON.stringify({
+        data: {
+          project: {
+            mergeRequest: {
+              userPermissions: { adminMergeRequest: true },
+              reviewers: { nodes: [{ username: "ada", avatarUrl: "/uploads/ada.png" }] },
+              approvedBy: { nodes: [{ username: "linus", avatarUrl: " /uploads/linus.png " }] },
+            },
+          },
+        },
+      }),
+      "https://gitlab.example.com/acme/web/-/merge_requests/7",
+    ),
+  );
+  expect(result.reviewers?.map((reviewer) => reviewer.avatarUrl)).toEqual([
+    "https://gitlab.example.com/uploads/ada.png",
+    "https://gitlab.example.com/uploads/linus.png",
+  ]);
+});
+
 it("reads current approvals and active Duo reviews with stable reviewer identities", () => {
   const result = expectSuccess(
     decodeLabelPermissionJson(

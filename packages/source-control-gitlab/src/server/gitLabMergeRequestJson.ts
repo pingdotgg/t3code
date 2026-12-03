@@ -2122,17 +2122,49 @@ export interface GitLabLabelPermission {
   readonly reviewers?: ReadonlyArray<PullRequestReviewer> | undefined;
 }
 
+export function resolveReviewerAvatars(
+  reviewers: ReadonlyArray<PullRequestReviewer> | undefined,
+  baseUrl: string,
+): ReadonlyArray<PullRequestReviewer> | undefined {
+  return reviewers?.map((reviewer) =>
+    reviewer.avatarUrl == null
+      ? reviewer
+      : { ...reviewer, avatarUrl: URL.parse(reviewer.avatarUrl, baseUrl)?.toString() ?? null },
+  );
+}
+
+/** GraphQL only enriches the assigned list REST returned in full; it never replaces it. */
+export function mergeReviewerStates(
+  assigned: ReadonlyArray<PullRequestReviewer>,
+  enriched: ReadonlyArray<PullRequestReviewer> | undefined,
+): ReadonlyArray<PullRequestReviewer> {
+  if (enriched === undefined) return assigned;
+  const byLogin = new Map(enriched.map((reviewer) => [reviewer.login.toLowerCase(), reviewer]));
+  const known = new Set(assigned.map((reviewer) => reviewer.login.toLowerCase()));
+  return [
+    ...assigned.map((reviewer) => {
+      const match = byLogin.get(reviewer.login.toLowerCase());
+      return match === undefined
+        ? reviewer
+        : { ...reviewer, ...match, avatarUrl: match.avatarUrl ?? reviewer.avatarUrl };
+    }),
+    ...enriched.filter((reviewer) => !known.has(reviewer.login.toLowerCase())),
+  ];
+}
+
 export function decodeLabelPermissionJson(
   raw: string,
+  baseUrl?: string,
 ): Result.Result<GitLabLabelPermission, DecodeFailure> {
   const decoded = decodeLabelPermission(raw);
   if (!Result.isSuccess(decoded)) {
     return Result.fail(decoded.failure);
   }
   const mergeRequest = decoded.success.data.project?.mergeRequest;
+  const reviewers = currentReviewers(mergeRequest?.reviewers, mergeRequest?.approvedBy);
   return Result.succeed({
     viewerCanEditLabels: mergeRequest?.userPermissions.adminMergeRequest === true,
-    reviewers: currentReviewers(mergeRequest?.reviewers, mergeRequest?.approvedBy),
+    reviewers: baseUrl === undefined ? reviewers : resolveReviewerAvatars(reviewers, baseUrl),
     labels:
       mergeRequest?.labels == null
         ? null

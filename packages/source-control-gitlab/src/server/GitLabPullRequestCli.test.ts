@@ -2262,6 +2262,45 @@ layer("GitLabPullRequestCli.layer", (it) => {
     }),
   );
 
+  it.effect("keeps every REST-assigned reviewer when GraphQL lists only the first page", () =>
+    Effect.gen(function* () {
+      const assigned = Array.from({ length: 101 }, (_, index) => ({
+        id: index + 1,
+        username: `user${index + 1}`,
+      }));
+      mockedExecute
+        .mockReturnValueOnce(Effect.succeed(output(mergeRequestJson({ reviewers: assigned }))))
+        .mockReturnValueOnce(
+          Effect.succeed(
+            output(
+              JSON.stringify({
+                data: {
+                  project: {
+                    mergeRequest: {
+                      userPermissions: { adminMergeRequest: false },
+                      reviewers: {
+                        nodes: assigned.slice(0, 100).map((user) => ({ username: user.username })),
+                      },
+                      approvedBy: { nodes: [] },
+                    },
+                  },
+                },
+              }),
+            ),
+          ),
+        );
+      const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
+
+      const detail = yield* cli.getMergeRequestDetail({
+        cwd: "/w",
+        repository: "acme/web",
+        number: 7,
+      });
+
+      expect(detail.reviewers).toHaveLength(101);
+    }),
+  );
+
   it.effect.each([
     { answer: sourceBranchJson({}), expected: true },
     { answer: "not json", expected: false },
