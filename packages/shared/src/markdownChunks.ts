@@ -22,6 +22,7 @@ const LIST_ITEM = /^( {0,3}(?:[-*+]|\d{1,9}[.)]))([ \t]+|(?=\r?$))/;
 // Further markers on an item's first line open nested items that start on the same line.
 const NESTED_LIST_MARKER = /([-*+]|\d{1,9}[.)])([ \t]+|(?=\r?$))/gy;
 const BLOCK_QUOTE = /^ {0,3}>/;
+const QUOTE_MARKERS = /^(?: {0,3}>[ \t]?)*/;
 const DISPLAY_MATH_OPEN = /^ {0,3}\$\$/;
 // CommonMark HTML blocks of types 1-5 and display math run past blank lines until their closer.
 const SPANNING_BLOCKS: ReadonlyArray<readonly [open: RegExp, close: RegExp]> = [
@@ -886,6 +887,9 @@ function splitMarkdownBlocks(
   let previousIndent = 0;
   // Prose after a quote line may be its lazy continuation, which an underline cannot end.
   let afterQuote = false;
+  // Quote depth of the previous line, and of the quoted table it belongs to (0 when none).
+  let previousQuoteDepth = 0;
+  let quoteTableDepth = 0;
   let definitionChars = 0;
   let footnoteChars = 0;
   let footnoteCapExceeded = false;
@@ -978,6 +982,8 @@ function splitMarkdownBlocks(
     let closedBlock = false;
     let plainProse = false;
     let setextHeading = false;
+    let lineQuoteDepth = 0;
+    let lineQuoteTableDepth = 0;
 
     if (closes !== null) {
       if (closes(continued)) {
@@ -1345,6 +1351,34 @@ function splitMarkdownBlocks(
                   : 1;
             if (startsTable && isBodyLine[lineIndex - 1] === 1) isBodyLine[lineIndex - 1] = 4;
             if (inTable && isBodyLine[lineIndex - 1] === 4) isBodyLine[lineIndex] = 4;
+            // A table inside a quote splits its cells before code spans, like one outside.
+            const markers = QUOTE_MARKERS.exec(line)![0];
+            lineQuoteDepth = markers.split(">").length - 1;
+            const quoted = line.slice(markers.length);
+            const rowContinues =
+              lineQuoteDepth > 0 &&
+              !BLANK_LINE.test(quoted) &&
+              !opensNonParagraph(quoted) &&
+              !LIST_ITEM.test(quoted);
+            if (rowContinues && quoteTableDepth === lineQuoteDepth) {
+              lineQuoteTableDepth = lineQuoteDepth;
+            } else if (
+              rowContinues &&
+              previousQuoteDepth === lineQuoteDepth &&
+              isBodyLine[lineIndex - 1] !== 0 &&
+              TABLE_DELIMITER.test(quoted)
+            ) {
+              const header = sourceLines[lineIndex - 1]!.replace(QUOTE_MARKERS, "");
+              if (
+                !opensNonParagraph(header) &&
+                !LIST_ITEM.test(header) &&
+                splitTableCells(header).length === splitTableCells(quoted).length
+              ) {
+                lineQuoteTableDepth = lineQuoteDepth;
+                isBodyLine[lineIndex - 1] = 4;
+              }
+            }
+            if (lineQuoteTableDepth) isBodyLine[lineIndex] = 4;
           }
         }
       }
@@ -1363,6 +1397,8 @@ function splitMarkdownBlocks(
       openWrappers = 0;
     }
     afterBlankLine = blank;
+    previousQuoteDepth = lineQuoteDepth;
+    quoteTableDepth = lineQuoteTableDepth;
     afterClosedBlock = closedBlock;
     afterPlainProse = plainProse;
     previousIndent = indent;
@@ -1403,7 +1439,7 @@ function splitMarkdownBlocks(
       for (let i = start; i < end; i++) {
         if (isBodyLine[i] === 4) {
           flushBlock();
-          const cells = splitTableCells(sourceLines[i]!);
+          const cells = splitTableCells(sourceLines[i]!.replace(QUOTE_MARKERS, ""));
           if (i === start || isBodyLine[i - 1] !== 4) tableColumns = cells.length;
           for (const cell of cells.slice(0, tableColumns))
             refs.push(...extractFootnoteRefs(cell, capturedFootnoteKeys, true));
