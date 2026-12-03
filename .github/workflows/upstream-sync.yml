@@ -38,9 +38,11 @@ jobs:
       main: ${{ steps.merge.outputs.main }}
       upstream: ${{ steps.merge.outputs.upstream }}
     steps:
+      # main, whichever branch the run was started from.
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          ref: main
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
@@ -72,7 +74,7 @@ jobs:
           if [ "$(git merge-base HEAD upstream/main)" = "$(git rev-parse upstream/main)" ]; then
             echo "upstream/main ($new) is merged already"; exit 0
           fi
-          open=$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --json headRefName \
+          open=$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --limit 1000 --json headRefName \
             --jq '[.[] | select(.headRefName | startswith("upstream-sync/"))][0].headRefName // ""')
           if [ -n "$open" ]; then echo "$open is still open: one sync at a time"; exit 0; fi
           branch="upstream-sync/$new" main=$(git rev-parse HEAD)
@@ -148,6 +150,7 @@ jobs:
           BRANCH: ${{ needs.merge.outputs.branch }}
           STATE: ${{ needs.merge.outputs.state }}
           UPSTREAM: ${{ needs.merge.outputs.upstream }}
+          MAIN: ${{ needs.merge.outputs.main }}
         run: |
           git config user.name "invincible-upstream-sync"
           git config user.email "upstream-sync@users.noreply.github.com"
@@ -155,14 +158,23 @@ jobs:
           git config remote.upstream.promisor true
           git config remote.upstream.partialclonefilter blob:none
           git fetch -q --no-tags upstream
-          git switch -q -c "$BRANCH"
-          if ! git merge -q --no-ff --no-edit -m "Merge upstream/main ${UPSTREAM:0:12}" "$UPSTREAM"; then
-            [ "$STATE" = conflict ] || { echo "this merge conflicts, but the merge job's didn't" >&2; exit 1; }
-            git add -A
-            git commit -q --no-edit --no-verify -m "Merge upstream/main ${UPSTREAM:0:12}, with conflicts to resolve"
-          fi
           auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
-          git -c "http.extraheader=AUTHORIZATION: basic $auth" push -q "https://github.com/$GITHUB_REPOSITORY.git" "$BRANCH:refs/heads/$BRANCH"
+          push() { git -c "http.extraheader=AUTHORIZATION: basic $auth" push -q "$@" "https://github.com/$GITHUB_REPOSITORY.git" "$BRANCH:refs/heads/$BRANCH"; }
+          # A run before may have pushed this branch and stopped before its pull request: the same merge is used as it is;
+          # one of an older main is replaced, and only if it is still what was found here.
+          existing=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY.git" "refs/heads/$BRANCH" | cut -f1)
+          if [ -n "$existing" ]; then git fetch -q --no-tags origin "$existing"; fi
+          if [ -n "$existing" ] && [ "$(git rev-parse "$existing^1")" = "$MAIN" ] && [ "$(git rev-parse "$existing^2" 2> /dev/null)" = "$UPSTREAM" ]; then
+            echo "$BRANCH is pushed already, as this merge: opening its pull request"
+          else
+            git switch -q -c "$BRANCH"
+            if ! git merge -q --no-ff --no-edit -m "Merge upstream/main ${UPSTREAM:0:12}" "$UPSTREAM"; then
+              [ "$STATE" = conflict ] || { echo "this merge conflicts, but the merge job's didn't" >&2; exit 1; }
+              git add -A
+              git commit -q --no-edit --no-verify -m "Merge upstream/main ${UPSTREAM:0:12}, with conflicts to resolve"
+            fi
+            if [ -n "$existing" ]; then push "--force-with-lease=refs/heads/$BRANCH:$existing"; else push; fi
+          fi
           {
             echo "Upstream's main merged by \`fork/upstream-merge.sh\` ($STATE)."
             echo
