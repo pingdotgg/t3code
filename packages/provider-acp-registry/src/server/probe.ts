@@ -1,5 +1,6 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import {
+  ACP_REGISTRY_LEGACY_SESSION_CURSOR_MAX_LENGTH,
   ACP_REGISTRY_SESSION_CURSOR_MAX_LENGTH,
   AcpRegistryListProvidersResult,
   AcpRegistryOperationError,
@@ -903,9 +904,13 @@ export const listAcpRegistrySessions = Effect.fn("AcpRegistryProbe.listSessions"
         },
       ];
     });
+    const nextCursor = listed.nextCursor || null;
+    const isLong =
+      nextCursor !== null && nextCursor.length > ACP_REGISTRY_LEGACY_SESSION_CURSOR_MAX_LENGTH;
     return AcpRegistryListSessionsResult.make({
       sessions,
-      nextCursor: listed.nextCursor || null,
+      nextCursor: isLong ? null : nextCursor,
+      ...(isLong ? { longNextCursor: nextCursor } : {}),
       canLoad: initialized.agentCapabilities?.loadSession === true,
       canResume: initialized.agentCapabilities?.sessionCapabilities?.resume != null,
       canDelete: initialized.agentCapabilities?.sessionCapabilities?.delete != null,

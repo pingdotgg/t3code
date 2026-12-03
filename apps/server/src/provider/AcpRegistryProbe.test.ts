@@ -421,7 +421,7 @@ describe("ACP Registry probe", () => {
     {
       name: "an unaltered cursor at the limit",
       cursor: ` ${"c".repeat(ACP_REGISTRY_SESSION_CURSOR_MAX_LENGTH - 2)} `,
-      expected: ` ${"c".repeat(ACP_REGISTRY_SESSION_CURSOR_MAX_LENGTH - 2)} `,
+      expected: [null, ` ${"c".repeat(ACP_REGISTRY_SESSION_CURSOR_MAX_LENGTH - 2)} `],
     },
     {
       name: "an error for a cursor past the limit",
@@ -465,10 +465,10 @@ describe("ACP Registry probe", () => {
       environment: process.env,
     }).pipe(
       Effect.match({
-        onSuccess: (listed) => listed.nextCursor,
+        onSuccess: (listed) => [listed.nextCursor, listed.longNextCursor],
         onFailure: (error) => error.message,
       }),
-      Effect.map((nextCursor) => expect(nextCursor).toBe(expected)),
+      Effect.map((nextCursor) => expect(nextCursor).toEqual(expected)),
       Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog),
       Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     );
