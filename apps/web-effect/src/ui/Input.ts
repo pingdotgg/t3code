@@ -1,5 +1,5 @@
 import type { Html } from "effect/ui/html";
-import { Input as KitInput } from "effect/ui/kit";
+import { Input as KitInput, type InputElement } from "effect/ui/kit";
 
 import { withBaseClass } from "./internal.ts";
 
@@ -53,12 +53,16 @@ export const Input = <M>(
     readonly width?: FieldWidth | undefined;
     readonly disabled?: boolean | undefined;
     readonly invalid?: boolean | undefined;
+    /** The `<input>` to draw on, such as a `Field`'s `field.control(h.input)`. */
+    readonly element?: InputElement<M> | undefined;
   },
 ) => {
   const onUpdate = options.onUpdate;
   return KitInput(h, {
     element: withBaseClass(
-      h.input.attr("data-slot", "input").attr("aria-invalid", options.invalid ? "true" : undefined),
+      (options.element ?? h.input)
+        .attr("data-slot", "input")
+        .attr("aria-invalid", options.invalid ? "true" : undefined),
       inputClass(options),
     ),
     props: { value: options.value, disabled: options.disabled },

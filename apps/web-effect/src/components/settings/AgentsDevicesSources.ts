@@ -34,6 +34,7 @@ import { ChevronDown, EllipsisVertical, Plus } from "lucide";
 import {
   Button,
   Dialog,
+  Field,
   Input,
   inlineButtonClass,
   LucideIcon,
@@ -478,7 +479,7 @@ function tokenDescription(value: SettingsSecretValue | undefined, m: M): string 
   return m(msg("A token is saved. Leave this blank to keep it."));
 }
 
-const Field = (
+const DraftInput = (
   h: H,
   options: {
     readonly field: DraftField;
@@ -488,16 +489,22 @@ const Field = (
     readonly type?: string;
   },
 ) =>
-  h.label.class("block space-y-1.5 text-sm").children(
-    h.span.children(options.label),
-    Input(h, {
-      value: options.value,
-      onUpdate: (value) => DeviceSourcesMessage.ChangedDraftField({ field: options.field, value }),
-    })
-      .attr("type", options.type ?? "text")
-      .attr("spellcheck", "false")
-      .attr("placeholder", options.placeholder ?? ""),
-  );
+  Field.Root(h, {
+    key: options.field,
+    view: (field) =>
+      Field.Item(h, field).children(
+        Field.Label(h, field).children(options.label),
+        Input(h, {
+          element: field.control(h.input),
+          value: options.value,
+          onUpdate: (value) =>
+            DeviceSourcesMessage.ChangedDraftField({ field: options.field, value }),
+        })
+          .attr("type", options.type ?? "text")
+          .attr("spellcheck", "false")
+          .attr("placeholder", options.placeholder ?? ""),
+      ),
+  });
 
 const TokenField = (
   h: H,
@@ -507,16 +514,22 @@ const TokenField = (
     readonly placeholder: string;
   },
 ) =>
-  h.label.class("block space-y-1.5 text-sm").children(
-    h.span.children(options.label),
-    Input(h, {
-      value: Redacted.value(options.value),
-      onUpdate: (value) => DeviceSourcesMessage.ChangedDraftToken({ value: Redacted.make(value) }),
-    })
-      .attr("type", "password")
-      .attr("spellcheck", "false")
-      .attr("placeholder", options.placeholder),
-  );
+  Field.Root(h, {
+    key: "token",
+    view: (field) =>
+      Field.Item(h, field).children(
+        Field.Label(h, field).children(options.label),
+        Input(h, {
+          element: field.control(h.input),
+          value: Redacted.value(options.value),
+          onUpdate: (value) =>
+            DeviceSourcesMessage.ChangedDraftToken({ value: Redacted.make(value) }),
+        })
+          .attr("type", "password")
+          .attr("spellcheck", "false")
+          .attr("placeholder", options.placeholder),
+      ),
+  });
 
 const CheckLine = (h: H, check: Check | undefined, m: M) =>
   check === undefined
@@ -573,21 +586,21 @@ const DraftEditor = (
             .children(
               m(msg("Connect from this environment. Hosts on the same machine are skipped.")),
             ),
-          Field(h, { field: "label", label: m(msg("Name")), value: draft.label }),
-          Field(h, {
+          DraftInput(h, { field: "label", label: m(msg("Name")), value: draft.label }),
+          DraftInput(h, {
             field: "target",
             label: m(msg("SSH target")),
             value: draft.target,
             placeholder: m(msg("user@host or SSH alias")),
           }),
           h.div.class("grid grid-cols-2 gap-3").children(
-            Field(h, {
+            DraftInput(h, {
               field: "identityFile",
               label: m(msg("Identity file")),
               value: draft.identityFile,
               placeholder: m(msg("SSH config default")),
             }),
-            Field(h, {
+            DraftInput(h, {
               field: "port",
               label: m(msg("Port")),
               value: draft.port,
@@ -616,7 +629,7 @@ const DraftEditor = (
                   ),
                 ),
               ),
-            Field(h, { field: "label", label: m(msg("Name")), value: draft.label }),
+            DraftInput(h, { field: "label", label: m(msg("Name")), value: draft.label }),
             TokenField(h, {
               label: m(msg("Expo access token")),
               value: draft.token,
@@ -679,19 +692,19 @@ const DraftEditor = (
                 ),
             ),
             h.div.class("grid grid-cols-3 gap-3").children(
-              Field(h, {
+              DraftInput(h, {
                 field: "maxConcurrentSessions",
                 label: m(msg("Sessions at once")),
                 value: draft.maxConcurrentSessions,
                 type: "number",
               }),
-              Field(h, {
+              DraftInput(h, {
                 field: "maxSessionMinutes",
                 label: m(msg("Session minutes")),
                 value: draft.maxSessionMinutes,
                 type: "number",
               }),
-              Field(h, {
+              DraftInput(h, {
                 field: "idleMinutes",
                 label: m(msg("Idle minutes")),
                 value: draft.idleMinutes,
@@ -712,8 +725,8 @@ const DraftEditor = (
               ),
           ]
         : [
-            Field(h, { field: "label", label: m(msg("Name")), value: draft.label }),
-            Field(h, {
+            DraftInput(h, { field: "label", label: m(msg("Name")), value: draft.label }),
+            DraftInput(h, {
               field: "gatewayUrl",
               label: m(msg("Gateway URL")),
               value: draft.gatewayUrl,
@@ -755,13 +768,13 @@ const DraftEditor = (
                 ),
               ),
             h.div.class("grid grid-cols-2 gap-3").children(
-              Field(h, {
+              DraftInput(h, {
                 field: "maxLeases",
                 label: m(msg("Devices at once")),
                 value: draft.maxLeases,
                 type: "number",
               }),
-              Field(h, {
+              DraftInput(h, {
                 field: "maxLeaseMinutes",
                 label: m(msg("Lease minutes")),
                 value: draft.maxLeaseMinutes,

@@ -49,7 +49,8 @@ import {
   NumberField,
   Settings,
   Switch,
-  inputClass,
+  Field,
+  Input,
   RadioGroup,
 } from "../../ui/index.ts";
 import { agentsResult } from "./agentsResult.ts";
@@ -429,7 +430,7 @@ const UsageSourceDialog = (
   });
 };
 
-/** A labelled dialog input, as apps/web's `Label` + `Input` pair. */
+/** A labelled dialog input, as apps/web's `Label` + `Input` pair; the kit Field links them. */
 const DialogField = <M>(
   h: Html.H<M>,
   options: {
@@ -442,19 +443,25 @@ const DialogField = <M>(
     readonly disabled?: boolean | undefined;
   },
 ) =>
-  h.label.class("grid gap-1.5").children(
-    h.span.class("text-sm font-medium text-foreground").children(options.label),
-    h.input
-      .attr("type", options.type ?? "text")
-      .attr("placeholder", options.placeholder)
-      .attr("autocomplete", "off")
-      .attr("spellcheck", "false")
-      .attr("autofocus", options.autofocus === true ? "" : undefined)
-      .attr("disabled", options.disabled === true ? "" : undefined)
-      .class(inputClass({}))
-      .value(options.value)
-      .on("input", ({ value }) => options.onInput(value)),
-  );
+  Field.Root(h, {
+    key: options.label,
+    props: { disabled: options.disabled === true },
+    view: (field) =>
+      Field.Item(h, field).children(
+        Field.Label(h, field).children(options.label),
+        Input(h, {
+          element: field.control(h.input),
+          value: options.value,
+          disabled: options.disabled === true,
+          onUpdate: options.onInput,
+        })
+          .attr("type", options.type ?? "text")
+          .attr("placeholder", options.placeholder)
+          .attr("autocomplete", "off")
+          .attr("spellcheck", "false")
+          .attr("autofocus", options.autofocus === true ? "" : undefined),
+      ),
+  });
 
 const TEXT_GENERATOR_PRESETS = [
   { id: "openai", label: "OpenAI", kind: "openaiCompatible", baseUrl: "https://api.openai.com/v1" },
