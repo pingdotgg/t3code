@@ -1,0 +1,15 @@
+# Root's own: /etc/systemd/system/invz-@ZONE@-push.socket (fork/push/setup.sh). Zone @ZONE@'s push is on where this socket
+# is: only with the key in place. Its server's user alone may write to it.
+[Unit]
+Description=Invincible push sender's socket, zone @ZONE@
+ConditionPathExists=/etc/invz-@ZONE@-push/AuthKey.p8
+
+[Socket]
+ListenStream=/run/invz-@ZONE@-push.sock
+SocketUser=root
+SocketGroup=invz-@ZONE@
+SocketMode=0660
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

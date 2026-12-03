@@ -1,0 +1,564 @@
+// @effect-diagnostics nodeBuiltinImport:off extendsNativeError:off globalDate:off globalTimers:off globalConsole:off - Node's alone, with nothing installed.
+// The push program as it was before the badge (live 7ecc68a81c, sha256 0b4bde442090f56e), kept to test a newer server against.
+// The only program that reads the owner's Apple push key (FORK.md, "Push"). It runs as invpush, from a root-owned copy of
+// this one file, and imports nothing but Node. Whoever may write to its socket can have a notification sent: the words, the
+// payload, the topic and the two hosts are made here, so that is all they can do.
+//
+// One JSON line in, one JSON line out, then the connection ends:
+//   {"kind":"approval"|"input"|"done"|"failed","token","host","environment","thread","title"?,"collapse"?}
+//   {"kind":"activity","token","host","count","rows":[{"phase","environment","thread","title"?}]}
+//   → {"ok":true} | {"ok":false,"gone":boolean,"why":string}
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodeHttp2 from "node:http2";
+import * as NodeNet from "node:net";
+import * as NodePath from "node:path";
+
+export const TOPIC = "sh.invincible.bot";
+export const APPLE = {
+  production: "https://api.push.apple.com",
+  sandbox: "https://api.sandbox.push.apple.com",
+} as const;
+export type Host = keyof typeof APPLE;
+
+const ALERTS = {
+  approval: ["Needs your approval", "An agent needs your approval"],
+  input: ["Asks you something", "An agent asks you something"],
+  done: ["Finished", "An agent finished"],
+  failed: ["Failed", "An agent failed"],
+} as const;
+export type AlertKind = keyof typeof ALERTS;
+const PHASES = {
+  starting: "Connecting",
+  running: "Working",
+  waiting_for_approval: "Approval",
+  waiting_for_input: "Input",
+  completed: "Done",
+  failed: "Failed",
+  stale: "Waiting",
+} as const;
+export type Phase = keyof typeof PHASES;
+
+/** What is refused, whoever asks. */
+export const LIMITS = {
+  line: 8_192,
+  title: 120,
+  id: 200,
+  rows: 5,
+  count: 99,
+  payload: 4_096,
+} as const;
+
+interface Where {
+  readonly environment: string;
+  readonly thread: string;
+  readonly title?: string;
+}
+export interface Alert extends Where {
+  readonly kind: AlertKind;
+  readonly token: string;
+  readonly host: Host;
+  readonly collapse?: string;
+}
+export interface Activity {
+  readonly kind: "activity";
+  readonly token: string;
+  readonly host: Host;
+  readonly count: number;
+  readonly rows: ReadonlyArray<Where & { readonly phase: Phase }>;
+}
+export type Request = Alert | Activity;
+export type Outcome =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly gone: boolean; readonly why: string };
+
+const refused = (why: string): Outcome => ({ ok: false, gone: false, why });
+
+class Refused extends Error {}
+const refuse = (what: string): never => {
+  throw new Refused(what);
+};
+function fields(value: unknown, allowed: ReadonlyArray<string>): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    return refuse("not an object");
+  for (const name of Object.keys(value))
+    if (!allowed.includes(name)) refuse("a field it doesn't take");
+  return value as Record<string, unknown>;
+}
+const matching = (value: unknown, pattern: RegExp, what: string): string =>
+  typeof value === "string" && pattern.test(value) ? value : refuse(what);
+const oneOf = <Name extends string>(
+  value: unknown,
+  names: Readonly<Record<Name, unknown>>,
+  what: string,
+): Name =>
+  typeof value === "string" && Object.hasOwn(names, value) ? (value as Name) : refuse(what);
+const ID = new RegExp(`^[\\x21-\\x7e]{1,${LIMITS.id}}$`);
+/** Nothing that is no character, and nothing that turns a line around. */
+const NOT_WORDS = /[\p{Cc}\p{Zl}\p{Zp}؜‎‏‪-‮⁦-⁩]/u;
+function title(value: unknown): { readonly title?: string } {
+  if (value === undefined) return {};
+  const ok =
+    typeof value === "string" &&
+    value.trim() !== "" &&
+    value.length <= LIMITS.title &&
+    value.isWellFormed() &&
+    !NOT_WORDS.test(value);
+  return ok ? { title: value.trim() } : refuse("title");
+}
+const where = (all: Record<string, unknown>): Where => ({
+  environment: matching(all.environment, ID, "environment"),
+  thread: matching(all.thread, ID, "thread"),
+  ...title(all.title),
+});
+
+/** The request a line asks for, or why it asks for none. */
+export function parse(line: string): Request | string {
+  try {
+    const all = fields(JSON.parse(line), [
+      "kind",
+      "token",
+      "host",
+      "environment",
+      "thread",
+      "title",
+      "collapse",
+      "count",
+      "rows",
+    ]);
+    const to = {
+      token: matching(all.token, /^[0-9a-f]{64,512}$/i, "token").toLowerCase(),
+      host: oneOf(all.host, APPLE, "host"),
+    };
+    if (all.kind === "activity") {
+      fields(all, ["kind", "token", "host", "count", "rows"]);
+      const { count, rows } = all;
+      if (!Number.isInteger(count) || (count as number) < 0 || (count as number) > LIMITS.count)
+        refuse("count");
+      if (!Array.isArray(rows) || rows.length > LIMITS.rows) return refuse("rows");
+      return {
+        kind: "activity",
+        ...to,
+        count: count as number,
+        rows: rows.map((row: unknown) => {
+          const one = fields(row, ["phase", "environment", "thread", "title"]);
+          return { phase: oneOf(one.phase, PHASES, "phase"), ...where(one) };
+        }),
+      };
+    }
+    fields(all, ["kind", "token", "host", "environment", "thread", "title", "collapse"]);
+    return {
+      kind: oneOf(all.kind, ALERTS, "kind"),
+      ...to,
+      ...where(all),
+      ...(all.collapse === undefined
+        ? {}
+        : { collapse: matching(all.collapse, /^[\w.-]{1,64}$/, "collapse") }),
+    };
+  } catch (error) {
+    return error instanceof Refused ? error.message : "not JSON";
+  }
+}
+
+const link = ({ environment, thread }: Where): string =>
+  `/threads/${encodeURIComponent(environment)}/${encodeURIComponent(thread)}`;
+
+export function payload(request: Request, now: number): object {
+  if (request.kind !== "activity") {
+    const [named, unnamed] = ALERTS[request.kind];
+    return {
+      aps: {
+        alert:
+          request.title === undefined
+            ? { title: "Invincible", body: unnamed }
+            : { title: request.title, body: named },
+        sound: "default",
+        "thread-id": `${request.environment}/${request.thread}`,
+      },
+      // Expo's notifications module reads a remote push's `body` as its data.
+      body: {
+        environmentId: request.environment,
+        threadId: request.thread,
+        deepLink: link(request),
+      },
+    };
+  }
+  const timestamp = Math.floor(now / 1000);
+  const active = request.count > 0;
+  if (request.rows.length === 0 && !active)
+    return { aps: { timestamp, event: "end", "dismissal-date": timestamp + 15 } };
+  const updatedAt = new Date(now).toISOString();
+  const props = {
+    title: "Invincible",
+    subtitle: active
+      ? "Agent work in progress"
+      : request.rows[0]?.phase === "failed"
+        ? "Agent work failed"
+        : "Agent work completed",
+    activeCount: request.count,
+    updatedAt,
+    // The app's own Live Activity reads these names; what the owner's server doesn't tell Apple is empty.
+    activities: request.rows.map((row) => ({
+      environmentId: row.environment,
+      threadId: row.thread,
+      projectTitle: "",
+      threadTitle: row.title ?? "Agent",
+      modelTitle: "",
+      phase: row.phase,
+      status: PHASES[row.phase],
+      updatedAt,
+      deepLink: link(row),
+    })),
+  };
+  return {
+    aps: {
+      timestamp,
+      event: active ? "update" : "end",
+      "content-state": { name: "AgentActivity", props: JSON.stringify(props) },
+      ...(active ? { "stale-date": timestamp + 600 } : { "dismissal-date": timestamp + 300 }),
+    },
+  };
+}
+
+/** Inside Apple's 4 KB: an activity's last rows go before its words do. */
+function fit(request: Request, now: number): string | null {
+  for (let rows = request.kind === "activity" ? request.rows.length : 0; rows >= 0; rows -= 1) {
+    const body = JSON.stringify(
+      payload(
+        request.kind === "activity" ? { ...request, rows: request.rows.slice(0, rows) } : request,
+        now,
+      ),
+    );
+    if (Buffer.byteLength(body) <= LIMITS.payload) return body;
+  }
+  return null;
+}
+
+export interface Key {
+  readonly teamId: string;
+  readonly keyId: string;
+  readonly privateKey: NodeCrypto.KeyObject;
+}
+
+/** A file of root's that its group may read at most: one that anybody else could have written or read is not used. */
+function readRoots(file: string, owner: number): string {
+  const at = NodeFS.openSync(file, NodeFS.constants.O_RDONLY | NodeFS.constants.O_NOFOLLOW);
+  try {
+    const { uid, mode, size } = NodeFS.fstatSync(at);
+    if ((mode & NodeFS.constants.S_IFMT) !== NodeFS.constants.S_IFREG)
+      throw new Error(`${file} is no plain file`);
+    if (uid !== owner || (mode & 0o027) !== 0)
+      throw new Error(`${file} must be root's, 0640 at most`);
+    if (size > 8_192) throw new Error(`${file} is too big`);
+    return NodeFS.readFileSync(at, "utf8");
+  } finally {
+    NodeFS.closeSync(at);
+  }
+}
+
+/** `config.json` ({"teamId","keyId"}) and `AuthKey.p8` in the folder. Throws, naming the file and never its words. */
+export function readKey(folder: string, owner = 0): Key {
+  const config = NodePath.join(folder, "config.json");
+  const file = NodePath.join(folder, "AuthKey.p8");
+  let named: { readonly teamId?: unknown; readonly keyId?: unknown };
+  const text = readRoots(config, owner);
+  const pem = readRoots(file, owner);
+  try {
+    named = JSON.parse(text) as typeof named;
+  } catch {
+    throw new Error(`${config} is not JSON`);
+  }
+  const id = /^[A-Z0-9]{10}$/;
+  const { teamId, keyId } = named ?? {};
+  if (
+    typeof teamId !== "string" ||
+    !id.test(teamId) ||
+    typeof keyId !== "string" ||
+    !id.test(keyId)
+  )
+    throw new Error(`${config} needs teamId and keyId, ten capitals and digits each`);
+  let privateKey: NodeCrypto.KeyObject;
+  try {
+    privateKey = NodeCrypto.createPrivateKey(pem);
+  } catch {
+    throw new Error(`${file} is no private key`);
+  }
+  if (privateKey.asymmetricKeyDetails?.namedCurve !== "prime256v1")
+    throw new Error(`${file} is no P-256 key`);
+  return { teamId, keyId, privateKey };
+}
+
+export function bearer(key: Key, issuedAt: number): string {
+  const part = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  const head = `${part({ alg: "ES256", kid: key.keyId })}.${part({ iss: key.teamId, iat: issuedAt })}`;
+  const signature = NodeCrypto.sign("sha256", Buffer.from(head), {
+    key: key.privateKey,
+    dsaEncoding: "ieee-p1363",
+  });
+  return `${head}.${signature.toString("base64url")}`;
+}
+
+/** So many at once, and so many a second after that. */
+class Bucket {
+  private left: number;
+  private at: number;
+  private readonly size: number;
+  private readonly every: number;
+  constructor(size: number, everyMs: number, now: number) {
+    this.size = size;
+    this.every = everyMs;
+    this.left = size;
+    this.at = now;
+  }
+  private fill(now: number): void {
+    this.left = Math.min(this.size, this.left + Math.max(0, now - this.at) / this.every);
+    this.at = now;
+  }
+  full(now: number): boolean {
+    this.fill(now);
+    return this.left >= this.size;
+  }
+  has(now: number): boolean {
+    this.fill(now);
+    return this.left >= 1;
+  }
+  take(): void {
+    this.left -= 1;
+  }
+}
+
+/** Per phone: notifications, and a Live Activity's updates. In all; and of phones Apple hasn't taken one for yet. */
+export const RATES = {
+  alert: [12, 20_000],
+  activity: [20, 5_000],
+  all: [60, 1_000],
+  strangers: [40, 60_000],
+} as const;
+const PHONES = 256;
+
+class Rates {
+  private readonly phones = new Map<string, Bucket>();
+  private readonly known = new Set<string>();
+  private readonly all: Bucket;
+  private readonly strangers: Bucket;
+  constructor(now: number) {
+    this.all = new Bucket(...RATES.all, now);
+    this.strangers = new Bucket(...RATES.strangers, now);
+  }
+  admit(phone: string, kind: "alert" | "activity", now: number): boolean {
+    const key = `${kind} ${phone}`;
+    let own = this.phones.get(key);
+    if (own === undefined) {
+      if (this.phones.size >= PHONES)
+        for (const [other, bucket] of this.phones) if (bucket.full(now)) this.phones.delete(other);
+      const [size, every] = RATES[kind];
+      own = new Bucket(size, every, now);
+      this.phones.set(key, own);
+    }
+    const buckets = this.known.has(phone) ? [own, this.all] : [own, this.all, this.strangers];
+    if (!buckets.every((bucket) => bucket.has(now))) return false;
+    for (const bucket of buckets) bucket.take();
+    return true;
+  }
+  took(phone: string): void {
+    if (this.known.size >= PHONES) this.known.clear();
+    this.known.add(phone);
+  }
+  gone(phone: string): void {
+    this.known.delete(phone);
+  }
+}
+
+/** Apple takes a token of ours for an hour and refuses one made too often: made again at 50 minutes. */
+const BEARER_MS = 50 * 60_000;
+const ANSWER_MS = 10_000;
+const AT_ONCE = 8;
+const GONE = new Set(["BadDeviceToken", "DeviceTokenNotForTopic", "Unregistered", "ExpiredToken"]);
+
+export interface Options {
+  readonly key: () => Key;
+  readonly hosts?: Readonly<Record<Host, string>>;
+  readonly now?: () => number;
+  readonly answerMs?: number;
+  readonly log?: (line: string) => void;
+}
+
+export class Sender {
+  private readonly sessions = new Map<string, NodeHttp2.ClientHttp2Session>();
+  private readonly rates: Rates;
+  private readonly hosts: Readonly<Record<Host, string>>;
+  private readonly now: () => number;
+  private readonly log: (line: string) => void;
+  private readonly key: () => Key;
+  private readonly answerMs: number;
+  private made: { readonly value: string; readonly at: number } | null = null;
+  private refusedAt = Number.NEGATIVE_INFINITY;
+  private inHand = 0;
+  constructor(options: Options) {
+    this.key = options.key;
+    this.hosts = options.hosts ?? APPLE;
+    this.now = options.now ?? Date.now;
+    this.answerMs = options.answerMs ?? ANSWER_MS;
+    this.log = options.log ?? (() => {});
+    this.rates = new Rates(this.now());
+  }
+
+  async send(request: Request): Promise<Outcome> {
+    const now = this.now();
+    const phone = NodeCrypto.createHash("sha256").update(request.token).digest("base64url");
+    const outcome = await this.admitted(request, phone, now);
+    if (outcome.ok) this.rates.took(phone);
+    else if (outcome.gone) this.rates.gone(phone);
+    // Never the token, a title or an id.
+    this.log(`${request.kind} to ${phone.slice(0, 8)}: ${outcome.ok ? "sent" : outcome.why}`);
+    return outcome;
+  }
+
+  private async admitted(request: Request, phone: string, now: number): Promise<Outcome> {
+    const body = fit(request, now);
+    if (body === null) return refused("too big");
+    if (this.inHand >= AT_ONCE) return refused("busy");
+    if (!this.rates.admit(phone, request.kind === "activity" ? "activity" : "alert", now))
+      return refused("too many");
+    if (this.made === null || now - this.made.at >= BEARER_MS || now < this.made.at) {
+      // Apple minds tokens made one after another.
+      if (now - this.refusedAt < 60_000) return refused("Apple refused the key");
+      try {
+        this.made = { value: bearer(this.key(), Math.floor(now / 1000)), at: now };
+      } catch (error) {
+        this.made = null;
+        this.log(`no key: ${error instanceof Error ? error.message : "unreadable"}`);
+        return refused("no key");
+      }
+    }
+    this.inHand += 1;
+    try {
+      return await this.post(request, body, this.made.value);
+    } finally {
+      this.inHand -= 1;
+    }
+  }
+
+  private session(host: string): NodeHttp2.ClientHttp2Session {
+    const open = this.sessions.get(host);
+    if (open && !open.closed && !open.destroyed) return open;
+    const session = NodeHttp2.connect(host);
+    // A connection that fails fails its request; the next message connects again. It never keeps the program running.
+    session.on("error", () => {});
+    session.unref();
+    this.sessions.set(host, session);
+    return session;
+  }
+
+  private post(request: Request, body: string, authorization: string): Promise<Outcome> {
+    const activity = request.kind === "activity";
+    const headers = {
+      ":method": "POST",
+      ":path": `/3/device/${request.token}`,
+      authorization: `bearer ${authorization}`,
+      "apns-topic": activity ? `${TOPIC}.push-type.liveactivity` : TOPIC,
+      "apns-push-type": activity ? "liveactivity" : "alert",
+      "apns-priority": activity && request.count > 0 ? "5" : "10",
+      ...(!activity && request.collapse !== undefined
+        ? { "apns-collapse-id": request.collapse }
+        : {}),
+      "content-type": "application/json",
+    };
+    const { promise, resolve } = Promise.withResolvers<Outcome>();
+    let stream;
+    try {
+      stream = this.session(this.hosts[request.host]).request(headers);
+    } catch {
+      return Promise.resolve(refused("could not connect"));
+    }
+    const timer = setTimeout(() => {
+      resolve(refused("timed out"));
+      stream.close(NodeHttp2.constants.NGHTTP2_CANCEL);
+      // A connection that has gone quiet is not used again.
+      this.sessions.get(this.hosts[request.host])?.destroy();
+    }, this.answerMs);
+    let status = 0;
+    let text = "";
+    stream.setEncoding("utf8");
+    stream.on("response", (answer) => (status = Number(answer[":status"])));
+    stream.on("data", (chunk: string) => (text = (text + chunk).slice(0, 4_096)));
+    stream.on("error", () => resolve(refused("the connection failed")));
+    stream.on("close", () => {
+      clearTimeout(timer);
+      if (status === 200) return resolve({ ok: true });
+      if (status === 0) return resolve(refused("the connection failed"));
+      let reason = "";
+      try {
+        const said = (JSON.parse(text) as { readonly reason?: unknown }).reason;
+        if (typeof said === "string" && /^[A-Za-z]{1,64}$/.test(said)) reason = said;
+      } catch {}
+      if (reason === "ExpiredProviderToken" || reason === "InvalidProviderToken") {
+        this.made = null;
+        this.refusedAt = this.now();
+      }
+      resolve({
+        ok: false,
+        gone: status === 410 || GONE.has(reason),
+        why: `${status} ${reason}`.trim(),
+      });
+    });
+    stream.end(body);
+    return promise;
+  }
+
+  close(): void {
+    for (const session of this.sessions.values()) session.destroy();
+    this.sessions.clear();
+  }
+}
+
+/** The socket's half: a line each, whoever may connect. */
+export function serve(
+  sender: Pick<Sender, "send">,
+  options: NodeNet.ListenOptions | { readonly fd: number },
+  idleMs = 5_000,
+): NodeNet.Server {
+  const server = NodeNet.createServer((socket) => {
+    let line = "";
+    let asked = false;
+    const answer = (outcome: Outcome) =>
+      socket.end(`${JSON.stringify(outcome)}\n`, () => socket.destroy());
+    socket.setEncoding("utf8");
+    socket.setTimeout(idleMs, () => (asked ? undefined : socket.destroy()));
+    socket.on("error", () => socket.destroy());
+    socket.on("data", (chunk: string) => {
+      if (asked) return socket.destroy();
+      line += chunk;
+      const end = line.indexOf("\n");
+      if (end === -1 ? line.length <= LIMITS.line : end <= LIMITS.line && end === line.length - 1) {
+        if (end === -1) return;
+        asked = true;
+        const request = parse(line.slice(0, end));
+        if (typeof request === "string") return answer(refused(`refused: ${request}`));
+        sender.send(request).then(answer, () => answer(refused("failed")));
+        return;
+      }
+      asked = true;
+      answer(refused("refused: not one short line"));
+    });
+  });
+  server.maxConnections = 32;
+  return server.listen(options as NodeNet.ListenOptions);
+}
+
+// systemd opened the socket (invincible-push.socket) and passes it as the first descriptor after the standard three.
+if (import.meta.main) {
+  if (process.env.LISTEN_FDS !== "1" || process.env.LISTEN_PID !== String(process.pid)) {
+    console.error("run by invincible-push.service, which is given its socket");
+    process.exit(1);
+  }
+  const sender = new Sender({
+    key: () => readKey("/etc/invincible-push"),
+    log: (line) => console.log(line),
+  });
+  const server = serve(sender, { fd: 3 });
+  process.once("SIGTERM", () => {
+    server.close();
+    sender.close();
+  });
+}

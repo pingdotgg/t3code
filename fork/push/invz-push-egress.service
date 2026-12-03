@@ -1,0 +1,13 @@
+# Root's own: /etc/systemd/system/invz-@ZONE@-push-egress.service (fork/push/setup.sh)
+[Unit]
+Description=What zone @ZONE@'s push sender may reach (nft table inet invz_@ZONE@_push)
+After=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/invz-@ZONE@-push/egress.nft
+ExecStop=/usr/sbin/nft delete table inet invz_@ZONE@_push
+
+[Install]
+WantedBy=multi-user.target

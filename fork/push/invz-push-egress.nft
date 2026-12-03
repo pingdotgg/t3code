@@ -1,0 +1,16 @@
+# A zone's push sender (user invz-@ZONE@-push): Apple's own addresses on 443, and this machine's resolver. Nothing else.
+# Matched by the user it is, never by whom it isn't: a packet of the kernel's own has no user, and is none of this table's.
+table inet invz_@ZONE@_push
+delete table inet invz_@ZONE@_push
+table inet invz_@ZONE@_push {
+  chain out {
+    type filter hook output priority 0; policy accept;
+    meta skuid "invz-@ZONE@-push" goto sender
+  }
+  chain sender {
+    ip daddr 127.0.0.53 oifname "lo" meta l4proto { tcp, udp } th dport 53 accept
+    ip daddr 17.0.0.0/8 tcp dport 443 accept
+    ip6 daddr 2620:149::/32 tcp dport 443 accept
+    reject
+  }
+}

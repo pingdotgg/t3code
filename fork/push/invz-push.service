@@ -1,0 +1,43 @@
+# Root's own: /etc/systemd/system/invz-@ZONE@-push.service (fork/push/setup.sh). The one program of zone @ZONE@ that reads
+# the owner's Apple push key (FORK.md, "Push").
+# Started by its socket. Not started again by itself: a program that fails over and over forgets what it has sent.
+[Unit]
+Description=Invincible push sender, zone @ZONE@
+Requires=invz-@ZONE@-push-egress.service
+After=invz-@ZONE@-push-egress.service network-online.target
+StartLimitIntervalSec=600
+StartLimitBurst=5
+
+[Service]
+User=invz-@ZONE@-push
+Group=invz-@ZONE@-push
+# Never without the rule of what it may reach. As root (+), by its whole path and by no shell.
+ExecStartPre=+/usr/sbin/nft list table inet invz_@ZONE@_push
+ExecStart=/opt/invz-@ZONE@/node/bin/node /opt/invz-@ZONE@/push/sender.ts
+Restart=no
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+RemoveIPC=yes
+LimitCORE=0
+MemoryMax=256M
+TasksMax=32
