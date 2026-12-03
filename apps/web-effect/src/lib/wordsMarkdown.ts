@@ -1002,6 +1002,8 @@ const MarkdownArgs = {
   environmentLabels: Schema.optional(EnvironmentLabels),
   /** A sent message: see `renderWordsHtml`, and soft line breaks break. */
   userMessage: Schema.optional(Schema.Boolean),
+  /** apps/web's `lineBreaks`: single newlines break, as a sent message's do. */
+  lineBreaks: Schema.optional(Schema.Boolean),
   /** How the message's `t3-context:` links draw. */
   contextChips: Schema.optional(Schema.Array(MarkdownContextChip)),
 };
@@ -1016,6 +1018,7 @@ interface MarkdownInput {
   /** apps/web's onTaskListChange: task checkboxes stay enabled and report their marker. */
   readonly editableTasks?: boolean | undefined;
   readonly userMessage?: boolean | undefined;
+  readonly lineBreaks?: boolean | undefined;
   readonly contextChips?: ReadonlyArray<MarkdownContextChip> | undefined;
 }
 
@@ -1187,7 +1190,9 @@ function renderMarkdown(
       input.userMessage === true,
     );
     // Ahead of images: a context reference written as an image is a chip, not a picture.
-    if (input.userMessage === true) breakSoftLines(template.content);
+    if (input.userMessage === true || input.lineBreaks === true) {
+      breakSoftLines(template.content);
+    }
     drawContextChips(template.content, input.contextChips ?? []);
     prepareImages(template.content, input.cwd, handlers.images !== null, resolve);
     node.replaceChildren(template.content);
@@ -1248,6 +1253,7 @@ const sameInput = (a: MarkdownInput, b: MarkdownInput) =>
   a.editableTasks === b.editableTasks &&
   sameLabels(a.environmentLabels, b.environmentLabels) &&
   a.userMessage === b.userMessage &&
+  a.lineBreaks === b.lineBreaks &&
   sameChips(a.contextChips, b.contextChips);
 
 const sameChips = (
@@ -1841,6 +1847,8 @@ export const ChatMarkdown = Html.component({
     canOpenInBrowser: Schema.optional(Schema.Boolean),
     /** A sent message, which renders as apps/web's: see `MarkdownArgs.userMessage`. */
     userMessage: Schema.optional(Schema.Boolean),
+    /** Single newlines break: see `MarkdownArgs.lineBreaks`. */
+    lineBreaks: Schema.optional(Schema.Boolean),
     contextChips: Schema.optional(Schema.Array(MarkdownContextChip)),
   }),
   model: Schema.Struct({
@@ -2011,6 +2019,7 @@ export const ChatMarkdown = Html.component({
             ...(props.cwd ? { cwd: props.cwd } : {}),
             ...(props.environmentLabels ? { environmentLabels: props.environmentLabels } : {}),
             ...(props.userMessage === true ? { userMessage: true } : {}),
+            ...(props.lineBreaks === true ? { lineBreaks: true } : {}),
             ...(props.contextChips ? { contextChips: props.contextChips } : {}),
           }).pipe(
             Mount.map((event) => {

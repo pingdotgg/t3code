@@ -84,6 +84,7 @@ const questionMarkdown = (
       theme: options.theme,
       className: `t3-words-markdown t3-chat-markdown ${input.className}`,
       findText: false,
+      lineBreaks: true,
       ...(options.cwd.length > 0 ? { cwd: options.cwd } : {}),
     },
   });
