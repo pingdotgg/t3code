@@ -54,6 +54,12 @@ import * as T3Server from "../services/T3Server.ts";
 import { Badge, Button, ListRow, LucideIcon, Popover, Spinner, Tooltip } from "../ui/index.ts";
 import { Icons } from "./Icons.ts";
 import { SidebarUpdatePill } from "./desktop/updates/SidebarUpdatePill.ts";
+import {
+  environmentHostPressures,
+  hostPressureThreadTitles,
+  SidebarHostPressureWarning,
+} from "./sidebar/SidebarHostPressureWarning.ts";
+import { hostPressureOf, threadHostPressureNote } from "./sidebar/hostPressure.ts";
 import { isElectron } from "../lib/desktop.ts";
 import { nativeSidebarMenu, ShowNativeSidebarMenu } from "./sidebar/sidebarNativeMenu.ts";
 import { FolderDropOverlay } from "./desktop/drag/FolderDropOverlay.ts";
@@ -430,6 +436,7 @@ const settingsOf = (settings: ClientSettings): SidebarSettings => ({
   confirmThreadDelete: settings.confirmThreadDelete,
   confirmThreadArchive: settings.confirmThreadArchive,
   identificationMode: settings.environmentIdentificationMode,
+  rowLayout: settings.sidebarRowLayout,
 });
 
 /** Drags the sidebar's edge: reports each width while the pointer is held, and the last on release. */
@@ -546,8 +553,10 @@ export const SidebarNoDeps = SidebarDef.make({
       environmentConnections: {},
       readOnlyEnvironments: [],
       workspaceMoveEnvironments: [],
+      hostPressures: [],
       drafts: [],
       previewThread: null,
+      badgeHovered: false,
       intentThread: null,
       snoozeMenuThread: null,
       attaching: [],
@@ -747,6 +756,7 @@ export const SidebarNoDeps = SidebarDef.make({
       $.evolve({ environmentConnections: connections }),
     ChangedWorkspaceMoveEnvironments: ($, { environmentIds }) =>
       $.evolve({ workspaceMoveEnvironments: environmentIds }),
+    ChangedHostPressures: ($, { entries }) => $.evolve({ hostPressures: entries }),
     FoundUnsentDrafts: ($, { drafts }) => $.evolve({ drafts }),
     PressedDiscardDraft: ($, { key }) =>
       $.evolve({ drafts: (drafts) => drafts.filter((draft) => draft.key !== key) }).run(
@@ -767,8 +777,15 @@ export const SidebarNoDeps = SidebarDef.make({
           : SidebarEvents.SelectedThread({ thread }),
       );
     },
+    PressedLinkedItemsBadge: ($, { thread }) =>
+      $.evolve({ previewThread: null }).emit(SidebarEvents.RequestedShowLinkedItems({ thread })),
+    HoveredLinkBadge: ($, { hovered }) =>
+      $.evolve({ badgeHovered: hovered, ...(hovered ? { previewThread: null } : {}) }),
     RequestedOpenThreadPreview: ($, { thread }) =>
-      $.model.dragging !== null || $.model.menu !== null || $.model.renaming !== null
+      $.model.dragging !== null ||
+      $.model.menu !== null ||
+      $.model.renaming !== null ||
+      $.model.badgeHovered
         ? $.model
         : $.evolve({ previewThread: thread }),
     RequestedCloseThreadPreview: ($) => $.evolve({ previewThread: null }),
@@ -934,6 +951,12 @@ export const SidebarNoDeps = SidebarDef.make({
       Subscription.make("guestSharingEnvironments", guestSharingEnvironments),
       Subscription.make("environmentConnections", environmentConnections),
       Subscription.make("readOnlyEnvironments", readOnlyEnvironments),
+      Subscription.make(
+        "hostPressures",
+        environmentHostPressures.pipe(
+          Stream.map((entries) => SidebarMessage.ChangedHostPressures({ entries })),
+        ),
+      ),
       Subscription.make(
         "workspaceMoveEnvironments",
         workspaceMoveEnvironments.pipe(
@@ -1472,6 +1495,21 @@ export const SidebarNoDeps = SidebarDef.make({
           model.error !== null && ErrorNotice(h, m, model.error),
 
           h.div.class("relative z-10 flex shrink-0 flex-col gap-2 px-2 pt-1 pb-2").children(
+            model.hostPressures.length > 0 &&
+              SidebarHostPressureWarning(h, {
+                key: "host-pressure",
+                props: {
+                  entries: model.hostPressures,
+                  threadTitles: hostPressureThreadTitles(model.hostPressures, h.props.threads),
+                },
+                onEmit: (event) =>
+                  SidebarMessage.ClickedThread({
+                    thread: event.thread,
+                    meta: false,
+                    ctrl: false,
+                    shift: false,
+                  }),
+              }),
             // One tooltip group, so moving along the footer opens each tooltip at once.
             Tooltip.Provider(h, {
               key: "footer-tips",
@@ -1589,12 +1627,15 @@ export const SidebarNoDeps = SidebarDef.make({
                       ?.name ?? previewThread.model)
                   : "",
                 dark: h.props.theme === "dark",
-                titleOffset:
-                  previewThread !== undefined &&
-                  previewThread.settled !== true &&
-                  !previewThread.snoozedUntil
-                    ? 32
-                    : 0,
+                hostPressureNote:
+                  previewThread === undefined
+                    ? null
+                    : threadHostPressureNote(
+                        hostPressureOf(model.hostPressures, previewThread.ref.environmentId),
+                        previewThread.ref.threadId,
+                        true,
+                        m,
+                      ),
               })
             : null,
           snoozeThread !== undefined &&

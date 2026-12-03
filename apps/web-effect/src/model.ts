@@ -154,6 +154,8 @@ export const ThreadItem = Schema.Struct({
   ),
   pullRequests: Schema.optional(Schema.Array(ThreadPullRequestLink)),
   issues: Schema.optional(Schema.Array(ThreadIssueLink)),
+  /** Subagents still running in the background, for the sidebar row's count. */
+  runningSubagents: Schema.optional(Schema.Number),
 });
 export type ThreadItem = typeof ThreadItem.Type;
 
@@ -463,6 +465,8 @@ const projectShellThread = (environmentId: EnvironmentId, thread: ShellThread): 
   pullRequest: shellPullRequest(thread.linkedPullRequest ?? thread.branchPullRequest),
   pullRequests: thread.pullRequests ?? [],
   issues: thread.issues ?? [],
+  runningSubagents: (thread.pendingBackgroundTasks ?? []).filter((task) => task.kind === "subagent")
+    .length,
 });
 
 const byNewest = (a: ThreadItem, b: ThreadItem) => b.updatedAt.localeCompare(a.updatedAt);

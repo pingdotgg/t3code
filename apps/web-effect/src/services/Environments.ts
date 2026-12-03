@@ -697,6 +697,7 @@ const make = Effect.gen(function* () {
 const serverConfigOptions = {
   environmentThemes: true,
   usageLimitSources: true,
+  hostPressure: true,
   usageLimitsCommand: true,
 };
 

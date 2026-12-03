@@ -6014,11 +6014,35 @@
   "b0ddc339e97e7f96": [["tokens"], " Tokens Verlauf vor dem Senden komprimieren"],
   "5ee0a4ddf93a60c6": "Behalten",
   "5f99025eb98f010d": "Komprimieren",
+  "01b498bc46bc79d1": ["Vorschau von ", ["name"]],
+  "490be4c634be6a14": "Upload fehlgeschlagen",
+  "663b7ebb68c09c16": ["Upload von ", ["name"], " wiederholen"],
+  "509a461bc24d0107": "Anhänge",
+  "ca2186d929e928bc": [["name"], " entfernen"],
   "86d681e02962bb29": "Prompt",
   "f7801b67d901b54d": "Dateien und Ordner",
   "b6bcd5a674924f68": "Pull Requests",
   "3625049ca3119da9": "Skills",
   "a1959ad320a84f28": "Befehle",
+  "422734bb99eac85f": ["Du kannst bis zu ", ["max"], " Dateien pro Nachricht anhängen."],
+  "e6fe89c225496515": [
+    "'",
+    ["name"],
+    "' ist kein unterstützter Bildtyp. Hänge GIF-, HEIC-, HEIF-, JPEG-, PNG- oder WebP-Bilder an."
+  ],
+  "e2255e49d1938b75": "Dieser Server unterstützt keine Dateianhänge.",
+  "d4e09351930b6f94": ["'", ["name"], "' ist leer oder konnte nicht gelesen werden."],
+  "7761fa9716fb211b": "Der eingefügte Text ist zu groß für diese Nachricht",
+  "9b670a4e1fb62e4a": "Entferne etwas Text oder einen Anhang und füge dann erneut ein.",
+  "76818662686601b1": "Der eingefügte Text ist zu groß zum Anhängen",
+  "8c71758430c45dfe": "Verkleinere den Inhalt der Zwischenablage oder speichere einen kleineren Auszug als Datei.",
+  "c6ccb0295c76cfbb": ["Großer eingefügter Text als ", ["name"], " angehängt"],
+  "e21de5544877528d": [
+    ["size"],
+    " · Mit ",
+    ["shortcut"],
+    " bleibt großer eingefügter Text im Text."
+  ],
   "13e193600720c760": "Nebenchat nicht gestartet",
   "34534efadd0488e4": "Snapshot fehlgeschlagen",
   "d1873219f29d35d7": "Versuche die Aufnahme erneut.",
@@ -6033,8 +6057,6 @@
   "60bbf444f2350154": "Klonen konnte nicht abgebrochen werden",
   "2722434ea4c58f16": "Klonen konnte nicht wiederholt werden",
   "491887c4084c9d9a": "Server konnte nicht getrennt werden",
-  "509a461bc24d0107": "Anhänge",
-  "ca2186d929e928bc": [["name"], " entfernen"],
   "8284b264abe88450": [["suggestion"], "  (Tab)"],
   "5f51a8d065816bd0": "Pull Request wird gesucht...",
   "162c2231ff3c1679": "Dateien im Arbeitsbereich werden durchsucht...",
@@ -7173,6 +7195,7 @@
   "44efb3045fac788d": "Download abbrechen",
   "a749074814609067": "Modell herunterladen",
   "6375a9201388c544": "Diktat starten",
+  "4cee620a7d568061": "Dateien zum Anhängen ablegen",
   "525b4957642458df": "Diese SSH-Verifizierungsabfrage ist abgelaufen. Versuche erneut, dich zu verbinden.",
   "be40f211fbbc30c2": "SSH-Verifizierungsabfrage fehlgeschlagen.",
   "5c471ed8cce26f12": "SSH-Verifizierung erforderlich",
@@ -9602,6 +9625,7 @@
   "f3867dc4375508d8": "Nebenchats",
   "053874d81eaeaa89": "Nutzungslimits",
   "f70dcd91536eb023": "Kontextfenster",
+  "8adb8d5bf0dd8021": "Rechnerauslastung",
   "0462710704f77d56": "System",
   "4aba6b8ab9dc0484": "Hell",
   "cfa1cbe98de1978a": "Dunkel",
@@ -10153,6 +10177,8 @@
   "43641551d79f7e37": "breit volle breite inline seite rendern diagramm dashboard artefakt zentriert",
   "3ed9c97f8d57c3ee": "Thread-Details",
   "817c75fd131771b6": "anpassen anzeigen ausblenden panel karte umgebung editor skripte branch pull request git änderungen server automatisierungen herkunft nutzung limits 5 stunden wöchentlich kontingent tokens kontextfenster",
+  "5b0e2687bc15a535": "Thread-Zeilen der Seitenleiste",
+  "b5c67211f1634ede": "anpassen layout seitenleiste thread zeile karte branch worktree umgebung rechner projekt pull request issues terminals agenten ausblenden verschieben",
   "a9c3ac6e1ee4a822": "reasoning aufwand denken balken grafik wort bezeichnung stufe eingabefeld",
   "d588ba32a73e7116": "latex tex katex gleichungen formeln markdown",
   "083607c9731cf2e5": "dev nightly latest kanal artwork badge bezeichnung ausblenden keine",
@@ -11615,6 +11641,43 @@
   "f4c41486b4a774b1": "Keine Geheimnisanbieter konfiguriert.",
   "64f4418aeb64d5dc": "Füge ein 1Password-Konto hinzu und wähle es dann als Quelle einer Anbietervariable.",
   "c65abbd37077ac5b": ["Nicht unterstützter Anbieter (", ["kind"], ")"],
+  "195f45e34fcbb18e": "Nur Symbol",
+  "410063bc7b926619": "Symbol und Name",
+  "7d87cf28496f22d7": "Eine Zeile",
+  "c47dc3908b63dd1e": "Auf zwei Zeilen umbrechen",
+  "6e50264627c45c51": "Oben",
+  "2c20a3b0099346e8": "Mitte",
+  "30a8d66b59ba19f7": "Unten",
+  "52b80da5057a0ac8": "Ausgeblendet",
+  "5493cf82a84deb83": [["item"], " entfernt."],
+  "003cad5b2c49ed2b": [
+    ["item"],
+    " nach ",
+    ["line"],
+    " verschoben, Position ",
+    ["position"],
+    " von ",
+    ["count"],
+    "."
+  ],
+  "f9f538bd9cc68303": "Lege fest, was Thread-Karten in der Seitenleiste zeigen und wo.",
+  "333f3ccf5decfe2b": "Thread-Zeilen der Seitenleiste auf Standard zurücksetzen",
+  "cff83f587a9f214b": "Anpassen",
+  "eda65d56d808fa2a": "Wähle, was jede Thread-Zeile zeigt und wo.",
+  "6d4144ae7ecddb21": "Anordnung · Elemente zum Verschieben ziehen",
+  "b8afd8b6fbb88448": "Der Status eines Threads, etwa „Arbeitet“ oder „Fertig“, erscheint anstelle der Zeit. Ist die Zeit ausgeblendet, bleibt der Status am Ende der oberen Zeile.",
+  "1b4b3c2b893c6b57": "Lege ein Element hier ab, um es auszublenden.",
+  "cb332e8a6e430232": [["item"], " verschieben"],
+  "05e863575aab8e19": "Abstand",
+  "e829707b333ba513": [["item"], " anzeigen als"],
+  "3d34e58fcc4397f3": "Zeilenhöhe",
+  "52d8225fa570dd7e": "Gleiche Höhe",
+  "51b6768e2444e508": "An jeden Thread anpassen",
+  "671bbeb40c37e051": "Dynamische Workflows zur mobilen App hinzufügen",
+  "d55514f06c3526dd": "Die Einstellungsbereiche umbenennen",
+  "a8c4fb20a2f35c12": "Den unzuverlässigen Deploy-Check reparieren",
+  "5a71c832489d5820": "Den Build-Cache beschleunigen",
+  "8d4e9fe160369a13": "Studio-Mac",
   "922ad738dc8c3f75": "Ein Fenster aufnehmen und an deinen aktuellen Entwurf anhängen.",
   "25e426ab34432e18": "Snapshots aktivieren",
   "f4e96c8d0d637a89": "Sichtbarkeit des Versionskontrollkontos umschalten",
@@ -12038,6 +12101,35 @@
   "62f78eb2a68beddf": "Nebenchat schließen",
   "16f1a3f1b6ae2035": "Diesen Thread gibt es nicht mehr.",
   "492b37af1e16ede1": "Dieser Nebenchat wurde gelöscht.",
+  "c1063e828b48acfd": "Der Agent konnte nicht zwangsweise gestoppt werden",
+  "ad38faa02e661207": "Runde gestoppt; der Agent wird noch beendet",
+  "2340ea100bf80a50": "Runde gestoppt; der Agentenprozess läuft weiter",
+  "6a1e2301a4037f65": [
+    [
+      "others",
+      "plural",
+      {
+        "=0": "Er wird mit anderen arbeitenden Threads geteilt. Stoppe diese, um ihn freizugeben.",
+        "one": [
+          "Er wird mit ",
+          ["others"],
+          " arbeitenden Thread geteilt. Stoppe diesen, um ihn freizugeben."
+        ],
+        "other": [
+          "Er wird mit ",
+          ["others"],
+          " arbeitenden Threads geteilt. Stoppe diese, um ihn freizugeben."
+        ]
+      }
+    ]
+  ],
+  "48fd5559566d388a": "Hinweis ausblenden",
+  "0f504cbe523e5f00": "Bis es behoben ist",
+  "f0cd94593cb36847": "Für 1 Stunde",
+  "677caf80530e2f73": "Bis morgen",
+  "8331636ba4228be0": [["agent"], " (geteilt)"],
+  "382039fd6af12147": "Stopp wird erzwungen...",
+  "59e5d2811cc6d5c8": "Stopp erzwingen",
   "f5f2fb6bb669b6a6": "Projektpfad",
   "12e3af154119250d": "Projektpfad eingeben (z. B. ~/projects/my-app)",
   "e201f553d62bbf4f": [["name"], " loslösen"],
@@ -12174,6 +12266,16 @@
     ]
   ],
   "b57c98da94af259e": "Thread loslösen",
+  "c44f94c59e5d5430": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [0, " Subagent läuft"],
+        "other": [0, " Subagenten laufen"]
+      }
+    ]
+  ],
   "62430a10261a50af": "Thread erledigen",
   "c83302e59dd9c71f": "Erledigen",
   "2e39e8c8279662d7": "Thread jetzt aufwecken",
@@ -12183,6 +12285,45 @@
   "47b0ec14afc8d78e": ", fehlgeschlagen",
   "d65c42826207b5ea": ", fertig",
   "ed6d7d499e49f776": ", arbeitet",
+  "3bcac46e6636e88c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Kern"],
+        "other": [["count"], " Kerne"]
+      }
+    ]
+  ],
+  "d2332b6459392f0d": [
+    "Belegt ",
+    ["usage"],
+    ", während Arbeitsspeicher Agents ausbremst. Ihn zu stoppen hilft den übrigen."
+  ],
+  "1b5ae1eb8c0df5a5": [
+    "Belegt ",
+    ["usage"],
+    ", während dieser Rechner überlastet ist. Ihn zu stoppen hilft den übrigen."
+  ],
+  "c153f5c952ec25fd": [["count"], " Rechner brauchen Aufmerksamkeit"],
+  "3525064e6cf55976": ["Arbeitsspeicher bremst Agents auf ", ["count"], " Rechnern aus"],
+  "a7bebb258ce00a08": [["count"], " Rechnern geht der Speicherplatz aus"],
+  "363c45212a7c270b": [["count"], " Rechner sind überlastet"],
+  "847ec2ad5b53f900": "Arbeitsspeicher bremst Agents aus",
+  "4da3405f90f44f9a": ["Arbeitsspeicher bremst Agents auf ", ["name"], " aus"],
+  "73c1c19ec2b2398d": "Speicherplatz fast voll",
+  "ac73cf5a2fe2e009": [["name"], ": Speicherplatz fast voll"],
+  "d931ea4a823c5243": "Rechner überlastet",
+  "20de429f218cecde": [["name"], " ist überlastet"],
+  "cc68f10e6c5a1150": "Agents warten immer wieder, während das System Arbeitsspeicher freigibt, und reagieren eventuell nicht mehr. Den größten Agent zu stoppen hilft den übrigen.",
+  "86bfd4007360f1b2": "Agents schlagen fehl, sobald die Festplatte voll ist. Entferne Worktrees, die du nicht mehr brauchst.",
+  "54088d2b7b56b87b": [
+    "Noch ",
+    ["free"],
+    " frei, wo T3 Code seine Daten und Worktrees speichert. Agents schlagen fehl, sobald der Speicher voll ist. Entferne Worktrees, die du nicht mehr brauchst."
+  ],
+  "79c1175191d93fb9": "Die Arbeit wartet die meiste Zeit auf eine freie CPU, daher laufen Agents und Builds langsam.",
+  "a6932d527b6e3772": "Die Arbeit wartet die meiste Zeit auf Lese- und Schreibzugriffe der Festplatte, daher laufen Agents langsam.",
   "55d9530a0a1374e0": ["Einstellungen · ", ["section"]],
   "ca2d1b0ec390a5b5": "Remote",
   "bb2269cbde610528": "Aktuell",
@@ -12227,6 +12368,9 @@
   "3ec25100b0f3be83": "Letzte Threads",
   "c3d067503b300cdb": "Vorschläge",
   "e7bd97e7e42f893c": "Arbeitsordner auswählen",
+  "f63601864f5b12a7": ["+", ["hidden"], " more"],
+  "6320668f9617754d": "stack",
+  "60ca5ddbeb03d2dc": "chain",
   "290697130e4e1406": "Verbindung wird wiederhergestellt",
   "9440a93941cd8f94": "Wird eingerichtet",
   "9d97a7f9e1151ede": "Ziel",
@@ -12630,7 +12774,16 @@
   "d97ed11658559960": "Übersprungene Runden laden",
   "95e434270986b514": "Frühere Runden werden geladen…",
   "54667f9a590bed16": "Frühere Runden laden",
+  "5c2603b05a2d3421": [["label"], " herunterladen"],
+  "3bc2316a45168232": ["Vorschau-Anmerkung, ", ["label"]],
+  "2011a2b6ad6ad620": [["label"], ". Details anzeigen"],
+  "cf1423f8ff93a25e": "Screenshot nicht verfügbar",
   "071df873d735b899": "Agent",
+  "114274f13a0c0d40": "Dieser Kontext ist nicht mehr verfügbar.",
+  "c8cd74c7315ff2e9": ["Nicht verfügbarer Kontext, ", ["label"]],
+  "d8b012879dd4aea8": ["Bildanhang, ", ["name"], ", ", ["size"]],
+  "2209c5cc5fccb393": ["Videoanhang, ", ["label"], ", ", ["size"]],
+  "a9a8ae7460482f89": ["Dateianhang, ", ["label"], ", ", ["size"]],
   "202218c66cf95127": "Von T3 Code gesendet",
   "7aed2deab99c1f43": "Umlenkung",
   "3e29768ec7d758d4": "Zu dieser Nachricht zurückspulen",
@@ -12688,6 +12841,8 @@
   "08f7c8f30302bd06": "Warte auf den Eigentümer",
   "fd78de6e13aedce2": ["Die ", ["server"], "-App öffnet sich in T3 Code."],
   "9ec40be10697b223": "Worktree wird eingerichtet…",
+  "687716a9a272fdbc": [["name"], " konnte nicht heruntergeladen werden"],
+  "42c2b330d1501e1d": "Der Anhang ist nicht verfügbar.",
   "2e428efbedf8ca48": "Vorherige Runde",
   "97997b64983b4f64": "Nächste Runde",
   "08ccce1a7f46af19": "Zeitleiste",
@@ -12891,6 +13046,8 @@
   "e9500a8df9584e76": "Aktueller Ordner",
   "16a8dea865f34121": "Zielprojekt",
   "6984eaf8ef935d1e": "Thread verschieben",
+  "d7dd8bda8962c48f": "Eingefügter Text",
+  "799ec087e40f686e": "Datei",
   "7f15d170cbbd82d3": [
     [
       "term",
@@ -13639,7 +13796,6 @@
   "a8d56811af708de0": "Relativen Pfad kopieren",
   "3751256d2cd6d469": "Vollständigen Pfad kopieren",
   "e97a2d246812a23c": "Bild nicht verfügbar",
-  "01b498bc46bc79d1": ["Vorschau von ", ["name"]],
   "8efcc803cb1c777c": "Bildvorschau",
   "ca5397d714dca11e": [["name"], ", zoombares Bild"],
   "a94e7cc3467cdfec": "Klicke zum Vergrößern oder zum Einpassen. Zum Zoomen zusammenziehen oder Ctrl+Scrollen, zum Verschieben scrollen oder ziehen. Enter schaltet den Zoom um, Plus oder Minus zoomt, 0 passt ein.",
@@ -14192,6 +14348,25 @@
   "4c76853aa607686a": ["Automatisierungen konnten nicht geladen werden: ", ["error"]],
   "8731715f1dd2fde8": "Detached HEAD",
   "50250cfde2320e61": ["Neue Ref „", ["newRefName"], "“ erstellen"],
+  "a249c54a2e2de3b4": "CPU",
+  "9086c514bf648d6b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " CPU"],
+        "other": [["count"], " CPUs"]
+      }
+    ]
+  ],
+  "84abaaf04253aea5": "Die Arbeit wartet auf eine freie CPU oder auf die Festplatte, daher laufen Agents langsam.",
+  "74e11fa4858279e7": "Arbeitsspeicher",
+  "1c528b5b00db717f": [["available"], " verfügbar"],
+  "2a38ecc77815d9a8": "Agents warten immer wieder, während das System Arbeitsspeicher freigibt.",
+  "76e2fbdd0af19a6b": [["free"], " frei"],
+  "b4d3e3d43fd03323": "Festplatte",
+  "b1f5101e4ce5006d": "Wo T3 Code seine Daten und Worktrees speichert",
+  "6db1a671fe0d556c": "Rechnerauslastung",
   "e1aa7836151aae97": ["Repository ", ["name"]],
   "7972b771c0723991": "Kein Git-Repository",
   "e92a5ec017519378": [
@@ -14236,41 +14411,5 @@
   "e284d76bb8a2f715": [["used"], " von ", ["max"], " Tokens"],
   "0114626b2f60c7b9": ["Wird bei etwa ", ["tokens"], " Tokens automatisch komprimiert."],
   "65ffeb57c792abf4": "Herkunft und Nebenchats",
-  "ae019410a77801db": "Aufgaben des Agenten",
-  "8adb8d5bf0dd8021": "Rechnerauslastung",
-  "490be4c634be6a14": "Upload fehlgeschlagen",
-  "663b7ebb68c09c16": ["Upload von ", ["name"], " wiederholen"],
-  "422734bb99eac85f": ["Du kannst bis zu ", ["max"], " Dateien pro Nachricht anhängen."],
-  "e6fe89c225496515": [
-    "'",
-    ["name"],
-    "' ist kein unterstützter Bildtyp. Hänge GIF-, HEIC-, HEIF-, JPEG-, PNG- oder WebP-Bilder an."
-  ],
-  "e2255e49d1938b75": "Dieser Server unterstützt keine Dateianhänge.",
-  "d4e09351930b6f94": ["'", ["name"], "' ist leer oder konnte nicht gelesen werden."],
-  "7761fa9716fb211b": "Der eingefügte Text ist zu groß für diese Nachricht",
-  "9b670a4e1fb62e4a": "Entferne etwas Text oder einen Anhang und füge dann erneut ein.",
-  "76818662686601b1": "Der eingefügte Text ist zu groß zum Anhängen",
-  "8c71758430c45dfe": "Verkleinere den Inhalt der Zwischenablage oder speichere einen kleineren Auszug als Datei.",
-  "c6ccb0295c76cfbb": ["Großer eingefügter Text als ", ["name"], " angehängt"],
-  "e21de5544877528d": [
-    ["size"],
-    " · Mit ",
-    ["shortcut"],
-    " bleibt großer eingefügter Text im Text."
-  ],
-  "4cee620a7d568061": "Dateien zum Anhängen ablegen",
-  "5c2603b05a2d3421": [["label"], " herunterladen"],
-  "3bc2316a45168232": ["Vorschau-Anmerkung, ", ["label"]],
-  "2011a2b6ad6ad620": [["label"], ". Details anzeigen"],
-  "cf1423f8ff93a25e": "Screenshot nicht verfügbar",
-  "114274f13a0c0d40": "Dieser Kontext ist nicht mehr verfügbar.",
-  "c8cd74c7315ff2e9": ["Nicht verfügbarer Kontext, ", ["label"]],
-  "d8b012879dd4aea8": ["Bildanhang, ", ["name"], ", ", ["size"]],
-  "2209c5cc5fccb393": ["Videoanhang, ", ["label"], ", ", ["size"]],
-  "a9a8ae7460482f89": ["Dateianhang, ", ["label"], ", ", ["size"]],
-  "687716a9a272fdbc": [["name"], " konnte nicht heruntergeladen werden"],
-  "42c2b330d1501e1d": "Der Anhang ist nicht verfügbar.",
-  "d7dd8bda8962c48f": "Eingefügter Text",
-  "799ec087e40f686e": "Datei"
+  "ae019410a77801db": "Aufgaben des Agenten"
 }

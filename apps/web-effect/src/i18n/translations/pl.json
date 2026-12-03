@@ -6644,11 +6644,35 @@
   "b0ddc339e97e7f96": ["Skompaktuj ", ["tokens"], " tokenów historii przed wysłaniem"],
   "5ee0a4ddf93a60c6": "Zachowaj",
   "5f99025eb98f010d": "Skompaktuj",
+  "01b498bc46bc79d1": ["Podgląd ", ["name"]],
+  "490be4c634be6a14": "Przesyłanie nie powiodło się",
+  "663b7ebb68c09c16": ["Ponów przesyłanie ", ["name"]],
+  "509a461bc24d0107": "Załączniki",
+  "ca2186d929e928bc": ["Usuń ", ["name"]],
   "86d681e02962bb29": "Prompt",
   "f7801b67d901b54d": "Pliki i foldery",
   "b6bcd5a674924f68": "Pull requesty",
   "3625049ca3119da9": "Umiejętności",
   "a1959ad320a84f28": "Polecenia",
+  "422734bb99eac85f": ["Możesz załączyć do ", ["max"], " plików na wiadomość."],
+  "e6fe89c225496515": [
+    "'",
+    ["name"],
+    "' nie jest obsługiwanym typem obrazu. Załącz obrazy GIF, HEIC, HEIF, JPEG, PNG lub WebP."
+  ],
+  "e2255e49d1938b75": "Ten serwer nie obsługuje załączników plików.",
+  "d4e09351930b6f94": ["'", ["name"], "' jest pusty albo nie udało się go odczytać."],
+  "7761fa9716fb211b": "Wklejony tekst jest za duży na tę wiadomość",
+  "9b670a4e1fb62e4a": "Usuń trochę tekstu albo załącznik, a potem wklej ponownie.",
+  "76818662686601b1": "Wklejony tekst jest za duży, aby go załączyć",
+  "8c71758430c45dfe": "Zmniejsz zawartość schowka albo zapisz krótszy fragment jako plik.",
+  "c6ccb0295c76cfbb": ["Duże wklejenie załączono jako ", ["name"]],
+  "e21de5544877528d": [
+    ["size"],
+    " · Użyj ",
+    ["shortcut"],
+    ", aby zostawić duże wklejenie w treści."
+  ],
   "13e193600720c760": "Czat boczny nie został uruchomiony",
   "34534efadd0488e4": "Migawka nie powiodła się",
   "d1873219f29d35d7": "Spróbuj przechwycenia ponownie.",
@@ -6663,8 +6687,6 @@
   "60bbf444f2350154": "Nie udało się anulować klonowania",
   "2722434ea4c58f16": "Nie udało się ponowić klonowania",
   "491887c4084c9d9a": "Nie udało się rozłączyć serwera",
-  "509a461bc24d0107": "Załączniki",
-  "ca2186d929e928bc": ["Usuń ", ["name"]],
   "8284b264abe88450": [["suggestion"], "  (Tab)"],
   "5f51a8d065816bd0": "Znajdowanie pull requesta...",
   "162c2231ff3c1679": "Przeszukiwanie plików obszaru roboczego...",
@@ -7814,6 +7836,7 @@
   "44efb3045fac788d": "Anuluj pobieranie",
   "a749074814609067": "Pobierz model",
   "6375a9201388c544": "Rozpocznij dyktowanie",
+  "4cee620a7d568061": "Upuść pliki, aby załączyć",
   "525b4957642458df": "Ten monit weryfikacji SSH wygasł. Spróbuj połączyć się ponownie.",
   "be40f211fbbc30c2": "Monit weryfikacji SSH nie powiódł się.",
   "5c471ed8cce26f12": "Wymagana weryfikacja SSH",
@@ -10433,6 +10456,7 @@
   "f3867dc4375508d8": "Czaty boczne",
   "053874d81eaeaa89": "Limity użycia",
   "f70dcd91536eb023": "Okno kontekstu",
+  "8adb8d5bf0dd8021": "Obciążenie maszyny",
   "0462710704f77d56": "Systemowy",
   "4aba6b8ab9dc0484": "Jasny",
   "cfa1cbe98de1978a": "Ciemny",
@@ -10992,6 +11016,8 @@
   "43641551d79f7e37": "szeroko pełna szerokość w linii strona renderowanie wykres kokpit artefakt wyśrodkowany",
   "3ed9c97f8d57c3ee": "Szczegóły wątku",
   "817c75fd131771b6": "dostosuj pokaż ukryj panel karta środowisko edytor skrypty gałąź pull request zmiany gita serwery automatyzacje pochodzenie limity użycia 5 godzin tygodniowy limit tokeny okno kontekstowe",
+  "5b0e2687bc15a535": "Wiersze wątków na pasku bocznym",
+  "b5c67211f1634ede": "dostosuj układ pasek boczny wątek wiersz karta linia gałąź worktree środowisko maszyna projekt pull request zgłoszenia terminale agenci ukryj przenieś",
   "a9c3ac6e1ee4a822": "wnioskowanie wysiłek myślenie słupki wykres słowo etykieta poziom composer",
   "d588ba32a73e7116": "latex tex katex równania wzory markdown",
   "083607c9731cf2e5": "dev nightly najnowszy kanał grafika znaczek etykieta ukryj brak",
@@ -12503,6 +12529,44 @@
   "f4c41486b4a774b1": "Nie skonfigurowano żadnych dostawców sekretów.",
   "64f4418aeb64d5dc": "Dodaj konto 1Password, a następnie wybierz je jako źródło zmiennej dostawcy.",
   "c65abbd37077ac5b": ["Nieobsługiwany dostawca (", ["kind"], ")"],
+  "195f45e34fcbb18e": "Tylko ikona",
+  "410063bc7b926619": "Ikona i nazwa",
+  "7d87cf28496f22d7": "Jedna linia",
+  "c47dc3908b63dd1e": "Zawijaj do dwóch linii",
+  "6e50264627c45c51": "Góra",
+  "2c20a3b0099346e8": "Środek",
+  "30a8d66b59ba19f7": "Dół",
+  "52b80da5057a0ac8": "Ukryte",
+  "5493cf82a84deb83": ["Usunięto: ", ["item"], "."],
+  "003cad5b2c49ed2b": [
+    "Przeniesiono ",
+    ["item"],
+    " do: ",
+    ["line"],
+    ", pozycja ",
+    ["position"],
+    " z ",
+    ["count"],
+    "."
+  ],
+  "f9f538bd9cc68303": "Wybierz, co i gdzie pokazują karty wątków na pasku bocznym.",
+  "333f3ccf5decfe2b": "Przywróć domyślny układ wierszy wątków na pasku bocznym",
+  "cff83f587a9f214b": "Dostosuj",
+  "eda65d56d808fa2a": "Wybierz, co i gdzie pokazuje każdy wiersz wątku.",
+  "6d4144ae7ecddb21": "Układ · przeciągnij elementy, aby je przenieść",
+  "b8afd8b6fbb88448": "Status wątku, np. Pracuje lub Gotowe, pojawia się w miejscu czasu. Gdy czas jest ukryty, status zostaje na końcu górnej linii.",
+  "1b4b3c2b893c6b57": "Upuść tu element, aby go ukryć.",
+  "cb332e8a6e430232": ["Przenieś: ", ["item"]],
+  "05e863575aab8e19": "odstęp",
+  "e829707b333ba513": ["Pokaż ", ["item"], " jako"],
+  "3d34e58fcc4397f3": "Wysokość wiersza",
+  "52d8225fa570dd7e": "Ta sama wysokość",
+  "51b6768e2444e508": "Dopasuj do każdego wątku",
+  "671bbeb40c37e051": "Dodaj dynamiczne przepływy pracy do aplikacji mobilnej",
+  "d55514f06c3526dd": "Zmień nazwy sekcji ustawień",
+  "a8c4fb20a2f35c12": "Napraw niestabilny test wdrożenia",
+  "5a71c832489d5820": "Przyspiesz pamięć podręczną kompilacji",
+  "8d4e9fe160369a13": "Studio Mac",
   "922ad738dc8c3f75": "Przechwyć okno i dołącz je do bieżącego szkicu.",
   "25e426ab34432e18": "Włącz snapshoty",
   "f4e96c8d0d637a89": "Przełącz widoczność konta kontroli wersji",
@@ -12922,6 +12986,45 @@
   "62f78eb2a68beddf": "Zamknij czat boczny",
   "16f1a3f1b6ae2035": "Ten wątek już tam nie ma.",
   "492b37af1e16ede1": "Ten czat boczny został usunięty.",
+  "c1063e828b48acfd": "Nie udało się wymusić zatrzymania agenta",
+  "ad38faa02e661207": "Tura zatrzymana; agent nadal się wyłącza",
+  "2340ea100bf80a50": "Tura zatrzymana; proces agenta nadal działa",
+  "6a1e2301a4037f65": [
+    [
+      "others",
+      "plural",
+      {
+        "=0": "Jest współdzielony z innymi działającymi wątkami. Zatrzymaj je, aby go zwolnić.",
+        "few": [
+          "Jest współdzielony z ",
+          ["others"],
+          " działającymi wątkami. Zatrzymaj je, aby go zwolnić."
+        ],
+        "many": [
+          "Jest współdzielony z ",
+          ["others"],
+          " działającymi wątkami. Zatrzymaj je, aby go zwolnić."
+        ],
+        "one": [
+          "Jest współdzielony z ",
+          ["others"],
+          " działającym wątkiem. Zatrzymaj ten wątek, aby go zwolnić."
+        ],
+        "other": [
+          "Jest współdzielony z ",
+          ["others"],
+          " działającymi wątkami. Zatrzymaj je, aby go zwolnić."
+        ]
+      }
+    ]
+  ],
+  "48fd5559566d388a": "Odrzuć powiadomienie",
+  "0f504cbe523e5f00": "Do ustąpienia problemu",
+  "f0cd94593cb36847": "Na 1 godzinę",
+  "677caf80530e2f73": "Do jutra",
+  "8331636ba4228be0": [["agent"], " (współdzielony)"],
+  "382039fd6af12147": "Wymuszanie zatrzymania...",
+  "59e5d2811cc6d5c8": "Wymuś zatrzymanie",
   "f5f2fb6bb669b6a6": "Ścieżka projektu",
   "12e3af154119250d": "Podaj ścieżkę projektu (np. ~/projects/my-app)",
   "e201f553d62bbf4f": ["Odepnij ", ["name"]],
@@ -13080,6 +13183,18 @@
     ]
   ],
   "b57c98da94af259e": "Odepnij wątek",
+  "c44f94c59e5d5430": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [0, " podagenty działają"],
+        "many": [0, " podagentów działa"],
+        "one": [0, " podagent działa"],
+        "other": [0, " podagenta działa"]
+      }
+    ]
+  ],
   "62430a10261a50af": "Dokończ wątek",
   "c83302e59dd9c71f": "Dokończ",
   "2e39e8c8279662d7": "Obudź wątek teraz",
@@ -13089,6 +13204,87 @@
   "47b0ec14afc8d78e": ", niepowodzenie",
   "d65c42826207b5ea": ", gotowe",
   "ed6d7d499e49f776": ", pracuje",
+  "3bcac46e6636e88c": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " rdzenie"],
+        "many": [["count"], " rdzeni"],
+        "one": [["count"], " rdzeń"],
+        "other": [["count"], " rdzenia"]
+      }
+    ]
+  ],
+  "d2332b6459392f0d": [
+    "Zajmuje ",
+    ["usage"],
+    ", gdy pamięć spowalnia agentów. Zatrzymanie go pomoże pozostałym."
+  ],
+  "1b5ae1eb8c0df5a5": [
+    "Zajmuje ",
+    ["usage"],
+    ", gdy ta maszyna jest przeciążona. Zatrzymanie go pomoże pozostałym."
+  ],
+  "c153f5c952ec25fd": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " maszyny wymagają uwagi"],
+        "many": [["count"], " maszyn wymaga uwagi"],
+        "one": [["count"], " maszyna wymaga uwagi"],
+        "other": [["count"], " maszyny wymagają uwagi"]
+      }
+    ]
+  ],
+  "3525064e6cf55976": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Pamięć spowalnia agentów na ", ["count"], " maszynie"],
+        "other": ["Pamięć spowalnia agentów na ", ["count"], " maszynach"]
+      }
+    ]
+  ],
+  "a7bebb258ce00a08": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Na ", ["count"], " maszynie prawie brak miejsca na dysku"],
+        "other": ["Na ", ["count"], " maszynach prawie brak miejsca na dysku"]
+      }
+    ]
+  ],
+  "363c45212a7c270b": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " maszyny są przeciążone"],
+        "many": [["count"], " maszyn jest przeciążonych"],
+        "one": [["count"], " maszyna jest przeciążona"],
+        "other": [["count"], " maszyny są przeciążone"]
+      }
+    ]
+  ],
+  "847ec2ad5b53f900": "Pamięć spowalnia agentów",
+  "4da3405f90f44f9a": ["Pamięć spowalnia agentów na ", ["name"]],
+  "73c1c19ec2b2398d": "Prawie brak miejsca na dysku",
+  "ac73cf5a2fe2e009": ["Na ", ["name"], " prawie brak miejsca na dysku"],
+  "d931ea4a823c5243": "Maszyna przeciążona",
+  "20de429f218cecde": [["name"], " jest przeciążona"],
+  "cc68f10e6c5a1150": "Agenci ciągle czekają, aż system zwolni pamięć, więc mogą przestać odpowiadać. Zatrzymanie największego agenta pomoże pozostałym.",
+  "86bfd4007360f1b2": "Gdy dysk się zapełni, agenci przestaną działać. Usuń niepotrzebne worktree.",
+  "54088d2b7b56b87b": [
+    "Zostało ",
+    ["free"],
+    " tam, gdzie T3 Code trzyma dane i worktree. Gdy miejsce się skończy, agenci przestaną działać. Usuń niepotrzebne worktree."
+  ],
+  "79c1175191d93fb9": "Praca przez większość czasu czeka na wolny procesor, więc agenci i kompilacje działają wolno.",
+  "a6932d527b6e3772": "Praca przez większość czasu czeka na odczyty i zapisy dysku, więc agenci działają wolno.",
   "55d9530a0a1374e0": ["Ustawienia · ", ["section"]],
   "ca2d1b0ec390a5b5": "Remote",
   "bb2269cbde610528": "Bieżący",
@@ -13133,6 +13329,9 @@
   "3ec25100b0f3be83": "Ostatnie wątki",
   "c3d067503b300cdb": "Sugestie",
   "e7bd97e7e42f893c": "Wybierz folder roboczy",
+  "f63601864f5b12a7": ["+", ["hidden"], " more"],
+  "6320668f9617754d": "stack",
+  "60ca5ddbeb03d2dc": "chain",
   "290697130e4e1406": "Ponowne łączenie",
   "9440a93941cd8f94": "Konfigurowanie",
   "9d97a7f9e1151ede": "Cel",
@@ -13673,7 +13872,16 @@
   "d97ed11658559960": "Wczytaj pominięte tury",
   "95e434270986b514": "Wczytywanie wcześniejszych tur…",
   "54667f9a590bed16": "Wczytaj wcześniejsze tury",
+  "5c2603b05a2d3421": ["Pobierz ", ["label"]],
+  "3bc2316a45168232": ["Adnotacja podglądu, ", ["label"]],
+  "2011a2b6ad6ad620": [["label"], ". Pokaż szczegóły"],
+  "cf1423f8ff93a25e": "Zrzut ekranu niedostępny",
   "071df873d735b899": "Agent",
+  "114274f13a0c0d40": "Ten kontekst nie jest już dostępny.",
+  "c8cd74c7315ff2e9": ["Niedostępny kontekst, ", ["label"]],
+  "d8b012879dd4aea8": ["Załącznik obrazu, ", ["name"], ", ", ["size"]],
+  "2209c5cc5fccb393": ["Załącznik wideo, ", ["label"], ", ", ["size"]],
+  "a9a8ae7460482f89": ["Załącznik plikowy, ", ["label"], ", ", ["size"]],
   "202218c66cf95127": "Wysłane przez T3 Code",
   "7aed2deab99c1f43": "Steruj",
   "3e29768ec7d758d4": "Cofnij do tej wiadomości",
@@ -13731,6 +13939,8 @@
   "08f7c8f30302bd06": "Oczekiwanie na właściciela",
   "fd78de6e13aedce2": ["Aplikacja ", ["server"], " otwiera się w T3 Code."],
   "9ec40be10697b223": "Konfigurowanie worktree…",
+  "687716a9a272fdbc": ["Nie udało się pobrać ", ["name"]],
+  "42c2b330d1501e1d": "Załącznik jest niedostępny.",
   "2e428efbedf8ca48": "Poprzednia tura",
   "97997b64983b4f64": "Następna tura",
   "08ccce1a7f46af19": "Oś czasu",
@@ -13916,6 +14126,8 @@
   "e9500a8df9584e76": "Bieżący folder",
   "16a8dea865f34121": "Projekt docelowy",
   "6984eaf8ef935d1e": "Przenieś wątek",
+  "d7dd8bda8962c48f": "Wklejony tekst",
+  "799ec087e40f686e": "Plik",
   "7f15d170cbbd82d3": [
     "Push i utwórz ",
     [
@@ -14695,7 +14907,6 @@
   "a8d56811af708de0": "Kopiuj ścieżkę względną",
   "3751256d2cd6d469": "Skopiuj pełną ścieżkę",
   "e97a2d246812a23c": "Obraz niedostępny",
-  "01b498bc46bc79d1": ["Podgląd ", ["name"]],
   "8efcc803cb1c777c": "Podgląd obrazu",
   "ca5397d714dca11e": [["name"], ", obraz z możliwością powiększenia"],
   "a94e7cc3467cdfec": "Kliknij, aby powiększyć lub wrócić do dopasowania. Uszczypnij lub Ctrl+przewijaj, aby powiększać; przewijaj lub przeciągaj, aby przesuwać. Użyj Enter, aby przełączyć powiększenie, plus lub minus, aby powiększyć, i 0, aby dopasować.",
@@ -15291,6 +15502,27 @@
   "4c76853aa607686a": ["Nie udało się wczytać automatyzacji: ", ["error"]],
   "8731715f1dd2fde8": "Odłączony HEAD",
   "50250cfde2320e61": ["Utwórz nową referencję \"", ["newRefName"], "\""],
+  "a249c54a2e2de3b4": "CPU",
+  "9086c514bf648d6b": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " procesory"],
+        "many": [["count"], " procesorów"],
+        "one": [["count"], " procesor"],
+        "other": [["count"], " procesora"]
+      }
+    ]
+  ],
+  "84abaaf04253aea5": "Praca czeka na wolny procesor lub na dysk, więc agenci działają wolno.",
+  "74e11fa4858279e7": "Pamięć",
+  "1c528b5b00db717f": ["Dostępne: ", ["available"]],
+  "2a38ecc77815d9a8": "Agenci ciągle czekają, aż system zwolni pamięć.",
+  "76e2fbdd0af19a6b": ["Wolne: ", ["free"]],
+  "b4d3e3d43fd03323": "Dysk",
+  "b1f5101e4ce5006d": "Miejsce, w którym T3 Code trzyma dane i worktree",
+  "6db1a671fe0d556c": "Obciążenie maszyny",
   "e1aa7836151aae97": ["Repozytorium ", ["name"]],
   "7972b771c0723991": "To nie jest repozytorium Git",
   "e92a5ec017519378": [
@@ -15339,41 +15571,5 @@
   "e284d76bb8a2f715": [["used"], " z ", ["max"], " tokenów"],
   "0114626b2f60c7b9": ["Kompaktuje automatycznie przy około ", ["tokens"], " tokenów."],
   "65ffeb57c792abf4": "Pochodzenie i czaty poboczne",
-  "ae019410a77801db": "Zadania agenta",
-  "8adb8d5bf0dd8021": "Obciążenie maszyny",
-  "490be4c634be6a14": "Przesyłanie nie powiodło się",
-  "663b7ebb68c09c16": ["Ponów przesyłanie ", ["name"]],
-  "422734bb99eac85f": ["Możesz załączyć do ", ["max"], " plików na wiadomość."],
-  "e6fe89c225496515": [
-    "'",
-    ["name"],
-    "' nie jest obsługiwanym typem obrazu. Załącz obrazy GIF, HEIC, HEIF, JPEG, PNG lub WebP."
-  ],
-  "e2255e49d1938b75": "Ten serwer nie obsługuje załączników plików.",
-  "d4e09351930b6f94": ["'", ["name"], "' jest pusty albo nie udało się go odczytać."],
-  "7761fa9716fb211b": "Wklejony tekst jest za duży na tę wiadomość",
-  "9b670a4e1fb62e4a": "Usuń trochę tekstu albo załącznik, a potem wklej ponownie.",
-  "76818662686601b1": "Wklejony tekst jest za duży, aby go załączyć",
-  "8c71758430c45dfe": "Zmniejsz zawartość schowka albo zapisz krótszy fragment jako plik.",
-  "c6ccb0295c76cfbb": ["Duże wklejenie załączono jako ", ["name"]],
-  "e21de5544877528d": [
-    ["size"],
-    " · Użyj ",
-    ["shortcut"],
-    ", aby zostawić duże wklejenie w treści."
-  ],
-  "4cee620a7d568061": "Upuść pliki, aby załączyć",
-  "5c2603b05a2d3421": ["Pobierz ", ["label"]],
-  "3bc2316a45168232": ["Adnotacja podglądu, ", ["label"]],
-  "2011a2b6ad6ad620": [["label"], ". Pokaż szczegóły"],
-  "cf1423f8ff93a25e": "Zrzut ekranu niedostępny",
-  "114274f13a0c0d40": "Ten kontekst nie jest już dostępny.",
-  "c8cd74c7315ff2e9": ["Niedostępny kontekst, ", ["label"]],
-  "d8b012879dd4aea8": ["Załącznik obrazu, ", ["name"], ", ", ["size"]],
-  "2209c5cc5fccb393": ["Załącznik wideo, ", ["label"], ", ", ["size"]],
-  "a9a8ae7460482f89": ["Załącznik plikowy, ", ["label"], ", ", ["size"]],
-  "687716a9a272fdbc": ["Nie udało się pobrać ", ["name"]],
-  "42c2b330d1501e1d": "Załącznik jest niedostępny.",
-  "d7dd8bda8962c48f": "Wklejony tekst",
-  "799ec087e40f686e": "Plik"
+  "ae019410a77801db": "Zadania agenta"
 }

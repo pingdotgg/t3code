@@ -252,7 +252,7 @@ function glyphFor(driver: string, dark: boolean): Glyph | null {
 }
 
 /** apps/web's ProviderInstanceIcon at sidebar size: the driver's logo, muted. */
-export function ProviderGlyph(h: H, driver: string | undefined, dark: boolean) {
+export function ProviderGlyph<M>(h: Html.H<M>, driver: string | undefined, dark: boolean) {
   const glyph = driver === undefined ? null : glyphFor(driver, dark);
   if (glyph === null) return null;
   return h

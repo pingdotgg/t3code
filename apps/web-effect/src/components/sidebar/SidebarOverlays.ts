@@ -9,6 +9,7 @@ import {
   CircleAlert,
   Folder,
   FolderGit2,
+  TriangleAlert,
   FolderPlus,
   GitBranch,
   Laptop,
@@ -52,6 +53,7 @@ import {
   threadPreviewTriggerId,
 } from "./SidebarRows.ts";
 import { MenuIcon, ProjectAvatar, ProviderGlyph } from "./sidebarVisuals.ts";
+import { PullRequestMiniList } from "./sidebarLinkedItems.ts";
 import {
   SidebarMessage,
   type SidebarMenu,
@@ -702,8 +704,8 @@ export function ThreadPreviewCard(
     /** The model's display name from the server config, else its slug. */
     readonly modelLabel: string;
     readonly dark: boolean;
-    /** Thread cards put the title on their second line; the card lines up with the row's top. */
-    readonly titleOffset: number;
+    /** The machine-load note when this thread's agent is among the heaviest on a pressed host. */
+    readonly hostPressureNote: string | null;
   },
 ) {
   const { thread, project } = options;
@@ -719,7 +721,6 @@ export function ThreadPreviewCard(
       side: "right",
       align: "start",
       sideOffset: 14,
-      alignOffset: -options.titleOffset,
     },
     onEmit: (event) => {
       if (event._tag === "RequestedOpen") {
@@ -797,6 +798,18 @@ export function ThreadPreviewCard(
                                           icon(FolderGit2),
                                           h.div.class(PREVIEW_TEXT).children(thread.worktreePath),
                                         ),
+                                    options.hostPressureNote !== null &&
+                                      h.div
+                                        .class("flex min-w-0 items-start gap-2 text-warning")
+                                        .children(
+                                          LucideIcon(h, TriangleAlert, { size: 12 }).attr(
+                                            "class",
+                                            "mt-0.5 size-3 shrink-0 stroke-current",
+                                          ),
+                                          h.div
+                                            .class("min-w-0 flex-1 wrap-break-word")
+                                            .children(options.hostPressureNote),
+                                        ),
                                     provider !== null &&
                                       h.div
                                         .class(PREVIEW_ROW)
@@ -826,6 +839,12 @@ export function ThreadPreviewCard(
                                             ),
                                         ),
                                   ),
+                                (thread.pullRequests?.length ?? 0) > 0 &&
+                                  h.div
+                                    .class(
+                                      "border-t border-border/60 pt-2 pl-0.5 text-xs text-muted-foreground",
+                                    )
+                                    .children(PullRequestMiniList(h, m, thread, thread.title)),
                               ),
                           ),
                     ),

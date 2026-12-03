@@ -30,6 +30,14 @@ const STATE: Record<BadgeState, { readonly icon: PullRequestBadgeIcon; readonly 
   merged: { icon: "merged", tone: "text-violet-600 dark:text-violet-300/90" },
 };
 
+/** A pull request's state icon and tone, or null before its status loads. */
+export function pullRequestStatePresentation(
+  snapshot: { readonly state: BadgeState | "open"; readonly isDraft: boolean } | null,
+): { readonly icon: PullRequestBadgeIcon; readonly tone: string } | null {
+  if (snapshot === null) return null;
+  return STATE[snapshot.state === "open" && snapshot.isDraft ? "draft" : snapshot.state];
+}
+
 const termOf = (url: string | undefined): TermKind => {
   const host = url === undefined ? null : sourceControlClients.findByChangeRequestUrl(url);
   const singular = (host ?? sourceControlClients.get(undefined)).changeRequest.singular;

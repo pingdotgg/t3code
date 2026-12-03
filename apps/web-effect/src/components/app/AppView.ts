@@ -370,29 +370,6 @@ export function AppView(
     .class("relative flex h-full w-full overflow-hidden bg-background text-foreground")
     .attr("data-sidebar-state", model.sidebarOpen ? "expanded" : "collapsed")
     .children(
-      !model.sidebarOpen &&
-        h.div
-          // Above the page header's drag region, so the window doesn't take its clicks.
-          .class(
-            "fixed left-[calc(var(--workspace-controls-left)+1px)] top-3 z-30 flex items-center [-webkit-app-region:no-drag]",
-          )
-          .children(
-            Tooltip.Trigger(h, {
-              key: "sidebar-toggle",
-              label: sidebarToggleTitle(m, model.keybindings),
-              side: "bottom",
-              sideOffset: 4,
-              render: (trigger) =>
-                trigger(
-                  SidebarToggle(h, {
-                    label: m(msg("Toggle main sidebar")),
-                    open: false,
-                    onBackdrop: false,
-                    onPress: AppMessage.RequestedToggleSidebar(),
-                  }),
-                ),
-            }),
-          ),
       model.sidebarOpen &&
         Sidebar(h, {
           props: {
@@ -486,6 +463,8 @@ export function AppView(
                 return AppMessage.PressedShortcut({
                   command: event.direction === "back" ? "navigation.back" : "navigation.forward",
                 });
+              case "RequestedShowLinkedItems":
+                return AppMessage.RequestedShowLinkedItems({ thread: event.thread });
             }
           },
         }),
@@ -543,6 +522,31 @@ export function AppView(
           }),
           pageOf(h, model, page),
         ),
+      // Electron builds drag regions in document order, ignoring z-index: this no-drag box must
+      // come after the page header's drag region or the window takes its clicks.
+      !model.sidebarOpen &&
+        h.div
+          .attr("data-sidebar-control", "")
+          .class(
+            "fixed left-[calc(var(--workspace-controls-left)+1px)] top-3 z-30 flex items-center [-webkit-app-region:no-drag]",
+          )
+          .children(
+            Tooltip.Trigger(h, {
+              key: "sidebar-toggle",
+              label: sidebarToggleTitle(m, model.keybindings),
+              side: "bottom",
+              sideOffset: 4,
+              render: (trigger) =>
+                trigger(
+                  SidebarToggle(h, {
+                    label: m(msg("Toggle main sidebar")),
+                    open: false,
+                    onBackdrop: false,
+                    onPress: AppMessage.RequestedToggleSidebar(),
+                  }),
+                ),
+            }),
+          ),
 
       ThreadNotifications(h, {
         props: {

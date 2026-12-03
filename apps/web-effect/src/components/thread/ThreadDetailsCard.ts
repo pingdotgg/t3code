@@ -349,6 +349,9 @@ const AutomationsSection = Component.lazy("ThreadDetailsAutomations", () =>
 const UsageSection = Component.lazy("ThreadDetailsUsage", () =>
   import("./details/UsageSection.ts").then((module) => module.UsageSection),
 );
+const MachineLoadSection = Component.lazy("ThreadDetailsMachineLoad", () =>
+  import("./details/MachineLoadSection.ts").then((module) => module.MachineLoadSection),
+);
 
 export class UpdateItemSettings extends Command.Service<UpdateItemSettings>()(
   "t3/thread/details/UpdateItemSettings",
@@ -975,7 +978,14 @@ export const ThreadDetailsCard = Html.component({
         tasks: [],
         usage: [visible.usage && usageSection("usage")],
         context: [visible.context && facts?.context != null && usageSection("context")],
-        machineLoad: [],
+        machineLoad: [
+          visible.machineLoad &&
+            MachineLoadSection(h, {
+              key: "machine-load",
+              props: { environmentId: props.environmentId },
+              fallback: () => h.div.class("hidden"),
+            }),
+        ],
       } satisfies Record<ThreadDetailsBlockId, ReadonlyArray<unknown>>;
       const units = blockUnits(order, (id) => rendersSomething(blocks[id]));
       const shownIds = units.flatMap((unit) => unit.blocks.map((block) => block.id));

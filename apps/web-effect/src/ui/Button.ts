@@ -14,12 +14,14 @@ export const BUTTON_VARIANTS = [
   "ghost",
   "ghost-muted",
   "ghost-destructive",
+  "ghost-warning",
   "link",
   "success",
   "glass",
   "media-navigation",
   "media-ghost",
   "picker-row",
+  "warning-outline",
 ] as const;
 
 export type ButtonVariant = (typeof BUTTON_VARIANTS)[number];
@@ -35,6 +37,7 @@ export const BUTTON_SIZES = [
   "xl",
   "sm-pill",
   "icon-micro",
+  "icon-tiny",
   "icon-xs",
   "icon-sm",
   "icon",
@@ -66,6 +69,8 @@ const VARIANTS: Record<ButtonVariant, string> = {
     "[--control-icon-color:currentColor] border-transparent text-muted-foreground data-pressed:bg-accent [:hover,[data-pressed]]:bg-accent [:hover,[data-pressed]]:text-foreground",
   "ghost-destructive":
     "[--control-icon-color:currentColor] border-transparent text-muted-foreground data-pressed:bg-accent [:hover,[data-pressed]]:bg-accent [:hover,[data-pressed]]:text-destructive",
+  "ghost-warning":
+    "[--control-icon-color:currentColor] border-transparent text-warning-foreground/64 [:hover,[data-pressed]]:bg-warning/24 [:hover,[data-pressed]]:text-warning-foreground",
   link: "border-transparent underline-offset-4 [:hover,[data-pressed]]:underline",
   glass:
     "surface-glass [--control-icon-color:var(--contrast-muted-foreground)] rounded-full border-border/60 text-foreground shadow-sm before:rounded-full [:hover,[data-pressed]]:border-border",
@@ -79,6 +84,8 @@ const VARIANTS: Record<ButtonVariant, string> = {
   /** A row of a picker list (issue labels, assignees): `ghost` laid out as a left-aligned list row. */
   "picker-row":
     "[--control-icon-color:var(--contrast-muted-foreground)] border-transparent text-foreground data-pressed:bg-accent [:hover,[data-pressed]]:bg-accent flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-left text-xs outline-none hover:bg-accent focus-visible:bg-accent justify-start",
+  "warning-outline":
+    "border-warning/32 bg-warning-surface text-warning-foreground shadow-xs/5 [:disabled,:active,[data-pressed]]:shadow-none [:hover,[data-pressed]]:border-warning/40 [:hover,[data-pressed]]:bg-warning/16 dark:[:hover,[data-pressed]]:bg-warning/24",
   success:
     "border-success bg-success text-white shadow-xs shadow-success/24 [:hover,[data-pressed]]:bg-success/90 [:disabled,:active,[data-pressed]]:shadow-none",
 };
@@ -97,6 +104,7 @@ const SIZES: Record<ButtonSize, string> = {
   "sm-pill": "h-8 gap-1.5 rounded-full px-2.5 sm:h-7",
   "icon-micro":
     "size-5 rounded-sm p-0 before:rounded-[calc(var(--radius-sm)-1px)] [&_svg:not([class*='size-'])]:size-3",
+  "icon-tiny": "size-4 p-0 [&_svg:not([class*='size-'])]:size-3",
   "icon-xs":
     "size-7 sm:size-6 not-in-data-[slot=input-group]:[&_svg:not([class*='size-'])]:size-4 sm:not-in-data-[slot=input-group]:[&_svg:not([class*='size-'])]:size-3.5",
   "icon-sm": "size-8 sm:size-7",

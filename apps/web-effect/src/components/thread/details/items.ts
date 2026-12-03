@@ -31,6 +31,11 @@ export const THREAD_DETAILS_ITEMS = [
   { id: "sideChats", label: msg("Side chats"), defaultVisible: true },
   { id: "usage", label: msg("Usage limits"), defaultVisible: false },
   { id: "context", label: msg("Context window"), defaultVisible: false },
+  {
+    id: "machineLoad",
+    label: msg({ context: "thread details item: CPU, memory and disk use" })`Machine load`,
+    defaultVisible: false,
+  },
 ] as const;
 
 export type ThreadDetailsItemId = (typeof THREAD_DETAILS_ITEMS)[number]["id"];
@@ -76,6 +81,7 @@ export function resolveThreadDetailsVisibility(
     sideChats: visible(THREAD_DETAILS_ITEMS[9]),
     usage: visible(THREAD_DETAILS_ITEMS[10]),
     context: visible(THREAD_DETAILS_ITEMS[11]),
+    machineLoad: visible(THREAD_DETAILS_ITEMS[12]),
   };
 }
 

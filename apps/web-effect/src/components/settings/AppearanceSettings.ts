@@ -90,6 +90,7 @@ import {
 } from "../../ui/index.ts";
 import { ThemeJsonEditor } from "./CoreThemeJsonEditor.ts";
 import { ThemeSearch } from "./CoreThemeSearch.ts";
+import { SidebarRowLayoutSettings } from "./SidebarRowLayoutSettings.ts";
 
 // Port of apps/web/src/components/settings/AppearanceSettingsPanel.tsx, the theme library's mode
 // tiles and theme cards (ThemeSettings.tsx), and TypographySettings.tsx.
@@ -153,6 +154,11 @@ export const THREAD_DETAILS_ITEMS = [
   { id: "sideChats", label: msg("Side chats"), defaultVisible: true },
   { id: "usage", label: msg("Usage limits"), defaultVisible: false },
   { id: "context", label: msg("Context window"), defaultVisible: false },
+  {
+    id: "machineLoad",
+    label: msg({ context: "thread details item: CPU, memory and disk use" })`Machine load`,
+    defaultVisible: false,
+  },
 ] as const;
 
 type ThreadDetailsItem = (typeof THREAD_DETAILS_ITEMS)[number];
@@ -1352,6 +1358,16 @@ function AppearanceSettingsView(h: CoreFormH, context: CoreFormContext) {
           }),
         }),
         ThreadDetailsRow(h, context),
+        SidebarRowLayoutSettings(h, {
+          key: "sidebar-row-layout",
+          props: {
+            stored: client.sidebarRowLayout,
+            environmentLabel: context.props.serverSummary?.environmentLabel ?? null,
+            driver: context.props.serverSummary?.providers[0]?.driver ?? null,
+            dark: context.props.theme === "dark",
+          },
+          onEmit: { SavedLayout: ({ layout }) => setClient({ sidebarRowLayout: layout }) },
+        }),
         Settings.Row(h, {
           id: "effort-display",
           title: settingTitle("effort-display", m),

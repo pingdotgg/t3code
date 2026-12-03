@@ -9,6 +9,7 @@ import {
 import * as Schema from "effect/Schema";
 
 import { OlderSettledCut } from "../../model.ts";
+import { HostPressureEntry } from "./hostPressure.ts";
 import { SidebarProject, SidebarThread } from "./sidebarLogic.ts";
 
 export const NavigateTarget = Schema.Literals([
@@ -80,6 +81,8 @@ export const SidebarSettings = Schema.Struct({
   confirmThreadDelete: Schema.Boolean,
   confirmThreadArchive: Schema.Boolean,
   identificationMode: EnvironmentIdentificationMode,
+  /** The `sidebarRowLayout` client setting, as stored: what thread cards show, and where. */
+  rowLayout: Schema.Record(Schema.String, Schema.Array(Schema.String)),
 });
 export type SidebarSettings = typeof SidebarSettings.Type;
 
@@ -204,9 +207,13 @@ export const SidebarModel = Schema.Struct({
   ),
   /** Environments that move thread workspaces for this session ("Move to project…"). */
   workspaceMoveEnvironments: Schema.Array(Schema.String),
+  /** Connected environments that report host pressure; the footer warning and thread rows read it. */
+  hostPressures: Schema.Array(HostPressureEntry),
   drafts: Schema.Array(UnsentDraft),
   /** The row whose hover card shows. */
   previewThread: Schema.NullOr(ScopedThreadRef),
+  /** A row's link badge is hovered; its own tooltip shows instead of the row's hover card. */
+  badgeHovered: Schema.Boolean,
   /** The row the mouse last rested on, whose thread is prefetched. */
   intentThread: Schema.NullOr(ScopedThreadRef),
   /** The row whose snooze preset menu is open. */
@@ -334,9 +341,13 @@ export const SidebarMessage = UiSchema.TaggedEnum({
     ),
   },
   ChangedWorkspaceMoveEnvironments: { environmentIds: Schema.Array(Schema.String) },
+  ChangedHostPressures: { entries: Schema.Array(HostPressureEntry) },
   FoundUnsentDrafts: { drafts: Schema.Array(UnsentDraft) },
   PressedDiscardDraft: { key: Schema.String },
   PressedOpenDraft: { key: Schema.String },
+  /** A row's issue badge, or its badge for a stack or several pull requests: the linked items. */
+  PressedLinkedItemsBadge: { thread: ScopedThreadRef },
+  HoveredLinkBadge: { hovered: Schema.Boolean },
   RequestedOpenThreadPreview: { thread: ScopedThreadRef },
   RequestedCloseThreadPreview: {},
   PressedSnoozeMenu: { thread: ScopedThreadRef },
@@ -404,6 +415,7 @@ export const SidebarEvents = UiSchema.TaggedEnum({
   RequestedGoHome: {},
   RequestedNavigate: { target: NavigateTarget },
   RequestedHistory: { direction: Schema.Literals(["back", "forward"]) },
+  RequestedShowLinkedItems: { thread: ScopedThreadRef },
 });
 export type SidebarEvents = typeof SidebarEvents.Type;
 

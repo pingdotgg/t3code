@@ -16,6 +16,15 @@ export const Root = KitPreviewCard;
 /** A trigger link drawn outside the card's `view`, given the card's `open` and popup id. */
 export const Trigger = KitPreviewCardTrigger;
 
+/**
+ * `Trigger` on any element, such as a whole sidebar card, as apps/web's hover cards open over
+ * their row. ui-kit types the trigger as a link but only reads its pointer and focus events.
+ */
+export const TriggerOn = <E>(
+  element: E,
+  props: Parameters<typeof KitPreviewCardTrigger>[1]["props"],
+): E => KitPreviewCardTrigger({ a: element as never }, { element: element as never, props }) as E;
+
 export type PreviewCardParts = Component.Headless.Parts<typeof KitPreviewCard>;
 
 export const events =

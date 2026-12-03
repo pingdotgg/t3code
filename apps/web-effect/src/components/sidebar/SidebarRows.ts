@@ -1,11 +1,20 @@
-import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import { snoozeWakeLabel } from "@t3tools/client-runtime/state/thread-settled";
+import {
+  DEFAULT_SIDEBAR_ROW_LAYOUT,
+  resolveSidebarRowLayout,
+  resolveSidebarRowLines,
+  type SidebarRowLayout,
+  type SidebarRowToken,
+  type StoredSidebarRowLayout,
+} from "@t3tools/client-runtime/thread-row-layout";
+import type { View } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { msg, plural, part as gtPart } from "gt-i18n";
+import { msg, n, plural, part as gtPart } from "gt-i18n";
 import type { M } from "gt-i18n";
 import {
   AlarmClock,
   AlarmClockOff,
+  Bot,
   Check,
   ChevronDown,
   CircleAlert,
@@ -14,27 +23,27 @@ import {
   CircleDot,
   CircleDotDashed,
   Clock,
-  GitMerge,
-  GitPullRequestArrow,
-  GitPullRequestClosed,
-  GitPullRequestDraft,
-  Layers,
+  FolderGit2,
+  GitBranch,
   Laptop,
   MessageCircleQuestion,
   Pin,
   PinOff,
   ShieldQuestion,
+  TriangleAlert,
   Undo2,
   Unplug,
   UserRound,
 } from "lucide";
 
-import { Button, LucideIcon, PlainButton, PreviewCard, Spinner } from "../../ui/index.ts";
-import { sameThreadRef, threadPath } from "../../model.ts";
+import { Button, LucideIcon, PlainButton, PreviewCard, Spinner, Tooltip } from "../../ui/index.ts";
+import { sameThreadRef } from "../../model.ts";
 import { parseThreadKey, projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
 import { Icons } from "../Icons.ts";
 import { ProjectAvatar, ProviderGlyph, SearchMatchExcerpt, sidebarTip } from "./sidebarVisuals.ts";
+import { hostPressureOf, threadHostPressureNote } from "./hostPressure.ts";
+import { IssueMiniList, PR_BADGE_ICONS, PullRequestMiniList } from "./sidebarLinkedItems.ts";
 import type { SidebarDerived } from "./sidebarDerive.ts";
 import {
   canSnoozeNow,
@@ -56,80 +65,109 @@ import {
   wokeAtUnseen,
 } from "./sidebarLogic.ts";
 import { SidebarMessage, type SidebarModel, type SidebarProps } from "./sidebarSchema.ts";
-import {
-  type PullRequestBadgeIcon,
-  type PullRequestBadgePresentation,
-  pullRequestBadge,
-} from "./sidebarPullRequestBadge.ts";
+import { type PullRequestBadgePresentation, pullRequestBadge } from "./sidebarPullRequestBadge.ts";
 
-const PR_BADGE_ICONS = {
-  "pull-request": GitPullRequestArrow,
-  draft: GitPullRequestDraft,
-  closed: GitPullRequestClosed,
-  merged: GitMerge,
-  stack: Layers,
-} satisfies Record<PullRequestBadgeIcon, unknown>;
+const BADGE_CLASS =
+  "inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-sm text-xs font-normal tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
-/**
- * apps/web's issue ThreadLinkBadge: one issue shows its key, several their count. apps/web tints
- * it by the issue's live state when it has fetched it; the shell carries none, so it stays muted.
- */
-function IssueBadge(h: H, m: M, thread: SidebarThread) {
-  const issues = thread.issues ?? [];
-  const first = issues[0];
-  if (first === undefined) return null;
-  const label =
-    issues.length === 1
-      ? m(msg`Issue ${{ key: first.displayKey }}: ${{ title: first.title }}`)
-      : m(
-          msg`${plural({ count: issues.length }, { one: gtPart`${{ count: issues.length }} linked issue`, other: gtPart`${{ count: issues.length }} linked issues` })}`,
-        );
-  return h.span
-    .attr("role", "img")
-    .attr("aria-label", label)
-    .class(
-      "inline-flex shrink-0 items-center gap-1 text-xs font-normal tabular-nums text-muted-foreground",
-    )
-    .children(
-      LucideIcon(h, CircleDot, { size: 12 }).attr("class", "size-3 shrink-0"),
-      h.span
-        .class("max-w-16 truncate")
-        .children(issues.length === 1 ? first.displayKey.replace(/^#/, "") : String(issues.length)),
-    );
+function issueLabel(m: M, issues: ReadonlyArray<{ displayKey: string; title: string }>) {
+  const first = issues[0]!;
+  return issues.length === 1
+    ? m(msg`Issue ${{ key: first.displayKey }}: ${{ title: first.title }}`)
+    : m(
+        msg`${plural({ count: issues.length }, { one: gtPart`${{ count: issues.length }} linked issue`, other: gtPart`${{ count: issues.length }} linked issues` })}`,
+      );
 }
 
-/** apps/web's ThreadLinkBadge: the state icon and the badge text, in the state's tone. */
-function PullRequestBadge(h: H, badge: PullRequestBadgePresentation, thread: ScopedThreadRef) {
-  const body = [
+/** The issue badge's look: one issue shows its key, several `+N`. */
+function issueFace<Msg>(h: Html.H<Msg>, issues: ReadonlyArray<{ displayKey: string }>) {
+  const first = issues[0]!;
+  return [
+    LucideIcon(h, CircleDot, { size: 12 }).attr("class", "size-3 shrink-0"),
+    h.span
+      .class("max-w-16 truncate")
+      .children(issues.length === 1 ? first.displayKey.replace(/^#/, "") : `+${issues.length}`),
+  ];
+}
+
+function pullRequestFace<Msg>(h: Html.H<Msg>, badge: PullRequestBadgePresentation) {
+  return [
     LucideIcon(h, PR_BADGE_ICONS[badge.icon], { size: 12 }).attr("class", "size-3 shrink-0"),
     h.span.class("max-w-16 truncate").children(badge.text),
   ];
-  const cls = [
-    "inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded-sm text-xs font-normal tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring",
-    badge.tone,
-  ];
-  return badge.opensList || badge.url === null
-    ? h.span
-        .attr("role", "img")
-        .attr("aria-label", badge.label)
-        .class(...cls)
-        .children(...body)
-    : h.a
-        .attr("href", badge.url)
-        .attr("target", "_blank")
-        .attr("rel", "noopener noreferrer")
-        .attr("aria-label", badge.label)
-        // A modified or middle click keeps the link's browser meaning.
-        .on(
-          "click",
-          ({ button, meta, ctrl, shift, alt }) =>
-            button !== 0 || meta || ctrl || shift || alt || badge.url === null
-              ? undefined
-              : SidebarMessage.PressedPullRequestBadge({ thread, url: badge.url }),
-          { preventDefault: true },
-        )
-        .class(...cls)
-        .children(...body);
+}
+
+const BADGE_TOOLTIP = {
+  side: "right",
+  align: "start",
+  sideOffset: 0,
+  variant: "glass",
+  popupClass: "w-80 max-w-[calc(100vw-2rem)] text-left whitespace-normal",
+} as const;
+
+/**
+ * apps/web's issue ThreadLinkBadge: a button that opens the thread's linked items, with the issues
+ * in its tooltip. apps/web tints it by the live issue state; the shell carries none, so it stays muted.
+ */
+function IssueBadge(h: H, m: M, thread: SidebarThread) {
+  const issues = thread.issues ?? [];
+  if (issues.length === 0) return null;
+  const control = PlainButton(h, {
+    onPress: SidebarMessage.PressedLinkedItemsBadge({ thread: thread.ref }),
+  })
+    .attr("aria-label", issueLabel(m, issues))
+    // The badge's own tooltip takes over from the row's hover card, as apps/web's one shared
+    // tooltip does.
+    .on("pointerenter", () => SidebarMessage.HoveredLinkBadge({ hovered: true }))
+    .on("pointerleave", () => SidebarMessage.HoveredLinkBadge({ hovered: false }))
+    .class(BADGE_CLASS, "text-muted-foreground")
+    .children(...issueFace(h, issues));
+  return Tooltip.Trigger(h, {
+    ...BADGE_TOOLTIP,
+    key: `issue-badge:${threadKey(thread.ref)}`,
+    label: IssueMiniList(h, m, issues),
+    render: (trigger) => trigger(control),
+  });
+}
+
+/**
+ * apps/web's ThreadPullRequestBadgeControl: one pull request is a link that opens in the right
+ * panel, a stack or several open the linked items; the tooltip lists them.
+ */
+function PullRequestBadge(h: H, m: M, thread: SidebarThread, badge: PullRequestBadgePresentation) {
+  const url = badge.opensList ? null : badge.url;
+  const control =
+    url === null
+      ? PlainButton(h, { onPress: SidebarMessage.PressedLinkedItemsBadge({ thread: thread.ref }) })
+          .attr("aria-label", badge.label)
+          .on("pointerenter", () => SidebarMessage.HoveredLinkBadge({ hovered: true }))
+          .on("pointerleave", () => SidebarMessage.HoveredLinkBadge({ hovered: false }))
+          .class(BADGE_CLASS, "gap-0.5", badge.tone)
+          .children(...pullRequestFace(h, badge))
+      : h.a
+          .attr("href", url)
+          .attr("target", "_blank")
+          .attr("rel", "noopener noreferrer")
+          .attr("aria-label", badge.label)
+          .on("pointerenter", () => SidebarMessage.HoveredLinkBadge({ hovered: true }))
+          .on("pointerleave", () => SidebarMessage.HoveredLinkBadge({ hovered: false }))
+          // A modified or middle click keeps the link's browser meaning.
+          .on(
+            "click",
+            ({ button, meta, ctrl, shift, alt }) =>
+              button !== 0 || meta || ctrl || shift || alt
+                ? undefined
+                : SidebarMessage.PressedPullRequestBadge({ thread: thread.ref, url }),
+            { preventDefault: true },
+          )
+          .class(BADGE_CLASS, "gap-0.5", badge.tone)
+          .children(...pullRequestFace(h, badge));
+  return Tooltip.Trigger(h, {
+    ...BADGE_TOOLTIP,
+    key: `pr-badge:${threadKey(thread.ref)}`,
+    label: PullRequestMiniList(h, m, thread, badge.label) ?? badge.label,
+    render: (trigger) => trigger(control),
+  });
 }
 
 type H = Html.H<SidebarMessage>;
@@ -215,6 +253,29 @@ export interface RowView {
   readonly environmentLabel: string | null;
   readonly dark: boolean;
   readonly draggable: boolean;
+  /** The `sidebarRowLayout` setting, resolved: what the card shows, and where. */
+  readonly layout: SidebarRowLayout;
+  /** Why this thread's agent weighs on its machine, when it is among the heaviest. */
+  readonly hostPressureNote: string | null;
+}
+
+let lastStoredLayout: StoredSidebarRowLayout | undefined;
+let lastStoredLayoutJson = "{}";
+let lastLayout: SidebarRowLayout = DEFAULT_SIDEBAR_ROW_LAYOUT;
+
+/**
+ * The resolved row layout, the same object while the stored one says the same, so a settings
+ * push that leaves it alone does not redraw every card.
+ */
+export function rowLayoutOf(stored: StoredSidebarRowLayout): SidebarRowLayout {
+  if (stored === lastStoredLayout) return lastLayout;
+  lastStoredLayout = stored;
+  const json = JSON.stringify(stored);
+  if (json !== lastStoredLayoutJson) {
+    lastStoredLayoutJson = json;
+    lastLayout = resolveSidebarRowLayout(stored);
+  }
+  return lastLayout;
 }
 
 export function rowViewOf(ctx: RowContext, thread: SidebarThread, jumpIndex: number): RowView {
@@ -251,6 +312,13 @@ export function rowViewOf(ctx: RowContext, thread: SidebarThread, jumpIndex: num
     environmentLabel: thread.environmentLabel ?? props.environmentLabel ?? null,
     dark: props.theme === "dark",
     draggable: props.shortcutsDisabled !== true,
+    layout: rowLayoutOf(model.settings.rowLayout),
+    hostPressureNote: threadHostPressureNote(
+      hostPressureOf(model.hostPressures, thread.ref.environmentId),
+      thread.ref.threadId,
+      true,
+      ctx.m,
+    ),
   };
 }
 
@@ -258,7 +326,7 @@ export function ProjectBadge(h: H, project: SidebarProject | undefined, size: "s
   return ProjectAvatar(h, project, size === "sm" ? 14 : 16);
 }
 
-export function StatusIcon(h: H, icon: TopStatusIcon, size = 16) {
+export function StatusIcon<Msg>(h: Html.H<Msg>, icon: TopStatusIcon, size = 16) {
   const node =
     icon === "working"
       ? CircleDashed
@@ -305,28 +373,21 @@ function RenameField(h: H, m: M, title: string, variant: "card" | "slim") {
     .on("dblclick", () => undefined);
 }
 
-/** The row's title as a link to the thread; it opens the sidebar's hover card. */
-function TitleLink(h: H, view: RowView, thread: SidebarThread, className: string) {
-  return PreviewCard.Trigger(h, {
-    props: {
-      open: view.preview,
-      popupId: THREAD_PREVIEW_ID,
-      delay: 600,
-      closeDelay: 200,
-    },
-  })
-    .attr("id", threadPreviewTriggerId(thread.ref))
-    .attr("href", threadPath(thread.ref))
-    .attr("tabindex", "-1")
-    .attr("dir", "auto")
-    .class("min-w-0 flex-1 truncate outline-none", className)
-    .on(
-      "click",
-      ({ meta, ctrl, shift }) =>
-        SidebarMessage.ClickedThread({ thread: thread.ref, meta, ctrl, shift }),
-      { preventDefault: true },
-    )
-    .children(thread.title);
+/** The row's title, as apps/web draws it; the whole row opens the hover card. */
+function TitleText(h: H, thread: SidebarThread, className: string) {
+  return h.span.attr("dir", "auto").class("min-w-0", className).children(thread.title);
+}
+
+/** Marks a thread whose agent is among the heaviest on a machine short on memory or CPU. */
+function HostPressureIcon<Msg>(h: Html.H<Msg>, note: string | null) {
+  return note === null
+    ? null
+    : h.span
+        .attr("role", "img")
+        .attr("aria-label", note)
+        .attr("title", note)
+        .class("inline-flex shrink-0 text-warning-foreground")
+        .children(LucideIcon(h, TriangleAlert, { size: 12 }).attr("class", "size-3 shrink-0"));
 }
 
 // The kit's tooltip trigger is a button, so this span keeps a native title.
@@ -423,7 +484,8 @@ function rowSurface(
   const label = [thread.title, state.statusLabel, state.project ? state.project.title : null]
     .filter((part) => part !== null)
     .join(", ");
-  const base = h.div
+  const surface = h.div
+    .attr("id", threadPreviewTriggerId(thread.ref))
     .attr("role", "button")
     .attr("tabindex", "0")
     .attr("aria-label", label)
@@ -451,6 +513,17 @@ function rowSurface(
       ({ x, y }) => SidebarMessage.RightClickedThread({ thread: thread.ref, x, y }),
       { preventDefault: true },
     );
+  // As apps/web's ThreadHoverCardTrigger: the whole row opens the hover card, but not mid-rename
+  // or mid-drag.
+  const base =
+    view.renameTitle !== null || view.dragged
+      ? surface
+      : PreviewCard.TriggerOn(surface, {
+          open: view.preview,
+          popupId: THREAD_PREVIEW_ID,
+          delay: 600,
+          closeDelay: 200,
+        });
   const sortable = section === "pinned" || section === "active";
   // The open thread's composer takes its own drops; other rows add files to their draft.
   const acceptsFiles = !view.isActive;
@@ -495,7 +568,7 @@ function surfaceClass(view: RowView, recede: boolean) {
   ].join(" ");
 }
 
-function JumpBadge(h: H, label: string) {
+function JumpBadge<Msg>(h: Html.H<Msg>, label: string) {
   return h.span
     .class(
       "ml-1 inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded border border-sidebar-border px-1 font-mono text-[10px] text-sidebar-muted-foreground",
@@ -504,6 +577,19 @@ function JumpBadge(h: H, label: string) {
 }
 
 function TopStatusLabel(h: H, view: RowView, thread: SidebarThread, iconSize = 16) {
+  return (
+    topStatusNode(h, view, thread, iconSize) ??
+    h.span.class("tabular-nums text-secondary-label").children(view.age)
+  );
+}
+
+/** The thread's status, such as Working or Done, or null when only its age shows. */
+function topStatusNode<Msg>(
+  h: Html.H<Msg>,
+  view: Pick<RowView, "isActive" | "woke" | "m" | "connection">,
+  thread: SidebarThread,
+  iconSize = 16,
+) {
   const status = resolveThreadStatus(thread);
   const isUnread = !view.isActive && isUnreadThread(thread);
   const top = resolveTopStatus({
@@ -514,9 +600,7 @@ function TopStatusLabel(h: H, view: RowView, thread: SidebarThread, iconSize = 1
     connection: view.connection,
     resolve: view.m,
   });
-  if (top === null) {
-    return h.span.class("tabular-nums text-secondary-label").children(view.age);
-  }
+  if (top === null) return null;
   return h.span
     .class("inline-flex items-center gap-1 font-medium", top.className)
     .children(StatusIcon(h, top.icon, iconSize), top.label);
@@ -574,6 +658,8 @@ export function ThreadCard(h: H, ctx: RowContext, thread: SidebarThread, jumpInd
     view.environmentLabel,
     view.dark,
     view.draggable,
+    view.layout,
+    view.hostPressureNote,
   );
 }
 
@@ -601,6 +687,8 @@ function drawCard(
   environmentLabel: string | null,
   dark: boolean,
   draggable: boolean,
+  layout: SidebarRowLayout,
+  hostPressureNote: string | null,
 ) {
   return drawThreadCard(h, thread, {
     m,
@@ -624,7 +712,314 @@ function drawCard(
     environmentLabel,
     dark,
     draggable,
+    layout,
+    hostPressureNote,
   });
+}
+
+type CardLine = "top" | "middle" | "bottom";
+const CARD_LINES: ReadonlyArray<CardLine> = ["top", "middle", "bottom"];
+
+// The provider's instance badge hangs past the icon's edges; a clipped line keeps room for it.
+const LINE_BADGE_ROOM = "-mr-0.75 pr-0.75";
+const SHARED_TEXT = "min-w-0 max-w-max basis-0 grow-[100]";
+
+/**
+ * apps/web's sidebarRowItemFlexClassName: text items split a crowded line evenly and give back
+ * what they don't need; spacers get only what the text leaves over.
+ */
+function itemFlexClass(token: SidebarRowToken, titleStretches: boolean) {
+  switch (token.id) {
+    case "spacer":
+      return "min-w-0 flex-1";
+    case "title":
+      return titleStretches
+        ? "min-w-12 basis-0 grow-[100]"
+        : "min-w-12 max-w-max basis-0 grow-[100]";
+    case "projectName":
+      return SHARED_TEXT;
+    case "branch":
+    case "environment":
+      return token.form === "compact" ? "shrink-0" : SHARED_TEXT;
+    default:
+      return "shrink-0";
+  }
+}
+
+/** apps/web's sidebarCardHeightRem: the card's height for the lines it keeps, in rem. */
+function cardHeightRem(input: {
+  readonly middleFolds: boolean;
+  readonly bottomFolds: boolean;
+  readonly titleLine: CardLine;
+  readonly reservesWrappedTitle: boolean;
+}) {
+  return (
+    (16 +
+      20 +
+      (input.middleFolds ? 0 : 24) +
+      (input.bottomFolds ? 0 : input.titleLine === "bottom" ? 22 : 18) +
+      (input.reservesWrappedTitle ? 20 : 0)) /
+    16
+  );
+}
+
+type Slot<Msg> = View.Content<Msg> | string | false | null | undefined;
+
+/** What a card draws that the caller decides: its controls, or inert stand-ins in a preview. */
+export interface CardSlots<Msg> {
+  readonly title: (className: string) => View.Content<Msg>;
+  /** Before the first item, such as the unsent-draft mark. */
+  readonly leading: ReadonlyArray<Slot<Msg>>;
+  /** After a leading project icon, such as the pin. */
+  readonly afterIcon: ReadonlyArray<Slot<Msg>>;
+  readonly afterTitle: ReadonlyArray<Slot<Msg>>;
+  readonly pullRequest: Slot<Msg>;
+  readonly issues: Slot<Msg>;
+  /** The status slot's hover controls, which replace the time or status. */
+  readonly actions: ReadonlyArray<Slot<Msg>>;
+  readonly jumpLabel: string | null;
+}
+
+export interface CardLook {
+  readonly m: M;
+  readonly layout: SidebarRowLayout;
+  readonly avatar: SidebarProject | undefined;
+  readonly projectName: string | null;
+  readonly environmentLabel: string | null;
+  readonly driver: string | undefined;
+  readonly dark: boolean;
+  readonly age: string;
+  readonly isActive: boolean;
+  readonly woke: boolean;
+  readonly connection: EnvironmentConnection | null;
+}
+
+/**
+ * The lines of a thread card as the row layout arranges them, apps/web's SidebarThreadRow card
+ * body. Exported for the layout editor's preview, which passes inert slots.
+ */
+export function CardLines<Msg>(
+  h: Html.H<Msg>,
+  thread: SidebarThread,
+  look: CardLook,
+  slots: CardSlots<Msg>,
+) {
+  const { layout, m } = look;
+  const status = topStatusNode(h, look, thread);
+  const titleLine =
+    CARD_LINES.find((line) => layout[line].some((t) => t.id === "title")) ?? "middle";
+  // A spacer on the title's line takes the free space, so the title keeps its natural width.
+  const titleStretches = !CARD_LINES.some(
+    (line) =>
+      layout[line].some((t) => t.id === "title") && layout[line].some((t) => t.id === "spacer"),
+  );
+  const titleWraps = CARD_LINES.some((line) =>
+    layout[line].some((t) => t.id === "title" && t.form === "wrap"),
+  );
+  // Under Fit, a wrapped title takes a second line only when it needs one.
+  const titleGrows = titleWraps && titleLine !== "top" && layout.keepLines.length === 0;
+  const subagents = thread.runningSubagents ?? 0;
+  const iconOnly = (label: string, icon: Parameters<typeof LucideIcon>[1], cls: string) =>
+    h.span
+      .attr("role", "img")
+      .attr("aria-label", label)
+      .attr("title", label)
+      .class("inline-flex shrink-0 items-center")
+      .children(LucideIcon(h, icon, { size: 14 }).attr("class", cls));
+  const itemNode = (token: SidebarRowToken): Slot<Msg> => {
+    const flex = itemFlexClass(token, titleStretches);
+    switch (token.id) {
+      case "projectIcon":
+        return ProjectAvatar(h, look.avatar, 16);
+      case "projectName":
+        return look.projectName
+          ? h.span
+              .class("truncate text-xs font-normal text-secondary-label", flex)
+              .children(look.projectName)
+          : null;
+      case "environment":
+        if (look.environmentLabel === null) return null;
+        return token.form === "compact"
+          ? iconOnly(look.environmentLabel, Laptop, "size-3.5 shrink-0 text-icon-muted")
+          : h.span
+              .class("flex items-center gap-1.5 text-xs text-secondary-label", flex)
+              .children(
+                LucideIcon(h, Laptop, { size: 14 }).attr(
+                  "class",
+                  "size-3.5 shrink-0 text-icon-muted",
+                ),
+                h.span.class("min-w-0 truncate").children(look.environmentLabel),
+              );
+      case "branch": {
+        if (!thread.branch) return null;
+        const worktree = Boolean(thread.worktreePath?.trim());
+        return token.form === "compact"
+          ? iconOnly(
+              thread.branch,
+              worktree ? FolderGit2 : GitBranch,
+              "size-3 shrink-0 text-icon-muted",
+            )
+          : h.span
+              .class("flex items-center gap-1.5 text-xs text-secondary-label", flex)
+              .children(
+                worktree &&
+                  LucideIcon(h, FolderGit2, { size: 12 }).attr(
+                    "class",
+                    "size-3 shrink-0 text-icon-muted",
+                  ),
+                h.span.class("min-w-0 truncate").children(thread.branch),
+              );
+      }
+      case "terminals":
+        // The shell row does not carry running terminals; the thread's own view shows them.
+        return null;
+      case "subagents": {
+        if (subagents === 0) return null;
+        const label = m(
+          msg`${plural({ count: subagents }, { one: gtPart`${n} subagent running`, other: gtPart`${n} subagents running` })}`,
+        );
+        return h.span
+          .attr("role", "img")
+          .attr("aria-label", label)
+          .attr("title", label)
+          .class("inline-flex shrink-0 items-center gap-1 text-xs text-secondary-label")
+          .children(
+            LucideIcon(h, Bot, { size: 14 }).attr("class", "size-3.5 shrink-0 text-icon-muted"),
+            String(subagents),
+          );
+      }
+      case "pullRequest":
+        return slots.pullRequest;
+      case "issues":
+        return slots.issues;
+      case "agents": {
+        const provider = ProviderGlyph(h, look.driver, look.dark);
+        return provider === null
+          ? null
+          : h.span
+              .attr("aria-hidden", "true")
+              .class("pointer-events-none inline-flex shrink-0 items-center gap-1")
+              .children(provider);
+      }
+      case "spacer":
+        return h.span.class(flex);
+      case "time":
+        return h.span
+          .class(
+            "min-w-0 shrink-[0.01] truncate text-xs tabular-nums text-secondary-label [&_svg]:size-3.5",
+          )
+          .children(status ?? look.age);
+      case "title":
+        return slots.title(
+          [
+            flex,
+            titleWraps
+              ? "line-clamp-2 break-words whitespace-normal"
+              : "truncate whitespace-nowrap",
+          ].join(" "),
+        );
+    }
+  };
+  // Each item is built once, though line folding asks for it before the line draws it.
+  const built = new Map<string, Slot<Msg>>();
+  const nodeFor = (token: SidebarRowToken) => {
+    if (!built.has(token.key)) built.set(token.key, itemNode(token));
+    return built.get(token.key) ?? null;
+  };
+  const present = (node: Slot<Msg>) => node !== null && node !== undefined && node !== false;
+  const resolved = resolveSidebarRowLines({
+    lines: layout,
+    titleLine,
+    keepLines: layout.keepLines,
+    hasContent: (token) => present(nodeFor(token)),
+  });
+  const draw = (tokens: ReadonlyArray<SidebarRowToken>) =>
+    tokens.flatMap((token) => {
+      const node = nodeFor(token);
+      if (!present(node)) return [];
+      return token.id === "title" ? [node, ...slots.afterTitle] : [node];
+    });
+  const middleFolds = resolved.middle === null;
+  const bottomFolds = resolved.bottom === null;
+  // A time that ends the top line sits in the status slot, where hover swaps it for the controls.
+  const slotTime = layout.top.at(-1)?.id === "time" ? layout.top.at(-1) : undefined;
+  const timeInSlot = slotTime !== undefined;
+  // A hidden time leaves the status in the corner, so a status never goes missing.
+  const statusInSlot = timeInSlot || layout.hidden.some((token) => token.id === "time");
+  const topTokens = (resolved.top ?? []).filter((token) => token !== slotTime);
+  const leadingTop = topTokens[0]?.id === "projectIcon" ? 1 : 0;
+  const wrapLine = (line: CardLine) =>
+    titleWraps && titleLine === line
+      ? titleGrows
+        ? "min-h-5 items-start"
+        : "h-10 items-start"
+      : "h-5 items-center";
+  const height = cardHeightRem({
+    middleFolds,
+    bottomFolds,
+    titleLine,
+    reservesWrappedTitle: titleWraps && !titleGrows,
+  });
+  const slotted = statusInSlot && status !== null ? status : timeInSlot ? look.age : null;
+  return h.div
+    .class(
+      "relative z-10 px-2.5 py-2",
+      titleGrows ? "min-h-(--sidebar-card-height)" : "h-(--sidebar-card-height)",
+    )
+    .attr("style", `--sidebar-card-height: ${height}rem`)
+    .children(
+      h.div
+        .class(
+          "flex min-w-0 gap-1.5",
+          titleWraps && titleLine === "top" ? "h-10 items-start" : "h-5 items-center",
+        )
+        .children(
+          // Clipped, so a crowded line cannot push the status slot out of the card.
+          h.div
+            .class("flex min-w-0 flex-1 items-center gap-1.5 overflow-x-clip", LINE_BADGE_ROOM)
+            .children(
+              ...slots.leading,
+              ...draw(topTokens.slice(0, leadingTop)),
+              ...slots.afterIcon,
+              ...draw(topTokens.slice(leadingTop)),
+            ),
+          h.span
+            .class(
+              "relative ml-auto flex h-5 shrink-0 items-stretch justify-end text-xs",
+              statusInSlot ? "min-w-8" : "",
+            )
+            .children(
+              h.span
+                .class(
+                  "pointer-events-none flex items-center self-center tabular-nums text-secondary-label",
+                  slots.actions.length > 0
+                    ? "group-hover:absolute group-hover:right-0 group-hover:opacity-0 group-has-[:focus-visible]:absolute group-has-[:focus-visible]:right-0 group-has-[:focus-visible]:opacity-0"
+                    : "",
+                )
+                .children(slotted, slots.jumpLabel !== null && JumpBadge(h, slots.jumpLabel)),
+              slots.actions.length > 0 &&
+                h.span
+                  .class(
+                    "pointer-events-none absolute inset-y-0 right-0 flex items-stretch opacity-0 group-hover:pointer-events-auto group-hover:static group-hover:opacity-100 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:static has-[:focus-visible]:opacity-100",
+                  )
+                  .children(...slots.actions),
+            ),
+        ),
+      middleFolds
+        ? null
+        : h.div
+            .class("mt-1 flex min-w-0 gap-1.5 overflow-hidden", LINE_BADGE_ROOM, wrapLine("middle"))
+            .children(...draw(resolved.middle ?? [])),
+      bottomFolds
+        ? null
+        : h.div
+            .class(
+              "mt-0.5 flex min-h-4 min-w-0 items-center gap-1.5 overflow-x-clip text-xs text-secondary-label",
+              LINE_BADGE_ROOM,
+              titleLine === "bottom" ? wrapLine("bottom") : "",
+            )
+            .children(...draw(resolved.bottom ?? [])),
+    );
 }
 
 function drawThreadCard(h: H, thread: SidebarThread, view: RowView) {
@@ -639,47 +1034,8 @@ function drawThreadCard(h: H, thread: SidebarThread, view: RowView) {
     isActive: view.isActive,
     isSelected: view.isSelected,
   });
-  const projectName = state.project?.repoName ?? state.project?.title ?? null;
-  const envLabel = view.environmentLabel;
   const pinned = thread.pinned === true;
-  const provider = ProviderGlyph(h, view.driver, view.dark);
-  const diff = (thread.diffInsertions ?? 0) + (thread.diffDeletions ?? 0) > 0;
   const prBadge = pullRequestBadge(thread, m);
-  const issueBadge = IssueBadge(h, m, thread);
-  const metaEmpty = envLabel === null && prBadge === null && issueBadge === null && !diff;
-  const meta = metaEmpty
-    ? null
-    : h.div.class("mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-secondary-label").children(
-        envLabel !== null
-          ? [
-              h.span
-                .key("machine")
-                .class("inline-flex shrink-0 text-icon-muted")
-                .children(LucideIcon(h, Laptop, { size: 14 })),
-              h.span.key("env").class("min-w-0 flex-1 truncate").children(envLabel),
-            ]
-          : h.span.class("flex-1"),
-        prBadge !== null && PullRequestBadge(h, prBadge, thread.ref),
-        issueBadge,
-        diff &&
-          h.span
-            .class("shrink-0 font-mono")
-            .children(
-              h.span
-                .class("text-diff-addition-foreground")
-                .children(`+${formatDiffCount(thread.diffInsertions ?? 0)}`),
-              " ",
-              h.span
-                .class("text-diff-deletion-foreground")
-                .children(`−${formatDiffCount(thread.diffDeletions ?? 0)}`),
-            ),
-        provider !== null &&
-          h.span
-            .attr("aria-hidden", "true")
-            .class("pointer-events-none ml-auto inline-flex shrink-0 items-center gap-1")
-            .children(provider),
-      );
-
   return h.li
     .key(threadKey(thread.ref))
     .attr("data-thread-item", threadKey(thread.ref))
@@ -688,73 +1044,62 @@ function drawThreadCard(h: H, thread: SidebarThread, view: RowView) {
       rowSurface(h, view, state, thread, pinned ? "pinned" : "active")
         .class(surfaceClass(view, recede))
         .children(
-          h.div.class("relative z-10 px-2.5 py-2", metaEmpty ? "h-auto" : "h-[4.875rem]").children(
-            h.div.class("flex h-5 min-w-0 items-center gap-1.5").children(
-              view.hasDraft && DraftIndicator(h, m),
-              ProjectBadge(h, state.avatar),
-              pinned && PinIndicator(h, m, thread),
-              h.span
-                .class("min-w-0 flex-1 truncate text-xs font-normal text-secondary-label")
-                .children(projectName ?? ""),
-              h.span
-                .class(
-                  "relative ml-auto flex h-5 min-w-8 shrink-0 items-stretch justify-end text-xs",
-                )
-                .children(
-                  h.span
-                    .class(
-                      "pointer-events-none flex items-center self-center tabular-nums group-hover:absolute group-hover:right-0 group-hover:opacity-0 group-has-[:focus-visible]:absolute group-has-[:focus-visible]:right-0 group-has-[:focus-visible]:opacity-0",
-                    )
-                    .children(
-                      TopStatusLabel(h, view, thread),
-                      view.jumpLabel !== null && JumpBadge(h, view.jumpLabel),
-                    ),
-                  h.span
-                    .class(
-                      "pointer-events-none absolute inset-y-0 right-0 flex items-stretch opacity-0 group-hover:pointer-events-auto group-hover:static group-hover:opacity-100 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:static has-[:focus-visible]:opacity-100",
-                    )
-                    .children(
-                      view.hasDraft && DiscardDraftButton(h, m, threadKey(thread.ref)),
-                      view.canSnooze && SnoozeButton(h, m, thread),
-                      sidebarTip(h, {
-                        id: `settle:${threadKey(thread.ref)}`,
-                        label: m(msg("Settle thread")),
-                        element: PlainButton(h, {
-                          onPress: SidebarMessage.PressedSettleThread({ thread: thread.ref }),
-                        })
-                          .attr("aria-label", m(msg("Settle thread")))
-                          .class(ROW_ACTION, "-mr-1")
-                          .children(LucideIcon(h, Check, { size: 14 }), m(msg("Settle"))),
-                      }),
-                    ),
-                ),
-            ),
-            h.div
-              .class("mt-1 flex min-w-0 items-center gap-1.5")
-              .children(
+          CardLines(
+            h,
+            thread,
+            {
+              m,
+              layout: view.layout,
+              avatar: state.avatar,
+              projectName: state.project?.repoName ?? state.project?.title ?? null,
+              environmentLabel: view.environmentLabel,
+              driver: view.driver,
+              dark: view.dark,
+              age: view.age,
+              isActive: view.isActive,
+              woke: view.woke,
+              connection: view.connection,
+            },
+            {
+              title: (className) =>
                 view.renameTitle !== null
                   ? RenameField(h, m, view.renameTitle, "card")
-                  : TitleLink(
+                  : TitleText(
                       h,
-                      view,
                       thread,
                       [
                         "text-start text-sm",
+                        className,
                         recede
                           ? "font-normal text-foreground/75 group-hover:text-foreground"
                           : "font-medium text-foreground",
                         thread.titleRegenerating === true ? "text-muted-foreground" : "",
                       ].join(" "),
                     ),
-                view.attaching && Spinner(h, { size: 12 }),
-                metaEmpty && provider !== null
-                  ? h.span
-                      .attr("aria-hidden", "true")
-                      .class("inline-flex shrink-0 items-center gap-1")
-                      .children(provider)
-                  : null,
-              ),
-            meta,
+              leading: [view.hasDraft && DraftIndicator(h, m)],
+              afterIcon: [
+                pinned && PinIndicator(h, m, thread),
+                HostPressureIcon(h, view.hostPressureNote),
+              ],
+              afterTitle: [view.attaching && Spinner(h, { size: 12 })],
+              pullRequest: prBadge !== null && PullRequestBadge(h, m, thread, prBadge),
+              issues: IssueBadge(h, m, thread),
+              actions: [
+                view.hasDraft && DiscardDraftButton(h, m, threadKey(thread.ref)),
+                view.canSnooze && SnoozeButton(h, m, thread),
+                sidebarTip(h, {
+                  id: `settle:${threadKey(thread.ref)}`,
+                  label: m(msg("Settle thread")),
+                  element: PlainButton(h, {
+                    onPress: SidebarMessage.PressedSettleThread({ thread: thread.ref }),
+                  })
+                    .attr("aria-label", m(msg("Settle thread")))
+                    .class(ROW_ACTION, "-mr-1")
+                    .children(LucideIcon(h, Check, { size: 14 }), m(msg("Settle"))),
+                }),
+              ],
+              jumpLabel: view.jumpLabel,
+            },
           ),
         ),
     );
@@ -864,16 +1209,17 @@ export function SlimRow(
             view.hasDraft && DraftIndicator(h, m),
             view.renameTitle !== null
               ? RenameField(h, m, view.renameTitle, "slim")
-              : TitleLink(
+              : TitleText(
                   h,
-                  view,
                   thread,
-                  receded
-                    ? "text-start text-sm text-sidebar-muted-foreground group-hover:text-foreground group-focus-within:text-foreground"
-                    : view.isActive || view.woke
-                      ? "text-start text-sm text-foreground"
-                      : "text-start text-sm text-sidebar-foreground/90 group-hover:text-foreground",
+                  "flex-1 truncate " +
+                    (receded
+                      ? "text-start text-sm text-sidebar-muted-foreground group-hover:text-foreground group-focus-within:text-foreground"
+                      : view.isActive || view.woke
+                        ? "text-start text-sm text-foreground"
+                        : "text-start text-sm text-sidebar-foreground/90 group-hover:text-foreground"),
                 ),
+            HostPressureIcon(h, view.hostPressureNote),
             view.attaching && Spinner(h, { size: 12 }),
             IssueBadge(h, m, thread),
             h.span

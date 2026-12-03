@@ -1,0 +1,147 @@
+import {
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+  type ThreadIssueLink,
+  type ThreadPullRequestLink,
+} from "@t3tools/contracts";
+import { Router } from "effect/ui";
+import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "effect/ui/html/testing";
+import { Locator } from "effect/ui/testing";
+import { assert, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+
+import { AppNoDeps } from "./components/App.ts";
+import type { ShellState, ThreadItem } from "./model.ts";
+import { AppRoute } from "./routes.ts";
+import * as LayersFixtures from "./services/layers.test-fixtures.ts";
+import { SettingsCoreApi } from "./services/SettingsCoreApi.ts";
+import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
+
+const projectId = ProjectId.make("proj-1");
+
+const pullRequest = {
+  host: "github.com",
+  repository: "acme/api",
+  number: 42,
+  url: "https://github.com/acme/api/pull/42",
+  source: "agent",
+  linkedAt: "2026-11-26T01:00:00.000Z",
+  snapshot: null,
+  stack: null,
+} as ThreadPullRequestLink;
+
+const issue = {
+  tracker: "github",
+  host: "github.com",
+  scope: "acme/api",
+  key: "101",
+  projectId,
+  url: "https://github.com/acme/api/issues/101",
+  source: "agent",
+  linkedAt: "2026-11-26T01:00:00.000Z",
+  displayKey: "#101",
+  title: "Login is rate limited too early",
+} as ThreadIssueLink;
+
+const thread = (id: string, title: string, updatedAt: string, extra: Partial<ThreadItem> = {}) =>
+  ({
+    id: ThreadId.make(id),
+    environmentId: memoryEnvironmentId,
+    projectId,
+    title,
+    status: "idle",
+    provider: ProviderInstanceId.make("devReplay"),
+    model: "showcase",
+    interactionMode: "default",
+    runtimeMode: "full-access",
+    branch: "feature/rate-limit",
+    updatedAt,
+    latestMessagePreview: null,
+    hasPendingApproval: false,
+    lastError: null,
+    ...extra,
+  }) satisfies ThreadItem;
+
+const shell: ShellState = {
+  projects: [
+    {
+      id: projectId,
+      environmentId: memoryEnvironmentId,
+      title: "acme-api",
+      workspaceRoot: "/workspace/acme-api",
+      defaultProvider: ProviderInstanceId.make("devReplay"),
+      defaultModel: "showcase",
+    },
+  ],
+  threads: [
+    thread("thread-1", "Try Effect UI", "2026-11-26T03:00:00.000Z"),
+    thread("thread-2", "Fix login rate limiter", "2026-11-26T02:00:00.000Z", {
+      environmentLabel: "Build box",
+      pullRequests: [pullRequest],
+      issues: [issue],
+    }),
+  ],
+};
+
+const testLayer = LayersFixtures.makeTestWith(
+  { server: { shell }, url: "/local/thread-1" },
+  TestGlobalEvents.layer,
+);
+
+const card = HtmlLocator.role("button", { name: /^Fix login rate limiter/ });
+const inCard = (locator: Locator.Locator) => Locator.inside(card, locator);
+
+it.effect("thread cards follow the row layout setting", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    // apps/web's default card: the machine on the bottom line, the branch hidden.
+    yield* play.expect(inCard(Locator.text("Build box"))).toExist();
+    yield* play.expect(inCard(Locator.text("feature/rate-limit"))).toBeAbsent();
+
+    const settings = yield* SettingsCoreApi;
+    yield* settings.updateClientSettings({
+      sidebarRowLayout: {
+        top: ["projectIcon", "spacer", "time"],
+        middle: ["title:truncate", "projectName"],
+        bottom: ["branch:wide", "spacer", "pullRequest", "issues", "agents"],
+        hidden: ["environment:wide"],
+      },
+    });
+    yield* play.expect(inCard(Locator.text("feature/rate-limit"))).toExist();
+    yield* play.expect(inCard(Locator.text("Build box"))).toBeAbsent();
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("cards open their hover card anywhere, and their link badges open the panel", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    // apps/web's ThreadHoverCardTrigger wraps the whole row, not only its title.
+    yield* play.expect(card).toHaveAttribute("data-preview-card-trigger", "sidebar-thread-preview");
+
+    // One linked pull request opens in the thread's right panel, as the Pull request tab, even
+    // on the thread's first visit; issues open the linked items.
+    yield* play.click(inCard(HtmlLocator.role("link", { name: /^PR #42/ })));
+    yield* play.expect(HtmlLocator.role("tab", { name: "Pull request" })).toExist();
+    yield* play.click(
+      inCard(HtmlLocator.role("button", { name: /^Issue #101: Login is rate limited/ })),
+    );
+    yield* play.expect(HtmlLocator.role("tab", { name: "Linked items" })).toExist();
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("the collapsed sidebar's toggle comes after the page header's drag region", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.click(HtmlLocator.role("button", { name: "Toggle main sidebar" }));
+    yield* play.expect(Locator.attr("data-sidebar-state", "collapsed")).toExist();
+    // Electron builds drag regions in document order, so a later header would take its clicks.
+    const order: ReadonlyArray<unknown> = Locator.elements(play.root.container);
+    const control = order.indexOf(play.root.get(Locator.attr("data-sidebar-control")));
+    const header = order.indexOf(play.root.get(Locator.className("workspace-titlebar")));
+    assert.isAbove(header, -1);
+    assert.isAbove(control, header);
+    yield* play.click(HtmlLocator.role("button", { name: "Toggle main sidebar" }));
+    yield* play.expect(Locator.attr("data-sidebar-state", "expanded")).toExist();
+  }).pipe(Effect.provide(testLayer)),
+);

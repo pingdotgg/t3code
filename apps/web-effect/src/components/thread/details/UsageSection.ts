@@ -82,10 +82,10 @@ const UsageSectionMessage = UiSchema.TaggedEnum({
 type UsageSectionMessage = typeof UsageSectionMessage.Type;
 type H = Html.H<UsageSectionMessage>;
 
-type Tone = "error" | "warning" | null;
+export type Tone = "error" | "warning" | null;
 const limitTone = (left: number): Tone => (left <= 10 ? "error" : left <= 20 ? "warning" : null);
 
-interface Row {
+export interface Row {
   readonly key: string;
   readonly label: string;
   /** Bar fill from 0 to 100; null hides the bar. */
@@ -99,7 +99,8 @@ interface Row {
   readonly opensUsage: boolean;
 }
 
-function usageRow(h: H, m: M, row: Row) {
+/** One label, hairline bar and value row; `onPress` is the message a row that opens Usage sends. */
+export function usageRow<Msg>(h: Html.H<Msg>, m: M, row: Row, onPress?: Msg) {
   const label = m(msg`${{ label: row.label }}: ${{ value: row.ariaValue }}`);
   const content = [
     h.span
@@ -168,7 +169,7 @@ function usageRow(h: H, m: M, row: Row) {
             .attr("type", "button")
             .attr("aria-label", label)
             .class(...rowClass)
-            .on("click", () => UsageSectionMessage.PressedRow())
+            .on("click", () => onPress)
             .children(...content)
         : trigger(h.button.attr("type", "button"))
             .attr("aria-label", label)
@@ -524,7 +525,7 @@ export const UsageSection = Html.component({
           .children(
             h.div.class("grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 text-xs").children(
               lead,
-              list.map((row) => usageRow(h, m, row)),
+              list.map((row) => usageRow(h, m, row, UsageSectionMessage.PressedRow())),
             ),
           );
       return h.div.class("contents").children(

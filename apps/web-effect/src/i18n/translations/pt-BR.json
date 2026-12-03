@@ -5952,11 +5952,35 @@
   "b0ddc339e97e7f96": ["Compactar ", ["tokens"], " tokens do histórico antes de enviar"],
   "5ee0a4ddf93a60c6": "Manter",
   "5f99025eb98f010d": "Compactar",
+  "01b498bc46bc79d1": ["Pré-visualizar ", ["name"]],
+  "490be4c634be6a14": "Falha no upload",
+  "663b7ebb68c09c16": ["Tentar enviar ", ["name"], " novamente"],
+  "509a461bc24d0107": "Anexos",
+  "ca2186d929e928bc": ["Remover ", ["name"]],
   "86d681e02962bb29": "Prompt",
   "f7801b67d901b54d": "Arquivos e pastas",
   "b6bcd5a674924f68": "Pull requests",
   "3625049ca3119da9": "Skills",
   "a1959ad320a84f28": "Comandos",
+  "422734bb99eac85f": ["Você pode anexar até ", ["max"], " arquivos por mensagem."],
+  "e6fe89c225496515": [
+    "'",
+    ["name"],
+    "' não é um tipo de imagem compatível. Anexe imagens GIF, HEIC, HEIF, JPEG, PNG ou WebP."
+  ],
+  "e2255e49d1938b75": "Este servidor não aceita anexos de arquivo.",
+  "d4e09351930b6f94": ["'", ["name"], "' está vazio ou não pôde ser lido."],
+  "7761fa9716fb211b": "O texto colado é grande demais para esta mensagem",
+  "9b670a4e1fb62e4a": "Remova parte do texto ou um anexo e cole novamente.",
+  "76818662686601b1": "O texto colado é grande demais para anexar",
+  "8c71758430c45dfe": "Reduza o conteúdo da área de transferência ou salve um trecho menor como arquivo.",
+  "c6ccb0295c76cfbb": ["Colagem grande anexada como ", ["name"]],
+  "e21de5544877528d": [
+    ["size"],
+    " · Use ",
+    ["shortcut"],
+    " para manter uma colagem grande no texto."
+  ],
   "13e193600720c760": "Chat paralelo não iniciado",
   "34534efadd0488e4": "Falha no snapshot",
   "d1873219f29d35d7": "Tente a captura novamente.",
@@ -5971,8 +5995,6 @@
   "60bbf444f2350154": "Falha ao cancelar o clone",
   "2722434ea4c58f16": "Falha ao tentar clonar novamente",
   "491887c4084c9d9a": "Não foi possível desconectar o servidor",
-  "509a461bc24d0107": "Anexos",
-  "ca2186d929e928bc": ["Remover ", ["name"]],
   "8284b264abe88450": [["suggestion"], "  (Tab)"],
   "5f51a8d065816bd0": "Procurando o pull request...",
   "162c2231ff3c1679": "Pesquisando arquivos do workspace...",
@@ -7100,6 +7122,7 @@
   "44efb3045fac788d": "Cancelar download",
   "a749074814609067": "Baixar modelo",
   "6375a9201388c544": "Começar a ditar",
+  "4cee620a7d568061": "Solte os arquivos para anexar",
   "525b4957642458df": "Este pedido de verificação SSH expirou. Tente conectar novamente.",
   "be40f211fbbc30c2": "Falha no pedido de verificação SSH.",
   "5c471ed8cce26f12": "Verificação SSH necessária",
@@ -9525,6 +9548,7 @@
   "f3867dc4375508d8": "Chats paralelos",
   "053874d81eaeaa89": "Limites de uso",
   "f70dcd91536eb023": "Janela de contexto",
+  "8adb8d5bf0dd8021": "Carga da máquina",
   "0462710704f77d56": "Sistema",
   "4aba6b8ab9dc0484": "Claro",
   "cfa1cbe98de1978a": "Escuro",
@@ -10076,6 +10100,8 @@
   "43641551d79f7e37": "largo largura total em linha página renderizar gráfico painel artefato centralizado",
   "3ed9c97f8d57c3ee": "Detalhes da thread",
   "817c75fd131771b6": "personalizar mostrar ocultar painel cartão ambiente editor scripts branch pull request git alterações servidores automações linhagem uso limites 5 horas semanal cota tokens janela de contexto",
+  "5b0e2687bc15a535": "Linhas de thread da barra lateral",
+  "b5c67211f1634ede": "personalizar layout barra lateral thread linha cartão branch worktree ambiente máquina projeto pull request issues terminais agentes ocultar mover",
   "a9c3ac6e1ee4a822": "esforço de raciocínio pensamento barras gráfico palavra rótulo nível editor de mensagens",
   "d588ba32a73e7116": "latex tex katex equações fórmulas markdown",
   "083607c9731cf2e5": "dev nightly latest canal arte pílula rótulo ocultar nenhum",
@@ -11540,6 +11566,43 @@
   "f4c41486b4a774b1": "Nenhum provedor de segredos configurado.",
   "64f4418aeb64d5dc": "Adicione uma conta do 1Password e escolha-a como origem de uma variável de provedor.",
   "c65abbd37077ac5b": ["Provedor sem suporte (", ["kind"], ")"],
+  "195f45e34fcbb18e": "Só ícone",
+  "410063bc7b926619": "Ícone e nome",
+  "7d87cf28496f22d7": "Uma linha",
+  "c47dc3908b63dd1e": "Quebrar em duas linhas",
+  "6e50264627c45c51": "Topo",
+  "2c20a3b0099346e8": "Meio",
+  "30a8d66b59ba19f7": "Base",
+  "52b80da5057a0ac8": "Oculto",
+  "5493cf82a84deb83": [["item"], " removido."],
+  "003cad5b2c49ed2b": [
+    ["item"],
+    " movido para ",
+    ["line"],
+    ", posição ",
+    ["position"],
+    " de ",
+    ["count"],
+    "."
+  ],
+  "f9f538bd9cc68303": "Escolha o que os cartões de thread da barra lateral mostram e onde.",
+  "333f3ccf5decfe2b": "Redefinir as linhas de thread da barra lateral para o padrão",
+  "cff83f587a9f214b": "Personalizar",
+  "eda65d56d808fa2a": "Escolha o que cada linha de conversa mostra e onde.",
+  "6d4144ae7ecddb21": "Disposição · arraste os itens para movê-los",
+  "b8afd8b6fbb88448": "O status de um thread, como Trabalhando ou Concluído, aparece no lugar do tempo. Com o tempo oculto, o status fica no fim da linha de cima.",
+  "1b4b3c2b893c6b57": "Solte um item aqui para ocultá-lo.",
+  "cb332e8a6e430232": ["Mover ", ["item"]],
+  "05e863575aab8e19": "espaço",
+  "e829707b333ba513": ["Mostrar ", ["item"], " como"],
+  "3d34e58fcc4397f3": "Altura da linha",
+  "52d8225fa570dd7e": "Mesma altura",
+  "51b6768e2444e508": "Ajustar a cada conversa",
+  "671bbeb40c37e051": "Adicionar fluxos de trabalho dinâmicos ao app móvel",
+  "d55514f06c3526dd": "Renomear as seções de configurações",
+  "a8c4fb20a2f35c12": "Corrigir a verificação de deploy instável",
+  "5a71c832489d5820": "Acelerar o cache de build",
+  "8d4e9fe160369a13": "Mac do estúdio",
   "922ad738dc8c3f75": "Capture uma janela e anexe-a ao seu rascunho atual.",
   "25e426ab34432e18": "Ativar snapshots",
   "f4e96c8d0d637a89": "Alternar visibilidade da conta de controle de versão",
@@ -11963,6 +12026,35 @@
   "62f78eb2a68beddf": "Fechar chat paralelo",
   "16f1a3f1b6ae2035": "Esta thread não existe mais.",
   "492b37af1e16ede1": "Este chat paralelo foi excluído.",
+  "c1063e828b48acfd": "Não foi possível forçar a parada do agente",
+  "ad38faa02e661207": "Turno parado; o agente ainda está encerrando",
+  "2340ea100bf80a50": "Turno parado; o processo do agente continuou em execução",
+  "6a1e2301a4037f65": [
+    [
+      "others",
+      "plural",
+      {
+        "=0": "Ele é compartilhado com outras threads em andamento. Pare-as para liberá-lo.",
+        "one": [
+          "Ele é compartilhado com ",
+          ["others"],
+          " thread em andamento. Pare-a para liberá-lo."
+        ],
+        "other": [
+          "Ele é compartilhado com ",
+          ["others"],
+          " threads em andamento. Pare-as para liberá-lo."
+        ]
+      }
+    ]
+  ],
+  "48fd5559566d388a": "Dispensar aviso",
+  "0f504cbe523e5f00": "Até resolver",
+  "f0cd94593cb36847": "Por 1 hora",
+  "677caf80530e2f73": "Até amanhã",
+  "8331636ba4228be0": [["agent"], " (compartilhado)"],
+  "382039fd6af12147": "Forçando a parada...",
+  "59e5d2811cc6d5c8": "Forçar parada",
   "f5f2fb6bb669b6a6": "Caminho do projeto",
   "12e3af154119250d": "Informe o caminho do projeto (ex.: ~/projects/my-app)",
   "e201f553d62bbf4f": ["Desafixar ", ["name"]],
@@ -12095,6 +12187,16 @@
     ]
   ],
   "b57c98da94af259e": "Desafixar thread",
+  "c44f94c59e5d5430": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [0, " subagente em execução"],
+        "other": [0, " subagentes em execução"]
+      }
+    ]
+  ],
   "62430a10261a50af": "Concluir thread",
   "c83302e59dd9c71f": "Concluir",
   "2e39e8c8279662d7": "Despertar thread agora",
@@ -12104,6 +12206,45 @@
   "47b0ec14afc8d78e": ", falhou",
   "d65c42826207b5ea": ", pronto",
   "ed6d7d499e49f776": ", trabalhando",
+  "3bcac46e6636e88c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " núcleo"],
+        "other": [["count"], " núcleos"]
+      }
+    ]
+  ],
+  "d2332b6459392f0d": [
+    "Usando ",
+    ["usage"],
+    " enquanto a memória deixa os agentes lentos. Pará-lo ajuda os demais."
+  ],
+  "1b5ae1eb8c0df5a5": [
+    "Usando ",
+    ["usage"],
+    " enquanto esta máquina está sobrecarregada. Pará-lo ajuda os demais."
+  ],
+  "c153f5c952ec25fd": [["count"], " máquinas precisam de atenção"],
+  "3525064e6cf55976": ["A memória está deixando os agentes lentos em ", ["count"], " máquinas"],
+  "a7bebb258ce00a08": [["count"], " máquinas estão quase sem espaço em disco"],
+  "363c45212a7c270b": [["count"], " máquinas estão sobrecarregadas"],
+  "847ec2ad5b53f900": "A memória está deixando os agentes lentos",
+  "4da3405f90f44f9a": ["A memória está deixando os agentes lentos em ", ["name"]],
+  "73c1c19ec2b2398d": "Quase sem espaço em disco",
+  "ac73cf5a2fe2e009": [["name"], " está quase sem espaço em disco"],
+  "d931ea4a823c5243": "Máquina sobrecarregada",
+  "20de429f218cecde": [["name"], " está sobrecarregado"],
+  "cc68f10e6c5a1150": "Os agentes ficam esperando enquanto o sistema libera memória, então podem parar de responder. Parar o maior agente ajuda os demais.",
+  "86bfd4007360f1b2": "Os agentes falham quando o disco enche. Remova os worktrees de que você não precisa mais.",
+  "54088d2b7b56b87b": [
+    "Restam ",
+    ["free"],
+    " onde o T3 Code guarda seus dados e worktrees. Os agentes falham quando ele enche. Remova os worktrees de que você não precisa mais."
+  ],
+  "79c1175191d93fb9": "O trabalho espera por uma CPU livre a maior parte do tempo, então agentes e builds ficam lentos.",
+  "a6932d527b6e3772": "O trabalho espera por leituras e gravações no disco a maior parte do tempo, então os agentes ficam lentos.",
   "55d9530a0a1374e0": ["Configurações · ", ["section"]],
   "ca2d1b0ec390a5b5": "Remoto",
   "bb2269cbde610528": "Atual",
@@ -12148,6 +12289,9 @@
   "3ec25100b0f3be83": "Threads recentes",
   "c3d067503b300cdb": "Sugestões",
   "e7bd97e7e42f893c": "Escolher uma pasta de trabalho",
+  "f63601864f5b12a7": ["+", ["hidden"], " more"],
+  "6320668f9617754d": "stack",
+  "60ca5ddbeb03d2dc": "chain",
   "290697130e4e1406": "Reconectando",
   "9440a93941cd8f94": "Configurando",
   "9d97a7f9e1151ede": "Meta",
@@ -12602,7 +12746,16 @@
   "d97ed11658559960": "Carregar turnos ignorados",
   "95e434270986b514": "Carregando turnos anteriores…",
   "54667f9a590bed16": "Carregar turnos anteriores",
+  "5c2603b05a2d3421": ["Baixar ", ["label"]],
+  "3bc2316a45168232": ["Anotação da pré-visualização, ", ["label"]],
+  "2011a2b6ad6ad620": [["label"], ". Mostrar detalhes"],
+  "cf1423f8ff93a25e": "Captura de tela indisponível",
   "071df873d735b899": "Agente",
+  "114274f13a0c0d40": "Este contexto não está mais disponível.",
+  "c8cd74c7315ff2e9": ["Contexto indisponível, ", ["label"]],
+  "d8b012879dd4aea8": ["Imagem anexada, ", ["name"], ", ", ["size"]],
+  "2209c5cc5fccb393": ["Vídeo anexado, ", ["label"], ", ", ["size"]],
+  "a9a8ae7460482f89": ["Arquivo anexado, ", ["label"], ", ", ["size"]],
   "202218c66cf95127": "Enviado pelo T3 Code",
   "7aed2deab99c1f43": "Direcionamento",
   "3e29768ec7d758d4": "Voltar para esta mensagem",
@@ -12660,6 +12813,8 @@
   "08f7c8f30302bd06": "Aguardando o proprietário",
   "fd78de6e13aedce2": ["O app ", ["server"], " abre no T3 Code."],
   "9ec40be10697b223": "Configurando o worktree…",
+  "687716a9a272fdbc": ["Não foi possível baixar ", ["name"]],
+  "42c2b330d1501e1d": "O anexo não está disponível.",
   "2e428efbedf8ca48": "Turno anterior",
   "97997b64983b4f64": "Próximo turno",
   "08ccce1a7f46af19": "Linha do tempo",
@@ -12841,6 +12996,8 @@
   "e9500a8df9584e76": "Pasta atual",
   "16a8dea865f34121": "Projeto de destino",
   "6984eaf8ef935d1e": "Mover thread",
+  "d7dd8bda8962c48f": "Texto colado",
+  "799ec087e40f686e": "Arquivo",
   "7f15d170cbbd82d3": [
     "Push e criar ",
     [
@@ -13580,7 +13737,6 @@
   "a8d56811af708de0": "Copiar caminho relativo",
   "3751256d2cd6d469": "Copiar caminho completo",
   "e97a2d246812a23c": "Imagem indisponível",
-  "01b498bc46bc79d1": ["Pré-visualizar ", ["name"]],
   "8efcc803cb1c777c": "Pré-visualizar imagem",
   "ca5397d714dca11e": [["name"], ", imagem com zoom"],
   "a94e7cc3467cdfec": "Clique para aumentar o zoom ou voltar ao ajuste. Faça pinça ou Ctrl+rolagem para dar zoom e role ou arraste para mover. Use Enter para alternar o zoom, mais ou menos para dar zoom e 0 para ajustar.",
@@ -14122,6 +14278,25 @@
   "4c76853aa607686a": ["Não foi possível carregar as automações: ", ["error"]],
   "8731715f1dd2fde8": "HEAD desanexado",
   "50250cfde2320e61": ["Criar nova ref \"", ["newRefName"], "\""],
+  "a249c54a2e2de3b4": "CPU",
+  "9086c514bf648d6b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " CPU"],
+        "other": [["count"], " CPUs"]
+      }
+    ]
+  ],
+  "84abaaf04253aea5": "O trabalho espera por uma CPU livre ou pelo disco, então os agentes ficam lentos.",
+  "74e11fa4858279e7": "Memória",
+  "1c528b5b00db717f": [["available"], " disponíveis"],
+  "2a38ecc77815d9a8": "Os agentes ficam esperando enquanto o sistema libera memória.",
+  "76e2fbdd0af19a6b": [["free"], " livres"],
+  "b4d3e3d43fd03323": "Disco",
+  "b1f5101e4ce5006d": "Onde o T3 Code guarda seus dados e worktrees",
+  "6db1a671fe0d556c": "Carga da máquina",
   "e1aa7836151aae97": ["Repositório ", ["name"]],
   "7972b771c0723991": "Não é um repositório Git",
   "e92a5ec017519378": [
@@ -14170,41 +14345,5 @@
   "e284d76bb8a2f715": [["used"], " de ", ["max"], " tokens"],
   "0114626b2f60c7b9": ["Compacta automaticamente em cerca de ", ["tokens"], " tokens."],
   "65ffeb57c792abf4": "Linhagem e conversas paralelas",
-  "ae019410a77801db": "Tarefas do agente",
-  "8adb8d5bf0dd8021": "Carga da máquina",
-  "490be4c634be6a14": "Falha no upload",
-  "663b7ebb68c09c16": ["Tentar enviar ", ["name"], " novamente"],
-  "422734bb99eac85f": ["Você pode anexar até ", ["max"], " arquivos por mensagem."],
-  "e6fe89c225496515": [
-    "'",
-    ["name"],
-    "' não é um tipo de imagem compatível. Anexe imagens GIF, HEIC, HEIF, JPEG, PNG ou WebP."
-  ],
-  "e2255e49d1938b75": "Este servidor não aceita anexos de arquivo.",
-  "d4e09351930b6f94": ["'", ["name"], "' está vazio ou não pôde ser lido."],
-  "7761fa9716fb211b": "O texto colado é grande demais para esta mensagem",
-  "9b670a4e1fb62e4a": "Remova parte do texto ou um anexo e cole novamente.",
-  "76818662686601b1": "O texto colado é grande demais para anexar",
-  "8c71758430c45dfe": "Reduza o conteúdo da área de transferência ou salve um trecho menor como arquivo.",
-  "c6ccb0295c76cfbb": ["Colagem grande anexada como ", ["name"]],
-  "e21de5544877528d": [
-    ["size"],
-    " · Use ",
-    ["shortcut"],
-    " para manter uma colagem grande no texto."
-  ],
-  "4cee620a7d568061": "Solte os arquivos para anexar",
-  "5c2603b05a2d3421": ["Baixar ", ["label"]],
-  "3bc2316a45168232": ["Anotação da pré-visualização, ", ["label"]],
-  "2011a2b6ad6ad620": [["label"], ". Mostrar detalhes"],
-  "cf1423f8ff93a25e": "Captura de tela indisponível",
-  "114274f13a0c0d40": "Este contexto não está mais disponível.",
-  "c8cd74c7315ff2e9": ["Contexto indisponível, ", ["label"]],
-  "d8b012879dd4aea8": ["Imagem anexada, ", ["name"], ", ", ["size"]],
-  "2209c5cc5fccb393": ["Vídeo anexado, ", ["label"], ", ", ["size"]],
-  "a9a8ae7460482f89": ["Arquivo anexado, ", ["label"], ", ", ["size"]],
-  "687716a9a272fdbc": ["Não foi possível baixar ", ["name"]],
-  "42c2b330d1501e1d": "O anexo não está disponível.",
-  "d7dd8bda8962c48f": "Texto colado",
-  "799ec087e40f686e": "Arquivo"
+  "ae019410a77801db": "Tarefas do agente"
 }
