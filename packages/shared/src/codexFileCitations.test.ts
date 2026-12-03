@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { codexFileCitationMarkdown, resolveCodexFileCitationLink } from "./codexFileCitations.ts";
+import { renderCodexInlineDirectivesAsMarkdown } from "./codexMarkdownDirectives.ts";
 import { sanitizeChatHast } from "./markdownHast.ts";
+import { parseMarkdownWithMath } from "./markdownMath.ts";
 import {
   extractMarkdownLinkHrefs,
   isMarkdownFileLinkLabel,
@@ -103,6 +105,21 @@ describe("resolveCodexFileCitationLink", () => {
     expect(citation && isMarkdownFileLinkLabel(citation.label, citation.href)).toBe(true);
   });
 
+  it.each([
+    ["file:///tmp/a%20b.ts", "file:///tmp/a%20b.ts#L7", "/tmp/a b.ts", "a b.ts"],
+    ["/tmp/a%20b.ts", "/tmp/a%2520b.ts#L7", "/tmp/a%20b.ts", "a%20b.ts"],
+    ["file:///tmp/a%FF#b.ts", "file:///tmp/a%25FF%23b.ts#L7", "/tmp/a%FF#b.ts", "a%FF#b.ts"],
+  ])(
+    "decodes file URL escapes once but keeps literal percents: %s",
+    (path, href, target, label) => {
+      const citation = resolveCodexFileCitationLink({ path, line_range_start: "7" });
+      expect(citation?.href).toBe(href);
+      expect(citation?.label).toBe(label);
+      expect(parseMarkdownFileLink(citation?.href ?? "")).toEqual({ path: target, line: 7 });
+      expect(citation && isMarkdownFileLinkLabel(citation.label, citation.href)).toBe(true);
+    },
+  );
+
   it("preserves URL syntax characters in file paths", () => {
     expect(
       resolveCodexFileCitationLink({
@@ -176,5 +193,33 @@ describe("codexFileCitationMarkdown", () => {
     expect(citation && codexFileCitationMarkdown(citation)).toBe(
       "[\\*draft\\*\\_\\[copy\\]\\`\\~\\<\\&\\|.txt](<./reports/*draft*_[copy]`~%3C%26%7C.txt>)",
     );
+  });
+
+  it.each([
+    [
+      ':codex-file-citation{path="/tmp/first&#10;&#10;second.md"}',
+      "first\n\nsecond.md",
+      "/tmp/first%0A%0Asecond.md",
+    ],
+    [':codex-file-citation{path="/tmp/^x"}\n\n[^x]: details', "^x", "/tmp/^x"],
+  ])("keeps line breaks and carets in filenames inside one link: %s", (source, label, url) => {
+    const tree = parseMarkdownWithMath(renderCodexInlineDirectivesAsMarkdown(source));
+    const link = tree.children[0]?.type === "paragraph" ? tree.children[0].children[0] : undefined;
+    expect(link).toMatchObject({
+      type: "link",
+      url,
+      children: [{ type: "text", value: label }],
+    });
+  });
+
+  it("keeps dollar-delimited filename text literal when math is enabled", () => {
+    const citation = resolveCodexFileCitationLink({ path: "/tmp/$x$.txt" });
+    const tree = parseMarkdownWithMath(citation ? codexFileCitationMarkdown(citation) : "");
+    const link = tree.children[0]?.type === "paragraph" ? tree.children[0].children[0] : undefined;
+    expect(link).toMatchObject({
+      type: "link",
+      url: "/tmp/$x$.txt",
+      children: [{ type: "text", value: "$x$.txt" }],
+    });
   });
 });
