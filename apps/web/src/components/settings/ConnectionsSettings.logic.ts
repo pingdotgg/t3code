@@ -4,7 +4,11 @@ import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { msg, plural, part as gtPart } from "gt-react";
 
 import { resolveDesktopPairingUrl, resolveHostedPairingUrl } from "./pairingUrls";
-import { getPairingTokenFromUrl, setPairingTokenOnUrl } from "@t3tools/shared/remote";
+import {
+  getPairingTokenFromUrl,
+  readPairingAppLink,
+  setPairingTokenOnUrl,
+} from "@t3tools/shared/remote";
 import { readHostedPairingRequest } from "../../hostedPairing";
 import { m, type MessageResolver } from "../../i18n/messages";
 import { formatDateTimeTimestamp } from "../../timestampFormat";
@@ -242,7 +246,8 @@ export function parseManualDesktopSshTarget(
 export function parsePairingUrlFields(
   input: string,
 ): { readonly host: string; readonly pairingCode: string } | null {
-  const trimmed = input.trim();
+  const rawInput = input.trim();
+  const trimmed = readPairingAppLink(rawInput) ?? rawInput;
   if (!trimmed) return null;
 
   try {

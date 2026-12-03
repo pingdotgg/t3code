@@ -1,4 +1,4 @@
-import { resolveRemotePairingTarget } from "@t3tools/shared/remote";
+import { buildPairingAppLink, resolveRemotePairingTarget } from "@t3tools/shared/remote";
 import { describe, expect, it } from "vite-plus/test";
 
 import { buildPairingUrl, extractPairingUrlFromQrPayload, parsePairingUrl } from "./pairing";
@@ -38,16 +38,21 @@ describe("buildPairingUrl", () => {
 });
 
 describe("extractPairingUrlFromQrPayload", () => {
-  it("unwraps mobile deep links that carry an encoded pairing url", () => {
-    expect(
-      extractPairingUrlFromQrPayload(
-        "t3code://pair?pairingUrl=https%3A%2F%2Fremote.example.com%2Fpair%23token%3Dpairing-token",
-      ),
-    ).toBe("https://remote.example.com/pair#token=pairing-token");
+  it.each(["t3code", "t3code-preview"])("unwraps a scanned %s pairing app link", (scheme) => {
+    const pairingUrl = "http://127.0.0.1:3773/pair#token=demo";
+    const appLink = buildPairingAppLink(pairingUrl).replace("t3code:", `${scheme}:`);
+    expect(extractPairingUrlFromQrPayload(appLink)).toBe(pairingUrl);
   });
 });
 
 describe("parsePairingUrl", () => {
+  it("splits a pasted CLI pairing app link into address and code", () => {
+    expect(parsePairingUrl(buildPairingAppLink("http://127.0.0.1:3773/pair#token=demo"))).toEqual({
+      host: "http://127.0.0.1:3773",
+      code: "demo",
+    });
+  });
+
   it("reads hosted pairing links into backend host fields", () => {
     expect(
       parsePairingUrl(
