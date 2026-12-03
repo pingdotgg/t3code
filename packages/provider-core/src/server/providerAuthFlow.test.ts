@@ -533,8 +533,10 @@ it.effect("profile import stops owned sessions and gates access until credential
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
+const deviceMethod = { ...method, id: "device", name: "Device" };
+
 it.effect.each([
-  { defaultMethodId: "browser", selected: undefined, result: "browser" },
+  { defaultMethodId: "device", selected: undefined, result: "device" },
   { defaultMethodId: "removed", selected: undefined, result: "browser" },
   { defaultMethodId: undefined, selected: undefined, result: "browser" },
   { defaultMethodId: "browser", selected: "removed", result: undefined },
@@ -546,7 +548,7 @@ it.effect.each([
       const controller = yield* ProviderAuthFlow.make({
         instanceId,
         credentialBinding: { owner: "provider", key: "default-method" },
-        methods: Effect.succeed([method]),
+        methods: Effect.succeed([method, deviceMethod]),
         ...(defaultMethodId ? { defaultMethodId } : {}),
         authenticate: (methodId) =>
           Effect.sync(() => {
