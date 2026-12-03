@@ -1232,6 +1232,26 @@ it.effect("includes nested hub boot diagnostics and bounds them to 2,000 charact
   }),
 );
 
+it.effect("keeps hub boot diagnostics well-formed when truncating at an emoji", () =>
+  Effect.gen(function* () {
+    const prefix = "a".repeat(1_998);
+    const { service } = yield* fixture(Effect.void, `${prefix}🚀${"b".repeat(10)}`);
+    yield* service.configure({ enabled: true });
+    const error = yield* service
+      .open({
+        threadId: ThreadId.make("emoji-boot-failure"),
+        deviceId: "Pixel_API_35",
+        platform: "android",
+      })
+      .pipe(Effect.flip);
+    expect(error).toBeInstanceOf(DeviceBootError);
+    if (error._tag !== "DeviceBootError") return;
+    const roundTrip = decodeBootError(encodeBootError(error));
+    expect(roundTrip.message.isWellFormed()).toBe(true);
+    expect(roundTrip.diagnostics).toBe(`${prefix}…`);
+  }),
+);
+
 it.effect("keeps shutdown successful when subsequent discovery fails", () =>
   Effect.gen(function* () {
     const { service } = yield* fixture(Effect.void, undefined, true);
