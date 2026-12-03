@@ -80,6 +80,8 @@ describe("GitHubHttpClient", () => {
     ["fd00::/8", "[fd12::1]", true],
     ["127.0.0.0/8", "localhost", false],
     ["0.0.1", "1.0.0.1", false],
+    ["corp.internal", "ghe.corp.internal.", true],
+    ["corp.internal.", "ghe.corp.internal", true],
     ["", "github.com", false],
   ])("NO_PROXY %j sends %j direct: %j", (noProxy, hostname, direct) => {
     expect(GitHubHttpClient.bypassesProxy(noProxy, hostname)).toBe(direct);
