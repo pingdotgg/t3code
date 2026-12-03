@@ -1439,7 +1439,6 @@ it.effect("command reads narrow records and prompts without compaction", () =>
     );
 
     // Keep runs that still affect the queued ordinal, execution order, fresh context, or a named prompt.
-
     const storedRuns = (yield* store.getThreadRecords(threadId, ["runs"])).runs;
     const readPlanning = () =>
       store.getThreadRecords(threadId, ["runs", "turnItems"], {
