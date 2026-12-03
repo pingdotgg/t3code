@@ -439,10 +439,10 @@ function ProcessDiagnosticsTable({
 }
 
 const RESOURCE_HISTORY_WINDOWS = [
-  { label: "5m", windowMs: 5 * 60_000, bucketMs: 30_000 },
-  { label: "15m", windowMs: 15 * 60_000, bucketMs: 60_000 },
-  { label: "30m", windowMs: 30 * 60_000, bucketMs: 2 * 60_000 },
-  { label: "1h", windowMs: 60 * 60_000, bucketMs: 5 * 60_000 },
+  { windowMs: 5 * 60_000, bucketMs: 30_000 },
+  { windowMs: 15 * 60_000, bucketMs: 60_000 },
+  { windowMs: 30 * 60_000, bucketMs: 2 * 60_000 },
+  { windowMs: 60 * 60_000, bucketMs: 5 * 60_000 },
 ] as const;
 
 function ResourceHistoryProcessNameCell({
