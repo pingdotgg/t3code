@@ -130,6 +130,38 @@ describe("CommandPalette open intents", () => {
     expect(screen.router?.state.location.pathname).toBe(pathname);
   });
 
+  it("drops a held thread result's pending drag when the palette switches to file search", async () => {
+    setup({ threads: [makeThreadFixture({ id: ThreadId.make("held"), title: "Held thread" })] });
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+    openCommandPalette({ query: "Held thread" });
+    const row = page.getByRole("option", { name: /Held thread/ });
+    await expect.element(row).toBeVisible();
+    const bounds = row.element().getBoundingClientRect();
+    const pointer = (type: string, x: number) =>
+      new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        pointerId: 1,
+        isPrimary: true,
+        button: 0,
+        buttons: type === "pointerup" ? 0 : 1,
+        clientX: x,
+        clientY: bounds.y + 10,
+      });
+    await act(() => {
+      row.element().dispatchEvent(pointer("pointerdown", bounds.x + 20));
+      dispatchCommandPalette({ _tag: "ToggleMode", mode: "files" });
+    });
+    await act(() => document.dispatchEvent(pointer("pointermove", bounds.x + 44)));
+    expect(useCommandPaletteStore.getState().open).toBe(true);
+    expect(useCommandPaletteStore.getState().mode).toBe("files");
+    await act(() => {
+      document.dispatchEvent(pointer("pointerup", bounds.x + 44));
+      // A cancelled press suppresses the next pointer click on the shared document until a new press.
+      document.dispatchEvent(pointer("pointerdown", bounds.x + 44));
+    });
+  });
+
   it("opens New thread in... with focus in the search input, not the Back button", async () => {
     setup();
     await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
