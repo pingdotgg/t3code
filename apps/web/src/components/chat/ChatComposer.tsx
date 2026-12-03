@@ -147,6 +147,8 @@ import { ComposerSurface } from "./ComposerSurface";
 import { CollapsedComposerPromptPreview } from "./CollapsedComposerPromptPreview";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./ComposerBannerStack";
 import { useJarvisTellBannerItem } from "../jarvis/jarvisTellBanner";
+import { ReviewAskPanel } from "../reviewAsk/ReviewAskPanel";
+import { useReviewAskBanner } from "../reviewAsk/useReviewAskBanner";
 import {
   attachmentsToReleaseOnUploadCapabilityLoss,
   composerOtherFilesForPresentation,
@@ -3117,8 +3119,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       ]
     : [];
   const jarvisTellBanner = useJarvisTellBannerItem(composerDraftTarget);
+  const reviewAskBanner = useReviewAskBanner(routeThreadRef, threadPullRequests);
   const composerBannerItems = [...props.bannerItems, ...replyBannerItems];
   if (jarvisTellBanner) composerBannerItems.push(jarvisTellBanner);
+  if (reviewAskBanner) composerBannerItems.push(reviewAskBanner);
   const bannerItems: readonly ComposerBannerStackItem[] =
     runtimeModeCeilingDenial === undefined || activePendingProgress
       ? composerBannerItems
@@ -4149,6 +4153,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               </ComposerBanner.Root>
             </ComposerBanner.Attachment>
           ) : null}
+          <ReviewAskPanel threadRef={routeThreadRef} threadPullRequests={threadPullRequests} />
         </ComposerBanner.Column>
         <ComposerStashBadge
           count={stashQueue.length}

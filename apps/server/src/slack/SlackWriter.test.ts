@@ -271,8 +271,14 @@ describe("SlackWriter", () => {
             }),
         }),
       );
-      expect(yield* writer.postMessage(message)).toEqual({ ts: "1700000001.000002", permalink: null });
-      expect(yield* writer.postMessage(message)).toEqual({ ts: "1700000002.000003", permalink: null });
+      expect(yield* writer.postMessage(message)).toEqual({
+        ts: "1700000001.000002",
+        permalink: null,
+      });
+      expect(yield* writer.postMessage(message)).toEqual({
+        ts: "1700000002.000003",
+        permalink: null,
+      });
       expect(calls).toHaveLength(2);
     }),
   );
@@ -308,10 +314,9 @@ describe("SlackWriter", () => {
         }),
       );
       const fibers = yield* Effect.forEach([1, 2, 3, 4, 5], (index) =>
-        writer.draftMessage({ channelId, text: String(index) }).pipe(
-          Effect.result,
-          Effect.forkChild({ startImmediately: true }),
-        ),
+        writer
+          .draftMessage({ channelId, text: String(index) })
+          .pipe(Effect.result, Effect.forkChild({ startImmediately: true })),
       );
       expect(starts).toEqual([1, 2, 3, 4]);
       yield* Deferred.succeed(releaseFirst, undefined);

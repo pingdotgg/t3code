@@ -598,6 +598,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("workflow history retention delete old skipped runs webhook")],
   },
   {
+    id: "review-ask-beta",
+    title: msg("Ask for review"),
+    to: "/settings/labs",
+    scope: "environment",
+    searchTerms: [msg("beta slack reviewer merge request pipeline passed approval reviewdesk")],
+  },
+  {
     id: "prompt-suggestions-beta",
     title: msg("Suggest next prompt"),
     to: "/settings/labs",

@@ -282,6 +282,7 @@ import * as TriageService from "./triage/TriageService.ts";
 import * as PullRequestService from "./pullRequest/PullRequestService.ts";
 import * as IssueService from "./issue/IssueService.ts";
 import * as SlackService from "./slack/SlackService.ts";
+import * as ReviewAskService from "./reviewAsk/ReviewAskService.ts";
 import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
 import * as IssueTrackerConnections from "./issue/IssueTrackerConnections.ts";
 import * as PullRequestReviewGuideService from "./pullRequest/PullRequestReviewGuideService.ts";
@@ -1555,6 +1556,10 @@ export const layerWsRpc = (
       const pullRequests = yield* PullRequestService.PullRequestService;
       const issues = yield* IssueService.IssueService;
       const slack = yield* SlackService.SlackService;
+      const reviewAsk = Option.getOrElse(
+        yield* Effect.serviceOption(ReviewAskService.ReviewAskService),
+        () => ReviewAskService.unavailable,
+      );
       const threadIssues = yield* ThreadIssueService.ThreadIssueService;
       const issueTrackers = yield* IssueTrackerConnections.IssueTrackerConnections;
       const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
@@ -2103,6 +2108,13 @@ export const layerWsRpc = (
         [WS_METHODS.slackMarkUnseen]: (input) => slack.markUnseen(input),
         [WS_METHODS.slackDismiss]: (input) => slack.dismiss(input),
         [WS_METHODS.slackUndismiss]: (input) => slack.undismiss(input),
+        [WS_METHODS.reviewAskSuggest]: (input) => reviewAsk.suggest(input),
+        [WS_METHODS.reviewAskSearchPeople]: (input) => reviewAsk.searchPeople(input),
+        [WS_METHODS.reviewAskSend]: (input) => reviewAsk.send(input),
+        [WS_METHODS.reviewAskDismiss]: (input) => reviewAsk.dismiss(input),
+        [WS_METHODS.reviewAskUndismiss]: (input) => reviewAsk.undismiss(input),
+        [WS_METHODS.reviewAskStop]: (input) => reviewAsk.stop(input),
+        [WS_METHODS.reviewAskSubscribe]: (input) => reviewAsk.subscribe(input),
         [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command) =>
           Effect.annotateCurrentSpan({
             "orchestration_v2.command_id": command.commandId,
@@ -4019,6 +4031,10 @@ export const layer = Layer.unwrap(
     const pullRequests = yield* PullRequestService.PullRequestService;
     const issues = yield* IssueService.IssueService;
     const slack = yield* SlackService.SlackService;
+    const reviewAsk = Option.getOrElse(
+      yield* Effect.serviceOption(ReviewAskService.ReviewAskService),
+      () => ReviewAskService.unavailable,
+    );
     const threadIssues = yield* ThreadIssueService.ThreadIssueService;
     const issueTrackers = yield* IssueTrackerConnections.IssueTrackerConnections;
     const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
@@ -4152,6 +4168,7 @@ export const layer = Layer.unwrap(
               ),
             ),
           ),
+          Effect.provideService(ReviewAskService.ReviewAskService, reviewAsk),
         );
         const splitFrames = url.value.searchParams.has(SOCKET_FRAME_PARTS_QUERY_PARAM);
         const framedRpcWebSocketHttpEffect = rpcWebSocketHttpEffect.pipe(

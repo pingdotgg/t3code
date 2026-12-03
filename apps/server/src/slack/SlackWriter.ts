@@ -22,7 +22,10 @@ export const SLACK_WRITE_TOOLS = [
   "slack_find_user",
 ] as const;
 
-export class SlackDraftExists extends Schema.TaggedError<SlackDraftExists>()("SlackDraftExists", {}) {}
+export class SlackDraftExists extends Schema.TaggedError<SlackDraftExists>()(
+  "SlackDraftExists",
+  {},
+) {}
 
 const isAttachedDraft = Schema.is(
   Schema.Struct({ ok: Schema.Literal(false), error: Schema.Literal("attached_draft_exists") }),
