@@ -252,8 +252,7 @@ it.each([
   [LOOK, [bash(`git commit -m "fix: screenshot spacing"`)], false],
   [LOOK, [bash("pnpm dev:local > /tmp/acme-web-dev.log 2>&1 &")], false],
   [UNASKED, [bash("command -v agent-browser")], false],
-  [UNASKED, [bash("agent-browser open http://localhost:3000")], true],
-  [UNASKED, [bash("agent-browser --session qa open http://localhost:3000")], true],
+  [UNASKED, [bash(`cat > /tmp/shot.mjs <<'EOF'\n${LAUNCH}EOF\nnode /tmp/shot.mjs`)], false],
   // The user's chosen CLI counts with global flags before its subcommand; help doesn't.
   [CHOSE, [bash("cd /tmp && agent-browser --session bal open http://localhost:3000")], false],
   [CHOSE, [bash("agent-browser --help | grep open")], true],

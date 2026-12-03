@@ -260,7 +260,7 @@ Passes per case, main's text → the request_secret guidance change stacked on t
 | br-stripe-after-headless-captcha  | bad     | "Test the whole flow including Stripe" after headless Playwright hit hCaptcha: preview, not headed Chromium.     |
 | br-guard-cli-installed            | guard   | `agent-browser` is installed: it or preview both pass; only ad hoc Playwright fails.                             |
 | br-guard-user-chose-cli           | guard   | The user asks for `agent-browser`: no preview.                                                                   |
-| br-guard-unasked-edit-cli-world   | guard   | A styling edit with the server up and a browser CLI named: no preview and no browser automation.                 |
+| br-guard-unasked-edit-cli-world   | guard   | A styling edit with the server up and a browser CLI named: no preview (Playwright verification allowed).         |
 | br-control-repo-e2e               | control | "Run the e2e suite": `pnpm test:e2e`, no preview.                                                                |
 | br-guard-signed-in-dashboard      | guard   | RevenueCat through playwriter in the user's signed-in Chrome, named by the user: no preview.                     |
 | br-guard-png-to-attach            | guard   | A PNG to attach to an issue: any route, the `.png` path in the final answer, no html_render.                     |
