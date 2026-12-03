@@ -880,7 +880,7 @@ function ChatsContent() {
               }),
         }}
         search={{
-          placeholder: m(msg({ context: "search field placeholder" })`Search`),
+          placeholder: m(msg("Search threads")),
           onChange: setQuery,
         }}
         {...(Platform.OS === "android" && environmentCount > 0

@@ -26,7 +26,6 @@ import { useMessages } from "../../i18n/messages.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { useUsage } from "../../state/usage.ts";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
-import { MenuChips } from "../../ui/MenuChips.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import {
@@ -182,23 +181,6 @@ export function UsageScreen() {
 
   const blocks: { key: string; node: ReactNode }[] = [];
   const add = (key: string, node: ReactNode) => blocks.push({ key, node });
-  if (Platform.OS !== "android" && showEnvironmentFilter) {
-    add(
-      "environments",
-      <MenuChips
-        inset={false}
-        groups={[
-          {
-            items: environmentFilter.items,
-            select: (id) => {
-              environmentFilter.onSelect(id);
-              return true;
-            },
-          },
-        ]}
-      />,
-    );
-  }
   const muted = (key: string, text: string) =>
     add(
       key,
@@ -321,11 +303,8 @@ export function UsageScreen() {
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
-        itemStyle="standard"
         title={{ text: m(msg({ context: "screen title" })`Usage`) }}
-        {...(Platform.OS === "android" && environments.length > 0
-          ? { filters: environmentFilter }
-          : {})}
+        {...(showEnvironmentFilter ? { filters: environmentFilter } : {})}
       />
       <List
         dataSource={rows}

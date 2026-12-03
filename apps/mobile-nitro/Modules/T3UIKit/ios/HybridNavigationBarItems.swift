@@ -129,6 +129,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
   private var appliedActionKey: String?
   private var appliedHasMenu = false
   private var appliedGroupedTrailing = false
+  private var appliedBottomFilter = false
   private var ownsBottomSearchToolbar = false
   private var keyboardVisible = false
   private var keyboardDismissItems: [UIBarButtonItem] = []
@@ -228,8 +229,13 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
   private func removeItems() {
     if ownsBottomSearchToolbar, let controller = configuredController {
       controller.toolbarItems = nil
-      controller.navigationController?.setToolbarHidden(true, animated: false)
       ownsBottomSearchToolbar = false
+      appliedBottomFilter = false
+      if let nav = controller.navigationController,
+        nav.topViewController?.toolbarItems?.isEmpty != false
+      {
+        nav.setToolbarHidden(true, animated: false)
+      }
     }
     guard let item = configuredItem else {
       configuredController = nil
@@ -338,11 +344,13 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
   private func registerContentScrollView() {
     guard window != nil, let controller = hostViewController() else { return }
     if let existing = controller.contentScrollView(for: .top), existing.isDescendant(of: controller.view) {
+      controller.setContentScrollView(ownsBottomSearchToolbar ? existing : nil, for: .bottom)
       applyScrollEdgeEffects(to: existing)
       return
     }
     if let scrollView = Self.firstVerticalScrollView(in: controller.view) {
       controller.setContentScrollView(scrollView, for: .top)
+      controller.setContentScrollView(ownsBottomSearchToolbar ? scrollView : nil, for: .bottom)
       applyScrollEdgeEffects(to: scrollView)
       return
     }
@@ -368,12 +376,18 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
   }
 
   /// Matches apps/mobile's nativeHeaderScrollEdgeEffects: automatic top edge blur and hidden bottom
-  /// edge effect. Never copies a static ancestor color onto scrollView.backgroundColor so live
-  /// Light/Dark and custom theme switches recolor immediately without stale backgrounds.
+  /// edge effect on tabbed screens (kept automatic when a pushed screen hosts a bottom search bar).
+  /// Never copies a static ancestor color onto scrollView.backgroundColor so live Light/Dark and
+  /// custom theme switches recolor immediately without stale backgrounds.
   private func applyScrollEdgeEffects(to scrollView: UIScrollView) {
     if #available(iOS 26.0, *) {
       scrollView.topEdgeEffect.style = .automatic
-      scrollView.bottomEdgeEffect.isHidden = true
+      if ownsBottomSearchToolbar {
+        scrollView.bottomEdgeEffect.isHidden = false
+        scrollView.bottomEdgeEffect.style = .automatic
+      } else {
+        scrollView.bottomEdgeEffect.isHidden = true
+      }
       scrollView.leftEdgeEffect.isHidden = true
       scrollView.rightEdgeEffect.isHidden = true
     }
@@ -430,9 +444,38 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
     let isPresentedModal =
       controller.presentingViewController != nil
       || controller.navigationController?.presentingViewController != nil
+    let isRootOfColumn = controller.navigationController?.viewControllers.first === controller
+    let isWorkspaceTabRoot =
+      isRootOfColumn && columnInfo?.column != .secondary && !inInspector && !isPresentedModal
     let posture = ComposeTab.currentPosture()
-    let duoBottomSearch =
+    let duoSidebarBottomSearch =
       posture == "duo-unfolded-landscape" && columnInfo?.column == .primary && !inInspector
+    // Matches apps/mobile's AppBar + useNativeMailSearchToolbar + V5StackHeader:
+    // on standard iPhone (no vertical rail), pushed & modal screens hide the tab bar and host
+    // search (plus their filter menu) in the native iOS 26 bottom Liquid Glass toolbar, while
+    // workspace tab roots keep search as a top-right button because the tab bar occupies the bottom.
+    // On folded iPhone Duo, UIKit keeps the vertical rail's workspace tabs visible on pushed
+    // screens and draws them over toolbarItems, so Duo folded keeps search & filter in the bar.
+    let compactBottomSearch = !inInspector && !isWorkspaceTabRoot && posture == "phone"
+    let usesBottomSearchToolbar =
+      searchPlaceholder != nil && (duoSidebarBottomSearch || compactBottomSearch)
+    let filterInBottomToolbar = compactBottomSearch && searchPlaceholder != nil && !filters.isEmpty
+
+    if !filters.isEmpty, filterButton == nil {
+      let button = UIBarButtonItem(
+        image: UIImage(systemName: "line.3.horizontal.decrease"),
+        menu: UIMenu(children: [
+          UIDeferredMenuElement.uncached { [weak self] completion in
+            completion(self?.filterMenuElements() ?? [])
+          }
+        ]))
+      filterButton = button
+    }
+    #if canImport(UIKit, _version: 9127.0.85)
+    if #available(iOS 27.1, *), let filterButton {
+      filterButton.axisBehavior = columnInfo?.column == .primary ? .horizontalOnly : .automatic
+    }
+    #endif
 
     if let searchPlaceholder {
       var search = searchController ?? makeSearchController()
@@ -443,36 +486,27 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
         let duoTopSearchButton =
           (posture == "duo-unfolded-portrait" && columnInfo?.column == .primary)
           || posture == "duo-folded"
+          || ((posture == "duo-unfolded-landscape" || posture == "duo-unfolded-portrait")
+            && columnInfo?.column == .secondary)
         if inInspector {
           item.searchBarPlacementAllowsToolbarIntegration = true
           // Matches apps/mobile's FilesBrowserHeader: inspector search uses automatic placement
           // so the top-right inspector-close button stays cleanly separated at the trailing edge.
           item.preferredSearchBarPlacement = .automatic
-          clearBottomSearchToolbar(for: controller)
-        } else if duoBottomSearch {
-          // Matches apps/mobile's WorkspaceToolbar on Duo unfolded landscape: search lives in the
-          // sidebar's bottom toolbar so the sidebar header stays clear.
+        } else if usesBottomSearchToolbar {
           item.searchBarPlacementAllowsToolbarIntegration = true
           item.preferredSearchBarPlacement = .integrated
-          let searchSlot = item.searchBarPlacementBarButtonItem
-          if controller.toolbarItems?.contains(searchSlot) != true {
-            controller.toolbarItems = [searchSlot]
-          }
-          controller.navigationController?.setToolbarHidden(false, animated: false)
-          ownsBottomSearchToolbar = true
-        } else if duoTopSearchButton {
-          // Matches apps/mobile's WorkspaceToolbar on Duo unfolded portrait & Duo folded:
+        } else if duoTopSearchButton || (posture == "phone" && isWorkspaceTabRoot) {
+          // Matches apps/mobile's WorkspaceToolbar on iPhone, Duo unfolded portrait & Duo folded:
           // disable toolbar integration so the magnifying glass stays in the top bar.
           item.searchBarPlacementAllowsToolbarIntegration = false
           item.preferredSearchBarPlacement = .integratedButton
-          clearBottomSearchToolbar(for: controller)
         } else {
           item.searchBarPlacementAllowsToolbarIntegration = true
           item.preferredSearchBarPlacement = .integratedButton
-          clearBottomSearchToolbar(for: controller)
         }
         // UIKit caches toolbar-slot binding on UISearchController across fold/rotation placement
-        // transitions; rebuild the search controller when leaving .integrated toolbar mode.
+        // transitions; rebuild the search controller when leaving or entering .integrated mode.
         if item.searchController === search,
           prevPlacement != item.preferredSearchBarPlacement
             || prevAllowsToolbar != item.searchBarPlacementAllowsToolbarIntegration
@@ -485,6 +519,32 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
       }
       search.searchBar.placeholder = searchPlaceholder
       if item.searchController !== search { item.searchController = search }
+      if #available(iOS 26.0, *), usesBottomSearchToolbar {
+        let searchSlot = item.searchBarPlacementBarButtonItem
+        let desiredItems: [UIBarButtonItem]
+        if filterInBottomToolbar, let filterButton {
+          // Vertical rails keep fixed spaces at full length; only add 8 pt spacing on horizontal bars.
+          desiredItems =
+            ComposeTab.hasVerticalRail()
+            ? [filterButton, searchSlot]
+            : [filterButton, UIBarButtonItem.fixedSpace(8), searchSlot]
+        } else {
+          desiredItems = [searchSlot]
+        }
+        let needsUpdate =
+          !ownsBottomSearchToolbar
+          || appliedBottomFilter != filterInBottomToolbar
+          || controller.toolbarItems?.contains(searchSlot) != true
+          || (filterInBottomToolbar && filterButton.map { controller.toolbarItems?.contains($0) != true } ?? false)
+        if needsUpdate {
+          controller.toolbarItems = desiredItems
+          appliedBottomFilter = filterInBottomToolbar
+        }
+        ownsBottomSearchToolbar = true
+        syncToolbarVisibility(for: controller)
+      } else {
+        clearBottomSearchToolbar(for: controller)
+      }
     } else {
       if item.searchController === searchController {
         item.searchController = nil
@@ -570,26 +630,11 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
       }
     }
 
-    if filters.isEmpty {
+    if filters.isEmpty || filterInBottomToolbar {
       if let filterButton, item.rightBarButtonItems?.contains(filterButton) == true {
         item.rightBarButtonItems = item.rightBarButtonItems?.filter { $0 !== filterButton }
       }
-    } else {
-      let button =
-        filterButton
-        ?? UIBarButtonItem(
-          image: UIImage(systemName: "line.3.horizontal.decrease"),
-          menu: UIMenu(children: [
-            UIDeferredMenuElement.uncached { [weak self] completion in
-              completion(self?.filterMenuElements() ?? [])
-            }
-          ]))
-      #if canImport(UIKit, _version: 9127.0.85)
-      if #available(iOS 27.1, *), columnInfo?.column == .primary {
-        button.axisBehavior = .horizontalOnly
-      }
-      #endif
-      filterButton = button
+    } else if let button = filterButton {
       if item.rightBarButtonItems?.contains(button) != true {
         item.rightBarButtonItems = (item.rightBarButtonItems ?? []) + [button]
       }
@@ -602,11 +647,30 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
       isPresentedModal: isPresentedModal)
   }
 
+  private func syncToolbarVisibility(for controller: UIViewController) {
+    guard let nav = controller.navigationController else { return }
+    let applyTop = { [weak nav] in
+      guard let nav, let top = nav.topViewController else { return }
+      let shouldHide = top.toolbarItems?.isEmpty != false
+      if nav.isToolbarHidden != shouldHide {
+        nav.setToolbarHidden(shouldHide, animated: false)
+      }
+    }
+    if nav.topViewController === controller {
+      applyTop()
+    }
+    if let coordinator = controller.transitionCoordinator {
+      coordinator.animate(alongsideTransition: nil) { _ in applyTop() }
+    }
+  }
+
   private func clearBottomSearchToolbar(for controller: UIViewController) {
-    guard ownsBottomSearchToolbar else { return }
-    ownsBottomSearchToolbar = false
-    controller.toolbarItems = nil
-    controller.navigationController?.setToolbarHidden(true, animated: false)
+    if ownsBottomSearchToolbar {
+      ownsBottomSearchToolbar = false
+      appliedBottomFilter = false
+      controller.toolbarItems = nil
+    }
+    syncToolbarVisibility(for: controller)
   }
 
   /// Places compose per device posture, matching apps/mobile:
@@ -1040,8 +1104,8 @@ private final class StatusTitleView: UIView {
     label.font = UIFont.systemFont(ofSize: 16, weight: .bold)
     label.numberOfLines = 1
     label.lineBreakMode = .byTruncatingTail
-    label.setContentHuggingPriority(.required, for: .horizontal)
-    label.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+    label.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+    label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
     stack.addArrangedSubview(iconView)
     stack.addArrangedSubview(spinner)
@@ -1054,10 +1118,9 @@ private final class StatusTitleView: UIView {
       stack.topAnchor.constraint(greaterThanOrEqualTo: topAnchor),
       stack.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor),
       heightAnchor.constraint(greaterThanOrEqualToConstant: 32),
-      widthAnchor.constraint(lessThanOrEqualToConstant: 240),
     ])
-    setContentHuggingPriority(.required, for: .horizontal)
-    setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+    setContentHuggingPriority(.defaultHigh, for: .horizontal)
+    setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
     let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap))
     addGestureRecognizer(tap)
@@ -1090,7 +1153,7 @@ private final class StatusTitleView: UIView {
 
   override var intrinsicContentSize: CGSize {
     let fitted = stack.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
-    return CGSize(width: min(240, ceil(fitted.width)), height: max(32, ceil(fitted.height)))
+    return CGSize(width: ceil(fitted.width), height: max(32, ceil(fitted.height)))
   }
 
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
