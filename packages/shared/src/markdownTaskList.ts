@@ -6,14 +6,33 @@ import { unified } from "unified";
 import { taskListMarkerOffset } from "./markdownTaskEdits.ts";
 
 const parser = unified().use(remarkParse).use(remarkGfm);
+const htmlLinkStart =
+  /^<a\s+(?:(?:"[^"]*"|'[^']*'|[^"'<>])*?\s)?href\s*=\s*["']?\s*(?:https?|mailto):/i;
 
 /** Hard breaks as U+2028, as iOS draws them; soft breaks stay "\n". */
-function plainText(node: Nodes): string {
+function plainText(node: Nodes, inHtmlAnchor = false): string {
   if (node.type === "text" || node.type === "inlineCode") return node.value;
   if (node.type === "break" || (node.type === "html" && /^<br\b/i.test(node.value))) {
     return "\u2028";
   }
-  return "children" in node ? node.children.map(plainText).join("") : "";
+  if (node.type === "html") {
+    return !inHtmlAnchor && /^<(?:\/?(?:p|div|details)\b|summary\b|\/summary\s*>)/i.test(node.value)
+      ? "\0"
+      : "";
+  }
+  if (!("children" in node)) return "";
+  let anchorEnd = -1;
+  return node.children
+    .map((child, index, siblings) => {
+      if (child.type === "html" && htmlLinkStart.test(child.value)) {
+        anchorEnd = siblings.findIndex(
+          (sibling, position) =>
+            position > index && sibling.type === "html" && /^<\/a[\s/>]/i.test(sibling.value),
+        );
+      }
+      return plainText(child, index < anchorEnd);
+    })
+    .join("");
 }
 
 const lettersAndDigits = (text: string) => text.replace(/[^\p{L}\p{N}]/gu, "");
@@ -21,7 +40,7 @@ const lettersAndDigits = (text: string) => text.replace(/[^\p{L}\p{N}]/gu, "");
 /** iOS sends the first paragraph whole. Android cuts it at a hard break, or any break with hard breaks on. */
 function renderedTexts(item: ListItem): string[] {
   const first = item.children[0];
-  const text = first?.type === "paragraph" ? plainText(first) : "";
+  const text = first?.type === "paragraph" ? plainText(first).split("\0", 1)[0]! : "";
   return [text, text.replace(/\u2028[^]*$/, ""), text.replace(/[\u2028\n][^]*$/, "")].map(
     lettersAndDigits,
   );
