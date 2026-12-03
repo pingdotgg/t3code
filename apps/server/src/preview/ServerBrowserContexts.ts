@@ -173,6 +173,12 @@ export class ServerBrowserContexts {
         "--force-device-scale-factor=2",
         "--disable-blink-features=AutomationControlled",
         ...(userAgent ? [`--user-agent=${userAgent}`] : []),
+        // Installed Chrome on macOS reads its cookie key from the login Keychain, which can put a
+        // password prompt on the operator's screen. Playwright adds these too; naming them here keeps
+        // the guarantee from depending on its defaults.
+        ...(engine === "installed-chrome" && this.options.platform === "darwin"
+          ? ["--use-mock-keychain", "--password-store=basic"]
+          : []),
       ],
       ignoreDefaultArgs: ["--enable-automation"],
       headless: true,
@@ -298,7 +304,9 @@ export class ServerBrowserContexts {
 
   /**
    * Chromium on Linux does not refuse a profile a newer build wrote and may discard stores it cannot
-   * read, so a profile installed Chrome has opened is never handed to the older shell.
+   * read, so a profile installed Chrome has opened is never handed to the older shell. The other way
+   * costs data on macOS: cookies the shell wrote are encrypted with a key installed Chrome does not
+   * accept, so Chrome's first launch on such a profile drops them.
    */
   private async claimProfileEngine(
     directory: string,

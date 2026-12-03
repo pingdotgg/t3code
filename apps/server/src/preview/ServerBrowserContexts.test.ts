@@ -419,6 +419,47 @@ describe("ServerBrowserContexts", () => {
     await pool.close();
   });
 
+  describe("the macOS keychain", () => {
+    const launchedArgs = async (
+      platform: NodeJS.Platform,
+      engine: "installed-chrome" | "shell",
+    ) => {
+      const browser = makeBrowser();
+      launches.launch.mockResolvedValue(browser as unknown as Browser);
+      const pool = new ServerBrowserContexts({
+        ...options(),
+        platform,
+        executable: vi.fn(async () => ({
+          path: "/test/chromium",
+          version: "160.0.8300.5",
+          engine,
+        })),
+      });
+      await pool.contextFor(INCOGNITO_BROWSER_PROFILE_ID);
+      const args = launches.launch.mock.calls[0]?.[0]?.args;
+      await pool.close();
+      return args;
+    };
+
+    it("keeps installed Chrome on macOS off the login Keychain", async () => {
+      expect(await launchedArgs("darwin", "installed-chrome")).toEqual(
+        expect.arrayContaining(["--use-mock-keychain", "--password-store=basic"]),
+      );
+    });
+
+    it("adds nothing for the shell or for Linux", async () => {
+      for (const [platform, engine] of [
+        ["darwin", "shell"],
+        ["linux", "installed-chrome"],
+      ] as const) {
+        const args = await launchedArgs(platform, engine);
+        expect(args).not.toContain("--use-mock-keychain");
+        expect(args).not.toContain("--password-store=basic");
+        launches.launch.mockReset();
+      }
+    });
+  });
+
   it("retries a failed startup on a later request with sandboxing still enabled", async () => {
     const browser = makeBrowser();
     launches.launch
