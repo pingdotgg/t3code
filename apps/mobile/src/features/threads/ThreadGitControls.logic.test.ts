@@ -8,6 +8,17 @@ it("keeps emoji whole at both cuts of a long branch name", () => {
   );
 });
 
+it.each([
+  [
+    "ZWJ sequence at the head cut",
+    "a".repeat(10) + "\u{1f469}\u200d\u{1f4bb}" + "z".repeat(20),
+    "aaaaaaaaaa…zzzzzzzzzzz",
+  ],
+  ["skin tone at the tail cut", "a".repeat(20) + "👍🏽" + "z".repeat(9), "aaaaaaaaaaaa…zzzzzzzzz"],
+])("omits a split emoji: %s", (_description, branch, expected) => {
+  expect(compactMenuBranchLabel(branch)).toBe(expected);
+});
+
 it("keeps flag emoji whole at both cuts of a long branch name", () => {
   expect(compactMenuBranchLabel("feature/ab🇺🇸-12345678901234567890")).toBe(
     "feature/ab…01234567890",
