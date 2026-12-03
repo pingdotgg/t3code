@@ -48,6 +48,10 @@ and docs. Cleanup, refactors and a second fix go in their own pull requests.
   screenshots; add a short video when the change is about motion or timing. Upload them to the pull
   request; don't commit them.
 
+## Licence of what you send
+
+By opening a pull request you agree that your change is offered under the licences in [NOTICE.md](NOTICE.md): the Functional Source License for Avalon Flow's parts, with Questili LLP as licensor.
+
 ## Setup
 
 See the [development runbook](docs/operations/00_development.md#first-checkout), then

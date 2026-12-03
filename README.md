@@ -65,4 +65,4 @@ Report a vulnerability privately as [SECURITY.md](SECURITY.md) describes, not in
 
 ## Licence and credit
 
-Avalon Flow is built on T3 Code, the open-source app for running coding agents, made by T3 Tools, Inc. The source code is MIT licensed; [LICENSE](LICENSE) keeps T3 Code's copyright notice. The licence covers the code only, not T3 Code's name, logos or icons; [TRADEMARK.md](TRADEMARK.md) is T3 Tools' policy for forks, and this fork follows it.
+Avalon Flow is built on T3 Code, the open-source app for running coding agents, made by T3 Tools, Inc. T3 Code's code stays MIT licensed under its own copyright notice in [LICENSE-T3-CODE](LICENSE-T3-CODE). What Avalon Flow adds is source-available under the Functional Source License in [LICENSE](LICENSE): use it, change it and run it for your own company, but don't sell or host it as a competing product; each version becomes MIT after two years. [NOTICE.md](NOTICE.md) says which licence covers what. Neither licence covers T3 Code's name, logos or icons; [TRADEMARK.md](TRADEMARK.md) is T3 Tools' policy for forks, and this fork follows it.
