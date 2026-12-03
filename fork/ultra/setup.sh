@@ -32,11 +32,13 @@ chown -hR root:root "$ZONE_BASE/node-$NODE"; chmod -R go-w,u+rwX,go+rX "$ZONE_BA
 ln -sfnT "node-$NODE" "$ZONE_BASE/node"
 
 umask 022
-sed -e "s#@ZONE@#$INVAPP_ZONE#g" -e "s#@PORT@#$INVAPP_PORT#g" "$HERE/invz-egress.nft" > "$ZONE_ETC/.egress.nft" && mv "$ZONE_ETC/.egress.nft" "$ZONE_ETC/egress.nft"
-# Every nft rule of a zone loads through the guard: none may match root, a system account, nothing or a whole slice.
+# Every nft rule of a zone loads through the guard: none may match root, a system account, nothing or a whole slice. A new
+# rule file is checked before it takes the place of the one the zone's units load (one command a line: set -e).
 install -m 755 "$HERE/nft-load.sh" /usr/local/sbin/invz-nft-load
-/usr/local/sbin/invz-nft-load --validate "$ZONE_ETC/egress.nft"
-nft -c -f "$ZONE_ETC/egress.nft"
+sed -e "s#@ZONE@#$INVAPP_ZONE#g" -e "s#@PORT@#$INVAPP_PORT#g" "$HERE/invz-egress.nft" > "$ZONE_ETC/.egress.nft"
+/usr/local/sbin/invz-nft-load --validate "$ZONE_ETC/.egress.nft"
+nft -c -f "$ZONE_ETC/.egress.nft"
+mv "$ZONE_ETC/.egress.nft" "$ZONE_ETC/egress.nft"
 sed -e "s#@ZONE@#$INVAPP_ZONE#g" "$HERE/invz-egress.service" > "/etc/systemd/system/.invz-$INVAPP_ZONE-egress.service" &&
   mv "/etc/systemd/system/.invz-$INVAPP_ZONE-egress.service" "/etc/systemd/system/invz-$INVAPP_ZONE-egress.service"
 systemctl daemon-reload
