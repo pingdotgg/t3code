@@ -544,7 +544,7 @@ export function FilterSelect<M, V extends string>(
     .class(`flex items-center justify-between gap-2 text-[11px] ${MUTED}`)
     .children(
       h.span.attr("aria-hidden", "true").children(input.label),
-      NativeSelect(h, { ...input, size: "sm" }).class("w-44"),
+      NativeSelect(h, { ...input, size: "sm", width: "w-44" }),
     );
 }
 

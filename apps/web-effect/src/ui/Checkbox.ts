@@ -1,7 +1,7 @@
 import type { Html } from "effect/ui/html";
 import { Checkbox as KitCheckbox } from "effect/ui/kit";
 
-import { withBaseClass } from "./internal.ts";
+import { mergeClasses } from "./internal.ts";
 
 // Mirrors apps/web/src/components/ui/checkbox.tsx.
 
@@ -26,10 +26,10 @@ export const Checkbox = <M>(
     view: (checkbox) =>
       checkbox
         .root(
-          withBaseClass(
-            h.button.attr("data-slot", "checkbox").attr("aria-label", options.label),
-            ROOT,
-          ),
+          h.button
+            .attr("data-slot", "checkbox")
+            .attr("aria-label", options.label)
+            .class(mergeClasses(ROOT)),
         )
         .children(
           checkbox

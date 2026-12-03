@@ -160,7 +160,7 @@ const Busy = (h: H, label: string) =>
     h.div
       .class("flex items-center gap-3 py-2")
       .children(
-        Spinner(h, { size: 20 }).class("text-muted-foreground"),
+        Spinner(h, { size: 20, tone: "muted" }),
         h.span.class("text-sm text-muted-foreground").children(label),
       ),
   );

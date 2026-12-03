@@ -44,6 +44,7 @@ import {
   Button,
   LucideIcon,
   Skeleton,
+  type SkeletonShape,
   Tooltip,
   type LucideIconNode,
 } from "../../ui/index.ts";
@@ -214,10 +215,6 @@ export function labelColor(color: string | null): string | null {
   return /^[0-9a-fA-F]{6}$/.test(hex) ? `#${hex}` : null;
 }
 
-// apps/web's Badge `label` variant, which src/ui's Badge does not have yet.
-const LABEL_TINT =
-  "bg-[color-mix(in_srgb,var(--label)_8%,transparent)] text-[color-mix(in_srgb,var(--label)_30%,var(--color-foreground))] dark:bg-[color-mix(in_srgb,var(--label)_12%,transparent)] dark:text-[color-mix(in_srgb,var(--label)_45%,var(--color-foreground))]";
-
 /** A host label, tinted with the label's own color where the host gives one. */
 export function LabelChip<M>(
   h: Html.H<M>,
@@ -227,18 +224,19 @@ export function LabelChip<M>(
     readonly more?: number;
     /** Hides the overflow count where the next chip shows, as apps/web's row label slots do. */
     readonly moreClass?: string;
-    readonly className?: string;
+    /** Room for a longer name, where the chip has a row to itself. */
+    readonly wide?: boolean;
     readonly size?: "sm" | "default";
   } = {},
 ) {
   const color = labelColor(label.color);
   const more = options.more ?? 0;
-  const chip = Badge(h, { variant: "secondary", size: options.size ?? "sm" })
-    .class(
-      "min-w-0 max-w-40 shrink justify-start",
-      color === null ? "" : LABEL_TINT,
-      options.className ?? "",
-    )
+  const chip = Badge(h, {
+    variant: color === null ? "secondary" : "label",
+    size: options.size ?? "sm",
+    shrink: true,
+  })
+    .class(options.wide === true ? "max-w-48" : "max-w-40")
     .attr("title", label.description ?? undefined)
     .children(
       h.span.class("truncate").children(label.name),
@@ -503,9 +501,8 @@ export function ConflictGlyph<M>(
       key: `conflict:${key}`,
       label,
       render: (trigger) =>
-        trigger(h.span)
+        trigger(h.button.attr("type", "button"))
           .class("inline-flex shrink-0")
-          .attr("role", "img")
           .attr("aria-label", label)
           .children(
             LucideIcon(h, TriangleAlert).attr(
@@ -678,10 +675,11 @@ export function providerPresentation(kind: string): { name: string; icon: Lucide
   };
 }
 
+// A later chip shows from a wider row on; its slot is `contents` then, so the chip stays a row item.
 const LABEL_SLOTS = [
-  { chip: "", more: "@xl/pr-row-meta:hidden" },
-  { chip: "hidden @xl/pr-row-meta:inline-flex", more: "@3xl/pr-row-meta:hidden" },
-  { chip: "hidden @3xl/pr-row-meta:inline-flex", more: "" },
+  { slot: null, more: "@xl/pr-row-meta:hidden" },
+  { slot: "hidden @xl/pr-row-meta:contents", more: "@3xl/pr-row-meta:hidden" },
+  { slot: "hidden @3xl/pr-row-meta:contents", more: "" },
 ] as const;
 
 /** apps/web's PullRequestRowLabels: one label, more as the row widens, the rest as "+N". */
@@ -694,12 +692,14 @@ export function RowLabels<M>(
     LABEL_SLOTS.flatMap((slot, index) => {
       const label = labels[index];
       if (!label) return [];
+      const chip = LabelChip(h, label, {
+        more: labels.length - index - 1,
+        moreClass: slot.more,
+      });
       return [
-        LabelChip(h, label, {
-          more: labels.length - index - 1,
-          moreClass: slot.more,
-          className: slot.chip,
-        }).key(label.name),
+        slot.slot === null
+          ? chip.key(label.name)
+          : h.span.key(label.name).class(slot.slot).children(chip),
       ];
     }),
   );
@@ -717,7 +717,8 @@ export function ListGhost<M>(
     readonly rows?: number;
   },
 ) {
-  const bar = (width: string) => Skeleton(h).class("block h-3 rounded", width);
+  const bar = (size: string, shape: SkeletonShape = "tag") =>
+    Skeleton(h, { shape }).class("block", size);
   return h.div
     .attr("role", "status")
     .attr("aria-label", options.caption ?? options.label)
@@ -735,14 +736,16 @@ export function ListGhost<M>(
             "grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 rounded-md px-3 py-2.5",
           )
           .children(
-            bar("size-4 rounded-full"),
+            bar("size-4", "pill"),
             h.div
               .class("min-w-0 space-y-1.5")
               .children(
                 bar(`h-4 ${GHOST_TITLE_WIDTHS[index % GHOST_TITLE_WIDTHS.length]}`),
                 bar(`h-3.5 ${GHOST_META_WIDTHS[index % GHOST_META_WIDTHS.length]}`),
               ),
-            h.div.class("flex flex-col items-end gap-1.5").children(bar("w-12"), bar("w-16")),
+            h.div
+              .class("flex flex-col items-end gap-1.5")
+              .children(bar("h-3 w-12"), bar("h-3 w-16")),
           ),
       ),
     );

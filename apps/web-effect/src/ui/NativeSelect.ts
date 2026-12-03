@@ -2,7 +2,7 @@ import type { Html } from "effect/ui/html";
 
 import { FIELD_CORE, type FieldWidth, type InputSize } from "./Input.ts";
 
-import { withBaseClass } from "./internal.ts";
+import { mergeClasses } from "./internal.ts";
 
 export interface NativeSelectOption<V extends string = string> {
   readonly value: V;
@@ -37,17 +37,19 @@ export const NativeSelect = <M, V extends string>(
     readonly disabled?: boolean | undefined;
   },
 ) =>
-  withBaseClass(
-    h.select
-      .attr("aria-label", options.label)
-      .attr("data-slot", "select")
-      .disabled(options.disabled ?? false),
-    options.width === undefined || options.width === "full" ? "w-full" : options.width,
-    FIELD_CORE,
-    SIZES[options.size ?? "default"],
-    CHEVRON,
-    "cursor-pointer leading-none",
-  )
+  h.select
+    .attr("aria-label", options.label)
+    .attr("data-slot", "select")
+    .disabled(options.disabled ?? false)
+    .class(
+      mergeClasses(
+        options.width === undefined || options.width === "full" ? "w-full" : options.width,
+        FIELD_CORE,
+        SIZES[options.size ?? "default"],
+        CHEVRON,
+        "cursor-pointer leading-none",
+      ),
+    )
     .value(options.value)
     .on("change", ({ value }) => {
       const picked = options.options.find((option) => option.value === value);

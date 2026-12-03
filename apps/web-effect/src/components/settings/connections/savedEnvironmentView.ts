@@ -312,10 +312,8 @@ const IconSubmenu = <M>(
                 .class("max-w-56 px-2 py-1.5 text-xs text-muted-foreground")
                 .children(m(msg("Connect to this environment to change its icon."))),
           ENVIRONMENT_MACHINE_KINDS.map((kind) =>
-            Menu.Item(h, submenu, { value: kind })
+            Menu.Item(h, submenu, { value: kind, selected: state.machine?.machine === kind })
               .key(kind)
-              .attr("data-checked", state.machine?.machine === kind ? "" : undefined)
-              .class("data-checked:bg-foreground/[0.08]")
               .children(
                 MachineIcon(h, kind, 14),
                 h.span.class("min-w-0 flex-1 truncate").children(m(MACHINE_KIND_LABELS[kind])),
@@ -711,8 +709,9 @@ export const LoadBalancingSection = <M>(
               value: preference.value,
               label: m(preference.label),
             })),
+            width: "w-32",
             onChange: (value) => options.onPick(env.environmentId, Number(value)),
-          }).class("w-32"),
+          }),
         }),
       ),
     ],
@@ -790,9 +789,10 @@ export const PullRequestSharingSection = <M>(
               value: option.value,
               label: m(option.label),
             })),
+            width: "w-32",
             onChange: (value) =>
               options.onPick(env.environmentId, isRoutingPermission(value) ? value : "off"),
-          }).class("w-32"),
+          }),
         }),
       ),
     ],

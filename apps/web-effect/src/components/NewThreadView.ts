@@ -997,6 +997,9 @@ export const NewThreadViewNoDeps = Html.component({
                         Button(h, {
                           variant: "ghost",
                           size: "sm",
+                          align: "start",
+                          gap: "md",
+                          weight: "normal",
                           onPress: NewThreadMessage.SelectedProject({ projectId: row.project.id }),
                         })
                           .key(row.project.id)
@@ -1009,7 +1012,7 @@ export const NewThreadViewNoDeps = Html.component({
                           )
                           .attr("aria-label", row.label)
                           .class(
-                            "w-full justify-start gap-2 font-normal",
+                            "w-full",
                             row.members.some((member) => member.id === project?.id)
                               ? "bg-accent"
                               : "",
@@ -1023,11 +1026,14 @@ export const NewThreadViewNoDeps = Html.component({
                     Button(h, {
                       variant: "ghost",
                       size: "sm",
+                      align: "start",
+                      gap: "md",
+                      weight: "normal",
                       onPress: NewThreadMessage.PressedAddProject(),
                     })
                       .key("add-project")
                       .attr("role", "option")
-                      .class("w-full justify-start gap-2 font-normal")
+                      .class("w-full")
                       .children(
                         LucideIcon(h, FolderPlus, { size: 14 }),
                         h.span.children(m(msg("Add project"))),
@@ -1223,13 +1229,12 @@ export const NewThreadViewNoDeps = Html.component({
                       Button(h, {
                         variant: "ghost",
                         size: "sm",
+                        align: "start",
+                        weight: "normal",
                         onPress: NewThreadMessage.PickedBranch({ branch: ref.name }),
                       })
                         .key(ref.name)
-                        .class(
-                          "w-full justify-start font-normal",
-                          ref.name === branch ? "bg-accent" : "",
-                        )
+                        .class("w-full", ref.name === branch ? "bg-accent" : "")
                         .children(
                           h.span.class("truncate").children(ref.name),
                           ref.current

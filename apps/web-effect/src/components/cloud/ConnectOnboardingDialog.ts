@@ -455,43 +455,40 @@ const ConnectOnboardingWizard = Html.component({
                         }),
                       ),
                 ),
-              Dialog.Footer(h, { variant: "bare" })
-                .class("sm:justify-between")
-                .children(
-                  h.label
-                    .class(
-                      "flex cursor-pointer items-center gap-2 self-start text-xs text-muted-foreground sm:self-center",
-                    )
-                    .children(
-                      Checkbox(h, {
-                        key: "dont-show-again",
-                        checked: open.dontShowAgain,
-                        onCheckedChange: (checked) =>
-                          WizardMessage.ToggledDontShowAgain({ checked }),
-                      }),
-                      m(msg("Don't show this again")),
-                    ),
-                  h.div.class("flex flex-col-reverse gap-2 sm:flex-row").children(
-                    open.step === "publish"
-                      ? [
-                          Button(h, {
-                            variant: "ghost",
-                            disabled: open.applying,
-                            onPress: WizardMessage.PressedNotNow(),
-                          }).children(m(msg("Not now"))),
-                          Button(h, {
-                            disabled: publishDisabled,
-                            onPress: WizardMessage.PressedContinue(),
-                          }).children(open.applying ? m(msg("Enabling…")) : m(msg("Continue"))),
-                        ]
-                      : [
-                          Button(h, {
-                            disabled: open.applying,
-                            onPress: WizardMessage.PressedDone(),
-                          }).children(m(msg("Done"))),
-                        ],
+              Dialog.Footer(h, { variant: "bare", justify: "between" }).children(
+                h.label
+                  .class(
+                    "flex cursor-pointer items-center gap-2 self-start text-xs text-muted-foreground sm:self-center",
+                  )
+                  .children(
+                    Checkbox(h, {
+                      key: "dont-show-again",
+                      checked: open.dontShowAgain,
+                      onCheckedChange: (checked) => WizardMessage.ToggledDontShowAgain({ checked }),
+                    }),
+                    m(msg("Don't show this again")),
                   ),
+                h.div.class("flex flex-col-reverse gap-2 sm:flex-row").children(
+                  open.step === "publish"
+                    ? [
+                        Button(h, {
+                          variant: "ghost",
+                          disabled: open.applying,
+                          onPress: WizardMessage.PressedNotNow(),
+                        }).children(m(msg("Not now"))),
+                        Button(h, {
+                          disabled: publishDisabled,
+                          onPress: WizardMessage.PressedContinue(),
+                        }).children(open.applying ? m(msg("Enabling…")) : m(msg("Continue"))),
+                      ]
+                    : [
+                        Button(h, {
+                          disabled: open.applying,
+                          onPress: WizardMessage.PressedDone(),
+                        }).children(m(msg("Done"))),
+                      ],
                 ),
+              ),
             ],
           }),
       });

@@ -15,7 +15,13 @@ import {
 } from "lucide";
 
 import { formatRelativeTimeLabel } from "../../lib/time.ts";
-import { Button, LucideIcon, SegmentedControl, Skeleton } from "../../ui/index.ts";
+import {
+  Button,
+  LucideIcon,
+  SegmentedControl,
+  Skeleton,
+  type SkeletonShape,
+} from "../../ui/index.ts";
 import {
   ActorLabel,
   ChecksStateGlyph,
@@ -25,8 +31,8 @@ import {
   pullRequestStateKey,
 } from "./presentation.ts";
 
-const bar = <M>(h: Html.H<M>, className: string) =>
-  Skeleton(h).class("block h-3 rounded", className);
+const bar = <M>(h: Html.H<M>, size: string, shape: SkeletonShape = "tag") =>
+  Skeleton(h, { shape }).class("block", size);
 
 const STATE_TONE = {
   open: "text-emerald-600 dark:text-emerald-300/90",
@@ -81,7 +87,7 @@ export function PullRequestDetailGhost<M>(
             .children(
               seed === null
                 ? [
-                    bar(h, "w-24"),
+                    bar(h, "h-3 w-24"),
                     h.span
                       .class("shrink-0 text-xs text-muted-foreground")
                       .children(`#${options.number}`),
@@ -97,7 +103,7 @@ export function PullRequestDetailGhost<M>(
                   ],
             ),
           h.div.class("mr-4 flex h-7 shrink-0 items-center justify-end gap-1").children(
-            options.actions ?? bar(h, "h-6 w-16 rounded-md"),
+            options.actions ?? bar(h, "h-6 w-16", "control"),
             Button(h, { variant: "ghost", size: "icon-xs", disabled: true })
               .attr(
                 "aria-label",
@@ -124,7 +130,7 @@ export function PullRequestDetailGhost<M>(
                   seed === null
                     ? h.span
                         .class("flex items-center gap-1.5")
-                        .children(bar(h, "size-4 rounded-full"), bar(h, "h-3 w-14"))
+                        .children(bar(h, "size-4", "pill"), bar(h, "h-3 w-14"))
                     : ActorLabel(h, seed.author, { emphasis: true }),
                   h.span
                     .attr("aria-hidden", "true")
@@ -204,7 +210,7 @@ export function PullRequestDetailGhost<M>(
                 )
                 .children(
                   checks === null
-                    ? [bar(h, "my-px size-3.5 rounded-full"), bar(h, "w-28")]
+                    ? [bar(h, "my-px size-3.5", "pill"), bar(h, "h-3 w-28")]
                     : ChecksStateGlyph(h, checks, m),
                 ),
             ),
@@ -237,7 +243,7 @@ export function PullRequestDetailGhost<M>(
                     : seed.labels.map((label) =>
                         LabelChip(h, label, {
                           size: "default",
-                          className: "max-w-48",
+                          wide: true,
                         }).key(label.name),
                       ),
                 Button(h, { variant: "ghost", size: "icon-xs", disabled: true })

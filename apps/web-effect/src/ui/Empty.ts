@@ -1,17 +1,17 @@
 import type { View } from "effect/ui";
 import type { Html } from "effect/ui/html";
 
-import { withBaseClass } from "./internal.ts";
-
 // apps/web/src/components/ui/empty.tsx: header (stacked icon tile, title, description), then
 // the actions. `compact` is for panels and lists, `hero` for whole pages.
 
-export type EmptySize = "compact" | "default" | "hero";
+export type EmptySize = "compact" | "default" | "list" | "hero";
 
 const SIZES: Record<EmptySize, string> = {
   compact:
     "min-h-64 gap-4 p-6 md:p-10 [&_[data-slot=empty-media]]:mb-0 [&_[data-slot=empty-title]]:text-[1.0625rem] [&_[data-slot=empty-title]]:leading-6 [&_[data-slot=empty-description]]:text-[0.8125rem] [&_[data-slot=empty-description]]:leading-[1.125rem]",
   default: "gap-6 p-6 md:p-12",
+  // apps/web's empty saved-environments list: the tile beside the header, where gap-6 adds to its margin.
+  list: "min-h-52 gap-6 p-6 md:p-12 [&_[data-slot=empty-media]]:mb-12",
   hero: "gap-6 p-6 md:p-12 [&_[data-slot=empty-title]]:text-2xl sm:[&_[data-slot=empty-title]]:text-3xl",
 };
 
@@ -54,42 +54,44 @@ export const Empty = <M, C extends View.Children<M> = []>(
     readonly children?: C;
   },
 ) =>
-  withBaseClass(
-    h.div.attr("data-slot", "empty"),
-    "flex min-w-0 flex-1 flex-col items-center justify-center text-balance text-center",
-    SIZES[options.size ?? "default"],
-  ).children(
-    h.div
-      .attr("data-slot", "empty-header")
-      .class("flex max-w-sm flex-col items-center text-center")
-      .children(
-        options.icon === undefined ? null : EmptyMedia(h, options.icon),
-        options.media === undefined
-          ? null
-          : h.div
-              .attr("data-slot", "empty-media")
-              .attr("data-variant", "default")
-              .class(
-                "relative mb-6 flex shrink-0 items-center justify-center bg-transparent [&_svg]:pointer-events-none [&_svg]:shrink-0",
-              )
-              .children(options.media),
-        h.h2
-          .attr("data-slot", "empty-title")
-          .class("text-xl font-semibold")
-          .children(options.title),
-        options.description === undefined
-          ? null
-          : h.div
-              .attr("data-slot", "empty-description")
-              .class(
-                "text-sm text-muted-foreground [&>a:hover]:text-primary [&>a]:underline [&>a]:underline-offset-4 [[data-slot=empty-title]+&]:mt-1",
-              )
-              .children(options.description),
-      ),
-    options.children === undefined
-      ? null
-      : h.div
-          .attr("data-slot", "empty-content")
-          .class("flex w-full min-w-0 max-w-sm flex-col items-center gap-4 text-balance text-sm")
-          .children(options.children),
-  );
+  h.div
+    .attr("data-slot", "empty")
+    .class(
+      "flex min-w-0 flex-1 flex-col items-center justify-center text-balance text-center",
+      SIZES[options.size ?? "default"],
+    )
+    .children(
+      h.div
+        .attr("data-slot", "empty-header")
+        .class("flex max-w-sm flex-col items-center text-center")
+        .children(
+          options.icon === undefined ? null : EmptyMedia(h, options.icon),
+          options.media === undefined
+            ? null
+            : h.div
+                .attr("data-slot", "empty-media")
+                .attr("data-variant", "default")
+                .class(
+                  "relative mb-6 flex shrink-0 items-center justify-center bg-transparent [&_svg]:pointer-events-none [&_svg]:shrink-0",
+                )
+                .children(options.media),
+          h.h2
+            .attr("data-slot", "empty-title")
+            .class("text-xl font-semibold")
+            .children(options.title),
+          options.description === undefined
+            ? null
+            : h.div
+                .attr("data-slot", "empty-description")
+                .class(
+                  "text-sm text-muted-foreground [&>a:hover]:text-primary [&>a]:underline [&>a]:underline-offset-4 [[data-slot=empty-title]+&]:mt-1",
+                )
+                .children(options.description),
+        ),
+      options.children === undefined
+        ? null
+        : h.div
+            .attr("data-slot", "empty-content")
+            .class("flex w-full min-w-0 max-w-sm flex-col items-center gap-4 text-balance text-sm")
+            .children(options.children),
+    );

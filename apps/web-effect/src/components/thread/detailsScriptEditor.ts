@@ -321,9 +321,12 @@ function form(h: H, m: M, draft: ScriptDraft, iconPickerOpen: boolean, error: st
     }),
     view: (popover) =>
       h.div.class("contents").children(
-        Button(h, { variant: "outline", element: popover.trigger({ element: h.button }) })
+        Button(h, {
+          variant: "outline",
+          size: "icon-picker",
+          element: popover.trigger({ element: h.button }),
+        })
           .attr("aria-label", m(msg("Choose icon")))
-          .class("size-9 shrink-0")
           .children(ScriptIcon(h, draft.icon, 18)),
         Popover.Content(h, popover, {
           children: [

@@ -981,7 +981,8 @@ export const IssuesView = Html.component({
                               value: search.q ?? "",
                               onUpdate: (query) => IssuesMessage.UpdatedQuery({ query }),
                               inputRef: IssueSearchInput,
-                            }).class("h-9.5 sm:h-8.5"),
+                              height: "toolbar",
+                            }),
                           ),
                         ChoiceMenu(h, {
                           key: "issue-sort",

@@ -1692,12 +1692,9 @@ const ThreadViewBase = Html.component({
                 .attr("data-thread-find-bar", "")
                 .class("absolute top-[64px] right-3 z-40 w-[min(280px,calc(100%-1.5rem))]")
                 .children(
-                  InputGroup.Root(h, { size: "lg" })
+                  InputGroup.Root(h, { size: "lg", variant: "find" })
                     .attr("role", "search")
                     .attr("aria-label", m(msg("Find in thread")))
-                    .class(
-                      "dropdown-glass h-9 rounded-2xl has-[input:focus-visible,textarea:focus-visible]:border-[color-mix(in_srgb,var(--contrast-foreground)_18%,transparent)] has-[input:focus-visible,textarea:focus-visible]:ring-0 dark:bg-[color-mix(in_srgb,var(--t3-surface-overlay)_18%,color-mix(in_srgb,var(--t3-surface-overlay)_var(--glass-opacity),transparent))] sm:h-9",
-                    )
                     .children(
                       h.input
                         .attr("type", "search")
@@ -1853,7 +1850,7 @@ const ThreadViewBase = Html.component({
                                 .attr("aria-label", m(msg("Loading the thread…")))
                                 .class("flex min-h-[45vh] flex-col justify-end gap-4")
                                 .children(
-                                  Skeleton(h).class("ml-auto h-10 w-2/5 rounded-2xl"),
+                                  Skeleton(h, { shape: "bubble" }).class("ml-auto h-10 w-2/5"),
                                   Skeleton(h).class("h-4 w-3/4"),
                                   Skeleton(h).class("h-4 w-1/2"),
                                 )
@@ -3123,12 +3120,12 @@ function renderCustomSnooze(h: H, m: M, custom: NonNullable<ThreadViewModel["cus
                 Input(h, {
                   value: custom.amount,
                   size: "sm",
+                  width: "w-20",
                   onUpdate: (value) => ThreadViewMessage.UpdatedCustomSnoozeAmount({ value }),
                 })
                   .attr("type", "number")
                   .attr("min", "1")
-                  .attr("aria-label", m(msg("Snooze amount")))
-                  .class("w-20"),
+                  .attr("aria-label", m(msg("Snooze amount"))),
                 NativeSelect(h, {
                   label: m(msg("Snooze unit")),
                   value: custom.unit,

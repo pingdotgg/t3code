@@ -629,9 +629,8 @@ const WorkflowsViewBase = Html.component({
               model.file === null ? null : Breadcrumb.Separator(h).key("file-separator"),
               model.file === null
                 ? null
-                : Breadcrumb.Item(h, { current: true })
+                : Breadcrumb.Item(h, { current: true, fill: true })
                     .key("file")
-                    .class("min-w-10 flex-1")
                     .children(
                       h.h1
                         .class("min-w-0")
@@ -766,9 +765,11 @@ const WorkflowsViewBase = Html.component({
         Button(h, {
           variant: "link",
           size: "micro",
+          padding: "text",
+          textSize: "sm",
           onPress: WorkflowsMessage.SelectedRun({ runId: null }),
         })
-          .class("h-auto px-0 text-sm text-foreground")
+          .class("text-foreground")
           .children(m(msg("Back to the runs"))),
       ],
     });

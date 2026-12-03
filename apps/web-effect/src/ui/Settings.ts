@@ -8,8 +8,6 @@ import { Icons } from "../components/Icons.ts";
 import { Button } from "./Button.ts";
 import { Skeleton } from "./Skeleton.ts";
 
-import { withBaseClass } from "./internal.ts";
-
 // The settings layout from apps/web/src/components/settings/settingsLayout.tsx: a page column of
 // titled sections, each a card of rows with the title and description on the left and the control
 // on the right.
@@ -22,16 +20,42 @@ const PAGE_WIDTHS: Record<SettingsPageWidth, string> = {
   expanded: "max-w-6xl",
 };
 
+/** The space between a page's sections. */
+export type SettingsPageGap = "default" | "tight" | "loose";
+
+const PAGE_GAPS: Record<SettingsPageGap, string> = {
+  default: "gap-8",
+  tight: "gap-6",
+  loose: "gap-10",
+};
+
+/** The space under a page's last section; `default` leaves room to scroll past it. */
+export type SettingsPageEnd = "default" | "none" | "xs" | "sm";
+
+const PAGE_ENDS: Record<SettingsPageEnd, string> = {
+  default: "pb-12",
+  none: "pb-0",
+  xs: "pb-2",
+  sm: "pb-4",
+};
+
 /** The page column every settings section renders into (apps/web's SettingsPageContainer). */
 export const Page = <M>(
   h: Html.H<M>,
-  options: { readonly width?: SettingsPageWidth | undefined } = {},
+  options: {
+    readonly width?: SettingsPageWidth | undefined;
+    readonly gap?: SettingsPageGap | undefined;
+    readonly end?: SettingsPageEnd | undefined;
+  } = {},
 ) =>
-  withBaseClass(
-    h.div.attr("data-slot", "settings-page"),
-    "mx-auto flex w-full flex-col gap-8 px-5 pt-6 pb-12 sm:px-6",
-    PAGE_WIDTHS[options.width ?? "readable"],
-  );
+  h.div
+    .attr("data-slot", "settings-page")
+    .class(
+      "mx-auto flex w-full flex-col px-5 pt-6 sm:px-6",
+      PAGE_GAPS[options.gap ?? "default"],
+      PAGE_ENDS[options.end ?? "default"],
+      PAGE_WIDTHS[options.width ?? "readable"],
+    );
 
 export const Section = <M, C extends View.Children<M>>(
   h: Html.H<M>,
@@ -49,41 +73,44 @@ export const Section = <M, C extends View.Children<M>>(
     readonly children: C;
   },
 ) =>
-  withBaseClass(
-    h.section
-      .attr("id", options.id)
-      .attr("aria-label", options.title)
-      .attr("data-slot", "settings-section"),
-    options.hideTitle ? "" : "space-y-2.5",
-  ).children(
-    options.hideTitle
-      ? h.h2.class("sr-only").children(options.title)
-      : h.div
-          .class("flex min-h-7 flex-wrap items-start justify-between gap-x-4 gap-y-1 px-3 sm:px-4")
-          .children(
-            h.div
-              .class("flex min-w-0 items-center gap-1")
-              .children(
-                h.h2
-                  .class("flex min-h-7 items-center gap-2 text-base font-semibold text-foreground")
-                  .children(options.icon ?? null, options.title),
-                options.titleAction ?? null,
-              ),
-            options.headerAction === undefined || options.headerAction === null
-              ? null
-              : h.div
-                  .class("flex min-h-7 min-w-7 items-center justify-end gap-2")
-                  .children(options.headerAction),
-          ),
-    h.div
-      .attr("data-slot", "settings-group")
-      .class(
-        options.plain
-          ? "space-y-1"
-          : "relative overflow-visible rounded-xl border border-border/60 bg-card/40 text-foreground shadow-xs/5 *:not-first:border-t *:not-first:border-border/50 [&>[data-slot=settings-row]]:rounded-none",
-      )
-      .children(options.children),
-  );
+  h.section
+    .attr("id", options.id)
+    .attr("aria-label", options.title)
+    .attr("data-slot", "settings-section")
+    .class(options.hideTitle ? "" : "space-y-2.5")
+    .children(
+      options.hideTitle
+        ? h.h2.class("sr-only").children(options.title)
+        : h.div
+            .class(
+              "flex min-h-7 flex-wrap items-start justify-between gap-x-4 gap-y-1 px-3 sm:px-4",
+            )
+            .children(
+              h.div
+                .class("flex min-w-0 items-center gap-1")
+                .children(
+                  h.h2
+                    .class(
+                      "flex min-h-7 items-center gap-2 text-base font-semibold text-foreground",
+                    )
+                    .children(options.icon ?? null, options.title),
+                  options.titleAction ?? null,
+                ),
+              options.headerAction === undefined || options.headerAction === null
+                ? null
+                : h.div
+                    .class("flex min-h-7 min-w-7 items-center justify-end gap-2")
+                    .children(options.headerAction),
+            ),
+      h.div
+        .attr("data-slot", "settings-group")
+        .class(
+          options.plain
+            ? "space-y-1"
+            : "relative overflow-visible rounded-xl border border-border/60 bg-card/40 text-foreground shadow-xs/5 *:not-first:border-t *:not-first:border-border/50 [&>[data-slot=settings-row]]:rounded-none",
+        )
+        .children(options.children),
+    );
 
 /** The small undo button shown next to a setting that differs from its default. */
 export const ResetButton = <M>(
@@ -115,6 +142,9 @@ export const Row = <M, C extends View.Children<M> = []>(
     /** Content under the row, such as an expanded editor. */
     readonly children?: C;
     readonly disabled?: boolean | undefined;
+    /** `compact` is the tighter row of a list inside a section, such as a project's folders. */
+    readonly density?: "default" | "compact" | undefined;
+    readonly tone?: "default" | "warning" | undefined;
   },
 ) => {
   const present = (input: View.Input<M> | undefined) => input !== undefined && input !== null;
@@ -122,50 +152,52 @@ export const Row = <M, C extends View.Children<M> = []>(
   const hasChildren =
     options.children?.some((child) => child !== null && child !== undefined && child !== false) ??
     false;
-  return withBaseClass(
-    h.div
-      .attr("id", options.id)
-      .attr("data-slot", "settings-row")
-      .attr("aria-disabled", options.disabled ? "true" : undefined),
-    "group/settings-row @container/settings-row rounded-xl px-3 sm:px-4 aria-disabled:opacity-64 aria-disabled:[&_*]:text-muted-foreground",
-    hasChildren ? "pt-3 pb-1" : "py-3",
-  ).children(
-    h.div
-      .class(
-        "flex flex-col gap-3 @min-[32rem]/settings-row:grid @min-[32rem]/settings-row:grid-cols-[minmax(0,1fr)_auto] @min-[32rem]/settings-row:items-center @min-[32rem]/settings-row:gap-8",
-      )
-      .children(
-        h.div
-          .class("min-w-0 flex-1 space-y-1")
-          .children(
-            h.div
-              .class("flex min-h-5 items-center gap-1.5")
-              .children(
-                h.h3.class("text-sm font-medium text-foreground").children(options.title),
-                present(options.badge) ? options.badge : null,
-                h.span
-                  .class("inline-flex size-5 shrink-0 items-center justify-center")
-                  .children(present(options.reset) ? options.reset : null),
-              ),
-            present(options.description)
-              ? h.p
-                  .class("max-w-2xl text-pretty text-xs leading-normal text-muted-foreground")
-                  .children(options.description)
-              : null,
-            present(options.status)
-              ? h.div.class("pt-0.5 text-xs text-muted-foreground").children(options.status)
-              : null,
-          ),
-        present(options.control)
-          ? h.div
-              .class(
-                "flex w-full min-w-0 shrink-0 items-center gap-2 @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:justify-end @min-[32rem]/settings-row:[&_[data-slot=select-trigger]]:min-w-40",
-              )
-              .children(options.control)
-          : null,
-      ),
-    hasChildren ? options.children : null,
-  );
+  return h.div
+    .attr("id", options.id)
+    .attr("data-slot", "settings-row")
+    .attr("aria-disabled", options.disabled ? "true" : undefined)
+    .class(
+      "group/settings-row @container/settings-row rounded-xl px-3 sm:px-4 aria-disabled:opacity-64 aria-disabled:[&_*]:text-muted-foreground",
+      options.density === "compact" ? "py-2" : hasChildren ? "pt-3 pb-1" : "py-3",
+      options.tone === "warning" ? "text-warning" : "",
+    )
+    .children(
+      h.div
+        .class(
+          "flex flex-col gap-3 @min-[32rem]/settings-row:grid @min-[32rem]/settings-row:grid-cols-[minmax(0,1fr)_auto] @min-[32rem]/settings-row:items-center @min-[32rem]/settings-row:gap-8",
+        )
+        .children(
+          h.div
+            .class("min-w-0 flex-1 space-y-1")
+            .children(
+              h.div
+                .class("flex min-h-5 items-center gap-1.5")
+                .children(
+                  h.h3.class("text-sm font-medium text-foreground").children(options.title),
+                  present(options.badge) ? options.badge : null,
+                  h.span
+                    .class("inline-flex size-5 shrink-0 items-center justify-center")
+                    .children(present(options.reset) ? options.reset : null),
+                ),
+              present(options.description)
+                ? h.p
+                    .class("max-w-2xl text-pretty text-xs leading-normal text-muted-foreground")
+                    .children(options.description)
+                : null,
+              present(options.status)
+                ? h.div.class("pt-0.5 text-xs text-muted-foreground").children(options.status)
+                : null,
+            ),
+          present(options.control)
+            ? h.div
+                .class(
+                  "flex w-full min-w-0 shrink-0 items-center gap-2 @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:justify-end @min-[32rem]/settings-row:[&_[data-slot=select-trigger]]:min-w-40",
+                )
+                .children(options.control)
+            : null,
+        ),
+      hasChildren ? options.children : null,
+    );
 };
 
 const SKELETON_CONTROLS = {
@@ -223,11 +255,20 @@ export const SkeletonRows = <M>(
     );
 
 /** A muted line inside a section card, such as "No projects yet". */
-export const Note = <M>(h: Html.H<M>) =>
-  withBaseClass(
-    h.p.attr("data-slot", "settings-note"),
-    "px-3 py-3 text-sm text-muted-foreground sm:px-4",
-  );
+export const Note = <M>(
+  h: Html.H<M>,
+  options: {
+    readonly size?: "sm" | "xs" | undefined;
+    readonly tone?: "muted" | "warning" | undefined;
+  } = {},
+) =>
+  h.p
+    .attr("data-slot", "settings-note")
+    .class(
+      "px-3 py-3 sm:px-4",
+      options.size === "xs" ? "text-xs" : "text-sm",
+      options.tone === "warning" ? "text-warning" : "text-muted-foreground",
+    );
 
 /**
  * The "Advanced" fold at the bottom of a section, on ui-kit's `Collapsible`. Two folds under one

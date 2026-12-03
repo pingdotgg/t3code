@@ -368,6 +368,7 @@ const ModelListPopup = (
                       Input(h, {
                         value: model.query,
                         size: "sm",
+                        appearance: "bare",
                         onUpdate: (query) => Message.UpdatedQuery({ query }),
                       })
                         .attr("type", "text")
@@ -376,9 +377,6 @@ const ModelListPopup = (
                         .attr("placeholder", m(msg("Search models...")))
                         .attr("aria-label", m(msg("Search models")))
                         .attr("autofocus", "")
-                        .class(
-                          "h-6.5 rounded-none border-0 bg-transparent! ps-5 shadow-none focus-visible:ring-0",
-                        )
                         .on(
                           "keydown",
                           ({ key }) =>
@@ -760,15 +758,13 @@ export const DataModelPicker = Html.component({
                                       h.span.class("flex min-w-0 items-center gap-1").children(
                                         h.span.class("min-w-0 truncate").children(option.label),
                                         option.isDefault
-                                          ? Badge(h, { size: "sm" })
-                                              .class("min-w-0")
-                                              .children(
-                                                m(
-                                                  msg({
-                                                    context: "the default option in a list",
-                                                  })`Default`,
-                                                ),
-                                              )
+                                          ? Badge(h, { size: "sm" }).children(
+                                              m(
+                                                msg({
+                                                  context: "the default option in a list",
+                                                })`Default`,
+                                              ),
+                                            )
                                           : null,
                                       ),
                                       option.description

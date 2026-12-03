@@ -387,12 +387,12 @@ export const DesktopUpdateSettingsRows = Html.component({
       const releaseUrl =
         state !== null && action !== "none" ? releaseUrlOf(downloadedVersionOf(state)) : null;
       const tooltip = state === null ? null : updateTooltip(state, m);
-      const button = Button(h, {
+      const update = {
         size: "sm",
         variant: "outline",
         disabled,
         onPress: DesktopUpdateSettingsRowsMessage.PressedUpdateButton(),
-      }).children(buttonLabel);
+      } as const;
 
       return h.div.class("contents").children(
         Settings.Row(h, {
@@ -428,12 +428,16 @@ export const DesktopUpdateSettingsRows = Html.component({
                   }),
                 }).children(m(msg("Release notes"))),
             tooltip === null
-              ? button
+              ? Button(h, update).children(buttonLabel)
               : Tooltip.Trigger(h, {
                   key: "update-button",
                   label: tooltip,
-                  // A disabled button gets no pointer events; the span keeps the tooltip.
-                  render: (trigger) => trigger(h.span.class("inline-flex")).children(button),
+                  render: (trigger) =>
+                    Button(h, {
+                      ...update,
+                      focusableWhenDisabled: true,
+                      element: trigger(h.button),
+                    }).children(buttonLabel),
                 }),
           ),
         }),

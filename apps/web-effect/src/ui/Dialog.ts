@@ -10,7 +10,7 @@ import {
 
 import { Icons } from "../components/Icons.ts";
 import { Button } from "./Button.ts";
-import { POPUP_TYPE_RESET, withBaseClass } from "./internal.ts";
+import { POPUP_TYPE_RESET, mergeClasses } from "./internal.ts";
 
 // apps/web's dialog.tsx look over ui-kit's `Dialog` / `AlertDialog`, which own the open-state
 // wiring, focus trap, dismissal and ARIA. In the kit `view`: `Dialog.Content(h, dialog, { children })`.
@@ -75,18 +75,23 @@ export const Content = <M, C extends View.Children<M>>(
   const close =
     options.showClose === false || dialog.close === undefined
       ? null
-      : Button(h, { variant: "ghost", size: "icon", element: dialog.close(h.button) })
+      : Button(h, {
+          variant: "ghost",
+          size: "icon",
+          position: "absolute",
+          element: dialog.close(h.button),
+        })
           .attr(
             "aria-label",
             (options.resolve ?? mFallback)(msg({ context: "button, closes the dialog" })`Close`),
           )
-          .class("absolute end-2 top-2")
+          .class("end-2 top-2")
           .children(Icons.x(h, 16));
   return h.div.class("contents").children(
     dialog.portal(h.div)?.children(
       // The kit draws no backdrop for a nested dialog; apps/web force-renders one so the
       // dialog underneath dims too. `role="presentation"` keeps presses on it dismissing.
-      dialog.backdrop(withBaseClass(h.div.attr("data-slot", "dialog-backdrop"), BACKDROP)) ??
+      dialog.backdrop(h.div.attr("data-slot", "dialog-backdrop").class(mergeClasses(BACKDROP))) ??
         h.div
           .attr("data-slot", "dialog-backdrop")
           .attr("role", "presentation")
@@ -94,22 +99,22 @@ export const Content = <M, C extends View.Children<M>>(
           .class(BACKDROP),
       dialog
         .viewport(
-          withBaseClass(
-            h.div.attr("data-slot", "dialog-viewport"),
-            options.position === "top"
-              ? "pointer-events-none fixed inset-0 z-50 flex flex-col items-center px-4 pt-[max(--spacing(4),4vh)] pb-[max(--spacing(4),4vh)] sm:pt-[10vh] sm:pb-[10vh] [&>[data-slot=dialog-popup]]:pointer-events-auto [&>[data-slot=dialog-popup]]:max-h-105 [&>[data-slot=dialog-popup]]:max-sm:rounded-2xl [&>[data-slot=dialog-popup]]:max-sm:border"
-              : "fixed inset-0 z-50 grid grid-rows-[1fr_auto_1fr] justify-items-center p-4 max-sm:grid-rows-[1fr_auto] max-sm:p-0 max-sm:pt-12",
-          ),
+          h.div
+            .attr("data-slot", "dialog-viewport")
+            .class(
+              mergeClasses(
+                options.position === "top"
+                  ? "pointer-events-none fixed inset-0 z-50 flex flex-col items-center px-4 pt-[max(--spacing(4),4vh)] pb-[max(--spacing(4),4vh)] sm:pt-[10vh] sm:pb-[10vh] [&>[data-slot=dialog-popup]]:pointer-events-auto [&>[data-slot=dialog-popup]]:max-h-105 [&>[data-slot=dialog-popup]]:max-sm:rounded-2xl [&>[data-slot=dialog-popup]]:max-sm:border"
+                  : "fixed inset-0 z-50 grid grid-rows-[1fr_auto_1fr] justify-items-center p-4 max-sm:grid-rows-[1fr_auto] max-sm:p-0 max-sm:pt-12",
+              ),
+            ),
         )
         .children(
           dialog
             .popup(
-              withBaseClass(
-                h.div.attr("data-slot", "dialog-popup"),
-                POPUP_TYPE_RESET,
-                POPUP,
-                SIZES[options.size ?? "default"],
-              ),
+              h.div
+                .attr("data-slot", "dialog-popup")
+                .class(mergeClasses(POPUP_TYPE_RESET, POPUP, SIZES[options.size ?? "default"])),
             )
             .children(options.children, close),
         ),
@@ -129,38 +134,53 @@ export const AlertContent = <M, C extends View.Children<M>>(
 ) => Content(h, dialog, { ...options, showClose: false });
 
 export const Header = <M>(h: Html.H<M>) =>
-  withBaseClass(
-    h.div.attr("data-slot", "dialog-header"),
-    "flex flex-col gap-2 p-6 in-[[data-slot=dialog-popup]:has([data-slot=dialog-panel])]:pb-3 max-sm:pb-4",
-  );
+  h.div
+    .attr("data-slot", "dialog-header")
+    .class(
+      mergeClasses(
+        "flex flex-col gap-2 p-6 in-[[data-slot=dialog-popup]:has([data-slot=dialog-panel])]:pb-3 max-sm:pb-4",
+      ),
+    );
 
 export const Title = <M>(h: Html.H<M>, dialog: Pick<DialogParts, "title">) =>
   dialog.title(
-    withBaseClass(
-      h.h2.attr("data-slot", "dialog-title"),
-      "text-xl font-semibold leading-snug [overflow-wrap:anywhere]",
-    ),
+    h.h2
+      .attr("data-slot", "dialog-title")
+      .class(mergeClasses("text-xl font-semibold leading-snug [overflow-wrap:anywhere]")),
   );
 
 export const Description = <M>(h: Html.H<M>, dialog: Pick<DialogParts, "description">) =>
   dialog.description(
-    withBaseClass(h.p.attr("data-slot", "dialog-description"), "text-sm text-muted-foreground"),
+    h.p
+      .attr("data-slot", "dialog-description")
+      .class(mergeClasses("text-sm text-muted-foreground")),
   );
 
 /** The scrolling body between header and footer. */
 export const Panel = <M>(h: Html.H<M>) =>
-  withBaseClass(
-    h.div.attr("data-slot", "dialog-panel"),
-    "min-h-0 flex-1 space-y-4 overflow-y-auto p-6 in-[[data-slot=dialog-popup]:has([data-slot=dialog-header])]:pt-1 in-[[data-slot=dialog-popup]:has([data-slot=dialog-footer]:not(.border-t))]:pb-1",
-  );
+  h.div
+    .attr("data-slot", "dialog-panel")
+    .class(
+      mergeClasses(
+        "min-h-0 flex-1 space-y-4 overflow-y-auto p-6 in-[[data-slot=dialog-popup]:has([data-slot=dialog-header])]:pt-1 in-[[data-slot=dialog-popup]:has([data-slot=dialog-footer]:not(.border-t))]:pb-1",
+      ),
+    );
 
 /** `default` is apps/web's tinted, bordered action bar; `bare` drops the tint and border. */
 export const Footer = <M>(
   h: Html.H<M>,
-  options: { readonly variant?: "default" | "bare" | undefined } = {},
+  options: {
+    readonly variant?: "default" | "bare" | undefined;
+    /** `between` pushes the first action group to the start on wide screens. */
+    readonly justify?: "end" | "between" | undefined;
+  } = {},
 ) =>
-  withBaseClass(
-    h.div.attr("data-slot", "dialog-footer"),
-    "flex flex-col-reverse gap-2 px-6 py-4 sm:flex-row sm:justify-end sm:rounded-b-[calc(var(--radius-2xl)-1px)]",
-    options.variant === "bare" ? "" : "border-t bg-muted/72",
-  );
+  h.div
+    .attr("data-slot", "dialog-footer")
+    .class(
+      mergeClasses(
+        "flex flex-col-reverse gap-2 px-6 py-4 sm:flex-row sm:justify-end sm:rounded-b-[calc(var(--radius-2xl)-1px)]",
+        options.variant === "bare" ? "" : "border-t bg-muted/72",
+        options.justify === "between" ? "sm:justify-between" : null,
+      ),
+    );

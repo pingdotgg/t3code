@@ -1585,35 +1585,33 @@ export const DiffPanelNoDeps = Html.component({
                           m(msg({ context: "agent turn" })`Turn`),
                           Menu.SubmenuChevron(h),
                         ),
-                        Menu.Popup(h, submenu)
-                          .class("max-h-80")
-                          .children(
-                            submenu.radioGroup(h.div).children(
-                              turns.map((turn) =>
-                                Menu.RadioItem(h, submenu, { value: `turn:${turn.count}` })
-                                  .key(String(turn.count))
-                                  .children(
-                                    h.span
-                                      .class("flex w-full items-center gap-2")
-                                      .children(
-                                        h.span.children(m(msg`Turn ${{ count: turn.count }}`)),
-                                        turn.completedAt.length > 0
-                                          ? h.span
-                                              .class(
-                                                "ml-auto text-xs tabular-nums text-muted-foreground",
-                                              )
-                                              .children(
-                                                formatShortTimestamp(
-                                                  turn.completedAt,
-                                                  timestampFormat,
-                                                ),
-                                              )
-                                          : null,
-                                      ),
-                                  ),
-                              ),
+                        Menu.Popup(h, submenu, { maxHeight: "80" }).children(
+                          submenu.radioGroup(h.div).children(
+                            turns.map((turn) =>
+                              Menu.RadioItem(h, submenu, { value: `turn:${turn.count}` })
+                                .key(String(turn.count))
+                                .children(
+                                  h.span
+                                    .class("flex w-full items-center gap-2")
+                                    .children(
+                                      h.span.children(m(msg`Turn ${{ count: turn.count }}`)),
+                                      turn.completedAt.length > 0
+                                        ? h.span
+                                            .class(
+                                              "ml-auto text-xs tabular-nums text-muted-foreground",
+                                            )
+                                            .children(
+                                              formatShortTimestamp(
+                                                turn.completedAt,
+                                                timestampFormat,
+                                              ),
+                                            )
+                                        : null,
+                                    ),
+                                ),
                             ),
                           ),
+                        ),
                       ),
                   })
                 : null,
@@ -1635,46 +1633,42 @@ export const DiffPanelNoDeps = Html.component({
                       value: "submenu:commits",
                       onOpen: DiffPanelMessage.OpenedCommitMenu(),
                     }).children(m(msg("Commits")), Menu.SubmenuChevron(h)),
-                    Menu.Popup(h, submenu)
-                      .class("max-h-80 max-w-96")
-                      .children(
-                        commits.length === 0
-                          ? h.div
-                              .class("px-2 py-1.5 text-muted-foreground text-xs")
-                              .children(
-                                AsyncResult.isWaiting(h.queries.commits) && loadedCommits === null
-                                  ? m(msg("Loading commits..."))
-                                  : m(msg("No commits on this branch.")),
-                              )
-                          : submenu.radioGroup(h.div).children(
-                              commits.map((commit) =>
-                                Menu.RadioItem(h, submenu, { value: `commit:${commit.sha}` })
-                                  .key(commit.sha)
-                                  .attr("title", commit.subject)
-                                  .children(
-                                    h.span.class("flex w-full min-w-0 items-center gap-3").children(
-                                      h.span
-                                        .class("min-w-0 flex-1 truncate")
-                                        .children(commit.subject),
-                                      h.span
-                                        .class(
-                                          "shrink-0 text-xs tabular-nums text-muted-foreground",
-                                        )
-                                        .children(
-                                          formatRelativeTimeLabel(commit.committedAt, undefined, m),
-                                        ),
-                                      // apps/web's short SHA column; the subject names the item.
-                                      h.span
-                                        .attr("aria-hidden", "true")
-                                        .class(
-                                          "shrink-0 font-mono text-xs text-muted-foreground underline underline-offset-4",
-                                        )
-                                        .children(commit.sha.slice(0, 7)),
-                                    ),
+                    Menu.Popup(h, submenu, { maxHeight: "80", maxWidth: "96" }).children(
+                      commits.length === 0
+                        ? h.div
+                            .class("px-2 py-1.5 text-muted-foreground text-xs")
+                            .children(
+                              AsyncResult.isWaiting(h.queries.commits) && loadedCommits === null
+                                ? m(msg("Loading commits..."))
+                                : m(msg("No commits on this branch.")),
+                            )
+                        : submenu.radioGroup(h.div).children(
+                            commits.map((commit) =>
+                              Menu.RadioItem(h, submenu, { value: `commit:${commit.sha}` })
+                                .key(commit.sha)
+                                .attr("title", commit.subject)
+                                .children(
+                                  h.span.class("flex w-full min-w-0 items-center gap-3").children(
+                                    h.span
+                                      .class("min-w-0 flex-1 truncate")
+                                      .children(commit.subject),
+                                    h.span
+                                      .class("shrink-0 text-xs tabular-nums text-muted-foreground")
+                                      .children(
+                                        formatRelativeTimeLabel(commit.committedAt, undefined, m),
+                                      ),
+                                    // apps/web's short SHA column; the subject names the item.
+                                    h.span
+                                      .attr("aria-hidden", "true")
+                                      .class(
+                                        "shrink-0 font-mono text-xs text-muted-foreground underline underline-offset-4",
+                                      )
+                                      .children(commit.sha.slice(0, 7)),
                                   ),
-                              ),
+                                ),
                             ),
-                      ),
+                          ),
+                    ),
                   ),
               }),
             ),
@@ -1881,25 +1875,24 @@ export const DiffPanelNoDeps = Html.component({
                 Button(h, {
                   variant: "ghost-muted",
                   size: "xs",
+                  flex: "shrink",
                   element: menu.trigger({ element: h.button }),
                 })
                   .attr("aria-label", m(msg`Repository: ${{ name: repositoryLabel }}`))
-                  .class("min-w-14 max-w-48 shrink")
+                  .class("min-w-14 max-w-48")
                   .children(
                     h.span.class("truncate").children(repositoryLabel),
                     lucideIcon(h, ChevronDown, "size-3.5 shrink-0 opacity-70"),
                   ),
-                Menu.Popup(h, menu)
-                  .class("max-h-80 max-w-72")
-                  .children(
-                    menu.radioGroup(h.div).children(
-                      repositoryItems.map((item) =>
-                        Menu.RadioItem(h, menu, { value: item.value })
-                          .key(item.value || "all")
-                          .children(h.span.class("min-w-0 truncate").children(item.label)),
-                      ),
+                Menu.Popup(h, menu, { maxHeight: "80", maxWidth: "72" }).children(
+                  menu.radioGroup(h.div).children(
+                    repositoryItems.map((item) =>
+                      Menu.RadioItem(h, menu, { value: item.value })
+                        .key(item.value || "all")
+                        .children(h.span.class("min-w-0 truncate").children(item.label)),
                     ),
                   ),
+                ),
               ),
           })
         : null;
@@ -1937,10 +1930,9 @@ export const DiffPanelNoDeps = Html.component({
         pressed: model.preferences.diffStyle === diffStyle,
         onPressedChange: () => DiffPanelMessage.PickedLayout({ diffStyle }),
         variant: "segmented",
-        size: "xs",
+        size: "xs-wide",
       })
         .attr("aria-label", label)
-        .class("px-2.5")
         .children(lucideIcon(h, icon, "size-3.5"));
 
     // apps/web's DiffPanel header as the right panel draws it (inline mode).
@@ -2366,12 +2358,12 @@ export const DiffPanelNoDeps = Html.component({
                           .class("flex size-5 shrink-0 items-center justify-center")
                           .children(Skeleton(h).class("size-2.5")),
                         Skeleton(h).class("size-5 shrink-0"),
-                        Skeleton(h).class("h-3 w-1/2 max-w-64 rounded-full"),
+                        Skeleton(h, { shape: "pill" }).class("h-3 w-1/2 max-w-64"),
                         h.div
                           .class("ml-auto flex shrink-0 items-center gap-2")
                           .children(
-                            Skeleton(h).class("h-3 w-5 rounded-full"),
-                            Skeleton(h).class("h-3 w-5 rounded-full"),
+                            Skeleton(h, { shape: "pill" }).class("h-3 w-5"),
+                            Skeleton(h, { shape: "pill" }).class("h-3 w-5"),
                           ),
                       ),
                   ),

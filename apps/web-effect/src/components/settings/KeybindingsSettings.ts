@@ -306,7 +306,7 @@ type Msg = KeybindingsSettingsMessage;
 function ShortcutPill(h: H, row: KeybindingRow) {
   return KbdGroup(h).children(
     keybindingPillCaps(row.binding.shortcut, currentPlatform()).map((cap, index) =>
-      Kbd(h).key(`${cap}-${index}`).class("text-[11px] text-foreground").children(cap),
+      Kbd(h, { tone: "foreground", size: "small" }).key(`${cap}-${index}`).children(cap),
     ),
   );
 }
@@ -359,8 +359,7 @@ function UnknownWhenWarning(h: H, m: M, identifiers: ReadonlyArray<string>) {
       ),
     ),
     render: (trigger) =>
-      trigger(h.span)
-        .attr("tabindex", "0")
+      trigger(h.button.attr("type", "button"))
         .attr("aria-label", label)
         .class(
           "inline-flex size-4.5 shrink-0 items-center justify-center rounded-sm text-warning outline-none transition-colors hover:bg-warning/10 focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-warning/25",
@@ -377,11 +376,11 @@ function WhenRemoveButton(h: H, label: string, path: string, onRemove: Msg, extr
       Button(h, {
         element: trigger(h.button),
         variant: "ghost",
-        size: "icon-sm",
+        size: "icon-fixed-sm",
         onPress: onRemove,
       })
         .attr("aria-label", label)
-        .class("size-7", extra)
+        .class(extra)
         .children(LucideIcon(h, Minus, { size: 14 }).attr("class", "size-3.5")),
   });
 }
@@ -436,13 +435,12 @@ function WhenNodeEditor(
       .children(
         Toggle(h, {
           variant: "outline",
-          size: "compact",
+          size: "compact-wide",
           pressed: negated,
           onPressedChange: (next) => onChange(whenCondition(identifier, next)),
         })
           .key("not")
           .attr("aria-label", m(msg`Negate ${{ condition: identifier }}`))
-          .class("min-w-10")
           .children(m(msg({ context: "logical negation toggle" })`Not`)),
         h.div.class("flex min-w-0 flex-1 items-center gap-1").children(
           CoreSelect(h, {
@@ -470,13 +468,12 @@ function WhenNodeEditor(
         h.div.class("flex items-center gap-2").children(
           Toggle(h, {
             variant: "outline",
-            size: "compact",
+            size: "compact-wide",
             pressed: true,
             onPressedChange: (pressed) => onChange(pressed ? node : node.node),
           })
             .key("not")
             .attr("aria-label", m(msg("Negate group")))
-            .class("min-w-10")
             .children(m(msg({ context: "logical negation toggle" })`Not`)),
           onRemove === undefined
             ? null
@@ -672,10 +669,11 @@ function WhenControl(
         Button(h, {
           variant: options.text ? "ghost" : "ghost-muted",
           size: "micro",
+          flex: "shrink",
           element: popover.trigger({ element: h.button }),
         })
           .attr("aria-label", options.editLabel)
-          .class("min-w-0 shrink", options.triggerClass ?? "")
+          .class("min-w-0", options.triggerClass ?? "")
           .children(
             h.span.class("truncate font-mono").children(options.text || m(msg("Always"))),
             h.span.class("flex shrink-0 opacity-60").children(Icons.chevronDown(h, 14)),
@@ -829,6 +827,7 @@ function KeybindingRowView(
             ? Button(h, {
                 variant: "ghost",
                 size: "sm",
+                padding: "tight",
                 onPress: KeybindingsSettingsMessage.PressedEditShortcut({ rowId: row.id }),
               })
                 .attr(
@@ -841,7 +840,7 @@ function KeybindingRowView(
                     }}`,
                   ),
                 )
-                .class("-mr-1.5 px-1.5")
+                .class("-mr-1.5")
                 .children(
                   row.isUnassigned
                     ? h.span
@@ -895,21 +894,21 @@ function CommandPicker(h: H, m: M, model: KeybindingsSettingsModel, draft: Keybi
         Button(h, {
           variant: "outline",
           size: "sm",
+          align: "between",
+          weight: "normal",
           element: menu.trigger({ element: h.button }),
         })
           .attr("aria-label", commandText)
-          .class("w-56 justify-between font-normal")
+          .class("w-56")
           .children(
             h.span
               .class("min-w-0 flex-1 truncate text-left")
               .children(draft.command ? commandLabel(draft.command, m) : commandText),
             h.span.class("-me-1 flex shrink-0 opacity-70").children(Icons.chevronDown(h, 14)),
           ),
-        Menu.Popup(h, menu)
+        Menu.Popup(h, menu, { maxHeight: "23rem", padding: "none", overflow: "contained" })
           .attr("aria-label", commandText)
-          .class(
-            "flex max-h-[min(var(--available-height),23rem)] w-96 flex-col overflow-hidden p-0",
-          )
+          .class("flex w-96 flex-col")
           .children(
             h.label
               .class("block min-w-0 shrink-0 cursor-text px-3 pt-2.5")
@@ -1278,10 +1277,9 @@ export const KeybindingsSettings = Html.component({
                 label: m(msg("Search keybindings")),
                 placeholder: m(msg("Search keybindings")),
                 clearOnEscape: true,
+                height: "fit",
                 resolve: m,
-              }).class(
-                "h-auto min-w-0 basis-full sm:h-auto **:[input]:h-9 sm:basis-0 sm:flex-1 sm:**:[input]:h-8",
-              ),
+              }).class("basis-full sm:basis-0 sm:flex-1"),
               Button(h, {
                 variant: "outline",
                 disabled: model.draft?.rowId === NEW_ROW_ID || !canWrite,

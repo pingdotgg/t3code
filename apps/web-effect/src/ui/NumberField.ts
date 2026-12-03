@@ -5,9 +5,9 @@ import type { M as Messages } from "gt-i18n";
 import { NumberField as KitNumberField, type NumberFieldEvents } from "effect/ui/kit";
 
 import { Icons } from "../components/Icons.ts";
-import type { InputSize } from "./Input.ts";
+import type { FieldWidth, InputSize } from "./Input.ts";
 
-import { withBaseClass } from "./internal.ts";
+import { mergeClasses } from "./internal.ts";
 
 // apps/web's number-field.tsx look over ui-kit's `NumberField`, which owns parsing, formatting,
 // stepping (held buttons repeat) and the form value. In the kit `view`: `Group(h, numberField)`.
@@ -47,6 +47,7 @@ export const Group = <M>(
   options: {
     readonly label: string;
     readonly size?: InputSize | undefined;
+    readonly width?: FieldWidth | undefined;
     /** Resolves this primitive's own copy; pass `messagesFor(h.reads.i18n.locale)`. */
     readonly resolve?: Messages | undefined;
     /**
@@ -63,11 +64,15 @@ export const Group = <M>(
 ) =>
   numberField
     .group(
-      withBaseClass(
-        h.div.attr("data-slot", "number-field-group"),
-        GROUP,
-        SIZES[options.size ?? "default"],
-      ),
+      h.div
+        .attr("data-slot", "number-field-group")
+        .class(
+          mergeClasses(
+            GROUP,
+            SIZES[options.size ?? "default"],
+            options.width === undefined || options.width === "full" ? null : options.width,
+          ),
+        ),
     )
     .children(
       options.steppers === false
@@ -80,14 +85,16 @@ export const Group = <M>(
             })
             .children(Icons.minus(h, 16)),
       numberField.input(
-        withBaseClass(
-          (options.ref === undefined ? h.input : h.input.ref(options.ref))
-            .attr("data-slot", "number-field-input")
-            .attr("aria-label", options.label)
-            .attr("size", options.suffix === undefined ? undefined : "5"),
-          "w-full min-w-0 grow bg-transparent px-1 text-center tabular-nums outline-none",
-          options.suffix === undefined ? "" : "w-auto grow-0 text-right",
-        ),
+        (options.ref === undefined ? h.input : h.input.ref(options.ref))
+          .attr("data-slot", "number-field-input")
+          .attr("aria-label", options.label)
+          .attr("size", options.suffix === undefined ? undefined : "5")
+          .class(
+            mergeClasses(
+              "w-full min-w-0 grow bg-transparent px-1 text-center tabular-nums outline-none",
+              options.suffix === undefined ? "" : "w-auto grow-0 text-right",
+            ),
+          ),
       ),
       options.suffix === undefined
         ? null

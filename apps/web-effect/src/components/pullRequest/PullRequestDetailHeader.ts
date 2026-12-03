@@ -238,12 +238,13 @@ function StackPopover(
                 Button(h, {
                   variant: layer.number === detail.number ? "secondary" : "ghost",
                   size: "compact",
+                  align: "start",
                   disabled: layer.number === detail.number,
                   onPress: Msg.PressedStackLayer({ number: layer.number }),
                 })
                   .key(String(layer.number))
                   .attr("aria-label", m(msg`Open #${{ number: layer.number }} from the stack`))
-                  .class("w-full justify-start")
+                  .class("w-full")
                   .attr("aria-current", layer.number === detail.number ? "true" : "false")
                   .children(
                     StateBadge(h, { state: layer.state, isDraft: layer.isDraft === true }, m),
@@ -568,8 +569,8 @@ function BaseBranch(h: DetailH, model: DetailState, detail: PullRequestDetail, m
       key: "base-branch",
       label: detail.baseBranch,
       render: (trigger) =>
-        trigger(h.span)
-          .class("inline-flex min-w-0 max-w-[40%] shrink-0 items-center gap-1")
+        trigger(h.button.attr("type", "button"))
+          .class("inline-flex min-w-0 max-w-[40%] shrink-0 items-center gap-1 text-start")
           .children(label),
     });
   }
@@ -750,7 +751,7 @@ export function PullRequestDetailHeader(h: DetailH, model: DetailState, m: M) {
       msg`${{ label: autoMergeLabel }}: the host will merge this on its own once its requirements are met`,
     ),
     render: (trigger) =>
-      trigger(h.span)
+      trigger(h.button.attr("type", "button"))
         .class("inline-flex")
         .children(
           Badge(h, { variant: "info", size: "control" })

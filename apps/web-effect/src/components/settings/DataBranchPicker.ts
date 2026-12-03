@@ -149,11 +149,12 @@ export const DataBranchPicker = Html.component({
             Button(h, {
               variant: "outline",
               size: "sm",
+              align: "between",
               disabled: h.props.disabled === true || h.props.cwd === null,
               element: menu.trigger({ element: h.button }),
             })
               .attr("aria-label", h.props.label)
-              .class("w-full justify-between")
+              .class("w-full")
               .children(
                 LucideIcon(h, GitBranch, { size: 14 }).attr(
                   "class",
@@ -165,9 +166,9 @@ export const DataBranchPicker = Html.component({
                   "size-3.5 shrink-0 text-muted-foreground",
                 ),
               ),
-            Menu.Popup(h, menu)
+            Menu.Popup(h, menu, { padding: "none" })
               .attr("aria-label", h.props.label)
-              .class("flex w-(--anchor-width) flex-col p-0")
+              .class("flex w-(--anchor-width) flex-col")
               .children(
                 h.div.class("px-3 pt-2").children(
                   h.div.class("flex items-center gap-2 border-b border-border").children(

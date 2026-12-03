@@ -10,7 +10,7 @@ import {
 
 import { Icons } from "../components/Icons.ts";
 import { Button } from "./Button.ts";
-import { withBaseClass } from "./internal.ts";
+import { mergeClasses } from "./internal.ts";
 
 // apps/web's sheet.tsx look over ui-kit's `Drawer`, which adds swipe-to-dismiss to a Dialog.
 // Pass `swipeDirection: Sheet.swipeDirection(side)` in the Root's props so the swipe matches
@@ -80,12 +80,17 @@ export const Content = <M, C extends View.Children<M>>(
   const close =
     options.showClose === false || drawer.close === undefined
       ? null
-      : Button(h, { variant: "ghost", size: "icon", element: drawer.close(h.button) })
+      : Button(h, {
+          variant: "ghost",
+          size: "icon",
+          position: "absolute",
+          element: drawer.close(h.button),
+        })
           .attr(
             "aria-label",
             (options.resolve ?? mFallback)(msg({ context: "button, closes the panel" })`Close`),
           )
-          .class("absolute end-2 top-2")
+          .class("end-2 top-2")
           .children(Icons.x(h, 16));
   return h.div
     .class("contents")
@@ -94,28 +99,32 @@ export const Content = <M, C extends View.Children<M>>(
         .portal(h.div)
         ?.children(
           drawer.backdrop(
-            withBaseClass(
-              h.div.attr("data-slot", "sheet-backdrop"),
-              "fixed inset-0 z-50 bg-background/60 backdrop-blur-xs transition-opacity duration-200 data-starting-style:opacity-0 data-ending-style:opacity-0",
-            ),
+            h.div
+              .attr("data-slot", "sheet-backdrop")
+              .class(
+                mergeClasses(
+                  "fixed inset-0 z-50 bg-background/60 backdrop-blur-xs transition-opacity duration-200 data-starting-style:opacity-0 data-ending-style:opacity-0",
+                ),
+              ),
           ) ?? null,
           drawer
             .viewport(
-              withBaseClass(
-                h.div.attr("data-slot", "sheet-viewport"),
-                "fixed inset-0 z-50 flex",
-                side.viewport,
-              ),
+              h.div
+                .attr("data-slot", "sheet-viewport")
+                .class(mergeClasses("fixed inset-0 z-50 flex", side.viewport)),
             )
             .children(
               drawer
                 .popup(
-                  withBaseClass(
-                    h.div.attr("data-slot", "sheet-popup"),
-                    "relative flex min-h-0 w-full min-w-0 flex-col border-border bg-popover text-popover-foreground shadow-lg/5 outline-none transition-[opacity,translate] duration-200 ease-in-out data-starting-style:opacity-0 data-ending-style:opacity-0",
-                    side.popup,
-                    options.size === "lg" ? "sm:max-w-2xl" : "",
-                  ),
+                  h.div
+                    .attr("data-slot", "sheet-popup")
+                    .class(
+                      mergeClasses(
+                        "relative flex min-h-0 w-full min-w-0 flex-col border-border bg-popover text-popover-foreground shadow-lg/5 outline-none transition-[opacity,translate] duration-200 ease-in-out data-starting-style:opacity-0 data-ending-style:opacity-0",
+                        side.popup,
+                        options.size === "lg" ? "sm:max-w-2xl" : "",
+                      ),
+                    ),
                 )
                 .children(options.children, close),
             ),
@@ -124,29 +133,38 @@ export const Content = <M, C extends View.Children<M>>(
 };
 
 export const Header = <M>(h: Html.H<M>) =>
-  withBaseClass(
-    h.div.attr("data-slot", "sheet-header"),
-    "flex flex-col gap-2 p-6 in-[[data-slot=sheet-popup]:has([data-slot=sheet-panel])]:pb-3 max-sm:pb-4",
-  );
+  h.div
+    .attr("data-slot", "sheet-header")
+    .class(
+      mergeClasses(
+        "flex flex-col gap-2 p-6 in-[[data-slot=sheet-popup]:has([data-slot=sheet-panel])]:pb-3 max-sm:pb-4",
+      ),
+    );
 
 export const Title = <M>(h: Html.H<M>, drawer: Pick<SheetParts, "title">) =>
   drawer.title(
-    withBaseClass(h.h2.attr("data-slot", "sheet-title"), "text-xl font-semibold leading-snug"),
+    h.h2.attr("data-slot", "sheet-title").class(mergeClasses("text-xl font-semibold leading-snug")),
   );
 
 export const Description = <M>(h: Html.H<M>, drawer: Pick<SheetParts, "description">) =>
   drawer.description(
-    withBaseClass(h.p.attr("data-slot", "sheet-description"), "text-sm text-muted-foreground"),
+    h.p.attr("data-slot", "sheet-description").class(mergeClasses("text-sm text-muted-foreground")),
   );
 
 export const Panel = <M>(h: Html.H<M>) =>
-  withBaseClass(
-    h.div.attr("data-slot", "sheet-panel"),
-    "min-h-0 flex-1 overflow-y-auto p-6 in-[[data-slot=sheet-popup]:has([data-slot=sheet-header])]:pt-1",
-  );
+  h.div
+    .attr("data-slot", "sheet-panel")
+    .class(
+      mergeClasses(
+        "min-h-0 flex-1 overflow-y-auto p-6 in-[[data-slot=sheet-popup]:has([data-slot=sheet-header])]:pt-1",
+      ),
+    );
 
 export const Footer = <M>(h: Html.H<M>) =>
-  withBaseClass(
-    h.div.attr("data-slot", "sheet-footer"),
-    "flex flex-col-reverse gap-2 border-t bg-muted/72 px-6 py-4 sm:flex-row sm:justify-end",
-  );
+  h.div
+    .attr("data-slot", "sheet-footer")
+    .class(
+      mergeClasses(
+        "flex flex-col-reverse gap-2 border-t bg-muted/72 px-6 py-4 sm:flex-row sm:justify-end",
+      ),
+    );

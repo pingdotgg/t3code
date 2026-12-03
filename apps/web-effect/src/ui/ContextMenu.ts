@@ -9,5 +9,8 @@ import * as Menu from "./Menu.ts";
 export const Root = KitContextMenu;
 
 /** `Menu.Popup` at apps/web's context-menu size: at least 8rem, at most 24rem. */
-export const Popup = <M>(h: Html.H<M>, contextMenu: Parameters<typeof Menu.Popup<M>>[1]) =>
-  Menu.Popup(h, contextMenu, { width: "context" });
+export const Popup = <M>(
+  h: Html.H<M>,
+  contextMenu: Parameters<typeof Menu.Popup<M>>[1],
+  options: Omit<Menu.PopupOptions, "width"> = {},
+) => Menu.Popup(h, contextMenu, { ...options, width: "context" });

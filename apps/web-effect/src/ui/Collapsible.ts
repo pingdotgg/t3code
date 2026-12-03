@@ -4,7 +4,7 @@ import { Collapsible as KitCollapsible, type CollapsibleEvents } from "effect/ui
 
 import { Icons } from "../components/Icons.ts";
 
-import { withBaseClass } from "./internal.ts";
+import { mergeClasses } from "./internal.ts";
 
 // ui-kit's `Collapsible` owns aria-expanded/controls and the panel's size variables; these draw
 // it. `SectionHeader` matches apps/web's collapsible-section-header.tsx.
@@ -21,15 +21,18 @@ export const events =
 /** A plain trigger; chain the label. */
 export const Trigger = <M>(h: Html.H<M>, collapsible: Pick<CollapsibleParts, "trigger">) =>
   collapsible.trigger(
-    withBaseClass(
-      h.button.attr("data-slot", "collapsible-trigger"),
-      "inline-flex cursor-pointer items-center gap-1.5 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-    ),
+    h.button
+      .attr("data-slot", "collapsible-trigger")
+      .class(
+        mergeClasses(
+          "inline-flex cursor-pointer items-center gap-1.5 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        ),
+      ),
   );
 
 /** The panel; `undefined` while closed. */
 export const Panel = <M>(h: Html.H<M>, collapsible: Pick<CollapsibleParts, "panel">) =>
-  collapsible.panel(withBaseClass(h.div.attr("data-slot", "collapsible-panel"), "min-w-0"));
+  collapsible.panel(h.div.attr("data-slot", "collapsible-panel").class(mergeClasses("min-w-0")));
 
 export type SectionHeaderTone = "muted" | "emphasized" | "accent";
 
@@ -62,12 +65,15 @@ export const SectionHeader = <M>(
       : h.span.class("shrink-0 tabular-nums opacity-80").children(String(options.count)));
   return collapsible
     .trigger(
-      withBaseClass(
-        h.button.attr("data-slot", "collapsible-section-header"),
-        "group flex h-8 w-full cursor-pointer items-center gap-2 rounded-md text-left text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
-        options.variant === "panel" ? "ps-2 pe-2.5" : "px-2",
-        tone.label,
-      ),
+      h.button
+        .attr("data-slot", "collapsible-section-header")
+        .class(
+          mergeClasses(
+            "group flex h-8 w-full cursor-pointer items-center gap-2 rounded-md text-left text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+            options.variant === "panel" ? "ps-2 pe-2.5" : "px-2",
+            tone.label,
+          ),
+        ),
     )
     .children(
       h.span.class("min-w-0 truncate").children(options.title),

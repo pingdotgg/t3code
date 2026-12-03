@@ -140,13 +140,14 @@ function VersionTitle(h: CoreFormH, m: Messages, version: string | null) {
                 element: trigger(h.button),
                 variant: "link",
                 size: "micro",
+                padding: "none",
                 onPress: CoreFormMessage.PressedCopy({
                   text: version,
                   label: asText(msg({ context: "the app version, as in Copied version" })`version`),
                 }),
               })
                 .attr("aria-label", m(msg`Copy version ${{ version }}`))
-                .class("px-0 font-mono text-muted-foreground hover:text-foreground")
+                .class("font-mono text-muted-foreground hover:text-foreground")
                 .children(version),
           }),
         )

@@ -166,7 +166,7 @@ export const BranchMenu = Html.component({
               .children(
                 icon(h, GitBranch),
                 props.trigger === "loading"
-                  ? Skeleton(h).class("h-3.5 w-32 rounded-sm")
+                  ? Skeleton(h).class("h-3.5 w-32")
                   : props.trigger === "blank"
                     ? h.span.class("flex-1")
                     : props.trigger === "detached"
@@ -174,9 +174,9 @@ export const BranchMenu = Html.component({
                       : branchName(h, label),
                 icon(h, ChevronDown),
               ),
-            Menu.Popup(h, menu)
+            Menu.Popup(h, menu, { minWidth: "264px", padding: "none" })
               .attr("aria-label", m(msg("Branches")))
-              .class("flex w-(--anchor-width) min-w-[264px] flex-col p-0")
+              .class("flex w-(--anchor-width) flex-col")
               .children(
                 h.div.class("px-3 pt-2").children(
                   h.div.class("flex items-center gap-2 border-b border-border").children(

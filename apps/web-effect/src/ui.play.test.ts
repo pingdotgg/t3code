@@ -600,27 +600,30 @@ const Tips = Html.component({ name: "Tips", model: Schema.Null, message: TipMsg 
             key: "locked",
             label: "Locked tip",
             render: (trigger) =>
-              trigger(h.span.attr("data-testid", "locked")).children(
-                Button(h, { disabled: true }).children("Locked"),
-              ),
+              Button(h, {
+                disabled: true,
+                focusableWhenDisabled: true,
+                element: trigger(h.button.attr("data-testid", "locked")),
+              }).children("Locked"),
           }),
           Tooltip.Trigger(h, {
             key: "docs",
             label: "Docs tip",
             render: (trigger) => trigger(h.a.attr("href", "#docs")).children("Docs"),
           }),
-          PlainButton(h, { onPress: TipMsg.PressedRow() }).children(
-            Tooltip.Trigger(h, {
-              key: "inner",
-              label: "Inner tip",
-              render: (trigger) => trigger(h.span).children("Row"),
-            }),
-          ),
+          Tooltip.Trigger(h, {
+            key: "row",
+            label: "Row tip",
+            render: (trigger) =>
+              PlainButton(h, { onPress: TipMsg.PressedRow(), element: trigger(h.button) }).children(
+                "Row",
+              ),
+          }),
         ),
     }),
 });
 
-it.effect("tooltips open on buttons and on wrappers, keyed beside each other", () =>
+it.effect("tooltips open on buttons, disabled buttons and links, keyed beside each other", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(Tips, {});
     yield* play.expect(Locator.text("Row")).toExist();
@@ -630,9 +633,9 @@ it.effect("tooltips open on buttons and on wrappers, keyed beside each other", (
     yield* TestClock.adjust("600 millis");
     yield* play.expect(Locator.text("Save tip")).toExist();
 
+    // A disabled button keeps its pointer events, and inside the provider a neighbour opens at
+    // once while another tooltip shows.
     yield* play.fire(Locator.testId("locked"), "pointerenter");
-    yield* play.expect(Locator.text("Locked tip")).toBeAbsent();
-    yield* TestClock.adjust("600 millis");
     yield* play.expect(Locator.text("Locked tip")).toExist();
 
     yield* play.fire(HtmlLocator.role("link", { name: "Docs" }), "pointerenter");

@@ -1084,13 +1084,12 @@ function DictionaryEditor(
     h.div.class("flex items-start gap-2").children(
       // One line while empty, so a wrapped placeholder never makes the field taller than Add.
       h.div.class("min-w-0 flex-1 [&_textarea]:placeholder-shown:whitespace-nowrap").children(
-        Textarea(h)
+        Textarea(h, { autosize: true })
           .attr("rows", "1")
           .attr("maxlength", "5100")
           .attr("disabled", disabled ? "" : undefined)
           .attr("placeholder", m(msg("Add words, separated by commas")))
           .attr("aria-label", m(msg`Add a word or phrase to the ${{ label }}`))
-          .class("field-sizing-content max-h-64 min-h-0 max-sm:min-h-0")
           .value(termDraft)
           .on("input", ({ value }) => CoreFormMessage.UpdatedDraft({ id: draftId, value }))
           .on(

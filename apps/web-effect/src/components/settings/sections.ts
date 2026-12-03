@@ -1,6 +1,6 @@
 import { msg } from "gt-i18n";
 
-import type { SettingsPageWidth } from "../../ui/Settings.ts";
+import type { SettingsPageEnd, SettingsPageGap, SettingsPageWidth } from "../../ui/Settings.ts";
 
 // Section metadata the app shell and palette need, apart from registry.ts so importing it does
 // not pull every settings page into the main bundle.
@@ -49,8 +49,11 @@ export function settingsSectionWidth(id: string): SettingsPageWidth {
  * apps/web draws it as the page's first child, so the space under it is the page's own gap:
  * gap-8 (32px), Diagnostics' gap-10 and a project's gap-6. This bottom padding makes up the rest.
  */
-export function settingsScopeSpacing(id: string, projectScoped: boolean): string {
-  if (id === "diagnostics") return "gap-10 pb-4";
-  if (id === "projects" && projectScoped) return "gap-6 pb-0";
-  return "gap-8 pb-2";
+export function settingsScopeSpacing(
+  id: string,
+  projectScoped: boolean,
+): { readonly gap: SettingsPageGap; readonly end: SettingsPageEnd } {
+  if (id === "diagnostics") return { gap: "loose", end: "sm" };
+  if (id === "projects" && projectScoped) return { gap: "tight", end: "none" };
+  return { gap: "default", end: "xs" };
 }

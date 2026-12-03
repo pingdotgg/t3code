@@ -393,9 +393,8 @@ function Capsule(
         label: details,
         side: "top",
         render: (trigger) =>
-          trigger(h.span)
-            .class("min-w-0 flex-1 truncate text-xs")
-            .attr("tabindex", "0")
+          trigger(h.button.attr("type", "button"))
+            .class("min-w-0 flex-1 truncate text-start text-xs")
             .children(
               h.span.class(view.tone === "failed" ? "text-destructive" : "").children(view.label),
               view.slow

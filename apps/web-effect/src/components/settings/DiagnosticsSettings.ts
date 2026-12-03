@@ -957,703 +957,684 @@ export const DiagnosticsSettings = Html.component({
         ...(history?.buckets ?? []).map((bucket) => bucket.maxCpuPercent),
       );
 
-      return Settings.Page(h, { width: "expanded" })
-        .class("gap-10")
-        .children(
-          model.notice
-            ? Alert(h, { variant: model.notice.tone })
-                .attr("role", "status")
-                .children(
-                  h.div.class("flex items-start justify-between gap-3").children(
-                    h.div.children(
-                      h.div.class("font-medium").children(model.notice.title),
-                      h.div.class("text-xs").children(model.notice.description),
-                    ),
-                    Button(h, {
-                      size: "icon-micro",
-                      variant: "ghost-muted",
-                      onPress: DiagnosticsSettingsMessage.DismissedNotice(),
-                    })
-                      .attr("aria-label", m(msg("Dismiss")))
-                      .children(Icons.x(h, 12)),
-                  ),
-                )
-            : null,
-          ResourceMonitorSections(
-            h,
-            {
-              snapshot: model.snapshot,
-              telemetryError: model.telemetryError,
-              retrying: model.retrying,
-              timelineWindowMs: model.timelineWindowMs,
-              timeline: model.timeline,
-              timelineError: model.timelineError,
-              loadingTimeline: model.loadingTimeline,
-              collapsed: model.collapsedTelemetry,
-              signalingKey: model.signalingKey,
-            },
-            {
-              refreshTelemetry: DiagnosticsSettingsMessage.PressedRefreshTelemetry(),
-              retryMonitor: DiagnosticsSettingsMessage.PressedRetryMonitor(),
-              selectTimelineWindow: (windowMs) =>
-                DiagnosticsSettingsMessage.SelectedTimelineWindow({ windowMs }),
-              refreshTimeline: DiagnosticsSettingsMessage.PressedRefreshTimeline(),
-              toggleProcess: (key) => DiagnosticsSettingsMessage.ToggledTelemetryProcess({ key }),
-              signal: (process, signalName) =>
-                signal("telemetry", process.identity.pid, process.identity.startTimeMs, signalName),
-            },
-            m,
-          ),
-          IconSection(h, {
-            title: m(msg("Live Processes")),
-            headerAction: h.div
-              .class("flex items-center gap-1.5")
+      return Settings.Page(h, { width: "expanded", gap: "loose" }).children(
+        model.notice
+          ? Alert(h, { variant: model.notice.tone })
+              .attr("role", "status")
               .children(
-                LastChecked(h, processes?.readAt ?? null, m),
-                DiagnosticsRefreshButton(
-                  h,
-                  model.loadingProcesses,
-                  m(msg("Refresh process diagnostics")),
-                  DiagnosticsSettingsMessage.PressedRefreshProcesses(),
+                h.div.class("flex items-start justify-between gap-3").children(
+                  h.div.children(
+                    h.div.class("font-medium").children(model.notice.title),
+                    h.div.class("text-xs").children(model.notice.description),
+                  ),
+                  Button(h, {
+                    size: "icon-micro",
+                    variant: "ghost-muted",
+                    onPress: DiagnosticsSettingsMessage.DismissedNotice(),
+                  })
+                    .attr("aria-label", m(msg("Dismiss")))
+                    .children(Icons.x(h, 12)),
                 ),
-              ),
-            children: [
-              StatsGrid(h, [
-                StatBlock(h, {
-                  m,
-                  label: m(msg("Child Processes")),
-                  value: processes ? formatCount(processes.processCount) : "...",
-                }),
-                StatBlock(h, {
-                  m,
-                  label: m(msg("CPU")),
-                  value: processes ? `${processes.totalCpuPercent.toFixed(1)}%` : "...",
-                  tooltip: m(
-                    msg(
-                      "Total CPU across live child processes of the current server process. The desktop shell and other parent processes are not included.",
-                    ),
-                  ),
-                }),
-                StatBlock(h, {
-                  m,
-                  label: m(msg("Memory")),
-                  value: processes ? formatBytes(processes.totalRssBytes) : "...",
-                  tooltip: m(
-                    msg(
-                      "Total resident memory across live child processes of the current server process. The desktop shell and other parent processes are not included.",
-                    ),
-                  ),
-                }),
-                StatBlock(h, {
-                  m,
-                  label: m(msg("Server PID")),
-                  value: processes ? String(processes.serverPid) : "...",
-                }),
-              ]),
-              ErrorList(h, [
-                processes?.error ? { text: processes.error } : null,
-                model.processError ? { text: model.processError } : null,
-              ]),
-              h.div.class("border-t border-border/60").children(
-                VirtualTable(h, {
-                  key: "live-processes",
-                  viewportClass: "max-h-[min(64vh,44rem)] w-full max-w-full",
-                  tableClass: "w-full min-w-[1040px] table-fixed text-left text-xs",
-                  columnWidths: [
-                    "w-[24%]",
-                    "w-[8%]",
-                    "w-[10%]",
-                    "w-[33%]",
-                    "w-[8%]",
-                    "w-[11%]",
-                    "w-[6%]",
-                  ],
-                  head: h.thead
-                    .class(
-                      "sticky top-0 z-10 border-b border-border/60 bg-card text-2xs uppercase tracking-widest text-muted-foreground/70",
-                    )
-                    .children(
-                      h.tr.children(
-                        h.th.class("px-4 py-2 font-semibold sm:pl-5").children(m(msg("Name"))),
-                        h.th.class("px-3 py-2 text-right font-semibold").children(m(msg("CPU"))),
-                        h.th.class("px-3 py-2 text-right font-semibold").children(m(msg("Memory"))),
-                        h.th.class("px-3 py-2 font-semibold").children(m(msg("Command"))),
-                        h.th.class("px-3 py-2 text-right font-semibold").children(m(msg("PID"))),
-                        h.th.class("px-3 py-2 font-semibold").children(m(msg("Type"))),
-                        h.th.class("p-2 text-right font-semibold sm:pr-4").children(m(msg("Kill"))),
-                      ),
-                    ),
-                  keys: visibleProcesses.map((process) => String(process.pid)),
-                  empty: h.tr.children(
-                    h.td
-                      .attr("colspan", "7")
-                      .class("px-4 py-4 text-xs text-muted-foreground sm:px-5")
-                      .children(
-                        processesInitialLoading
-                          ? m(msg("Loading live processes..."))
-                          : m(msg("No live descendant processes found.")),
-                      ),
-                  ),
-                  row: (index) => processRow(visibleProcesses[index]!),
-                }),
-              ),
-            ],
-          }),
-          IconSection(h, {
-            title: m(msg("Resource History")),
-            headerAction: h.div.class("flex items-center gap-1.5").children(
-              SegmentedControl(h, {
-                key: "history-window",
-                label: m(msg("Process history period")),
-                value: String(model.historyWindowMs),
-                options: HISTORY_WINDOWS.map((entry) => ({
-                  value: String(entry.windowMs),
-                  label: entry.label,
-                })),
-                onChange: (value) =>
-                  DiagnosticsSettingsMessage.SelectedHistoryWindow({ windowMs: Number(value) }),
-              }),
-              LastChecked(h, history?.readAt ?? null, m),
+              )
+          : null,
+        ResourceMonitorSections(
+          h,
+          {
+            snapshot: model.snapshot,
+            telemetryError: model.telemetryError,
+            retrying: model.retrying,
+            timelineWindowMs: model.timelineWindowMs,
+            timeline: model.timeline,
+            timelineError: model.timelineError,
+            loadingTimeline: model.loadingTimeline,
+            collapsed: model.collapsedTelemetry,
+            signalingKey: model.signalingKey,
+          },
+          {
+            refreshTelemetry: DiagnosticsSettingsMessage.PressedRefreshTelemetry(),
+            retryMonitor: DiagnosticsSettingsMessage.PressedRetryMonitor(),
+            selectTimelineWindow: (windowMs) =>
+              DiagnosticsSettingsMessage.SelectedTimelineWindow({ windowMs }),
+            refreshTimeline: DiagnosticsSettingsMessage.PressedRefreshTimeline(),
+            toggleProcess: (key) => DiagnosticsSettingsMessage.ToggledTelemetryProcess({ key }),
+            signal: (process, signalName) =>
+              signal("telemetry", process.identity.pid, process.identity.startTimeMs, signalName),
+          },
+          m,
+        ),
+        IconSection(h, {
+          title: m(msg("Live Processes")),
+          headerAction: h.div
+            .class("flex items-center gap-1.5")
+            .children(
+              LastChecked(h, processes?.readAt ?? null, m),
               DiagnosticsRefreshButton(
                 h,
-                model.loadingHistory,
-                m(msg("Refresh resource history")),
-                DiagnosticsSettingsMessage.PressedRefreshHistory(),
+                model.loadingProcesses,
+                m(msg("Refresh process diagnostics")),
+                DiagnosticsSettingsMessage.PressedRefreshProcesses(),
               ),
             ),
-            children: [
-              StatsGrid(h, [
-                StatBlock(h, {
-                  m,
-                  label: m(msg("CPU Time")),
-                  value: history ? formatCpuTime(history.totalCpuSeconds, m) : "...",
-                  tooltip: m(
-                    msg(
-                      "Approximate active CPU time for the T3 server root process and its descendants during the selected window. It grows only while sampled processes use CPU and older samples leave as the window moves.",
-                    ),
+          children: [
+            StatsGrid(h, [
+              StatBlock(h, {
+                m,
+                label: m(msg("Child Processes")),
+                value: processes ? formatCount(processes.processCount) : "...",
+              }),
+              StatBlock(h, {
+                m,
+                label: m(msg("CPU")),
+                value: processes ? `${processes.totalCpuPercent.toFixed(1)}%` : "...",
+                tooltip: m(
+                  msg(
+                    "Total CPU across live child processes of the current server process. The desktop shell and other parent processes are not included.",
                   ),
-                }),
-                StatBlock(h, {
-                  m,
-                  label: m(msg("Samples")),
-                  value: history ? formatCount(history.sampleCount) : "...",
-                  tooltip: m(
-                    msg(
-                      "In-memory process samples retained by the server. The server samples only while diagnostics is open, and this resets when the server restarts.",
-                    ),
+                ),
+              }),
+              StatBlock(h, {
+                m,
+                label: m(msg("Memory")),
+                value: processes ? formatBytes(processes.totalRssBytes) : "...",
+                tooltip: m(
+                  msg(
+                    "Total resident memory across live child processes of the current server process. The desktop shell and other parent processes are not included.",
                   ),
-                }),
-                StatBlock(h, {
-                  m,
-                  label: m(msg("Interval")),
-                  value: history
-                    ? history.sampleIntervalMs === 0
-                      ? m(msg("On demand"))
-                      : formatDiagnosticsDuration(history.sampleIntervalMs)
-                    : "...",
-                }),
-                StatBlock(h, {
-                  m,
-                  label: m(msg("Processes")),
-                  value: history ? formatCount(history.processes.length) : "...",
-                }),
-              ]),
-              ErrorList(h, [
-                history?.error ? { text: history.error } : null,
-                model.historyError ? { text: model.historyError } : null,
-              ]),
-              h.div.class("border-t border-border/60 px-4 py-3 sm:px-5").children(
-                h.div
-                  .class("flex h-28 items-end gap-1 overflow-hidden rounded-sm bg-muted/10 p-2")
+                ),
+              }),
+              StatBlock(h, {
+                m,
+                label: m(msg("Server PID")),
+                value: processes ? String(processes.serverPid) : "...",
+              }),
+            ]),
+            ErrorList(h, [
+              processes?.error ? { text: processes.error } : null,
+              model.processError ? { text: model.processError } : null,
+            ]),
+            h.div.class("border-t border-border/60").children(
+              VirtualTable(h, {
+                key: "live-processes",
+                viewportClass: "max-h-[min(64vh,44rem)] w-full max-w-full",
+                tableClass: "w-full min-w-[1040px] table-fixed text-left text-xs",
+                columnWidths: [
+                  "w-[24%]",
+                  "w-[8%]",
+                  "w-[10%]",
+                  "w-[33%]",
+                  "w-[8%]",
+                  "w-[11%]",
+                  "w-[6%]",
+                ],
+                head: h.thead
+                  .class(
+                    "sticky top-0 z-10 border-b border-border/60 bg-card text-2xs uppercase tracking-widest text-muted-foreground/70",
+                  )
                   .children(
-                    (history?.buckets ?? []).map((bucket, index) => {
-                      const peakHeight = Math.max(2, (bucket.maxCpuPercent / maxCpuPercent) * 100);
-                      const averageHeight = Math.max(
-                        2,
-                        (bucket.avgCpuPercent / maxCpuPercent) * 100,
-                      );
-                      const average = bucket.avgCpuPercent.toFixed(1);
-                      const peak = bucket.maxCpuPercent.toFixed(1);
-                      // apps/web shows this in a tooltip; the src/ui Tooltip takes only a <button>.
-                      return h.div
-                        .key(`${bucket.startedAt}:${index}`)
-                        .attr("title", m(msg`Avg ${{ average }}%, peak ${{ peak }}%`))
-                        .class("flex h-full min-w-1 flex-1 items-end")
-                        .children(
-                          h.div
-                            .class("relative h-full w-full")
-                            .children(
-                              h.span
-                                .class("sr-only")
-                                .children(
-                                  m(msg`Average CPU ${{ average }}%, peak CPU ${{ peak }}%`),
-                                ),
-                              h.div
-                                .class("absolute inset-x-0 bottom-0 rounded-t-sm bg-foreground/15")
-                                .attr("style", `height:${peakHeight}%`),
-                              h.div
-                                .class("absolute inset-x-0 bottom-0 rounded-t-sm bg-foreground/60")
-                                .attr("style", `height:${averageHeight}%`),
-                            ),
-                        );
-                    }),
-                  ),
-              ),
-              h.div.class("border-t border-border/60").children(
-                VirtualTable(h, {
-                  key: "history-processes",
-                  viewportClass: "max-h-[min(64vh,44rem)] w-full max-w-full",
-                  tableClass: "w-full min-w-[980px] table-fixed text-left text-xs",
-                  columnWidths: [
-                    "w-[24%]",
-                    "w-[10%]",
-                    "w-[10%]",
-                    "w-[10%]",
-                    "w-[10%]",
-                    "w-[10%]",
-                    "w-[16%]",
-                    "w-[10%]",
-                  ],
-                  head: h.thead
-                    .class(
-                      "sticky top-0 z-10 border-b border-border/60 bg-card text-2xs uppercase tracking-widest text-muted-foreground/70",
-                    )
-                    .children(
-                      h.tr.children(
-                        h.th.class("px-4 py-2 font-semibold sm:pl-5").children(m(msg("Process"))),
-                        ...[
-                          m(msg("CPU Time")),
-                          m(msg("Current")),
-                          m(msg("Average")),
-                          m(msg("Peak")),
-                          m(msg("Max Mem")),
-                        ].map((label) =>
-                          h.th
-                            .key(label)
-                            .class("px-3 py-2 text-right font-semibold")
-                            .children(label),
-                        ),
-                        h.th.class("px-3 py-2 font-semibold").children(m(msg("Command"))),
-                        h.th
-                          .class("px-3 py-2 text-right font-semibold sm:pr-5")
-                          .children(m(msg("PID"))),
-                      ),
+                    h.tr.children(
+                      h.th.class("px-4 py-2 font-semibold sm:pl-5").children(m(msg("Name"))),
+                      h.th.class("px-3 py-2 text-right font-semibold").children(m(msg("CPU"))),
+                      h.th.class("px-3 py-2 text-right font-semibold").children(m(msg("Memory"))),
+                      h.th.class("px-3 py-2 font-semibold").children(m(msg("Command"))),
+                      h.th.class("px-3 py-2 text-right font-semibold").children(m(msg("PID"))),
+                      h.th.class("px-3 py-2 font-semibold").children(m(msg("Type"))),
+                      h.th.class("p-2 text-right font-semibold sm:pr-4").children(m(msg("Kill"))),
                     ),
-                  keys: historyProcesses.map((process) => process.key),
-                  empty: h.tr.children(
-                    h.td
-                      .attr("colspan", "8")
-                      .class("px-4 py-4 text-xs text-muted-foreground sm:px-5")
-                      .children(
-                        historyInitialLoading
-                          ? m(msg("Collecting process resource samples..."))
-                          : m(msg("No process resource samples found for this window.")),
-                      ),
                   ),
-                  row: (index) => {
-                    const process = historyProcesses[index]!;
-                    const name = formatShortProcessName(process.command);
-                    const visualDepth =
-                      process.isServerRoot || shallowestChildDepth === null
-                        ? 0
-                        : Math.max(1, process.depth - shallowestChildDepth + 1);
-                    const num = "px-3 py-2 text-right align-middle font-mono tabular-nums";
-                    return h.tr
-                      .key(process.key)
-                      .class("hover:bg-muted/20")
+                keys: visibleProcesses.map((process) => String(process.pid)),
+                empty: h.tr.children(
+                  h.td
+                    .attr("colspan", "7")
+                    .class("px-4 py-4 text-xs text-muted-foreground sm:px-5")
+                    .children(
+                      processesInitialLoading
+                        ? m(msg("Loading live processes..."))
+                        : m(msg("No live descendant processes found.")),
+                    ),
+                ),
+                row: (index) => processRow(visibleProcesses[index]!),
+              }),
+            ),
+          ],
+        }),
+        IconSection(h, {
+          title: m(msg("Resource History")),
+          headerAction: h.div.class("flex items-center gap-1.5").children(
+            SegmentedControl(h, {
+              key: "history-window",
+              label: m(msg("Process history period")),
+              value: String(model.historyWindowMs),
+              options: HISTORY_WINDOWS.map((entry) => ({
+                value: String(entry.windowMs),
+                label: entry.label,
+              })),
+              onChange: (value) =>
+                DiagnosticsSettingsMessage.SelectedHistoryWindow({ windowMs: Number(value) }),
+            }),
+            LastChecked(h, history?.readAt ?? null, m),
+            DiagnosticsRefreshButton(
+              h,
+              model.loadingHistory,
+              m(msg("Refresh resource history")),
+              DiagnosticsSettingsMessage.PressedRefreshHistory(),
+            ),
+          ),
+          children: [
+            StatsGrid(h, [
+              StatBlock(h, {
+                m,
+                label: m(msg("CPU Time")),
+                value: history ? formatCpuTime(history.totalCpuSeconds, m) : "...",
+                tooltip: m(
+                  msg(
+                    "Approximate active CPU time for the T3 server root process and its descendants during the selected window. It grows only while sampled processes use CPU and older samples leave as the window moves.",
+                  ),
+                ),
+              }),
+              StatBlock(h, {
+                m,
+                label: m(msg("Samples")),
+                value: history ? formatCount(history.sampleCount) : "...",
+                tooltip: m(
+                  msg(
+                    "In-memory process samples retained by the server. The server samples only while diagnostics is open, and this resets when the server restarts.",
+                  ),
+                ),
+              }),
+              StatBlock(h, {
+                m,
+                label: m(msg("Interval")),
+                value: history
+                  ? history.sampleIntervalMs === 0
+                    ? m(msg("On demand"))
+                    : formatDiagnosticsDuration(history.sampleIntervalMs)
+                  : "...",
+              }),
+              StatBlock(h, {
+                m,
+                label: m(msg("Processes")),
+                value: history ? formatCount(history.processes.length) : "...",
+              }),
+            ]),
+            ErrorList(h, [
+              history?.error ? { text: history.error } : null,
+              model.historyError ? { text: model.historyError } : null,
+            ]),
+            h.div.class("border-t border-border/60 px-4 py-3 sm:px-5").children(
+              h.div
+                .class("flex h-28 items-end gap-1 overflow-hidden rounded-sm bg-muted/10 p-2")
+                .children(
+                  (history?.buckets ?? []).map((bucket, index) => {
+                    const peakHeight = Math.max(2, (bucket.maxCpuPercent / maxCpuPercent) * 100);
+                    const averageHeight = Math.max(2, (bucket.avgCpuPercent / maxCpuPercent) * 100);
+                    const average = bucket.avgCpuPercent.toFixed(1);
+                    const peak = bucket.maxCpuPercent.toFixed(1);
+                    // apps/web shows this in a tooltip; the src/ui Tooltip takes only a <button>.
+                    return h.div
+                      .key(`${bucket.startedAt}:${index}`)
+                      .attr("title", m(msg`Avg ${{ average }}%, peak ${{ peak }}%`))
+                      .class("flex h-full min-w-1 flex-1 items-end")
                       .children(
-                        h.td.class("px-4 py-2 align-middle sm:pl-5").children(
-                          h.div
-                            .class(
-                              "grid min-w-0 grid-cols-[1.25rem_0.375rem_minmax(0,1fr)] items-center gap-2",
-                            )
-                            .attr("style", `padding-left:${Math.min(visualDepth, 6) * 10}px`)
-                            .attr(
-                              "aria-label",
-                              process.isServerRoot
-                                ? m(msg`Root process ${{ name }}`)
-                                : m(msg`Child process ${{ name }}`),
-                            )
-                            .children(
-                              h.span.class("size-5 shrink-0").attr("aria-hidden", "true"),
-                              h.span.class(
-                                cn(
-                                  "size-1.5 shrink-0 rounded-full",
-                                  process.isServerRoot ? "bg-warning/90" : "bg-success/80",
-                                ),
-                              ),
-                              h.span
-                                .class("min-w-0 truncate font-medium text-foreground")
-                                .attr("title", process.command)
-                                .children(name),
-                            ),
-                        ),
-                        h.td.class(num).children(formatCpuTime(process.cpuSeconds, m)),
-                        h.td.class(num).children(`${process.currentCpuPercent.toFixed(1)}%`),
-                        h.td.class(num).children(`${process.avgCpuPercent.toFixed(1)}%`),
-                        h.td.class(num).children(`${process.maxCpuPercent.toFixed(1)}%`),
-                        h.td.class(num).children(formatBytes(process.maxRssBytes)),
-                        h.td
-                          .class("px-3 py-2 align-middle text-muted-foreground")
+                        h.div
+                          .class("relative h-full w-full")
                           .children(
                             h.span
-                              .class("block truncate")
-                              .attr("title", process.command)
-                              .children(process.command),
+                              .class("sr-only")
+                              .children(m(msg`Average CPU ${{ average }}%, peak CPU ${{ peak }}%`)),
+                            h.div
+                              .class("absolute inset-x-0 bottom-0 rounded-t-sm bg-foreground/15")
+                              .attr("style", `height:${peakHeight}%`),
+                            h.div
+                              .class("absolute inset-x-0 bottom-0 rounded-t-sm bg-foreground/60")
+                              .attr("style", `height:${averageHeight}%`),
                           ),
-                        h.td
-                          .class(`${num} text-muted-foreground sm:pr-5`)
-                          .children(String(process.pid)),
                       );
-                  },
-                }),
-              ),
-            ],
-          }),
-          IconSection(h, {
-            title: m(msg("Trace Diagnostics")),
-            headerAction: h.div.class("flex items-center gap-1.5").children(
-              LastChecked(h, trace?.readAt ?? null, m),
-              Tooltip.Trigger(h, {
-                key: "open-logs-folder",
-                label: m(msg("Open logs folder")),
-                render: (trigger) =>
-                  Button(h, {
-                    element: trigger(h.button),
-                    size: "icon-xs",
-                    variant: "ghost-muted",
-                    disabled: model.logsFolder === null || model.openingLogsFolder,
-                    onPress: DiagnosticsSettingsMessage.PressedOpenLogsFolder(),
-                  })
-                    .attr("aria-label", m(msg("Open logs folder")))
-                    .children(icon(h, FolderOpen, "")),
-              }),
-              DiagnosticsRefreshButton(
-                h,
-                model.loadingTrace,
-                m(msg("Refresh trace diagnostics")),
-                DiagnosticsSettingsMessage.PressedRefreshTrace(),
-              ),
+                  }),
+                ),
             ),
-            children: [
-              StatsGrid(h, [
-                StatBlock(h, {
-                  m,
-                  label: m(msg("Spans")),
-                  value: trace ? formatCount(trace.recordCount) : "...",
-                }),
-                StatBlock(h, {
-                  m,
-                  label: m(msg("Failures")),
-                  value: trace ? formatCount(trace.failureCount) : "...",
-                  tone: trace && trace.failureCount > 0 ? "danger" : "default",
-                }),
-                StatBlock(h, {
-                  m,
-                  label: m(msg("Slow Spans")),
-                  value: trace ? formatCount(trace.slowSpanCount) : "...",
-                  tooltip: trace
-                    ? m(
-                        msg`Spans with a duration of ${{ duration: formatDiagnosticsDuration(trace.slowSpanThresholdMs) }} or longer.`,
-                      )
-                    : m(msg("Spans at or above the configured slow-span threshold.")),
-                  tone: trace && trace.slowSpanCount > 0 ? "warning" : "default",
-                }),
-                StatBlock(h, {
-                  m,
-                  label: m(msg("Parse Errors")),
-                  value: trace ? formatCount(trace.parseErrorCount) : "...",
-                  tone: trace && trace.parseErrorCount > 0 ? "warning" : "default",
-                }),
-              ]),
-              ErrorList(h, [
-                model.logsFolderError ? { text: model.logsFolderError } : null,
-                trace?.error ? { text: trace.error } : null,
-                model.traceError ? { text: model.traceError } : null,
-              ]),
-            ],
-          }),
-          IconSection(h, {
-            title: m(msg("Latest Failures")),
-            children: [
-              trace && trace.latestFailures.length > 0
-                ? DiagnosticsTable(h, {
-                    headers: [m(msg("Span")), m(msg("Cause")), m(msg("Duration")), m(msg("Ended"))],
-                    rows: trace.latestFailures.map((failure, index) =>
-                      h.tr.key(`${failure.name}:${failure.endedAt}:${index}`).children(
-                        h.td
-                          .class(
-                            "px-4 py-3 align-top text-xs font-medium text-foreground first:sm:pl-5",
-                          )
-                          .children(failure.name),
-                        h.td
-                          .class("max-w-[360px] px-4 py-3 align-top text-muted-foreground")
-                          .children(
-                            ExpandableText(h, {
-                              m,
-                              key: `failure:${failure.name}:${failure.cause}:${index}`,
-                              text: failure.cause,
-                              expanded: model.expandedTexts,
-                            }),
-                          ),
-                        h.td
-                          .class("px-4 py-3 align-top font-mono tabular-nums")
-                          .children(formatDiagnosticsDuration(failure.durationMs)),
-                        h.td
-                          .class(
-                            "whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums text-muted-foreground last:sm:pr-5",
-                          )
-                          .children(RelativeNoWrap(failure.endedAt, m)),
-                      ),
-                    ),
-                  })
-                : EmptyRows(
-                    h,
-                    traceInitialLoading
-                      ? m(msg("Loading failures..."))
-                      : m(msg("No failed spans found.")),
-                  ),
-            ],
-          }),
-          IconSection(h, {
-            title: m(msg("Most Common Failures")),
-            children: [
-              trace && trace.commonFailures.length > 0
-                ? DiagnosticsTable(h, {
-                    headers: [
-                      m(msg("Span")),
-                      m(msg("Count")),
-                      m(msg("Cause")),
-                      m(msg("Last Seen")),
-                    ],
-                    minTableWidth: "min-w-[760px]",
-                    rows: trace.commonFailures.map((failure, index) =>
-                      h.tr.key(`${failure.name}:${failure.cause}:${index}`).children(
-                        h.td
-                          .class(
-                            "px-4 py-3 align-top text-xs font-medium text-foreground first:sm:pl-5",
-                          )
-                          .children(failure.name),
-                        h.td
-                          .class("px-4 py-3 align-top font-mono tabular-nums")
-                          .children(formatCount(failure.count)),
-                        h.td
-                          .class("max-w-[360px] px-4 py-3 align-top text-muted-foreground")
-                          .children(
-                            ExpandableText(h, {
-                              m,
-                              key: `failure:${failure.name}:${failure.cause}:${index}`,
-                              text: failure.cause,
-                              expanded: model.expandedTexts,
-                            }),
-                          ),
-                        h.td
-                          .class(
-                            "w-px whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums text-muted-foreground last:sm:pr-5",
-                          )
-                          .children(RelativeNoWrap(failure.lastSeenAt, m)),
-                      ),
-                    ),
-                  })
-                : EmptyRows(
-                    h,
-                    traceInitialLoading
-                      ? m(msg("Loading failure groups..."))
-                      : m(msg("No repeated failures found.")),
-                  ),
-            ],
-          }),
-          IconSection(h, {
-            title: m(msg("Slowest Spans")),
-            children: [
-              trace && trace.slowestSpans.length > 0
-                ? DiagnosticsTable(h, {
-                    headers: [m(msg("Span")), m(msg("Duration")), m(msg("Ended")), m(msg("Trace"))],
-                    minTableWidth: "min-w-[900px]",
-                    columnWidths: ["w-[44%]", "w-[14%]", "w-[12%]", "w-[30%]"],
-                    rows: trace.slowestSpans.map((span, index) =>
-                      h.tr
-                        .key(`${span.traceId}:${index}`)
-                        .children(
-                          h.td
-                            .class(
-                              "px-4 py-3 align-top text-xs font-medium text-foreground first:sm:pl-5",
-                            )
-                            .children(span.name),
-                          h.td
-                            .class("px-4 py-3 align-top font-mono tabular-nums")
-                            .children(formatDiagnosticsDuration(span.durationMs)),
-                          h.td
-                            .class(
-                              "w-px whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums text-muted-foreground",
-                            )
-                            .children(RelativeNoWrap(span.endedAt, m)),
-                          h.td
-                            .class(
-                              "min-w-0 whitespace-nowrap px-4 py-3 align-top text-muted-foreground last:sm:pr-5",
-                            )
-                            .children(TraceIdCell(h, `${span.traceId}:${index}`, span.traceId, m)),
-                        ),
-                    ),
-                  })
-                : EmptyRows(
-                    h,
-                    traceInitialLoading
-                      ? m(msg("Loading slow spans..."))
-                      : m(msg("No spans found.")),
-                  ),
-            ],
-          }),
-          IconSection(h, {
-            title: m(msg("Span Logs")),
-            children: [
-              trace && trace.logs.length > 0
-                ? scroller(h, "w-full max-w-full").children(
-                    h.table.class("w-full min-w-[920px] table-fixed text-left text-xs").children(
-                      colgroup(h, ["w-[11%]", "w-[9%]", "w-[24%]", "w-[26%]", "w-[30%]"]),
-                      h.thead
-                        .class(
-                          "border-b border-border/60 text-2xs uppercase tracking-widest text-muted-foreground/70",
-                        )
-                        .children(
-                          h.tr.children(
-                            h.th
-                              .class("whitespace-nowrap px-4 py-2.5 font-semibold sm:pl-5")
-                              .children(m(msg("Time"))),
-                            h.th
-                              .class("whitespace-nowrap px-4 py-2.5 font-semibold")
-                              .children(m(msg("Level"))),
-                            h.th
-                              .class("whitespace-nowrap px-4 py-2.5 font-semibold")
-                              .children(m(msg("Span"))),
-                            h.th
-                              .class("whitespace-nowrap px-4 py-2.5 font-semibold")
-                              .children(m(msg("Message"))),
-                            h.th
-                              .class("whitespace-nowrap px-4 py-2.5 font-semibold sm:pr-5")
-                              .children(m(msg("Trace"))),
-                          ),
-                        ),
-                      h.tbody.class("divide-y divide-border/60").children(
-                        trace.logs.map((log, index) =>
-                          h.tr
-                            .key(`${log.seenAt}:${index}`)
-                            .class("hover:bg-muted/15")
-                            .children(
-                              h.td
-                                .class(
-                                  "whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums text-muted-foreground sm:pl-5",
-                                )
-                                .children(RelativeNoWrap(log.seenAt, m)),
-                              h.td
-                                .class("px-4 py-3 align-top")
-                                .children(
-                                  h.span
-                                    .class(
-                                      "inline-flex rounded bg-muted px-1.5 py-0.5 font-mono text-2xs font-medium uppercase text-foreground/80",
-                                    )
-                                    .children(log.level),
-                                ),
-                              h.td
-                                .class("px-4 py-3 align-top")
-                                .children(
-                                  h.div
-                                    .class("truncate font-medium text-foreground")
-                                    .children(log.spanName),
-                                ),
-                              h.td.class("px-4 py-3 align-top text-muted-foreground").children(
-                                ExpandableText(h, {
-                                  m,
-                                  key: `log:${log.seenAt}:${index}`,
-                                  text: log.message,
-                                  expanded: model.expandedTexts,
-                                  collapsedClass: "line-clamp-2",
-                                  expandLabel: m(msg("Show full message")),
-                                }),
-                              ),
-                              h.td
-                                .class(
-                                  "min-w-0 whitespace-nowrap px-4 py-3 align-top text-muted-foreground sm:pr-5",
-                                )
-                                .children(
-                                  (() => {
-                                    const traceId = logTraceId(log);
-                                    return traceId
-                                      ? TraceIdCell(h, `log:${log.seenAt}:${index}`, traceId, m)
-                                      : null;
-                                  })(),
-                                ),
-                            ),
-                        ),
-                      ),
-                    ),
+            h.div.class("border-t border-border/60").children(
+              VirtualTable(h, {
+                key: "history-processes",
+                viewportClass: "max-h-[min(64vh,44rem)] w-full max-w-full",
+                tableClass: "w-full min-w-[980px] table-fixed text-left text-xs",
+                columnWidths: [
+                  "w-[24%]",
+                  "w-[10%]",
+                  "w-[10%]",
+                  "w-[10%]",
+                  "w-[10%]",
+                  "w-[10%]",
+                  "w-[16%]",
+                  "w-[10%]",
+                ],
+                head: h.thead
+                  .class(
+                    "sticky top-0 z-10 border-b border-border/60 bg-card text-2xs uppercase tracking-widest text-muted-foreground/70",
                   )
-                : EmptyRows(
-                    h,
-                    traceInitialLoading
-                      ? m(msg("Loading recent logs..."))
-                      : m(msg("No warnings or errors found.")),
-                  ),
-            ],
-          }),
-          IconSection(h, {
-            title: m(msg("Top Span Names")),
-            children: [
-              trace && trace.topSpans.length > 0
-                ? DiagnosticsTable(h, {
-                    headers: [
-                      m(msg("Span")),
-                      m(msg("Count")),
-                      m(msg("Failures")),
-                      m(msg("Average")),
-                      m(msg("Max")),
-                    ],
-                    minTableWidth: "min-w-[760px]",
-                    columnWidths: ["w-[48%]", "w-[13%]", "w-[13%]", "w-[13%]", "w-[13%]"],
-                    rows: trace.topSpans.map((span) =>
-                      h.tr
-                        .key(span.name)
-                        .children(
-                          h.td
-                            .class(
-                              "px-4 py-3 align-top text-xs font-medium text-foreground first:sm:pl-5",
-                            )
-                            .children(span.name),
-                          h.td
-                            .class("whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums")
-                            .children(formatCount(span.count)),
-                          h.td
-                            .class("whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums")
-                            .children(formatCount(span.failureCount)),
-                          h.td
-                            .class("whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums")
-                            .children(formatDiagnosticsDuration(span.averageDurationMs)),
-                          h.td
-                            .class(
-                              "whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums last:sm:pr-5",
-                            )
-                            .children(formatDiagnosticsDuration(span.maxDurationMs)),
-                        ),
+                  .children(
+                    h.tr.children(
+                      h.th.class("px-4 py-2 font-semibold sm:pl-5").children(m(msg("Process"))),
+                      ...[
+                        m(msg("CPU Time")),
+                        m(msg("Current")),
+                        m(msg("Average")),
+                        m(msg("Peak")),
+                        m(msg("Max Mem")),
+                      ].map((label) =>
+                        h.th.key(label).class("px-3 py-2 text-right font-semibold").children(label),
+                      ),
+                      h.th.class("px-3 py-2 font-semibold").children(m(msg("Command"))),
+                      h.th
+                        .class("px-3 py-2 text-right font-semibold sm:pr-5")
+                        .children(m(msg("PID"))),
                     ),
-                  })
-                : EmptyRows(
-                    h,
-                    traceInitialLoading
-                      ? m(msg("Loading span names..."))
-                      : m(msg("No spans found.")),
                   ),
-            ],
-          }),
-          DiagnosticsTelemetryExport(h, {
-            props: { environmentId: h.props.environmentId },
-          }),
-          ConfirmDialog.Root(h, {
-            m,
-            state: model.confirming,
-            onConfirm: DiagnosticsSettingsMessage.PressedConfirmSignal(),
-            onCancel: DiagnosticsSettingsMessage.CancelledSignal(),
-          }),
-        );
+                keys: historyProcesses.map((process) => process.key),
+                empty: h.tr.children(
+                  h.td
+                    .attr("colspan", "8")
+                    .class("px-4 py-4 text-xs text-muted-foreground sm:px-5")
+                    .children(
+                      historyInitialLoading
+                        ? m(msg("Collecting process resource samples..."))
+                        : m(msg("No process resource samples found for this window.")),
+                    ),
+                ),
+                row: (index) => {
+                  const process = historyProcesses[index]!;
+                  const name = formatShortProcessName(process.command);
+                  const visualDepth =
+                    process.isServerRoot || shallowestChildDepth === null
+                      ? 0
+                      : Math.max(1, process.depth - shallowestChildDepth + 1);
+                  const num = "px-3 py-2 text-right align-middle font-mono tabular-nums";
+                  return h.tr
+                    .key(process.key)
+                    .class("hover:bg-muted/20")
+                    .children(
+                      h.td.class("px-4 py-2 align-middle sm:pl-5").children(
+                        h.div
+                          .class(
+                            "grid min-w-0 grid-cols-[1.25rem_0.375rem_minmax(0,1fr)] items-center gap-2",
+                          )
+                          .attr("style", `padding-left:${Math.min(visualDepth, 6) * 10}px`)
+                          .attr(
+                            "aria-label",
+                            process.isServerRoot
+                              ? m(msg`Root process ${{ name }}`)
+                              : m(msg`Child process ${{ name }}`),
+                          )
+                          .children(
+                            h.span.class("size-5 shrink-0").attr("aria-hidden", "true"),
+                            h.span.class(
+                              cn(
+                                "size-1.5 shrink-0 rounded-full",
+                                process.isServerRoot ? "bg-warning/90" : "bg-success/80",
+                              ),
+                            ),
+                            h.span
+                              .class("min-w-0 truncate font-medium text-foreground")
+                              .attr("title", process.command)
+                              .children(name),
+                          ),
+                      ),
+                      h.td.class(num).children(formatCpuTime(process.cpuSeconds, m)),
+                      h.td.class(num).children(`${process.currentCpuPercent.toFixed(1)}%`),
+                      h.td.class(num).children(`${process.avgCpuPercent.toFixed(1)}%`),
+                      h.td.class(num).children(`${process.maxCpuPercent.toFixed(1)}%`),
+                      h.td.class(num).children(formatBytes(process.maxRssBytes)),
+                      h.td
+                        .class("px-3 py-2 align-middle text-muted-foreground")
+                        .children(
+                          h.span
+                            .class("block truncate")
+                            .attr("title", process.command)
+                            .children(process.command),
+                        ),
+                      h.td
+                        .class(`${num} text-muted-foreground sm:pr-5`)
+                        .children(String(process.pid)),
+                    );
+                },
+              }),
+            ),
+          ],
+        }),
+        IconSection(h, {
+          title: m(msg("Trace Diagnostics")),
+          headerAction: h.div.class("flex items-center gap-1.5").children(
+            LastChecked(h, trace?.readAt ?? null, m),
+            Tooltip.Trigger(h, {
+              key: "open-logs-folder",
+              label: m(msg("Open logs folder")),
+              render: (trigger) =>
+                Button(h, {
+                  element: trigger(h.button),
+                  size: "icon-xs",
+                  variant: "ghost-muted",
+                  disabled: model.logsFolder === null || model.openingLogsFolder,
+                  onPress: DiagnosticsSettingsMessage.PressedOpenLogsFolder(),
+                })
+                  .attr("aria-label", m(msg("Open logs folder")))
+                  .children(icon(h, FolderOpen, "")),
+            }),
+            DiagnosticsRefreshButton(
+              h,
+              model.loadingTrace,
+              m(msg("Refresh trace diagnostics")),
+              DiagnosticsSettingsMessage.PressedRefreshTrace(),
+            ),
+          ),
+          children: [
+            StatsGrid(h, [
+              StatBlock(h, {
+                m,
+                label: m(msg("Spans")),
+                value: trace ? formatCount(trace.recordCount) : "...",
+              }),
+              StatBlock(h, {
+                m,
+                label: m(msg("Failures")),
+                value: trace ? formatCount(trace.failureCount) : "...",
+                tone: trace && trace.failureCount > 0 ? "danger" : "default",
+              }),
+              StatBlock(h, {
+                m,
+                label: m(msg("Slow Spans")),
+                value: trace ? formatCount(trace.slowSpanCount) : "...",
+                tooltip: trace
+                  ? m(
+                      msg`Spans with a duration of ${{ duration: formatDiagnosticsDuration(trace.slowSpanThresholdMs) }} or longer.`,
+                    )
+                  : m(msg("Spans at or above the configured slow-span threshold.")),
+                tone: trace && trace.slowSpanCount > 0 ? "warning" : "default",
+              }),
+              StatBlock(h, {
+                m,
+                label: m(msg("Parse Errors")),
+                value: trace ? formatCount(trace.parseErrorCount) : "...",
+                tone: trace && trace.parseErrorCount > 0 ? "warning" : "default",
+              }),
+            ]),
+            ErrorList(h, [
+              model.logsFolderError ? { text: model.logsFolderError } : null,
+              trace?.error ? { text: trace.error } : null,
+              model.traceError ? { text: model.traceError } : null,
+            ]),
+          ],
+        }),
+        IconSection(h, {
+          title: m(msg("Latest Failures")),
+          children: [
+            trace && trace.latestFailures.length > 0
+              ? DiagnosticsTable(h, {
+                  headers: [m(msg("Span")), m(msg("Cause")), m(msg("Duration")), m(msg("Ended"))],
+                  rows: trace.latestFailures.map((failure, index) =>
+                    h.tr.key(`${failure.name}:${failure.endedAt}:${index}`).children(
+                      h.td
+                        .class(
+                          "px-4 py-3 align-top text-xs font-medium text-foreground first:sm:pl-5",
+                        )
+                        .children(failure.name),
+                      h.td
+                        .class("max-w-[360px] px-4 py-3 align-top text-muted-foreground")
+                        .children(
+                          ExpandableText(h, {
+                            m,
+                            key: `failure:${failure.name}:${failure.cause}:${index}`,
+                            text: failure.cause,
+                            expanded: model.expandedTexts,
+                          }),
+                        ),
+                      h.td
+                        .class("px-4 py-3 align-top font-mono tabular-nums")
+                        .children(formatDiagnosticsDuration(failure.durationMs)),
+                      h.td
+                        .class(
+                          "whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums text-muted-foreground last:sm:pr-5",
+                        )
+                        .children(RelativeNoWrap(failure.endedAt, m)),
+                    ),
+                  ),
+                })
+              : EmptyRows(
+                  h,
+                  traceInitialLoading
+                    ? m(msg("Loading failures..."))
+                    : m(msg("No failed spans found.")),
+                ),
+          ],
+        }),
+        IconSection(h, {
+          title: m(msg("Most Common Failures")),
+          children: [
+            trace && trace.commonFailures.length > 0
+              ? DiagnosticsTable(h, {
+                  headers: [m(msg("Span")), m(msg("Count")), m(msg("Cause")), m(msg("Last Seen"))],
+                  minTableWidth: "min-w-[760px]",
+                  rows: trace.commonFailures.map((failure, index) =>
+                    h.tr.key(`${failure.name}:${failure.cause}:${index}`).children(
+                      h.td
+                        .class(
+                          "px-4 py-3 align-top text-xs font-medium text-foreground first:sm:pl-5",
+                        )
+                        .children(failure.name),
+                      h.td
+                        .class("px-4 py-3 align-top font-mono tabular-nums")
+                        .children(formatCount(failure.count)),
+                      h.td
+                        .class("max-w-[360px] px-4 py-3 align-top text-muted-foreground")
+                        .children(
+                          ExpandableText(h, {
+                            m,
+                            key: `failure:${failure.name}:${failure.cause}:${index}`,
+                            text: failure.cause,
+                            expanded: model.expandedTexts,
+                          }),
+                        ),
+                      h.td
+                        .class(
+                          "w-px whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums text-muted-foreground last:sm:pr-5",
+                        )
+                        .children(RelativeNoWrap(failure.lastSeenAt, m)),
+                    ),
+                  ),
+                })
+              : EmptyRows(
+                  h,
+                  traceInitialLoading
+                    ? m(msg("Loading failure groups..."))
+                    : m(msg("No repeated failures found.")),
+                ),
+          ],
+        }),
+        IconSection(h, {
+          title: m(msg("Slowest Spans")),
+          children: [
+            trace && trace.slowestSpans.length > 0
+              ? DiagnosticsTable(h, {
+                  headers: [m(msg("Span")), m(msg("Duration")), m(msg("Ended")), m(msg("Trace"))],
+                  minTableWidth: "min-w-[900px]",
+                  columnWidths: ["w-[44%]", "w-[14%]", "w-[12%]", "w-[30%]"],
+                  rows: trace.slowestSpans.map((span, index) =>
+                    h.tr
+                      .key(`${span.traceId}:${index}`)
+                      .children(
+                        h.td
+                          .class(
+                            "px-4 py-3 align-top text-xs font-medium text-foreground first:sm:pl-5",
+                          )
+                          .children(span.name),
+                        h.td
+                          .class("px-4 py-3 align-top font-mono tabular-nums")
+                          .children(formatDiagnosticsDuration(span.durationMs)),
+                        h.td
+                          .class(
+                            "w-px whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums text-muted-foreground",
+                          )
+                          .children(RelativeNoWrap(span.endedAt, m)),
+                        h.td
+                          .class(
+                            "min-w-0 whitespace-nowrap px-4 py-3 align-top text-muted-foreground last:sm:pr-5",
+                          )
+                          .children(TraceIdCell(h, `${span.traceId}:${index}`, span.traceId, m)),
+                      ),
+                  ),
+                })
+              : EmptyRows(
+                  h,
+                  traceInitialLoading ? m(msg("Loading slow spans...")) : m(msg("No spans found.")),
+                ),
+          ],
+        }),
+        IconSection(h, {
+          title: m(msg("Span Logs")),
+          children: [
+            trace && trace.logs.length > 0
+              ? scroller(h, "w-full max-w-full").children(
+                  h.table.class("w-full min-w-[920px] table-fixed text-left text-xs").children(
+                    colgroup(h, ["w-[11%]", "w-[9%]", "w-[24%]", "w-[26%]", "w-[30%]"]),
+                    h.thead
+                      .class(
+                        "border-b border-border/60 text-2xs uppercase tracking-widest text-muted-foreground/70",
+                      )
+                      .children(
+                        h.tr.children(
+                          h.th
+                            .class("whitespace-nowrap px-4 py-2.5 font-semibold sm:pl-5")
+                            .children(m(msg("Time"))),
+                          h.th
+                            .class("whitespace-nowrap px-4 py-2.5 font-semibold")
+                            .children(m(msg("Level"))),
+                          h.th
+                            .class("whitespace-nowrap px-4 py-2.5 font-semibold")
+                            .children(m(msg("Span"))),
+                          h.th
+                            .class("whitespace-nowrap px-4 py-2.5 font-semibold")
+                            .children(m(msg("Message"))),
+                          h.th
+                            .class("whitespace-nowrap px-4 py-2.5 font-semibold sm:pr-5")
+                            .children(m(msg("Trace"))),
+                        ),
+                      ),
+                    h.tbody.class("divide-y divide-border/60").children(
+                      trace.logs.map((log, index) =>
+                        h.tr
+                          .key(`${log.seenAt}:${index}`)
+                          .class("hover:bg-muted/15")
+                          .children(
+                            h.td
+                              .class(
+                                "whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums text-muted-foreground sm:pl-5",
+                              )
+                              .children(RelativeNoWrap(log.seenAt, m)),
+                            h.td
+                              .class("px-4 py-3 align-top")
+                              .children(
+                                h.span
+                                  .class(
+                                    "inline-flex rounded bg-muted px-1.5 py-0.5 font-mono text-2xs font-medium uppercase text-foreground/80",
+                                  )
+                                  .children(log.level),
+                              ),
+                            h.td
+                              .class("px-4 py-3 align-top")
+                              .children(
+                                h.div
+                                  .class("truncate font-medium text-foreground")
+                                  .children(log.spanName),
+                              ),
+                            h.td.class("px-4 py-3 align-top text-muted-foreground").children(
+                              ExpandableText(h, {
+                                m,
+                                key: `log:${log.seenAt}:${index}`,
+                                text: log.message,
+                                expanded: model.expandedTexts,
+                                collapsedClass: "line-clamp-2",
+                                expandLabel: m(msg("Show full message")),
+                              }),
+                            ),
+                            h.td
+                              .class(
+                                "min-w-0 whitespace-nowrap px-4 py-3 align-top text-muted-foreground sm:pr-5",
+                              )
+                              .children(
+                                (() => {
+                                  const traceId = logTraceId(log);
+                                  return traceId
+                                    ? TraceIdCell(h, `log:${log.seenAt}:${index}`, traceId, m)
+                                    : null;
+                                })(),
+                              ),
+                          ),
+                      ),
+                    ),
+                  ),
+                )
+              : EmptyRows(
+                  h,
+                  traceInitialLoading
+                    ? m(msg("Loading recent logs..."))
+                    : m(msg("No warnings or errors found.")),
+                ),
+          ],
+        }),
+        IconSection(h, {
+          title: m(msg("Top Span Names")),
+          children: [
+            trace && trace.topSpans.length > 0
+              ? DiagnosticsTable(h, {
+                  headers: [
+                    m(msg("Span")),
+                    m(msg("Count")),
+                    m(msg("Failures")),
+                    m(msg("Average")),
+                    m(msg("Max")),
+                  ],
+                  minTableWidth: "min-w-[760px]",
+                  columnWidths: ["w-[48%]", "w-[13%]", "w-[13%]", "w-[13%]", "w-[13%]"],
+                  rows: trace.topSpans.map((span) =>
+                    h.tr
+                      .key(span.name)
+                      .children(
+                        h.td
+                          .class(
+                            "px-4 py-3 align-top text-xs font-medium text-foreground first:sm:pl-5",
+                          )
+                          .children(span.name),
+                        h.td
+                          .class("whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums")
+                          .children(formatCount(span.count)),
+                        h.td
+                          .class("whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums")
+                          .children(formatCount(span.failureCount)),
+                        h.td
+                          .class("whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums")
+                          .children(formatDiagnosticsDuration(span.averageDurationMs)),
+                        h.td
+                          .class(
+                            "whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums last:sm:pr-5",
+                          )
+                          .children(formatDiagnosticsDuration(span.maxDurationMs)),
+                      ),
+                  ),
+                })
+              : EmptyRows(
+                  h,
+                  traceInitialLoading ? m(msg("Loading span names...")) : m(msg("No spans found.")),
+                ),
+          ],
+        }),
+        DiagnosticsTelemetryExport(h, {
+          props: { environmentId: h.props.environmentId },
+        }),
+        ConfirmDialog.Root(h, {
+          m,
+          state: model.confirming,
+          onConfirm: DiagnosticsSettingsMessage.PressedConfirmSignal(),
+          onCancel: DiagnosticsSettingsMessage.CancelledSignal(),
+        }),
+      );
     },
   })
   .pipe(

@@ -2,7 +2,7 @@ import type { Component } from "effect/ui";
 import type { Html } from "effect/ui/html";
 import { RadioGroup as KitRadioGroup } from "effect/ui/kit";
 
-import { withBaseClass } from "./internal.ts";
+import { mergeClasses } from "./internal.ts";
 
 // apps/web's radio-group.tsx look over ui-kit's `RadioGroup`, which owns roving focus, arrow keys
 // and the hidden form input.
@@ -19,10 +19,14 @@ export const Item = <M>(
 ) =>
   radioGroup
     .radio({
-      element: withBaseClass(
-        h.button.attr("data-slot", "radio").attr("aria-label", options.label),
-        "relative inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full border border-input bg-background shadow-xs/5 outline-none transition-shadow focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring data-checked:border-primary data-checked:bg-primary data-disabled:cursor-not-allowed data-disabled:opacity-64 dark:bg-input/32",
-      ),
+      element: h.button
+        .attr("data-slot", "radio")
+        .attr("aria-label", options.label)
+        .class(
+          mergeClasses(
+            "relative inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full border border-input bg-background shadow-xs/5 outline-none transition-shadow focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring data-checked:border-primary data-checked:bg-primary data-disabled:cursor-not-allowed data-disabled:opacity-64 dark:bg-input/32",
+          ),
+        ),
       value: options.value,
     })
     .children(
@@ -65,7 +69,7 @@ export const List = <M, V extends string>(
     },
     view: (radioGroup) =>
       radioGroup
-        .root(withBaseClass(h.div.attr("data-slot", "radio-group"), "flex flex-col gap-2"))
+        .root(h.div.attr("data-slot", "radio-group").class(mergeClasses("flex flex-col gap-2")))
         .attr("aria-label", options.label)
         .children(
           options.options.map((option) =>

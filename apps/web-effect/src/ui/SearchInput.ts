@@ -23,6 +23,7 @@ export const SearchInput = <M>(
     readonly placeholder?: string | undefined;
     readonly size?: InputSize | undefined;
     readonly variant?: InputGroup.InputGroupVariant | undefined;
+    readonly height?: InputGroup.InputGroupHeight | undefined;
     readonly onClear?: M | undefined;
     readonly disabled?: boolean | undefined;
     readonly busy?: boolean | undefined;
@@ -45,7 +46,11 @@ export const SearchInput = <M>(
     disabled: options.disabled,
   });
   const input = options.inputRef === undefined ? field : field.ref(options.inputRef);
-  return InputGroup.Root(h, { size: options.size, variant: options.variant })
+  return InputGroup.Root(h, {
+    size: options.size,
+    variant: options.variant,
+    height: options.height,
+  })
     .attr("data-slot", "search-input")
     .attr("aria-busy", options.busy ? "true" : undefined)
     .children(

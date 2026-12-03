@@ -1529,15 +1529,13 @@ export const DiffViewNoDeps = Html.component({
                           action.label,
                           Menu.Shortcut(h).children(action.shortcut),
                         ),
-                      Menu.Popup(h, submenu)
-                        .class("max-w-56")
-                        .children(
-                          model.browserProfiles.map((profile) =>
-                            Menu.Item(h, submenu, { value: profile.id })
-                              .key(profile.id)
-                              .children(h.span.class("min-w-0 truncate").children(profile.name)),
-                          ),
+                      Menu.Popup(h, submenu, { maxWidth: "56" }).children(
+                        model.browserProfiles.map((profile) =>
+                          Menu.Item(h, submenu, { value: profile.id })
+                            .key(profile.id)
+                            .children(h.span.class("min-w-0 truncate").children(profile.name)),
                         ),
+                      ),
                     ),
                 });
               }

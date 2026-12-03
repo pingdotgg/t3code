@@ -88,16 +88,14 @@ export function SidebarToggle<M>(
     readonly onPress: M;
   },
 ) {
-  return Button(h, { variant: "ghost", size: "icon", onPress: options.onPress })
+  return Button(h, {
+    variant: options.onBackdrop ? "media-navigation" : "ghost",
+    size: "icon-fixed-sm",
+    onPress: options.onPress,
+  })
     .attr("aria-label", options.label)
     .attr("aria-pressed", options.open ? "true" : "false")
     .attr("data-sidebar", "trigger")
-    .class(
-      "size-7 sm:size-7",
-      options.onBackdrop
-        ? "[--control-icon-color:currentColor] border-transparent text-white/90 [:hover,[data-pressed]]:bg-white/10 [:hover,[data-pressed]]:text-white focus-visible:ring-white focus-visible:ring-offset-transparent"
-        : "",
-    )
     .children(LucideIcon(h, options.open ? PanelLeftClose : PanelLeft, { size: 16 }));
 }
 

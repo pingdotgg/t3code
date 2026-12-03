@@ -73,7 +73,6 @@ import {
   META_LINE_CLASS,
   MetaDot,
   MUTED,
-  PICKER_ROW_CLASS,
   providerPresentation,
   PullRequestStateGlyph,
   ReactionBar,
@@ -988,14 +987,13 @@ export const IssueDetailPanel = Html.component({
                   .map((label) => {
                     const applied = detail.labels.some((l) => l.name === label.name);
                     return Button(h, {
-                      variant: "ghost",
+                      variant: "picker-row",
                       size: "compact",
                       onPress: Msg.PressedToggleLabel({ name: label.name }),
                     })
                       .key(label.name)
                       .attr("role", "menuitemcheckbox")
                       .attr("aria-checked", applied ? "true" : "false")
-                      .class(PICKER_ROW_CLASS, "justify-start")
                       .children(
                         h.span.class("w-3 shrink-0").children(applied ? Icons.check(h, 11) : null),
                         LabelChip(h, label),
@@ -1008,14 +1006,13 @@ export const IssueDetailPanel = Html.component({
                   .map((person) => {
                     const assigned = detail.assignees.some((a) => a.login === person.login);
                     return Button(h, {
-                      variant: "ghost",
+                      variant: "picker-row",
                       size: "compact",
                       onPress: Msg.PressedToggleAssignee({ login: person.id }),
                     })
                       .key(person.id)
                       .attr("role", "menuitemcheckbox")
                       .attr("aria-checked", assigned ? "true" : "false")
-                      .class(PICKER_ROW_CLASS, "justify-start")
                       .children(
                         h.span.class("w-3 shrink-0").children(assigned ? Icons.check(h, 11) : null),
                         ActorLabel(h, person),
@@ -1427,7 +1424,7 @@ export const IssueDetailPanel = Html.component({
                           detail.labels.map((label) =>
                             LabelChip(h, label, {
                               size: "default",
-                              className: "max-w-48",
+                              wide: true,
                             }).key(label.name),
                           ),
                         ),
@@ -1473,10 +1470,9 @@ export const IssueDetailPanel = Html.component({
                 h.div.class("flex flex-col gap-2").children(
                   model.editingBody !== null
                     ? h.div.class("flex flex-col gap-2").children(
-                        Textarea(h)
+                        Textarea(h, { monospace: true })
                           .attr("rows", "10")
                           .attr("aria-label", m(msg("Description")))
-                          .class("font-mono text-xs")
                           .value(model.editingBody)
                           .on("input", ({ value }) => Msg.UpdatedBodyDraft({ value })),
                         h.div.class("flex justify-end gap-2").children(
@@ -1591,7 +1587,7 @@ export const IssueDetailPanel = Html.component({
                   .class(COMPOSER_HOST_CLASS, "outline-none")
                   .on("submit", Msg.PressedSubmitComment())
                   .children(
-                    Textarea(h)
+                    Textarea(h, { appearance: "comment" })
                       .attr("rows", "2")
                       .attr("aria-label", m(msg("Add a comment")))
                       .attr(
@@ -1599,9 +1595,6 @@ export const IssueDetailPanel = Html.component({
                         access.comment
                           ? m(msg("Leave a comment"))
                           : (access.blocked ?? m(msg("You cannot comment here."))),
-                      )
-                      .class(
-                        "field-sizing-content max-h-64 min-h-[2lh] w-full resize-none border-0 bg-transparent px-3.5 pt-3 pb-1 text-base shadow-none outline-none focus-visible:ring-0 sm:text-sm",
                       )
                       .disabled(!access.comment || pending === "comment")
                       .onMount(RefocusCommentBox({ posting: pending === "comment" }))

@@ -153,18 +153,19 @@ const CloudLinkSwitch = (
   },
 ) => {
   const reason = options.managed ?? options.disabledReason;
-  const control = Switch(h, {
+  const control = {
     checked: options.checked,
     disabled: options.disabled || options.managed !== undefined,
     label: options.label,
     onCheckedChange: options.onCheckedChange,
-  });
+  };
   return reason === null
-    ? control
+    ? Switch(h, control)
     : Tooltip.Trigger(h, {
         key,
         label: reason,
-        render: (trigger) => trigger(h.span).class("inline-flex").children(control),
+        render: (trigger) =>
+          Switch(h, { ...control, focusableWhenDisabled: true, element: trigger(h.button) }),
       });
 };
 

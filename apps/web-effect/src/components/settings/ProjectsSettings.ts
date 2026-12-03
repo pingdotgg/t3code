@@ -522,18 +522,16 @@ export const ProjectsSettings = Html.component({
       const group = selectedGroup(model, h.props);
       const errorAlert = model.error ? Alert(h, { variant: "error" }).children(model.error) : null;
       if (group !== null) {
-        return Settings.Page(h)
-          .class("gap-6")
-          .children(
-            errorAlert,
-            ProjectDetail(h, m, model, group, h.props),
-            ConfirmDialog.Root(h, {
-              m,
-              state: model.confirming,
-              onConfirm: ProjectsSettingsMessage.PressedConfirmRemoveMembers(),
-              onCancel: ProjectsSettingsMessage.CancelledRemoveMembers(),
-            }),
-          );
+        return Settings.Page(h, { gap: "tight" }).children(
+          errorAlert,
+          ProjectDetail(h, m, model, group, h.props),
+          ConfirmDialog.Root(h, {
+            m,
+            state: model.confirming,
+            onConfirm: ProjectsSettingsMessage.PressedConfirmRemoveMembers(),
+            onCancel: ProjectsSettingsMessage.CancelledRemoveMembers(),
+          }),
+        );
       }
       const groups = groupsOf(model, h.props);
       if ((h.props.projectScope ?? null) !== null) {

@@ -603,12 +603,12 @@ export const WorkflowRunFeed = Html.component({
                       ? Button(h, {
                           variant: "link",
                           size: "micro",
+                          padding: "text",
+                          weight: "normal",
                           onPress: WorkflowRunFeedMessage.PressedAddReason({ key }),
                           disabled: busy,
                         })
-                          .class(
-                            "h-auto px-0 font-normal text-muted-foreground hover:text-foreground",
-                          )
+                          .class("text-muted-foreground hover:text-foreground")
                           .children(m(msg("Add a reason")))
                       : null,
                     question.thread === null
@@ -616,14 +616,14 @@ export const WorkflowRunFeed = Html.component({
                       : Button(h, {
                           variant: "link",
                           size: "micro",
+                          padding: "text",
+                          weight: "normal",
                           onPress: WorkflowRunFeedMessage.PressedOpenThread({
                             threadId: question.thread.threadId,
                             environmentId: question.thread.environmentId,
                           }),
                         })
-                          .class(
-                            "h-auto px-0 font-normal text-muted-foreground hover:text-foreground",
-                          )
+                          .class("text-muted-foreground hover:text-foreground")
                           .children(m(msg("Ask the agent first"))),
                   )
               : null,
@@ -723,10 +723,12 @@ export const WorkflowRunFeed = Html.component({
                     ? Button(h, {
                         variant: "link",
                         size: "micro",
+                        padding: "text",
+                        weight: "normal",
                         onPress: WorkflowRunFeedMessage.ToggledSaid({ key: expandKey }),
                       })
                         .attr("aria-expanded", all ? "true" : "false")
-                        .class("mt-1 h-auto px-0 font-normal text-muted-foreground underline")
+                        .class("mt-1 text-muted-foreground underline")
                         .children(all ? m(msg("Show less")) : m(msg("Show more")))
                     : null,
                 ),
@@ -1101,9 +1103,11 @@ export const WorkflowRunFeed = Html.component({
               : Button(h, {
                   variant: "link",
                   size: "micro",
+                  padding: "text",
+                  weight: "normal",
                   onPress: WorkflowRunFeedMessage.PressedOpenRun({ runId: parent.runId }),
                 })
-                  .class("h-auto px-0 font-normal text-muted-foreground underline")
+                  .class("text-muted-foreground underline")
                   .children(m(msg`Part of ${{ title: parent.title }}`)),
             h.div.class("flex items-center gap-2").children(
               h.h2.class("min-w-0 flex-1 text-base font-semibold break-words").children(run.title),
@@ -1121,10 +1125,10 @@ export const WorkflowRunFeed = Html.component({
                     .children(LucideIcon(h, Square, { size: 10 }), m(msg("Stop"))),
             ),
             model.confirmingCancel
-              ? Alert(h, { variant: "error", size: "sm" })
+              ? Alert(h, { variant: "error", size: "sm", plainText: true })
                   .attr("role", "alertdialog")
                   .attr("aria-label", m(msg("Cancel run")))
-                  .class("mt-2 flex flex-wrap items-center gap-2 text-foreground")
+                  .class("mt-2 flex flex-wrap items-center gap-2")
                   .children(
                     h.span
                       .class("min-w-0 flex-1")

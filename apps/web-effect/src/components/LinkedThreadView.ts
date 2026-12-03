@@ -189,10 +189,12 @@ const LinkedThreadViewBase = Html.component({
           Button(h, {
             variant: "ghost",
             size: "sm",
+            align: "between",
+            weight: "normal",
             onPress: LinkedThreadViewMessage.ToggledRow({ id }),
           })
             .attr("aria-expanded", open ? "true" : "false")
-            .class("w-full justify-between font-normal")
+            .class("w-full")
             .children(
               h.span.class("min-w-0 truncate font-mono").children(title),
               h.span.class("shrink-0 text-muted-foreground").children(meta),

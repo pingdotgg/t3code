@@ -10,7 +10,7 @@ import {
   POPUP_SURFACE,
   POPUP_TRANSITION,
   POSITIONER_SLOT,
-  withBaseClass,
+  mergeClasses,
   POPUP_SIDE_OFFSET,
 } from "./internal.ts";
 
@@ -64,33 +64,69 @@ const CHECK_ITEM =
 /**
  * The positioned popup. Chain the items on the result; it sits inside the kit's positioner.
  */
+const POPUP_MAX_WIDTHS = {
+  "56": "max-w-56",
+  "72": "max-w-72",
+  "96": "max-w-96",
+  "28rem": "max-w-[min(28rem,calc(100vw-2rem))]",
+  available: "max-w-[min(24rem,var(--available-width))]",
+} as const;
+
+const POPUP_MAX_HEIGHTS = {
+  "80": "max-h-80",
+  "70vh": "max-h-[70vh]",
+  "23rem": "max-h-[min(var(--available-height),23rem)]",
+} as const;
+
+const POPUP_MIN_WIDTHS = { "60": "min-w-60", "264px": "min-w-[264px]" } as const;
+
+export interface PopupOptions {
+  /** `content` sizes it to its widest item; `context` is apps/web's 8rem context-menu minimum. */
+  readonly width?: "default" | "content" | "context" | undefined;
+  /** Caps narrower than the viewport-wide default; `available` also stays within the anchor's side. */
+  readonly maxWidth?: keyof typeof POPUP_MAX_WIDTHS | undefined;
+  readonly maxHeight?: keyof typeof POPUP_MAX_HEIGHTS | undefined;
+  readonly minWidth?: keyof typeof POPUP_MIN_WIDTHS | undefined;
+  /** `none` for a popup whose content brings its own padding, such as a search field over a list. */
+  readonly padding?: "none" | undefined;
+  /** `contained` when an inner list scrolls instead of the popup. */
+  readonly overflow?: "contained" | undefined;
+}
+
 export const Popup = <M>(
   h: Html.H<M>,
   menu: Pick<MenuParts, "positioner" | "popup" | "mounted">,
-  options: {
-    /** `content` sizes it to its widest item; `context` is apps/web's 8rem context-menu minimum. */
-    readonly width?: "default" | "content" | "context";
-  } = {},
+  options: PopupOptions = {},
 ) => {
   const surface = () =>
     menu.popup(
-      withBaseClass(
-        h.div.attr("data-slot", "menu-popup"),
-        POPUP_SURFACE,
-        POPUP_TRANSITION,
-        "max-h-(--available-height) max-w-[calc(100vw-2rem)] overflow-y-auto p-1",
-        options.width === "content"
-          ? "w-max min-w-0"
-          : options.width === "context"
-            ? "min-w-32 max-w-sm"
-            : "min-w-[min(10rem,calc(100vw-2rem))]",
-      ),
+      h.div
+        .attr("data-slot", "menu-popup")
+        .class(
+          mergeClasses(
+            POPUP_SURFACE,
+            POPUP_TRANSITION,
+            "max-h-(--available-height) max-w-[calc(100vw-2rem)] overflow-y-auto p-1",
+            options.width === "content"
+              ? "w-max min-w-0"
+              : options.width === "context"
+                ? "min-w-32 max-w-sm"
+                : "min-w-[min(10rem,calc(100vw-2rem))]",
+            options.maxWidth === undefined ? null : POPUP_MAX_WIDTHS[options.maxWidth],
+            options.maxHeight === undefined ? null : POPUP_MAX_HEIGHTS[options.maxHeight],
+            options.minWidth === undefined ? null : POPUP_MIN_WIDTHS[options.minWidth],
+            options.padding === "none" ? "p-0" : null,
+            options.overflow === "contained" ? "overflow-hidden" : null,
+          ),
+        ),
     );
   // As Base UI's menus: the items mount only while the popup shows (its exit transition
   // included), so a closed menu with hundreds of items costs one empty popup.
   return surface().forward((popup) =>
     menu
-      .positioner(withBaseClass(h.div.attr("data-slot", POSITIONER_SLOT), "z-[130] outline-none"))
+      .positioner(
+        h.div.attr("data-slot", POSITIONER_SLOT).class(mergeClasses("z-[130] outline-none")),
+      )
       .children(menu.mounted ? popup : surface()),
   );
 };
@@ -107,14 +143,22 @@ export const Item = <M>(
     readonly variant?: "default" | "destructive" | undefined;
     readonly inset?: boolean | undefined;
     readonly closeOnClick?: boolean | undefined;
+    /** Marks the current choice in a plain item list, such as a picker without radio items. */
+    readonly selected?: boolean | undefined;
   },
 ) =>
   menu.item({
-    element: withBaseClass(
-      h.div.attr("data-slot", "menu-item").attr("data-variant", options.variant ?? "default"),
-      ITEM,
-      options.inset ? "ps-8" : "",
-    ),
+    element: h.div
+      .attr("data-slot", "menu-item")
+      .attr("data-variant", options.variant ?? "default")
+      .attr("data-checked", options.selected ? "" : undefined)
+      .class(
+        mergeClasses(
+          ITEM,
+          options.inset ? "ps-8" : "",
+          options.selected === undefined ? null : "data-checked:bg-foreground/[0.08]",
+        ),
+      ),
     value: options.value,
     closeOnClick: options.closeOnClick,
   });
@@ -159,7 +203,7 @@ export const CheckboxItem = <M>(
 ) =>
   menu
     .checkboxItem({
-      element: withBaseClass(h.div.attr("data-slot", "menu-checkbox-item"), CHECK_ITEM),
+      element: h.div.attr("data-slot", "menu-checkbox-item").class(mergeClasses(CHECK_ITEM)),
       value: options.value,
       closeOnClick: options.closeOnClick,
     })
@@ -191,7 +235,7 @@ export const RadioItem = <M>(
   options: { readonly value: string; readonly closeOnClick?: boolean },
 ) =>
   menu.radioItem({
-    element: withBaseClass(h.div.attr("data-slot", "menu-radio-item"), RADIO_ITEM),
+    element: h.div.attr("data-slot", "menu-radio-item").class(mergeClasses(RADIO_ITEM)),
     value: options.value,
     closeOnClick: options.closeOnClick,
   });
@@ -218,32 +262,35 @@ export const GroupLabel = <M>(
   options: { readonly group: string; readonly inset?: boolean },
 ) =>
   menu.groupLabel({
-    element: withBaseClass(
-      h.div.attr("data-slot", "menu-label"),
-      "px-2 py-1.5 text-xs font-medium text-muted-foreground",
-      options.inset ? "ps-8" : "",
-    ),
+    element: h.div
+      .attr("data-slot", "menu-label")
+      .class(
+        mergeClasses(
+          "px-2 py-1.5 text-xs font-medium text-muted-foreground",
+          options.inset ? "ps-8" : "",
+        ),
+      ),
     group: options.group,
   });
 
 export const Separator = <M>(h: Html.H<M>, menu: Pick<MenuParts, "separator">) =>
   menu.separator(
-    withBaseClass(h.div.attr("data-slot", "menu-separator"), "mx-2 my-1 h-px bg-border"),
+    h.div.attr("data-slot", "menu-separator").class(mergeClasses("mx-2 my-1 h-px bg-border")),
   );
 
 /** A keyboard hint at the end of an item. */
 export const Shortcut = <M>(h: Html.H<M>) =>
-  withBaseClass(
-    h.kbd.attr("data-slot", "menu-shortcut"),
-    "ms-auto font-sans text-xs font-medium tracking-widest text-secondary-label",
-  );
+  h.kbd
+    .attr("data-slot", "menu-shortcut")
+    .class(
+      mergeClasses("ms-auto font-sans text-xs font-medium tracking-widest text-secondary-label"),
+    );
 
 /** A count or short value at the end of an item. */
 export const Detail = <M>(h: Html.H<M>) =>
-  withBaseClass(
-    h.span.attr("data-slot", "menu-item-detail"),
-    "ms-auto shrink-0 ps-4 tabular-nums text-secondary-label",
-  );
+  h.span
+    .attr("data-slot", "menu-item-detail")
+    .class(mergeClasses("ms-auto shrink-0 ps-4 tabular-nums text-secondary-label"));
 
 // The kit can close the menu before its own guard cancels the field's Escape, and an enclosing
 // dialog then takes the same key and closes too. Cancelling it on the field keeps it to the menu.

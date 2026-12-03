@@ -117,10 +117,8 @@ const EmptyRows = (h: H, empty: typeof CloudEmpty.Type, m: M) => {
           ),
         ),
         icon: LucideIcon(h, ChevronsLeftRightEllipsis, { size: 18 }),
-      }).class(
-        // apps/web puts the tile beside the header, where Empty's gap-6 adds to its margin.
-        "min-h-52 [&_[data-slot=empty-media]]:mb-12",
-      );
+        size: "list",
+      });
     case "onboarding":
       return h.p
         .class("px-4 py-6 text-center text-sm text-muted-foreground")
@@ -380,14 +378,12 @@ export const CloudEnvironmentConnectRows = Html.component({
                   key: `unsupported:${id}`,
                   label: compatibility ?? m(msg("Client not supported")),
                   render: (trigger) =>
-                    trigger(h.span)
-                      .attr("tabindex", "0")
-                      .class("inline-flex")
-                      .children(
-                        Button(h, { size: "sm", disabled: true }).children(
-                          m(msg({ context: "verb, adds an environment" })`Add`),
-                        ),
-                      ),
+                    Button(h, {
+                      size: "sm",
+                      disabled: true,
+                      focusableWhenDisabled: true,
+                      element: trigger(h.button),
+                    }).children(m(msg({ context: "verb, adds an environment" })`Add`)),
                 })
               : savedConnection
                 ? Button(h, { size: "sm", variant: "outline", disabled: true }).children(

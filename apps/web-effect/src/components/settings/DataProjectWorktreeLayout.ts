@@ -132,15 +132,13 @@ export const DataProjectWorktreeLayout = Html.component({
         title: m(msg("Worktree layout")),
         id: "project-worktree-layout",
         children: [
-          Settings.Note(h)
-            .class("text-xs")
-            .children(
-              m(
-                msg(
-                  "This project's t3.json sets up worktree threads with its own commands. They run on this environment's machine with your permissions, and only as approved here: a command whose text changes needs approval again.",
-                ),
+          Settings.Note(h, { size: "xs" }).children(
+            m(
+              msg(
+                "This project's t3.json sets up worktree threads with its own commands. They run on this environment's machine with your permissions, and only as approved here: a command whose text changes needs approval again.",
               ),
             ),
+          ),
           ...commands.map((command) =>
             h.div.key(command.kind).children(
               Settings.Row(h, {
@@ -176,9 +174,8 @@ export const DataProjectWorktreeLayout = Html.component({
             ),
           ),
           model.error
-            ? Settings.Note(h)
+            ? Settings.Note(h, { size: "xs", tone: "warning" })
                 .attr("role", "alert")
-                .class("text-xs text-warning")
                 .children(model.error)
             : null,
         ],

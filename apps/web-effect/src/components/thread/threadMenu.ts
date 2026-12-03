@@ -179,9 +179,9 @@ export function threadMenuRows(
               })
                 .attr("aria-label", item.label)
                 .children(entryContent(h, item), Menu.SubmenuChevron(h)),
-              Menu.Popup(h, submenu)
+              Menu.Popup(h, submenu, { maxHeight: "70vh" })
                 .attr("aria-label", item.label)
-                .class("max-h-[70vh] w-56")
+                .class("w-56")
                 .children(
                   item.children!.flatMap((child, i) => [
                     separatorBefore(h, submenu, child, i),

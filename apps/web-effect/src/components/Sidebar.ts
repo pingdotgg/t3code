@@ -427,16 +427,11 @@ const historyButton = (
     label,
     side: "bottom",
     element: Button(h, {
-      variant: "ghost",
+      variant: onBackdrop ? "media-ghost" : "ghost",
       size: "icon-sm",
       onPress: SidebarMessage.PressedHistory({ direction }),
     })
       .attr("aria-label", label)
-      .class(
-        onBackdrop
-          ? "border-transparent text-white/90 [:hover,[data-pressed]]:bg-white/10 [:hover,[data-pressed]]:text-white"
-          : "",
-      )
       .children(LucideIcon(h, direction === "back" ? ArrowLeft : ArrowRight, { size: 14 })),
   });
 

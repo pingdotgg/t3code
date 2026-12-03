@@ -1086,7 +1086,7 @@ export const PullRequestsView = Html.component({
                             key: `host:${key}`,
                             label: providerPresentation(entry.provider).name,
                             render: (trigger) =>
-                              trigger(h.span)
+                              trigger(h.button.attr("type", "button"))
                                 .class("inline-flex shrink-0")
                                 .attr("aria-label", providerPresentation(entry.provider).name)
                                 .children(HostMark(h, entry.provider, "size-3")),
@@ -1116,7 +1116,7 @@ export const PullRequestsView = Html.component({
             h.span
               .class("shrink-0 tabular-nums text-muted-foreground/50")
               .children(String(group.entries.length)),
-            Separator(h).class("min-w-2 flex-1"),
+            Separator(h, { grow: true }).class("min-w-2"),
           );
 
       // One flat list of group headers and rows, spaced as apps/web's space-y-3 groups of space-y-0.5 rows.
@@ -1352,7 +1352,8 @@ export const PullRequestsView = Html.component({
                               resolve: m,
                               onUpdate: (query) => PullRequestsMessage.UpdatedQuery({ query }),
                               inputRef: PullRequestSearchInput,
-                            }).class("h-9.5 sm:h-8.5"),
+                              height: "toolbar",
+                            }),
                           ),
                         ChoiceMenu(h, {
                           key: "pr-sort",

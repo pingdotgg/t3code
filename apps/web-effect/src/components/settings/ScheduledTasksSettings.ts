@@ -420,15 +420,15 @@ const FormField = <M, C extends View.Children<M>>(
   children: C,
   hint?: string,
 ) =>
-  h.div.class("space-y-1.5").children(
-    Label(h)
-      .class("flex items-baseline justify-between")
-      .children(
+  h.div
+    .class("space-y-1.5")
+    .children(
+      Label(h, { layout: "split" }).children(
         h.span.children(label),
         hint ? h.span.class("font-normal text-2xs text-muted-foreground/80").children(hint) : null,
       ),
-    children,
-  );
+      children,
+    );
 
 const Muted = <M>(h: Html.H<M>) => h.span.class("text-xs text-muted-foreground");
 
@@ -1018,14 +1018,13 @@ export const ScheduledTasksSettings = Html.component({
           options: {
             readonly placeholder?: string;
             readonly type?: string;
-            readonly className?: string;
+            readonly width?: string;
           } = {},
         ) =>
-          Input(h, { value: draft[field], onUpdate: text(field) })
+          Input(h, { value: draft[field], width: options.width, onUpdate: text(field) })
             .attr("type", options.type ?? "text")
             .attr("aria-label", label)
-            .attr("placeholder", options.placeholder)
-            .class(options.className ?? "");
+            .attr("placeholder", options.placeholder);
         const providerChoices = [
           ...providers.map((provider) => ({
             value: provider.instanceId,
@@ -1139,6 +1138,7 @@ export const ScheduledTasksSettings = Html.component({
                               Button(h, {
                                 variant: "ghost",
                                 size: "sm",
+                                align: "start",
                                 onPress: ScheduledTasksSettingsMessage.PickedDestinationThread({
                                   id: hit.id,
                                   title: hit.title,
@@ -1146,7 +1146,6 @@ export const ScheduledTasksSettings = Html.component({
                               })
                                 .key(hit.id)
                                 .attr("role", "option")
-                                .class("justify-start")
                                 .children(
                                   h.span
                                     .class("truncate")
@@ -1380,14 +1379,14 @@ export const ScheduledTasksSettings = Html.component({
                   Label(h).children(m(msg("Run on"))),
                   field("runAt", m(msg("Run on")), {
                     type: "datetime-local",
-                    className: "w-56",
+                    width: "w-56",
                   }),
                 )
               : draft.scheduleMode === "fixed"
                 ? h.div.class("flex flex-wrap items-center gap-3").children(
                     h.div.class("flex items-center gap-2").children(
                       Label(h).children(m(msg("Run at"))),
-                      field("timeOfDay", m(msg("Run at")), { type: "time", className: "w-32" }),
+                      field("timeOfDay", m(msg("Run at")), { type: "time", width: "w-32" }),
                       zone === undefined
                         ? null
                         : h.span.class("text-xs text-muted-foreground").children(zone),
@@ -1434,7 +1433,7 @@ export const ScheduledTasksSettings = Html.component({
                     Label(h).children(m(msg("Run every"))),
                     field("intervalMinutes", m(msg("Run every")), {
                       type: "number",
-                      className: "w-24",
+                      width: "w-24",
                     }),
                     h.span
                       .class("text-xs text-muted-foreground")
@@ -1648,7 +1647,7 @@ export const ScheduledTasksSettings = Html.component({
                                   : null,
                                 field("model", m(msg("Model")), {
                                   placeholder: m(msg("Model")),
-                                  className: "w-44",
+                                  width: "w-44",
                                 }),
                               ],
                         ),
@@ -1870,13 +1869,16 @@ export const ScheduledTasksSettings = Html.component({
                 h.div
                   .class("min-w-0 flex-1 space-y-2")
                   .children(
-                    Skeleton(h).class("h-4 w-40 rounded-full"),
-                    Skeleton(h).class("h-3 w-full max-w-sm rounded-full"),
-                    Skeleton(h).class("h-3 w-48 rounded-full"),
+                    Skeleton(h, { shape: "pill" }).class("h-4 w-40"),
+                    Skeleton(h, { shape: "pill" }).class("h-3 w-full max-w-sm"),
+                    Skeleton(h, { shape: "pill" }).class("h-3 w-48"),
                   ),
                 h.div
                   .class("flex shrink-0 items-center gap-2")
-                  .children(Skeleton(h).class("h-5 w-9 rounded-full"), Skeleton(h).class("size-7")),
+                  .children(
+                    Skeleton(h, { shape: "pill" }).class("h-5 w-9"),
+                    Skeleton(h).class("size-7"),
+                  ),
               ),
           ),
         );

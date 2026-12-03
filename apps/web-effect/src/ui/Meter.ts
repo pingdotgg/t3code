@@ -3,8 +3,6 @@ import { Meter as KitMeter } from "effect/ui/kit";
 
 import { INDICATOR, TRACK } from "./Progress.ts";
 
-import { withBaseClass } from "./internal.ts";
-
 // A measurement within a range (quota, disk usage) on ui-kit's `Meter`. `tone` colours the fill.
 
 export const Root = KitMeter;
@@ -42,7 +40,7 @@ export const Bar = <M>(
     },
     view: (meter) =>
       meter
-        .root(withBaseClass(h.div.attr("data-slot", "meter"), "flex w-full flex-col gap-1.5"))
+        .root(h.div.attr("data-slot", "meter").class("flex w-full flex-col gap-1.5"))
         .children(
           options.label === undefined && options.showValue !== true
             ? null

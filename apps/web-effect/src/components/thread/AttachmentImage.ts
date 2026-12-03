@@ -67,7 +67,7 @@ export const AttachmentImage = Html.component({
                 "inline-flex h-16 max-w-40 items-center rounded-lg border border-border px-2 text-[11px] text-muted-foreground",
               )
               .children(h.span.class("truncate").children(h.props.name))
-          : Skeleton(h).class("h-16 w-24 rounded-lg")
+          : Skeleton(h, { shape: "card" }).class("h-16 w-24")
         : h.a
             .attr("href", model.url)
             .attr("target", "_blank")

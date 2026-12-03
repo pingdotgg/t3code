@@ -477,6 +477,7 @@ export const CiteSelectionToolbar = Html.component({
           Button(h, {
             size: "xs",
             variant: "glass",
+            position: "fixed",
             disabled: tooLong,
             onPress: CiteSelectionMessage.PressedCite(),
           })
@@ -495,7 +496,7 @@ export const CiteSelectionToolbar = Html.component({
               top: `${Math.max(8, shown.y)}px`,
               translate: `min(0px, calc(100vw - 8px - ${shown.x}px - 100%)) min(0px, calc(100vh - 8px - ${shown.y}px - 100%))`,
             })
-            .class("fixed z-50 max-w-[calc(100vw-1rem)]")
+            .class("z-50 max-w-[calc(100vw-1rem)]")
             .on(
               "keydown",
               ({ key }) => (key === "Escape" ? CiteSelectionMessage.PressedEscape() : undefined),

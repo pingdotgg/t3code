@@ -3,8 +3,6 @@ import type { Html } from "effect/ui/html";
 
 import { Icons } from "../components/Icons.ts";
 
-import { withBaseClass } from "./internal.ts";
-
 // apps/web/src/components/ui/standalone-page.tsx: a page outside the app shell (pairing, agent
 // sign-in, connect links) with one centred card.
 
@@ -12,14 +10,16 @@ export const Root = <M, C extends View.Children<M>>(
   h: Html.H<M>,
   options: { readonly children: C },
 ) =>
-  withBaseClass(
-    h.div.attr("data-slot", "standalone-page"),
-    "flex h-full w-full items-center-safe justify-center overflow-y-auto bg-background px-4 py-10 text-foreground [scrollbar-gutter:stable_both-edges] sm:px-6",
-  ).children(
-    h.section
-      .class("dialog-glass w-full max-w-xl rounded-2xl border p-6")
-      .children(options.children),
-  );
+  h.div
+    .attr("data-slot", "standalone-page")
+    .class(
+      "flex h-full w-full items-center-safe justify-center overflow-y-auto bg-background px-4 py-10 text-foreground [scrollbar-gutter:stable_both-edges] sm:px-6",
+    )
+    .children(
+      h.section
+        .class("dialog-glass w-full max-w-xl rounded-2xl border p-6")
+        .children(options.children),
+    );
 
 /** The wordmark, an optional context on the right, then the title and description. */
 export const Header = <M>(
@@ -51,11 +51,10 @@ export const Header = <M>(
 
 /** The stacked body under the header. */
 export const Body = <M>(h: Html.H<M>) =>
-  withBaseClass(h.div.attr("data-slot", "standalone-page-body"), "mt-6 flex flex-col gap-4");
+  h.div.attr("data-slot", "standalone-page-body").class("mt-6 flex flex-col gap-4");
 
 /** Right-aligned actions at the bottom of the card. */
 export const Actions = <M>(h: Html.H<M>) =>
-  withBaseClass(
-    h.div.attr("data-slot", "standalone-page-actions"),
-    "mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end",
-  );
+  h.div
+    .attr("data-slot", "standalone-page-actions")
+    .class("mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end");

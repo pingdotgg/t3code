@@ -710,9 +710,7 @@ export function SummaryTab(
                         .class("text-muted-foreground")
                         .children(m(msg({ context: "no labels" })`None`))
                     : detail.labels.map((label) =>
-                        LabelChip(h, label, { size: "default", className: "max-w-48" }).key(
-                          label.name,
-                        ),
+                        LabelChip(h, label, { size: "default", wide: true }).key(label.name),
                       ),
                   labelPicker !== null ? PickerPopover(h, model, labelPicker, m) : null,
                 ),
@@ -739,7 +737,7 @@ export function SummaryTab(
       [
         model.editingBody !== null
           ? h.div.class("flex flex-col gap-2").children(
-              Textarea(h)
+              Textarea(h, { monospace: true })
                 .attr("rows", "10")
                 .attr(
                   "aria-label",
@@ -747,7 +745,6 @@ export function SummaryTab(
                     msg`${select({ term: "pr" }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} description`,
                   ),
                 )
-                .class("font-mono text-xs")
                 .value(model.editingBody)
                 .on("input", ({ value }) => Msg.UpdatedBodyDraft({ value })),
               h.div.class("flex justify-end gap-2").children(
@@ -1150,10 +1147,9 @@ export function Composer(h: DetailH, model: DetailState, loaded: PullRequestLoad
                 value: verdict,
                 label: m(VERDICT_LABEL[verdict]),
               })),
+              width: "w-auto",
               onChange: (verdict) => Msg.SelectedReviewVerdict({ verdict }),
-            })
-              .key("verdict")
-              .class("w-auto"),
+            }).key("verdict"),
             Button(h, {
               variant: "default",
               size: "compact",
@@ -1238,10 +1234,12 @@ export function Composer(h: DetailH, model: DetailState, loaded: PullRequestLoad
         Button(h, {
           variant: "outline",
           size: "icon",
+          shape: "round",
+          shadow: "subtle",
           element: popover.trigger({ element: h.button }),
         })
           .attr("aria-label", label)
-          .class("relative rounded-full shadow-md/5 backdrop-blur")
+          .class("backdrop-blur")
           .children(
             LucideIcon(h, MessageSquare, { size: 16 }),
             model.pendingComments.length > 0

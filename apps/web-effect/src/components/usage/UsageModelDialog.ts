@@ -130,8 +130,8 @@ export const UsageModelDialog = (
             ),
           ),
           model.unpricedTokens > 0
-            ? Dialog.Footer(h, { variant: "bare" })
-                .class("items-center sm:justify-between")
+            ? Dialog.Footer(h, { variant: "bare", justify: "between" })
+                .class("items-center")
                 .children(
                   h.span
                     .class("text-xs text-muted-foreground")

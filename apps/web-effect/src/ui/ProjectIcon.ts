@@ -3,7 +3,6 @@ import type { ProjectIconOverride } from "@t3tools/contracts";
 
 import { FolderCode } from "lucide";
 
-import { withBaseClass } from "./internal.ts";
 import { LucideIcon, type LucideIconNode } from "./Lucide.ts";
 import { PROJECT_ICON_COLOR_CLASSES } from "./palettes.ts";
 import { projectLucideIcon } from "./projectIcons.ts";
@@ -38,13 +37,11 @@ export const ProjectIcon = <M>(
 ) => {
   const size = options.size ?? 16;
   const icon = options.icon;
-  const box = withBaseClass(
-    h.span
-      .attr("data-slot", "project-icon")
-      .attr("aria-hidden", "true")
-      .attr("style", `width:${size}px;height:${size}px`),
-    "inline-flex shrink-0 items-center justify-center rounded-[25%] leading-none",
-  );
+  const box = h.span
+    .attr("data-slot", "project-icon")
+    .attr("aria-hidden", "true")
+    .attr("style", `width:${size}px;height:${size}px`)
+    .class("inline-flex shrink-0 items-center justify-center rounded-[25%] leading-none");
   if (icon?.kind === "emoji") {
     return box.children(
       h.span.attr("style", `font-size:${Math.round(size * 0.85)}px`).children(icon.emoji),

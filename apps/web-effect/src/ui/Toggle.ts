@@ -1,12 +1,20 @@
 import type { Html } from "effect/ui/html";
 import { Toggle as KitToggle, type ToggleElement } from "effect/ui/kit";
 
-import { mergeClasses, withBaseClass } from "./internal.ts";
+import { mergeClasses } from "./internal.ts";
 
 // apps/web/src/components/ui/toggle.tsx's class strings verbatim.
 
 export type ToggleVariant = "default" | "outline" | "segmented" | "ghost" | "pill";
-export type ToggleSize = "xs" | "sm" | "default" | "compact" | "lg" | "segmented";
+export type ToggleSize =
+  | "xs"
+  | "xs-wide"
+  | "sm"
+  | "default"
+  | "compact"
+  | "compact-wide"
+  | "lg"
+  | "segmented";
 
 const BASE =
   "[&_svg]:-mx-0.5 relative inline-flex shrink-0 cursor-pointer select-none items-center justify-center gap-2 whitespace-nowrap rounded-lg border font-medium text-base text-foreground outline-none transition-shadow before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-lg)-1px)] pointer-coarse:after:absolute pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-64 aria-disabled:opacity-64 data-pressed:bg-input/64 data-pressed:text-accent-foreground sm:text-sm [&_svg:not([class*='opacity-'])]:opacity-80 [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none [&_svg]:shrink-0";
@@ -24,10 +32,15 @@ const VARIANTS: Record<ToggleVariant, string> = {
 
 const SIZES: Record<ToggleSize, string> = {
   xs: "h-7 min-w-7 px-[calc(--spacing(1)-1px)] sm:h-6 sm:min-w-6 rounded-md",
+  /** `xs` with room for a word, as a segmented choice's labels. */
+  "xs-wide": "h-7 min-w-7 px-2.5 sm:h-6 sm:min-w-6 rounded-md",
   sm: "h-8 min-w-8 px-[calc(--spacing(1.5)-1px)] sm:h-7 sm:min-w-7",
   default: "h-9 min-w-9 px-[calc(--spacing(2)-1px)] sm:h-8 sm:min-w-8",
   compact:
     "h-7 min-w-7 rounded-md px-[calc(--spacing(1)-1px)] text-xs before:rounded-[calc(var(--radius-md)-1px)] [&_svg:not([class*='size-'])]:size-3.5",
+  /** `compact`, 40px wide at least, so a short label doesn't change its width. */
+  "compact-wide":
+    "h-7 min-w-10 rounded-md px-[calc(--spacing(1)-1px)] text-xs before:rounded-[calc(var(--radius-md)-1px)] [&_svg:not([class*='size-'])]:size-3.5",
   lg: "h-10 min-w-10 px-[calc(--spacing(2.5)-1px)] sm:h-9 sm:min-w-9",
   segmented: "h-6 min-w-0 rounded-md px-2.5 text-xs before:rounded-[calc(var(--radius-md)-1px)]",
 };
@@ -57,10 +70,9 @@ export const Toggle = <M, R = never>(
   },
 ) =>
   KitToggle<M, R>(h, {
-    element: withBaseClass(
-      (options.element ?? (h.button as ToggleElement<M, R>)).attr("data-slot", "toggle"),
-      toggleClass(options),
-    ),
+    element: (options.element ?? (h.button as ToggleElement<M, R>))
+      .attr("data-slot", "toggle")
+      .class(toggleClass(options)),
     props: { pressed: options.pressed, disabled: options.disabled },
     onToggle: ({ pressed }) => options.onPressedChange(pressed),
   });

@@ -6,7 +6,7 @@ import {
   POPUP_SURFACE,
   POPUP_TRANSITION,
   POSITIONER_SLOT,
-  withBaseClass,
+  mergeClasses,
   POPUP_SIDE_OFFSET,
 } from "./internal.ts";
 
@@ -52,18 +52,23 @@ export const Content = <M, C extends View.Children<M>>(
     .portal(h.div)
     ?.children(
       popover
-        .positioner(withBaseClass(h.div.attr("data-slot", POSITIONER_SLOT), "z-[130] outline-none"))
+        .positioner(
+          h.div.attr("data-slot", POSITIONER_SLOT).class(mergeClasses("z-[130] outline-none")),
+        )
         .children(
           popover
             .popup(
-              withBaseClass(
-                h.div.attr("data-slot", "popover-popup"),
-                POPUP_SURFACE,
-                POPUP_TRANSITION,
-                "relative max-h-(--available-height) max-w-(--available-width) overflow-y-auto [-webkit-app-region:no-drag] before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-lg)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
-                options.padding === "none" ? "" : "px-4 py-4",
-                options.popupClass ?? "",
-              ),
+              h.div
+                .attr("data-slot", "popover-popup")
+                .class(
+                  mergeClasses(
+                    POPUP_SURFACE,
+                    POPUP_TRANSITION,
+                    "relative max-h-(--available-height) max-w-(--available-width) overflow-y-auto [-webkit-app-region:no-drag] before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-lg)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
+                    options.padding === "none" ? "" : "px-4 py-4",
+                    options.popupClass ?? "",
+                  ),
+                ),
             )
             .children(options.children),
         ),
@@ -71,10 +76,14 @@ export const Content = <M, C extends View.Children<M>>(
 
 export const Title = <M>(h: Html.H<M>, popover: Pick<PopoverParts, "title">) =>
   popover.title(
-    withBaseClass(h.h2.attr("data-slot", "popover-title"), "text-sm font-semibold leading-none"),
+    h.h2
+      .attr("data-slot", "popover-title")
+      .class(mergeClasses("text-sm font-semibold leading-none")),
   );
 
 export const Description = <M>(h: Html.H<M>, popover: Pick<PopoverParts, "description">) =>
   popover.description(
-    withBaseClass(h.p.attr("data-slot", "popover-description"), "text-xs text-muted-foreground"),
+    h.p
+      .attr("data-slot", "popover-description")
+      .class(mergeClasses("text-xs text-muted-foreground")),
   );

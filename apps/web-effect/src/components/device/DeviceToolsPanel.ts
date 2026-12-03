@@ -332,12 +332,12 @@ export const DeviceToolsPanel = Html.component({
         value: model.fields[field],
         size: "sm",
         width: "min-w-0 flex-1",
+        monospace: true,
         disabled: fieldDisabled,
         onUpdate: (value) => DeviceToolsPanelMessage.UpdatedField({ field, value }),
       })
         .attr("placeholder", placeholder)
-        .attr("aria-label", placeholder)
-        .class("font-mono");
+        .attr("aria-label", placeholder);
     const SubmitRow = (
       field: "url" | "launch" | "push",
       placeholder: string,

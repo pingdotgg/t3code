@@ -6,7 +6,7 @@ import {
   type PreviewCardEvents,
 } from "effect/ui/kit";
 
-import { POSITIONER_SLOT, withBaseClass } from "./internal.ts";
+import { POSITIONER_SLOT, mergeClasses } from "./internal.ts";
 
 // apps/web's preview-card.tsx look over ui-kit's `PreviewCard`, which opens on hover or focus of
 // its trigger link. Draw the link with `previewCard.trigger({ element: h.a... })`.
@@ -44,19 +44,21 @@ export const Content = <M, C extends View.Children<M>>(
     ?.children(
       previewCard
         .positioner(
-          withBaseClass(
-            h.div.attr("data-slot", POSITIONER_SLOT),
-            "z-[140] max-w-(--available-width)",
-          ),
+          h.div
+            .attr("data-slot", POSITIONER_SLOT)
+            .class(mergeClasses("z-[140] max-w-(--available-width)")),
         )
         .children(
           previewCard
             .popup(
-              withBaseClass(
-                h.div.attr("data-slot", "preview-card-popup"),
-                "w-64 origin-(--transform-origin) rounded-lg border border-border bg-popover p-3 text-sm text-popover-foreground shadow-lg outline-none transition-[scale,opacity] duration-150 data-starting-style:scale-98 data-starting-style:opacity-0 data-ending-style:scale-98 data-ending-style:opacity-0",
-                options.popupClass ?? "",
-              ),
+              h.div
+                .attr("data-slot", "preview-card-popup")
+                .class(
+                  mergeClasses(
+                    "w-64 origin-(--transform-origin) rounded-lg border border-border bg-popover p-3 text-sm text-popover-foreground shadow-lg outline-none transition-[scale,opacity] duration-150 data-starting-style:scale-98 data-starting-style:opacity-0 data-ending-style:scale-98 data-ending-style:opacity-0",
+                    options.popupClass ?? "",
+                  ),
+                ),
             )
             .children(options.children),
         ),

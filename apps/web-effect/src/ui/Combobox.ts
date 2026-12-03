@@ -7,7 +7,7 @@ import { Combobox as KitCombobox, type ComboboxEvents } from "effect/ui/kit";
 import { Icons } from "../components/Icons.ts";
 import { inputClass, type InputSize } from "./Input.ts";
 import { CONTROL, groupClass } from "./InputGroup.ts";
-import { POPUP_SURFACE, POPUP_TRANSITION, POSITIONER_SLOT, withBaseClass } from "./internal.ts";
+import { POPUP_SURFACE, POPUP_TRANSITION, POSITIONER_SLOT, mergeClasses } from "./internal.ts";
 
 // apps/web's combobox.tsx look over ui-kit's `Combobox`, which owns filtering, highlight, ARIA
 // and the form value. In the kit `view`: `Input` (or `Trigger`), then `Content` of `Item`s.
@@ -58,16 +58,14 @@ export const Input = <M>(
   },
 ) =>
   combobox
-    .inputGroup(withBaseClass(h.div.attr("data-slot", "combobox-group"), groupClass(options)))
+    .inputGroup(h.div.attr("data-slot", "combobox-group").class(mergeClasses(groupClass(options))))
     .children(
       combobox.input(
-        withBaseClass(
-          h.input
-            .attr("data-slot", "combobox-input")
-            .attr("aria-label", options.label)
-            .attr("placeholder", options.placeholder),
-          CONTROL,
-        ),
+        h.input
+          .attr("data-slot", "combobox-input")
+          .attr("aria-label", options.label)
+          .attr("placeholder", options.placeholder)
+          .class(mergeClasses(CONTROL)),
       ),
       options.clear
         ? (combobox
@@ -110,11 +108,14 @@ export const Trigger = <M>(
 ) =>
   combobox
     .trigger(
-      withBaseClass(
-        h.button.attr("data-slot", "combobox-trigger"),
-        inputClass(options),
-        "inline-flex cursor-pointer items-center justify-between gap-2 text-left data-popup-open:border-ring",
-      ),
+      h.button
+        .attr("data-slot", "combobox-trigger")
+        .class(
+          mergeClasses(
+            inputClass(options),
+            "inline-flex cursor-pointer items-center justify-between gap-2 text-left data-popup-open:border-ring",
+          ),
+        ),
     )
     .children(
       combobox.value(h.span.class("min-w-0 flex-1 truncate data-placeholder:text-placeholder")),
@@ -134,16 +135,21 @@ export const Content = <M, C extends View.Children<M>>(
   },
 ) =>
   combobox
-    .positioner(withBaseClass(h.div.attr("data-slot", POSITIONER_SLOT), "z-[130] outline-none"))
+    .positioner(
+      h.div.attr("data-slot", POSITIONER_SLOT).class(mergeClasses("z-[130] outline-none")),
+    )
     .children(
       combobox
         .popup(
-          withBaseClass(
-            h.div.attr("data-slot", "combobox-popup"),
-            POPUP_SURFACE,
-            POPUP_TRANSITION,
-            "min-w-(--anchor-width) max-h-(--available-height) overflow-y-auto p-1",
-          ),
+          h.div
+            .attr("data-slot", "combobox-popup")
+            .class(
+              mergeClasses(
+                POPUP_SURFACE,
+                POPUP_TRANSITION,
+                "min-w-(--anchor-width) max-h-(--available-height) overflow-y-auto p-1",
+              ),
+            ),
         )
         .children(
           Empty(h, combobox).children(
@@ -161,7 +167,7 @@ export const Item = <M>(
 ) =>
   combobox
     .item({
-      element: withBaseClass(h.div.attr("data-slot", "combobox-item"), ITEM),
+      element: h.div.attr("data-slot", "combobox-item").class(mergeClasses(ITEM)),
       value: options.value,
     })
     .children(
@@ -178,10 +184,9 @@ export const Item = <M>(
 /** The "nothing matches" line; the kit hides it while the list has items. */
 export const Empty = <M>(h: Html.H<M>, combobox: Pick<ComboboxParts, "empty">) =>
   combobox.empty(
-    withBaseClass(
-      h.div.attr("data-slot", "combobox-empty"),
-      "px-2 py-3 text-center text-xs text-muted-foreground empty:hidden",
-    ),
+    h.div
+      .attr("data-slot", "combobox-empty")
+      .class(mergeClasses("px-2 py-3 text-center text-xs text-muted-foreground empty:hidden")),
   );
 
 /** A picked value in a `multiple` combobox, with its remove button. */
@@ -196,10 +201,13 @@ export const Chip = <M>(
 ) =>
   combobox
     .chip({
-      element: withBaseClass(
-        h.div.attr("data-slot", "combobox-chip"),
-        "inline-flex h-5 shrink-0 items-center gap-1 rounded-sm bg-accent ps-1.5 pe-0.5 text-xs text-accent-foreground outline-none data-highlighted:ring-2 data-highlighted:ring-ring",
-      ),
+      element: h.div
+        .attr("data-slot", "combobox-chip")
+        .class(
+          mergeClasses(
+            "inline-flex h-5 shrink-0 items-center gap-1 rounded-sm bg-accent ps-1.5 pe-0.5 text-xs text-accent-foreground outline-none data-highlighted:ring-2 data-highlighted:ring-ring",
+          ),
+        ),
       value: options.value,
     })
     .children(

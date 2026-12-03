@@ -780,7 +780,7 @@ function ThemeLibrary(h: CoreFormH, { m, model, theme: state }: CoreFormContext)
           .class("grid w-full grid-cols-3 gap-3")
           .children(
             [0, 1, 2].map((index) =>
-              Skeleton(h, { shape: "card" }).key(String(index)).class("h-45 rounded-xl"),
+              Skeleton(h, { shape: "panel" }).key(String(index)).class("h-45"),
             ),
           ),
         h.div
@@ -800,9 +800,7 @@ function ThemeLibrary(h: CoreFormH, { m, model, theme: state }: CoreFormContext)
           .style({ gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 16rem), 1fr))" })
           .children(
             [0, 1, 2].map((index) =>
-              Skeleton(h, { shape: "card" })
-                .key(String(index))
-                .class("h-32.5 rounded-xl sm:h-31.5"),
+              Skeleton(h, { shape: "panel" }).key(String(index)).class("h-32.5 sm:h-31.5"),
             ),
           ),
       );
@@ -1177,6 +1175,7 @@ function ThreadDetailsRow(h: CoreFormH, { m, client, model }: CoreFormContext) {
     control: Button(h, {
       variant: "outline",
       size: "sm",
+      align: "between",
       onPress: toggleFold("thread-details-items"),
     })
       .attr("aria-expanded", open ? "true" : "false")
@@ -1184,7 +1183,7 @@ function ThreadDetailsRow(h: CoreFormH, { m, client, model }: CoreFormContext) {
         "aria-label",
         m(msg`Thread details: ${{ enabled }} of ${{ total: THREAD_DETAILS_ITEMS.length }} on`),
       )
-      .class("w-full justify-between sm:w-40")
+      .class("w-full sm:w-40")
       .children(
         m(msg`${{ enabled }} of ${{ total: THREAD_DETAILS_ITEMS.length }} on`),
         Icons.chevronDown(h, 12),

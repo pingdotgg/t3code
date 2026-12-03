@@ -170,8 +170,7 @@ function usageRow(h: H, m: M, row: Row) {
             .class(...rowClass)
             .on("click", () => UsageSectionMessage.PressedRow())
             .children(...content)
-        : trigger(h.div)
-            .attr("tabindex", "0")
+        : trigger(h.button.attr("type", "button"))
             .attr("aria-label", label)
             .class(...rowClass)
             .children(...content),

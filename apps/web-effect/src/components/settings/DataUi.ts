@@ -57,9 +57,10 @@ export const DataRetentionControl = <M>(
                   NumberField.Group(h, numberField, {
                     label: options.m(msg`${{ label: options.label }} in days`),
                     size: "sm",
+                    width: "w-28",
                     resolve: options.m,
                     ref: RetentionInput.at(options.key),
-                  }).class("w-28"),
+                  }),
                   h.span
                     .class("text-xs")
                     .attr("aria-hidden", "true")

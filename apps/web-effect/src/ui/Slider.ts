@@ -1,7 +1,7 @@
 import type { Html } from "effect/ui/html";
 import { Slider as KitSlider } from "effect/ui/kit";
 
-import { withBaseClass } from "./internal.ts";
+import { mergeClasses } from "./internal.ts";
 
 // A single-thumb slider on ui-kit's `Slider`; the thumb is a native range input, so keyboard,
 // form and screen-reader behaviour are the browser's.
@@ -42,10 +42,13 @@ export const Slider = <M>(
     view: (slider) =>
       slider
         .root(
-          withBaseClass(
-            h.div.attr("data-slot", "slider"),
-            "relative flex w-full touch-none select-none items-center data-disabled:opacity-64",
-          ),
+          h.div
+            .attr("data-slot", "slider")
+            .class(
+              mergeClasses(
+                "relative flex w-full touch-none select-none items-center data-disabled:opacity-64",
+              ),
+            ),
         )
         .children(
           // apps/web's `.settings-slider`: a 6px track, primary fill, a 16px ringed thumb. Like a

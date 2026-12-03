@@ -1,7 +1,7 @@
 import type { Html } from "effect/ui/html";
 import { Button as KitButton, type ButtonElement } from "effect/ui/kit";
 
-import { withBaseClass } from "./internal.ts";
+import { mergeClasses } from "./internal.ts";
 
 // apps/web/src/components/ui/button.tsx's class strings verbatim (copied, not hand-tuned).
 
@@ -18,6 +18,8 @@ export const BUTTON_VARIANTS = [
   "success",
   "glass",
   "media-navigation",
+  "media-ghost",
+  "picker-row",
 ] as const;
 
 export type ButtonVariant = (typeof BUTTON_VARIANTS)[number];
@@ -38,6 +40,8 @@ export const BUTTON_SIZES = [
   "icon",
   "icon-sm-pill",
   "icon-sm-round",
+  "icon-fixed-sm",
+  "icon-picker",
 ] as const;
 
 export type ButtonSize = (typeof BUTTON_SIZES)[number];
@@ -65,8 +69,16 @@ const VARIANTS: Record<ButtonVariant, string> = {
   link: "border-transparent underline-offset-4 [:hover,[data-pressed]]:underline",
   glass:
     "surface-glass [--control-icon-color:var(--contrast-muted-foreground)] rounded-full border-border/60 text-foreground shadow-sm before:rounded-full [:hover,[data-pressed]]:border-border",
+  // White on artwork or video: the sidebar toggle over the stage. apps/web's also places itself
+  // (`absolute top-1/2 …`); here the caller lays it out.
   "media-navigation":
-    "[--control-icon-color:currentColor] absolute top-1/2 z-20 -translate-y-1/2 border-transparent text-white/90 [:hover,[data-pressed]]:bg-white/10 [:hover,[data-pressed]]:text-white focus-visible:ring-white focus-visible:ring-offset-transparent",
+    "[--control-icon-color:currentColor] border-transparent text-white/90 data-pressed:bg-accent [:hover,[data-pressed]]:bg-white/10 [:hover,[data-pressed]]:text-white focus-visible:ring-white focus-visible:ring-offset-transparent",
+  /** `ghost` on artwork: white text, a light hover, the default focus ring. */
+  "media-ghost":
+    "[--control-icon-color:var(--contrast-muted-foreground)] border-transparent text-white/90 data-pressed:bg-accent [:hover,[data-pressed]]:bg-white/10 [:hover,[data-pressed]]:text-white",
+  /** A row of a picker list (issue labels, assignees): `ghost` laid out as a left-aligned list row. */
+  "picker-row":
+    "[--control-icon-color:var(--contrast-muted-foreground)] border-transparent text-foreground data-pressed:bg-accent [:hover,[data-pressed]]:bg-accent flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-left text-xs outline-none hover:bg-accent focus-visible:bg-accent justify-start",
   success:
     "border-success bg-success text-white shadow-xs shadow-success/24 [:hover,[data-pressed]]:bg-success/90 [:disabled,:active,[data-pressed]]:shadow-none",
 };
@@ -91,16 +103,55 @@ const SIZES: Record<ButtonSize, string> = {
   icon: "size-9 sm:size-8",
   "icon-sm-pill": "size-8 rounded-full before:rounded-full sm:size-7",
   "icon-sm-round": "size-8 rounded-full sm:size-7",
+  /** 28px at every width. */
+  "icon-fixed-sm": "size-7 sm:size-7",
+  /** An icon picker's trigger: `default` padding and height, 36px wide. */
+  "icon-picker": "size-9 px-[calc(--spacing(3)-1px)] sm:h-8",
 };
 
 export interface ButtonStyle {
   readonly variant?: ButtonVariant | undefined;
   readonly size?: ButtonSize | undefined;
+  /** Where the content sits; centered by default. `start` and `between` suit menu-like rows. */
+  readonly align?: "start" | "between" | undefined;
+  readonly weight?: "normal" | undefined;
+  /** `md` keeps the 8px icon gap on the small sizes. */
+  readonly gap?: "md" | undefined;
+  readonly shape?: "round" | undefined;
+  /** A button floating over content, such as "scroll to end". */
+  readonly shadow?: "md" | "subtle" | undefined;
+  /** `tight` and `none` narrow the side padding; `text` also drops the height, for a link in text. */
+  readonly padding?: "tight" | "none" | "text" | undefined;
+  readonly textSize?: "sm" | undefined;
+  /** In a flex row the button keeps its width unless it may `grow`, `shrink`, or shrink `first`. */
+  readonly flex?: "grow" | "shrink" | "first" | undefined;
+  readonly position?: "absolute" | "fixed" | undefined;
 }
 
+const ALIGN = { start: "justify-start", between: "justify-between" } as const;
+const PADDING = { tight: "px-1.5", none: "px-0", text: "h-auto px-0" } as const;
+const SHADOW = { md: "shadow-md", subtle: "shadow-md/5" } as const;
+const FLEX = { grow: "flex-1", shrink: "shrink", first: "shrink-[999]" } as const;
+
 /** The button look as a class string, for an `<a>` or a kit part that must look like a button. */
-export const buttonClass = (style: ButtonStyle = {}): string =>
+export const buttonClass = (style: Pick<ButtonStyle, "variant" | "size"> = {}): string =>
   `${BASE} ${SIZES[style.size ?? "default"]} ${VARIANTS[style.variant ?? "default"]}`;
+
+const buttonClasses = (style: ButtonStyle): string =>
+  mergeClasses(
+    BASE,
+    SIZES[style.size ?? "default"],
+    VARIANTS[style.variant ?? "default"],
+    style.align && ALIGN[style.align],
+    style.weight === "normal" && "font-normal",
+    style.gap === "md" && "gap-2",
+    style.shape === "round" && "rounded-full",
+    style.shadow && SHADOW[style.shadow],
+    style.padding && PADDING[style.padding],
+    style.textSize === "sm" && "text-sm",
+    style.flex && FLEX[style.flex],
+    style.position,
+  );
 
 /**
  * A styled button on ui-kit's `Button`. Chain children, attributes and layout classes on the
@@ -117,10 +168,9 @@ export const Button = <M, R = never>(
   } = {},
 ): ButtonElement<M, R> =>
   KitButton<M, R>(h, {
-    element: withBaseClass(
-      (options.element ?? (h.button as ButtonElement<M, R>)).attr("data-slot", "button"),
-      buttonClass(options),
-    ),
+    element: (options.element ?? (h.button as ButtonElement<M, R>))
+      .attr("data-slot", "button")
+      .class(buttonClasses(options)),
     props: {
       disabled: options.disabled,
       focusableWhenDisabled: options.focusableWhenDisabled,
@@ -134,14 +184,12 @@ export const LinkButton = <M>(
   h: Html.H<M>,
   options: ButtonStyle & { readonly href: string; readonly external?: boolean | undefined },
 ) =>
-  withBaseClass(
-    h.a
-      .attr("href", options.href)
-      .attr("target", options.external === false ? undefined : "_blank")
-      .attr("rel", options.external === false ? undefined : "noreferrer noopener")
-      .attr("data-slot", "button"),
-    buttonClass(options),
-  );
+  h.a
+    .attr("href", options.href)
+    .attr("target", options.external === false ? undefined : "_blank")
+    .attr("rel", options.external === false ? undefined : "noreferrer noopener")
+    .attr("data-slot", "button")
+    .class(buttonClasses(options));
 
 /**
  * A button with ui-kit's press and disabled behaviour but no look, for bespoke controls whose

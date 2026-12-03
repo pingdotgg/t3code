@@ -914,55 +914,54 @@ const SettingsViewBase = SettingsDef.make({
           .children(
             h.div.class("flex w-full flex-col").children(
               showScope || model.error || model.statusMessage
-                ? Settings.Page(h, { width: settingsSectionWidth(activeSection) })
-                    .class(
-                      settingsScopeSpacing(activeSection, (h.props.projectScope ?? null) !== null),
-                    )
-                    .children(
-                      !showScope
-                        ? null
-                        : CoreScopeSentence(h, m, {
-                            projects: h.props.projects,
-                            project: h.props.projectScope ?? null,
-                            checkout: model.checkoutScope,
-                            favicons: model.favicons,
-                            // Only the primary's server config reaches this page; others read as servers.
-                            environments: (h.props.environments ?? []).map((env) => ({
-                              ...env,
-                              machine: (env.primary ? machine : null) ?? "server",
-                              address:
-                                env.address ??
-                                (env.primary ? globalThis.location?.host : undefined) ??
-                                env.environmentId,
-                            })),
-                            primaryEnvironmentId:
-                              (h.props.environments ?? []).find((env) => env.primary)
-                                ?.environmentId ??
-                              h.props.serverSummary?.environmentId ??
-                              null,
-                            environment: scopedEnvironmentOf(h.props),
-                            singleEnvironment: SINGLE_ENVIRONMENT_SECTIONS.has(activeSection),
-                            openMenu: model.scopeMenu,
-                            query: model.scopeQuery,
-                            onOpen: (menu) => SettingsMessage.OpenedScopeMenu({ menu }),
-                            onClose: () => SettingsMessage.ClosedScopeMenu(),
-                            onQuery: (query) => SettingsMessage.UpdatedScopeQuery({ query }),
-                            onPickCheckout: (checkout) =>
-                              SettingsMessage.PickedScopeCheckout({ checkout }),
-                            onPickProject: (project) =>
-                              SettingsMessage.PickedScopeProject({ project }),
-                            onPickEnvironment: (environmentId) =>
-                              SettingsMessage.SelectedEnvironment({ environmentId }),
-                          }),
-                      model.error
-                        ? Alert(h, { variant: "error" }).children(resolveCopy(m, model.error))
-                        : null,
-                      model.statusMessage
-                        ? Alert(h, { variant: "success" }).children(
-                            resolveCopy(m, model.statusMessage),
-                          )
-                        : null,
-                    )
+                ? Settings.Page(h, {
+                    width: settingsSectionWidth(activeSection),
+                    ...settingsScopeSpacing(activeSection, (h.props.projectScope ?? null) !== null),
+                  }).children(
+                    !showScope
+                      ? null
+                      : CoreScopeSentence(h, m, {
+                          projects: h.props.projects,
+                          project: h.props.projectScope ?? null,
+                          checkout: model.checkoutScope,
+                          favicons: model.favicons,
+                          // Only the primary's server config reaches this page; others read as servers.
+                          environments: (h.props.environments ?? []).map((env) => ({
+                            ...env,
+                            machine: (env.primary ? machine : null) ?? "server",
+                            address:
+                              env.address ??
+                              (env.primary ? globalThis.location?.host : undefined) ??
+                              env.environmentId,
+                          })),
+                          primaryEnvironmentId:
+                            (h.props.environments ?? []).find((env) => env.primary)
+                              ?.environmentId ??
+                            h.props.serverSummary?.environmentId ??
+                            null,
+                          environment: scopedEnvironmentOf(h.props),
+                          singleEnvironment: SINGLE_ENVIRONMENT_SECTIONS.has(activeSection),
+                          openMenu: model.scopeMenu,
+                          query: model.scopeQuery,
+                          onOpen: (menu) => SettingsMessage.OpenedScopeMenu({ menu }),
+                          onClose: () => SettingsMessage.ClosedScopeMenu(),
+                          onQuery: (query) => SettingsMessage.UpdatedScopeQuery({ query }),
+                          onPickCheckout: (checkout) =>
+                            SettingsMessage.PickedScopeCheckout({ checkout }),
+                          onPickProject: (project) =>
+                            SettingsMessage.PickedScopeProject({ project }),
+                          onPickEnvironment: (environmentId) =>
+                            SettingsMessage.SelectedEnvironment({ environmentId }),
+                        }),
+                    model.error
+                      ? Alert(h, { variant: "error" }).children(resolveCopy(m, model.error))
+                      : null,
+                    model.statusMessage
+                      ? Alert(h, { variant: "success" }).children(
+                          resolveCopy(m, model.statusMessage),
+                        )
+                      : null,
+                  )
                 : null,
               section,
               model.restoreConfirmOpen

@@ -985,6 +985,7 @@ const ModelPickerContent = (h: H, popover: Popover.PopoverParts, options: ModelP
                         Input(h, {
                           value: options.query,
                           size: "sm",
+                          appearance: "bare",
                           onUpdate: (query) => ComposerMessage.UpdatedModelQuery({ query }),
                         })
                           .attr("type", "text")
@@ -993,9 +994,6 @@ const ModelPickerContent = (h: H, popover: Popover.PopoverParts, options: ModelP
                           .attr("placeholder", options.m(msg("Search models...")))
                           .attr("aria-label", options.m(msg("Search models")))
                           .attr("autofocus", "")
-                          .class(
-                            "h-6.5 rounded-none border-0 bg-transparent! ps-5 shadow-none focus-visible:ring-0",
-                          )
                           .on(
                             "keydown",
                             ({ key, shift }) =>
@@ -1264,13 +1262,16 @@ export const StashPopover = (
                           Button(h, {
                             variant: "ghost",
                             size: "sm",
+                            align: "start",
+                            weight: "normal",
+                            flex: "grow",
                             onPress: ComposerMessage.RestoredStash({ id: entry.id }),
                           })
                             .attr(
                               "aria-label",
                               options.m(msg`Restore stashed prompt: ${{ snippet }}`),
                             )
-                            .class("min-w-0 flex-1 justify-start font-normal")
+                            .class("min-w-0")
                             .children(
                               h.span.class("truncate").children(snippet),
                               entry.attachments.length > 0 &&

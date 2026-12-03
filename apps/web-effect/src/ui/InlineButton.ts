@@ -1,8 +1,6 @@
 import type { Html } from "effect/ui/html";
 import { Button as KitButton } from "effect/ui/kit";
 
-import { withBaseClass } from "./internal.ts";
-
 // apps/web's `InlineButton` (components/ui/button.tsx): text in a sentence that acts, underlined
 // on hover. `picker` is the trigger of an inline menu or select.
 
@@ -37,10 +35,9 @@ export const InlineButton = <M>(
   } = {},
 ) =>
   KitButton(h, {
-    element: withBaseClass(
-      (options.element ?? h.button).attr("data-slot", "inline-button"),
-      inlineButtonClass(options),
-    ),
+    element: (options.element ?? h.button)
+      .attr("data-slot", "inline-button")
+      .class(inlineButtonClass(options)),
     props: { disabled: options.disabled },
     onPress: options.onPress,
   });

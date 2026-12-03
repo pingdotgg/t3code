@@ -425,7 +425,7 @@ export const ArchivedSettings = Html.component({
                     .class("inline-flex items-center gap-2")
                     .children(
                       archive === null && model.error === null
-                        ? Spinner(h, { resolve: m }).class("text-muted-foreground")
+                        ? Spinner(h, { resolve: m, tone: "muted" })
                         : h.span.class("text-muted-foreground").children(Icons.archive(h, 14)),
                       archive === null && model.error === null
                         ? m(msg("Loading archived threads"))

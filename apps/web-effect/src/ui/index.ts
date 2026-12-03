@@ -53,7 +53,7 @@ export { QrCode, qrCodeSvg, type QrCodeLevel } from "./QrCode.ts";
 export { NativeSelect, type NativeSelectOption } from "./NativeSelect.ts";
 export { SearchInput } from "./SearchInput.ts";
 export { Separator } from "./Separator.ts";
-export { Skeleton } from "./Skeleton.ts";
+export { Skeleton, type SkeletonShape } from "./Skeleton.ts";
 export { Slider } from "./Slider.ts";
 export { Spinner } from "./Spinner.ts";
 export { SplitButton, type SplitButtonItem } from "./SplitButton.ts";

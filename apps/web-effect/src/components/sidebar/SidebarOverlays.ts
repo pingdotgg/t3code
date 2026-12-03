@@ -120,9 +120,9 @@ function SidebarSubmenu(h: H, parent: Menu.MenuParts, item: SidebarMenuItem, own
         })
           .attr("aria-label", item.label)
           .children(MenuEntryContent(h, item), Menu.SubmenuChevron(h)),
-        Menu.Popup(h, submenu)
+        Menu.Popup(h, submenu, { maxHeight: "70vh", maxWidth: "available" })
           .attr("aria-label", item.label)
-          .class("max-h-[70vh] w-max max-w-[min(24rem,var(--available-width))]")
+          .class("w-max")
           .children(
             children.flatMap((child, index) => [
               SeparatorBefore(h, submenu, child, index),
@@ -157,9 +157,9 @@ export function SidebarContextMenu(
         submenuIds.has(value) ? undefined : SidebarMessage.PressedMenuItem({ menuItemId: value }),
     }),
     view: (root) =>
-      ContextMenu.Popup(h, root)
+      ContextMenu.Popup(h, root, { maxWidth: "available" })
         .attr("aria-label", label)
-        .class("w-max max-w-[min(24rem,var(--available-width))]")
+        .class("w-max")
         .children(
           items.flatMap((item, index) => [
             SeparatorBefore(h, root, item, index),
@@ -479,13 +479,13 @@ export function CustomSnoozeDialog(h: H, m: M, custom: NonNullable<SidebarModel[
                 Input(h, {
                   value: custom.amount,
                   size: "sm",
+                  width: "w-20",
                   onUpdate: (value) => SidebarMessage.UpdatedCustomSnoozeAmount({ value }),
                 })
                   .ref(CustomSnoozeInput)
                   .attr("type", "number")
                   .attr("min", "1")
-                  .attr("aria-label", m(msg("Snooze amount")))
-                  .class("w-20"),
+                  .attr("aria-label", m(msg("Snooze amount"))),
                 NativeSelect(h, {
                   label: m(msg("Snooze unit")),
                   value: custom.unit,
@@ -944,7 +944,8 @@ export function DraftBlock(
           })
             .attr("aria-label", m(msg("Discard draft")))
             .children(Icons.x(h, 11)),
-        }).class("bg-warning/4 hover:bg-warning/8"),
+          highlight: "warning",
+        }),
       );
   });
 }

@@ -1,8 +1,6 @@
 import type { Html } from "effect/ui/html";
 import { Progress as KitProgress } from "effect/ui/kit";
 
-import { withBaseClass } from "./internal.ts";
-
 // A progress bar on ui-kit's `Progress`, which owns the ARIA and sizes the indicator. A null
 // `value` is indeterminate and draws an empty track (no looping animation).
 
@@ -27,7 +25,7 @@ export const Bar = <M>(
     props: { value: options.value, max: options.max },
     view: (progress) =>
       progress
-        .root(withBaseClass(h.div.attr("data-slot", "progress"), "flex w-full flex-col gap-1.5"))
+        .root(h.div.attr("data-slot", "progress").class("flex w-full flex-col gap-1.5"))
         .children(
           options.label === undefined && options.showValue !== true
             ? null

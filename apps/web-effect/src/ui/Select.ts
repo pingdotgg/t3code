@@ -4,7 +4,7 @@ import { Select as KitSelect, type SelectEvents } from "effect/ui/kit";
 
 import { Icons } from "../components/Icons.ts";
 import type { FieldWidth, InputSize } from "./Input.ts";
-import { POPUP_SURFACE, POPUP_TRANSITION, POSITIONER_SLOT, withBaseClass } from "./internal.ts";
+import { POPUP_SURFACE, POPUP_TRANSITION, POSITIONER_SLOT, mergeClasses } from "./internal.ts";
 
 // apps/web's select.tsx look over ui-kit's `Select`. For a plain form field that doesn't need the
 // popup, `NativeSelect` is lighter. In the kit `view`: `Trigger`, then `Content` of `Item`s.
@@ -40,11 +40,15 @@ export const events =
 const TRIGGER =
   "relative inline-flex cursor-pointer select-none items-center justify-between gap-2 rounded-lg border text-left text-base outline-none transition-[color,box-shadow,background-color] data-disabled:pointer-events-none data-disabled:opacity-64 sm:text-sm [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4";
 
-export type SelectVariant = "default" | "ghost";
+export type SelectVariant = "default" | "ghost" | "quiet";
+
+const TRIGGER_DEFAULT =
+  "min-w-36 border-input bg-background not-dark:bg-clip-padding text-foreground shadow-xs/5 ring-ring/24 before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-lg)-1px)] not-data-disabled:not-focus-visible:not-aria-invalid:not-data-popup-open:before:shadow-[0_1px_--theme(--color-black/4%)] pointer-coarse:after:absolute pointer-coarse:after:size-full pointer-coarse:after:min-h-11 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-inset aria-invalid:border-destructive/36 focus-visible:aria-invalid:border-destructive/64 focus-visible:aria-invalid:ring-destructive/16 dark:bg-input/32 dark:aria-invalid:ring-destructive/24 dark:not-data-disabled:not-focus-visible:not-aria-invalid:not-data-popup-open:before:shadow-[0_-1px_--theme(--color-white/6%)] [&_svg:not([class*='opacity-'])]:opacity-80 [&_svg:not([class*='text-'])]:text-icon-muted [[data-disabled],:focus-visible,[aria-invalid=true],[data-popup-open]]:shadow-none";
 
 const TRIGGER_VARIANTS: Record<SelectVariant, string> = {
-  default:
-    "min-w-36 border-input bg-background not-dark:bg-clip-padding text-foreground shadow-xs/5 ring-ring/24 before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-lg)-1px)] not-data-disabled:not-focus-visible:not-aria-invalid:not-data-popup-open:before:shadow-[0_1px_--theme(--color-black/4%)] pointer-coarse:after:absolute pointer-coarse:after:size-full pointer-coarse:after:min-h-11 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-inset aria-invalid:border-destructive/36 focus-visible:aria-invalid:border-destructive/64 focus-visible:aria-invalid:ring-destructive/16 dark:bg-input/32 dark:aria-invalid:ring-destructive/24 dark:not-data-disabled:not-focus-visible:not-aria-invalid:not-data-popup-open:before:shadow-[0_-1px_--theme(--color-white/6%)] [&_svg:not([class*='opacity-'])]:opacity-80 [&_svg:not([class*='text-'])]:text-icon-muted [[data-disabled],:focus-visible,[aria-invalid=true],[data-popup-open]]:shadow-none",
+  default: TRIGGER_DEFAULT,
+  // Reads as text in a toolbar or header until hovered or open.
+  quiet: `${TRIGGER_DEFAULT} min-w-0 border-transparent bg-transparent text-secondary-label shadow-none before:shadow-none dark:bg-transparent hover:bg-accent hover:text-foreground data-popup-open:bg-accent`,
   ghost:
     "border-transparent text-secondary-label focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:bg-accent [:hover,[data-popup-open]]:bg-accent [:hover,[data-popup-open]]:text-foreground",
 };
@@ -74,13 +78,16 @@ export const Trigger = <M>(
 ) =>
   select
     .trigger(
-      withBaseClass(
-        h.button.attr("data-slot", "select-trigger"),
-        TRIGGER,
-        TRIGGER_VARIANTS[options.variant ?? "default"],
-        TRIGGER_SIZES[options.size ?? "default"],
-        options.width === undefined || options.width === "full" ? "w-full" : options.width,
-      ),
+      h.button
+        .attr("data-slot", "select-trigger")
+        .class(
+          mergeClasses(
+            TRIGGER,
+            TRIGGER_VARIANTS[options.variant ?? "default"],
+            TRIGGER_SIZES[options.size ?? "default"],
+            options.width === undefined || options.width === "full" ? "w-full" : options.width,
+          ),
+        ),
     )
     .children(
       options.icon ?? null,
@@ -98,16 +105,21 @@ export const Content = <M, C extends View.Children<M>>(
   options: { readonly children: C },
 ) =>
   select
-    .positioner(withBaseClass(h.div.attr("data-slot", POSITIONER_SLOT), "z-[130] outline-none"))
+    .positioner(
+      h.div.attr("data-slot", POSITIONER_SLOT).class(mergeClasses("z-[130] outline-none")),
+    )
     .children(
       select
         .popup(
-          withBaseClass(
-            h.div.attr("data-slot", "select-popup"),
-            POPUP_SURFACE,
-            POPUP_TRANSITION,
-            "min-w-(--anchor-width) max-h-(--available-height) overflow-y-auto p-1",
-          ),
+          h.div
+            .attr("data-slot", "select-popup")
+            .class(
+              mergeClasses(
+                POPUP_SURFACE,
+                POPUP_TRANSITION,
+                "min-w-(--anchor-width) max-h-(--available-height) overflow-y-auto p-1",
+              ),
+            ),
         )
         // As Base UI's selects: the options mount only while the popup shows.
         .children(select.list(h.div).children(select.mounted ? options.children : null)),
@@ -132,10 +144,13 @@ export const Item = <M>(
 ) =>
   select
     .item({
-      element: withBaseClass(
-        h.div.attr("data-slot", "select-item"),
-        "flex min-h-8 cursor-pointer select-none items-center rounded-sm px-2 py-1 text-base outline-none data-selected:bg-foreground/[0.08] data-disabled:pointer-events-none data-disabled:cursor-not-allowed data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:opacity-64 sm:min-h-7 sm:text-sm",
-      ),
+      element: h.div
+        .attr("data-slot", "select-item")
+        .class(
+          mergeClasses(
+            "flex min-h-8 cursor-pointer select-none items-center rounded-sm px-2 py-1 text-base outline-none data-selected:bg-foreground/[0.08] data-disabled:pointer-events-none data-disabled:cursor-not-allowed data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:opacity-64 sm:min-h-7 sm:text-sm",
+          ),
+        ),
       value: options.value,
     })
     .children(

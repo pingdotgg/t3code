@@ -105,9 +105,9 @@ const FooterHint = <M>(h: Html.H<M>, keys: ReadonlyArray<string | LucideIconNode
     .class("font-sans")
     .children(
       keys.map((key) =>
-        Kbd(h)
-          .class("bg-foreground/[0.08] font-sans text-foreground")
-          .children(typeof key === "string" ? key : LucideIcon(h, key, { size: 12 })),
+        Kbd(h, { tone: "strong" }).children(
+          typeof key === "string" ? key : LucideIcon(h, key, { size: 12 }),
+        ),
       ),
       h.span.children(label),
     );

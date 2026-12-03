@@ -201,9 +201,9 @@ export const UsagePriceDialog = (
                       Table.Body(h).children(
                         dialog.rows.length === 0
                           ? Table.Row(h).children(
-                              Table.Cell(h)
+                              Table.Cell(h, { wrap: true })
                                 .attr("colspan", "7")
-                                .class("text-center whitespace-normal")
+                                .class("text-center")
                                 .children(
                                   h.p
                                     .class("py-6 text-muted-foreground")
@@ -298,8 +298,8 @@ export const UsagePriceDialog = (
                   )
               : null,
           ),
-          Dialog.Footer(h, { variant: "bare" })
-            .class("items-center sm:justify-between")
+          Dialog.Footer(h, { variant: "bare", justify: "between" })
+            .class("items-center")
             .children(
               h.span
                 .class("text-xs text-muted-foreground")
@@ -343,21 +343,19 @@ const PriceRow = (h: H, m: M, row: UsagePriceRow, saving: boolean, error: string
   return Table.Row(h)
     .key(row.id)
     .children(
-      Table.Cell(h)
-        .class("whitespace-normal")
-        .children(
-          isNew
-            ? priceInput(h, row, "model", { disabled: saving, invalid: error !== undefined })
-                .attr("aria-label", m(msg("New model ID")))
-                .attr("placeholder", m(msg("Model ID")))
-                .attr("list", "usage-price-models")
-            : h.span
-                .class("block break-all", row.removed ? "text-muted-foreground line-through" : "")
-                .children(row.model),
-          error === undefined
-            ? null
-            : h.p.attr("role", "alert").class("mt-1 text-xs text-destructive").children(error),
-        ),
+      Table.Cell(h, { wrap: true }).children(
+        isNew
+          ? priceInput(h, row, "model", { disabled: saving, invalid: error !== undefined })
+              .attr("aria-label", m(msg("New model ID")))
+              .attr("placeholder", m(msg("Model ID")))
+              .attr("list", "usage-price-models")
+          : h.span
+              .class("block break-all", row.removed ? "text-muted-foreground line-through" : "")
+              .children(row.model),
+        error === undefined
+          ? null
+          : h.p.attr("role", "alert").class("mt-1 text-xs text-destructive").children(error),
+      ),
       row.removed
         ? Table.Cell(h)
             .attr("colspan", "5")
@@ -385,10 +383,9 @@ const PriceRow = (h: H, m: M, row: UsagePriceRow, saving: boolean, error: string
         ? null
         : alias !== ""
           ? [
-              Table.Cell(h)
+              Table.Cell(h, { wrap: true })
                 .key("counted")
                 .attr("colspan", "4")
-                .class("whitespace-normal")
                 .children(
                   h.span.class("break-all text-muted-foreground").children(
                     interleave(m(msg`Counted as ${{ alias: part("alias") }}`), {

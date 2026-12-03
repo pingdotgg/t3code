@@ -759,9 +759,10 @@ export const PullRequestCodeTab = Html.component({
                   Button(h, {
                     size: "xs",
                     variant: "secondary",
+                    flex: "first",
                     element: menu.trigger({ element: h.button }),
                   })
-                    .class("min-w-0 max-w-64 shrink-[999]")
+                    .class("min-w-0 max-w-64")
                     .attr("aria-label", m(msg`Diff scope: ${{ scope: scopeLabel }}`))
                     .children(
                       h.span
@@ -774,47 +775,43 @@ export const PullRequestCodeTab = Html.component({
                         : null,
                       LucideIcon(h, ChevronDown).attr("class", "size-3.5 shrink-0 opacity-70"),
                     ),
-                  Menu.Popup(h, menu)
-                    .class("max-w-[min(28rem,calc(100vw-2rem))]")
-                    .children(
-                      menu.radioGroup(h.div).children(
-                        Menu.RadioItem(h, menu, { value: ALL_COMMITS, closeOnClick: true })
-                          .key(ALL_COMMITS)
-                          .children(h.span.children(m(msg("All commits")))),
-                        commits.slice(0, model.visibleCommitCount).map((entry) =>
-                          Menu.RadioItem(h, menu, { value: entry.oid, closeOnClick: true })
-                            .key(entry.oid)
-                            .children(
-                              h.span
-                                .class("flex min-w-0 flex-1 items-center gap-2")
-                                .children(
-                                  h.span
-                                    .class("min-w-0 truncate")
-                                    .attr("title", entry.messageHeadline)
-                                    .children(entry.messageHeadline),
-                                  h.span
-                                    .class(
-                                      "ml-auto shrink-0 font-mono text-xs text-muted-foreground",
-                                    )
-                                    .children(entry.oid.slice(0, 7)),
-                                ),
-                            ),
-                        ),
+                  Menu.Popup(h, menu, { maxWidth: "28rem" }).children(
+                    menu.radioGroup(h.div).children(
+                      Menu.RadioItem(h, menu, { value: ALL_COMMITS, closeOnClick: true })
+                        .key(ALL_COMMITS)
+                        .children(h.span.children(m(msg("All commits")))),
+                      commits.slice(0, model.visibleCommitCount).map((entry) =>
+                        Menu.RadioItem(h, menu, { value: entry.oid, closeOnClick: true })
+                          .key(entry.oid)
+                          .children(
+                            h.span
+                              .class("flex min-w-0 flex-1 items-center gap-2")
+                              .children(
+                                h.span
+                                  .class("min-w-0 truncate")
+                                  .attr("title", entry.messageHeadline)
+                                  .children(entry.messageHeadline),
+                                h.span
+                                  .class("ml-auto shrink-0 font-mono text-xs text-muted-foreground")
+                                  .children(entry.oid.slice(0, 7)),
+                              ),
+                          ),
                       ),
-                      commits.length > model.visibleCommitCount
-                        ? Menu.Item(h, menu, { value: "__more__", closeOnClick: false })
-                            .key("__more__")
-                            .children(
-                              h.span
-                                .class("text-muted-foreground")
-                                .children(
-                                  m(
-                                    msg`${plural({ count: commits.length - model.visibleCommitCount }, { one: gtPart`Show more (${{ count: commits.length - model.visibleCommitCount }} left)`, other: gtPart`Show more (${{ count: commits.length - model.visibleCommitCount }} left)` })}`,
-                                  ),
-                                ),
-                            )
-                        : null,
                     ),
+                    commits.length > model.visibleCommitCount
+                      ? Menu.Item(h, menu, { value: "__more__", closeOnClick: false })
+                          .key("__more__")
+                          .children(
+                            h.span
+                              .class("text-muted-foreground")
+                              .children(
+                                m(
+                                  msg`${plural({ count: commits.length - model.visibleCommitCount }, { one: gtPart`Show more (${{ count: commits.length - model.visibleCommitCount }} left)`, other: gtPart`Show more (${{ count: commits.length - model.visibleCommitCount }} left)` })}`,
+                                ),
+                              ),
+                          )
+                      : null,
+                  ),
                 ),
             });
 
@@ -933,10 +930,9 @@ export const PullRequestCodeTab = Html.component({
           pressed: layout === value,
           onPressedChange: () => PullRequestCodeTabMessage.PickedLayout({ layout: value }),
           variant: "segmented",
-          size: "xs",
+          size: "xs-wide",
         })
           .attr("aria-label", label)
-          .class("px-2.5")
           .children(icon(h, node));
 
       const toolbar = h.div
@@ -1123,12 +1119,12 @@ export const PullRequestCodeTab = Html.component({
                       { value: "right", label: m(msg("New line")) },
                       { value: "left", label: m(msg("Old line")) },
                     ],
+                    width: "w-auto",
                     onChange: (side) => PullRequestCodeTabMessage.SelectedDraftSide({ side }),
-                  })
-                    .key("side")
-                    .class("w-auto"),
+                  }).key("side"),
                   Input(h, {
                     size: "sm",
+                    width: "w-24",
                     value: draft.lineText,
                     onUpdate: (value) => PullRequestCodeTabMessage.UpdatedDraftLine({ value }),
                   })
@@ -1136,8 +1132,7 @@ export const PullRequestCodeTab = Html.component({
                     .attr("type", "number")
                     .attr("min", "1")
                     .attr("placeholder", m(msg("Line")))
-                    .attr("aria-label", m(msg("Line number")))
-                    .class("w-24"),
+                    .attr("aria-label", m(msg("Line number"))),
                 ],
           ),
           Textarea(h, { size: "sm" })

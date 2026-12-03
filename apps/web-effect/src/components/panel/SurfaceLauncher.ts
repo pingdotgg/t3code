@@ -212,22 +212,21 @@ const profileMenu = <M>(h: Html.H<M>, menu: ProfileMenu<M>) =>
         Button(h, {
           variant: "ghost-muted",
           size: "icon-xs",
+          position: "absolute",
           element: parts.trigger({ element: h.button }),
         })
           .attr("aria-label", menu.label)
-          .class("absolute top-1/2 right-8 -translate-y-1/2")
+          .class("top-1/2 right-8 -translate-y-1/2")
           .children(
             LucideIcon(h, ChevronDown, { size: 14 }).attr("class", "pointer-events-none size-3.5"),
           ),
-        Menu.Popup(h, parts)
-          .class("max-w-56")
-          .children(
-            menu.profiles.map((profile) =>
-              Menu.Item(h, parts, { value: profile.id })
-                .key(profile.id)
-                .children(h.span.class("min-w-0 truncate").children(profile.name)),
-            ),
+        Menu.Popup(h, parts, { maxWidth: "56" }).children(
+          menu.profiles.map((profile) =>
+            Menu.Item(h, parts, { value: profile.id })
+              .key(profile.id)
+              .children(h.span.class("min-w-0 truncate").children(profile.name)),
           ),
+        ),
       ),
   });
 

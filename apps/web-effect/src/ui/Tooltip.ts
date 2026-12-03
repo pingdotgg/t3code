@@ -1,11 +1,9 @@
-import { Command, UiSchema, type Component, type View } from "effect/ui";
+import { UiSchema, type Component, type View } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { Tooltip as KitTooltip, TooltipProvider as KitTooltipProvider } from "effect/ui/kit";
-import * as Duration from "effect/Duration";
-import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { POPUP_TYPE_RESET, POSITIONER_SLOT, withBaseClass } from "./internal.ts";
+import { POPUP_TYPE_RESET, POSITIONER_SLOT, mergeClasses } from "./internal.ts";
 
 // apps/web's tooltip.tsx look and shared-tooltip.tsx timing over ui-kit's `Tooltip`. Call sites:
 // `Tooltip.Trigger(h, { label, render: (trigger) => Button(h, { element: trigger(h.button) }) })`.
@@ -56,21 +54,25 @@ export const Content = <M, C extends View.Children<M>>(
     ? null
     : tooltip
         .positioner(
-          withBaseClass(
-            h.div.attr("data-slot", POSITIONER_SLOT),
-            "pointer-events-none z-[140] max-w-(--available-width) transition-[display,overlay] transition-discrete duration-150 has-[[data-instant]]:duration-0",
-          ),
+          h.div
+            .attr("data-slot", POSITIONER_SLOT)
+            .class(
+              "pointer-events-none z-[140] max-w-(--available-width) transition-[display,overlay] transition-discrete duration-150 has-[[data-instant]]:duration-0",
+            ),
         )
         .children(
           tooltip
             .popup(
-              withBaseClass(
-                h.div.attr("data-slot", "tooltip-popup"),
-                POPUP_TYPE_RESET,
-                "pointer-events-auto relative flex origin-(--transform-origin) rounded-md text-xs text-popover-foreground transition-[scale,opacity] duration-150 before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-md)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)] starting:scale-98 starting:opacity-0 data-closed:scale-98 data-closed:opacity-0 data-instant:duration-0",
-                POPUP_VARIANTS[options.variant ?? "default"],
-                options.popupClass ?? "",
-              ),
+              h.div
+                .attr("data-slot", "tooltip-popup")
+                .class(
+                  mergeClasses(
+                    POPUP_TYPE_RESET,
+                    "pointer-events-auto relative flex origin-(--transform-origin) rounded-md text-xs text-popover-foreground transition-[scale,opacity] duration-150 before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-md)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)] starting:scale-98 starting:opacity-0 data-closed:scale-98 data-closed:opacity-0 data-instant:duration-0",
+                    POPUP_VARIANTS[options.variant ?? "default"],
+                    options.popupClass ?? "",
+                  ),
+                ),
             )
             .children(
               h.div
@@ -93,66 +95,28 @@ const SelfProps = Schema.Struct({
 const SelfMessage = UiSchema.TaggedEnum({
   RequestedOpenTooltip: {},
   RequestedCloseTooltip: {},
-  EnteredWrapper: {},
-  LeftWrapper: {},
-  PressedWrapper: {},
-  CompletedWaitToOpen: {},
-  CompletedWaitToClose: {},
 });
 
-const WaitToOpen = Command.make("WaitToOpen", { args: {}, mode: "switch" }, () =>
-  Effect.as(Effect.sleep(Duration.millis(OPEN_DELAY_MS)), SelfMessage.CompletedWaitToOpen()),
-);
-
-const WaitToClose = Command.make("WaitToClose", { args: {}, mode: "switch" }, () =>
-  Effect.as(Effect.sleep(Duration.millis(CLOSE_GRACE_MS)), SelfMessage.CompletedWaitToClose()),
-);
-
 /**
- * A tooltip owning its open state. The popup is drawn from the first open on, for its fade-out.
- * A `<button>` or `<a>` gets the kit's trigger, so the kit's `delay`/`closeDelay` time it. The
- * kit's trigger refuses any other tag, so a wrapper `<span>`/`<div>` (around a disabled button)
- * gets `anchor` instead: hover timing here, and the kit places the popup by its id.
+ * A tooltip owning its open state, timed by the kit's `delay`/`closeDelay`. The popup is drawn
+ * from the first open on, for its fade-out. The trigger is a `<button>` or `<a>`: put it on a
+ * disabled button with `focusableWhenDisabled`, which keeps its pointer events.
  */
 export const Self = Html.component({
   name: "Tooltip",
   props: SelfProps,
-  model: Schema.Struct({ open: Schema.Boolean, opened: Schema.Boolean, hovered: Schema.Boolean }),
+  model: Schema.Struct({ open: Schema.Boolean, opened: Schema.Boolean }),
   message: SelfMessage,
   restore: false,
 }).make({
-  init: () => ({ open: false, opened: false, hovered: false }),
+  init: () => ({ open: false, opened: false }),
   update: {
     RequestedOpenTooltip: ($) =>
       $.props.disabled === true ? $.model : $.evolve({ open: true, opened: true }),
     RequestedCloseTooltip: ($) => $.evolve({ open: false }),
-    EnteredWrapper: ($) => {
-      const hovered = $.evolve({ hovered: true }).run(Command.interrupt(WaitToClose));
-      return $.props.disabled === true || $.model.open ? hovered : hovered.run(WaitToOpen.make({}));
-    },
-    LeftWrapper: ($) => {
-      const left = $.evolve({ hovered: false }).run(Command.interrupt(WaitToOpen));
-      return $.model.open ? left.run(WaitToClose.make({})) : left;
-    },
-    PressedWrapper: ($) => $.evolve({ open: false }).run(Command.interrupt(WaitToOpen)),
-    CompletedWaitToOpen: ($) =>
-      $.model.hovered && $.props.disabled !== true
-        ? $.evolve({ open: true, opened: true })
-        : $.model,
-    CompletedWaitToClose: ($) => ($.model.hovered ? $.model : $.evolve({ open: false })),
   },
-  parts: (p, model) => {
-    const anchorId = p.id("anchor");
-    const anchor = p.part(["button", "span", "div", "a"], (b) => {
-      const placed = b.attr("id", anchorId);
-      return b.tag === "button" || b.tag === "a"
-        ? placed
-        : placed
-            .on("pointerenter", SelfMessage.EnteredWrapper())
-            .on("pointerleave", SelfMessage.LeftWrapper())
-            .on("mousedown", SelfMessage.PressedWrapper());
-    });
-    return p.child(KitTooltip, {
+  parts: (p, model) =>
+    p.child(KitTooltip, {
       props: {
         open: model.open && p.props.disabled !== true,
         disabled: p.props.disabled,
@@ -162,7 +126,6 @@ export const Self = Html.component({
         align: p.props.align ?? "center",
         sideOffset: p.props.sideOffset ?? SIDE_OFFSET,
         describesTrigger: p.props.describesTrigger,
-        anchor: anchorId,
       },
       onEmit: {
         RequestedOpen: () => SelfMessage.RequestedOpenTooltip(),
@@ -170,30 +133,23 @@ export const Self = Html.component({
       },
       parts: (tooltip) => ({
         ...tooltip,
-        anchor,
         kept: model.opened || p.props.describesTrigger === true,
       }),
-    });
-  },
+    }),
 });
 
-const isKitTrigger = <B extends View.PartTarget<"button" | "span" | "a" | "div">>(
-  builder: B,
-): builder is B & View.PartTarget<"button" | "a"> =>
-  "tag" in builder && (builder.tag === "button" || builder.tag === "a");
-
 /** A control builder a trigger can go on, for helpers that take the control ready-made. */
-export type TriggerTarget<M> = View.PartTarget<"button" | "span" | "a" | "div"> & View.Content<M>;
+export type TriggerTarget<M> = View.PartTarget<"button" | "a"> & View.Content<M>;
 
-/** Applies the trigger to a `<button>`, or to a wrapper `<span>` / `<div>` / `<a>`. */
-export type TriggerPart = <B extends View.PartTarget<"button" | "span" | "a" | "div">>(
+/** Applies the trigger to a `<button>` or `<a href>`. */
+export type TriggerPart = <B extends View.PartTarget<"button" | "a">>(
   builder: B,
 ) => ReturnType<B["attr"]>;
 
 /**
  * A control with a tooltip (apps/web's `SharedTooltipTrigger`). `render` gets the trigger part to
- * apply to the control's root builder. A disabled button gets no pointer events, so put the
- * trigger on a `span` around it, as apps/web does. `key` is required: two unkeyed tooltips under
+ * apply to the control's root builder; a disabled button keeps its tooltip with
+ * `focusableWhenDisabled`. `key` is required: two unkeyed tooltips under
  * one component crash it, since each is a child component.
  */
 export const Trigger = <M>(
@@ -222,9 +178,7 @@ export const Trigger = <M>(
       describesTrigger: options.describesTrigger,
     },
     view: (tooltip) => {
-      // Each part returns the builder it is given, so the result keeps the caller's type.
-      const trigger: TriggerPart = (builder) =>
-        isKitTrigger(builder) ? tooltip.anchor(tooltip.trigger(builder)) : tooltip.anchor(builder);
+      const trigger: TriggerPart = (builder) => tooltip.trigger(builder);
       return h.span
         .attr("data-slot", "tooltip-trigger-group")
         .class("contents")

@@ -1149,11 +1149,11 @@ const UsageViewBase = Html.component({
           }),
           view: (select) =>
             h.div.class("contents").children(
-              Select.Trigger(h, select, { size: "compact", width: "w-auto" })
-                .attr("aria-label", label)
-                .class(
-                  "min-w-0 border-transparent bg-transparent text-secondary-label shadow-none before:shadow-none dark:bg-transparent hover:bg-accent hover:text-foreground data-popup-open:bg-accent",
-                ),
+              Select.Trigger(h, select, {
+                size: "compact",
+                width: "w-auto",
+                variant: "quiet",
+              }).attr("aria-label", label),
               Select.Content(h, select, {
                 children: options.map((option) => Select.Item(h, select, option).key(option.value)),
               }),
@@ -1191,7 +1191,6 @@ const UsageViewBase = Html.component({
             .children(
               Breadcrumb(h, {
                 label: m(msg("Usage breadcrumb")),
-                className: "min-w-0",
                 children: [
                   BreadcrumbItem(h).children(h.h1.children(m(msg("Usage")))),
                   BreadcrumbSeparator(h),

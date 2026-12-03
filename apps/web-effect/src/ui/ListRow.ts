@@ -2,7 +2,7 @@ import type { View } from "effect/ui";
 import type { Html } from "effect/ui/html";
 import { Button as KitButton, type ButtonElement } from "effect/ui/kit";
 
-import { withBaseClass } from "./internal.ts";
+import { mergeClasses } from "./internal.ts";
 
 // The list row shared by the sidebar, settings lists, file trees and pickers: a leading icon, a
 // title with optional description, trailing meta and actions. With `onPress` the main area is a
@@ -67,6 +67,8 @@ export const ListRow = <M>(
     readonly disabled?: boolean | undefined;
     readonly tone?: ListRowTone | undefined;
     readonly density?: ListRowDensity | undefined;
+    /** Tints the row, as an unsent draft in the sidebar is. */
+    readonly highlight?: "warning" | undefined;
   },
 ) => {
   const tone = options.tone ?? "default";
@@ -105,39 +107,43 @@ export const ListRow = <M>(
     base === null
       ? null
       : decorate(
-          withBaseClass(base, PRESS)
+          base
+            .class(PRESS)
             .attr("aria-label", options.label)
             .attr("aria-current", options.active ? "true" : undefined),
         );
-  return withBaseClass(
-    options.decorateRoot === undefined ? root : options.decorateRoot(root),
-    "group/list-row relative flex min-w-0 items-center gap-2 rounded-md transition-colors aria-disabled:pointer-events-none aria-disabled:opacity-60",
-    DENSITY[options.density ?? "default"],
-    TONES[tone],
-  ).children(
-    press === null
-      ? h.span.class("flex min-w-0 flex-1 items-center gap-2").children(body)
-      : press.children(body),
-    present(options.meta)
-      ? h.span
-          .class(
-            "relative shrink-0 text-[11px] tabular-nums",
-            MUTED[tone],
-            reveal && present(options.actions)
-              ? "group-hover/list-row:hidden group-focus-within/list-row:hidden"
-              : "",
-          )
-          .children(options.meta)
-      : null,
-    present(options.actions)
-      ? h.span
-          .class(
-            "relative z-10 flex shrink-0 items-center gap-0.5",
-            reveal
-              ? "hidden group-hover/list-row:flex group-focus-within/list-row:flex pointer-coarse:flex"
-              : "",
-          )
-          .children(options.actions)
-      : null,
-  );
+  return (options.decorateRoot === undefined ? root : options.decorateRoot(root))
+    .class(
+      "group/list-row relative flex min-w-0 items-center gap-2 rounded-md transition-colors aria-disabled:pointer-events-none aria-disabled:opacity-60",
+      DENSITY[options.density ?? "default"],
+      options.highlight === "warning"
+        ? mergeClasses(TONES[tone], "bg-warning/4 hover:bg-warning/8")
+        : TONES[tone],
+    )
+    .children(
+      press === null
+        ? h.span.class("flex min-w-0 flex-1 items-center gap-2").children(body)
+        : press.children(body),
+      present(options.meta)
+        ? h.span
+            .class(
+              "relative shrink-0 text-[11px] tabular-nums",
+              MUTED[tone],
+              reveal && present(options.actions)
+                ? "group-hover/list-row:hidden group-focus-within/list-row:hidden"
+                : "",
+            )
+            .children(options.meta)
+        : null,
+      present(options.actions)
+        ? h.span
+            .class(
+              "relative z-10 flex shrink-0 items-center gap-0.5",
+              reveal
+                ? "hidden group-hover/list-row:flex group-focus-within/list-row:flex pointer-coarse:flex"
+                : "",
+            )
+            .children(options.actions)
+        : null,
+    );
 };

@@ -1,7 +1,7 @@
 import type { Html } from "effect/ui/html";
 import { Input as KitInput, type InputElement } from "effect/ui/kit";
 
-import { withBaseClass } from "./internal.ts";
+import { mergeClasses } from "./internal.ts";
 
 // Mirrors apps/web/src/components/ui/input.tsx, flattened onto the native
 // control: the border, focus ring and invalid state live on the <input> itself.
@@ -53,18 +53,31 @@ export const Input = <M>(
     readonly width?: FieldWidth | undefined;
     readonly disabled?: boolean | undefined;
     readonly invalid?: boolean | undefined;
+    /**
+     * `bare` drops the frame for a search line whose host draws the underline, after a leading
+     * 16px icon.
+     */
+    readonly appearance?: "field" | "bare" | undefined;
+    /** Source text such as paths, commands or URLs. */
+    readonly monospace?: boolean | undefined;
     /** The `<input>` to draw on, such as a `Field`'s `field.control(h.input)`. */
     readonly element?: InputElement<M> | undefined;
   },
 ) => {
   const onUpdate = options.onUpdate;
   return KitInput(h, {
-    element: withBaseClass(
-      (options.element ?? h.input)
-        .attr("data-slot", "input")
-        .attr("aria-invalid", options.invalid ? "true" : undefined),
-      inputClass(options),
-    ),
+    element: (options.element ?? h.input)
+      .attr("data-slot", "input")
+      .attr("aria-invalid", options.invalid ? "true" : undefined)
+      .class(
+        mergeClasses(
+          inputClass(options),
+          options.appearance === "bare"
+            ? "h-6.5 rounded-none border-0 bg-transparent! ps-5 shadow-none focus-visible:ring-0"
+            : null,
+          options.monospace ? "font-mono" : null,
+        ),
+      ),
     props: { value: options.value, disabled: options.disabled },
     onUpdate: onUpdate === undefined ? undefined : ({ value }) => onUpdate(value),
   });

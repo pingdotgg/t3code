@@ -27,46 +27,5 @@ const twMerge = extendTailwindMerge({
 export const mergeClasses = (...tokens: ReadonlyArray<ClassToken>): string =>
   twMerge(tokens.filter((token): token is string => typeof token === "string" && token !== ""));
 
-interface ClassBuilder {
-  class(...tokens: ReadonlyArray<ClassToken>): unknown;
-  attr(name: "class", value: string | undefined): unknown;
-  readonly elementAttrs: { readonly class?: unknown };
-}
-
-const mergingPrototypes = new WeakMap<object, object>();
-
-/**
- * Gives a primitive's root builder base classes and makes every later `.class(...)` merge into
- * what the element already has, so a caller's class wins a conflict with the base instead of
- * sitting beside it (Effect UI's own `.class` appends). Builder copies keep their prototype, so
- * the merging survives every chained call.
- */
-export const withBaseClass = <B extends ClassBuilder>(
-  builder: B,
-  ...baseTokens: ReadonlyArray<ClassToken>
-): B => {
-  const proto = Object.getPrototypeOf(builder) as ClassBuilder;
-  let merging = mergingPrototypes.get(proto);
-  if (merging === undefined) {
-    merging = Object.create(proto, {
-      class: {
-        value(this: ClassBuilder, ...tokens: ReadonlyArray<ClassToken>) {
-          const current = this.elementAttrs.class;
-          const merged = mergeClasses(typeof current === "string" ? current : undefined, ...tokens);
-          return this.attr("class", merged === "" ? undefined : merged);
-        },
-      },
-    }) as object;
-    mergingPrototypes.set(proto, merging);
-  }
-  // Classes the caller set before handing the builder over win conflicts with the base.
-  const existing = builder.elementAttrs.class;
-  const rebased = Object.assign(Object.create(merging), builder) as B;
-  return rebased.attr(
-    "class",
-    mergeClasses(...baseTokens, typeof existing === "string" ? existing : undefined) || undefined,
-  ) as B;
-};
-
 /** apps/web's popover and menu popups sit 4px from their trigger; the kit defaults to 0. */
 export const POPUP_SIDE_OFFSET = 4;

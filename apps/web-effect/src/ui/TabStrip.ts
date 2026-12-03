@@ -6,7 +6,7 @@ import type { M as Messages } from "gt-i18n";
 import { Tabs as KitTabs } from "effect/ui/kit";
 
 import { Icons } from "../components/Icons.ts";
-import { withBaseClass } from "./internal.ts";
+import { mergeClasses } from "./internal.ts";
 
 // Panel and terminal tabs on ui-kit's `Tabs` (roving focus, arrow keys, ARIA). Each tab can close
 // and reorder: drag it (the dragged id travels in the drag data, so no drag state lives in the
@@ -159,10 +159,14 @@ export const TabStrip = <M>(
       tabs.root(h.div.class("contents")).children(
         tabs
           .list(
-            withBaseClass(
-              h.div.attr("data-slot", "tab-strip").attr("aria-label", options.label),
-              "flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none]",
-            ),
+            h.div
+              .attr("data-slot", "tab-strip")
+              .attr("aria-label", options.label)
+              .class(
+                mergeClasses(
+                  "flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none]",
+                ),
+              ),
           )
           .children(
             options.tabs.map((tab, index) => {

@@ -690,7 +690,8 @@ export const DataProjectActions = Html.component({
                     "A t3.json exists in this checkout but fails to parse, so every action and icon it declares is ignored. Check the JSON syntax and icon values.",
                   ),
                 ),
-              }).class("text-warning")
+                tone: "warning",
+              })
             : null,
           draft === null ? null : ScriptEditorDialog(h, m, draft, model),
           draft !== null && draft.editingId !== null && model.overlay === "delete"
@@ -746,9 +747,12 @@ function ScriptEditorDialog(h: H, m: M, draft: ScriptDraft, model: DataProjectAc
     }),
     view: (popover) =>
       h.div.class("contents").children(
-        Button(h, { variant: "outline", element: popover.trigger({ element: h.button }) })
+        Button(h, {
+          variant: "outline",
+          size: "icon-picker",
+          element: popover.trigger({ element: h.button }),
+        })
           .attr("aria-label", m(msg("Choose icon")))
-          .class("size-9 shrink-0")
           .children(ScriptIcon(h, draft.icon, 18)),
         Popover.Content(h, popover, {
           children: [

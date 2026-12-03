@@ -1013,6 +1013,7 @@ const LinkDialog = (
                     .children(m(msg("Pairing code"))),
                   Input(h, {
                     value: draft.pairingCode,
+                    monospace: true,
                     disabled: linking,
                     onUpdate: (value) => ConnectionsSettingsMessage.ChangedLinkCode({ value }),
                   })
@@ -1023,8 +1024,7 @@ const LinkDialog = (
                         : m(msg("Paste the code")),
                     )
                     .attr("autocomplete", "one-time-code")
-                    .attr("spellcheck", "false")
-                    .class("font-mono"),
+                    .attr("spellcheck", "false"),
                   machine === null
                     ? null
                     : h.span
@@ -2261,10 +2261,8 @@ export const ConnectionsSettings = Html.component({
                         title: m(msg("No saved remote environments")),
                         description: m(msg("Click “Add environment” to pair another environment.")),
                         icon: LucideIcon(h, ChevronsLeftRightEllipsis, { size: 18 }),
-                      }).class(
-                        // apps/web puts the tile beside the header, where Empty's gap-6 adds to its margin.
-                        "min-h-52 [&_[data-slot=empty-media]]:mb-12",
-                      ),
+                        size: "list",
+                      }),
                     ]
                   : saved.map((env) => savedRow(env)),
         }),

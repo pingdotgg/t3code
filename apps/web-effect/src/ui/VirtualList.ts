@@ -5,7 +5,7 @@ import {
   VirtualListScrollTarget as KitVirtualListScrollTarget,
 } from "effect/ui/kit";
 
-import { withBaseClass } from "./internal.ts";
+import { mergeClasses } from "./internal.ts";
 
 // Thin styling over ui-kit's `VirtualList`, which renders only the items near the visible part
 // of its viewport. In its `view`: `Viewport(h, list).children(List(h, list).children(items))`.
@@ -20,15 +20,14 @@ export type VirtualListParts = Component.Headless.Parts<typeof KitVirtualList>;
 /** The scroll container. Give it a height (or a flex parent) with a layout class. */
 export const Viewport = <M>(h: Html.H<M>, virtualList: Pick<VirtualListParts, "viewport">) =>
   virtualList.viewport(
-    withBaseClass(
-      h.div.attr("data-slot", "virtual-list-viewport"),
-      "relative min-h-0 overflow-y-auto overscroll-contain outline-none",
-    ),
+    h.div
+      .attr("data-slot", "virtual-list-viewport")
+      .class(mergeClasses("relative min-h-0 overflow-y-auto overscroll-contain outline-none")),
   );
 
 export const List = <M>(h: Html.H<M>, virtualList: Pick<VirtualListParts, "list">) =>
   virtualList.list(
-    withBaseClass(h.div.attr("data-slot", "virtual-list"), "relative flex flex-col"),
+    h.div.attr("data-slot", "virtual-list").class(mergeClasses("relative flex flex-col")),
   );
 
 /** One rendered item, keyed by the caller's stable id. */
@@ -48,13 +47,13 @@ export const Item = <M>(
  */
 export const Table = <M>(h: Html.H<M>, virtualList: Pick<VirtualListParts, "table">) =>
   virtualList.table(
-    withBaseClass(h.table.attr("data-slot", "table"), "w-full caption-bottom text-xs"),
+    h.table.attr("data-slot", "table").class(mergeClasses("w-full caption-bottom text-xs")),
   );
 
 /** A `<tbody>` list: the kit pads it with spacer rows, so it can't use `layout: "absolute"`. */
 export const TableBody = <M>(h: Html.H<M>, virtualList: Pick<VirtualListParts, "list">) =>
   virtualList.list(
-    withBaseClass(h.tbody.attr("data-slot", "table-body"), "[&_tr:last-child]:border-0"),
+    h.tbody.attr("data-slot", "table-body").class(mergeClasses("[&_tr:last-child]:border-0")),
   );
 
 /** One rendered `<tr>`, keyed by the caller's stable id; style it like `Table.Row`. */
@@ -64,9 +63,13 @@ export const TableRow = <M>(
   options: { readonly index: number; readonly key: string },
 ) =>
   virtualList.item({
-    element: withBaseClass(
-      h.tr.key(options.key).attr("data-slot", "table-row"),
-      "border-b transition-colors hover:bg-muted/50 has-aria-expanded:bg-muted/50 data-[state=selected]:bg-muted",
-    ),
+    element: h.tr
+      .key(options.key)
+      .attr("data-slot", "table-row")
+      .class(
+        mergeClasses(
+          "border-b transition-colors hover:bg-muted/50 has-aria-expanded:bg-muted/50 data-[state=selected]:bg-muted",
+        ),
+      ),
     index: options.index,
   });

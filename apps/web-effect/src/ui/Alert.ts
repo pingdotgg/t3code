@@ -1,7 +1,7 @@
 import type { View } from "effect/ui";
 import type { Html } from "effect/ui/html";
 
-import { withBaseClass } from "./internal.ts";
+import { mergeClasses } from "./internal.ts";
 
 // Mirrors apps/web/src/components/ui/alert.tsx. `default` and `sm` are the compact densities
 // settings use; `lg` is apps/web's own default, laid out with `AlertLayout`.
@@ -29,27 +29,40 @@ const ALERT_LG_VARIANTS: Record<AlertVariant, string> = {
   info: "border-info/32 bg-info/4 text-card-foreground [&_svg]:text-info",
 };
 
+const ALERT_SIZES = {
+  default: "rounded-xl px-4 py-2.5 text-xs",
+  sm: "rounded-lg px-3 py-2 text-xs",
+  lg: "rounded-xl px-3.5 py-3 text-sm",
+  /** A timeline card's padding, as an approval request uses. */
+  card: "rounded-xl p-4 text-xs",
+} as const;
+
 /**
  * A callout. `error` announces itself as an alert, the others as a status. Chain the text, or
- * `AlertTitle` / `AlertDescription`, and an action as children.
+ * `AlertTitle` / `AlertDescription`, and an action as children. `plainText` keeps the variant's
+ * border and surface but writes in the foreground colour, as a confirm question does.
  */
 export const Alert = <M>(
   h: Html.H<M>,
-  options: { readonly variant?: AlertVariant; readonly size?: "default" | "sm" | "lg" } = {},
-) =>
-  withBaseClass(
-    h.div
-      .attr("role", options.variant === "error" ? "alert" : "status")
-      .attr("data-slot", "alert")
-      .attr("data-variant", options.variant ?? "default"),
-    "relative border",
-    options.size === "lg"
-      ? "rounded-xl px-3.5 py-3 text-sm"
-      : options.size === "sm"
-        ? "rounded-lg px-3 py-2 text-xs"
-        : "rounded-xl px-4 py-2.5 text-xs",
-    (options.size === "lg" ? ALERT_LG_VARIANTS : ALERT_VARIANTS)[options.variant ?? "default"],
-  );
+  options: {
+    readonly variant?: AlertVariant;
+    readonly size?: keyof typeof ALERT_SIZES;
+    readonly plainText?: boolean | undefined;
+  } = {},
+) => {
+  const variant = (options.size === "lg" ? ALERT_LG_VARIANTS : ALERT_VARIANTS)[
+    options.variant ?? "default"
+  ];
+  return h.div
+    .attr("role", options.variant === "error" ? "alert" : "status")
+    .attr("data-slot", "alert")
+    .attr("data-variant", options.variant ?? "default")
+    .class(
+      "relative border",
+      ALERT_SIZES[options.size ?? "default"],
+      options.plainText ? mergeClasses(variant, "text-foreground") : variant,
+    );
+};
 
 /**
  * apps/web's Alert body: an optional icon column, the title/description column and an optional
@@ -99,7 +112,7 @@ export const AlertLayout = <M>(
 };
 
 export const AlertTitle = <M>(h: Html.H<M>) =>
-  withBaseClass(h.div.attr("data-slot", "alert-title"), "font-medium");
+  h.div.attr("data-slot", "alert-title").class("font-medium");
 
 export const AlertDescription = <M>(h: Html.H<M>) =>
-  withBaseClass(h.div.attr("data-slot", "alert-description"), "text-muted-foreground");
+  h.div.attr("data-slot", "alert-description").class("text-muted-foreground");

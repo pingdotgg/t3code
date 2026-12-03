@@ -7,8 +7,8 @@ import { Breadcrumb as UiBreadcrumb, inlineButtonClass } from "../../ui/index.ts
 
 export const Breadcrumb = <M, C extends View.Children<M>>(
   h: Html.H<M>,
-  options: { readonly label: string; readonly className?: string; readonly children: C },
-) => UiBreadcrumb.Root(h, options).class(options.className ?? "");
+  options: { readonly label: string; readonly children: C },
+) => UiBreadcrumb.Root(h, options);
 
 export const BreadcrumbItem = <M>(h: Html.H<M>, options: { readonly current?: boolean } = {}) =>
   UiBreadcrumb.Item(h, options);

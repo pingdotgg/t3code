@@ -479,9 +479,8 @@ function memberRows(
                   })
                     .attr("aria-label", m(msg`Remove ${{ name: folder.name }} from the project`))
                     .children(m(msg("Remove"))),
-          })
-            .key(`${key}:${folder.path}`)
-            .class("py-2"),
+            density: "compact",
+          }).key(`${key}:${folder.path}`),
         )),
     ...suggested.map((folder) =>
       Settings.Row(h, {
@@ -503,9 +502,8 @@ function memberRows(
         })
           .attr("aria-label", m(msg`Add ${{ name: folder.name }} to the project`))
           .children(m(msg("Add"))),
-      })
-        .key(`${key}:suggested:${folder.path}`)
-        .class("py-2"),
+        density: "compact",
+      }).key(`${key}:suggested:${folder.path}`),
     ),
     result !== null && Option.isSome(AsyncResult.error(result))
       ? h.p
@@ -571,14 +569,14 @@ function AddFolderDialog(
                     .children(m(msg("Folder path"))),
                   Input(h, {
                     value: model.folderQuery,
+                    monospace: true,
                     onUpdate: (query) =>
                       DataProjectRepositoriesMessage.UpdatedFolderQuery({ query }),
                   })
                     .attr("id", "tracked-folder-path")
                     .attr("autocomplete", "off")
                     .attr("spellcheck", "false")
-                    .attr("placeholder", "/path/to/repository")
-                    .class("font-mono"),
+                    .attr("placeholder", "/path/to/repository"),
                 ),
               ),
               Dialog.Panel(h).children(

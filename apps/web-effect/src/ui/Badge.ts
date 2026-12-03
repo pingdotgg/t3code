@@ -1,6 +1,6 @@
 import type { Html } from "effect/ui/html";
 
-import { withBaseClass } from "./internal.ts";
+import { mergeClasses } from "./internal.ts";
 
 // Mirrors apps/web/src/components/ui/badge.tsx.
 
@@ -55,5 +55,17 @@ export const Badge = <M>(
   options: {
     readonly variant?: BadgeVariant | undefined;
     readonly size?: BadgeSize | undefined;
+    readonly weight?: "normal" | undefined;
+    /** Lets a long label give way in a row: it shrinks and starts its text at the left. */
+    readonly shrink?: boolean | undefined;
   } = {},
-) => withBaseClass(h.span.attr("data-slot", "badge"), badgeClass(options));
+) =>
+  h.span
+    .attr("data-slot", "badge")
+    .class(
+      mergeClasses(
+        badgeClass(options),
+        options.weight === "normal" && "font-normal",
+        options.shrink === true && "min-w-0 shrink justify-start",
+      ),
+    );

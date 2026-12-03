@@ -544,10 +544,12 @@ export const GuestView = Html.component({
                 Button(h, {
                   variant: "outline",
                   size: "icon-sm",
+                  shape: "round",
+                  shadow: "md",
                   onPress: GuestMessage.PressedScrollToBottom(),
                 })
                   .attr("aria-label", m(msg("Scroll to end")))
-                  .class("pointer-events-auto rounded-full shadow-md")
+                  .class("pointer-events-auto")
                   .children(Icons.chevronDown(h, 14)),
               ),
         ),
@@ -582,14 +584,11 @@ export const GuestView = Html.component({
                           ),
                       ),
                     ),
-              Textarea(h)
+              Textarea(h, { appearance: "composer" })
                 .attr("aria-label", m(msg("Message")))
                 .attr("placeholder", m(msg("Message")))
                 .attr("rows", "2")
                 .attr("maxlength", String(GUEST_MESSAGE_MAX_LENGTH))
-                .class(
-                  "min-h-12 resize-none border-0 bg-transparent px-0 shadow-none dark:bg-transparent",
-                )
                 .value(model.text)
                 .on("input", ({ value }) => GuestMessage.UpdatedText({ value }))
                 .on(
@@ -628,11 +627,11 @@ export const GuestView = Html.component({
                       .children(model.sendError),
                 Button(h, {
                   size: "icon-sm",
+                  shape: "round",
                   type: "submit",
                   disabled: sending || (model.text.trim() === "" && model.files.length === 0),
                 })
                   .attr("aria-label", m(msg("Send")))
-                  .class("rounded-full")
                   .children(sending ? Spinner(h) : Icons.arrowUp(h, 14)),
               ),
             ),

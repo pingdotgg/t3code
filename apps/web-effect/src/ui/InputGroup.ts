@@ -4,7 +4,7 @@ import { Input as KitInput } from "effect/ui/kit";
 import { Button as UiButton } from "./Button.ts";
 import type { InputSize } from "./Input.ts";
 
-import { withBaseClass } from "./internal.ts";
+import { mergeClasses } from "./internal.ts";
 
 // apps/web's input-group.tsx: one bordered field holding a borderless input and addons (icons,
 // buttons, kbd). The focus ring lives on the group, keyed off the inner control's focus.
@@ -21,14 +21,18 @@ const GROUP_BASE = [
   `${DISABLED}:opacity-64 has-[input:disabled,textarea:disabled,input:focus-visible,textarea:focus-visible,input[aria-invalid=true],textarea[aria-invalid=true]]:shadow-none`,
 ].join(" ");
 
-export type InputGroupVariant = "default" | "popover";
+export type InputGroupVariant = "default" | "popover" | "find";
+
+const DEFAULT_VARIANT = [
+  "border-input bg-background not-dark:bg-clip-padding shadow-xs/5 dark:bg-input/32",
+  "before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-lg)-1px)]",
+  `${QUIET}:before:shadow-[0_1px_--theme(--color-black/4%)] dark:${QUIET}:before:shadow-[0_-1px_--theme(--color-white/6%)]`,
+].join(" ");
 
 const GROUP_VARIANTS: Record<InputGroupVariant, string> = {
-  default: [
-    "border-input bg-background not-dark:bg-clip-padding shadow-xs/5 dark:bg-input/32",
-    "before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-lg)-1px)]",
-    `${QUIET}:before:shadow-[0_1px_--theme(--color-black/4%)] dark:${QUIET}:before:shadow-[0_-1px_--theme(--color-white/6%)]`,
-  ].join(" "),
+  default: DEFAULT_VARIANT,
+  // A thread's find bar: the field look under the popup glass, one height at every width.
+  find: `${DEFAULT_VARIANT} dropdown-glass rounded-2xl ${FOCUSED}:border-[color-mix(in_srgb,var(--contrast-foreground)_18%,transparent)] ${FOCUSED}:ring-0 dark:bg-[color-mix(in_srgb,var(--t3-surface-overlay)_18%,color-mix(in_srgb,var(--t3-surface-overlay)_var(--glass-opacity),transparent))]`,
   // A search field floating over content, such as a find bar: the popup glass, no focus ring.
   popover: `dropdown-glass rounded-2xl ${FOCUSED}:ring-0 ${FOCUSED}:border-[color-mix(in_srgb,var(--contrast-foreground)_18%,transparent)]`,
 };
@@ -40,14 +44,32 @@ const GROUP_SIZES: Record<InputSize, string> = {
   lg: "h-10 text-base sm:h-9 sm:text-sm",
 };
 
+/**
+ * Heights other than the size's: `toolbar` lines up with a list toolbar's 38/34px menu buttons;
+ * `fit` lets the group take its input's height.
+ */
+const GROUP_HEIGHTS = {
+  toolbar: "h-9.5 sm:h-8.5",
+  fit: "h-auto sm:h-auto **:[input]:h-9 sm:**:[input]:h-8",
+} as const;
+
+export type InputGroupHeight = keyof typeof GROUP_HEIGHTS;
+
 /** The group look as a class string, for a kit part such as `combobox.inputGroup(...)`. */
 export const groupClass = (
   options: {
     readonly size?: InputSize | undefined;
     readonly variant?: InputGroupVariant | undefined;
+    readonly height?: InputGroupHeight | undefined;
   } = {},
 ) =>
-  `${GROUP_BASE} ${GROUP_VARIANTS[options.variant ?? "default"]} ${GROUP_SIZES[options.size ?? "default"]}`;
+  [
+    GROUP_BASE,
+    GROUP_VARIANTS[options.variant ?? "default"],
+    GROUP_SIZES[options.size ?? "default"],
+    options.variant === "find" ? "h-9 sm:h-9" : "",
+    options.height === undefined ? "" : GROUP_HEIGHTS[options.height],
+  ].join(" ");
 
 /** The borderless control inside a group. */
 export const CONTROL =
@@ -59,23 +81,27 @@ export const Root = <M>(
   options: {
     readonly size?: InputSize | undefined;
     readonly variant?: InputGroupVariant | undefined;
+    readonly height?: InputGroupHeight | undefined;
   } = {},
 ) =>
-  withBaseClass(
-    h.div.attr("data-slot", "input-group").attr("data-size", options.size ?? "default"),
-    groupClass(options),
-  );
+  h.div
+    .attr("data-slot", "input-group")
+    .attr("data-size", options.size ?? "default")
+    .class(mergeClasses(groupClass(options)));
 
 /** An icon, text or button slot at either end of the group. */
 export const Addon = <M>(
   h: Html.H<M>,
   options: { readonly align?: "start" | "end" | undefined } = {},
 ) =>
-  withBaseClass(
-    h.span.attr("data-slot", "input-group-addon"),
-    "flex h-full shrink-0 cursor-text select-none items-center gap-1 text-muted-foreground",
-    options.align === "end" ? "order-last pe-1" : "order-first ps-2.5 has-[>button]:ps-1",
-  );
+  h.span
+    .attr("data-slot", "input-group-addon")
+    .class(
+      mergeClasses(
+        "flex h-full shrink-0 cursor-text select-none items-center gap-1 text-muted-foreground",
+        options.align === "end" ? "order-last pe-1" : "order-first ps-2.5 has-[>button]:ps-1",
+      ),
+    );
 
 /** The borderless input on ui-kit's `Input`. Chain `aria-label`, `placeholder`, refs and keys. */
 export const Input = <M>(
@@ -89,12 +115,10 @@ export const Input = <M>(
 ) => {
   const onUpdate = options.onUpdate;
   return KitInput(h, {
-    element: withBaseClass(
-      h.input
-        .attr("data-slot", "input-group-control")
-        .attr("aria-invalid", options.invalid ? "true" : undefined),
-      CONTROL,
-    ),
+    element: h.input
+      .attr("data-slot", "input-group-control")
+      .attr("aria-invalid", options.invalid ? "true" : undefined)
+      .class(mergeClasses(CONTROL)),
     props: { value: options.value, disabled: options.disabled },
     onUpdate: onUpdate === undefined ? undefined : ({ value }) => onUpdate(value),
   });

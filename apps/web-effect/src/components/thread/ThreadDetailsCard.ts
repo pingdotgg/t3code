@@ -1885,9 +1885,8 @@ function disconnectMenu(h: H, m: M, model: Shown) {
           .attr("disabled", model.lineageBusy !== null ? "" : undefined)
           .class(ICON_ACTION)
           .children(LucideIcon(h, MoreHorizontal, { size: 14 }).attr("class", "size-3.5")),
-        Menu.Popup(h, menu)
+        Menu.Popup(h, menu, { minWidth: "60" })
           .attr("aria-label", label)
-          .class("min-w-60")
           .children(
             Menu.Item(h, menu, { value: DETACH }).children(
               LucideIcon(h, Unplug, { size: 14 }).attr("class", "size-3.5"),

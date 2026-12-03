@@ -360,10 +360,10 @@ export const WorkflowDefinitions = Html.component({
               }).children(m(msg({ context: "verb, save the workflow file" })`Save`)),
             ),
           model.confirmingDelete
-            ? Alert(h, { variant: "error", size: "sm" })
+            ? Alert(h, { variant: "error", size: "sm", plainText: true })
                 .attr("role", "alertdialog")
                 .attr("aria-label", m(msg("Delete file")))
-                .class("mx-3 mt-3 flex shrink-0 items-center gap-2 text-foreground")
+                .class("mx-3 mt-3 flex shrink-0 items-center gap-2")
                 .children(
                   h.span
                     .class("min-w-0 flex-1")
@@ -432,11 +432,11 @@ export const WorkflowDefinitions = Html.component({
                         Input(h, {
                           value: model.naming,
                           size: "sm",
+                          width: "w-40",
                           onUpdate: (value) => WorkflowDefinitionsMessage.UpdatedNaming({ value }),
                         })
                           .attr("aria-label", m(msg("File name")))
-                          .attr("placeholder", "release.ts")
-                          .class("w-40"),
+                          .attr("placeholder", "release.ts"),
                         Button(h, { variant: "outline", size: "compact", type: "submit" }).children(
                           m(msg({ context: "verb, create the workflow file" })`Create`),
                         ),

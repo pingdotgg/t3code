@@ -10,7 +10,7 @@ import { CopyButton } from "./CopyButton.ts";
 import { LucideIcon } from "./Lucide.ts";
 import { Spinner } from "./Spinner.ts";
 
-import { withBaseClass } from "./internal.ts";
+import { mergeClasses } from "./internal.ts";
 
 // App renders `Toast.Provider(h, { children: [...app] })` once at the root. Any `update` below it
 // posts with `$.send(Toast.Owner, Toast.add({ id, title, variant }))`, and closes with
@@ -141,7 +141,7 @@ export const Provider = <M, C extends View.Children<M>>(
       h.div.class("contents").children(
         options.children,
         toastProvider
-          .viewport(withBaseClass(h.div.attr("data-slot", "toast-viewport"), VIEWPORT))
+          .viewport(h.div.attr("data-slot", "toast-viewport").class(mergeClasses(VIEWPORT)))
           .attr(
             "aria-label",
             m(msg({ context: "screen reader name of the toast area" })`Notifications`),
@@ -163,10 +163,9 @@ export const Provider = <M, C extends View.Children<M>>(
               const icon = leadingIcon?.(toast) ?? null;
               return toastProvider
                 .root({
-                  element: withBaseClass(
-                    h.div.attr("data-slot", "toast"),
-                    `${ROOT} ${index > 0 ? BEHIND : FRONT}`,
-                  ),
+                  element: h.div
+                    .attr("data-slot", "toast")
+                    .class(mergeClasses(`${ROOT} ${index > 0 ? BEHIND : FRONT}`)),
                   toast,
                 })
                 .children(

@@ -1,8 +1,16 @@
 import type { Html } from "effect/ui/html";
 
-import { withBaseClass } from "./internal.ts";
+const SHAPES = {
+  block: "rounded-sm",
+  tag: "rounded",
+  control: "rounded-md",
+  card: "rounded-lg",
+  panel: "rounded-xl",
+  bubble: "rounded-2xl",
+  pill: "rounded-full",
+} as const;
 
-const SHAPES = { block: "rounded-sm", card: "rounded-lg", pill: "rounded-full" } as const;
+export type SkeletonShape = keyof typeof SHAPES;
 
 /**
  * A placeholder block (apps/web's skeleton.tsx); size it with layout classes. It breathes with
@@ -10,10 +18,9 @@ const SHAPES = { block: "rounded-sm", card: "rounded-lg", pill: "rounded-full" }
  */
 export const Skeleton = <M>(
   h: Html.H<M>,
-  options: { readonly shape?: keyof typeof SHAPES | undefined } = {},
+  options: { readonly shape?: SkeletonShape | undefined } = {},
 ) =>
-  withBaseClass(
-    h.div.attr("data-slot", "skeleton").attr("aria-hidden", "true"),
-    "bg-muted-foreground/15 motion-safe:animate-skeleton",
-    SHAPES[options.shape ?? "block"],
-  );
+  h.div
+    .attr("data-slot", "skeleton")
+    .attr("aria-hidden", "true")
+    .class("bg-muted-foreground/15 motion-safe:animate-skeleton", SHAPES[options.shape ?? "block"]);

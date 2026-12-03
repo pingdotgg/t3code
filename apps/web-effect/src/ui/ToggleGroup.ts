@@ -2,7 +2,7 @@ import type { Component, View } from "effect/ui";
 import type { Html } from "effect/ui/html";
 import { ToggleGroup as KitToggleGroup } from "effect/ui/kit";
 
-import { withBaseClass } from "./internal.ts";
+import { mergeClasses } from "./internal.ts";
 import { toggleClass, type ToggleSize, type ToggleVariant } from "./Toggle.ts";
 import * as Tooltip from "./Tooltip.ts";
 
@@ -32,18 +32,22 @@ export const List = <M>(
   const variant = options.variant ?? "default";
   const orientation = toggleGroup.orientation === "vertical" ? "vertical" : "horizontal";
   return toggleGroup.root(
-    withBaseClass(
-      h.div.attr("data-slot", "toggle-group").attr("data-variant", variant),
-      "flex w-fit *:focus-visible:z-10 dark:*:[[data-slot=separator]:has(+[data-slot=toggle]:hover)]:before:bg-input/64 dark:*:[[data-slot=separator]:has(+[data-slot=toggle][data-pressed])]:before:bg-input dark:*:[[data-slot=toggle]:hover+[data-slot=separator]]:before:bg-input/64 dark:*:[[data-slot=toggle][data-pressed]+[data-slot=separator]]:before:bg-input",
-      orientation === "horizontal"
-        ? "items-center *:pointer-coarse:after:min-w-auto"
-        : "*:pointer-coarse:after:min-h-auto",
-      variant === "segmented"
-        ? "gap-0.5 rounded-lg bg-input/40 p-0.5"
-        : variant === "default"
-          ? "gap-0.5"
-          : JOINED[orientation],
-    ),
+    h.div
+      .attr("data-slot", "toggle-group")
+      .attr("data-variant", variant)
+      .class(
+        mergeClasses(
+          "flex w-fit *:focus-visible:z-10 dark:*:[[data-slot=separator]:has(+[data-slot=toggle]:hover)]:before:bg-input/64 dark:*:[[data-slot=separator]:has(+[data-slot=toggle][data-pressed])]:before:bg-input dark:*:[[data-slot=toggle]:hover+[data-slot=separator]]:before:bg-input/64 dark:*:[[data-slot=toggle][data-pressed]+[data-slot=separator]]:before:bg-input",
+          orientation === "horizontal"
+            ? "items-center *:pointer-coarse:after:min-w-auto"
+            : "*:pointer-coarse:after:min-h-auto",
+          variant === "segmented"
+            ? "gap-0.5 rounded-lg bg-input/40 p-0.5"
+            : variant === "default"
+              ? "gap-0.5"
+              : JOINED[orientation],
+        ),
+      ),
   );
 };
 
@@ -57,10 +61,9 @@ export const Item = <M>(
   },
 ) =>
   toggleGroup.item({
-    element: withBaseClass(
-      h.button.attr("data-slot", "toggle"),
-      toggleClass({ variant: options.variant, size: options.size }),
-    ),
+    element: h.button
+      .attr("data-slot", "toggle")
+      .class(toggleClass({ variant: options.variant, size: options.size })),
     value: options.value,
   });
 
@@ -89,10 +92,9 @@ export const TooltipItem = <M>(
     render: (trigger) =>
       toggleGroup
         .item({
-          element: withBaseClass(
-            trigger(h.button).attr("data-slot", "toggle"),
-            toggleClass({ variant: options.variant, size: options.size }),
-          ),
+          element: trigger(h.button)
+            .attr("data-slot", "toggle")
+            .class(toggleClass({ variant: options.variant, size: options.size })),
           value: options.value,
         })
         .attr("aria-label", options.label)

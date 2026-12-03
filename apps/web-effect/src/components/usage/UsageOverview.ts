@@ -625,10 +625,7 @@ export const UsageSkeleton = (h: H, m: Messages) =>
         h.div.class("flex flex-col gap-5").children(
           h.div
             .class("flex flex-col gap-1")
-            .children(
-              Skeleton(h).class("h-10 w-36 rounded-sm"),
-              Skeleton(h).class("h-4 w-32 rounded-sm"),
-            ),
+            .children(Skeleton(h).class("h-10 w-36"), Skeleton(h).class("h-4 w-32")),
           PROVIDER_ORDER.map((provider) =>
             h.div
               .key(provider)
@@ -640,26 +637,23 @@ export const UsageSkeleton = (h: H, m: Messages) =>
                     h.span
                       .class("flex items-center gap-2")
                       .children(
-                        Skeleton(h).class("size-2 shrink-0 rounded-full"),
-                        Skeleton(h).class("size-4 shrink-0 rounded-full"),
-                        Skeleton(h).class("h-3.5 w-20 rounded-sm"),
+                        Skeleton(h, { shape: "pill" }).class("size-2 shrink-0"),
+                        Skeleton(h, { shape: "pill" }).class("size-4 shrink-0"),
+                        Skeleton(h).class("h-3.5 w-20"),
                       ),
-                    Skeleton(h).class("h-3.5 w-14 rounded-sm"),
+                    Skeleton(h).class("h-3.5 w-14"),
                   ),
-                Skeleton(h).class("h-4 w-36 rounded-sm"),
+                Skeleton(h).class("h-4 w-36"),
               ),
           ),
         ),
         h.div
           .class("flex flex-col gap-3")
           .children(
-            Skeleton(h).class("h-5 w-24 rounded-sm"),
+            Skeleton(h).class("h-5 w-24"),
             h.div
               .class("flex flex-col gap-1")
-              .children(
-                Skeleton(h).class("ml-16 h-56 rounded-sm"),
-                Skeleton(h).class("ml-16 h-4 rounded-sm"),
-              ),
+              .children(Skeleton(h).class("ml-16 h-56"), Skeleton(h).class("ml-16 h-4")),
           ),
       ),
       h.section
@@ -675,7 +669,7 @@ export const UsageSkeleton = (h: H, m: Messages) =>
                   .class("flex flex-col gap-0.5")
                   .children(
                     h.span.class("text-xs text-muted-foreground").children(label),
-                    Skeleton(h).class("h-6 w-16 rounded-sm"),
+                    Skeleton(h).class("h-6 w-16"),
                   ),
               ),
             ),
@@ -686,9 +680,9 @@ export const UsageSkeleton = (h: H, m: Messages) =>
           h.div
             .class("flex flex-col gap-2.5")
             .children(
-              Skeleton(h).class("h-5 w-28 rounded-sm"),
-              Skeleton(h).class("h-2 rounded-sm"),
-              Skeleton(h).class("h-4 w-72 rounded-sm"),
+              Skeleton(h).class("h-5 w-28"),
+              Skeleton(h).class("h-2"),
+              Skeleton(h).class("h-4 w-72"),
             ),
         ),
       h.section
@@ -698,8 +692,8 @@ export const UsageSkeleton = (h: H, m: Messages) =>
             .class("flex items-center justify-between gap-3")
             .children(
               h.h2.class("text-sm font-medium text-foreground").children(m(msg("Breakdown"))),
-              Skeleton(h).class("h-7 w-28 rounded-lg"),
+              Skeleton(h, { shape: "card" }).class("h-7 w-28"),
             ),
-          Skeleton(h).class("h-44 rounded-sm"),
+          Skeleton(h).class("h-44"),
         ),
     );

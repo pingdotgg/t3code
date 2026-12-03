@@ -484,9 +484,9 @@ function renderUserMessage(
               (row.attachments.length > 0 || row.context.length > 0) &&
                 h.div.class("mt-2 flex flex-wrap gap-1.5").children(
                   row.attachments.map((attachment, index) =>
-                    Badge(h, { variant: "outline", size: "lg" })
+                    Badge(h, { variant: "outline", size: "lg", weight: "normal" })
                       .key(`file:${index}:${attachment.name}`)
-                      .class("max-w-56 font-normal")
+                      .class("max-w-56")
                       .children(
                         ThreadIcons.file(h, 11),
                         h.span.class("truncate").children(attachment.name),
@@ -505,11 +505,11 @@ function renderUserMessage(
                           .attr("title", chip.detail)
                           .class("max-w-56")
                           .children(h.span.class("truncate").children(chip.label))
-                      : Badge(h, { variant: "outline", size: "lg" })
+                      : Badge(h, { variant: "outline", size: "lg", weight: "normal" })
                           .key(`ctx:${chip.id}`)
                           .attr("title", chip.detail || chip.label)
                           .attr("data-context-kind", chip.kind)
-                          .class("max-w-56 font-normal")
+                          .class("max-w-56")
                           .children(h.span.class("truncate").children(chip.label)),
                   ),
                 ),
@@ -983,19 +983,19 @@ function renderPlan(
   const collapsed = canCollapse && !state.open && !matches(props, row.markdown);
   const actionable =
     !props.readOnly && !row.streaming && (row.status === "active" || row.status === "proposed");
-  return Card.Root(h)
+  return Card.Root(h, { radius: "large" })
     .attr("data-timeline-row", "plan")
     .attr("data-timeline-row-id", row.id)
-    .class("rounded-2xl p-4 sm:p-5")
+    .class("p-4 sm:p-5")
     .children(
       h.div.class("flex flex-wrap items-center justify-between gap-3").children(
         h.div
           .class("flex min-w-0 items-center gap-2")
           .children(
             Badge(h, { variant: "secondary" }).children(m(msg({ context: "badge, noun" })`Plan`)),
-            Card.Title(h)
+            Card.Title(h, { weight: "medium" })
               .attr("data-thread-find-text", "true")
-              .class("truncate font-medium")
+              .class("truncate")
               .children(title),
             row.streaming &&
               h.span.class("text-[11px] text-muted-foreground").children(m(msg("Drafting…"))),
@@ -1081,10 +1081,9 @@ function renderApproval(
   const canAnswer = pending && !props.readOnly;
   const decide = (decision: typeof ApprovalDecision.Type) =>
     TimelineRowMessage.PressedApproval({ requestId: row.requestId, decision });
-  return Alert(h, { variant: pending ? "warning" : "default" })
+  return Alert(h, { variant: pending ? "warning" : "default", size: "card" })
     .attr("data-timeline-row", "approval")
     .attr("aria-label", m(presentation?.label ?? msg("Approval requested")))
-    .class("p-4")
     .children(
       AlertTitle(h)
         .class("mb-1.5 flex items-center justify-between")
@@ -1502,9 +1501,9 @@ function renderRow(h: H, m: M, props: TimelineRowProps, model: Model, locale: st
         .attr("aria-label", row.title);
     case "McpApp":
       if (props.readOnly) {
-        return Card.Root(h)
+        return Card.Root(h, { tone: "muted" })
           .attr("data-timeline-row", "mcp-app")
-          .class("px-3 py-2 text-xs text-muted-foreground")
+          .class("px-3 py-2 text-xs")
           .children(m(msg`The ${{ server: row.server }} app opens in T3 Code.`));
       }
       return h.div

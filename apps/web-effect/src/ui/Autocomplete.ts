@@ -7,7 +7,7 @@ import { Autocomplete as KitAutocomplete, type AutocompleteEvents } from "effect
 import { Icons } from "../components/Icons.ts";
 import type { InputSize } from "./Input.ts";
 import { CONTROL, groupClass } from "./InputGroup.ts";
-import { POPUP_SURFACE, POPUP_TRANSITION, POSITIONER_SLOT, withBaseClass } from "./internal.ts";
+import { POPUP_SURFACE, POPUP_TRANSITION, POSITIONER_SLOT, mergeClasses } from "./internal.ts";
 
 // apps/web's autocomplete.tsx look over ui-kit's `Autocomplete`: free text with suggestions. The
 // text is the value; picking a suggestion fills it. In the kit `view`: `Input`, then `Content`.
@@ -52,16 +52,16 @@ export const Input = <M>(
   },
 ) =>
   autocomplete
-    .inputGroup(withBaseClass(h.div.attr("data-slot", "autocomplete-group"), groupClass(options)))
+    .inputGroup(
+      h.div.attr("data-slot", "autocomplete-group").class(mergeClasses(groupClass(options))),
+    )
     .children(
       autocomplete.input(
-        withBaseClass(
-          h.input
-            .attr("data-slot", "autocomplete-input")
-            .attr("aria-label", options.label)
-            .attr("placeholder", options.placeholder),
-          CONTROL,
-        ),
+        h.input
+          .attr("data-slot", "autocomplete-input")
+          .attr("aria-label", options.label)
+          .attr("placeholder", options.placeholder)
+          .class(mergeClasses(CONTROL)),
       ),
       options.clear
         ? (autocomplete
@@ -88,16 +88,21 @@ export const Content = <M, C extends View.Children<M>>(
   options: { readonly empty?: string | undefined; readonly children: C },
 ) =>
   autocomplete
-    .positioner(withBaseClass(h.div.attr("data-slot", POSITIONER_SLOT), "z-[130] outline-none"))
+    .positioner(
+      h.div.attr("data-slot", POSITIONER_SLOT).class(mergeClasses("z-[130] outline-none")),
+    )
     .children(
       autocomplete
         .popup(
-          withBaseClass(
-            h.div.attr("data-slot", "autocomplete-popup"),
-            POPUP_SURFACE,
-            POPUP_TRANSITION,
-            "min-w-(--anchor-width) max-h-(--available-height) overflow-y-auto p-1",
-          ),
+          h.div
+            .attr("data-slot", "autocomplete-popup")
+            .class(
+              mergeClasses(
+                POPUP_SURFACE,
+                POPUP_TRANSITION,
+                "min-w-(--anchor-width) max-h-(--available-height) overflow-y-auto p-1",
+              ),
+            ),
         )
         .children(
           options.empty === undefined ? null : Empty(h, autocomplete).children(options.empty),
@@ -113,10 +118,13 @@ export const Item = <M>(
 ) =>
   autocomplete
     .item({
-      element: withBaseClass(
-        h.div.attr("data-slot", "autocomplete-item"),
-        "flex min-h-7 cursor-pointer select-none items-center gap-2 rounded-sm px-2 py-1 text-sm text-foreground outline-none data-disabled:pointer-events-none data-disabled:opacity-64 data-highlighted:bg-accent data-highlighted:text-accent-foreground",
-      ),
+      element: h.div
+        .attr("data-slot", "autocomplete-item")
+        .class(
+          mergeClasses(
+            "flex min-h-7 cursor-pointer select-none items-center gap-2 rounded-sm px-2 py-1 text-sm text-foreground outline-none data-disabled:pointer-events-none data-disabled:opacity-64 data-highlighted:bg-accent data-highlighted:text-accent-foreground",
+          ),
+        ),
       value: options.value,
     })
     .children(h.span.class("min-w-0 truncate").children(options.label));
@@ -124,8 +132,7 @@ export const Item = <M>(
 /** The "nothing matches" line; the kit hides it while the list has items. */
 export const Empty = <M>(h: Html.H<M>, autocomplete: Pick<AutocompleteParts, "empty">) =>
   autocomplete.empty(
-    withBaseClass(
-      h.div.attr("data-slot", "autocomplete-empty"),
-      "px-2 py-3 text-center text-xs text-muted-foreground empty:hidden",
-    ),
+    h.div
+      .attr("data-slot", "autocomplete-empty")
+      .class(mergeClasses("px-2 py-3 text-center text-xs text-muted-foreground empty:hidden")),
   );

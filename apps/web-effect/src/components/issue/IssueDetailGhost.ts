@@ -5,7 +5,7 @@ import type { M as Messages } from "gt-i18n";
 import { ExternalLink } from "lucide";
 
 import { formatRelativeTimeLabel } from "../../lib/time.ts";
-import { LinkButton, LucideIcon, Skeleton } from "../../ui/index.ts";
+import { LinkButton, LucideIcon, Skeleton, type SkeletonShape } from "../../ui/index.ts";
 import {
   ActorLabel,
   HostMark,
@@ -16,8 +16,8 @@ import {
   providerPresentation,
 } from "../pullRequest/presentation.ts";
 
-const bar = <M>(h: Html.H<M>, className: string) =>
-  Skeleton(h).class("block h-3 rounded", className);
+const bar = <M>(h: Html.H<M>, size: string, shape: SkeletonShape = "tag") =>
+  Skeleton(h, { shape }).class("block", size);
 
 /** apps/web's IssueDetailGhost: the panel while its detail loads, showing what the list row knows. */
 export function IssueDetailGhost<M>(h: Html.H<M>, seed: IssueListEntry | null, m: Messages) {
@@ -34,10 +34,10 @@ export function IssueDetailGhost<M>(h: Html.H<M>, seed: IssueListEntry | null, m
         ? [
             h.div
               .class("flex h-7 items-center gap-2")
-              .children(bar(h, "size-4 rounded-full"), bar(h, "w-12"), bar(h, "w-32")),
+              .children(bar(h, "size-4", "pill"), bar(h, "h-3 w-12"), bar(h, "h-3 w-32")),
             bar(h, "h-5 w-3/4"),
-            bar(h, "w-48"),
-            bar(h, "w-32"),
+            bar(h, "h-3 w-48"),
+            bar(h, "h-3 w-32"),
           ]
         : [
             h.div.class("flex min-h-7 min-w-0 items-center gap-2 sm:min-h-6").children(
@@ -91,22 +91,22 @@ export function IssueDetailGhost<M>(h: Html.H<M>, seed: IssueListEntry | null, m
         h.div
           .class("flex flex-col gap-2.5 rounded-lg border border-border/60 p-3")
           .children(
-            bar(h, "w-20"),
+            bar(h, "h-3 w-20"),
             bar(h, "h-3.5 w-full"),
             bar(h, "h-3.5 w-5/6"),
             bar(h, "h-3.5 w-2/3"),
             bar(h, "h-3.5 w-3/4"),
           ),
-        bar(h, "w-16"),
+        bar(h, "h-3 w-16"),
         [0, 1].map((row) =>
           h.div
             .key(String(row))
             .class("flex items-start gap-2")
             .children(
-              bar(h, "size-5 shrink-0 rounded-full"),
+              bar(h, "size-5 shrink-0", "pill"),
               h.div
                 .class("flex-1 space-y-1.5")
-                .children(bar(h, "w-1/3"), bar(h, "w-full"), bar(h, "w-3/4")),
+                .children(bar(h, "h-3 w-1/3"), bar(h, "h-3 w-full"), bar(h, "h-3 w-3/4")),
             ),
         ),
       ),
