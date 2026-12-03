@@ -274,6 +274,18 @@ describe("ModelManifest service", () => {
 
       const rebooted = yield* ModelManifest.make;
       assert.deepStrictEqual(yield* rebooted.current, REMOTE_MANIFEST);
+
+      // OminaX: the fetched body is in the download audit log.
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const auditDir = path.join((yield* ServerConfig.ServerConfig).stateDir, "audit");
+      const [auditFile] = yield* fs.readDirectory(auditDir);
+      const lines = (yield* fs.readFileString(path.join(auditDir, auditFile!)))
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      assert.deepInclude(lines[0], { kind: "manifest", status: 200 });
+      assert.match(lines[0].sha256, /^[0-9a-f]{64}$/);
     }).pipe(
       Effect.scoped,
       Effect.provide(

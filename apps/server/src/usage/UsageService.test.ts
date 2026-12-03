@@ -4469,6 +4469,21 @@ describe("UsageService", () => {
           ],
         );
         assert.strictEqual(requests[1]?.headers.accept, "application/vnd.github.raw+json");
+        // T3 Learn: the rates body that was kept is in the download audit log.
+        const { stateDir } = yield* ServerConfig.ServerConfig.pipe(Effect.provide(serviceLayer));
+        const auditDir = NodePath.join(stateDir, "audit");
+        const [auditFile] = yield* Effect.promise(() => NodeFSP.readdir(auditDir));
+        const audited = (yield* Effect.promise(() =>
+          NodeFSP.readFile(NodePath.join(auditDir, auditFile!), "utf8"),
+        ))
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line));
+        assert.deepInclude(audited.at(-1), {
+          url: requests[1]?.url,
+          kind: "manifest",
+          status: 200,
+        });
 
         const restarted = yield* UsageService.make.pipe(Effect.provide(serviceLayer));
         const cached = yield* restarted.readSummary(WINDOW);

@@ -16,6 +16,7 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { ServerConfig } from "../config.ts";
+import { auditResponse, withAuditHops, type DownloadAuditHop } from "@t3tools/shared/downloadAudit";
 import * as ServerSettings from "../serverSettings.ts";
 import { hasValidClaudeManifestAdapters } from "./ClaudeModelManifest.ts";
 import bundledManifestJson from "./model-manifest.json" with { type: "json" };
@@ -254,13 +255,23 @@ export const make = Effect.gen(function* () {
     if (settings !== null && !settings.enableProviderUpdateChecks) return manifest;
 
     lastAttemptMs = now;
-    const fetched = yield* httpClient.get(MODEL_MANIFEST_URL).pipe(
-      Effect.flatMap(HttpClientResponse.filterStatusOk),
-      Effect.flatMap((response) => response.json),
-      Effect.flatMap((json) => decodeManifest(json)),
-      Effect.timeout(FETCH_TIMEOUT_MS),
-      Effect.catchCause(() => Effect.succeed(null)),
-    );
+    const hops: Array<DownloadAuditHop> = [];
+    const fetched = yield* withAuditHops(httpClient, hops)
+      .get(MODEL_MANIFEST_URL)
+      .pipe(
+        // T3 Learn: every body the server keeps goes in the download audit log.
+        Effect.tap(
+          auditResponse(
+            { stateDir: config.stateDir },
+            { url: MODEL_MANIFEST_URL, kind: "manifest", hops },
+          ),
+        ),
+        Effect.flatMap(HttpClientResponse.filterStatusOk),
+        Effect.flatMap((response) => response.json),
+        Effect.flatMap((json) => decodeManifest(json)),
+        Effect.timeout(FETCH_TIMEOUT_MS),
+        Effect.catchCause(() => Effect.succeed(null)),
+      );
     // Reject stale CDN edits just like stale disk caches to preserve bundled version gates.
     if (fetched === null || manifestUpdatedAtMs(fetched) < manifestUpdatedAtMs(manifest)) {
       return manifest;

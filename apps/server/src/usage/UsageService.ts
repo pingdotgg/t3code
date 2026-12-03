@@ -31,6 +31,7 @@ import * as Semaphore from "effect/Semaphore";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { auditResponse, withAuditHops, type DownloadAuditHop } from "@t3tools/shared/downloadAudit";
 import { formatMalformedUsageWarning } from "@t3tools/shared/usageFormat";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -276,17 +277,23 @@ export const make = Effect.gen(function* () {
     knownModels: rates.size,
   });
 
-  const fetchRates = (url: string, accept = "application/json") =>
-    httpClient.get(url, { headers: { accept } }).pipe(
-      Effect.flatMap(HttpClientResponse.filterStatusOk),
-      Effect.flatMap((response) => response.json),
-      Effect.map((document) => {
-        const parsed = parseRateTable(document);
-        return parsed.size > 0 ? { document, parsed } : null;
-      }),
-      Effect.timeout(10_000),
-      Effect.catchCause(() => Effect.succeed(null)),
-    );
+  const fetchRates = (url: string, accept = "application/json") => {
+    const hops: Array<DownloadAuditHop> = [];
+    return withAuditHops(httpClient, hops)
+      .get(url, { headers: { accept } })
+      .pipe(
+        // T3 Learn: every body the server keeps goes in the download audit log.
+        Effect.tap(auditResponse({ stateDir: config.stateDir }, { url, kind: "manifest", hops })),
+        Effect.flatMap(HttpClientResponse.filterStatusOk),
+        Effect.flatMap((response) => response.json),
+        Effect.map((document) => {
+          const parsed = parseRateTable(document);
+          return parsed.size > 0 ? { document, parsed } : null;
+        }),
+        Effect.timeout(10_000),
+        Effect.catchCause(() => Effect.succeed(null)),
+      );
+  };
 
   // Outside ratesLock, which a slow fetch holds: a provisional answer prices with these.
   const loadSavedRates = yield* Effect.cached(

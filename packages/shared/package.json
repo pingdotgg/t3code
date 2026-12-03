@@ -631,6 +631,10 @@
       "types": "./src/atomicWrite.ts",
       "import": "./src/atomicWrite.ts"
     },
+    "./downloadAudit": {
+      "types": "./src/downloadAudit.ts",
+      "import": "./src/downloadAudit.ts"
+    },
     "./mcpResponsePayloads": {
       "types": "./src/mcpResponsePayloads.ts",
       "import": "./src/mcpResponsePayloads.ts"
