@@ -166,6 +166,8 @@ describe("command palette rows", () => {
       thread: matched.ref,
       find: { query: "Migration", entryId: "message-7" },
     });
+    // With the excerpt on the second line, the project shows beside the title, as apps/web.
+    assert.strictEqual(row?.context, "App");
   });
 
   it("list forwarded ports with their actions, and forward a thread's server or a typed port", () => {

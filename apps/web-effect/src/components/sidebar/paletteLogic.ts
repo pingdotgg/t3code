@@ -282,6 +282,11 @@ export interface PaletteItem {
   readonly setupRequired?: string | undefined;
   /** Why a thread row matched when its title does not show it, e.g. its pull request. */
   readonly hint?: SearchMatchHint | undefined;
+  /**
+   * apps/web's ThreadRowContext: project and machine beside the title of a thread row whose
+   * second line shows a message excerpt or match hint, so similar rows can be told apart.
+   */
+  readonly context?: string | undefined;
   /** The message a thread row is listed for, shown as "You:" or "Agent:" and the excerpt. */
   readonly match?:
     | {
@@ -1058,6 +1063,23 @@ function actionItems(input: PaletteContext): ReadonlyArray<PaletteItem> {
   return rows.filter((row): row is PaletteItem => row !== false);
 }
 
+/** A "Project: …" hint already names the project; machines show only when there are several. */
+function threadRowContext(
+  input: PaletteContext,
+  thread: SidebarThread,
+  hintText: string | null,
+): string | undefined {
+  const machine =
+    (input.environments?.length ?? 0) > 1
+      ? (input.environments?.find((entry) => entry.id === thread.ref.environmentId)?.label ??
+        thread.environmentLabel)
+      : undefined;
+  const context = [findProject(input, thread.groupProject)?.title, machine]
+    .filter((part): part is string => !!part && part !== hintText)
+    .join(" · ");
+  return context.length > 0 ? context : undefined;
+}
+
 function threadItem(input: PaletteContext, thread: SidebarThread, group: string): PaletteItem {
   const project = findProject(input, thread.groupProject);
   const age = threadActivityTimestamp(thread);
@@ -1650,7 +1672,9 @@ function searchGroups(
       .map(({ item, match }) => {
         const explain = "explain" in match ? match.explain : undefined;
         const hint = item.thread && typeof explain === "function" ? explain() : undefined;
-        return hint ? { ...item, hint } : item;
+        return hint && item.thread
+          ? { ...item, hint, context: threadRowContext(input, item.thread, hint.text) }
+          : item;
       });
     // Jump keys number the project rows as shown, so a match cannot move a number to another row.
     return {
@@ -1674,6 +1698,7 @@ function searchGroups(
     return [
       {
         ...item,
+        context: threadRowContext(input, thread, null),
         match: { source: match.source, snippet: match.snippet, query },
         action: {
           _tag: "SelectThread" as const,

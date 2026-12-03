@@ -1835,7 +1835,16 @@ function PaletteRow(
           ? h.span
               .class("flex min-w-0 flex-1 flex-col")
               .children(
-                h.span.class(titleClass).children(title),
+                item.context === undefined
+                  ? h.span.class(titleClass).children(title)
+                  : h.span
+                      .class("flex min-w-0 items-center gap-1.5 text-sm text-foreground")
+                      .children(
+                        h.span.class(titleClass).children(title),
+                        h.span
+                          .class("max-w-[45%] shrink-0 truncate text-xs text-muted-foreground/70")
+                          .children(item.context),
+                      ),
                 h.span
                   .class("min-w-0 truncate text-xs text-muted-foreground/70")
                   .children(subtitle),
