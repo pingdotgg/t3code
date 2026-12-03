@@ -121,11 +121,13 @@ function InstanceSessionManagement(
   const { projectId } = props;
   const projectGeneration = useRef(0);
   const deletionsDuringList = useRef<Set<string> | null>(null);
+  const providerEditsDuringList = useRef<Set<string> | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Late continuations must not act on a replaced project scope.
   useLayoutEffect(() => {
     return () => {
       projectGeneration.current += 1;
       deletionsDuringList.current = null;
+      providerEditsDuringList.current = null;
     };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Retiring a project invalidates its pending operations even when the instance stays mounted.
   }, [projectId]);
@@ -293,12 +295,15 @@ function InstanceSessionManagement(
   const loadProviders = async (resetProviderId?: string) => {
     const generation = projectGeneration.current;
     if (projectId === null || loadingProviders) return;
+    const editedProviderIds = new Set<string>();
+    providerEditsDuringList.current = editedProviderIds;
     setLoadingProviders(true);
     const result = await listProviders({
       environmentId: props.environmentId,
       input: { instanceId: props.instanceId, projectId },
     });
     if (generation !== projectGeneration.current) return;
+    providerEditsDuringList.current = null;
     setLoadingProviders(false);
     if (result._tag === "Success") {
       setProviders(result.value.providers);
@@ -306,7 +311,9 @@ function InstanceSessionManagement(
         Object.fromEntries(
           result.value.providers.map((provider) => [
             provider.providerId,
-            (resetProviderId !== undefined && provider.providerId !== resetProviderId
+            // Edits typed while the list was pending are newer than its snapshot.
+            (editedProviderIds.has(provider.providerId) ||
+            (resetProviderId !== undefined && provider.providerId !== resetProviderId)
               ? current[provider.providerId]
               : undefined) ?? {
               apiType: provider.current?.apiType ?? provider.supported[0] ?? "",
@@ -610,11 +617,13 @@ function InstanceSessionManagement(
                   baseUrl: provider.current?.baseUrl ?? "",
                   headers: "",
                 };
-                const updateDraft = (update: Partial<typeof draft>) =>
+                const updateDraft = (update: Partial<typeof draft>) => {
+                  providerEditsDuringList.current?.add(provider.providerId);
                   setProviderDrafts((current) => ({
                     ...current,
                     [provider.providerId]: { ...draft, ...update },
                   }));
+                };
                 return (
                   <div key={provider.providerId} className="grid gap-2 py-3">
                     <div className="flex items-center justify-between gap-2">
