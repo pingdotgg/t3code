@@ -1,4 +1,5 @@
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
+import { PRODUCT_NAME, PRODUCT_SLUG } from "@t3tools/shared/productIdentity";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -8,8 +9,8 @@ import * as CliError from "effect/cli/CliError";
 
 import { MCP_HTTP_PATH } from "../httpCors.ts";
 
-const pluginName = "t3codejp";
-const marketplaceName = "t3codejp-local";
+const pluginName = PRODUCT_SLUG;
+const marketplaceName = `${pluginName}-local`;
 
 function codexPluginFiles(url: string) {
   const manifests = {
@@ -20,8 +21,8 @@ function codexPluginFiles(url: string) {
     [`${pluginName}/.codex-plugin/plugin.json`]: {
       name: pluginName,
       version: "1.0.0",
-      description: "Connect Codex to a T3CodeJP environment.",
-      interface: { displayName: "T3CodeJP" },
+      description: `Connect Codex to a ${PRODUCT_NAME} environment.`,
+      interface: { displayName: PRODUCT_NAME },
       mcpServers: "./.mcp.json",
     },
     [`${pluginName}/.mcp.json`]: { mcpServers: { [pluginName]: { url } } },
@@ -36,12 +37,13 @@ const codexPluginCommand = Command.make("codex-plugin", {
   url: Flag.String("url").pipe(Flag.withDescription("The selected environment's MCP URL.")),
   output: Flag.String("output").pipe(Flag.withDescription("A new local marketplace directory.")),
 }).pipe(
-  Command.withDescription("Generate a local Codex plugin for one T3CodeJP MCP endpoint."),
+  Command.withDescription(`Generate a local Codex plugin for one ${PRODUCT_NAME} MCP endpoint.`),
   Command.withHandler(({ url: input, output }) =>
     Effect.gen(function* () {
       const url = URL.parse(input);
       if (
         url === null ||
+        /[${}]/u.test(url.hostname) ||
         (url.protocol !== "https:" &&
           !(url.protocol === "http:" && isLocalLoopbackHost(url.hostname))) ||
         url.href !== `${url.origin}${MCP_HTTP_PATH}`

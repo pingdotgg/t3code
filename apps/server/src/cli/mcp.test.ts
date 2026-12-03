@@ -53,13 +53,16 @@ it.layer(NodeServices.layer)("Codex plugin setup", (it) => {
     }),
   );
 
-  it.effect("rejects mismatched and credential-bearing URLs without writing the directory", () =>
+  it.effect("rejects invalid MCP URLs without writing the directory", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const output = path.join(yield* fs.makeTempDirectoryScoped(), "unused");
       for (const url of [
         "${T3_MCP_URL}",
+        "https://${T3_MCP_HOST}/mcp",
+        "https://$T3_MCP_HOST/mcp",
+        "https://{environment-address}/mcp",
         "http://192.168.1.10/mcp",
         "https://rion.example.test/connect-agent",
         "https://user:secret@rion.example.test/mcp",

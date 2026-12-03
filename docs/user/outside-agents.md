@@ -117,11 +117,11 @@ once you approve.
 
 ### Use the T3CodeJP plugin
 
-Copy the environment's MCP URL from T3CodeJP. Use its loopback URL on the host
-or a reachable HTTPS hostname, such as its T3 Connect address, from another
-computer. Some Codex versions reject OAuth discovery for private IP addresses
-even over HTTPS. With the T3CodeJP CLI installed, generate the plugin in a new
-directory:
+[Copy the environment's MCP URL](#get-the-mcp-url) from T3CodeJP. Use its loopback
+URL on the host or a reachable HTTPS hostname, such as its T3 Connect address,
+from another computer. Some Codex versions reject OAuth discovery for private
+IP addresses even over HTTPS. With the T3CodeJP CLI installed, replace the
+example URL with the copied URL to generate the plugin in a new directory.
 
 ```sh
 t3 mcp codex-plugin --url 'https://<environment-address>/mcp' --output t3codejp-codex
