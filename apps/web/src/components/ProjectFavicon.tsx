@@ -14,20 +14,19 @@ import { ProjectMonogram } from "./ProjectMonogram";
 import { cn } from "~/lib/utils";
 
 // All lucide icons load as one chunk, only once a project uses a lucide override.
-// A failed chunk shows the folder icon; once the chunk-reload guard cancels the error, the import resolves undefined.
-const LucideProjectIcon = lazy(async () => {
-  const lucideIconByName = await import("../lib/lucideIconByName").then(
-    (module: typeof import("../lib/lucideIconByName") | undefined) => module?.lucideIconByName,
-    () => undefined,
-  );
-  return {
-    default: function LucideProjectIcon(props: { name: string; className: string }) {
-      return createElement(lucideIconByName?.(props.name) ?? FolderCodeIcon, {
-        className: props.className,
-      });
-    },
-  };
-});
+const LucideProjectIcon = lazy(() =>
+  import("../lib/lucideIconByName")
+    .then(({ lucideIconByName }) => lucideIconByName)
+    // The icon is optional: if its chunk still fails after the one reload, show the folder icon.
+    .catch(() => (_name: string) => undefined)
+    .then((iconByName) => ({
+      default: function LucideProjectIcon(props: { name: string; className: string }) {
+        return createElement(iconByName(props.name) ?? FolderCodeIcon, {
+          className: props.className,
+        });
+      },
+    })),
+);
 
 function DynamicProjectIconFallback() {
   return <FolderCodeIcon className="size-full text-inherit" />;

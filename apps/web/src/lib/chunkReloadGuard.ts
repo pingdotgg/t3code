@@ -38,11 +38,9 @@ export function isChunkLoadError(error: unknown): boolean {
 export const chunkLoadState = { reloadScheduled: false };
 
 // Registered from the entry before main loads, so main-chunk and route-chunk failures share one decision.
+// Never cancel the event: Vite then resolves the import to undefined, which callers crash on.
 export function handleChunkLoadErrors() {
-  window.addEventListener("vite:preloadError", (event) => {
-    if (reloadOnceForChunkLoadError()) {
-      chunkLoadState.reloadScheduled = true;
-      event.preventDefault();
-    }
+  window.addEventListener("vite:preloadError", () => {
+    if (reloadOnceForChunkLoadError()) chunkLoadState.reloadScheduled = true;
   });
 }
