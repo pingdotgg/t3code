@@ -10,6 +10,7 @@ import type { MFunctionType } from "gt-i18n/types";
 import {
   collectExternalUsageLinks as collectExternalUsageLinksWith,
   cursorUsageWindowDetails as cursorUsageWindowDetailsBase,
+  instanceHubs,
   type LimitPool,
   type LimitPresentations,
   providersWithLimits,
@@ -77,6 +78,60 @@ export function limitsNotice(
     return limits.unavailable.message ?? resolve(msg("Could not read limits."));
   }
   return limits.windows.length === 0 ? resolve(msg("No limits reported.")) : null;
+}
+
+const ACCOUNT_REFERENCE_UNAVAILABLE = {
+  signInRequired: msg("Sign in to Codex with ChatGPT to view account limits."),
+  unsupportedEndpoint: msg("Could not verify the ChatGPT endpoint for account limits."),
+  probeFailed: msg("Could not read limits."),
+};
+
+/** @public */
+export function collectAccountUsageReferences(
+  presentations: LimitPresentations,
+  resolve: MFunctionType = mFallback,
+) {
+  return [...presentations].flatMap(([environmentId, { entry, serverConfig }]) =>
+    providersWithLimits(serverConfig?.providers ?? []).flatMap((provider) => {
+      const reference = provider.accountUsageReference;
+      if (!reference) return [];
+      const name = provider.displayName?.trim() || String(provider.driver);
+      const endpointReportsLimits = instanceHubs(
+        provider,
+        serverConfig?.usageLimitSources ?? [],
+      ).some((hub) =>
+        hub.accounts.some(
+          (account) =>
+            account.driver === provider.driver &&
+            limitsNotice(account.usageLimits, resolve) === null,
+        ),
+      );
+      return [
+        {
+          key: `${environmentId}:${provider.instanceId}`,
+          name:
+            presentations.size > 1
+              ? resolve(
+                  msg("{provider} on {environment}", {
+                    provider: name,
+                    environment: entry.target.label,
+                  }),
+                )
+              : name,
+          windows: reference.status === "available" ? reference.windows : [],
+          accountNotice:
+            reference.status !== "available"
+              ? resolve(ACCOUNT_REFERENCE_UNAVAILABLE[reference.status])
+              : reference.windows.length === 0
+                ? resolve(msg("No limits reported."))
+                : null,
+          endpointNotice: endpointReportsLimits
+            ? null
+            : resolve(msg("No usage limits are available for this custom endpoint.")),
+        },
+      ];
+    }),
+  );
 }
 
 /** @public */
