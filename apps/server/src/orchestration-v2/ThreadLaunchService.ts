@@ -700,16 +700,6 @@ const make = Effect.gen(function* () {
               projectId: input.projectId,
             })
             .pipe(
-              Effect.timeoutOrElse({
-                duration: BRANCH_NAME_TIMEOUT,
-                orElse: () =>
-                  Effect.fail(
-                    new TextGenerationError({
-                      operation: "generateBranchName",
-                      detail: `Timed out after ${BRANCH_NAME_TIMEOUT}.`,
-                    }),
-                  ),
-              }),
               Effect.map((result) => ({
                 branch: result.branch,
                 exactName: settings.branchNamingMode === "custom",
@@ -1009,10 +999,27 @@ const make = Effect.gen(function* () {
       ) {
         const oldBranch = branch;
         const worktreeCwd = worktreePath;
-        const generatedName =
+        // The timeout bounds only the wait after checkout, so a slow checkout cannot use it up.
+        const generatedName = (
           branchName === null
             ? generateBranchNameFor(worktreeCwd, initialMessage)
-            : Fiber.join(branchName);
+            : Fiber.join(branchName)
+        ).pipe(
+          Effect.timeoutOrElse({
+            duration: BRANCH_NAME_TIMEOUT,
+            orElse: () =>
+              stopBranchName.pipe(
+                Effect.andThen(
+                  Effect.fail(
+                    new TextGenerationError({
+                      operation: "generateBranchName",
+                      detail: `Timed out after ${BRANCH_NAME_TIMEOUT}.`,
+                    }),
+                  ),
+                ),
+              ),
+          }),
+        );
         branchRename = yield* generatedName.pipe(
           Effect.flatMap(({ branch: newBranch, exactName }) =>
             Effect.suspend(

@@ -1384,6 +1384,37 @@ it.effect("renames a temporary branch when naming outlasts its timeout only duri
   }),
 );
 
+it.effect("keeps the temporary branch when naming outlasts its timeout after checkout", () =>
+  Effect.gen(function* () {
+    const namingStarted = yield* Deferred.make<void>();
+    const harness = makeHarness({
+      generateBranchName: () =>
+        Deferred.succeed(namingStarted, undefined).pipe(Effect.andThen(Effect.never)),
+    });
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const launched = yield* launches.launch(
+        launchInput({
+          command: "naming-timeout",
+          thread: "naming-timeout-thread",
+          message: "Fix the parser",
+          workspace: { type: "worktree", baseRef: "main" },
+        }),
+      );
+      yield* Deferred.await(namingStarted);
+      yield* TestClock.adjust(Duration.seconds(21));
+      const projection = yield* preparationSettled(launched.threadId);
+      assert.isTrue(
+        projection.turnItems.some(
+          (item) => item.type === "system_notice" && item.title === "Branch not renamed",
+        ),
+      );
+      assert.match(projection.thread.branch!, /^t3\/[0-9a-f]{8}$/);
+      assert.equal(harness.renameBranch.mock.calls.length, 0);
+    }).pipe(Effect.provide(harness.layer));
+  }),
+);
+
 function scheduledTaskInput(id: string, targetProjectId: ProjectId) {
   return {
     id: ScheduledTaskId.make(id),
