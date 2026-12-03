@@ -4,7 +4,9 @@ import {
   RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
+import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
 import {
@@ -28,6 +30,9 @@ import {
   removePreparingComposerImages,
 } from "./preparingComposerImages";
 import { BackgroundThreadContext } from "./backgroundThread";
+import { ComposerCodeBlockLanguagePicker } from "./ComposerCodeBlockLanguagePicker";
+import { useChatShortcuts } from "./useChatShortcuts";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { ToastProvider, toastManager } from "../ui/toast";
 import { type QueuedMessageStashMove, useComposerStash } from "./useComposerStash";
 import { fileContextReference } from "../../lib/composerContextRecords";
@@ -218,6 +223,117 @@ it("stashes a side chat's prompt when Mod+S is pressed inside its pane", async (
       "Side chat question",
     ]);
   });
+});
+
+// The side chat's shortcut hook, which records the pane whose composer opened a portalled popup.
+function SideChatPane(props: { input: StashInput }) {
+  const [composerElement, setComposerElement] = useState<HTMLElement | null>(null);
+  useChatShortcuts({
+    enabled: true,
+    embedded: true,
+    composerElement,
+    keybindings: [],
+    scriptKeybindings: [],
+    getShortcutContext: () => ({
+      terminalFocus: false,
+      terminalOpen: false,
+      previewFocus: false,
+      previewOpen: false,
+      isWeb: true,
+      isDesktop: false,
+      modelPickerOpen: false,
+    }),
+    threadFindActive: false,
+    composerRef: { current: null },
+    branchToolbarRef: { current: null },
+    closeThreadFind: () => {},
+    commands: {},
+    fallback: () => undefined,
+  });
+  return (
+    <BackgroundThreadContext value>
+      <div data-side-chat-pane="stash-side-thread">
+        <Menu>
+          <MenuTrigger>Side chat actions</MenuTrigger>
+          <MenuPopup>
+            <MenuItem>Copy</MenuItem>
+          </MenuPopup>
+        </Menu>
+        <div ref={setComposerElement}>
+          <textarea aria-label="Side chat composer" data-testid="composer-editor" />
+          <ComposerCodeBlockLanguagePicker
+            language="text"
+            theme="light"
+            disabled={false}
+            onChange={() => {}}
+          />
+        </div>
+        <Harness input={props.input} />
+      </div>
+    </BackgroundThreadContext>
+  );
+}
+
+it("stashes the side chat's prompt, not the main one, from a popup its composer opened", async () => {
+  const mainTarget = DraftId.make("stash-main-chat");
+  const sideTarget = DraftId.make("stash-side-chat-popup");
+  using _drafts = {
+    [Symbol.dispose]: () => {
+      useComposerDraftStore.getState().clearComposerContent(mainTarget);
+      useComposerDraftStore.getState().clearComposerContent(sideTarget);
+    },
+  };
+  using _stash = {
+    [Symbol.dispose]: () => {
+      writePromptStashStorageForTest("");
+      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+    },
+  };
+  const mainPrompt = { current: "Main draft" };
+  const sidePrompt = { current: "Side chat snippet" };
+  await using screen = await render(
+    <>
+      <Harness input={queuedEditInput(mainTarget, mainPrompt)} />
+      <SideChatPane input={queuedEditInput(sideTarget, sidePrompt)} />
+    </>,
+  );
+
+  const mod = isMacPlatform(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
+  // A menu that is not a composer popup keeps the key: the browser's save dialog stays shut
+  // and neither draft moves.
+  await screen.getByRole("button", { name: "Side chat actions" }).click();
+  const menu = page.getByRole("menu").element();
+  const menuEvent = new KeyboardEvent("keydown", {
+    key: "s",
+    ...mod,
+    bubbles: true,
+    cancelable: true,
+  });
+  await act(() => {
+    menu.dispatchEvent(menuEvent);
+  });
+  expect(menuEvent.defaultPrevented).toBe(true);
+  expect(usePromptStashStore.getState().entries).toEqual([]);
+  expect(sidePrompt.current).toBe("Side chat snippet");
+  await userEvent.keyboard("{Escape}");
+
+  await screen.getByRole("combobox", { name: /^Code language:/ }).click();
+  const search = page.getByPlaceholder("Search languages").element() as HTMLElement;
+  search.focus();
+  await expect.element(search).toHaveFocus();
+  const event = new KeyboardEvent("keydown", { key: "s", ...mod, bubbles: true, cancelable: true });
+  await act(() => {
+    search.dispatchEvent(event);
+  });
+
+  await vi.waitFor(() => {
+    expect(event.defaultPrevented).toBe(true);
+    expect(usePromptStashStore.getState().entries.map((entry) => entry.prompt)).toEqual([
+      "Side chat snippet",
+    ]);
+  });
+  expect(mainPrompt.current).toBe("Main draft");
+  expect(sidePrompt.current).toBe("");
 });
 
 function queuedEditInput(
@@ -539,6 +655,88 @@ it("keeps a stashed prompt in the stash and preserves the thread draft while a q
     "Unsent draft before question",
   );
   expect(promptRef.current).toBe("");
+});
+
+it("keeps a stashed prompt in the stash until its images finish saving", async () => {
+  const target = DraftId.make("stash-restore-while-saving");
+  using _draft = {
+    [Symbol.dispose]: () => useComposerDraftStore.getState().clearComposerContent(target),
+  };
+  using _stash = {
+    [Symbol.dispose]: () => {
+      writePromptStashStorageForTest("");
+      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+    },
+  };
+  const [screenshot] = hydrateImagesFromPersisted([
+    {
+      id: "stashed-screenshot",
+      name: "screenshot.png",
+      mimeType: "image/png",
+      sizeBytes: 68,
+      dataUrl:
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+    },
+  ]);
+  const read = FileReader.prototype.readAsDataURL;
+  const held = Promise.withResolvers<() => void>();
+  FileReader.prototype.readAsDataURL = function (blob) {
+    FileReader.prototype.readAsDataURL = read;
+    held.resolve(() => read.call(this, blob));
+  };
+  using _reader = {
+    [Symbol.dispose]: () => {
+      FileReader.prototype.readAsDataURL = read;
+    },
+  };
+  const promptRef = { current: "Look at this screenshot" };
+  await using screen = await render(
+    <ToastProvider timeout={0}>
+      <RestoreHarness
+        input={{
+          ...queuedEditInput(target, promptRef),
+          readAttachmentDraft: () => ({ images: [screenshot!], files: [] }),
+        }}
+      />
+    </ToastProvider>,
+  );
+
+  await act(pressStashShortcut);
+  const finishReading = await held.promise;
+  expect(promptRef.current).toBe("");
+
+  await act(() => {
+    screen.container.querySelector("button")!.click();
+  });
+
+  expect(usePromptStashStore.getState().entries.map((stashed) => stashed.prompt)).toEqual([
+    "Look at this screenshot",
+  ]);
+  expect(promptRef.current).toBe("");
+  await vi.waitFor(() => {
+    expect(document.body.textContent).toContain("Restore this prompt once its images are saved.");
+  });
+
+  finishReading();
+  await vi.waitFor(() => {
+    expect(usePromptStashStore.getState().entries[0]?.attachments.map((image) => image.id)).toEqual(
+      ["stashed-screenshot"],
+    );
+  });
+  await act(() => {
+    screen.container.querySelector("button")!.click();
+  });
+
+  await vi.waitFor(() => {
+    expect(usePromptStashStore.getState().entries).toEqual([]);
+  });
+  expect(promptRef.current).toBe("Look at this screenshot");
+  expect(
+    useComposerDraftStore
+      .getState()
+      .getComposerDraft(target)
+      ?.images.map((image) => image.id),
+  ).toEqual(["stashed-screenshot"]);
 });
 
 it("leaves the stash and focus alone on Mod+S while a dialog or context menu is open", async () => {
@@ -912,6 +1110,80 @@ it.each(attachmentLimitCases)(
     expect(draft.prompt).toBe("Review please");
   },
 );
+
+it("restores a unique stashed image after a duplicate one at the attachment limit", async () => {
+  const target = DraftId.make("stash-restore-duplicate-image-at-limit");
+  const store = useComposerDraftStore.getState();
+  using _draft = {
+    [Symbol.dispose]: () => store.clearComposerContent(target),
+  };
+  using _stash = {
+    [Symbol.dispose]: () => {
+      writePromptStashStorageForTest("");
+      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+    },
+  };
+  const image = {
+    id: "stashed-screenshot",
+    name: "screenshot.png",
+    mimeType: "image/png",
+    sizeBytes: 68,
+    dataUrl:
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+  };
+  const heldCount = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 2;
+  store.addImages(
+    target,
+    hydrateImagesFromPersisted(
+      Array.from({ length: heldCount }, (_, index) => ({
+        ...image,
+        id: `held-image-${index}`,
+        name: `held-image-${index}.png`,
+      })),
+    ),
+  );
+  const images = [
+    image,
+    { ...image, id: "duplicate-screenshot" },
+    { ...image, id: "another-screenshot", name: "another.png" },
+  ];
+  usePromptStashStore.getState().stashEntry({
+    id: "stash-with-duplicate-image",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    prompt: `Review ${images
+      .map((attachment) =>
+        formatInlineContextReference({
+          kind: "image",
+          contextId: `image_${attachment.id}`,
+          label: attachment.name,
+        }),
+      )
+      .join(" ")} please`,
+    attachments: images,
+    droppedImageNames: [],
+  });
+  await using screen = await render(
+    <ToastProvider timeout={0}>
+      <RestoreHarness input={queuedEditInput(target, { current: "" })} />
+    </ToastProvider>,
+  );
+
+  await act(() => {
+    screen.container.querySelector("button")!.click();
+  });
+  await vi.waitFor(() => {
+    expect(usePromptStashStore.getState().entries).toEqual([]);
+  });
+  const draft = store.getComposerDraft(target)!;
+  expect(draft.images.slice(heldCount).map(({ id }) => id)).toEqual([
+    "stashed-screenshot",
+    "another-screenshot",
+  ]);
+  expect(collectInlineContextIds(draft.prompt)).toEqual([
+    "image_stashed-screenshot",
+    "image_another-screenshot",
+  ]);
+});
 
 it("leaves a preparing image its attachment slot when restoring a stashed file", async () => {
   const target = DraftId.make("stash-restore-file-beside-preparing-image");
