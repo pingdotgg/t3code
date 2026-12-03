@@ -7,6 +7,7 @@ import * as T3Connect from "./T3Connect.ts";
 import * as CloudAuth from "./CloudAuth.ts";
 import * as Environments from "./Environments.ts";
 import * as DesktopHost from "./DesktopHost.ts";
+import { AccountPageRoots } from "../components/clerk/accountPages.ts";
 import * as DesktopShell from "./desktop/DesktopShell.ts";
 import { memoryEnvironmentId } from "./T3Server.test-fixtures.ts";
 import * as DesktopPreviewHost from "./desktop/DesktopPreviewHost.ts";
@@ -76,6 +77,15 @@ export const makeMemory = (
     CloudAuth.layerDisabled,
     T3Connect.layerUnavailable,
     DesktopHost.layerUnavailable,
+    AccountPageRoots.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          CloudAuth.layerDisabled,
+          T3Connect.layerUnavailable,
+          DesktopHost.layerUnavailable,
+        ),
+      ),
+    ),
     DesktopShell.layerFor(undefined),
     DesktopPreviewHost.layerDisabled,
     PortForwards.layerUnavailable,

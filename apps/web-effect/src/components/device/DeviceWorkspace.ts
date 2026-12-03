@@ -1,11 +1,7 @@
 import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import type { Html } from "effect/ui/html";
-import { Html as HtmlComponent } from "effect/ui/html";
-import {
-  duoFoldState,
-  duoHoldOrientation,
-  type DuoCommand,
-} from "@t3tools/client-runtime/device/duo-control";
+import { Html as HtmlComponent, HtmlFiles } from "effect/ui/html";
+import { duoFoldState, duoHoldOrientation } from "@t3tools/client-runtime/device/duo-control";
 import { captureDeviceScreenshot } from "@t3tools/client-runtime/device/screenshot";
 import {
   DeviceActionInput,
@@ -18,6 +14,7 @@ import {
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -35,9 +32,8 @@ import { androidFold, deviceForeground, foldAngle } from "./deviceHubApi.ts";
 import {
   DeviceOrientation,
   DeviceStreamReport,
-  deviceViewHandle,
+  DeviceViews,
   IDLE_STREAM_REPORT,
-  sendDuoCommand,
   StreamDevice,
 } from "./deviceStream.ts";
 import { DeviceToolsPanel } from "./DeviceToolsPanel.ts";
@@ -161,33 +157,37 @@ class ControlDeviceStream extends Command.Service<ControlDeviceStream>()(
   { args: { viewKey: Schema.String, control: StreamControl }, success: Component.Noop },
 ) {
   static readonly layer = this.toLayer(
-    Effect.succeed(({ viewKey, control }) =>
-      Effect.sync(() => {
-        const handle = deviceViewHandle(viewKey);
-        if (!handle) return Component.noop;
-        switch (control.kind) {
-          case "button":
-            handle.client.pressButton(control.button);
-            break;
-          case "rotate":
-            handle.client.rotate();
-            break;
-          case "orientation":
-            handle.cancelInput();
-            handle.client.setOrientation(control.value);
-            break;
-          case "duo":
-            sendDuoCommand(viewKey, control.command as DuoCommand);
-            break;
-          case "reset":
-            if (control.orientation && handle.screen()?.orientation !== control.orientation)
-              handle.client.setOrientation(control.orientation);
-            handle.resetPose();
-            break;
-        }
-        return Component.noop;
-      }),
-    ),
+    Effect.gen(function* () {
+      const views = yield* DeviceViews;
+      return ({ viewKey, control }) =>
+        Effect.sync(() => {
+          const found = views.get(viewKey);
+          if (Option.isNone(found)) return Component.noop;
+          const handle = found.value;
+          switch (control.kind) {
+            case "button":
+              handle.client.pressButton(control.button);
+              break;
+            case "rotate":
+              handle.client.rotate();
+              break;
+            case "orientation":
+              handle.cancelInput();
+              handle.client.setOrientation(control.value);
+              break;
+            case "duo":
+              handle.cancelInput();
+              handle.client.controlDuo(control.command);
+              break;
+            case "reset":
+              if (control.orientation && handle.screen()?.orientation !== control.orientation)
+                handle.client.setOrientation(control.orientation);
+              handle.resetPose();
+              break;
+          }
+          return Component.noop;
+        });
+    }),
   );
 }
 
@@ -238,8 +238,6 @@ class RunDeviceAction extends Command.Service<RunDeviceAction>()("t3/device/RunD
   );
 }
 
-const DOWNLOAD_URL_LIFETIME = "60 seconds";
-
 // A capture always finishes, even if the panel closes meanwhile; the user asked for it.
 class SaveDeviceScreenshot extends Command.Service<SaveDeviceScreenshot>()(
   "t3/device/SaveDeviceScreenshot",
@@ -268,22 +266,12 @@ class SaveDeviceScreenshot extends Command.Service<SaveDeviceScreenshot>()(
             }),
           ),
           Effect.flatMap((image) =>
-            Effect.map(Clock.currentTimeMillis, (now) => {
-              const url = URL.createObjectURL(image);
-              const link = document.createElement("a");
-              link.href = url;
-              link.download = `${name.replace(/[^a-z0-9-]/gi, "-")}-${now}.png`;
-              document.body.append(link);
-              link.click();
-              link.remove();
-              return url;
-            }),
-          ),
-          // The browser reads the blob after the click returns.
-          Effect.tap((url) =>
-            Effect.sleep(DOWNLOAD_URL_LIFETIME).pipe(
-              Effect.andThen(Effect.sync(() => URL.revokeObjectURL(url))),
-              Effect.forkDetach,
+            Effect.flatMap(Clock.currentTimeMillis, (now) =>
+              HtmlFiles.download(
+                new File([image], `${name.replace(/[^a-z0-9-]/gi, "-")}-${now}.png`, {
+                  type: image.type,
+                }),
+              ),
             ),
           ),
           Effect.match({
@@ -1124,6 +1112,6 @@ export const DeviceWorkspace = HtmlComponent.component({
         RunDeviceAction.layer,
         SaveDeviceScreenshot.layer,
         SetAndroidFold.layer,
-      ),
+      ).pipe(Layer.provideMerge(DeviceViews.layer)),
     ),
   );

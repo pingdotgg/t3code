@@ -1,7 +1,7 @@
 // Ported from apps/web/src/components/device/{deviceStreamSession,DeviceStreamView,mountDeviceViewer,
 // DevicePhoneViewport,DeviceDuoViewport}: one mount owns the video, input and 3D viewer.
 import { Mount } from "effect/ui";
-import { createDuoPinch, type DuoCommand } from "@t3tools/client-runtime/device/duo-control";
+import { createDuoPinch } from "@t3tools/client-runtime/device/duo-control";
 import { createCanvasFrameSink } from "@t3tools/client-runtime/device/frame";
 import { createPhoneInteraction } from "@t3tools/client-runtime/device/phone-interaction";
 import { resolveDeviceShape } from "@t3tools/client-runtime/device/shape-profile";
@@ -11,12 +11,16 @@ import {
   type DeviceStreamClient,
 } from "@t3tools/client-runtime/device/stream";
 import { DeviceHostId, DeviceId } from "@t3tools/contracts";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FiberSet from "effect/FiberSet";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 
@@ -91,16 +95,36 @@ export interface DeviceViewHandle {
   readonly cancelInput: () => void;
 }
 
-const handles = new Map<string, DeviceViewHandle>();
-
-/** The live stream of a view, if its mount is running. */
-export const deviceViewHandle = (viewKey: string) => handles.get(viewKey);
-
-export const sendDuoCommand = (viewKey: string, command: DuoCommand) => {
-  const handle = handles.get(viewKey);
-  handle?.cancelInput();
-  handle?.client.controlDuo(command);
-};
+/**
+ * The mounted streams of one workspace, by view key: the mount registers its handle for its
+ * lifetime, and the rail's Commands find it here.
+ */
+export class DeviceViews extends Context.Service<
+  DeviceViews,
+  {
+    readonly register: (
+      viewKey: string,
+      handle: DeviceViewHandle,
+    ) => Effect.Effect<void, never, Scope.Scope>;
+    readonly get: (viewKey: string) => Option.Option<DeviceViewHandle>;
+  }
+>()("@t3tools/web-effect/components/device/deviceStream/DeviceViews") {
+  static readonly layer = Layer.sync(DeviceViews, () => {
+    const handles = new Map<string, DeviceViewHandle>();
+    return DeviceViews.of({
+      register: Effect.fn("DeviceViews.register")(function* (viewKey, handle) {
+        yield* Effect.acquireRelease(
+          Effect.sync(() => handles.set(viewKey, handle)),
+          () =>
+            Effect.sync(() => {
+              if (handles.get(viewKey) === handle) handles.delete(viewKey);
+            }),
+        );
+      }),
+      get: (viewKey) => Option.fromNullishOr(handles.get(viewKey)),
+    });
+  });
+}
 
 const AX_POLL = "2 seconds";
 
@@ -233,6 +257,7 @@ export const StreamDevice = Mount.makeStream(
     Stream.unwrap(
       Effect.gen(function* () {
         const api = yield* DeviceApi.DeviceApi;
+        const views = yield* DeviceViews;
         return Stream.callback<DeviceStreamReport>((reports) =>
           Effect.gen(function* () {
             if (typeof window === "undefined") return;
@@ -690,7 +715,7 @@ export const StreamDevice = Mount.makeStream(
             const observer = new ResizeObserver(layout);
             observer.observe(node);
 
-            handles.set(initial.viewKey, {
+            yield* views.register(initial.viewKey, {
               client,
               screen: () => report.screen,
               resetPose: () => viewer?.resetPose(),
@@ -699,7 +724,6 @@ export const StreamDevice = Mount.makeStream(
 
             yield* Effect.addFinalizer(() =>
               Effect.sync(() => {
-                handles.delete(initial.viewKey);
                 observer.disconnect();
                 for (const [target, type, listener] of listeners)
                   target.removeEventListener(type, listener as EventListener);

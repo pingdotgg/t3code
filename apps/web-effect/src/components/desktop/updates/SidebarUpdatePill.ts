@@ -66,7 +66,7 @@ const SidebarUpdatePillMessage = UiSchema.TaggedEnum({
   PressedUpdate: {},
   CompletedUpdateAction: { outcome: UpdateOutcome },
   ReceivedMachines: { machines: FleetMachinesSchema },
-  ReceivedRun: { run: UpdateRunSchema },
+  ReceivedRun: { run: UpdateRunSchema, now: Schema.Number },
   ReceivedNotice: {
     type: Schema.Literals(["success", "error"]),
     title: Schema.String,
@@ -448,7 +448,9 @@ export const SidebarUpdatePill = Html.component({
       machinesSubscription("update-machines", (machines) =>
         SidebarUpdatePillMessage.ReceivedMachines({ machines }),
       ),
-      runSubscription("update-run", (run) => SidebarUpdatePillMessage.ReceivedRun({ run })),
+      runSubscription("update-run", (run, now) =>
+        SidebarUpdatePillMessage.ReceivedRun({ run, now }),
+      ),
       ...(model.locale === ""
         ? []
         : [
@@ -475,10 +477,10 @@ export const SidebarUpdatePill = Html.component({
       ReceivedUpdateState: ($, { state }) => $.evolve({ state }),
       ReceivedMachines: ($, { machines }) =>
         $.evolve({ machines, locale: (locale) => locale || $.reads.i18n.locale }),
-      ReceivedRun: ($, { run }) =>
+      ReceivedRun: ($, { run, now }) =>
         $.evolve({
           run,
-          now: (now) => ((run?.restartAt ?? null) !== null ? Date.now() : now || Date.now()),
+          now: (shown) => ((run?.restartAt ?? null) !== null ? now : shown || now),
         }),
       Ticked: ($, { now }) => $.evolve({ now }),
       ReceivedNotice: ($, notice) =>

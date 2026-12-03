@@ -5,6 +5,7 @@ import {
   EnvironmentId,
 } from "@t3tools/contracts";
 import { acceptsTrackSwitchRelease, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -50,13 +51,18 @@ export const machinesSubscription = <M>(
 
 export const runSubscription = <M>(
   key: string,
-  toMessage: (run: UpdateEverythingRun | null) => M,
+  /** `now` is the clock when the run arrived, for countdowns and elapsed times. */
+  toMessage: (run: UpdateEverythingRun | null, now: number) => M,
 ) =>
   Subscription.make(
     key,
     Stream.unwrap(
       Effect.map(Effect.service(UpdateEverything), (everything) =>
-        everything.run.pipe(Stream.map(toMessage)),
+        everything.run.pipe(
+          Stream.mapEffect((run) =>
+            Effect.map(Clock.currentTimeMillis, (now) => toMessage(run, now)),
+          ),
+        ),
       ),
     ),
   );

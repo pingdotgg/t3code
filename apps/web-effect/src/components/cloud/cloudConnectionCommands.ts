@@ -1,4 +1,4 @@
-import { Command, Subscription } from "effect/ui";
+import { Command, Component, Subscription } from "effect/ui";
 import { orchestrationProtocolCompatibilityError } from "@t3tools/client-runtime/connection";
 import { errorI18nMessage, type MarkedText } from "@t3tools/client-runtime/errors";
 import {
@@ -164,6 +164,22 @@ export class ConnectRelayEnvironment extends Command.Service<ConnectRelayEnviron
 export const connectOnboardingOptOut = storedJson(
   "t3code:connect-onboarding-opt-out:v1",
   Schema.Struct({ optOutAccounts: Schema.Array(Schema.String) }),
+);
+
+/** "Don't show this again": adds the account to the stored opt-out list. */
+export const OptOutOfConnectOnboarding = Command.make(
+  "t3-connect/OptOutOfConnectOnboarding",
+  { args: { accountId: Schema.String } },
+  Effect.fn("OptOutOfConnectOnboarding")(function* ({ accountId }) {
+    const stored = Option.match(yield* connectOnboardingOptOut.get, {
+      onNone: (): ReadonlyArray<string> => [],
+      onSome: (state) => state.optOutAccounts,
+    });
+    if (!stored.includes(accountId)) {
+      yield* connectOnboardingOptOut.set({ optOutAccounts: [...stored, accountId] });
+    }
+    return Component.noop;
+  }),
 );
 
 /** What the T3 Connect setup wizard needs to open for a fresh sign-in. */

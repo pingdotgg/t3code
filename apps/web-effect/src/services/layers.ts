@@ -33,6 +33,7 @@ import * as SnapShots from "./desktop/SnapShots.ts";
 import * as UpdateEverything from "./desktop/UpdateEverything.ts";
 import * as UpdateFleet from "./desktop/UpdateFleet.ts";
 import * as UpdateTracks from "./desktop/UpdateTracks.ts";
+import { AccountPageRoots } from "../components/clerk/accountPages.ts";
 
 /**
  * Every live service. The app-wide ones talk to the primary environment, the page's own
@@ -56,6 +57,7 @@ export const layer = Layer.mergeAll(
   ProjectFavicons.layer,
   T3Connect.layer,
   DesktopHost.layer,
+  AccountPageRoots.layer.pipe(Layer.provide(Layer.mergeAll(T3Connect.layer, DesktopHost.layer))),
   DesktopShell.layer,
   DesktopPreviewHost.layer.pipe(Layer.provide(PreviewApi.layer)),
   PortForwards.layer,

@@ -9,6 +9,7 @@ import {
 } from "@t3tools/contracts";
 import { msg, plural, part as gtPart } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -91,6 +92,8 @@ export const WelcomeModel = Schema.Struct({
   codexSetupFor: Schema.NullOr(Schema.String),
   signIn: Schema.NullOr(SignIn),
   scan: Schema.NullOr(AgentSessionScanResult),
+  /** When the scan answered (epoch ms): recent projects are counted back from it. */
+  scannedAt: Schema.Number,
   scanError: Schema.NullOr(Schema.String),
   /** Which found projects to import, by path. */
   picked: Schema.Record(Schema.String, Schema.Boolean),
@@ -112,7 +115,7 @@ export const WelcomeMessage = UiSchema.TaggedEnum({
     codexModes: Schema.Record(Schema.String, Schema.String),
   },
   FailedLoadWelcome: { message: Schema.String },
-  SucceededScanProjects: { scan: AgentSessionScanResult },
+  SucceededScanProjects: { scan: AgentSessionScanResult, scannedAt: Schema.Number },
   FailedScanProjects: { message: Schema.String },
   ToggledMoreAgents: {},
   PressedRunSetup: { instanceId: ProviderInstanceId, command: Schema.String },
@@ -192,9 +195,10 @@ class ScanProjects extends Command.Service<ScanProjects>()("onboarding/ScanProje
     Effect.map(
       OnboardingApi.OnboardingApi,
       (api) => () =>
-        api.scanProjects.pipe(
+        Effect.all([api.scanProjects, Clock.currentTimeMillis]).pipe(
           Effect.match({
-            onSuccess: (scan) => WelcomeMessage.SucceededScanProjects({ scan }),
+            onSuccess: ([scan, scannedAt]) =>
+              WelcomeMessage.SucceededScanProjects({ scan, scannedAt }),
             onFailure: (error) =>
               WelcomeMessage.FailedScanProjects({
                 message: OnboardingApi.onboardingErrorText(error),
@@ -386,6 +390,7 @@ export const WelcomeView = Html.component({
         codexSetupFor: null,
         signIn: null,
         scan: null,
+        scannedAt: 0,
         scanError: null,
         picked: {},
         reviewingProjects: false,
@@ -412,13 +417,14 @@ export const WelcomeView = Html.component({
         });
       },
       FailedLoadWelcome: ($, { message }) => $.evolve({ loadError: message }),
-      SucceededScanProjects: ($, { scan }) =>
+      SucceededScanProjects: ($, { scan, scannedAt }) =>
         $.evolve({
           scan,
+          scannedAt,
           scanError: null,
           picked: pickedFrom(
             scan.candidates,
-            defaultProjectPaths(scan.candidates, Date.now(), { fallback: false }),
+            defaultProjectPaths(scan.candidates, scannedAt, { fallback: false }),
           ),
         }),
       FailedScanProjects: ($, { message }) => $.evolve({ scanError: message }),
@@ -472,7 +478,9 @@ export const WelcomeView = Html.component({
           picked: pickedFrom(
             $.model.scan?.candidates ?? [],
             checked
-              ? defaultProjectPaths($.model.scan?.candidates ?? [], Date.now(), { fallback: true })
+              ? defaultProjectPaths($.model.scan?.candidates ?? [], $.model.scannedAt, {
+                  fallback: true,
+                })
               : [],
           ),
         }),

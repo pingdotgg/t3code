@@ -1,5 +1,5 @@
-import { Command, Component, Subscription, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import { Command, Component, UiSchema } from "effect/ui";
+import { Html, HtmlSubscription } from "effect/ui/html";
 import { RemoteEnvironmentAuthorization } from "@t3tools/client-runtime/authorization";
 import { managedRuntimeModeCeilingMessage } from "@t3tools/client-runtime/contract-labels";
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
@@ -21,7 +21,6 @@ import * as Effect from "effect/Effect";
 import { HttpClient } from "effect/http";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -299,15 +298,12 @@ export const ApproveAgentView = Html.component({
       cloudAuthSubscription("approve-agent-auth", (auth) =>
         ApproveAgentMessage.ReceivedCloudAuth({ auth }),
       ),
-      model.loaded._tag === "Ready"
-        ? Subscription.make(
-            "approve-agent-rearm",
-            Stream.merge(
-              Stream.fromEventListener(window, "focus"),
-              Stream.fromEventListener(document, "visibilitychange"),
-            ).pipe(Stream.map(() => ApproveAgentMessage.RequestedRearm())),
-          )
-        : null,
+      ...(model.loaded._tag === "Ready"
+        ? [
+            HtmlSubscription.onWindow("focus", ApproveAgentMessage.RequestedRearm()),
+            HtmlSubscription.onVisibility(ApproveAgentMessage.RequestedRearm()),
+          ]
+        : []),
     ],
     update: {
       ReceivedCloudAuth: ($, { auth }) => {
