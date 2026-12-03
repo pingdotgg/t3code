@@ -28,6 +28,7 @@ import {
   HttpServerResponse,
 } from "effect/http";
 
+import * as McpOAuth from "../auth/McpOAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
@@ -243,9 +244,10 @@ it.effect(
 
         yield* a.settings.updateSettings({ linkedEnvironmentsEnabled: true });
         yield* b.settings.updateSettings({ linkedEnvironmentsEnabled: false });
-        const refusedThere = yield* link.pipe(Effect.flip);
-        expect(refusedThere.reason).toBe("pairing_rejected");
-        expect(refusedThere.message).toContain("Linked environments is off on that machine");
+        expect(yield* link.pipe(Effect.flip)).toMatchObject({
+          reason: "disabled",
+          message: McpOAuth.PEER_LINKED_ENVIRONMENTS_OFF,
+        });
         expect(yield* linkedSessions(b)).toEqual([]);
 
         yield* b.settings.updateSettings({ linkedEnvironmentsEnabled: true });
@@ -381,6 +383,42 @@ it.effect("never follows a peer's redirect with the pairing code", () =>
         .pipe(Effect.flip);
       expect(yield* Ref.get(received)).toEqual([]);
       expect(yield* a.links.list).toEqual([]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a peer from before the structured reason still reads as Linked environments off", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveB(box);
+      const legacy =
+        'Linked environments is off on that machine. Turn it on in its Settings → Labs, or without a desktop, set "linkedEnvironmentsEnabled": true in userdata/settings.json in its T3 home (~/.t3 by default).';
+      const front = yield* serveRaw((request) =>
+        request.url.startsWith("/.well-known/t3/environment")
+          ? HttpClient.get(`${b.url}${request.url}`).pipe(
+              Effect.flatMap((response) => response.text),
+              Effect.map((body) =>
+                HttpServerResponse.text(body, { contentType: "application/json" }),
+              ),
+              Effect.provide(FetchHttpClient.layer),
+              Effect.orDie,
+            )
+          : Effect.succeed(
+              HttpServerResponse.jsonUnsafe(
+                request.url.startsWith("/oauth/mcp/register")
+                  ? { error: "invalid_client_metadata", error_description: legacy }
+                  : { error: "invalid_redirect_uri", error_description: "Nope." },
+                { status: 400 },
+              ),
+            ),
+      );
+      const a = yield* makeA(laptop);
+      const pairing = yield* b.auth.issuePairingCredential();
+      expect(
+        yield* a.links
+          .link({ url: front, pairingCode: pairing.credential, access: "auto" })
+          .pipe(Effect.flip),
+      ).toMatchObject({ reason: "disabled", message: legacy });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

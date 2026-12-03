@@ -123,6 +123,7 @@ const FAILURE_KIND_LABELS = {
   unreachable: "unreachable",
   code_refused: "code refused",
   wrong_environment: "wrong environment answered",
+  disabled: "Linked environments is off",
   other: "failed",
 } as const;
 

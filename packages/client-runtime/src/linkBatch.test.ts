@@ -1,8 +1,9 @@
-import { EnvironmentId, PeerLinkError } from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS, EnvironmentId, PeerLinkError } from "@t3tools/contracts";
 import * as Result from "effect/Result";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  environmentsWithLinksOff,
   linkBackOffer,
   linkBatchCandidates,
   linkBatchSummary,
@@ -22,6 +23,9 @@ const machine = (name: string, overrides: Partial<LinkableMachine> = {}): Linkab
   ...overrides,
 });
 const id = (name: string) => EnvironmentId.make(`environment-${name}`);
+const settings = (linkedEnvironmentsEnabled: boolean) => ({
+  settings: { ...DEFAULT_SERVER_SETTINGS, linkedEnvironmentsEnabled },
+});
 
 describe("linkBatchCandidates", () => {
   it("offers only machines the client can mint a code on and has an address for", () => {
@@ -32,10 +36,22 @@ describe("linkBatchCandidates", () => {
       machine("connect", { connected: false, connectOnly: true }),
       machine("viewer"),
       machine("loopback", { urls: [] }),
+      machine("links-off"),
     ];
-    const writable = new Set([id("ready"), id("linked"), id("offline"), id("loopback")]);
+    const writable = new Set([
+      id("ready"),
+      id("linked"),
+      id("offline"),
+      id("loopback"),
+      id("links-off"),
+    ]);
+    const linksOff = environmentsWithLinksOff([
+      { environmentId: id("ready"), serverConfig: settings(true) },
+      { environmentId: id("offline"), serverConfig: null },
+      { environmentId: id("links-off"), serverConfig: settings(false) },
+    ]);
     expect(
-      linkBatchCandidates(machines, writable, "loaded").map(({ machine, blocked }) => [
+      linkBatchCandidates(machines, writable, "loaded", linksOff).map(({ machine, blocked }) => [
         machine.label,
         blocked,
       ]),
@@ -46,6 +62,7 @@ describe("linkBatchCandidates", () => {
       ["connect", "not_connected"],
       ["viewer", "no_access"],
       ["loopback", "no_address"],
+      ["links-off", "links_off"],
     ]);
   });
 
@@ -54,7 +71,9 @@ describe("linkBatchCandidates", () => {
     const machines = [machine("ready"), machine("linked-but-unlisted")];
     const writable = new Set(machines.map((entry) => entry.environmentId));
     const blockedWhen = (query: Parameters<typeof linkListState>[0]) =>
-      linkBatchCandidates(machines, writable, linkListState(query)).map(({ blocked }) => blocked);
+      linkBatchCandidates(machines, writable, linkListState(query), new Set()).map(
+        ({ blocked }) => blocked,
+      );
     expect(linkListState({ data: null, error: null })).toBe("loading");
     expect(linkListState({ data: null, error: "The environment request failed." })).toBe("failed");
     expect(blockedWhen({ data: null, error: null })).toEqual(["links_unknown", "links_unknown"]);
@@ -68,7 +87,7 @@ describe("linkBatchCandidates", () => {
 
 describe("runLinkBatch", () => {
   it("links each machine with its own code, reports each failure, and retries only those", async () => {
-    const machines = ["a", "b", "c", "d", "e"].map((name) => machine(name));
+    const machines = ["a", "b", "c", "d", "e", "f"].map((name) => machine(name));
     const linked: Array<unknown> = [];
     const failures: Record<string, unknown> = {
       b: new PeerLinkError({
@@ -80,6 +99,10 @@ describe("runLinkBatch", () => {
         reason: "unreachable",
         message: "d answered as another environment, Impostor.",
         answeredAs: "Impostor",
+      }),
+      f: new PeerLinkError({
+        reason: "disabled",
+        message: "Linked environments is off on that machine.",
       }),
     };
     const seen: Array<string> = [];
@@ -108,7 +131,7 @@ describe("runLinkBatch", () => {
       access: "auto",
     });
     // A machine with no code is never linked.
-    expect(linked.length).toBe(4);
+    expect(linked.length).toBe(5);
     expect(Object.fromEntries(outcomes)).toEqual({
       [id("a")]: { kind: "linked" },
       [id("b")]: {
@@ -123,11 +146,16 @@ describe("runLinkBatch", () => {
         detail: "d answered as another environment, Impostor.",
       },
       [id("e")]: { kind: "failed", failure: "no_code", detail: null },
+      [id("f")]: {
+        kind: "failed",
+        failure: "disabled",
+        detail: "Linked environments is off on that machine.",
+      },
     });
     expect(seen.toSorted()).toEqual(machines.map((entry) => entry.environmentId));
     expect(linkBatchSummary(outcomes)).toEqual({
       linked: 1,
-      failed: [id("b"), id("c"), id("d"), id("e")],
+      failed: [id("b"), id("c"), id("d"), id("e"), id("f")],
     });
   });
 

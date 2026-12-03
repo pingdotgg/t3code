@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  environmentsWithLinksOff,
   linkBatchBlockLabel,
   linkBatchCandidates,
   linkBatchFailureLabel,
@@ -77,6 +78,7 @@ function LinkSeveralSheet(props: {
   const m = useMessages();
   const insets = useSafeAreaInsets();
   const machines = useLinkableMachines(props.environmentId, true);
+  const { environments } = useEnvironments();
   // The same shared list `useLinkableMachines` reads `linked` from.
   const links = useEnvironmentQuery(
     peerLinkEnvironment.list({ environmentId: props.environmentId, input: {} }),
@@ -104,7 +106,12 @@ function LinkSeveralSheet(props: {
     reportFailure: false,
     reportDefect: false,
   });
-  const candidates = linkBatchCandidates(machines, writable, linksState);
+  const candidates = linkBatchCandidates(
+    machines,
+    writable,
+    linksState,
+    environmentsWithLinksOff(environments),
+  );
   const selectable = candidates.flatMap(({ machine, blocked }) =>
     blocked === null && outcomes.get(machine.environmentId)?.kind !== "linked" ? [machine] : [],
   );
@@ -205,12 +212,13 @@ function LinkSeveralSheet(props: {
                 const outcome = outcomes.get(id);
                 const available = blocked === null && outcome?.kind !== "linked";
                 const checked = available && selected.has(id);
+                const detail = outcome?.kind === "failed" ? outcome.detail : null;
                 const status = linking.has(id)
                   ? gt`Linking…`
                   : outcome?.kind === "linked"
                     ? gt({ context: "status of a machine that was just linked" })`Linked`
                     : outcome?.kind === "failed"
-                      ? `${linkBatchFailureLabel(outcome.failure, m)}${outcome.detail === null ? "" : `: ${outcome.detail}`}`
+                      ? linkBatchFailureLabel(outcome.failure, m)
                       : blocked === null
                         ? null
                         : linkBatchBlockLabel(blocked, m);
@@ -219,7 +227,9 @@ function LinkSeveralSheet(props: {
                     key={id}
                     accessibilityRole="checkbox"
                     accessibilityLabel={machine.label}
-                    accessibilityHint={status ?? undefined}
+                    accessibilityHint={
+                      [status, detail].filter((part) => part !== null).join(". ") || undefined
+                    }
                     accessibilityState={{ checked, disabled: busy || !available }}
                     className={
                       index > 0
@@ -254,6 +264,11 @@ function LinkSeveralSheet(props: {
                           }
                         >
                           {status}
+                        </Text>
+                      )}
+                      {detail === null ? null : (
+                        <Text className="text-xs text-foreground-muted" numberOfLines={3}>
+                          {detail}
                         </Text>
                       )}
                     </View>
