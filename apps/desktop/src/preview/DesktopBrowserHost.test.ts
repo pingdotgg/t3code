@@ -1796,6 +1796,22 @@ describe("DesktopBrowserHost", () => {
     }),
   );
 
+  it.effect("credits the agent with a download its still-running page script starts", () =>
+    Effect.gen(function* () {
+      const host = yield* makeDrawnHost;
+      const debuggee = makeDebuggee();
+      host.attach(key, debuggee.tab);
+      let now = 1_000;
+      const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+      yield* Effect.addFinalizer(() => Effect.sync(() => clock.mockRestore()));
+
+      // The page awaits a timer before it clicks a download link, so this never answers here.
+      yield* command(host, 1, "Runtime.evaluate");
+      now += 6_000;
+      expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(false);
+    }),
+  );
+
   it.effect("stops crediting the agent once a person acts through a viewer", () =>
     Effect.gen(function* () {
       const host = yield* DesktopBrowserHost.make;
