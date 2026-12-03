@@ -42,6 +42,7 @@ export * from "./fork/fileLinkPathDepth.ts";
 export * from "./fork/anytaskDashboard.ts";
 export * from "./fork/hostMonitor.ts";
 export * from "./fork/idleWake.ts";
+export * from "./fork/messageReadCheck.ts";
 export * from "./fork/chatMode.ts";
 export * from "./managedPolicy.ts";
 export * from "./agentTools.ts";

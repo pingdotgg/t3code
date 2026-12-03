@@ -1,6 +1,7 @@
 import {
   ANYTASK_WS_METHODS,
   IDLE_WAKE_WS_METHODS,
+  MESSAGE_READ_CHECK_WS_METHODS,
   HOST_MONITOR_WS_METHODS,
   ORCHESTRATION_V2_WS_METHODS,
   WS_METHODS,
@@ -287,6 +288,7 @@ const RPC_AGGREGATES = {
   [ANYTASK_WS_METHODS.getBoard]: "anytask",
   [ANYTASK_WS_METHODS.readTask]: "anytask",
   [IDLE_WAKE_WS_METHODS.schedule]: "orchestration",
+  [MESSAGE_READ_CHECK_WS_METHODS.check]: "orchestration",
   [HOST_MONITOR_WS_METHODS.getSnapshot]: "hostMonitor",
   [WS_METHODS.subscribeServerConfig]: "server",
   [WS_METHODS.subscribeServerLifecycle]: "server",
