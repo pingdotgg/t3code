@@ -22,6 +22,7 @@ import { projectEnvironment } from "../state/projects";
 import { sourceControlEnvironment } from "../state/sourceControl";
 import { openThreadWorkspaceDialog } from "../state/threadWorkspace";
 import { AsyncResult } from "effect/reactivity";
+import { useSyncExternalStore } from "react";
 
 const createdProject = {
   _tag: "Success",
@@ -34,6 +35,9 @@ const scopes = vi.hoisted(() => ({
   isBrowsePending: false,
   lookupRepository: vi.fn(),
   hasRemote: false,
+  remotePhase: "connected",
+  localPhase: "connected",
+  phaseListeners: new Set<() => void>(),
   browse: vi.fn().mockResolvedValue({ _tag: "Success", value: { entries: [] } }),
   moveWorkspace: vi.fn().mockResolvedValue({ _tag: "Success" }),
   createNewProject: vi.fn<() => Promise<typeof createdProject>>(),
@@ -45,6 +49,8 @@ const setup = (deniedScope?: string, sourceControl?: unknown, isBrowsePending = 
   scopes.denied = deniedScope;
   scopes.sourceControl = sourceControl;
   scopes.hasRemote = false;
+  scopes.remotePhase = "connected";
+  scopes.localPhase = "connected";
   scopes.browse.mockClear();
   scopes.moveWorkspace.mockClear();
   scopes.createNewProject.mockReset().mockResolvedValue(createdProject);
@@ -124,35 +130,47 @@ vi.mock("../state/use-atom-query-runner", () => ({
 }));
 vi.mock("../state/environments", async (original) => ({
   ...(await original<typeof import("../state/environments")>()),
-  useEnvironments: () => ({
-    environments: [
-      {
-        environmentId: "local",
-        label: "Local",
-        connection: { phase: "connected" },
-        entry: { target: { _tag: "PrimaryConnectionTarget" } },
-        serverConfig: {
-          environment: { platform: { os: "linux" }, capabilities: { projectCloneTracking: true } },
-          settings: { addProjectBaseDirectory: "/workspace/" },
-          newProjectsRoot: "/workspace/",
-        },
+  useEnvironments: () => {
+    useSyncExternalStore(
+      (listener) => {
+        scopes.phaseListeners.add(listener);
+        return () => scopes.phaseListeners.delete(listener);
       },
-      ...(scopes.hasRemote
-        ? [
-            {
-              environmentId: "remote",
-              label: "Build machine",
-              connection: { phase: "connected" },
-              entry: { target: { _tag: "BearerConnectionTarget", connectionId: "saved:remote" } },
-              serverConfig: {
-                environment: { platform: { os: "linux" }, capabilities: {} },
-                settings: { addProjectBaseDirectory: "/remote/" },
-              },
+      () => `${scopes.localPhase}:${scopes.remotePhase}`,
+    );
+    return {
+      environments: [
+        {
+          environmentId: "local",
+          label: "Local",
+          connection: { phase: scopes.localPhase },
+          entry: { target: { _tag: "PrimaryConnectionTarget" } },
+          serverConfig: {
+            environment: {
+              platform: { os: "linux" },
+              capabilities: { projectCloneTracking: true },
             },
-          ]
-        : []),
-    ],
-  }),
+            settings: { addProjectBaseDirectory: "/workspace/" },
+            newProjectsRoot: "/workspace/",
+          },
+        },
+        ...(scopes.hasRemote
+          ? [
+              {
+                environmentId: "remote",
+                label: "Build machine",
+                connection: { phase: scopes.remotePhase },
+                entry: { target: { _tag: "BearerConnectionTarget", connectionId: "saved:remote" } },
+                serverConfig: {
+                  environment: { platform: { os: "linux" }, capabilities: {} },
+                  settings: { addProjectBaseDirectory: "/remote/" },
+                },
+              },
+            ]
+          : []),
+      ],
+    };
+  },
   usePrimaryEnvironmentId: () => "local",
   useEnvironmentProviders: () => new Map(),
 }));
@@ -230,6 +248,40 @@ it("browses and updates the project on the thread's remote machine", async () =>
     },
   });
   expect(scopes.addProject).not.toHaveBeenCalled();
+});
+
+const openAddProjectMachinePicker = async () => {
+  setup();
+  scopes.hasRemote = true;
+  const screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette());
+  await page.getByText("Add project", { exact: true }).click();
+  const remoteMachine = page.getByRole("option", { name: /Build machine/ });
+  await expect.element(remoteMachine).toBeInTheDocument();
+  return { screen, remoteMachine };
+};
+const setPhases = (local: string, remote: string) =>
+  act(() => {
+    scopes.localPhase = local;
+    scopes.remotePhase = remote;
+    for (const listener of scopes.phaseListeners) listener();
+  });
+
+it("stops offering a machine that disconnects while the add-project picker is open", async () => {
+  const { screen, remoteMachine } = await openAddProjectMachinePicker();
+  await using _screen = screen;
+  await setPhases("connected", "reconnecting");
+  expect(remoteMachine.query()).toBeNull();
+  await page.getByRole("option", { name: /This device/ }).click();
+  await expect.element(page.getByText("Local folder", { exact: true })).toBeVisible();
+});
+
+it("offers to connect an environment once every machine in the picker disconnects", async () => {
+  const { screen, remoteMachine } = await openAddProjectMachinePicker();
+  await using _screen = screen;
+  await setPhases("reconnecting", "reconnecting");
+  expect(remoteMachine.query()).toBeNull();
+  await expect.element(page.getByRole("option", { name: /Connect an environment/ })).toBeVisible();
 });
 
 // The real palette and Base UI input must agree that confirming composition is typing.
