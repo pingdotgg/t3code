@@ -48,6 +48,7 @@ function seenState(thread: OrchestrationV2ThreadShell) {
     thread.itemCount,
     thread.pendingRuntimeRequest?.id ?? null,
     thread.settledOverride,
+    thread.pinOrderKey ?? null,
     ...[
       thread.settledAt,
       thread.unsettledAt,
