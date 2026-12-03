@@ -73,17 +73,17 @@ interface ZipArchive {
   readonly fileCount: number;
 }
 
-// title and detail hold msg() strings; they resolve where they render.
+// title and detail hold msg() strings; they resolve where they render. TOO_LARGE has no
+// detail because its size must be formatted in the app's locale, which only render knows.
 const ZipFailure = Schema.Struct({
   title: Schema.String,
-  detail: Marked,
+  detail: Schema.optionalKey(Marked),
   retry: Schema.Boolean,
 });
 type ZipFailure = typeof ZipFailure.Type;
 
 const TOO_LARGE: ZipFailure = {
   title: msg("Too large to browse here"),
-  detail: msg`Browsing works up to ${{ size: formatAttachmentSize(ARCHIVE_MAX_BYTES, undefined, undefined) }}. Save the ZIP to open it in another app.`,
   retry: false,
 };
 const CANCELLED: ZipFailure = {
@@ -414,12 +414,17 @@ function ZipArchiveFailure(props: {
 }) {
   const gt = useGT();
   const resolveMessage = useMessages();
+  const locale = useFormattingLocale();
   return (
     <View className="flex-1 items-center justify-center bg-sheet px-6">
       <EmptyState
         variant="plain"
         title={resolveMessage(props.failure.title)}
-        detail={resolveMessage(props.failure.detail)}
+        detail={
+          props.failure.detail === undefined
+            ? gt`Browsing works up to ${{ size: formatAttachmentSize(ARCHIVE_MAX_BYTES, resolveMessage, locale) }}. Save the ZIP to open it in another app.`
+            : resolveMessage(props.failure.detail)
+        }
         action={
           <View className="flex-row gap-3">
             {props.failure.retry ? (
