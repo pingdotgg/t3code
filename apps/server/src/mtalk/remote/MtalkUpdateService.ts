@@ -1,10 +1,11 @@
+// @effect-diagnostics globalFetch:off
+// @effect-diagnostics globalFetchInEffect:off
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Spawning detached macOS app-bundle swap helper and tar extraction.
 import * as NodeChildProcess from "node:child_process";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- SHA-256 verification of downloaded GitHub Release archive.
 import * as NodeCrypto from "node:crypto";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Reading bundled build info and staging update archive.
 import * as NodeFS from "node:fs";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Resolving CPU architecture and temp directory.
 import * as NodeOS from "node:os";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Path joins for update staging.
 import * as NodePath from "node:path";
@@ -57,8 +58,8 @@ function canSelfUpdateMacApp(platform: string): boolean {
 }
 
 export function readBundledBuildInfo(): BundledMtalkBuildInfo {
-  const platform = HostProcess.Platform;
-  const arch = normalizeArch(HostProcess.Architecture);
+  const platform = HostProcess.Platform.defaultValue();
+  const arch = normalizeArch(HostProcess.Architecture.defaultValue());
   const candidates: Array<string> = [];
   const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
   if (typeof resourcesPath === "string" && resourcesPath.trim()) {

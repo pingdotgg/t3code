@@ -34,6 +34,7 @@ import {
   provisionCloudflareTunnelApi,
 } from "./CloudflareTunnelService.ts";
 import { MTALK_GITHUB_AUTH_SECRET_NAME } from "./FleetProfileService.ts";
+import { readBundledBuildInfo } from "./MtalkUpdateService.ts";
 
 const toRemoteError = (cause: unknown) =>
   new MtalkRemoteError({
@@ -127,8 +128,9 @@ const tunnelSetupCommand = Command.make("setup", {
       let tunnelName: string | null = null;
 
       if (Option.isSome(flags.token) && Option.isSome(flags.hostname)) {
+        const rawHostname = flags.hostname.value;
         hostname = yield* Effect.try({
-          try: () => normalizeTunnelHostname(flags.hostname.value),
+          try: () => normalizeTunnelHostname(rawHostname),
           catch: toRemoteError,
         });
         tunnelToken = flags.token.value.trim();
@@ -238,15 +240,17 @@ const profileLoginCommand = Command.make("login", {
   Command.withHandler((flags) =>
     Effect.gen(function* () {
       const stateDir = yield* resolveStateDirFromFlag(flags.baseDir);
+      const env = yield* HostProcess.Environment;
       const profilePath = NodePath.join(stateDir, "mtalk-profile.json");
       const existing = readJsonFileSync<Record<string, unknown>>(profilePath, {});
       const clientId =
         Option.getOrUndefined(flags.clientId)?.trim() ||
-        process.env.MTALK_GITHUB_CLIENT_ID?.trim() ||
+        env.MTALK_GITHUB_CLIENT_ID?.trim() ||
+        readBundledBuildInfo().githubClientId ||
         (typeof existing.githubClientId === "string" ? existing.githubClientId.trim() : "");
       const appSlug =
         Option.getOrUndefined(flags.appSlug)?.trim() ||
-        process.env.MTALK_GITHUB_APP_SLUG?.trim() ||
+        env.MTALK_GITHUB_APP_SLUG?.trim() ||
         (typeof existing.githubAppSlug === "string" ? existing.githubAppSlug.trim() : null);
 
       if (!clientId) {

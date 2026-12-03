@@ -1677,9 +1677,7 @@ export const layerWsRpc = (
       ): Effect.Effect<A, MtalkRemoteError> =>
         Option.match(updateServiceOption, {
           onNone: () =>
-            Effect.fail(
-              new MtalkRemoteError({ message: "mTalk update service is unavailable." }),
-            ),
+            Effect.fail(new MtalkRemoteError({ message: "mTalk update service is unavailable." })),
           onSome: fn,
         });
       const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
@@ -4107,6 +4105,28 @@ export const layer = Layer.unwrap(
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
+    const fleetServiceOption = yield* Effect.serviceOption(FleetService.FleetService);
+    const tunnelServiceOption = yield* Effect.serviceOption(
+      CloudflareTunnelService.CloudflareTunnelService,
+    );
+    const profileServiceOption = yield* Effect.serviceOption(
+      FleetProfileService.FleetProfileService,
+    );
+    const updateServiceOption = yield* Effect.serviceOption(MtalkUpdateService.MtalkUpdateService);
+    const mtalkServicesLayer = Layer.mergeAll(
+      Option.isSome(fleetServiceOption)
+        ? Layer.succeed(FleetService.FleetService, fleetServiceOption.value)
+        : Layer.empty,
+      Option.isSome(tunnelServiceOption)
+        ? Layer.succeed(CloudflareTunnelService.CloudflareTunnelService, tunnelServiceOption.value)
+        : Layer.empty,
+      Option.isSome(profileServiceOption)
+        ? Layer.succeed(FleetProfileService.FleetProfileService, profileServiceOption.value)
+        : Layer.empty,
+      Option.isSome(updateServiceOption)
+        ? Layer.succeed(MtalkUpdateService.MtalkUpdateService, updateServiceOption.value)
+        : Layer.empty,
+    );
     const sql = yield* SqlClient.SqlClient;
     return HttpRouter.add(
       "GET",
@@ -4216,6 +4236,7 @@ export const layer = Layer.unwrap(
               Layer.provide(Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay)),
               Layer.provide(Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing)),
               Layer.provide(Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff)),
+              Layer.provide(mtalkServicesLayer),
               Layer.provide(
                 SourceControlDiscovery.layer.pipe(
                   Layer.provide(
