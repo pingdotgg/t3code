@@ -299,8 +299,12 @@ describe("parseFxUsageOutput", () => {
       parseFxUsageOutput({
         backend: "gateway",
         code: 1,
-        stdout: "",
-        stderr: "invalid period: today",
+        stdout: JSON.stringify({
+          kind: "usage",
+          error: "invalid arguments",
+          code: "InvalidUsageArgs",
+        }),
+        stderr: "",
       }).probeFailed,
     );
     assert.isUndefined(

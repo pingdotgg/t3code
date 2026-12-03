@@ -245,9 +245,11 @@ const parseExternalUsage = (
   return { label: nonEmptyTrimmed(label ?? undefined) ?? fallbackLabel, url: parsed.href };
 };
 
-const isUnsupportedUsageCliError = (code: number, stderr: string): boolean =>
+const isUnsupportedUsageCliError = (code: number, stdout: string, stderr: string): boolean =>
   code === 2 ||
-  (code !== 0 && /unknown (?:command|option|flag)|invalid .*period|usage:\s*fx/i.test(stderr));
+  (code !== 0 &&
+    (stdout.includes('"InvalidUsageArgs"') ||
+      /unknown (?:command|option|flag)|invalid .*period|usage:\s*fx/i.test(stderr)));
 
 export function parseFxUsageOutput(input: {
   readonly backend: FxUsageBackendId;
@@ -255,8 +257,8 @@ export function parseFxUsageOutput(input: {
   readonly stdout: string;
   readonly stderr?: string;
 }): FxBackendUsageResult {
-  // Older fx releases reject `usage --period today` with exit code 1 (0.0.13) or 2 (0.0.14+).
-  if (isUnsupportedUsageCliError(input.code, input.stderr ?? "")) {
+  // Older fx releases reject `usage --period today` with exit 1 + `InvalidUsageArgs` JSON (0.0.13) or exit 2 (0.0.14+).
+  if (isUnsupportedUsageCliError(input.code, input.stdout, input.stderr ?? "")) {
     return { backend: input.backend, windows: [] };
   }
   const decoded = Option.getOrUndefined(decodeFxUsageResponse(input.stdout));
@@ -336,7 +338,8 @@ export function parseFxUsageOutput(input: {
         usedPercent: clampPercent(grok.used_percent),
         ...(resetsAt === undefined ? {} : { resetsAt }),
       });
-    } else if (grok.products && grok.products.length > 0) {
+    }
+    if (grok.products && grok.products.length > 0) {
       for (const product of grok.products) {
         const trimmedName = product.name.trim();
         if (trimmedName.length === 0) continue;

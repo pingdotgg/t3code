@@ -173,7 +173,10 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
       usageLimits: undefined,
       needsBackgroundRefresh: false,
     });
-    const autoUsageRefreshInFlightRef = yield* Ref.make(false);
+    const autoUsageRefreshStateRef = yield* Ref.make<{
+      readonly running: boolean;
+      readonly rerun: boolean;
+    }>({ running: false, rerun: false });
     const checkProvider = checkFxProviderStatus(effectiveConfig, processEnv).pipe(
       Effect.flatMap((draft) =>
         Effect.gen(function* () {
@@ -231,10 +234,16 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
           result.usageLimits?.unavailable?.reason === "probeFailed" &&
           previous.usageLimits !== undefined &&
           previous.usageLimits.unavailable === undefined;
+        const previousBackends = previous.authKey?.split("|")[1] ?? "";
+        const nextAuthKey =
+          result.auth?.workspaceId !== undefined && previous.authKey !== undefined
+            ? `${result.auth.workspaceId}|${previousBackends}`
+            : previous.authKey;
         return [
           false,
           {
             ...previous,
+            authKey: nextAuthKey,
             usageLimits: retained ? previous.usageLimits : result.usageLimits,
             needsBackgroundRefresh: result.hadPartialFailure === true,
           },
@@ -277,25 +286,35 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
     );
 
     const scheduleAutoUsageRefresh = Effect.gen(function* () {
-      const acquired = yield* Ref.modify(autoUsageRefreshInFlightRef, (running) =>
-        running ? ([false, true] as const) : ([true, true] as const),
+      const acquired = yield* Ref.modify(autoUsageRefreshStateRef, (state) =>
+        state.running
+          ? ([false, { running: true, rerun: true }] as const)
+          : ([true, { running: true, rerun: false }] as const),
       );
       if (!acquired) return;
       yield* Effect.ensuring(
         Effect.gen(function* () {
-          yield* host.awaitServerReady ?? Effect.void;
-          const current = yield* snapshot.getSnapshot;
-          const cached = yield* Ref.get(cachedUsageRef);
-          if (
-            current.enabled &&
-            current.installed &&
-            current.auth.status === "authenticated" &&
-            (current.usageLimits === undefined || cached.needsBackgroundRefresh)
-          ) {
-            yield* snapshot.refreshUsage ?? Effect.void;
+          while (true) {
+            yield* host.awaitServerReady ?? Effect.void;
+            const current = yield* snapshot.getSnapshot;
+            const cached = yield* Ref.get(cachedUsageRef);
+            if (
+              current.enabled &&
+              current.installed &&
+              current.auth.status === "authenticated" &&
+              (current.usageLimits === undefined || cached.needsBackgroundRefresh)
+            ) {
+              yield* snapshot.refreshUsage ?? Effect.void;
+            }
+            const shouldRerun = yield* Ref.modify(autoUsageRefreshStateRef, (state) =>
+              state.rerun
+                ? ([true, { running: true, rerun: false }] as const)
+                : ([false, { running: false, rerun: false }] as const),
+            );
+            if (!shouldRerun) return;
           }
         }),
-        Ref.set(autoUsageRefreshInFlightRef, false),
+        Ref.set(autoUsageRefreshStateRef, { running: false, rerun: false }),
       );
     }).pipe(Effect.ignoreCause({ log: true }));
 

@@ -204,6 +204,7 @@ it.layer(layerTest)("FxDriver binary path", (it) => {
         currentSpent = 70;
         const afterSwitch = yield* instance.snapshot.refresh;
         assert.equal(afterSwitch.auth.workspaceId, "team-b");
+        assert.isUndefined(afterSwitch.usageLimits);
         yield* instance.snapshot.refreshUsage ?? Effect.void;
         const teamBLimits = yield* instance.snapshot.getSnapshot;
         assert.equal(teamBLimits.usageLimits?.windows[0]?.usedPercent, 70);
