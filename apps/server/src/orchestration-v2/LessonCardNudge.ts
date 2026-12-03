@@ -3,8 +3,11 @@ import {
   MessageId,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2Run,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import { openLessonCardItemId } from "@t3tools/shared/quizCard";
+import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
+import { compactDynamicToolOutput } from "@t3tools/shared/toolOutput";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
 import * as Stream from "effect/Stream";
@@ -19,7 +22,7 @@ const LESSON_CARD_NUDGE_TEXT =
 
 // Walk r15: tutors close with "Tell me which you'd like" or "next time", rarely a "?".
 const INVITES_REPLY =
-  /\?[*_)"\u201d\s]*$|\b(?:tell me|let me know|say so|reply with|your call|would you like|do you want|want me to|next time|see you)\b/iu;
+  /\?[*_)"\u201d\s]*$|\b(?:tell me|let me know|say so|reply with|your call|would you like|do you want|want me to|next time|see you|(?:you can|or) stop here|stop for today)\b/iu;
 const ASKS_TO_STOP =
   /^\W*(?:ok(?:ay)?\W+)?stop\b|\b(?:stop here|stop for (?:today|now)|let'?s stop|i(?:'ll| will) stop|enough for (?:today|now)|done for (?:today|now)|call it a day|no more (?:cards|questions|quiz\w*|for (?:today|now))|(?:don'?t|do not) quiz me)\b/iu;
 const TRAILING_LIST = /(?:\n[ \t]*(?:[-*+]|\d+[.)])[ \t][^\n]*)+$/u;
@@ -46,8 +49,9 @@ export function shouldNudgeLessonCard(input: {
   readonly completedRun: Pick<OrchestrationV2Run, "id" | "userMessageId">;
   readonly runs: ReadonlyArray<Pick<OrchestrationV2Run, "status">>;
   readonly messages: ReadonlyArray<NudgeMessage>;
+  readonly turnItems: ReadonlyArray<OrchestrationV2TurnItem>;
 }): boolean {
-  const { thread, completedRun, runs, messages } = input;
+  const { thread, completedRun, runs, messages, turnItems } = input;
   const started = messages.find((message) => message.id === completedRun.userMessageId);
   const reply = messages.findLast(
     (message) =>
@@ -68,6 +72,14 @@ export function shouldNudgeLessonCard(input: {
     !(started.createdBy === "agent" && started.creationSource === "server") &&
     !ASKS_TO_STOP.test(started.text) &&
     !INVITES_REPLY.test(tail) &&
+    !turnItems.some(
+      (item) =>
+        item.runId === completedRun.id &&
+        item.type === "dynamic_tool" &&
+        resolveT3McpToolId(item.toolName) === "knowledge_map_mark_done" &&
+        item.status === "completed" &&
+        !compactDynamicToolOutput(item.output)?.isError,
+    ) &&
     !runs.some(
       (run) =>
         run.status === "queued" || ACTIVE_RUN_STATUSES.some((status) => status === run.status),
@@ -109,7 +121,14 @@ export const make = Effect.gen(function* () {
       if (thread?.lesson === undefined) return;
       // A learner who writes back at once needs no nudge, and would otherwise queue behind it.
       yield* Effect.sleep("5 seconds");
-      const records = yield* projections.getThreadRecords(threadId, ["runs", "messages"]);
+      const records = yield* projections.getThreadRecords(
+        threadId,
+        ["runs", "messages", "turnItems"],
+        {
+          turnItemRunIds: [completedRun.id],
+          turnItemTypes: ["dynamic_tool"],
+        },
+      );
       if (!shouldNudgeLessonCard({ ...records, completedRun })) return;
       yield* orchestrator.dispatch(lessonCardNudgeCommand(threadId, completedRun.id));
     },
