@@ -6839,11 +6839,26 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         yield* reactor.handle(held.event);
         // A repeated update for the same hold sends nothing more.
         yield* reactor.handle(held.event);
+        // Neither does another update of the task during the same hold, such as its wake policy.
+        const task = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.find(
+          (candidate) => candidate.id === taskId,
+        )!;
+        const policySequence = yield* eventSink.latestSequence();
+        yield* orchestrator.dispatch({
+          type: "delegated_task.wake-policy",
+          commandId: CommandId.make("command:held-client-followup:wake-policy"),
+          parentThreadId,
+          taskId,
+          completionWake: task.completionWake === "always" ? "settled_only" : "always",
+        });
+        yield* reactor.handle((yield* waitForTask(policySequence, taskId, "idle")).event);
         const parent = yield* orchestrator.getThreadProjection(parentThreadId);
         const wakes = heldWakes(parent, taskId);
         assert.equal(wakes.length, 1);
         assert.include(wakes[0]!.text, `queue of thread ${childThreadId}`);
         assert.include(wakes[0]!.text, "task_cancel");
+        // Stop left the child idle, where a restart send has no turn to restart.
+        assert.include(wakes[0]!.text, "when the thread is idle");
         const wakeRun = parent.runs.find((run) => run.userMessageId === wakes[0]!.id)!;
         assert.equal(wakeRun.status, "queued");
 
@@ -6880,6 +6895,50 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         );
       }).pipe(
         // As server.ts wires it.
+        Effect.provide(
+          DelegatedTaskHoldReactor.layer.pipe(
+            Layer.provide(ProjectionStore.layer),
+            Layer.provide(NodeCrypto.layer),
+          ),
+        ),
+      ),
+    );
+
+    it.effect("an owner's send into an already-held queue wakes it too", () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const reactor = yield* DelegatedTaskHoldReactor.DelegatedTaskHoldReactor;
+        const { parentThreadId, childThreadId } = yield* holdClientFollowUp("held-owner-send", {
+          parentBusy: true,
+        });
+        const send = (text: string) =>
+          orchestrator.dispatch({
+            type: "message.dispatch",
+            createdBy: "agent",
+            creationSource: "mcp",
+            commandId: CommandId.make(`command:held-owner-send:${text}`),
+            threadId: childThreadId,
+            senderThreadId: parentThreadId,
+            messageId: MessageId.make(`message:held-owner-send:${text}`),
+            text,
+            attachments: [],
+            dispatchMode: { type: "queue_after_active" },
+          });
+        // The idle child starts this ahead of the hold; the next send queues behind it, held.
+        yield* send("ahead");
+        const sendSequence = yield* eventSink.latestSequence();
+        // The send receipt says only "queued", so the owner cannot tell the message is held.
+        yield* send("late");
+        const sent = (yield* orchestrator.getThreadProjection(childThreadId)).runs.find(
+          (run) => run.userMessageId === MessageId.make("message:held-owner-send:late"),
+        )!;
+        assert.equal(sent.queueHeld, true);
+        const taskId = sent.delegatedTaskId!;
+        yield* reactor.handle((yield* waitForTask(sendSequence, taskId, "idle")).event);
+        const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+        assert.equal(heldWakes(parent, taskId).length, 1);
+      }).pipe(
         Effect.provide(
           DelegatedTaskHoldReactor.layer.pipe(
             Layer.provide(ProjectionStore.layer),

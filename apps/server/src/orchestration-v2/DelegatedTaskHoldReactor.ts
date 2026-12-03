@@ -6,7 +6,6 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
@@ -32,7 +31,9 @@ const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
 
-  const wakeOwner = Effect.fnUntraced(function* (task: OrchestrationV2Subagent) {
+  const wakeOwner = Effect.fn("DelegatedTaskHoldReactor.wakeOwner")(function* (
+    task: OrchestrationV2Subagent,
+  ) {
     const childThreadId = task.childThreadId;
     if (childThreadId === null) return;
     const { runs } = yield* projections.getThreadRecords(childThreadId, ["runs"], {
@@ -40,26 +41,18 @@ const make = Effect.gen(function* () {
     });
     const held = runs.find((run) => run.delegatedTaskId === task.id && run.queueHeld === true);
     if (held === undefined) return;
-    const { messages } = yield* projections.getThreadRecords(childThreadId, ["messages"], {
-      messageIds: [held.userMessageId],
-      messageRoles: ["user"],
-    });
-    // An owner that sent into an already-held queue read so in its send receipt.
-    const createdHeld =
-      DateTime.toEpochMillis(task.startedAt ?? task.updatedAt) ===
-      DateTime.toEpochMillis(task.updatedAt);
-    if (createdHeld && messages[0]?.senderThreadId === task.threadId) return;
     const owner = yield* projections.getThread(task.threadId);
     if (owner.archivedAt !== null || owner.deletedAt !== null) return;
-    // One notice per hold; the orchestrator drops it as stale once the run is no longer held.
-    const key = `${task.id}:${held.id}:${DateTime.toEpochMillis(task.updatedAt)}`;
+    // One notice per held run, whatever else updates the task (a replayed command is a no-op).
+    // The orchestrator drops it as stale once the run is no longer held.
+    const key = `${task.id}:${held.id}`;
     const label = reportLabel(task.title?.trim() || task.prompt);
     yield* engine.dispatch({
       type: "message.dispatch",
       commandId: CommandId.make(`server:delegated-task-held:${key}`),
       threadId: task.threadId,
       messageId: MessageId.make(`message:delegated-task-held:${key}`),
-      text: `Delegated task ${task.id} has not run: its message is held in the queue of thread ${childThreadId}. T3 holds a thread's queue when the thread is stopped (task_cancel on another of its tasks stops it too) or its provider fails. A person's message or Resume in that thread releases it. You can release it too: a t3_thread_send with mode "restart" to that thread runs ahead of the hold, and once that run completes the held agent messages follow, unless a person's own message is also held there. If the task is no longer needed, cancel it with task_cancel; otherwise restart the thread or tell the user it is waiting.`,
+      text: `Delegated task ${task.id} has not run: its message is held in the queue of thread ${childThreadId}. T3 holds a thread's queue when the thread is stopped (task_cancel on another of its tasks stops it too) or its provider fails. A person's message or Resume in that thread releases it. You can release it too: a t3_thread_send to that thread starts a turn ahead of the hold when the thread is idle (use mode "restart" while it still has a running turn), and once that turn completes, the held messages sent by agents follow. If the task is no longer needed, cancel it with task_cancel; otherwise release it or tell the user it is waiting.`,
       notification: {
         source: { kind: "delegated_task", taskIds: [task.id], childThreadId },
         outcome: "updated",
@@ -72,6 +65,7 @@ const make = Effect.gen(function* () {
     });
   });
 
+  // Untraced: it runs for every subagent update; only wakeOwner, which does I/O, gets a span.
   const handle: DelegatedTaskHoldReactor["Service"]["handle"] = Effect.fnUntraced(
     function* (event) {
       if (event.type !== "subagent.updated") return;
