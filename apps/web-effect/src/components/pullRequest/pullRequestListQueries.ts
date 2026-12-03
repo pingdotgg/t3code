@@ -209,14 +209,15 @@ export class ListPullRequests extends Query.InfiniteService<ListPullRequests>()(
 /**
  * apps/web's partition reads: an unsearched "everyone" list also reads the viewer's authored and
  * review-requested pull requests, which a single recency-ordered page can leave out. They run
- * after the main list answers, so its rows reach the screen first.
+ * after the main list answers, so its rows reach the screen first. The list shows no partitions
+ * while they fail.
  */
 export class ListPullRequestPartitions extends Query.Service<ListPullRequestPartitions>()(
   "pullRequests/ListPullRequestPartitions",
   {
     args: { filters: ListArgs },
-    success: Schema.NullOr(Partitions),
-    error: Schema.Never,
+    success: Partitions,
+    error: SourceControlApi.SourceControlError,
     staleTime: "30 seconds",
     tags: [PullRequestListTag],
   },
@@ -237,7 +238,6 @@ export class ListPullRequestPartitions extends Query.Service<ListPullRequestPart
             reviewing: reviewing.entries,
           })),
           Effect.tap((partitions) => rememberList(filters, { partitions })),
-          Effect.orElseSucceed(() => null),
         );
     }),
   );
@@ -249,13 +249,13 @@ const LineStat = Schema.Struct({
   deletions: Schema.Number,
 });
 
-/** Line counts the list read leaves at zero, read for one page's rows. */
+/** Line counts the list read leaves at zero, read for one page's rows; rows keep zero while it fails. */
 export class GetPullRequestStats extends Query.Service<GetPullRequestStats>()(
   "pullRequests/GetPullRequestStats",
   {
     args: { refs: Schema.Array(PullRequestRefArgs) },
     success: Schema.Array(LineStat),
-    error: Schema.Never,
+    error: SourceControlApi.SourceControlError,
     staleTime: "5 minutes",
   },
 ) {
@@ -278,7 +278,6 @@ export class GetPullRequestStats extends Query.Service<GetPullRequestStats>()(
               deletions: stat.deletions,
             })),
           ),
-          Effect.orElseSucceed(() => []),
         );
       };
     }),

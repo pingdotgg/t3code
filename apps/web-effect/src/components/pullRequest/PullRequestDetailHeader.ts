@@ -71,7 +71,7 @@ import {
   PullRequestDetailPanelMessage as Msg,
   type PullRequestDetailPanelMessage,
   type DetailH,
-  type PullRequestDetailPanelModel,
+  type DetailState,
 } from "./pullRequestDetailSchema.ts";
 import { formatRelativeTimeLabel } from "../../lib/time.ts";
 
@@ -187,14 +187,14 @@ export function stackMergePlan(stack: PullRequestStack, number: number) {
   };
 }
 
-function armedLabel(model: PullRequestDetailPanelModel, key: string, label: string, m: M) {
+function armedLabel(model: DetailState, key: string, label: string, m: M) {
   const confirm = CONFIRM_LABEL[key];
   return model.armed === key && confirm !== undefined ? m(confirm) : label;
 }
 
 function StackPopover(
   h: DetailH,
-  model: PullRequestDetailPanelModel,
+  model: DetailState,
   detail: PullRequestDetail,
   stack: PullRequestStack,
   m: M,
@@ -311,7 +311,7 @@ interface HeaderAction {
 }
 
 function headerActions(
-  model: PullRequestDetailPanelModel,
+  model: DetailState,
   detail: PullRequestDetail,
   m: M,
 ): ReadonlyArray<HeaderAction> {
@@ -555,12 +555,7 @@ function CopyableCode(
 }
 
 /** apps/web's PullRequestBaseBranch: the base, with a warning once the branch falls behind it. */
-function BaseBranch(
-  h: DetailH,
-  model: PullRequestDetailPanelModel,
-  detail: PullRequestDetail,
-  m: M,
-) {
+function BaseBranch(h: DetailH, model: DetailState, detail: PullRequestDetail, m: M) {
   const label = h.code
     .class("flex min-w-0")
     .children(h.span.class("truncate").children(detail.baseBranch));
@@ -639,11 +634,7 @@ function BaseBranch(
 }
 
 /** The Check out menu: the loaded header's, and the loading ghost's once the list row is known. */
-export function CheckoutMenu(
-  h: DetailH,
-  model: Pick<PullRequestDetailPanelModel, "headerMenu" | "pending">,
-  m: M,
-) {
+export function CheckoutMenu(h: DetailH, model: Pick<DetailState, "headerMenu" | "pending">, m: M) {
   const pending = model.pending;
   return Menu.Root(h, {
     key: "checkout",
@@ -697,7 +688,7 @@ export function CheckoutMenu(
   });
 }
 
-export function PullRequestDetailHeader(h: DetailH, model: PullRequestDetailPanelModel, m: M) {
+export function PullRequestDetailHeader(h: DetailH, model: DetailState, m: M) {
   const loaded = model.loaded;
   if (loaded === null) return null;
   const { detail, stack } = loaded;
@@ -1137,7 +1128,7 @@ export function PullRequestDetailHeader(h: DetailH, model: PullRequestDetailPane
     );
 }
 
-export function PullRequestDetailBanners(h: DetailH, model: PullRequestDetailPanelModel, m: M) {
+export function PullRequestDetailBanners(h: DetailH, model: DetailState, m: M) {
   const detail = model.loaded?.detail;
   const dismiss = Button(h, {
     variant: "ghost-muted",

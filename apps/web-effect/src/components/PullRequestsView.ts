@@ -363,7 +363,7 @@ const partitionsWanted = (search: PullRequestsSearch) =>
 /** The answered partitions, else the kept ones while they load. */
 const heldPartitions = (
   search: PullRequestsSearch,
-  partitions: AsyncResult.AsyncResult<Partitions | null, never>,
+  partitions: AsyncResult.AsyncResult<Partitions, SourceControlApi.SourceControlError>,
   restored: AsyncResult.AsyncResult<RestoredList | null, never>,
 ): Partitions | null =>
   partitionsWanted(search)
@@ -381,7 +381,7 @@ function statsByKey(
         readonly additions: number;
         readonly deletions: number;
       }>,
-      never
+      SourceControlApi.SourceControlError
     >;
   }>,
 ) {

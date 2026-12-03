@@ -80,20 +80,27 @@ export const PullRequestWrite = UiSchema.TaggedEnum({
 });
 export type PullRequestWrite = typeof PullRequestWrite.Type;
 
-export const PullRequestLoaded = Schema.Struct({
+/** What the panel shows: the detail queries' results, joined. */
+export interface PullRequestLoaded {
+  readonly detail: PullRequestDetail;
+  readonly activity: PullRequestActivity | null;
+  readonly activityError: string | null;
+  readonly linkedThreads: PullRequestLinkedThreadsResult["threads"];
+  /** The server's review-guide setting: apps/web shows the Guide tab and "Write guide" only with it. */
+  readonly guidesEnabled: boolean;
+  readonly stack: PullRequestStack | null;
+}
+
+const PullRequestHostRead = Schema.Struct({
   detail: PullRequestDetail,
   activity: Schema.NullOr(PullRequestActivity),
   activityError: Schema.NullOr(Schema.String),
-  linkedThreads: PullRequestLinkedThreadsResult.fields.threads,
-  /** The server's review-guide setting: apps/web shows the Guide tab and "Write guide" only with it. */
-  guidesEnabled: Schema.Boolean,
-  stack: Schema.NullOr(PullRequestStack),
 });
-export type PullRequestLoaded = typeof PullRequestLoaded.Type;
+type PullRequestHostRead = typeof PullRequestHostRead.Type;
 
 export const PullRequestDataCases = {
-  SucceededLoadPullRequest: { loaded: PullRequestLoaded, background: Schema.Boolean },
-  FailedLoadPullRequest: { message: Schema.String },
+  /** A refresh signal's read: stored unless the head moved under the reader. */
+  CheckedPullRequestHead: { read: PullRequestHostRead, headChanged: Schema.Boolean },
   SucceededWritePullRequest: { write: PullRequestWrite },
   FailedWritePullRequest: { write: PullRequestWrite, message: Schema.String },
   SucceededLoadLabelCandidates: { candidates: Schema.Array(PullRequestLabelCandidate) },
@@ -116,11 +123,28 @@ export const PullRequestDataCases = {
 export const PullRequestDataMessage = UiSchema.TaggedEnum(PullRequestDataCases);
 export type PullRequestDataMessage = typeof PullRequestDataMessage.Type;
 
-const PullRequestHostRead = Schema.Struct({
-  detail: PullRequestLoaded.fields.detail,
-  activity: PullRequestLoaded.fields.activity,
-  activityError: PullRequestLoaded.fields.activityError,
-});
+/** Everything the panel reads for one pull request, so a refresh or a write re-reads it all. */
+export const PullRequestDetailTag = Query.Tag("pullRequests/detail");
+
+const readPullRequest = (
+  api: SourceControlApi.SourceControlApi["Service"],
+  reference: PullRequestRefArgs,
+): Effect.Effect<PullRequestHostRead, SourceControlApi.SourceControlError> => {
+  const ref = toPullRequestRef(reference);
+  return Effect.all(
+    [api.pullRequestDetail(ref), api.pullRequestActivity(ref).pipe(Effect.result)],
+    { concurrency: "unbounded" },
+  ).pipe(
+    Effect.map(([detail, activity]) => ({
+      detail,
+      activity: activity._tag === "Success" ? activity.success : null,
+      activityError:
+        activity._tag === "Failure"
+          ? SourceControlApi.describeSourceControlError(activity.failure)
+          : null,
+    })),
+  );
+};
 
 /**
  * apps/web's detail and activity reads: what a row's panel paints from, so a reopened pull
@@ -131,65 +155,85 @@ export class GetPullRequest extends Query.Service<GetPullRequest>()("pullRequest
   success: PullRequestHostRead,
   error: SourceControlApi.SourceControlError,
   staleTime: "1 minute",
+  tags: [PullRequestDetailTag],
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SourceControlApi.SourceControlApi;
-      return ({ reference }) => {
-        const ref = toPullRequestRef(reference);
-        return Effect.all(
-          [api.pullRequestDetail(ref), api.pullRequestActivity(ref).pipe(Effect.result)],
-          { concurrency: "unbounded" },
-        ).pipe(
-          Effect.map(([detail, activity]) => ({
-            detail,
-            activity: activity._tag === "Success" ? activity.success : null,
-            activityError:
-              activity._tag === "Failure"
-                ? SourceControlApi.describeSourceControlError(activity.failure)
-                : null,
-          })),
-        );
-      };
+      return ({ reference }) => readPullRequest(api, reference);
     }),
   );
 }
 
+/** The stack the pull request is a layer of; the panel shows none while it fails. */
 export class GetPullRequestStack extends Query.Service<GetPullRequestStack>()(
   "pullRequests/GetPullRequestStack",
   {
     args: { reference: PullRequestRefArgs },
     success: Schema.NullOr(PullRequestStack),
-    error: Schema.Never,
+    error: SourceControlApi.SourceControlError,
     staleTime: "1 minute",
+    tags: [PullRequestDetailTag],
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SourceControlApi.SourceControlApi;
+      return ({ reference }) => api.pullRequestStack(toPullRequestRef(reference));
+    }),
+  );
+}
+
+/** The threads linked to the pull request; the panel lists none while it fails. */
+export class GetPullRequestLinkedThreads extends Query.Service<GetPullRequestLinkedThreads>()(
+  "pullRequests/GetPullRequestLinkedThreads",
+  {
+    args: { reference: PullRequestRefArgs },
+    success: PullRequestLinkedThreadsResult.fields.threads,
+    error: SourceControlApi.SourceControlError,
+    staleTime: "0 millis",
+    tags: [PullRequestDetailTag],
   },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SourceControlApi.SourceControlApi;
       return ({ reference }) =>
-        api.pullRequestStack(toPullRequestRef(reference)).pipe(Effect.orElseSucceed(() => null));
+        api
+          .pullRequestLinkedThreads(toPullRequestRef(reference))
+          .pipe(Effect.map((result) => result.threads));
     }),
   );
 }
 
-/** The server's review-guide setting, by project: it routes to the project's environment. */
-class GetReviewGuidesEnabled extends Query.Service<GetReviewGuidesEnabled>()(
+/**
+ * The server's review-guide setting, by project: it routes to the project's environment. The
+ * panel treats a failed read as off.
+ */
+export class GetReviewGuidesEnabled extends Query.Service<GetReviewGuidesEnabled>()(
   "pullRequests/GetReviewGuidesEnabled",
   {
     args: { environmentId: EnvironmentId, projectId: ProjectId },
     success: Schema.Boolean,
-    error: Schema.Never,
+    error: SourceControlApi.SourceControlError,
     staleTime: "5 minutes",
   },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SourceControlApi.SourceControlApi;
-      return (project) => api.reviewGuidesEnabled(project).pipe(Effect.orElseSucceed(() => false));
+      return (project) => api.reviewGuidesEnabled(project);
     }),
   );
 }
+
+/** The panel's reads, which its component provides. */
+export const pullRequestDetailQueries = Layer.mergeAll(
+  GetPullRequest.layer,
+  GetPullRequestStack.layer,
+  GetPullRequestLinkedThreads.layer,
+  GetReviewGuidesEnabled.layer,
+);
 
 /**
  * Starts the panel's reads once the pointer or focus has rested on a row, as apps/web does: the
@@ -219,71 +263,82 @@ export class PrefetchPullRequest extends Command.Service<PrefetchPullRequest>()(
   ).pipe(Layer.provide(Layer.mergeAll(GetPullRequest.layer, GetReviewGuidesEnabled.layer)));
 }
 
-export class LoadPullRequest extends Command.Service<LoadPullRequest>()(
-  "pullRequests/LoadPullRequest",
+/**
+ * Re-reads everything the panel shows. With `dropHostCache`, as Refresh does, the server drops
+ * its cached copy first, so the answer is the host's current one.
+ */
+export class ReloadPullRequest extends Command.Service<ReloadPullRequest>()(
+  "pullRequests/ReloadPullRequest",
   {
-    args: {
-      reference: PullRequestRefArgs,
-      /** Also drops the server's cached copy, as Refresh does. */
-      invalidate: Schema.Boolean,
-      background: Schema.Boolean,
-      /** Reads past the client cache: after a write or a refresh signal, its copy is behind. */
-      fresh: Schema.Boolean,
-    },
-    success: PullRequestDataMessage,
+    args: { reference: PullRequestRefArgs, dropHostCache: Schema.Boolean },
+    success: Component.Noop,
     mode: "switch",
+    invalidates: () => [PullRequestDetailTag],
   },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SourceControlApi.SourceControlApi;
-      const context = yield* Effect.context<
-        GetPullRequest | GetPullRequestStack | GetReviewGuidesEnabled
-      >();
-      return ({ reference, invalidate, background, fresh }) => {
-        const ref = toPullRequestRef(reference);
-        const args = { reference };
-        const load = Effect.all(
-          [
-            GetPullRequest.get(args),
-            api.pullRequestLinkedThreads(ref).pipe(Effect.orElseSucceed(() => ({ threads: [] }))),
-            GetPullRequestStack.get(args),
-            GetReviewGuidesEnabled.get(projectOf(reference)),
-          ],
-          { concurrency: "unbounded" },
-        );
-        const dropCached = Effect.all(
-          [GetPullRequest.invalidate(args), GetPullRequestStack.invalidate(args)],
-          { discard: true },
-        );
-        return (
-          invalidate
-            ? api
-                .invalidatePullRequests({ environmentId: reference.environmentId, reference: ref })
-                .pipe(Effect.ignore, Effect.andThen(dropCached), Effect.andThen(load))
-            : fresh || background
-              ? dropCached.pipe(Effect.andThen(load))
-              : load
-        ).pipe(
-          Effect.provide(context),
-          Effect.match({
-            onSuccess: ([read, linked, stack, guidesEnabled]) =>
-              PullRequestDataMessage.SucceededLoadPullRequest({
-                background,
-                loaded: { ...read, stack, linkedThreads: linked.threads, guidesEnabled },
-              }),
-            onFailure: (error) =>
-              PullRequestDataMessage.FailedLoadPullRequest({
-                message: SourceControlApi.describeSourceControlError(error),
-              }),
-          }),
-        );
-      };
+      return ({ reference, dropHostCache }) =>
+        dropHostCache
+          ? api
+              .invalidatePullRequests({
+                environmentId: reference.environmentId,
+                reference: toPullRequestRef(reference),
+              })
+              // A host that can't drop its cache still gets the re-read.
+              .pipe(Effect.ignore, Effect.as(Component.noop))
+          : Effect.succeed(Component.noop);
     }),
-  ).pipe(
-    Layer.provide(
-      Layer.mergeAll(GetPullRequest.layer, GetPullRequestStack.layer, GetReviewGuidesEnabled.layer),
-    ),
+  );
+}
+
+/**
+ * A refresh signal's read. A background refresh never swaps the head under a reader mid-review:
+ * the read is stored only when the head it shows is still the head, and otherwise offered.
+ */
+export class CheckPullRequestHead extends Command.Service<CheckPullRequestHead>()(
+  "pullRequests/CheckPullRequestHead",
+  {
+    args: { reference: PullRequestRefArgs, shownHeadSha: Schema.NullOr(Schema.String) },
+    success: Schema.Union([PullRequestDataMessage, Component.Noop]),
+    mode: "switch",
+    writes: (message, { reference }) =>
+      !Component.isNoop(message) &&
+      message._tag === "CheckedPullRequestHead" &&
+      !message.headChanged
+        ? [GetPullRequest.set({ reference }, message.read)]
+        : [],
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SourceControlApi.SourceControlApi;
+      return ({ reference, shownHeadSha }) =>
+        readPullRequest(api, reference).pipe(
+          Effect.map((read) => ({
+            read,
+            headChanged:
+              shownHeadSha !== null &&
+              read.detail.headSha !== undefined &&
+              read.detail.headSha !== shownHeadSha,
+          })),
+          Effect.tap(({ headChanged }) =>
+            headChanged
+              ? Effect.void
+              : Effect.all(
+                  [
+                    GetPullRequestStack.invalidate({ reference }),
+                    GetPullRequestLinkedThreads.invalidate({ reference }),
+                  ],
+                  { discard: true },
+                ),
+          ),
+          Effect.map(PullRequestDataMessage.CheckedPullRequestHead),
+          // The next signal, Refresh or a write reads again; a failed background read shows nothing.
+          Effect.orElseSucceed(() => Component.noop),
+        );
+    }),
   );
 }
 
@@ -362,6 +417,8 @@ export class WritePullRequest extends Command.Service<WritePullRequest>()(
     args: { reference: PullRequestRefArgs, write: PullRequestWrite },
     success: PullRequestDataMessage,
     mode: "queue",
+    // Each write re-reads what the panel shows, so it shows the write.
+    invalidates: () => [PullRequestDetailTag],
   },
 ) {
   static readonly layer = this.toLayer(

@@ -2,6 +2,8 @@ import { Command, Component, Subscription } from "effect/ui";
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 import type { ProjectId, ScopedProjectRef } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
 import { msg, plural, part, select } from "gt-i18n";
 import type { Marked } from "@t3tools/client-runtime/errors";
 import * as Stream from "effect/Stream";
@@ -39,17 +41,25 @@ import {
   PullRequestDetailPanelMessage,
   PullRequestDetailPanelModel,
   PullRequestDetailPanelProps,
+  type DetailState,
   type DetailTab,
 } from "./pullRequestDetailSchema.ts";
 import {
   CheckOutPullRequest,
-  LoadPullRequest,
+  CheckPullRequestHead,
+  GetPullRequest,
+  GetPullRequestLinkedThreads,
+  GetPullRequestStack,
+  GetReviewGuidesEnabled,
   LoadPullRequestCandidates,
   LoadThreadReplies,
+  pullRequestDetailQueries,
   PullRequestWrite,
+  ReloadPullRequest,
   WritePullRequest,
   writeFailure,
   writeNotice,
+  type PullRequestLoaded,
 } from "./pullRequestWrites.ts";
 
 export {
@@ -76,19 +86,50 @@ const TABS: ReadonlyArray<{ readonly value: DetailTab; readonly label: Marked }>
   { value: "code", label: msg({ context: "pull request tab" })`Code` },
 ];
 
-const load = (
-  reference: PullRequestDetailPanelProps["reference"],
-  options: {
-    readonly invalidate?: boolean;
-    readonly background?: boolean;
-    readonly fresh?: boolean;
-  } = {},
-) =>
-  LoadPullRequest.make({
-    reference,
-    invalidate: options.invalidate ?? false,
-    background: options.background ?? false,
-    fresh: options.fresh ?? false,
+const reload = (reference: PullRequestDetailPanelProps["reference"], dropHostCache: boolean) =>
+  ReloadPullRequest.make({ reference, dropHostCache });
+
+type Result<Q extends { readonly success: { readonly Type: unknown } }> = AsyncResult.AsyncResult<
+  Q["success"]["Type"],
+  SourceControlApi.SourceControlError
+>;
+
+/** The panel's query results, as `update` and `view` both see them. */
+interface DetailResults {
+  readonly detail: Result<typeof GetPullRequest>;
+  readonly stack: Result<typeof GetPullRequestStack>;
+  readonly linked: Result<typeof GetPullRequestLinkedThreads>;
+  readonly guides: Result<typeof GetReviewGuidesEnabled>;
+}
+
+const readOf = (queries: DetailResults) => Option.getOrNull(AsyncResult.value(queries.detail));
+
+/**
+ * The reads joined, once each has answered, as apps/web paints them together. A failed stack,
+ * linked-threads or guide-setting read shows as none, as apps/web's does.
+ */
+function loadedOf(queries: DetailResults): PullRequestLoaded | null {
+  const read = readOf(queries);
+  if (read === null) return null;
+  const { stack, linked, guides } = queries;
+  if (
+    AsyncResult.isInitial(stack) ||
+    AsyncResult.isInitial(linked) ||
+    AsyncResult.isInitial(guides)
+  )
+    return null;
+  return {
+    ...read,
+    stack: AsyncResult.getOrElse(stack, () => null),
+    linkedThreads: AsyncResult.getOrElse(linked, () => []),
+    guidesEnabled: AsyncResult.getOrElse(guides, () => false),
+  };
+}
+
+const loadError = (queries: DetailResults): string | null =>
+  Option.match(AsyncResult.error(queries.detail), {
+    onNone: () => null,
+    onSome: SourceControlApi.describeSourceControlError,
   });
 
 const focusEditTitle = HtmlCommand.focus(EditTitleButton, () => Component.noop, {
@@ -109,15 +150,28 @@ export const PullRequestDetailPanel = Html.component({
   message: PullRequestDetailPanelMessage,
   events: PullRequestDetailPanelEvents,
   reads: { i18n: { owner: I18n, optional: true } },
+  queries: {
+    detail: {
+      query: GetPullRequest,
+      args: ({ props }) => ({ reference: props.reference }),
+      // What arrived goes up to the list, and a Check out picked while it loaded runs.
+      onChange: (result) => (result.waiting ? undefined : Msg.ReceivedPullRequestDetail()),
+    },
+    stack: { query: GetPullRequestStack, args: ({ props }) => ({ reference: props.reference }) },
+    linked: {
+      query: GetPullRequestLinkedThreads,
+      args: ({ props }) => ({ reference: props.reference }),
+    },
+    guides: {
+      query: GetReviewGuidesEnabled,
+      args: ({ props }) => projectOf(props.reference, props.reference),
+    },
+  },
 })
   .make({
     init: ($) =>
       $.set({
         threadPicker: null,
-        loading: true,
-        refreshing: false,
-        error: null,
-        loaded: null,
         unseenHeadSha: null,
         tab: "summary",
         notice: null,
@@ -155,7 +209,7 @@ export const PullRequestDetailPanel = Html.component({
         pickerError: null,
         labelCandidates: null,
         reviewerCandidates: null,
-      }).run(load($.props.reference)),
+      }),
     subscriptions: ({ props }) => [
       // apps/web's copy-number shortcut works anywhere the pull request shows.
       HtmlSubscription.onDocument(
@@ -181,52 +235,29 @@ export const PullRequestDetailPanel = Html.component({
       ),
     ],
     update: {
-      SucceededLoadPullRequest: ($, { loaded, background }) => {
-        const shownHead = $.model.loaded?.detail.headSha;
-        const nextHead = loaded.detail.headSha;
-        // A background refresh never swaps the head under a reader mid-review; it offers it.
-        if (
-          background &&
-          shownHead !== undefined &&
-          nextHead !== undefined &&
-          shownHead !== nextHead
-        ) {
-          return $.evolve({ unseenHeadSha: nextHead });
-        }
+      ReceivedPullRequestDetail: ($) => {
+        const result = $.queries.detail;
         const queued = $.model.queuedCheckout;
-        const step = $.evolve({
-          loading: false,
-          refreshing: false,
-          error: null,
-          loaded,
-          unseenHeadSha: null,
-          queuedCheckout: null,
-          replies: background ? $.model.replies : {},
-        }).emit(
-          Events.Changed({
-            state: loaded.detail.state,
-            isDraft: loaded.detail.isDraft,
-            title: loaded.detail.title,
-          }),
+        if (!AsyncResult.isSuccess(result)) {
+          return queued === null ? $ : $.evolve({ queuedCheckout: null, pending: null });
+        }
+        const { detail } = result.value;
+        const step = $.evolve({ queuedCheckout: null }).emit(
+          Events.Changed({ state: detail.state, isDraft: detail.isDraft, title: detail.title }),
         );
         return queued === null
           ? step
           : step.run(
               CheckOutPullRequest.make({
                 environmentId: $.props.reference.environmentId,
-                cwd: loaded.detail.workspaceRoot,
-                url: loaded.detail.url,
+                cwd: detail.workspaceRoot,
+                url: detail.url,
                 mode: queued,
               }),
             );
       },
-      FailedLoadPullRequest: ($, { message }) =>
-        $.evolve({
-          loading: false,
-          refreshing: false,
-          error: message,
-          ...($.model.queuedCheckout === null ? {} : { queuedCheckout: null, pending: null }),
-        }),
+      CheckedPullRequestHead: ($, { read, headChanged }) =>
+        $.evolve({ unseenHeadSha: headChanged ? (read.detail.headSha ?? null) : null }),
       SucceededWritePullRequest: ($, { write }) => {
         const step = $.evolve({
           pending: null,
@@ -246,7 +277,10 @@ export const PullRequestDetailPanel = Html.component({
           ...(write._tag === "UpdateComment" ? { editingCommentId: null } : {}),
           ...(write._tag === "Reply" ? { replyThreadId: null, replyDraft: "" } : {}),
           ...(write._tag === "Action" && write.stack !== null ? { stackOpen: false } : {}),
-        }).run(load($.props.reference, { fresh: true }));
+          // The write re-reads the pull request, which replaces what was shown.
+          unseenHeadSha: null,
+          replies: {},
+        });
         if (write._tag === "Update" && write.title !== null) return step.run(focusEditTitle);
         return write._tag === "Labels" || write._tag === "Reviewers"
           ? step.run(
@@ -300,7 +334,7 @@ export const PullRequestDetailPanel = Html.component({
         }),
       SucceededCheckout: ($, { branch, worktreePath, onHead }) => {
         const m = messagesFor($.reads.i18n?.locale);
-        const detail = $.model.loaded?.detail;
+        const detail = readOf($.queries)?.detail;
         const step = $.evolve({
           pending: null,
           writeError: null,
@@ -345,25 +379,29 @@ export const PullRequestDetailPanel = Html.component({
                 notice: null,
               },
         ),
-      ReceivedRefreshSignal: ($) =>
-        $.model.loaded === null || $.model.pending !== null
+      ReceivedRefreshSignal: ($) => {
+        const read = readOf($.queries);
+        return read === null || $.model.pending !== null
           ? $
-          : $.run(load($.props.reference, { background: true })),
+          : $.run(
+              CheckPullRequestHead.make({
+                reference: $.props.reference,
+                shownHeadSha: read.detail.headSha ?? null,
+              }),
+            );
+      },
       SelectedTab: ($, { tab }) => $.evolve({ tab }),
       PressedRefresh: ($) =>
-        $.evolve({ refreshing: true, notice: null, writeError: null }).run(
-          load($.props.reference, { invalidate: true }),
+        $.evolve({ notice: null, writeError: null, unseenHeadSha: null, replies: {} }).run(
+          reload($.props.reference, true),
         ),
-      PressedRetry: ($) =>
-        $.evolve({ loading: true, error: null }).run(load($.props.reference, { invalidate: true })),
+      PressedRetry: ($) => $.run(reload($.props.reference, true)),
       PressedLoadNewCommits: ($) =>
-        $.evolve({ refreshing: true, unseenHeadSha: null }).run(
-          load($.props.reference, { invalidate: true }),
-        ),
+        $.evolve({ unseenHeadSha: null, replies: {} }).run(reload($.props.reference, true)),
       DismissedNotice: ($) => $.evolve({ notice: null, writeError: null }),
       SelectedMergeMethod: ($, { method }) => $.evolve({ mergeMethod: method, armed: null }),
       PressedAction: ($, { action }) => {
-        const detail = $.model.loaded?.detail;
+        const detail = readOf($.queries)?.detail;
         if (!detail || $.model.pending !== null) return $;
         if (CONFIRMED_ACTIONS.has(action) && $.model.armed !== action)
           return $.evolve({ armed: action });
@@ -406,7 +444,7 @@ export const PullRequestDetailPanel = Html.component({
       PressedStackLayer: ($, { number }) =>
         $.evolve({ stackOpen: false }).emit(Events.RequestedSelectPullRequest({ number })),
       PressedStackAction: ($, { action }) => {
-        const loaded = $.model.loaded;
+        const loaded = loadedOf($.queries);
         if (loaded === null || loaded.stack === null || $.model.pending !== null) return $;
         const key = `stack:${action}`;
         if ($.model.armed !== key) return $.evolve({ armed: key });
@@ -452,7 +490,7 @@ export const PullRequestDetailPanel = Html.component({
         }),
       PickedThread: ($, { threadId }) => {
         const picker = $.model.threadPicker;
-        const url = $.model.loaded?.detail.url;
+        const url = readOf($.queries)?.detail.url;
         if (picker === null || picker.linking || url === undefined) return $;
         return $.evolve({ threadPicker: { ...picker, linking: true, error: null } }).run(
           LinkPullRequestThread.make({ ...$.props.reference, threadId, url }),
@@ -477,7 +515,7 @@ export const PullRequestDetailPanel = Html.component({
           ),
         ),
       PressedCheckout: ($, { mode }) => {
-        const detail = $.model.loaded?.detail;
+        const detail = readOf($.queries)?.detail;
         if ($.model.pending !== null) return $;
         // Picked from the loading ghost: the checkout needs the detail's workspace, so it waits.
         if (!detail) {
@@ -495,7 +533,7 @@ export const PullRequestDetailPanel = Html.component({
         );
       },
       PressedLaunchReviewThread: ($) => {
-        const detail = $.model.loaded?.detail;
+        const detail = readOf($.queries)?.detail;
         if (!detail) return $;
         return $.emit(
           Events.RequestedLaunchThread({
@@ -505,7 +543,7 @@ export const PullRequestDetailPanel = Html.component({
         );
       },
       PressedExplainPullRequest: ($) => {
-        const detail = $.model.loaded?.detail;
+        const detail = readOf($.queries)?.detail;
         if (!detail) return $;
         return $.emit(
           Events.RequestedLaunchThread({
@@ -516,7 +554,7 @@ export const PullRequestDetailPanel = Html.component({
       },
       // apps/web's buildResolveConflictsPrompt, handed to a new thread.
       PressedResolveConflicts: ($) => {
-        const detail = $.model.loaded?.detail;
+        const detail = readOf($.queries)?.detail;
         if (!detail) return $;
         return $.emit(
           Events.RequestedLaunchThread({
@@ -530,7 +568,7 @@ export const PullRequestDetailPanel = Html.component({
         );
       },
       PressedFixChecks: ($) => {
-        const detail = $.model.loaded?.detail;
+        const detail = readOf($.queries)?.detail;
         if (!detail) return $;
         const failing = detail.checks
           .filter((check) => check.status === "failure")
@@ -544,7 +582,7 @@ export const PullRequestDetailPanel = Html.component({
       },
       // apps/web's "Fix in a thread" on a review conversation, as a prompt that quotes it.
       PressedFixReviewThread: ($, { threadId }) => {
-        const loaded = $.model.loaded;
+        const loaded = readOf($.queries);
         const thread = loaded?.activity?.reviewThreads.find((entry) => entry.id === threadId);
         if (!loaded || thread === undefined) return $;
         const { detail } = loaded;
@@ -565,7 +603,7 @@ export const PullRequestDetailPanel = Html.component({
       ToggledQuestion: ($) => $.evolve({ questionOpen: (open) => !open }),
       UpdatedQuestionDraft: ($, { value }) => $.evolve({ questionDraft: value }),
       PressedSendQuestion: ($) => {
-        const detail = $.model.loaded?.detail;
+        const detail = readOf($.queries)?.detail;
         const question = $.model.questionDraft.trim();
         if (!detail || question.length === 0) return $;
         return $.evolve({ questionOpen: false, questionDraft: "" }).emit(
@@ -576,7 +614,7 @@ export const PullRequestDetailPanel = Html.component({
         );
       },
       RequestedLaunchThreadFromGuide: ($, { prompt }) => {
-        const detail = $.model.loaded?.detail;
+        const detail = readOf($.queries)?.detail;
         return detail
           ? $.emit(
               Events.RequestedLaunchThread({
@@ -629,7 +667,7 @@ export const PullRequestDetailPanel = Html.component({
         );
       },
       PressedSubmitReview: ($) => {
-        const detail = $.model.loaded?.detail;
+        const detail = readOf($.queries)?.detail;
         if (!detail || $.model.pending !== null) return $;
         const empty = $.model.commentDraft.trim().length === 0;
         const needsBody =
@@ -648,13 +686,13 @@ export const PullRequestDetailPanel = Html.component({
           }),
         );
       },
-      PressedEditTitle: ($) => $.evolve({ editingTitle: $.model.loaded?.detail.title ?? "" }),
+      PressedEditTitle: ($) => $.evolve({ editingTitle: readOf($.queries)?.detail.title ?? "" }),
       UpdatedTitleDraft: ($, { value }) => $.evolve({ editingTitle: value }),
       PressedSaveTitle: ($) => {
         const title = $.model.editingTitle?.trim() ?? "";
         if ($.model.pending !== null) return $;
         // apps/web: a blank or unchanged title closes the editor without a write.
-        if (title.length === 0 || title === $.model.loaded?.detail.title) {
+        if (title.length === 0 || title === readOf($.queries)?.detail.title) {
           return $.evolve({ editingTitle: null }).run(focusEditTitle);
         }
         return $.evolve({ pending: "title" }).run(
@@ -665,7 +703,7 @@ export const PullRequestDetailPanel = Html.component({
         );
       },
       PressedCancelTitle: ($) => $.evolve({ editingTitle: null }).run(focusEditTitle),
-      PressedEditBody: ($) => $.evolve({ editingBody: $.model.loaded?.detail.body ?? "" }),
+      PressedEditBody: ($) => $.evolve({ editingBody: readOf($.queries)?.detail.body ?? "" }),
       UpdatedBodyDraft: ($, { value }) => $.evolve({ editingBody: value }),
       PressedSaveBody: ($) => {
         if ($.model.editingBody === null || $.model.pending !== null) return $;
@@ -776,9 +814,11 @@ export const PullRequestDetailPanel = Html.component({
           }),
         ),
       PostedCodeLineComment: ($) =>
-        $.evolve({ notice: messagesFor($.reads.i18n?.locale)(msg("Line comment posted")) }).run(
-          load($.props.reference, { fresh: true }),
-        ),
+        $.evolve({
+          notice: messagesFor($.reads.i18n?.locale)(msg("Line comment posted")),
+          unseenHeadSha: null,
+          replies: {},
+        }).run(reload($.props.reference, false)),
       AddedPendingComment: ($, { comment }) =>
         $.evolve({
           pendingComments: (list) => [...list, comment],
@@ -793,9 +833,10 @@ export const PullRequestDetailPanel = Html.component({
     },
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n?.locale);
-      const loaded = model.loaded;
+      const loaded = loadedOf(h.queries);
+      const error = loadError(h.queries);
       if (loaded === null) {
-        return model.loading
+        return error === null
           ? PullRequestDetailGhost(h, {
               seed: h.props.seed ?? null,
               number: h.props.reference.number,
@@ -808,7 +849,7 @@ export const PullRequestDetailPanel = Html.component({
             })
           : Empty(h, {
               title: m(msg("Could not load pull requests")),
-              description: model.error ?? undefined,
+              description: error,
               children: [
                 Button(h, {
                   variant: "outline",
@@ -819,6 +860,12 @@ export const PullRequestDetailPanel = Html.component({
             });
       }
       const { detail, activity } = loaded;
+      const state: DetailState = {
+        ...model,
+        loaded,
+        refreshing: h.queries.detail.waiting || h.queries.stack.waiting || h.queries.linked.waiting,
+        error,
+      };
       // An unavailable tab falls back without overwriting the saved choice, as in apps/web.
       const tab = model.tab === "guide" && !loaded.guidesEnabled ? "summary" : model.tab;
       const checks = checksSummary(detail.checks, m);
@@ -959,8 +1006,8 @@ export const PullRequestDetailPanel = Html.component({
                           Msg.RequestedLaunchThreadFromGuide({ prompt: event.prompt }),
                       })
                     : tab === "summary"
-                      ? SummaryTab(h, model, loaded, h.props.theme, m)
-                      : TimelineTab(h, model, loaded, h.props.theme, m),
+                      ? SummaryTab(h, state, loaded, h.props.theme, m)
+                      : TimelineTab(h, state, loaded, h.props.theme, m),
                 ),
             );
 
@@ -970,16 +1017,16 @@ export const PullRequestDetailPanel = Html.component({
           h.div
             .class("shrink-0 border-b border-border/60")
             .children(
-              PullRequestDetailHeader(h, model, m),
+              PullRequestDetailHeader(h, state, m),
               h.div
                 .class("flex flex-col gap-2 px-4 empty:hidden [&:not(:empty)]:pb-2")
-                .children(...PullRequestDetailBanners(h, model, m)),
+                .children(...PullRequestDetailBanners(h, state, m)),
               tabBar,
             ),
           body,
           tab === "guide"
             ? null
-            : h.div.class("absolute right-4 bottom-3 z-20").children(Composer(h, model, loaded, m)),
+            : h.div.class("absolute right-4 bottom-3 z-20").children(Composer(h, state, loaded, m)),
           model.threadPicker === null
             ? null
             : PullRequestThreadPickerDialog(h, model.threadPicker, m),
@@ -987,7 +1034,9 @@ export const PullRequestDetailPanel = Html.component({
     },
   })
   .pipe(
-    Component.provide(LoadPullRequest.layer),
+    Component.provide(pullRequestDetailQueries),
+    Component.provide(ReloadPullRequest.layer),
+    Component.provide(CheckPullRequestHead.layer),
     Component.provide(WritePullRequest.layer),
     Component.provide(LoadPullRequestCandidates.layer),
     Component.provide(LoadThreadReplies.layer),

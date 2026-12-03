@@ -63,7 +63,7 @@ import {
   PullRequestDetailPanelMessage as Msg,
   type DetailH,
   type PullRequestDetailPanelMessage,
-  type PullRequestDetailPanelModel,
+  type DetailState,
 } from "./pullRequestDetailSchema.ts";
 import type { PullRequestLoaded } from "./pullRequestWrites.ts";
 import { formatRelativeTimeLabel } from "../../lib/time.ts";
@@ -122,7 +122,7 @@ export function Markdown(
 
 function CommentCard(
   h: DetailH,
-  model: PullRequestDetailPanelModel,
+  model: DetailState,
   loaded: PullRequestLoaded,
   comment: PullRequestComment,
   theme: "dark" | "light",
@@ -227,7 +227,7 @@ const moreReplies = (count: number, m: M) =>
 
 function ThreadCard(
   h: DetailH,
-  model: PullRequestDetailPanelModel,
+  model: DetailState,
   loaded: PullRequestLoaded,
   thread: PullRequestConversationThread,
   theme: "dark" | "light",
@@ -365,12 +365,7 @@ function ThreadCard(
 }
 
 /** apps/web's PullRequestCandidatePicker: an icon trigger with a searchable list in a popover. */
-function PickerPopover(
-  h: DetailH,
-  model: PullRequestDetailPanelModel,
-  kind: "labels" | "reviewers",
-  m: M,
-) {
+function PickerPopover(h: DetailH, model: DetailState, kind: "labels" | "reviewers", m: M) {
   const query = model.pickerQuery.trim().toLowerCase();
   const loaded = kind === "labels" ? model.labelCandidates : model.reviewerCandidates;
   const label = kind === "labels" ? m(msg("Change labels")) : m(msg("Request a review"));
@@ -577,7 +572,7 @@ function reviewerEntries(
 
 export function SummaryTab(
   h: DetailH,
-  model: PullRequestDetailPanelModel,
+  model: DetailState,
   loaded: PullRequestLoaded,
   theme: "dark" | "light",
   m: M,
@@ -952,7 +947,7 @@ export function SummaryTab(
 
 export function TimelineTab(
   h: DetailH,
-  model: PullRequestDetailPanelModel,
+  model: DetailState,
   loaded: PullRequestLoaded,
   theme: "dark" | "light",
   m: M,
@@ -1033,12 +1028,7 @@ export function TimelineTab(
   );
 }
 
-export function Composer(
-  h: DetailH,
-  model: PullRequestDetailPanelModel,
-  loaded: PullRequestLoaded,
-  m: M,
-) {
+export function Composer(h: DetailH, model: DetailState, loaded: PullRequestLoaded, m: M) {
   const { detail } = loaded;
   const actions = allowedActions(detail);
   const isOpen = detail.state === "open";

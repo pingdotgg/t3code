@@ -17,7 +17,11 @@ import {
 import * as Schema from "effect/Schema";
 
 import { PullRequestRefArgs } from "./pullRequestRef.ts";
-import { PullRequestDataCases, PullRequestLoaded, ReviewThreadId } from "./pullRequestWrites.ts";
+import {
+  PullRequestDataCases,
+  ReviewThreadId,
+  type PullRequestLoaded,
+} from "./pullRequestWrites.ts";
 
 export const DetailTab = Schema.Literals(["summary", "guide", "timeline", "code"]);
 export type DetailTab = typeof DetailTab.Type;
@@ -64,10 +68,6 @@ export const PullRequestThreadPicker = Schema.Struct({
 export const PullRequestDetailPanelModel = Schema.Struct({
   /** apps/web's "Link to thread" picker, while it is open. */
   threadPicker: Schema.NullOr(PullRequestThreadPicker),
-  loading: Schema.Boolean,
-  refreshing: Schema.Boolean,
-  error: Schema.NullOr(Schema.String),
-  loaded: Schema.NullOr(PullRequestLoaded),
   /** A head the server reported that the shown detail predates. */
   unseenHeadSha: Schema.NullOr(Schema.String),
   tab: DetailTab,
@@ -109,11 +109,22 @@ export const PullRequestDetailPanelModel = Schema.Struct({
 });
 export type PullRequestDetailPanelModel = typeof PullRequestDetailPanelModel.Type;
 
+/** The Model with what the panel's queries hold, as the panel's parts draw it. */
+export interface DetailState extends PullRequestDetailPanelModel {
+  readonly loaded: PullRequestLoaded | null;
+  /** A re-read is in flight; the shown detail stays until it answers. */
+  readonly refreshing: boolean;
+  /** Why the last read failed, while the previous detail stays on screen. */
+  readonly error: string | null;
+}
+
 /** The body of the pull request itself reacts under this id. */
 export const BODY_REACTION_SUBJECT = "__body__";
 
 export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
   ...PullRequestDataCases,
+  /** The detail query answered, or failed. */
+  ReceivedPullRequestDetail: {},
   SucceededCopy: { label: Schema.String, copied: Schema.Boolean },
   ReceivedRefreshSignal: {},
   SelectedTab: { tab: DetailTab },
