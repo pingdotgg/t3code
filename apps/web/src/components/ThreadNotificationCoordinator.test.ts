@@ -710,7 +710,18 @@ it("uses desktopBridge thread notifications on Windows Electron for background a
   state.shells.set("two", shell({ id: "thread-c", title: "Gamma", hasPendingUserInput: true }));
   await vi.advanceTimersByTimeAsync(0);
   expect(showThreadNotification).toHaveBeenCalledTimes(3);
-  expect(state.badge).toHaveBeenLastCalledWith(0);
+  // The failed native toast falls back to the in-page web notification and still counts as unread.
+  expect(TestNotification.sent).toHaveLength(1);
+  expect(TestNotification.sent[0]!.options).toEqual({
+    body: "Gamma",
+    tag: WINDOWS_THREAD_NOTIFICATION_TAG,
+    silent: true,
+    renotify: true,
+    // No persistence in the Electron-reached fallback: a requireInteraction toast grows a
+    // Close button that Electron maps to click.
+    requireInteraction: false,
+  });
+  expect(state.badge).toHaveBeenLastCalledWith(1);
 
   // Removing the environment of the active banner dismisses it.
   state.shells.set(
@@ -851,6 +862,34 @@ it("ignores replaced and stale suppressed results from an earlier Windows Electr
   await vi.advanceTimersByTimeAsync(0);
   expect(state.badge).toHaveBeenLastCalledWith(2);
   expect(dismissThreadNotification).not.toHaveBeenCalled();
+
+  // A stale "unsupported" from an older request must not fall back over the newer successor.
+  const fifthShow = createDeferred<DesktopThreadNotificationResult>();
+  const sixthShow = createDeferred<DesktopThreadNotificationResult>();
+  showThreadNotification
+    .mockReturnValueOnce(fifthShow.promise)
+    .mockReturnValueOnce(sixthShow.promise);
+  state.shells.set(
+    "one",
+    shell(
+      { id: "thread-a", hasPendingApprovals: true, pendingRequestId: "r5" },
+      { id: "thread-b", hasPendingApprovals: true, pendingRequestId: "r2" },
+      { id: "thread-c", hasPendingApprovals: true, pendingRequestId: "r4" },
+    ),
+  );
+  state.shells.set(
+    "one",
+    shell(
+      { id: "thread-a", hasPendingApprovals: true, pendingRequestId: "r5" },
+      { id: "thread-b", hasPendingApprovals: true, pendingRequestId: "r8" },
+      { id: "thread-c", hasPendingApprovals: true, pendingRequestId: "r4" },
+    ),
+  );
+  fifthShow.resolve("unsupported");
+  sixthShow.resolve("shown");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(TestNotification.sent).toHaveLength(0);
+  expect(state.badge).toHaveBeenLastCalledWith(2);
 });
 
 it.each(["hidden", "removed"] as const)(

@@ -354,12 +354,14 @@ export function startThreadNotifications(
         closeWindowsBrowserSwBanners();
       }
       try {
+        // Electron maps a persistent toast's Close button to click, which would
+        // foreground the app on dismiss; browsers are unaffected.
         const options: WindowsNotificationOptions = {
           body,
           tag: WINDOWS_THREAD_NOTIFICATION_TAG,
           silent: true,
           renotify: true,
-          requireInteraction: true,
+          requireInteraction: !window.desktopBridge?.showThreadNotification,
         };
         const notification = new Notification(title, options);
         activeWindowsWebNotification = { notification, environmentId, threadId };
@@ -582,6 +584,20 @@ export function startThreadNotifications(
                 clearGeneration === windowsClearGeneration
               ) {
                 clearPending("focus");
+              }
+              return;
+            }
+            if (result === "unsupported") {
+              if (
+                showGeneration === windowsShowGeneration &&
+                clearGeneration === windowsClearGeneration &&
+                !disposed &&
+                hasDesktopNotifications(getClientSettings().notificationMode) &&
+                typeof Notification !== "undefined" &&
+                Notification.permission === "granted" &&
+                !isThreadHiddenOrRemoved(environmentId, thread.id)
+              ) {
+                presentWindowsBrowserNotification(environmentId, thread.id, title, thread.title);
               }
               return;
             }
