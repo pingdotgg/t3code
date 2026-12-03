@@ -10,7 +10,7 @@ Each initiative gets its own folder (`docs/mtalk/<workstream>/`) capturing the p
 
 | Workstream                                           | Status  | Summary                                                                                                                                                                                                      |
 | ---------------------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| [remote-environments](remote-environments/README.md) | Decided | Zero-server mixed-network remote access via per-Mac Cloudflare Tunnels (`cloudflared`), local-first + Private GitHub Config Repo (`<user>/mtalk-config`) sync, and multi-route LAN/Tailscale/HTTPS failover. |
+| [remote-environments](remote-environments/README.md) | Shipped | Zero-server mixed-network remote access via per-Mac Cloudflare Tunnels (`cloudflared`), local-first + Private GitHub Config Repo (`<user>/mtalk-config`) sync, and multi-route LAN/Tailscale/HTTPS failover. |
 
 ### Recommended Workstream Layout
 

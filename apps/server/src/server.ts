@@ -201,6 +201,9 @@ import * as GuestHttp from "./guest/http.ts";
 import * as LinkThreadHttp from "./peer/linkThreadHttp.ts";
 import * as FleetFeedHttp from "./mtalk/fleet/FleetFeedHttp.ts";
 import * as FleetService from "./mtalk/fleet/FleetService.ts";
+import * as CloudflareTunnelService from "./mtalk/remote/CloudflareTunnelService.ts";
+import * as FleetAuthHttp from "./mtalk/remote/FleetAuthHttp.ts";
+import * as FleetProfileService from "./mtalk/remote/FleetProfileService.ts";
 import * as CloudLink from "./cloud/CloudLink.ts";
 import * as ConnectReachability from "./cloud/ConnectReachability.ts";
 import { pendingServiceUpdateExists } from "./cloud/updateHandoff.ts";
@@ -936,6 +939,7 @@ const layerMakeRoutes = Layer.mergeAll(
     GuestHttp.layer,
     LinkThreadHttp.layer,
     FleetFeedHttp.layer,
+    FleetAuthHttp.layer,
     DeviceHubProxy.layer,
     ServerBrowserStream.routeLayer,
     PreviewTunnel.routeLayer,
@@ -983,8 +987,13 @@ const layerMakeRoutes = Layer.mergeAll(
     ),
   ),
   Layer.provide(PreviewBrowser.layer),
-  // mTalk Fleet cross-machine search index, peer feed sync, and repo catalog.
-  Layer.provide(FleetService.layer),
+  // mTalk Fleet cross-machine search index, peer feed sync, repo catalog, and remote tunnel/profile sync.
+  Layer.provide(
+    Layer.merge(
+      FleetService.layer,
+      FleetProfileService.layer.pipe(Layer.provideMerge(CloudflareTunnelService.layer)),
+    ),
+  ),
   // Links to other environments, shared by clients (WebSocket) and agents (/mcp).
   Layer.provide(
     Layer.mergeAll(PeerForwarding.layer, PeerThreadRelay.layer, PeerClientPairing.layer).pipe(

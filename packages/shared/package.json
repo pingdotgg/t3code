@@ -315,6 +315,10 @@
       "types": "./src/triagePrompt.ts",
       "import": "./src/triagePrompt.ts"
     },
+    "./mtalk/githubApp": {
+      "types": "./src/mtalk/githubApp.ts",
+      "import": "./src/mtalk/githubApp.ts"
+    },
     "./pullRequestComposerTrigger": {
       "types": "./src/pullRequestComposerTrigger.ts",
       "import": "./src/pullRequestComposerTrigger.ts"

@@ -75,6 +75,20 @@ import {
   MTALK_FLEET_WS_METHODS,
 } from "./mtalk/fleet.ts";
 import {
+  MTALK_REMOTE_WS_METHODS,
+  MtalkFleetAuthExchangeResponse,
+  MtalkProfileConfigureInput,
+  MtalkProfileMintRemotePairingInput,
+  MtalkProfilePollDeviceAuthInput,
+  MtalkProfilePollDeviceAuthResult,
+  MtalkProfileStartDeviceAuthInput,
+  MtalkProfileStartDeviceAuthResult,
+  MtalkProfileStatus,
+  MtalkRemoteError,
+  MtalkTunnelConfigureInput,
+  MtalkTunnelStatus,
+} from "./mtalk/remote.ts";
+import {
   ProviderAuthCancelInput,
   ProviderAuthCompleteInput,
   ProviderAuthState,
@@ -786,6 +800,7 @@ export const WS_METHODS = {
   subscribeResourceTelemetry: "subscribeResourceTelemetry",
 
   ...MTALK_FLEET_WS_METHODS,
+  ...MTALK_REMOTE_WS_METHODS,
 } as const;
 
 const WsServerUpsertKeybindingRpc = Rpc.make(WS_METHODS.serverUpsertKeybinding, {
@@ -2665,6 +2680,66 @@ const WsMtalkFleetEnsureRepoRpc = Rpc.make(WS_METHODS.mtalkFleetEnsureRepo, {
   error: Schema.Union([FleetError, EnvironmentAuthorizationError]),
 });
 
+const WsMtalkTunnelStatusRpc = Rpc.make(WS_METHODS.mtalkTunnelStatus, {
+  payload: Schema.Struct({}),
+  success: MtalkTunnelStatus,
+  error: Schema.Union([MtalkRemoteError, EnvironmentAuthorizationError]),
+});
+
+const WsMtalkTunnelConfigureRpc = Rpc.make(WS_METHODS.mtalkTunnelConfigure, {
+  payload: MtalkTunnelConfigureInput,
+  success: MtalkTunnelStatus,
+  error: Schema.Union([MtalkRemoteError, EnvironmentAuthorizationError]),
+});
+
+const WsMtalkTunnelDisconnectRpc = Rpc.make(WS_METHODS.mtalkTunnelDisconnect, {
+  payload: Schema.Struct({}),
+  success: MtalkTunnelStatus,
+  error: Schema.Union([MtalkRemoteError, EnvironmentAuthorizationError]),
+});
+
+const WsMtalkProfileStatusRpc = Rpc.make(WS_METHODS.mtalkProfileStatus, {
+  payload: Schema.Struct({}),
+  success: MtalkProfileStatus,
+  error: Schema.Union([MtalkRemoteError, EnvironmentAuthorizationError]),
+});
+
+const WsMtalkProfileStartDeviceAuthRpc = Rpc.make(WS_METHODS.mtalkProfileStartDeviceAuth, {
+  payload: MtalkProfileStartDeviceAuthInput,
+  success: MtalkProfileStartDeviceAuthResult,
+  error: Schema.Union([MtalkRemoteError, EnvironmentAuthorizationError]),
+});
+
+const WsMtalkProfilePollDeviceAuthRpc = Rpc.make(WS_METHODS.mtalkProfilePollDeviceAuth, {
+  payload: MtalkProfilePollDeviceAuthInput,
+  success: MtalkProfilePollDeviceAuthResult,
+  error: Schema.Union([MtalkRemoteError, EnvironmentAuthorizationError]),
+});
+
+const WsMtalkProfileConfigureRpc = Rpc.make(WS_METHODS.mtalkProfileConfigure, {
+  payload: MtalkProfileConfigureInput,
+  success: MtalkProfileStatus,
+  error: Schema.Union([MtalkRemoteError, EnvironmentAuthorizationError]),
+});
+
+const WsMtalkProfileSyncNowRpc = Rpc.make(WS_METHODS.mtalkProfileSyncNow, {
+  payload: Schema.Struct({}),
+  success: MtalkProfileStatus,
+  error: Schema.Union([MtalkRemoteError, EnvironmentAuthorizationError]),
+});
+
+const WsMtalkProfileSignOutRpc = Rpc.make(WS_METHODS.mtalkProfileSignOut, {
+  payload: Schema.Struct({}),
+  success: MtalkProfileStatus,
+  error: Schema.Union([MtalkRemoteError, EnvironmentAuthorizationError]),
+});
+
+const WsMtalkProfileMintRemotePairingRpc = Rpc.make(WS_METHODS.mtalkProfileMintRemotePairing, {
+  payload: MtalkProfileMintRemotePairingInput,
+  success: MtalkFleetAuthExchangeResponse,
+  error: Schema.Union([MtalkRemoteError, EnvironmentAuthorizationError]),
+});
+
 export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthorization>()(
   "t3/contracts/RpcScopeAuthorization",
   { error: EnvironmentAuthorizationError },
@@ -2947,4 +3022,14 @@ export const WsRpcGroup = RpcGroup.make(
   WsMtalkFleetUpsertRepoRpc,
   WsMtalkFleetImportReposJsonRpc,
   WsMtalkFleetEnsureRepoRpc,
+  WsMtalkTunnelStatusRpc,
+  WsMtalkTunnelConfigureRpc,
+  WsMtalkTunnelDisconnectRpc,
+  WsMtalkProfileStatusRpc,
+  WsMtalkProfileStartDeviceAuthRpc,
+  WsMtalkProfilePollDeviceAuthRpc,
+  WsMtalkProfileConfigureRpc,
+  WsMtalkProfileSyncNowRpc,
+  WsMtalkProfileSignOutRpc,
+  WsMtalkProfileMintRemotePairingRpc,
 ).middleware(RpcScopeAuthorization);

@@ -116,6 +116,15 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.mtalkFleetUpsertRepo]: AuthSettingsWriteScope,
   [WS_METHODS.mtalkFleetImportReposJson]: AuthSettingsWriteScope,
   [WS_METHODS.mtalkFleetEnsureRepo]: AuthSourceControlWriteScope,
+  // mTalk Remote Environments (Cloudflare Tunnel + GitHub Config Repo profile).
+  [WS_METHODS.mtalkTunnelConfigure]: AuthAccessWriteScope,
+  [WS_METHODS.mtalkTunnelDisconnect]: AuthAccessWriteScope,
+  [WS_METHODS.mtalkProfileStartDeviceAuth]: AuthAccessWriteScope,
+  [WS_METHODS.mtalkProfilePollDeviceAuth]: AuthAccessWriteScope,
+  [WS_METHODS.mtalkProfileConfigure]: AuthAccessWriteScope,
+  [WS_METHODS.mtalkProfileSyncNow]: AuthOrchestrationReadScope,
+  [WS_METHODS.mtalkProfileSignOut]: AuthAccessWriteScope,
+  [WS_METHODS.mtalkProfileMintRemotePairing]: AuthAccessWriteScope,
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 

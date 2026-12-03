@@ -1,0 +1,179 @@
+import * as Schema from "effect/Schema";
+
+import { EnvironmentId, NonNegativeInt, TrimmedNonEmptyString } from "../baseSchemas.ts";
+
+/** Fork-only HTTP route for GitHub-verified direct fleet pairing exchange. */
+export const MTALK_FLEET_AUTH_EXCHANGE_ROUTE = "/api/mtalk/fleet-auth/exchange" as const;
+
+export const MTALK_REMOTE_WS_METHODS = {
+  mtalkTunnelStatus: "mtalk.tunnel.status",
+  mtalkTunnelConfigure: "mtalk.tunnel.configure",
+  mtalkTunnelDisconnect: "mtalk.tunnel.disconnect",
+  mtalkProfileStatus: "mtalk.profile.status",
+  mtalkProfileStartDeviceAuth: "mtalk.profile.startDeviceAuth",
+  mtalkProfilePollDeviceAuth: "mtalk.profile.pollDeviceAuth",
+  mtalkProfileConfigure: "mtalk.profile.configure",
+  mtalkProfileSyncNow: "mtalk.profile.syncNow",
+  mtalkProfileSignOut: "mtalk.profile.signOut",
+  mtalkProfileMintRemotePairing: "mtalk.profile.mintRemotePairing",
+} as const;
+
+export const MtalkTunnelRuntimePhase = Schema.Literals([
+  "disabled",
+  "starting",
+  "running",
+  "error",
+]);
+export type MtalkTunnelRuntimePhase = typeof MtalkTunnelRuntimePhase.Type;
+
+export const MtalkTunnelStatus = Schema.Struct({
+  configured: Schema.Boolean,
+  enabled: Schema.Boolean,
+  phase: MtalkTunnelRuntimePhase,
+  hostname: Schema.NullOr(Schema.String),
+  publicUrl: Schema.NullOr(Schema.String),
+  tunnelId: Schema.NullOr(Schema.String),
+  tunnelName: Schema.NullOr(Schema.String),
+  cloudflaredAvailable: Schema.Boolean,
+  cloudflaredVersion: Schema.NullOr(Schema.String),
+  readyConnections: Schema.NullOr(NonNegativeInt),
+  lastError: Schema.NullOr(Schema.String),
+});
+export type MtalkTunnelStatus = typeof MtalkTunnelStatus.Type;
+
+export const MtalkTunnelConfigureApiInput = Schema.Struct({
+  mode: Schema.Literal("cloudflare_api"),
+  apiToken: TrimmedNonEmptyString,
+  domain: TrimmedNonEmptyString,
+  slug: TrimmedNonEmptyString,
+});
+export type MtalkTunnelConfigureApiInput = typeof MtalkTunnelConfigureApiInput.Type;
+
+export const MtalkTunnelConfigureManualInput = Schema.Struct({
+  mode: Schema.Literal("manual_token"),
+  hostname: TrimmedNonEmptyString,
+  tunnelToken: TrimmedNonEmptyString,
+  tunnelId: Schema.optionalKey(TrimmedNonEmptyString),
+  tunnelName: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type MtalkTunnelConfigureManualInput = typeof MtalkTunnelConfigureManualInput.Type;
+
+export const MtalkTunnelConfigureInput = Schema.Union([
+  MtalkTunnelConfigureApiInput,
+  MtalkTunnelConfigureManualInput,
+]);
+export type MtalkTunnelConfigureInput = typeof MtalkTunnelConfigureInput.Type;
+
+export const MtalkEndpointKind = Schema.Literals(["cloudflare", "tailscale", "lan"]);
+export type MtalkEndpointKind = typeof MtalkEndpointKind.Type;
+
+export const MtalkPublishedEndpoint = Schema.Struct({
+  kind: MtalkEndpointKind,
+  url: TrimmedNonEmptyString,
+});
+export type MtalkPublishedEndpoint = typeof MtalkPublishedEndpoint.Type;
+
+export const MtalkPublishedEnvironment = Schema.Struct({
+  version: Schema.Literal(1),
+  environmentId: EnvironmentId,
+  label: TrimmedNonEmptyString,
+  platform: Schema.String,
+  endpoints: Schema.Array(MtalkPublishedEndpoint),
+  updatedAt: TrimmedNonEmptyString,
+});
+export type MtalkPublishedEnvironment = typeof MtalkPublishedEnvironment.Type;
+
+export const MtalkUserProfileDoc = Schema.Struct({
+  version: Schema.Literal(1),
+  ownerGithubId: NonNegativeInt,
+  ownerLogin: TrimmedNonEmptyString,
+  baseDomain: Schema.optionalKey(TrimmedNonEmptyString),
+  updatedAt: TrimmedNonEmptyString,
+});
+export type MtalkUserProfileDoc = typeof MtalkUserProfileDoc.Type;
+
+export const MtalkConfigRepoRef = Schema.Struct({
+  owner: TrimmedNonEmptyString,
+  repo: TrimmedNonEmptyString,
+  fullName: TrimmedNonEmptyString,
+  htmlUrl: TrimmedNonEmptyString,
+  isPrivate: Schema.Boolean,
+});
+export type MtalkConfigRepoRef = typeof MtalkConfigRepoRef.Type;
+
+export const MtalkProfileStatus = Schema.Struct({
+  signedIn: Schema.Boolean,
+  githubClientId: Schema.NullOr(Schema.String),
+  githubAppSlug: Schema.NullOr(Schema.String),
+  ownerGithubId: Schema.NullOr(NonNegativeInt),
+  ownerLogin: Schema.NullOr(Schema.String),
+  configRepo: Schema.NullOr(MtalkConfigRepoRef),
+  availableRepos: Schema.Array(MtalkConfigRepoRef),
+  requireDeviceApproval: Schema.Boolean,
+  lastSyncedAt: Schema.NullOr(Schema.String),
+  lastSyncError: Schema.NullOr(Schema.String),
+  localEnvironmentId: EnvironmentId,
+  environments: Schema.Array(MtalkPublishedEnvironment),
+});
+export type MtalkProfileStatus = typeof MtalkProfileStatus.Type;
+
+export const MtalkProfileStartDeviceAuthInput = Schema.Struct({
+  githubClientId: Schema.optionalKey(TrimmedNonEmptyString),
+  githubAppSlug: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type MtalkProfileStartDeviceAuthInput = typeof MtalkProfileStartDeviceAuthInput.Type;
+
+export const MtalkProfileStartDeviceAuthResult = Schema.Struct({
+  deviceCode: TrimmedNonEmptyString,
+  userCode: TrimmedNonEmptyString,
+  verificationUri: TrimmedNonEmptyString,
+  expiresIn: NonNegativeInt,
+  interval: NonNegativeInt,
+});
+export type MtalkProfileStartDeviceAuthResult = typeof MtalkProfileStartDeviceAuthResult.Type;
+
+export const MtalkProfilePollDeviceAuthInput = Schema.Struct({
+  deviceCode: TrimmedNonEmptyString,
+  githubClientId: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type MtalkProfilePollDeviceAuthInput = typeof MtalkProfilePollDeviceAuthInput.Type;
+
+export const MtalkProfilePollDeviceAuthResult = Schema.Struct({
+  status: Schema.Literals(["pending", "slow_down", "expired", "denied", "authorized"]),
+  interval: Schema.optionalKey(NonNegativeInt),
+  profile: Schema.optionalKey(MtalkProfileStatus),
+});
+export type MtalkProfilePollDeviceAuthResult = typeof MtalkProfilePollDeviceAuthResult.Type;
+
+export const MtalkProfileConfigureInput = Schema.Struct({
+  githubClientId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  githubAppSlug: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  configRepoFullName: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  requireDeviceApproval: Schema.optionalKey(Schema.Boolean),
+});
+export type MtalkProfileConfigureInput = typeof MtalkProfileConfigureInput.Type;
+
+export const MtalkProfileMintRemotePairingInput = Schema.Struct({
+  targetBaseUrl: TrimmedNonEmptyString,
+  expectedEnvironmentId: Schema.optionalKey(EnvironmentId),
+  clientLabel: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type MtalkProfileMintRemotePairingInput = typeof MtalkProfileMintRemotePairingInput.Type;
+
+export const MtalkFleetAuthExchangeRequest = Schema.Struct({
+  githubAccessToken: TrimmedNonEmptyString,
+  clientLabel: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type MtalkFleetAuthExchangeRequest = typeof MtalkFleetAuthExchangeRequest.Type;
+
+export const MtalkFleetAuthExchangeResponse = Schema.Struct({
+  environmentId: EnvironmentId,
+  label: TrimmedNonEmptyString,
+  pairingCode: TrimmedNonEmptyString,
+  expiresAt: TrimmedNonEmptyString,
+});
+export type MtalkFleetAuthExchangeResponse = typeof MtalkFleetAuthExchangeResponse.Type;
+
+export class MtalkRemoteError extends Schema.TaggedError<MtalkRemoteError>()("MtalkRemoteError", {
+  message: Schema.String,
+}) {}

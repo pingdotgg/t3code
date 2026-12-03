@@ -1,6 +1,7 @@
 import {
   AgentToolsListError,
   FleetError,
+  MtalkRemoteError,
   GitCommandError,
   OrchestrationDispatchCommandError,
 } from "@t3tools/contracts";
@@ -19,6 +20,8 @@ import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
 import * as FleetService from "./mtalk/fleet/FleetService.ts";
+import * as CloudflareTunnelService from "./mtalk/remote/CloudflareTunnelService.ts";
+import * as FleetProfileService from "./mtalk/remote/FleetProfileService.ts";
 
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -1633,6 +1636,36 @@ export const layerWsRpc = (
             Effect.fail(new FleetError({ message: "mTalk fleet service is unavailable." })),
           onSome: fn,
         });
+      const tunnelServiceOption = yield* Effect.serviceOption(
+        CloudflareTunnelService.CloudflareTunnelService,
+      );
+      const withTunnel = <A>(
+        fn: (
+          tunnel: CloudflareTunnelService.CloudflareTunnelServiceShape,
+        ) => Effect.Effect<A, MtalkRemoteError>,
+      ): Effect.Effect<A, MtalkRemoteError> =>
+        Option.match(tunnelServiceOption, {
+          onNone: () =>
+            Effect.fail(
+              new MtalkRemoteError({ message: "mTalk Cloudflare tunnel service is unavailable." }),
+            ),
+          onSome: fn,
+        });
+      const profileServiceOption = yield* Effect.serviceOption(
+        FleetProfileService.FleetProfileService,
+      );
+      const withProfile = <A>(
+        fn: (
+          profile: FleetProfileService.FleetProfileServiceShape,
+        ) => Effect.Effect<A, MtalkRemoteError>,
+      ): Effect.Effect<A, MtalkRemoteError> =>
+        Option.match(profileServiceOption, {
+          onNone: () =>
+            Effect.fail(
+              new MtalkRemoteError({ message: "mTalk fleet profile service is unavailable." }),
+            ),
+          onSome: fn,
+        });
       const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
       const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
       const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
@@ -2936,6 +2969,34 @@ export const layerWsRpc = (
         [WS_METHODS.mtalkFleetImportReposJson]: (input) =>
           withFleet((fleet) => fleet.importReposJson(input)),
         [WS_METHODS.mtalkFleetEnsureRepo]: (input) => withFleet((fleet) => fleet.ensureRepo(input)),
+        [WS_METHODS.mtalkTunnelStatus]: () => withTunnel((tunnel) => tunnel.status()),
+        [WS_METHODS.mtalkTunnelConfigure]: (input) =>
+          withTunnel((tunnel) => tunnel.configure(input)).pipe(
+            Effect.tap(() =>
+              Option.isSome(profileServiceOption)
+                ? profileServiceOption.value.syncNow().pipe(Effect.ignore)
+                : Effect.void,
+            ),
+          ),
+        [WS_METHODS.mtalkTunnelDisconnect]: () =>
+          withTunnel((tunnel) => tunnel.disconnect()).pipe(
+            Effect.tap(() =>
+              Option.isSome(profileServiceOption)
+                ? profileServiceOption.value.syncNow().pipe(Effect.ignore)
+                : Effect.void,
+            ),
+          ),
+        [WS_METHODS.mtalkProfileStatus]: () => withProfile((profile) => profile.status()),
+        [WS_METHODS.mtalkProfileStartDeviceAuth]: (input) =>
+          withProfile((profile) => profile.startDeviceAuth(input)),
+        [WS_METHODS.mtalkProfilePollDeviceAuth]: (input) =>
+          withProfile((profile) => profile.pollDeviceAuth(input)),
+        [WS_METHODS.mtalkProfileConfigure]: (input) =>
+          withProfile((profile) => profile.configure(input)),
+        [WS_METHODS.mtalkProfileSyncNow]: () => withProfile((profile) => profile.syncNow()),
+        [WS_METHODS.mtalkProfileSignOut]: () => withProfile((profile) => profile.signOut()),
+        [WS_METHODS.mtalkProfileMintRemotePairing]: (input) =>
+          withProfile((profile) => profile.mintRemotePairing(input)),
         [WS_METHODS.toolsList]: Effect.fnUntraced(function* (input) {
           const thread =
             input.threadId === undefined

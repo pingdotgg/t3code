@@ -1,6 +1,6 @@
 # Remote Environments
 
-> **Status:** Decided — architecture locked in; ready for phased implementation.
+> **Status:** Implemented — Phases 1–4 shipped across Server, CLI, Web/Desktop, Mobile, and SSH.
 
 ## 1. Problem & Goal
 
@@ -135,25 +135,24 @@ All new mTalk code lives in fork-only directories (`apps/server/src/mtalk/`, `pa
 
 ### Phase 1 — Personal Cloudflare Tunnel Runtime & CLI Setup
 
-- [ ] Add `apps/server/src/mtalk/tunnel/` wrapping `ManagedEndpointRuntime` / `cloudflared` using local `~/.mtalk/` tunnel config (`hostname`, `tunnelToken` stored in local secrets).
-- [ ] Add `mtalk tunnel setup` / `status` / `stop` CLI commands (supporting both Cloudflare API auto-provisioning for `mtalk-<slug>.<yourdomain>` and pasting a manual tunnel token).
-- [ ] Expose tunnel status & setup controls in Desktop `Settings → Sharing & access` (and register the tunnel URL in `DirectEndpoints` / advertised endpoints).
+- [x] Added `apps/server/src/mtalk/remote/CloudflareTunnelService.ts` wrapping `ManagedEndpointRuntime` / `cloudflared` using local `~/.mtalk/` tunnel config (`mtalk-tunnel.json`) and `ServerSecretStore` (`mtalk-cloudflare-tunnel-token`).
+- [x] Added `mtalk tunnel setup` / `status` / `remove` CLI commands in `apps/server/src/mtalk/remote/cli.ts` (supporting both Cloudflare API auto-provisioning for free-SSL single-level `mtalk-<slug>.<yourdomain>` and manual tunnel tokens).
+- [x] Exposed Cloudflare Tunnel status & setup controls in Desktop/Web `Settings → Environments` (`apps/web/src/mtalk/RemoteFleetPanel.tsx`).
 
 ### Phase 2 — Local-First User Profile & Private GitHub Config Repo Sync
 
-- [ ] Add `packages/contracts/src/mtalk/profile.ts` for `profile.json`, `environments/<envId>.json`, and sync RPC contracts.
-- [ ] Implement GitHub App Device Flow auth helper (with silent `ghr_` refresh + `/user/installations` config repo auto-discovery) and GitHub Contents API sync client in `packages/client-runtime/src/mtalk/` and `apps/server/src/mtalk/`.
-- [ ] Implement `FleetProfileSync` on the server: publishes this machine's `environments/<envId>.json` (`cloudflare`, `tailscale`, `lan`) on startup / endpoint change and periodically pulls the config repo into local cache (`~/.mtalk/userdata/profile-cache/`).
-- [ ] Implement `POST /api/mtalk/fleet-auth/exchange` on the server: verifies GitHub token against `api.github.com/user` (`id === ownerGithubId`), enforces optional device approval, and mints a standard DPoP session.
+- [x] Added `packages/contracts/src/mtalk/remote.ts` for `profile.json`, `environments/<envId>.json`, tunnel/profile WS RPCs, and `/api/mtalk/fleet-auth/exchange`.
+- [x] Implemented pure GitHub App Device Flow + silent `ghr_` token refresh + `/user/installations` auto-discovery + Contents API sync in `packages/shared/src/mtalk/githubApp.ts`.
+- [x] Implemented `apps/server/src/mtalk/remote/FleetProfileService.ts` and `mtalk profile login` / `status` / `logout` CLI commands: publishes `environments/<envId>.json` (`cloudflare`, `tailscale`, `lan`) and syncs periodically into `~/.mtalk/userdata/mtalk-profile.json`.
+- [x] Implemented `POST /api/mtalk/fleet-auth/exchange` in `apps/server/src/mtalk/remote/FleetAuthHttp.ts`: verifies GitHub token against `api.github.com/user` (`id === ownerGithubId`) and mints a short-lived one-time pairing credential exchanged for a standard DPoP session.
 
 ### Phase 3 — Client Auto-Discovery UI (Desktop, Web, Mobile)
 
-- [ ] Add **"Sign in with GitHub"** + synced **Fleet Environments** discovery section in Desktop/Web (`Settings → Environments` / `AddEnvironmentDialog`) and Mobile (`ConnectionsNewRouteScreen`).
-- [ ] Auto-register all routes (`lan`, `tailscale`, `cloudflare`) per discovered machine into the existing multi-route connection catalog.
-- [ ] Option to auto-establish bidirectional **Peer Links** between discovered Macs so Fleet FTS5 search + Repo Catalog stay connected automatically.
+- [x] Added `packages/client-runtime/src/mtalk/remote.ts` RPC atoms and `sortPublishedEndpoints` (`lan` → `tailscale` → `cloudflare`).
+- [x] Added **GitHub Fleet Profile** sign-in & synced machine connect UI in Desktop/Web (`apps/web/src/mtalk/RemoteFleetPanel.tsx`) and Mobile (`apps/mobile/src/mtalk/GitHubFleetSection.tsx` inside `ConnectionsNewRouteScreen.tsx`), registering all published routes into the multi-route catalog.
 
 ### Phase 4 — SSH Isolation Fix & Polish
 
-- [ ] Fix `packages/ssh/src/tunnel.ts` (`4773`, `~/.mtalk`, prefer installed `mtalk` binary).
-- [ ] Remove leftover T3 Connect fallback prompts and `t3 auth pairing create` hints in `AddEnvironmentDialog.tsx` and `apps/server/src/cli/pair.ts`.
-- [ ] Verify `vp run check:mtalk` passes and test end-to-end across Desktop + iPhone (on LAN and off-VPN cellular).
+- [x] Fixed `packages/ssh/src/tunnel.ts` (`DEFAULT_REMOTE_PORT = 4773`, `~/.mtalk` state/runtime paths, prefers installed `mtalk` binary on `PATH` or `~/.local/bin/mtalk`, updated `markwai/mTalk` URL) and aligned SSH test fixtures.
+- [x] Cleaned up leftover `t3 auth pairing create` / T3 Connect hints in `AddEnvironmentDialog.tsx`, `ConnectionsNewRouteScreen.tsx`, and `apps/server/src/cli/pair.ts`.
+- [x] Added unit tests in `apps/server/src/mtalk/remote/Remote.test.ts` and verified lint, typecheck across all 7 touched packages, and `vp run check:mtalk`.

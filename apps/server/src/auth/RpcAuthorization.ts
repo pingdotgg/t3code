@@ -110,6 +110,9 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.mtalkFleetSearch]: AuthOrchestrationReadScope,
   [WS_METHODS.mtalkFleetStatus]: AuthOrchestrationReadScope,
   [WS_METHODS.mtalkFleetListRepos]: AuthOrchestrationReadScope,
+  // mTalk Remote Environments (Cloudflare Tunnel + GitHub Config Repo status reads).
+  [WS_METHODS.mtalkTunnelStatus]: AuthOrchestrationReadScope,
+  [WS_METHODS.mtalkProfileStatus]: AuthOrchestrationReadScope,
   // Moving a thread drives the linked environment through this one's link.
   [WS_METHODS.threadHandoffOptions]: AuthOrchestrationReadScope,
   [WS_METHODS.threadHandoffStart]: AuthOrchestrationOperateScope,
