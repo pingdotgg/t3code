@@ -222,6 +222,17 @@ describe("HtmlRender", () => {
         const mathWithSvg = `<math><${tag}>${svgForeignObject}</${tag}></math>`;
         expect(yield* htmlRender.prepare(mathWithSvg)).toContain(mathWithSvg);
       }
+      for (const tag of ["mglyph", "malignmark"]) {
+        const activeStyle = `<math><mtext><span>Label</span><br><${tag}><title><mrow style="--sample:1vh"></mrow></title></${tag}></mtext></math>`;
+        const error = yield* htmlRender.prepare(activeStyle).pipe(Effect.flip);
+        expect(error, tag).toBeInstanceOf(HtmlRender.HtmlRenderViewportHeightError);
+        const htmlWrapper = `<math><mtext><span><${tag}><textarea>${example}</textarea></${tag}></span></mtext></math>`;
+        expect(yield* htmlRender.prepare(htmlWrapper)).toContain(htmlWrapper);
+        for (const glyph of [`<${tag}/>`, `<${tag}></${tag}>`]) {
+          const literalText = `<math><mtext>${glyph}<textarea>${example}</textarea></mtext></math>`;
+          expect(yield* htmlRender.prepare(literalText)).toContain(literalText);
+        }
+      }
       const afterNestedSvg = `<svg><foreignObject><svg><desc></svg></foreignObject></svg><title>${example}</title>`;
       expect(yield* htmlRender.prepare(afterNestedSvg)).toContain(afterNestedSvg);
     }).pipe(Effect.provide(layerTest)),

@@ -132,6 +132,9 @@ const TAG_FONT_HTML_ATTRIBUTE =
   /\s(color|face|size)(?=[\t\n\f\r =/]|$)|=\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*)/gi;
 const FOREIGN_HTML_START_TAG =
   /^(?:b|big|blockquote|body|br|center|code|dd|div|dl|dt|em|embed|h[1-6]|head|hr|i|img|li|listing|menu|meta|nobr|ol|p|pre|ruby|s|small|span|strong|strike|sub|sup|table|tt|u|ul|var)$/;
+const MATH_TEXT_INTEGRATION_POINT = /^(?:mi|mo|mn|ms|mtext)$/;
+const HTML_NON_CONTAINER_TAG =
+  /^(?:area|base|basefont|bgsound|body|br|col|embed|frame|head|hr|html|img|input|keygen|link|meta|param|source|track|wbr)$/;
 // A script is not markup, so take any style block or attribute it spells out.
 const SCRIPT_STYLE =
   /<!--[\s\S]*?(?:-->|$)|<style(?=[\s/>])[^>]*(?:>|$)([\s\S]*?)(?:<\/style\s*>|$)|\sstyle\s*=\s*(?:"([^"]*)(?:"|$)|'([^']*)(?:'|$)|([^\s>]+))/gi;
@@ -181,7 +184,7 @@ const rejectViewportHeight = Effect.fn("rejectViewportHeight")(function* (html: 
   const pattern = new RegExp(HTML_CSS_SOURCE.source, HTML_CSS_SOURCE.flags);
   const foreignStack: Array<{
     readonly tag: string;
-    readonly namespace: "svg" | "math";
+    readonly namespace: "svg" | "math" | "html";
     readonly integrationPoint: boolean;
     readonly previousIndex: number | undefined;
   }> = [];
@@ -192,13 +195,27 @@ const rejectViewportHeight = Effect.fn("rejectViewportHeight")(function* (html: 
     else foreignTagIndices.set(entry.tag, entry.previousIndex);
   };
   const exitForeignContent = () => {
-    while (foreignStack.at(-1)?.integrationPoint === false) popForeignTag();
+    for (let current = foreignStack.at(-1); current; current = foreignStack.at(-1)) {
+      if (current.namespace === "html" || current.integrationPoint) break;
+      popForeignTag();
+    }
   };
   for (let match = pattern.exec(html); match !== null; match = pattern.exec(html)) {
     const [, cdata, scriptTag, script, sheet, closeTag, tagName, tagAttributes, selfClosing] =
       match;
+    const tag = tagName?.toLowerCase();
     const parent = foreignStack.at(-1);
-    const foreignNamespace = parent?.integrationPoint === false ? parent.namespace : undefined;
+    const isMathTextException = tag === "mglyph" || tag === "malignmark";
+    const mathTextParent =
+      parent?.namespace === "math" &&
+      parent.integrationPoint &&
+      MATH_TEXT_INTEGRATION_POINT.test(parent.tag);
+    const foreignNamespace =
+      parent &&
+      parent.namespace !== "html" &&
+      (!parent.integrationPoint || (isMathTextException && mathTextParent))
+        ? parent.namespace
+        : undefined;
     if (cdata !== undefined) {
       const foreignCdata = cdata === "CDATA" && foreignNamespace !== undefined;
       const end = foreignCdata ? "]]>" : ">";
@@ -222,8 +239,7 @@ const rejectViewportHeight = Effect.fn("rejectViewportHeight")(function* (html: 
           ? findViewportHeight(tagAttributes, TAG_STYLE)
           : findInCss(sheet ?? "");
     if (found !== undefined) return yield* new HtmlRenderViewportHeightError({ found });
-    if (tagName === undefined) continue;
-    const tag = tagName.toLowerCase();
+    if (tag === undefined) continue;
     if (
       foreignNamespace !== undefined &&
       (FOREIGN_HTML_START_TAG.test(tag) ||
@@ -247,19 +263,27 @@ const rejectViewportHeight = Effect.fn("rejectViewportHeight")(function* (html: 
     }
     const opensForeign = tag === "svg" || tag === "math";
     const opensMathAnnotation = foreignNamespace === "math" && tag === "annotation-xml";
+    const opensMathTextException = foreignNamespace === "math" && isMathTextException;
+    const opensHtmlWrapper =
+      foreignNamespace === undefined &&
+      !opensForeign &&
+      (mathTextParent || parent?.namespace === "html") &&
+      !HTML_NON_CONTAINER_TAG.test(tag);
     const opensIntegrationPoint =
       (foreignNamespace === "svg" &&
         (tag === "title" || tag === "desc" || tag === "foreignobject")) ||
-      (foreignNamespace === "math" && /^(?:mi|mo|mn|ms|mtext)$/.test(tag)) ||
+      (foreignNamespace === "math" && MATH_TEXT_INTEGRATION_POINT.test(tag)) ||
       (opensMathAnnotation && mathAnnotationIntegratesHtml(tagAttributes ?? ""));
-    const namespace =
-      tag === "svg" && parent?.tag === "annotation-xml"
+    const namespace = opensHtmlWrapper
+      ? "html"
+      : tag === "svg" && parent?.tag === "annotation-xml"
         ? "svg"
         : (foreignNamespace ?? (opensForeign ? tag : undefined));
     if (
-      !selfClosing &&
       namespace !== undefined &&
-      (opensForeign || opensIntegrationPoint || opensMathAnnotation)
+      (opensHtmlWrapper ||
+        (!selfClosing &&
+          (opensForeign || opensIntegrationPoint || opensMathAnnotation || opensMathTextException)))
     ) {
       const previousIndex = foreignTagIndices.get(tag);
       foreignTagIndices.set(tag, foreignStack.length);
