@@ -9,11 +9,12 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
-import * as SubscriptionRef from "effect/SubscriptionRef";
+import { Atom, AtomRegistry } from "effect/reactivity";
+import { UiAtom } from "effect/ui";
 
 // apps/web/src/cloud/relayClientInstallDialog.ts: linking asks the user before the host downloads
-// the relay client, then shows its progress. The dialog reads `state`; linking calls `confirm`.
+// the relay client, then shows its progress. The dialog reads `InstallState`; linking calls
+// `confirm`, and the dialog answers through `respond`.
 
 export const RelayClientInstallView = Schema.Union([
   Schema.Struct({ status: Schema.Literal("idle") }),
@@ -25,6 +26,14 @@ export const RelayClientInstallView = Schema.Union([
   }),
 ]);
 export type RelayClientInstallView = typeof RelayClientInstallView.Type;
+
+const IDLE: RelayClientInstallView = { status: "idle" };
+
+/** The install's state: linking (outside the tree) writes it, the dialog reads it. */
+export const InstallState = UiAtom.share(
+  Atom.make<RelayClientInstallView>(IDLE).pipe(Atom.keepAlive),
+  { name: "RelayClientInstall", schema: RelayClientInstallView },
+);
 
 export class RelayClientInstallBusyError extends Schema.TaggedError<RelayClientInstallBusyError>()(
   "RelayClientInstallBusyError",
@@ -38,7 +47,6 @@ export class RelayClientInstallBusyError extends Schema.TaggedError<RelayClientI
 export class RelayClientInstall extends Context.Service<
   RelayClientInstall,
   {
-    readonly state: Stream.Stream<RelayClientInstallView>;
     /** Asks to install `version`; true once the user agrees. */
     readonly confirm: (version: string) => Effect.Effect<boolean, RelayClientInstallBusyError>;
     readonly respond: (confirmed: boolean) => Effect.Effect<void>;
@@ -47,10 +55,11 @@ export class RelayClientInstall extends Context.Service<
   }
 >()("@t3tools/web-effect/services/RelayClientInstall") {}
 
-const IDLE: RelayClientInstallView = { status: "idle" };
-
 const make = Effect.gen(function* () {
-  const state = yield* SubscriptionRef.make<RelayClientInstallView>(IDLE);
+  const registry = yield* AtomRegistry.AtomRegistry;
+  const get = Effect.sync(() => registry.get(InstallState.atom));
+  const set = (view: RelayClientInstallView) =>
+    Effect.sync(() => registry.set(InstallState.atom, view));
   const pending = yield* Ref.make(Option.none<Deferred.Deferred<boolean>>());
 
   const settle = (confirmed: boolean) =>
@@ -64,7 +73,7 @@ const make = Effect.gen(function* () {
     );
 
   const confirm = Effect.fn("RelayClientInstall.confirm")(function* (version: string) {
-    const current = yield* SubscriptionRef.get(state);
+    const current = yield* get;
     if (current.status !== "idle") {
       return yield* new RelayClientInstallBusyError({
         requestedVersion: version,
@@ -73,15 +82,14 @@ const make = Effect.gen(function* () {
     }
     const deferred = yield* Deferred.make<boolean>();
     yield* Ref.set(pending, Option.some(deferred));
-    yield* SubscriptionRef.set(state, { status: "confirming", version });
+    yield* set({ status: "confirming", version });
     return yield* Deferred.await(deferred);
   });
 
   const respond = Effect.fn("RelayClientInstall.respond")(function* (confirmed: boolean) {
-    const current = yield* SubscriptionRef.get(state);
+    const current = yield* get;
     if (current.status !== "confirming") return;
-    yield* SubscriptionRef.set(
-      state,
+    yield* set(
       confirmed ? { status: "installing", version: current.version, stage: "checking" } : IDLE,
     );
     yield* settle(confirmed);
@@ -91,18 +99,17 @@ const make = Effect.gen(function* () {
     event: RelayClientInstallProgressEvent,
   ) {
     if (event.type !== "progress") return;
-    yield* SubscriptionRef.update(state, (current) =>
-      current.status === "installing" ? { ...current, stage: event.stage } : current,
-    );
+    const current = yield* get;
+    if (current.status === "installing") yield* set({ ...current, stage: event.stage });
   });
 
   return RelayClientInstall.of({
-    state: SubscriptionRef.changes(state),
     confirm,
     respond,
     progress,
-    finish: settle(false).pipe(Effect.andThen(SubscriptionRef.set(state, IDLE))),
+    finish: settle(false).pipe(Effect.andThen(set(IDLE))),
   });
 });
 
+/** Writes `InstallState` in the app's registry, which the dialog reads. */
 export const layer = Layer.effect(RelayClientInstall, make);

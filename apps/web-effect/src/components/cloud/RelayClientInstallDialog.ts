@@ -1,9 +1,8 @@
-import { Command, Component, Subscription, UiSchema } from "effect/ui";
+import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import type { RelayClientInstallProgressStage } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 import { Download } from "lucide";
 
@@ -40,7 +39,6 @@ class RespondToRelayClientInstall extends Command.Service<RespondToRelayClientIn
 }
 
 const RelayClientInstallDialogMessage = UiSchema.TaggedEnum({
-  ReceivedInstallState: { view: RelayClientInstall.RelayClientInstallView },
   PressedCancelInstall: {},
   PressedConfirmInstall: {},
 });
@@ -49,35 +47,22 @@ const RelayClientInstallDialogMessage = UiSchema.TaggedEnum({
 export const RelayClientInstallDialog = Html.component({
   name: "RelayClientInstallDialog",
   props: Schema.Struct({}),
-  model: Schema.Struct({ view: RelayClientInstall.RelayClientInstallView }),
+  model: Schema.Null,
   message: RelayClientInstallDialogMessage,
-  reads: { i18n: I18n },
+  reads: { i18n: I18n, install: RelayClientInstall.InstallState },
 })
   .make({
-    init: () => ({ view: { status: "idle" as const } }),
-    subscriptions: () => [
-      Subscription.make(
-        "relay-client-install",
-        Stream.unwrap(
-          Effect.map(Effect.service(RelayClientInstall.RelayClientInstall), (install) =>
-            install.state.pipe(
-              Stream.map((view) => RelayClientInstallDialogMessage.ReceivedInstallState({ view })),
-            ),
-          ),
-        ),
-      ),
-    ],
+    init: () => null,
     update: {
-      ReceivedInstallState: ($, { view }) => $.evolve({ view }),
       PressedCancelInstall: ($) =>
-        $.model.view.status === "confirming"
+        $.reads.install.status === "confirming"
           ? $.run(RespondToRelayClientInstall.make({ confirmed: false }))
           : $.model,
       PressedConfirmInstall: ($) => $.run(RespondToRelayClientInstall.make({ confirmed: true })),
     },
-    view: (h, model) => {
+    view: (h) => {
       const m = messagesFor(h.reads.i18n.locale);
-      const view = model.view;
+      const view = h.reads.install;
       if (view.status === "idle") return h.div.class("hidden");
       const installing = view.status === "installing";
       const activeIndex = installing

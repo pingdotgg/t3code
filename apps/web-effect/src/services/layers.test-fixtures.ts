@@ -82,11 +82,11 @@ export const makeMemory = (
     SnapShots.layerUnavailable,
     UpdateTracks.layerUnavailable,
     UpdateEverything.layerFor(UpdateFleet.layerEmpty, DesktopHost.layerUnavailable),
-    RelayClientInstall.layer,
     T3RpcFixtures.layerUnavailable,
-    // App provides its own; tests that mount a part of it get one here.
-    AtomRegistry.layer,
   ).pipe(
+    Layer.provideMerge(RelayClientInstall.layer),
+    // The app's one registry: services and components share it.
+    Layer.provideMerge(AtomRegistry.layer),
     Layer.provideMerge(
       EnvironmentServicesFixtures.makeMemory(seeds, sidebarApi).pipe(
         Layer.provideMerge(EnvironmentsFixtures.makeMemory(environments)),

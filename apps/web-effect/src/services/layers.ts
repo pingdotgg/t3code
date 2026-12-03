@@ -1,4 +1,5 @@
 import * as Layer from "effect/Layer";
+import { AtomRegistry } from "effect/reactivity";
 
 import * as ThreadApi from "./ThreadApi.ts";
 import * as ComposerApi from "./ComposerApi.ts";
@@ -70,4 +71,7 @@ export const layer = Layer.mergeAll(
   Layer.provideMerge(EnvironmentServices.layer),
   Layer.provideMerge(Environments.layer),
   Layer.provideMerge(CloudAuth.layer),
+  // One registry for the app and its services, so a shared Atom a service writes is the one
+  // components read.
+  Layer.provideMerge(AtomRegistry.layer),
 );
