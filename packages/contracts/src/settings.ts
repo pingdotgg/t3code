@@ -635,6 +635,8 @@ export const ClientSettingsSchema = Schema.Struct({
   // Opt-in TeX typesetting in rendered Markdown. Off keeps math parsing and
   // KaTeX out of the render path entirely.
   mathRenderingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Slugs of workspace MCP apps the Plana sidebar leaves out. */
+  planaHiddenApps: Schema.Array(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
 });
 export type ClientSettings = typeof ClientSettingsSchema.Type;
 
@@ -1430,6 +1432,12 @@ export const CloudSpeechCredentials = Schema.Struct({
   openrouter: CloudSpeechCredential,
 });
 
+/** The workspace MCP server whose SEP-1865 apps Plana lists. An empty `url` turns the apps off. */
+export const WorkspaceMcpSettings = Schema.Struct({
+  url: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  token: SettingsSecretValue.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+});
+
 export const ServerSettings = Schema.Struct({
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
@@ -1685,6 +1693,9 @@ export const ServerSettings = Schema.Struct({
   mcpServers: McpServers.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** Skill names hidden from every agent on this environment. */
   disabledSkills: DisabledSkills.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  workspaceMcp: WorkspaceMcpSettings.pipe(
+    Schema.withDecodingDefault(Effect.succeed({ url: "", token: "" })),
+  ),
 });
 export type ServerSettings = typeof ServerSettings.Type;
 
@@ -2259,5 +2270,6 @@ export const ClientSettingsPatch = Schema.Struct({
   snapShotAnimations: Schema.optionalKey(Schema.Boolean),
   wordWrap: Schema.optionalKey(Schema.Boolean),
   mathRenderingEnabled: Schema.optionalKey(Schema.Boolean),
+  planaHiddenApps: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export type ClientSettingsPatch = typeof ClientSettingsPatch.Type;
