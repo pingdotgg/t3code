@@ -142,7 +142,9 @@ function foldSearchField(source: string): SearchField {
   let previous = "";
   let index = 0;
   for (const [position, character] of characters.entries()) {
-    const next = characters[position + 1] ?? "";
+    let nextPosition = position + 1;
+    while (COMBINING_ACCENT.test(characters[nextPosition] ?? "")) nextPosition++;
+    const next = characters[nextPosition] ?? "";
     if (isWordStart(beforePrevious, previous, character, next)) {
       wordStarts[index] = 1;
     }
