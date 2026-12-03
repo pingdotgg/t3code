@@ -8,6 +8,7 @@ export const pl: Messages = {
     socialImageAlt:
       "T3 Code: open source'owa płaszczyzna sterowania dla agentów kodujących, z Claude Code, Codex, OpenCode, Grok Build i Antigravity.",
     homeLabel: "Strona główna T3 Code",
+    docs: "Dokumentacja",
     download: "Pobierz",
     starsLabel: "Oznacz T3 Code gwiazdką na GitHubie, {stars} gwiazdek",
     githubStars: "{stars} gwiazdek na GitHubie",

@@ -25,6 +25,7 @@ import {
   toComposerContextId,
   toKindScopedComposerContextId,
 } from "./composerContextReferences.ts";
+import { hostedThreadLink } from "./threadLinks.ts";
 
 const ctx = (value: string) => value as ComposerContextId;
 
@@ -715,6 +716,38 @@ describe("threadLinkContextReferences", () => {
       threadLinkContextReferences("https://app.t3.codes/threads/env-9/t9", [], () => undefined)
         .records,
     ).toEqual([threadContextRecord(thread("env-9", "t9"), "Thread")]);
+  });
+
+  it("keeps each pasted link pointed at its own machine when both imported threads share an ID", () => {
+    const first = thread("env-1", "import:codex:session-1");
+    const second = thread("env-2", first.threadId);
+    const pasted = threadLinkContextReferences(
+      [hostedThreadLink(first), hostedThreadLink(second)].join("\n"),
+      [],
+      ({ environmentId }) => (environmentId === first.environmentId ? "First copy" : "Second copy"),
+    );
+    const [firstChip, secondChip] = collectComposerContextReferences(pasted.text);
+    expect(
+      pasted.records.find((record) => record.contextId === firstChip?.contextId)?.environmentId,
+    ).toBe(first.environmentId);
+    expect(
+      pasted.records.find((record) => record.contextId === secondChip?.contextId)?.environmentId,
+    ).toBe(second.environmentId);
+  });
+
+  it("keeps a chip whose own id is another pasted thread's fallback id", () => {
+    const paste = (refs: ReadonlyArray<ReturnType<typeof thread>>) => {
+      const links = refs.map((ref) => hostedThreadLink(ref)).join("\n");
+      const { text, records } = threadLinkContextReferences(links, [], () => "Title");
+      return collectComposerContextReferences(text).map(({ contextId }) => {
+        const record = records.find((record) => record.contextId === contextId)!;
+        return { contextId, ref: thread(record.environmentId, record.threadId) };
+      });
+    };
+    const [first, second] = [thread("env-1", "s"), thread("env-2", "s")];
+    const occupant = thread("env-3", paste([first, second])[1]!.contextId.slice("thread_".length));
+    const refs = [occupant, first, second, second];
+    expect(paste(refs).map(({ ref }) => ref)).toEqual(refs);
   });
 
   it.each(["\r", "\r\n", "\n"])("keeps fenced examples literal with %j line endings", (eol) => {

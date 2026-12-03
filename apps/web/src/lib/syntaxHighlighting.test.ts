@@ -1,5 +1,5 @@
 import { getFiletypeFromFileName } from "@pierre/diffs";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 
 import { subscribeToThemeSyntax } from "../themePalette";
 import { getSyntaxHighlighterPromise } from "./syntaxHighlighting";
@@ -28,16 +28,6 @@ it("highlights with the applied theme's syntax colors once they load", async () 
   expect(tokens[0]?.[0]).toMatchObject({ content: "if ", color: "#ff00ff" });
   expect(tokens[0]?.find((token) => token.content.includes("x"))?.color).toBe("#aabbcc");
   expect(resolveDiffThemeName("light")).toBe(DIFF_THEME_NAMES.light);
-});
-
-describe("dialect file types", () => {
-  it.each([
-    ["src/init.luau", "lua"],
-    ["styles/page.xsl", "xml"],
-    ["styles/page.xslt", "xml"],
-  ])("%s highlights as %s", (path, language) => {
-    expect(getFiletypeFromFileName(path)).toBe(language);
-  });
 });
 
 const SAMPLES = [

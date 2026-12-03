@@ -244,9 +244,26 @@ describe("tool text output formatting", () => {
   });
 
   it.each([
+    '{"port":80,"port":443}',
+    '{"server":{"port":80,"p\\u006frt":443}}',
+    '{"id":1}\n{"id":2,"id":3}',
+  ])("keeps %j as returned when an object repeats a key", (text) => {
+    expect(turnItemOutputText(toolItem({ content: [{ type: "text", text }] }))).toBe(text);
+  });
+
+  it.each(['{"total":2,"1":"a","0":"b"}', '{"10":1,"9":2}'])(
+    "keeps %j as returned when stringifying would reorder its keys",
+    (text) => {
+      expect(turnItemOutputText(toolItem({ content: [{ type: "text", text }] }))).toBe(text);
+    },
+  );
+
+  it.each([
     '{"id":42,"note":"12345678901234567890"}',
+    '[{"port":80},{"port":443,"note":"port"}]',
     '{"price":1.50,"rate":25e-1}',
     '{"ratio":0.00e-400}',
+    '{"2":1,"10":2,"a":3}',
   ])("still pretty-prints %j", (text) => {
     expect(turnItemOutputText(toolItem({ content: [{ type: "text", text }] }))).toBe(
       JSON.stringify(JSON.parse(text), null, 2),
