@@ -717,6 +717,7 @@ const PREFLIGHT_PRIMARY_STATES = [
   "disabled",
   "disabled, thread default model cannot generate text",
   "disabled, fallback disabled for project",
+  "unregistered",
 ] as const;
 
 it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (primaryState) =>
@@ -826,13 +827,18 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         }),
       };
     });
+    // An instance whose driver failed to build is left out of the registry.
+    const registered =
+      primaryState === "unregistered"
+        ? instances.filter((instance) => instance.instanceId !== primary)
+        : instances;
     const service = yield* TextGeneration.make.pipe(
       Effect.provide(
         Layer.mergeAll(
           Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
-            listInstances: Effect.succeed(instances),
+            listInstances: Effect.succeed(registered),
             getInstance: (id) =>
-              Effect.succeed(instances.find((instance) => instance.instanceId === id)),
+              Effect.succeed(registered.find((instance) => instance.instanceId === id)),
           }),
           ServerSettings.layerTest({
             providerInstances: {
