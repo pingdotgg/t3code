@@ -16,7 +16,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { msg } from "gt-i18n";
+import { msg, type M } from "gt-i18n";
 import { Trash2, X } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
@@ -49,7 +49,21 @@ import { closedTooltip, IconButton, OpenTooltip, type Tips, WithTooltip } from "
 import { AttachmentTarget } from "../panel/panelRequest.ts";
 import { DeliverCitation } from "../preview/PreviewComposerInbox.ts";
 import { CiteSelectionToolbar, HighlightFindMatches } from "../thread/mounts.ts";
-import { FindBar, findInRows, localFindBarState, stepFindIndex } from "../thread/threadFind.ts";
+import {
+  closedFind,
+  failedFindPatch,
+  FindBar,
+  findAnnouncementPatch,
+  findBarState,
+  FindSearchArgs,
+  landedFindPatch,
+  receivedFindPlan,
+  searchFindPlan,
+  ServerFind,
+  stepFindPlan,
+  threadFindResults,
+} from "../thread/threadFind.ts";
+import { ServerFindMatch } from "../thread/messages.ts";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { QueuedMessages } from "../thread/queuedMessages.ts";
 import type { ThreadSnapshot } from "../../domain/thread/timeline.ts";
@@ -105,14 +119,18 @@ const SideChatPaneModel = Schema.Struct({
   /** The environment's thread list has named this side chat, so leaving it means a delete. */
   listed: Schema.Boolean,
   /**
-   * apps/web SideThreadPane's own find, over the side chat's loaded turns: the query, the
-   * selected match, a count bumped by each search or step, and what the bar last announced.
+   * apps/web SideThreadPane's own find, as the thread's (threadFind.ts FindModel): the loaded
+   * turns at once, and the server for history not loaded.
    */
   findOpen: Schema.Boolean,
   findQuery: Schema.String,
   findIndex: Schema.Number,
   findNavigation: Schema.Number,
   findAnnouncement: Schema.String,
+  findServer: ServerFind,
+  findRevealEntryId: Schema.NullOr(Schema.String),
+  /** The first timeline item on screen, where a new find search starts. */
+  firstVisibleRowId: Schema.NullOr(Schema.String),
 });
 
 export const SideChatPaneMessage = UiSchema.TaggedEnum({
@@ -160,8 +178,17 @@ export const SideChatPaneMessage = UiSchema.TaggedEnum({
   UpdatedFindQuery: { value: Schema.String },
   PressedFindNext: {},
   PressedFindPrevious: {},
+  PressedRetryFind: {},
+  ReceivedFindResult: {
+    query: Schema.String,
+    total: Schema.Number,
+    match: Schema.NullOr(ServerFindMatch),
+    complete: Schema.Boolean,
+  },
+  FailedFindSearch: { query: Schema.String },
   /** Escape in the side chat or the bar's close button. */
   ClosedFind: {},
+  ScrolledTimeline: { firstRowId: Schema.NullOr(Schema.String) },
 });
 type SideChatPaneMessage = typeof SideChatPaneMessage.Type;
 
@@ -241,14 +268,44 @@ class Configure extends Command.Service<Configure>()("t3/sideChat/Configure", {
   );
 }
 
-class LoadEarlier extends Command.Service<LoadEarlier>()("t3/sideChat/LoadEarlier", {
-  args: { threadId: ThreadId },
+export class LoadEarlier extends Command.Service<LoadEarlier>()("t3/sideChat/LoadEarlier", {
+  args: {
+    threadId: ThreadId,
+    /** Loads the turns around this message or item, for a find match, instead of the next page. */
+    throughEntryId: Schema.optional(Schema.String),
+  },
   success: Schema.Union([SideChatPaneMessage, Component.Noop]),
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* ThreadApi.ThreadApi;
-      return ({ threadId }) => noopOrFailed(api.loadEarlier(threadId));
+      return ({ threadId, throughEntryId }) =>
+        noopOrFailed(
+          api.loadEarlier(threadId, throughEntryId === undefined ? undefined : { throughEntryId }),
+        );
+    }),
+  );
+}
+
+/** ThreadView's SearchThreadFind, for the side chat's own thread. */
+export class SearchSideChatFind extends Command.Service<SearchSideChatFind>()(
+  "t3/sideChat/SearchFind",
+  {
+    args: FindSearchArgs,
+    success: SideChatPaneMessage,
+    stream: true,
+    // A new search or step replaces the one still counting.
+    mode: "switch",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ThreadApi.ThreadApi;
+      return (args) =>
+        threadFindResults(api, args).pipe(
+          Stream.map((result) => SideChatPaneMessage.ReceivedFindResult(result)),
+          Stream.orElseSucceed(() => SideChatPaneMessage.FailedFindSearch({ query: args.query })),
+        );
     }),
   );
 }
@@ -396,6 +453,9 @@ const SideChatPaneBase = Html.component({
     findIndex: 0,
     findNavigation: 0,
     findAnnouncement: "",
+    findServer: null,
+    findRevealEntryId: null,
+    firstVisibleRowId: null,
   }),
   update: {
     EnteredFileDrop: ($) => ($.model.fileDragActive ? $.model : $.evolve({ fileDragActive: true })),
@@ -412,18 +472,9 @@ const SideChatPaneBase = Html.component({
     ReceivedSnapshot: ($) => {
       const snapshot = snapshotOf($.queries.thread);
       if (snapshot === null) return $.model;
-      const tab: TabReport = {
-        title: snapshot.detail.title,
-        state: tabState(snapshot),
-        used: hasMessages(snapshot),
-      };
-      const previous = $.model.reportedTab;
-      return previous !== null &&
-        previous.title === tab.title &&
-        previous.state === tab.state &&
-        previous.used === tab.used
-        ? $.model
-        : $.evolve({ reportedTab: tab }).emit(SideChatPaneEvents.ChangedTab(tab));
+      // The server's find match lands with its loaded turns; reveal it then.
+      const landed = landedFindPatch($.model, snapshot);
+      return reportTab(landed === null ? $ : $.evolve(landed), snapshot);
     },
     CitedSelection: ($, { citation }) =>
       $.run(DeliverCitation.make({ threadId: $.props.threadId, citation })),
@@ -565,24 +616,47 @@ const SideChatPaneBase = Html.component({
     PressedAttachment: ($, { attachment }) =>
       $.emit(SideChatPaneEvents.RequestedOpenAttachment({ attachment })),
     FailedAction: ($, { message }) => $.evolve({ actionError: message }),
-    // apps/web: find again from the start while open, with the query selected for retyping.
-    PressedFindShortcut: ($) =>
-      !findEnabled($.queries.config)
+    // apps/web openThreadFind: the field takes focus with its text selected; asked again while
+    // open with a query, find searches again from the first turn on screen.
+    PressedFindShortcut: ($) => {
+      if (!findEnabled($.queries.config)) return $.model;
+      const opened = $.evolve({ findOpen: true }).run(
+        HtmlCommand.focus(SideChatFindInput, () => Component.noop),
+        HtmlCommand.select(SideChatFindInput, () => Component.noop),
+      );
+      return $.model.findOpen && $.model.findQuery.trim().length > 0
+        ? searchFind(opened, findContext($), $.model.findQuery)
+        : opened;
+    },
+    UpdatedFindQuery: ($, { value }) => searchFind($, findContext($), value),
+    PressedRetryFind: ($) => searchFind($, findContext($), $.model.findQuery),
+    PressedFindNext: ($) => stepFind($, findContext($), 1),
+    PressedFindPrevious: ($) => stepFind($, findContext($), -1),
+    ReceivedFindResult: ($, result) => {
+      const context = findContext($);
+      const plan = receivedFindPlan($.model, context.snapshot, result);
+      if (plan === null) return $.model;
+      // apps/web announces a settled count; "1/…" while counting is not read out.
+      const evolved = $.evolve(plan.patch);
+      const step = plan.settled ? announceFind(evolved, context) : evolved;
+      return plan.loadThroughEntryId === null
+        ? step
+        : step.run(
+            LoadEarlier.make({
+              threadId: $.props.threadId,
+              throughEntryId: plan.loadThroughEntryId,
+            }),
+          );
+    },
+    FailedFindSearch: ($, { query }) => {
+      const patch = failedFindPatch($.model, query);
+      return patch === null ? $.model : announceFind($.evolve(patch), findContext($));
+    },
+    ClosedFind: ($) => $.evolve(closedFind),
+    ScrolledTimeline: ($, { firstRowId }) =>
+      firstRowId === $.model.firstVisibleRowId
         ? $.model
-        : selectFind(
-            $.evolve({ findOpen: true }).run(
-              HtmlCommand.focus(SideChatFindInput, () => Component.noop),
-              HtmlCommand.select(SideChatFindInput, () => Component.noop),
-            ),
-            snapshotOf($.queries.thread),
-            $.model.findOpen ? 0 : $.model.findIndex,
-          ),
-    UpdatedFindQuery: ($, { value }) =>
-      selectFind($.evolve({ findQuery: value }), snapshotOf($.queries.thread), 0),
-    PressedFindNext: ($) => stepFind($, snapshotOf($.queries.thread), 1),
-    PressedFindPrevious: ($) => stepFind($, snapshotOf($.queries.thread), -1),
-    ClosedFind: ($) =>
-      $.evolve({ findOpen: false, findQuery: "", findIndex: 0, findAnnouncement: "" }),
+        : $.evolve({ firstVisibleRowId: firstRowId }),
     RequestedOpenTooltip: ($, { id }) => $.evolve({ tooltip: id }),
     RequestedCloseTooltip: ($, { id }) => $.evolve({ tooltip: closedTooltip($.model.tooltip, id) }),
   },
@@ -616,7 +690,7 @@ const SideChatPaneBase = Html.component({
     const canAddToChat = hasMessages(snapshot);
     const isRunning = detail !== null && isThreadActiveStatus(detail.status);
     const isWorking = snapshot?.rows.some((row) => row._tag === "Working") === true;
-    const find = localFindBarState(snapshot?.rows ?? [], model.findQuery, model.findIndex);
+    const find = findBarState(model, snapshot, m);
     const icon = (node: Parameters<typeof LucideIcon>[1]) =>
       LucideIcon(h, node, { size: 14 }).attr("class", "pointer-events-none size-3.5");
 
@@ -727,6 +801,7 @@ const SideChatPaneBase = Html.component({
                 previous: SideChatPaneMessage.PressedFindPrevious(),
                 escape: SideChatPaneMessage.ClosedFind(),
                 close: SideChatPaneMessage.ClosedFind(),
+                retry: SideChatPaneMessage.PressedRetryFind(),
               },
             }),
           ConfirmDialog.Root(h, {
@@ -753,8 +828,8 @@ const SideChatPaneBase = Html.component({
                 .class("mx-auto flex min-h-full max-w-[46rem] flex-col gap-4")
                 .onMount(
                   HighlightFindMatches({
-                    active: model.findOpen,
-                    query: model.findOpen ? model.findQuery : "",
+                    active: find.active,
+                    query: find.active ? model.findQuery : "",
                     activeRowId: find.match?.rowId ?? null,
                     activeOccurrence: find.match?.occurrence ?? 0,
                     navigation: String(model.findNavigation),
@@ -798,6 +873,10 @@ const SideChatPaneBase = Html.component({
                           case "RequestedOpenAttachment":
                             return SideChatPaneMessage.PressedAttachment({
                               attachment: event.attachment,
+                            });
+                          case "Scrolled":
+                            return SideChatPaneMessage.ScrolledTimeline({
+                              firstRowId: event.firstRowId,
                             });
                           default:
                             return undefined;
@@ -921,40 +1000,79 @@ const SideChatFindInput = Html.ref("SideChatFindInput", "input");
 const findEnabled = (result: AsyncResult.AsyncResult<ServerConfig, unknown>) =>
   Option.getOrNull(AsyncResult.value(result))?.threadFind === true;
 
-/** Selects the `index`th match of the loaded turns, revealing it, and records what the bar says. */
-function selectFind<R, L>(
-  step: SideChatPaneStep<R, L>,
-  snapshot: ThreadSnapshot | null,
-  index: number,
-) {
-  const rows = snapshot?.rows ?? [];
-  const state = localFindBarState(rows, step.model.findQuery, index);
-  const match = state.match;
-  return step.evolve({
-    findIndex: index,
-    findNavigation: step.model.findNavigation + 1,
-    findAnnouncement: state.label,
-    ...(match === null
-      ? {}
-      : {
-          scrollRequest: {
-            rowId: match.rowId,
-            nonce: step.model.scrollRequest.nonce + 1,
-            align: "center" as const,
-          },
-        }),
-  });
+/** What the side chat's find reads besides its Model. */
+interface FindContext {
+  readonly snapshot: ThreadSnapshot | null;
+  readonly threadId: ThreadId;
+  /** apps/web ChatView: the server streams find's first match before its count. */
+  readonly progressive: boolean;
+  readonly m: M;
 }
 
-function stepFind<R, L>(
-  step: SideChatPaneStep<R, L>,
-  snapshot: ThreadSnapshot | null,
-  delta: number,
-) {
-  const total = findInRows(snapshot?.rows ?? [], step.model.findQuery).total;
-  return total === 0
-    ? step.model
-    : selectFind(step, snapshot, stepFindIndex(step.model.findIndex, total, delta));
+const findContext = ($: {
+  readonly props: { readonly threadId: ThreadId };
+  readonly queries: {
+    readonly thread: AsyncResult.AsyncResult<ThreadSnapshot, unknown>;
+    readonly config: AsyncResult.AsyncResult<ServerConfig, unknown>;
+  };
+  readonly reads: { readonly i18n: { readonly locale: string } };
+}): FindContext => ({
+  snapshot: snapshotOf($.queries.thread),
+  threadId: $.props.threadId,
+  progressive:
+    Option.getOrNull(AsyncResult.value($.queries.config))?.threadFindProgressive === true,
+  m: messagesFor($.reads.i18n.locale),
+});
+
+/** A new find query, from the first turn on screen (threadFind.ts searchFindPlan). */
+function searchFind<R, L>(step: SideChatPaneStep<R, L>, context: FindContext, value: string) {
+  const plan = searchFindPlan(step.model, context.snapshot, value, step.model.firstVisibleRowId);
+  const searched = announceFind(step.evolve(plan.patch), context);
+  return plan.search === null
+    ? searched
+    : searched.run(
+        SearchSideChatFind.make({
+          ...plan.search,
+          threadId: context.threadId,
+          progressive: context.progressive,
+        }),
+      );
+}
+
+function stepFind<R, L>(step: SideChatPaneStep<R, L>, context: FindContext, delta: number) {
+  const plan = stepFindPlan(step.model, context.snapshot, delta);
+  if (plan === null) return step.model;
+  return plan._tag === "Local"
+    ? announceFind(step.evolve(plan.patch), context)
+    : step.run(
+        SearchSideChatFind.make({
+          ...plan.search,
+          threadId: context.threadId,
+          progressive: context.progressive,
+        }),
+      );
+}
+
+/** Records the bar's label for its live region, once per search or step (apps/web). */
+function announceFind<R, L>(step: SideChatPaneStep<R, L>, context: FindContext) {
+  const patch = findAnnouncementPatch(step.model, context.snapshot, context.m);
+  return patch === null ? step : step.evolve(patch);
+}
+
+/** Tells the parent what the side chat's tab shows, when that changed. */
+function reportTab<R, L>(step: SideChatPaneStep<R, L>, snapshot: ThreadSnapshot) {
+  const tab: TabReport = {
+    title: snapshot.detail.title,
+    state: tabState(snapshot),
+    used: hasMessages(snapshot),
+  };
+  const previous = step.model.reportedTab;
+  return previous !== null &&
+    previous.title === tab.title &&
+    previous.state === tab.state &&
+    previous.used === tab.used
+    ? step
+    : step.evolve({ reportedTab: tab }).emit(SideChatPaneEvents.ChangedTab(tab));
 }
 
 /** Hands the composer an ask. */
@@ -985,6 +1103,7 @@ function startQueued<R, L>(
 export const SideChatPane = SideChatPaneBase.pipe(
   Component.provide(Respond.layer),
   Component.provide(LoadEarlier.layer),
+  Component.provide(SearchSideChatFind.layer),
   Component.provide(Configure.layer),
   Component.provide(DeleteSideChat.layer),
   Component.provide(UpdateQueuedRun.layer),

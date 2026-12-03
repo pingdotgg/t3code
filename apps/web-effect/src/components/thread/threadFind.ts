@@ -1,13 +1,20 @@
 import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
 import { countThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
+import { ThreadId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import type { Renderer } from "effect/ui";
 import type { Html } from "effect/ui/html";
 import { msg, type M } from "gt-i18n";
 import { ChevronDown, ChevronUp, X } from "lucide";
 
-import type { ThreadRow } from "../../domain/thread/timeline.ts";
+import type { ThreadRow, ThreadSnapshot } from "../../domain/thread/timeline.ts";
+import type * as ThreadApi from "../../services/ThreadApi.ts";
 import { Button, InputGroup, LucideIcon } from "../../ui/index.ts";
+import { ServerFindMatch } from "./messages.ts";
+import type { ScrollRequest } from "./ThreadTimeline.ts";
 
 export interface ThreadFindMatch {
   readonly rowId: string;
@@ -89,6 +96,387 @@ export function findMatchAt(result: ThreadFindResult, index: number): ThreadFind
   return null;
 }
 
+/**
+ * The server's find for the query; `failed` shows "Search failed". While it counts matches the
+ * loaded turns lack, find steps through the server's `match`, loading just its turns.
+ * `counting`: a progressive find sent its first match and is still counting the rest.
+ */
+export const ServerFind = Schema.NullOr(
+  Schema.Struct({
+    query: Schema.String,
+    total: Schema.Number,
+    failed: Schema.Boolean,
+    match: Schema.NullOr(ServerFindMatch),
+    counting: Schema.Boolean,
+  }),
+);
+export type ServerFind = typeof ServerFind.Type;
+
+/**
+ * The Model fields a thread's find keeps, in ThreadView and in a side chat alike: apps/web gives
+ * both the same ChatView find.
+ */
+export interface FindModel {
+  readonly findOpen: boolean;
+  readonly findQuery: string;
+  readonly findIndex: number;
+  /** Bumped by each find search or step, so the same match can be revealed again. */
+  readonly findNavigation: number;
+  readonly findAnnouncement: string;
+  readonly findServer: ServerFind;
+  /** The server find match whose turns are loading; revealed once they land in the snapshot. */
+  readonly findRevealEntryId: string | null;
+  readonly scrollRequest: ScrollRequest;
+}
+
+export const closedFind = {
+  findOpen: false,
+  findQuery: "",
+  findIndex: 0,
+  findServer: null,
+  findRevealEntryId: null,
+  findAnnouncement: "",
+} as const;
+
+/** One server search: from `start` (the first match when null; -1 offset is the newest). */
+export interface FindSearch {
+  readonly query: string;
+  readonly start: { readonly entryId: string; readonly occurrence: number } | null;
+  readonly offset: number;
+  /** Typing settles before the server searches; a step does not wait. */
+  readonly debounce: boolean;
+}
+
+/** The args of a component's find Command: a search, its thread, and how the server answers. */
+export const FindSearchArgs = {
+  threadId: ThreadId,
+  query: Schema.String,
+  start: Schema.NullOr(Schema.Struct({ entryId: Schema.String, occurrence: Schema.Number })),
+  offset: Schema.Number,
+  debounce: Schema.Boolean,
+  /** The server's `threadFindProgressive`: its first match comes before the full count. */
+  progressive: Schema.Boolean,
+};
+
+export interface FindResult {
+  readonly query: string;
+  readonly total: number;
+  readonly match: ServerFindMatch | null;
+  readonly complete: boolean;
+}
+
+/** The server's find over the whole thread, loaded history or not. */
+export function threadFindResults(
+  api: ThreadApi.ThreadApi["Service"],
+  args: FindSearch & { readonly threadId: ThreadId; readonly progressive: boolean },
+) {
+  const { threadId, query, start, offset, debounce, progressive } = args;
+  const input = {
+    threadId,
+    query,
+    ...(start === null ? {} : { start }),
+    ...(offset === 0 ? {} : { offset }),
+  };
+  return Stream.unwrap(
+    (debounce ? Effect.sleep("100 millis") : Effect.void).pipe(
+      Effect.as(
+        progressive ? api.searchThreadStream(input) : Stream.fromEffect(api.searchThread(input)),
+      ),
+    ),
+  ).pipe(
+    Stream.map((result): FindResult => ({
+      query,
+      total: result.totalMatches,
+      match:
+        result.match === null
+          ? null
+          : {
+              entryId: result.match.entryId,
+              occurrence: result.match.occurrence,
+              index: result.activeIndex,
+            },
+      complete: result.complete !== false,
+    })),
+  );
+}
+
+export function hasUnloadedHistory(snapshot: ThreadSnapshot | null): boolean {
+  return snapshot !== null && (snapshot.meta.hasEarlier || snapshot.meta.historyGaps.length > 0);
+}
+
+/** The server's find names a message by its message id, any other row by its item id. */
+export function entryIdOf(row: ThreadRow): string {
+  return row._tag === "UserMessage" || row._tag === "AssistantMessage" ? row.messageId : row.id;
+}
+
+export function rowOfEntry(rows: ReadonlyArray<ThreadRow>, entryId: string): string | null {
+  return rows.find((row) => entryIdOf(row) === entryId)?.id ?? null;
+}
+
+/** The server's selected match, while it counts matches the loaded turns lack. */
+export function serverFindMatch(model: FindModel): ServerFindMatch | null {
+  const server = model.findServer;
+  return model.findOpen && server !== null && server.query === model.findQuery.trim()
+    ? server.match
+    : null;
+}
+
+export function revealFindRow(model: FindModel, rowId: string) {
+  return {
+    findNavigation: model.findNavigation + 1,
+    scrollRequest: { rowId, nonce: model.scrollRequest.nonce + 1, align: "center" as const },
+  };
+}
+
+/** What the find selects: the server's selection while it has one, else the loaded matches. */
+export function findView(model: FindModel, snapshot: ThreadSnapshot | null) {
+  const rows = snapshot?.rows ?? [];
+  const active = model.findOpen && model.findQuery.trim().length > 0;
+  const local = findInRows(rows, active ? model.findQuery : "");
+  const server = serverFindMatch(model);
+  if (active && server !== null) {
+    const rowId = rowOfEntry(rows, server.entryId);
+    return {
+      active,
+      total: model.findServer?.total ?? 0,
+      index: server.index,
+      match: rowId === null ? null : { rowId, occurrence: server.occurrence },
+    };
+  }
+  const index = clampFindIndex(model.findIndex, local.total);
+  return { active, total: local.total, index, match: findMatchAt(local, index) };
+}
+
+function findSelection(
+  model: FindModel,
+  rows: ReadonlyArray<ThreadRow>,
+  query: string,
+  index: number,
+) {
+  const match = findMatchAt(findInRows(rows, query), index);
+  return {
+    findIndex: index,
+    ...(match === null
+      ? { findNavigation: model.findNavigation + 1 }
+      : revealFindRow(model, match.rowId)),
+  };
+}
+
+/** Whether the server has yet to answer for turns the client has not loaded. */
+function findAwaitsServer(model: FindModel, snapshot: ThreadSnapshot | null): boolean {
+  return (
+    hasUnloadedHistory(snapshot) &&
+    (model.findServer === null || model.findServer.query !== model.findQuery.trim())
+  );
+}
+
+/**
+ * apps/web ThreadFindBar's label and controls: "Searching…" while the server searches turns not
+ * loaded, "Search failed" with a retry, else the selected match of all.
+ */
+export function findBarState(model: FindModel, snapshot: ThreadSnapshot | null, m: M) {
+  const find = findView(model, snapshot);
+  const searching = find.active && findAwaitsServer(model, snapshot);
+  const current = model.findServer !== null && model.findServer.query === model.findQuery.trim();
+  const failed = find.active && current && model.findServer?.failed === true;
+  // apps/web's progressive find: the first match shows as "1/…" while the server counts.
+  const counting = find.active && current && model.findServer?.counting === true;
+  const label = !find.active
+    ? ""
+    : failed
+      ? m(msg("Search failed"))
+      : searching
+        ? m(msg("Searching…"))
+        : counting
+          ? "1/…"
+          : `${find.total === 0 ? 0 : find.index + 1}/${find.total}`;
+  return {
+    ...find,
+    searching,
+    counting,
+    failed,
+    label,
+    busy: searching || counting,
+    noResults: find.active && !searching && !failed && !counting && find.total === 0,
+    navigationDisabled: find.total === 0 || searching || counting,
+  };
+}
+
+/** The bar's label for its live region, once per search or step (apps/web). */
+export function findAnnouncementPatch(model: FindModel, snapshot: ThreadSnapshot | null, m: M) {
+  const label = findBarState(model, snapshot, m).label;
+  return label === model.findAnnouncement ? null : { findAnnouncement: label };
+}
+
+/**
+ * A new find query: matches in the loaded turns at once, starting at the first one on screen as
+ * apps/web does, and a server search for turns not loaded.
+ */
+export function searchFindPlan(
+  model: FindModel,
+  snapshot: ThreadSnapshot | null,
+  value: string,
+  /** The first row on screen, where the search starts. */
+  firstVisibleRowId: string | null,
+  /** A message to start at instead of the first turn on screen. */
+  startEntryId?: string,
+): { readonly patch: Partial<FindModel>; readonly search: FindSearch | null } {
+  const rows = snapshot?.rows ?? [];
+  const result = findInRows(rows, value);
+  const startRow = startEntryId === undefined ? firstVisibleRowId : rowOfEntry(rows, startEntryId);
+  const firstVisible = rows.findIndex((row) => row.id === startRow);
+  const rowIndex = new Map(rows.map((row, index) => [row.id, index]));
+  let index = 0;
+  for (const hit of result.hits) {
+    if ((rowIndex.get(hit.rowId) ?? 0) >= firstVisible) break;
+    index += hit.count;
+  }
+  const selected = index >= result.total ? 0 : index;
+  const query = value.trim();
+  const patch = {
+    findQuery: value,
+    findServer: null,
+    findRevealEntryId: null,
+    ...findSelection(model, rows, value, selected),
+  };
+  if (query.length === 0 || !hasUnloadedHistory(snapshot)) return { patch, search: null };
+  // Only history the client has not loaded needs the server: it counts from the local
+  // selection, or, with none loaded, picks the newest match.
+  // A start message not loaded yet is found by the server, from that message.
+  if (startEntryId !== undefined && startRow === null) {
+    return {
+      patch,
+      search: {
+        query,
+        start: { entryId: startEntryId, occurrence: 0 },
+        offset: 0,
+        debounce: false,
+      },
+    };
+  }
+  const local = findMatchAt(result, selected);
+  const row = local === null ? undefined : rows.find((r) => r.id === local.rowId);
+  return {
+    patch,
+    search: {
+      query,
+      start:
+        local === null || row === undefined
+          ? null
+          : { entryId: entryIdOf(row), occurrence: local.occurrence },
+      offset: local === null ? -1 : 0,
+      debounce: true,
+    },
+  };
+}
+
+/** Next or previous match: locally, or through the server while it holds the selection. */
+export function stepFindPlan(
+  model: FindModel,
+  snapshot: ThreadSnapshot | null,
+  delta: number,
+):
+  | { readonly _tag: "Local"; readonly patch: Partial<FindModel> }
+  | { readonly _tag: "Server"; readonly search: FindSearch }
+  | null {
+  const match = serverFindMatch(model);
+  // apps/web: steps wait for the count.
+  if (model.findServer?.counting === true && match !== null) return null;
+  if (match === null) {
+    const rows = snapshot?.rows ?? [];
+    const total = findInRows(rows, model.findQuery).total;
+    return {
+      _tag: "Local",
+      patch:
+        total === 0
+          ? {}
+          : findSelection(
+              model,
+              rows,
+              model.findQuery,
+              stepFindIndex(model.findIndex, total, delta),
+            ),
+    };
+  }
+  return {
+    _tag: "Server",
+    search: {
+      query: model.findQuery.trim(),
+      start: { entryId: match.entryId, occurrence: match.occurrence },
+      offset: delta,
+      debounce: false,
+    },
+  };
+}
+
+/**
+ * The server's answer: find steps through the loaded turns when they hold every match, else
+ * through the server's match, loading its turns (`loadThroughEntryId`) when they are not loaded.
+ * `settled`: the count is final, so the bar announces it.
+ */
+export function receivedFindPlan(
+  model: FindModel,
+  snapshot: ThreadSnapshot | null,
+  { query, total, match, complete }: FindResult,
+): {
+  readonly patch: Partial<FindModel>;
+  readonly settled: boolean;
+  readonly loadThroughEntryId: string | null;
+} | null {
+  if (query !== model.findQuery.trim()) return null;
+  const rows = snapshot?.rows ?? [];
+  const counting = !complete;
+  if (match === null || (complete && total <= findInRows(rows, query).total)) {
+    return {
+      patch: {
+        findServer: { query, total, failed: false, match: null, counting },
+        findRevealEntryId: null,
+      },
+      settled: !counting,
+      loadThroughEntryId: null,
+    };
+  }
+  const server = { findServer: { query, total, failed: false, match, counting } };
+  const previous = serverFindMatch(model);
+  // The count growing leaves the selected match where it is.
+  if (
+    previous !== null &&
+    previous.entryId === match.entryId &&
+    previous.occurrence === match.occurrence
+  ) {
+    return { patch: server, settled: !counting, loadThroughEntryId: null };
+  }
+  const rowId = rowOfEntry(rows, match.entryId);
+  // apps/web jumps straight to an old match: only the turns around it load.
+  return rowId === null
+    ? {
+        patch: { ...server, findRevealEntryId: match.entryId },
+        settled: !counting,
+        loadThroughEntryId: match.entryId,
+      }
+    : {
+        patch: { ...server, findRevealEntryId: null, ...revealFindRow(model, rowId) },
+        settled: !counting,
+        loadThroughEntryId: null,
+      };
+}
+
+export function failedFindPatch(model: FindModel, query: string): Partial<FindModel> | null {
+  return query !== model.findQuery.trim()
+    ? null
+    : { findServer: { query, total: 0, failed: true, match: null, counting: false } };
+}
+
+/** The server's match whose turns were loading, revealed once they land in the snapshot. */
+export function landedFindPatch(
+  model: FindModel,
+  snapshot: ThreadSnapshot,
+): Partial<FindModel> | null {
+  const pending = model.findRevealEntryId;
+  const landed = pending === null ? null : rowOfEntry(snapshot.rows, pending);
+  return landed === null ? null : { findRevealEntryId: null, ...revealFindRow(model, landed) };
+}
+
 /** What the find bar shows: its count or status label and which controls work. */
 export interface FindBarState {
   readonly label: string;
@@ -97,25 +485,6 @@ export interface FindBarState {
   readonly failed: boolean;
   readonly noResults: boolean;
   readonly navigationDisabled: boolean;
-}
-
-/** The loaded rows' matches as the bar shows them, for a find that searches only those. */
-export function localFindBarState(
-  rows: ReadonlyArray<ThreadRow>,
-  query: string,
-  index: number,
-): FindBarState & { readonly match: ThreadFindMatch | null } {
-  const active = query.trim().length > 0;
-  const result = findInRows(rows, active ? query : "");
-  const current = clampFindIndex(index, result.total);
-  return {
-    label: !active ? "" : `${result.total === 0 ? 0 : current + 1}/${result.total}`,
-    busy: false,
-    failed: false,
-    noResults: active && result.total === 0,
-    navigationDisabled: result.total === 0,
-    match: active ? findMatchAt(result, current) : null,
-  };
 }
 
 /**

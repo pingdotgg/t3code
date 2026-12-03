@@ -29,3 +29,10 @@ export function focusPanelDefault(panel: HTMLElement): boolean {
   target.focus({ preventScroll: true });
   return true;
 }
+
+/** The controls in `root` that Tab reaches, in document order. */
+export function tabbablesIn(root: HTMLElement): ReadonlyArray<HTMLElement> {
+  return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
+    (element) => element.tabIndex >= 0 && usable(element),
+  );
+}

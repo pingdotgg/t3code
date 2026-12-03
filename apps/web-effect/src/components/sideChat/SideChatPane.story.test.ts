@@ -8,6 +8,7 @@ import {
 } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import { Component } from "effect/ui";
 import { HtmlCommand } from "effect/ui/html";
 import { Story } from "effect/ui/testing";
 
@@ -16,8 +17,11 @@ import * as ServerConfigFixtures from "../../services/ServerConfig.test-fixtures
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
 import { Toast } from "../../ui/index.ts";
 import { ComposerAsk } from "../composer/composerState.ts";
+import { entryIdOf } from "../thread/threadFind.ts";
 import {
   DeleteSideChat,
+  LoadEarlier,
+  SearchSideChatFind,
   SideChatPane,
   SideChatPaneEvents,
   SideChatPaneMessage,
@@ -205,6 +209,77 @@ it.effect("finds in the side chat's own turns and reveals each match it steps to
     s.send(SideChatPaneMessage.ClosedFind());
     assert.isFalse(s.model.findOpen);
     assert.strictEqual(s.model.findQuery, "");
+  }),
+);
+
+it.effect("finds in the side chat's unloaded history through the server, loading its match", () =>
+  Effect.gen(function* () {
+    const loaded = snapshot("Side chat", ["old needle", "a needle"]);
+    const [oldRow, newRow] = loaded.rows;
+    if (oldRow === undefined || newRow === undefined) return assert.fail("rows");
+    const recent = {
+      ...loaded,
+      rows: [newRow],
+      meta: { ...loaded.meta, hasEarlier: true },
+    };
+    const s = yield* Story.make(SideChatPane, props);
+    s.keepPending("client")
+      .keepPending("shells")
+      .loaded("config", ServerConfigFixtures.serverConfig({ threadFind: true }))
+      .loaded("thread", recent)
+      .emitted(SideChatPaneEvents.ChangedTab({ title: "Side chat", state: null, used: true }))
+      .send(SideChatPaneMessage.PressedFindShortcut())
+      .resolve(HtmlCommand.Focus, { found: true })
+      .resolve(HtmlCommand.Select, { found: true })
+      .send(SideChatPaneMessage.UpdatedFindQuery({ value: "needle" }))
+      .expectExact(
+        SearchSideChatFind.make({
+          threadId,
+          query: "needle",
+          start: { entryId: entryIdOf(newRow), occurrence: 0 },
+          offset: 0,
+          debounce: true,
+          progressive: false,
+        }),
+      );
+    assert.strictEqual(s.model.findAnnouncement, "Searching…");
+
+    s.resolve(
+      SearchSideChatFind,
+      SideChatPaneMessage.ReceivedFindResult({
+        query: "needle",
+        total: 2,
+        match: { entryId: entryIdOf(newRow), occurrence: 0, index: 1 },
+        complete: true,
+      }),
+    );
+    assert.strictEqual(s.model.findAnnouncement, "2/2");
+
+    // The previous match is in history not loaded: the server finds it and its turns load.
+    s.send(SideChatPaneMessage.PressedFindPrevious()).expectExact(
+      SearchSideChatFind.make({
+        threadId,
+        query: "needle",
+        start: { entryId: entryIdOf(newRow), occurrence: 0 },
+        offset: -1,
+        debounce: false,
+        progressive: false,
+      }),
+    );
+    s.resolve(
+      SearchSideChatFind,
+      SideChatPaneMessage.ReceivedFindResult({
+        query: "needle",
+        total: 2,
+        match: { entryId: entryIdOf(oldRow), occurrence: 0, index: 0 },
+        complete: true,
+      }),
+    ).expectExact(LoadEarlier.make({ threadId, throughEntryId: entryIdOf(oldRow) }));
+    assert.strictEqual(s.model.findAnnouncement, "1/2");
+
+    s.resolve(LoadEarlier, Component.noop).loaded("thread", loaded);
+    assert.strictEqual(s.model.scrollRequest.rowId, oldRow.id);
+    assert.isNull(s.model.findRevealEntryId);
   }),
 );
 

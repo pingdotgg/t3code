@@ -1,4 +1,4 @@
-import { Command, Component, Renderer, Subscription, UiSchema } from "effect/ui";
+import { Command, Component, Mount, Renderer, Subscription, UiSchema } from "effect/ui";
 import { workspaceAreaAttrs } from "./app/workspaceFocus.ts";
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 import {
@@ -73,7 +73,7 @@ import { closedTooltip, IconToggle, OpenTooltip, type Tips } from "./panel/chrom
 import { FileTypeIcon } from "./panel/panelIcons.ts";
 import { ResizeHandle } from "./panel/resize.ts";
 import { storedJson } from "../lib/storage.ts";
-import { focusPanelDefault } from "../lib/workspaceFocus.ts";
+import { focusPanelDefault, tabbablesIn } from "../lib/workspaceFocus.ts";
 import {
   FileDiff,
   Files,
@@ -138,8 +138,9 @@ export const DiffViewProps = Schema.Struct({
   terminalOpen: Schema.optional(Schema.Boolean),
   /**
    * Given, the sheet (980px and narrower) also draws apps/web's thread details toggle, pressed
-   * while the chat's details popover is open. The sheet then stops trapping input, so that
-   * popover, drawn over it, takes presses as apps/web's nested popover does.
+   * while the chat's details popover is open. The popover is drawn outside the sheet, so the
+   * sheet stops being modal for it to take presses, and Tab cycles through the sheet and the
+   * popover instead, as through apps/web's popover nested in its modal sheet.
    */
   detailsOpen: Schema.optional(Schema.Boolean),
   /** The thread's environment; its side chats live there. */
@@ -2337,6 +2338,7 @@ export const DiffViewNoDeps = Html.component({
     // `dialog` stays open in the row as a plain element, so every open tab keeps its nodes.
     const open = props.open !== false;
     const modal = asSheet && props.detailsOpen !== true;
+    const trapsWithDetails = asSheet && open && props.detailsOpen === true;
     const sheet = model.maximized
       ? ""
       : "max-w-[70vw] max-[980px]:fixed max-[980px]:inset-y-0 max-[980px]:right-0 max-[980px]:left-auto max-[980px]:z-50 max-[980px]:h-dvh max-[980px]:max-h-none max-[980px]:w-[min(42vw,28rem)]! max-[980px]:min-w-80 max-[980px]:max-w-[28rem] max-[980px]:shadow-lg/5 max-[760px]:w-[min(88vw,24rem)]! max-[760px]:min-w-0 backdrop:bg-transparent";
@@ -2353,9 +2355,10 @@ export const DiffViewNoDeps = Html.component({
       .attr("inert", open ? undefined : "")
       .attr("aria-hidden", open ? undefined : "true")
       .on("cancel", () => DiffViewMessage.PressedClose());
+    const trapped = trapsWithDetails ? panel.onMount(TrapSheetFocus({})) : panel;
     // `contents`: the wrapper takes no box, so the panel stays a flex item of the thread row.
     return h.div.class("contents").children(
-      (modal ? panel.modal(open) : panel.open(true))
+      (modal ? trapped.modal(open) : trapped.open(true))
         .class(
           "relative m-0 flex h-full max-h-none min-h-0 min-w-0 shrink-0 flex-col self-stretch overflow-visible border-0 border-l border-border bg-background p-0 text-foreground outline-none",
           sheet,
@@ -2426,6 +2429,76 @@ export const DiffViewNoDeps = Html.component({
     );
   },
 });
+
+/** Where the chat draws its thread details popover. */
+const DETAILS_POPOVER = '[data-thread-details-panel="popover"]';
+
+/** A part of a focus trap: what it holds, and its controls Tab reaches, in order. */
+export interface FocusRegion<T> {
+  readonly contains: (node: T) => boolean;
+  readonly tabbables: ReadonlyArray<T>;
+}
+
+/**
+ * Where Tab (or Shift+Tab, `backward`) moves focus that must stay in `regions`: past one
+ * region's last control to the next region's first, around from the last to the first, and
+ * into the trap from outside it. Null lets the browser move it, within a region.
+ */
+export function trappedFocusTarget<T>(
+  regions: ReadonlyArray<FocusRegion<T>>,
+  focused: T | null,
+  backward: boolean,
+): T | null {
+  const reachable = regions.map((region) => region.tabbables).filter((list) => list.length > 0);
+  const first = reachable[0]?.[0];
+  const last = reachable.at(-1)?.at(-1);
+  if (first === undefined || last === undefined) return null;
+  const at = focused === null ? -1 : reachable.findIndex((list) => list.includes(focused));
+  const current = reachable[at];
+  if (focused === null || current === undefined) {
+    const inside = focused !== null && regions.some((region) => region.contains(focused));
+    return inside ? null : backward ? last : first;
+  }
+  const index = current.indexOf(focused);
+  const step = backward ? -1 : 1;
+  if (index !== (backward ? 0 : current.length - 1)) return null;
+  const next = reachable[(at + step + reachable.length) % reachable.length];
+  return (backward ? next?.at(-1) : next?.[0]) ?? null;
+}
+
+/**
+ * apps/web nests the details popover in the modal sheet, so focus stays in the two. Here the chat
+ * draws the popover outside the sheet's `dialog`, which then can't be modal; this keeps Tab in
+ * the sheet and the popover instead.
+ */
+export const TrapSheetFocus = Mount.make("TrapSheetFocus", { args: {} }, (node: HTMLElement) =>
+  Effect.gen(function* () {
+    if (typeof document === "undefined" || !("ownerDocument" in node)) return Component.noop;
+    const owner = node.ownerDocument;
+    const regionOf = (root: HTMLElement): FocusRegion<Element> => ({
+      contains: (element) => root.contains(element),
+      tabbables: tabbablesIn(root),
+    });
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Tab" || event.defaultPrevented || event.altKey || event.ctrlKey) return;
+      if (event.metaKey) return;
+      const popovers = Array.from(owner.querySelectorAll<HTMLElement>(DETAILS_POPOVER));
+      const target = trappedFocusTarget(
+        [node, ...popovers].map(regionOf),
+        owner.activeElement,
+        event.shiftKey,
+      );
+      if (!(target instanceof HTMLElement)) return;
+      event.preventDefault();
+      target.focus();
+    };
+    yield* Effect.acquireRelease(
+      Effect.sync(() => owner.addEventListener("keydown", onKeyDown, true)),
+      () => Effect.sync(() => owner.removeEventListener("keydown", onKeyDown, true)),
+    );
+    return yield* Effect.never;
+  }),
+);
 
 export const DiffView = DiffViewNoDeps.pipe(
   Component.provide(LiveServerConfig.layer),
