@@ -402,6 +402,100 @@ describe("side chat Done", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("Done as a run ends cancels its unread steer instead of leaving it queued", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeSideChatHarness("side-chat-done-unread-steer", {
+        unreadSteers: true,
+      });
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const lesson = yield* harness.createLesson("Teach me RL environments.");
+        const space = yield* harness.openSideChat({ parentThreadId: lesson, label: SPACE });
+        const beforeHeld = yield* harness.mark;
+        const held = yield* harness.send(space, `[hold] ${SPACE_QUESTION}`);
+        yield* harness.awaitEvent(
+          beforeHeld,
+          (event) =>
+            event.type === "provider-turn.updated" &&
+            event.threadId === space &&
+            event.payload.status === "running",
+        );
+        yield* worker.drain();
+        const heldRun = (yield* orchestrator.getThreadProjection(space)).runs.find(
+          (run) => run.userMessageId === held,
+        );
+        assert(heldRun !== undefined);
+        const beforeSteer = yield* harness.mark;
+        const steer = yield* harness.send(space, "What are the bounds?", {
+          dispatchMode: { type: "steer_active", targetRunId: heldRun.id },
+          await: "none",
+        });
+        yield* worker.drain();
+        yield* harness.awaitEvent(
+          beforeSteer,
+          (event) =>
+            event.type === "turn-item.updated" &&
+            event.payload.type === "user_message" &&
+            event.payload.messageId === steer &&
+            event.payload.status === "pending",
+        );
+        const unread = (yield* orchestrator.getThreadProjection(space)).turnItems.find(
+          (item) => item.type === "user_message" && item.messageId === steer,
+        );
+        assert(unread !== undefined);
+        assert.equal(unread.status, "pending");
+
+        const captureGate = yield* Deferred.make<void>();
+        harness.holdCheckpointCapture(space, captureGate);
+        const after = yield* harness.mark;
+        yield* harness.finishHeldTurn(space);
+
+        yield* harness.awaitEvent(
+          after,
+          (event) =>
+            event.type === "run.updated" &&
+            event.payload.id === heldRun.id &&
+            event.payload.status === "completed" &&
+            event.payload.checkpointId === null,
+        );
+        yield* harness.finish(space);
+        const finished = yield* orchestrator.getThreadProjection(space);
+        assert.isNotNull(finished.thread.sideChat?.done);
+        assert.isFalse(finished.turnItems.some((item) => item.type === "run_interrupt_request"));
+
+        yield* Deferred.succeed(captureGate, undefined);
+        yield* harness.awaitRun(after, held, "completed");
+        yield* harness.awaitEvent(
+          after,
+          (event) =>
+            ((event.type === "run.created" || event.type === "run.updated") &&
+              event.payload.userMessageId === steer &&
+              event.payload.status === "queued") ||
+            (event.type === "turn-item.updated" &&
+              event.payload.id === unread.id &&
+              event.payload.status === "cancelled"),
+        );
+        yield* worker.drain();
+
+        const settled = yield* orchestrator.getThreadProjection(space);
+        assert.deepEqual(
+          settled.runs.filter((run) => run.status === "queued"),
+          [],
+        );
+        assert.equal(settled.turnItems.find((item) => item.id === unread.id)?.status, "cancelled");
+        assert.isTrue(
+          settled.turnItems.some(
+            (item) =>
+              item.type === "system_notice" &&
+              item.title === "Steer delivery not confirmed" &&
+              item.message.includes("before Done"),
+          ),
+        );
+      }).pipe(Effect.provide(harness.layer));
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("Done keeps a queued message promoted onto the held turn", () =>
     Effect.gen(function* () {
       const harness = yield* makeSideChatHarness("side-chat-done-promoted");

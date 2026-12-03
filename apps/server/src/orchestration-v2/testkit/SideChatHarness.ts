@@ -72,7 +72,10 @@ const runNoteScript = (script: SideChatNoteScript) =>
  * with scripted note and opening summary writers and the effect daemon running. Tests await events
  * instead of draining the worker, because a note may still be generating.
  */
-export const makeSideChatHarness = Effect.fn("makeSideChatHarness")(function* (name: string) {
+export const makeSideChatHarness = Effect.fn("makeSideChatHarness")(function* (
+  name: string,
+  options: { readonly unreadSteers?: boolean } = {},
+) {
   const cwd = yield* checkpointWorkspace(name);
   const provider = yield* makePromptRecordingAdapter({
     instanceId: LESSON_SELECTION.instanceId,
@@ -80,6 +83,7 @@ export const makeSideChatHarness = Effect.fn("makeSideChatHarness")(function* (n
     capabilities: CodexProviderCapabilitiesV2,
     cwd,
     replyText: SIDE_CHAT_HARNESS_REPLY,
+    ...(options.unreadSteers === undefined ? {} : { unreadSteers: options.unreadSteers }),
   });
 
   const noteInputs: Array<string> = [];
@@ -94,6 +98,7 @@ export const makeSideChatHarness = Effect.fn("makeSideChatHarness")(function* (n
   };
 
   const openingScripts = new Map<string, Array<SideChatNoteScript>>();
+  const captureGates = new Map<ThreadId, Deferred.Deferred<void>>();
   const openingRequests = new Map<string, Deferred.Deferred<void>>();
   const openingRequest = (marker: string): Deferred.Deferred<void> => {
     const existing = openingRequests.get(marker);
@@ -125,7 +130,18 @@ export const makeSideChatHarness = Effect.fn("makeSideChatHarness")(function* (n
   const layer = ProviderReplayHarness.layerWithRegistry(
     { name },
     ProviderAdapterRegistry.layerSingle(provider.adapter),
-    { sideChatTextGeneration },
+    {
+      sideChatTextGeneration,
+      wrapProjectionStore: (store) => ({
+        ...store,
+        getCheckpointCaptureContext: (threadId, ...args) => {
+          const gate = captureGates.get(threadId);
+          return (gate === undefined ? Effect.void : Deferred.await(gate)).pipe(
+            Effect.andThen(store.getCheckpointCaptureContext(threadId, ...args)),
+          );
+        },
+      }),
+    },
   );
 
   const mark = EventSink.EventSinkV2.use((eventSink) => eventSink.latestSequence());
@@ -302,6 +318,9 @@ export const makeSideChatHarness = Effect.fn("makeSideChatHarness")(function* (n
     /** Resolves once the summary writer has asked for an opening scripted under `marker`. */
     openingRequested: (marker: string) => Deferred.await(openingRequest(marker)),
     finishHeldTurn: provider.finishHeldTurn,
+    holdCheckpointCapture: (threadId: ThreadId, gate: Deferred.Deferred<void>): void => {
+      captureGates.set(threadId, gate);
+    },
     mark,
     awaitEvent,
     awaitRun,

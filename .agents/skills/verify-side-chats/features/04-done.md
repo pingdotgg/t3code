@@ -27,3 +27,4 @@ Preconditions: a side chat opened in this run, with a sent message and a finishe
 
 - Done closes the tab while the note is written in the background. Judge only after the reopen and the status line, never from the click.
 - An empty, never-written chat may be deleted on close. Use a chat with a message to prove Done.
+- Done as a reply ends must leave no unread steer queued; an unread steer is cancelled with a “Steer delivery not confirmed” notice saying “before Done” (race covered in `SideChatDone.integration.test.ts`).
