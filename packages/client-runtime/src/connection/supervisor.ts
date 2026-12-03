@@ -72,6 +72,7 @@ const LONG_RESUME_PROBE_TIMEOUT = "1500 millis";
 const SPECULATIVE_REPLACE_GRACE_SHORT = Duration.millis(120);
 // Non-wake probes wait briefly before checking the host with a fresh HTTP request.
 const SILENT_SOCKET_CHECK_AFTER = "500 millis";
+const MOBILE_SILENT_SOCKET_CHECK_AFTER = "200 millis";
 // On mobile, Attempt #1 uses a short timeout so a dead pooled HTTP/1.1 keep-alive socket is
 // evicted quickly before an immediate retry opens a fresh TCP connection.
 const FIRST_CHECK_HOST_TIMEOUT_MS = 500;
@@ -83,6 +84,7 @@ const UNANSWERED_REQUEST_CHECK_EVERY = "1 second";
 // Off the LAN one lost packet can stall a live socket briefly, so a non-wake
 // remote silent-socket check waits this long after the host answers afresh.
 const REMOTE_SILENT_SOCKET_AFTER = Duration.millis(2500);
+const MOBILE_REMOTE_SILENT_SOCKET_AFTER = Duration.millis(1200);
 // A socket close right after AppState -> active wake is an OS-killed suspended socket,
 // so reconnect immediately (0ms) instead of sleeping through SESSION_LOSS_RETRY_DELAY_MS.
 const POST_WAKE_FAST_RECONNECT_WINDOW_NS = Duration.toNanosUnsafe("2 seconds");
@@ -1100,7 +1102,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     routeKind: ConnectionRouteKind | undefined,
   ) {
     const startedAt = yield* Clock.monotonicTimeNanos;
-    yield* Effect.sleep(SILENT_SOCKET_CHECK_AFTER);
+    yield* Effect.sleep(
+      upgradeHeaders ? MOBILE_SILENT_SOCKET_CHECK_AFTER : SILENT_SOCKET_CHECK_AFTER,
+    );
     const configLoaded = yield* lease.session.initialConfig.pipe(
       Effect.as(true),
       Effect.catchCause(() => Effect.succeed(false)),
@@ -1119,7 +1123,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       Effect.repeat({ while: (silent) => silent }),
       Effect.as("alive" as const),
     );
-    const minSilence = answersQuickly(routeKind) ? undefined : REMOTE_SILENT_SOCKET_AFTER;
+    const minSilence = answersQuickly(routeKind)
+      ? undefined
+      : upgradeHeaders
+        ? MOBILE_REMOTE_SILENT_SOCKET_AFTER
+        : REMOTE_SILENT_SOCKET_AFTER;
     const hostAnswersWhileSilent = Effect.gen(function* () {
       let checkAttempt = 0;
       for (;;) {

@@ -1596,8 +1596,8 @@ describe("EnvironmentSupervisor", () => {
 
         yield* awaitState(supervisor.state, (state) => state.phase === "connected");
         yield* harness.wake("network-changed");
-        yield* TestClock.adjust("500 millis");
-        // Attempt #1 and immediate 0ms retry Attempt #2 both ran at 500ms without sleeping.
+        yield* TestClock.adjust("200 millis");
+        // Attempt #1 and immediate 0ms retry Attempt #2 both ran at 200ms without sleeping.
         expect(yield* Ref.get(harness.hostChecks)).toHaveLength(2);
         expect(yield* Ref.get(harness.sessionCount)).toBe(1);
 
@@ -4281,9 +4281,9 @@ describe("EnvironmentSupervisor speculative warm resume and keep-alive eviction"
 
         yield* awaitState(supervisor.state, (state) => state.phase === "connected");
         // RequestUnanswered triggers after 2 ticks of UNANSWERED_REQUEST_CHECK_EVERY (2000ms).
-        // Then SILENT_SOCKET_CHECK_AFTER (500ms) -> Attempt #1 (500ms timeout) -> 0ms sleep
-        // -> Attempt #2 (50ms) = 1050ms, then waits out REMOTE_SILENT_SOCKET_AFTER (2500ms).
-        yield* TestClock.adjust("3050 millis");
+        // On mobile: MOBILE_SILENT_SOCKET_CHECK_AFTER (200ms) -> Attempt #1 (500ms timeout) -> 0ms sleep
+        // -> Attempt #2 (50ms) = 750ms, then waits out MOBILE_REMOTE_SILENT_SOCKET_AFTER (1200ms).
+        yield* TestClock.adjust("2750 millis");
         expect(yield* Ref.get(harness.sessionCount)).toBe(1);
         expect(checkCalls).toHaveLength(2);
         expect(checkCalls[0]?.timeoutMs).toBe(500);
@@ -4291,7 +4291,7 @@ describe("EnvironmentSupervisor speculative warm resume and keep-alive eviction"
         // Immediate 0ms retry: Attempt #2 started at the exact millisecond Attempt #1 timed out.
         expect(checkCalls[1]!.atMs - checkCalls[0]!.atMs).toBe(500);
 
-        yield* TestClock.adjust("1449 millis");
+        yield* TestClock.adjust("449 millis");
         expect(yield* Ref.get(harness.sessionCount)).toBe(1);
 
         yield* TestClock.adjust("1 millis");

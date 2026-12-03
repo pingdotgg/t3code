@@ -1377,6 +1377,102 @@ describe("ConnectionDriver", () => {
     );
 
     it.effect(
+      "still evicts a stale cached relay token after HTTP 426 when descriptor check reports a compatible host",
+      () =>
+        Effect.gen(function* () {
+          const evicted: Array<string> = [];
+          let connectCalls = 0;
+          const client = HttpClient.make((request) =>
+            Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                Response.json({
+                  environmentId: environment.environmentId,
+                  label: "Compatible Relay Host",
+                  platform: { os: "darwin", arch: "arm64" },
+                  serverVersion: "1.0.0",
+                  orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+                  capabilities: { repositoryIdentity: true },
+                }),
+              ),
+            ),
+          );
+          const driver = yield* ConnectionDriver.make.pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                Layer.mock(ConnectionResolver.ConnectionResolver)({
+                  prepareConnect: (entry) =>
+                    Effect.succeed({
+                      prepared: {
+                        environmentId: entry.target.environmentId,
+                        label: entry.target.label,
+                        httpBaseUrl: "https://relay.example.test/",
+                        socketUrl: "wss://relay.example.test/ws",
+                        socketHeaders: { authorization: "DPoP cached-token", dpop: "proof" },
+                        httpAuthorization: {
+                          _tag: "Dpop",
+                          accessToken: connectCalls === 0 ? "stale-token" : "fresh-token",
+                          expiresAtEpochMs: Number.MAX_SAFE_INTEGER,
+                        },
+                        ...(connectCalls === 0 ? { fromCachedRelayToken: true as const } : {}),
+                        target: entry.target,
+                      },
+                      skipDescriptor: true,
+                    }),
+                }),
+                Layer.mock(RpcSession.RpcSessionFactory)({
+                  connect: (prepared) => {
+                    connectCalls += 1;
+                    if (connectCalls === 1) {
+                      return Effect.fail(
+                        new ConnectionTransientError({
+                          reason: "transport",
+                          detail: "HTTP 426",
+                          httpStatus: 426,
+                        }),
+                      );
+                    }
+                    return Effect.succeed({
+                      initialConfig: Effect.succeed({
+                        environment: {
+                          environmentId: prepared.environmentId,
+                          label: "Compatible Relay Host",
+                          orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+                        },
+                      }),
+                      ready: Effect.void,
+                      closed: Effect.never,
+                    } as unknown as RpcSession.RpcSession);
+                  },
+                }),
+                Layer.mock(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization)({
+                  rememberCheckedDescriptor: () => Effect.void,
+                  renewDpopBeforeExpiry: () => Effect.never,
+                  evictCachedDpopToken: (_environmentId, token) =>
+                    Effect.sync(() => {
+                      evicted.push(token);
+                    }),
+                }),
+                Layer.succeed(HttpClient.HttpClient, client),
+              ),
+            ),
+          );
+
+          const target = new RelayConnectionTarget({
+            environmentId: environment.environmentId,
+            label: "Compatible Relay Host",
+          });
+          const lease = yield* driver
+            .connect({ target, profile: Option.none(), enabled: true }, () => Effect.void)
+            .pipe(Effect.scoped);
+
+          expect(evicted).toEqual(["stale-token"]);
+          expect(connectCalls).toBe(2);
+          expect(lease.prepared.httpAuthorization).toMatchObject({ accessToken: "fresh-token" });
+        }).pipe(Effect.provide(TestClock.layer())),
+    );
+
+    it.effect(
       "defers HeaderSocketValidated on speculative dials until commitValidatedLease is called",
       () =>
         Effect.gen(function* () {

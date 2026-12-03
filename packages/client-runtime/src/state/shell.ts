@@ -764,6 +764,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   }
   if (cacheHydrationDone !== undefined) {
     const bootSequence = bootCursor!.shellSequence!;
+    const expectedOrigin = bootCursor!.origin!;
     yield* loadCachedShell.pipe(
       Effect.flatMap((loaded) =>
         snapshotWriteLock.withPermit(
@@ -772,9 +773,20 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
             const current = yield* SubscriptionRef.get(state);
             // A fresh authoritative WS/HTTP snapshot already landed; ignore the older cache.
             if (Option.isSome(current.snapshot)) return;
-            if (Option.isNone(loaded) || loaded.value.snapshotSequence < bootSequence) {
-              // Cache missing/corrupt or behind the boot cursor; invalidate the optimistic
-              // boot-cursor subscription and reload a full authoritative snapshot.
+            const loadedOrigin = Option.isSome(loaded) ? loaded.value.origin : undefined;
+            const originMatches =
+              loadedOrigin !== undefined &&
+              loadedOrigin.serverVersion === expectedOrigin.serverVersion &&
+              loadedOrigin.databaseMigration === expectedOrigin.databaseMigration &&
+              loadedOrigin.omitIdleSubagents === expectedOrigin.omitIdleSubagents &&
+              loadedOrigin.omitOlderSettled === expectedOrigin.omitOlderSettled;
+            if (
+              Option.isNone(loaded) ||
+              loaded.value.snapshotSequence < bootSequence ||
+              !originMatches
+            ) {
+              // Cache missing/corrupt, behind the boot cursor, or from an unverified/different
+              // origin; invalidate the optimistic boot-cursor subscription and reload full snapshot.
               yield* replaceActiveSubscription(null);
               yield* Ref.set(origin, undefined);
               yield* SubscriptionRef.update(state, (latest) =>
@@ -783,7 +795,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
               yield* Queue.offer(reloadRequests, undefined);
               return;
             }
-            const { origin: loadedOrigin, ...rows } = loaded.value;
+            const { origin: _loadedOrigin, ...rows } = loaded.value;
             const hydratedSnapshot = withoutDeferredPullRequests(rows);
             if (loadedOrigin !== undefined) {
               const currentOrigin = yield* Ref.get(origin);
