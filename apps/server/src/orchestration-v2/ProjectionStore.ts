@@ -1293,7 +1293,8 @@ export type AgentAwarenessThread = ProjectThreadAwarenessV2Input["thread"] &
     | "activeRunId"
     | "latestRunId"
     | "hasActionableProposedPlan"
-  >;
+  > &
+  Pick<OrchestrationV2AppThread, "lastUnhiddenAt">;
 
 type ShellThreadRow = {
   readonly fork_run_ids_json: string | null;
@@ -10101,6 +10102,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               snoozedUntil: state.thread.snoozedUntil ?? null,
               snoozedAt: state.thread.snoozedAt ?? null,
               hiddenAt: state.thread.hiddenAt ?? null,
+              lastUnhiddenAt: state.thread.lastUnhiddenAt ?? null,
               pendingGuestMessageCount: pendingGuestMessageCount(state.thread.guestShare),
               activeRunId: state.activeRunId,
               latestRunId: state.latestRunId,

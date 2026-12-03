@@ -2763,12 +2763,22 @@ it.effect("hide clears pin, snooze and settle, and pin, snooze or unhide bring i
 
     yield* send("thread.unhide", "first");
     yield* expectEverywhere({ hiddenAt: null });
+    const unhiddenAt = yield* DateTime.now;
+    const lastUnhiddenAt = Effect.map(
+      projections.getAgentAwarenessSnapshot(threadId),
+      (snapshot) => snapshot.threads[0]?.lastUnhiddenAt,
+    );
+    assert.deepEqual(yield* lastUnhiddenAt, unhiddenAt);
+    yield* TestClock.adjust("1 second");
+    yield* send("thread.unhide", "already-visible");
+    assert.deepEqual(yield* lastUnhiddenAt, unhiddenAt);
 
     yield* send("thread.hide", "before-pin");
     yield* send("thread.pin", "hidden");
     const pinned = yield* projections.getThreadShell(threadId);
     assert.isNull(pinned?.hiddenAt);
     assert.isNotNull(pinned?.pinnedAt);
+    assert.deepEqual(yield* lastUnhiddenAt, yield* DateTime.now);
 
     yield* send("thread.hide", "before-snooze");
     yield* orchestrator.dispatch({

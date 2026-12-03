@@ -388,10 +388,12 @@ function isSilent(thread: AgentAwarenessThread, state: { readonly phase: string 
   return isSnoozed(thread, completedAt);
 }
 
-function terminalWorkSinceStart(thread: AgentAwarenessThread, startedAt: number): boolean {
+function resultIsNew(thread: AgentAwarenessThread, startedAt: number): boolean {
+  if (thread.latestRunCompletedAt == null) return false;
+  const completedAt = DateTime.toEpochMillis(thread.latestRunCompletedAt);
   return (
-    thread.latestRunCompletedAt != null &&
-    DateTime.toEpochMillis(thread.latestRunCompletedAt) > startedAt
+    completedAt > startedAt &&
+    (thread.lastUnhiddenAt == null || completedAt > DateTime.toEpochMillis(thread.lastUnhiddenAt))
   );
 }
 
@@ -420,7 +422,7 @@ export function resolveAgentAwarenessRelayActiveThreadIds(input: {
         (thread.hiddenAt == null || blocksOnUser(state)) &&
         (state.phase !== "completed" && state.phase !== "failed"
           ? true
-          : terminalWorkSinceStart(thread, input.startedAt))
+          : resultIsNew(thread, input.startedAt))
       );
     })
     .map((thread) => thread.id);
@@ -483,7 +485,6 @@ export const make = Effect.gen(function* () {
   const publishConfirmDeadlines = new Map<ThreadId, number>();
   // Threads whose confirmation holds a completion, so a thread that settles during the hold still alerts.
   const heldCompletions = new Set<ThreadId>();
-  const unhiddenAtByThread = new Map<ThreadId, number>();
   let schedulePublishConfirm: (threadId: ThreadId) => Effect.Effect<void> = () => Effect.void;
   const publishRetries = new Map<
     ThreadId,
@@ -601,28 +602,19 @@ export const make = Effect.gen(function* () {
     const project = Option.isSome(thread)
       ? yield* projects.getById(thread.value.projectId)
       : Option.none<Project>();
-    const resolvedSnapshot = resolveAgentAwarenessRelayPublishSnapshot({
+    const snapshot = resolveAgentAwarenessRelayPublishSnapshot({
       environmentId,
       thread,
       project,
       pendingSubagentRequest: yield* currentSubagentRequestFor(threadId),
     });
-    const unhiddenAt = unhiddenAtByThread.get(threadId);
-    const snapshot =
-      (resolvedSnapshot.state?.phase === "completed" ||
-        resolvedSnapshot.state?.phase === "failed") &&
-      unhiddenAt !== undefined &&
-      Option.isSome(thread) &&
-      !terminalWorkSinceStart(thread.value, unhiddenAt)
-        ? { ...resolvedSnapshot, state: null }
-        : resolvedSnapshot;
     const publishIdentity = agentAwarenessPublishIdentity(snapshot.state, snapshot.subagentWait);
     const publishedStateByThread = yield* Ref.get(publishedStateByThreadRef);
     if (
       (snapshot.state?.phase === "completed" || snapshot.state?.phase === "failed") &&
       !hasLivePublishedState(publishedStateByThread, threadId)
     ) {
-      if (Option.isNone(thread) || !terminalWorkSinceStart(thread.value, startedAt)) return;
+      if (Option.isNone(thread) || !resultIsNew(thread.value, startedAt)) return;
     }
     if (
       publishedStateByThread.get(threadId) === publishIdentity &&
@@ -643,7 +635,9 @@ export const make = Effect.gen(function* () {
     // Confirm tombstones over live state to avoid removing active cards.
     // Confirm completion: a run can end moments before its continuation starts, and the relay
     // alerts on every move into completed.
-    const requiresConfirmation = snapshot.state === null || snapshot.state?.phase === "completed";
+    const hidden = Option.isSome(thread) && thread.value.hiddenAt != null;
+    const requiresConfirmation =
+      (snapshot.state === null && !hidden) || snapshot.state?.phase === "completed";
     if (requiresConfirmation) {
       if (snapshot.state?.phase === "completed") heldCompletions.add(threadId);
       const nowMs = (yield* DateTime.now).epochMilliseconds;
@@ -997,9 +991,6 @@ export const make = Effect.gen(function* () {
           const threadId = eventThreadId(event);
           if (!shouldPublishAgentAwarenessEvent(event)) {
             return Effect.void;
-          }
-          if (event.type === "thread.unhidden") {
-            unhiddenAtByThread.set(threadId, DateTime.toEpochMillis(event.occurredAt));
           }
           return Effect.logDebug("agent activity publishing queued thread publish", {
             eventType: event.type,

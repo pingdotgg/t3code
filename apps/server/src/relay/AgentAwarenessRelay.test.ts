@@ -49,7 +49,10 @@ const SECOND_THREAD_ID = ThreadId.make("relay-thread-2");
 const PROJECT_ID = ProjectId.make("relay-project");
 const NOW = "2026-09-04T12:00:00.000Z";
 
-function shell(overrides: Partial<OrchestrationV2ThreadShell> = {}): OrchestrationV2ThreadShell {
+type TestThread = OrchestrationV2ThreadShell &
+  Pick<ProjectionStore.AgentAwarenessThread, "lastUnhiddenAt">;
+
+function shell(overrides: Partial<TestThread> = {}): TestThread {
   return {
     id: THREAD_ID,
     projectId: PROJECT_ID,
@@ -222,7 +225,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
     remove: (name) => Effect.sync(() => void values.delete(name)),
     getOrCreateRandom: unused,
   });
-  const currentShell = yield* Ref.make<OrchestrationV2ThreadShell | null>(shell());
+  const currentShell = yield* Ref.make<TestThread | null>(shell());
   const shellReads: ThreadId[] = [];
   const catchUp = { activitySnapshotReads: 0 };
   const threads = ThreadManagementService.ThreadManagementService.of({
@@ -847,13 +850,14 @@ describe("AgentAwarenessRelay", () => {
         ["running", null, "waiting_for_approval", null, "waiting_for_input", null],
       );
 
-      const emit = Effect.fnUntraced(function* (
-        type: "thread.hidden" | "thread.unhidden" | "thread.metadata-updated",
-        next: OrchestrationV2ThreadShell,
+      const phases = () => publications.map((publication) => publication.state?.phase ?? null);
+      const emitNow = Effect.fnUntraced(function* (
+        type: "thread.hidden" | "thread.unhidden" | "thread.pinned" | "thread.metadata-updated",
+        next: TestThread,
       ) {
         yield* Ref.set(currentShell, next);
         yield* Queue.offer(events, {
-          id: EventId.make(`event:${type}:${next.status}:${next.title}`),
+          id: EventId.make(`event:${type}:${publications.length}:${next.status}:${next.title}`),
           type,
           threadId: THREAD_ID,
           occurredAt: yield* DateTime.now,
@@ -861,43 +865,121 @@ describe("AgentAwarenessRelay", () => {
         });
         yield* Queue.take(pulls);
         yield* relay.drain;
+      });
+      const emit = Effect.fnUntraced(function* (
+        type: Parameters<typeof emitNow>[0],
+        next: TestThread,
+      ) {
+        yield* emitNow(type, next);
         yield* TestClock.adjust("5 seconds");
         yield* relay.drain;
       });
-      const completed = shell({ status: "completed", latestRunCompletedAt: yield* DateTime.now });
-      yield* emit("thread.unhidden", completed);
-      yield* emit("thread.metadata-updated", { ...completed, title: "Renamed thread" });
-      assert.lengthOf(publications, 6);
-      yield* emit("thread.unhidden", shell());
-      assert.equal(publications[6]?.state?.phase, "running");
+      const update = Effect.fnUntraced(function* (next: TestThread) {
+        yield* Ref.set(currentShell, next);
+        yield* relay.publishThread(THREAD_ID);
+        yield* TestClock.adjust("5 seconds");
+        yield* relay.drain;
+      });
 
-      const rehiddenAt = yield* DateTime.now;
-      yield* Ref.set(currentShell, shell({ hiddenAt: rehiddenAt }));
+      const completed = shell({ status: "completed", latestRunCompletedAt: hiddenAt });
+      yield* TestClock.adjust("1 second");
+      const unhiddenAt = yield* DateTime.now;
+      yield* emit("thread.unhidden", { ...completed, lastUnhiddenAt: unhiddenAt });
+      yield* emit("thread.metadata-updated", {
+        ...completed,
+        title: "Renamed thread",
+        lastUnhiddenAt: unhiddenAt,
+      });
+      assert.lengthOf(publications, 6);
+      yield* emit("thread.unhidden", shell({ lastUnhiddenAt: yield* DateTime.now }));
+      assert.deepEqual(phases().slice(6), ["running"]);
+
+      yield* Ref.set(currentShell, shell({ hiddenAt: yield* DateTime.now }));
       yield* relay.publishThread(THREAD_ID);
       const finishedWhileHidden = shell({
         status: "completed",
         latestRunCompletedAt: yield* DateTime.now,
       });
-      yield* Ref.set(currentShell, { ...finishedWhileHidden, hiddenAt: rehiddenAt });
+      yield* Ref.set(currentShell, { ...finishedWhileHidden, hiddenAt: yield* DateTime.now });
       yield* relay.publishThread(THREAD_ID);
       yield* TestClock.adjust("1 second");
-      yield* emit("thread.unhidden", finishedWhileHidden);
-      assert.deepEqual(
-        publications.slice(7).map((publication) => publication.state?.phase ?? null),
-        [null],
-      );
+      yield* emit("thread.unhidden", {
+        ...finishedWhileHidden,
+        lastUnhiddenAt: yield* DateTime.now,
+      });
+      assert.deepEqual(phases().slice(7), [null]);
 
-      yield* Ref.set(
-        currentShell,
-        shell({ status: "completed", latestRunCompletedAt: yield* DateTime.now }),
+      const visibleCompletion = shell({
+        status: "completed",
+        latestRunCompletedAt: yield* DateTime.now,
+        lastUnhiddenAt: unhiddenAt,
+      });
+      yield* update(visibleCompletion);
+      assert.deepEqual(phases().slice(7), [null, "completed"]);
+      yield* emit("thread.unhidden", visibleCompletion);
+      assert.deepEqual(phases().slice(7), [null, "completed"]);
+
+      yield* emit("thread.hidden", { ...visibleCompletion, hiddenAt: yield* DateTime.now });
+      yield* update(
+        shell({
+          status: "completed",
+          latestRunCompletedAt: yield* DateTime.now,
+          hiddenAt: yield* DateTime.now,
+        }),
       );
+      const pinnedAt = yield* DateTime.now;
+      const pinned = shell({
+        status: "completed",
+        latestRunCompletedAt: (yield* Ref.get(currentShell))?.latestRunCompletedAt ?? null,
+        pinnedAt,
+        lastUnhiddenAt: pinnedAt,
+      });
+      yield* emit("thread.pinned", pinned);
+      yield* emit("thread.metadata-updated", { ...pinned, title: "Pinned thread" });
+      assert.deepEqual(phases().slice(9), [null]);
+
+      const heldByBackgroundWork: Partial<TestThread> = {
+        status: "completed",
+        latestRunCompletedAt: yield* DateTime.now,
+        pendingBackgroundTasks: [{ taskId: "watch", kind: "monitor", awaited: true }],
+      };
+      yield* update(shell({ ...heldByBackgroundWork, hiddenAt: yield* DateTime.now }));
+      yield* emit(
+        "thread.unhidden",
+        shell({ ...heldByBackgroundWork, lastUnhiddenAt: yield* DateTime.now }),
+      );
+      assert.deepEqual(phases().slice(9), [null, "running"]);
+      yield* update(
+        shell({
+          ...heldByBackgroundWork,
+          pendingBackgroundTasks: [],
+          lastUnhiddenAt: (yield* Ref.get(currentShell))?.lastUnhiddenAt ?? null,
+        }),
+      );
+      assert.deepEqual(phases().slice(9), [null, "running", "completed"]);
+
+      const earlierUnhide = (yield* Ref.get(currentShell))?.lastUnhiddenAt ?? null;
+      yield* update(shell({ lastUnhiddenAt: earlierUnhide }));
+      const heldCompletion = shell({
+        status: "completed",
+        latestRunCompletedAt: yield* DateTime.now,
+        lastUnhiddenAt: earlierUnhide,
+      });
+      yield* Ref.set(currentShell, heldCompletion);
       yield* relay.publishThread(THREAD_ID);
+      yield* TestClock.adjust("1 second");
+      yield* emitNow("thread.hidden", { ...heldCompletion, hiddenAt: yield* DateTime.now });
+      yield* TestClock.adjust("1 second");
+      const unhiddenDuringHold = { ...heldCompletion, lastUnhiddenAt: yield* DateTime.now };
+      yield* emitNow("thread.unhidden", unhiddenDuringHold);
+      yield* update({
+        ...unhiddenDuringHold,
+        settledOverride: "settled",
+        settledAt: yield* DateTime.now,
+      });
       yield* TestClock.adjust("5 seconds");
       yield* relay.drain;
-      assert.deepEqual(
-        publications.slice(7).map((publication) => publication.state?.phase ?? null),
-        [null, "completed"],
-      );
+      assert.deepEqual(phases().slice(12), ["running", null]);
     }),
   );
 

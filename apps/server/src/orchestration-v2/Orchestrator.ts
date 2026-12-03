@@ -5410,6 +5410,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             limitRecovery: thread.limitRecovery ? { ...thread.limitRecovery, snooze: false } : null,
             snoozedAt: now,
             hiddenAt: null,
+            lastUnhiddenAt: thread.hiddenAt == null ? thread.lastUnhiddenAt : now,
             updatedAt: now,
           };
         }
@@ -5451,6 +5452,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             snoozedAt: null,
             lastSnoozeWakeAt: thread.snoozedUntil == null ? thread.lastSnoozeWakeAt : now,
             hiddenAt: null,
+            lastUnhiddenAt: thread.hiddenAt == null ? thread.lastUnhiddenAt : now,
             updatedAt: alreadyPinned && !promotes ? thread.updatedAt : now,
           };
         }
@@ -5491,6 +5493,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return {
             ...thread,
             hiddenAt: null,
+            lastUnhiddenAt: alreadyVisible ? thread.lastUnhiddenAt : now,
             updatedAt: alreadyVisible ? thread.updatedAt : now,
           };
         }
