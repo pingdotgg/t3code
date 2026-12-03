@@ -1179,9 +1179,9 @@ export const SidebarNoDeps = SidebarDef.make({
       .attr("style", `width:min(${width}px, 85vw)`)
       .class(
         "relative flex h-full shrink-0 flex-col overflow-hidden border-r border-sidebar-border bg-sidebar text-sidebar-foreground",
-        // At phone width the sidebar opens over the page, as apps/web's sheet, instead of
-        // squeezing the main column.
-        "max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-40 max-md:shadow-xl",
+        // At phone width the sidebar opens over the page, terminal drawer included, as apps/web's
+        // sheet, instead of squeezing the main column.
+        "max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-50 max-md:shadow-xl",
       )
       .children(
         h.div
