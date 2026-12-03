@@ -930,18 +930,12 @@ export class ClaudeCodeStartupExitError extends Schema.TaggedError<ClaudeCodeSta
   }
 }
 
-const CLAUDE_START_REFUSAL_MESSAGE_LIMIT = 2_000;
-
-/** `cause` is Claude's exact refusal text; the message shows it capped. */
 class ClaudeStartRefusedError extends Schema.TaggedError<ClaudeStartRefusedError>()(
   "ClaudeStartRefusedError",
   { cause: Schema.Defect() },
 ) {
   override get message(): string {
-    const refusal = String(this.cause);
-    return refusal.length <= CLAUDE_START_REFUSAL_MESSAGE_LIMIT
-      ? refusal
-      : `${refusal.slice(0, CLAUDE_START_REFUSAL_MESSAGE_LIMIT)}…`;
+    return "Claude Code refused to start this session.";
   }
 }
 
