@@ -516,6 +516,51 @@ describe("serializeRenderedMarkdownFragment", () => {
     );
   });
 
+  it.each([
+    ["OL", [["a", "b"], ["c"], ["d"]]],
+    ["UL", [["a"], ["b"]]],
+  ] as const)("keeps adjacent %s lists separate when copied", (tagName, groups) => {
+    const container = new FakeElement("DIV");
+    for (const group of groups) {
+      const list = new FakeElement(tagName).append(
+        ...group.map((text) => new FakeElement("LI").append(new FakeText(text))),
+      );
+      container.append(list, new FakeText("\n"));
+    }
+
+    const copied = serializeRenderedMarkdownFragment(asNode(container));
+    const lists = elementsOf(markdownTree(copied, { singleTilde: false }));
+    expect(
+      lists.map((list) => ({
+        tag: list.tagName,
+        start: list.properties.start,
+        items: elementsOf(list).map((item) => item.children.map(inline)),
+      })),
+    ).toEqual(
+      groups.map((group) => ({
+        tag: tagName.toLowerCase(),
+        start: undefined,
+        items: group.map((text) => [["text", text]]),
+      })),
+    );
+  });
+
+  it.each([
+    ["empty list", () => new FakeElement("OL"), "\n\n1) b"],
+    [
+      "screen-reader-only element",
+      () => new FakeElement("SPAN", ["sr-only"]).append(new FakeText("Hidden")),
+      "\n\n1) b",
+    ],
+    ["text", () => new FakeText("Between\n\n"), "\n\nBetween\n\n1. b"],
+  ] as const)("uses the correct list delimiter after %s", (_label, separator, tail) => {
+    const list = (text: string) =>
+      new FakeElement("OL").append(new FakeElement("LI").append(new FakeText(text)));
+    const container = new FakeElement("DIV").append(list("a"), separator(), list("b"));
+
+    expect(serializeRenderedMarkdownFragment(asNode(container))).toBe(`1. a${tail}`);
+  });
+
   it("keeps both items when copying a list that starts at the nine-digit marker limit", () => {
     const rendered = readBack("999999999. first\n1. second");
     expect(rendered.properties.start).toBe("999999999");
