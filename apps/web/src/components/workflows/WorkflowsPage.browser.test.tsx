@@ -35,7 +35,17 @@ vi.mock(
   },
 );
 
+// A config cached by an earlier file in this browser session would stand in for the held one.
+function deleteConnectionCache() {
+  return new Promise<void>((resolve, reject) => {
+    const request = indexedDB.deleteDatabase("t3code:connection-runtime");
+    request.onsuccess = () => resolve();
+    request.onerror = () => reject(request.error);
+  });
+}
+
 it("waits for the server's config instead of saying no environment is connected", async () => {
+  await deleteConnectionCache();
   using _environment = installFakeEnvironment([], {
     holdConfig: true,
     settings: { workflowsEnabled: true },
