@@ -22112,5 +22112,48 @@
         "v": "v"
       }
     }
+  ],
+  "76f6219bcd88c417": "Dölj tråd",
+  "25903a234dbe6458": "Dold",
+  "eb91682f99bcac72": "Visa tråd",
+  "e1e4c1a19b43ccce": "Dolda",
+  "31a632fd7d184697": "Det gick inte att dölja tråden",
+  "e6e90f962f988893": "Den här miljöns server stöder inte att dölja ännu. Uppdatera servern för att använda Dölj.",
+  "df6c1f23a1c15ae7": "Visa",
+  "5ebd7ddab5bf3602": "Visa tråd",
+  "2bb41f87277a0f97": "Visar...",
+  "c66f9875626ac511": [
+    "Dolde ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tråd"],
+        "other": [["count"], " trådar"]
+      }
+    ]
+  ],
+  "216c59bf578a5308": "Det gick inte att visa tråden",
+  "1171da4a5c0db055": "Visa",
+  "d14f093f33f085a0": [
+    "Ångrade döljning av ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tråd"],
+        "other": [["count"], " trådar"]
+      }
+    ]
+  ],
+  "4028f5d31ca87c22": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Dold,",
+        "other": ["Dolda ", ["count"], ","]
+      }
+    ]
   ]
 }

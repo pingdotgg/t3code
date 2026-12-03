@@ -44,6 +44,7 @@ import {
   readDelegatedUnderParent,
   readEnvironmentServerConfigLoaded,
   readEnvironmentSupportsAutoSettleOptOut,
+  readEnvironmentSupportsThreadHide,
   readEnvironmentThreadRefs,
   readProject,
   readThreadShell,
@@ -144,6 +145,20 @@ export class ThreadAutoSettleOptOutUnsupportedError extends Schema.TaggedError<T
       msg(
         "This environment's server does not support turning auto-settle off per thread yet. Update the server to use it.",
       ),
+    );
+  }
+}
+
+export class ThreadHideUnsupportedError extends Schema.TaggedError<ThreadHideUnsupportedError>()(
+  "ThreadHideUnsupportedError",
+  {
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+  },
+) {
+  override get message(): string {
+    return m(
+      msg("This environment's server does not support hiding yet. Update the server to use Hide."),
     );
   }
 }
@@ -260,7 +275,7 @@ export function useAcknowledgeThreadWoke() {
 }
 
 // These Undos restore a thread's place in the list, which archiving or deleting it ends.
-const LIST_PLACEMENT_UNDO_KINDS = ["settle", "snooze", "pin"];
+const LIST_PLACEMENT_UNDO_KINDS = ["settle", "snooze", "pin", "hide"];
 
 function expireThreadUndos(target: ScopedThreadRef, kinds: readonly string[]) {
   for (const kind of kinds) ThreadUndo.invalidate(kind, scopedThreadKey(target));
@@ -324,6 +339,12 @@ export function useThreadActions() {
     reportFailure: false,
   });
   const unpinThreadMutation = useOrchestrationCommand(threadEnvironment.unpin, {
+    reportFailure: false,
+  });
+  const hideThreadMutation = useOrchestrationCommand(threadEnvironment.hide, {
+    reportFailure: false,
+  });
+  const unhideThreadMutation = useOrchestrationCommand(threadEnvironment.unhide, {
     reportFailure: false,
   });
   const setThreadAutoSettleMutation = useOrchestrationCommand(threadEnvironment.setAutoSettle, {
@@ -795,9 +816,10 @@ export function useThreadActions() {
     const orderKey =
       opts.orderKey === undefined ? topOfPinnedRunOrderKey() : (opts.orderKey ?? undefined);
     ThreadUndo.invalidate("pin", scopedThreadKey(target));
-    // Pinning clears snooze, so older Settled or Snoozed undos would fight this pin.
+    // Pinning clears snooze and hide, so older Settled, Snoozed or Hidden undos would fight this pin.
     ThreadUndo.invalidate("settle", scopedThreadKey(target));
     ThreadUndo.invalidate("snooze", scopedThreadKey(target));
+    ThreadUndo.invalidate("hide", scopedThreadKey(target));
     return pinThreadMutation({
       environmentId: target.environmentId,
       input: {
@@ -880,6 +902,56 @@ export function useThreadActions() {
       claim: action,
       undo: () => runUndoPlan(target, undoPlan),
       failureTitle: m(msg("Failed to undo settle")),
+    });
+    return result;
+  };
+
+  const unhideThread = async (target: ScopedThreadRef) => {
+    if (!readEnvironmentSupportsThreadHide(target.environmentId)) {
+      return AsyncResult.failure(
+        Cause.fail(
+          new ThreadHideUnsupportedError({
+            environmentId: target.environmentId,
+            threadId: target.threadId,
+          }),
+        ),
+      );
+    }
+    ThreadUndo.invalidate("hide", scopedThreadKey(target));
+    return unhideThreadMutation({
+      environmentId: target.environmentId,
+      input: { threadId: target.threadId },
+    });
+  };
+
+  const hideThread = async (target: ScopedThreadRef) => {
+    if (!readEnvironmentSupportsThreadHide(target.environmentId)) {
+      return AsyncResult.failure(
+        Cause.fail(
+          new ThreadHideUnsupportedError({
+            environmentId: target.environmentId,
+            threadId: target.threadId,
+          }),
+        ),
+      );
+    }
+    const undoPlan = ThreadUndo.planThreadUndo("hide", readThreadShell(target));
+    ThreadUndo.invalidate("pin", scopedThreadKey(target));
+    ThreadUndo.invalidate("snooze", scopedThreadKey(target));
+    const action = ThreadUndo.begin("hide", scopedThreadKey(target));
+    const result = await hideThreadMutation({
+      environmentId: target.environmentId,
+      input: { threadId: target.threadId },
+    });
+    if (result._tag !== "Success") {
+      action.finish();
+      return result;
+    }
+    showThreadUndoNotice({
+      action: "Hidden",
+      claim: action,
+      undo: () => runUndoPlan(target, undoPlan),
+      failureTitle: m(msg("Failed to unhide thread")),
     });
     return result;
   };
@@ -978,6 +1050,7 @@ export function useThreadActions() {
         ),
       );
     }
+    ThreadUndo.invalidate("hide", scopedThreadKey(target));
     const action = ThreadUndo.begin("snooze", scopedThreadKey(target));
     const result = await snoozeThreadMutation({
       environmentId: target.environmentId,
@@ -1016,6 +1089,8 @@ export function useThreadActions() {
           }
           case "unsnooze":
             return unsnoozeThread(target);
+          case "unhide":
+            return unhideThread(target);
           case "pin":
             return sendPin(target, step.orderKey === undefined ? {} : { orderKey: step.orderKey });
           case "reorderActive":
@@ -1070,6 +1145,8 @@ export function useThreadActions() {
     unsettleThread,
     snoozeThread,
     unsnoozeThread,
+    hideThread,
+    unhideThread,
     pinThread,
     unpinThread,
     confirmAndUnpinThread,

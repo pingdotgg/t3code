@@ -22316,5 +22316,49 @@
         "v": "v"
       }
     }
+  ],
+  "76f6219bcd88c417": "Thread ausblenden",
+  "25903a234dbe6458": "Ausgeblendet",
+  "eb91682f99bcac72": "Thread einblenden",
+  "e1e4c1a19b43ccce": "Ausgeblendet",
+  "31a632fd7d184697": "Thread konnte nicht ausgeblendet werden",
+  "e6e90f962f988893": "Der Server dieser Umgebung unterstützt das Ausblenden noch nicht. Aktualisiere den Server, um Ausblenden zu verwenden.",
+  "df6c1f23a1c15ae7": "Einblenden",
+  "5ebd7ddab5bf3602": "Thread einblenden",
+  "2bb41f87277a0f97": "Wird eingeblendet...",
+  "c66f9875626ac511": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread"],
+        "other": [["count"], " Threads"]
+      }
+    ],
+    " ausgeblendet"
+  ],
+  "216c59bf578a5308": "Thread konnte nicht eingeblendet werden",
+  "1171da4a5c0db055": "Einblenden",
+  "d14f093f33f085a0": [
+    "Ausblenden von ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread"],
+        "other": [["count"], " Threads"]
+      }
+    ],
+    " rückgängig gemacht"
+  ],
+  "4028f5d31ca87c22": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Ausgeblendet,",
+        "other": [["count"], " ausgeblendet,"]
+      }
+    ]
   ]
 }

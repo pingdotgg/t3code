@@ -20,6 +20,8 @@ export type ThreadActionMenuId =
   | "snooze"
   | `snooze:${string}`
   | "unsnooze"
+  | "hide"
+  | "unhide"
   | "rename"
   | "regenerate-title"
   | "mark-unread"
@@ -111,6 +113,7 @@ export interface ThreadActionMenuState {
   readonly isSettled: boolean;
   readonly autoSettleEnabled: boolean;
   readonly isSnoozed: boolean;
+  readonly isHidden?: boolean;
   readonly canSnoozeNow: boolean;
   readonly isRegeneratingTitle: boolean;
   /** Archive rejects attached providers, so disable it while running. */
@@ -122,6 +125,7 @@ export interface ThreadActionMenuState {
     readonly autoSettleOptOut: boolean;
     readonly snooze: boolean;
     readonly pinning: boolean;
+    readonly hide?: boolean;
     readonly titleRegeneration: boolean;
   };
   readonly snoozePresets: ReadonlyArray<SnoozePreset>;
@@ -227,6 +231,13 @@ export function buildThreadActionMenuItems(
                   },
                 ],
               },
+        ]
+      : []),
+    ...(state.supports.hide
+      ? [
+          state.isHidden
+            ? { id: "unhide" as const, label: resolve(msg("Unhide thread")), icon: "eye" }
+            : { id: "hide" as const, label: resolve(msg("Hide thread")), icon: "eye-off" },
         ]
       : []),
     {

@@ -41,6 +41,7 @@ import {
   interruptThreadTurn,
   forkSideChat,
   forkThreadFromRun,
+  hideThread,
   markThreadUnread,
   mergeThreadBack,
   promoteQueuedRun,
@@ -64,6 +65,7 @@ import {
   startThreadTurn,
   stopThreadSession,
   unarchiveThread,
+  unhideThread,
   unlinkThreadPullRequest,
   unlinkThreadIssue,
   unpinThread,
@@ -126,6 +128,7 @@ function applySnooze(
         ...thread,
         snoozedUntil: DateTime.makeUnsafe(snoozedUntil),
         snoozedAt: now,
+        hiddenAt: null,
       };
 }
 
@@ -335,6 +338,18 @@ export function createThreadEnvironmentAtoms<R, E>(
     unpin: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:unpin",
       execute: withShellReceipt(unpinThread),
+      scheduler,
+      concurrency,
+    }),
+    hide: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:hide",
+      execute: withShellReceipt(hideThread),
+      scheduler,
+      concurrency,
+    }),
+    unhide: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:unhide",
+      execute: withShellReceipt(unhideThread),
       scheduler,
       concurrency,
     }),
@@ -576,6 +591,8 @@ export function createThreadEnvironmentAtoms<R, E>(
     unsnooze: rowAction(sent.unsnooze),
     pin: rowAction(sent.pin),
     unpin: rowAction(sent.unpin),
+    hide: rowAction(sent.hide),
+    unhide: rowAction(sent.unhide),
   };
   const triage = createThreadTriageOutbox({
     runtime,
@@ -699,11 +716,24 @@ export function createThreadEnvironmentAtoms<R, E>(
         : {}),
       snoozedUntil: null,
       snoozedAt: null,
+      hiddenAt: null,
     })),
     unpin: optimistic.wrap(commands.unpin, (thread) => ({
       ...thread,
       pinnedAt: null,
       pinOrderKey: null,
+    })),
+    hide: optimistic.wrap(commands.hide, (thread, _input, now) => ({
+      ...thread,
+      hiddenAt: thread.hiddenAt ?? now,
+      pinnedAt: null,
+      pinOrderKey: null,
+      snoozedUntil: null,
+      snoozedAt: null,
+    })),
+    unhide: optimistic.wrap(commands.unhide, (thread) => ({
+      ...thread,
+      hiddenAt: null,
     })),
     reorderPin: optimistic.wrap(commands.reorderPin, (thread, input) => ({
       ...thread,

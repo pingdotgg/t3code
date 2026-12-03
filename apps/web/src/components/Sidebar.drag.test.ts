@@ -491,6 +491,31 @@ describe("sidebar drag projection", () => {
     expect(result.get("s")?.y).toBe(13);
   });
 
+  it("moves the Hidden fold with Settled, keeping Show more's gap above it", () => {
+    const items = [
+      pinnedHeader,
+      divider,
+      thread("a1", "active"),
+      thread("a2", "active"),
+      settledHeader,
+      thread("s", "settled"),
+      marker("hidden-header"),
+      thread("h", "hidden"),
+    ];
+    const strategy = createSidebarSortingStrategy({
+      items,
+      settledOrder: ["a1", "s"],
+      settledExpanded: true,
+    });
+    const args = layout(items, "a1", "s");
+    for (const rect of args.rects.slice(6)) {
+      rect.top += 30;
+      rect.bottom += 30;
+    }
+    expect(strategy({ ...args, index: 6 })?.y).toBe(-46);
+    expect(strategy({ ...args, index: 7 })?.y).toBe(-46);
+  });
+
   it("keeps a collapsed settled target without inserting a hidden row", () => {
     const items = [
       pinnedHeader,

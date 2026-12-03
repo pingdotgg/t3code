@@ -126,6 +126,8 @@ export interface PinThreadInput extends ThreadCommandInput {
   readonly orderKey?: string;
 }
 export type UnpinThreadInput = ThreadCommandInput;
+export type HideThreadInput = ThreadCommandInput;
+export type UnhideThreadInput = ThreadCommandInput;
 
 export interface ReorderPinnedThreadInput extends ThreadCommandInput {
   readonly orderKey: string;
@@ -554,6 +556,8 @@ function simpleThreadCommand(
     | "thread.settle"
     | "thread.pin"
     | "thread.unpin"
+    | "thread.hide"
+    | "thread.unhide"
     | "thread.guest-share.close",
   input: ThreadCommandInput,
 ) {
@@ -683,6 +687,18 @@ export const unpinThread = Effect.fn("EnvironmentCommands.unpinThread")(function
   input: UnpinThreadInput,
 ) {
   return yield* simpleThreadCommand("thread.unpin", input);
+});
+
+export const hideThread = Effect.fn("EnvironmentCommands.hideThread")(function* (
+  input: HideThreadInput,
+) {
+  return yield* simpleThreadCommand("thread.hide", input);
+});
+
+export const unhideThread = Effect.fn("EnvironmentCommands.unhideThread")(function* (
+  input: UnhideThreadInput,
+) {
+  return yield* simpleThreadCommand("thread.unhide", input);
 });
 
 export const unsettleThread = Effect.fn("EnvironmentCommands.unsettleThread")(function* (

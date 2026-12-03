@@ -40,6 +40,7 @@ import { readEnvironmentScope } from "../state/session";
 import {
   readEnvironmentServerConfigLoaded,
   readEnvironmentSupportsAutoSettleOptOut,
+  readEnvironmentSupportsThreadHide,
   readThreadShell,
   useProjects,
 } from "../state/entities";
@@ -91,6 +92,8 @@ export function useThreadActionMenu(input: {
     unsettleThread,
     snoozeThread,
     unsnoozeThread,
+    hideThread,
+    unhideThread,
     pinThread,
     confirmAndUnpinThread,
     setThreadAutoSettle,
@@ -133,6 +136,7 @@ export function useThreadActionMenu(input: {
       autoSettleOptOut: readEnvironmentSupportsAutoSettleOptOut(threadRef.environmentId),
       snooze: configLoaded,
       pinning: configLoaded,
+      hide: readEnvironmentSupportsThreadHide(threadRef.environmentId),
       titleRegeneration: configLoaded,
     };
     const isRegeneratingTitle = thread.titleRegeneration != null;
@@ -145,6 +149,7 @@ export function useThreadActionMenu(input: {
       branch: thread.branch ?? null,
       projectFilter: null,
       isPinned: thread.pinnedAt != null,
+      isHidden: thread.hiddenAt != null,
       isSettled: supports.settlement && thread.settledOverride === "settled",
       autoSettleEnabled: thread.autoSettleDisabledAt == null,
       isSnoozed: supports.snooze && effectiveSnoozed(thread, { now: now.toISOString() }),
@@ -250,6 +255,12 @@ export function useThreadActionMenu(input: {
           return;
         case "pin":
           await reportFailure(m(msg("Failed to pin thread")), () => pinThread(threadRef));
+          return;
+        case "hide":
+          await reportFailure(m(msg("Failed to hide thread")), () => hideThread(threadRef));
+          return;
+        case "unhide":
+          await reportFailure(m(msg("Failed to unhide thread")), () => unhideThread(threadRef));
           return;
         case "unpin": {
           await reportFailure(m(msg("Failed to unpin thread")), () =>

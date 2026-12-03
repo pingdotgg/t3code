@@ -21958,5 +21958,48 @@
         "v": "v"
       }
     }
+  ],
+  "76f6219bcd88c417": "Hide thread",
+  "25903a234dbe6458": "Hidden",
+  "eb91682f99bcac72": "Unhide thread",
+  "e1e4c1a19b43ccce": "Hidden",
+  "31a632fd7d184697": "Failed to hide thread",
+  "e6e90f962f988893": "This environment's server does not support hiding yet. Update the server to use Hide.",
+  "df6c1f23a1c15ae7": "Unhide",
+  "5ebd7ddab5bf3602": "Unhide thread",
+  "2bb41f87277a0f97": "Unhiding...",
+  "c66f9875626ac511": [
+    "Hid ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread"],
+        "other": [["count"], " threads"]
+      }
+    ]
+  ],
+  "216c59bf578a5308": "Failed to unhide thread",
+  "1171da4a5c0db055": "Unhide",
+  "d14f093f33f085a0": [
+    "Undid hide of ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread"],
+        "other": [["count"], " threads"]
+      }
+    ]
+  ],
+  "4028f5d31ca87c22": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Hidden,",
+        "other": ["Hidden ", ["count"], ","]
+      }
+    ]
   ]
 }

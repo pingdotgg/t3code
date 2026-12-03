@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   createThreadNotificationGate,
-  isSnoozedForNotification,
+  isQuietForNotification,
   RELEASED_COMPLETION_GRACE_MS,
   type ThreadNotificationObservation,
 } from "./ThreadNotificationCoordinator.logic";
@@ -218,7 +218,7 @@ describe("createThreadNotificationGate", () => {
   });
 });
 
-describe("isSnoozedForNotification", () => {
+describe("isQuietForNotification", () => {
   const snoozedAt = Date.parse("2026-01-01T11:00:00.000Z");
   const wakeAt = Date.parse("2026-01-01T12:00:00.000Z");
   const thread = {
@@ -240,7 +240,14 @@ describe("isSnoozedForNotification", () => {
       wakeAt - 1,
       false,
     ],
+    [
+      "on a hidden thread that never snoozed",
+      { hasPendingApprovals: false, hasPendingUserInput: false, hiddenAt: thread.snoozedAt },
+      later,
+      later,
+      true,
+    ],
   ])("a completion %s is suppressed: %s", (_name, shell, completedAt, now, expected) => {
-    expect(isSnoozedForNotification(shell, completedAt, now)).toBe(expected);
+    expect(isQuietForNotification(shell, completedAt, now)).toBe(expected);
   });
 });

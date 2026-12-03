@@ -38,6 +38,7 @@ export function invalidate(kind: string, threadKey: string) {
 export type ThreadUndoStep =
   | { readonly action: "unsettle"; readonly restoreUnsettledAt?: string | null }
   | { readonly action: "unsnooze" }
+  | { readonly action: "unhide" }
   /** `orderKey: null` restores a pin saved without a manual order; omitted pins at the top. */
   | { readonly action: "pin"; readonly orderKey?: string | null }
   | { readonly action: "reorderActive"; readonly orderKey: string }
@@ -46,7 +47,7 @@ export type ThreadUndoStep =
 export type ThreadUndoPlan = readonly [ThreadUndoStep, ...ThreadUndoStep[]];
 
 export function planThreadUndo(
-  action: "settle" | "snooze" | "unpin",
+  action: "settle" | "snooze" | "unpin" | "hide",
   thread?: {
     readonly pinnedAt?: string | null;
     readonly pinOrderKey?: string | null;
@@ -66,6 +67,8 @@ export function planThreadUndo(
       ? [{ action: "snooze" as const, snoozedUntil: thread.snoozedUntil }]
       : [];
   if (action === "unpin") return [pin, ...snooze];
+  if (action === "hide")
+    return [{ action: "unhide" }, ...(thread?.pinnedAt != null ? [pin] : []), ...snooze];
   // Settling clears a manual active position; pinned threads are placed by their pin instead.
   const placement: ThreadUndoStep[] =
     thread?.pinnedAt != null

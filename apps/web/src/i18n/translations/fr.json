@@ -22357,5 +22357,47 @@
         "v": "v"
       }
     }
+  ],
+  "76f6219bcd88c417": "Masquer le fil",
+  "25903a234dbe6458": "Masqué",
+  "eb91682f99bcac72": "Afficher le fil",
+  "e1e4c1a19b43ccce": "Masqués",
+  "31a632fd7d184697": "Échec du masquage du fil",
+  "e6e90f962f988893": "Le serveur de cet environnement ne permet pas encore de masquer. Mettez à jour le serveur pour utiliser Masquer.",
+  "df6c1f23a1c15ae7": "Afficher",
+  "5ebd7ddab5bf3602": "Afficher le fil",
+  "2bb41f87277a0f97": "Affichage...",
+  "c66f9875626ac511": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fil masqué"],
+        "other": [["count"], " fils masqués"]
+      }
+    ]
+  ],
+  "216c59bf578a5308": "Échec de l’affichage du fil",
+  "1171da4a5c0db055": "Afficher",
+  "d14f093f33f085a0": [
+    "Masquage annulé pour ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fil"],
+        "other": [["count"], " fils"]
+      }
+    ]
+  ],
+  "4028f5d31ca87c22": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Masqué,",
+        "other": [["count"], " masqués,"]
+      }
+    ]
   ]
 }

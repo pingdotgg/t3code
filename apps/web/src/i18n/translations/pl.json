@@ -23856,5 +23856,54 @@
         "v": "v"
       }
     }
+  ],
+  "76f6219bcd88c417": "Ukryj wątek",
+  "25903a234dbe6458": "Ukryty",
+  "eb91682f99bcac72": "Pokaż wątek",
+  "e1e4c1a19b43ccce": "Ukryte",
+  "31a632fd7d184697": "Nie udało się ukryć wątku",
+  "e6e90f962f988893": "Serwer tego środowiska nie obsługuje jeszcze ukrywania. Zaktualizuj serwer, aby użyć Ukryj.",
+  "df6c1f23a1c15ae7": "Pokaż",
+  "5ebd7ddab5bf3602": "Pokaż wątek",
+  "2bb41f87277a0f97": "Pokazywanie...",
+  "c66f9875626ac511": [
+    "Ukryto ",
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " wątki"],
+        "many": [["count"], " wątków"],
+        "one": [["count"], " wątek"],
+        "other": [["count"], " wątków"]
+      }
+    ]
+  ],
+  "216c59bf578a5308": "Nie udało się pokazać wątku",
+  "1171da4a5c0db055": "Pokaż",
+  "d14f093f33f085a0": [
+    "Cofnięto ukrycie ",
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " wątków"],
+        "many": [["count"], " wątków"],
+        "one": [["count"], " wątku"],
+        "other": [["count"], " wątków"]
+      }
+    ]
+  ],
+  "4028f5d31ca87c22": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Ukryte,",
+        "few": ["Ukryte ", ["count"], ","],
+        "many": ["Ukryte ", ["count"], ","],
+        "other": ["Ukryte ", ["count"], ","]
+      }
+    ]
   ]
 }

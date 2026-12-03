@@ -962,7 +962,10 @@ function OpenCommandPaletteDialog(props: {
       : null;
     const now = new Date().toISOString();
     const openableThreads = threads.filter(
-      (thread) => thread.settledOverride !== "settled" && !effectiveSnoozed(thread, { now }),
+      (thread) =>
+        thread.hiddenAt == null &&
+        thread.settledOverride !== "settled" &&
+        !effectiveSnoozed(thread, { now }),
     );
     const latestThread = groupedProjectKeys
       ? (sortThreads(

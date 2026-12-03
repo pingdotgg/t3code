@@ -22262,5 +22262,47 @@
         "v": "v"
       }
     }
+  ],
+  "76f6219bcd88c417": "Ocultar thread",
+  "25903a234dbe6458": "Oculta",
+  "eb91682f99bcac72": "Reexibir thread",
+  "e1e4c1a19b43ccce": "Ocultas",
+  "31a632fd7d184697": "Falha ao ocultar a thread",
+  "e6e90f962f988893": "O servidor deste ambiente ainda não oferece suporte para ocultar. Atualize o servidor para usar Ocultar.",
+  "df6c1f23a1c15ae7": "Reexibir",
+  "5ebd7ddab5bf3602": "Reexibir thread",
+  "2bb41f87277a0f97": "Reexibindo...",
+  "c66f9875626ac511": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread oculta"],
+        "other": [["count"], " threads ocultas"]
+      }
+    ]
+  ],
+  "216c59bf578a5308": "Falha ao reexibir a thread",
+  "1171da4a5c0db055": "Reexibir",
+  "d14f093f33f085a0": [
+    "Ocultar desfeito em ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread"],
+        "other": [["count"], " threads"]
+      }
+    ]
+  ],
+  "4028f5d31ca87c22": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Oculta,",
+        "other": [["count"], " ocultas,"]
+      }
+    ]
   ]
 }

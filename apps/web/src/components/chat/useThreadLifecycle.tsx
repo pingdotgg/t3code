@@ -52,7 +52,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { useUiStateStore } from "../../uiStateStore";
 import { type ChatMessage, DEFAULT_INTERACTION_MODE } from "../../types";
-import { AlarmClockIcon, CheckCircle2Icon } from "lucide-react";
+import { AlarmClockIcon, CheckCircle2Icon, EyeOffIcon } from "lucide-react";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { titleRegenerationToast } from "../threadTitleRegenerationToast";
 import { newMessageId } from "~/lib/utils";
@@ -196,7 +196,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
   const messages = useMessages();
   const navigate = useNavigate();
   const router = useRouter();
-  const { settleThread, pinThread, confirmAndUnpinThread } = useThreadActions();
+  const { settleThread, pinThread, confirmAndUnpinThread, unhideThread } = useThreadActions();
   const canWriteSourceControl = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
   const canTriageThread = !useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
   const switchGitRef = useAtomCommand(vcsEnvironment.switchRef, { reportFailure: false });
@@ -321,6 +321,27 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     setUnsnoozingThreadKey((current) => (current === threadKey ? null : current));
   };
   const handleUnsnoozeActiveThreadStable = useStableCallback(handleUnsnoozeActiveThread);
+  const activeThreadHidden = activeThreadShell?.hiddenAt != null;
+  const [unhidingThreadKey, setUnhidingThreadKey] = useState<string | null>(null);
+  const isUnhiding = unhidingThreadKey !== null && unhidingThreadKey === activeThreadKey;
+  const handleUnhideActiveThread = async () => {
+    if (!activeThreadRef) return;
+    const threadKey = scopedThreadKey(activeThreadRef);
+    setUnhidingThreadKey(threadKey);
+    const result = await unhideThread(activeThreadRef);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: m(msg("Failed to unhide thread")),
+          description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
+        }),
+      );
+    }
+    setUnhidingThreadKey((current) => (current === threadKey ? null : current));
+  };
+  const handleUnhideActiveThreadStable = useStableCallback(handleUnhideActiveThread);
   const [restoringBranchThreadKeys, setRestoringBranchThreadKeys] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -662,7 +683,16 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     Date.parse(snoozedUntil) > Date.parse(snoozeNow)
       ? snoozeWakeLabel(snoozedUntil, { now: snoozeNow }, messages)
       : null;
-  const threadStatusLine = activeThreadSnoozed ? (
+  const threadStatusLine = activeThreadHidden ? (
+    <ThreadStatusLine
+      icon={<EyeOffIcon />}
+      label={gt({ context: "thread status" })`Hidden`}
+      clockMinute={nowMinute}
+      actionLabel={isUnhiding ? gt`Unhiding...` : gt`Unhide`}
+      actionDisabled={!canOperateThread || isUnhiding}
+      onAction={() => void handleUnhideActiveThreadStable()}
+    />
+  ) : activeThreadSnoozed ? (
     limitRecoveryHoldsSnooze ? null : (
       <ThreadStatusLine
         icon={<AlarmClockIcon />}

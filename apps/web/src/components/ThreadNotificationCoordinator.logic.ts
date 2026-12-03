@@ -22,14 +22,15 @@ export interface ThreadNotificationObservation {
 export const RELEASED_COMPLETION_GRACE_MS = 5_000;
 
 /**
- * Whether completion notifications are suppressed by snooze. A completion that landed
+ * Whether completion notifications are suppressed by hide or snooze. A completion that landed
  * during the snooze stays suppressed even when its update is processed after the wake.
  */
-export function isSnoozedForNotification(
-  thread: ThreadSnoozeShell,
+export function isQuietForNotification(
+  thread: ThreadSnoozeShell & { readonly hiddenAt?: string | null },
   completedAt: number | null,
   now: number,
 ): boolean {
+  if (thread.hiddenAt != null) return true;
   if (effectiveSnoozed(thread, { now: new Date(now).toISOString() })) return true;
   if (completedAt === null) return false;
   if (thread.snoozedAt != null && completedAt < Date.parse(thread.snoozedAt)) return false;

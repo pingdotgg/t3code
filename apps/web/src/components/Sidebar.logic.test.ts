@@ -1277,6 +1277,36 @@ describe("Working shelf (beta)", () => {
       },
     );
 
+    it("keeps hidden rows out of every drop, both ways", () => {
+      const withHidden: readonly SidebarListItem[] = [
+        ...items,
+        marker("hidden-header"),
+        row("h1", "hidden"),
+      ];
+      expect(resolveSidebarDropTarget(withHidden, "a1", "h1")).toBeNull();
+      expect(resolveSidebarDropVerb("active", "hidden")).toBeNull();
+      expect(resolveSidebarDropVerb("hidden", "active")).toBeNull();
+      for (const overKey of ["p1", "a2", "s1"]) {
+        const target = resolveSidebarDropTarget(withHidden, "h1", overKey);
+        expect(
+          target === null
+            ? { kind: "none" }
+            : planSidebarThreadDrop({
+                activeKey: "h1",
+                activeSection: "hidden",
+                target,
+                pinnedOrder: ["p1"],
+                pinnedKeysById: new Map([["p1", "m"]]),
+                activeOrder: ["a1", "a2"],
+                activeKeysById: new Map([
+                  ["a1", "f"],
+                  ["a2", "t"],
+                ]),
+              }),
+        ).toEqual({ kind: "none" });
+      }
+    });
+
     it("arranges the rows it can write when another row's server cannot store an order", () => {
       const plan = planSidebarThreadDrop({
         activeKey: "a2",

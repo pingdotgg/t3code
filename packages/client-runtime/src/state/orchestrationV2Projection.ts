@@ -328,6 +328,8 @@ export function applyOrchestrationV2ProjectionEvent(
     case "thread.auto-settle-set":
     case "thread.pinned":
     case "thread.unpinned":
+    case "thread.hidden":
+    case "thread.unhidden":
     case "thread.pin-reordered":
     case "thread.metadata-updated":
     case "thread.runtime-mode-updated":

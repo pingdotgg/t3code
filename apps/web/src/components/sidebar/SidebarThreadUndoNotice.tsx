@@ -30,6 +30,14 @@ const SHORT_SUMMARY = {
         other: part`Snoozed ${{ count }},`,
       },
     )}`,
+  Hidden: ({ count }: { count: number }) =>
+    msg`${plural(
+      { count },
+      {
+        "=1": "Hidden,",
+        other: part`Hidden ${{ count }},`,
+      },
+    )}`,
   Unpinned: ({ count }: { count: number }) =>
     msg`${plural(
       { count },
