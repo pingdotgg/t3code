@@ -515,7 +515,7 @@ function PickerPopover(h: DetailH, model: DetailState, kind: "labels" | "reviewe
           );
   return Popover.Root(h, {
     key: `picker:${kind}`,
-    props: { open: model.picker === kind, side: "bottom", align: "start" },
+    props: { open: model.picker === kind, side: "bottom", align: "start", modal: true },
     onEmit: Popover.events(h, {
       onOpen: () => Msg.PressedOpenPicker({ picker: kind }),
       onClose: () => Msg.ClosedPicker(),

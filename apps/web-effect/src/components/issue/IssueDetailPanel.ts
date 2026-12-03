@@ -1217,7 +1217,13 @@ export const IssueDetailPanel = Html.component({
       const pickerButton = (picker: "labels" | "assignees") =>
         Popover.Root(h, {
           key: `picker:${picker}`,
-          props: { open: model.picker === picker, side: "bottom", align: "start", sideOffset: 4 },
+          props: {
+            open: model.picker === picker,
+            side: "bottom",
+            align: "start",
+            sideOffset: 4,
+            modal: true,
+          },
           onEmit: Popover.events(h, {
             onOpen: () => Msg.PressedOpenPicker({ picker }),
             onClose: () => Msg.ClosedPicker(),

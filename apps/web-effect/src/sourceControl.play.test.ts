@@ -212,6 +212,8 @@ it.effect("issues: detail activity, state changes, labels and comments", () =>
     yield* play.expect(Locator.text("Moved to Closed")).toExist();
 
     yield* play.click(HtmlLocator.role("button", { name: "Change labels" }));
+    // Modal, as apps/web's: the panel behind holds still while the picker is open.
+    yield* play.expect(Locator.attr("aria-modal", "true")).toExist();
     // The picker is a popover, so its rows are hidden from role queries in the test host.
     yield* play.click(Locator.text("bug"));
     yield* play.expect(Locator.text("Labels updated")).toExist();
