@@ -129,7 +129,8 @@ Names and ids are set in `fork/ids.ts`; `node --test fork/rebrand.test.ts` holds
 
 ## Taking upstream's changes
 
-`fork/upstream-merge.sh` fetches upstream and merges `upstream/main` into `inv2`. A conflict is listed with what this file
+`fork/upstream-merge.sh` fetches upstream and merges `upstream/main` into the branch it is on: `main`, the daily sync's
+`upstream-sync/*` branch, or a local `inv2`. Run again after a merge, it checks that merge. A conflict is listed with what this file
 says the fork changed there: take upstream's side and put the fork's line back. Then it checks the upstream files the
 fork edits against the table above, runs the fork's own tests (the wording's rules against upstream's new source, the
 source defaults, the test renames, the gate, signing, the phone config), and, with `INVAPP_BUILD_HOST`, builds on that

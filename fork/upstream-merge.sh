@@ -15,13 +15,20 @@ edited_table() { awk '/^## Upstream files edited/ {on=1; next} /^## / {on=0} on'
 [ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "the tree isn't clean" >&2; exit 1; }
 
 if [ "${1:-}" != --check ]; then
-  # Merged into a branch of the fork's (main, or a branch for the merge), never upstream's or a detached head.
-  [ -n "$(git branch --show-current)" ] || { echo "a merge goes on a branch" >&2; exit 1; }
+  # Into the fork's main, the daily sync's branch (upstream-sync/*), or a local inv2; never a detached head.
+  case "$(git branch --show-current)" in
+    main | inv2 | upstream-sync/*) ;;
+    *) echo "a merge goes on main, inv2 or an upstream-sync/ branch, not '$(git branch --show-current)'" >&2; exit 1 ;;
+  esac
   git fetch --no-tags upstream
   BASE=$(git merge-base HEAD upstream/main) NEW=$(git rev-parse upstream/main)
-  [ "$BASE" != "$NEW" ] || { echo "upstream/main is merged already ($NEW)"; exit 0; }
-  echo "upstream: ${BASE:0:12} -> ${NEW:0:12}, $(git rev-list --count "$BASE..$NEW") commits"
-  if ! git merge --no-ff --no-edit -m "Merge upstream/main ${NEW:0:12}" upstream/main; then
+  # Merged already (a run before stopped, or failed, after its merge): its checks below run all the same.
+  if [ "$BASE" = "$NEW" ]; then
+    echo "upstream/main is merged already (${NEW:0:12}): checking"
+  else
+    echo "upstream: ${BASE:0:12} -> ${NEW:0:12}, $(git rev-list --count "$BASE..$NEW") commits"
+  fi
+  if [ "$BASE" != "$NEW" ] && ! git merge --no-ff --no-edit -m "Merge upstream/main ${NEW:0:12}" upstream/main; then
     echo
     echo "conflicts:"
     git diff --name-only --diff-filter=U | while read -r file; do
