@@ -64,13 +64,18 @@ export function resolvePendingUserInputAnswer(
   draft: PendingUserInputDraftAnswer | undefined,
 ): PendingUserInputAnswer | null {
   if (draft?.attachmentsBlocked) return null;
+  // Text or attachments cannot stand in for a required minimum of checked options.
+  const selectionsRequired =
+    question.multiSelect === true &&
+    question.required === true &&
+    question.minSelections !== undefined;
   const customAnswer =
     question.allowCustomAnswer === false
       ? null
       : question.initialAnswer !== undefined
         ? (draft?.customAnswer ?? null)
         : normalizeDraftAnswer(draft?.customAnswer);
-  if (customAnswer !== null && customAnswer.length > 0) {
+  if (customAnswer !== null && customAnswer.length > 0 && !selectionsRequired) {
     return customAnswer;
   }
   if (question.required === false && question.options.length === 0) {
@@ -83,7 +88,9 @@ export function resolvePendingUserInputAnswer(
     (question.allowCustomAnswer !== false && (draft?.attachmentCount ?? 0) > 0 ? "" : null);
   if (question.multiSelect) {
     // Checking nothing answers "none of these" unless the provider requires a choice.
-    if (selectedOptionValues.length === 0) return fallback ?? (question.required ? null : []);
+    if (selectedOptionValues.length === 0) {
+      return selectionsRequired ? null : (fallback ?? (question.required ? null : []));
+    }
     return selectedOptionValues.length >= (question.minSelections ?? 1)
       ? selectedOptionValues
       : null;
