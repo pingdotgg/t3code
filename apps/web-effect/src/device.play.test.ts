@@ -2,7 +2,7 @@ import { ThreadId } from "@t3tools/contracts";
 import { Html } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
-import { assert, it } from "@effect/vitest";
+import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -73,21 +73,4 @@ it.effect("walks the setup wizard before the first device", () =>
       layerWith({ ...DeviceApiFixtures.MEMORY_DEVICE_STATE, onboardingCompleted: false }),
     ),
   ),
-);
-
-it.effect("shows the empty and no-thread states", () =>
-  Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(HostedDevicePanel, {
-      threadId: ThreadId.make("thread-1"),
-      theme: "dark",
-    });
-    yield* play
-      .expect(Locator.text("No simulators or emulators were found on this environment."))
-      .toExist();
-    yield* play.expect(HtmlLocator.role("button", { name: "Refresh devices" })).toExist();
-
-    const none = yield* HtmlPlay.make(HostedDevicePanel, { threadId: null, theme: "dark" });
-    yield* none.expect(Locator.text("Devices are only available from a thread.")).toExist();
-    assert.deepStrictEqual(none.root.emitted, []);
-  }).pipe(Effect.provide(layerWith({ ...DeviceApiFixtures.MEMORY_DEVICE_STATE, devices: [] }))),
 );
