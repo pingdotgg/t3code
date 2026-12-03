@@ -10,6 +10,16 @@ if [ -f "$HOME/.config/vite-plus/env" ]; then
   . "$HOME/.config/vite-plus/env"
 fi
 
+if [ -f "$REPO_ROOT/.env.mtalk.local" ]; then
+  set -a
+  # shellcheck disable=SC1091
+  . "$REPO_ROOT/.env.mtalk.local"
+  set +a
+  if [ -n "${MTALK_GITHUB_CLIENT_ID:-}" ] && [ -z "${EXPO_PUBLIC_MTALK_GITHUB_CLIENT_ID:-}" ]; then
+    export EXPO_PUBLIC_MTALK_GITHUB_CLIENT_ID="$MTALK_GITHUB_CLIENT_ID"
+  fi
+fi
+
 if [ -d "/opt/homebrew/bin" ]; then
   export PATH="/opt/homebrew/bin:$PATH"
 fi

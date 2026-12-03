@@ -14,6 +14,13 @@ if [ -f "$HOME/.config/vite-plus/env" ]; then
   . "$HOME/.config/vite-plus/env"
 fi
 
+if [ -f "$REPO_ROOT/.env.mtalk.local" ]; then
+  set -a
+  # shellcheck disable=SC1091
+  . "$REPO_ROOT/.env.mtalk.local"
+  set +a
+fi
+
 cd "$REPO_ROOT"
 
 echo "==> Building mTalk.app (macOS $ARCH)..."
@@ -24,6 +31,25 @@ if [ ! -d "$BUILT_APP" ]; then
   echo "Expected built app at $BUILT_APP" >&2
   exit 1
 fi
+
+SHORT_SHA="$(git rev-parse --short HEAD)"
+ORIGIN_URL="$(git remote get-url origin 2>/dev/null || true)"
+DEFAULT_REPO="$(printf '%s' "$ORIGIN_URL" | sed -E 's#^https?://github\.com/##; s#^git@github\.com:##; s#\.git$##')"
+RELEASE_REPO="${MTALK_RELEASE_REPO:-${DEFAULT_REPO:-markwai/mTalk}}"
+BUILD_TAG="${MTALK_BUILD_TAG:-local-${SHORT_SHA}}"
+
+node -e '
+  const fs = require("node:fs");
+  const info = {
+    releaseTag: process.argv[2],
+    commit: process.argv[3],
+    builtAt: new Date().toISOString(),
+    releaseRepo: process.argv[4],
+    arch: process.argv[5],
+    githubClientId: process.env.MTALK_GITHUB_CLIENT_ID?.trim() || null,
+  };
+  fs.writeFileSync(process.argv[1], JSON.stringify(info, null, 2) + "\n", "utf8");
+' "$BUILT_APP/Contents/Resources/mtalk-build-info.json" "$BUILD_TAG" "$SHORT_SHA" "$RELEASE_REPO" "$ARCH"
 
 WAS_RUNNING=0
 if pgrep -f "/Applications/mTalk.app" >/dev/null 2>&1; then

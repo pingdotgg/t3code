@@ -204,6 +204,7 @@ import * as FleetService from "./mtalk/fleet/FleetService.ts";
 import * as CloudflareTunnelService from "./mtalk/remote/CloudflareTunnelService.ts";
 import * as FleetAuthHttp from "./mtalk/remote/FleetAuthHttp.ts";
 import * as FleetProfileService from "./mtalk/remote/FleetProfileService.ts";
+import * as MtalkUpdateService from "./mtalk/remote/MtalkUpdateService.ts";
 import * as CloudLink from "./cloud/CloudLink.ts";
 import * as ConnectReachability from "./cloud/ConnectReachability.ts";
 import { pendingServiceUpdateExists } from "./cloud/updateHandoff.ts";
@@ -987,11 +988,12 @@ const layerMakeRoutes = Layer.mergeAll(
     ),
   ),
   Layer.provide(PreviewBrowser.layer),
-  // mTalk Fleet cross-machine search index, peer feed sync, repo catalog, and remote tunnel/profile sync.
+  // mTalk Fleet cross-machine search index, peer feed sync, repo catalog, remote tunnel/profile sync, and updater.
   Layer.provide(
-    Layer.merge(
+    Layer.mergeAll(
       FleetService.layer,
       FleetProfileService.layer.pipe(Layer.provideMerge(CloudflareTunnelService.layer)),
+      MtalkUpdateService.layer,
     ),
   ),
   // Links to other environments, shared by clients (WebSocket) and agents (/mcp).

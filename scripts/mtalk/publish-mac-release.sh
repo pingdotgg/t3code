@@ -14,6 +14,13 @@ if [ -f "$HOME/.config/vite-plus/env" ]; then
   . "$HOME/.config/vite-plus/env"
 fi
 
+if [ -f "$REPO_ROOT/.env.mtalk.local" ]; then
+  set -a
+  # shellcheck disable=SC1091
+  . "$REPO_ROOT/.env.mtalk.local"
+  set +a
+fi
+
 SKIP_BUILD=0
 TAG=""
 for arg in "$@"; do
@@ -45,6 +52,25 @@ if [ ! -d "$BUILT_APP" ]; then
   exit 1
 fi
 
+SHORT_SHA="$(git rev-parse --short HEAD)"
+ORIGIN_URL="$(git remote get-url origin 2>/dev/null || true)"
+DEFAULT_REPO="$(printf '%s' "$ORIGIN_URL" | sed -E 's#^https?://github\.com/##; s#^git@github\.com:##; s#\.git$##')"
+RELEASE_REPO="${MTALK_RELEASE_REPO:-${DEFAULT_REPO:-markwai/mTalk}}"
+
+echo "==> Stamping mtalk-build-info.json ($TAG / $SHORT_SHA)..."
+node -e '
+  const fs = require("node:fs");
+  const info = {
+    releaseTag: process.argv[2],
+    commit: process.argv[3],
+    builtAt: new Date().toISOString(),
+    releaseRepo: process.argv[4],
+    arch: process.argv[5],
+    githubClientId: process.env.MTALK_GITHUB_CLIENT_ID?.trim() || null,
+  };
+  fs.writeFileSync(process.argv[1], JSON.stringify(info, null, 2) + "\n", "utf8");
+' "$BUILT_APP/Contents/Resources/mtalk-build-info.json" "$TAG" "$SHORT_SHA" "$RELEASE_REPO" "$ARCH"
+
 STAGE_DIR="$(mktemp -d)"
 trap 'rm -rf "$STAGE_DIR"' EXIT
 
@@ -56,11 +82,6 @@ echo "==> Packaging $ARCHIVE_NAME..."
 ditto -c -k --sequesterRsrc --keepParent "$BUILT_APP" "$STAGE_DIR/mTalk-darwin-${ARCH}.zip"
 tar -C "$(dirname "$BUILT_APP")" -czf "$ARCHIVE_PATH" "mTalk.app"
 (cd "$STAGE_DIR" && shasum -a 256 "$ARCHIVE_NAME" "mTalk-darwin-${ARCH}.zip" > "$CHECKSUM_PATH")
-
-SHORT_SHA="$(git rev-parse --short HEAD)"
-ORIGIN_URL="$(git remote get-url origin 2>/dev/null || true)"
-DEFAULT_REPO="$(printf '%s' "$ORIGIN_URL" | sed -E 's#^https?://github\.com/##; s#^git@github\.com:##; s#\.git$##')"
-RELEASE_REPO="${MTALK_RELEASE_REPO:-${DEFAULT_REPO:-markwai/mTalk}}"
 
 echo "==> Publishing GitHub Release '$TAG' on $RELEASE_REPO (commit $SHORT_SHA)..."
 if gh release view "$TAG" --repo "$RELEASE_REPO" >/dev/null 2>&1; then

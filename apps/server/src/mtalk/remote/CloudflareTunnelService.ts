@@ -1,5 +1,7 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Tunnel metadata JSON lives alongside server state dir.
 import * as NodeFS from "node:fs";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Default slug suggestion derived from local hostname.
+import * as NodeOS from "node:os";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Path join for tunnel metadata file.
 import * as NodePath from "node:path";
 
@@ -35,6 +37,19 @@ export interface ProvisionedCloudflareTunnel {
   readonly tunnelId: string;
   readonly tunnelName: string;
   readonly tunnelToken: string;
+}
+
+export function suggestMachineSlug(hostname: string): string {
+  const base = hostname
+    .trim()
+    .toLowerCase()
+    .replace(/\.local$/i, "")
+    .replace(/^mtalk-/i, "")
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 32)
+    .replace(/-+$/, "");
+  return base || "mac";
 }
 
 /**
@@ -399,6 +414,7 @@ const make = Effect.fn("CloudflareTunnelService.make")(function* () {
       cloudflaredAvailable: clientStatus.status === "available",
       cloudflaredVersion: clientStatus.status === "available" ? clientStatus.version : null,
       readyConnections: facts?.readyConnections ?? null,
+      suggestedSlug: suggestMachineSlug(NodeOS.hostname()),
       lastError,
     };
   });

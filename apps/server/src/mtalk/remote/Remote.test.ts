@@ -17,7 +17,9 @@ import {
   buildSingleLevelTunnelHostname,
   normalizeTunnelHostname,
   provisionCloudflareTunnelApi,
+  suggestMachineSlug,
 } from "./CloudflareTunnelService.ts";
+import { parseSha256Sums } from "./MtalkUpdateService.ts";
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -44,6 +46,19 @@ describe("mTalk Remote Environments", () => {
         "mtalk-box.example.com",
       );
       expect(() => normalizeTunnelHostname("not a host")).toThrow();
+    });
+
+    it("suggests clean machine slugs from hostnames", () => {
+      expect(suggestMachineSlug("workstation-mbp.local")).toBe("workstation-mbp");
+      expect(suggestMachineSlug("mtalk-Studio Mac.LOCAL")).toBe("studio-mac");
+      expect(suggestMachineSlug("!!!")).toBe("mac");
+    });
+
+    it("parses SHA256SUMS entries for macOS update verification", () => {
+      const sha = "a".repeat(64);
+      const sums = `${sha}  mTalk-darwin-arm64.tar.gz\n${"b".repeat(64)}  mTalk-darwin-arm64.zip\n`;
+      expect(parseSha256Sums(sums, "mTalk-darwin-arm64.tar.gz")).toBe(sha);
+      expect(parseSha256Sums(sums, "missing.tar.gz")).toBeNull();
     });
 
     it("provisions a Cloudflare tunnel, ingress rule, and proxied CNAME via API", async () => {

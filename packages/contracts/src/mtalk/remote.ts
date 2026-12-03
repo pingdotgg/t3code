@@ -16,6 +16,8 @@ export const MTALK_REMOTE_WS_METHODS = {
   mtalkProfileSyncNow: "mtalk.profile.syncNow",
   mtalkProfileSignOut: "mtalk.profile.signOut",
   mtalkProfileMintRemotePairing: "mtalk.profile.mintRemotePairing",
+  mtalkUpdateCheck: "mtalk.update.check",
+  mtalkUpdateApply: "mtalk.update.apply",
 } as const;
 
 export const MtalkTunnelRuntimePhase = Schema.Literals([
@@ -37,6 +39,7 @@ export const MtalkTunnelStatus = Schema.Struct({
   cloudflaredAvailable: Schema.Boolean,
   cloudflaredVersion: Schema.NullOr(Schema.String),
   readyConnections: Schema.NullOr(NonNegativeInt),
+  suggestedSlug: Schema.optionalKey(Schema.String),
   lastError: Schema.NullOr(Schema.String),
 });
 export type MtalkTunnelStatus = typeof MtalkTunnelStatus.Type;
@@ -178,6 +181,43 @@ export const MtalkFleetAuthExchangeResponse = Schema.Struct({
   expiresAt: TrimmedNonEmptyString,
 });
 export type MtalkFleetAuthExchangeResponse = typeof MtalkFleetAuthExchangeResponse.Type;
+
+export const MtalkBuildInfo = Schema.Struct({
+  releaseTag: Schema.NullOr(Schema.String),
+  commit: Schema.NullOr(Schema.String),
+  builtAt: Schema.NullOr(Schema.String),
+  releaseRepo: Schema.String,
+  arch: Schema.String,
+  platform: Schema.String,
+  canSelfUpdate: Schema.Boolean,
+});
+export type MtalkBuildInfo = typeof MtalkBuildInfo.Type;
+
+export const MtalkUpdateCheckResult = Schema.Struct({
+  current: MtalkBuildInfo,
+  latestTag: Schema.NullOr(Schema.String),
+  latestTitle: Schema.NullOr(Schema.String),
+  latestPublishedAt: Schema.NullOr(Schema.String),
+  latestNotes: Schema.NullOr(Schema.String),
+  releaseUrl: Schema.NullOr(Schema.String),
+  assetUrl: Schema.NullOr(Schema.String),
+  checksumsUrl: Schema.NullOr(Schema.String),
+  updateAvailable: Schema.Boolean,
+  checkedAt: Schema.String,
+});
+export type MtalkUpdateCheckResult = typeof MtalkUpdateCheckResult.Type;
+
+export const MtalkUpdateApplyInput = Schema.Struct({
+  tag: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type MtalkUpdateApplyInput = typeof MtalkUpdateApplyInput.Type;
+
+export const MtalkUpdateApplyResult = Schema.Struct({
+  started: Schema.Boolean,
+  targetTag: TrimmedNonEmptyString,
+  message: Schema.String,
+});
+export type MtalkUpdateApplyResult = typeof MtalkUpdateApplyResult.Type;
 
 export class MtalkRemoteError extends Schema.TaggedError<MtalkRemoteError>()("MtalkRemoteError", {
   message: Schema.String,

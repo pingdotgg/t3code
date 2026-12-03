@@ -61,5 +61,13 @@ export function createMtalkRemoteEnvironmentAtoms<R, E>(
       label: "mtalk:profile:mint-remote-pairing",
       tag: WS_METHODS.mtalkProfileMintRemotePairing,
     }),
+    updateCheck: createEnvironmentRpcCommand(runtime, {
+      label: "mtalk:update:check",
+      tag: WS_METHODS.mtalkUpdateCheck,
+    }),
+    updateApply: createEnvironmentRpcCommand(runtime, {
+      label: "mtalk:update:apply",
+      tag: WS_METHODS.mtalkUpdateApply,
+    }),
   };
 }

@@ -46,6 +46,7 @@ import * as ServerConfig from "../../config.ts";
 import * as DirectEndpoints from "../../environment/DirectEndpoints.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as CloudflareTunnelService from "./CloudflareTunnelService.ts";
+import { readBundledBuildInfo } from "./MtalkUpdateService.ts";
 
 export const MTALK_GITHUB_AUTH_SECRET_NAME = "mtalk-github-auth";
 const MTALK_PROFILE_FILENAME = "mtalk-profile.json";
@@ -66,7 +67,8 @@ interface PersistedMtalkProfileState {
 }
 
 const DEFAULT_PROFILE_STATE = (): PersistedMtalkProfileState => ({
-  githubClientId: process.env.MTALK_GITHUB_CLIENT_ID?.trim() || null,
+  githubClientId:
+    process.env.MTALK_GITHUB_CLIENT_ID?.trim() || readBundledBuildInfo().githubClientId || null,
   githubAppSlug: process.env.MTALK_GITHUB_APP_SLUG?.trim() || null,
   ownerGithubId: null,
   ownerLogin: null,

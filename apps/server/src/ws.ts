@@ -22,6 +22,7 @@ import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
 import * as FleetService from "./mtalk/fleet/FleetService.ts";
 import * as CloudflareTunnelService from "./mtalk/remote/CloudflareTunnelService.ts";
 import * as FleetProfileService from "./mtalk/remote/FleetProfileService.ts";
+import * as MtalkUpdateService from "./mtalk/remote/MtalkUpdateService.ts";
 
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -1666,6 +1667,21 @@ export const layerWsRpc = (
             ),
           onSome: fn,
         });
+      const updateServiceOption = yield* Effect.serviceOption(
+        MtalkUpdateService.MtalkUpdateService,
+      );
+      const withUpdate = <A>(
+        fn: (
+          updater: MtalkUpdateService.MtalkUpdateServiceShape,
+        ) => Effect.Effect<A, MtalkRemoteError>,
+      ): Effect.Effect<A, MtalkRemoteError> =>
+        Option.match(updateServiceOption, {
+          onNone: () =>
+            Effect.fail(
+              new MtalkRemoteError({ message: "mTalk update service is unavailable." }),
+            ),
+          onSome: fn,
+        });
       const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
       const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
       const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
@@ -2997,6 +3013,8 @@ export const layerWsRpc = (
         [WS_METHODS.mtalkProfileSignOut]: () => withProfile((profile) => profile.signOut()),
         [WS_METHODS.mtalkProfileMintRemotePairing]: (input) =>
           withProfile((profile) => profile.mintRemotePairing(input)),
+        [WS_METHODS.mtalkUpdateCheck]: () => withUpdate((updater) => updater.check()),
+        [WS_METHODS.mtalkUpdateApply]: (input) => withUpdate((updater) => updater.apply(input)),
         [WS_METHODS.toolsList]: Effect.fnUntraced(function* (input) {
           const thread =
             input.threadId === undefined
