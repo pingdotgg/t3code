@@ -30,6 +30,32 @@ export type Guard = {
 
 export const GUARDS: ReadonlyArray<Guard> = [
   {
+    file: "apps/server/src/cloud/ConnectReachability.ts",
+    reason:
+      "Avalon Flow keeps startup log policy separate from the probe result and connector recovery.",
+    pattern: 'import * as ServerSecretStore from "../auth/ServerSecretStore.ts";',
+    replace:
+      'import * as ServerSecretStore from "../auth/ServerSecretStore.ts";\n' +
+      'import { makeConnectReachabilityLog } from "../kin/host/connectReachabilityLog.ts";',
+  },
+  {
+    file: "apps/server/src/cloud/ConnectReachability.ts",
+    reason: "The startup grace window starts when the reachability monitor starts.",
+    pattern: "const checkCounter = yield* Ref.make(0);",
+    replace:
+      "const checkCounter = yield* Ref.make(0);\n" +
+      "  const changedConnectReachabilityLog = yield* makeConnectReachabilityLog;",
+  },
+  {
+    file: "apps/server/src/cloud/ConnectReachability.ts",
+    reason:
+      "A transient startup 530 should not report an outage, but a persistent miss still should.",
+    pattern: "const changed = Option.match(previous, $CASES);",
+    replace:
+      "if (!(yield* isLatest(order))) return result;\n" +
+      "    const changed = yield* changedConnectReachabilityLog(result);",
+  },
+  {
     file: "apps/server/src/cli/update.ts",
     reason: "`t3 update` would find, download and switch this machine to T3 Code's latest release.",
     span: "cli.update.run",
