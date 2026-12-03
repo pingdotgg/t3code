@@ -4,12 +4,19 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Electron's patched fs cannot delete `.asar` files.
+import * as NodeFS from "node:fs";
 
 import type * as GitVcsDriver from "./GitVcsDriver.ts";
 
 const INDEX_LIST_MAX_BYTES = 64 * 1024 * 1024;
 // Git's own removal and the checks that mirror it share one bound.
 export const WORKTREE_REMOVE_TIMEOUT_MS = 5 * 60_000;
+
+// Under Electron, `node:fs` treats `.asar` files as folders and never unlinks them, so deleting a
+// worktree whose `node_modules` holds Electron fails partway. `original-fs` is Electron's unpatched fs.
+const unpatchedFs =
+  (process.getBuiltinModule("original-fs") as typeof NodeFS | undefined) ?? NodeFS;
 
 /**
  * git-annex replaces a linked worktree's `.git` file with a symlink to its admin
@@ -245,18 +252,20 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
     .readFileString(gitFile)
     .pipe(Effect.mapError(() => notAWorktree));
   const failedToDelete = (cause: unknown) => refuse(`failed to delete '${worktreePath}'`, cause);
+  const removeTree = (target: string) =>
+    Effect.tryPromise({
+      try: () => unpatchedFs.promises.rm(target, { recursive: true }),
+      catch: failedToDelete,
+    });
   for (const name of yield* fileSystem
     .readDirectory(worktreePath)
     .pipe(Effect.mapError(failedToDelete))) {
     if (name === ".git") continue;
-    yield* fileSystem
-      .remove(path.join(worktreePath, name), { recursive: true })
-      .pipe(Effect.mapError(failedToDelete));
+    yield* removeTree(path.join(worktreePath, name));
   }
   yield* fileSystem.remove(gitFile).pipe(Effect.mapError(failedToDelete));
-  yield* fileSystem.remove(worktreePath, { recursive: true }).pipe(
+  yield* removeTree(worktreePath).pipe(
     Effect.tapError(() => fileSystem.writeFileString(gitFile, gitFileContents).pipe(Effect.ignore)),
-    Effect.mapError(failedToDelete),
   );
   // The folder is gone, so Git only drops the worktree's metadata. The caller's `cwd` may
   // have been inside it; the common Git directory survives, and is named explicitly
