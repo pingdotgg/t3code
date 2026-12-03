@@ -17,7 +17,7 @@ import {
   TriangleAlertIcon,
 } from "lucide-react";
 import { AsyncResult } from "effect/reactivity";
-import { useState, type MouseEvent as ReactMouseEvent } from "react";
+import { useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 
 import type { ComposerThreadTarget } from "~/composerDraftStore";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
@@ -71,6 +71,7 @@ import {
   AlertDialogTitle,
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
+import { Skeleton } from "../ui/skeleton";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -85,6 +86,8 @@ import {
 // A null checks response is settled; polling cannot find checks.
 const isSettledWithoutChecks = (result: AsyncResult.AsyncResult<unknown, unknown>) =>
   result._tag === "Success" && result.value === null;
+const isInitialPending = (result: AsyncResult.AsyncResult<unknown, unknown>) =>
+  result._tag === "Initial" && result.waiting;
 
 export function ThreadDetailsPrRow({
   environmentId,
@@ -134,6 +137,7 @@ export function ThreadDetailsPrRow({
         });
   // Select query parts because polling rebuilds unchanged results.
   const detailData = useEnvironmentQuerySelector(detailAtom, selectEnvironmentQueryData);
+  const detailPending = useEnvironmentQuerySelector(detailAtom, isInitialPending);
   const detailQuery = useEnvironmentQueryRefresh(detailAtom);
   const supportsChecks =
     serverConfigs.get(environmentId)?.environment.capabilities.pullRequestChecks === true;
@@ -533,7 +537,7 @@ export function ThreadDetailsPrRow({
     ) : null;
 
   // The title row wraps to two lines; a conventional-commit prefix eats most of one line.
-  const openRow = (text: string, part: "row" | "primary", wrap = false) => (
+  const openRow = (text: ReactNode, part: "row" | "primary", wrap = false) => (
     <Tooltip>
       <TooltipTrigger
         render={
@@ -565,12 +569,19 @@ export function ThreadDetailsPrRow({
   );
 
   const showChecks = detail !== null && checksRollup !== null && !conflicting && !detail.isDraft;
+  const checksPending = detail === null && detailPending && pr?.isDraft !== true;
+  const stacked = detail !== null || detailPending || Boolean(title);
 
   return (
     <>
-      {detail !== null && (showChecks || trailingAction !== null || watching) ? (
+      {stacked ? (
         <div className="pb-1.5">
-          {openRow(detail.title, "row", true)}
+          {openRow(
+            title ||
+              (detailPending ? <Skeleton aria-hidden className="my-0.75 h-3 w-3/4" /> : label),
+            "row",
+            true,
+          )}
           <div className="flex h-5 min-w-0 items-center gap-0.5 ps-9 pe-2.5 text-xs text-muted-foreground">
             <span aria-hidden className="me-1 shrink-0 tabular-nums">
               #{number}
@@ -582,6 +593,8 @@ export function ThreadDetailsPrRow({
                 variant="count"
                 render={<ThreadDetailsControl part="meta" className="min-w-0 shrink" />}
               />
+            ) : checksPending ? (
+              <Skeleton aria-hidden shape="pill" className="mx-1.5 size-3.5 shrink-0" />
             ) : null}
             {watchControl("icon")}
             <span className="flex-1" />
