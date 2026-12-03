@@ -306,10 +306,12 @@ it.effect("enqueueCommand fails queued work when readiness fails", () =>
 it.effect("automatic pull only updates enabled, behind, clean default-branch checkouts", () =>
   Effect.gen(function* () {
     const pulled: string[] = [];
+    const expectedBranches: Array<string | undefined> = [];
     const workingTreeReads: string[] = [];
     const facts = (cwd: string) => ({
       isRepo: true,
       isDefaultBranch: cwd !== "/feature",
+      branch: cwd === "/feature" ? "feature" : "main",
       hasUpstream: true,
       aheadCount: cwd === "/ahead" ? 1 : 0,
       behindCount: cwd === "/current" ? 0 : 1,
@@ -327,9 +329,10 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
           workingTreeReads.push(cwd);
           return { ...facts(cwd), hasWorkingTreeChanges: cwd === "/dirty" } as never;
         }),
-      pullCurrentBranch: (cwd: string) =>
+      pullCurrentBranch: (cwd: string, expectedRefName?: string) =>
         Effect.sync(() => {
           pulled.push(cwd);
+          expectedBranches.push(expectedRefName);
           return {
             status: "pulled" as const,
             refName: "main",
@@ -369,6 +372,8 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
     ).pipe(Effect.provideService(GitVcsDriver.GitVcsDriver, git));
 
     assert.deepStrictEqual(pulled, ["/clean"]);
+    // The pull must fail rather than update another branch switched in after this check.
+    assert.deepStrictEqual(expectedBranches, ["main"]);
     assert.deepStrictEqual(workingTreeReads, ["/clean", "/dirty"]);
 
     pulled.length = 0;

@@ -5289,6 +5289,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       }),
     );
 
+    // `git pull` runs post-merge after a fast-forward (husky, lefthook and git-lfs install one);
+    // like Git, its exit status does not undo the pull. Killing it midway would strand its work.
+    yield* executeGit(
+      "GitVcsDriver.pullCurrentBranch.postMerge",
+      cwd,
+      ["hook", "run", "--ignore-missing", "post-merge", "--", "0"],
+      { timeoutMs: null, appendTruncationMarker: true, allowNonZeroExit: true },
+    );
     return { status: "pulled" as const, refName, upstreamRef };
   }, Effect.scoped);
 

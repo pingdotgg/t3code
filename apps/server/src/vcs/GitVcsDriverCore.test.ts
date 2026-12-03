@@ -2072,6 +2072,24 @@ describe("pullCurrentBranch", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("runs the post-merge hook after a fast-forward, as git pull does", () =>
+    Effect.gen(function* () {
+      const { cwd, remoteHead } = yield* cloneBehindRemote;
+      const hookPath = `${cwd}/.git/hooks/post-merge`;
+      NodeFS.mkdirSync(`${cwd}/.git/hooks`, { recursive: true });
+      NodeFS.writeFileSync(
+        hookPath,
+        '#!/bin/sh\ngit rev-parse HEAD > post-merge.out\necho "$1" >> post-merge.out\n',
+      );
+      NodeFS.chmodSync(hookPath, 0o755);
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+
+      yield* driver.pullCurrentBranch(cwd);
+
+      assert.equal(NodeFS.readFileSync(`${cwd}/post-merge.out`, "utf8"), `${remoteHead}\n0\n`);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("pulls into an unborn branch that tracks an unfetched upstream", () =>
     Effect.gen(function* () {
       const { remote, initialBranch, remoteHead } = yield* cloneBehindRemote;

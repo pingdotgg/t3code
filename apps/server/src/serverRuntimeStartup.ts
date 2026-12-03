@@ -213,7 +213,9 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
         const skip = (reason: string) =>
           Effect.logDebug("Skipped automatic project pull", { cwd, reason });
         if (!remote.isRepo) return yield* skip("not-a-repository");
-        if (!remote.isDefaultBranch) return yield* skip("not-on-default-branch");
+        if (!remote.isDefaultBranch || remote.branch === null) {
+          return yield* skip("not-on-default-branch");
+        }
         if (!remote.hasUpstream) return yield* skip("no-upstream");
         if (remote.aheadCount > 0) return yield* skip("local-commits");
         if (remote.behindCount <= 0) return;
@@ -221,7 +223,7 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
         const local = yield* git.statusDetailsLocal(cwd, { includeDivergence: false });
         if (local.hasWorkingTreeChanges) return yield* skip("working-tree-changes");
 
-        const result = yield* git.pullCurrentBranch(cwd);
+        const result = yield* git.pullCurrentBranch(cwd, remote.branch);
         yield* Effect.logDebug("Automatic project pull completed", {
           cwd,
           status: result.status,
