@@ -79,7 +79,7 @@ Browser tabs belong to the host environment so you and your agents share them fr
 
 ### Browser host setup
 
-The first server browser tab downloads ~120 MB headless Chromium (shared with [HTML renders](./html-renders.md)). On Ubuntu 23.10+ or minimal Linux containers, run the one-time setup command on the host:
+Server browser tabs use the host's Google Chrome when it is up to date, because Google sign-in refuses headless Chromium. Otherwise the first tab downloads a browser T3 keeps to itself: ~200 MB Chrome for Testing on a Mac, or ~120 MB headless Chromium elsewhere (shared with [HTML renders](./html-renders.md)). On Ubuntu 23.10+ or minimal Linux containers, run the one-time setup command on the host:
 
 ```sh
 sudo t3 browser setup

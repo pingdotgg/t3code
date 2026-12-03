@@ -12,6 +12,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
+import { TestClock } from "effect/testing";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import * as NodeZlib from "node:zlib";
 
@@ -81,6 +82,7 @@ const makeHarness = Effect.fn("test.makePreviewBrowser")(function* (
     readonly body?: Stream.Stream<Uint8Array>;
     readonly wait?: Duration.Input;
     readonly unsupported?: boolean;
+    readonly forTesting?: Buffer;
   } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -102,6 +104,18 @@ const makeHarness = Effect.fn("test.makePreviewBrowser")(function* (
           bytes: archive.byteLength,
           sha256,
         },
+    chromeForTestingRelease:
+      options.forTesting === undefined
+        ? null
+        : {
+            version: options.version ?? "1.2.3",
+            platform: "fixture",
+            url: "https://storage.googleapis.com/chrome-fixture.zip",
+            bytes: options.forTesting.byteLength,
+            sha256: Hex.encode(
+              yield* digest.digest(Digest.sha256, options.forTesting).pipe(Effect.orDie),
+            ),
+          },
     ...(options.wait === undefined ? {} : { wait: options.wait }),
   }).pipe(
     Effect.provideService(HostProcess.Platform, hostPlatform),
@@ -112,15 +126,20 @@ const makeHarness = Effect.fn("test.makePreviewBrowser")(function* (
         Effect.sync(() => {
           requests.push(request.url);
           const response = HttpClientResponse.fromWeb(request, new Response(null));
+          const body =
+            request.url.endsWith("/chrome-fixture.zip") && options.forTesting
+              ? options.forTesting
+              : archive;
           return Object.defineProperty(response, "stream", {
-            value: options.body ?? Stream.make(archive.subarray(0, 40), archive.subarray(40)),
+            value: options.body ?? Stream.make(body.subarray(0, 40), body.subarray(40)),
           });
         }),
       ),
     ),
   );
   const installRoot = path.join(baseDir, "tools", "chrome-headless-shell", "fixture");
-  return { browser, fs, path, baseDir, installRoot, requests };
+  const forTestingRoot = path.join(baseDir, "tools", "chrome-for-testing", "fixture");
+  return { browser, fs, path, baseDir, installRoot, forTestingRoot, requests };
 });
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PreviewBrowser", (it) => {
@@ -199,6 +218,110 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PreviewBrowser",
       expect(yield* fs.exists(path.join(baseDir, "tools", "chrome-headless-shell", "escape"))).toBe(
         false,
       );
+    }),
+  );
+  const APP = "chrome-fixture/";
+  const BUNDLE_BINARY = "Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing";
+  const FRAMEWORK = `${APP}Google Chrome for Testing.app/Contents/Frameworks/Fixture.framework/`;
+  const LINK = 0o120777;
+  const appArchive = (links: ReadonlyArray<{ readonly name: string; readonly target: string }>) =>
+    makeZip([
+      { name: `${APP}${BUNDLE_BINARY}`, data: "#!/bin/sh\n", mode: 0o100755 },
+      { name: `${FRAMEWORK}Versions/1.2.3/Resources/strings.pak`, data: "strings", mode: 0o100644 },
+      ...links.map((link) => ({ name: link.name, data: link.target, mode: LINK })),
+    ]);
+
+  it.effect.skipIf(hostPlatform === "win32")(
+    "installs Chrome for Testing with its framework links pointing inside the bundle",
+    () =>
+      Effect.gen(function* () {
+        const { browser, fs, path, forTestingRoot, requests } = yield* makeHarness({
+          forTesting: appArchive([
+            { name: `${FRAMEWORK}Versions/Current`, target: "1.2.3" },
+            { name: `${FRAMEWORK}Resources`, target: "Versions/Current/Resources" },
+          ]),
+        });
+
+        const executable = yield* browser.chromeForTesting;
+
+        const version = path.join(forTestingRoot, "1.2.3");
+        expect(executable).toBe(path.join(version, BUNDLE_BINARY));
+        const framework = path.join(
+          version,
+          "Google Chrome for Testing.app/Contents/Frameworks/Fixture.framework",
+        );
+        expect(yield* fs.readLink(path.join(framework, "Resources"))).toBe(
+          "Versions/Current/Resources",
+        );
+        expect(yield* fs.readFileString(path.join(framework, "Resources", "strings.pak"))).toBe(
+          "strings",
+        );
+        expect(yield* browser.chromeForTesting).toBe(executable);
+        expect(requests).toEqual(["https://storage.googleapis.com/chrome-fixture.zip"]);
+      }),
+  );
+
+  it.effect.each([
+    { name: "a parent-directory link", target: "../../escape" },
+    { name: "an absolute link", target: "/etc" },
+    { name: "an empty link", target: "" },
+  ])("rejects Chrome for Testing with $name", (testCase) =>
+    Effect.gen(function* () {
+      const { browser, fs, forTestingRoot } = yield* makeHarness({
+        forTesting: appArchive([{ name: `${FRAMEWORK}Versions/Current`, target: testCase.target }]),
+      });
+
+      const error = yield* browser.chromeForTesting.pipe(Effect.flip);
+
+      expect(error._tag).toBe("PreviewBrowserInstallError");
+      expect(yield* fs.readDirectory(forTestingRoot)).toEqual([]);
+    }),
+  );
+
+  it.effect("keeps a Chrome for Testing failure for an hour without downloading again", () =>
+    Effect.gen(function* () {
+      const { browser, requests } = yield* makeHarness({
+        forTesting: appArchive([{ name: `${FRAMEWORK}Versions/Current`, target: "../../escape" }]),
+      });
+
+      const first = yield* browser.chromeForTesting.pipe(Effect.flip);
+      expect(first._tag).toBe("PreviewBrowserInstallError");
+      expect(requests).toHaveLength(1);
+
+      yield* TestClock.adjust("59 minutes");
+      expect(yield* browser.chromeForTesting.pipe(Effect.flip)).toBe(first);
+      expect(yield* browser.chromeForTesting.pipe(Effect.flip)).toBe(first);
+      expect(requests).toHaveLength(1);
+
+      yield* TestClock.adjust("2 minutes");
+      expect((yield* browser.chromeForTesting.pipe(Effect.flip))._tag).toBe(
+        "PreviewBrowserInstallError",
+      );
+      expect(requests).toHaveLength(2);
+    }),
+  );
+
+  it.effect("still rejects any link in the headless shell's archive", () =>
+    Effect.gen(function* () {
+      const { browser, fs, installRoot } = yield* makeHarness({
+        archive: makeZip([
+          { name: `${ROOT}${executableName}`, data: "#!/bin/sh\n", mode: 0o100755 },
+          { name: `${ROOT}lib`, data: "locales", mode: LINK },
+        ]),
+      });
+
+      expect((yield* browser.executable.pipe(Effect.flip))._tag).toBe("PreviewBrowserInstallError");
+      expect(yield* fs.readDirectory(installRoot)).toEqual([]);
+    }),
+  );
+
+  it.effect("has no Chrome for Testing where Chrome for Testing has no release", () =>
+    Effect.gen(function* () {
+      const { browser, requests } = yield* makeHarness();
+      expect((yield* browser.chromeForTesting.pipe(Effect.flip))._tag).toBe(
+        "PreviewBrowserUnsupportedError",
+      );
+      expect(requests).toEqual([]);
     }),
   );
 });

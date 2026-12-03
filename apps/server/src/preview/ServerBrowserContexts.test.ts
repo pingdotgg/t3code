@@ -218,7 +218,7 @@ describe("ServerBrowserContexts", () => {
       engine: "installed-chrome" as const,
     };
 
-    it("records installed Chrome in the profile before it launches", async () => {
+    it("records installed Chrome in the profile once it has launched, before any page can write", async () => {
       launches.persistent.mockResolvedValue(makeContext() as unknown as BrowserContext);
       const pool = new ServerBrowserContexts({
         ...options(),
@@ -229,9 +229,45 @@ describe("ServerBrowserContexts", () => {
         "/test/profiles/work/.t3-browser-engine",
         "installed-chrome\n",
       );
-      expect(launches.writeFile.mock.invocationCallOrder[0]).toBeLessThan(
+      expect(launches.writeFile.mock.invocationCallOrder[0]).toBeGreaterThan(
         launches.persistent.mock.invocationCallOrder[0]!,
       );
+      await pool.close();
+    });
+
+    it("leaves no marker when the launch fails", async () => {
+      launches.persistent.mockRejectedValue(new Error("Chrome would not start"));
+      const pool = new ServerBrowserContexts({
+        ...options(),
+        executable: vi.fn(async () => chrome),
+      });
+      await expect(pool.contextFor("work")).rejects.toThrow("Chrome would not start");
+      expect(launches.writeFile).not.toHaveBeenCalled();
+    });
+
+    it("closes the context and fails when the marker cannot be written", async () => {
+      const context = makeContext();
+      launches.persistent.mockResolvedValue(context as unknown as BrowserContext);
+      launches.writeFile.mockRejectedValueOnce(new Error("disk full"));
+      const pool = new ServerBrowserContexts({
+        ...options(),
+        executable: vi.fn(async () => chrome),
+      });
+      await expect(pool.contextFor("work")).rejects.toThrow("disk full");
+      expect(context.isClosed()).toBe(true);
+    });
+
+    it("tells the browser choice whether it will hold a profile", async () => {
+      launches.persistent.mockResolvedValue(makeContext() as unknown as BrowserContext);
+      launches.launch.mockResolvedValue(makeBrowser() as unknown as Browser);
+      const configuration = options();
+      const pool = new ServerBrowserContexts(configuration);
+      await pool.contextFor("work");
+      await pool.contextFor("default", "agent");
+      expect(configuration.executable.mock.calls).toEqual([
+        [{ persistent: true }],
+        [{ persistent: false }],
+      ]);
       await pool.close();
     });
 
@@ -249,6 +285,38 @@ describe("ServerBrowserContexts", () => {
       expect(launches.persistent).toHaveBeenCalledTimes(1);
       expect(launches.writeFile).not.toHaveBeenCalled();
       await pool.close();
+    });
+
+    const forTesting = {
+      path: "/t3/tools/chrome-for-testing/Google Chrome for Testing",
+      version: "158.0.8127.88",
+      engine: "chrome-for-testing" as const,
+    };
+
+    it.each([
+      { from: "installed-chrome", to: forTesting },
+      { from: "chrome-for-testing", to: chrome },
+    ])("moves a profile $from used to $to.engine and records it", async ({ from, to }) => {
+      launches.readFile.mockResolvedValue(`${from}\n`);
+      launches.persistent.mockResolvedValue(makeContext() as unknown as BrowserContext);
+      const pool = new ServerBrowserContexts({
+        ...options(),
+        executable: vi.fn(async () => to),
+      });
+      await pool.contextFor("work");
+      expect(launches.persistent).toHaveBeenCalledTimes(1);
+      expect(launches.writeFile).toHaveBeenCalledExactlyOnceWith(
+        "/test/profiles/work/.t3-browser-engine",
+        `${to.engine}\n`,
+      );
+      await pool.close();
+    });
+
+    it("refuses to open a profile Chrome for Testing used when only the shell is available", async () => {
+      launches.readFile.mockResolvedValue("chrome-for-testing\n");
+      const pool = new ServerBrowserContexts(options());
+      await expect(pool.contextFor("work")).rejects.toThrow(/used with T3's Chrome for Testing/);
+      expect(launches.persistent).not.toHaveBeenCalled();
     });
 
     it("still lets installed Chrome open a profile it already used", async () => {
@@ -422,7 +490,7 @@ describe("ServerBrowserContexts", () => {
   describe("the macOS keychain", () => {
     const launchedArgs = async (
       platform: NodeJS.Platform,
-      engine: "installed-chrome" | "shell",
+      engine: "installed-chrome" | "chrome-for-testing" | "shell",
     ) => {
       const browser = makeBrowser();
       launches.launch.mockResolvedValue(browser as unknown as Browser);
@@ -441,11 +509,14 @@ describe("ServerBrowserContexts", () => {
       return args;
     };
 
-    it("keeps installed Chrome on macOS off the login Keychain", async () => {
-      expect(await launchedArgs("darwin", "installed-chrome")).toEqual(
-        expect.arrayContaining(["--use-mock-keychain", "--password-store=basic"]),
-      );
-    });
+    it.each(["installed-chrome", "chrome-for-testing"] as const)(
+      "keeps %s on macOS off the login Keychain",
+      async (engine) => {
+        expect(await launchedArgs("darwin", engine)).toEqual(
+          expect.arrayContaining(["--use-mock-keychain", "--password-store=basic"]),
+        );
+      },
+    );
 
     it("adds nothing for the shell or for Linux", async () => {
       for (const [platform, engine] of [

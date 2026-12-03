@@ -51,16 +51,20 @@ const stubWorkerBadges = (client: Browser | BrowserContext) => {
   };
 };
 
+/** Installed Google Chrome and T3's Chrome for Testing read each other's profiles; the shell reads neither. */
+type BrowserEngine = "installed-chrome" | "chrome-for-testing" | "shell";
+
 interface Options {
   readonly profilesDir: string;
   /**
    * The browser to launch, its version (which names Chrome in the user agent) and its engine. A
-   * persistent profile that installed Chrome has opened is never opened by the shell.
+   * persistent profile that a full Chrome has opened is never opened by the shell, so the caller
+   * says whether the browser will hold one.
    */
-  readonly executable: () => Promise<{
+  readonly executable: (request: { readonly persistent: boolean }) => Promise<{
     readonly path: string;
     readonly version: string;
-    readonly engine: "installed-chrome" | "shell";
+    readonly engine: BrowserEngine;
   }>;
   /**
    * A path that starts `executable`, such as one that moves Chrome out of the server's cgroup.
@@ -159,8 +163,8 @@ export class ServerBrowserContexts {
     this.options = options;
   }
 
-  private async launchOptions() {
-    const { path: executable, version, engine } = await this.options.executable();
+  private async launchOptions(persistent: boolean) {
+    const { path: executable, version, engine } = await this.options.executable({ persistent });
     const env = this.options.env ?? process.env;
     // A page's override never reaches its workers, so the browser itself must name Chrome.
     const userAgent = chromeUserAgent({ version, platform: this.options.platform });
@@ -173,10 +177,11 @@ export class ServerBrowserContexts {
         "--force-device-scale-factor=2",
         "--disable-blink-features=AutomationControlled",
         ...(userAgent ? [`--user-agent=${userAgent}`] : []),
-        // Installed Chrome on macOS reads its cookie key from the login Keychain, which can put a
-        // password prompt on the operator's screen. Playwright adds these too; naming them here keeps
-        // the guarantee from depending on its defaults.
-        ...(engine === "installed-chrome" && this.options.platform === "darwin"
+        // Full Chrome on macOS reads its cookie key from the login Keychain, which can put a
+        // password prompt on the operator's screen. The shared mock key also lets installed Chrome
+        // and Chrome for Testing read each other's cookies. Playwright adds these too; naming them
+        // here keeps the guarantee from depending on its defaults.
+        ...(engine !== "shell" && this.options.platform === "darwin"
           ? ["--use-mock-keychain", "--password-store=basic"]
           : []),
       ],
@@ -202,7 +207,7 @@ export class ServerBrowserContexts {
 
   private sharedBrowser() {
     if (!this.browser) {
-      const launched = this.launchOptions().then(
+      const launched = this.launchOptions(false).then(
         async ({ executable, engine: _engine, ...options }) => {
           const { chromium } = loadPlaywright();
           const browser = await this.launch(executable, (executablePath) =>
@@ -288,8 +293,8 @@ export class ServerBrowserContexts {
     }
     const directory = this.profileDirectory(profileId);
     await NodeFSP.mkdir(directory, { recursive: true });
-    const { executable, engine, ...options } = await this.launchOptions();
-    await this.claimProfileEngine(directory, profileId, engine);
+    const { executable, engine, ...options } = await this.launchOptions(true);
+    const recorded = await this.checkProfileEngine(directory, profileId, engine);
     const { chromium } = loadPlaywright();
     const context = await this.launch(executable, (executablePath) =>
       chromium.launchPersistentContext(directory, {
@@ -298,21 +303,26 @@ export class ServerBrowserContexts {
         executablePath,
       }),
     );
+    // A failed launch leaves no claim. No page exists yet, so Chrome has written no cookie that
+    // the shell could later discard.
+    if (engine !== "shell" && recorded !== engine) {
+      await NodeFSP.writeFile(NodePath.join(directory, PROFILE_ENGINE_MARKER), `${engine}\n`).catch(
+        async (cause: unknown) => {
+          await context.close().catch(constVoid);
+          throw cause;
+        },
+      );
+    }
     stubWorkerBadges(context);
     return context;
   }
 
   /**
-   * Chromium on Linux does not refuse a profile a newer build wrote and may discard stores it cannot
-   * read, so a profile installed Chrome has opened is never handed to the older shell. The other way
-   * costs data on macOS: cookies the shell wrote are encrypted with a key installed Chrome does not
-   * accept, so Chrome's first launch on such a profile drops them.
+   * A profile a full Chrome has opened is never handed to the shell: the reader drops cookies it
+   * cannot decrypt. Installed Chrome and Chrome for Testing share the mock key, so profiles move
+   * between them. Returns the marker's engine so the caller can update it after the launch.
    */
-  private async claimProfileEngine(
-    directory: string,
-    profileId: string,
-    engine: "installed-chrome" | "shell",
-  ) {
+  private async checkProfileEngine(directory: string, profileId: string, engine: BrowserEngine) {
     const marker = NodePath.join(directory, PROFILE_ENGINE_MARKER);
     const recorded = await NodeFSP.readFile(marker, "utf8").then(
       (text) => text.trim(),
@@ -321,15 +331,17 @@ export class ServerBrowserContexts {
         throw cause;
       },
     );
-    if (engine === "installed-chrome") {
-      if (recorded !== "installed-chrome") await NodeFSP.writeFile(marker, "installed-chrome\n");
-      return;
-    }
-    if (recorded === "installed-chrome") {
+    if (
+      engine === "shell" &&
+      (recorded === "installed-chrome" || recorded === "chrome-for-testing")
+    ) {
+      const used =
+        recorded === "installed-chrome" ? "installed Google Chrome" : "T3's Chrome for Testing";
       throw new Error(
-        `Browser profile "${profileId}" was used with installed Google Chrome, and installed Chrome is not usable now, so chrome-headless-shell will not open it: an older browser could discard data a newer one wrote, such as sign-in cookies. Restore Google Chrome (at least the pinned version) and retry, or clear the profile.`,
+        `Browser profile "${profileId}" was used with ${used}, which is not usable now, so chrome-headless-shell will not open it: the shell would discard data Chrome wrote, such as sign-in cookies. Restore Google Chrome (at least the pinned version) or let T3 finish installing Chrome for Testing and retry, or clear the profile.`,
       );
     }
+    return recorded;
   }
 
   private profileDirectory(profileId: string) {
