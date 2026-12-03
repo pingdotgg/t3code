@@ -835,6 +835,45 @@ describe("EnvironmentConnector", () => {
     },
   );
 
+  it.effect("retries while the tunnel reconnects when the sandbox is already running", () => {
+    let attempts = 0;
+    const execute = (request: HttpClientRequest.HttpClientRequest) =>
+      Effect.sync(() => {
+        attempts += 1;
+        if (attempts === 1) {
+          return HttpClientResponse.fromWeb(
+            request,
+            new Response("error code: 1033", { status: 530 }),
+          );
+        }
+        const mintRequest = decodeMintRequestBody(requestBodyText(request));
+        return HttpClientResponse.fromWeb(
+          request,
+          Response.json(signMintResponse(mintRequest), { status: 200 }),
+        );
+      });
+    const wakeClient = EnvironmentWakeClient.EnvironmentWakeClient.of({
+      wake: () => Effect.succeed({ outcome: "already_running" as const }),
+      retainIdleTunnel: () => Effect.succeed(true),
+    });
+    const retrySleeps: Array<number> = [];
+
+    return Effect.gen(function* () {
+      const connector = yield* EnvironmentConnector.EnvironmentConnector;
+      const result = yield* connector
+        .connect({
+          userId: "user_123",
+          environmentId: "env-connector-test",
+          clientProofKeyThumbprint: "client-proof-key-thumbprint",
+        })
+        .pipe(withRecordedRetrySleeps(retrySleeps));
+
+      expect(attempts).toBe(2);
+      expect(retrySleeps).toEqual([250]);
+      expect(result).toMatchObject({ credential: "pairing_credential" });
+    }).pipe(Effect.provide(layerConnectorTest(execute, { wakeClient })));
+  });
+
   it.effect("propagates wake failures without attempting the mint request", () => {
     let mintAttempts = 0;
     const execute = () =>

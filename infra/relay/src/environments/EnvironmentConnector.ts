@@ -621,7 +621,7 @@ const make = Effect.gen(function* () {
         "relay.wake.outcome": wakeResult.outcome,
       });
       const environmentClient = yield* makeEnvironmentClient(endpoint.httpBaseUrl);
-      const retryDelays = wakeResult.outcome === "woken" ? ENVIRONMENT_WAKE_RETRY_DELAYS_MS : [];
+      const retryDelays = wakeResult.outcome === "noop" ? [] : ENVIRONMENT_WAKE_RETRY_DELAYS_MS;
 
       const runMintAttempt = Effect.fnUntraced(function* () {
         const now = yield* DateTime.now;
