@@ -73,7 +73,10 @@ class FetchProjects extends Command.Service<FetchProjects>()("settingsData/Fetch
         cachedArchiveSnapshot(args).pipe(
           Effect.match({
             onSuccess: (archive) => ProjectsSettingsMessage.SucceededFetchProjects({ archive }),
-            onFailure: (message) => ProjectsSettingsMessage.FailedFetchProjects({ message }),
+            onFailure: (error) =>
+              ProjectsSettingsMessage.FailedFetchProjects({
+                message: SettingsDataApi.dataErrorText(error),
+              }),
           }),
           Effect.provideContext(context),
         );

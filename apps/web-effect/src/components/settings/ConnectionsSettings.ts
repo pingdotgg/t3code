@@ -1146,7 +1146,10 @@ const ViewSwitch = (h: H, view: typeof EnvironmentsView.Type, m: M) =>
 
 const peerLinkSummary = (
   offered: boolean,
-  result: AsyncResult.AsyncResult<ReadonlyArray<AgentsPeerLink>, string>,
+  result: AsyncResult.AsyncResult<
+    ReadonlyArray<AgentsPeerLink>,
+    SettingsAgentsApi.SettingsAgentsError
+  >,
 ): PeerLinkSummary =>
   !offered
     ? { _tag: "off" }

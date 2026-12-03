@@ -17,6 +17,7 @@ import {
   inputClass,
   RadioGroup,
 } from "../../ui/index.ts";
+import type * as SettingsAgentsApi from "../../services/SettingsAgentsApi.ts";
 import { ProviderIcon } from "../composer/providerIcons.ts";
 import type { AgentsEnvironment } from "../../domain/settings/AgentsModel.ts";
 import { AccountRow } from "./AgentsProviderEditor.ts";
@@ -318,7 +319,10 @@ export const AddProviderDialog = (
   model: ProvidersSettingsModel,
   environment: AgentsEnvironment,
   settings: AgentsProviderSettings | null,
-  acpResults: AsyncResult.AsyncResult<ReadonlyArray<AgentsAcpAgent>, string>,
+  acpResults: AsyncResult.AsyncResult<
+    ReadonlyArray<AgentsAcpAgent>,
+    SettingsAgentsApi.SettingsAgentsError
+  >,
 ) => {
   const policy = settings?.managedPolicy ?? null;
   const allowed = WIZARD_DRIVERS.filter((definition) =>

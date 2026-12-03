@@ -10,17 +10,14 @@ export class GetTextGeneratorModels extends Query.Service<GetTextGeneratorModels
   {
     args: { environmentId: Schema.NullOr(EnvironmentId), id: ProviderInstanceId },
     success: Schema.Array(AgentsTextGeneratorModel),
-    error: Schema.String,
+    error: SettingsAgentsApi.SettingsAgentsError,
     staleTime: "5 minutes",
   },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SettingsAgentsApi.SettingsAgentsApi;
-      return ({ id }) =>
-        api
-          .listTextGeneratorModels({ id, refresh: false })
-          .pipe(Effect.mapError(SettingsAgentsApi.settingsAgentsErrorText));
+      return ({ id }) => api.listTextGeneratorModels({ id, refresh: false });
     }),
   );
 }

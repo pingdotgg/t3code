@@ -13,7 +13,7 @@ export class GetAgentsDeviceHosts extends Query.Service<GetAgentsDeviceHosts>()(
   {
     args: { environmentId: Schema.NullOr(EnvironmentId) },
     success: AgentsDeviceHosts,
-    error: Schema.String,
+    error: SettingsAgentsApi.SettingsAgentsError,
     staleTime: "30 seconds",
     tags: [AgentsDeviceHostsTag],
   },
@@ -21,7 +21,7 @@ export class GetAgentsDeviceHosts extends Query.Service<GetAgentsDeviceHosts>()(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SettingsAgentsApi.SettingsAgentsApi;
-      return () => api.deviceHosts.pipe(Effect.mapError(SettingsAgentsApi.settingsAgentsErrorText));
+      return () => api.deviceHosts;
     }),
   );
 }

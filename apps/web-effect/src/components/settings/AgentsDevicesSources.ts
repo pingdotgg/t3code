@@ -468,8 +468,9 @@ function draftFromHost(kind: HostKind, id: string, hosts: AgentsDeviceHosts): Dr
     : null;
 }
 
-const hostsOf = (model: { readonly hosts: AsyncResult.AsyncResult<AgentsDeviceHosts, string> }) =>
-  AsyncResult.isSuccess(model.hosts) ? model.hosts.value : null;
+const hostsOf = (model: {
+  readonly hosts: AsyncResult.AsyncResult<AgentsDeviceHosts, SettingsAgentsApi.SettingsAgentsError>;
+}) => (AsyncResult.isSuccess(model.hosts) ? model.hosts.value : null);
 
 function tokenDescription(value: SettingsSecretValue | undefined, m: M): string {
   if (value === undefined || value === "") return m(msg("No token saved."));

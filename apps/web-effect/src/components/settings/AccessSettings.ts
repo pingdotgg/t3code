@@ -1049,7 +1049,7 @@ const CreateDialog = (h: H, draft: typeof PairingDraft.Type, creating: boolean, 
 
 const AuthorizedClients = (
   h: H,
-  access: AsyncResult.AsyncResult<AgentsAccess, string>,
+  access: AsyncResult.AsyncResult<AgentsAccess, SettingsAgentsApi.SettingsAgentsError>,
   model: typeof AccessSettingsModel.Type,
   m: Messages,
 ) => {

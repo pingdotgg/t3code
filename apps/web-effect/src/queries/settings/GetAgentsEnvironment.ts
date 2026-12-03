@@ -10,7 +10,7 @@ export class GetAgentsEnvironment extends Query.Service<GetAgentsEnvironment>()(
   {
     args: { environmentId: Schema.NullOr(EnvironmentId) },
     success: AgentsEnvironment,
-    error: Schema.String,
+    error: SettingsAgentsApi.SettingsAgentsError,
     staleTime: "30 seconds",
     tags: [AgentsEnvironmentTag],
   },
@@ -18,7 +18,7 @@ export class GetAgentsEnvironment extends Query.Service<GetAgentsEnvironment>()(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SettingsAgentsApi.SettingsAgentsApi;
-      return () => api.environment.pipe(Effect.mapError(SettingsAgentsApi.settingsAgentsErrorText));
+      return () => api.environment;
     }),
   );
 }

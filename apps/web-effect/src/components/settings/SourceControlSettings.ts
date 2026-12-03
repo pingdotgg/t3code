@@ -309,8 +309,12 @@ const allTrackers = (list: IssueTrackerConnectionList) => [
   ...(list.accounts ?? []),
 ];
 
-const settingsOf = (result: AsyncResult.AsyncResult<AgentsSourceControlSettings, string>) =>
-  AsyncResult.isSuccess(result) ? result.value : null;
+const settingsOf = (
+  result: AsyncResult.AsyncResult<
+    AgentsSourceControlSettings,
+    SettingsAgentsApi.SettingsAgentsError
+  >,
+) => (AsyncResult.isSuccess(result) ? result.value : null);
 
 const modelValue = (value: AgentsModelChoice | null) =>
   value === null ? "" : `${value.instanceId}\u0000${value.model}`;
@@ -1634,7 +1638,10 @@ const RepositoriesSection = (h: H, m: M, settings: AgentsSourceControlSettings, 
 const IssueTrackersSection = (
   h: H,
   m: M,
-  result: AsyncResult.AsyncResult<IssueTrackerConnectionList, string>,
+  result: AsyncResult.AsyncResult<
+    IssueTrackerConnectionList,
+    SettingsAgentsApi.SettingsAgentsError
+  >,
   settings: AgentsSourceControlSettings | null,
   projects: ReadonlyArray<ProjectItem>,
   model: SourceControlSettingsModel,

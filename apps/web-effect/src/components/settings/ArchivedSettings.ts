@@ -102,7 +102,10 @@ class FetchArchive extends Command.Service<FetchArchive>()("settingsData/FetchAr
         cachedArchiveSnapshot(args).pipe(
           Effect.match({
             onSuccess: (archive) => ArchivedSettingsMessage.SucceededFetchArchive({ archive }),
-            onFailure: (message) => ArchivedSettingsMessage.FailedFetchArchive({ message }),
+            onFailure: (error) =>
+              ArchivedSettingsMessage.FailedFetchArchive({
+                message: SettingsDataApi.dataErrorText(error),
+              }),
           }),
           Effect.provideContext(context),
         );

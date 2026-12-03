@@ -10,7 +10,7 @@ export class GetAgentsSourceControl extends Query.Service<GetAgentsSourceControl
   {
     args: { environmentId: Schema.NullOr(EnvironmentId) },
     success: AgentsSourceControl,
-    error: Schema.String,
+    error: SettingsAgentsApi.SettingsAgentsError,
     staleTime: "30 seconds",
     tags: [AgentsSourceControlTag],
   },
@@ -18,8 +18,7 @@ export class GetAgentsSourceControl extends Query.Service<GetAgentsSourceControl
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SettingsAgentsApi.SettingsAgentsApi;
-      return () =>
-        api.sourceControl.pipe(Effect.mapError(SettingsAgentsApi.settingsAgentsErrorText));
+      return () => api.sourceControl;
     }),
   );
 }

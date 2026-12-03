@@ -16,7 +16,7 @@ export class GetAcpSessions extends Query.Service<GetAcpSessions>()(
       projectId: ProjectId,
     },
     success: AgentsAcpSessions,
-    error: Schema.String,
+    error: SettingsAgentsApi.SettingsAgentsError,
     staleTime: "30 seconds",
     tags: [AgentsAcpSessionsTag],
   },
@@ -24,10 +24,7 @@ export class GetAcpSessions extends Query.Service<GetAcpSessions>()(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SettingsAgentsApi.SettingsAgentsApi;
-      return ({ instanceId, projectId }) =>
-        api
-          .listAcpSessions({ instanceId, projectId })
-          .pipe(Effect.mapError(SettingsAgentsApi.settingsAgentsErrorText));
+      return ({ instanceId, projectId }) => api.listAcpSessions({ instanceId, projectId });
     }),
   );
 }

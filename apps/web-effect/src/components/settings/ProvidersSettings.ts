@@ -376,11 +376,13 @@ const installResult = (instanceId: ProviderInstanceId) =>
       }),
   });
 
-const environmentOf = (result: AsyncResult.AsyncResult<AgentsEnvironment, string>) =>
-  AsyncResult.isSuccess(result) ? result.value : null;
+const environmentOf = (
+  result: AsyncResult.AsyncResult<AgentsEnvironment, SettingsAgentsApi.SettingsAgentsError>,
+) => (AsyncResult.isSuccess(result) ? result.value : null);
 
-const providerSettingsOf = (result: AsyncResult.AsyncResult<AgentsProviderSettings, string>) =>
-  AsyncResult.isSuccess(result) ? result.value : null;
+const providerSettingsOf = (
+  result: AsyncResult.AsyncResult<AgentsProviderSettings, SettingsAgentsApi.SettingsAgentsError>,
+) => (AsyncResult.isSuccess(result) ? result.value : null);
 
 const rowOf = (environment: AgentsEnvironment | null, instanceId: ProviderInstanceId) =>
   environment === null
@@ -1000,7 +1002,12 @@ const ProvidersSettingsDefinition = Html.component({
 const withRow = <
   S extends {
     readonly model: unknown;
-    readonly queries: { readonly environment: AsyncResult.AsyncResult<AgentsEnvironment, string> };
+    readonly queries: {
+      readonly environment: AsyncResult.AsyncResult<
+        AgentsEnvironment,
+        SettingsAgentsApi.SettingsAgentsError
+      >;
+    };
   },
   R,
 >(

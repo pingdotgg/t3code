@@ -9,17 +9,14 @@ export class SearchAcpRegistry extends Query.Service<SearchAcpRegistry>()(
   {
     args: { query: Schema.String },
     success: Schema.Array(AgentsAcpAgent),
-    error: Schema.String,
+    error: SettingsAgentsApi.SettingsAgentsError,
     staleTime: "5 minutes",
   },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SettingsAgentsApi.SettingsAgentsApi;
-      return ({ query }) =>
-        api
-          .searchAcpRegistry(query)
-          .pipe(Effect.mapError(SettingsAgentsApi.settingsAgentsErrorText));
+      return ({ query }) => api.searchAcpRegistry(query);
     }),
   );
 }

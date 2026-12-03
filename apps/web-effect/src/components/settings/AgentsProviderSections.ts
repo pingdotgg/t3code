@@ -66,7 +66,10 @@ const saveWith =
     SaveServerSettings.make({ patch }).pipe(agentsResult(map));
 
 const settingsOf = (
-  result: AsyncResult.AsyncResult<{ readonly settings: ServerSettings }, string>,
+  result: AsyncResult.AsyncResult<
+    { readonly settings: ServerSettings },
+    SettingsAgentsApi.SettingsAgentsError
+  >,
 ) => (AsyncResult.isSuccess(result) ? result.value.settings : null);
 
 const UsageSourceDraft = Schema.Struct({

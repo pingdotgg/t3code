@@ -10,7 +10,7 @@ export class GetAgentsPeerLinks extends Query.Service<GetAgentsPeerLinks>()(
   {
     args: { environmentId: Schema.NullOr(EnvironmentId) },
     success: Schema.Array(AgentsPeerLink),
-    error: Schema.String,
+    error: SettingsAgentsApi.SettingsAgentsError,
     staleTime: "30 seconds",
     tags: [AgentsPeerLinksTag],
   },
@@ -18,7 +18,7 @@ export class GetAgentsPeerLinks extends Query.Service<GetAgentsPeerLinks>()(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SettingsAgentsApi.SettingsAgentsApi;
-      return () => api.peerLinks.pipe(Effect.mapError(SettingsAgentsApi.settingsAgentsErrorText));
+      return () => api.peerLinks;
     }),
   );
 }

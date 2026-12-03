@@ -13,14 +13,14 @@ export class GetArchiveSnapshot extends Query.Service<GetArchiveSnapshot>()(
   {
     args: { environmentId: Schema.NullOr(EnvironmentId), projectIds: Schema.String },
     success: SettingsDataApi.DataArchiveSnapshot,
-    error: Schema.String,
+    error: SettingsDataApi.DataError,
     staleTime: "30 seconds",
   },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SettingsDataApi.SettingsDataApi;
-      return () => api.archiveSnapshot.pipe(Effect.mapError(SettingsDataApi.dataErrorText));
+      return () => api.archiveSnapshot;
     }),
   );
 }

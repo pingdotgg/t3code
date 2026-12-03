@@ -10,7 +10,7 @@ export class GetIssueTrackers extends Query.Service<GetIssueTrackers>()(
   {
     args: { environmentId: Schema.NullOr(EnvironmentId) },
     success: IssueTrackerConnectionList,
-    error: Schema.String,
+    error: SettingsAgentsApi.SettingsAgentsError,
     staleTime: "30 seconds",
     tags: [AgentsIssueTrackersTag],
   },
@@ -18,8 +18,7 @@ export class GetIssueTrackers extends Query.Service<GetIssueTrackers>()(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SettingsAgentsApi.SettingsAgentsApi;
-      return () =>
-        api.issueTrackers.pipe(Effect.mapError(SettingsAgentsApi.settingsAgentsErrorText));
+      return () => api.issueTrackers;
     }),
   );
 }
