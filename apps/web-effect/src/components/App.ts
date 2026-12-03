@@ -108,7 +108,6 @@ import { ImageLightbox } from "../ui/ImageLightbox.ts";
 import { applyCoreAppearance } from "../domain/settings/CoreAppearance.ts";
 import { resolveCoreTheme, STANDARD_THEME_ID } from "../domain/settings/CoreThemes.ts";
 
-export { preloadPages } from "./app/AppView.ts";
 export { AppMessage, AppModel, AppProps };
 
 /**

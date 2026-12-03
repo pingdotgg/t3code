@@ -9,7 +9,6 @@ import type {
   ScopedProjectRef,
   ScopedThreadRef,
 } from "@t3tools/contracts";
-import * as Effect from "effect/Effect";
 import { msg } from "gt-i18n";
 
 import { messagesFor } from "../../i18n/messages.ts";
@@ -119,25 +118,6 @@ const T3ConnectGlobalDialogs = Component.lazy("T3ConnectGlobalDialogs", () =>
 );
 const ConnectDeviceNotices = Component.lazy("ConnectDeviceNotices", () =>
   import("./ConnectDeviceNotices.ts").then((module) => module.ConnectDeviceNotices),
-);
-
-/** Loads every lazy page now; tests run it so a navigation never waits on a chunk import. */
-export const preloadPages = Effect.promise(() =>
-  Promise.all(
-    [
-      ConnectAgentView,
-      WelcomeView,
-      IssuesView,
-      LinkedThreadView,
-      PullRequestsView,
-      SettingsView,
-      UsageView,
-      GuestView,
-      WorkflowsView,
-      NewThreadView,
-      CommandPalette,
-    ].map((page) => page.preload()),
-  ),
 );
 
 export function AppView(
