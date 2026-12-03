@@ -1,6 +1,7 @@
 // @effect-diagnostics anyUnknownInErrorContext:off layerMergeAllWithDependencies:off - Alchemy provider helpers expose framework-owned any requirements.
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Drizzle from "@alchemy.run/drizzle";
+import * as Infisical from "@alchemy.run/infisical";
 import * as Planetscale from "@alchemy.run/planetscale";
 import * as Alchemy from "alchemy";
 import * as Secrets from "alchemy/Secrets";
@@ -15,8 +16,15 @@ export default Alchemy.Stack(
   {
     providers: Layer.mergeAll(Cloudflare.providers(), Drizzle.providers(), Planetscale.providers()),
     state: Cloudflare.state(),
-    // Temporary deployment secrets wiring until Varlock lands native Alchemy + Cloudflare support (#3).
-    secrets: [Secrets.DotEnv(), Secrets.ProcessEnv()],
+    // Infisical EU project (`plana-policy-d-yib`) supplies stage secrets; `.env` overrides locally.
+    secrets: [
+      Infisical.Secrets(({ stage }) => ({
+        project: "plana-policy-d-yib",
+        environment: stage === "prod" ? "prod" : stage === "staging" ? "staging" : "dev",
+        path: "/",
+      })),
+      Secrets.DotEnv(),
+    ],
   },
   Effect.gen(function* () {
     const db = yield* PlanaDbResources.PlanaDatabase;

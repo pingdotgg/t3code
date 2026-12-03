@@ -32,6 +32,7 @@ catalog:
   "@alchemy.run/axiom": 2.0.0-beta.85
   "@alchemy.run/cloudflare": 2.0.0-beta.85
   "@alchemy.run/drizzle": 2.0.0-beta.85
+  "@alchemy.run/infisical": 2.0.0-beta.85
   "@alchemy.run/planetscale": 2.0.0-beta.85
   "@alchemy.run/test": 2.0.0-beta.85
   "@clerk/backend": 3.33.0

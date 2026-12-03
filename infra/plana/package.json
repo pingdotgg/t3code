@@ -11,6 +11,7 @@
   "dependencies": {
     "@alchemy.run/cloudflare": "catalog:",
     "@alchemy.run/drizzle": "catalog:",
+    "@alchemy.run/infisical": "catalog:",
     "@alchemy.run/planetscale": "catalog:",
     "@effect/sql-pg": "catalog:",
     "@t3tools/contracts": "workspace:*",
