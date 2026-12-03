@@ -102,6 +102,15 @@ describe("sandbox blueprint and org provisioning scaffold", () => {
       userCode: "WXYZ-1234",
     });
     expect(parseConnectLinkPrompt("still starting...")).toBeUndefined();
+    expect(
+      parseConnectLinkPrompt(
+        [
+          "Sign in to T3 Connect. Open on any device:",
+          "  https://accounts.clerk.dev/oauth/device?user_code=WXYZ-1234",
+          "Code: WXYZ-12",
+        ].join("\n"),
+      ),
+    ).toBeUndefined();
 
     const createRequest = buildPlanaDaytonaCreateRequest({
       environmentId,

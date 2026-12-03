@@ -146,7 +146,8 @@ export function buildT3ConnectLinkArgv(input: {
 }
 
 const CONNECT_LINK_URL_RE = /^\s*(https:\/\/\S+)\s*$/mu;
-const CONNECT_LINK_CODE_RE = /^Code:\s*(\S+)\s*$/mu;
+// The code line must end in a newline so a chunk cut inside the code does not match a prefix.
+const CONNECT_LINK_CODE_RE = /^Code:[ \t]*(\S+)[ \t]*\r?\n/mu;
 
 /**
  * Extracts the device-authorization URL and user code printed by `t3 connect link --headless`
