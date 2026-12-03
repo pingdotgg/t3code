@@ -5534,5 +5534,9 @@
   "f691cb8ce43d69b8": "Arbeitszeit",
   "da143293b2d69fad": "Agentenzeit",
   "5b2b9f7296cddea8": "Blöcke",
-  "980ced59ef134a1a": "Keine Agentenarbeit an diesem Tag."
+  "980ced59ef134a1a": "Keine Agentenarbeit an diesem Tag.",
+  "4c407be0b218ac5e": "Eigene Beiträge in meinen Repositorys erkennen",
+  "098bdbe23184d2a1": "Beiträge des überwachenden GitHub-Kontos berücksichtigen, wenn ihm das Ziel-Repository des PRs direkt gehört.",
+  "eec2d25b83d205e4": "Eigene Beiträge in allen Repositorys erkennen",
+  "02fd31185f5f02a6": "Beiträge des überwachenden GitHub-Kontos in allen überwachten GitHub-PRs berücksichtigen, unabhängig davon, wem das Repository gehört."
 }

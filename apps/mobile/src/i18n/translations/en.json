@@ -5536,5 +5536,9 @@
   "f691cb8ce43d69b8": "Working time",
   "da143293b2d69fad": "Agent time",
   "5b2b9f7296cddea8": "Blocks",
-  "980ced59ef134a1a": "No agent work on this day."
+  "980ced59ef134a1a": "No agent work on this day.",
+  "4c407be0b218ac5e": "Detect my posts in repositories I own",
+  "098bdbe23184d2a1": "Include posts from the monitoring GitHub account when it directly owns the PR’s merge target.",
+  "eec2d25b83d205e4": "Detect my posts in all repositories",
+  "02fd31185f5f02a6": "Include posts from the monitoring GitHub account on every watched GitHub PR, regardless of who owns the repository."
 }

@@ -565,6 +565,20 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta tab autocomplete predict next message claude codex ghost text")],
   },
   {
+    id: "pr-watch-own-posts-owned",
+    title: msg("Detect my posts in repositories I own"),
+    to: "/settings/labs",
+    scope: "environment",
+    searchTerms: [msg("beta PR watch GitHub comments reviews")],
+  },
+  {
+    id: "pr-watch-own-posts-everywhere",
+    title: msg("Detect my posts in all repositories"),
+    to: "/settings/labs",
+    scope: "environment",
+    searchTerms: [msg("beta PR watch GitHub comments reviews")],
+  },
+  {
     id: "simlock-hosts",
     title: msg("Simlock device hosts (alpha)"),
     to: "/settings/labs",

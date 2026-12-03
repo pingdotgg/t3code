@@ -13106,5 +13106,10 @@
   "27d76249d09eb69f": "Guia de revisão pronto",
   "faa3bb26abb39c93": "O guia de revisão falhou",
   "b7df38b7d8792d78": "Abrir guia",
-  "9e91e9a77b664e4e": "Não foi possível iniciar um guia de revisão"
+  "9e91e9a77b664e4e": "Não foi possível iniciar um guia de revisão",
+  "4c407be0b218ac5e": "Detectar minhas publicações nos meus repositórios",
+  "098bdbe23184d2a1": "Inclui publicações da conta do GitHub que monitora o PR quando ela é proprietária direta do repositório de destino.",
+  "eec2d25b83d205e4": "Detectar minhas publicações em todos os repositórios",
+  "02fd31185f5f02a6": "Inclui publicações da conta do GitHub em todos os PRs monitorados, independentemente do proprietário do repositório.",
+  "bc23d5fbad5766e7": "beta monitoramento PR GitHub comentários revisões"
 }

@@ -5528,5 +5528,9 @@
   "f691cb8ce43d69b8": "Temps de travail",
   "da143293b2d69fad": "Temps des agents",
   "5b2b9f7296cddea8": "Blocs",
-  "980ced59ef134a1a": "Aucun travail d’agent ce jour-là."
+  "980ced59ef134a1a": "Aucun travail d’agent ce jour-là.",
+  "4c407be0b218ac5e": "Détecter mes publications dans mes dépôts",
+  "098bdbe23184d2a1": "Inclut les publications du compte GitHub de surveillance s’il possède directement le dépôt cible de la PR.",
+  "eec2d25b83d205e4": "Détecter mes publications dans tous les dépôts",
+  "02fd31185f5f02a6": "Inclut les publications du compte GitHub de surveillance sur toutes les PR GitHub suivies, quel que soit le propriétaire du dépôt."
 }

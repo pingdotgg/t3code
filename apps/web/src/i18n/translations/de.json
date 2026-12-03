@@ -13106,5 +13106,10 @@
   "27d76249d09eb69f": "Review-Leitfaden bereit",
   "faa3bb26abb39c93": "Review-Leitfaden fehlgeschlagen",
   "b7df38b7d8792d78": "Leitfaden öffnen",
-  "9e91e9a77b664e4e": "Review-Leitfaden konnte nicht gestartet werden"
+  "9e91e9a77b664e4e": "Review-Leitfaden konnte nicht gestartet werden",
+  "4c407be0b218ac5e": "Eigene Beiträge in meinen Repositorys erkennen",
+  "098bdbe23184d2a1": "Beiträge des überwachenden GitHub-Kontos berücksichtigen, wenn ihm das Ziel-Repository des PRs direkt gehört.",
+  "eec2d25b83d205e4": "Eigene Beiträge in allen Repositorys erkennen",
+  "02fd31185f5f02a6": "Beiträge des überwachenden GitHub-Kontos in allen überwachten GitHub-PRs berücksichtigen, unabhängig davon, wem das Repository gehört.",
+  "bc23d5fbad5766e7": "Beta PR-Überwachung GitHub Kommentare Reviews"
 }

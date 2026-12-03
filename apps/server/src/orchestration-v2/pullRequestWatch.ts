@@ -6,6 +6,7 @@ import type {
   ThreadPullRequestWatch,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import { ownPostsCutoff, type OwnPostsSince } from "./pullRequestWatch.core.ts";
 
 /** Bounds consecutive comment-only wakes to stop bot reply loops; check, conflict, or push news resets it. */
 export const PULL_REQUEST_WATCH_WAKE_LIMIT = 10;
@@ -51,12 +52,15 @@ export function evaluatePullRequestWatch(
     | "checks"
     | "mergeability"
     | "viewer"
+    | "provider"
+    | "baseRepositoryUserOwnerLogin"
     | "author"
     | "rebaseRequired"
     | "mergeQueueRemoval"
   >,
   remarks: ReadonlyArray<PullRequestComment> | null,
   now: number,
+  ownPostsSince: OwnPostsSince = {},
 ): PullRequestWatchReport {
   const changes: Array<PullRequestWatchChange> = [];
   // A read without a head says nothing about pushes, so it keeps the last known one.
@@ -209,6 +213,7 @@ export function evaluatePullRequestWatch(
   }
 
   const own = (detail.viewer ?? detail.author?.login)?.toLowerCase();
+  const ownCutoff = ownPostsCutoff(detail, ownPostsSince);
   const through = Date.parse(watch.remarksThrough);
   const activeAt = (remark: PullRequestComment) => remark.editedAt ?? remark.createdAt;
   // Hosts can stamp remarks to the second, so remarks at the boundary time are told apart by ID.
@@ -216,7 +221,7 @@ export function evaluatePullRequestWatch(
     const at = Date.parse(activeAt(remark));
     return (
       (at > through || (at === through && !watch.remarkIds.includes(remark.id))) &&
-      remark.author?.login.toLowerCase() !== own
+      (remark.author?.login.toLowerCase() !== own || at > ownCutoff)
     );
   });
   if (fresh.length > 0) changes.push({ kind: "remarks", remarks: fresh });

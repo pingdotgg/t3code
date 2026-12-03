@@ -13101,5 +13101,10 @@
   "27d76249d09eb69f": "Guía de revisión lista",
   "faa3bb26abb39c93": "Falló la guía de revisión",
   "b7df38b7d8792d78": "Abrir guía",
-  "9e91e9a77b664e4e": "No se pudo iniciar una guía de revisión"
+  "9e91e9a77b664e4e": "No se pudo iniciar una guía de revisión",
+  "4c407be0b218ac5e": "Detectar mis publicaciones en mis repositorios",
+  "098bdbe23184d2a1": "Incluye las publicaciones de la cuenta de GitHub que supervisa la PR si es propietaria directa del repositorio de destino.",
+  "eec2d25b83d205e4": "Detectar mis publicaciones en todos los repositorios",
+  "02fd31185f5f02a6": "Incluye las publicaciones de la cuenta de GitHub en todas las PR supervisadas, sea quien sea el propietario del repositorio.",
+  "bc23d5fbad5766e7": "beta seguimiento PR GitHub comentarios revisiones"
 }

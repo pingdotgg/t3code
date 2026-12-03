@@ -1,6 +1,7 @@
 import {
   type PullRequestCheck,
   PullRequestComment,
+  SourceControlProviderKind,
   ThreadPullRequestWatch,
 } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
@@ -14,8 +15,11 @@ import {
 
 // These cases read the head once or at one moment, so the no-checks notice never comes due.
 const evaluatePullRequestWatch = (
-  ...args: Parameters<typeof evaluate> extends [...infer Head, number] ? Head : never
-) => evaluate(...args, 0);
+  watch: Parameters<typeof evaluate>[0],
+  detail: Parameters<typeof evaluate>[1],
+  remarks: Parameters<typeof evaluate>[2],
+  ownPostsSince?: Parameters<typeof evaluate>[4],
+) => evaluate(watch, detail, remarks, 0, ownPostsSince);
 
 const STARTED = "2026-10-02T12:00:00.000Z";
 
@@ -55,6 +59,7 @@ const capabilities = (checksAlwaysReport: boolean): Detail["capabilities"] => ({
 });
 
 const detail = (overrides: Partial<Detail> = {}): Detail => ({
+  provider: SourceControlProviderKind.make("github"),
   capabilities: capabilities(true),
   headSha: "aaaaaaaaaa",
   checks: [check("lint", "success"), check("test", "pending")],
@@ -911,6 +916,64 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(report.changes, [{ kind: "remarks", remarks: [comments[1]!] }]);
     assert.equal(report.next.remarksThrough, "2026-10-02T12:06:00Z");
     assert.deepEqual(evaluatePullRequestWatch(report.next, detail(), comments).changes, []);
+  });
+
+  it("delivers post-enable own remarks of every kind once alongside other authors", () => {
+    const since = Date.parse("2026-10-02T12:04:00Z");
+    const historical = remark("agent-user", "2026-10-02T12:03:00Z");
+    const others = remark("reviewer", "2026-10-02T12:02:00Z");
+    const automated: PullRequestComment = {
+      ...remark("AGENT-USER", "2026-10-02T12:05:00Z", "Automated review"),
+      kind: "review",
+      reviewState: "commented",
+      path: null,
+    };
+    const manual = remark("agent-user", "2026-10-02T12:06:00Z", "Manual inline review");
+    const reply = remark("agent-user", "2026-10-02T12:07:00Z", "Reply from an agent");
+    const plain: PullRequestComment = {
+      ...remark("agent-user", "2026-10-02T12:07:00Z", "PR comment"),
+      id: "plain",
+      kind: "issue-comment",
+      path: null,
+    };
+    const remarks = [historical, others, automated, manual, reply, plain];
+    const watching = watch({ wakes: PULL_REQUEST_WATCH_WAKE_LIMIT - 1 });
+    const report = evaluatePullRequestWatch(watching, detail(), remarks, { everywhere: since });
+    assert.deepEqual(report.changes, [
+      { kind: "remarks", remarks: [others, automated, manual, reply, plain] },
+    ]);
+    assert.isTrue(report.exhausted);
+    assert.deepEqual(
+      evaluatePullRequestWatch(report.next, detail(), remarks, { everywhere: since }).changes,
+      [],
+    );
+  });
+
+  it.each([
+    { repo: "personal base", owner: "Agent-User", owned: true },
+    { repo: "organization base", owner: undefined, owned: false },
+    { repo: "unknown base", owner: undefined, owned: false },
+    { repo: "own fork into someone else's base", owner: "upstream", owned: false },
+  ])("applies both switches independently for $repo", ({ owner, owned }) => {
+    const sameAccount = remark("agent-user", "2026-10-02T12:05:00Z");
+    const otherAccount = remark("reviewer", "2026-10-02T12:06:00Z");
+    const since = Date.parse(STARTED);
+    const target = detail(owner === undefined ? {} : { baseRepositoryUserOwnerLogin: owner });
+    for (const ownedRepos of [false, true]) {
+      for (const everywhere of [false, true]) {
+        const report = evaluatePullRequestWatch(watch(), target, [sameAccount, otherAccount], {
+          ...(ownedRepos ? { ownedRepos: since } : {}),
+          ...(everywhere ? { everywhere: since } : {}),
+        });
+        assert.deepEqual(report.changes, [
+          {
+            kind: "remarks",
+            remarks:
+              everywhere || (ownedRepos && owned) ? [sameAccount, otherAccount] : [otherAccount],
+          },
+        ]);
+      }
+    }
   });
 
   it("cuts a long remark in the wake message without splitting an emoji", () => {

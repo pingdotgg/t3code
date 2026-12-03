@@ -43,6 +43,7 @@ import {
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { forkParked } from "../serverActivation.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { isTerminalRunStatus } from "./ThreadManagementService.ts";
@@ -247,6 +248,7 @@ export const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const pullRequests = yield* PullRequestService.PullRequestService;
+  const settingsService = yield* ServerSettings.ServerSettingsService;
   const random = yield* SecureRandom.SecureRandom;
   const bootedAt = yield* Clock.currentTimeMillis;
   const lives = new Map<string, WatchLife>();
@@ -732,6 +734,18 @@ export const make = Effect.gen(function* () {
           fingerprint === null ? QUIET_REREAD_MS : FINGERPRINT_REREAD_MS,
         )
       : null;
+    const settings = remarks?.length
+      ? yield* settingsService.getSettings.pipe(Effect.orElseSucceed(() => null))
+      : null;
+    const since = settings?.pullRequestWatchOwnPostsSince;
+    const ownPostsSince = {
+      ...(settings?.pullRequestWatchOwnPostsInOwnedRepos && since?.ownedRepos !== undefined
+        ? { ownedRepos: since.ownedRepos }
+        : {}),
+      ...(settings?.pullRequestWatchOwnPostsEverywhere && since?.everywhere !== undefined
+        ? { everywhere: since.everywhere }
+        : {}),
+    };
     lastReads.set(group.key, {
       at:
         plan.activity || last === undefined
@@ -747,7 +761,7 @@ export const make = Effect.gen(function* () {
       remarks: fingerprint?.remarks ?? null,
     });
     yield* eachTarget(group, (target) => {
-      const report = evaluatePullRequestWatch(target.watch, detail, remarks, now);
+      const report = evaluatePullRequestWatch(target.watch, detail, remarks, now, ownPostsSince);
       if (report.changes.length > 0) {
         const wake = {
           ...pullRequestWatchMessage({

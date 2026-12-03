@@ -13106,5 +13106,10 @@
   "27d76249d09eb69f": "Guide de revue prêt",
   "faa3bb26abb39c93": "Échec du guide de revue",
   "b7df38b7d8792d78": "Ouvrir le guide",
-  "9e91e9a77b664e4e": "Impossible de démarrer un guide de revue"
+  "9e91e9a77b664e4e": "Impossible de démarrer un guide de revue",
+  "4c407be0b218ac5e": "Détecter mes publications dans mes dépôts",
+  "098bdbe23184d2a1": "Inclut les publications du compte GitHub de surveillance s’il possède directement le dépôt cible de la PR.",
+  "eec2d25b83d205e4": "Détecter mes publications dans tous les dépôts",
+  "02fd31185f5f02a6": "Inclut les publications du compte GitHub de surveillance sur toutes les PR GitHub suivies, quel que soit le propriétaire du dépôt.",
+  "bc23d5fbad5766e7": "bêta suivi PR GitHub commentaires revues"
 }

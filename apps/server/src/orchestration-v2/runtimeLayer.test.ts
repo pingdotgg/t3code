@@ -364,7 +364,7 @@ const layerTest = Layer.mergeAll(
   Layer.provide(SqlitePersistence.layerMemory),
   Layer.provide(layerCheckpointStoreTest),
   Layer.provide(layerServerConfig),
-  Layer.provide(ServerSettings.layerTest()),
+  Layer.provideMerge(ServerSettings.layerTest()),
   Layer.provide(layerTestProviderInstanceRegistry),
   Layer.provide(layerGitWorkflowTest),
   Layer.provide(layerProjectServiceTest),
@@ -7000,6 +7000,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
 
   it.effect.each([
     "single page",
+    "same account",
     "paginated",
     "page failure",
     "repeated cursor",
@@ -7009,6 +7010,9 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
   ])("wakes a watched thread once: %s", (mode) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const ownPosts = mode === "same account";
+      const singlePage = mode === "single page" || ownPosts;
       const threadId = ThreadId.make(`runtime-pull-request-watch-wake-${mode}`);
       const projectId = ProjectId.make(`pr-watch-wake-project-${mode}`);
       yield* seedProject({
@@ -7057,7 +7061,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const remark: PullRequestComment = {
         id: "review-1",
         kind: "review-comment",
-        author: { login: "reviewer", name: null, avatarUrl: null },
+        author: { login: ownPosts ? "agent-user" : "reviewer", name: null, avatarUrl: null },
         body: "One more thing.",
         createdAt: "2999-01-01T00:00:03.000Z",
         url: null,
@@ -7081,10 +7085,32 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         body: "Twelfth reply.",
         createdAt: "2999-01-01T00:00:02.000Z",
       };
-      const incomplete = mode !== "single page" && mode !== "paginated" && mode !== "hidden reply";
+      const incomplete = !singlePage && mode !== "paginated" && mode !== "hidden reply";
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const historical = {
+        ...remark,
+        id: "historical",
+        body: "Historical own post.",
+        createdAt: DateTime.formatIso(
+          DateTime.makeUnsafe(Date.parse(initialWatch!.startedAt) + 1_000),
+        ),
+      };
+      const automated: PullRequestComment = {
+        ...remark,
+        id: "automated",
+        kind: "review",
+        body: "Automated review.",
+        path: null,
+      };
+      const manual: PullRequestComment = { ...remark, body: "Manual inline review." };
+      let ownRemarks = [historical, automated, manual];
+      if (ownPosts) {
+        yield* TestClock.adjust("2 seconds");
+        yield* settings.updateSettings({ pullRequestWatchOwnPostsEverywhere: true });
+      }
       let recovering = false;
       let pagesRead = 0;
-      const reactor = yield* PullRequestWatchReactor.make.pipe(
+      const makeReactor = PullRequestWatchReactor.make.pipe(
         Effect.provide(
           Layer.mergeAll(
             NodeServices.layer,
@@ -7093,29 +7119,29 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
               detail: () => Effect.succeed(detail),
               activity: () =>
                 Effect.succeed({
-                  comments:
-                    mode === "single page"
+                  comments: ownPosts
+                    ? ownRemarks
+                    : singlePage
                       ? [remark]
                       : [...firstTen, { ...remark, kind: "issue-comment" }],
-                  commentCount: mode === "single page" ? 1 : 13,
-                  commentsTruncated: mode !== "single page",
+                  commentCount: ownPosts ? ownRemarks.length : singlePage ? 1 : 13,
+                  commentsTruncated: !singlePage,
                   reviewThreadsTruncated: mode === "thread list truncated" && !recovering,
-                  reviewThreads:
-                    mode === "single page"
-                      ? []
-                      : [
-                          {
-                            id: "review-thread",
-                            path: "src/index.ts",
-                            line: 1,
-                            side: "right",
-                            isResolved: false,
-                            isOutdated: false,
-                            comments: firstTen,
-                            commentCount: mode === "hidden reply" ? 13 : 12,
-                            nextCommentsCursor: "after-10",
-                          },
-                        ],
+                  reviewThreads: singlePage
+                    ? []
+                    : [
+                        {
+                          id: "review-thread",
+                          path: "src/index.ts",
+                          line: 1,
+                          side: "right",
+                          isResolved: false,
+                          isOutdated: false,
+                          comments: firstTen,
+                          commentCount: mode === "hidden reply" ? 13 : 12,
+                          nextCommentsCursor: "after-10",
+                        },
+                      ],
                   commits: [],
                 }),
               threadComments: (input) => {
@@ -7149,6 +7175,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           ),
         ),
       );
+      const reactor = yield* makeReactor;
       if (incomplete) {
         yield* reactor.sweep;
         const held = (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch;
@@ -7161,6 +7188,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         recovering = true;
       }
       yield* reactor.sweep;
+      yield* worker.drain();
       const pagesBefore = pagesRead;
       yield* reactor.sweep;
       assert.equal(pagesRead, pagesBefore);
@@ -7172,7 +7200,12 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         ),
         ["#7: new comments"],
       );
-      if (mode !== "single page") {
+      if (ownPosts) {
+        const wake = messages.at(-1)?.text ?? "";
+        assert.include(wake, "Automated review.");
+        assert.include(wake, "Manual inline review.");
+        assert.notInclude(wake, "Historical own post.");
+      } else if (!singlePage) {
         const wake = messages.at(-1);
         assert.include(wake?.text ?? "", "3 new comments");
         assert.include(wake?.text ?? "", "Eleventh reply.");
@@ -7180,11 +7213,35 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       }
       const watch = (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch;
       assert.equal(watch?.remarksThrough, remark.createdAt);
-      assert.deepEqual(watch?.remarkIds, [remark.id]);
+      assert.deepEqual(watch?.remarkIds, ownPosts ? [automated.id, manual.id] : [remark.id]);
       assert.deepEqual(
         { headSha: watch?.headSha, failedChecks: watch?.failedChecks, wakes: watch?.wakes },
         { headSha: "abc1234def", failedChecks: ["lint"], wakes: 1 },
       );
+      if (ownPosts) {
+        const restarted = yield* makeReactor;
+        yield* restarted.sweep;
+        yield* worker.drain();
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request.watch",
+          commandId: CommandId.make("pr-watch-wake-stop-own"),
+          threadId,
+          ...key,
+          watching: false,
+        });
+        ownRemarks = [
+          ...ownRemarks,
+          { ...remark, id: "after-stop", createdAt: "2999-01-01T00:00:04.000Z" },
+        ];
+        yield* (yield* makeReactor).sweep;
+        yield* worker.drain();
+        const stopped = yield* orchestrator.getThreadRecords(threadId, ["messages"]);
+        assert.deepEqual(stopped.messages, messages);
+        assert.isUndefined(
+          (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch,
+        );
+        yield* settings.updateSettings({ pullRequestWatchOwnPostsEverywhere: false });
+      }
     }),
   );
 

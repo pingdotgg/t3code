@@ -24,6 +24,7 @@ import {
 } from "@t3tools/contracts";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -289,6 +290,31 @@ export class ServerSettingsService extends Context.Service<
   ) => layerTest(overrides, managedPolicy);
 }
 
+function withOwnPostCutoffs(
+  current: ServerSettings,
+  next: ServerSettings,
+  now: number,
+): ServerSettings {
+  const previous = current.pullRequestWatchOwnPostsSince;
+  const ownedRepos = next.pullRequestWatchOwnPostsInOwnedRepos
+    ? ((current.pullRequestWatchOwnPostsInOwnedRepos ? previous?.ownedRepos : undefined) ?? now)
+    : undefined;
+  const everywhere = next.pullRequestWatchOwnPostsEverywhere
+    ? ((current.pullRequestWatchOwnPostsEverywhere ? previous?.everywhere : undefined) ?? now)
+    : undefined;
+  const { pullRequestWatchOwnPostsSince: saved, ...settings } = next;
+  if (ownedRepos === saved?.ownedRepos && everywhere === saved?.everywhere) return next;
+  return ownedRepos === undefined && everywhere === undefined
+    ? settings
+    : {
+        ...settings,
+        pullRequestWatchOwnPostsSince: {
+          ...(ownedRepos === undefined ? {} : { ownedRepos }),
+          ...(everywhere === undefined ? {} : { everywhere }),
+        },
+      };
+}
+
 const makeTest = Effect.fn("serverSettings.makeTest")(function* (
   overrides: DeepPartial<ServerSettings> = {},
   managedPolicy?: ManagedPolicySummary,
@@ -305,7 +331,9 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
       ? { providerHealthRefreshInterval: providerHealthRefreshInterval as Duration.Duration }
       : {}),
   });
-  const currentSettingsRef = yield* Ref.make<ServerSettings>(initialSettings);
+  const currentSettingsRef = yield* Ref.make(
+    withOwnPostCutoffs(initialSettings, initialSettings, yield* Clock.currentTimeMillis),
+  );
   const writeSemaphore = yield* Semaphore.make(1);
   const getSettings = Ref.get(currentSettingsRef).pipe(Effect.map(resolveTextGenerationProvider));
 
@@ -313,12 +341,13 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError>,
   ): Effect.Effect<ServerSettings, ServerSettingsError> =>
     writeSemaphore.withPermits(1)(
-      Ref.get(currentSettingsRef).pipe(
-        Effect.flatMap(update),
-        Effect.flatMap(normalizeServerSettings),
-        Effect.tap((nextSettings) => Ref.set(currentSettingsRef, nextSettings)),
-        Effect.map(resolveTextGenerationProvider),
-      ),
+      Effect.gen(function* () {
+        const current = yield* Ref.get(currentSettingsRef);
+        const next = yield* normalizeServerSettings(yield* update(current));
+        const stamped = withOwnPostCutoffs(current, next, yield* Clock.currentTimeMillis);
+        yield* Ref.set(currentSettingsRef, stamped);
+        return resolveTextGenerationProvider(stamped);
+      }),
     );
 
   return {
@@ -919,17 +948,20 @@ const make = Effect.gen(function* () {
     const migrated = settingsFileTrusted
       ? yield* moveInlineSettingsSecrets(sourceControlMigration.settings)
       : folded;
+    const stamped = settingsFileTrusted
+      ? withOwnPostCutoffs(migrated, migrated, yield* Clock.currentTimeMillis)
+      : migrated;
     if (
-      migrated !== loaded ||
+      stamped !== loaded ||
       (settingsFileTrusted && legacyProviders !== undefined) ||
       hasLegacySourceControl
     ) {
-      yield* writeSettingsAtomically(migrated);
+      yield* writeSettingsAtomically(stamped);
       for (const move of sourceControlMigration.secretMoves) {
         yield* secretStore.remove(move.from).pipe(Effect.ignore);
       }
     }
-    return { settings: migrated, parseFailure };
+    return { settings: stamped, parseFailure };
   });
 
   const settingsCache = yield* Cache.makeWith((_key: typeof cacheKey) => loadSettingsFromDisk, {
@@ -1242,7 +1274,11 @@ const make = Effect.gen(function* () {
           current,
           withoutRemovedSecretProviderReferences(current, vettedProviders.settings),
         );
-        const next = yield* normalizeServerSettings(persisted.settings);
+        const next = withOwnPostCutoffs(
+          current,
+          yield* normalizeServerSettings(persisted.settings),
+          yield* Clock.currentTimeMillis,
+        );
         const materializedNext = yield* Effect.uninterruptibleMask(() =>
           Effect.gen(function* () {
             yield* invalidateMaterialized;

@@ -1497,6 +1497,19 @@ export const ServerSettings = Schema.Struct({
   linkedEnvironmentsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Beta: Claude and Codex predict the next prompt after completed turns. Codex follows a change at once; open Claude threads after they restart. */
   promptSuggestionsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  pullRequestWatchOwnPostsInOwnedRepos: Schema.Boolean.pipe(
+    Schema.withDecodingDefault(Effect.succeed(false)),
+  ),
+  pullRequestWatchOwnPostsEverywhere: Schema.Boolean.pipe(
+    Schema.withDecodingDefault(Effect.succeed(false)),
+  ),
+  /** Server-maintained timestamps, in milliseconds, for the current opt-ins. */
+  pullRequestWatchOwnPostsSince: Schema.optionalKey(
+    Schema.Struct({
+      ownedRepos: Schema.optionalKey(Schema.Finite),
+      everywhere: Schema.optionalKey(Schema.Finite),
+    }),
+  ),
   sidebarAutoSettleKeepPullRequests: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
@@ -1942,6 +1955,8 @@ export const ServerSettingsPatch = Schema.Struct({
   guestSharingEnabled: Schema.optionalKey(Schema.Boolean),
   linkedEnvironmentsEnabled: Schema.optionalKey(Schema.Boolean),
   promptSuggestionsEnabled: Schema.optionalKey(Schema.Boolean),
+  pullRequestWatchOwnPostsInOwnedRepos: Schema.optionalKey(Schema.Boolean),
+  pullRequestWatchOwnPostsEverywhere: Schema.optionalKey(Schema.Boolean),
   backgroundActivity: Schema.optionalKey(
     Schema.Struct({
       schemaVersion: Schema.optionalKey(Schema.Literal(1)),

@@ -5528,5 +5528,9 @@
   "f691cb8ce43d69b8": "Tiempo de trabajo",
   "da143293b2d69fad": "Tiempo de agentes",
   "5b2b9f7296cddea8": "Bloques",
-  "980ced59ef134a1a": "Sin trabajo de agentes este día."
+  "980ced59ef134a1a": "Sin trabajo de agentes este día.",
+  "4c407be0b218ac5e": "Detectar mis publicaciones en mis repositorios",
+  "098bdbe23184d2a1": "Incluye las publicaciones de la cuenta de GitHub que supervisa la PR si es propietaria directa del repositorio de destino.",
+  "eec2d25b83d205e4": "Detectar mis publicaciones en todos los repositorios",
+  "02fd31185f5f02a6": "Incluye las publicaciones de la cuenta de GitHub en todas las PR supervisadas, sea quien sea el propietario del repositorio."
 }
