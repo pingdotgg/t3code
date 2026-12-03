@@ -9,6 +9,7 @@ import {
   collectRestartingMachines,
   collectServerUpdateTargets,
   describeUpdateEverything,
+  resolveFleetTargetVersion,
   type UpdateEverythingRun,
 } from "../../../domain/updates/updateEverything.logic.ts";
 
@@ -20,12 +21,17 @@ export function planUpdateEverything(input: {
   /** The version this app installs in the run, or null when it stays. */
   readonly localUpdateVersion: string | null;
   readonly appVersion: string;
+  /** The newest release on this app's track, looked up when the run starts. */
+  readonly registryVersion?: string | null | undefined;
   /** Moves the fleet to this release's track instead of updating it. */
   readonly channelSwitch?: ChannelSwitchRelease | undefined;
   readonly m: M;
 }) {
   const { machines, m, channelSwitch } = input;
-  const targetVersion = input.localUpdateVersion ?? input.appVersion;
+  const targetVersion = resolveFleetTargetVersion(
+    input.localUpdateVersion ?? input.appVersion,
+    input.registryVersion ?? null,
+  );
   // The connection error is a marked msg or plain text; resolve it once for the skip reasons.
   const resolved = machines.map((machine) => ({
     ...machine,

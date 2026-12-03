@@ -4,7 +4,11 @@ import {
   DesktopUpdateStateSchema,
   EnvironmentId,
 } from "@t3tools/contracts";
-import { acceptsTrackSwitchRelease, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
+import {
+  acceptsTrackSwitchRelease,
+  cliReleaseChannelOf,
+  desktopUpdateChannelOf,
+} from "@t3tools/shared/cliRelease";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -135,6 +139,7 @@ export class StartUpdateEverything extends Command.Service<StartUpdateEverything
     Effect.gen(function* () {
       const fleet = yield* UpdateFleet;
       const everything = yield* UpdateEverything;
+      const tracks = yield* UpdateTracks;
       return ({ locale, local, localUpdateVersion }) =>
         Effect.gen(function* () {
           const m = messagesFor(locale);
@@ -143,7 +148,25 @@ export class StartUpdateEverything extends Command.Service<StartUpdateEverything
             Effect.map(Option.getOrElse((): ReadonlyArray<FleetMachine> => [])),
           );
           const appVersion = APP_VERSION ?? localUpdateVersion ?? "";
-          const plan = planUpdateEverything({ machines, localUpdateVersion, appVersion, m });
+          // Servers follow the registry only when this app updates in the same run, so they never
+          // move ahead of it. Preview builds have no registry track. A managed fleet can install
+          // from an update mirror that trails the registry, so it keeps the version this app found.
+          const registryVersion =
+            localUpdateVersion !== null &&
+            cliReleaseChannelOf(appVersion) !== "preview" &&
+            machines.every((machine) => machine.serverConfig?.managedPolicy === undefined)
+              ? yield* tracks.latestRelease(desktopUpdateChannelOf(appVersion), m).pipe(
+                  Effect.map((release) => release?.version ?? null),
+                  Effect.orElseSucceed(() => null),
+                )
+              : null;
+          const plan = planUpdateEverything({
+            machines,
+            localUpdateVersion,
+            appVersion,
+            registryVersion,
+            m,
+          });
           yield* everything.start({
             m,
             appVersion,

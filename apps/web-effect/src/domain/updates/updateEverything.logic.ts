@@ -135,6 +135,21 @@ function unavailableReason(machine: UpdateEverythingMachine, m: M): string | nul
   return null;
 }
 
+/**
+ * The registry can know a release this app's own check has not found yet. Only a newer release on
+ * the app's track raises the version servers move to.
+ */
+export function resolveFleetTargetVersion(
+  appTarget: string,
+  registryVersion: string | null,
+): string {
+  return registryVersion !== null &&
+    cliReleaseChannelOf(registryVersion) === cliReleaseChannelOf(appTarget) &&
+    compareSemverVersions(registryVersion, appTarget) > 0
+    ? registryVersion
+    : appTarget;
+}
+
 /** The server refuses these with the same message; say so before the run instead of after. */
 function managedMachineUpdateDenial(
   config: NonNullable<UpdateEverythingMachine["serverConfig"]>,
