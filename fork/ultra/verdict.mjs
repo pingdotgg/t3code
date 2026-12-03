@@ -1,7 +1,5 @@
-// What failed in a run of fork/ultra/tests.sh that upstream's own commit doesn't fail on this machine. fork/ultra/
-// known-failing.txt lists what does, each line seen failing on a plain upstream checkout of the commit it names (fork/sync-
-// ultra.sh --baseline): <suite>\t<file>\t<test>\t<why>. Writes <out>/verdict.txt (what is new, and what is listed but
-// passed) and <out>/known.txt (the listed failures this run had); exits 1 where anything failed that isn't listed.
+// Exits 1 where a run of fork/ultra/tests.sh failed a test that fork/ultra/known-failing.txt (upstream's own failures on
+// this machine, from fork/sync-ultra.sh --baseline) doesn't list. Writes <out>/verdict.txt and <out>/known.txt.
 // usage: node fork/ultra/verdict.mjs <out> <known-failing.txt>
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

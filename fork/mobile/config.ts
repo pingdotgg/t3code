@@ -1,9 +1,6 @@
 /**
- * The phone app's config on top of upstream's, applied in a copy that is built (fork/mobile/prepare.mjs makes upstream's
- * apps/mobile/app.config.ts end in `withFork(config)` there), so upstream's file and its tests stay upstream's. What it
- * keeps from the existing Invincible app (wckdboy/invincible's apps/apple): the bundle id, the `invincible` scheme, the
- * icon and the version line. Nothing of T3's: no Clerk, relay, Expo updates or project, associated domains, app links,
- * team or traces. What upstream's app may do otherwise (its transport, its background modes) is upstream's.
+ * The phone app's config on upstream's, in a copy that is built (fork/mobile/prepare.mjs): the existing Invincible app's
+ * ids, scheme, icon and version, and nothing of T3's (no Clerk, relay, Expo updates or project, domains, app links, traces).
  */
 import {
   ANDROID_PACKAGE,

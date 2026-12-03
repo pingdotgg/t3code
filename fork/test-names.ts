@@ -1,8 +1,6 @@
-// Upstream's tests name what the fork's source names otherwise (FORK.md, "Defaults"): T3 Code's home, ports, scheme, ids,
-// profile, partitions, cookies, socket and command. As a test file is loaded, and only then, this puts the fork's names in
-// their place, file by file and name by name; nothing else of a test changes, and upstream's test files stay upstream's, so
-// they merge. A rule that no longer meets its file fails fork/test-names.test.ts: drop it, or move it with its test.
-// Wired as a Vite plugin into the configs the tests run under (vite.config.ts, apps/desktop/vite.config.ts); never in a build.
+// Puts the fork's names where upstream's tests name a default the fork's source names otherwise (FORK.md), as a test file
+// is loaded: file by file, name by name, nothing else. A Vite plugin in the configs tests run under, never in a build;
+// fork/test-names.test.ts fails a rule that no longer meets its file.
 
 type Rule = readonly [from: string | RegExp, to: string];
 

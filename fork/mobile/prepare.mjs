@@ -1,8 +1,6 @@
-// Readies a copy of the repository for a phone build: upstream's apps/mobile/app.config.ts ends in the fork's config
-// (fork/mobile/config.ts) and its Metro config takes the fork's wording and stand-ins (fork/mobile/metro.cjs), in that copy
-// only, so upstream's files and tests stay upstream's in the repository. A git checkout is refused: this rewrites files.
-// Each line it looks for is there once, or it stops: an upstream change to one is a change to look at.
-// usage: node fork/mobile/prepare.mjs   (then fork/mobile/testflight.sh's steps, in that copy)
+// Makes upstream's phone config end in the fork's (fork/mobile/config.ts) and its Metro config take the fork's wording and
+// stand-ins (fork/mobile/metro.cjs), in a copy that is built; a git checkout is refused. Each line it looks for must be there
+// once, or it stops. usage: node fork/mobile/prepare.mjs
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

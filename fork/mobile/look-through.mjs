@@ -1,8 +1,6 @@
-// Looks through a built phone app (Invincible.app): whose it is, and that no T3 host, id or name and no service of theirs
-// (account, updates, traces, push) is left in any of its binaries or its JavaScript. With a folder of entitlements (<bundle
-// id>.plist), what it asks of the phone too. INVINCIBLE_NO_GROUP=1 is the build with no app group. What the app may do
-// otherwise (transport, background modes, microphone) is upstream's, and isn't looked at here.
-// usage: node fork/mobile/look-through.mjs <app> [build [entitlements]]
+// Looks through a built phone app (Invincible.app): whose it is, and that no T3 host, id, name or service of theirs is
+// left in its binaries or JavaScript; with a folder of entitlements (<bundle id>.plist), what it asks of the phone too.
+// INVINCIBLE_NO_GROUP=1 is the build with no app group. usage: node fork/mobile/look-through.mjs <app> [build [entitlements]]
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
