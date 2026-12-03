@@ -1,21 +1,20 @@
-import { Component, Mount } from "effect/ui";
-import type { Html } from "effect/ui/html";
+import { Command, Component, Mount, UiSchema } from "effect/ui";
+import { Html, HtmlCommand } from "effect/ui/html";
 import { msg } from "gt-i18n";
-import type { M as Messages } from "gt-i18n";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import {
   ASSISTANT_CITATION_MAX_TEXT_LENGTH,
-  type AssistantCitation,
+  AssistantCitation,
   EnvironmentId,
   MessageId,
   ThreadId,
 } from "@t3tools/contracts";
 import { parseAssistantCitationHref } from "@t3tools/shared/assistantCitations";
 import { THREAD_FIND_BLOCK_TAGS } from "@t3tools/shared/threadFindBlockTags";
-import { createElement, Quote } from "lucide";
+import { Quote } from "lucide";
 import { findThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
 
 import {
@@ -28,67 +27,9 @@ import {
   resolveSelectionActionPosition,
   type SelectionActionPoint,
 } from "../../lib/selectionActions.ts";
-import { buttonClass } from "../../ui/Button.ts";
-import { mergeClasses } from "../../ui/internal.ts";
-
-const BOTTOM_THRESHOLD_PX = 80;
-
-/**
- * Keeps the timeline pinned to the bottom while the user is there (content growth included,
- * through a ResizeObserver) and reports whether it is at the bottom. Jumps go through the
- * timeline's virtual list.
- */
-export const FollowTimeline = Mount.makeStream(
-  "FollowTimeline",
-  { args: {} },
-  (node: HTMLElement) =>
-    Stream.callback<boolean>((queue) =>
-      Effect.gen(function* () {
-        let stick = true;
-        let last: boolean | null = null;
-        const distance = () => node.scrollHeight - node.scrollTop - node.clientHeight;
-        const report = () => {
-          const atBottom = distance() < BOTTOM_THRESHOLD_PX;
-          stick = atBottom;
-          if (atBottom !== last) {
-            last = atBottom;
-            Queue.offerUnsafe(queue, atBottom);
-          }
-        };
-        const follow = () => {
-          if (stick) node.scrollTop = node.scrollHeight;
-        };
-        // Opening a fold or a tool call grows the content under the pointer; as apps/web keeps a
-        // disclosure in place, that growth must not pull the view to the end.
-        const holdForDisclosure = (event: Event) => {
-          if (!(event.target instanceof Element) || !event.target.closest("[aria-expanded]"))
-            return;
-          stick = false;
-          requestAnimationFrame(() => requestAnimationFrame(report));
-        };
-        yield* Effect.acquireRelease(
-          Effect.sync(() => {
-            node.addEventListener("scroll", report, { passive: true });
-            node.addEventListener("click", holdForDisclosure, { capture: true });
-            const observer =
-              typeof ResizeObserver === "undefined" ? null : new ResizeObserver(follow);
-            // Hidden helpers, such as the Cite toolbar's, sit beside the content.
-            const content = [...node.children].find((child) => !child.hasAttribute("hidden"));
-            if (observer && content) observer.observe(content);
-            node.scrollTop = node.scrollHeight;
-            report();
-            return observer;
-          }),
-          (observer) =>
-            Effect.sync(() => {
-              node.removeEventListener("scroll", report);
-              node.removeEventListener("click", holdForDisclosure, { capture: true });
-              observer?.disconnect();
-            }),
-        );
-      }),
-    ),
-);
+import { I18n } from "../../i18n/I18n.ts";
+import { messagesFor } from "../../i18n/messages.ts";
+import { Button, LucideIcon } from "../../ui/index.ts";
 
 const FIND_HIGHLIGHT = "t3-thread-find";
 const FIND_ACTIVE_HIGHLIGHT = "t3-thread-find-active";
@@ -185,6 +126,7 @@ export const HighlightFindMatches = Mount.make(
       if (api === null) return Component.noop;
       let args = initial;
       let frame = 0;
+      let revealFrame = 0;
       let revealed = "";
       const cache = new Map<Element, ReadonlyArray<Range>>();
       const clear = () => {
@@ -243,7 +185,9 @@ export const HighlightFindMatches = Mount.make(
         if (active !== null && revealed !== args.navigation) {
           const target = active;
           const navigation = args.navigation;
-          requestAnimationFrame(() => {
+          cancelAnimationFrame(revealFrame);
+          revealFrame = requestAnimationFrame(() => {
+            revealFrame = 0;
             if (
               args.navigation === navigation &&
               target.startContainer.isConnected &&
@@ -277,6 +221,7 @@ export const HighlightFindMatches = Mount.make(
           Effect.sync(() => {
             observer.disconnect();
             if (frame !== 0) cancelAnimationFrame(frame);
+            if (revealFrame !== 0) cancelAnimationFrame(revealFrame);
             clear();
           }),
       );
@@ -292,115 +237,30 @@ export const HighlightFindMatches = Mount.make(
     }),
 );
 
-/** Focuses a field the moment it appears, such as the find input. */
-export const FocusOnMount = Mount.make(
-  "FocusOnMount",
-  { args: { field: Schema.String } },
-  (node: HTMLElement) =>
-    Effect.sync(() => {
-      node.focus();
-      return Component.noop;
-    }),
-);
+/** What the selection watcher reports: a citable selection and where its button goes, or none. */
+export const CiteSelectionReport = UiSchema.TaggedEnum({
+  Selected: { citation: AssistantCitation, x: Schema.Number, y: Schema.Number },
+  Cleared: {},
+  /** Tab from the selection moves to the toolbar, as apps/web's does. */
+  RequestedFocus: {},
+});
+type CiteSelectionReport = typeof CiteSelectionReport.Type;
 
 /**
- * Hands focus back to the composer's prompt each time `nonce` moves, as apps/web does when the
- * find bar closes. The prompt belongs to the Composer, so this reaches it through the wrapper.
+ * Watches the selections in the timeline's scroller (the host's parent) and reports each citable
+ * one with where its button goes. The button is the host's own child, drawn by the view.
  */
-export const FocusPromptOnRequest = Mount.make(
-  "FocusPromptOnRequest",
-  { args: { nonce: Schema.Number } },
-  (node: HTMLElement, _initial, changes) =>
-    Stream.runForEach(changes, () =>
-      Effect.sync(() => node.querySelector<HTMLTextAreaElement>("textarea")?.focus()),
-    ).pipe(Effect.as(Component.noop)),
-);
-
-/**
- * apps/web AssistantSelectionToolbar: text selected in a response gets a floating "Cite" button;
- * pressing it hands on the citation. Mounted on a hidden child of the timeline's scroller.
- */
-export const CiteSelection = Mount.makeStream(
-  "CiteSelection",
-  {
-    args: {
-      environmentId: EnvironmentId,
-      threadId: ThreadId,
-      label: Schema.String,
-      ariaLabel: Schema.String,
-      tooLongLabel: Schema.String,
-      tooLongAriaLabel: Schema.String,
-    },
-  },
+export const WatchCiteSelection = Mount.makeStream(
+  "WatchCiteSelection",
+  { args: { environmentId: EnvironmentId, threadId: ThreadId } },
   (node: HTMLElement, initial, changes) =>
-    Stream.callback<AssistantCitation>((queue) =>
+    Stream.callback<CiteSelectionReport>((queue) =>
       Effect.gen(function* () {
         const viewport = node.parentElement;
         if (viewport === null) return;
         let args = initial;
-        let citation: AssistantCitation | null = null;
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = mergeClasses(
-          buttonClass({ size: "xs", variant: "glass" }),
-          "fixed z-50 max-w-[calc(100vw-1rem)]",
-        );
-        button.dataset.slot = "button";
-        button.dataset.citeSelection = "";
-        const icon = createElement(Quote, { "aria-hidden": "true", class: "size-3.5" });
-        const label = document.createElement("span");
-        button.append(icon, label);
-        const clear = () => {
-          citation = null;
-          button.remove();
-        };
-        const show = (next: AssistantCitation, position: SelectionActionPoint) => {
-          citation = next;
-          const tooLong = next.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH;
-          button.disabled = tooLong;
-          button.setAttribute("aria-label", tooLong ? args.tooLongAriaLabel : args.ariaLabel);
-          label.textContent = tooLong ? args.tooLongLabel : args.label;
-          if (!button.isConnected) document.body.append(button);
-          // Clamped inside the window once measured, as apps/web's layout effect.
-          const rect = button.getBoundingClientRect();
-          button.style.left = `${Math.max(8, Math.min(position.x, window.innerWidth - rect.width - 8))}px`;
-          button.style.top = `${Math.max(8, Math.min(position.y, window.innerHeight - rect.height - 8))}px`;
-        };
-        const update = (pointer: SelectionActionPoint | null) => {
-          const captured = captureAssistantTextSelection(viewport, window.getSelection());
-          const messageId = captured?.source.dataset.assistantCitationSource;
-          if (!captured || !messageId) return clear();
-          const rect = captured.range.getBoundingClientRect();
-          const viewportRect = viewport.getBoundingClientRect();
-          if (!isSelectionRectVisible(rect, [viewportRect]) || !selectionVisible(captured.range)) {
-            return clear();
-          }
-          const rects = captured.range.getClientRects();
-          const pointerOnText =
-            pointer !== null &&
-            Array.from(rects).some(
-              (line) =>
-                pointer.x >= line.left - 8 &&
-                pointer.x <= line.right + 8 &&
-                pointer.y >= line.top - 8 &&
-                pointer.y <= line.bottom + 8,
-            );
-          show(
-            {
-              version: 1,
-              environmentId: args.environmentId,
-              threadId: args.threadId,
-              messageId: MessageId.make(messageId),
-              ...captured.selector,
-            },
-            resolveSelectionActionPosition({
-              bounds: viewportRect,
-              selectionRect: rects.item(rects.length - 1) ?? rect,
-              pointer: pointerOnText ? pointer : null,
-              viewport: { width: window.innerWidth, height: window.innerHeight },
-            }),
-          );
-        };
+        const button = () => node.querySelector<HTMLButtonElement>("button");
+        const report = (next: CiteSelectionReport) => Queue.offerUnsafe(queue, next);
         // A selection can cross blocks with different clipping ancestors.
         const selectionVisible = (range: Range) => {
           const viewportRect = viewport.getBoundingClientRect();
@@ -445,36 +305,61 @@ export const CiteSelection = Mount.makeStream(
           }
           return false;
         };
+        const update = (pointer: SelectionActionPoint | null) => {
+          const captured = captureAssistantTextSelection(viewport, window.getSelection());
+          const messageId = captured?.source.dataset.assistantCitationSource;
+          if (!captured || !messageId) return report(CiteSelectionReport.Cleared());
+          const rect = captured.range.getBoundingClientRect();
+          const viewportRect = viewport.getBoundingClientRect();
+          if (!isSelectionRectVisible(rect, [viewportRect]) || !selectionVisible(captured.range)) {
+            return report(CiteSelectionReport.Cleared());
+          }
+          const rects = captured.range.getClientRects();
+          const pointerOnText =
+            pointer !== null &&
+            Array.from(rects).some(
+              (line) =>
+                pointer.x >= line.left - 8 &&
+                pointer.x <= line.right + 8 &&
+                pointer.y >= line.top - 8 &&
+                pointer.y <= line.bottom + 8,
+            );
+          const position = resolveSelectionActionPosition({
+            bounds: viewportRect,
+            selectionRect: rects.item(rects.length - 1) ?? rect,
+            pointer: pointerOnText ? pointer : null,
+            viewport: { width: window.innerWidth, height: window.innerHeight },
+          });
+          report(
+            CiteSelectionReport.Selected({
+              citation: {
+                version: 1,
+                environmentId: args.environmentId,
+                threadId: args.threadId,
+                messageId: MessageId.make(messageId),
+                ...captured.selector,
+              },
+              x: position.x,
+              y: position.y,
+            }),
+          );
+        };
         const actions = observeSelectionActions({
           element: viewport,
-          getActionElement: () => (button.isConnected ? button : null),
+          getActionElement: button,
           restoreAfterScroll: true,
           immediateMultiClick: true,
           onSelection: update,
-          onDismiss: clear,
+          onDismiss: () => report(CiteSelectionReport.Cleared()),
         });
-        const dismiss = () => {
-          actions.cancel();
-          clear();
-        };
-        const cite = () => {
-          if (citation === null || citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH)
-            return;
-          Queue.offerUnsafe(queue, citation);
-          window.getSelection()?.removeAllRanges();
-          dismiss();
-        };
         // Keeps the selection: a pointerdown on the button would collapse it before the click.
-        const keepSelection = (event: Event) => event.preventDefault();
-        const onButtonKey = (event: KeyboardEvent) => {
-          event.stopPropagation();
-          if (event.key === "Escape" && !event.isComposing) {
+        const keepSelection = (event: Event) => {
+          if (event.target instanceof Node && button()?.contains(event.target)) {
             event.preventDefault();
-            dismiss();
           }
         };
-        // apps/web: Tab moves to the toolbar from the selection.
         const focusActions = (event: KeyboardEvent) => {
+          const target = button();
           if (
             event.key !== "Tab" ||
             event.shiftKey ||
@@ -483,30 +368,28 @@ export const CiteSelection = Mount.makeStream(
             event.metaKey ||
             event.isComposing ||
             event.defaultPrevented ||
-            !button.isConnected ||
-            button.disabled ||
-            button.contains(event.target as Node)
+            target === null ||
+            target.disabled ||
+            target.contains(event.target as Node)
           ) {
             return;
           }
           event.preventDefault();
           event.stopPropagation();
-          button.focus({ preventScroll: true });
+          report(CiteSelectionReport.RequestedFocus());
         };
         yield* Effect.acquireRelease(
           Effect.sync(() => {
-            button.addEventListener("pointerdown", keepSelection);
-            button.addEventListener("click", cite);
-            button.addEventListener("keydown", onButtonKey);
+            node.addEventListener("pointerdown", keepSelection);
             document.addEventListener("keydown", focusActions, true);
             document.addEventListener("selectionchange", actions.selectionChanged);
           }),
           () =>
             Effect.sync(() => {
+              node.removeEventListener("pointerdown", keepSelection);
               document.removeEventListener("keydown", focusActions, true);
               document.removeEventListener("selectionchange", actions.selectionChanged);
               actions.dispose();
-              button.remove();
             }),
         );
         yield* Stream.runForEach(changes, (next) =>
@@ -518,26 +401,119 @@ export const CiteSelection = Mount.makeStream(
     ),
 );
 
-/** The Cite toolbar on a timeline: a hidden child of its scroller that watches its selections. */
-export const CiteSelectionToolbar = <M>(
-  h: Html.H<M>,
-  m: Messages,
-  options: {
-    readonly environmentId: EnvironmentId;
-    readonly threadId: ThreadId;
-    readonly onCite: (citation: AssistantCitation) => M;
+const CiteSelectionMessage = UiSchema.TaggedEnum({
+  Reported: { report: CiteSelectionReport },
+  PressedCite: {},
+  PressedEscape: {},
+});
+
+export const CiteSelectionEvents = UiSchema.TaggedEnum({
+  Cited: { citation: AssistantCitation },
+});
+
+const CiteButton = Html.ref("CiteSelectionButton", "button");
+
+/** Clears the page's selection once it was cited, which also dismisses the button. */
+const ClearSelection = Command.make("t3/thread/ClearSelection", { args: {} }, () =>
+  Effect.sync(() => {
+    globalThis.getSelection?.()?.removeAllRanges();
+    return Component.noop;
+  }),
+);
+
+/**
+ * apps/web AssistantSelectionToolbar: text selected in a response gets a floating "Cite" button;
+ * pressing it hands on the citation. Place it as a direct child of the timeline's scroller.
+ */
+export const CiteSelectionToolbar = Html.component({
+  name: "CiteSelectionToolbar",
+  props: Schema.Struct({ environmentId: EnvironmentId, threadId: ThreadId }),
+  model: Schema.Struct({
+    shown: Schema.NullOr(
+      Schema.Struct({ citation: AssistantCitation, x: Schema.Number, y: Schema.Number }),
+    ),
+  }),
+  message: CiteSelectionMessage,
+  events: CiteSelectionEvents,
+  reads: { i18n: { owner: I18n, optional: true } },
+  // A selection belongs to the page it was made on.
+  restore: false,
+}).make({
+  init: () => ({ shown: null }),
+  update: {
+    Reported: ($, { report }) =>
+      CiteSelectionReport.match(report, {
+        Selected: (shown) => $.set({ shown }),
+        Cleared: () => ($.model.shown === null ? $ : $.set({ shown: null })),
+        RequestedFocus: () =>
+          $.run(HtmlCommand.focus(CiteButton, () => Component.noop, { preventScroll: true })),
+      }),
+    PressedCite: ($) => {
+      const shown = $.model.shown;
+      if (shown === null || shown.citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH) {
+        return $;
+      }
+      return $.set({ shown: null })
+        .emit(CiteSelectionEvents.Cited({ citation: shown.citation }))
+        .run(ClearSelection.make());
+    },
+    PressedEscape: ($) => $.set({ shown: null }),
   },
-) =>
-  h.span.attr("hidden", "").onMount(
-    CiteSelection({
-      environmentId: options.environmentId,
-      threadId: options.threadId,
-      label: m(msg({ context: "verb, button that quotes the selected text" })`Cite`),
-      ariaLabel: m(msg("Cite selection in composer")),
-      tooLongLabel: m(msg("Shorten selection")),
-      tooLongAriaLabel: m(msg("Selection is too long to cite")),
-    }).pipe(Mount.map(options.onCite)),
-  );
+  view: (h, model) => {
+    const m = messagesFor(h.reads.i18n?.locale);
+    const shown = model.shown;
+    const tooLong =
+      shown !== null && shown.citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH;
+    return h.div
+      .class("contents")
+      .onMount(
+        WatchCiteSelection({
+          environmentId: h.props.environmentId,
+          threadId: h.props.threadId,
+        }).pipe(Mount.map((report) => CiteSelectionMessage.Reported({ report }))),
+      )
+      .children(
+        shown !== null &&
+          Button(h, {
+            size: "xs",
+            variant: "glass",
+            disabled: tooLong,
+            onPress: CiteSelectionMessage.PressedCite(),
+          })
+            .ref(CiteButton)
+            .attr("data-cite-selection", "")
+            .attr(
+              "aria-label",
+              tooLong
+                ? m(msg("Selection is too long to cite"))
+                : m(msg("Cite selection in composer")),
+            )
+            // Kept inside the window, as apps/web's measured clamp: the button moves back by
+            // however far its own box would cross the edge.
+            .style({
+              left: `${Math.max(8, shown.x)}px`,
+              top: `${Math.max(8, shown.y)}px`,
+              translate: `min(0px, calc(100vw - 8px - ${shown.x}px - 100%)) min(0px, calc(100vh - 8px - ${shown.y}px - 100%))`,
+            })
+            .class("fixed z-50 max-w-[calc(100vw-1rem)]")
+            .on(
+              "keydown",
+              ({ key }) => (key === "Escape" ? CiteSelectionMessage.PressedEscape() : undefined),
+              {
+                preventDefault: true,
+              },
+            )
+            .children(
+              LucideIcon(h, Quote, { size: 14 }).attr("aria-hidden", "true"),
+              h.span.children(
+                tooLong
+                  ? m(msg("Shorten selection"))
+                  : m(msg({ context: "verb, button that quotes the selected text" })`Cite`),
+              ),
+            ),
+      );
+  },
+});
 
 const CITATION_HIGHLIGHT = "t3-assistant-citation";
 const CITATION_HIGHLIGHT_MS = 3000;

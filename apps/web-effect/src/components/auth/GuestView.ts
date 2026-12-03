@@ -1,4 +1,4 @@
-import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
+import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
   GUEST_ATTACHMENT_ROUTE,
@@ -24,7 +24,6 @@ import { messagesFor } from "../../i18n/messages.ts";
 import * as OnboardingApi from "../../services/OnboardingApi.ts";
 import { Alert, Button, Input, Spinner, Textarea } from "../../ui/index.ts";
 import { Icons } from "../Icons.ts";
-import { FollowTimeline } from "../thread/mounts.ts";
 import { ThreadTimeline } from "../thread/ThreadTimeline.ts";
 import { projectThreadSnapshot, type ThreadRow } from "../../domain/thread/timeline.ts";
 import {
@@ -475,69 +474,69 @@ export const GuestView = Html.component({
               .children(formatGuestExpiry(view.expiresAt, nowMs, m)),
           ),
         h.div.class("relative flex min-h-0 flex-1 flex-col").children(
-          h.div
-            .class("min-h-0 flex-1 overflow-y-auto")
-            .onMount(
-              FollowTimeline().pipe(
-                Mount.map((atBottom) => GuestMessage.ChangedScrollPosition({ atBottom })),
-              ),
-            )
-            .children(
-              h.div.class("mx-auto flex w-full max-w-3xl flex-col gap-4 px-4 py-4").children(
-                h.section.attr("aria-label", m(msg("Shared thread"))).children(
-                  ThreadTimeline(h, {
-                    props: {
-                      rows: guestRows(stream.projection),
-                      threadId: stream.projection.thread.id,
-                      theme,
-                      busy: false,
-                      findQuery: "",
-                      readOnly: true,
-                      guestShareId: shareId,
-                      hasEarlier: stream.historyCursor !== null,
-                      loadingEarlier: h.isRunning(LoadEarlierTurns),
-                      earlierError: model.historyError,
-                      scrollRequest: model.scrollRequest,
-                    },
-                    onEmit: (event) =>
-                      event._tag === "RequestedLoadEarlier"
-                        ? GuestMessage.PressedLoadEarlier()
-                        : undefined,
-                  }),
-                ),
-                unplaced.length === 0
-                  ? null
-                  : h.ol
-                      .attr("aria-label", m(msg("Your waiting messages")))
-                      .class("flex flex-col gap-4")
-                      .children(
-                        unplaced.map((message) =>
-                          h.li
-                            .key(message.id)
-                            .class("flex flex-col items-end gap-1")
+          h.div.class("min-h-0 flex-1 overflow-y-auto").children(
+            h.div.class("mx-auto flex w-full max-w-3xl flex-col gap-4 px-4 py-4").children(
+              h.section.attr("aria-label", m(msg("Shared thread"))).children(
+                ThreadTimeline(h, {
+                  props: {
+                    rows: guestRows(stream.projection),
+                    threadId: stream.projection.thread.id,
+                    theme,
+                    busy: false,
+                    findQuery: "",
+                    readOnly: true,
+                    guestShareId: shareId,
+                    hasEarlier: stream.historyCursor !== null,
+                    loadingEarlier: h.isRunning(LoadEarlierTurns),
+                    earlierError: model.historyError,
+                    scrollRequest: model.scrollRequest,
+                  },
+                  // The guest's waiting messages follow the rows inside the list, so following
+                  // the end keeps them in view.
+                  slots: {
+                    footer:
+                      unplaced.length === 0
+                        ? null
+                        : h.ol
+                            .attr("aria-label", m(msg("Your waiting messages")))
+                            .class("flex flex-col gap-4")
                             .children(
-                              h.span
-                                .class("me-1 text-[11px] text-muted-foreground")
-                                .children(m(msg("You"))),
-                              Bubble(
-                                "bubble",
-                                message.text,
-                                message.status === "dismissed"
-                                  ? []
-                                  : (message.attachments ?? []).map((attachment) => ({
-                                      id: attachment.id,
-                                      name: attachment.name,
-                                    })),
-                                message.status !== "sent",
+                              unplaced.map((message) =>
+                                h.li
+                                  .key(message.id)
+                                  .class("flex flex-col items-end gap-1")
+                                  .children(
+                                    h.span
+                                      .class("me-1 text-[11px] text-muted-foreground")
+                                      .children(m(msg("You"))),
+                                    Bubble(
+                                      "bubble",
+                                      message.text,
+                                      message.status === "dismissed"
+                                        ? []
+                                        : (message.attachments ?? []).map((attachment) => ({
+                                            id: attachment.id,
+                                            name: attachment.name,
+                                          })),
+                                      message.status !== "sent",
+                                    ),
+                                    h.p
+                                      .class("me-1 text-[10px] text-muted-foreground")
+                                      .children(m(STATUS_LABEL[message.status])),
+                                  ),
                               ),
-                              h.p
-                                .class("me-1 text-[10px] text-muted-foreground")
-                                .children(m(STATUS_LABEL[message.status])),
                             ),
-                        ),
-                      ),
+                  },
+                  onEmit: (event) =>
+                    event._tag === "RequestedLoadEarlier"
+                      ? GuestMessage.PressedLoadEarlier()
+                      : event._tag === "Scrolled"
+                        ? GuestMessage.ChangedScrollPosition({ atBottom: event.atEnd })
+                        : undefined,
+                }),
               ),
             ),
+          ),
           !model.atBottom &&
             h.div
               .class("pointer-events-none absolute inset-x-0 bottom-3 flex justify-center")

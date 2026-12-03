@@ -185,6 +185,8 @@ export const timelineRowEventFields = {
 export const TimelineRowEvents = UiSchema.TaggedEnum({
   ...timelineRowEventFields,
   RequestedCitedPlanOpen: { open: Schema.Boolean },
+  /** A section opened or closed; its growth must not pull the timeline to its end. */
+  ToggledDisclosure: {},
 });
 
 const CopyText = Command.make(
@@ -1575,7 +1577,9 @@ export const TimelineRow = Html.component({
     init: () => ({ expanded: {}, copiedId: null, confirmingRewind: false }),
     update: {
       ToggledItem: ($, { disclosure, open }) =>
-        $.evolve({ expanded: (map) => ({ ...map, [disclosure]: open }) }),
+        $.evolve({ expanded: (map) => ({ ...map, [disclosure]: open }) }).emit(
+          TimelineRowEvents.ToggledDisclosure(),
+        ),
       EmittedMarkdown: ($, { event }) => {
         switch (event._tag) {
           case "RequestedOpenFile":

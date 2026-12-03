@@ -65,7 +65,7 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   UpdatedFindQuery: { value: Schema.String },
   PressedFindNext: {},
   PressedFindPrevious: {},
-  ScrolledTimeline: { firstRowId: Schema.NullOr(Schema.String) },
+  ScrolledTimeline: { firstRowId: Schema.NullOr(Schema.String), atEnd: Schema.Boolean },
   DismissedErrors: {},
   SubmittedComposerPrompt: {
     text: Schema.String,
@@ -159,7 +159,6 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
     state: Schema.Literals(["present", "missing", "failed"]),
   },
   ReceivedWorkspaceAccess: { canMove: Schema.Boolean, scratchRoot: Schema.NullOr(Schema.String) },
-  ChangedScrollPosition: { atBottom: Schema.Boolean },
   PressedScrollToBottom: {},
   PressedStartRename: {},
   UpdatedTitleDraft: { value: Schema.String },

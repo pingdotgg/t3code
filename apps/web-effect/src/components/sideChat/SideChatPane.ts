@@ -5,7 +5,7 @@ import {
   RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
-import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
+import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -24,7 +24,7 @@ import { Button, Confirm, LucideIcon } from "../../ui/index.ts";
 import { Composer } from "../Composer.ts";
 import { closedTooltip, IconButton, OpenTooltip, type Tips, WithTooltip } from "../panel/chrome.ts";
 import { DeliverCitation } from "../preview/PreviewComposerInbox.ts";
-import { CiteSelectionToolbar, FollowTimeline } from "../thread/mounts.ts";
+import { CiteSelectionToolbar } from "../thread/mounts.ts";
 import { snapshotFromDetail, ThreadSnapshot } from "../../domain/thread/timeline.ts";
 import { ScrollRequest, ThreadTimeline } from "../thread/ThreadTimeline.ts";
 
@@ -62,7 +62,6 @@ const SideChatPaneMessage = UiSchema.TaggedEnum({
   ReceivedSnapshot: { snapshot: ThreadSnapshot },
   FailedStream: { message: Schema.String },
   ChangedModelOptions: { options: Schema.Array(ProviderModelOption) },
-  ChangedScrollPosition: { atBottom: Schema.Boolean },
   CitedSelection: { citation: AssistantCitation },
   PressedApprovalDecision: {
     requestId: RuntimeRequestId,
@@ -251,7 +250,6 @@ const SideChatPaneBase = Html.component({
     },
     FailedStream: ($, { message }) => $.evolve({ streamError: message }),
     ChangedModelOptions: ($, { options }) => $.evolve({ modelOptions: options }),
-    ChangedScrollPosition: ($) => $,
     CitedSelection: ($, { citation }) =>
       $.run(DeliverCitation.make({ threadId: $.props.threadId, citation })),
     PressedApprovalDecision: ($, { requestId, decision }) =>
@@ -438,17 +436,12 @@ const SideChatPaneBase = Html.component({
         h.div
           .attr("data-thread-timeline", props.threadId)
           .class("min-h-0 flex-1 overflow-y-auto px-4 py-4")
-          .onMount(
-            FollowTimeline().pipe(
-              Mount.map((atBottom) => SideChatPaneMessage.ChangedScrollPosition({ atBottom })),
-            ),
-          )
           .children(
-            CiteSelectionToolbar(h, m, {
-              environmentId: props.environmentId,
-              threadId: props.threadId,
-              onCite: (citation) => SideChatPaneMessage.CitedSelection({ citation }),
-            }).key("cite-selection"),
+            CiteSelectionToolbar(h, {
+              key: "cite-selection",
+              props: { environmentId: props.environmentId, threadId: props.threadId },
+              onEmit: ({ citation }) => SideChatPaneMessage.CitedSelection({ citation }),
+            }),
             h.div.class("mx-auto flex min-h-full max-w-[46rem] flex-col gap-4").children(
               // A side chat starts from its parent's context; apps/web shows no empty-state copy.
               snapshot.rows.length > 0 &&

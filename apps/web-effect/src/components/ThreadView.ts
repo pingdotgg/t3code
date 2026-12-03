@@ -69,13 +69,7 @@ import type { DiffFileEntry } from "./DiffView.ts";
 import { PanelAsk, PanelRequest } from "./panel/panelRequest.ts";
 import { Icons } from "./Icons.ts";
 import { ServerFindMatch, ThreadAsk, ThreadRequest, ThreadViewMessage } from "./thread/messages.ts";
-import {
-  FocusOnMount,
-  FollowTimeline,
-  CiteSelectionToolbar,
-  HighlightFindMatches,
-  RevealCitation,
-} from "./thread/mounts.ts";
+import { CiteSelectionToolbar, HighlightFindMatches, RevealCitation } from "./thread/mounts.ts";
 import { DeliverCitation } from "./preview/PreviewComposerInbox.ts";
 import {
   citationFromHash,
@@ -790,7 +784,10 @@ function onTimelineEvent(event: ThreadTimelineEvents): ThreadViewMessage {
     case "RequestedFoldWork":
       return ThreadViewMessage.OpenedDeferredFold({ anchorIds: event.anchorIds });
     case "Scrolled":
-      return ThreadViewMessage.ScrolledTimeline({ firstRowId: event.firstRowId });
+      return ThreadViewMessage.ScrolledTimeline({
+        firstRowId: event.firstRowId,
+        atEnd: event.atEnd,
+      });
     case "RequestedOpenFile":
       return ThreadViewMessage.RequestedOpenFileInPanel({
         path: event.path,
@@ -947,7 +944,7 @@ const ThreadViewBase = Html.component({
         $.emit(ThreadViewEvents.RequestedCheckoutThread({ project, branch, worktreePath, prompt })),
       ReceivedRequest: ($, { seq, ask }) =>
         ThreadAsk.match(ask, {
-          Find: () => $.evolve({ findOpen: true }),
+          Find: () => openFind($),
           Panel: ({ ask: panel }) => askPanel($, panel, $.props.diffPanelOpen),
         }).emit(ThreadViewEvents.HandledRequest({ seq })),
       // Once shown, the quote is not revealed again when the timeline remounts.
@@ -1024,12 +1021,9 @@ const ThreadViewBase = Html.component({
         }
         switch (value) {
           case "find":
-            return closed.evolve({ findOpen: true });
+            return openFind(closed);
           case "rename":
-            return closed.evolve({
-              isRenamingTitle: true,
-              titleDraft: snapshot?.detail.title ?? thread?.title ?? "",
-            });
+            return startRename(closed, snapshot?.detail.title ?? thread?.title ?? "");
           case "pin":
           case "unpin":
           case "settle":
@@ -1113,7 +1107,7 @@ const ThreadViewBase = Html.component({
               }),
               ComposerAsk.Focus(),
             )
-          : $.evolve({ findOpen: true }),
+          : openFind($),
       UpdatedFindQuery: ($, { value }) => {
         const snapshot = snapshotOf($.queries.thread);
         const rows = snapshot?.rows ?? [];
@@ -1185,8 +1179,10 @@ const ThreadViewBase = Html.component({
           ? $.evolve(findStep($.model, snapshotOf($.queries.thread)?.rows ?? [], -1))
           : $.run(serverFindStep($.props.threadId, $.model.findQuery, match, -1));
       },
-      ScrolledTimeline: ($, { firstRowId }) =>
-        firstRowId === $.model.firstVisibleRowId ? $ : $.evolve({ firstVisibleRowId: firstRowId }),
+      ScrolledTimeline: ($, { firstRowId, atEnd }) =>
+        firstRowId === $.model.firstVisibleRowId && atEnd === $.model.atBottom
+          ? $
+          : $.evolve({ firstVisibleRowId: firstRowId, atBottom: atEnd }),
       DismissedErrors: ($) => $.evolve({ actionError: null }),
       SubmittedComposerPrompt: ($, { text, attachments }) =>
         $.evolve({ actionError: null, scrollRequest: scrollToEnd }).run(
@@ -1411,13 +1407,8 @@ const ThreadViewBase = Html.component({
       CheckedWorkspace: ($, { key, state }) => $.evolve({ workspaceCheck: { key, state } }),
       ReceivedWorkspaceAccess: ($, { canMove, scratchRoot }) =>
         $.evolve({ workspaceAccess: { canMove, scratchRoot } }),
-      ChangedScrollPosition: ($, { atBottom }) => $.evolve({ atBottom }),
       PressedScrollToBottom: ($) => $.evolve({ scrollRequest: scrollToEnd }),
-      PressedStartRename: ($) =>
-        $.evolve({
-          isRenamingTitle: true,
-          titleDraft: snapshotOf($.queries.thread)?.detail.title ?? "",
-        }),
+      PressedStartRename: ($) => startRename($, snapshotOf($.queries.thread)?.detail.title ?? ""),
       UpdatedTitleDraft: ($, { value }) => $.evolve({ titleDraft: value }),
       SubmittedRename: ($) => {
         const nextTitle = $.model.titleDraft.trim();
@@ -1581,6 +1572,23 @@ const ThreadViewBase = Html.component({
       const workspaceCwd =
         meta?.worktreePath ?? h.props.fallbackThread?.worktreePath ?? h.props.cwd;
       const missingWorkspace = missingWorkspaceOf(model, snapshot, h.props);
+      const hasRows = snapshot !== null && snapshot.rows.length > 0;
+      // After the rows, inside the timeline's list while it has rows.
+      const footer = [
+        meta !== null &&
+          meta.queued.length > 0 &&
+          renderQueuedMessages(h, m, model, meta, missingWorkspace !== null),
+        missingWorkspace !== null &&
+          MissingWorkspaceWarning(h, m, {
+            ...missingWorkspace,
+            onChooseFolder: ThreadViewMessage.PressedMoveWorkspace({
+              mode: missingWorkspace.changeProject ? "project-directory" : "directory",
+            }),
+            onContinueWithoutProject: ThreadViewMessage.PressedMoveWorkspace({ mode: "scratch" }),
+            onCheck: ThreadViewMessage.PressedCheckWorkspace(),
+          }),
+        meta?.guestShare != null && renderGuestPendingMessages(h, m, meta.guestShare),
+      ];
 
       return h.div.class("flex min-h-0 min-w-0 flex-1 overflow-hidden").children(
         h.section
@@ -1678,7 +1686,7 @@ const ThreadViewBase = Html.component({
                         .attr("maxlength", "200")
                         .attr("spellcheck", "false")
                         .attr("autocomplete", "off")
-                        .onMount(FocusOnMount({ field: "find" }))
+                        .ref(FindInput)
                         .class(InputGroup.CONTROL, "text-sm")
                         .value(model.findQuery)
                         .on("input", ({ value }) => ThreadViewMessage.UpdatedFindQuery({ value }))
@@ -1783,22 +1791,17 @@ const ThreadViewBase = Html.component({
                 h.div
                   .attr("data-thread-timeline", h.props.threadId)
                   .class(
-                    "min-h-0 flex-1 overflow-y-auto px-5 py-6 transition-[padding] sm:px-12",
+                    "min-h-0 flex-1 overflow-y-auto px-5 transition-[padding] sm:px-12",
+                    // The timeline's last item pads its end, so following it keeps that in view.
+                    hasRows ? "pt-6" : "py-6",
                     detailsOpen ? "xl:pr-[calc(var(--thread-details-panel-width)_-_32px)]" : "",
                   )
-                  .onMount(
-                    FollowTimeline().pipe(
-                      Mount.map((atBottom) =>
-                        ThreadViewMessage.ChangedScrollPosition({ atBottom }),
-                      ),
-                    ),
-                  )
                   .children(
-                    CiteSelectionToolbar(h, m, {
-                      environmentId: h.props.environmentId,
-                      threadId: h.props.threadId,
-                      onCite: (citation) => ThreadViewMessage.CitedSelection({ citation }),
-                    }).key("cite-selection"),
+                    CiteSelectionToolbar(h, {
+                      key: "cite-selection",
+                      props: { environmentId: h.props.environmentId, threadId: h.props.threadId },
+                      onEmit: ({ citation }) => ThreadViewMessage.CitedSelection({ citation }),
+                    }),
                     model.citationReveal?.state === "revealed" &&
                       h.span
                         .key("reveal-citation")
@@ -1868,26 +1871,10 @@ const ThreadViewBase = Html.component({
                                   environmentId: h.props.environmentId,
                                   scrollContainer: "[data-thread-timeline]",
                                 },
+                                slots: { footer },
                                 onEmit: onTimelineEvent,
                               }),
-                        meta !== null &&
-                          meta.queued.length > 0 &&
-                          renderQueuedMessages(h, m, model, meta, missingWorkspace !== null),
-                        missingWorkspace !== null &&
-                          MissingWorkspaceWarning(h, m, {
-                            ...missingWorkspace,
-                            onChooseFolder: ThreadViewMessage.PressedMoveWorkspace({
-                              mode: missingWorkspace.changeProject
-                                ? "project-directory"
-                                : "directory",
-                            }),
-                            onContinueWithoutProject: ThreadViewMessage.PressedMoveWorkspace({
-                              mode: "scratch",
-                            }),
-                            onCheck: ThreadViewMessage.PressedCheckWorkspace(),
-                          }),
-                        meta?.guestShare != null &&
-                          renderGuestPendingMessages(h, m, meta.guestShare),
+                        !hasRows && footer,
                       ),
                   ),
                 !model.atBottom &&
@@ -2278,6 +2265,18 @@ function askPanel<R, L>(step: ThreadViewStep<R, L>, ask: PanelAsk, panelOpen: bo
   const seq = step.model.requestSeq + 1;
   const asked = step.evolve({ requestSeq: seq, panelRequest: { seq, ask } });
   return panelOpen ? asked : asked.emit(ThreadViewEvents.RequestedToggleDiffPanel());
+}
+
+/** Opens the find bar with its field focused. */
+function openFind<R, L>(step: ThreadViewStep<R, L>) {
+  return step.evolve({ findOpen: true }).run(HtmlCommand.focus(FindInput, () => Component.noop));
+}
+
+/** Turns the title into a field holding `title`, focused. */
+function startRename<R, L>(step: ThreadViewStep<R, L>, title: string) {
+  return step
+    .evolve({ isRenamingTitle: true, titleDraft: title })
+    .run(HtmlCommand.focus(TitleInput, () => Component.noop));
 }
 
 /** Hands the composer an ask. */
@@ -2717,6 +2716,8 @@ function renderQueuedMessages(
 const THREAD_ACTIONS_MENU = "thread-actions";
 /** The header's thread title; cancelling a rename returns focus to it, as apps/web. */
 const TitleButton = Html.ref("ThreadTitleButton", "button");
+const TitleInput = Html.ref("ThreadTitleInput", "input");
+const FindInput = Html.ref("ThreadFindInput", "input");
 
 /** As apps/web ChatHeader: a project / thread breadcrumb and the three panel toggles. */
 function renderHeader(
@@ -2849,7 +2850,7 @@ function renderHeader(
                       onUpdate: (value) => ThreadViewMessage.UpdatedTitleDraft({ value }),
                     })
                       .attr("aria-label", m(msg("Thread title")))
-                      .onMount(FocusOnMount({ field: "title" }))
+                      .ref(TitleInput)
                       .on(
                         "keydown",
                         ({ key }) => {

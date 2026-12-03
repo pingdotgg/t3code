@@ -70,8 +70,8 @@ export const ThreadTimelineEvents = UiSchema.TaggedEnum({
   RequestedLoadGap: { seamItemId: Schema.String },
   /** A fold opened, or was pressed again after failing, over work the server deferred. */
   RequestedFoldWork: { anchorIds: Schema.Array(TurnItemId) },
-  /** The first item on screen changed: a row id, or a turn fold's. */
-  Scrolled: { firstRowId: Schema.NullOr(Schema.String) },
+  /** The first item on screen, a row id or a turn fold's, or whether the end is in view changed. */
+  Scrolled: { firstRowId: Schema.NullOr(Schema.String), atEnd: Schema.Boolean },
 });
 export type ThreadTimelineEvents = typeof ThreadTimelineEvents.Type;
 
@@ -81,8 +81,11 @@ const ThreadTimelineMessage = UiSchema.TaggedEnum({
   EmittedRow: { event: TimelineRowEvents },
   PressedLoadEarlier: {},
   PressedLoadGap: { seamItemId: Schema.String },
-  ScrolledList: { first: Schema.Number },
+  ScrolledList: { first: Schema.Number, atEnd: Schema.Boolean },
 });
+
+/** How near the end counts as at it: the list follows new content from there. */
+const FOLLOW_THRESHOLD_PX = 80;
 type ThreadTimelineMessage = typeof ThreadTimelineMessage.Type;
 type H = Html.H<ThreadTimelineMessage>;
 
@@ -339,15 +342,22 @@ export const ThreadTimeline = Html.component({
     expanded: Schema.Record(Schema.String, Schema.Boolean),
     /** The citation nonce whose plan the reader collapsed; rows remount, so it lives here. */
     collapsedCitation: Schema.NullOr(Schema.Number),
+    /**
+     * A disclosure opened or closed: as apps/web keeps it in place, its growth must not pull the
+     * view to the end. Following resumes at the next scroll report.
+     */
+    followHeld: Schema.Boolean,
   }),
   message: ThreadTimelineMessage,
   events: ThreadTimelineEvents,
   reads: { i18n: { owner: I18n, optional: true } },
+  /** What follows the rows inside the list, so following the end keeps it in view. */
+  slots: ["footer"],
 }).make({
-  init: () => ({ expanded: {}, collapsedCitation: null }),
+  init: () => ({ expanded: {}, collapsedCitation: null, followHeld: false }),
   update: {
     ToggledFold: ($, { foldId, open }) => {
-      const step = $.evolve({ expanded: (map) => ({ ...map, [foldId]: open }) });
+      const step = $.evolve({ expanded: (map) => ({ ...map, [foldId]: open }), followHeld: true });
       const header = open
         ? $.props.rows.find(
             (row): row is TurnFoldRow => row._tag === "TurnFold" && row.id === foldId,
@@ -364,14 +374,17 @@ export const ThreadTimeline = Html.component({
         ? $.evolve({
             collapsedCitation: event.open ? null : ($.props.citation?.nonce ?? null),
           })
-        : $.emit(event),
+        : event._tag === "ToggledDisclosure"
+          ? $.evolve({ followHeld: true })
+          : $.emit(event),
     PressedLoadEarlier: ($) => $.emit(ThreadTimelineEvents.RequestedLoadEarlier()),
     PressedLoadGap: ($, { seamItemId }) =>
       $.emit(ThreadTimelineEvents.RequestedLoadGap({ seamItemId })),
-    ScrolledList: ($, { first }) =>
-      $.emit(
+    ScrolledList: ($, { first, atEnd }) =>
+      ($.model.followHeld ? $.evolve({ followHeld: false }) : $).emit(
         ThreadTimelineEvents.Scrolled({
           firstRowId: timelineLayout($.props.rows).keys[first] ?? null,
+          atEnd,
         }),
       ),
   },
@@ -429,6 +442,7 @@ export const ThreadTimeline = Html.component({
           dataset: props.threadId,
           scrollContainer:
             props.scrollContainer === undefined ? "nearest" : { selector: props.scrollContainer },
+          followEnd: model.followHeld ? false : { threshold: FOLLOW_THRESHOLD_PX },
           scrollTo: {
             target:
               jumpKey === undefined
@@ -438,11 +452,13 @@ export const ThreadTimeline = Html.component({
             id: `${props.threadId}:${request.nonce}`,
           },
         },
-        onEmit: (event) => ThreadTimelineMessage.ScrolledList({ first: event.first }),
+        onEmit: (event) =>
+          ThreadTimelineMessage.ScrolledList({ first: event.first, atEnd: event.atEnd }),
         view: (virtualList) =>
           VirtualList.List(h, virtualList).children(
             virtualList.items.map((itemIndex) => {
               const value = items[itemIndex]!;
+              const last = itemIndex === items.length - 1;
               return VirtualList.Item(h, virtualList, { index: itemIndex, key: keys[itemIndex]! })
                 .class(
                   value._tag === "Fold" ? "" : rowSpacing(value.row, nextRow(items, itemIndex)),
@@ -450,11 +466,17 @@ export const ThreadTimeline = Html.component({
                 .children(
                   gapControls(keys[itemIndex]!),
                   item(h, m, value, props, model.expanded, hits, model.collapsedCitation),
+                  // What follows the rows rides in the last item, so following the end keeps
+                  // it in view.
+                  last &&
+                    h.div
+                      .key("timeline-footer")
+                      .class("flex flex-col gap-4 pt-4 pb-6")
+                      .children(gapControls(null), h.slots.footer),
                 );
             }),
           ),
       }),
-      gapControls(null),
     );
   },
 });

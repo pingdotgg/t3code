@@ -5,7 +5,7 @@ import { Story } from "effect/ui/testing";
 
 import { ThreadRow, type WorkEntry } from "../../domain/thread/timeline.ts";
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
-import { TimelineRow, TimelineRowMessage } from "./TimelineRow.ts";
+import { TimelineRow, TimelineRowEvents, TimelineRowMessage } from "./TimelineRow.ts";
 
 const threadId = ThreadId.make("thread-1");
 const fetch = { threadId, itemId: TurnItemId.make("item-1"), revision: "r1" };
@@ -59,14 +59,18 @@ describe("TimelineRow", () => {
       const s = yield* Story.make(TimelineRow, { ...props, environmentId: memoryEnvironmentId });
       assert.lengthOf(s.queries.details, 0);
 
-      s.send(TimelineRowMessage.ToggledItem({ disclosure: "entry:cmd-1", open: true }));
+      s.send(TimelineRowMessage.ToggledItem({ disclosure: "entry:cmd-1", open: true })).emitted(
+        TimelineRowEvents.ToggledDisclosure(),
+      );
       assert.deepStrictEqual(
         s.queries.details.map(({ args }) => args),
         [{ environmentId: memoryEnvironmentId, ...fetch }],
       );
       s.loaded("details", { environmentId: memoryEnvironmentId, ...fetch }, null);
 
-      s.send(TimelineRowMessage.ToggledItem({ disclosure: "entry:cmd-1", open: false }));
+      s.send(TimelineRowMessage.ToggledItem({ disclosure: "entry:cmd-1", open: false })).emitted(
+        TimelineRowEvents.ToggledDisclosure(),
+      );
       assert.lengthOf(s.queries.details, 0);
     }),
   );
@@ -74,7 +78,9 @@ describe("TimelineRow", () => {
   it.effect("reads nothing on the guest page, which has no environment", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(TimelineRow, props);
-      s.send(TimelineRowMessage.ToggledItem({ disclosure: "entry:cmd-1", open: true }));
+      s.send(TimelineRowMessage.ToggledItem({ disclosure: "entry:cmd-1", open: true })).emitted(
+        TimelineRowEvents.ToggledDisclosure(),
+      );
       assert.lengthOf(s.queries.details, 0);
     }),
   );

@@ -29,9 +29,9 @@ import * as TestClock from "effect/testing/TestClock";
 import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
 
 import type { SendPromptInput } from "./domain/composer/composerSchemas.ts";
-import { CiteSelection } from "./components/thread/mounts.ts";
+import { CiteSelectionReport, WatchCiteSelection } from "./components/thread/mounts.ts";
 import { findInRows, findMatchAt } from "./components/thread/threadFind.ts";
-import { ThreadTimeline } from "./components/thread/ThreadTimeline.ts";
+import { ThreadTimeline, ThreadTimelineProps } from "./components/thread/ThreadTimeline.ts";
 import { projectThreadSnapshot, ThreadRow, type ThreadSnapshot } from "./domain/thread/timeline.ts";
 import { AppRoute } from "./routes.ts";
 import { GuestView } from "./components/auth/GuestView.ts";
@@ -62,6 +62,18 @@ const HostedThreadView = Html.component({
       props: {},
       view: () => Toast.Provider(h, { children: [ThreadView(h, { props: h.props })] }),
     }),
+});
+
+// The timeline takes its footer as a slot, which only a parent can fill.
+const HostedTimeline = Html.component({
+  name: "HostedTimeline",
+  props: ThreadTimelineProps,
+  model: Schema.Null,
+  message: Schema.Never,
+}).make({
+  init: () => null,
+  update: ($) => $.model,
+  view: (h) => ThreadTimeline(h, { props: h.props, slots: { footer: null } }),
 });
 
 const testLayer = Layer.mergeAll(
@@ -449,7 +461,8 @@ it.effect("cancelling a title rename returns focus to the thread title", () => {
     yield* play.expect(HtmlLocator.label("Thread title")).toBeAbsent();
     assert.deepStrictEqual(
       focused.map((attrs) => attrs["aria-label"]),
-      ["Thread actions for Timeline thread"],
+      // The field takes focus as it opens; Escape hands it back to the title.
+      ["Thread title", "Thread actions for Timeline thread"],
     );
   }).pipe(
     Effect.provide(
@@ -839,8 +852,12 @@ it.effect(
         prefix: "Added ",
         suffix: " to src/math.ts.",
       };
-      // TestHost has no DOM selection: the toolbar's mount hands over what Cite captures.
-      yield* play.mounted(CiteSelection, citation);
+      // TestHost has no DOM selection: the watcher reports one, and the reader presses Cite.
+      yield* play.mounted(
+        WatchCiteSelection,
+        CiteSelectionReport.Selected({ citation, x: 120, y: 80 }),
+      );
+      yield* play.click(HtmlLocator.role("button", { name: "Cite selection in composer" }));
       // The prompt editor draws the quote's chip and marks it for the comment editor to anchor to.
       yield* play.mounted(MountPromptEditor, { _tag: "AnchoredCitation", start: 0 });
       const comment = HtmlLocator.label("Comment on selected text");
@@ -1021,7 +1038,7 @@ it.effect("keeps a cited plan the reader collapsed collapsed when its row remoun
       scrollRequest: { rowId: null, nonce: 0 },
       citation: { rowId: plan.id, nonce: 1 },
     });
-    const play = yield* HtmlPlay.make(ThreadTimeline, props([plan]));
+    const play = yield* HtmlPlay.make(HostedTimeline, props([plan]));
     const collapse = HtmlLocator.role("button", { name: "Collapse plan" });
     const expand = HtmlLocator.role("button", { name: "Expand plan" });
 

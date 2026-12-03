@@ -45,10 +45,10 @@ describe("ThreadView", () => {
   it.effect("reveals the server's find match once its turns land in the snapshot", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(ThreadView, props);
-      s.keepPending("config")
+      s.given((model) => ({ ...model, findOpen: true }))
+        .keepPending("config")
         .keepPending("settings")
         .loaded("thread", snapshot([["m-new", "nothing here"]]))
-        .send(ThreadViewMessage.ToggledFind())
         .send(ThreadViewMessage.UpdatedFindQuery({ value: "needle" }));
       const before = s.model.scrollRequest.nonce;
 
