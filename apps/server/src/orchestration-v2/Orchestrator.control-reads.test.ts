@@ -1264,7 +1264,7 @@ it.effect("reopens a pruned delegation receipt without public projections", () =
       return Layer.mergeAll(
         database,
         harness,
-        ProjectionStore.layer.pipe(Layer.provide(database)),
+        ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest), Layer.provide(database)),
         CommandReceiptStore.layer.pipe(Layer.provide(database)),
       );
     };
