@@ -426,17 +426,22 @@ export function AppView(
               threads: rows.threads,
               archivedThreads: rows.archivedThreads,
               olderSettled: model.olderSettled,
+              olderSettledCuts: model.olderSettledCuts,
               primaryEnvironmentId: primaryId,
               environmentLabel: model.serverSummary?.environmentLabel,
               selectedThread: activeThread,
               activeRouteTag: model.route._tag,
               connectionStatus: model.connectionStatus,
               theme: model.theme,
+              collapsed: !model.sidebarOpen,
             },
             onEmit: (event) => {
               switch (event._tag) {
                 case "SelectedThread":
-                  return AppMessage.SelectedThread({ thread: event.thread });
+                  return AppMessage.SelectedThread({
+                    thread: event.thread,
+                    ...(event.find === undefined ? {} : { find: event.find }),
+                  });
                 case "RequestedCreateThread":
                   return AppMessage.RequestedCreateThread({
                     project: event.project,

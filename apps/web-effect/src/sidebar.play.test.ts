@@ -97,6 +97,44 @@ it.effect("renames from the context menu, settles with undo, and bulk-settles a 
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect(
+  "a fresh undo notice takes Mod+Z from a text field until text is edited, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const mod = isMacPlatform(navigator.platform) ? { meta: true } : { ctrl: true };
+      const settle = (title: string) =>
+        play.click(
+          Locator.inside(row(title), HtmlLocator.role("button", { name: "Settle thread" })),
+        );
+      const search = HtmlLocator.label("Search threads");
+
+      yield* settle("Try Effect UI");
+      yield* play.expect(row("Try Effect UI")).toBeAbsent();
+      yield* play.focus(search);
+      yield* play.press("z", { ...mod, code: "KeyZ", editable: true });
+      yield* play.expect(row("Try Effect UI")).toExist();
+      // Held, the key's repeats are swallowed rather than reaching the field's own undo.
+      assert.isTrue(
+        yield* TestGlobalEvents.fire("document", "keydown", {
+          key: "z",
+          code: "KeyZ",
+          repeat: true,
+          editable: true,
+          ...mod,
+        }),
+      );
+
+      // Once text is edited, Mod+Z is the field's again.
+      yield* settle("Try Effect UI");
+      yield* TestGlobalEvents.fireCustomEvent("input");
+      yield* play.focus(search);
+      yield* play.press("z", { ...mod, code: "KeyZ", editable: true });
+      yield* play.expectIgnored();
+      yield* play.expect(row("Try Effect UI")).toBeAbsent();
+    }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("filters threads by search and project, and moves between threads by keyboard", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));

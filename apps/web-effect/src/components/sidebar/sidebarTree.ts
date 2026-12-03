@@ -56,7 +56,7 @@ export function sidebarTreeRows(input: {
     readonly workingExpanded: boolean;
   };
 }): ReadonlyArray<TreeRow> {
-  const { derived, model, expanded } = input;
+  const { derived, expanded } = input;
   const thread = (ref: { readonly ref: ScopedThreadRef }, parent?: string) =>
     ({
       id: threadKey(ref.ref),
@@ -120,7 +120,7 @@ export function sidebarTreeRows(input: {
       derived.shownSnoozed,
     ),
     ...shelf("settled", expanded.settledExpanded, true, derived.shownSettled),
-    ...(expanded.settledExpanded && (derived.hiddenSettledCount > 0 || model.olderSettled.failed)
+    ...(expanded.settledExpanded && (derived.hiddenSettledCount > 0 || derived.olderFailed)
       ? [{ id: "settled:more", parent: "shelf:settled", element: "button" as const }]
       : []),
   ];

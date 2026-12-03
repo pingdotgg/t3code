@@ -43,11 +43,20 @@ export const SidebarProps = Schema.Struct({
   confirmThreadArchive: Schema.optional(Schema.Boolean),
   /** Turns off the sidebar's own thread shortcuts, such as while a dialog owns the keyboard. */
   shortcutsDisabled: Schema.optional(Schema.Boolean),
+  /** The sidebar is collapsed: its undo notice is out of sight, so fields keep their own Mod+Z. */
+  collapsed: Schema.optional(Schema.Boolean),
   /**
-   * Older settled threads the shell left out (`omitOlderSettled`): the cut and how many there are.
-   * The sidebar pages them in with `getOlderSettledThreads` as the Settled shelf grows.
+   * The primary shell's older settled threads (`omitOlderSettled`): the cut and how many there
+   * are. Message search reaches below it.
    */
   olderSettled: Schema.optional(Schema.NullOr(OlderSettledCut)),
+  /**
+   * Every environment's cut, as apps/web's Settled shelf pages each environment in with
+   * `getOlderSettledThreads` as the shelf grows.
+   */
+  olderSettledCuts: Schema.optional(
+    Schema.Array(Schema.Struct({ environmentId: EnvironmentId, cut: OlderSettledCut })),
+  ),
 });
 export type SidebarProps = typeof SidebarProps.Type;
 
@@ -127,6 +136,8 @@ export const ThreadMessageMatch = Schema.Struct({
   snippet: Schema.String,
   /** Who wrote the matching message, shown as "You:" or "Agent:". */
   source: Schema.optional(Schema.Literals(["user", "assistant"])),
+  /** The message the snippet is from, where find opens; older servers omit it. */
+  messageId: Schema.optional(Schema.String),
 });
 export type ThreadMessageMatch = typeof ThreadMessageMatch.Type;
 
@@ -171,6 +182,11 @@ export const SidebarModel = Schema.Struct({
     Schema.Struct({
       token: Schema.Number,
       action: Schema.Literals(["Settled", "Snoozed", "Unpinned", "Archived"]),
+      /**
+       * apps/web's claimed undo shortcut: until another key or a text edit, Mod+Z undoes this
+       * notice even from a text field.
+       */
+      claimsShortcut: Schema.Boolean,
       count: Schema.Number,
       entries: Schema.Array(
         Schema.Struct({ thread: ScopedThreadRef, steps: Schema.Array(UndoStep) }),
@@ -183,6 +199,8 @@ export const SidebarModel = Schema.Struct({
   mainAppUrl: Schema.NullOr(Schema.String),
   /** The width while the edge is dragged; the saved width applies otherwise. */
   resizingWidth: Schema.NullOr(Schema.Number),
+  /** The key (`code`) whose press undid a notice, whose repeats must not reach a field's undo. */
+  undoHeldKey: Schema.NullOr(Schema.String),
   /** The edge is dragged past the collapse threshold: the sidebar shows as it would collapsed. */
   collapsePreview: Schema.Boolean,
   /**
@@ -246,9 +264,17 @@ export const SidebarModel = Schema.Struct({
   favicons: Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
   olderSettled: Schema.Struct({
     threads: Schema.Array(SidebarThread),
-    remaining: Schema.NullOr(Schema.Number),
-    loading: Schema.Boolean,
-    failed: Schema.Boolean,
+    /** Each environment's pages below its cut, by environment id. */
+    environments: Schema.Record(
+      Schema.String,
+      Schema.Struct({
+        remaining: Schema.NullOr(Schema.Number),
+        loading: Schema.Boolean,
+        failed: Schema.Boolean,
+      }),
+    ),
+    /** Bumped when the project filter starts the tail over: a page read for the old one drops. */
+    generation: Schema.Number,
   }),
 });
 export type SidebarModel = typeof SidebarModel.Type;
@@ -319,6 +345,12 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   PressedDismissWoke: { thread: ScopedThreadRef },
   PressedDeleteThread: { thread: ScopedThreadRef },
   PressedUndo: {},
+  /** Mod+Z undid the notice from the keyboard, before a focused field could take it. */
+  PressedUndoKey: { code: Schema.String },
+  /** The key that undid the notice repeated while held; it is swallowed, not undone again. */
+  RepeatedUndoKey: {},
+  /** Another key or a text edit: Mod+Z belongs to text fields again. */
+  ReleasedUndoShortcut: {},
   ExpiredUndo: { token: Schema.Number },
   ConfirmedDialog: {},
   CancelledDialog: {},
@@ -407,10 +439,16 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   PressedCopyGuestLink: {},
   PressedStopGuestShare: {},
   SucceededLoadOlderSettled: {
+    environmentId: EnvironmentId,
+    generation: Schema.Number,
     threads: Schema.Array(SidebarThread),
     remaining: Schema.Number,
   },
-  FailedLoadOlderSettled: { message: Schema.String },
+  FailedLoadOlderSettled: {
+    environmentId: EnvironmentId,
+    generation: Schema.Number,
+    message: Schema.String,
+  },
   FoundProjectFavicons: {
     favicons: Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
   },
@@ -420,7 +458,13 @@ export type SidebarMessage = typeof SidebarMessage.Type;
 export const SidebarEvents = UiSchema.TaggedEnum({
   /** apps/web's badge click: the thread opens with its pull request in the right panel. */
   RequestedOpenPullRequest: { thread: ScopedThreadRef, url: Schema.String },
-  SelectedThread: { thread: ScopedThreadRef },
+  /** A row picked; a row listed for a message match opens find on it, as apps/web. */
+  SelectedThread: {
+    thread: ScopedThreadRef,
+    find: Schema.optional(
+      Schema.Struct({ query: Schema.String, entryId: Schema.optional(Schema.String) }),
+    ),
+  },
   RequestedCreateThread: { project: ScopedProjectRef },
   /** `nextThread` is the row to open when the settled thread was the open one. */
   RequestedSettleThread: {
@@ -503,7 +547,7 @@ export type SidebarOperation = typeof SidebarOperation.Type;
 
 export const SETTLED_INITIAL_COUNT = 10;
 
-export const EMPTY_OLDER_SETTLED = { threads: [], remaining: null, loading: false, failed: false };
+export const EMPTY_OLDER_SETTLED = { threads: [], environments: {}, generation: 0 };
 export const SETTLED_PAGE_COUNT = 25;
 export const SIDEBAR_DEFAULT_WIDTH = 256;
 /** apps/web's THREAD_SIDEBAR_MIN_WIDTH; a wider title raises it. */

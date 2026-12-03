@@ -616,11 +616,20 @@ export const AppNoDeps = Html.component({
           ).pipe(Command.asNoop),
         );
       },
-      SelectedThread: ($, { thread }) =>
+      SelectedThread: ($, { thread, find }) =>
         $.evolve({
           error: null,
           lastActiveThread: thread,
           ...($.model.narrow === true ? { overlayOpen: false } : {}),
+          ...(find === undefined
+            ? {}
+            : ask(
+                $.model,
+                PageAsk.Thread({
+                  threadKey: scopedThreadKey(thread),
+                  ask: ThreadAsk.FindText(find),
+                }),
+              )),
         }).run(Router.push(AppRoute, threadRoute(thread)).pipe(Command.asNoop)),
       // A slow fork must not pull the user out of the chat they opened meanwhile.
       CreatedFork: ($, { source, thread }) => {

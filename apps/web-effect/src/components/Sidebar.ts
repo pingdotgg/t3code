@@ -53,7 +53,9 @@ import * as SidebarApi from "../services/SidebarApi.ts";
 import * as T3Server from "../services/T3Server.ts";
 import { Badge, Button, ListRow, LucideIcon, Popover, Spinner, Tooltip } from "../ui/index.ts";
 import { Icons } from "./Icons.ts";
+import { SidebarUpdateArchitectureWarning } from "./desktop/updates/SidebarUpdateArchitectureWarning.ts";
 import { SidebarUpdatePill } from "./desktop/updates/SidebarUpdatePill.ts";
+import { SidebarProviderUpdatePill } from "./sidebar/SidebarProviderUpdatePill.ts";
 import {
   environmentHostPressures,
   hostPressureThreadTitles,
@@ -141,6 +143,7 @@ import { SearchThreadMessages } from "../queries/SearchThreadMessages.ts";
 import {
   archiveThread,
   clickedThread,
+  selectedThreadEvent,
   commitRename,
   confirmDialog,
   CreateGuestShare,
@@ -166,7 +169,10 @@ import {
   resizeByKey,
   RunSidebarOperations,
   runUndo,
+  loadedOlderSettled,
+  retryOlderSettled,
   scopedTo,
+  shownUndo,
   settleThreads,
   dismissWoke,
   showMoreSettled,
@@ -420,6 +426,7 @@ const scanUnsentDrafts = (keys: ReadonlyArray<string>) =>
   );
 
 const THREAD_TRAVERSAL_COMMANDS: ReadonlySet<string> = new Set(["thread.previous", "thread.next"]);
+const THREAD_UNDO_COMMAND: ReadonlySet<string> = new Set(["thread.undo"]);
 
 /** How long the undo notice stays, as apps/web's `showThreadUndoNotice`. */
 const UNDO_LIFETIME = "5 seconds";
@@ -675,6 +682,7 @@ export const SidebarNoDeps = SidebarDef.make({
       jumpHints: false,
       mainAppUrl: null,
       resizingWidth: null,
+      undoHeldKey: null,
       collapsePreview: false,
       focusedRow: null,
       titleWidth: 0,
@@ -708,7 +716,9 @@ export const SidebarNoDeps = SidebarDef.make({
     ToggledSnoozed: ($) => $.combine(toggledShelf("snoozed")),
     ToggledSettled: ($) => $.combine(toggledShelf("settled")),
     ToggledWorking: ($) => $.combine(toggledShelf("working")),
-    PressedShowMoreSettled: ($) => $.combine(showMoreSettled),
+    // A failed read retries before the shelf grows, as apps/web's Retry.
+    PressedShowMoreSettled: ($) =>
+      $.combine(ctxFor($).derived.olderFailed ? retryOlderSettled : showMoreSettled),
     ToggledProjectFilter: ($) =>
       $.evolve({
         projectFilterOpen: (open) => !open,
@@ -793,7 +803,7 @@ export const SidebarNoDeps = SidebarDef.make({
         return $.combine(openedThreadMenu(thread, sidebarWidthOf($.model, $.reads) - 24, 120));
       }
       if (key === "Enter" || key === " ") {
-        return $.emit(SidebarEvents.SelectedThread({ thread }));
+        return $.emit(selectedThreadEvent(ctxFor($), thread));
       }
       return $.model;
     },
@@ -848,6 +858,13 @@ export const SidebarNoDeps = SidebarDef.make({
       $.emit(SidebarEvents.RequestedOpenPullRequest({ thread, url })),
     PressedDeleteThread: ($, { thread }) => $.emit(SidebarEvents.RequestedDeleteThread({ thread })),
     PressedUndo: ($) => $.combine(runUndo),
+    PressedUndoKey: ($, { code }) => $.combine(runUndo, ($) => $.evolve({ undoHeldKey: code })),
+    RepeatedUndoKey: ($) => $.model,
+    ReleasedUndoShortcut: ($) =>
+      $.evolve({
+        undoHeldKey: null,
+        undo: (undo) => (undo === null ? null : { ...undo, claimsShortcut: false }),
+      }),
     ExpiredUndo: ($, { token }) =>
       $.model.undo?.token === token ? $.evolve({ undo: null }) : $.model,
     ConfirmedDialog: ($) => $.combine(confirmDialog),
@@ -1037,18 +1054,24 @@ export const SidebarNoDeps = SidebarDef.make({
             }),
           );
     },
-    SucceededLoadOlderSettled: ($, { threads, remaining }) =>
-      $.evolve({
-        olderSettled: (older) => ({
-          threads: [...older.threads, ...threads],
-          remaining,
-          loading: false,
-          failed: false,
-        }),
-      }),
+    SucceededLoadOlderSettled: ($, page) => $.combine(loadedOlderSettled(page)),
     FoundProjectFavicons: ($, { favicons }) => $.evolve({ favicons }),
-    FailedLoadOlderSettled: ($) =>
-      $.evolve({ olderSettled: (older) => ({ ...older, loading: false, failed: true }) }),
+    FailedLoadOlderSettled: ($, { environmentId, generation }) =>
+      generation !== $.model.olderSettled.generation
+        ? $.model
+        : $.evolve({
+            olderSettled: (older) => ({
+              ...older,
+              environments: {
+                ...older.environments,
+                [environmentId]: {
+                  remaining: older.environments[environmentId]?.remaining ?? null,
+                  loading: false,
+                  failed: true,
+                },
+              },
+            }),
+          }),
   },
   subscriptions: ({ model, props, queries }) => {
     const keybindings = keybindingsOf(queries.config);
@@ -1066,6 +1089,7 @@ export const SidebarNoDeps = SidebarDef.make({
       ...props.projects.map((project) => `new:${projectKey(project.ref)}`),
     ];
     const issueLinks = linksToWatch(props.threads);
+    const undoShown = shownUndo(model.undo, props.threads);
     // Search results replace the list, so the reveal waits for the search to end, as in apps/web.
     const selectedRef = props.selectedThread;
     const revealThread =
@@ -1085,8 +1109,8 @@ export const SidebarNoDeps = SidebarDef.make({
         : (props.threads.find((thread) => sameThreadRef(thread.ref, intentRef)) ?? null);
     return [
       // Each new or grown notice gets its own token, so its five seconds start again, as in apps/web.
-      model.undo !== null &&
-        Subscription.make("undoExpiry", model.undo.token, (token) =>
+      undoShown !== null &&
+        Subscription.make("undoExpiry", undoShown.token, (token) =>
           Stream.fromEffect(
             Effect.as(Effect.sleep(UNDO_LIFETIME), SidebarMessage.ExpiredUndo({ token })),
           ),
@@ -1183,9 +1207,24 @@ export const SidebarNoDeps = SidebarDef.make({
         HtmlSubscription.onDocument(
           "keydown",
           (press) => {
-            if (press.composing || press.defaultPrevented || press.repeat) return undefined;
+            if (press.composing || press.defaultPrevented) return undefined;
+            // apps/web: a held undo key's repeats can't fall through to a field's own undo.
+            if (press.repeat) {
+              return press.code === model.undoHeldKey
+                ? SidebarMessage.RepeatedUndoKey()
+                : undefined;
+            }
             if (overlayOpen && model.selection.length === 0) return undefined;
             if (isKeybindingCaptureFocused()) return undefined;
+            // A notice's claimed undo runs before a focused field can undo its own text.
+            if (model.undo !== null && openFloatingLayer() === null) {
+              const claimed = model.undo.claimsShortcut && props.collapsed !== true;
+              const undo = resolveHandledCommand(press, THREAD_UNDO_COMMAND, {
+                keybindings,
+                context: { editableFocus: press.editable && !claimed },
+              });
+              if (undo !== null) return SidebarMessage.PressedUndoKey({ code: press.code });
+            }
             const command = resolveHandledCommand(press, THREAD_TRAVERSAL_COMMANDS, {
               keybindings,
             });
@@ -1220,6 +1259,20 @@ export const SidebarNoDeps = SidebarDef.make({
           },
           { preventDefault: true },
         ),
+      // The held undo key coming up ends its repeats.
+      model.undoHeldKey !== null &&
+        HtmlSubscription.onDocument(
+          "keyup",
+          (press) =>
+            press.code === model.undoHeldKey ? SidebarMessage.ReleasedUndoShortcut() : undefined,
+          { capture: true },
+        ),
+      // apps/web hands Mod+Z back to fields once text is edited. (It also lets go on any other
+      // key; a document listener that sends a message cancels the key, so typing is what counts.)
+      model.undo?.claimsShortcut === true &&
+        HtmlSubscription.onCustomEvent("input", () => SidebarMessage.ReleasedUndoShortcut(), {
+          capture: true,
+        }),
       model.jumpHints &&
         HtmlSubscription.onDocument("keyup", (press) =>
           press.key === "Meta" || press.key === "Control"
@@ -1262,6 +1315,7 @@ export const SidebarNoDeps = SidebarDef.make({
       (config) => config.environment.capabilities.issues === true,
     );
     const undoShortcut = shortcutLabelForCommand("thread.undo", { keybindings });
+    const shownUndoNotice = shownUndo(model.undo, h.props.threads);
     const stageLabel = resolveStageLabel(model.environment.serverVersion);
     const stage = resolveStageVariant(stageLabel, model.settings.identificationMode);
     const pill =
@@ -1430,26 +1484,26 @@ export const SidebarNoDeps = SidebarDef.make({
           ...derived.shownSettled.map((thread) =>
             SlimRow(h, rows, thread, "settled", jumpOf(thread.ref)),
           ),
-          h.reads.settledExpanded && (derived.hiddenSettledCount > 0 || model.olderSettled.failed)
+          h.reads.settledExpanded && (derived.hiddenSettledCount > 0 || derived.olderFailed)
             ? h.li
                 .key("settled-more")
                 .class("list-none")
                 .children(
                   ListRow(h, {
                     tone: "sidebar",
-                    disabled: model.olderSettled.loading,
+                    disabled: derived.olderLoading,
                     onPress: SidebarMessage.PressedShowMoreSettled(),
                     decorate: (press) =>
                       press
                         .ref(TreeButtonRef.at("settled:more"))
                         .attr("data-sidebar-row", "settled:more")
                         .on("keydown", treeKeyOf("settled:more"), { preventDefault: true }),
-                    icon: model.olderSettled.loading
+                    icon: derived.olderLoading
                       ? Spinner(h, { size: 14 })
                       : Icons.chevronDown(h, 14),
-                    title: model.olderSettled.loading
+                    title: derived.olderLoading
                       ? m(msg("Loading"))
-                      : model.olderSettled.failed
+                      : derived.olderFailed
                         ? m(msg("Could not load older threads. Retry"))
                         : m(
                             msg`${plural({ count: Math.min(derived.hiddenSettledCount, 25) }, { one: part`Show ${{ count: Math.min(derived.hiddenSettledCount, 25) }} more`, other: part`Show ${{ count: Math.min(derived.hiddenSettledCount, 25) }} more` })}`,
@@ -1741,6 +1795,16 @@ export const SidebarNoDeps = SidebarDef.make({
                     shift: false,
                   }),
               }),
+            SidebarProviderUpdatePill(h, {
+              key: "provider-update",
+              props: {
+                providers: Option.match(AsyncResult.value(h.queries.config), {
+                  onNone: () => [],
+                  onSome: (config) => config.providers,
+                }),
+              },
+            }),
+            SidebarUpdateArchitectureWarning(h, { key: "architecture-warning" }),
             // One tooltip group, so moving along the footer opens each tooltip at once.
             Tooltip.Provider(h, {
               key: "footer-tips",
@@ -1799,7 +1863,7 @@ export const SidebarNoDeps = SidebarDef.make({
                           }).children(LucideIcon(h, ChartNoAxesColumn, { size: 16 })),
                         }),
                       ],
-                  model.undo !== null ? UndoNotice(h, m, model.undo, undoShortcut) : null,
+                  shownUndoNotice !== null ? UndoNotice(h, m, shownUndoNotice, undoShortcut) : null,
                   // In a browser it shows only while connected machines or providers can update.
                   SidebarUpdatePill(h, {}),
                 ),

@@ -101,6 +101,8 @@ export const ThreadMessageMatch = Schema.Struct({
   snippet: Schema.String,
   /** Who wrote the matching message: the user, or the agent. */
   source: Schema.Literals(["user", "assistant"]),
+  /** The message the snippet is from; older servers omit it. */
+  messageId: Schema.optional(Schema.String),
 });
 export type ThreadMessageMatch = typeof ThreadMessageMatch.Type;
 
@@ -558,6 +560,7 @@ const make = Effect.gen(function* () {
           thread: { environmentId, threadId: match.threadId },
           snippet: match.snippet,
           source: match.source,
+          ...(match.messageId === undefined ? {} : { messageId: match.messageId }),
         })),
         threads,
       };

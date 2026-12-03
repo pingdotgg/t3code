@@ -1,5 +1,5 @@
 import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
-import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId, ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
 
 import { sameThreadRef } from "../../model.ts";
 import type { ThreadSearchResults } from "../../services/SidebarApi.ts";
@@ -39,6 +39,7 @@ export interface SidebarDerived {
     readonly thread: SidebarThread;
     readonly snippet: string;
     readonly source: "user" | "assistant" | undefined;
+    readonly messageId?: string | undefined;
   }>;
   /** Rows in on-screen order, for keyboard traversal, jumps and settle-and-advance. */
   readonly visibleThreads: ReadonlyArray<ScopedThreadRef>;
@@ -46,10 +47,50 @@ export interface SidebarDerived {
   readonly hiddenSettledCount: number;
   /** Settled threads in the shell plus the older ones it left out, as the shelf header counts them. */
   readonly settledCount: number;
+  /** An environment's older settled page is loading, or its last read failed. */
+  readonly olderLoading: boolean;
+  readonly olderFailed: boolean;
+  /** The environments whose next page the shelf needs to fill what it shows. */
+  readonly olderToLoad: ReadonlyArray<OlderSettledRead>;
   readonly scopedProjects: ReadonlyArray<SidebarProject>;
   /** Every project in the `sidebarProjectSortOrder` order, as apps/web orders its project lists. */
   readonly orderedProjects: ReadonlyArray<SidebarProject>;
 }
+
+/** The next older settled page of one environment: below `settledAt` (and `threadId` on a tie). */
+export interface OlderSettledRead {
+  readonly environmentId: EnvironmentId;
+  readonly settledAt: string;
+  readonly threadId?: ScopedThreadRef["threadId"];
+}
+
+type Cursor = Omit<OlderSettledRead, "environmentId">;
+
+/** client-runtime's settledShelfFrontier order: later first; on a tie an id over none, smaller first. */
+const above = (left: Cursor, right: Cursor) =>
+  left.settledAt > right.settledAt ||
+  (left.settledAt === right.settledAt &&
+    left.threadId !== undefined &&
+    (right.threadId === undefined || left.threadId < right.threadId));
+
+/** client-runtime's isListedSettledThread: a row at or above the shelf's frontier. */
+const listedAt = (thread: SidebarThread, frontier: Cursor | null) =>
+  frontier === null ||
+  thread.settledAt == null ||
+  !(
+    thread.settledAt < frontier.settledAt ||
+    (frontier.threadId !== undefined &&
+      thread.settledAt === frontier.settledAt &&
+      thread.ref.threadId > frontier.threadId)
+  );
+
+/** The environments the Settled shelf pages: all, or those holding a project in the filter. */
+export const olderSettledScopes = (props: SidebarProps, model: SidebarModel) =>
+  (props.olderSettledCuts ?? []).filter(
+    ({ environmentId }) =>
+      model.projectScope.length === 0 ||
+      model.projectScope.some((ref) => ref.environmentId === environmentId),
+  );
 
 /**
  * `messageSearch` is the server's answer for the search as typed now, or `null` while there is
@@ -110,7 +151,52 @@ export function deriveSidebar(
   // apps/web docks the open thread under its shelf's header while the shelf is closed.
   const shelfRows = (rows: ReadonlyArray<SidebarThread>, expanded: boolean) =>
     expanded ? rows : rows.filter(isSelected);
-  const firstSettled = partition.settled.slice(0, model.settledVisibleCount);
+  const scoped = model.projectScope.length > 0;
+  // apps/web's older settled shelf: each environment's shell cuts settled threads at its own
+  // time and pages below it. Rows list down to the highest of those frontiers, so a row older
+  // than another environment's unread pages waits for them and the order holds.
+  const older = olderSettledScopes(props, model).map(({ environmentId, cut }) => {
+    const state = model.olderSettled.environments[environmentId];
+    const loaded = model.olderSettled.threads.filter(
+      (thread) => thread.ref.environmentId === environmentId,
+    );
+    const last = loaded.at(-1);
+    const frontier: Cursor | null =
+      state?.remaining === 0
+        ? null
+        : last === undefined
+          ? { settledAt: cut.before }
+          : { settledAt: last.settledAt ?? cut.before, threadId: last.ref.threadId };
+    const count =
+      !scoped || cut.byProject === undefined
+        ? cut.count
+        : model.projectScope.reduce(
+            (sum, ref) =>
+              ref.environmentId === environmentId
+                ? sum + (cut.byProject?.[projectKey(ref)] ?? 0)
+                : sum,
+            0,
+          );
+    const loadedInScope = scoped
+      ? loaded.filter((thread) => inProjectScope(model.projectScope, thread.groupProject)).length
+      : loaded.length;
+    return {
+      environmentId,
+      frontier,
+      loading: state?.loading === true,
+      failed: state?.failed === true,
+      unloaded: state?.remaining ?? Math.max(0, count - loadedInScope),
+    };
+  });
+  const frontier = older.reduce<Cursor | null>(
+    (highest, env) =>
+      env.frontier === null || env.failed || (highest !== null && !above(env.frontier, highest))
+        ? highest
+        : env.frontier,
+    null,
+  );
+  const listedSettledAll = partition.settled.filter((thread) => listedAt(thread, frontier));
+  const firstSettled = listedSettledAll.slice(0, model.settledVisibleCount);
   const openSettled = partition.settled.find(isSelected);
   const listedSettled =
     openSettled === undefined || firstSettled.includes(openSettled)
@@ -151,7 +237,9 @@ export function deriveSidebar(
         const thread = threadByKey.get(key);
         if (!thread || listed.has(key)) return [];
         listed.add(key);
-        return [{ thread, snippet: match.snippet, source: match.source }];
+        return [
+          { thread, snippet: match.snippet, source: match.source, messageId: match.messageId },
+        ];
       })
     : [];
   const refOf = (thread: SidebarThread) => thread.ref;
@@ -168,20 +256,21 @@ export function deriveSidebar(
         ...shownSnoozed.map(refOf),
         ...shownSettled.map(refOf),
       ];
-  const scoped = model.projectScope.length > 0;
-  const olderCount =
-    !scoped || props.olderSettled?.byProject === undefined
-      ? (props.olderSettled?.count ?? 0)
-      : model.projectScope.reduce(
-          (sum, ref) => sum + (props.olderSettled?.byProject?.[projectKey(ref)] ?? 0),
-          0,
+  const olderHidden = older.reduce((sum, env) => sum + env.unloaded, 0);
+  // apps/web's wantedOlderSettledPages: while the shelf lists fewer rows than it shows, the
+  // environments at the shelf's frontier read their next page.
+  const olderToLoad =
+    frontier === null || listedSettledAll.length >= model.settledVisibleCount
+      ? []
+      : older.flatMap((env) =>
+          env.frontier === null ||
+          env.loading ||
+          env.failed ||
+          env.frontier.settledAt !== frontier.settledAt ||
+          env.frontier.threadId !== frontier.threadId
+            ? []
+            : [{ environmentId: env.environmentId, ...env.frontier }],
         );
-  const loadedOlder = !scoped
-    ? model.olderSettled.threads.length
-    : model.olderSettled.threads.filter((thread) =>
-        inProjectScope(model.projectScope, thread.groupProject),
-      ).length;
-  const olderHidden = model.olderSettled.remaining ?? Math.max(0, olderCount - loadedOlder);
   return {
     now,
     projectByKey,
@@ -198,6 +287,9 @@ export function deriveSidebar(
     shownSnoozed,
     hiddenSettledCount: Math.max(0, partition.settled.length - firstSettled.length) + olderHidden,
     settledCount: partition.settled.length + olderHidden,
+    olderLoading: older.some((env) => env.loading),
+    olderFailed: older.some((env) => env.failed),
+    olderToLoad,
     orderedProjects,
     scopedProjects: props.projects.filter(
       (project) => scoped && includesProject(model.projectScope, project.ref),

@@ -4,10 +4,21 @@ import { AsyncResult } from "effect/reactivity";
 import { pickSnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { activeThreadSortKey, planPinnedReorder } from "@t3tools/client-runtime/state/thread-sort";
 import { planThreadUndo } from "@t3tools/client-runtime/state/thread-undo";
+import {
+  findSearchTokenRanges,
+  messagePhrase,
+  messageSearchTokens,
+} from "@t3tools/shared/paletteSearch";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import { ProjectId, type ScopedProjectRef, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  type ScopedProjectRef,
+  ScopedThreadRef,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -149,37 +160,48 @@ export class LoadOlderSettled extends Command.Service<LoadOlderSettled>()(
   "sidebar/LoadOlderSettled",
   {
     args: {
+      environmentId: EnvironmentId,
+      generation: Schema.Number,
       settledAt: Schema.String,
       threadId: Schema.optional(ThreadId),
       projectIds: Schema.Array(ProjectId),
     },
     success: SidebarMessage,
-    mode: "switch",
+    // Environments page side by side; the model reads one page per environment at a time.
+    mode: "concurrent",
   },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
-      const api = yield* SidebarApi.SidebarApi;
-      return ({ settledAt, threadId, projectIds }) =>
-        api
-          .loadOlderSettled({
+      const context = yield* Effect.context<
+        EnvironmentServices.EnvironmentServiceSet | EnvironmentServices.EnvironmentServices
+      >();
+      return ({ environmentId, generation, settledAt, threadId, projectIds }) =>
+        Effect.flatMap(SidebarApi.SidebarApi, (api) =>
+          api.loadOlderSettled({
             before: { settledAt, threadId },
             projectIds,
             limit: SETTLED_PAGE_LIMIT,
-          })
-          .pipe(
-            Effect.match({
-              onSuccess: (page) =>
-                SidebarMessage.SucceededLoadOlderSettled({
-                  threads: page.threads.map(sidebarThreadOf),
-                  remaining: page.remaining,
-                }),
-              onFailure: (error) =>
-                SidebarMessage.FailedLoadOlderSettled({
-                  message: SidebarApi.sidebarErrorText(error),
-                }),
-            }),
-          );
+          }),
+        ).pipe(
+          Effect.provide(EnvironmentServices.environmentLayer(environmentId)),
+          Effect.provideContext(context),
+          Effect.match({
+            onSuccess: (page) =>
+              SidebarMessage.SucceededLoadOlderSettled({
+                environmentId,
+                generation,
+                threads: page.threads.map(sidebarThreadOf),
+                remaining: page.remaining,
+              }),
+            onFailure: (error) =>
+              SidebarMessage.FailedLoadOlderSettled({
+                environmentId,
+                generation,
+                message: SidebarApi.sidebarErrorText(error),
+              }),
+          }),
+        );
     }),
   );
 }
@@ -319,7 +341,7 @@ export const scopedTo = (scope: ReadonlyArray<ScopedProjectRef>) =>
     return $.evolve({
       projectScope: scope,
       settledVisibleCount: SETTLED_INITIAL_COUNT,
-      olderSettled: EMPTY_OLDER_SETTLED,
+      olderSettled: { ...EMPTY_OLDER_SETTLED, generation: $.model.olderSettled.generation + 1 },
     }).run(StoredProjectScope.save(scope));
   });
 
@@ -362,9 +384,37 @@ function noticeWith(
   return {
     token: (current?.token ?? 0) + 1,
     action: summary,
+    claimsShortcut: true,
     count: (merged ? current.count : 0) + entries.length,
     entries: merged ? [...current.entries, ...entries] : entries,
   };
+}
+
+/**
+ * The part of the notice whose action went through. apps/web shows a thread's undo once its
+ * action succeeded; here that is once the shell shows the thread settled, snoozed, unpinned or
+ * gone to the archive. A failed action never shows, and its timer never starts.
+ */
+export function shownUndo(
+  undo: SidebarModel["undo"],
+  threads: ReadonlyArray<SidebarThread>,
+): UndoNotice | null {
+  if (undo === null) return null;
+  const done = (ref: ScopedThreadRef) => {
+    const thread = threads.find((candidate) => sameThreadRef(candidate.ref, ref));
+    switch (undo.action) {
+      case "Settled":
+        return thread?.settled === true;
+      case "Snoozed":
+        return thread?.snoozedUntil != null;
+      case "Unpinned":
+        return thread !== undefined && thread.pinned !== true;
+      case "Archived":
+        return thread === undefined;
+    }
+  };
+  const entries = undo.entries.filter((entry) => done(entry.thread));
+  return entries.length === 0 ? null : { ...undo, count: entries.length, entries };
 }
 
 function undoOf(
@@ -506,7 +556,7 @@ const deleteThreads = (refs: ReadonlyArray<ScopedThreadRef>) =>
   });
 
 export const runUndo = SidebarDef.update(($) => {
-  const undo = $.model.undo;
+  const undo = shownUndo($.model.undo, $.props.threads);
   if (undo === null) return $.model;
   const events: SidebarEvents[] = [];
   const operations: SidebarOperation[] = [];
@@ -588,6 +638,50 @@ export const commitRename = SidebarDef.update(($) => {
   );
 });
 
+/**
+ * apps/web's findForMessageMatch: the text find looks for in a message search match, as the
+ * snippet writes it, starting at the matching message.
+ */
+export function findForMessageMatch(
+  match: { readonly snippet: string; readonly messageId?: string | undefined },
+  query: string,
+): { readonly query: string; readonly entryId?: string } {
+  const start = match.messageId === undefined ? {} : { entryId: match.messageId };
+  if (messageSearchTokens(query).exact) {
+    const range = findSearchTokenRanges(match.snippet, query)[0];
+    if (range) return { query: match.snippet.slice(range.start, range.end), ...start };
+  }
+  // Apostrophes are straight in the query; straightening keeps offsets.
+  const together = messagePhrase(query)?.exec(match.snippet.replace(/[\u2018\u2019]/g, "'"));
+  if (together) {
+    return {
+      query: match.snippet.slice(together.index, together.index + together[0].length),
+      ...start,
+    };
+  }
+  const word =
+    messageSearchTokens(query).long.reduce(
+      (longest, token) => (token.length > longest.length ? token : longest),
+      "",
+    ) || query;
+  const ranges = findSearchTokenRanges(match.snippet, word);
+  // A whole word first, as search ranked it: "Café", not "Cafe" in "Cafeteria".
+  const shown =
+    ranges.find((range) => !/[\p{L}\p{N}]/u.test(match.snippet[range.end] ?? "")) ?? ranges[0];
+  return { query: shown ? match.snippet.slice(shown.start, shown.end) : word, ...start };
+}
+
+/** Opens `thread`; a row listed for a message match opens find on it, as the palette does. */
+export const selectedThreadEvent = (ctx: Ctx, thread: ScopedThreadRef) => {
+  const match = ctx.derived.searching
+    ? ctx.derived.messageResults.find((result) => sameThreadRef(result.thread.ref, thread))
+    : undefined;
+  return SidebarEvents.SelectedThread({
+    thread,
+    ...(match === undefined ? {} : { find: findForMessageMatch(match, ctx.model.search.trim()) }),
+  });
+};
+
 export const clickedThread = (input: {
   readonly thread: ScopedThreadRef;
   readonly meta: boolean;
@@ -617,7 +711,7 @@ export const clickedThread = (input: {
     const renaming = $.model.renaming;
     if (renaming?.target === "thread" && sameThreadRef(renaming.thread, thread)) return $.model;
     return $.evolve({ selection: [], selectionAnchor: thread, menu: null }).emit(
-      SidebarEvents.SelectedThread({ thread }),
+      selectedThreadEvent(ctxFor($), thread),
     );
   });
 
@@ -1014,23 +1108,78 @@ export const pickedSnoozePreset = (thread: ScopedThreadRef, presetId: string) =>
       : $.combine(snoozeThreadsUntil([thread], until), ($) => $.evolve({ snoozeMenuThread: null }));
   });
 
-/** The next page of older settled threads, below the oldest one loaded. */
-const loadOlderSettled = SidebarDef.update(($) => {
+/**
+ * apps/web's older settled shelf growth: the environments at the shelf's frontier read their
+ * next page, below the oldest row each has loaded, while the shelf lists fewer than it shows.
+ */
+export const loadOlderSettled = SidebarDef.update(($) => {
+  const reads = ctxFor($).derived.olderToLoad;
+  if (reads.length === 0) return $.model;
   const older = $.model.olderSettled;
-  const cut = $.props.olderSettled;
-  if (older.loading || cut == null || older.remaining === 0) return $.model;
-  const last = older.threads.at(-1);
-  const before = last
-    ? { settledAt: last.settledAt ?? cut.before, thread: last.ref }
-    : { settledAt: cut.before };
-  return $.evolve({ olderSettled: { ...older, loading: true, failed: false } }).run(
-    // Older settled threads load from the primary, whose server takes bare ids.
-    LoadOlderSettled.make({
-      settledAt: before.settledAt,
-      ...(before.thread ? { threadId: before.thread.threadId } : {}),
-      projectIds: $.model.projectScope.map((ref) => ref.projectId),
-    }),
+  return $.evolve({
+    olderSettled: {
+      ...older,
+      environments: {
+        ...older.environments,
+        ...Object.fromEntries(
+          reads.map((read) => [
+            read.environmentId,
+            {
+              remaining: older.environments[read.environmentId]?.remaining ?? null,
+              loading: true,
+              failed: false,
+            },
+          ]),
+        ),
+      },
+    },
+  }).run(
+    ...reads.map((read) =>
+      LoadOlderSettled.make({
+        ...read,
+        generation: older.generation,
+        // Each server takes its own projects' bare ids.
+        projectIds: $.model.projectScope.flatMap((ref) =>
+          ref.environmentId === read.environmentId ? [ref.projectId] : [],
+        ),
+      }),
+    ),
   );
+});
+
+/** A page an environment read, unless the filter started the tail over since. */
+export const loadedOlderSettled = (input: {
+  readonly environmentId: EnvironmentId;
+  readonly generation: number;
+  readonly threads: ReadonlyArray<SidebarThread>;
+  readonly remaining: number;
+}) =>
+  SidebarDef.update(($) => {
+    const older = $.model.olderSettled;
+    if (input.generation !== older.generation) return $.model;
+    const add = SidebarDef.update(($) =>
+      $.evolve({
+        olderSettled: {
+          ...older,
+          threads: [...older.threads, ...input.threads],
+          environments: {
+            ...older.environments,
+            [input.environmentId]: { remaining: input.remaining, loading: false, failed: false },
+          },
+        },
+      }),
+    );
+    return $.combine(add, loadOlderSettled);
+  });
+
+/** Retry: every environment whose read failed reads that page again. */
+export const retryOlderSettled = SidebarDef.update(($) => {
+  const older = $.model.olderSettled;
+  const environments = Object.fromEntries(
+    Object.entries(older.environments).map(([id, env]) => [id, { ...env, failed: false }]),
+  );
+  const clear = SidebarDef.update(($) => $.evolve({ olderSettled: { ...older, environments } }));
+  return $.combine(clear, loadOlderSettled);
 });
 
 /** The shared custom snooze dialog's pick, for the threads it was opened for. */
@@ -1068,7 +1217,7 @@ export const pressedSearchKey = (key: string) =>
           : $.evolve({ searchHighlight: ($.model.searchHighlight - 1 + count) % count });
       case "Enter": {
         const target = visible[Math.min($.model.searchHighlight, count - 1)];
-        return target ? $.emit(SidebarEvents.SelectedThread({ thread: target })) : $.model;
+        return target ? $.emit(selectedThreadEvent(ctxFor($), target)) : $.model;
       }
       case "Escape":
         return $.evolve({ search: "", searchHighlight: 0 });
@@ -1364,10 +1513,8 @@ export const showMoreSettled = SidebarDef.update(($) => {
   const grow = SidebarDef.update(($) =>
     $.evolve({ settledVisibleCount: (count) => count + SETTLED_PAGE_COUNT }),
   );
-  const shownAfter = $.model.settledVisibleCount + SETTLED_PAGE_COUNT;
-  return shownAfter <= ctxFor($).derived.partition.settled.length
-    ? $.combine(grow)
-    : $.combine(grow, loadOlderSettled);
+  // Older pages load only while the grown shelf lists fewer rows than it shows.
+  return $.combine(grow, loadOlderSettled);
 });
 
 export const resizeByKey = (key: string) =>

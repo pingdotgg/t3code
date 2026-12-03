@@ -1,5 +1,5 @@
 import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
-import { ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { Component } from "effect/ui";
 import { HtmlCommand } from "effect/ui/html";
 import { Story } from "effect/ui/testing";
@@ -22,7 +22,7 @@ import {
 } from "./sidebar/sidebarStored.ts";
 import { sidebarProjectOf, sidebarThreadOf } from "./sidebar/sidebarLogic.ts";
 import { shelfKeyOf, ThreadRowRef, TreeButtonRef } from "./sidebar/sidebarTree.ts";
-import { ctxOf, RunSidebarOperations } from "./sidebar/sidebarUpdate.ts";
+import { ctxOf, LoadOlderSettled, RunSidebarOperations } from "./sidebar/sidebarUpdate.ts";
 import type { SidebarProps } from "./sidebar/sidebarSchema.ts";
 
 const NOW = "2026-11-26T04:00:00.000Z";
@@ -76,6 +76,16 @@ const props: SidebarProps = {
   confirmThreadDelete: true,
 };
 
+const settled = (
+  current: SidebarProps["threads"],
+  done: ReadonlyArray<SidebarProps["threads"][number]>,
+): SidebarProps["threads"] =>
+  current.map((row) =>
+    done.some((thread) => threadKey(thread.ref) === threadKey(row.ref))
+      ? { ...row, settled: true }
+      : row,
+  );
+
 const story = () =>
   Story.start(SidebarNoDeps, props)
     .shared(I18n, { locale: "en" })
@@ -99,6 +109,11 @@ describe("Sidebar", () => {
   it("settles the open thread, opens the next one and undoes it", () => {
     const s = story().send(SidebarMessage.PressedSettleThread({ thread: first!.ref }));
     s.emitted(SidebarEvents.RequestedSettleThread({ thread: first!.ref, nextThread: second!.ref }));
+    // As apps/web, the notice waits for the settle to go through: nothing to undo yet.
+    assert.notInclude(s.subscriptions.join(), "undoExpiry");
+    s.send(SidebarMessage.PressedUndo());
+    assert.strictEqual(s.current.pending.length, 0);
+    s.props((current) => ({ ...current, threads: settled(current.threads, [first!]) }));
     assert.strictEqual(s.model.undo?.action, "Settled");
     // A thread that was never un-settled goes back without a restored time.
     s.send(SidebarMessage.PressedUndo()).expectExact(RunSidebarOperations);
@@ -118,7 +133,8 @@ describe("Sidebar", () => {
       .send(SidebarMessage.PressedSettleThread({ thread: first!.ref }))
       .emitted(SidebarEvents.RequestedSettleThread({ thread: first!.ref, nextThread: second!.ref }))
       .send(SidebarMessage.PressedSettleThread({ thread: second!.ref }))
-      .emitted(SidebarEvents.RequestedSettleThread({ thread: second!.ref, nextThread: undefined }));
+      .emitted(SidebarEvents.RequestedSettleThread({ thread: second!.ref, nextThread: undefined }))
+      .props((current) => ({ ...current, threads: settled(current.threads, [first!, second!]) }));
     const latest = s.model.undo;
     assert.strictEqual(latest?.count, 2);
     // A grown notice restarts its timer: the expiry follows the latest token.
@@ -143,7 +159,8 @@ describe("Sidebar", () => {
   it("archives with an undo that unarchives", () => {
     const s = story()
       .send(SidebarMessage.PressedArchiveThread({ thread: first!.ref }))
-      .emitted(SidebarEvents.RequestedArchiveThread({ thread: first!.ref }));
+      .emitted(SidebarEvents.RequestedArchiveThread({ thread: first!.ref }))
+      .props((current) => ({ ...current, threads: [second!] }));
     assert.strictEqual(s.model.undo?.action, "Archived");
     s.send(SidebarMessage.PressedUndo()).emitted(
       SidebarEvents.RequestedUnarchiveThread({ thread: first!.ref }),
@@ -323,6 +340,109 @@ describe("Sidebar", () => {
     assert.deepStrictEqual(s.model.drafts, []);
     assert.isNull(s.model.menu);
     s.resolve(RunSidebarOperations, Component.noop);
+  });
+
+  it("a row listed for a message match opens find on it, as apps/web", () => {
+    const results = {
+      matches: [
+        {
+          thread: first!.ref,
+          snippet: "Then the Sidebars move",
+          source: "user" as const,
+          messageId: "msg-7",
+        },
+      ],
+      threads: [],
+    };
+    story()
+      .send(SidebarMessage.UpdatedSearch({ value: "sidebars" }))
+      .loaded("messageSearch", results)
+      .send(
+        SidebarMessage.ClickedThread({
+          thread: first!.ref,
+          meta: false,
+          ctrl: false,
+          shift: false,
+        }),
+      )
+      .emitted(
+        SidebarEvents.SelectedThread({
+          thread: first!.ref,
+          find: { query: "Sidebars", entryId: "msg-7" },
+        }),
+      );
+  });
+
+  it("pages older settled threads from every environment, in settled order, as apps/web", () => {
+    const remote = EnvironmentId.make("remote");
+    const settledRow = (id: string, environmentId: EnvironmentId, settledAt: string) =>
+      sidebarThreadOf({
+        ...thread(id, id, settledAt),
+        environmentId,
+        settled: true,
+        settledAt,
+      });
+    // The primary's shell holds settled rows down to the 20th, the remote's only to the 25th.
+    const primaryRow = settledRow("thread-old", memoryEnvironmentId, "2026-11-22T00:00:00.000Z");
+    const s = story().props((current) => ({
+      ...current,
+      threads: [...current.threads, primaryRow],
+      olderSettledCuts: [
+        {
+          environmentId: memoryEnvironmentId,
+          cut: { before: "2026-11-20T00:00:00.000Z", count: 3 },
+        },
+        { environmentId: remote, cut: { before: "2026-11-25T00:00:00.000Z", count: 1 } },
+      ],
+    }));
+    const derived = () =>
+      ctxOf(s.current.props, s.model, {
+        reads: { ...SHELVES, settledExpanded: true, i18n: { locale: "en" }, now: NOW },
+        queries: s.queries,
+      }).derived;
+    // The 22nd waits under the remote's unread page, which may hold the 23rd.
+    assert.notInclude(
+      derived().visibleThreads.map((ref) => ref.threadId),
+      primaryRow.ref.threadId,
+    );
+    assert.strictEqual(derived().settledCount, 5);
+
+    s.send(SidebarMessage.PressedShowMoreSettled()).expectExact(LoadOlderSettled);
+    assert.deepInclude(s.current.pending[0]?.command.args, {
+      environmentId: remote,
+      settledAt: "2026-11-25T00:00:00.000Z",
+    });
+    const remoteRow = settledRow("thread-remote", remote, "2026-11-23T00:00:00.000Z");
+    // The remote has nothing older: the primary reads below its own cut next.
+    s.resolve(
+      LoadOlderSettled,
+      SidebarMessage.SucceededLoadOlderSettled({
+        environmentId: remote,
+        generation: 0,
+        threads: [remoteRow],
+        remaining: 0,
+      }),
+    ).expectExact(LoadOlderSettled);
+    assert.deepInclude(s.current.pending[0]?.command.args, {
+      environmentId: memoryEnvironmentId,
+      settledAt: "2026-11-20T00:00:00.000Z",
+    });
+    assert.deepStrictEqual(
+      derived()
+        .visibleThreads.map((ref) => ref.threadId)
+        .slice(-2),
+      [remoteRow.ref.threadId, primaryRow.ref.threadId],
+    );
+    s.resolve(
+      LoadOlderSettled,
+      SidebarMessage.SucceededLoadOlderSettled({
+        environmentId: memoryEnvironmentId,
+        generation: 0,
+        threads: [],
+        remaining: 0,
+      }),
+    );
+    assert.strictEqual(s.current.pending.length, 0);
   });
 
   it("searches messages from two letters on, and keeps a failed search's error", () => {

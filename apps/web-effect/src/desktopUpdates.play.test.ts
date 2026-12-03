@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { DesktopUpdateSettingsRows } from "./components/desktop/updates/DesktopUpdateSettingsRows.ts";
+import { SidebarUpdateArchitectureWarning } from "./components/desktop/updates/SidebarUpdateArchitectureWarning.ts";
 import * as DesktopHostFixtures from "./services/DesktopHost.test-fixtures.ts";
 import { I18n } from "./i18n/I18n.ts";
 import * as DesktopHost from "./services/DesktopHost.ts";
@@ -99,3 +100,39 @@ it.effect("Settings → About checks, then downloads, then offers to install the
     ),
   );
 });
+
+const WarningHarness = Html.component({
+  name: "ArchitectureWarningHarness",
+  model: Schema.Null,
+  message: Schema.Never,
+}).make({
+  init: () => null,
+  update: {},
+  view: (h) => I18n(h, { props: {}, view: () => SidebarUpdateArchitectureWarning(h, {}) }),
+});
+
+it.effect("the sidebar warns while the Intel build runs on Apple Silicon, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(WarningHarness, {});
+    yield* play.expect(Locator.text("Intel build on Apple Silicon")).toExist();
+    yield* play
+      .expect(
+        Locator.text(
+          "This Mac has Apple Silicon, but T3 Code is still running the Intel build under Rosetta. The next app update will replace it with the native Apple Silicon build.",
+        ),
+      )
+      .toExist();
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        {},
+        DesktopHost.layerFor(
+          DesktopHostFixtures.fakeDesktopBridge({
+            getUpdateState: async () => ({ ...idle, appArch: "x64" }),
+            onUpdateState: () => () => undefined,
+          }),
+        ),
+      ),
+    ),
+  ),
+);
