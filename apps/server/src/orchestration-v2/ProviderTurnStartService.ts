@@ -1,6 +1,7 @@
 import { WORKSPACE_MISSING_ERROR_CODE } from "@t3tools/contracts";
 import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { withCardGradeNote } from "@t3tools/shared/quizCard";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { T3_LEARN_PRODUCT_NAME } from "@t3tools/shared/t3LearnIdentity";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
@@ -1418,7 +1419,7 @@ export const layer: Layer.Layer<
       const messageText = withMessageSenderNote(
         providerMessage,
         projectComposerContextForProvider({
-          text: providerMessage.text,
+          text: withCardGradeNote(providerMessage.text),
           records: providerMessage.context?.records ?? [],
         }),
       );

@@ -2,6 +2,9 @@ import { describe, expect, it } from "vite-plus/test";
 import * as DateTime from "effect/DateTime";
 import {
   answeredCardAnswers,
+  cardAnswerDisplayText,
+  cardAnswerGraded,
+  withCardGradeNote,
   lessonCardAnswers,
   openLessonCardItemId,
   statesAnswer,
@@ -298,6 +301,82 @@ describe("quiz cards", () => {
       }),
     ).toBeUndefined();
   });
+  it.each([
+    ['Quiz answer: "High", right.', 'Quiz answer: "High".'],
+    ['Quiz answer: "Low", wrong.', 'Quiz answer: "Low".'],
+    [
+      'Quiz answer: "High", right. Confidence: 70%. Options as shown: 1. "Low"; 2. "High". My thinking: it rises',
+      'Quiz answer: "High". Confidence: 70%. My thinking: it rises',
+    ],
+    [
+      'Quiz answer: I don\'t know. Options as shown: 1. "Low". My thinking: unsure',
+      "Quiz answer: I don't know. My thinking: unsure",
+    ],
+    [
+      'Number answer: "9.8 m/s²", right. My thinking: gravity',
+      'Number answer: "9.8 m/s²". My thinking: gravity',
+    ],
+    [
+      'Blanks answer: 1. "m", right; 2. "x", wrong. My thinking: units',
+      'Blanks answer: 1. "m"; 2. "x". My thinking: units',
+    ],
+    [
+      'Blanks answer: 1. "m", right. My thinking: 1. "x", wrong.',
+      'Blanks answer: 1. "m". My thinking: 1. "x", wrong.',
+    ],
+    [
+      "A normal message, right. My thinking: unchanged",
+      "A normal message, right. My thinking: unchanged",
+    ],
+  ])("shows a card answer without its grade: %s", (text, expected) => {
+    expect(cardAnswerDisplayText(cardAnswerMessage(text, "c-1"))).toBe(expected);
+  });
+
+  it("leaves a typed look-alike of a card answer as written", () => {
+    expect(cardAnswerDisplayText('Number answer: "5", wrong. Why?')).toBe(
+      'Number answer: "5", wrong. Why?',
+    );
+    expect(withCardGradeNote('Number answer: "5", wrong. Why?')).toBe(
+      'Number answer: "5", wrong. Why?',
+    );
+  });
+
+  it.each([
+    [
+      'Number answer: "6 V", wrong. My thinking: bigger share',
+      `Number answer: "6 V", wrong. The card already shows the learner this grade; don't restate it. My thinking: bigger share`,
+    ],
+    [
+      'Quiz answer: "Turn right.", right. Confidence: 80%.',
+      `Quiz answer: "Turn right.", right. The card already shows the learner this grade; don't restate it. Confidence: 80%.`,
+    ],
+    [
+      'Blanks answer: 1. "Ohm", right; 2. "volt", wrong.',
+      `Blanks answer: 1. "Ohm", right; 2. "volt", wrong. The card already shows the learner this grade; don't restate it.`,
+    ],
+    [
+      'Quiz answer: I don\'t know. Options as shown: 1. "A".',
+      'Quiz answer: I don\'t know. Options as shown: 1. "A".',
+    ],
+    ["Why is it right?", "Why is it right?"],
+  ])("notes a card-graded answer for the tutor: %s", (text, expected) => {
+    expect(withCardGradeNote(cardAnswerMessage(text, "c-1"))).toBe(
+      cardAnswerMessage(expected, "c-1"),
+    );
+  });
+
+  it.each([
+    ['Quiz answer: "A", wrong.', true],
+    ['Number answer: "2 V", right.', true],
+    ['Blanks answer: 1. "m", right; 2. "x", wrong.', true],
+    ['Quiz answer: I don\'t know. Options as shown: 1. "A".', false],
+    ["I don't know.", false],
+    ["Skipped.", false],
+    ["Why is it right?", false],
+  ])("knows when the card shows the grade: %s", (text, graded) => {
+    expect(cardAnswerGraded(text)).toBe(graded);
+  });
+
   it("requires a visible verdict after an answered card", () => {
     expect(
       cardReplyProblem({
@@ -323,6 +402,24 @@ describe("quiz cards", () => {
         reply: "Short.",
         shownBefore: 0,
         answeredCard: true,
+        visibleSinceAnswer: true,
+      }),
+    ).toMatch(/already gave your verdict on their answer, don't repeat it/u);
+    expect(
+      cardReplyProblem({
+        reply: "Short.",
+        purpose: "opening-check",
+        shownBefore: 0,
+        answeredCard: true,
+        cardGraded: true,
+      }),
+    ).toMatch(/already shows right or wrong.*explain why.*without repeating/iu);
+    expect(
+      cardReplyProblem({
+        reply: "Short.",
+        shownBefore: 0,
+        answeredCard: true,
+        cardGraded: true,
         visibleSinceAnswer: true,
       }),
     ).toMatch(/already gave your verdict on their answer, don't repeat it/u);

@@ -15,7 +15,7 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import { imageMimeType } from "@t3tools/shared/image";
-import { withoutCardAnswerTag, withoutShownOptions } from "@t3tools/shared/quizCard";
+import { cardAnswerDisplayText } from "@t3tools/shared/quizCard";
 import { videoMimeType } from "@t3tools/shared/video";
 import { msg } from "gt-i18n";
 
@@ -108,9 +108,7 @@ export function resolveUserMessagePresentation(message: {
   }
   return {
     // The agent needs words to start a turn; people sent only the attachments.
-    text: isAttachmentOnlyBootstrapPrompt(message.text)
-      ? ""
-      : withoutShownOptions(withoutCardAnswerTag(message.text)),
+    text: isAttachmentOnlyBootstrapPrompt(message.text) ? "" : cardAnswerDisplayText(message.text),
     attribution:
       message.createdBy !== "agent"
         ? null
