@@ -1512,8 +1512,8 @@ describe("pullCurrentBranch", () => {
           const handle = yield* delegate.spawn(command);
           const isPull =
             ChildProcess.isStandardCommand(command) &&
-            command.args[0] === "merge" &&
-            command.args.includes("--ff-only");
+            command.args[0] === "read-tree" &&
+            command.args.includes("-u");
           if (isPull) onPull?.(command.args.map(String));
           return isPull
             ? ChildProcessSpawner.makeHandle({
@@ -1939,6 +1939,60 @@ describe("pullCurrentBranch", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  // `git switch` writes HEAD after it releases the index lock, so HEAD can move under Pull's lock.
+  it.effect("leaves a branch alone when HEAD moves to it after the locked check", () =>
+    Effect.gen(function* () {
+      const { cwd, updater, initialBranch, remoteHead } = yield* cloneBehindRemote;
+      const originalHead = yield* git(cwd, ["rev-parse", "HEAD"]);
+      yield* git(cwd, ["switch", "--quiet", "-c", "feature"]);
+      yield* git(cwd, ["push", "--quiet", "-u", "origin", "feature"]);
+      yield* git(cwd, ["switch", "--quiet", initialBranch]);
+      yield* git(updater, ["fetch", "--quiet", "origin"]);
+      yield* git(updater, ["switch", "--quiet", "-c", "feature", "origin/feature"]);
+      yield* writeTextFile(updater, "feature.txt", "upstream feature\n");
+      yield* git(updater, ["add", "feature.txt"]);
+      yield* git(updater, ["commit", "--quiet", "-m", "feature commit"]);
+      yield* git(updater, ["push", "--quiet", "origin", "feature"]);
+      yield* git(cwd, ["fetch", "--quiet", "origin"]);
+
+      const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+      let moved = false;
+      const driver = yield* makeGitVcsDriverCore().pipe(
+        Effect.provideService(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make((command) =>
+            Effect.gen(function* () {
+              const handle = yield* delegate.spawn(command);
+              const lockedHeadRead =
+                !moved &&
+                ChildProcess.isStandardCommand(command) &&
+                command.args.join(" ") === "symbolic-ref --quiet HEAD" &&
+                NodeFS.existsSync(`${cwd}/.git/index.lock`);
+              if (!lockedHeadRead) return handle;
+              moved = true;
+              return ChildProcessSpawner.makeHandle({
+                ...handle,
+                exitCode: handle.exitCode.pipe(
+                  Effect.tap(() =>
+                    Effect.sync(() =>
+                      NodeFS.writeFileSync(`${cwd}/.git/HEAD`, "ref: refs/heads/feature\n"),
+                    ),
+                  ),
+                ),
+              });
+            }),
+          ),
+        ),
+      );
+
+      yield* Effect.result(driver.pullCurrentBranch(cwd));
+
+      assert.isTrue(moved);
+      assert.equal(yield* git(cwd, ["rev-parse", "feature"]), originalHead);
+      assert.equal(yield* git(cwd, ["rev-parse", initialBranch]), remoteHead);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("does not pull a branch other than the one the caller expects", () =>
     Effect.gen(function* () {
       const { cwd, initialBranch } = yield* cloneBehindRemote;
@@ -2127,9 +2181,8 @@ describe("pullCurrentBranch", () => {
         const driver = yield* withPaddedPull("stderr", (args) => pulls.push(args));
         yield* Effect.gen(function* () {
           const { cwd } = yield* cloneBehindRemote;
-          yield* writeTextFile(cwd, "local.txt", "local\n");
-          yield* git(cwd, ["add", "local.txt"]);
-          yield* git(cwd, ["commit", "-m", "local commit"]);
+          // An untracked file the fast-forward would overwrite.
+          yield* writeTextFile(cwd, "remote.txt", "local\n");
 
           const error = yield* Effect.flip(driver.pullCurrentBranch(cwd));
 
@@ -2150,9 +2203,9 @@ describe("pullCurrentBranch", () => {
 
   // A slow smudge filter (LFS) can hold the checkout past 30 seconds; killing it there leaves a
   // half-updated working tree. The automatic pulls and pull request refresh use these defaults.
-  it.effect.each(["merge", "read-tree"] as const)(
+  it.effect.each(["pull", "refresh"] as const)(
     "lets a slow %s checkout finish instead of killing it at 30 seconds",
-    (subcommand) =>
+    (operation) =>
       Effect.gen(function* () {
         const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
         const { cwd, remoteHead } = yield* cloneBehindRemote;
@@ -2162,7 +2215,7 @@ describe("pullCurrentBranch", () => {
         const spawner = ChildProcessSpawner.make((command) =>
           Effect.gen(function* () {
             const handle = yield* delegate.spawn(command);
-            if (!ChildProcess.isStandardCommand(command) || command.args[0] !== subcommand) {
+            if (!ChildProcess.isStandardCommand(command) || command.args[0] !== "read-tree") {
               return handle;
             }
             yield* Deferred.succeed(checkoutStarted, undefined);
@@ -2177,7 +2230,7 @@ describe("pullCurrentBranch", () => {
         );
 
         const move =
-          subcommand === "merge"
+          operation === "pull"
             ? Effect.asVoid(driver.pullCurrentBranch(cwd))
             : Effect.asVoid(driver.refreshCheckedOutBranch({ cwd, targetCommit: remoteHead }));
         const moving = yield* move.pipe(Effect.forkChild({ startImmediately: true }));

@@ -5174,16 +5174,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       }
       if (result.exitCode !== 0) return yield* pullFailed(args, result);
     }
-    // `git merge` fast-forwards whatever is checked out when it starts. The lock keeps a new
-    // switch from starting after the check below; one already past its index write is not covered.
+    // The lock keeps a new switch from starting, but one already past its index write can still
+    // repoint HEAD after the check below. So the move names the branch and its expected tip,
+    // and a late switch cannot fast-forward another branch.
     const { lockPath, unlock } = yield* lockIndex(cwd, "GitVcsDriver.pullCurrentBranch.lockIndex");
+    const branchRef = `refs/heads/${refName}`;
     const headRef = yield* runGitStdout(
       "GitVcsDriver.pullCurrentBranch.headRef",
       cwd,
       ["symbolic-ref", "--quiet", "HEAD"],
       true,
     ).pipe(Effect.map(trimAsciiWhitespace));
-    if (headRef !== `refs/heads/${refName}`) {
+    if (headRef !== branchRef) {
       return yield* new GitCommandError({
         ...gitCommandContext({
           operation: "GitVcsDriver.pullCurrentBranch",
@@ -5193,45 +5195,68 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         detail: "The checked-out branch changed before the pull started.",
       });
     }
-    const beforeSha = yield* runGitStdout(
-      "GitVcsDriver.pullCurrentBranch.lockedSha",
+    const readCommit = (operation: string, revision: string) =>
+      runGitStdout(operation, cwd, ["rev-parse", "--verify", "--quiet", revision], true).pipe(
+        Effect.map(trimAsciiWhitespace),
+      );
+    const beforeSha = yield* readCommit("GitVcsDriver.pullCurrentBranch.lockedSha", branchRef);
+    const upstreamArgs = ["rev-parse", "--verify", `${refName}@{upstream}^{commit}`];
+    const upstreamSha = yield* runGitStdout(
+      "GitVcsDriver.pullCurrentBranch.upstreamSha",
       cwd,
-      ["rev-parse", "HEAD"],
-      true,
-    ).pipe(Effect.map((stdout) => stdout.trim()));
-    // After a successful merge, HEAD before and after decides the result, so its output is not
-    // needed. A large fast-forward's diffstat can exceed the output cap, which must not fail a
-    // pull Git applied.
+      upstreamArgs,
+    ).pipe(Effect.map(trimAsciiWhitespace));
+    if (beforeSha === upstreamSha) {
+      yield* unlock;
+      return { status: "skipped_up_to_date" as const, refName, upstreamRef };
+    }
+    if (beforeSha.length > 0) {
+      const ancestorArgs = ["merge-base", "--is-ancestor", beforeSha, upstreamSha];
+      const ancestor = yield* executeGit("GitVcsDriver.pullCurrentBranch.pull", cwd, ancestorArgs, {
+        allowNonZeroExit: true,
+      });
+      if (ancestor.exitCode !== 0) {
+        return yield* new GitCommandError({
+          ...gitCommandContext({
+            operation: "GitVcsDriver.pullCurrentBranch.pull",
+            cwd,
+            args: ancestorArgs,
+          }),
+          detail: "Not possible to fast-forward, aborting.",
+          exitCode: ancestor.exitCode,
+        });
+      }
+    }
     // A deadline would kill git mid-checkout (e.g. a slow LFS smudge) and strand a half-updated tree.
-    const mergeArgs = ["merge", "--ff-only", `${refName}@{upstream}`];
-    const merged = yield* executeGitWithStableDiagnostics(
-      "GitVcsDriver.pullCurrentBranch.pull",
-      cwd,
-      mergeArgs,
-      {
+    // A two-way merge refuses to overwrite local edits, as `git merge --ff-only` would.
+    const checkout = (trees: ReadonlyArray<string>) =>
+      executeGit("GitVcsDriver.pullCurrentBranch.pull", cwd, ["read-tree", "-m", "-u", ...trees], {
         env: { GIT_INDEX_FILE: lockPath },
         timeoutMs: null,
         appendTruncationMarker: true,
-        allowNonZeroExit: true,
-      },
+        fallbackErrorDetail: "git pull failed",
+      });
+    // Uninterruptible so a cancelled pull cannot leave the files, branch and index apart.
+    yield* Effect.uninterruptible(
+      Effect.gen(function* () {
+        yield* checkout(beforeSha.length > 0 ? [beforeSha, upstreamSha] : [upstreamSha]);
+        yield* executeGit(
+          "GitVcsDriver.pullCurrentBranch.moveRef",
+          cwd,
+          ["update-ref", "-m", "pull: Fast-forward", branchRef, upstreamSha, beforeSha],
+          { fallbackErrorDetail: "git failed to move the branch onto its upstream" },
+        ).pipe(
+          Effect.tapError(() =>
+            beforeSha.length > 0
+              ? checkout([upstreamSha, beforeSha]).pipe(Effect.ignore)
+              : Effect.void,
+          ),
+        );
+        yield* unlock;
+      }),
     );
-    if (merged.exitCode !== 0) return yield* pullFailed(mergeArgs, merged);
-    const afterSha = yield* runGitStdout(
-      "GitVcsDriver.pullCurrentBranch.afterSha",
-      cwd,
-      ["rev-parse", "HEAD"],
-      true,
-    ).pipe(Effect.map((stdout) => stdout.trim()));
-    yield* unlock;
 
-    return {
-      status:
-        beforeSha.length > 0 && beforeSha === afterSha
-          ? ("skipped_up_to_date" as const)
-          : ("pulled" as const),
-      refName,
-      upstreamRef,
-    };
+    return { status: "pulled" as const, refName, upstreamRef };
   }, Effect.scoped);
 
   const readRangeContext: GitVcsDriver.GitVcsDriver["Service"]["readRangeContext"] = Effect.fn(
