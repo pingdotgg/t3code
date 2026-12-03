@@ -1,4 +1,10 @@
-import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import {
+  DEFAULT_CLIENT_SETTINGS,
+  EnvironmentId,
+  GitRefName,
+  ThreadId,
+  type VcsStatusResult,
+} from "@t3tools/contracts";
 import { Story } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 
@@ -6,7 +12,7 @@ import type { PatchFile } from "../../domain/patch.ts";
 import { FilePatchMissingError } from "../../services/FilesApi.ts";
 import { DiffPanelMessage, DiffPanelNoDeps, type DiffPanelProps } from "./DiffPanel.ts";
 import { DiffWhitespaceOverride } from "./diffSession.ts";
-import type { GitDiffPreview } from "./diffQueries.ts";
+import type { GitDiffPreview, ThreadDiffContext } from "./diffQueries.ts";
 
 const props = {
   cwd: "/repo/codething-mvp",
@@ -17,9 +23,13 @@ const props = {
   theme: "dark",
 } as const;
 
-// The session's whitespace toggle starts unset, following the client's setting.
+// The session's whitespace toggle starts unset, following the client's setting. The thread's
+// repositories and its folder's Git status stay unread unless a test is about them.
 const start = (p: DiffPanelProps) =>
-  Story.start(DiffPanelNoDeps, p).shared(DiffWhitespaceOverride, null);
+  Story.start(DiffPanelNoDeps, p)
+    .shared(DiffWhitespaceOverride, null)
+    .keepPending("context")
+    .keepPending("vcsStatus");
 
 const argsOf = (
   s: {
@@ -118,7 +128,10 @@ it("a picked scope reads its own diff, and the refresh button reads it past the 
 
 it("whitespace and layout follow the session toggle and the client setting", () => {
   // Another thread's panel turned whitespace back on for this session.
-  const s = Story.start(DiffPanelNoDeps, props).shared(DiffWhitespaceOverride, false);
+  const s = Story.start(DiffPanelNoDeps, props)
+    .shared(DiffWhitespaceOverride, false)
+    .keepPending("context")
+    .keepPending("vcsStatus");
   assert.deepStrictEqual(argsOf(s, "gitDiff"), { ...branch, ignoreWhitespace: false });
   s.loaded("gitDiff", preview());
 
@@ -141,7 +154,7 @@ it("a turn's diff is its checkpoint range", () => {
     toTurnCount: 2,
     ignoreWhitespace: DEFAULT_CLIENT_SETTINGS.diffIgnoreWhitespace,
   });
-  s.loaded("turnDiff", [file("src/a.ts")]);
+  s.loaded("turnDiff", { files: [file("src/a.ts")], raw: "", repositories: [] });
   assert.strictEqual(s.model.shownSelection, JSON.stringify([props.cwd, "turn:2", ""]));
 });
 
@@ -205,4 +218,60 @@ it("a tool call's diff shows the timeline's edit, opened, without a read", () =>
   // The edit is local, so its file is found and scrolled to at once.
   assert.strictEqual(s.model.revealPending, false);
   assert.strictEqual(s.model.jump?.key, "tool-call:item-1:src/a.ts");
+});
+
+const status = (isRepo: boolean): VcsStatusResult => ({
+  isRepo,
+  hasPrimaryRemote: false,
+  isDefaultRef: false,
+  refName: GitRefName.make("main"),
+  hasWorkingTreeChanges: false,
+  workingTree: { files: [], insertions: 0, deletions: 0 },
+  hasUpstream: false,
+  aheadCount: 0,
+  behindCount: 0,
+  pr: null,
+});
+
+const context = (overrides: Partial<ThreadDiffContext> = {}): ThreadDiffContext => ({
+  projectId: null,
+  projectTitle: "codething-mvp",
+  worktreePath: null,
+  tracksFolders: false,
+  repositoryIdentity: null,
+  changedRepositories: [],
+  hasRepositoryChanges: false,
+  ...overrides,
+});
+
+it("another repository's Git changes read from its folder, leaving the commit behind", () => {
+  const s = start(props);
+  s.loaded(
+    "context",
+    context({
+      changedRepositories: [{ repositoryPath: "/repos/api", name: "api", cwd: "/repos/api" }],
+    }),
+  ).loaded("gitDiff", preview());
+  s.send(DiffPanelMessage.PickedScope({ scope: "commit:abc1234" }));
+  for (const pending of s.current.pending) s.keepPending(pending.command);
+  s.keepPending("gitDiff").keepPending("commits");
+
+  s.send(DiffPanelMessage.PickedGitRepository({ value: "/repos/api" }));
+  // apps/web's repository switch: a commit of the one being left means nothing in the next.
+  assert.strictEqual(s.model.scope, "branch");
+  assert.deepStrictEqual(argsOf(s, "gitDiff"), { ...branch, cwd: "/repos/api" });
+});
+
+it("a plain folder holding tracked repositories shows only its turns", () => {
+  const s = start({ ...props, turnCount: 2 });
+  s.loaded("vcsStatus", status(false)).loaded("context", context({ hasRepositoryChanges: true }));
+  assert.strictEqual(s.model.scope, "turn:2");
+  assert.isUndefined(argsOf(s, "gitDiff"));
+  assert.deepStrictEqual(argsOf(s, "turnDiff"), {
+    environmentId: props.environmentId,
+    threadId: props.threadId,
+    fromTurnCount: 1,
+    toTurnCount: 2,
+    ignoreWhitespace: DEFAULT_CLIENT_SETTINGS.diffIgnoreWhitespace,
+  });
 });

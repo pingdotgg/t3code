@@ -1,6 +1,7 @@
 import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 import {
+  buildRemoteOpenUrl,
   DEFAULT_CLIENT_SETTINGS,
   EDITORS,
   EditorId,
@@ -9,6 +10,7 @@ import {
 } from "@t3tools/contracts";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
+import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
 import { binaryPreviewKind, officePreviewKind } from "@t3tools/shared/filePreview";
 import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
 import * as Effect from "effect/Effect";
@@ -24,11 +26,23 @@ import {
   shortcutLabelForCommand,
 } from "../../lib/keybindings.ts";
 import { ChatMarkdown } from "../../lib/wordsMarkdown.ts";
+import { isElectron } from "../../lib/desktop.ts";
 import * as FilesApi from "../../services/FilesApi.ts";
 import { EditorIcon, MENU_EDITOR_ICON } from "../editorIcons.ts";
 import { storedJson } from "../../lib/storage.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
-import { ChevronDown, Code2, Copy, Eye, FolderTree, Table2, TextWrap } from "lucide";
+import {
+  ChevronDown,
+  ChevronRight,
+  Code2,
+  Copy,
+  Eye,
+  FolderTree,
+  MessageCircle,
+  Table2,
+  TextWrap,
+  Trash2,
+} from "lucide";
 
 import {
   Alert,
@@ -48,6 +62,13 @@ import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
 import { ReadFile } from "../../queries/ReadFile.ts";
 import { Icons } from "../Icons.ts";
 import {
+  AddReviewComment,
+  DraftReviewComments,
+  RemoveReviewComment,
+  threadReviewCommentsKey,
+} from "../composer/reviewComments.ts";
+import { buildFileReviewComment, reviewCommentRangeText } from "../panel/reviewCommentContext.ts";
+import {
   closedTooltip,
   IconButton,
   IconToggle,
@@ -61,7 +82,14 @@ import { CopyText } from "../panel/clipboard.ts";
 import { FileBreadcrumbs } from "./FileBreadcrumbs.ts";
 import { FileBrowser } from "./FileBrowser.ts";
 import { FileSaveActions } from "./FileSaveActions.ts";
-import { isMarkdownPath, OpenFileInEditor } from "./fileActions.ts";
+import { isMarkdownPath, OpenFileInEditor, workspaceHostPath } from "./fileActions.ts";
+import {
+  GetRemoteCapableEditors,
+  LiveRemoteOpen,
+  OpenRemoteEditorUrl,
+  type RemoteOpenState,
+  storedRemoteOpenHintSeen,
+} from "./remoteOpen.ts";
 import { GetFileWriteAccess } from "./fileAccess.ts";
 import { fileReadErrorView } from "./fileReadError.ts";
 import { FileSaves, FileSaveStatus } from "./fileSaves.ts";
@@ -142,6 +170,8 @@ export const FilePreviewModel = Schema.Struct({
   /** apps/web's preferred editor, picked from the editors the server can open files with. */
   editor: EditorId,
   editorMenuOpen: Schema.Boolean,
+  /** apps/web's "Opens over SSH" hint, shown until a remote link first opens. */
+  remoteHintSeen: Schema.Boolean,
   tooltip: OpenTooltip,
   explorerWidth: Schema.Number,
 });
@@ -166,6 +196,7 @@ export const FilePreviewMessage = UiSchema.TaggedEnum({
   PressedOpenInEditor: {},
   SucceededOpenInEditor: {},
   FailedOpenInEditor: { message: Schema.String },
+  OpenedRemoteEditorUrl: { editor: EditorId, opened: Schema.Boolean },
   PressedToggleExplorer: {},
   OpenedEditorMenu: {},
   DismissedEditorMenu: {},
@@ -183,7 +214,9 @@ export const FilePreviewMessage = UiSchema.TaggedEnum({
   UpdatedComment: { text: Schema.String },
   PressedCancelComment: {},
   SubmittedComment: {},
+  PressedRemoveComment: { id: Schema.String },
   EditedFile: { contents: Schema.String },
+  ToggledMarkdownTask: { markerOffset: Schema.Number, checked: Schema.Boolean },
   ChangedSaveStatus: { status: FileSaveStatus },
   ChangedWriteAccess: { writable: Schema.Boolean },
 });
@@ -194,7 +227,6 @@ export const FilePreviewEvents = UiSchema.TaggedEnum({
   RequestedOpenFile: { path: Schema.String },
   /** "Add to prompt" from the explorer; dragging a row carries the same mention. */
   RequestedMention: { path: Schema.String },
-  SubmittedReviewComment: { text: Schema.String },
   /** A breadcrumb folder pressed; "" is the workspace root. */
   RequestedRevealFolder: { path: Schema.String },
   /** apps/web's tab dirty dot: the file has edits not yet written. */
@@ -242,6 +274,8 @@ const documentKindOf = (path: string) => {
   return kind === "ipynb" ? null : kind;
 };
 
+const isBinaryKind = (kind: PreviewKind) => kind === "archive" || kind === "sqlite";
+
 export const previewKindOf = (path: string): PreviewKind =>
   documentKindOf(path) ??
   binaryPreviewKind({ name: path }) ??
@@ -288,7 +322,7 @@ class RereadFile extends Command.Service<RereadFile>()("t3/files/RereadFile", {
  * An edit typed into the editor: the tab's read holds it at once, as apps/web's optimistic file
  * data, and the file's save session writes it once typing stops.
  */
-class RecordFileEdit extends Command.Service<RecordFileEdit>()("t3/files/RecordFileEdit", {
+export class RecordFileEdit extends Command.Service<RecordFileEdit>()("t3/files/RecordFileEdit", {
   args: {
     ...ReadFile.args.fields,
     previous: FilesApi.WorkspaceFileContents,
@@ -417,31 +451,56 @@ const availableEditorsOf = (
     onSome: (value) => value.availableEditors,
   });
 
+interface PickerQueries {
+  readonly file: AsyncResult.AsyncResult<FilesApi.WorkspaceFileContents, unknown>;
+  readonly config: AsyncResult.AsyncResult<typeof LiveServerConfig.success.Type, never>;
+  readonly remoteOpen: AsyncResult.AsyncResult<typeof LiveRemoteOpen.success.Type, never>;
+  readonly remoteEditors: AsyncResult.AsyncResult<ReadonlyArray<EditorId>, never>;
+}
+
+/** apps/web's useRemoteOpenState: editors run on the server until the environment resolves. */
+const remoteOpenOf = (queries: Pick<PickerQueries, "remoteOpen">) =>
+  Option.getOrElse(AsyncResult.value(queries.remoteOpen), () => ({
+    state: { mode: "local-exec" } satisfies RemoteOpenState,
+    label: null,
+  }));
+
+/** Remote editors run on the viewing machine, so they are this machine's, not the server's. */
+const pickerEditorsOf = (queries: PickerQueries): ReadonlyArray<EditorId> =>
+  remoteOpenOf(queries).state.mode === "local-exec"
+    ? availableEditorsOf(queries.config)
+    : Option.getOrElse(AsyncResult.value(queries.remoteEditors), () => []);
+
 /**
  * apps/web's file manager entry shows a file in its folder, which needs the read to settle and
  * the server to support revealing; until then it is unavailable.
  */
 const fileManagerAvailable = (
   props: FilePreviewProps,
-  queries: {
-    readonly file: AsyncResult.AsyncResult<FilesApi.WorkspaceFileContents, unknown>;
-    readonly config: AsyncResult.AsyncResult<typeof LiveServerConfig.success.Type, never>;
-  },
+  queries: Pick<PickerQueries, "file" | "config">,
 ) =>
   (previewKindOf(props.relativePath) !== "text" || !AsyncResult.isInitial(queries.file)) &&
   fileManagerReveals(queries.config);
 
 /** The OpenInPicker primary button's open, or null while it is disabled. */
-const openPreferred = (
-  props: FilePreviewProps,
-  queries: {
-    readonly file: AsyncResult.AsyncResult<FilesApi.WorkspaceFileContents, unknown>;
-    readonly config: AsyncResult.AsyncResult<typeof LiveServerConfig.success.Type, never>;
-  },
-  remembered: EditorId,
-) => {
-  const editor = preferredEditor(availableEditorsOf(queries.config), remembered);
+const openPreferred = (props: FilePreviewProps, queries: PickerQueries, remembered: EditorId) => {
+  const { state } = remoteOpenOf(queries);
+  if (state.mode === "remote-unavailable") return null;
+  const editor = preferredEditor(pickerEditorsOf(queries), remembered);
   if (editor === null) return null;
+  if (state.mode === "remote-links") {
+    const url = buildRemoteOpenUrl({
+      editor,
+      ...state.host,
+      absolutePath: workspaceHostPath(props.cwd, props.relativePath),
+      isFile: true,
+    });
+    return url === undefined
+      ? null
+      : OpenRemoteEditorUrl.make({ url }).pipe(
+          Command.map((opened) => FilePreviewMessage.OpenedRemoteEditorUrl({ editor, opened })),
+        );
+  }
   if (editor === "file-manager" && !fileManagerAvailable(props, queries)) return null;
   return openInEditor(props, editor, true);
 };
@@ -473,6 +532,28 @@ const createMediaUrl = (props: FilePreviewProps) =>
 const fileOf = (result: AsyncResult.AsyncResult<FilesApi.WorkspaceFileContents, unknown>) =>
   Option.getOrNull(AsyncResult.value(result));
 
+/** The thread composer's draft key, which holds review comments; "" without a thread. */
+const reviewKeyOf = (props: FilePreviewProps) =>
+  props.threadId === undefined || props.threadId.length === 0
+    ? ""
+    : threadReviewCommentsKey(props.environmentId, props.threadId);
+
+/** A comment id the draft does not hold yet, from its file and lines. */
+const fileCommentId = (
+  path: string,
+  lines: { readonly start: number; readonly end: number },
+  taken: ReadonlyArray<{ readonly id: string }>,
+) => {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < path.length; index += 1) {
+    hash = Math.imul(hash ^ path.charCodeAt(index), 0x01000193) >>> 0;
+  }
+  const base = `file-comment-${hash.toString(16)}-${lines.start}-${lines.end}`;
+  let n = 0;
+  while (taken.some((comment) => comment.id === `${base}-${n}`)) n += 1;
+  return `${base}-${n}`;
+};
+
 const wrapOf = (model: Pick<FilePreviewModel, "wordWrap" | "wrapOverride">) =>
   model.wrapOverride ?? model.wordWrap;
 
@@ -482,7 +563,11 @@ export const FilePreviewNoDeps = Html.component({
   model: FilePreviewModel,
   message: FilePreviewMessage,
   events: FilePreviewEvents,
-  reads: { i18n: I18n },
+  reads: {
+    i18n: I18n,
+    // The thread composer's draft comments; this file's are listed above it.
+    reviewComments: { owner: DraftReviewComments, select: (_model, props) => reviewKeyOf(props) },
+  },
   queries: {
     file: {
       query: ReadFile,
@@ -496,6 +581,17 @@ export const FilePreviewNoDeps = Html.component({
       query: LiveServerConfig,
       args: ({ props }) => ({ environmentId: props.environmentId }),
     },
+    remoteOpen: {
+      query: LiveRemoteOpen,
+      args: ({ props, queries }) => ({
+        environmentId: props.environmentId,
+        remoteOpenTargets: Option.match(AsyncResult.value(queries.config), {
+          onNone: () => [],
+          onSome: (config) => config.remoteOpenTargets ?? [],
+        }),
+      }),
+    },
+    remoteEditors: { query: GetRemoteCapableEditors, args: () => ({}) },
     writeAccess: {
       query: GetFileWriteAccess,
       args: ({ props }) => ({ environmentId: props.environmentId }),
@@ -529,6 +625,7 @@ export const FilePreviewNoDeps = Html.component({
       announcement: "",
       editor: storedEditor.readOr($.props.editor),
       editorMenuOpen: false,
+      remoteHintSeen: storedRemoteOpenHintSeen.readOr(false),
       tooltip: null,
       explorerWidth: storedExplorerWidth.readOr(EXPLORER_DEFAULT_WIDTH),
     });
@@ -625,7 +722,7 @@ export const FilePreviewNoDeps = Html.component({
     DismissedEditorMenu: ($) => $.evolve({ editorMenuOpen: false }),
     // apps/web's toolbar picker: choosing an editor makes it the preferred one; the button opens.
     PickedEditor: ($, { value }) => {
-      const editor = availableEditorsOf($.queries.config).find((id) => id === value);
+      const editor = pickerEditorsOf($.queries).find((id) => id === value);
       return editor === undefined
         ? $.evolve({ editorMenuOpen: false })
         : $.evolve({ editor, editorMenuOpen: false }).run(storedEditor.save(editor));
@@ -658,6 +755,17 @@ export const FilePreviewNoDeps = Html.component({
           editor === null ? "" : m(msg`Opened in ${{ editor: editorLabel(editor, m) }}`),
       });
     },
+    // Only an accepted link counts: an older desktop build can refuse the editor's scheme.
+    OpenedRemoteEditorUrl: ($, { editor, opened }) => {
+      if (!opened) return $;
+      const m = messagesFor($.reads.i18n.locale);
+      return $.evolve({
+        editor,
+        remoteHintSeen: true,
+        notice: null,
+        announcement: m(msg`Opened in ${{ editor: editorLabel(editor, m) }}`),
+      }).run(storedRemoteOpenHintSeen.save(true), storedEditor.save(editor));
+    },
     FailedOpenInEditor: ($, { message }) =>
       $.evolve({
         notice: {
@@ -673,19 +781,42 @@ export const FilePreviewNoDeps = Html.component({
     PressedCancelComment: ($) => $.evolve({ commentDraft: null }),
     SubmittedComment: ($) => {
       const draft = $.model.commentDraft;
-      if (draft === null || draft.text.trim().length === 0) return $;
-      const lines = draft.start === draft.end ? `L${draft.start}` : `L${draft.start}-L${draft.end}`;
-      return $.evolve({ commentDraft: null }).emit(
-        FilePreviewEvents.SubmittedReviewComment({
-          text: `${$.props.relativePath}:${lines}\n${draft.text.trim()}`,
-        }),
+      const contents = $.model.edited ?? fileOf($.queries.file)?.contents;
+      if (draft === null || draft.text.trim().length === 0 || contents === undefined) return $;
+      const comment = buildFileReviewComment({
+        id: fileCommentId($.props.relativePath, draft, $.reads.reviewComments),
+        filePath: $.props.relativePath,
+        startLine: draft.start,
+        endLine: draft.end,
+        text: draft.text,
+        contents,
+      });
+      return $.evolve({ commentDraft: null }).run(
+        AddReviewComment.make({ key: reviewKeyOf($.props), comment }),
       );
     },
+    PressedRemoveComment: ($, { id }) =>
+      $.run(RemoveReviewComment.make({ key: reviewKeyOf($.props), id })),
     EditedFile: ($, { contents }) => {
       const previous = fileOf($.queries.file);
       if (previous === null) return $;
       const step = $.evolve({ edited: contents, save: (save) => ({ ...save, pending: true }) });
       const recorded = step.run(RecordFileEdit.make({ ...fileArgs($.props), previous, contents }));
+      return $.model.save.pending
+        ? recorded
+        : recorded.emit(FilePreviewEvents.ChangedPendingSave({ pending: true }));
+    },
+    // apps/web's RenderedMarkdownSurface: a toggled task rewrites its marker in the latest text
+    // and saves like a typed edit.
+    ToggledMarkdownTask: ($, { markerOffset, checked }) => {
+      const previous = fileOf($.queries.file);
+      if (previous === null) return $;
+      const contents = setMarkdownTaskChecked(previous.contents, markerOffset, checked);
+      if (contents === previous.contents) return $;
+      const recorded = $.evolve({
+        edited: contents,
+        save: (save) => ({ ...save, pending: true }),
+      }).run(RecordFileEdit.make({ ...fileArgs($.props), previous, contents }));
       return $.model.save.pending
         ? recorded
         : recorded.emit(FilePreviewEvents.ChangedPendingSave({ pending: true }));
@@ -772,6 +903,11 @@ export const FilePreviewNoDeps = Html.component({
     const rendered = renderedKindOf(props.relativePath, markdown);
     const total = file ? countMatches(file.contents, model.findQuery) : 0;
     const textReady = file !== null && !file.binary;
+    const documentPreview = documentKindOf(props.relativePath) !== null || isBinaryKind(kind);
+    const rendersOwnSave =
+      documentPreview ||
+      (kind === "text" && file?.binary === true) ||
+      (kind === "pdf" && !isElectron);
     const largeText = isLargeText(props.relativePath, file);
     const tips: Tips<FilePreviewMessage> = {
       openId: model.tooltip,
@@ -783,9 +919,36 @@ export const FilePreviewNoDeps = Html.component({
 
     // apps/web's OpenInPicker, compact: the preferred editor's button joined to a menu of editors.
     const platform = platformOf();
-    const available = new Set(availableEditorsOf(h.queries.config));
+    const available = new Set(pickerEditorsOf(h.queries));
     const options = editorIconOptions(platform).filter((option) => available.has(option.value));
     const editors = options.map((option) => option.value);
+    const remote = remoteOpenOf(h.queries);
+    const environment = remote.label;
+    const unavailableReason =
+      remote.state.mode === "remote-unavailable"
+        ? environment !== null
+          ? m(msg`No SSH route to ${{ environment }}`)
+          : m(msg("No SSH route to this machine"))
+        : remote.state.mode === "remote-links" && editors.length === 0
+          ? environment !== null
+            ? m(msg`Open from a computer to edit on ${{ environment }}`)
+            : m(msg("Open from a computer to edit on this machine"))
+          : null;
+    const remoteHint =
+      remote.state.mode === "remote-links" && !model.remoteHintSeen
+        ? environment !== null
+          ? m(msg`Opens over SSH. Needs your key on ${{ environment }}`)
+          : m(msg("Opens over SSH. Needs your key on this machine"))
+        : null;
+    const notices = [
+      ...(unavailableReason !== null
+        ? [unavailableReason]
+        : editors.length === 0
+          ? [m(msg("No installed editors found"))]
+          : []),
+      ...(unavailableReason === null && remoteHint !== null ? [remoteHint] : []),
+    ];
+    const pickable = unavailableReason === null ? editors : [];
     const editor = preferredEditor(editors, model.editor);
     const shortcut = shortcutLabelForCommand("editor.openFavorite", {
       keybindings: keybindingsOf(h.queries.config),
@@ -795,10 +958,10 @@ export const FilePreviewNoDeps = Html.component({
       key: "editor",
       props: {
         open: model.editorMenuOpen,
-        items:
-          editors.length === 0
-            ? [{ value: "", label: m(msg("No installed editors found")), disabled: true }]
-            : editors.map((id) => ({ value: id, label: editorLabel(id, m) })),
+        items: [
+          ...pickable.map((id) => ({ value: id, label: editorLabel(id, m) })),
+          ...notices.map((label, index) => ({ value: `notice:${index}`, label, disabled: true })),
+        ],
         side: "bottom",
         align: "end",
       },
@@ -854,17 +1017,20 @@ export const FilePreviewNoDeps = Html.component({
                   .children(LucideIcon(h, ChevronDown, { size: 16 }).attr("class", "size-4")),
             }),
             Menu.Popup(h, menu).children(
-              editors.length === 0
-                ? Menu.Item(h, menu, { value: "" }).children(m(msg("No installed editors found")))
-                : editors.map((id) =>
-                    Menu.Item(h, menu, { value: id })
-                      .key(id)
-                      .children(
-                        EditorIcon(h, id, MENU_EDITOR_ICON),
-                        h.span.class("min-w-0 flex-1 truncate").children(editorLabel(id, m)),
-                        id === editor && shortcut !== null && Menu.Shortcut(h).children(shortcut),
-                      ),
+              ...pickable.map((id) =>
+                Menu.Item(h, menu, { value: id })
+                  .key(id)
+                  .children(
+                    EditorIcon(h, id, MENU_EDITOR_ICON),
+                    h.span.class("min-w-0 flex-1 truncate").children(editorLabel(id, m)),
+                    id === editor && shortcut !== null && Menu.Shortcut(h).children(shortcut),
                   ),
+              ),
+              ...notices.map((label, index) =>
+                Menu.Item(h, menu, { value: `notice:${index}` })
+                  .key(`notice:${index}`)
+                  .children(label),
+              ),
             ),
           );
       },
@@ -937,16 +1103,19 @@ export const FilePreviewNoDeps = Html.component({
               children: model.copied ? Icons.check(h, 13) : icon(Copy),
             })
           : null,
-        // apps/web's Save file, and a large file's Copy that reads it whole.
-        FileSaveActions(h, {
-          key: "save",
-          props: {
-            threadId: props.threadId ?? null,
-            cwd: props.cwd,
-            relativePath: props.relativePath,
-            copyUrl: largeText ? model.mediaUrl : null,
-          },
-        }),
+        // apps/web's Save file, and a large file's Copy that reads it whole. Documents and
+        // binaries save from their own bar, and the browser's PDF viewer has its own.
+        rendersOwnSave
+          ? null
+          : FileSaveActions(h, {
+              key: "save",
+              props: {
+                threadId: props.threadId ?? null,
+                cwd: props.cwd,
+                relativePath: props.relativePath,
+                copyUrl: largeText ? model.mediaUrl : null,
+              },
+            }),
         IconToggle(h, tips, {
           id: "explorer",
           label: props.explorerOpen ? m(msg("Hide file explorer")) : m(msg("Show file explorer")),
@@ -1069,6 +1238,54 @@ export const FilePreviewNoDeps = Html.component({
           )
       : null;
 
+    // apps/web draws these under their lines; this file view lists them above the file.
+    const fileComments = h.reads.reviewComments.filter(
+      (comment) => comment.sectionId === `file:${props.relativePath}`,
+    );
+    const savedComments =
+      fileComments.length === 0
+        ? null
+        : h.ul
+            .class(
+              "flex shrink-0 flex-col divide-y divide-border/30 border-b border-border/60 max-h-48 overflow-y-auto",
+            )
+            .children(
+              fileComments.map((comment) =>
+                h.li
+                  .key(comment.id)
+                  .attr("data-diff-comment-annotation", "")
+                  .class(
+                    "group/comment flex min-w-0 items-start gap-2.5 border-s-2 border-primary/55 bg-primary/[0.045] px-3 py-2.5 font-sans text-foreground",
+                  )
+                  .children(
+                    LucideIcon(h, MessageCircle, { size: 14 }).attr(
+                      "class",
+                      "size-3.5 h-5 shrink-0 text-primary/70",
+                    ),
+                    h.span
+                      .class("h-5 shrink-0 font-mono text-2xs leading-5 text-muted-foreground")
+                      .children(reviewCommentRangeText(comment.rangeLabel, m)),
+                    h.p
+                      .attr("dir", "auto")
+                      .class("min-w-0 flex-1 whitespace-pre-wrap text-sm leading-5")
+                      .children(comment.text),
+                    h.span
+                      .class(
+                        "-my-1 -mr-1 flex shrink-0 opacity-0 transition-opacity group-hover/comment:opacity-100 focus-within:opacity-100 max-sm:opacity-100",
+                      )
+                      .children(
+                        Button(h, {
+                          variant: "ghost-muted",
+                          size: "icon-xs",
+                          onPress: FilePreviewMessage.PressedRemoveComment({ id: comment.id }),
+                        })
+                          .attr("aria-label", m(msg("Delete comment")))
+                          .children(LucideIcon(h, Trash2, { size: 12 }).attr("class", "size-3")),
+                      ),
+                  ),
+              ),
+            );
+
     const mediaOf = (url: string) => {
       const viewer = { url, name: props.relativePath, theme: props.theme };
       const fallback = () => SurfaceLoading(h, m);
@@ -1103,7 +1320,12 @@ export const FilePreviewNoDeps = Html.component({
         case "image":
           return PreviewImage(h, {
             key: `image:${url}`,
-            props: { src: url, name: props.relativePath },
+            props: {
+              src: url,
+              name: props.relativePath,
+              path: workspaceHostPath(props.cwd, props.relativePath),
+              workspaceRoot: props.cwd,
+            },
           });
         case "font":
           return FontPreview(h, { key: `font:${url}`, props: { url } });
@@ -1117,6 +1339,40 @@ export const FilePreviewNoDeps = Html.component({
           return PdfPage(h, props.relativePath, url);
       }
     };
+    // apps/web's WorkspaceDocumentPreview: the file's own "File › name" bar, with its Save.
+    const workspaceFileBar = (
+      body: ReturnType<typeof mediaOf> | ReturnType<typeof UnsupportedFile<FilePreviewMessage>>,
+    ) =>
+      h.div.class("flex min-h-0 flex-1 flex-col overflow-hidden bg-background").children(
+        h.div
+          .attr("data-surface-subheader", "")
+          .class(SUBHEADER_CLASS)
+          .children(
+            h.div.class("flex min-w-0 flex-1 items-center text-xs").children(
+              h.span
+                .class("shrink-0 px-0.5 text-muted-foreground")
+                .children(m(msg({ context: "label for a file opened from the workspace" })`File`)),
+              LucideIcon(h, ChevronRight, { size: 14 }).attr(
+                "class",
+                "mx-1 size-3.5 shrink-0 text-muted-foreground/60",
+              ),
+              h.span
+                .attr("aria-current", "page")
+                .class("min-w-0 truncate px-0.5 font-medium text-foreground")
+                .children(props.relativePath.split(/[\\/]/).at(-1) || props.relativePath),
+            ),
+            FileSaveActions(h, {
+              key: "document-save",
+              props: {
+                threadId: props.threadId ?? null,
+                cwd: props.cwd,
+                relativePath: props.relativePath,
+                copyUrl: null,
+              },
+            }),
+          ),
+        body,
+      );
     const largeMarkdown =
       rendered === "markdown" &&
       !sourceShown &&
@@ -1145,7 +1401,9 @@ export const FilePreviewNoDeps = Html.component({
                 ...(props.threadId ? { threadId: props.threadId } : {}),
               },
             })
-          : mediaOf(model.mediaUrl);
+          : documentPreview
+            ? workspaceFileBar(mediaOf(model.mediaUrl))
+            : mediaOf(model.mediaUrl);
 
     // Rendered views that replace a large file's text view: the page loads from its URL, and a
     // diagram draws from the first megabyte, as apps/web's.
@@ -1216,7 +1474,7 @@ export const FilePreviewNoDeps = Html.component({
                         )
                         .children(Spinner(h))
                     : file.binary
-                      ? UnsupportedFile(h, m, props.relativePath)
+                      ? workspaceFileBar(UnsupportedFile(h, m, props.relativePath))
                       : rendered === "table" && !sourceShown
                         ? LargeTextPreview(h, {
                             fallback: () => SurfaceLoading(h, m),
@@ -1254,9 +1512,18 @@ export const FilePreviewNoDeps = Html.component({
                                     className:
                                       "t3-words-markdown t3-chat-markdown mx-auto max-w-4xl px-6 py-5",
                                     findText: false,
+                                    // apps/web: a writable file's task checkboxes toggle and save.
+                                    editableTasks: writable && !readOnly,
                                     ...(props.cwd ? { cwd: props.cwd } : {}),
                                     ...(props.threadId ? { threadId: props.threadId } : {}),
                                   },
+                                  onEmit: (event) =>
+                                    event._tag === "ToggledTask"
+                                      ? FilePreviewMessage.ToggledMarkdownTask({
+                                          markerOffset: event.markerOffset,
+                                          checked: event.checked,
+                                        })
+                                      : undefined,
                                 }),
                               )
                             : h.div
@@ -1369,6 +1636,7 @@ export const FilePreviewNoDeps = Html.component({
                 : null,
               findBar,
               commentForm,
+              savedComments,
               body,
             ),
           // apps/web's FileExplorerPane: the workspace tree beside the file, below its header.
@@ -1430,6 +1698,8 @@ export const FilePreview = FilePreviewNoDeps.pipe(
       ReadFile.layer,
       RereadFile.layer,
       LiveServerConfig.layer,
+      LiveRemoteOpen.layer,
+      GetRemoteCapableEditors.layer,
       GetFileWriteAccess.layer,
     ),
   ),
@@ -1439,5 +1709,5 @@ export const FilePreview = FilePreviewNoDeps.pipe(
       Layer.provideMerge(FileSaves.layer),
     ),
   ),
-  Component.provide(OpenFileInEditor.layer),
+  Component.provide(Layer.mergeAll(OpenFileInEditor.layer, OpenRemoteEditorUrl.layer)),
 );

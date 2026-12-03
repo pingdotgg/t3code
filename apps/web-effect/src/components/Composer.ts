@@ -214,6 +214,14 @@ import { microphoneOrder, preferMicrophone } from "../domain/composer/microphone
 import { LiveClientSettings } from "../queries/LiveClientSettings.ts";
 import { LiveComposerCatalog } from "../queries/LiveComposerCatalog.ts";
 import { LiveComposerNotices } from "../queries/LiveComposerNotices.ts";
+import { DraftReviewComments, ReviewCommentInbox } from "./composer/reviewComments.ts";
+import {
+  reviewCommentContextId,
+  reviewCommentContextLabel,
+  reviewCommentContextRecord,
+  reviewCommentContextReference,
+  type ReviewCommentContext,
+} from "./panel/reviewCommentContext.ts";
 import {
   adjacentPickerTab,
   currentDescriptors,
@@ -1203,6 +1211,8 @@ const promptEditorArgs = (
   provider: ComposerCatalogProvider | undefined,
   locale: string | undefined,
   attributes: Record<string, string>,
+  reviewComments: ReadonlyArray<ReviewCommentContext>,
+  m: Messages,
 ) => ({
   draftKey: storageKeyOf(props),
   value: model.draft,
@@ -1247,9 +1257,17 @@ const promptEditorArgs = (
       title:
         record.kind === "terminal"
           ? `${record.terminalLabel}\n${record.text.slice(0, 2_000)}`
-          : [record.pageTitle || record.pageUrl, record.comment.trim()]
-              .filter((line) => line.length > 0)
-              .join("\n\n"),
+          : record.kind === "preview-annotation"
+            ? [record.pageTitle || record.pageUrl, record.comment.trim()]
+                .filter((line) => line.length > 0)
+                .join("\n\n")
+            : record.label,
+      previewUrl: null,
+    })),
+    // apps/web's ReviewCommentContextChip details: the lines, then the comment.
+    ...reviewComments.map((comment) => ({
+      contextId: reviewCommentContextId(comment.id),
+      title: `${reviewCommentContextLabel(comment, m)}\n\n${comment.text}`,
       previewUrl: null,
     })),
   ],
@@ -2323,6 +2341,7 @@ type ComposerStep = Component.Update<
   ComposerProps
 > & {
   readonly queries: ComposerDataResults;
+  readonly reads: { readonly reviewComments: ReadonlyArray<ReviewCommentContext> };
 };
 
 const ComposerDef = Html.component({
@@ -2335,6 +2354,11 @@ const ComposerDef = Html.component({
     i18n: I18n,
     dismissedProviderStatus: DismissedProviderStatuses,
     dismissedPromptSuggestions: DismissedPromptSuggestions,
+    // A draft without a storage key holds no comments; "" is that empty member.
+    reviewComments: {
+      owner: DraftReviewComments,
+      select: (_model, props) => storageKeyOf(props) ?? "",
+    },
   },
   queries: {
     settings: { query: LiveClientSettings, args: () => ({}), restore: false },
@@ -2463,10 +2487,13 @@ const writeDraft = (
     /** The stored draft to save with the text, when it is not the one the composer holds. */
     readonly stored?: Pick<ComposerModel, "attachments" | "previews">;
     readonly persist?: boolean;
+    /** The draft's comments before this edit, when it changes them itself. */
+    readonly reviewComments?: ReadonlyArray<ReviewCommentContext>;
   },
 ) => {
   const key = persistKeyOf($);
   const { commands, fields } = triggerSearches($, text, cursor);
+  const review = key === null ? null : syncReviewComments($, key, text, options?.reviewComments);
   const typed = options?.typed === true;
   if (key !== null && !typed && options?.persist !== false) {
     const stored = options?.stored ?? $.model;
@@ -2485,7 +2512,73 @@ const writeDraft = (
     historyIndex: null,
     historyLoading: null,
     ...fields,
-  }).run(...commands);
+    ...review?.fields,
+  }).run(...commands, ...(review?.commands ?? []));
+};
+
+// Enough to undo a few removals; older ones are gone, as their references usually are.
+const RETAINED_REVIEW_COMMENTS = 20;
+
+/**
+ * apps/web's review comment reconciliation: a comment whose reference left the text leaves the
+ * draft, kept aside, and a kept-aside one whose reference came back (an undo, a failed send)
+ * returns. `comments` are the draft's before this edit.
+ */
+const syncReviewComments = (
+  $: ComposerStep,
+  key: string,
+  text: string,
+  comments: ReadonlyArray<ReviewCommentContext> = $.reads.reviewComments,
+) => {
+  const retained = $.model.retainedReviewComments;
+  const current = $.reads.reviewComments;
+  if (comments.length === 0 && retained.length === 0 && current.length === 0) return null;
+  const linked = new Set<string>(
+    text.includes("review-comment/")
+      ? collectComposerContextReferences(text).map((ref) => ref.contextId)
+      : [],
+  );
+  const isLinked = (comment: ReviewCommentContext) =>
+    linked.has(reviewCommentContextId(comment.id));
+  const kept = comments.filter(isLinked);
+  const keptIds = new Set(kept.map((comment) => comment.id));
+  const next = [
+    ...kept,
+    ...retained.filter((comment) => isLinked(comment) && !keptIds.has(comment.id)),
+  ];
+  const nextIds = new Set(next.map((comment) => comment.id));
+  const dropped = comments.filter((comment) => !isLinked(comment));
+  const droppedIds = new Set(dropped.map((comment) => comment.id));
+  const nextRetained = [
+    ...retained.filter((comment) => !nextIds.has(comment.id) && !droppedIds.has(comment.id)),
+    ...dropped,
+  ].slice(-RETAINED_REVIEW_COMMENTS);
+  const unchanged =
+    next.length === current.length && next.every((comment, index) => comment === current[index]);
+  const retainedUnchanged =
+    nextRetained.length === retained.length &&
+    nextRetained.every((comment, index) => comment === retained[index]);
+  return {
+    fields: retainedUnchanged ? {} : { retainedReviewComments: nextRetained },
+    commands: unchanged ? [] : [DraftReviewComments.set(key, next)],
+  };
+};
+
+/** The draft without `contextId`'s reference and the space after it, its caret kept in place. */
+const withoutReference = (text: string, cursor: number | null, contextId: string) => {
+  const occurrence = collectComposerContextReferences(text).find(
+    (reference) => reference.contextId === contextId,
+  );
+  if (occurrence === undefined) return { text, cursor };
+  const end = text[occurrence.end] === " " ? occurrence.end + 1 : occurrence.end;
+  const removed = end - occurrence.start;
+  return {
+    text: text.slice(0, occurrence.start) + text.slice(end),
+    cursor:
+      cursor === null || cursor <= occurrence.start
+        ? cursor
+        : Math.max(occurrence.start, cursor - removed),
+  };
 };
 
 /**
@@ -3224,7 +3317,7 @@ const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
       dispatchMode: side ? ("auto" as const) : dispatchMode,
       freshContext: side ? false : $.model.freshSession,
       threadMentions,
-      annotations,
+      annotations: [...annotations, ...$.reads.reviewComments.map(reviewCommentContextRecord)],
       compactFirst:
         side === null && $.props.compactBeforeSendTokens !== undefined && !$.model.keepFullHistory,
     };
@@ -3552,6 +3645,7 @@ export const ComposerNoDeps = ComposerDef.make({
       projectResults: [],
       threadMentions: [],
       annotations: [],
+      retainedReviewComments: [],
       sendAfterUpload: false,
       holdingRestoreKey: false,
       citationComment: null,
@@ -4399,6 +4493,26 @@ export const ComposerNoDeps = ComposerDef.make({
         ],
       });
     },
+    ReceivedReviewComment: ($, { comment }) => {
+      const comments = $.reads.reviewComments;
+      const others = comments.filter((entry) => entry.id !== comment.id);
+      // A comment the draft already cites keeps its reference where it is.
+      const next =
+        others.length < comments.length
+          ? { text: $.model.draft, cursor: $.model.cursor }
+          : insertContextReference(
+              $.model.draft,
+              $.model.cursor ?? $.model.draft.length,
+              reviewCommentContextReference(comment),
+            );
+      return writeDraft($, next.text, next.cursor, { reviewComments: [...others, comment] });
+    },
+    ReceivedReviewCommentRemoval: ($, { id }) => {
+      const next = withoutReference($.model.draft, $.model.cursor, reviewCommentContextId(id));
+      return writeDraft($, next.text, next.cursor, {
+        reviewComments: $.reads.reviewComments.filter((entry) => entry.id !== id),
+      });
+    },
     ReceivedCitation: ($, { citation }) => {
       const next = insertCitation($.model.draft, $.model.cursor ?? $.model.draft.length, citation);
       return writeDraft($, next.text, next.cursor).evolve({
@@ -4930,6 +5044,22 @@ export const ComposerNoDeps = ComposerDef.make({
             ),
           ),
         ),
+      storageKeyOf(props) !== null &&
+        Subscription.make("review-comment-deliveries", storageKeyOf(props) ?? "", (key) =>
+          Stream.unwrap(
+            Effect.map(ReviewCommentInbox, (inbox) =>
+              inbox
+                .receive(key)
+                .pipe(
+                  Stream.map((delivery) =>
+                    delivery._tag === "Add"
+                      ? ComposerMessage.ReceivedReviewComment({ comment: delivery.comment })
+                      : ComposerMessage.ReceivedReviewCommentRemoval({ id: delivery.id }),
+                  ),
+                ),
+            ),
+          ),
+        ),
       props.threadId !== undefined &&
         Subscription.make("terminal-deliveries", props.threadId, (threadId) =>
           Stream.unwrap(
@@ -5109,12 +5239,20 @@ export const ComposerNoDeps = ComposerDef.make({
                       )
                       .onMount(
                         MountPromptEditor(
-                          promptEditorArgs(model, props, catalogProvider, h.reads.i18n.locale, {
-                            "aria-label": promptLabel,
-                            "data-composer-key": composerFocusKey(props),
-                            "aria-expanded": menuOpen ? "true" : "false",
-                            "aria-autocomplete": "list",
-                          }),
+                          promptEditorArgs(
+                            model,
+                            props,
+                            catalogProvider,
+                            h.reads.i18n.locale,
+                            {
+                              "aria-label": promptLabel,
+                              "data-composer-key": composerFocusKey(props),
+                              "aria-expanded": menuOpen ? "true" : "false",
+                              "aria-autocomplete": "list",
+                            },
+                            h.reads.reviewComments,
+                            m,
+                          ),
                         ).pipe(Mount.map(promptEditorMessage)),
                       )
                       .on("keydown", keydown, { preventDefault: true })

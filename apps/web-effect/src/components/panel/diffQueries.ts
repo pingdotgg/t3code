@@ -1,4 +1,16 @@
-import { EnvironmentId, ThreadId, WS_METHODS } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  RepositoryIdentity,
+  ThreadId,
+  WS_METHODS,
+} from "@t3tools/contracts";
+import { EnvironmentShells } from "@t3tools/client-runtime/state/shell";
+import { EnvironmentThreads } from "@t3tools/client-runtime/state/threads";
+import {
+  deriveTurnRepositoryChanges,
+  threadChangedRepositories,
+} from "@t3tools/client-runtime/state/thread-repositories";
 import { Query } from "effect/ui";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -258,7 +270,7 @@ export class TurnDiffQuery extends Query.Service<TurnDiffQuery>()("t3/panel/Turn
     toTurnCount: Schema.Number,
     ignoreWhitespace: Schema.Boolean,
   },
-  success: Schema.Array(PatchFile),
+  success: FilesApi.TurnDiff,
   error: FilesApi.FilesRequestError,
   staleTime: "1 minute",
 }) {
@@ -267,7 +279,142 @@ export class TurnDiffQuery extends Query.Service<TurnDiffQuery>()("t3/panel/Turn
       const inEnvironment = yield* filesIn;
       return ({ environmentId, ...input }) =>
         inEnvironment(environmentId, (files) => files.getTurnDiff(input)).pipe(
-          Effect.map(orderFiles),
+          Effect.map((diff) => ({ ...diff, files: orderFiles(diff.files) })),
+        );
+    }),
+  );
+}
+
+/** A repository a thread's Git scopes can read, as apps/web's `ThreadGitRepository`. */
+export const GitRepositoryChoice = Schema.Struct({
+  repositoryPath: Schema.String,
+  name: Schema.String,
+  cwd: Schema.String,
+});
+export type GitRepositoryChoice = typeof GitRepositoryChoice.Type;
+
+/**
+ * What the Diff panel reads of its thread from the client's synced state, as apps/web's panel
+ * reads the thread shell, its project and its projection.
+ */
+export const ThreadDiffContext = Schema.Struct({
+  projectId: Schema.NullOr(ProjectId),
+  projectTitle: Schema.NullOr(Schema.String),
+  worktreePath: Schema.NullOr(Schema.String),
+  /** The project tracks folders, so a Git scope can read its repositories. */
+  tracksFolders: Schema.Boolean,
+  repositoryIdentity: Schema.NullOr(RepositoryIdentity),
+  /** The repositories the thread changed, most recently changed first. */
+  changedRepositories: Schema.Array(GitRepositoryChoice),
+  /** A turn changed a tracked repository. */
+  hasRepositoryChanges: Schema.Boolean,
+});
+export type ThreadDiffContext = typeof ThreadDiffContext.Type;
+
+const NO_THREAD_CONTEXT: ThreadDiffContext = {
+  projectId: null,
+  projectTitle: null,
+  worktreePath: null,
+  tracksFolders: false,
+  repositoryIdentity: null,
+  changedRepositories: [],
+  hasRepositoryChanges: false,
+};
+
+/**
+ * The thread's project and repositories, following the environment's shell and the thread's
+ * projection. Nothing known where that sync isn't running (play tests).
+ */
+export class ThreadDiffContextQuery extends Query.StreamService<ThreadDiffContextQuery>()(
+  "t3/panel/ThreadDiffContext",
+  {
+    args: { environmentId: EnvironmentId, threadId: ThreadId },
+    success: ThreadDiffContext,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const shells = yield* Effect.serviceOption(EnvironmentShells.EnvironmentShells);
+      const threads = yield* Effect.serviceOption(EnvironmentThreads.EnvironmentThreads);
+      return ({ environmentId, threadId }) => {
+        if (Option.isNone(shells) || Option.isNone(threads)) return Stream.make(NO_THREAD_CONTEXT);
+        const shell = shells.value.changes(environmentId).pipe(
+          Stream.map((state) => Option.getOrNull(state.snapshot)),
+          Stream.changes,
+        );
+        const projection = threads.value.changes({ environmentId, threadId }).pipe(
+          Stream.map((state) => Option.getOrNull(state.data)),
+          Stream.changesWith(
+            (left, right) =>
+              left?.checkpoints === right?.checkpoints &&
+              left?.checkpointScopes === right?.checkpointScopes,
+          ),
+        );
+        return Stream.zipLatest(shell, projection).pipe(
+          Stream.map(([snapshot, data]): ThreadDiffContext => {
+            const thread = snapshot?.threads.find((entry) => entry.id === threadId);
+            const project =
+              thread === undefined
+                ? undefined
+                : snapshot?.projects.find((entry) => entry.id === thread.projectId);
+            return {
+              projectId: thread?.projectId ?? null,
+              projectTitle: project?.title ?? null,
+              worktreePath: thread?.worktreePath ?? null,
+              tracksFolders: (project?.trackedFolders?.length ?? 0) > 0,
+              repositoryIdentity: project?.repositoryIdentity ?? null,
+              changedRepositories:
+                data === null
+                  ? []
+                  : threadChangedRepositories(data).map(({ repositoryPath, name, cwd }) => ({
+                      repositoryPath,
+                      name,
+                      cwd,
+                    })),
+              hasRepositoryChanges: data !== null && deriveTurnRepositoryChanges(data).size > 0,
+            };
+          }),
+          Stream.changesWith((left, right) => JSON.stringify(left) === JSON.stringify(right)),
+        );
+      };
+    }),
+  );
+}
+
+/**
+ * The repositories besides the thread's folder a Git scope can read: a worktree thread's task
+ * folder's, or the project's tracked ones for a thread in the project folder.
+ */
+export class ReachableRepositoriesQuery extends Query.Service<ReachableRepositoriesQuery>()(
+  "t3/panel/ReachableRepositories",
+  {
+    args: {
+      environmentId: EnvironmentId,
+      projectId: ProjectId,
+      /** Empty for a thread in the project folder. */
+      worktreePath: Schema.String,
+    },
+    success: FilesApi.ReachableRepositories,
+    error: FilesApi.FilesRequestError,
+    staleTime: "5 seconds",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const inEnvironment = yield* filesIn;
+      return ({ environmentId, projectId, worktreePath }) =>
+        inEnvironment(
+          environmentId,
+          (files): Effect.Effect<FilesApi.ReachableRepositories, FilesApi.FilesRequestError> =>
+            worktreePath.length > 0
+              ? Effect.map(files.taskFolder({ worktreePath }), (taskFolder) => ({
+                  taskFolder,
+                  folders: null,
+                }))
+              : Effect.map(files.listFolders({ projectId }), (folders) => ({
+                  taskFolder: null,
+                  folders,
+                })),
         );
     }),
   );
@@ -447,6 +594,8 @@ export const layer = GitDiffStream.layer.pipe(
       GitDiffQuery.layer,
       GitDiffCompletion.layer,
       TurnDiffQuery.layer,
+      ThreadDiffContextQuery.layer,
+      ReachableRepositoriesQuery.layer,
       FilePatchQuery.layer,
       BranchCommitsQuery.layer,
       VcsRefsQuery.layer,
@@ -460,6 +609,8 @@ export type DiffQueries =
   | GitDiffCompletion
   | GitDiffStream
   | TurnDiffQuery
+  | ThreadDiffContextQuery
+  | ReachableRepositoriesQuery
   | FilePatchQuery
   | BranchCommitsQuery
   | VcsRefsQuery

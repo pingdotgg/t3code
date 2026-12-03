@@ -1,0 +1,139 @@
+import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { Component } from "effect/ui";
+import { HtmlCommand } from "effect/ui/html";
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
+import { Locator } from "effect/ui/testing";
+import { assert, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+
+import { I18n } from "../../i18n/I18n.ts";
+import { RenderCommentableReviewDiff } from "../../lib/pierreDiff.ts";
+import {
+  AddReviewComment,
+  DraftReviewComments,
+  RemoveReviewComment,
+  threadReviewCommentsKey,
+} from "../composer/reviewComments.ts";
+import { DiffPanelMessage, DiffPanelNoDeps } from "./DiffPanel.ts";
+import { DiffWhitespaceOverride } from "./diffSession.ts";
+import type { ReviewCommentContext } from "./reviewCommentContext.ts";
+
+const props = {
+  cwd: "/repo/codething-mvp",
+  threadId: ThreadId.make("thread-review"),
+  turnCount: 1,
+  environmentId: EnvironmentId.make("build-box"),
+  timelineFiles: [],
+  theme: "dark",
+} as const;
+const key = threadReviewCommentsKey(props.environmentId, props.threadId);
+
+const comment = (id: string, line: number, text: string): ReviewCommentContext => ({
+  id,
+  sectionId: "branch",
+  sectionTitle: "Branch",
+  filePath: "src/a.ts",
+  startIndex: line - 1,
+  endIndex: line - 1,
+  rangeLabel: `+${line}`,
+  text,
+  diff: `@@ -0,0 +${line},1 @@\n+line ${line}`,
+  fenceLanguage: "diff",
+  selection: { start: line, side: "additions", end: line, endSide: "additions" },
+});
+
+const preview = {
+  files: [
+    {
+      path: "src/a.ts",
+      previousPath: null,
+      changeType: "modified",
+      additions: 3,
+      deletions: 0,
+      diffStr: "@@ -0,0 +1,3 @@\n+line 1\n+line 2\n+line 3\n",
+    },
+  ],
+  truncated: false,
+  patchesDeferred: false,
+  fileStats: true,
+  baseRef: "main",
+  headRef: "feature",
+  mergeBase: "abc123",
+  completionToken: null,
+  revision: "1",
+  untrackedFailed: false,
+} as const;
+
+const openFiles = {
+  wordWrap: false,
+  ignoreWhitespace: DEFAULT_CLIENT_SETTINGS.diffIgnoreWhitespace,
+  timestampFormat: "locale",
+  diffLayout: "stacked",
+  filesCollapsed: false,
+} as const;
+
+const argsOf = (
+  s: { readonly pending: ReadonlyArray<{ readonly command: { readonly name: string } }> },
+  name: string,
+) => {
+  const issued = s.pending.find(({ command }) => command.name === name)?.command;
+  return issued !== undefined && "args" in issued ? issued.args : undefined;
+};
+
+const slot = (line: number) => Locator.attr("slot", `annotation-additions-${line}`);
+
+it.effect("comments sit under their lines, a gutter press drafts one there, and each deletes", () =>
+  Effect.gen(function* () {
+    const saved = comment("saved-1", 1, "Rename this");
+    const s = yield* HtmlScene.make(DiffPanelNoDeps, props);
+    s.shared(I18n, { locale: "en" })
+      .shared(DiffWhitespaceOverride, null)
+      .shared(DraftReviewComments, [saved])
+      .keepPending("context")
+      .keepPending("vcsStatus")
+      .loaded("gitDiff", preview)
+      // The client's settings arrive with files open; they start collapsed by default.
+      .subscription("diffSettings", DiffPanelMessage.ChangedDiffSettings(openFiles));
+
+    // The draft's comment is projected into Pierre's slot under line 1, as apps/web's annotation.
+    s.expect(Locator.inside(slot(1), Locator.text("Rename this"))).toExist();
+
+    // A gutter press on line 3 opens a draft under that line, focused.
+    const draft = comment("draft-1", 3, "");
+    s.mounted(RenderCommentableReviewDiff, draft).resolve(HtmlCommand.Focus, { found: true });
+    const field = HtmlLocator.label("Comment on lines +3");
+    s.expect(Locator.inside(slot(3), field)).toExist();
+    s.type(field, "  Check the bounds  ").keydown(field, "Enter", { meta: true });
+    assert.deepStrictEqual(argsOf(s, AddReviewComment.name), {
+      key,
+      comment: { ...draft, text: "Check the bounds" },
+    });
+    s.resolve(AddReviewComment, Component.noop);
+    s.expect(field).toBeAbsent();
+
+    // The composer owns the comments: Delete asks it to drop this one and its reference.
+    s.click(Locator.inside(slot(1), HtmlLocator.role("button", { name: "Delete comment" })));
+    assert.deepStrictEqual(argsOf(s, RemoveReviewComment.name), { key, id: "saved-1" });
+    s.resolve(RemoveReviewComment, Component.noop);
+  }),
+);
+
+it.effect("Escape cancels a draft without asking the composer for anything", () =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(DiffPanelNoDeps, props);
+    s.shared(I18n, { locale: "en" })
+      .shared(DiffWhitespaceOverride, null)
+      .shared(DraftReviewComments, [])
+      .keepPending("context")
+      .keepPending("vcsStatus")
+      .loaded("gitDiff", preview)
+      // The client's settings arrive with files open; they start collapsed by default.
+      .subscription("diffSettings", DiffPanelMessage.ChangedDiffSettings(openFiles));
+    s.mounted(RenderCommentableReviewDiff, comment("draft-2", 2, ""));
+    s.resolve(HtmlCommand.Focus, { found: true });
+    const field = HtmlLocator.label("Comment on lines +2");
+    s.type(field, "Never mind").keydown(field, "Escape");
+    s.expect(field).toBeAbsent();
+    assert.isUndefined(argsOf(s, AddReviewComment.name));
+  }),
+);

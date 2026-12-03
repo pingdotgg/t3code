@@ -136,8 +136,14 @@ export const layerMemory = Layer.sync(FilesApi, () => {
       Effect.succeed(`/api/assets/memory/${encodeURIComponent(relativePath)}`),
     ),
     getTurnDiff: Effect.fn("FilesApiMemory.getTurnDiff")(({ toTurnCount }) =>
-      Effect.succeed(toTurnCount > 0 ? MEMORY_WORKING_TREE : []),
+      Effect.succeed({
+        files: toTurnCount > 0 ? MEMORY_WORKING_TREE : [],
+        raw: toTurnCount > 0 ? MEMORY_WORKING_TREE.map((file) => file.diffStr).join("") : "",
+        repositories: [],
+      }),
     ),
+    listFolders: Effect.fn("FilesApiMemory.listFolders")(() => Effect.succeed([])),
+    taskFolder: Effect.fn("FilesApiMemory.taskFolder")(() => Effect.succeed(null)),
     terminalAttach: () =>
       Stream.make(
         TerminalStreamEvent.Reset({ history: "$ echo ready\r\nready\r\n$ ", running: true }),

@@ -18,6 +18,7 @@ import { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 
 import { ProjectFileEntry, ProviderModelOption, UploadedAttachment } from "../../model.ts";
+import { ReviewCommentContext } from "../panel/reviewCommentContext.ts";
 import {
   CitedContextRecord,
   ComposerCatalog,
@@ -272,6 +273,11 @@ export const ComposerModel = Schema.Struct({
   threadMentions: Schema.Array(ThreadMention),
   /** Preview annotations and terminal excerpts the draft cites, sent as context records. */
   annotations: Schema.Array(CitedContextRecord),
+  /**
+   * Review comments whose references left the text, kept so an undo or a failed send that brings
+   * a reference back brings its comment back too, as apps/web's retained comments.
+   */
+  retainedReviewComments: Schema.Array(ReviewCommentContext),
   /** A preview annotation asked to send once its files finish uploading. */
   sendAfterUpload: Schema.Boolean,
   /** A restored stash took the Enter still held down; its repeats must not reach the prompt. */
@@ -443,6 +449,10 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   },
   /** apps/web's addTerminalContext: a terminal selection to cite at the caret. */
   ReceivedTerminalContext: { record: TerminalContextRecord },
+  /** apps/web's addReviewComment: a panel's comment on diff or file lines, cited at the end. */
+  ReceivedReviewComment: { comment: ReviewCommentContext },
+  /** apps/web's removeReviewComment: a panel deleted one of the draft's comments. */
+  ReceivedReviewCommentRemoval: { id: Schema.String },
   /** apps/web's citeAssistantText: a response's quote at the caret, its comment editor open. */
   ReceivedCitation: { citation: AssistantCitation },
   PressedCitationSource: { path: Schema.String },

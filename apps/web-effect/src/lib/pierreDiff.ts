@@ -1,5 +1,14 @@
 import { Component, Mount } from "effect/ui";
-import type { DiffsTheme, File, FileDiff, FileDiffMetadata } from "@pierre/diffs";
+import { Html } from "effect/ui/html";
+import type {
+  DiffsTheme,
+  File,
+  FileDiff,
+  FileDiffMetadata,
+  FileDiffOptions,
+  SelectedLineRange,
+} from "@pierre/diffs";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FiberSet from "effect/FiberSet";
 import * as Queue from "effect/Queue";
@@ -11,6 +20,10 @@ import { msg } from "gt-i18n";
 
 import { messagesFor } from "../i18n/messages.ts";
 import * as FilesApi from "../services/FilesApi.ts";
+import {
+  buildDiffReviewComment,
+  type ReviewCommentContext,
+} from "../components/panel/reviewCommentContext.ts";
 import { resolveSyntaxThemeName, themeSyntaxChanges } from "./syntaxTheme.ts";
 
 // apps/web's t3-light: pierre-light with each syntax colour darkened until it reads on the
@@ -621,19 +634,241 @@ export const RenderAnnotatedReviewDiff = Mount.makeStream(
 const gutterRange = (event: ReviewDiffEvent) =>
   event._tag === "Gutter" ? Result.succeed(event.range) : Result.failVoid;
 
-/** `RenderReviewDiff` whose hunk separators expand unchanged lines from both file sides. */
-export const RenderExpandableReviewDiff = Mount.makeStream(
-  "RenderExpandableReviewDiff",
-  { args: { ...REVIEW_DIFF_ARGS, expand: Schema.NullOr(DiffContentsSource) } },
-  (node: HTMLDivElement, initial, changes) =>
+/** Pierre's `diffs-container`: draws the diff in its shadow root and shows slotted children. */
+export const DiffsContainer = Html.customElement({ tag: "diffs-container" });
+
+/** A diff line that has a child under it; render that child with `diffAnnotationSlot` as `slot`. */
+export const DiffAnnotationSlot = Schema.Struct({
+  side: Schema.Literals(["additions", "deletions"]),
+  lineNumber: Schema.Number,
+});
+export type DiffAnnotationSlot = typeof DiffAnnotationSlot.Type;
+
+/** Pierre's getLineAnnotationName: the slot a line's annotation is projected into. */
+export const diffAnnotationSlot = ({ side, lineNumber }: DiffAnnotationSlot) =>
+  `annotation-${side}-${lineNumber}`;
+
+/** The slot the caller's empty-state child shows in when there is no patch to draw. */
+export const DIFF_EMPTY_SLOT = "empty";
+
+const SelectedRange = Schema.Struct({
+  start: Schema.Number,
+  side: Schema.Literals(["additions", "deletions"]),
+  end: Schema.Number,
+  endSide: Schema.Literals(["additions", "deletions"]),
+});
+
+/**
+ * `RenderReviewDiff`, with hunk separators that expand unchanged lines, for a `DiffsContainer` whose children are the caller's line
+ * annotations, as apps/web's AnnotatableCodeView: Pierre leaves its light DOM to the view
+ * (component-managed), so the comments under the lines are ordinary view elements. A gutter
+ * press or drag emits a new comment on those lines, with empty text.
+ */
+export const RenderCommentableReviewDiff = Mount.makeStream(
+  "RenderCommentableReviewDiff",
+  {
+    args: {
+      ...REVIEW_DIFF_ARGS,
+      expand: Schema.NullOr(DiffContentsSource),
+      sectionId: Schema.String,
+      sectionTitle: Schema.String,
+      slots: Schema.Array(DiffAnnotationSlot),
+      /** The lines an open draft comments on; the gutter and line selection rest meanwhile. */
+      drafting: Schema.NullOr(SelectedRange),
+    },
+  },
+  (node: HTMLElement, initial, changes) =>
     Stream.unwrap(
       Effect.map(FilesApi.FilesApi, (files) =>
-        reviewDiffStream(node, initial, changes, (source) =>
-          files.getDiffFileContents(source),
-        ).pipe(Stream.filterMap(gutterRange)),
+        Stream.callback<ReviewCommentContext>((queue) =>
+          Effect.gen(function* () {
+            if (typeof window === "undefined" || !("attachShadow" in node)) return;
+            const diffs = yield* loadDiffs;
+            const runPromise = yield* FiberSet.makeRuntimePromise();
+            let args = initial;
+            let visible = false;
+            let drawnTheme = "";
+            let parsed: { readonly key: string; readonly diff: FileDiffMetadata | null } | null =
+              null;
+            let instance: FileDiff<undefined> | null = null;
+            let renderedOptionsKey = "";
+            let emptySlot: HTMLSlotElement | null = null;
+            let drawnDrafting = "null";
+
+            const fileDiffOf = () => {
+              const key = `${args.fileName}\u0000${args.diffStr}`;
+              if (parsed?.key !== key) {
+                parsed = {
+                  key,
+                  diff: buildFileDiffMetadata(diffs, { ...args, oldStr: "", newStr: "" }),
+                };
+              }
+              return parsed.diff;
+            };
+
+            const loadDiffFiles = (fileDiff: FileDiffMetadata) => {
+              const source = args.expand;
+              if (!source) return Promise.reject(new Error("No contents source"));
+              return runPromise(
+                files.getDiffFileContents(source).pipe(
+                  Effect.map(({ oldContents, newContents }) => ({
+                    oldFile: { name: fileDiff.prevName ?? fileDiff.name, contents: oldContents },
+                    newFile: { name: fileDiff.name, contents: newContents },
+                  })),
+                ),
+              );
+            };
+
+            const beginComment = (range: SelectedLineRange) => {
+              const fileDiff = fileDiffOf();
+              if (fileDiff === null) return;
+              const comment = buildDiffReviewComment({
+                id: `diff-comment-${SecureRandom.uuidV4Unsafe()}`,
+                sectionId: args.sectionId,
+                sectionTitle: args.sectionTitle,
+                filePath: args.fileName,
+                fileDiff,
+                range,
+                text: "",
+              });
+              if (comment !== null) Queue.offerUnsafe(queue, comment);
+            };
+
+            const optionsOf = (): FileDiffOptions<undefined, undefined> => {
+              const { themes } = diffThemesFor(diffs, args.theme);
+              const open = args.commentable && args.drafting === null;
+              return {
+                theme: themes,
+                themeType: args.theme,
+                diffStyle: args.diffStyle,
+                disableFileHeader: true,
+                overflow: args.wrap ? "wrap" : "scroll",
+                lineDiffType: "word",
+                preferredHighlighter: PREFERRED_HIGHLIGHTER,
+                unsafeCSS: DIFF_SURFACE_CSS,
+                enableGutterUtility: open,
+                enableLineSelection: open,
+                onGutterUtilityClick: beginComment,
+                ...(args.expand ? { hunkSeparators: "line-info" as const, loadDiffFiles } : {}),
+              };
+            };
+
+            const showEmpty = (empty: boolean) => {
+              const root = node.shadowRoot;
+              if (root === null) return;
+              if (empty && emptySlot === null) {
+                emptySlot = document.createElement("slot");
+                emptySlot.name = DIFF_EMPTY_SLOT;
+                root.appendChild(emptySlot);
+              } else if (!empty) {
+                emptySlot?.remove();
+                emptySlot = null;
+              }
+            };
+
+            const renderInstance = (forceRender: boolean) => {
+              const fileDiff = fileDiffOf();
+              if (instance === null || fileDiff === null) return;
+              instance.render({
+                fileDiff,
+                fileContainer: node,
+                lineAnnotations: args.slots.map((slot) => ({ ...slot })),
+                forceRender,
+              });
+            };
+
+            const draw = () => {
+              const fileDiff = fileDiffOf();
+              node.style.minHeight = "";
+              if (fileDiff === null) {
+                instance?.cleanUp();
+                instance = null;
+                showEmpty(true);
+                return;
+              }
+              showEmpty(false);
+              const { name } = diffThemesFor(diffs, args.theme);
+              drawnTheme = name;
+              const optionsKey = JSON.stringify([
+                name,
+                args.theme,
+                args.diffStyle,
+                args.wrap,
+                args.commentable,
+                args.drafting === null,
+                args.expand,
+              ]);
+              const options = optionsOf();
+              const changed = optionsKey !== renderedOptionsKey;
+              if (instance === null) {
+                // Pierre asks its owner to draw again, as on a highlight or a theme load.
+                instance = new diffs.FileDiff<undefined>(options, undefined, () =>
+                  renderInstance(false),
+                );
+              } else if (changed) {
+                instance.setOptions(options);
+              }
+              renderedOptionsKey = optionsKey;
+              renderInstance(changed);
+              // The draft's lines stay selected while it is open; the user's own selection is
+              // left alone otherwise.
+              const drafting = JSON.stringify(args.drafting);
+              if (drafting !== drawnDrafting) {
+                drawnDrafting = drafting;
+                instance.setSelectedLines(args.drafting === null ? null : { ...args.drafting });
+              }
+            };
+
+            node.style.minHeight = `${estimateHeight(args.diffStr)}px`;
+            yield* Effect.acquireRelease(
+              Effect.sync(() => {
+                const observer = new IntersectionObserver(
+                  (entries) => {
+                    if (visible || !entries.some((entry) => entry.isIntersecting)) return;
+                    visible = true;
+                    observer.disconnect();
+                    draw();
+                  },
+                  { root: node.closest("[data-diff-scroll]"), rootMargin: "800px 0px" },
+                );
+                observer.observe(node);
+                // A press inside a comment is not a line selection: Pierre listens inside the
+                // shadow root, which a capture listener on its host runs before.
+                const keepCommentPresses = (event: Event) => {
+                  const target = event.composedPath()[0];
+                  if (target instanceof Element && target.closest(COMMENT_ANNOTATION_SELECTOR)) {
+                    event.stopPropagation();
+                  }
+                };
+                node.addEventListener("pointerdown", keepCommentPresses, true);
+                return { observer, keepCommentPresses };
+              }),
+              ({ observer, keepCommentPresses }) =>
+                Effect.sync(() => {
+                  observer.disconnect();
+                  node.removeEventListener("pointerdown", keepCommentPresses, true);
+                  instance?.cleanUp();
+                  instance = null;
+                }),
+            );
+            yield* Stream.runForEach(changes, (next) =>
+              Effect.sync(() => {
+                args = next;
+                if (visible) draw();
+              }),
+            ).pipe(Effect.forkScoped);
+            yield* onThemeSyntaxChange(() => {
+              if (visible && diffThemesFor(diffs, args.theme).name !== drawnTheme) draw();
+            });
+          }),
+        ),
       ),
     ),
 );
+
+/** Marks a review comment drawn under a diff or file line, as apps/web's. */
+export const COMMENT_ANNOTATION_ATTRIBUTE = "data-diff-comment-annotation";
+const COMMENT_ANNOTATION_SELECTOR = `[${COMMENT_ANNOTATION_ATTRIBUTE}]`;
 
 export function collectLineMatches(
   root: ParentNode,

@@ -1,20 +1,13 @@
 import { ChatAttachmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
-import { Component } from "effect/ui";
 import { Story } from "effect/ui/testing";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
-import {
-  ComposerEvents,
-  ComposerMessage,
-  ComposerNoDeps,
-  LoadComposerState,
-  SendPrompt,
-} from "./Composer.ts";
-import { CheckFolderPicking } from "./composer/attachmentCommands.ts";
+import { ComposerEvents, ComposerMessage, ComposerNoDeps } from "./Composer.ts";
 import { DismissedProviderStatuses } from "./composer/composerState.ts";
-import type { ProviderStatusNotice, SendPromptInput } from "../domain/composer/composerSchemas.ts";
+import { DraftReviewComments } from "./composer/reviewComments.ts";
+import type { ProviderStatusNotice } from "../domain/composer/composerSchemas.ts";
 import { attachmentContextRecords, attachmentReference } from "../domain/composer/composerLogic.ts";
 
 const props = {
@@ -45,9 +38,9 @@ const notice: ProviderStatusNotice = {
 
 it.effect("dismissing a provider notice writes the session's dismissals, not module state", () =>
   Effect.gen(function* () {
-    const s = Story.start(ComposerNoDeps, props).shared(DismissedProviderStatuses, [
-      "local:claude:broken",
-    ]);
+    const s = Story.start(ComposerNoDeps, props)
+      .shared(DraftReviewComments, [])
+      .shared(DismissedProviderStatuses, ["local:claude:broken"]);
     // The draft load `init` starts, and the composer's data, are not what this covers.
     for (const pending of s.current.pending) s.keepPending(pending.command);
     s.keepPending("settings").keepPending("catalog").keepPending("notices");
@@ -60,14 +53,14 @@ it.effect("dismissing a provider notice writes the session's dismissals, not mod
     assert.deepStrictEqual(set?.command.args, { value: ["local:claude:broken", notice.key] });
 
     // The dismissals live in the shared Atom, so a new composer has no copy of its own to drift.
-    const next = Story.start(ComposerNoDeps, props);
+    const next = Story.start(ComposerNoDeps, props).shared(DraftReviewComments, []);
     assert.notProperty(next.current.model, "dismissedProviderStatus");
   }),
 );
 
 it.effect("a parent's ask edits the draft once and is acknowledged by its seq", () =>
   Effect.gen(function* () {
-    const s = Story.start(ComposerNoDeps, props);
+    const s = Story.start(ComposerNoDeps, props).shared(DraftReviewComments, []);
     for (const pending of s.current.pending) s.keepPending(pending.command);
     s.keepPending("settings").keepPending("catalog").keepPending("notices");
     s.send(ComposerMessage.ReceivedInsert({ seq: 3, text: "Review this" }));
@@ -78,68 +71,37 @@ it.effect("a parent's ask edits the draft once and is acknowledged by its seq", 
 );
 
 describe("Composer send", () => {
-  // Drafts the user types, submits, and the send's two outcomes, in every order up to `depth`.
-  const moves = {
-    messages: [
-      ComposerMessage.UpdatedDraft({ value: "Ship it" }),
-      ComposerMessage.UpdatedDraft({ value: "And the tests" }),
-      ComposerMessage.PressedSend({ alternate: false }),
-    ],
-    commands: [
-      // The draft and stash load `init` starts finds nothing saved.
-      [
-        LoadComposerState,
-        {
-          success: () => [
-            ComposerMessage.CompletedLoadComposerState({
-              draft: null,
-              stash: [],
-              voiceAvailable: false,
-            }),
-          ],
-        },
-      ],
-      // A browser has no folder picker.
-      [
-        CheckFolderPicking,
-        { success: () => [ComposerMessage.ReceivedFolderPickable({ pickable: false })] },
-      ],
-      [
-        SendPrompt,
-        {
-          success: ({ input }: { readonly input: SendPromptInput }) => [
-            Component.noop,
-            ComposerMessage.FailedSend({
-              message: "offline",
-              text: input.text,
-              attachments: [...input.attachments],
-              previews: {},
-            }),
-          ],
-        },
-      ],
-    ],
-  } as const;
+  // Story.explore can't seed shared state, which the draft's review comments are, so the send's
+  // two outcomes are walked as explicit stories.
+  const started = () => {
+    const s = Story.start(ComposerNoDeps, props).shared(DraftReviewComments, []);
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.keepPending("settings").keepPending("catalog").keepPending("notices");
+    return s;
+  };
+  const failSend = (s: ReturnType<typeof started>, text: string) =>
+    s.send(ComposerMessage.FailedSend({ message: "offline", text, attachments: [], previews: {} }));
 
-  it("a failed send restores its text only into an empty draft, and never loses what was typed", () => {
-    let failedSends = 0;
-    const explored = Story.explore(ComposerNoDeps, props, {
-      ...moves,
-      transition: ({ before, after, message }) => {
-        if (message._tag === "FailedSend") {
-          failedSends++;
-          assert.strictEqual(after.draft, before.draft === "" ? message.text : before.draft);
-        }
-        if (message._tag === "PressedSend" && before.draft.trim() !== "") {
-          // The draft clears as its send starts; the text now rides in the pending send.
-          assert.strictEqual(after.draft, "");
-        }
-      },
-      depth: 5,
-    });
-    // The search reached failed sends; a send blocked before it starts would pass vacuously.
-    assert.isAbove(failedSends, 0);
-    assert.isAbove(explored.states, 100);
+  it("a failed send restores its text into an empty draft", () => {
+    const s = started();
+    s.send(ComposerMessage.UpdatedDraft({ value: "Ship it" }));
+    s.send(ComposerMessage.PressedSend({ alternate: false })).emitted(ComposerEvents.SentPrompt());
+    // The draft clears as its send starts; the text now rides in the pending send.
+    assert.strictEqual(s.current.model.draft, "");
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    failSend(s, "Ship it");
+    assert.strictEqual(s.current.model.draft, "Ship it");
+  });
+
+  it("a failed send never overwrites what was typed since", () => {
+    const s = started();
+    s.send(ComposerMessage.UpdatedDraft({ value: "Ship it" }));
+    s.send(ComposerMessage.PressedSend({ alternate: false })).emitted(ComposerEvents.SentPrompt());
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.send(ComposerMessage.UpdatedDraft({ value: "And the tests" }));
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    failSend(s, "Ship it");
+    assert.strictEqual(s.current.model.draft, "And the tests");
   });
 });
 
@@ -149,7 +111,7 @@ it("a recalled prompt brings back the threads it linked", () => {
     ...props,
     promptHistory: ["Compare with @thread", "Ship it"],
     promptHistoryMentions: [[linked], []],
-  });
+  }).shared(DraftReviewComments, []);
   for (const pending of s.current.pending) s.keepPending(pending.command);
   s.keepPending("settings").keepPending("catalog").keepPending("notices");
   // Recall places the caret in the prompt; that focus is not what this covers.
@@ -166,7 +128,7 @@ it("a recalled prompt brings back the threads it linked", () => {
 
 it.effect("a desktop capture keeps its window details once its upload lands", () =>
   Effect.gen(function* () {
-    const s = Story.start(ComposerNoDeps, props);
+    const s = Story.start(ComposerNoDeps, props).shared(DraftReviewComments, []);
     for (const pending of s.current.pending) s.keepPending(pending.command);
     s.keepPending("settings").keepPending("catalog").keepPending("notices");
     const source = {

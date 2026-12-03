@@ -9,6 +9,7 @@ import {
   ProviderInstanceId,
   ProviderOptionDescriptor,
   ResolvedKeybindingsConfig,
+  ReviewCommentContextRecord,
   TerminalContextRecord,
   ThreadId,
   TimestampFormat,
@@ -18,10 +19,14 @@ import * as Schema from "effect/Schema";
 
 import { UploadedAttachment } from "../../model.ts";
 
-/** The context a draft cites by reference and sends as records: preview annotations, terminal excerpts. */
+/**
+ * The context a draft cites by reference and sends as records: preview annotations, terminal
+ * excerpts and review comments.
+ */
 export const CitedContextRecord = Schema.Union([
   PreviewAnnotationContextRecord,
   TerminalContextRecord,
+  ReviewCommentContextRecord,
 ]);
 export type CitedContextRecord = typeof CitedContextRecord.Type;
 

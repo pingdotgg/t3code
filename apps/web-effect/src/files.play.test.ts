@@ -82,7 +82,7 @@ it.effect("browses workspace files, opens a file tab and finds in it", () =>
     yield* play.click(HtmlLocator.role("button", { name: /^Files/ }));
     yield* play.expect(HtmlLocator.role("treeitem", { name: "README.md" })).toExist();
     yield* play.click(HtmlLocator.role("treeitem", { name: "src" }));
-    yield* play.click(HtmlLocator.role("treeitem", { name: "src/math.ts" }));
+    yield* play.click(HtmlLocator.role("treeitem", { name: "math.ts" }));
 
     yield* play.expect(HtmlLocator.role("tab", { name: /math\.ts/ })).toExist();
     yield* play.expect(Locator.text("export function clamp")).toExist();
@@ -99,9 +99,7 @@ it.effect("browses workspace files, opens a file tab and finds in it", () =>
     yield* play.type(HtmlLocator.label("Search codething-mvp files"), "usage");
     // The search waits for typing to pause before it asks the server.
     yield* TestClock.adjust("200 millis");
-    yield* play
-      .expect(HtmlLocator.role("treeitem", { name: "apps/web-effect/src/components/UsageView.ts" }))
-      .toExist();
+    yield* play.expect(HtmlLocator.role("treeitem", { name: "UsageView.ts" })).toExist();
     yield* play.click(HtmlLocator.role("button", { name: "Close math.ts" }));
     yield* play.expect(HtmlLocator.role("tab", { name: /math\.ts/ })).toBeAbsent();
   }).pipe(Effect.provide(testLayer)),
@@ -423,7 +421,7 @@ it.effect("opens a workspace file to its editor's focus target, and previews ima
     yield* play.expect(HtmlLocator.label("File contents")).toExist();
 
     yield* play.click(HtmlLocator.role("treeitem", { name: "assets" }));
-    yield* play.click(HtmlLocator.role("treeitem", { name: "assets/logo.png" }));
+    yield* play.click(HtmlLocator.role("treeitem", { name: "logo.png" }));
     yield* play.expect(HtmlLocator.role("img", { name: "assets/logo.png" })).toExist();
   }).pipe(Effect.provide(testLayer)),
 );
@@ -549,6 +547,7 @@ it.effect("starts a side chat after the first message and closes it", () =>
   ),
 );
 
+// Repository files are named from the thread's folder and keyed by the repository's path.
 const patch = (path: string, repository: string) => ({
   path: `${repository}/${path}`,
   previousPath: null,
@@ -556,7 +555,12 @@ const patch = (path: string, repository: string) => ({
   additions: 1,
   deletions: 1,
   diffStr: `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-old\n+new\n`,
-  repository,
+  repository: `/repos/${repository}`,
+});
+const repository = (name: string) => ({
+  repositoryPath: `/repos/${name}`,
+  name,
+  relativePath: name,
 });
 
 const multiRepositoryFiles = Layer.effect(
@@ -564,7 +568,11 @@ const multiRepositoryFiles = Layer.effect(
   Effect.map(FilesApi.FilesApi, (files) => ({
     ...files,
     getTurnDiff: () =>
-      Effect.succeed([patch("src/app.ts", "web"), patch("src/server.ts", "server")]),
+      Effect.succeed({
+        files: [patch("src/app.ts", "web"), patch("src/server.ts", "server")],
+        raw: "",
+        repositories: [repository("web"), repository("server")],
+      }),
   })),
 );
 

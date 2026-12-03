@@ -1,8 +1,14 @@
 import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import { Html, HtmlCommand } from "effect/ui/html";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
+import {
+  isRelativePathInsideFolder,
+  threadGitRepositories,
+} from "@t3tools/client-runtime/state/thread-repositories";
+import { isWindowsAbsolutePath, workspaceRelativeFilePath } from "@t3tools/shared/path";
+import { joinPath } from "@t3tools/shared/fileLinks";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -12,8 +18,34 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import { RenderExpandableReviewDiff, type PierreLineRange } from "../../lib/pierreDiff.ts";
-import { BranchCommit, FilesRequestError, filesErrorText } from "../../services/FilesApi.ts";
+import {
+  COMMENT_ANNOTATION_ATTRIBUTE,
+  DIFF_EMPTY_SLOT,
+  diffAnnotationSlot,
+  DiffsContainer,
+  RenderCommentableReviewDiff,
+} from "../../lib/pierreDiff.ts";
+import {
+  AddReviewComment,
+  DraftReviewComments,
+  RemoveReviewComment,
+  threadReviewCommentsKey,
+} from "../composer/reviewComments.ts";
+import {
+  reviewCommentAnchor,
+  reviewCommentRangeText,
+  ReviewCommentContext,
+} from "./reviewCommentContext.ts";
+import {
+  BranchCommit,
+  FilesRequestError,
+  FilesApi,
+  filesErrorText,
+  type ReachableRepositories,
+  type TurnDiff,
+  type TurnDiffRepository,
+} from "../../services/FilesApi.ts";
+import { LiveVcsStatus } from "../../queries/LiveVcsStatus.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
 import {
   CHECKPOINT_DIFF_TRUNCATED_MARKER,
@@ -155,11 +187,10 @@ const TREE_MIN_WIDTH = 160;
 const TREE_MAX_WIDTH = 560;
 const TREE_DEFAULT_WIDTH = 256;
 
+/** apps/web's draft annotation: the comment a gutter press began, and its text so far. */
 const CommentDraft = Schema.Struct({
   fileId: Schema.String,
-  path: Schema.String,
-  start: Schema.Number,
-  end: Schema.Number,
+  comment: ReviewCommentContext,
   text: Schema.String,
 });
 
@@ -185,15 +216,18 @@ export const DiffPanelModel = Schema.Struct({
   /** An action's failure, such as opening a file; shown above the diff until a refresh. */
   error: Schema.NullOr(Schema.String),
   commentDraft: Schema.NullOr(CommentDraft),
-  /** The file header's context menu, at the pointer. */
+  /** The file header's context menu, at the pointer; `path` is the file's from `cwd`. */
   headerMenu: Schema.NullOr(
-    Schema.Struct({ path: Schema.String, x: Schema.Number, y: Schema.Number }),
+    Schema.Struct({
+      path: Schema.String,
+      cwd: Schema.String,
+      x: Schema.Number,
+      y: Schema.Number,
+    }),
   ),
   openWithOpen: Schema.Boolean,
   editors: Schema.Array(EditorId),
   revealKind: Schema.NullOr(FileManagerRevealKind),
-  /** Comments sent to the composer, kept on their file as apps/web keeps its annotations. */
-  comments: Schema.Array(Schema.Struct({ ...CommentDraft.fields, id: Schema.Number })),
   /** How many of a lazy diff's files from the top have their patches read; opened ones always do. */
   patchLimit: Schema.Number,
   /** The selection whose diff last loaded; a kept diff of another one is not shown. */
@@ -215,6 +249,9 @@ export const DiffPanelModel = Schema.Struct({
    */
   repository: Schema.String,
   repositoryMenuOpen: Schema.Boolean,
+  /** The repository the Git scopes read, by its tracked path; null is the thread's folder. */
+  gitRepositoryPath: Schema.NullOr(Schema.String),
+  gitRepositoryMenuOpen: Schema.Boolean,
   /** The file each scope was last scrolled to, kept for this tab like apps/web's. */
   anchors: Schema.Record(Schema.String, Schema.String),
   /** The tree's selected file: the one last picked there, or asked for by a reveal. */
@@ -257,6 +294,11 @@ export const DiffPanelMessage = UiSchema.TaggedEnum({
   OpenedRepositoryMenu: {},
   DismissedRepositoryMenu: {},
   PickedRepository: { repository: Schema.String },
+  OpenedGitRepositoryMenu: {},
+  DismissedGitRepositoryMenu: {},
+  PickedGitRepository: { value: Schema.String },
+  /** The thread's repositories or its folder's Git status changed. */
+  ObservedRepositories: {},
   ScrolledFiles: { first: Schema.Number, last: Schema.Number, scrolling: Schema.Boolean },
   PickedLayout: { layout: DiffLayout },
   ToggledWrap: {},
@@ -273,17 +315,17 @@ export const DiffPanelMessage = UiSchema.TaggedEnum({
   CopiedPath: { path: Schema.String },
   FailedCopyPath: { message: Schema.String },
   PressedOpenFile: { path: Schema.String },
-  PressedCommentGutter: {
-    fileId: Schema.String,
-    path: Schema.String,
-    start: Schema.Number,
-    end: Schema.Number,
-  },
+  PressedCommentGutter: { fileId: Schema.String, comment: ReviewCommentContext },
   UpdatedComment: { text: Schema.String },
   PressedCancelComment: {},
   SubmittedComment: {},
-  PressedRemoveComment: { id: Schema.Number },
-  OpenedHeaderMenu: { path: Schema.String, x: Schema.Number, y: Schema.Number },
+  PressedRemoveComment: { id: Schema.String },
+  OpenedHeaderMenu: {
+    path: Schema.String,
+    cwd: Schema.String,
+    x: Schema.Number,
+    y: Schema.Number,
+  },
   DismissedHeaderMenu: {},
   OpenedOpenWithMenu: {},
   DismissedOpenWithMenu: {},
@@ -302,8 +344,6 @@ export type DiffPanelMessage = typeof DiffPanelMessage.Type;
 
 export const DiffPanelEvents = UiSchema.TaggedEnum({
   RequestedOpenFile: { path: Schema.String },
-  /** A review comment on diff lines, formatted for the composer. */
-  SubmittedReviewComment: { text: Schema.String },
   /** The panel acted on `revealRequest`. */
   HandledReveal: { seq: Schema.Number },
 });
@@ -363,6 +403,35 @@ class RetryFilePatch extends Command.Service<RetryFilePatch>()("t3/panel/RetryFi
   );
 }
 
+/**
+ * apps/web's open of a repository file outside the thread's folder, which the file viewer can't
+ * read: the preferred editor opens it.
+ */
+class OpenInPreferredEditor extends Command.Service<OpenInPreferredEditor>()(
+  "t3/panel/OpenInPreferredEditor",
+  {
+    args: { cwd: Schema.String, relativePath: Schema.String, editors: Schema.Array(EditorId) },
+    success: Schema.Void,
+    error: FilesRequestError,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const files = yield* FilesApi;
+      return ({ cwd, relativePath, editors }) =>
+        Effect.gen(function* () {
+          const editor = yield* SettingsCoreApi.preferredEditor(editors);
+          if (editor === null) return;
+          yield* files.openInEditor({
+            path: joinPath(cwd, relativePath, isWindowsAbsolutePath(cwd) ? "\\" : "/"),
+            editor,
+            projectRoot: cwd,
+          });
+        });
+    }),
+  );
+}
+
 /** The diff the panel shows: a git comparison's preview, or a checkpoint diff as one. */
 interface ShownDiff {
   readonly files: ReadonlyArray<PatchFile>;
@@ -379,6 +448,10 @@ interface ShownDiff {
   readonly lazy: boolean;
   /** Which read this is, so an image preview reads its file again on a refresh. */
   readonly revision: string;
+  /** A turn diff's patch text, shown as is when none of it parses. */
+  readonly raw: string;
+  /** The tracked repositories a turn diff's files belong to. */
+  readonly repositories: ReadonlyArray<TurnDiffRepository>;
 }
 
 /** A diff read from no git comparison: a turn's or a tool call's. */
@@ -393,24 +466,79 @@ const NO_GIT: Omit<ShownDiff, "files"> = {
   untrackedFailed: false,
   lazy: false,
   revision: "",
+  raw: "",
+  repositories: [],
 };
 
 interface DiffResults {
   readonly gitDiff: AsyncResult.AsyncResult<DiffQueries.GitDiffPreview, FilesRequestError>;
-  readonly turnDiff: AsyncResult.AsyncResult<ReadonlyArray<PatchFile>, FilesRequestError>;
+  readonly turnDiff: AsyncResult.AsyncResult<TurnDiff, FilesRequestError>;
+  readonly context: AsyncResult.AsyncResult<DiffQueries.ThreadDiffContext, unknown>;
+  readonly vcsStatus: AsyncResult.AsyncResult<{ readonly isRepo: boolean }, unknown>;
+  readonly reachable: AsyncResult.AsyncResult<ReachableRepositories, unknown>;
 }
+
+const THREAD_FOLDER = "__thread_folder__";
+
+const valueOf = <A>(result: AsyncResult.AsyncResult<A, unknown>) =>
+  Option.getOrNull(AsyncResult.value(result));
+
+/**
+ * apps/web's repository resolution: the checkout the Git scopes read is the thread's folder, or a
+ * repository the thread reaches. A plain folder has no history of its own, so it starts on the
+ * latest one changed; one holding only turn changes shows turn diffs alone.
+ */
+const repositoriesOf = (
+  props: DiffPanelProps,
+  model: Pick<DiffPanelModel, "gitRepositoryPath">,
+  queries: Pick<DiffResults, "context" | "vcsStatus" | "reachable">,
+) => {
+  const context = valueOf(queries.context);
+  const reachable = valueOf(queries.reachable);
+  const threadFolderIsRepo = valueOf(queries.vcsStatus)?.isRepo ?? true;
+  const gitRepositories = threadGitRepositories({
+    changed: context?.changedRepositories ?? [],
+    taskFolder: reachable?.taskFolder ?? null,
+    folders: reachable?.folders ?? null,
+    threadCwd: props.cwd,
+  });
+  const saved = gitRepositories.find(
+    (repository) => repository.repositoryPath === model.gitRepositoryPath,
+  );
+  // Until the listing names the saved repository, reading the thread folder would show its history.
+  const resolving =
+    model.gitRepositoryPath !== null &&
+    saved === undefined &&
+    context?.tracksFolders === true &&
+    !settled(queries.reachable);
+  const gitRepository = saved ?? (threadFolderIsRepo ? null : (gitRepositories[0] ?? null));
+  const isGitRepo = threadFolderIsRepo || gitRepository !== null;
+  return {
+    context,
+    threadFolderIsRepo,
+    gitRepositories,
+    gitRepository,
+    resolving,
+    gitCwd: resolving ? null : (gitRepository?.cwd ?? props.cwd),
+    isGitRepo,
+    hasRepositoryChanges: context?.hasRepositoryChanges === true,
+    turnDiffsOnly: !isGitRepo && context?.hasRepositoryChanges === true,
+  };
+};
 
 /** The read the panel shows a selection by; null where nothing is read. */
 const gitComparisonOf = (
   props: DiffPanelProps,
   model: DiffPanelModel,
+  queries: Pick<DiffResults, "context" | "vcsStatus" | "reachable">,
   ignoreWhitespace: boolean,
 ): DiffQueries.GitComparison | null => {
   const source = gitSourceOf(model.scope);
-  if (props.cwd.length === 0 || source === null) return null;
+  const { gitCwd, isGitRepo } = repositoriesOf(props, model, queries);
+  if (gitCwd === null || gitCwd.length === 0 || !isGitRepo || source === null) return null;
   return {
     environmentId: props.environmentId,
-    cwd: props.cwd,
+    cwd: gitCwd,
     source,
     ignoreWhitespace,
     baseRef: model.scope === "branch" ? model.baseOverride : "",
@@ -444,7 +572,7 @@ const NO_READ = AsyncResult.success(null);
 
 /** Which selection a diff belongs to; a kept diff of another one is not shown while it loads. */
 const selectionOf = (props: DiffPanelProps, model: DiffPanelModel) =>
-  JSON.stringify([props.cwd, model.scope, model.baseOverride]);
+  JSON.stringify([model.gitRepositoryPath ?? props.cwd, model.scope, model.baseOverride]);
 
 /** The selection's main read, as the panel shows it. */
 const mainRead = (
@@ -489,10 +617,12 @@ const shownDiff = (
       incomplete: value.completionToken !== null,
       lazy: (value.truncated || value.patchesDeferred) && value.files.length > 0,
       revision: value.revision,
+      raw: "",
+      repositories: [],
     };
   }
-  const files = Option.getOrNull(AsyncResult.value(queries.turnDiff));
-  return files === null ? null : { ...NO_GIT, files };
+  const turn = Option.getOrNull(AsyncResult.value(queries.turnDiff));
+  return turn === null ? null : { ...NO_GIT, ...turn };
 };
 
 /** The main read's failure, as the panel shows it. */
@@ -632,17 +762,18 @@ const patchArgs = (
   props: DiffPanelProps,
   model: DiffPanelModel,
   diff: ShownDiff | null,
+  gitCwd: string | null,
   ignoreWhitespace: boolean,
 ) => {
   const source = gitSourceOf(model.scope);
-  if (diff === null || !diff.lazy || source === null) return [];
+  if (diff === null || !diff.lazy || source === null || gitCwd === null) return [];
   const asked = new Set(lazyPaths(model, diff).slice(0, model.patchLimit));
   return diff.files.flatMap((file) =>
     asked.has(file.path) || model.collapsed[`${model.scope}:${file.path}`] === false
       ? [
           {
             environmentId: props.environmentId,
-            cwd: props.cwd,
+            cwd: gitCwd,
             source,
             ignoreWhitespace,
             baseRef:
@@ -877,22 +1008,35 @@ const threadKey = (props: DiffPanelProps) => props.threadId || props.cwd;
 const refsArgs = (
   props: DiffPanelProps,
   model: Pick<DiffPanelModel, "basePickerOpen" | "refQuery">,
+  gitCwd: string | null,
   refKind: "local" | "remote",
 ) =>
-  props.cwd.length > 0 && model.basePickerOpen
-    ? { environmentId: props.environmentId, cwd: props.cwd, refKind, query: model.refQuery.trim() }
+  gitCwd !== null && gitCwd.length > 0 && model.basePickerOpen
+    ? { environmentId: props.environmentId, cwd: gitCwd, refKind, query: model.refQuery.trim() }
     : undefined;
 
-const commitsArgs = (props: DiffPanelProps, model: Pick<DiffPanelModel, "baseOverride">) => ({
+const commitsArgs = (
+  props: DiffPanelProps,
+  model: Pick<DiffPanelModel, "baseOverride">,
+  gitCwd: string,
+) => ({
   environmentId: props.environmentId,
-  cwd: props.cwd,
+  cwd: gitCwd,
   baseRef: model.baseOverride,
 });
 
 // apps/web keeps a thread's diff selection across sessions, and its folds and scroll per tab.
 const storedSelection = (props: DiffPanelProps) => storedDiffSelection(threadKey(props));
-const persistSelection = (props: DiffPanelProps, scope: string, baseRef: string, repository = "") =>
-  storedSelection(props).save({ scope, baseRef, repository });
+const persistSelection = (
+  props: DiffPanelProps,
+  selection: Pick<DiffPanelModel, "scope" | "baseOverride" | "repository" | "gitRepositoryPath">,
+) =>
+  storedSelection(props).save({
+    scope: selection.scope,
+    baseRef: selection.baseOverride,
+    repository: selection.repository,
+    gitRepository: selection.gitRepositoryPath,
+  });
 
 const DiffViewState = Schema.Struct({
   collapsed: Schema.Record(Schema.String, Schema.Boolean),
@@ -934,8 +1078,10 @@ const imagePreviewPath = (
   model: Pick<DiffPanelModel, "scope">,
   patch: PatchFile,
   diffStr: string,
+  ownCheckout: boolean,
 ): string | null =>
   (model.scope === "branch" || model.scope === "unstaged") &&
+  ownCheckout &&
   patch.changeType !== "deleted" &&
   !patch.repository &&
   isWorkspaceImagePreviewPath(patch.path) &&
@@ -946,13 +1092,34 @@ const imagePreviewPath = (
 /** apps/web's key for the thread folder's own section of a turn diff. */
 const ROOT_SECTION = ".";
 
+/** apps/web's turn diff sections: the thread folder's own, then each tracked repository's. */
+const turnSections = (diff: ShownDiff | null) => {
+  if (diff === null || diff.repositories.length === 0) return [];
+  const root = diff.files.some((file) => file.repository === undefined)
+    ? [{ key: ROOT_SECTION, name: null, relativePath: "" }]
+    : [];
+  return [
+    ...root,
+    ...diff.repositories.map((repository) => ({
+      key: repository.repositoryPath,
+      name: repository.name,
+      relativePath: repository.relativePath,
+    })),
+  ];
+};
+
+/** The picked repository section, while the shown turn diff has it; empty shows them all. */
+const repositoryFilterOf = (model: Pick<DiffPanelModel, "repository">, diff: ShownDiff | null) =>
+  turnSections(diff).some((section) => section.key === model.repository) ? model.repository : "";
+
 /** The files the list shows: the picked repository's, without hidden test files. */
 const shownFiles = (model: DiffPanelModel, diff: ShownDiff | null) => {
   const all = activeFiles(model, diff);
+  const repository = repositoryFilterOf(model, diff);
   const inRepository =
-    model.repository.length === 0
+    repository.length === 0
       ? all
-      : all.filter((file) => (file.patch.repository ?? ROOT_SECTION) === model.repository);
+      : all.filter((file) => (file.patch.repository ?? ROOT_SECTION) === repository);
   const visible = model.preferences.hideTestFiles
     ? inRepository.filter(
         (file) => file.patch.path === model.requestedPath || !isTestChangedFile(file.patch.path),
@@ -984,6 +1151,75 @@ const anchorJump = (model: Pick<DiffPanelModel, "anchors" | "jump">, scope: stri
   return key === undefined ? null : { key, id: (model.jump?.id ?? 0) + 1 };
 };
 
+/**
+ * apps/web's turn-only mode: a plain folder holding tracked repositories has no branch or working
+ * tree of its own, so every way into the panel lands on its latest turn.
+ */
+const withTurnOnlyScope = (
+  $: { readonly props: DiffPanelProps; readonly queries: DiffResults },
+  model: DiffPanelModel,
+): DiffPanelModel => {
+  if (model.scope.startsWith("turn:") || isToolCallScope(model.scope)) return model;
+  if (!repositoriesOf($.props, model, $.queries).turnDiffsOnly) return model;
+  const latest = latestTurnOf($.props, model);
+  if (latest < 1) return model;
+  const scope = `turn:${latest}`;
+  return {
+    ...model,
+    scope,
+    scopeMenuOpen: false,
+    turnMenuOpen: false,
+    commitMenuOpen: false,
+    error: null,
+    repository: "",
+    patchLimit: INITIAL_PATCH_COUNT,
+    jump: anchorJump(model, scope),
+  };
+};
+
+/**
+ * Where a listed file is on disk, as apps/web's repositoryFileTarget: `path` from `cwd`, and the
+ * path from the thread's folder the file viewer opens, null when the file sits outside it. A
+ * turn's repository file is named from the thread's folder; a Git scope of a repository lists
+ * paths from that repository's folder.
+ */
+const fileTargetOf = (
+  props: DiffPanelProps,
+  model: DiffPanelModel,
+  queries: DiffResults,
+  diff: ShownDiff | null,
+  path: string,
+): { readonly path: string; readonly cwd: string | null; readonly threadPath: string | null } => {
+  const repositories = repositoriesOf(props, model, queries);
+  if (gitSourceOf(model.scope) !== null) {
+    const repository = repositories.gitRepository;
+    if (repository === null) return { path, cwd: props.cwd, threadPath: path };
+    const folder = workspaceRelativeFilePath(repository.cwd, props.cwd);
+    // A leading `~` reads as the home folder and a POSIX backslash as a separator.
+    const readable = folder !== null && !folder.startsWith("~") && !folder.includes("\\");
+    return {
+      path,
+      cwd: repository.cwd,
+      threadPath: !readable ? null : folder === "." ? path : `${folder}/${path}`,
+    };
+  }
+  const repositoryPath = diff?.files.find((file) => file.path === path)?.repository;
+  const section =
+    repositoryPath === undefined
+      ? undefined
+      : diff?.repositories.find((repository) => repository.repositoryPath === repositoryPath);
+  if (section === undefined) return { path, cwd: props.cwd, threadPath: path };
+  const prefix = section.relativePath === "" ? "" : `${section.relativePath}/`;
+  return {
+    path: path.startsWith(prefix) ? path.slice(prefix.length) : path,
+    cwd:
+      repositories.context?.changedRepositories.find(
+        (repository) => repository.repositoryPath === section.repositoryPath,
+      )?.cwd ?? null,
+    threadPath: isRelativePathInsideFolder(section.relativePath) ? path : null,
+  };
+};
+
 export const DiffPanelNoDeps = Html.component({
   name: "DiffPanel",
   props: DiffPanelProps,
@@ -993,31 +1229,71 @@ export const DiffPanelNoDeps = Html.component({
   reads: {
     i18n: I18n,
     whitespace: DiffWhitespaceOverride,
+    // The thread composer's draft comments, drawn under their lines.
+    reviewComments: { owner: DraftReviewComments, select: (_model, props) => reviewKeyOf(props) },
   },
   queries: {
+    // The thread's project and the repositories it changed, from the client's synced state.
+    context: {
+      query: DiffQueries.ThreadDiffContextQuery,
+      args: ({ props }) =>
+        props.threadId.length > 0
+          ? { environmentId: props.environmentId, threadId: props.threadId }
+          : undefined,
+      onChange: () => DiffPanelMessage.ObservedRepositories(),
+    },
+    // Whether the thread's folder is a Git repository of its own.
+    vcsStatus: {
+      query: LiveVcsStatus,
+      args: ({ props }) =>
+        props.cwd.length > 0 ? { environmentId: props.environmentId, cwd: props.cwd } : undefined,
+      onChange: () => DiffPanelMessage.ObservedRepositories(),
+    },
+    // apps/web lists a project's tracked repositories only when it tracks folders.
+    reachable: {
+      query: DiffQueries.ReachableRepositoriesQuery,
+      args: ({ props, queries }) => {
+        const context = valueOf(queries.context);
+        return context?.tracksFolders === true && context.projectId !== null
+          ? {
+              environmentId: props.environmentId,
+              projectId: context.projectId,
+              worktreePath: context.worktreePath ?? "",
+            }
+          : undefined;
+      },
+      onChange: () => DiffPanelMessage.ObservedRepositories(),
+    },
     // The scope menu's commit list, and the label of a picked commit.
     commits: {
       query: DiffQueries.BranchCommitsQuery,
-      args: ({ model, props }) =>
-        props.cwd.length > 0 && (model.scopeMenuOpen || model.scope.startsWith("commit:"))
-          ? commitsArgs(props, model)
-          : undefined,
+      args: ({ model, props, queries }) => {
+        const { gitCwd, isGitRepo } = repositoriesOf(props, model, queries);
+        return gitCwd !== null &&
+          gitCwd.length > 0 &&
+          isGitRepo &&
+          (model.scopeMenuOpen || model.scope.startsWith("commit:"))
+          ? commitsArgs(props, model, gitCwd)
+          : undefined;
+      },
       dropPrevious: true,
     },
     // apps/web's base-ref search: the server's 100 best local and remote matches.
     localRefs: {
       query: DiffQueries.VcsRefsQuery,
-      args: ({ model, props }) => refsArgs(props, model, "local"),
+      args: ({ model, props, queries }) =>
+        refsArgs(props, model, repositoriesOf(props, model, queries).gitCwd, "local"),
     },
     remoteRefs: {
       query: DiffQueries.VcsRefsQuery,
-      args: ({ model, props }) => refsArgs(props, model, "remote"),
+      args: ({ model, props, queries }) =>
+        refsArgs(props, model, repositoriesOf(props, model, queries).gitCwd, "remote"),
     },
     // The selection's diff. A changed whitespace setting keeps the files shown while it reads.
     gitDiff: {
       query: DiffQueries.GitDiffStream,
-      args: ({ model, props, reads }) =>
-        gitComparisonOf(props, model, ignoreWhitespaceOf(model, reads)) ?? undefined,
+      args: ({ model, props, queries, reads }) =>
+        gitComparisonOf(props, model, queries, ignoreWhitespaceOf(model, reads)) ?? undefined,
       onChange: (result) => (settled(result) ? DiffPanelMessage.LoadedDiff() : undefined),
     },
     turnDiff: {
@@ -1035,7 +1311,12 @@ export const DiffPanelNoDeps = Html.component({
         return shownFiles(model, diff).visible.flatMap(({ id, patch }) => {
           const read = diff.lazy ? reads.get(patch.path) : undefined;
           if (isCollapsed(model, id) || (diff.lazy && !hasPatch(read?.status))) return [];
-          const path = imagePreviewPath(model, patch, read?.diffStr ?? patch.diffStr);
+          const path = imagePreviewPath(
+            model,
+            patch,
+            read?.diffStr ?? patch.diffStr,
+            repositoriesOf(props, model, queries).gitRepository === null,
+          );
           return path === null
             ? []
             : [
@@ -1053,7 +1334,13 @@ export const DiffPanelNoDeps = Html.component({
     patches: {
       queryMany: DiffQueries.FilePatchQuery,
       args: ({ model, props, queries, reads }) =>
-        patchArgs(props, model, shownDiff(props, model, queries), ignoreWhitespaceOf(model, reads)),
+        patchArgs(
+          props,
+          model,
+          shownDiff(props, model, queries),
+          repositoriesOf(props, model, queries).gitCwd,
+          ignoreWhitespaceOf(model, reads),
+        ),
       onChange: (_, changes) =>
         changes.some(({ result }) => settled(result))
           ? DiffPanelMessage.SettledFilePatch()
@@ -1087,7 +1374,6 @@ export const DiffPanelNoDeps = Html.component({
       openWithOpen: false,
       editors: [],
       revealKind: null,
-      comments: [],
       patchLimit: INITIAL_PATCH_COUNT,
       shownSelection: "",
       boundaryNear: false,
@@ -1099,6 +1385,8 @@ export const DiffPanelNoDeps = Html.component({
       refQuery: "",
       repository: scope.startsWith("turn:") ? (selection?.repository ?? "") : "",
       repositoryMenuOpen: false,
+      gitRepositoryPath: selection?.gitRepository ?? null,
+      gitRepositoryMenuOpen: false,
       anchors,
       treeSelected: null,
       jump: anchorJump({ anchors, jump: null }, scope),
@@ -1119,12 +1407,14 @@ export const DiffPanelNoDeps = Html.component({
     OpenedCommitMenu: ($) => {
       const step = $.evolve({ commitMenuOpen: true, turnMenuOpen: false });
       const read = $.queries.commits;
-      return $.model.commitMenuOpen || !AsyncResult.isSuccess(read)
+      const { gitCwd } = repositoriesOf($.props, $.model, $.queries);
+      return $.model.commitMenuOpen || !AsyncResult.isSuccess(read) || gitCwd === null
         ? step
-        : step.run(RefreshCommits.make(commitsArgs($.props, $.model)));
+        : step.run(RefreshCommits.make(commitsArgs($.props, $.model, gitCwd)));
     },
     DismissedCommitMenu: ($) => $.evolve({ commitMenuOpen: false }),
-    ObservedTurns: ($, { turns }) => $.evolve({ turns }),
+    ObservedTurns: ($, { turns }) => $.evolve(withTurnOnlyScope($, { ...$.model, turns })),
+    ObservedRepositories: ($) => $.evolve(withTurnOnlyScope($, $.model)),
     ActedOnReveal: ($, { seq }) => $.emit(DiffPanelEvents.HandledReveal({ seq })),
     RequestedRevealFile: ($, { path, scope }) => {
       const requested = {
@@ -1166,9 +1456,14 @@ export const DiffPanelNoDeps = Html.component({
         repository: "",
         patchLimit: INITIAL_PATCH_COUNT,
         jump: anchorJump($.model, scope),
-      }).run(persistSelection($.props, scope, $.model.baseOverride)),
+      }).run(persistSelection($.props, { ...$.model, scope, repository: "" })),
     PressedRefresh: ($) => {
-      const git = gitComparisonOf($.props, $.model, ignoreWhitespaceOf($.model, $.reads));
+      const git = gitComparisonOf(
+        $.props,
+        $.model,
+        $.queries,
+        ignoreWhitespaceOf($.model, $.reads),
+      );
       return git === null ? $ : $.evolve({ error: null }).run(RefreshDiff.make(git));
     },
     LoadedDiff: ($) => {
@@ -1212,13 +1507,42 @@ export const DiffPanelNoDeps = Html.component({
         basePickerOpen: false,
         scope: "branch",
         patchLimit: INITIAL_PATCH_COUNT,
-      }).run(persistSelection($.props, "branch", ref)),
+      }).run(
+        persistSelection($.props, {
+          ...$.model,
+          scope: "branch",
+          baseOverride: ref,
+          repository: "",
+        }),
+      ),
     OpenedRepositoryMenu: ($) => $.evolve({ repositoryMenuOpen: true }),
     DismissedRepositoryMenu: ($) => $.evolve({ repositoryMenuOpen: false }),
     PickedRepository: ($, { repository }) =>
       $.evolve({ repository, repositoryMenuOpen: false }).run(
-        persistSelection($.props, $.model.scope, $.model.baseOverride, repository),
+        persistSelection($.props, { ...$.model, repository }),
       ),
+    OpenedGitRepositoryMenu: ($) => $.evolve({ gitRepositoryMenuOpen: true }),
+    DismissedGitRepositoryMenu: ($) => $.evolve({ gitRepositoryMenuOpen: false }),
+    PickedGitRepository: ($, { value }) => {
+      const next = value === THREAD_FOLDER ? null : value;
+      const current = repositoriesOf($.props, $.model, $.queries).gitRepository;
+      if (next === (current?.repositoryPath ?? null)) {
+        return $.evolve({ gitRepositoryMenuOpen: false });
+      }
+      // A commit or base ref of the repository being left means nothing in the next one.
+      const leaving = $.model.scope.startsWith("commit:") || $.model.baseOverride.length > 0;
+      const selection = {
+        ...$.model,
+        gitRepositoryPath: next,
+        gitRepositoryMenuOpen: false,
+        scope: leaving && $.model.scope !== "unstaged" ? "branch" : $.model.scope,
+        baseOverride: leaving ? "" : $.model.baseOverride,
+        repository: "",
+        error: null,
+        patchLimit: INITIAL_PATCH_COUNT,
+      };
+      return $.evolve(selection).run(persistSelection($.props, selection));
+    },
     ScrolledFiles: ($, { first, scrolling }) => {
       const { visible } = shownFiles($.model, diffOf($));
       const anchor = visible[first]?.id;
@@ -1293,8 +1617,15 @@ export const DiffPanelNoDeps = Html.component({
         jump: { key: id, id: ($.model.jump?.id ?? 0) + 1 },
       }).run(persistView($.props, { ...$.model, collapsed }));
     },
-    PressedCopyPath: ($, { path }) =>
-      $.run(CopyPath.make({ path, text: formatFilePathForClipboard(path, $.props.cwd) })),
+    PressedCopyPath: ($, { path }) => {
+      const target = fileTargetOf($.props, $.model, $.queries, diffOf($), path);
+      return $.run(
+        CopyPath.make({
+          path,
+          text: formatFilePathForClipboard(target.path, target.cwd ?? $.props.cwd),
+        }),
+      );
+    },
     CopiedPath: ($, { path }) => $.evolve({ copiedPath: path }),
     FailedCopyPath: ($, { message }) =>
       $.evolve({ copiedPath: null }).send(
@@ -1306,9 +1637,32 @@ export const DiffPanelNoDeps = Html.component({
           description: message,
         }),
       ),
-    PressedOpenFile: ($, { path }) => $.emit(DiffPanelEvents.RequestedOpenFile({ path })),
-    PressedCommentGutter: ($, { fileId, path, start, end }) =>
-      $.evolve({ commentDraft: { fileId, path, start, end, text: "" } }),
+    PressedOpenFile: ($, { path }) => {
+      const target = fileTargetOf($.props, $.model, $.queries, diffOf($), path);
+      if (target.threadPath !== null) {
+        return $.emit(DiffPanelEvents.RequestedOpenFile({ path: target.threadPath }));
+      }
+      // The file viewer reads below the thread's folder; a repository outside it opens in the editor.
+      return target.cwd === null
+        ? $
+        : $.run(
+            OpenInPreferredEditor.make({
+              cwd: target.cwd,
+              relativePath: target.path,
+              editors: $.model.editors,
+            }).pipe(
+              Command.match({
+                onSuccess: () => DiffPanelMessage.DismissedHeaderMenu(),
+                onFailure: (error) =>
+                  DiffPanelMessage.FailedOpenInEditor({ message: filesErrorText(error) }),
+              }),
+            ),
+          );
+    },
+    PressedCommentGutter: ($, { fileId, comment }) =>
+      $.evolve({ commentDraft: { fileId, comment, text: "" } }).run(
+        HtmlCommand.focus(DiffCommentField, () => Component.noop, { preventScroll: true }),
+      ),
     UpdatedComment: ($, { text }) =>
       $.evolve({
         commentDraft: (draft) => (draft === null ? null : { ...draft, text }),
@@ -1343,7 +1697,7 @@ export const DiffPanelNoDeps = Html.component({
       if (editor === undefined) return step;
       return step.run(
         OpenFileInEditor.make({
-          cwd: $.props.cwd,
+          cwd: menu.cwd,
           relativePath: menu.path,
           editor,
           line: 0,
@@ -1359,18 +1713,14 @@ export const DiffPanelNoDeps = Html.component({
     },
     FailedOpenInEditor: ($, { message }) => $.evolve({ error: message }),
     PressedRemoveComment: ($, { id }) =>
-      $.evolve({ comments: $.model.comments.filter((comment) => comment.id !== id) }),
+      $.run(RemoveReviewComment.make({ key: reviewKeyOf($.props), id })),
     SubmittedComment: ($) => {
       const draft = $.model.commentDraft;
       if (draft === null || draft.text.trim().length === 0) return $;
-      const lines = draft.start === draft.end ? `L${draft.start}` : `L${draft.start}-L${draft.end}`;
-      const id = ($.model.comments.at(-1)?.id ?? 0) + 1;
-      return $.evolve({
-        commentDraft: null,
-        comments: [...$.model.comments, { ...draft, text: draft.text.trim(), id }],
-      }).emit(
-        DiffPanelEvents.SubmittedReviewComment({
-          text: `${draft.path}:${lines}\n${draft.text.trim()}`,
+      return $.evolve({ commentDraft: null }).run(
+        AddReviewComment.make({
+          key: reviewKeyOf($.props),
+          comment: { ...draft.comment, text: draft.text.trim() },
         }),
       );
     },
@@ -1459,15 +1809,14 @@ export const DiffPanelNoDeps = Html.component({
     const compared = Option.getOrNull(AsyncResult.value(h.queries.gitDiff));
     const headRef = compared?.headRef ?? null;
     const { all, inRepository, visible } = shownFiles(model, diff);
-    // apps/web's turn diff sections: the thread folder's own, then each tracked repository's.
-    const repositories = all.some((file) => file.patch.repository !== undefined)
-      ? [...new Set(all.map((file) => file.patch.repository ?? ROOT_SECTION))].toSorted(
-          (left, right) => Number(right === ROOT_SECTION) - Number(left === ROOT_SECTION),
-        )
-      : [];
-    const sectionName = (key: string) => (key === ROOT_SECTION ? m(msg("Project folder")) : key);
+    const reached = repositoriesOf(props, model, h.queries);
+    const threadFolderName = reached.context?.projectTitle ?? m(msg("Project folder"));
+    const sections = turnSections(diff);
+    const repositoryFilter = repositoryFilterOf(model, diff);
+    const sectionName = (key: string) =>
+      sections.find((section) => section.key === key)?.name ?? threadFolderName;
     // Two pickers leave no room for these in a phone-width panel.
-    const narrowHidden = repositories.length > 0 ? "@max-[30rem]/diff-header:hidden" : undefined;
+    const narrowHidden = sections.length > 0 ? "@max-[30rem]/diff-header:hidden" : undefined;
     const testCount = inRepository.filter((file) => isTestChangedFile(file.patch.path)).length;
     // apps/web's totals count hidden test files too; a git scope's count its whole source.
     const counted = gitSourceOf(model.scope) !== null ? all : inRepository;
@@ -1497,7 +1846,12 @@ export const DiffPanelNoDeps = Html.component({
                 msg`${plural({ count: commitList.commits.length }, { one: gtPart`Showing latest ${{ count: commitList.commits.length }} commits`, other: gtPart`Showing latest ${{ count: commitList.commits.length }} commits` })}`,
               )
             : null);
-    const commitUrl = (sha: string) => projectCommitUrl(props.repositoryIdentity, sha);
+    // The project's remote is the thread folder's; another repository's commits are not on it.
+    const commitIdentity =
+      reached.gitRepository === null && !reached.resolving
+        ? (props.repositoryIdentity ?? reached.context?.repositoryIdentity ?? null)
+        : null;
+    const commitUrl = (sha: string) => projectCommitUrl(commitIdentity, sha);
     const headerSha = model.scope.startsWith("commit:") ? model.scope.slice(7) : null;
     const headerShaUrl = headerSha === null ? null : commitUrl(headerSha);
     const shaLink = (sha: string, url: string, className: string) =>
@@ -1513,15 +1867,20 @@ export const DiffPanelNoDeps = Html.component({
     const turns = turnEntries(props, model);
     const commits = loadedCommits ?? [];
     const timestampFormat = model.timestampFormat as TimestampFormat;
+    const turnsOnly = reached.turnDiffsOnly;
     const topItems = [
-      { value: "branch", label: m(msg("Changes")) },
-      { value: "unstaged", label: m(msg("Uncommitted")) },
+      ...(turnsOnly
+        ? []
+        : [
+            { value: "branch", label: m(msg("Changes")) },
+            { value: "unstaged", label: m(msg("Uncommitted")) },
+          ]),
       { value: `turn:${latestTurn}`, label: m(msg("Latest turn")) },
     ];
     const scopeItems = [
       ...topItems.map((item) => ({ ...item, checked: item.value === model.scope })),
       { value: "submenu:turns", label: m(msg({ context: "agent turn" })`Turn`) },
-      { value: "submenu:commits", label: m(msg("Commits")) },
+      ...(turnsOnly ? [] : [{ value: "submenu:commits", label: m(msg("Commits")) }]),
     ];
     const turnItems = turns.map((turn) => ({
       value: `turn:${turn.count}`,
@@ -1635,80 +1994,88 @@ export const DiffPanelNoDeps = Html.component({
                     ),
                   ),
               }),
-              Menu.Root(h, {
-                key: "commits-submenu",
-                props: {
-                  open: model.commitMenuOpen,
-                  items: commitItems,
-                  parentItem: "submenu:commits",
-                },
-                onEmit: Menu.events(h, {
-                  onOpen: () => DiffPanelMessage.OpenedCommitMenu(),
-                  onClose: () => DiffPanelMessage.DismissedCommitMenu(),
-                  onPick: pickScope,
-                }),
-                view: (submenu) =>
-                  h.div.class("contents").children(
-                    Menu.SubmenuTrigger(h, menu, submenu, {
-                      value: "submenu:commits",
-                      onOpen: DiffPanelMessage.OpenedCommitMenu(),
-                    }).children(m(msg("Commits")), Menu.SubmenuChevron(h)),
-                    Menu.Popup(h, submenu, { maxHeight: "80", maxWidth: "96" }).children(
-                      submenu.radioGroup(h.div).children(
-                        commits.map((commit) => {
-                          const url = commitUrl(commit.sha);
-                          return h.div
-                            .key(commit.sha)
-                            .class(
-                              "flex items-center rounded-sm hover:bg-accent has-data-highlighted:bg-accent has-focus-visible:bg-accent [&_[data-checked]]:bg-transparent [&_[data-highlighted]]:bg-transparent",
-                              model.scope === `commit:${commit.sha}`
-                                ? "bg-foreground/[0.08]"
-                                : undefined,
-                            )
-                            .children(
-                              Menu.RadioItem(h, submenu, { value: `commit:${commit.sha}` })
-                                .attr("title", commit.subject)
-                                .class("min-w-0 flex-1")
+              turnsOnly
+                ? null
+                : Menu.Root(h, {
+                    key: "commits-submenu",
+                    props: {
+                      open: model.commitMenuOpen,
+                      items: commitItems,
+                      parentItem: "submenu:commits",
+                    },
+                    onEmit: Menu.events(h, {
+                      onOpen: () => DiffPanelMessage.OpenedCommitMenu(),
+                      onClose: () => DiffPanelMessage.DismissedCommitMenu(),
+                      onPick: pickScope,
+                    }),
+                    view: (submenu) =>
+                      h.div.class("contents").children(
+                        Menu.SubmenuTrigger(h, menu, submenu, {
+                          value: "submenu:commits",
+                          onOpen: DiffPanelMessage.OpenedCommitMenu(),
+                        }).children(m(msg("Commits")), Menu.SubmenuChevron(h)),
+                        Menu.Popup(h, submenu, { maxHeight: "80", maxWidth: "96" }).children(
+                          submenu.radioGroup(h.div).children(
+                            commits.map((commit) => {
+                              const url = commitUrl(commit.sha);
+                              return h.div
+                                .key(commit.sha)
+                                .class(
+                                  "flex items-center rounded-sm hover:bg-accent has-data-highlighted:bg-accent has-focus-visible:bg-accent [&_[data-checked]]:bg-transparent [&_[data-highlighted]]:bg-transparent",
+                                  model.scope === `commit:${commit.sha}`
+                                    ? "bg-foreground/[0.08]"
+                                    : undefined,
+                                )
                                 .children(
-                                  h.span
-                                    .class("flex w-full min-w-0 items-center gap-3")
+                                  Menu.RadioItem(h, submenu, { value: `commit:${commit.sha}` })
+                                    .attr("title", commit.subject)
+                                    .class("min-w-0 flex-1")
                                     .children(
                                       h.span
-                                        .class("min-w-0 flex-1 truncate")
-                                        .children(commit.subject),
-                                      h.span
-                                        .class(
-                                          "shrink-0 text-xs tabular-nums text-muted-foreground",
-                                        )
+                                        .class("flex w-full min-w-0 items-center gap-3")
                                         .children(
-                                          formatRelativeTimeLabel(commit.committedAt, undefined, m),
+                                          h.span
+                                            .class("min-w-0 flex-1 truncate")
+                                            .children(commit.subject),
+                                          h.span
+                                            .class(
+                                              "shrink-0 text-xs tabular-nums text-muted-foreground",
+                                            )
+                                            .children(
+                                              formatRelativeTimeLabel(
+                                                commit.committedAt,
+                                                undefined,
+                                                m,
+                                              ),
+                                            ),
                                         ),
                                     ),
-                                ),
-                              url === null
-                                ? h.span
-                                    .class("shrink-0 px-2 font-mono text-xs text-muted-foreground")
-                                    .children(commit.sha.slice(0, 7))
-                                : shaLink(
-                                    commit.sha,
-                                    url,
-                                    "shrink-0 rounded-sm px-2 py-1 font-mono text-xs text-muted-foreground underline underline-offset-4 outline-none hover:bg-accent focus-visible:bg-accent",
-                                  ).attr(
-                                    "aria-label",
-                                    m(msg`Open commit ${{ sha: commit.sha.slice(0, 7) }}`),
-                                  ),
-                            );
-                        }),
+                                  url === null
+                                    ? h.span
+                                        .class(
+                                          "shrink-0 px-2 font-mono text-xs text-muted-foreground",
+                                        )
+                                        .children(commit.sha.slice(0, 7))
+                                    : shaLink(
+                                        commit.sha,
+                                        url,
+                                        "shrink-0 rounded-sm px-2 py-1 font-mono text-xs text-muted-foreground underline underline-offset-4 outline-none hover:bg-accent focus-visible:bg-accent",
+                                      ).attr(
+                                        "aria-label",
+                                        m(msg`Open commit ${{ sha: commit.sha.slice(0, 7) }}`),
+                                      ),
+                                );
+                            }),
+                          ),
+                          commitsStatus === null
+                            ? null
+                            : h.div
+                                .attr("aria-disabled", "true")
+                                .class("px-2 py-1.5 text-muted-foreground text-xs opacity-64")
+                                .children(commitsStatus),
+                        ),
                       ),
-                      commitsStatus === null
-                        ? null
-                        : h.div
-                            .attr("aria-disabled", "true")
-                            .class("px-2 py-1.5 text-muted-foreground text-xs opacity-64")
-                            .children(commitsStatus),
-                    ),
-                  ),
-              }),
+                  }),
             ),
         ),
     });
@@ -1775,7 +2142,7 @@ export const DiffPanelNoDeps = Html.component({
               : h.span,
         );
     const basePicker =
-      model.scope === "branch" && gitSource !== null
+      model.scope === "branch" && gitSource !== null && reached.isGitRepo
         ? h.div
             .attr(
               "aria-label",
@@ -1880,14 +2247,25 @@ export const DiffPanelNoDeps = Html.component({
         : null;
 
     const repositoryLabel =
-      model.repository.length > 0 ? sectionName(model.repository) : m(msg("All repositories"));
+      repositoryFilter.length > 0 ? sectionName(repositoryFilter) : m(msg("All repositories"));
     const repositoryItems = [
-      { value: "", label: m(msg("All repositories")) },
-      ...repositories.map((key) => ({ value: key, label: sectionName(key) })),
-    ].map((item) => ({ ...item, checked: item.value === model.repository }));
+      { value: "", label: m(msg("All repositories")), hint: "" },
+      ...sections.map((section) => {
+        const name = section.name ?? threadFolderName;
+        return {
+          value: section.key,
+          label: name,
+          // apps/web names where a repository sits from the thread's folder, unless that's its name.
+          hint:
+            section.relativePath !== "" && section.relativePath !== name
+              ? section.relativePath
+              : "",
+        };
+      }),
+    ].map((item) => ({ ...item, checked: item.value === repositoryFilter }));
     // apps/web's repository dropdown: a radio menu on a ghost trigger, like the scope menu.
     const repositoryMenu =
-      repositories.length > 0
+      sections.length > 0
         ? Menu.Root(h, {
             key: "repository",
             props: {
@@ -1920,9 +2298,76 @@ export const DiffPanelNoDeps = Html.component({
                     repositoryItems.map((item) =>
                       Menu.RadioItem(h, menu, { value: item.value })
                         .key(item.value || "all")
-                        .children(h.span.class("min-w-0 truncate").children(item.label)),
+                        .children(
+                          h.span
+                            .class("flex min-w-0 items-center gap-3")
+                            .children(
+                              h.span.class("min-w-0 truncate").children(item.label),
+                              item.hint.length > 0
+                                ? h.span
+                                    .class("ml-auto min-w-0 truncate text-xs text-muted-foreground")
+                                    .children(item.hint)
+                                : null,
+                            ),
+                        ),
                     ),
                   ),
+                ),
+              ),
+          })
+        : null;
+
+    // apps/web's Git repository picker: which checkout the Git scopes read.
+    const gitRepositoryName = reached.gitRepository?.name ?? threadFolderName;
+    const gitRepositoryItems = [
+      ...(reached.threadFolderIsRepo ? [{ value: THREAD_FOLDER, label: threadFolderName }] : []),
+      ...reached.gitRepositories.map((repository) => ({
+        value: repository.repositoryPath,
+        label: repository.name,
+      })),
+    ].map((item) => ({
+      ...item,
+      checked: item.value === (reached.gitRepository?.repositoryPath ?? THREAD_FOLDER),
+    }));
+    const gitRepositoryMenu =
+      gitSource !== null && reached.gitRepositories.length > 0
+        ? Menu.Root(h, {
+            key: "git-repository",
+            props: {
+              open: model.gitRepositoryMenuOpen,
+              items: gitRepositoryItems,
+              side: "bottom",
+              align: "start",
+            },
+            onEmit: Menu.events(h, {
+              onOpen: () => DiffPanelMessage.OpenedGitRepositoryMenu(),
+              onClose: () => DiffPanelMessage.DismissedGitRepositoryMenu(),
+              onPick: (value) => DiffPanelMessage.PickedGitRepository({ value }),
+            }),
+            view: (menu) =>
+              h.div.class("contents").children(
+                Button(h, {
+                  variant: "ghost-muted",
+                  size: "xs",
+                  flex: "shrink",
+                  element: menu.trigger({ element: h.button }),
+                })
+                  .attr("aria-label", m(msg`Repository: ${{ name: gitRepositoryName }}`))
+                  .class("min-w-14 max-w-48")
+                  .children(
+                    h.span.class("truncate").children(gitRepositoryName),
+                    lucideIcon(h, ChevronDown, "size-3.5 shrink-0 opacity-70"),
+                  ),
+                Menu.Popup(h, menu, { maxHeight: "80", maxWidth: "72" }).children(
+                  menu
+                    .radioGroup(h.div)
+                    .children(
+                      gitRepositoryItems.map((item) =>
+                        Menu.RadioItem(h, menu, { value: item.value })
+                          .key(item.value)
+                          .children(h.span.class("min-w-0 truncate").children(item.label)),
+                      ),
+                    ),
                 ),
               ),
           })
@@ -1979,7 +2424,7 @@ export const DiffPanelNoDeps = Html.component({
           .children(
             h.div
               .class("@container/diff-refs flex min-w-0 flex-1 items-center gap-3")
-              .children(scopeMenu, repositoryMenu, basePicker),
+              .children(scopeMenu, gitRepositoryMenu, repositoryMenu, basePicker),
             h.div.class("flex shrink-0 items-center gap-1").children(
               visible.length > 0 || (gitSourceOf(model.scope) !== null && all.length > 0)
                 ? h.span
@@ -2093,7 +2538,12 @@ export const DiffPanelNoDeps = Html.component({
       // A lazy file without its patch yet shows collapsed, as apps/web's pending placeholder.
       const pending = lazy && !hasPatch(patchStatus);
       const collapsed = pending || isCollapsed(model, file.id);
-      const imagePath = imagePreviewPath(model, file.patch, diffStr);
+      const imagePath = imagePreviewPath(
+        model,
+        file.patch,
+        diffStr,
+        reached.gitRepository === null,
+      );
       const imageUrl = Option.flatMap(
         Option.fromNullishOr(
           h.queries.images.find(({ args }) => args.relativePath === imagePath)?.result,
@@ -2101,13 +2551,13 @@ export const DiffPanelNoDeps = Html.component({
         AsyncResult.value,
       );
       const draft = model.commentDraft?.fileId === file.id ? model.commentDraft : null;
-      const kept = model.comments.filter((comment) => comment.path === path);
-      // Repository files carry the repository name as a path prefix the server doesn't know.
-      const contentsPath =
-        file.patch.repository && path.startsWith(`${file.patch.repository}/`)
-          ? path.slice(file.patch.repository.length + 1)
-          : path;
-      const openable = file.patch.changeType !== "deleted" && !file.patch.repository;
+      const annotations = commentAnnotations(h.reads.reviewComments, model.scope, path, draft);
+      // A tracked repository's file is named from the thread's folder; on disk it belongs to the
+      // repository's own folder, which may sit outside the thread's.
+      const target = fileTargetOf(props, model, h.queries, diff, path);
+      const contentsPath = target.path;
+      const openable =
+        file.patch.changeType !== "deleted" && (target.threadPath !== null || target.cwd !== null);
       return h.section.attr("aria-label", path).children(
         // Pierre's file header, as apps/web's multi-file diff view draws it: clicking the row
         // toggles the file, clicking the name opens it.
@@ -2121,8 +2571,8 @@ export const DiffPanelNoDeps = Html.component({
           .on(
             "contextmenu",
             ({ x, y }) =>
-              openable
-                ? DiffPanelMessage.OpenedHeaderMenu({ path: contentsPath, x, y })
+              openable && target.cwd !== null
+                ? DiffPanelMessage.OpenedHeaderMenu({ path: contentsPath, cwd: target.cwd, x, y })
                 : undefined,
             { preventDefault: true },
           )
@@ -2237,107 +2687,6 @@ export const DiffPanelNoDeps = Html.component({
         collapsed
           ? null
           : h.div.children(
-              draft
-                ? (() => {
-                    const rangeLabel =
-                      draft.start === draft.end
-                        ? `L${draft.start}`
-                        : m(
-                            msg`L${{ start: String(draft.start) }} to L${{ end: String(draft.end) }}`,
-                          );
-                    // apps/web's DiffCommentAnnotation draft.
-                    return h.form
-                      .attr("data-diff-comment-annotation", "")
-                      .class(
-                        "border-b border-border/60 px-3 py-2 font-sans text-foreground caret-foreground",
-                      )
-                      .on("submit", () => DiffPanelMessage.SubmittedComment(), {
-                        preventDefault: true,
-                      })
-                      .children(
-                        Textarea(h, { size: "sm" })
-                          .attr("aria-label", m(msg`Comment on lines ${{ rangeLabel }}`))
-                          .attr("placeholder", m(msg("Add a comment…")))
-                          .attr("rows", "3")
-                          .value(draft.text)
-                          .on("input", ({ value }) =>
-                            DiffPanelMessage.UpdatedComment({ text: value }),
-                          )
-                          .on(
-                            "keydown",
-                            ({ key, meta, ctrl }) =>
-                              key === "Enter" && (meta || ctrl)
-                                ? DiffPanelMessage.SubmittedComment()
-                                : key === "Escape"
-                                  ? DiffPanelMessage.PressedCancelComment()
-                                  : undefined,
-                            { preventDefault: true },
-                          ),
-                        h.div.class("mt-1.5 flex flex-wrap items-center gap-1").children(
-                          h.span
-                            .class("mr-auto text-3xs text-muted-foreground/70")
-                            .children(m(msg("⌘/Ctrl Enter to send"))),
-                          Button(h, {
-                            variant: "ghost-muted",
-                            size: "xs",
-                            onPress: DiffPanelMessage.PressedCancelComment(),
-                          }).children(m(msg("Cancel"))),
-                          Button(h, {
-                            size: "xs",
-                            onPress: DiffPanelMessage.SubmittedComment(),
-                            disabled: draft.text.trim().length === 0,
-                          }).children(m(msg({ context: "verb, submit button" })`Comment`)),
-                        ),
-                      );
-                  })()
-                : null,
-              kept.length === 0
-                ? null
-                : h.ul
-                    .attr("aria-label", m(msg`Comments on ${{ path }}`))
-                    .class("flex flex-col border-b border-border/60")
-                    .children(
-                      kept.map((comment) =>
-                        // apps/web's DiffCommentAnnotation comment, with its lines named since it
-                        // sits above the diff rather than under them.
-                        h.li
-                          .key(String(comment.id))
-                          .attr("data-diff-comment-annotation", "")
-                          .class(
-                            "group/comment flex min-w-0 items-start gap-2.5 border-s-2 border-primary/55 bg-primary/[0.045] px-3 py-2.5 font-sans text-foreground",
-                          )
-                          .children(
-                            lucideIcon(h, MessageCircle, "size-3.5 h-5 shrink-0 text-primary/70"),
-                            h.span
-                              .class(
-                                "h-5 shrink-0 font-mono text-2xs leading-5 text-muted-foreground",
-                              )
-                              .children(
-                                comment.start === comment.end
-                                  ? `L${comment.start}`
-                                  : `L${comment.start}-L${comment.end}`,
-                              ),
-                            h.p
-                              .class("min-w-0 flex-1 whitespace-pre-wrap text-sm leading-5")
-                              .children(comment.text),
-                            h.span
-                              .class(
-                                "-my-1 -mr-1 flex shrink-0 opacity-0 transition-opacity group-hover/comment:opacity-100 focus-within:opacity-100 max-sm:opacity-100",
-                              )
-                              .children(
-                                Button(h, {
-                                  variant: "ghost-muted",
-                                  size: "icon-xs",
-                                  onPress: DiffPanelMessage.PressedRemoveComment({
-                                    id: comment.id,
-                                  }),
-                                })
-                                  .attr("aria-label", m(msg("Delete comment")))
-                                  .children(lucideIcon(h, Trash2, "size-3")),
-                              ),
-                          ),
-                      ),
-                    ),
               imagePath !== null
                 ? h.div.class("flex justify-center p-3").children(
                     Option.match(imageUrl, {
@@ -2359,38 +2708,48 @@ export const DiffPanelNoDeps = Html.component({
                     .children(
                       // Plain-text stand-in until the highlighted diff renders; capped to keep the DOM small.
                       h.pre.class("sr-only").children(diffStr.slice(0, 4000)),
-                      h.div.onMount(
-                        RenderExpandableReviewDiff({
-                          fileName: path,
-                          diffStr,
-                          theme: props.theme,
-                          diffStyle: model.diffLayout === "split" ? "split" : "unified",
-                          wrap: wrap,
-                          commentable: props.threadId.length > 0,
-                          emptyLabel: m(msg("No patch available for this file.")),
-                          expand:
-                            gitSource !== null && file.patch.reviewChangeType
-                              ? {
-                                  cwd: props.cwd,
-                                  source: gitSource,
-                                  changeType: file.patch.reviewChangeType,
-                                  baseRef: diff?.baseRef ?? null,
-                                  headRef: diff?.headRef ?? null,
-                                  oldPath: file.patch.previousPath ?? contentsPath,
-                                  newPath: contentsPath,
-                                }
-                              : null,
-                        }).pipe(
-                          Mount.map((range: PierreLineRange) =>
-                            DiffPanelMessage.PressedCommentGutter({
-                              fileId: file.id,
-                              path,
-                              start: range.start,
-                              end: range.end,
-                            }),
+                      DiffsContainer(h)
+                        .class("block [&:not(:defined)>*]:hidden")
+                        .onMount(
+                          RenderCommentableReviewDiff({
+                            fileName: path,
+                            diffStr,
+                            theme: props.theme,
+                            diffStyle: model.diffLayout === "split" ? "split" : "unified",
+                            wrap: wrap,
+                            commentable: props.threadId.length > 0,
+                            expand:
+                              gitSource !== null && file.patch.reviewChangeType
+                                ? {
+                                    cwd: reached.gitCwd ?? props.cwd,
+                                    source: gitSource,
+                                    changeType: file.patch.reviewChangeType,
+                                    baseRef: diff?.baseRef ?? null,
+                                    headRef: diff?.headRef ?? null,
+                                    oldPath: file.patch.previousPath ?? contentsPath,
+                                    newPath: contentsPath,
+                                  }
+                                : null,
+                            sectionId: model.scope,
+                            sectionTitle: label,
+                            slots: annotations.map((annotation) => annotation.anchor),
+                            drafting: draft?.comment.selection ?? null,
+                          }).pipe(
+                            Mount.map((comment: ReviewCommentContext) =>
+                              DiffPanelMessage.PressedCommentGutter({ fileId: file.id, comment }),
+                            ),
+                          ),
+                        )
+                        .children(
+                          h.div
+                            .key(DIFF_EMPTY_SLOT)
+                            .attr("slot", DIFF_EMPTY_SLOT)
+                            .class("block px-3 py-2 font-mono text-xs opacity-60")
+                            .children(m(msg("No patch available for this file."))),
+                          annotations.map((annotation) =>
+                            commentAnnotationView(h, m, annotation, draft?.text ?? ""),
                           ),
                         ),
-                      ),
                     ),
             ),
       );
@@ -2618,79 +2977,99 @@ export const DiffPanelNoDeps = Html.component({
                   ),
               ),
             )
-          : all.length === 0
-            ? loading
-              ? DiffPanelLoadingState(h, loadingLabel)
-              : h.div
-                  .class(
-                    "flex h-full items-center justify-center px-3 py-2 text-xs text-muted-foreground/70",
-                  )
-                  .children(
-                    h.p.children(
-                      diff !== null && !isToolCallScope(model.scope)
-                        ? m(msg("No net changes in this selection."))
-                        : m(msg("No patch available for this selection.")),
+          : all.length === 0 && diff !== null && diff.raw.trim().length > 0
+            ? // apps/web's raw patch: a diff that parses into no files is shown as its text.
+              h.div
+                .class("min-h-0 flex-1 overflow-auto p-2")
+                .children(
+                  h.div
+                    .class("space-y-2")
+                    .children(
+                      h.p
+                        .class("text-2xs text-muted-foreground/75")
+                        .children(m(msg("Unsupported diff format. Showing raw patch."))),
+                      h.pre
+                        .class(
+                          "max-h-[72vh] overflow-auto rounded-md border border-border/70 bg-background/70 p-3 font-mono text-2xs leading-relaxed text-muted-foreground/90",
+                          wrap ? "whitespace-pre-wrap wrap-break-word" : undefined,
+                        )
+                        .children(diff.raw),
                     ),
-                  )
-            : visible.length === 0 && testCount > 0
-              ? h.div
-                  .class(
-                    "flex h-full flex-wrap items-center justify-center gap-2 px-3 py-2 text-xs text-muted-foreground/70",
-                  )
-                  .children(
-                    h.p.children(
-                      m(
-                        msg`${plural({ count: testCount }, { one: gtPart`${{ count: testCount }} test file hidden`, other: gtPart`${{ count: testCount }} test files hidden` })}`,
+                )
+            : all.length === 0
+              ? loading
+                ? DiffPanelLoadingState(h, loadingLabel)
+                : h.div
+                    .class(
+                      "flex h-full items-center justify-center px-3 py-2 text-xs text-muted-foreground/70",
+                    )
+                    .children(
+                      h.p.children(
+                        diff !== null && !isToolCallScope(model.scope)
+                          ? m(msg("No net changes in this selection."))
+                          : m(msg("No patch available for this selection.")),
                       ),
-                    ),
-                    InlineButton(h, { onPress: DiffPanelMessage.ToggledHideTests() }).children(
-                      m(msg("Show test files")),
-                    ),
-                  )
-              : h.div.class("flex min-h-0 flex-1 overflow-hidden").children(
-                  VirtualList.Root(h, {
-                    key: "files",
-                    props: {
-                      keys: visible.map((file) => file.id),
-                      itemSize: 32,
-                      initialCount: 24,
-                      overscan: 4,
-                      dataset: model.scope,
-                      ...(model.jump === null
-                        ? {}
-                        : {
-                            scrollTo: {
-                              target: VirtualList.ScrollTarget.Key({ key: model.jump.key }),
-                              align: "start" as const,
-                              id: model.jump.id,
-                            },
-                          }),
-                    },
-                    onEmit: ({ first, last, scrolling }) =>
-                      DiffPanelMessage.ScrolledFiles({ first, last, scrolling }),
-                    view: (virtualList) =>
-                      VirtualList.Viewport(h, virtualList)
-                        .attr("data-diff-scroll", "")
-                        .class("min-w-0 flex-1")
-                        .children(
-                          VirtualList.List(h, virtualList).children(
-                            virtualList.items.map((index) => {
-                              const file = visible[index]!;
-                              return VirtualList.Item(h, virtualList, {
-                                index,
-                                key: file.id,
-                              }).children(fileSection(file));
-                            }),
-                          ),
-                          loadingBoundary,
+                    )
+              : visible.length === 0 && testCount > 0
+                ? h.div
+                    .class(
+                      "flex h-full flex-wrap items-center justify-center gap-2 px-3 py-2 text-xs text-muted-foreground/70",
+                    )
+                    .children(
+                      h.p.children(
+                        m(
+                          msg`${plural({ count: testCount }, { one: gtPart`${{ count: testCount }} test file hidden`, other: gtPart`${{ count: testCount }} test files hidden` })}`,
                         ),
-                  }),
-                  model.preferences.fileTreeOpen ? fileTree : null,
-                ),
+                      ),
+                      InlineButton(h, { onPress: DiffPanelMessage.ToggledHideTests() }).children(
+                        m(msg("Show test files")),
+                      ),
+                    )
+                : h.div.class("flex min-h-0 flex-1 overflow-hidden").children(
+                    VirtualList.Root(h, {
+                      key: "files",
+                      props: {
+                        keys: visible.map((file) => file.id),
+                        itemSize: 32,
+                        initialCount: 24,
+                        overscan: 4,
+                        dataset: model.scope,
+                        ...(model.jump === null
+                          ? {}
+                          : {
+                              scrollTo: {
+                                target: VirtualList.ScrollTarget.Key({ key: model.jump.key }),
+                                align: "start" as const,
+                                id: model.jump.id,
+                              },
+                            }),
+                      },
+                      onEmit: ({ first, last, scrolling }) =>
+                        DiffPanelMessage.ScrolledFiles({ first, last, scrolling }),
+                      view: (virtualList) =>
+                        VirtualList.Viewport(h, virtualList)
+                          .attr("data-diff-scroll", "")
+                          .class("min-w-0 flex-1")
+                          .children(
+                            VirtualList.List(h, virtualList).children(
+                              virtualList.items.map((index) => {
+                                const file = visible[index]!;
+                                return VirtualList.Item(h, virtualList, {
+                                  index,
+                                  key: file.id,
+                                }).children(fileSection(file));
+                              }),
+                            ),
+                            loadingBoundary,
+                          ),
+                    }),
+                    model.preferences.fileTreeOpen ? fileTree : null,
+                  ),
       );
 
     const body =
-      props.cwd.length === 0
+      props.cwd.length === 0 ||
+      (!reached.isGitRepo && !reached.hasRepositoryChanges && !isToolCallScope(model.scope))
         ? h.div
             .class(
               "flex flex-1 items-center justify-center px-5 text-center text-xs text-muted-foreground/70",
@@ -2783,6 +3162,149 @@ export const DiffPanelNoDeps = Html.component({
   },
 });
 
+/** The thread composer's draft key, which holds the comments; "" without a thread. */
+const reviewKeyOf = (props: DiffPanelProps) =>
+  props.threadId.length > 0 ? threadReviewCommentsKey(props.environmentId, props.threadId) : "";
+
+const DiffCommentField = Html.ref("DiffCommentField", "textarea");
+
+type CommentEntry =
+  | { readonly kind: "comment"; readonly comment: ReviewCommentContext }
+  | { readonly kind: "draft"; readonly comment: ReviewCommentContext };
+
+interface CommentAnnotation {
+  readonly anchor: { readonly side: "additions" | "deletions"; readonly lineNumber: number };
+  readonly entries: ReadonlyArray<CommentEntry>;
+}
+
+/** apps/web's appendAnnotationEntry: a file's comments in `scope`, grouped under their lines. */
+const commentAnnotations = (
+  comments: ReadonlyArray<ReviewCommentContext>,
+  scope: string,
+  path: string,
+  draft: { readonly comment: ReviewCommentContext } | null,
+): ReadonlyArray<CommentAnnotation> => {
+  const entries: Array<CommentEntry> = [
+    ...comments
+      .filter(
+        (comment) =>
+          comment.sectionId === scope &&
+          comment.filePath === path &&
+          (comment.fenceLanguage ?? "diff") === "diff",
+      )
+      .map((comment) => ({ kind: "comment" as const, comment })),
+    ...(draft === null ? [] : [{ kind: "draft" as const, comment: draft.comment }]),
+  ];
+  const groups = new Map<string, CommentAnnotation>();
+  for (const entry of entries) {
+    if (entry.comment.selection === undefined) continue;
+    const anchor = reviewCommentAnchor(entry.comment.selection);
+    const slot = diffAnnotationSlot(anchor);
+    const group = groups.get(slot);
+    groups.set(slot, { anchor, entries: [...(group?.entries ?? []), entry] });
+  }
+  return [...groups.values()];
+};
+
+/** apps/web's DiffCommentAnnotation group, projected into Pierre's slot under its line. */
+const commentAnnotationView = (
+  h: Html.H<DiffPanelMessage>,
+  m: Messages,
+  annotation: CommentAnnotation,
+  draftText: string,
+) => {
+  const slot = diffAnnotationSlot(annotation.anchor);
+  const hasDraft = annotation.entries.some((entry) => entry.kind === "draft");
+  return h.div
+    .key(slot)
+    .attr("slot", slot)
+    .class(hasDraft ? "block py-1" : "block divide-y divide-border/30 border-y border-border/30")
+    .children(
+      annotation.entries.map((entry) =>
+        entry.kind === "draft"
+          ? commentDraftView(h, m, entry.comment, draftText)
+          : h.div
+              .key(entry.comment.id)
+              .attr(COMMENT_ANNOTATION_ATTRIBUTE, "")
+              .class(
+                "group/comment flex min-w-0 items-start gap-2.5 border-s-2 border-primary/55 bg-primary/[0.045] px-3 py-2.5 font-sans text-foreground selection:bg-primary selection:text-primary-foreground",
+              )
+              .children(
+                lucideIcon(h, MessageCircle, "size-3.5 h-5 shrink-0 text-primary/70"),
+                h.p
+                  .attr("dir", "auto")
+                  .class("min-w-0 flex-1 whitespace-pre-wrap text-sm leading-5")
+                  .children(entry.comment.text),
+                h.span
+                  .class(
+                    "-my-1 -mr-1 flex shrink-0 opacity-0 transition-opacity group-hover/comment:opacity-100 focus-within:opacity-100 max-sm:opacity-100",
+                  )
+                  .children(
+                    Button(h, {
+                      variant: "ghost-muted",
+                      size: "icon-xs",
+                      onPress: DiffPanelMessage.PressedRemoveComment({ id: entry.comment.id }),
+                    })
+                      .attr("aria-label", m(msg("Delete comment")))
+                      .children(lucideIcon(h, Trash2, "size-3")),
+                  ),
+              ),
+      ),
+    );
+};
+
+/** apps/web's DiffCommentAnnotation draft: ⌘/Ctrl+Enter comments, Escape cancels. */
+const commentDraftView = (
+  h: Html.H<DiffPanelMessage>,
+  m: Messages,
+  comment: ReviewCommentContext,
+  text: string,
+) =>
+  h.div
+    .key(comment.id)
+    .attr(COMMENT_ANNOTATION_ATTRIBUTE, "")
+    .class(
+      "px-3 py-2 font-sans text-foreground caret-foreground selection:bg-primary selection:text-primary-foreground",
+    )
+    .children(
+      Textarea(h, { size: "sm" })
+        .ref(DiffCommentField)
+        .attr(
+          "aria-label",
+          m(msg`Comment on lines ${{ rangeLabel: reviewCommentRangeText(comment.rangeLabel, m) }}`),
+        )
+        .attr("placeholder", m(msg("Add a comment…")))
+        .attr("dir", "auto")
+        .attr("rows", "3")
+        .value(text)
+        .on("input", ({ value }) => DiffPanelMessage.UpdatedComment({ text: value }))
+        .on(
+          "keydown",
+          ({ key, meta, ctrl }) =>
+            key === "Enter" && (meta || ctrl)
+              ? DiffPanelMessage.SubmittedComment()
+              : key === "Escape"
+                ? DiffPanelMessage.PressedCancelComment()
+                : undefined,
+          { preventDefault: true },
+        ),
+      h.div.class("mt-1.5 flex flex-wrap items-center gap-1").children(
+        h.span
+          .class("mr-auto text-3xs text-muted-foreground/70")
+          .children(m(msg("⌘/Ctrl Enter to send"))),
+        Button(h, {
+          variant: "ghost-muted",
+          size: "xs",
+          onPress: DiffPanelMessage.PressedCancelComment(),
+        }).children(m(msg("Cancel"))),
+        Button(h, {
+          size: "xs",
+          onPress: DiffPanelMessage.SubmittedComment(),
+          disabled: text.trim().length === 0,
+        }).children(m(msg({ context: "verb, submit button" })`Comment`)),
+      ),
+    );
+
 function activeFiles(
   model: DiffPanelModel,
   diff: ShownDiff | null,
@@ -2793,6 +3315,8 @@ function activeFiles(
 export const DiffPanel = DiffPanelNoDeps.pipe(
   Component.provide([
     OpenFileInEditor.layer,
+    OpenInPreferredEditor.layer,
+    LiveVcsStatus.layer,
     ShowNativeMenu.layer,
     SaveDiffLayout.layer,
     CopyPath.layer,

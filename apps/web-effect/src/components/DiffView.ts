@@ -59,6 +59,7 @@ import { FileBrowser } from "./files/FileBrowser.ts";
 import { CopyText } from "./panel/clipboard.ts";
 import { fileBaseName } from "./files/fileActions.ts";
 import { FilePreview } from "./files/FilePreview.ts";
+import { type ThreadDiffContext, ThreadDiffContextQuery } from "./panel/diffQueries.ts";
 import { devicePanelAvailable, LazyDevicePanel } from "./panel/deviceSlot.ts";
 import { DiffPanel, DiffRevealRequest, TimelineDiffFile } from "./panel/DiffPanel.ts";
 import { AttachmentTarget, PanelAsk, PanelRequest } from "./panel/panelRequest.ts";
@@ -218,6 +219,8 @@ export const DiffViewModel = Schema.Struct({
     Schema.String,
     Schema.Struct({ title: Schema.String, state: SideChatTabState, used: Schema.Boolean }),
   ),
+  /** Each device tab's "host · version", as its panel last reported, for the tab tooltip. */
+  deviceDetails: Schema.Record(Schema.String, Schema.String),
   /** Closed tabs, most recent last, for `view.reopenClosed`. */
   closed: Schema.Array(Surface),
   /** The thread's pull request and issue links, for the Pull request and Linked items tabs. */
@@ -278,7 +281,6 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
   ReceivedOpenChanges: {},
   RequestedMentionFromPanel: { path: Schema.String },
   RequestedToggleExplorerFilePreview: {},
-  SubmittedReviewCommentFromPanel: { text: Schema.String },
   ChangedServerBrowser: { available: Schema.Boolean },
   ListedPreviews: { sessions: Schema.Array(PreviewSessionSnapshot) },
   ReceivedPreviewEvent: { event: PreviewEvent },
@@ -286,6 +288,7 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
   RequestedShowPreviewTab: { tabId: Schema.String },
   RequestedFloatPreviewTab: { tabId: Schema.String },
   RequestedCloseDevicePanel: { id: Schema.String },
+  ChangedDeviceDetail: { id: Schema.String, detail: Schema.NullOr(Schema.String) },
   FailedPreviewCommand: { message: Schema.String },
   SucceededClosePreview: { lastTab: Schema.Boolean },
   ChangedSideChatsSupported: { supported: Schema.Boolean },
@@ -338,8 +341,6 @@ export type DiffViewMessage = typeof DiffViewMessage.Type;
 
 export const DiffViewEvents = UiSchema.TaggedEnum({
   RequestedClose: {},
-  /** A review comment on diff or file lines, formatted for the composer. */
-  SubmittedReviewComment: { text: Schema.String },
   RequestedOpenTerminal: {},
   RequestedToggleTerminal: {},
   /** Adds a file mention to the composer, like dropping a tree row on it. */
@@ -831,6 +832,21 @@ const focusSurface = (id: string, attempt = 0, gesture = false) =>
 const focusChanged = (previous: string, next: string) =>
   next === previous ? [] : [focusSurface(next === "" ? LAUNCHER_ID : next)];
 
+/**
+ * apps/web's ChatView `diffAvailable`: a Git repository, or a project tracking folders, or turns
+ * that changed tracked repositories. Folded into `gitRepository` for the availability helpers.
+ */
+const withDiffContext = (
+  model: DiffViewModel,
+  context: AsyncResult.AsyncResult<ThreadDiffContext, unknown>,
+): DiffViewModel => {
+  if (model.gitRepository) return model;
+  const facts = Option.getOrNull(AsyncResult.value(context));
+  return facts !== null && (facts.tracksFolders || facts.hasRepositoryChanges)
+    ? { ...model, gitRepository: true }
+    : model;
+};
+
 /** Which surfaces the panel can open now, as its launcher and "+" menu offer them. */
 const surfaceAvailability = (props: DiffViewProps, model: DiffViewModel) => {
   const threadId = props.threadId;
@@ -923,6 +939,14 @@ export const DiffViewNoDeps = Html.component({
       args: ({ props }) => ({ environmentId: props.environmentId }),
       restore: false,
     },
+    diffContext: {
+      query: ThreadDiffContextQuery,
+      args: ({ props }) =>
+        props.threadId.length === 0
+          ? undefined
+          : { environmentId: props.environmentId, threadId: props.threadId },
+      restore: false,
+    },
   },
   restore: false,
 }).make({
@@ -950,6 +974,7 @@ export const DiffViewNoDeps = Html.component({
       sideChatsSupported: false,
       sideChatStarting: false,
       sideChatTabs: {},
+      deviceDetails: {},
       closed: stored?.closed ?? [],
       relations: null,
       linkDialogOpen: false,
@@ -1321,8 +1346,6 @@ export const DiffViewNoDeps = Html.component({
       $.evolve({ explorerOpen: !$.model.explorerOpen }).run(
         storedExplorerOpen.save(!$.model.explorerOpen),
       ),
-    SubmittedReviewCommentFromPanel: ($, { text }) =>
-      $.emit(DiffViewEvents.SubmittedReviewComment({ text })),
     RequestedMentionFromPanel: ($, { path }) =>
       $.emit(DiffViewEvents.RequestedComposerMention({ path })),
     ChangedServerBrowser: ($, { available }) => $.evolve({ serverBrowser: available }),
@@ -1400,6 +1423,11 @@ export const DiffViewNoDeps = Html.component({
     },
     RequestedFloatPreviewTab: ($, { tabId }) =>
       $.emit(DiffViewEvents.RequestedFloatPreview({ tabId })),
+    ChangedDeviceDetail: ($, { id, detail }) => {
+      if (($.model.deviceDetails[id] ?? null) === detail) return $;
+      const { [id]: _previous, ...rest } = $.model.deviceDetails;
+      return $.evolve({ deviceDetails: detail === null ? rest : { ...rest, [id]: detail } });
+    },
     RequestedCloseDevicePanel: ($, { id }) => {
       const surfaces = $.model.surfaces.filter((surface) => surface.id !== id);
       const activeId = activeAfter(surfaces, $.model.activeId);
@@ -1409,8 +1437,9 @@ export const DiffViewNoDeps = Html.component({
     SucceededClosePreview: ($, { lastTab }) =>
       lastTab && $.model.surfaces.length === 0 ? $.emit(DiffViewEvents.RequestedClose()) : $,
   },
-  subscriptions: ({ props, model, queries }) => {
+  subscriptions: ({ props, model: stored, queries }) => {
     const threadId = props.threadId;
+    const model = withDiffContext(stored, queries.diffContext);
     const launcher = launcherKinds(props, model);
     return [
       props.cwd.length > 0 &&
@@ -1554,7 +1583,8 @@ export const DiffViewNoDeps = Html.component({
         : []),
     ];
   },
-  view: (h, model) => {
+  view: (h, stored) => {
+    const model = withDiffContext(stored, h.queries.diffContext);
     const props = h.props;
     const keybindings = keybindingsOf(h.queries.config);
     const previewContext = {
@@ -1793,6 +1823,17 @@ export const DiffViewNoDeps = Html.component({
                     surface.kind === "file" && surface.attachment === undefined
                       ? surface.path
                       : undefined,
+                  tooltip:
+                    surface.kind === "device" && model.deviceDetails[surface.id] !== undefined
+                      ? h.span
+                          .class("flex flex-col gap-0.5")
+                          .children(
+                            h.span.children(tabTitle(surface)),
+                            h.span
+                              .class("text-muted-foreground")
+                              .children(model.deviceDetails[surface.id]),
+                          )
+                      : undefined,
                   dirty: model.pendingSaves.includes(surface.id),
                   selected: selectedIds.includes(surface.id),
                 })),
@@ -1887,8 +1928,6 @@ export const DiffViewNoDeps = Html.component({
               switch (event._tag) {
                 case "RequestedOpenFile":
                   return DiffViewMessage.RequestedOpenFileFromPanel({ path: event.path, line: 0 });
-                case "SubmittedReviewComment":
-                  return DiffViewMessage.SubmittedReviewCommentFromPanel({ text: event.text });
                 case "HandledReveal":
                   return DiffViewMessage.HandledDiffReveal({ seq: event.seq });
               }
@@ -1946,8 +1985,6 @@ export const DiffViewNoDeps = Html.component({
                   });
                 case "RequestedMention":
                   return DiffViewMessage.RequestedMentionFromPanel({ path: event.path });
-                case "SubmittedReviewComment":
-                  return DiffViewMessage.SubmittedReviewCommentFromPanel({ text: event.text });
                 case "RequestedRevealFolder":
                   return DiffViewMessage.RequestedRevealFolder({ path: event.path });
                 case "ChangedPendingSave":
@@ -2053,7 +2090,10 @@ export const DiffViewNoDeps = Html.component({
             ? LazyDevicePanel(h, {
                 key: surface.id,
                 props: { threadId, theme: props.theme },
-                onEmit: () => DiffViewMessage.RequestedCloseDevicePanel({ id: surface.id }),
+                onEmit: (event) =>
+                  event._tag === "ChangedDevice"
+                    ? DiffViewMessage.ChangedDeviceDetail({ id: surface.id, detail: event.detail })
+                    : DiffViewMessage.RequestedCloseDevicePanel({ id: surface.id }),
                 fallback: () =>
                   Empty(h, {
                     size: "compact",
@@ -2294,6 +2334,7 @@ export const DiffViewNoDeps = Html.component({
 
 export const DiffView = DiffViewNoDeps.pipe(
   Component.provide(LiveServerConfig.layer),
+  Component.provide(ThreadDiffContextQuery.layer),
   Component.provide(ClosePreview.layer),
   Component.provide(DuplicatePreview.layer),
   Component.provide(StartSideChat.layer),

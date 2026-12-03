@@ -27,7 +27,7 @@ const pendingOf = (s: {
 }) => s.current.pending.map(({ command }) => ({ name: command.name, args: command.args }));
 
 it("opening a surface focuses its tab's default control once the tab has drawn it", () => {
-  const s = Story.start(DiffViewNoDeps, props).keepPending("config");
+  const s = Story.start(DiffViewNoDeps, props).keepPending("config").keepPending("diffContext");
   // An empty panel focuses its launcher only after a user gesture opened it.
   assert.deepInclude(pendingOf(s), {
     name: "t3/panel/FocusSurface",
@@ -63,6 +63,7 @@ it("a new browser tab whose session arrived first is drawn once", () => {
   } as const;
   const s = Story.start(DiffViewNoDeps, props)
     .keepPending("config")
+    .keepPending("diffContext")
     .resolve(FocusSurface, true)
     .send(DiffViewMessage.PickedAddSurface({ kind: "browser" }));
   s.resolve(PersistStoredValue, Component.noop)

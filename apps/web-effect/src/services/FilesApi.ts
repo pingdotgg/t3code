@@ -1,9 +1,12 @@
 import {
   type EditorId,
   ORCHESTRATION_V2_WS_METHODS,
+  type ProjectId,
   ReviewDiffChangeType,
+  TaskFolder,
   ThreadId,
   WS_METHODS,
+  WorkspaceFolder,
   type TerminalMetadataStreamEvent,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -16,7 +19,7 @@ import { UiSchema } from "effect/ui";
 
 import type { WsRpcProtocolClient } from "@t3tools/client-runtime/rpc";
 
-import { type PatchFile, splitPatchByFile } from "../domain/patch.ts";
+import { PatchFile, splitPatchByFile } from "../domain/patch.ts";
 import { failureReason } from "../lib/failureReason.ts";
 import * as T3Rpc from "./T3Rpc.ts";
 
@@ -71,6 +74,33 @@ export interface GitDiff {
 
 export type GitDiffSource = "working-tree" | "branch-range" | "commit";
 
+/** A tracked repository a turn changed: its files' `repository` names it by `repositoryPath`. */
+export const TurnDiffRepository = Schema.Struct({
+  repositoryPath: Schema.String,
+  name: Schema.String,
+  /** The repository folder from the thread's folder, `/`-separated; may start with `../`. */
+  relativePath: Schema.String,
+});
+export type TurnDiffRepository = typeof TurnDiffRepository.Type;
+
+/**
+ * A checkpoint diff as apps/web reads it: the thread folder's files, then each repository's named
+ * from the thread's folder. `raw` is every patch's text, shown as is when none of it parses.
+ */
+export const TurnDiff = Schema.Struct({
+  files: Schema.Array(PatchFile),
+  raw: Schema.String,
+  repositories: Schema.Array(TurnDiffRepository),
+});
+export type TurnDiff = typeof TurnDiff.Type;
+
+/** What a thread's Git scopes can read besides its folder: a task folder's or the project's repositories. */
+export const ReachableRepositories = Schema.Struct({
+  taskFolder: Schema.NullOr(TaskFolder),
+  folders: Schema.NullOr(Schema.Array(WorkspaceFolder)),
+});
+export type ReachableRepositories = typeof ReachableRepositories.Type;
+
 export const BranchCommit = Schema.Struct({
   sha: Schema.String,
   subject: Schema.String,
@@ -101,6 +131,8 @@ export class FilesRequestError extends Schema.TaggedError<FilesRequestError>()(
       "writeFile",
       "createFileUrl",
       "getTurnDiff",
+      "listFolders",
+      "taskFolder",
       "terminalAttach",
       "terminalWrite",
       "terminalClose",
@@ -240,7 +272,15 @@ export class FilesApi extends Context.Service<
       readonly fromTurnCount: number;
       readonly toTurnCount: number;
       readonly ignoreWhitespace: boolean;
-    }) => Effect.Effect<ReadonlyArray<PatchFile>, FilesRequestError>;
+    }) => Effect.Effect<TurnDiff, FilesRequestError>;
+    /** A project's tracked folders as they are on disk now. */
+    readonly listFolders: (input: {
+      readonly projectId: ProjectId;
+    }) => Effect.Effect<ReadonlyArray<WorkspaceFolder>, FilesRequestError>;
+    /** The task folder a worktree thread works in, with each repository's worktree; null for one checkout. */
+    readonly taskFolder: (input: {
+      readonly worktreePath: string;
+    }) => Effect.Effect<TaskFolder | null, FilesRequestError>;
     readonly terminalAttach: (input: {
       readonly threadId: ThreadId;
       readonly terminalId: string;
@@ -480,14 +520,48 @@ const make = Effect.gen(function* () {
           ...(ignoreWhitespace ? { ignoreWhitespace: true } : {}),
         }),
       );
-      const repositories = (result.repositories ?? []).flatMap((repository) =>
-        splitPatchByFile(repository.diff).map((file) => ({
+      const repositories = result.repositories ?? [];
+      // apps/web's turn diff sections: a repository's files are named from the thread's folder.
+      const repositoryFiles = repositories.flatMap((repository) => {
+        const prefix = repository.relativePath === "" ? "" : `${repository.relativePath}/`;
+        return splitPatchByFile(repository.diff).map((file) => ({
           ...file,
-          path: `${repository.name}/${file.path}`,
-          repository: repository.name,
-        })),
+          path: `${prefix}${file.path}`,
+          previousPath: file.previousPath === null ? null : `${prefix}${file.previousPath}`,
+          repository: repository.repositoryPath,
+        }));
+      });
+      return {
+        files: [...splitPatchByFile(result.diff), ...repositoryFiles],
+        raw: [result.diff, ...repositories.map((repository) => repository.diff)]
+          .filter((diff) => diff.trim() !== "")
+          .join("\n"),
+        repositories: repositories
+          .filter((repository) => repository.diff.trim() !== "")
+          .map(({ repositoryPath, name, relativePath }) => ({
+            repositoryPath,
+            name,
+            relativePath,
+          })),
+      };
+    },
+  );
+
+  const listFolders: FilesApi["Service"]["listFolders"] = Effect.fn("FilesApi.listFolders")(
+    function* ({ projectId }) {
+      const result = yield* request("listFolders", projectId, (c) =>
+        c[WS_METHODS.workspaceListFolders]({ projectId }),
       );
-      return [...splitPatchByFile(result.diff), ...repositories];
+      return result.folders;
+    },
+  );
+
+  const taskFolder: FilesApi["Service"]["taskFolder"] = Effect.fn("FilesApi.taskFolder")(
+    function* ({ worktreePath }) {
+      const result = yield* request("taskFolder", worktreePath, (c) =>
+        c[WS_METHODS.workspaceTaskFolder]({ worktreePath }),
+      );
+      return result.taskFolder;
     },
   );
 
@@ -653,6 +727,8 @@ const make = Effect.gen(function* () {
     writeFile,
     createFileUrl,
     getTurnDiff,
+    listFolders,
+    taskFolder,
     terminalAttach,
     terminalWrite,
     terminalClose,

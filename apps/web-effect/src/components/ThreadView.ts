@@ -204,6 +204,8 @@ export const ThreadViewProps = Schema.Struct({
   modelOptions: Schema.Array(ProviderModelOption),
   diffPanelOpen: Schema.Boolean,
   terminalOpen: Schema.Boolean,
+  /** The drawer was opened before: it stays mounted, hidden, while closed. */
+  terminalMounted: Schema.optional(Schema.Boolean),
   theme: Schema.Literals(["dark", "light"]),
   /** App's pending ask; the view reports `HandledRequest` with its `seq` once it took it. */
   request: Schema.optional(Schema.NullOr(ThreadRequest)),
@@ -2852,7 +2854,7 @@ const ThreadViewBase = Html.component({
                         : ThreadViewMessage.ExpandedFloatingPreview(),
                   }),
               ),
-            h.props.terminalOpen &&
+            (h.props.terminalOpen || h.props.terminalMounted === true) &&
               TerminalDrawer(h, {
                 key: `term:${h.props.threadId}`,
                 props: {
@@ -2862,6 +2864,7 @@ const ThreadViewBase = Html.component({
                   keybindings: keybindingsOf(h.queries.config),
                   revealTerminalId: model.revealTerminalId,
                   environmentId: h.props.environmentId,
+                  hidden: !h.props.terminalOpen,
                 },
                 onEmit: (event) => {
                   switch (event._tag) {
@@ -2911,8 +2914,6 @@ const ThreadViewBase = Html.component({
                     : ThreadViewMessage.PressedToggleTerminal();
                 case "RequestedToggleTerminal":
                   return ThreadViewMessage.PressedToggleTerminal();
-                case "SubmittedReviewComment":
-                  return ThreadViewMessage.RequestedComposerInsert({ text: event.text });
                 case "RequestedComposerMention":
                   return ThreadViewMessage.RequestedComposerInsert({
                     text: serializeComposerFileLink(event.path),

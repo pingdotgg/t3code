@@ -15,5 +15,7 @@ export const storedDiffSelection = (threadKey: string) =>
       baseRef: Schema.String,
       /** A turn's repository section, as apps/web keeps it on the turn's selection. */
       repository: Schema.optional(Schema.String),
+      /** The repository the Git scopes read, by its tracked path; null is the thread's folder. */
+      gitRepository: Schema.optional(Schema.NullOr(Schema.String)),
     }),
   );
