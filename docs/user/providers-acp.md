@@ -30,6 +30,10 @@ Credentials stay in the agent's own store; changing a shared login stops running
 - **Native sessions**: When supported by the agent, expand its provider card, choose a project, and select **List sessions** to import existing sessions into T3 Code threads.
 - **Text generation**: Select an ACP model in **Settings → Threads → Text generation model** to generate titles, commit messages, and PR descriptions.
 
+## Token usage
+
+Turn token usage comes from the agent's ACP prompt response. An agent that reports session totals instead of ACP's per-turn counters will show inflated usage until it is updated. For example, Mistral Vibe before 3.2.0 reports session totals, so use 3.2.0 or later.
+
 ## Permissions and terminals
 
 Registry agents enforce their own sandbox and approval rules (switchable via their mode picker in model options). When an agent asks for approval, T3 Code answers according to the thread's [permission mode](./permission-modes.md):
