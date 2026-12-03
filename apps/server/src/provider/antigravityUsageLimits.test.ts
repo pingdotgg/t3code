@@ -127,6 +127,49 @@ describe("Antigravity usage limits", () => {
       }).pipe(Effect.scoped),
     );
 
+    it.effect("reports a 5-hour bucket disabled by a spent weekly limit as spent", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        // Recorded from `agy usage --json` once the Gemini weekly limit ran out (descriptions trimmed).
+        const exhausted = {
+          status: "SUCCESS",
+          response: "",
+          command: {
+            name: "usage",
+            data: {
+              groups: [
+                {
+                  name: "Gemini Models",
+                  buckets: [
+                    {
+                      id: "gemini-weekly",
+                      name: "Weekly Limit Remaining",
+                      window: "weekly",
+                      remaining_fraction: 0,
+                      reset_time: "2026-12-08T11:55:08Z",
+                    },
+                    {
+                      id: "gemini-5h",
+                      name: "Five Hour Limit Remaining",
+                      window: "5h",
+                      disabled: true,
+                      remaining_fraction: 0.9899866580963135,
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        };
+        const limits = yield* probeWith({
+          script: `printf '%s' ${shellQuote(JSON.stringify(exhausted))}`,
+        });
+        expect(limits.windows.find((window) => window.id === "gemini-5h")).toMatchObject({
+          usedPercent: 100,
+        });
+      }).pipe(Effect.scoped),
+    );
+
     it.effect.each([
       {
         name: "a runtime older than 1.5.22",
