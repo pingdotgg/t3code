@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import { ExpandedImageDialog } from "./ExpandedImageDialog";
 import { useChatShortcuts } from "./useChatShortcuts";
 
@@ -466,4 +466,62 @@ describe("ExpandedImageDialog", () => {
       }
     },
   );
+
+  it("resets snapshot copy state when switching slides", async () => {
+    let resolveDeferredCopy: (() => void) | undefined;
+    let deferredCopy: Promise<void> | undefined;
+    const copyFirst = vi
+      .fn<() => Promise<void>>()
+      .mockResolvedValueOnce(undefined)
+      .mockImplementationOnce(() => {
+        deferredCopy = new Promise<void>((resolve) => {
+          resolveDeferredCopy = resolve;
+        });
+        return deferredCopy;
+      });
+    const copySecond = vi.fn(async () => {});
+    await using screen = await render(
+      <ExpandedImageDialog
+        preview={{
+          images: [
+            { src: PIXEL, name: "shot1.png", source: snapShotSource, onCopySnapshot: copyFirst },
+            { src: PIXEL, name: "shot2.png", source: snapShotSource, onCopySnapshot: copySecond },
+          ],
+          index: 0,
+        }}
+        onClose={() => {}}
+      />,
+      // The dialog renders no links and reads no route.
+      { router: false },
+    );
+
+    const copyButton = () => screen.getByRole("button", { name: "Copy snapshot" });
+    await userEvent.click(copyButton());
+    await expect.element(copyButton()).toBeDisabled();
+
+    await userEvent.click(screen.getByRole("button", { name: "Next media" }));
+    await expect.element(screen.getByText("shot2.png (2/2)")).toBeVisible();
+    // Check immediately: polling assertions can outlast the 1s copied reset timer.
+    expect(copyButton().element().hasAttribute("disabled")).toBe(false);
+
+    await userEvent.click(copyButton());
+    await vi.waitFor(() => expect(copySecond).toHaveBeenCalledOnce());
+    await expect.element(copyButton()).toBeDisabled();
+
+    await userEvent.click(screen.getByRole("button", { name: "Previous media" }));
+    await expect.element(screen.getByText("shot1.png (1/2)")).toBeVisible();
+    expect(copyButton().element().hasAttribute("disabled")).toBe(false);
+
+    await userEvent.click(copyButton());
+    await vi.waitFor(() => expect(resolveDeferredCopy).toBeDefined());
+    await userEvent.click(screen.getByRole("button", { name: "Next media" }));
+    await expect.element(screen.getByText("shot2.png (2/2)")).toBeVisible();
+
+    await act(async () => {
+      resolveDeferredCopy!();
+      await deferredCopy;
+    });
+    expect(copyButton().element().hasAttribute("disabled")).toBe(false);
+    expect(copyButton().element().querySelector(".lucide-check")).toBeNull();
+  });
 });

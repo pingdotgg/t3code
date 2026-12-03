@@ -389,7 +389,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
               ) : null}
               {item.onCopySnapshot && (
                 <div className="-my-1.5">
-                  <SnapShotCopyButton onCopy={item.onCopySnapshot} />
+                  <SnapShotCopyButton key={`${index}:${item.src}`} onCopy={item.onCopySnapshot} />
                 </div>
               )}
             </div>
