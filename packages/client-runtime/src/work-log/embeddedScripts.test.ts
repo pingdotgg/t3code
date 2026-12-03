@@ -40,6 +40,18 @@ describe("embeddedScripts", () => {
     expect(scriptsOf(command)).toEqual([["python", pythonScript, pythonScript]]);
   });
 
+  it("maps an ANSI-C quoted Python script with an escaped newline", () => {
+    const command = String.raw`python3 -c $'print(1)\nprint(2)'`;
+    expect(embeddedScripts(command)).toEqual([
+      {
+        language: "python",
+        text: "print(1)\nprint(2)",
+        starts: [13, 14, 15, 16, 17, 18, 19, 20, 21, 23, 24, 25, 26, 27, 28, 29, 30],
+        ends: [14, 15, 16, 17, 18, 19, 20, 21, 23, 24, 25, 26, 27, 28, 29, 30, 31],
+      },
+    ]);
+  });
+
   it.each([
     [`bash -euo pipefail -c 'echo hi'`, "shellscript", "echo hi"],
     [`python3 -c 'print(1)'`, "python", "print(1)"],
