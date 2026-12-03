@@ -1,6 +1,7 @@
 import { GuestShareId, GuestStreamEvent } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as Schema from "effect/Schema";
+import { Head } from "effect/ui";
 import { Story } from "effect/ui/testing";
 
 import { PersistStoredValue } from "../../lib/storage.ts";
@@ -54,4 +55,8 @@ it("the guest's waiting messages are kept for a reload of the tab", () => {
       }),
     }),
   ).expectExact(PersistStoredValue);
+  // apps/web titles the guest's tab with the shared thread.
+  assert.deepStrictEqual(Story.head(GuestView, s.model, { entry: { shareId, credential: null } }), [
+    Head.title("Shared"),
+  ]);
 });

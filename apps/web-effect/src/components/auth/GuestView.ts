@@ -1,4 +1,4 @@
-import { Command, Component, Subscription, UiSchema } from "effect/ui";
+import { Command, Component, Head, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
   GUEST_ATTACHMENT_ROUTE,
@@ -391,6 +391,8 @@ export const GuestView = Html.component({
           ),
         ),
     ],
+    // apps/web titles the guest's tab with the shared thread.
+    head: ({ model }) => (model.stream.view === null ? [] : [Head.title(model.stream.view.title)]),
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
       const theme = h.props.theme ?? "dark";
