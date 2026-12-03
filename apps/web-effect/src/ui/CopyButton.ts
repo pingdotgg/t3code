@@ -7,7 +7,13 @@ import { msg } from "gt-i18n";
 import { Icons } from "../components/Icons.ts";
 import { I18n } from "../i18n/I18n.ts";
 import { messagesFor } from "../i18n/messages.ts";
-import { Button, type ButtonSize, type ButtonVariant } from "./Button.ts";
+import {
+  BUTTON_SIZES,
+  BUTTON_VARIANTS,
+  Button,
+  type ButtonSize,
+  type ButtonVariant,
+} from "./Button.ts";
 import * as Tooltip from "./Tooltip.ts";
 
 const COPIED_FOR = "1500 millis";
@@ -30,68 +36,61 @@ const CopyButtonProps = Schema.Struct({
   text: Schema.String,
   label: Schema.optional(Schema.String),
   tooltip: Schema.optional(Schema.String),
-  variant: Schema.optional(Schema.String),
-  size: Schema.optional(Schema.String),
+  variant: Schema.optional(Schema.Literals(BUTTON_VARIANTS)),
+  size: Schema.optional(Schema.Literals(BUTTON_SIZES)),
   iconOnly: Schema.optional(Schema.Boolean),
 });
 
-const CopyButtonMessage = UiSchema.TaggedEnum({
+export const CopyButtonMessage = UiSchema.TaggedEnum({
   PressedCopy: {},
-  SucceededCopyText: { generation: Schema.Number },
+  SucceededCopyText: {},
   FailedCopyText: { message: Schema.String },
-  CompletedWaitBeforeReset: { generation: Schema.Number },
+  CompletedWaitBeforeReset: {},
 });
 
-const CopyButtonEvents = UiSchema.TaggedEnum({
+export const CopyButtonEvents = UiSchema.TaggedEnum({
   FailedCopy: { message: Schema.String },
 });
 
-const CopyText = Command.make(
+// `switch`: a press replaces a copy still running, so only the latest result arrives.
+export const CopyText = Command.make(
   "CopyText",
-  { args: { text: Schema.String, generation: Schema.Number } },
-  ({ text, generation }) =>
+  { args: { text: Schema.String }, mode: "switch" },
+  ({ text }) =>
     Effect.tryPromise({
       try: () => navigator.clipboard.writeText(text),
       catch: (cause) => (cause instanceof Error ? cause.message : "Clipboard unavailable"),
     }).pipe(
       Effect.match({
-        onSuccess: () => CopyButtonMessage.SucceededCopyText({ generation }),
+        onSuccess: () => CopyButtonMessage.SucceededCopyText(),
         onFailure: (message) => CopyButtonMessage.FailedCopyText({ message }),
       }),
     ),
 );
 
-const WaitBeforeReset = Command.make(
-  "WaitBeforeReset",
-  { args: { generation: Schema.Number } },
-  ({ generation }) =>
-    Effect.as(Effect.sleep(COPIED_FOR), CopyButtonMessage.CompletedWaitBeforeReset({ generation })),
+export const WaitBeforeReset = Command.make("WaitBeforeReset", { args: {}, mode: "switch" }, () =>
+  Effect.as(Effect.sleep(COPIED_FOR), CopyButtonMessage.CompletedWaitBeforeReset()),
 );
 
 /** Copies `text` and shows a check and "Copied" briefly; each copy restarts the timer. */
-const CopyButtonComponent = Html.component({
+export const CopyButtonComponent = Html.component({
   name: "CopyButton",
   props: CopyButtonProps,
-  model: Schema.Struct({ copied: Schema.Boolean, generation: Schema.Number }),
+  model: Schema.Struct({ copied: Schema.Boolean }),
   message: CopyButtonMessage,
   events: CopyButtonEvents,
   reads: { i18n: { owner: I18n, optional: true } },
   restore: false,
 }).make({
-  init: () => ({ copied: false, generation: 0 }),
+  init: () => ({ copied: false }),
   update: {
+    // A pending reset would flip a repeated copy back before its own result arrives.
     PressedCopy: ($) =>
-      $.evolve({ generation: (n) => n + 1 }).run(
-        CopyText.make({ text: $.props.text, generation: $.model.generation + 1 }),
-      ),
-    SucceededCopyText: ($, { generation }) =>
-      generation === $.model.generation
-        ? $.evolve({ copied: true }).run(WaitBeforeReset.make({ generation }))
-        : $.model,
+      $.run(Command.interrupt(WaitBeforeReset), CopyText.make({ text: $.props.text })),
+    SucceededCopyText: ($) => $.evolve({ copied: true }).run(WaitBeforeReset.make({})),
     FailedCopyText: ($, { message }) =>
       $.evolve({ copied: false }).emit(CopyButtonEvents.FailedCopy({ message })),
-    CompletedWaitBeforeReset: ($, { generation }) =>
-      generation === $.model.generation ? $.evolve({ copied: false }) : $.model,
+    CompletedWaitBeforeReset: ($) => $.evolve({ copied: false }),
   },
   view: (h, model) => {
     const m = messagesFor(h.reads.i18n?.locale);
@@ -99,8 +98,8 @@ const CopyButtonComponent = Html.component({
     const copiedText = m(msg("Copied"));
     const button = (element?: ReturnType<Tooltip.TriggerPart>) =>
       Button(h, {
-        variant: (h.props.variant ?? "ghost-muted") as ButtonVariant,
-        size: (h.props.size ?? (h.props.iconOnly ? "icon-xs" : "xs")) as ButtonSize,
+        variant: h.props.variant ?? "ghost-muted",
+        size: h.props.size ?? (h.props.iconOnly ? "icon-xs" : "xs"),
         onPress: CopyButtonMessage.PressedCopy(),
         element,
       })
