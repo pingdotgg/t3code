@@ -10,8 +10,10 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Ref from "effect/Ref";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import { HttpClient, HttpClientRequest } from "effect/http";
+import { ChildProcessSpawner } from "effect/process";
 
 import {
   CLAUDE_REAL_PROCESS_PROBE_ENV,
@@ -32,6 +34,9 @@ const decodeHookInput = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ source: Schema.optional(Schema.String) })),
 );
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const decodeTokenCount = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Struct({ input_tokens: Schema.Int })),
+);
 
 // The CLI resends the whole history each turn, so a turn's own delivery is the message holding its prompt.
 const turnMessage = (request: FakeMessagesRequest | undefined, prompt: string) =>
@@ -95,11 +100,9 @@ it.live.runIf(claudeRealProcessProbeEnabled(process.env))(
       const beforeThree = yield* fakeApi.lastSeq;
       yield* harness.startTurn({ text: promptThree, appContext });
 
-      const firstWith = (requests: ReadonlyArray<FakeMessagesRequest>, prompt: string) =>
-        requests.find((request) => request.body.includes(prompt));
-      const r1 = firstWith(yield* fakeApi.modelRequestsAfter(beforeOne), promptOne);
-      const r2 = firstWith(yield* fakeApi.modelRequestsAfter(beforeTwo), promptTwo);
-      const r3 = firstWith(yield* fakeApi.modelRequestsAfter(beforeThree), promptThree);
+      const [r1] = yield* fakeApi.modelRequestsAfter(beforeOne);
+      const [r2] = yield* fakeApi.modelRequestsAfter(beforeTwo);
+      const [r3] = yield* fakeApi.modelRequestsAfter(beforeThree);
       const requests = yield* fakeApi.requests;
       const sdkPackage = path.join(
         path.dirname(
@@ -145,16 +148,84 @@ it.live.runIf(claudeRealProcessProbeEnabled(process.env))(
         report.userSettingsHookRan,
         "the SessionStart hook from userSettings never ran",
       );
-      assert.isTrue(report.cardInTurnOne, "turn one's request did not carry the card");
+      assert.isTrue(report.cardInTurnOne, "turn one's first request did not carry the card");
       assert.isTrue(
         Option.isSome(turnMessage(r2, promptTwo)),
-        "turn two's prompt never reached the fake",
+        "turn two's first request did not carry its prompt",
       );
-      assert.isFalse(report.cardInTurnTwo, "turn two's request carried the card again");
+      assert.isFalse(report.cardInTurnTwo, "turn two's first request carried the card again");
       assert.isTrue(report.compactionObserved, "the request after /compact kept the old history");
       assert.isTrue(report.cardAfterCompaction, "the card did not return after /compact");
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   300_000,
+);
+
+it("only the value 1 opts in to the real-process probe", () => {
+  const cases: ReadonlyArray<readonly [string | undefined, boolean]> = [
+    [undefined, false],
+    ["", false],
+    ["0", false],
+    ["01", false],
+    ["2", false],
+    ["true", false],
+    ["yes", false],
+    [" 1", false],
+    ["1 ", false],
+    ["1", true],
+  ];
+
+  assert.deepStrictEqual(
+    cases.map(
+      ([value]) =>
+        [
+          value,
+          claudeRealProcessProbeEnabled({ RUCODE_CLAUDE_REAL_PROCESS_PROBE: value }),
+        ] as const,
+    ),
+    cases,
+  );
+});
+
+it.live("the harness refuses a non-127.0.0.1 endpoint before spawning any process", () =>
+  Effect.gen(function* () {
+    const spawned = yield* Ref.make(0);
+    const spawner = ChildProcessSpawner.make(() =>
+      Ref.update(spawned, (count) => count + 1).pipe(
+        Effect.andThen(Effect.die("the test spawner starts nothing")),
+      ),
+    );
+    const attempt = (baseUrl: string) =>
+      makeClaudeRealProcessHarness({
+        fakeApi: {
+          baseUrl,
+          apiKey: "sk-ant-fake-unused",
+          requests: Effect.succeed([]),
+          modelRequestsAfter: () => Effect.succeed([]),
+          lastSeq: Effect.succeed(0),
+          setReplyText: () => Effect.void,
+        },
+      }).pipe(
+        Effect.scoped,
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        // An existing binary, so only the endpoint check stands between the call and a spawn.
+        Effect.provideService(HostProcess.Environment, {
+          RUCODE_CLAUDE_PROBE_BINARY: process.execPath,
+        }),
+        Effect.exit,
+      );
+
+    for (const baseUrl of [
+      "http://192.0.2.1:9",
+      "http://localhost:9",
+      "http://127.0.0.1.probe.invalid:9",
+    ]) {
+      assert.include(String(yield* attempt(baseUrl)), "must listen on 127.0.0.1", baseUrl);
+    }
+    assert.strictEqual(yield* Ref.get(spawned), 0);
+
+    yield* attempt("http://127.0.0.1:9");
+    assert.strictEqual(yield* Ref.get(spawned), 1, "the test spawner never saw a spawn");
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
 it.live.runIf(claudeRealProcessProbeEnabled(process.env))(
@@ -185,6 +256,8 @@ it.live.runIf(claudeRealProcessProbeEnabled(process.env))(
       yield* fakeApi.setReplyText("second reply");
       const switched = yield* post("/v1/messages", own);
       const unknown = yield* post("/v1/organizations", own);
+      const counted = yield* post("/v1/messages/count_tokens", own);
+      const { input_tokens: inputTokens } = yield* decodeTokenCount(counted.body);
 
       assert.deepStrictEqual(
         [foreignKey, bearer, missing, accepted, switched, unknown].map(({ status }) => status),
@@ -192,6 +265,9 @@ it.live.runIf(claudeRealProcessProbeEnabled(process.env))(
       );
       assert.include(accepted.body, "first reply");
       assert.include(switched.body, "second reply");
+      assert.strictEqual(counted.status, 200);
+      assert.isAbove(inputTokens, 0);
+      assert.isAtMost(inputTokens, 1_000);
       assert.deepStrictEqual(
         (yield* fakeApi.requests).map(({ status, path }) => `${status} ${path}`),
         [
@@ -201,6 +277,7 @@ it.live.runIf(claudeRealProcessProbeEnabled(process.env))(
           "200 /v1/messages",
           "200 /v1/messages",
           "404 /v1/organizations",
+          "200 /v1/messages/count_tokens",
         ],
       );
       assert.deepStrictEqual(
