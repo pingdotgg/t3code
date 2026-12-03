@@ -12,6 +12,8 @@ const TYPE_TO_FOCUS_INTERACTIVE_SELECTOR = [
   "button",
   "a[href]",
   "summary",
+  "audio[controls]",
+  "video[controls]",
   '[role="application"]',
   '[role="button"]',
   '[role="checkbox"]',
@@ -34,6 +36,7 @@ export const TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR = [
   '[data-slot="popover-popup"]:is([data-open],[data-ending-style])',
   '[data-slot="combobox-popup"]:is([data-open],[data-ending-style])',
   '[data-slot="autocomplete-popup"]:is([data-open],[data-ending-style])',
+  '[data-context-menu="true"]',
 ].join(",");
 
 export function eventPathContainsSelector(event: Event, selector: string): boolean {

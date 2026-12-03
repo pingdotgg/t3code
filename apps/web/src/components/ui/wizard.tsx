@@ -1,3 +1,4 @@
+import { useGT } from "gt-react";
 import { CheckIcon } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
 
@@ -69,7 +70,7 @@ export function WizardSteps({
   showSummaries = false,
   onStepChange,
   isStepDisabled,
-  label = "Setup progress",
+  label,
   currentLabelOnly = false,
 }: {
   readonly steps: readonly string[];
@@ -82,6 +83,7 @@ export function WizardSteps({
   /** Long step lists name only the current step, so the numbers keep their room. */
   readonly currentLabelOnly?: boolean;
 }) {
+  const gt = useGT();
   const Step = onStepChange ? "button" : "div";
   return (
     <ol
@@ -90,7 +92,7 @@ export function WizardSteps({
         currentLabelOnly && "flex",
       )}
       role="list"
-      aria-label={label}
+      aria-label={label ?? gt`Setup progress`}
     >
       {steps.map((step, index) => (
         <li
@@ -109,7 +111,11 @@ export function WizardSteps({
                 "bg-card text-foreground shadow-xs ring-1 ring-inset ring-black/5 hover:bg-card dark:shadow-none dark:ring-white/5",
             )}
             aria-current={index === currentStep ? "step" : undefined}
-            aria-label={`${step}, step ${index + 1}${index < currentStep && summaries?.[index] ? `, ${summaries?.[index]}` : ""}`}
+            aria-label={
+              index < currentStep && summaries?.[index]
+                ? gt`${{ step }}, step ${{ number: index + 1 }}, ${{ summary: summaries[index] }}`
+                : gt`${{ step }}, step ${{ number: index + 1 }}`
+            }
             onClick={onStepChange ? () => onStepChange(index) : undefined}
           >
             <span
