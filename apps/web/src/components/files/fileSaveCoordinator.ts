@@ -20,6 +20,7 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
   private confirmedRevision = 0;
   private lastChangeAt = 0;
   private saving = false;
+  private discards = 0;
   private disposed = false;
   private flushing = false;
   /** Set when the editor flushes or closes during a write, so a failed write of the newest draft is retried once. */
@@ -51,6 +52,7 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
 
   /** Drops the unsaved draft without writing it. */
   discard(): void {
+    this.discards += 1;
     this.clearTimer();
     this.confirmedRevision = this.latestRevision;
     this.options.onPendingChange(false);
@@ -87,13 +89,15 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
     this.saving = true;
     const contents = this.latestContents;
     const revision = this.latestRevision;
+    const discards = this.discards;
     const result = await this.options.persist(contents);
     const succeeded = result._tag === "Success";
     let confirmed = false;
     if (succeeded) {
       // A discard while this write was in flight already retired newer revisions.
       this.confirmedRevision = Math.max(this.confirmedRevision, revision);
-      confirmed = this.options.onConfirmed(contents) !== false;
+      // Its text may match a draft retyped after the discard, which this write did not save.
+      if (discards === this.discards) confirmed = this.options.onConfirmed(contents) !== false;
     } else {
       this.options.onFailed?.(result);
     }

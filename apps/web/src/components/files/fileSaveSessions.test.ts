@@ -143,6 +143,33 @@ describe("file save sessions", () => {
     ]);
   });
 
+  it("keeps a reloaded draft's base when a write from before the reload succeeds", async () => {
+    using h = setup();
+    const conditionalWrites = () =>
+      h.persist.mock.calls.map(([, contents, base]) => [contents, base]);
+    let finishWrite = () => {};
+    h.persist.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishWrite = () => resolve(AsyncResult.success(undefined));
+        }),
+    );
+    h.state.base = "original";
+    h.sessions.acquire(target, h.onPendingChange);
+    h.sessions.change(target, "saved before reload");
+    await vi.advanceTimersByTimeAsync(500);
+    h.sessions.discard(target);
+    h.state.base = "outside rewrite";
+    h.sessions.change(target, "after reload");
+    finishWrite();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(conditionalWrites()).toEqual([
+      ["saved before reload", "original"],
+      ["after reload", "outside rewrite"],
+    ]);
+    expect(h.confirm.mock.calls.map(([, contents]) => contents)).toEqual(["after reload"]);
+  });
+
   it("keeps a cached draft's base across read-only reopens", async () => {
     using h = setup();
     const conditionalWrites = () =>

@@ -47,6 +47,8 @@ export interface FileSaveSessionDeps {
     target: FileSaveTarget,
     contents: string,
     expectedContents: string | null | undefined,
+    /** False once a discard retired the draft this write saves. */
+    isCurrent: () => boolean,
   ) => Promise<AtomCommandResult<unknown, unknown>>;
   /** The contents a save must replace, or undefined when saves to this file are unconditional. */
   readonly readBase: (target: FileSaveTarget) => string | null | undefined;
@@ -83,6 +85,8 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
   // query refetches after every workspace mutation, so it can already hold
   // someone else's newer contents by the time the draft saves.
   const bases = new Map<string, string | null | undefined>();
+  // Bumped by each discard, so a write that started earlier leaves the next draft alone.
+  const generations = new Map<string, number>();
 
   const pinBase = (key: string, target: FileSaveTarget) => {
     if (!bases.has(key)) bases.set(key, deps.readBase(target));
@@ -108,8 +112,10 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
       },
       persist: async (contents) => {
         const base = bases.get(key);
-        const result = await deps.persist(target, contents, base);
-        if (result._tag === "Success" && base !== undefined && bases.has(key)) {
+        const generation = generations.get(key) ?? 0;
+        const isCurrent = () => (generations.get(key) ?? 0) === generation;
+        const result = await deps.persist(target, contents, base, isCurrent);
+        if (result._tag === "Success" && base !== undefined && isCurrent() && bases.has(key)) {
           bases.set(key, contents);
         }
         return result;
@@ -194,6 +200,7 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
     discard(target: FileSaveTarget): void {
       const key = fileSaveKey(target);
       bases.delete(key);
+      generations.set(key, (generations.get(key) ?? 0) + 1);
       sessions.get(key)?.coordinator.discard();
     },
   };
@@ -224,9 +231,8 @@ const fileSaveSessions = createFileSaveSessions({
       },
     );
   },
-  persist: async (target, contents, expectedContents) => {
+  persist: async (target, contents, expectedContents, isCurrent) => {
     const { environmentId, cwd, relativePath } = target;
-    const reloadsBefore = reloadCounts.get(fileSaveKey(target)) ?? 0;
     const result = await runAtomCommand(appAtomRegistry, projectEnvironment.writeFile, {
       environmentId,
       input: {
@@ -240,7 +246,7 @@ const fileSaveSessions = createFileSaveSessions({
     // A write that Reload already discarded must not offer a Reload that drops a newer draft,
     // even one retyped to the same text.
     if (
-      (reloadCounts.get(fileSaveKey(target)) ?? 0) === reloadsBefore &&
+      isCurrent() &&
       getUnsavedProjectFileQueryData(environmentId, cwd, relativePath)?.contents === contents
     ) {
       showSaveConflict(target);
@@ -276,7 +282,6 @@ const fileSaveSessions = createFileSaveSessions({
 });
 
 const conflictToasts = new Map<string, ReturnType<typeof toastManager.add>>();
-const reloadCounts = new Map<string, number>();
 
 function showSaveConflict(target: FileSaveTarget): void {
   const key = fileSaveKey(target);
@@ -293,7 +298,6 @@ function showSaveConflict(target: FileSaveTarget): void {
       onClick: () => {
         toastManager.close(id);
         conflictToasts.delete(key);
-        reloadCounts.set(key, (reloadCounts.get(key) ?? 0) + 1);
         fileSaveSessions.discard(target);
         clearProjectFileQueryData(target.environmentId, target.cwd, target.relativePath);
         appAtomRegistry.refresh(
