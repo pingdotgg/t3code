@@ -70,6 +70,11 @@ describe("pair tailscale local target", () => {
     expect(
       resolveTailscaleLocalTarget({ ...baseState, devUrl: "http://[fd7a:115c::1]:5733/" }),
     ).toEqual({ localPort: 5_733, localHost: "[fd7a:115c::1]" });
+    // tailscale serve's default target is 127.0.0.1, which misses an IPv6-only listener.
+    expect(resolveTailscaleLocalTarget({ ...baseState, devUrl: "http://[::1]:5733/" })).toEqual({
+      localPort: 5_733,
+      localHost: "[::1]",
+    });
   });
 
   it("rejects HTTPS dev URLs, which tailscale serve cannot proxy", () => {
