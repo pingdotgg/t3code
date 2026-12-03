@@ -17,6 +17,7 @@ import {
   type EnvironmentSpeechModel,
   MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
   OrchestrationV2LimitRecoveryUpdate,
+  ChatAttachmentId,
   type PreviewAnnotationContextRecord,
   ProjectId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
@@ -37,6 +38,7 @@ import {
   replaceComposerContextReferences,
   stripAttachmentOnlyBootstrapPrompt,
   threadContextRecord,
+  toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
 import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens";
 import { videoMimeType } from "@t3tools/shared/video";
@@ -73,6 +75,7 @@ import {
   MakeLocalPreview,
   PickComposerFolder,
   PlayUploadedVideo,
+  ImportDroppedThread,
   ResolveDroppedThreads,
 } from "./composer/attachmentCommands.ts";
 import { SnapShotDetails } from "./thread/SnapShotDetails.ts";
@@ -183,6 +186,7 @@ import {
   RuntimeModeValue,
   SendPromptInput,
   StoredDraft,
+  type StoredDraftFile,
   type ThreadMention,
 } from "../domain/composer/composerSchemas.ts";
 import {
@@ -1151,8 +1155,23 @@ const optionsFor = (model: Pick<ComposerModel, "optionsByModel">, props: Compose
   model.optionsByModel[modelKey(props.provider, props.model)] ?? props.modelSelectionOptions ?? [];
 
 /** Why sending waits: the parent's reason, else the project's clone still running or failed. */
-const sendBlockReason = (model: Pick<ComposerModel, "projectClone">, props: ComposerProps) =>
-  props.sendDisabledReason ?? projectCloneSendBlockReason(model.projectClone);
+const sendBlockReason = (
+  model: Pick<ComposerModel, "projectClone">,
+  props: ComposerProps,
+  /** Files the draft lost, which the footer gets apart from the prompt text. */
+  reattachCount: number,
+) =>
+  props.sendDisabledReason ??
+  projectCloneSendBlockReason(model.projectClone) ??
+  reattachBlockReason(reattachCount);
+
+/** apps/web: a file the draft lost blocks Send until it is attached again or removed. */
+const reattachBlockReason = (count: number) =>
+  count === 0
+    ? null
+    : count === 1
+      ? msg("Attach the interrupted file again or remove it")
+      : msg("Attach the interrupted files again or remove them");
 
 /** The picker tab: the user's pick, else the current model's provider, else the first. */
 const pickerTabOf = (
@@ -1204,6 +1223,64 @@ const DOCUMENT_COMMANDS: ReadonlySet<string> = new Set([
 
 const composerFocusKey = (props: ComposerProps) => storageKeyOf(props) ?? "composer";
 
+/**
+ * What the prompt's chips name: landed attachments, staged files under the chips they take over
+ * (a rewound message's, with apps/web's upload state), and the context annotations.
+ */
+export const promptEditorRecords = (
+  model: Pick<
+    ComposerView,
+    "draft" | "attachments" | "replacing" | "previews" | "pending" | "reattach" | "annotations"
+  >,
+  locale: string | undefined,
+) => [
+  ...attachmentContextRecords(model.draft, [
+    ...model.attachments,
+    ...(model.replacing?.existing ?? []),
+  ]).map((record) => ({
+    contextId: record.contextId,
+    title: record.name,
+    previewUrl:
+      model.previews[record.attachmentId] ??
+      model.replacing?.existingPreviews[record.attachmentId] ??
+      null,
+    size: formatAttachmentSize(record.sizeBytes, messagesFor(locale)),
+    video: videoMimeType(record) !== null,
+  })),
+  ...model.pending.flatMap((entry) =>
+    entry.replaces.map((contextId) => ({
+      contextId,
+      title: entry.file.name,
+      previewUrl: entry.previewUrl,
+      size: formatAttachmentSize(entry.file.size, messagesFor(locale)),
+      video: videoMimeType({ name: entry.file.name, mimeType: entry.file.type }) !== null,
+      upload: entry.status,
+      uploadError: entry.error,
+    })),
+  ),
+  ...liveReattach(model).flatMap((file) =>
+    file.replaces.map((contextId) => ({
+      contextId,
+      title: file.name,
+      previewUrl: null,
+      size: formatAttachmentSize(file.sizeBytes, messagesFor(locale)),
+      reattach: true,
+    })),
+  ),
+  ...model.annotations.map((record) => ({
+    contextId: record.contextId,
+    title:
+      record.kind === "terminal"
+        ? `${record.terminalLabel}\n${record.text.slice(0, 2_000)}`
+        : record.kind === "preview-annotation"
+          ? [record.pageTitle || record.pageUrl, record.comment.trim()]
+              .filter((line) => line.length > 0)
+              .join("\n\n")
+          : record.label,
+    previewUrl: null,
+  })),
+];
+
 /** What the prompt editor draws: the draft, and what its chips name. */
 const promptEditorArgs = (
   model: ComposerView,
@@ -1239,31 +1316,7 @@ const promptEditorArgs = (
     })),
   ),
   records: [
-    ...attachmentContextRecords(model.draft, [
-      ...model.attachments,
-      ...(model.replacing?.existing ?? []),
-    ]).map((record) => ({
-      contextId: record.contextId,
-      title: record.name,
-      previewUrl:
-        model.previews[record.attachmentId] ??
-        model.replacing?.existingPreviews[record.attachmentId] ??
-        null,
-      size: formatAttachmentSize(record.sizeBytes, messagesFor(locale)),
-      video: videoMimeType(record) !== null,
-    })),
-    ...model.annotations.map((record) => ({
-      contextId: record.contextId,
-      title:
-        record.kind === "terminal"
-          ? `${record.terminalLabel}\n${record.text.slice(0, 2_000)}`
-          : record.kind === "preview-annotation"
-            ? [record.pageTitle || record.pageUrl, record.comment.trim()]
-                .filter((line) => line.length > 0)
-                .join("\n\n")
-            : record.label,
-      previewUrl: null,
-    })),
+    ...promptEditorRecords(model, locale),
     // apps/web's ReviewCommentContextChip details: the lines, then the comment.
     ...reviewComments.map((comment) => ({
       contextId: reviewCommentContextId(comment.id),
@@ -1440,6 +1493,7 @@ function ComposerFooter(
   props: ComposerProps,
   m: Messages,
   hasContent: boolean,
+  reattachCount: number,
   ...inputs: ReadonlyArray<unknown>
 ) {
   const model = footerModelFrom(inputs);
@@ -1452,7 +1506,7 @@ function ComposerFooter(
   const catalogProvider = findCatalogProvider(model.catalog, props.provider);
   const descriptors = currentDescriptors(catalogModel, optionsFor(model, props));
   const runtimeMode = effectiveRuntimeMode(model, props);
-  const sendBlock = sendBlockReason(model, props);
+  const sendBlock = sendBlockReason(model, props, reattachCount);
   const canSend = hasContent && !props.isSending && model.uploading === 0 && sendBlock === null;
   const editingQueued = model.replacing !== null;
   const stopWaiting = model.stopPhase === "pending" || model.stopPhase === "timedOut";
@@ -1760,7 +1814,7 @@ function AttachmentRow(
 ) {
   const isVideo = (name: string, mimeType: string) => videoMimeType({ name, mimeType }) !== null;
   // apps/web's composerOtherFilesForPresentation: a file the prompt shows inline has no tile.
-  const inline = new Set(
+  const inline = new Set<string>(
     collectComposerContextReferences(model.draft).map((reference) => reference.contextId),
   );
   const attachments = model.attachments.filter(
@@ -1770,7 +1824,13 @@ function AttachmentRow(
         isVideo(attachment.name, attachment.mimeType) ||
         !inline.has(attachmentContextId(attachment))),
   );
-  const pending = model.pending.filter((entry) => entry.annotation === null);
+  const pending = model.pending.filter(
+    (entry) =>
+      entry.annotation === null &&
+      (entry.type === "image" ||
+        isVideo(entry.file.name, entry.file.type) ||
+        !entry.replaces.some((id) => inline.has(id))),
+  );
   if (attachments.length === 0 && pending.length === 0 && model.snapShotLandings.length === 0) {
     return null;
   }
@@ -2485,7 +2545,9 @@ const writeDraft = (
     readonly placeCaret?: boolean;
     readonly typed?: boolean;
     /** The stored draft to save with the text, when it is not the one the composer holds. */
-    readonly stored?: Pick<ComposerModel, "attachments" | "previews">;
+    readonly stored?: Pick<ComposerModel, "attachments" | "previews"> & {
+      readonly files?: ReadonlyArray<StoredDraftFile>;
+    };
     readonly persist?: boolean;
     /** The draft's comments before this edit, when it changes them itself. */
     readonly reviewComments?: ReadonlyArray<ReviewCommentContext>;
@@ -2497,8 +2559,12 @@ const writeDraft = (
   const typed = options?.typed === true;
   if (key !== null && !typed && options?.persist !== false) {
     const stored = options?.stored ?? $.model;
+    const files = options?.stored?.files ?? draftFiles($.model, text);
     commands.push(
-      PersistDraft.make({ key, draft: storedDraft(text, stored.attachments, stored.previews) }),
+      PersistDraft.make({
+        key,
+        draft: storedDraft(text, stored.attachments, stored.previews, files),
+      }),
     );
   }
   if (options?.placeCaret && cursor !== null) commands.push(focusPrompt());
@@ -2589,6 +2655,7 @@ const storedDraft = (
   text: string,
   attachments: ReadonlyArray<UploadedAttachment>,
   previews: Readonly<Record<string, string>>,
+  files: ReadonlyArray<StoredDraftFile> = [],
 ): StoredDraft => {
   const kept = Object.fromEntries(
     attachments.flatMap((attachment) => {
@@ -2600,8 +2667,46 @@ const storedDraft = (
     text,
     attachments: [...attachments],
     ...(Object.keys(kept).length === 0 ? {} : { previews: kept }),
+    ...(files.length === 0 ? {} : { files: [...files] }),
   };
 };
+
+/**
+ * apps/web's needs-reattach markers: the draft's files that have no upload yet, by name, size and
+ * type, for each one the text still has a chip for.
+ */
+const draftFiles = (
+  model: Pick<ComposerModel, "reattach" | "pending">,
+  text: string,
+): Array<StoredDraftFile> => {
+  const linked = new Set<string>(
+    collectComposerContextReferences(text).map((ref) => ref.contextId),
+  );
+  return [
+    ...model.reattach,
+    ...model.pending.flatMap((entry) =>
+      entry.type === "file" && entry.annotation === null
+        ? [
+            {
+              id: entry.id,
+              name: entry.file.name,
+              mimeType: entry.file.type,
+              sizeBytes: entry.file.size,
+              replaces: [...entry.replaces],
+            },
+          ]
+        : [],
+    ),
+  ].filter((file) => file.replaces.some((id) => linked.has(id)));
+};
+
+/** The files a reloaded draft names but lost, while their chips are still in it. */
+const liveReattach = (model: Pick<ComposerModel, "reattach" | "draft">) =>
+  draftFiles({ reattach: model.reattach, pending: [] }, model.draft);
+
+/** A staged file's own chip: a fresh pick shows one from the start, as apps/web's. */
+const pendingChipId = (entry: Pick<PendingAttachment, "type" | "id">) =>
+  toKindScopedComposerContextId(entry.type, entry.id);
 
 // A queued message loaded for editing is not the thread's draft, so nothing saves over it.
 const persistKeyOf = ($: ComposerStep) =>
@@ -2614,7 +2719,12 @@ const pendingDraftSave = ($: ComposerStep) => {
     ? null
     : PersistDraft.make({
         key,
-        draft: storedDraft($.model.draft, $.model.attachments, $.model.previews),
+        draft: storedDraft(
+          $.model.draft,
+          $.model.attachments,
+          $.model.previews,
+          draftFiles($.model, $.model.draft),
+        ),
       });
 };
 
@@ -2632,7 +2742,10 @@ const persistAttachments = (
   const key = persistKeyOf($);
   return key === null
     ? null
-    : PersistDraft.make({ key, draft: storedDraft(text, attachments, previews) });
+    : PersistDraft.make({
+        key,
+        draft: storedDraft(text, attachments, previews, draftFiles($.model, text)),
+      });
 };
 
 /** A thread's context reference as the prompt carries it, the way a picked `@` mention writes it. */
@@ -2649,6 +2762,9 @@ const withMention = (mention: ThreadMention) => (list: ReadonlyArray<ThreadMenti
 const openUsage = Router.push(AppRoute, AppRoute.Usage()).pipe(Command.asNoop);
 
 let pendingSeq = 0;
+// A saved draft keeps a staged file's chip, so its id must not repeat after a reload.
+const pendingTag = Math.random().toString(36).slice(2, 8);
+let droppedThreadSeq = 0;
 
 interface IntakeOptions {
   /** A long paste attached as a file, which a toast names when it lands. */
@@ -2657,6 +2773,8 @@ interface IntakeOptions {
   readonly annotation?: string;
   /** The prompt the files join, when the same update rewrites it first. */
   readonly draft?: string;
+  /** Where their chips go in `draft`. */
+  readonly cursor?: number;
   /** For each file, the references already in the draft it takes over when it lands. */
   readonly replaces?: ReadonlyArray<ReadonlyArray<string>>;
 }
@@ -2678,18 +2796,34 @@ const intake = (
   // apps/web: an image only gets an inline chip when the prompt already says something.
   const imageChips =
     replaceComposerContextReferences(options.draft ?? $.model.draft, () => "").trim().length > 0;
-  let reserved = $.model.attachments.length + $.model.pending.length;
+  const base = options.draft ?? $.model.draft;
+  // apps/web: a picked file that matches a lost one takes its place, and its chip, in no new slot.
+  const markers =
+    options.replaces === undefined ? liveReattach({ reattach: $.model.reattach, draft: base }) : [];
+  const claimed = new Set<string>();
+  let reserved = $.model.attachments.length + $.model.pending.length + markers.length;
   let error: string | null = null;
   const accepted: Array<PendingAttachment> = [];
   for (const [index, source] of files.entries()) {
-    const replaces = options.replaces?.[index] ?? [];
-    if (reserved >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
+    const kind = classifyComposerAttachmentFile(source);
+    const marker =
+      kind === "file"
+        ? markers.find(
+            (candidate) =>
+              !claimed.has(candidate.id) &&
+              candidate.name === source.name &&
+              candidate.sizeBytes === source.size &&
+              (candidate.mimeType === source.type ||
+                candidate.mimeType === composerFileAttachmentMimeType(source)),
+          )
+        : undefined;
+    const replaces = marker?.replaces ?? options.replaces?.[index] ?? [];
+    if (marker === undefined && reserved >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
       error = m(
         msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} files per message.`,
       );
       continue;
     }
-    const kind = classifyComposerAttachmentFile(source);
     if (kind === "unsupported-image") {
       error = m(
         msg`'${{ name: source.name }}' is not a supported image type. Attach GIF, HEIC, HEIF, JPEG, PNG, or WebP images.`,
@@ -2719,33 +2853,70 @@ const intake = (
       }
     }
     pendingSeq += 1;
+    const id = `pending-${pendingTag}-${pendingSeq}`;
+    const type = kind === "image" ? "image" : "file";
+    const ownChip =
+      options.annotation === undefined && replaces.length === 0 && (kind !== "image" || imageChips);
     accepted.push({
-      id: `pending-${pendingSeq}`,
+      id,
       file,
-      type: kind === "image" ? "image" : "file",
+      type,
       status: "uploading",
       error: null,
       uploaded: null,
       previewUrl: null,
       dedupKey: null,
-      inlineChip:
-        options.annotation === undefined &&
-        replaces.length === 0 &&
-        (kind !== "image" || imageChips),
+      // Its chip is in the text from the start, so landing takes that chip over.
+      inlineChip: false,
       pastedText: options.pastedText === true,
       annotation: options.annotation ?? null,
-      replaces: [...replaces],
+      replaces: ownChip ? [pendingChipId({ type, id })] : [...replaces],
     });
-    reserved += 1;
+    if (marker === undefined) reserved += 1;
+    else claimed.add(marker.id);
   }
+  const chips = accepted.filter((entry) => entry.replaces[0] === pendingChipId(entry));
+  const inserted =
+    chips.length === 0
+      ? null
+      : insertAttachmentReferences(
+          base,
+          Math.min(options.cursor ?? $.model.cursor ?? base.length, base.length),
+          chips.map((entry) => ({
+            type: entry.type,
+            id: ChatAttachmentId.make(entry.id),
+            name: entry.file.name,
+            mimeType: entry.file.type,
+            sizeBytes: entry.file.size,
+          })),
+        );
+  const pending = [...$.model.pending, ...accepted];
+  const reattach = $.model.reattach.filter((marker) => !claimed.has(marker.id));
+  const key = persistKeyOf($);
   return {
     fields: {
       uploading: $.model.uploading + accepted.length,
-      pending: [...$.model.pending, ...accepted],
+      pending,
       uploadError: error,
       dragActive: false,
+      ...(claimed.size === 0 ? {} : { reattach }),
+      ...(inserted === null ? {} : { draft: inserted.text, cursor: inserted.cursor }),
     },
     uploads: [
+      // The chips are in the draft before the bytes land, so a reload names what it lost.
+      ...(inserted === null || key === null
+        ? []
+        : [
+            PersistDraft.make({
+              key,
+              draft: storedDraft(
+                inserted.text,
+                $.model.attachments,
+                $.model.previews,
+                draftFiles({ reattach, pending }, inserted.text),
+              ),
+            }),
+          ]),
       ...accepted.map((entry) => UploadFile.make({ file: entry.file, pendingId: entry.id })),
       // apps/web's video tiles show a first frame from the start.
       ...accepted.flatMap((entry) =>
@@ -2811,6 +2982,8 @@ const landAttachments = (
   $: ComposerStep,
   landed: ReadonlyArray<LandedAttachment>,
   fields: Partial<Pick<ComposerModel, "pending" | "uploading">>,
+  /** Chips of staged files that left without landing. */
+  drop: ReadonlySet<string> = new Set(),
 ) => {
   const attachments = [...$.model.attachments, ...landed.map((entry) => entry.attachment)];
   const previews = { ...$.model.previews };
@@ -2822,19 +2995,20 @@ const landAttachments = (
     if (dedupKey) imageKeys[attachment.id] = dedupKey;
   }
   const next = { ...fields, attachments, previews, screenshots, imageKeys };
-  if (landed.length === 0) return $.evolve(fields);
-  // A restored file takes over the chips its sent copy had in the text.
+  if (landed.length === 0 && drop.size === 0) return $.evolve(fields);
+  // A staged file takes over its chips in the text: its own, or a rewound message's.
   const takeovers = new Map(
     landed.flatMap(({ attachment, replaces }) =>
       (replaces ?? []).map((contextId) => [contextId, attachmentReference(attachment)] as const),
     ),
   );
   const draft =
-    takeovers.size === 0
+    takeovers.size === 0 && drop.size === 0
       ? $.model.draft
-      : replaceComposerContextReferences(
-          $.model.draft,
-          (occurrence) => takeovers.get(occurrence.contextId) ?? occurrence.source,
+      : replaceComposerContextReferences($.model.draft, (occurrence) =>
+          drop.has(occurrence.contextId)
+            ? ""
+            : (takeovers.get(occurrence.contextId) ?? occurrence.source),
         );
   const referenced = landed.filter((entry) => entry.inlineChip).map((entry) => entry.attachment);
   if (referenced.length === 0) {
@@ -2872,7 +3046,11 @@ const attachLongPaste = (
   ]);
   const file = new File([text], name, { type: "text/plain;charset=utf-8" });
   const cleared = replaceRange($.model.draft, selection.start, selection.end, "");
-  const { fields, uploads } = intake($, m, [file], { pastedText: true, draft: cleared.text });
+  const { fields, uploads } = intake($, m, [file], {
+    pastedText: true,
+    draft: cleared.text,
+    cursor: cleared.cursor,
+  });
   const step =
     selection.start === selection.end
       ? $.evolve({ cursor: selection.start })
@@ -2960,15 +3138,20 @@ const flushPending = (
   m: Messages,
   pending: ReadonlyArray<PendingAttachment>,
   uploading: number,
+  dropped: ReadonlyArray<string> = [],
 ) => {
   const landing: Array<LandedAttachment & { readonly pastedText: boolean }> = [];
   const gone = new Set<string>();
+  const drop = new Set(dropped);
   const keys = new Set(Object.values($.model.imageKeys));
   for (const entry of pending) {
     if (entry.status === "failed") continue;
     if (entry.uploaded === null) break;
     gone.add(entry.id);
-    if (entry.dedupKey !== null && keys.has(entry.dedupKey)) continue;
+    if (entry.dedupKey !== null && keys.has(entry.dedupKey)) {
+      drop.add(pendingChipId(entry));
+      continue;
+    }
     if (entry.dedupKey !== null) keys.add(entry.dedupKey);
     landing.push({
       attachment: entry.uploaded,
@@ -2980,10 +3163,12 @@ const flushPending = (
       replaces: entry.replaces,
     });
   }
-  const step = landAttachments($, landing, {
-    pending: pending.filter((entry) => !gone.has(entry.id)),
-    uploading,
-  });
+  const step = landAttachments(
+    $,
+    landing,
+    { pending: pending.filter((entry) => !gone.has(entry.id)), uploading },
+    drop,
+  );
   const pasted = landing.find((entry) => entry.pastedText);
   if (pasted === undefined) return step;
   return step.send(
@@ -3249,7 +3434,11 @@ const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
     return annotation === undefined || linked.has(annotation);
   });
   if ((text.length === 0 && attachments.length === 0) || $.props.isSending) return $.model;
-  if ($.model.uploading > 0 || sendBlockReason($.model, $.props) !== null) return $.model;
+  if (
+    $.model.uploading > 0 ||
+    sendBlockReason($.model, $.props, liveReattach($.model).length) !== null
+  )
+    return $.model;
   // apps/web: sending retries failed uploads first, once.
   const failed = $.model.pending.filter((entry) => entry.status === "failed");
   if (failed.length > 0 && !$.model.sendAfterUpload) {
@@ -3464,9 +3653,19 @@ const stashDraft = ($: ComposerStep) => {
   if (text.trim().length === 0 && $.model.attachments.length === 0) {
     return $.model.stash.length > 0 ? $.evolve({ panel: "stash" }) : $.model;
   }
-  const draft = storedDraft(text, $.model.attachments, $.model.previews);
+  // A file still uploading goes into the stash as apps/web's marker, to attach again on restore.
+  const files = draftFiles($.model, text);
+  const stashed = new Set(files.map((file) => file.id));
+  const draft = storedDraft(text, $.model.attachments, $.model.previews, files);
   return writeDraft($, "", 0, { stored: { attachments: [], previews: {} } })
-    .evolve({ attachments: [], previews: {}, screenshots: {}, imageKeys: {} })
+    .evolve({
+      attachments: [],
+      previews: {},
+      screenshots: {},
+      imageKeys: {},
+      reattach: [],
+      pending: (list) => list.filter((entry) => !stashed.has(entry.id)),
+    })
     .run(SaveStash.make({ draft }));
 };
 
@@ -3626,6 +3825,7 @@ export const ComposerNoDeps = ComposerDef.make({
       previews: saved?.previews ?? {},
       uploading: 0,
       pending: [],
+      reattach: saved?.files ?? [],
       screenshots: {},
       imageKeys: {},
       pastedNames: [],
@@ -3779,6 +3979,7 @@ export const ComposerNoDeps = ComposerDef.make({
               draft: draft.text,
               attachments: draft.attachments,
               previews: draft.previews ?? {},
+              reattach: draft.files ?? [],
               cursor: draft.text.length,
             }
           : {}),
@@ -3970,6 +4171,11 @@ export const ComposerNoDeps = ComposerDef.make({
                   : [{ ...entry, status: "failed" as const, error: message }],
             ),
             Math.max(0, $.model.uploading - 1),
+            refused === true && pendingId !== undefined
+              ? $.model.pending.flatMap((entry) =>
+                  entry.id === pendingId ? [pendingChipId(entry)] : [],
+                )
+              : [],
           ),
         ($) =>
           pendingId === undefined || refused === true
@@ -4093,6 +4299,21 @@ export const ComposerNoDeps = ComposerDef.make({
     },
     PressedAttachmentFile: ($, { id }) => openAttachment($, id),
     PressedAttachmentChip: ($, { contextId }) => {
+      // A rewound message's file, still uploading or failed, opens from its staged copy.
+      const staged = $.model.pending.find((entry) => entry.replaces.includes(contextId));
+      if (staged !== undefined) {
+        if (staged.type !== "image") return openAttachment($, staged.id);
+        return staged.previewUrl === null
+          ? $.run(MakeLocalPreview.make({ id: staged.id, file: staged.file, open: true }))
+          : $.run(
+              ShowComposerLightbox.make({
+                items: [
+                  { src: staged.previewUrl, name: staged.file.name, kind: "image", remote: false },
+                ],
+                index: 0,
+              }),
+            );
+      }
       const attachment = [...$.model.attachments, ...($.model.replacing?.existing ?? [])].find(
         (candidate) => attachmentContextId(candidate) === contextId,
       );
@@ -4114,10 +4335,17 @@ export const ComposerNoDeps = ComposerDef.make({
       const name = entry?.file.name ?? $.model.attachments.find((a) => a.id === id)?.name ?? "";
       const mimeType =
         entry?.file.type ?? $.model.attachments.find((a) => a.id === id)?.mimeType ?? "";
-      return videoMimeType({ name, mimeType }) !== null
+      // A staged image's chip expands it, as apps/web's; a video plays; other files preview.
+      const kind =
+        entry?.type === "image"
+          ? "image"
+          : videoMimeType({ name, mimeType }) !== null
+            ? "video"
+            : null;
+      return kind !== null
         ? step.run(
             ShowComposerLightbox.make({
-              items: [{ src: url, name, kind: "video", remote: false }],
+              items: [{ src: url, name, kind, remote: false }],
               index: 0,
             }),
           )
@@ -4151,7 +4379,7 @@ export const ComposerNoDeps = ComposerDef.make({
       $.evolve({ dragActive: false }).run(
         ResolveDroppedThreads.make({ environmentId: $.props.environmentId, threads: [...threads] }),
       ),
-    ResolvedDroppedThreads: ($, { mentions, files, failure }) => {
+    ResolvedDroppedThreads: ($, { mentions, imports }) => {
       const m = messagesFor($.reads.i18n.locale);
       const current = $.model.draft;
       const added = mentions
@@ -4163,32 +4391,49 @@ export const ComposerNoDeps = ComposerDef.make({
           : current.trim().length === 0
             ? added
             : `${current.replace(/\s+$/, "")} ${added}`;
-      const { fields, uploads } = intake($, m, files);
+      const toastIds = imports.map(() => `composer-thread-import-${(droppedThreadSeq += 1)}`);
       const step = (next === current ? $ : writeDraft($, next, next.length))
         .evolve({
-          ...fields,
           threadMentions: (list) =>
             mentions.reduce((acc, mention) => withMention(mention)(acc), list),
         })
-        .run(...uploads);
-      return failure === null
-        ? step
-        : step.send(
-            Toast.Owner,
-            Toast.add({
-              id: "composer-thread-drop",
-              variant: "error",
-              title: m(msg("Unable to read the dropped thread")),
-              description:
-                failure === "too-large"
-                  ? m(msg("This thread exceeds the attachment size limit. Try a shorter thread."))
-                  : m(
-                      msg(
-                        "Check that its environment is connected and up to date, then try again.",
+        .run(
+          ...imports.map((thread, index) =>
+            ImportDroppedThread.make({ thread, toastId: toastIds[index]! }),
+          ),
+        );
+      const [first, ...rest] = toastIds;
+      if (first === undefined) return step;
+      const loading = (id: string) =>
+        Toast.add({ id, variant: "loading", title: m(msg("Loading thread context…")) });
+      let shown = step.send(Toast.Owner, loading(first));
+      for (const id of rest) shown = shown.send(Toast.Owner, loading(id));
+      return shown;
+    },
+    ImportedDroppedThread: ($, { toastId, file, failure }) => {
+      const m = messagesFor($.reads.i18n.locale);
+      const { fields, uploads } = intake($, m, file === null ? [] : [file]);
+      const step = $.evolve(fields).run(...uploads);
+      const reported =
+        failure === null
+          ? step
+          : step.send(
+              Toast.Owner,
+              Toast.add({
+                id: "composer-thread-drop",
+                variant: "error",
+                title: m(msg("Unable to read the dropped thread")),
+                description:
+                  failure === "too-large"
+                    ? m(msg("This thread exceeds the attachment size limit. Try a shorter thread."))
+                    : m(
+                        msg(
+                          "Check that its environment is connected and up to date, then try again.",
+                        ),
                       ),
-                    ),
-            }),
-          );
+              }),
+            );
+      return reported.send(Toast.Owner, Toast.close(toastId));
     },
     EnteredDropZone: ($) => $.evolve({ dragActive: true }),
     LeftDropZone: ($) => $.evolve({ dragActive: false }),
@@ -4307,18 +4552,25 @@ export const ComposerNoDeps = ComposerDef.make({
       if ($.model.draft.trim().length > 0 || $.model.attachments.length > 0) {
         commands.push(
           SaveStash.make({
-            draft: storedDraft($.model.draft, $.model.attachments, $.model.previews),
+            draft: storedDraft(
+              $.model.draft,
+              $.model.attachments,
+              $.model.previews,
+              draftFiles($.model, $.model.draft),
+            ),
           }),
         );
       }
       const previews = entry.previews ?? {};
+      const files = entry.files ?? [];
       return writeDraft($, entry.text, entry.text.length, {
         placeCaret: true,
-        stored: { attachments: entry.attachments, previews },
+        stored: { attachments: entry.attachments, previews, files },
       })
         .evolve({
           attachments: entry.attachments,
           previews,
+          reattach: files,
           screenshots: {},
           imageKeys: {},
           panel: "none",
@@ -5304,7 +5556,14 @@ export const ComposerNoDeps = ComposerDef.make({
                   (model.voice === "recording" || model.voice === "transcribing") &&
                   LiveTranscript(h, model.voicePreview, m).key("live-transcript"),
                 // One tooltip group for the footer's controls, as apps/web's shared tooltip.
-                h.lazy(ComposerFooter, props, m, hasContent, ...footerInputs(model)),
+                h.lazy(
+                  ComposerFooter,
+                  props,
+                  m,
+                  hasContent,
+                  liveReattach(model).length,
+                  ...footerInputs(model),
+                ),
               ),
             AttachmentPreviewDialog(h, model, props, m),
             model.voiceSetup !== null &&
@@ -5368,6 +5627,7 @@ export const Composer = ComposerNoDeps.pipe(
       PickComposerFolder.layer,
       PlayUploadedVideo.layer,
       ResolveDroppedThreads.layer,
+      ImportDroppedThread.layer,
       LiveClientSettings.layer,
       LiveComposerCatalog.layer,
       LiveComposerNotices.layer,

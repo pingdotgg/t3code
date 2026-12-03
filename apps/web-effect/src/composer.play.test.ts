@@ -3,6 +3,7 @@ import {
   ChatAttachmentId,
   EnvironmentId,
   MessageId,
+  OrchestrationV2ThreadShell,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   ProjectId,
   ProviderInstanceId,
@@ -13,6 +14,7 @@ import { Html } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay, TestFiles } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -26,8 +28,10 @@ import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
+  threadContextRecord,
 } from "@t3tools/shared/composerContextReferences";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { EMPTY_SHELL_STATE, EnvironmentShells } from "@t3tools/client-runtime/state/shell";
 import { Composer, ComposerProps } from "./components/Composer.ts";
 import { ComposerAsk } from "./components/composer/composerState.ts";
 import {
@@ -52,6 +56,7 @@ import { I18n } from "./i18n/I18n.ts";
 import { ImageLightbox } from "./ui/ImageLightbox.ts";
 import * as ComposerApiFixtures from "./services/ComposerApi.test-fixtures.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
+import * as LinkedEnvironmentsFixtures from "./services/LinkedEnvironments.test-fixtures.ts";
 
 // The composer toasts through the Toast owner App puts above it.
 const HostedComposer = Html.component({
@@ -349,8 +354,9 @@ it.effect("a file dropped on the composer attaches, not as a folder", () =>
   }).pipe(Effect.provide(LayersFixtures.makeTest({ url: "/threads/thread-1" }))),
 );
 
-it.effect("a failed upload keeps its tile, and Retry uploads it again", () => {
+it.effect("a failed upload stays as its chip, and Send uploads it again", () => {
   let attempts = 0;
+  const sent: Array<SendPromptInput> = [];
   // The first upload fails, as a dropped connection would; the retry goes through.
   const flakyUploads = Layer.effect(
     T3Server.T3Server,
@@ -370,13 +376,25 @@ it.effect("a failed upload keeps its tile, and Retry uploads it again", () => {
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     const file = new File(["hello"], "notes.txt", { type: "text/plain" });
     yield* play.drop(Locator.attr("data-chat-composer-surface", "true"), { files: [file] });
-    yield* play.click(HtmlLocator.role("button", { name: "Retry upload for notes.txt" }));
+    // apps/web: a file shown inline has no tile; its chip reads "upload failed".
     yield* play
       .expect(HtmlLocator.role("button", { name: "Retry upload for notes.txt" }))
       .toBeAbsent();
     yield* play.expect(Locator.text("[notes.txt](t3-context:")).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
     assert.strictEqual(attempts, 2);
-  }).pipe(Effect.provide(LayersFixtures.makeTestWith({ url: "/threads/thread-1" }, flakyUploads)));
+    assert.strictEqual(sent[0]?.attachments.length, 1);
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        { url: "/threads/thread-1" },
+        Layer.mergeAll(
+          flakyUploads,
+          ComposerApiFixtures.makeMemory({ onSend: (input) => sent.push(input) }),
+        ),
+      ),
+    ),
+  );
 });
 
 it.effect("files the provider can't take are refused before they are read", () =>
@@ -815,6 +833,82 @@ it.effect("a staged file opens its preview with Remove, and a video gets a play 
     yield* play.expect(HtmlLocator.role("button", { name: "Play clip.mp4" })).toExist();
   }).pipe(Effect.provide(LayersFixtures.makeTest({ url: "/threads/thread-1" }))),
 );
+
+const decodeThreadShell = Schema.decodeSync(OrchestrationV2ThreadShell);
+
+it.effect("a thread from a linked machine dropped on the composer becomes a mention", () => {
+  const linkedMachine = EnvironmentId.make("linked-machine");
+  const thread = decodeThreadShell({
+    id: "thread-9",
+    projectId: "proj-9",
+    title: "Linked work",
+    providerInstanceId: "codex",
+    modelSelection: { instanceId: "codex", model: "gpt-5" },
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    activeProviderThreadId: null,
+    lineage: { rootThreadId: "thread-9", parentThreadId: null, relationshipToParent: null },
+    forkedFrom: null,
+    createdBy: "user",
+    creationSource: "web",
+    latestRunId: null,
+    activeRunId: null,
+    status: "idle",
+    pendingRuntimeRequest: null,
+    latestVisibleMessage: null,
+    latestUserMessageAt: null,
+    hasActionableProposedPlan: false,
+    itemCount: 0,
+    visibleItemCount: 0,
+    createdAt: DateTime.makeUnsafe("2026-11-01T12:00:00.000Z"),
+    updatedAt: DateTime.makeUnsafe("2026-11-01T12:00:00.000Z"),
+    archivedAt: null,
+    settledOverride: null,
+    settledAt: null,
+    lastVisitedAt: null,
+    deletedAt: null,
+  });
+  const shells = Layer.succeed(
+    EnvironmentShells.EnvironmentShells,
+    EnvironmentShells.EnvironmentShells.of({
+      changes: () =>
+        Stream.succeed({
+          ...EMPTY_SHELL_STATE,
+          snapshot: Option.some({
+            schemaVersion: 1,
+            snapshotSequence: 0,
+            projects: [],
+            threads: [thread],
+            archivedThreads: [],
+          }),
+        }),
+    }),
+  );
+  const linked = LinkedEnvironmentsFixtures.makeMemory(
+    new Map([[memoryEnvironmentId, new Map([[linkedMachine, "Laptop"]])]]),
+  );
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.drop(Locator.attr("data-chat-composer-surface", "true"), {
+      data: {
+        [THREAD_DRAG_TYPE]: threadKey({ environmentId: linkedMachine, threadId: thread.id }),
+      },
+    });
+    yield* expectDraft(
+      play,
+      `${formatComposerContextReference(
+        threadContextRecord({ environmentId: linkedMachine, threadId: thread.id }, "Linked work"),
+      )} `,
+    );
+    yield* play.expect(Locator.text("Loading thread context…")).toBeAbsent();
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith({ url: "/threads/thread-1" }, Layer.merge(shells, linked)),
+    ),
+  );
+});
 
 it.effect(
   "a thread from another machine dropped on the composer reports when it can't be read",

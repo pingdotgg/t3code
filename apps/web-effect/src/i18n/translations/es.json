@@ -15430,5 +15430,14 @@
   "c881c77ced4aa81e": ["Contexto: ", ["usedTokens"], " tokens usados"],
   "e284d76bb8a2f715": [["used"], " de ", ["max"], " tokens"],
   "0114626b2f60c7b9": ["Se compacta automáticamente hacia los ", ["tokens"], " tokens."],
-  "65ffeb57c792abf4": "Linaje y chats laterales"
+  "65ffeb57c792abf4": "Linaje y chats laterales",
+  "9ffc2b5860b3aaa4": "falló la subida",
+  "e09777ac514010b6": "Cargando el contexto del hilo…",
+  "ed9c6eb7c5321dcf": "Vuelve a adjuntar el archivo interrumpido o quítalo",
+  "9c1fd8d1616cfe23": "Vuelve a adjuntar los archivos interrumpidos o quítalos",
+  "5b472f57107b9a40": "vuelve a adjuntarlo",
+  "9026f76bd6864dd6": [
+    ["name"],
+    " no se guardó con este borrador. Vuelve a adjuntarlo para enviarlo."
+  ]
 }

@@ -35,6 +35,7 @@ import {
   RuntimeModeValue,
   StashEntry,
   StoredDraft,
+  StoredDraftFile,
   ThreadMention,
 } from "../../domain/composer/composerSchemas.ts";
 
@@ -228,6 +229,8 @@ export const ComposerModel = Schema.Struct({
   previews: Schema.Record(Schema.String, Schema.String),
   uploading: Schema.Number,
   pending: Schema.Array(PendingAttachment),
+  /** Files a reloaded draft names but no longer has, as apps/web's needs-reattach markers. */
+  reattach: Schema.Array(StoredDraftFile),
   /** Attachments that are an annotation's screenshot, by id: no tile and no reference. */
   screenshots: Schema.Record(Schema.String, Schema.String),
   /** Byte keys of the draft's images, by attachment id, so a repeat is dropped. */
@@ -503,10 +506,15 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   FailedFolderPicker: {},
   /** Threads dragged in from the sidebar. */
   DroppedThreads: { threads: Schema.Array(ScopedThreadRef) },
-  /** Dropped threads resolved: same-machine ones as mentions, others as transcript files. */
+  /** Dropped threads resolved: this and linked machines' as mentions, others' still to import. */
   ResolvedDroppedThreads: {
     mentions: Schema.Array(ThreadMention),
-    files: Schema.Array(Schema.instanceOf(File)),
+    imports: Schema.Array(ScopedThreadRef),
+  },
+  /** A dropped thread from another machine, read as its transcript file, or why it wasn't. */
+  ImportedDroppedThread: {
+    toastId: Schema.String,
+    file: Schema.NullOr(Schema.instanceOf(File)),
     failure: Schema.NullOr(Schema.Literals(["unreadable", "too-large"])),
   },
   /** The desktop app began a window capture, which can fly into the attachment row. */

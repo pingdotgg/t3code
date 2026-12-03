@@ -147,10 +147,25 @@ export const DEFAULT_COMPOSER_SETTINGS: ComposerSettings = {
 /** Small image thumbnails by attachment id, kept so a restored draft shows its pictures. */
 const AttachmentPreviews = Schema.optional(Schema.Record(Schema.String, Schema.String));
 
+/**
+ * apps/web's metadata-only file marker: a file still uploading when the draft was saved. Its
+ * bytes don't outlive the page, so it reloads as a chip to attach again.
+ */
+export const StoredDraftFile = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  mimeType: Schema.String,
+  sizeBytes: Schema.Number,
+  /** The chips in the draft's text that stand for it. */
+  replaces: Schema.Array(Schema.String),
+});
+export type StoredDraftFile = typeof StoredDraftFile.Type;
+
 export const StoredDraft = Schema.Struct({
   text: Schema.String,
   attachments: Schema.Array(UploadedAttachment),
   previews: AttachmentPreviews,
+  files: Schema.optional(Schema.Array(StoredDraftFile)),
 });
 export type StoredDraft = typeof StoredDraft.Type;
 
@@ -160,6 +175,7 @@ export const StashEntry = Schema.Struct({
   text: Schema.String,
   attachments: Schema.Array(UploadedAttachment),
   previews: AttachmentPreviews,
+  files: Schema.optional(Schema.Array(StoredDraftFile)),
 });
 export type StashEntry = typeof StashEntry.Type;
 
@@ -178,6 +194,8 @@ export type ModelFavorite = typeof ModelFavorite.Type;
 export const ThreadMention = Schema.Struct({
   threadId: ThreadId,
   title: Schema.String,
+  /** A linked machine the thread lives on; absent for the composer's own. */
+  environmentId: Schema.optional(EnvironmentId),
   /** This thread's own side chat, which the `@` list names as one. */
   sideChat: Schema.optional(Schema.Boolean),
 });

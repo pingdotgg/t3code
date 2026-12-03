@@ -15506,5 +15506,14 @@
   "c881c77ced4aa81e": ["Kontext: ", ["usedTokens"], " Tokens genutzt"],
   "e284d76bb8a2f715": [["used"], " von ", ["max"], " Tokens"],
   "0114626b2f60c7b9": ["Wird bei etwa ", ["tokens"], " Tokens automatisch komprimiert."],
-  "65ffeb57c792abf4": "Herkunft und Nebenchats"
+  "65ffeb57c792abf4": "Herkunft und Nebenchats",
+  "9ffc2b5860b3aaa4": "Upload fehlgeschlagen",
+  "e09777ac514010b6": "Thread-Kontext wird geladen…",
+  "ed9c6eb7c5321dcf": "Hänge die unterbrochene Datei erneut an oder entferne sie",
+  "9c1fd8d1616cfe23": "Hänge die unterbrochenen Dateien erneut an oder entferne sie",
+  "5b472f57107b9a40": "erneut anhängen",
+  "9026f76bd6864dd6": [
+    ["name"],
+    " wurde nicht mit diesem Entwurf gespeichert. Hänge die Datei erneut an, um sie zu senden."
+  ]
 }

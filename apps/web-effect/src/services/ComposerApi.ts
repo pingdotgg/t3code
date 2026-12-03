@@ -68,6 +68,7 @@ import { HttpClientRequest, HttpClientResponse } from "effect/http";
 import {
   StashEntry,
   StoredDraft,
+  type StoredDraftFile,
   ComposerCatalog,
   type CitedContextRecord,
   type ComposerEnvironmentNotices,
@@ -205,6 +206,7 @@ export class ComposerApi extends Context.Service<
       readonly text: string;
       readonly attachments: ReadonlyArray<UploadedAttachment>;
       readonly previews?: Readonly<Record<string, string>> | undefined;
+      readonly files?: ReadonlyArray<StoredDraftFile> | undefined;
     }) => Effect.Effect<ReadonlyArray<StashEntry>>;
     readonly removeStash: (id: string) => Effect.Effect<ReadonlyArray<StashEntry>>;
     /** `message.dispatch` with options, queue or steer delivery, and fresh sessions. */
@@ -601,7 +603,10 @@ export function messageContext(
   const records = [
     ...mentions
       .map((mention) =>
-        threadContextRecord({ environmentId, threadId: mention.threadId }, mention.title),
+        threadContextRecord(
+          { environmentId: mention.environmentId ?? environmentId, threadId: mention.threadId },
+          mention.title,
+        ),
       )
       .filter((record) => linked.has(record.contextId)),
     ...attachmentContextRecords(
@@ -683,6 +688,7 @@ export const makeStashEntry = Effect.fn("ComposerApi.makeStashEntry")(function* 
   readonly text: string;
   readonly attachments: ReadonlyArray<UploadedAttachment>;
   readonly previews?: Readonly<Record<string, string>> | undefined;
+  readonly files?: ReadonlyArray<StoredDraftFile> | undefined;
 }) {
   const id = yield* nextId("stash");
   const createdAt = DateTime.formatIso(yield* DateTime.now);
@@ -692,6 +698,7 @@ export const makeStashEntry = Effect.fn("ComposerApi.makeStashEntry")(function* 
     text: input.text,
     attachments: [...input.attachments],
     ...(input.previews === undefined ? {} : { previews: { ...input.previews } }),
+    ...(input.files === undefined ? {} : { files: [...input.files] }),
   };
 });
 

@@ -4,11 +4,20 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
-import { ComposerEvents, ComposerMessage, ComposerNoDeps } from "./Composer.ts";
+import {
+  ComposerEvents,
+  ComposerMessage,
+  ComposerNoDeps,
+  promptEditorRecords,
+} from "./Composer.ts";
 import { DismissedProviderStatuses } from "./composer/composerState.ts";
 import { DraftReviewComments } from "./composer/reviewComments.ts";
-import type { ProviderStatusNotice } from "../domain/composer/composerSchemas.ts";
-import { attachmentContextRecords, attachmentReference } from "../domain/composer/composerLogic.ts";
+import type { ProviderStatusNotice, StoredDraft } from "../domain/composer/composerSchemas.ts";
+import {
+  attachmentContextId,
+  attachmentContextRecords,
+  attachmentReference,
+} from "../domain/composer/composerLogic.ts";
 
 const props = {
   threadId: ThreadId.make("thread-1"),
@@ -67,6 +76,85 @@ it.effect("a parent's ask edits the draft once and is acknowledged by its seq", 
     assert.strictEqual(s.current.model.draft, "Review this");
     // The parent clears its ask on this, so a remounted composer has nothing to insert again.
     s.emitted(ComposerEvents.HandledRequest({ seq: 3 }));
+  }),
+);
+
+it.effect("a rewound file's chip shows its upload, not an unavailable context", () =>
+  Effect.gen(function* () {
+    const s = Story.start(ComposerNoDeps, props).shared(DraftReviewComments, []);
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.keepPending("settings").keepPending("catalog").keepPending("notices");
+    const sent = {
+      type: "file" as const,
+      id: ChatAttachmentId.make("att-sent"),
+      name: "notes.txt",
+      mimeType: "text/plain",
+      sizeBytes: 5,
+    };
+    const contextId = attachmentContextId(sent);
+    s.send(
+      ComposerMessage.ReceivedInsert({
+        seq: 1,
+        text: `Read ${attachmentReference(sent)}`,
+        restore: [
+          {
+            file: new File(["hello"], "notes.txt", { type: "text/plain" }),
+            replaces: [contextId],
+          },
+        ],
+      }),
+    );
+    s.emitted(ComposerEvents.HandledRequest({ seq: 1 }));
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    const chip = () =>
+      promptEditorRecords(s.current.model, undefined).find(
+        (record) => record.contextId === contextId,
+      );
+    assert.deepInclude(chip(), { title: "notes.txt", upload: "uploading" });
+    s.send(
+      ComposerMessage.FailedUploadFile({
+        message: "Network down",
+        pendingId: s.current.model.pending[0]!.id,
+      }),
+    );
+    assert.deepInclude(chip(), { upload: "failed", uploadError: "Network down" });
+  }),
+);
+
+it.effect("a draft saved while a file was uploading reloads with that file to attach again", () =>
+  Effect.gen(function* () {
+    const s = Story.start(ComposerNoDeps, props).shared(DraftReviewComments, []);
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.keepPending("settings").keepPending("catalog").keepPending("notices");
+    s.send(
+      ComposerMessage.ChoseFiles({
+        files: [new File(["hello"], "notes.txt", { type: "text/plain" })],
+      }),
+    );
+    const saved = s.current.pending.find(
+      (pending) => pending.command.name === "t3/ComposerPersistDraft",
+    )?.command.args as { readonly draft: StoredDraft } | undefined;
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    assert.deepInclude(saved?.draft.files?.[0], { name: "notes.txt", sizeBytes: 5 });
+
+    // The page reloads before the upload lands: the draft has the chip but not the bytes.
+    const next = Story.start(ComposerNoDeps, props).shared(DraftReviewComments, []);
+    for (const pending of next.current.pending) next.keepPending(pending.command);
+    next.keepPending("settings").keepPending("catalog").keepPending("notices");
+    next.send(
+      ComposerMessage.CompletedLoadComposerState({
+        draft: saved!.draft,
+        stash: [],
+        voiceAvailable: false,
+      }),
+    );
+    const contextId = saved!.draft.files![0]!.replaces[0];
+    assert.deepInclude(
+      promptEditorRecords(next.current.model, undefined).find(
+        (record) => record.contextId === contextId,
+      ),
+      { title: "notes.txt", reattach: true },
+    );
   }),
 );
 

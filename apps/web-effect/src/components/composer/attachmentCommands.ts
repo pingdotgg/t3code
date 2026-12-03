@@ -24,6 +24,7 @@ import * as Stream from "effect/Stream";
 
 import { desktopBridge } from "../../lib/desktop.ts";
 import * as Environments from "../../services/Environments.ts";
+import * as LinkedEnvironments from "../../services/LinkedEnvironments.ts";
 import * as ThreadApi from "../../services/ThreadApi.ts";
 import { folderDropTarget } from "../desktop/drag/composerFolderDrop.ts";
 import { ComposerMessage } from "./composerState.ts";
@@ -164,8 +165,8 @@ export function threadContextAttachment(
 const isRequestInvalid = Schema.is(EnvironmentRequestInvalidError);
 
 /**
- * apps/web's thread drop on the composer: a thread on this machine is linked as a mention; any
- * other machine's comes in as its transcript, which the agent cannot read itself.
+ * apps/web's thread drop on the composer: a thread on this machine or a linked one is added as a
+ * mention, since the agent reads it itself; any other machine's is left to `ImportDroppedThread`.
  */
 export class ResolveDroppedThreads extends Command.Service<ResolveDroppedThreads>()(
   "t3/ComposerResolveDroppedThreads",
@@ -178,7 +179,7 @@ export class ResolveDroppedThreads extends Command.Service<ResolveDroppedThreads
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const shells = yield* Effect.serviceOption(EnvironmentShells.EnvironmentShells);
-      const registry = yield* Effect.serviceOption(EnvironmentRegistry.EnvironmentRegistry);
+      const linkedEnvironments = yield* Effect.serviceOption(LinkedEnvironments.LinkedEnvironments);
       const titleOf = (ref: ScopedThreadRef) =>
         Option.isNone(shells)
           ? Effect.succeed(null)
@@ -194,8 +195,47 @@ export class ResolveDroppedThreads extends Command.Service<ResolveDroppedThreads
                 ),
               ),
             );
-      const transcriptOf = (ref: ScopedThreadRef) =>
-        Option.isNone(registry)
+      return ({ environmentId, threads }) =>
+        Effect.gen(function* () {
+          const linked =
+            threads.some((ref) => ref.environmentId !== environmentId) &&
+            Option.isSome(linkedEnvironments)
+              ? yield* linkedEnvironments.value.names(environmentId)
+              : new Map<EnvironmentId, string>();
+          const mentions: Array<ThreadMention> = [];
+          const imports: Array<ScopedThreadRef> = [];
+          for (const ref of threads) {
+            if (ref.environmentId !== environmentId && !linked.has(ref.environmentId)) {
+              imports.push(ref);
+              continue;
+            }
+            const title = yield* titleOf(ref);
+            if (title === null) continue;
+            mentions.push({
+              threadId: ref.threadId,
+              title,
+              ...(ref.environmentId === environmentId ? {} : { environmentId: ref.environmentId }),
+            });
+          }
+          return ComposerMessage.ResolvedDroppedThreads({ mentions, imports });
+        });
+    }),
+  );
+}
+
+/** apps/web's importDroppedThread: another machine's thread, as its transcript file. */
+export class ImportDroppedThread extends Command.Service<ImportDroppedThread>()(
+  "t3/ComposerImportDroppedThread",
+  {
+    args: { thread: ScopedThreadRef, toastId: Schema.String },
+    success: ComposerMessage,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const registry = yield* Effect.serviceOption(EnvironmentRegistry.EnvironmentRegistry);
+      return ({ thread: ref, toastId }) =>
+        (Option.isNone(registry)
           ? Effect.fail("unreadable" as const)
           : registry.value
               .run(
@@ -214,34 +254,24 @@ export class ResolveDroppedThreads extends Command.Service<ResolveDroppedThreads
               )
               .pipe(
                 Effect.provide(FetchHttpClient.layer),
-                Effect.map((transcript) => threadContextAttachment(ref.environmentId, transcript)),
                 Effect.mapError((error) =>
                   isRequestInvalid(error) && error.reason === "thread_transcript_too_large"
                     ? ("too-large" as const)
                     : ("unreadable" as const),
                 ),
-              );
-      return ({ environmentId, threads }) =>
-        Effect.gen(function* () {
-          const mentions: Array<ThreadMention> = [];
-          const files: Array<File> = [];
-          let failure: "unreadable" | "too-large" | null = null;
-          for (const ref of threads) {
-            if (ref.environmentId === environmentId) {
-              const title = yield* titleOf(ref);
-              if (title !== null) mentions.push({ threadId: ref.threadId, title });
-              continue;
-            }
-            const file = yield* transcriptOf(ref).pipe(
-              Effect.catch((reason) => {
-                failure = reason;
-                return Effect.succeed(null);
+              )
+        ).pipe(
+          Effect.match({
+            onSuccess: (transcript) =>
+              ComposerMessage.ImportedDroppedThread({
+                toastId,
+                file: threadContextAttachment(ref.environmentId, transcript),
+                failure: null,
               }),
-            );
-            if (file !== null) files.push(file);
-          }
-          return ComposerMessage.ResolvedDroppedThreads({ mentions, files, failure });
-        });
+            onFailure: (failure) =>
+              ComposerMessage.ImportedDroppedThread({ toastId, file: null, failure }),
+          }),
+        );
     }),
   );
 }

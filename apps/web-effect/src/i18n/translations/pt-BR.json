@@ -15442,5 +15442,14 @@
   "c881c77ced4aa81e": ["Contexto: ", ["usedTokens"], " tokens usados"],
   "e284d76bb8a2f715": [["used"], " de ", ["max"], " tokens"],
   "0114626b2f60c7b9": ["Compacta automaticamente em cerca de ", ["tokens"], " tokens."],
-  "65ffeb57c792abf4": "Linhagem e conversas paralelas"
+  "65ffeb57c792abf4": "Linhagem e conversas paralelas",
+  "9ffc2b5860b3aaa4": "falha no upload",
+  "e09777ac514010b6": "Carregando o contexto da thread…",
+  "ed9c6eb7c5321dcf": "Anexe novamente o arquivo interrompido ou remova-o",
+  "9c1fd8d1616cfe23": "Anexe novamente os arquivos interrompidos ou remova-os",
+  "5b472f57107b9a40": "anexar novamente",
+  "9026f76bd6864dd6": [
+    ["name"],
+    " não foi salvo com este rascunho. Anexe-o novamente para enviá-lo."
+  ]
 }

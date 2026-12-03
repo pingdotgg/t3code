@@ -15103,5 +15103,11 @@
   "c881c77ced4aa81e": ["Context: ", ["usedTokens"], " tokens used"],
   "e284d76bb8a2f715": [["used"], " of ", ["max"], " tokens"],
   "0114626b2f60c7b9": ["Compacts automatically at about ", ["tokens"], " tokens."],
-  "65ffeb57c792abf4": "Lineage and side chats"
+  "65ffeb57c792abf4": "Lineage and side chats",
+  "9ffc2b5860b3aaa4": "upload failed",
+  "e09777ac514010b6": "Loading thread context…",
+  "ed9c6eb7c5321dcf": "Attach the interrupted file again or remove it",
+  "9c1fd8d1616cfe23": "Attach the interrupted files again or remove them",
+  "5b472f57107b9a40": "attach again",
+  "9026f76bd6864dd6": [["name"], " was not saved with this draft. Attach it again to send it."]
 }
