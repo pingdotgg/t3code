@@ -176,6 +176,7 @@ const rejectViewportHeight = (html: string) => {
       match;
     const inCdata = match.index < cdataEnd;
     if (cdata !== undefined) {
+      if (inCdata) continue;
       if (cdata === "CDATA" && foreign.length > 0) {
         const endIndex = html.indexOf("]]>", pattern.lastIndex);
         cdataEnd = endIndex === -1 ? html.length : endIndex;
