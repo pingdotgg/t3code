@@ -6789,11 +6789,16 @@
   ],
   "380ac33a4ff9f22e": "Loading environments",
   "5db99c0d6e154509": "Connections on this device are managed in Settings.",
-  "b5875c7ea9458719": [
+  "02e7e6ce51dd40e1": [
     [
       "count",
       "plural",
       {
+        "one": [
+          "Could not preserve local drafts for ",
+          ["count"],
+          " cloud environment before sign-out."
+        ],
         "other": [
           "Could not preserve local drafts for ",
           ["count"],
