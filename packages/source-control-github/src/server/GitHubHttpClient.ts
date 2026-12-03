@@ -1,5 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off - undici must be loaded with require; see requireUndici.
 import * as NodeModule from "node:module";
+import * as NodeNet from "node:net";
 
 import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
@@ -38,23 +39,44 @@ export function proxyUrl(configured: string): URL | null {
   }
 }
 
+/** Whether `host`, an IP literal, is in the `address/bits` subnet curl 7.86+ accepts in NO_PROXY. */
+function inSubnet(host: string, entry: string): boolean {
+  const [network = "", bits = ""] = entry.split("/");
+  const family = NodeNet.isIP(network);
+  if (family === 0 || family !== NodeNet.isIP(host) || !/^\d+$/u.test(bits)) return false;
+  const type = family === 6 ? "ipv6" : "ipv4";
+  const subnet = new NodeNet.BlockList();
+  try {
+    subnet.addSubnet(network, Number(bits), type);
+  } catch {
+    return false;
+  }
+  return subnet.check(host, type);
+}
+
 /**
  * Whether curl's NO_PROXY list, which git applies on top of `http.proxy`, sends `hostname` direct:
- * `*` matches every host, other entries match the host and its subdomains (a leading `.` is optional).
+ * `*` matches every host, an IP matches itself or a CIDR entry, and a name matches itself and its
+ * subdomains (a leading `.` is optional).
  */
 export function bypassesProxy(noProxy: string, hostname: string): boolean {
   const host = hostname.replace(/^\[|\]$/gu, "").toLowerCase();
+  const isIp = NodeNet.isIP(host) !== 0;
   return noProxy
     .split(/[\s,]+/u)
     .map((entry) => entry.replace(/^\./u, "").toLowerCase())
     .some(
-      (entry) => entry === "*" || (entry !== "" && (host === entry || host.endsWith(`.${entry}`))),
+      (entry) =>
+        entry === "*" ||
+        (entry.includes("/")
+          ? isIp && inSubnet(host, entry)
+          : entry !== "" && (host === entry || (!isIp && host.endsWith(`.${entry}`)))),
     );
 }
 
-// git reads NO_PROXY before no_proxy and hands it to curl, so a host listed there skips http.proxy.
-const NoProxyConfig = Config.String("NO_PROXY").pipe(
-  Config.orElse(() => Config.String("no_proxy")),
+// git applies NO_PROXY and then no_proxy, so the lowercase variable wins when both are set.
+const NoProxyConfig = Config.String("no_proxy").pipe(
+  Config.orElse(() => Config.String("NO_PROXY")),
   Config.withDefault(""),
 );
 
@@ -83,11 +105,16 @@ const withGitProxy = Effect.fn("GitHubHttpClient.withGitProxy")(function* (
     const existing = agents.get(url.href);
     if (existing !== undefined) return existing.fetch;
     const undici = requireUndici("undici") as typeof Undici;
-    // h2 through the tunnel would bring back the idle-timeout crash outboundHttp.ts avoids.
+    // h2 through the tunnel would bring back the idle-timeout crash outboundHttp.ts avoids. The
+    // proxy's own client ignores allowH2, so an HTTPS proxy needs the HTTP/1.1 pool too.
     const agent =
       url.protocol === "socks5:"
         ? new undici.Socks5ProxyAgent(url)
-        : new undici.ProxyAgent({ uri: url.href, allowH2: false });
+        : new undici.ProxyAgent({
+            uri: url.href,
+            allowH2: false,
+            clientFactory: (origin) => new undici.Pool(origin, { allowH2: false }),
+          });
     const proxied = ((input: Undici.RequestInfo, init?: Undici.RequestInit) =>
       undici.fetch(input, { ...init, dispatcher: agent })) as unknown as typeof fetch;
     agents.set(url.href, { agent, fetch: proxied });
