@@ -967,6 +967,11 @@ export function kinPeoplePicker(input: {
   readonly everyone: ReadonlyArray<KinPeoplePickerRow>;
   /** "Everyone else · 28", or "People" with nobody suggested. */
   readonly everyoneTitle: string;
+  /** Suggested, Agents, then everyone else, as drawn: the empty ones left out. */
+  readonly groups: ReadonlyArray<{
+    readonly title: string;
+    readonly rows: ReadonlyArray<KinPeoplePickerRow>;
+  }>;
   /** "No one named …" once typing matches nobody. */
   readonly empty: string | null;
 } {
@@ -1013,14 +1018,20 @@ export function kinPeoplePicker(input: {
     agents: matching(agents),
     everyone: matching(everyone),
   };
-  const none = shown.suggested.length + shown.agents.length + shown.everyone.length === 0;
+  const everyoneTitle =
+    shown.suggested.length === 0
+      ? KIN_PEOPLE_PICKER.people
+      : KIN_PEOPLE_PICKER.everyone(shown.everyone.length);
+  const groups = [
+    { title: KIN_PEOPLE_PICKER.suggested, rows: shown.suggested },
+    { title: KIN_PEOPLE_PICKER.agents, rows: shown.agents },
+    { title: everyoneTitle, rows: shown.everyone },
+  ].filter((group) => group.rows.length > 0);
   return {
     ...shown,
-    everyoneTitle:
-      shown.suggested.length === 0
-        ? KIN_PEOPLE_PICKER.people
-        : KIN_PEOPLE_PICKER.everyone(shown.everyone.length),
-    empty: words !== "" && none ? KIN_PEOPLE_PICKER.nothing(words) : null,
+    everyoneTitle,
+    groups,
+    empty: words !== "" && groups.length === 0 ? KIN_PEOPLE_PICKER.nothing(words) : null,
   };
 }
 
@@ -1057,10 +1068,11 @@ export const kinProjectSuggest = (
 
 /** New task's few likely picks before "Someone else…": the picker's own order, first `count`. */
 export const kinPeoplePickerLikely = (
-  picker: Pick<ReturnType<typeof kinPeoplePicker>, "suggested" | "agents" | "everyone">,
+  picker: Pick<ReturnType<typeof kinPeoplePicker>, "groups">,
   count: number,
 ): ReadonlyArray<KinPeoplePickerRow> =>
-  [...picker.suggested, ...picker.agents, ...picker.everyone]
+  picker.groups
+    .flatMap((group) => group.rows)
     .filter((row) => row.invited !== true)
     .slice(0, count);
 

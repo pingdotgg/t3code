@@ -881,6 +881,11 @@ describe("kinPeoplePicker", () => {
     expect(names(view.everyone)).toEqual(["Aanya Desai", "Arjun Rao", "Zoya Sheikh"]);
     expect(view.everyone[0]?.line).toBe("Invited, hasn't joined yet");
     expect(view.everyoneTitle).toBe("Everyone else · 3");
+    expect(view.groups.map((group) => group.title)).toEqual([
+      "Suggested",
+      "Agents",
+      "Everyone else · 3",
+    ]);
     expect(view.empty).toBeNull();
   });
 
@@ -893,6 +898,8 @@ describe("kinPeoplePicker", () => {
     expect(picker("zz").empty).toBe("No one named “zz”");
     // With nobody suggested the rest is just People.
     expect(picker("zoya").everyoneTitle).toBe("People");
+    // Empty groups are left out.
+    expect(picker("zoya").groups.map((group) => group.title)).toEqual(["People"]);
   });
 
   it("offers only what it is given, and New task's likely five skip the invited", () => {

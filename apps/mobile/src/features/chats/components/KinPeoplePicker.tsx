@@ -41,11 +41,6 @@ export function KinPeoplePicker(
   const [query, setQuery] = useState("");
   const input = useRef<TextInputInstance>(null);
   const view = kinPeoplePicker({ ...props, query });
-  const groups = [
-    { title: KIN_PEOPLE_PICKER.suggested, rows: view.suggested },
-    { title: KIN_PEOPLE_PICKER.agents, rows: view.agents },
-    { title: view.everyoneTitle, rows: view.everyone },
-  ].filter((group) => group.rows.length > 0);
   return (
     <View className="gap-5">
       <SearchField
@@ -57,7 +52,7 @@ export function KinPeoplePicker(
         value={query}
         onChangeText={setQuery}
       />
-      {groups.map((group) => (
+      {view.groups.map((group) => (
         <ListSection key={group.title} title={group.title}>
           {group.rows.map((row, index) => {
             const picked = props.picked.includes(row.key);
