@@ -178,8 +178,10 @@ export default function WorkflowPane({
           />
         ) : (
           <p className="p-3 text-xs text-muted-foreground" role="status">
-            {detail.error ??
-              (detail.data === null ? gt`Loading…` : gt`This run no longer lists it.`)}
+            {runId === null
+              ? gt`This link does not say which run this is from.`
+              : (detail.error ??
+                (detail.data === null ? gt`Loading…` : gt`This run no longer lists it.`))}
           </p>
         )}
       </div>

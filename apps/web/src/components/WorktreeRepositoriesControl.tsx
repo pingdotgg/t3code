@@ -4,12 +4,14 @@ import {
   type WorktreeRepositoryChoice,
 } from "@t3tools/client-runtime/state/thread-repositories";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { trimAsciiWhitespace } from "@t3tools/contracts";
 import { FolderGitIcon } from "lucide-react";
 import { T, useGT, useMessages } from "gt-react";
-import { Fragment, memo, useState } from "react";
+import { Fragment, memo, useEffect, useEffectEvent, useState } from "react";
 
 import { type ComposerThreadTarget, useComposerDraftStore } from "../composerDraftStore";
 import { useWorktreeRepositoryChoices } from "../hooks/useWorktreeRepositoryChoices";
+import { subscribeDocumentReturn } from "../lib/documentActivity";
 import {
   rememberWorktreeRepositories,
   setWorktreeBaseBranch,
@@ -56,7 +58,7 @@ export const WorktreeRepositoriesControl = memo(function WorktreeRepositoriesCon
 }) {
   const baseBranch = useWorktreeBaseBranch(props.project);
   const composerFloatingLayerProps = useComposerMenuProps();
-  const { choices } = useWorktreeRepositoryChoices(props.project);
+  const { choices, refresh } = useWorktreeRepositoryChoices(props.project);
   const drafted = useComposerDraftStore(
     (store) => store.getDraftThread(props.draftTarget)?.worktreeRepositories,
   );
@@ -67,6 +69,14 @@ export const WorktreeRepositoriesControl = memo(function WorktreeRepositoriesCon
   const [filter, setFilter] = useState("");
   const gt = useGT();
   const messages = useMessages();
+  const noChoice = choices?.length === 0;
+  const refreshFolders = useEffectEvent(refresh);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a hidden picker has no menu to open; re-read the folders when it is offered or the user returns, as a repository may have had its first commit since
+  useEffect(() => {
+    if (!noChoice) return;
+    refreshFolders();
+    return subscribeDocumentReturn(() => refreshFolders());
+  }, [noChoice, props.project.environmentId, props.project.id]);
 
   if (choices === null || choices.length === 0) return null;
 
@@ -86,7 +96,7 @@ export const WorktreeRepositoriesControl = memo(function WorktreeRepositoriesCon
   const Items = filterable ? MenuPrimitive.List : Fragment;
 
   const menu = (
-    <Menu onOpenChange={(open) => (open ? undefined : setFilter(""))}>
+    <Menu onOpenChange={(open) => (open ? refresh() : setFilter(""))}>
       <MenuTrigger
         render={<ComposerControl size="xs" />}
         className={cn(
@@ -160,7 +170,10 @@ export const WorktreeRepositoriesControl = memo(function WorktreeRepositoriesCon
                 <MenuSearchInput
                   value={baseBranch}
                   onChange={(event) =>
-                    setWorktreeBaseBranch(props.project, event.currentTarget.value.trim())
+                    setWorktreeBaseBranch(
+                      props.project,
+                      trimAsciiWhitespace(event.currentTarget.value),
+                    )
                   }
                   placeholder={gt`Each repository's default branch`}
                   aria-label={gt`Base branch`}

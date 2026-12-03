@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 
 import {
+  repositoryNotFoundDetail,
   repositoryPathFromRemoteUrl,
   transportSafeSourceControlErrorValue,
 } from "./SourceControlProvider.ts";
@@ -19,6 +20,24 @@ it("keeps the spelling of an Entire clone URL's repository path", () => {
     repositoryPathFromRemoteUrl("entire://aws-us-east-2.entire.io/gh/Acme/Web.git"),
     "gh/Acme/Web",
   );
+});
+
+it("keeps clipped repository error details valid Unicode across surrogate boundaries", () => {
+  const straddling = `team/${"a".repeat(250)}🚀`;
+  const clipped = transportSafeSourceControlErrorValue(straddling);
+  assert.strictEqual(clipped, `team/${"a".repeat(250)}`);
+  assert.isTrue(clipped.isWellFormed());
+
+  const detail = repositoryNotFoundDetail(straddling);
+  assert.isTrue(detail.isWellFormed());
+  assert.strictEqual(
+    new TextDecoder().decode(new TextEncoder().encode(detail)),
+    `Repository team/${"a".repeat(250)} was not found. Check the owner and name and try again.`,
+  );
+
+  const exactFit = `team/${"a".repeat(249)}🚀`;
+  assert.strictEqual(transportSafeSourceControlErrorValue(exactFit), exactFit);
+  assert.strictEqual(transportSafeSourceControlErrorValue(`${exactFit}x`), exactFit);
 });
 
 it.each([
