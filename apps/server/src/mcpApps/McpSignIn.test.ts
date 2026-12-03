@@ -209,3 +209,127 @@ it.effect("checks the server against current settings, and spares a session alre
     assert.strictEqual(reopening.calls.released, 1);
   }),
 );
+
+/** Settings → Tools: the environment's servers, with an OAuth double that remembers sign-ins. */
+const toolsHarness = (enabled: boolean) => {
+  const signedIn = new Set<string>();
+  const calls = { policyChanged: 0 };
+  const layer = McpSignIn.layer.pipe(
+    Layer.provide(
+      Layer.mock(McpGateway.McpGateway)({
+        policyChanged: Effect.sync(() => void calls.policyChanged++),
+      }),
+    ),
+    Layer.provide(
+      Layer.mock(McpClientOAuth.McpClientOAuth)({
+        status: (server) =>
+          Effect.succeed(
+            server.name === "docs"
+              ? undefined
+              : signedIn.has(server.name)
+                ? ("signedIn" as const)
+                : ("signedOut" as const),
+          ),
+        start: () => Effect.succeed({ authorizationUrl: "https://logs.example/authorize" }),
+        complete: (server) => Effect.sync(() => void signedIn.add(server.name)),
+        signOut: (server) => Effect.sync(() => void signedIn.delete(server.name)),
+      }),
+    ),
+    Layer.provide(
+      ServerSettings.ServerSettingsService.layerTest({
+        mcpGatewayEnabled: enabled,
+        mcpServers: {
+          logs: {
+            enabled: true,
+            transport: {
+              type: "http",
+              url: "https://logs.example/mcp",
+              headers: [{ name: "X-Api-Key", value: "header-secret", sensitive: true }],
+              oauth: {
+                clientId: "client",
+                clientSecret: { value: "client-secret", sensitive: true },
+              },
+            },
+          },
+          docs: {
+            enabled: true,
+            transport: { type: "http", url: "https://docs.example/mcp", headers: [] },
+          },
+          plain: {
+            enabled: true,
+            transport: { type: "http", url: "http://plain.example/mcp", headers: [] },
+          },
+          files: {
+            enabled: true,
+            transport: {
+              type: "stdio",
+              command: "files-mcp",
+              args: [],
+              env: [{ name: "FILES_TOKEN", value: "env-secret", sensitive: true }],
+            },
+          },
+        },
+      }),
+    ),
+    Layer.provide(Layer.mock(ProjectionStore.ProjectionStoreV2)({})),
+    Layer.provide(Layer.mock(ThreadManagementService.ThreadManagementService)({})),
+    Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
+  );
+  return { calls, signIn: McpSignIn.McpSignIn.pipe(Effect.provide(layer)) };
+};
+
+it.effect("lists the environment's servers for the gateway without a secret", () =>
+  Effect.gen(function* () {
+    const service = yield* toolsHarness(true).signIn;
+    const listed = yield* service.gatewayServers;
+    assert.deepStrictEqual(listed, {
+      enabled: true,
+      servers: [
+        { name: "docs", summary: "https://docs.example/mcp", signIn: "no-sign-in" },
+        { name: "files", summary: "files-mcp", unavailable: "runs-locally", signIn: "no-sign-in" },
+        { name: "logs", summary: "https://logs.example/mcp", signIn: "signed-out" },
+        {
+          name: "plain",
+          summary: "http://plain.example/mcp",
+          unavailable: "insecure-address",
+          signIn: "no-sign-in",
+        },
+      ],
+    });
+    for (const secret of ["header-secret", "client-secret", "env-secret", "X-Api-Key"]) {
+      assert.notInclude(JSON.stringify(listed), secret);
+    }
+  }),
+);
+
+it.effect("signs a server in and out from Settings, and only while T3 can serve it", () =>
+  Effect.gen(function* () {
+    const { calls, signIn } = toolsHarness(true);
+    const service = yield* signIn;
+    const logs = { server: McpServerName.make("logs") };
+    yield* service.gatewaySignInStart(logs);
+    yield* service.gatewaySignInComplete({ ...logs, callbackUrl });
+    const signedIn = (yield* service.gatewayServers).servers.find((s) => s.name === "logs");
+    assert.strictEqual(signedIn?.signIn, "signed-in");
+
+    // Signing out ends open relays, so routed agents ask for a sign-in again.
+    yield* service.gatewaySignOut(logs);
+    const signedOut = (yield* service.gatewayServers).servers.find((s) => s.name === "logs");
+    assert.strictEqual(signedOut?.signIn, "signed-out");
+    assert.strictEqual(calls.policyChanged, 1);
+
+    // Nothing to sign in for a command server, plain HTTP off this machine, or with Labs off.
+    for (const name of ["files", "plain"]) {
+      const error = yield* Effect.flip(
+        service.gatewaySignInStart({ server: McpServerName.make(name) }),
+      );
+      assert.include(error.detail, "can't sign");
+    }
+    const off = yield* toolsHarness(false).signIn;
+    assert.include((yield* Effect.flip(off.gatewaySignInStart(logs))).detail, "Turn on Labs");
+    assert.strictEqual(
+      (yield* off.gatewayServers).servers.find((s) => s.name === "logs")?.unavailable,
+      "labs-off",
+    );
+  }),
+);

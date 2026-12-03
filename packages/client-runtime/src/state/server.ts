@@ -1492,6 +1492,18 @@ export function createServerEnvironmentAtoms<R, E>(
       get(providersValueAtom(environmentId)),
     ]),
   );
+  // Bumped after a gateway sign-in changes, which settings don't record.
+  const mcpGatewayRevision = Atom.family((_environmentId: EnvironmentId) =>
+    Atom.make(0).pipe(Atom.keepAlive),
+  );
+  const mcpGatewayInputs = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => [
+      get(settingsValueAtom(environmentId)),
+      get(mcpGatewayRevision(environmentId)),
+    ]),
+  );
+  const bumpMcpGateway = (registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId) =>
+    Effect.sync(() => registry.update(mcpGatewayRevision(environmentId), (count) => count + 1));
   const welcomeStateFamily = Atom.family((environmentId: EnvironmentId) =>
     runtime
       .atom(serverWelcomeStateChanges(environmentId), { initialValue: null })
@@ -1622,6 +1634,26 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:tools-list",
       tag: WS_METHODS.toolsList,
       refreshTrigger: ({ environmentId }) => toolsListInputs(environmentId),
+    }),
+    /** The environment's MCP servers as the Labs gateway sees them, sign-in state included. */
+    mcpGatewayServers: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:mcp-gateway-servers",
+      tag: WS_METHODS.mcpGatewayServers,
+      refreshTrigger: ({ environmentId }) => mcpGatewayInputs(environmentId),
+    }),
+    mcpGatewaySignInStart: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:mcp-gateway-sign-in-start",
+      tag: WS_METHODS.mcpGatewaySignInStart,
+    }),
+    mcpGatewaySignInComplete: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:mcp-gateway-sign-in-complete",
+      tag: WS_METHODS.mcpGatewaySignInComplete,
+      onSuccess: ({ environmentId }, registry) => bumpMcpGateway(registry, environmentId),
+    }),
+    mcpGatewaySignOut: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:mcp-gateway-sign-out",
+      tag: WS_METHODS.mcpGatewaySignOut,
+      onSuccess: ({ environmentId }, registry) => bumpMcpGateway(registry, environmentId),
     }),
     providerAuthState: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:provider:auth-state",
