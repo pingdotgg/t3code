@@ -12868,5 +12868,9 @@
   "2df76011417604dd": "Cette conversation continuera dans un dossier vide. Son historique reste ici.",
   "9ed416604a3e6a5f": "L’historique de la conversation est conservé. Les fichiers restent dans leur dossier actuel.",
   "6837963e9a802a65": "Dossier actuel",
-  "730db67b8fa5c1ac": [["label"], " · indisponible"]
+  "730db67b8fa5c1ac": [["label"], " · indisponible"],
+  "adf5b34fa8c2558e": "Impossible d’enregistrer la vidéo",
+  "803b8be95bc84f86": ["Enregistré dans ", ["folder"]],
+  "bfea4e1c08096661": "Enregistrement de la vidéo…",
+  "aaa8d2ef5b9ce1ab": "Enregistrer la vidéo"
 }

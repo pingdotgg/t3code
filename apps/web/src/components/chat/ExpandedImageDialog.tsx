@@ -15,6 +15,7 @@ import {
   Text as TextGlyphIcon,
 } from "lucide-react";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { flushSync } from "react-dom";
 import { Button } from "../ui/button";
 
@@ -171,6 +172,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
 }: ExpandedImageDialogProps) {
   const gt = useGT();
   const messages = useMessages();
+  const locale = useFormattingLocale();
   const [imageOffset, setImageOffset] = useState(0);
   const [failedImageSrc, setFailedImageSrc] = useState<string | null>(null);
   const [accessibilityDetailsSrc, setAccessibilityDetailsSrc] = useState<string | null>(null);
@@ -460,13 +462,13 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                     {meta ? <span className="block">{meta}</span> : null}
                     {item.sizeBytes !== undefined ? (
                       <span className="block">
-                        {formatAttachmentSize(item.sizeBytes, messages)}
+                        {formatAttachmentSize(item.sizeBytes, messages, locale)}
                       </span>
                     ) : null}
                   </>
                 }
               >
-                {meta ?? formatAttachmentSize(item.sizeBytes!, messages)}
+                {meta ?? formatAttachmentSize(item.sizeBytes!, messages, locale)}
               </SharedTooltipTrigger>
             ) : null}
             <span className="flex-1" />
