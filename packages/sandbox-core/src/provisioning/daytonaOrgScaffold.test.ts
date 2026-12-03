@@ -10,7 +10,7 @@ import {
 
 describe("daytonaOrgScaffold", () => {
   it("builds an inline Dockerfile with pinned cloudflared, Archil capability install, and zero COPY/EXPOSE", () => {
-    const amd64 = buildPlanaSandboxDockerfile({});
+    const amd64 = buildPlanaSandboxDockerfile({ t3CodePackage: "@plana-solutions/t3@1.2.3" });
     const content = amd64.content;
     if (typeof content !== "string") {
       throw new Error("Expected string inline Dockerfile content");
@@ -23,14 +23,14 @@ describe("daytonaOrgScaffold", () => {
     }
     expect(content).toContain(amd64Asset.url);
     expect(content).toContain(amd64Asset.sha256);
-    expect(content).toContain('npm install -g "t3"');
+    expect(content).toContain('npm install -g "@plana-solutions/t3@1.2.3"');
     expect(content).toContain("T3CODE_HOST=127.0.0.1");
     expect(content).not.toMatch(/^\s*COPY\b/mu);
     expect(content).not.toMatch(/^\s*EXPOSE\b/mu);
 
     const arm64 = buildPlanaSandboxDockerfile({
       cpuArch: "arm64",
-      t3CodePackage: "t3@1.2.3",
+      t3CodePackage: "https://example.com/plana-t3-1.2.3.tgz",
     });
     if (typeof arm64.content !== "string") {
       throw new Error("Expected string inline Dockerfile content");
@@ -38,7 +38,7 @@ describe("daytonaOrgScaffold", () => {
     const arm64Asset = CLOUDFLARED_RELEASE_ASSETS["linux-arm64"]!;
     expect(arm64.content).toContain(arm64Asset.url);
     expect(arm64.content).toContain(arm64Asset.sha256);
-    expect(arm64.content).toContain('npm install -g "t3@1.2.3"');
+    expect(arm64.content).toContain('npm install -g "https://example.com/plana-t3-1.2.3.tgz"');
   });
 
   it("builds a sanitized org provisioning plan with zero-port pause policy and BYOB R2 Archil storage", () => {

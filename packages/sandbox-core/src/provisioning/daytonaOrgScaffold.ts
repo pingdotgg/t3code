@@ -40,7 +40,8 @@ export interface PlanaSandboxImageInput {
   readonly name?: string;
   readonly stage: string;
   readonly region?: string;
-  readonly t3CodePackage?: string;
+  /** A pinned Plana `t3` build, as an npm spec or tarball URL. */
+  readonly t3CodePackage: string;
   readonly cpuArch?: "amd64" | "arm64";
 }
 
@@ -56,12 +57,12 @@ export function planaSandboxImageName(stage: string): string {
  */
 export function buildPlanaSandboxDockerfile(input: {
   readonly cpuArch?: "amd64" | "arm64";
-  readonly t3CodePackage?: string;
+  /** A pinned Plana `t3` build, as an npm spec or tarball URL. */
+  readonly t3CodePackage: string;
 }): Dockerfile.InlineDockerfile {
   const arch = input.cpuArch ?? "amd64";
   const assetKey = arch === "arm64" ? "linux-arm64" : "linux-x64";
   const asset = CLOUDFLARED_RELEASE_ASSETS[assetKey]!;
-  const t3Pkg = input.t3CodePackage ?? "t3";
   return {
     content: [
       "FROM node:22-bookworm-slim",
@@ -72,7 +73,7 @@ export function buildPlanaSandboxDockerfile(input: {
       `  && curl -fsSL "${asset.url}" -o "${SANDBOX_CLOUDFLARED_PATH}" \\`,
       `  && echo "${asset.sha256}  ${SANDBOX_CLOUDFLARED_PATH}" | sha256sum -c - \\`,
       `  && chmod +x "${SANDBOX_CLOUDFLARED_PATH}" \\`,
-      `  && npm install -g "${t3Pkg}" \\`,
+      `  && npm install -g "${input.t3CodePackage}" \\`,
       `  && mkdir -p "${SANDBOX_LOCAL_STATE_ROOT}" "${PLANA_SHARED_MOUNT_PATH}"`,
       `ENV T3CODE_HOST=${SANDBOX_LOOPBACK_HOST} \\`,
       `    T3CODE_PORT=${String(SANDBOX_DEFAULT_PORT)} \\`,
@@ -94,7 +95,7 @@ export const provisionPlanaSandboxImage = Effect.fn(
     name: input.name ?? planaSandboxImageName(input.stage),
     dockerfile: buildPlanaSandboxDockerfile({
       ...(input.cpuArch === undefined ? {} : { cpuArch: input.cpuArch }),
-      ...(input.t3CodePackage === undefined ? {} : { t3CodePackage: input.t3CodePackage }),
+      t3CodePackage: input.t3CodePackage,
     }),
     regionId: input.region ?? DAYTONA_V2_DEFAULT_REGION,
     ...(input.cpuArch === undefined ? {} : { cpuArch: input.cpuArch }),
