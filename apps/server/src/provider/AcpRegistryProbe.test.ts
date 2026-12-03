@@ -5,7 +5,7 @@ import * as NodeURL from "node:url";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Layer from "effect/Layer";
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { ACP_REGISTRY_SESSION_CURSOR_MAX_LENGTH, ProviderInstanceId } from "@t3tools/contracts";
 import { AcpRegistrySettings } from "@t3tools/provider-acp-registry/settings";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -412,6 +412,63 @@ describe("ACP Registry probe", () => {
       });
       yield* logoutAcpRegistry(input);
     }).pipe(
+      Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog),
+      Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    );
+  });
+
+  it.effect.each([
+    {
+      name: "an unaltered cursor at the limit",
+      cursor: ` ${"c".repeat(ACP_REGISTRY_SESSION_CURSOR_MAX_LENGTH - 2)} `,
+      expected: [null, ` ${"c".repeat(ACP_REGISTRY_SESSION_CURSOR_MAX_LENGTH - 2)} `],
+    },
+    {
+      name: "an error for a cursor past the limit",
+      cursor: "c".repeat(ACP_REGISTRY_SESSION_CURSOR_MAX_LENGTH + 1),
+      expected: "The ACP agent returned a session page cursor that is too long.",
+    },
+  ])("returns $name for the next session page", ({ cursor, expected }) => {
+    const catalog = AcpRegistrySupport.AcpRegistryCatalog.of({
+      search: () => Effect.die("unused search"),
+      prepare: () => Effect.die("unused prepare"),
+      refreshIndex: () => Effect.succeed(false),
+      invalidateIndex: () => Effect.void,
+      inspect: () => Effect.die("unused inspect"),
+      uninstallManagedBinary: () => Effect.die("unused uninstall"),
+      resolve: () =>
+        Effect.succeed({
+          agent: {
+            id: "mock-agent",
+            name: "Mock Agent",
+            version: "1.0.0",
+            description: "ACP session paging test agent",
+            distribution: { npx: { package: "mock-agent@1.0.0" } },
+          },
+          distribution: "npx" as const,
+          spawn: {
+            command: "node",
+            args: [mockAgentPath],
+            env: {
+              ...process.env,
+              T3_ACP_SESSION_LIFECYCLE: "1",
+              T3_ACP_SESSION_LIST_NEXT_CURSOR: cursor,
+            },
+          },
+        }),
+    });
+
+    return listAcpRegistrySessions({
+      instanceId,
+      settings: decodeSettings({ agentId: "mock-agent" }),
+      cwd: process.cwd(),
+      environment: process.env,
+    }).pipe(
+      Effect.match({
+        onSuccess: (listed) => [listed.nextCursor, listed.longNextCursor],
+        onFailure: (error) => error.message,
+      }),
+      Effect.map((nextCursor) => expect(nextCursor).toEqual(expected)),
       Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog),
       Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     );
