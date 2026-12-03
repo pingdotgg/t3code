@@ -63,7 +63,6 @@ export default function Spreadsheet(props: {
     source: ArrayBuffer;
     sheet: number;
     target?: CellAddr | undefined;
-    scroll?: { x: number; y: number } | undefined;
     error?: string | undefined;
   }>();
   const resume = restart?.source === source ? restart : undefined;
@@ -86,25 +85,14 @@ export default function Spreadsheet(props: {
         if (!value) throw new Error(m(msg("This workbook has no visible sheets.")));
         let opened: Opened = { ...value, engine };
         let error = resume?.error;
-        const scrolled = (layout: SheetLayout): SheetLayout =>
-          resume?.scroll
-            ? {
-                ...layout,
-                info: {
-                  ...layout.info,
-                  initialScrollX: resume.scroll.x,
-                  initialScrollY: resume.scroll.y,
-                },
-              }
-            : layout;
         if (resume?.sheet === value.layout.info.activeSheet)
-          opened = { ...opened, layout: scrolled(value.layout), target: resume.target };
+          opened = { ...opened, target: resume.target };
         else if (resume) {
           const layout = await engine
             .call("show", { sheet: resume.sheet }, { signal: controller.signal })
             .catch(() => undefined);
           if (controller.signal.aborted) return;
-          if (layout) opened = { ...opened, layout: scrolled(layout), target: resume.target };
+          if (layout) opened = { ...opened, layout, target: resume.target };
           else {
             error = m(msg("This sheet could not be opened."));
             // The new worker stopped too: reopen once more on its default sheet, which needs no switch.
@@ -115,6 +103,20 @@ export default function Spreadsheet(props: {
           }
         }
         if (controller.signal.aborted) return;
+        // A reopened workbook keeps the sheet still on screen where the reader has scrolled it.
+        const root = sheetView.current;
+        if (resume && !opened.target && root?.dataset.sheet === `${opened.layout.info.activeSheet}`)
+          opened = {
+            ...opened,
+            layout: {
+              ...opened.layout,
+              info: {
+                ...opened.layout.info,
+                initialScrollX: root.scrollLeft,
+                initialScrollY: root.scrollTop,
+              },
+            },
+          };
         setPreview({ opened, error });
         onDetails(
           m(
@@ -158,15 +160,8 @@ export default function Spreadsheet(props: {
         if (controller.signal.aborted) return;
         const error = m(msg("This sheet could not be opened."));
         setPreview({ opened, error });
-        // The reopened worker shows the sheet that stayed on screen where the reader left it.
-        const root = sheetView.current;
         if (opened.engine.failed())
-          setRestart({
-            source,
-            sheet: opened.layout.info.activeSheet,
-            error,
-            scroll: root ? { x: root.scrollLeft, y: root.scrollTop } : undefined,
-          });
+          setRestart({ source, sheet: opened.layout.info.activeSheet, error });
       });
   };
   if (!preview) return <FileSurfaceLoading />;
@@ -796,6 +791,7 @@ function SpreadsheetGrid(props: {
         tabIndex={0}
         role="grid"
         aria-label={layout.info.sheetNames[layout.info.activeSheet]}
+        data-sheet={layout.info.activeSheet}
         aria-readonly="true"
         aria-multiselectable="true"
         aria-rowcount={lastCell.row + 1}
