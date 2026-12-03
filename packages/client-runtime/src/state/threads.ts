@@ -8,6 +8,7 @@ import {
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadStreamItem,
+  type OrchestrationV2ThreadTextDelta,
   type OrchestrationV2TurnItem,
   type ThreadId as ThreadIdType,
 } from "@t3tools/contracts";
@@ -47,6 +48,7 @@ import {
 import { parseThreadKey, threadKey } from "./entities.ts";
 import {
   applyOrchestrationV2ProjectionEvent,
+  applyOrchestrationV2ThreadTextDelta,
   restoreCachedProjectionVisibility,
 } from "./orchestrationV2Projection.ts";
 import { THREAD_SNAPSHOT_IDLE_TTL_MS } from "./threadRetention.ts";
@@ -544,7 +546,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   type EventItem = Extract<OrchestrationV2ThreadStreamItem, { kind: "event" }>;
   type SequencedItem = Extract<
     OrchestrationV2ThreadStreamItem,
-    { kind: "event" | "unknown-event" }
+    { kind: "event" | "text-delta" | "unknown-event" }
   >;
   // Per-batch streaming spans add trace volume without a useful timing boundary.
   const applyEventsLocked = Effect.fnUntraced(function* (
@@ -553,56 +555,63 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     live: boolean,
   ) {
     const appliedSequence = yield* SubscriptionRef.get(lastSequence);
-    let sequence = appliedSequence;
-    const fresh: EventItem[] = [];
+    let seenSequence = appliedSequence;
+    const fresh: SequencedItem[] = [];
     for (const item of items) {
-      if (item.sequence <= sequence) continue;
-      sequence = item.sequence;
-      if (item.kind === "event") {
-        fresh.push(item);
-        continue;
-      }
-      yield* Effect.logDebug("Skipped a thread event type this client does not know.").pipe(
-        Effect.annotateLogs({
-          environmentId,
-          threadId,
-          eventType: item.eventType.slice(0, 64),
-          sequence: item.sequence,
-        }),
-      );
-    }
-    if (sequence === appliedSequence) return;
-    yield* SubscriptionRef.set(lastSequence, sequence);
-    if (fresh.length === 0) return;
-
-    if (live) {
-      const receivedAtMs = yield* Clock.currentTimeMillis;
-      for (const item of fresh) {
-        observeServerTime(
-          environmentId,
-          DateTime.toEpochMillis(item.event.occurredAt),
-          receivedAtMs,
+      if (item.sequence <= seenSequence) continue;
+      seenSequence = item.sequence;
+      fresh.push(item);
+      if (item.kind === "unknown-event") {
+        yield* Effect.logDebug("Skipped a thread event type this client does not know.").pipe(
+          Effect.annotateLogs({
+            environmentId,
+            threadId,
+            eventType: item.eventType.slice(0, 64),
+            sequence: item.sequence,
+          }),
         );
       }
     }
+    if (fresh.length === 0) return false;
 
     const waiting = yield* Ref.get(awaitingCompletion);
     // Apply against the latest projection/history in one update so a concurrent
     // loadEarlier merge (or history-meta patch) cannot be clobbered by a stale
     // get-then-set rebuild.
-    type EventApplyResult =
+    type EventApplyStep =
       | { readonly _tag: "noop" }
       | { readonly _tag: "delete" }
+      | { readonly _tag: "applied" };
+
+    type BatchApplyResult =
+      | { readonly _tag: "noop"; readonly sequence: number }
+      | { readonly _tag: "delete"; readonly sequence: number }
+      | {
+          readonly _tag: "resync";
+          readonly sequence: number;
+          readonly mismatch: OrchestrationV2ThreadTextDelta;
+        }
       | {
           readonly _tag: "applied";
+          readonly sequence: number;
           readonly projection: OrchestrationV2ThreadProjection;
           readonly history: ThreadHistoryMeta;
         };
 
+    const partialFor = (current: EnvironmentThreadState) =>
+      current.history.hasMoreHistory ||
+      current.history.historyCursor !== null ||
+      (current.history.gaps?.length ?? 0) > 0
+        ? {
+            partialTimeline: true as const,
+            latestLocalTurnOrdinal: current.history.latestLocalTurnOrdinal,
+          }
+        : undefined;
+
     const applyEvent = (
       current: EnvironmentThreadState,
       item: EventItem,
-    ): readonly [EventApplyResult, EnvironmentThreadState] => {
+    ): readonly [EventApplyStep, EnvironmentThreadState] => {
       if (current.status === "deleted") {
         return [{ _tag: "noop" }, current];
       }
@@ -617,15 +626,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       }
 
       // Expanded can remain true after the last page. Only unloaded history needs partial updates.
-      const partial =
-        current.history.hasMoreHistory ||
-        current.history.historyCursor !== null ||
-        (current.history.gaps?.length ?? 0) > 0
-          ? {
-              partialTimeline: true as const,
-              latestLocalTurnOrdinal: current.history.latestLocalTurnOrdinal,
-            }
-          : undefined;
+      const partial = partialFor(current);
       const next = applyOrchestrationV2ProjectionEvent(current.data.value, item.event, partial);
       if (next === null || next === current.data.value) {
         return [{ _tag: "noop" }, current];
@@ -647,28 +648,125 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         error: Option.none(),
         history,
       };
-      return [{ _tag: "applied", projection: next, history: updated.history }, updated];
+      return [{ _tag: "applied" }, updated];
     };
 
     const result = yield* SubscriptionRef.modify(
       state,
-      (current): readonly [EventApplyResult, EnvironmentThreadState] => {
-        let result: EventApplyResult = { _tag: "noop" };
+      (current): readonly [BatchApplyResult, EnvironmentThreadState] => {
+        let committedSequence = appliedSequence;
+        let applied = false;
+        let deleted = false;
+        let mismatch: OrchestrationV2ThreadTextDelta | null = null;
         for (const item of fresh) {
-          const [applied, next] = applyEvent(current, item);
+          if (item.kind === "unknown-event") {
+            committedSequence = item.sequence;
+            continue;
+          }
+          if (item.kind === "text-delta") {
+            if (current.status === "deleted") {
+              committedSequence = item.sequence;
+              continue;
+            }
+            if (Option.isNone(current.data)) {
+              mismatch = item;
+              break;
+            }
+            const next = applyOrchestrationV2ThreadTextDelta(
+              current.data.value,
+              item,
+              partialFor(current),
+            );
+            if (next === null) {
+              mismatch = item;
+              break;
+            }
+            current = {
+              ...current,
+              data: Option.some(next),
+              status: waiting ? "synchronizing" : "live",
+              error: Option.none(),
+            };
+            committedSequence = item.sequence;
+            applied = true;
+            continue;
+          }
+          const [step, next] = applyEvent(current, item);
           current = next;
-          if (applied._tag !== "noop") result = applied;
-          if (applied._tag === "delete") break;
+          committedSequence = item.sequence;
+          if (step._tag === "delete") {
+            deleted = true;
+            break;
+          }
+          if (step._tag === "applied") {
+            applied = true;
+          }
+        }
+        if (mismatch !== null) {
+          return [
+            { _tag: "resync", sequence: committedSequence, mismatch },
+            applied ? { ...current, sequence: committedSequence } : current,
+          ];
+        }
+        if (deleted) {
+          return [{ _tag: "delete", sequence: committedSequence }, current];
         }
         // A batch that changed nothing keeps its state object, so readers do not re-render.
-        return [result, result._tag === "noop" ? current : { ...current, sequence }];
+        if (applied && Option.isSome(current.data)) {
+          return [
+            {
+              _tag: "applied",
+              sequence: committedSequence,
+              projection: current.data.value,
+              history: current.history,
+            },
+            { ...current, sequence: committedSequence },
+          ];
+        }
+        return [{ _tag: "noop", sequence: committedSequence }, current];
       },
     );
 
+    if (result.sequence > appliedSequence) {
+      yield* SubscriptionRef.set(lastSequence, result.sequence);
+    }
+    if (live && result.sequence > appliedSequence) {
+      const receivedAtMs = yield* Clock.currentTimeMillis;
+      for (const item of fresh) {
+        if (item.sequence > result.sequence) break;
+        if (item.kind === "event") {
+          observeServerTime(
+            environmentId,
+            DateTime.toEpochMillis(item.event.occurredAt),
+            receivedAtMs,
+          );
+        } else if (item.kind === "text-delta") {
+          observeServerTime(environmentId, DateTime.toEpochMillis(item.occurredAt), receivedAtMs);
+        }
+      }
+    }
+
+    if (result._tag === "resync") {
+      yield* Effect.logWarning(
+        "Thread text delta did not match local state; requesting a fresh snapshot.",
+      ).pipe(
+        Effect.annotateLogs({
+          environmentId,
+          threadId,
+          sequence: result.mismatch.sequence,
+          target: result.mismatch.target,
+          entityId: result.mismatch.id,
+          offset: result.mismatch.offset,
+        }),
+      );
+      yield* Ref.set(forceSnapshot, true);
+      yield* Queue.offer(resubscribes, undefined);
+      return true;
+    }
     if (result._tag === "delete") {
       httpMisses = 0;
       yield* setDeleted();
-      return;
+      return false;
     }
     if (result._tag === "applied" && shouldPersistThread(result.projection, result.history)) {
       const snapshotSequence = yield* SubscriptionRef.get(lastSequence);
@@ -681,6 +779,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         ),
       );
     }
+    return false;
   });
 
   const applyItemLocked = Effect.fn("EnvironmentThreadState.applyItemLocked")(function* (
@@ -756,9 +855,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         catchUp = [];
         let live = !(yield* Ref.get(awaitingCompletion));
         let events: SequencedItem[] = [];
+        let resyncing = false;
         for (const item of items) {
           if (
             item.kind === "unknown-event" ||
+            item.kind === "text-delta" ||
             (item.kind === "event" && item.event.type !== "thread.deleted")
           ) {
             events.push(item);
@@ -767,12 +868,27 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           // Clearing the flag first lets the events before the marker publish
           // "live", so a catch-up ending in the marker is one state change.
           if (item.kind === "synchronized") yield* Ref.set(awaitingCompletion, false);
-          yield* applyEventsLocked(events, live);
+          if (yield* applyEventsLocked(events, live)) {
+            resyncing = true;
+            events = [];
+            break;
+          }
           events = [];
           yield* applyItemLocked(item);
           if (item.kind === "synchronized") live = true;
         }
-        yield* applyEventsLocked(events, live);
+        if (!resyncing) {
+          resyncing = yield* applyEventsLocked(events, live);
+        }
+        if (resyncing) {
+          attempt = undefined;
+          yield* Ref.set(awaitingCompletion, true);
+          yield* SubscriptionRef.updateSome(state, (current) =>
+            current.status === "live"
+              ? Option.some({ ...current, status: "synchronizing" as const })
+              : Option.none(),
+          );
+        }
         yield* remember;
       }),
     );
@@ -1231,6 +1347,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               }
             : {}),
           acceptDedupedBodies: true as const,
+          acceptTextDeltas: true as const,
         };
         attempt = input;
         return input;
