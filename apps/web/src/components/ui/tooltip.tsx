@@ -109,7 +109,10 @@ function TooltipTrigger(props: TooltipPrimitive.Trigger.Props) {
   );
 }
 
-function TooltipPositioner(props: TooltipPrimitive.Positioner.Props) {
+function TooltipPositioner({
+  instantPosition = false,
+  ...props
+}: TooltipPrimitive.Positioner.Props & { instantPosition?: boolean }) {
   const titlebarHeight = useNativeTitlebarHeight();
   const holdPositionOnExit = use(TooltipScrollContext)?.holdPositionOnExit;
   return (
@@ -118,6 +121,7 @@ function TooltipPositioner(props: TooltipPrimitive.Positioner.Props) {
         "pointer-events-none z-[140] max-w-(--available-width) transition-[top,left,right,bottom,transform] data-instant:transition-none",
         // Defer repositioning until the popup's fade finishes when its trigger scrolls away.
         holdPositionOnExit && "data-closed:delay-(--default-transition-duration)",
+        instantPosition && "transition-none",
       )}
       collisionPadding={{
         top: COLLISION_PADDING + titlebarHeight,
@@ -138,6 +142,7 @@ function TooltipPopup({
   side = "top",
   variant = "default",
   anchor,
+  instantPosition = false,
   children,
   ...props
 }: TooltipPrimitive.Popup.Props & {
@@ -146,10 +151,18 @@ function TooltipPopup({
   sideOffset?: TooltipPrimitive.Positioner.Props["sideOffset"];
   variant?: "default" | "glass" | "code";
   anchor?: TooltipPrimitive.Positioner.Props["anchor"];
+  /** Move to a new anchor at once rather than sliding from the previous one. */
+  instantPosition?: boolean;
 }) {
   return (
     <TooltipPrimitive.Portal>
-      <TooltipPositioner align={align} anchor={anchor} side={side} sideOffset={sideOffset}>
+      <TooltipPositioner
+        align={align}
+        anchor={anchor}
+        side={side}
+        sideOffset={sideOffset}
+        instantPosition={instantPosition}
+      >
         <TooltipPrimitive.Popup
           className={cn(
             "relative flex origin-(--transform-origin) rounded-md text-popover-foreground text-xs transition-[scale,opacity] before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-md)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] data-ending-style:scale-98 data-starting-style:scale-98 data-ending-style:opacity-0 data-starting-style:opacity-0 data-instant:duration-0 dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",

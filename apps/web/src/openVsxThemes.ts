@@ -10,6 +10,7 @@ import {
   pairVsCodeThemes,
   parseVsCodeThemeFile,
   resolveThemeLabelCollisions,
+  truncateThemeName,
 } from "./vscodeThemeImport";
 
 const OPEN_VSX_SEARCH_URL = "https://open-vsx.org/api/-/search";
@@ -66,6 +67,7 @@ const USED_WORKBENCH_COLORS = new Set([
   "errorForeground",
   "focusBorder",
   "foreground",
+  "input.background",
   "input.border",
   "input.placeholderForeground",
   "list.activeSelectionBackground",
@@ -330,7 +332,7 @@ function parseJsoncObject(source: string, description: string): Record<string, u
   const errors: ParseError[] = [];
   const value: unknown = parse(source, errors, { allowTrailingComma: true });
   if (errors.length > 0 || !isRecord(value))
-    throw new Error(m(msg("{description} is not valid JSON.", { description })));
+    throw new Error(m(msg`${{ description }} is not valid JSON.`));
   return value;
 }
 
@@ -531,15 +533,12 @@ async function readZipText(
 ): Promise<string> {
   signal?.throwIfAborted();
   const file = zip.file(path) as InspectableZipObject | null;
-  if (!file)
-    throw new Error(
-      m(msg("{description} is missing from the extension package.", { description })),
-    );
+  if (!file) throw new Error(m(msg`${{ description }} is missing from the extension package.`));
   if (typeof file._data?.uncompressedSize !== "number" || !file.internalStream) {
-    throw new Error(m(msg("{description} has unreadable size metadata.", { description })));
+    throw new Error(m(msg`${{ description }} has unreadable size metadata.`));
   }
   if (file._data.uncompressedSize > MAX_THEME_BYTES) {
-    throw new Error(m(msg("{description} is too large.", { description })));
+    throw new Error(m(msg`${{ description }} is too large.`));
   }
 
   return new Promise((resolve, reject) => {
@@ -564,7 +563,7 @@ async function readZipText(
           settled = true;
           stream.pause();
           cleanup();
-          reject(new Error(m(msg("{description} is too large.", { description }))));
+          reject(new Error(m(msg`${{ description }} is too large.`)));
           return;
         }
         chunks.push(chunk);
@@ -885,7 +884,7 @@ export async function importOpenVsxThemeExtension(
   const themes = resolveThemeLabelCollisions(paired.map((theme) => ({ theme })));
   const collection = {
     id: extension.collectionId,
-    label: extension.name.slice(0, 48),
+    label: truncateThemeName(extension.name).trim() || extension.collectionId.slice(0, 48),
   };
   return themes.map((theme) => ({ ...theme, collection }));
 }
