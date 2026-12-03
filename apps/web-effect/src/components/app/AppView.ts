@@ -356,6 +356,11 @@ export function AppView(
         return AppMessage.RequestedSettingsSection({
           section: "projects",
         });
+      case "RequestedOpenSettingsSection":
+        return AppMessage.RequestedSettingsSection({
+          section: event.section,
+          ...(event.targetId === undefined ? {} : { targetId: event.targetId }),
+        });
       // Forks and side chats open in the thread's own environment.
       case "RequestedOpenThread":
         return AppMessage.SelectedThread({
@@ -488,6 +493,11 @@ export function AppView(
                   return AppMessage.RequestedOpenCommandPalette();
                 case "RequestedOpenSettings":
                   return AppMessage.RequestedOpenSettings();
+                case "RequestedSnoozeSettings":
+                  return AppMessage.RequestedSettingsSection({
+                    section: "threads",
+                    targetId: "snooze-options",
+                  });
                 case "RequestedGoHome":
                   return AppMessage.RequestedGoHome();
                 case "RequestedNavigate":

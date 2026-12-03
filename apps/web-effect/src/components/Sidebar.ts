@@ -94,13 +94,13 @@ import {
   GuestShareDialog,
   SnoozePresetMenu,
   ThreadPreviewCard,
-  CustomSnoozeDialog,
   ErrorNotice,
   ProjectScopePopover,
   ProjectScopeRow,
   SidebarContextMenu,
   UndoNotice,
 } from "./sidebar/SidebarOverlays.ts";
+import { CustomSnoozeDialog } from "./CustomSnoozeDialog.ts";
 import {
   DragBoundary,
   FolderHeader,
@@ -174,7 +174,7 @@ import {
   startRename,
   sidebarWidthOf,
   submitAddProject,
-  submitCustomSnooze,
+  snoozeCustomUntil,
   threadMenuOf,
   togglePin,
   toggledFolder,
@@ -853,17 +853,9 @@ export const SidebarNoDeps = SidebarDef.make({
     ConfirmedDialog: ($) => $.combine(confirmDialog),
     CancelledDialog: ($) =>
       $.evolve({ confirm: null, customSnooze: null, renaming: null, guestShare: null }),
-    UpdatedCustomSnoozeAmount: ($, { value }) =>
-      $.evolve({
-        customSnooze: (custom) => (custom === null ? null : { ...custom, amount: value }),
-      }),
-    SelectedCustomSnoozeUnit: ($, { value }) =>
-      value === "minutes" || value === "hours" || value === "days"
-        ? $.evolve({
-            customSnooze: (custom) => (custom === null ? null : { ...custom, unit: value }),
-          })
-        : $.model,
-    SubmittedCustomSnooze: ($) => $.combine(submitCustomSnooze),
+    PickedCustomSnooze: ($, { snoozedUntil }) => $.combine(snoozeCustomUntil(snoozedUntil)),
+    PressedSnoozeOptions: ($) =>
+      $.evolve({ customSnooze: null }).emit(SidebarEvents.RequestedSnoozeSettings()),
     PressedShortcut: ($, { command }) =>
       command === "chat.newWithoutProject"
         ? $.run(startWithoutProject($.props.selectedThread?.environmentId))
@@ -1898,7 +1890,20 @@ export const SidebarNoDeps = SidebarDef.make({
             SnoozePresetMenu(h, m, snoozeThread, currentSnoozePresets(new Date(derived.now), m)),
           model.guestShare !== null && GuestShareDialog(h, m, model.guestShare),
           model.confirm !== null && ConfirmDialog(h, m, model.confirm),
-          model.customSnooze !== null && CustomSnoozeDialog(h, m, model.customSnooze),
+          model.customSnooze !== null &&
+            CustomSnoozeDialog(h, {
+              key: "custom-snooze",
+              onEmit: (event) => {
+                switch (event._tag) {
+                  case "Snoozed":
+                    return SidebarMessage.PickedCustomSnooze({ snoozedUntil: event.snoozedUntil });
+                  case "Cancelled":
+                    return SidebarMessage.CancelledDialog();
+                  case "RequestedSnoozeOptions":
+                    return SidebarMessage.PressedSnoozeOptions();
+                }
+              },
+            }),
         )
     );
   },

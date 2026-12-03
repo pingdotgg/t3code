@@ -102,6 +102,7 @@ export const makeMemory = (options?: {
             ? Effect.fail(new Environments.RpcUnavailableError())
             : Effect.succeed(url);
         },
+        absoluteAssetUrl: () => Effect.fail(new Environments.RpcUnavailableError()),
         answerSecret: (input) => record({ _tag: "answerSecret", input }),
         answerFeedback: (input) => record({ _tag: "answerFeedback", input }),
         answerLink: (input) => record({ _tag: "answerLink", input }),
@@ -118,6 +119,7 @@ export const makeMemory = (options?: {
             : Effect.fail(new Environments.RpcUnavailableError()),
         writeProjectFile: () => Effect.void,
         threadFacts: () => Stream.never,
+        threadTaskList: () => Stream.never,
         runLineageAction: () => Effect.void,
         vcsRefs: () =>
           Effect.succeed({

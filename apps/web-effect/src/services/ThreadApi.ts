@@ -1,6 +1,10 @@
-import type { EnvironmentSupervisor } from "@t3tools/client-runtime/connection";
+import { EnvironmentSupervisor } from "@t3tools/client-runtime/connection";
 import * as Operations from "@t3tools/client-runtime/operations";
-import { AssetUrlMinter, ProjectFaviconUrls } from "@t3tools/client-runtime/state/assets";
+import {
+  AssetUrlMinter,
+  ProjectFaviconUrls,
+  resolveAssetUrl,
+} from "@t3tools/client-runtime/state/assets";
 import { EnvironmentShells } from "@t3tools/client-runtime/state/shell";
 import {
   EnvironmentThreads,
@@ -63,6 +67,7 @@ import {
   type ThreadRelations,
 } from "../domain/thread/detailsData.ts";
 import * as ThreadDetailsData from "../domain/thread/detailsData.ts";
+import { findLatestTaskList, type TaskList } from "../components/thread/details/taskList.ts";
 import type {
   EditorId,
   ProjectId,
@@ -362,6 +367,13 @@ export class ThreadApi extends Context.Service<
     readonly assetUrl: (
       resource: AssetResource,
     ) => Effect.Effect<string, AssetUrlError | Environments.ClientError>;
+    /**
+     * apps/web openFileInPreview's address: an absolute URL on the environment's own origin, so
+     * the integrated browser loads it wherever the environment runs.
+     */
+    readonly absoluteAssetUrl: (
+      resource: AssetResource,
+    ) => Effect.Effect<string, AssetUrlError | Environments.ClientError>;
     readonly answerSecret: (
       input: SecretRequestAnswerInput,
     ) => Effect.Effect<void, RequestAnswerError | Environments.ClientError>;
@@ -417,6 +429,10 @@ export class ThreadApi extends Context.Service<
     readonly threadFacts: (
       threadId: ThreadId,
     ) => Stream.Stream<ThreadDetailsData.ThreadFacts, Environments.ClientError>;
+    /** The agent's latest task list, for the details card; null while it has none. */
+    readonly threadTaskList: (
+      threadId: ThreadId,
+    ) => Stream.Stream<TaskList | null, Environments.ClientError>;
     /** Merge back, disconnect or stop, run after the thread's earlier changes. */
     readonly runLineageAction: (
       action: ThreadDetailsData.LineageAction,
@@ -940,6 +956,20 @@ const make = Effect.gen(function* () {
         Effect.map((result) => result.relativeUrl),
         Effect.mapError((cause) => new AssetUrlError({ resource: resource._tag, cause })),
       ),
+    absoluteAssetUrl: (resource) =>
+      rpc
+        .run(
+          Effect.gen(function* () {
+            const result = yield* minter.mint({ resource });
+            const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+            const prepared = yield* SubscriptionRef.get(supervisor.prepared);
+            const url = Option.flatMapNullishOr(prepared, (connection) =>
+              resolveAssetUrl(connection.httpBaseUrl, result.relativeUrl),
+            );
+            return yield* Effect.fromOption(url);
+          }),
+        )
+        .pipe(Effect.mapError((cause) => new AssetUrlError({ resource: resource._tag, cause }))),
     answerSecret: (input) =>
       rpcCall(
         (client) => client[WS_METHODS.secretsAnswerRequest](input),
@@ -1038,6 +1068,16 @@ const make = Effect.gen(function* () {
             ),
             Stream.map(ThreadDetailsData.deriveThreadFacts),
             Stream.changesWith(ThreadDetailsData.sameThreadFacts),
+          ),
+        ),
+      ),
+    threadTaskList: (threadId) =>
+      Stream.unwrap(
+        Effect.map(refOf(threadId), (ref) =>
+          threads.changes(ref).pipe(
+            Stream.filterMap((state) => Result.fromOption(state.data, () => undefined)),
+            Stream.changesWith((a, b) => a.plans === b.plans && a.runs === b.runs),
+            Stream.map(findLatestTaskList),
           ),
         ),
       ),

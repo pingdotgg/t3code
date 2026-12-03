@@ -1,10 +1,7 @@
 import { Command, Component } from "effect/ui";
 import { HtmlCommand } from "effect/ui/html";
 import { AsyncResult } from "effect/reactivity";
-import {
-  pickSnoozePreset,
-  resolveCustomSnooze,
-} from "@t3tools/client-runtime/state/thread-settled";
+import { pickSnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { activeThreadSortKey, planPinnedReorder } from "@t3tools/client-runtime/state/thread-sort";
 import { planThreadUndo } from "@t3tools/client-runtime/state/thread-undo";
 import { msg } from "gt-i18n";
@@ -53,7 +50,6 @@ import {
   type SidebarMenuItem,
 } from "./sidebarMenus.ts";
 import { makeOperationRunner, operationErrorText } from "./sidebarOperations.ts";
-import { CustomSnoozeInput } from "./SidebarOverlays.ts";
 import { RenameInput } from "./SidebarRows.ts";
 import {
   listedDrafts,
@@ -792,8 +788,8 @@ export const pressedMenuItem = (menuItemId: string, menu?: SidebarMenu) =>
       if (menuItemId === "snooze:custom") {
         return $.evolve({
           menu: null,
-          customSnooze: { threads: refs, amount: "2", unit: "hours" },
-        }).run(HtmlCommand.focus(CustomSnoozeInput, silent));
+          customSnooze: { threads: refs },
+        });
       }
       const until = pickPreset(ctx, menuItemId.slice("snooze:".length));
       return until === null ? $.evolve({ menu: null }) : $.combine(snoozeThreadsUntil(refs, until));
@@ -1009,8 +1005,8 @@ export const pickedSnoozePreset = (thread: ScopedThreadRef, presetId: string) =>
     if (presetId === "custom") {
       return $.evolve({
         snoozeMenuThread: null,
-        customSnooze: { threads: [thread], amount: "2", unit: "hours" },
-      }).run(HtmlCommand.focus(CustomSnoozeInput, silent));
+        customSnooze: { threads: [thread] },
+      });
     }
     const until = pickPreset(ctxFor($), presetId);
     return until === null
@@ -1037,19 +1033,15 @@ const loadOlderSettled = SidebarDef.update(($) => {
   );
 });
 
-export const submitCustomSnooze = SidebarDef.update(($) => {
-  const custom = $.model.customSnooze;
-  if (custom === null) return $.model;
-  const ctx = ctxFor($);
-  const until = resolveCustomSnooze(
-    { mode: "duration", amount: custom.amount, unit: custom.unit },
-    new Date(ctx.derived.now),
-  );
-  if (until === null) return $.evolve({ error: ctx.m(msg("Enter a positive duration.")) });
-  return $.combine(snoozeThreadsUntil(custom.threads, until), ($) =>
-    $.evolve({ customSnooze: null }),
-  );
-});
+/** The shared custom snooze dialog's pick, for the threads it was opened for. */
+export const snoozeCustomUntil = (snoozedUntil: string) =>
+  SidebarDef.update(($) => {
+    const custom = $.model.customSnooze;
+    if (custom === null) return $.model;
+    return $.combine(snoozeThreadsUntil(custom.threads, snoozedUntil), ($) =>
+      $.evolve({ customSnooze: null }),
+    );
+  });
 
 export const submitAddProject = SidebarDef.update(($) => {
   const path = $.model.addProjectPath?.trim() ?? "";

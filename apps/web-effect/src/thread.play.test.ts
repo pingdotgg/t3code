@@ -136,8 +136,10 @@ it.effect("folds a finished turn, forks a response, rewinds, and removes a queue
   Effect.gen(function* () {
     const calls = yield* Ref.make<ReadonlyArray<ThreadApi.ThreadApiCall>>([]);
     // The server deferred the turn's work behind its first command; opening the fold loads it.
+    // Files revert only in an isolated worktree, as apps/web's RevertConfirmHost.
     const deferred = {
       ...projection,
+      thread: { ...projection.thread, worktreePath: "/repo/.t3/worktrees/clamp" },
       visibleTurnItems: projection.visibleTurnItems.map((row) =>
         row.sourceItemId === "cmd-1"
           ? {

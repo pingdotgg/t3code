@@ -3,9 +3,11 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
+import { EnvironmentId, type ServerConfig, ThreadId } from "@t3tools/contracts";
 
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "../../lib/keybindings.ts";
 import { AppRoute, DraftId } from "../../routes.ts";
+import * as ServerConfigFixtures from "../../services/ServerConfig.test-fixtures.ts";
 import { AppNoDeps } from "../App.ts";
 import { CheckAuth } from "./appCommands.ts";
 import { AppMessage, type AppModel } from "./appSchema.ts";
@@ -52,13 +54,18 @@ const onMac = <A>(run: () => A): A => {
   }
 };
 
-const shortcut = (model: AppModel, key: ReturnType<typeof press>, phase: "capture" | "bubble") =>
+const shortcut = (
+  model: AppModel,
+  key: ReturnType<typeof press>,
+  phase: "capture" | "bubble",
+  config: AsyncResult.AsyncResult<ServerConfig, unknown> = AsyncResult.initial(),
+) =>
   onMac(() =>
     shortcutOf(
       stateOf(model, {
         shells: noShells,
         clientSettings: AsyncResult.initial(),
-        config: AsyncResult.initial(),
+        config,
         environmentConfigs: noShells,
       }),
       DEFAULT_RESOLVED_KEYBINDINGS,
@@ -69,6 +76,22 @@ const shortcut = (model: AppModel, key: ReturnType<typeof press>, phase: "captur
   );
 
 describe("App shortcuts", () => {
+  it.effect("takes Mod+F on a thread only when its server searches threads", () =>
+    Effect.gen(function* () {
+      const thread = { environmentId: EnvironmentId.make("local"), threadId: ThreadId.make("t-1") };
+      const s = yield* appStory(AppRoute.EnvironmentThread({ params: thread }));
+      const find = (threadFind: boolean) =>
+        shortcut(
+          s.model,
+          press("f", { meta: true }),
+          "bubble",
+          AsyncResult.success(ServerConfigFixtures.serverConfig({ threadFind })),
+        );
+      assert.isUndefined(find(false));
+      assert.deepStrictEqual(find(true), AppMessage.PressedShortcut({ command: "chat.find" }));
+    }),
+  );
+
   it.effect("runs history in the capture phase and page commands in the bubble phase", () =>
     Effect.gen(function* () {
       const s = yield* appStory(AppRoute.Home());

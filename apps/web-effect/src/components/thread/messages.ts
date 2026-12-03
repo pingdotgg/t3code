@@ -1,9 +1,11 @@
 import {
+  ProviderApprovalDecision,
   RuntimeRequestId,
   CheckpointId,
   CheckpointScopeId,
   ProviderInstanceId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -17,6 +19,7 @@ import {
 import * as Schema from "effect/Schema";
 
 import { CitedContextRecord, ThreadMention } from "../../domain/composer/composerSchemas.ts";
+import { ResponseSubagent } from "../../domain/thread/timeline.ts";
 import { QuestionAnswers, UploadedAttachment } from "../../model.ts";
 import { RestoredFile } from "../composer/composerState.ts";
 import { AttachmentTarget, PanelAsk } from "../panel/panelRequest.ts";
@@ -37,6 +40,10 @@ export const ThreadAsk = UiSchema.TaggedEnum({
   Find: {},
   /** Something for the right panel, which opens for it. */
   Panel: { ask: PanelAsk },
+  /** A linked prompt's text for the composer, its first `hiddenCharacters` kept out of sight. */
+  PlacePrompt: { text: Schema.String, hiddenCharacters: Schema.Number },
+  /** A linked prompt could not be placed; the composer says why. */
+  LinkedPromptFailed: { message: Schema.String },
   /** Open the terminal drawer on this terminal. */
   RevealTerminal: { terminalId: Schema.String },
 });
@@ -62,10 +69,10 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   OpenedTitleSubmenu: { menuItemId: Schema.NullOr(Schema.String) },
   ConfirmedDeleteThread: {},
   CancelledDeleteThread: {},
-  UpdatedCustomSnoozeAmount: { value: Schema.String },
-  SelectedCustomSnoozeUnit: { value: Schema.String },
-  SubmittedCustomSnooze: {},
+  /** The custom snooze dialog's answer: a time, or nothing when it was dismissed. */
+  PickedCustomSnooze: { snoozedUntil: Schema.String },
   CancelledCustomSnooze: {},
+  PressedSnoozeOptions: {},
   PressedNewThreadInProject: {},
   PressedOpenProjectSettings: {},
   ToggledFind: {},
@@ -89,10 +96,7 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   SelectedComposerModel: { provider: ProviderInstanceId, model: Schema.String },
   SelectedComposerInteractionMode: { interactionMode: Schema.Literals(["default", "plan"]) },
   SelectedRuntimeMode: { runtimeMode: RuntimeMode },
-  PressedApprovalDecision: {
-    requestId: RuntimeRequestId,
-    decision: Schema.Literals(["accept", "acceptForSession", "decline"]),
-  },
+  PressedApprovalDecision: { requestId: RuntimeRequestId, decision: ProviderApprovalDecision },
   SubmittedQuestionAnswers: {
     requestId: RuntimeRequestId,
     answers: QuestionAnswers,
@@ -122,6 +126,12 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   SelectedMinimapTurn: { rowId: Schema.String },
   HoveredMinimapTurn: { rowId: Schema.NullOr(Schema.String) },
   RequestedComposerInsert: { text: Schema.String },
+  /** A response's Reply: the composer's next message replies to it (apps/web replyToResponse). */
+  RequestedComposerReply: {
+    citation: AssistantCitation,
+    itemId: TurnItemId,
+    subagents: Schema.Array(ResponseSubagent),
+  },
   /** A response's selection cited from the timeline, for this thread's composer. */
   CitedSelection: { citation: AssistantCitation },
   /** The location, whose hash may name a quote to reveal. */
@@ -214,12 +224,20 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   UpdatedTitleDraft: { value: Schema.String },
   SubmittedRename: {},
   CancelledRename: {},
+  /** A press on another header button while renaming drops the edit (apps/web ChatHeader). */
+  PressedHeaderButtonWhileRenaming: {},
   PressedToggleDiffPanel: {},
   PressedToggleTerminal: {},
   FailedAction: { message: Schema.String },
   /** `editor.openFavorite` (⌘O): the details card's Open-in button acts, as apps/web's does. */
   /** The details card opened a server's preview: the right panel shows it. */
   RequestedShowPreview: { tabId: Schema.String },
+  /** apps/web openFileInPreview: an HTML or PDF file link opens in the integrated browser. */
+  RequestedOpenInBrowser: { path: Schema.String },
+  /** An MCP app's approved message: sent as the user's, queued after the active turn. */
+  RequestedSendAppMessage: { text: Schema.String },
+  /** A scheduled run's message: its automation's editor in Settings. */
+  PressedOpenAutomation: { taskId: ScheduledTaskId },
   /** The server's find over the whole thread: its count and selected match. */
   ReceivedFindResult: {
     query: Schema.String,

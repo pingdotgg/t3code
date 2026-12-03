@@ -1,5 +1,6 @@
 import {
   DEFAULT_CLIENT_SETTINGS,
+  ProjectId,
   ProviderInstanceId,
   RunId,
   ThreadId,
@@ -52,6 +53,7 @@ it.effect("tells its tab what changed in the side chat, once per change", () =>
     const s = yield* Story.make(SideChatPane, props);
     s.keepPending("config")
       .keepPending("client")
+      .keepPending("shells")
       .loaded("thread", snapshot("Side chat", []))
       .emitted(SideChatPaneEvents.ChangedTab({ title: "Side chat", state: null, used: false }))
       // A new snapshot that changes nothing the tab shows is not reported again.
@@ -71,6 +73,7 @@ it.effect("loads a queued message into its composer to edit, as the main thread 
     const s = yield* Story.make(SideChatPane, props);
     s.keepPending("config")
       .keepPending("client")
+      .keepPending("shells")
       .loaded("thread", {
         ...base,
         meta: {
@@ -105,6 +108,7 @@ it.effect("says a failed delete in a toast", () =>
   Effect.gen(function* () {
     const s = yield* Story.make(SideChatPane, props);
     s.keepPending("config")
+      .keepPending("shells")
       .loaded("client", { ...DEFAULT_CLIENT_SETTINGS, confirmThreadDelete: false })
       .loaded("thread", snapshot("Side chat", []))
       .emitted(SideChatPaneEvents.ChangedTab({ title: "Side chat", state: null, used: false }))
@@ -127,11 +131,49 @@ it.effect("deletes nothing once the host says this session may not change thread
   Effect.gen(function* () {
     const s = yield* Story.make(SideChatPane, props);
     s.keepPending("config")
+      .keepPending("shells")
       .loaded("client", { ...DEFAULT_CLIENT_SETTINGS, confirmThreadDelete: false })
       .loaded("thread", snapshot("Side chat", []))
       .emitted(SideChatPaneEvents.ChangedTab({ title: "Side chat", state: null, used: false }))
       .send(SideChatPaneMessage.ReceivedOperateAccess({ granted: false }))
       .send(SideChatPaneMessage.PressedDelete())
       .expectNone();
+  }),
+);
+
+it.effect("counts as listed only once the thread list names it, so a new fork is not deleted", () =>
+  Effect.gen(function* () {
+    const shell = (ids: ReadonlyArray<ThreadId>) => ({
+      projects: [],
+      threads: ids.map((id) => ({
+        id,
+        environmentId: memoryEnvironmentId,
+        projectId: ProjectId.make("project-1"),
+        title: "Side chat",
+        status: "idle",
+        provider: ProviderInstanceId.make("devReplay"),
+        model: "showcase",
+        interactionMode: "default",
+        runtimeMode: "full-access",
+        branch: null,
+        updatedAt: "2026-11-01T12:00:00.000Z",
+        latestMessagePreview: null,
+        hasPendingApproval: false,
+        lastError: null,
+      })),
+    });
+    const s = yield* Story.make(SideChatPane, props);
+    s.keepPending("config")
+      .keepPending("client")
+      .loaded("thread", snapshot("Side chat", []))
+      .emitted(SideChatPaneEvents.ChangedTab({ title: "Side chat", state: null, used: false }))
+      // Just forked: the list has not caught up yet.
+      .loaded("shells", shell([]));
+    assert.isFalse(s.model.listed);
+    s.loaded("shells", shell([threadId]));
+    assert.isTrue(s.model.listed);
+    // Leaving the list now reads as a delete; the flag stays to say so.
+    s.loaded("shells", shell([]));
+    assert.isTrue(s.model.listed);
   }),
 );

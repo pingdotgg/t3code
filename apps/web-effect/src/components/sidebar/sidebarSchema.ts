@@ -165,13 +165,8 @@ export const SidebarModel = Schema.Struct({
       title: Schema.String,
     }),
   ),
-  customSnooze: Schema.NullOr(
-    Schema.Struct({
-      threads: Schema.Array(ScopedThreadRef),
-      amount: Schema.String,
-      unit: Schema.Literals(["minutes", "hours", "days"]),
-    }),
-  ),
+  /** The threads the shared custom snooze dialog is open for. */
+  customSnooze: Schema.NullOr(Schema.Struct({ threads: Schema.Array(ScopedThreadRef) })),
   undo: Schema.NullOr(
     Schema.Struct({
       token: Schema.Number,
@@ -327,9 +322,9 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   ExpiredUndo: { token: Schema.Number },
   ConfirmedDialog: {},
   CancelledDialog: {},
-  UpdatedCustomSnoozeAmount: { value: Schema.String },
-  SelectedCustomSnoozeUnit: { value: Schema.String },
-  SubmittedCustomSnooze: {},
+  PickedCustomSnooze: { snoozedUntil: Schema.String },
+  /** The custom snooze dialog's "Edit snooze options". */
+  PressedSnoozeOptions: {},
   PressedShortcut: { command: Schema.String },
   PressedEscape: {},
   HeldJumpModifier: {},
@@ -454,6 +449,8 @@ export const SidebarEvents = UiSchema.TaggedEnum({
   /** Opens the command palette's add-project flow (`mode: "add-project"`). */
   RequestedAddProject: {},
   RequestedOpenSettings: {},
+  /** Settings → Threads at the snooze presets. */
+  RequestedSnoozeSettings: {},
   RequestedGoHome: {},
   RequestedNavigate: { target: NavigateTarget },
   RequestedHistory: { direction: Schema.Literals(["back", "forward"]) },

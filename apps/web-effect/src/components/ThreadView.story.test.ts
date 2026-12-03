@@ -17,6 +17,7 @@ import { T3ServerRequestError } from "../services/T3Server.ts";
 import { Toast } from "../ui/index.ts";
 import { ComposerAsk } from "./composer/composerState.ts";
 import { ThreadAsk } from "./thread/messages.ts";
+import { RunThreadMenuOp } from "./thread/threadMenu.ts";
 import {
   LoadEarlier,
   RenameThread,
@@ -300,6 +301,78 @@ describe("ThreadView", () => {
       s.send(ThreadViewMessage.ConfirmedArchiveThread())
         .expectExact(RunThreadAction)
         .resolve(RunThreadAction, Component.noop);
+    }),
+  );
+
+  it.effect("snoozes until the custom time it is given, or opens the snooze options", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(ThreadView, props);
+      s.loaded("worktreeSetup", null)
+        .keepPending("config")
+        .keepPending("settings")
+        .loaded("thread", snapshot([["m-1", "hello"]]))
+        .send(ThreadViewMessage.PickedThreadAction({ value: "snooze:custom" }));
+      assert.isTrue(s.model.customSnoozeOpen);
+
+      s.send(ThreadViewMessage.PickedCustomSnooze({ snoozedUntil: "2026-12-04T09:00:00.000Z" }))
+        .expectExact(RunThreadMenuOp)
+        .resolve(RunThreadMenuOp, Component.noop);
+      assert.isFalse(s.model.customSnoozeOpen);
+
+      s.send(ThreadViewMessage.PickedThreadAction({ value: "snooze:custom" }))
+        .send(ThreadViewMessage.PressedSnoozeOptions())
+        .emitted(
+          ThreadViewEvents.RequestedOpenSettingsSection({
+            section: "threads",
+            targetId: "snooze-options",
+          }),
+        );
+      assert.isFalse(s.model.customSnoozeOpen);
+    }),
+  );
+
+  it.effect("a press on another header button drops the rename instead of saving it", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(ThreadView, props);
+      s.loaded("worktreeSetup", null)
+        .keepPending("config")
+        .keepPending("settings")
+        .loaded("thread", snapshot([["m-1", "hello"]]))
+        .send(ThreadViewMessage.PressedStartRename())
+        .resolve(HtmlCommand.Focus, { found: true })
+        .resolve(HtmlCommand.Select, { found: true })
+        .send(ThreadViewMessage.UpdatedTitleDraft({ value: "Half typed" }))
+        .send(ThreadViewMessage.PressedHeaderButtonWhileRenaming())
+        // The field's blur follows the press.
+        .send(ThreadViewMessage.SubmittedRename())
+        .expectNone();
+      assert.isFalse(s.model.isRenamingTitle);
+    }),
+  );
+
+  it.effect("asking for find while it is open searches again from the first turn on screen", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(ThreadView, props);
+      s.given((model) => ({ ...model, findOpen: true }))
+        .loaded("worktreeSetup", null)
+        .keepPending("settings")
+        .loaded(
+          "thread",
+          snapshot([
+            ["m-1", "needle one"],
+            ["m-2", "needle two"],
+          ]),
+        )
+        .loaded("config", ServerConfigFixtures.serverConfig({ threadFind: true }))
+        .send(ThreadViewMessage.UpdatedFindQuery({ value: "needle" }));
+      assert.strictEqual(s.model.findIndex, 0);
+
+      s.send(ThreadViewMessage.ScrolledTimeline({ firstRowId: "m-2", atEnd: false }))
+        .send(ThreadViewMessage.ReceivedRequest({ seq: 1, ask: ThreadAsk.Find() }))
+        .emitted(ThreadViewEvents.HandledRequest({ seq: 1 }))
+        .resolve(HtmlCommand.Focus, { found: true })
+        .resolve(HtmlCommand.Select, { found: true });
+      assert.strictEqual(s.model.findIndex, 1);
     }),
   );
 

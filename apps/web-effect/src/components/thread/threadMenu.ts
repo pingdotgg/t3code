@@ -1,10 +1,7 @@
 import { ThreadId, EnvironmentId } from "@t3tools/contracts";
 import { Command, Component } from "effect/ui";
 import type { Html } from "effect/ui/html";
-import {
-  pickSnoozePreset,
-  resolveCustomSnooze,
-} from "@t3tools/client-runtime/state/thread-settled";
+import { pickSnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -248,9 +245,8 @@ export function threadMenuRows(
               })
                 .attr("aria-label", item.label)
                 .children(entryContent(h, item), Menu.SubmenuChevron(h)),
-              Menu.Popup(h, submenu, { maxHeight: "70vh" })
+              Menu.Popup(h, submenu, { maxHeight: "70vh", width: "context" })
                 .attr("aria-label", item.label)
-                .class("w-56")
                 .children(
                   item.children!.flatMap((child, i) => [
                     separatorBefore(h, submenu, child, i),
@@ -264,10 +260,7 @@ export function threadMenuRows(
 
 export const ThreadMenuOp = Schema.Union([
   Schema.TaggedStruct("SnoozePreset", { presetId: Schema.String }),
-  Schema.TaggedStruct("SnoozeFor", {
-    amount: Schema.String,
-    unit: Schema.Literals(["minutes", "hours", "days"]),
-  }),
+  Schema.TaggedStruct("SnoozeUntil", { snoozedUntil: Schema.String }),
   Schema.TaggedStruct("Unsnooze", {}),
   Schema.TaggedStruct("RegenerateTitle", {}),
   Schema.TaggedStruct("SetAutoSettle", { enabled: Schema.Boolean }),
@@ -318,16 +311,8 @@ export class RunThreadMenuOp extends Command.Service<RunThreadMenuOp>()(
               });
               return snoozeUntil(threadId, picked?.snoozedUntil ?? null);
             });
-          case "SnoozeFor":
-            return Effect.flatMap(Clock.currentTimeMillis, (nowMs) =>
-              snoozeUntil(
-                threadId,
-                resolveCustomSnooze(
-                  { mode: "duration", amount: op.amount, unit: op.unit },
-                  new Date(nowMs),
-                ),
-              ),
-            );
+          case "SnoozeUntil":
+            return snoozeUntil(threadId, op.snoozedUntil);
           case "Unsnooze":
             return server.unsnoozeThread(threadId);
           case "RegenerateTitle":

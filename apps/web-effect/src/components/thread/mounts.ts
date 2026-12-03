@@ -104,6 +104,25 @@ function rowRanges(row: Element, query: string): Array<Range> {
   return ranges;
 }
 
+// apps/web threadFindHighlights: what hides a match is a `hidden` element or a collapsed fold
+// that clips it. `beforematch` does not bubble, so each fold gets its own.
+const FOLD_SELECTOR = "[hidden], [data-thread-find-fold]";
+
+function revealFolded(range: Range, container: HTMLElement): void {
+  for (
+    let fold = range.startContainer.parentElement?.closest(FOLD_SELECTOR);
+    fold && container.contains(fold);
+    fold = fold.parentElement?.closest(FOLD_SELECTOR)
+  ) {
+    if (
+      fold.hasAttribute("hidden") ||
+      range.getBoundingClientRect().bottom > fold.getBoundingClientRect().bottom
+    ) {
+      fold.dispatchEvent(new Event("beforematch"));
+    }
+  }
+}
+
 /**
  * Paints find matches in the rows the timeline has rendered with the CSS Custom Highlight API,
  * so markdown is never rewritten, and brings the active one into view once its row renders.
@@ -189,6 +208,8 @@ export const HighlightFindMatches = Mount.make(
         else api.registry.set(FIND_ACTIVE_HIGHLIGHT, api.make([active]));
         // The list's own jump to the row lands first; the match is placed a frame later.
         if (active !== null && revealed !== args.navigation) {
+          // A fold that hides the match opens for it; its growth re-applies, and then reveals.
+          revealFolded(active, node);
           const target = active;
           const navigation = args.navigation;
           cancelAnimationFrame(revealFrame);

@@ -65,6 +65,7 @@ import { DiffPanel, DiffRevealRequest, TimelineDiffFile } from "./panel/DiffPane
 import { AttachmentTarget, PanelAsk, PanelRequest } from "./panel/panelRequest.ts";
 import { AttachmentPreview } from "./files/AttachmentPreview.ts";
 import { LinkPullRequestDialog } from "./palette/LinkPullRequestDialog.ts";
+import { RuntimeModeValue } from "../domain/composer/composerSchemas.ts";
 import { ThreadRelations } from "../domain/thread/detailsData.ts";
 import { closedTooltip, IconToggle, OpenTooltip, type Tips } from "./panel/chrome.ts";
 import { FileTypeIcon } from "./panel/panelIcons.ts";
@@ -139,7 +140,13 @@ export const DiffViewProps = Schema.Struct({
    * Given, the thread offers side chats (it is neither one nor a subagent); `hasMessages` is
    * whether one can start yet.
    */
-  sideChats: Schema.optional(Schema.Struct({ hasMessages: Schema.Boolean })),
+  sideChats: Schema.optional(
+    Schema.Struct({
+      hasMessages: Schema.Boolean,
+      /** The parent composer's permission mode, which a side chat the "+" menu starts takes. */
+      runtimeMode: Schema.optional(Schema.NullOr(RuntimeModeValue)),
+    }),
+  ),
   /** The thread's pending ask of the panel. */
   request: Schema.optional(Schema.NullOr(PanelRequest)),
   /** The project scripts' preview URLs, which the browser lists first. */
@@ -576,14 +583,14 @@ class DuplicatePreview extends Command.Service<DuplicatePreview>()("t3/panel/Dup
 }
 
 class StartSideChat extends Command.Service<StartSideChat>()("t3/panel/StartSideChat", {
-  args: { threadId: ThreadId },
+  args: { threadId: ThreadId, runtimeMode: Schema.NullOr(RuntimeModeValue) },
   success: DiffViewMessage,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const composer = yield* ComposerApi.ComposerApi;
-      return ({ threadId }) =>
-        composer.forkSideChat(threadId, null).pipe(
+      return ({ threadId, runtimeMode }) =>
+        composer.forkSideChat(threadId, runtimeMode).pipe(
           Effect.match({
             onSuccess: (sideChatId) =>
               DiffViewMessage.SucceededStartSideChat({ threadId: sideChatId }),
@@ -918,6 +925,7 @@ const requestMessage = (ask: PanelAsk): DiffViewMessage =>
     OpenChanges: () => DiffViewMessage.ReceivedOpenChanges(),
     OpenSurface: ({ kind }) => DiffViewMessage.PickedAddSurface({ kind }),
     TogglePreview: ({ show }) => DiffViewMessage.ReceivedPreviewToggle({ show }),
+    ShowPreviewTab: ({ tabId }) => DiffViewMessage.RequestedShowPreviewTab({ tabId }),
     ReopenClosed: () => DiffViewMessage.ReceivedReopenClosed(),
     OpenPullRequest: ({ host, repository, number, projectId }) =>
       DiffViewMessage.RequestedOpenPullRequest({
@@ -1114,7 +1122,10 @@ export const DiffViewNoDeps = Html.component({
         return $.evolve({ addMenuOpen: false });
       }
       return $.evolve({ addMenuOpen: false, sideChatStarting: true, panelError: null }).run(
-        StartSideChat.make({ threadId: $.props.threadId }),
+        StartSideChat.make({
+          threadId: $.props.threadId,
+          runtimeMode: $.props.sideChats?.runtimeMode ?? null,
+        }),
       );
     },
     ChangedSideChatsSupported: ($, { supported }) => $.evolve({ sideChatsSupported: supported }),

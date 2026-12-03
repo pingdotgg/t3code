@@ -28,7 +28,6 @@ import {
   LucideIcon,
   type LucideIconNode,
   Menu,
-  NativeSelect,
   Popover,
   PreviewCard,
   Spinner,
@@ -66,7 +65,6 @@ import {
 type H = Html.H<SidebarMessage>;
 
 export const AddProjectInput = Html.ref("SidebarAddProjectInput", "input");
-export const CustomSnoozeInput = Html.ref("SidebarCustomSnoozeInput", "input");
 /** A project filter row, by `projectKey`: the arrow keys scroll the active one into view. */
 export const ProjectScopeRow = Html.ref("SidebarProjectScopeRow", "div");
 const projectRowId = (key: string) => `sidebar-project-scope-${encodeURIComponent(key)}`;
@@ -452,63 +450,6 @@ export function ConfirmDialog(h: H, m: M, confirm: NonNullable<SidebarModel["con
                 : m(msg({ context: "verb, delete the thread" })`Delete`),
             ),
           ),
-        ],
-      }),
-  });
-}
-
-const SNOOZE_UNITS = [
-  { value: "minutes", label: msg("Minutes") },
-  { value: "hours", label: msg("Hours") },
-  { value: "days", label: msg("Days") },
-] as const;
-
-export function CustomSnoozeDialog(h: H, m: M, custom: NonNullable<SidebarModel["customSnooze"]>) {
-  return Dialog.Root(h, {
-    key: "custom-snooze",
-    props: { open: true },
-    onEmit: Dialog.events(h, { onClose: () => SidebarMessage.CancelledDialog() }),
-    view: (dialog) =>
-      Dialog.Content(h, dialog, {
-        size: "sm",
-        children: [
-          h.form
-            .on("submit", () => SidebarMessage.SubmittedCustomSnooze())
-            .children(
-              Dialog.Header(h).children(Dialog.Title(h, dialog).children(m(msg("Snooze for")))),
-              h.div.class("flex gap-2 px-5").children(
-                Input(h, {
-                  value: custom.amount,
-                  size: "sm",
-                  width: "w-20",
-                  onUpdate: (value) => SidebarMessage.UpdatedCustomSnoozeAmount({ value }),
-                })
-                  .ref(CustomSnoozeInput)
-                  .attr("type", "number")
-                  .attr("min", "1")
-                  .attr("aria-label", m(msg("Snooze amount"))),
-                NativeSelect(h, {
-                  label: m(msg("Snooze unit")),
-                  value: custom.unit,
-                  options: SNOOZE_UNITS.map((unit) => ({
-                    value: unit.value,
-                    label: m(unit.label),
-                  })),
-                  size: "sm",
-                  onChange: (value) => SidebarMessage.SelectedCustomSnoozeUnit({ value }),
-                }).class("flex-1"),
-              ),
-              Dialog.Footer(h).children(
-                Button(h, {
-                  variant: "outline",
-                  size: "sm",
-                  onPress: SidebarMessage.CancelledDialog(),
-                }).children(m(msg("Cancel"))),
-                Button(h, { size: "sm", type: "submit" }).children(
-                  m(msg({ context: "verb, snooze the thread" })`Snooze`),
-                ),
-              ),
-            ),
         ],
       }),
   });

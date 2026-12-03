@@ -35,6 +35,8 @@ export const PanelAsk = UiSchema.TaggedEnum({
    * unless `show` (the app just opened the panel for it).
    */
   TogglePreview: { show: Schema.Boolean },
+  /** A preview tab the thread opened or found, such as a file shown in the browser, in front. */
+  ShowPreviewTab: { tabId: Schema.String },
   /** A link opened in the in-app browser (e.g. from the terminal): front its preview tab. */
   OpenPreviewTab: { tabId: Schema.String },
   /** The app's `view.reopenClosed`: reopen the last closed tab. */

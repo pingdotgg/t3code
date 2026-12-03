@@ -13,6 +13,7 @@ import {
   RuntimeRequestId,
   ThreadId,
   WS_METHODS,
+  type ProviderApprovalDecision,
   type RuntimeMode,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -237,7 +238,7 @@ export class T3Server extends Context.Service<
     readonly respondApproval: (input: {
       readonly threadId: ThreadId;
       readonly requestId: RuntimeRequestId;
-      readonly decision: "accept" | "acceptForSession" | "decline" | "cancel";
+      readonly decision: ProviderApprovalDecision;
     }) => Effect.Effect<void, T3ServerError>;
     readonly respondUserInput: (input: {
       readonly threadId: ThreadId;
@@ -690,7 +691,7 @@ const make = Effect.gen(function* () {
   const respondApproval = (input: {
     readonly threadId: ThreadId;
     readonly requestId: RuntimeRequestId;
-    readonly decision: "accept" | "acceptForSession" | "decline" | "cancel";
+    readonly decision: ProviderApprovalDecision;
   }) => command("approvalResponse", input.threadId)(Operations.respondToThreadApproval(input));
   const respondUserInput = (input: {
     readonly threadId: ThreadId;

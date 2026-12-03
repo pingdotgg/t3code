@@ -22,6 +22,8 @@ export interface QueuedMessageHandlers<Msg> {
   readonly edit: (runId: RunId, text: string) => Msg;
   readonly resume: () => Msg;
   readonly toggleShowAll: () => Msg;
+  /** The inline Cancel beside "Editing in the composer". */
+  readonly cancelEdit: () => Msg;
 }
 
 const QUEUE_VISIBLE_ROWS = 3;
@@ -34,18 +36,33 @@ const queuedPreviewText = (text: string) =>
         replaceComposerContextReferences(text, (reference) => reference.label),
       ).trim();
 
-/** apps/web QueuedRunsControl's "Send now" tooltip for what sending does right now. */
-function queuedSendLabel(m: M, send: ThreadMeta["queued"][number]["send"]) {
+/**
+ * apps/web QueuedRunsControl's "Send now" tooltip for what sending does right now, with the steer
+ * shortcut on the message it sends (the first).
+ */
+function queuedSendLabel(
+  m: M,
+  send: ThreadMeta["queued"][number]["send"],
+  shortcut: string | null,
+) {
   switch (send) {
     case "start":
-      return m(msg("Start a turn with this message"));
+      return shortcut === null
+        ? m(msg("Start a turn with this message"))
+        : m(msg`Start a turn with this message (${{ shortcut }})`);
     case "skip-compaction":
-      return m(msg("Skip compaction and send this message"));
+      return shortcut === null
+        ? m(msg("Skip compaction and send this message"))
+        : m(msg`Skip compaction and send this message (${{ shortcut }})`);
     case "move-command":
-      return m(msg("Move this command to the front of the queue"));
+      return shortcut === null
+        ? m(msg("Move this command to the front of the queue"))
+        : m(msg`Move this command to the front of the queue (${{ shortcut }})`);
     case "steer":
     case null:
-      return m(msg("Send into the current turn"));
+      return shortcut === null
+        ? m(msg("Send into the current turn"))
+        : m(msg`Send into the current turn (${{ shortcut }})`);
   }
 }
 
@@ -61,6 +78,11 @@ export function QueuedMessages<Msg>(
     readonly workspaceMissing: boolean;
     readonly showAll: boolean;
     readonly editingRunId: RunId | null;
+    /** `thread.steerQueuedMessage`'s and `thread.editQueuedMessage`'s shortcut labels. */
+    readonly steerShortcut: string | null;
+    readonly editShortcut: string | null;
+    /** apps/web queuedRunEditBlockedReason: why no queued message opens in the composer now. */
+    readonly editBlockedReason: string | null;
     readonly on: QueuedMessageHandlers<Msg>;
   },
 ) {
@@ -187,10 +209,16 @@ export function QueuedMessages<Msg>(
                   .class("flex items-center gap-0.5 pe-1 text-xs text-muted-foreground")
                   .children(
                     editing
-                      ? h.span
-                          .key("editing")
-                          .class("px-1 text-foreground")
-                          .children(m(msg("Editing in the composer")))
+                      ? [
+                          h.span
+                            .key("editing")
+                            .class("px-1 text-foreground")
+                            .children(m(msg("Editing in the composer"))),
+                          Button(h, { variant: "ghost", size: "xs", onPress: on.cancelEdit() })
+                            .key("cancel-edit")
+                            .attr("aria-label", m(msg("Cancel editing queued message")))
+                            .children(m(msg("Cancel"))),
+                        ]
                       : [
                           queued.send !== null &&
                             !workspaceMissing &&
@@ -200,18 +228,38 @@ export function QueuedMessages<Msg>(
                               onPress: on.sendNow(queued.runId),
                             })
                               .key("send")
-                              .attr("title", queuedSendLabel(m, queued.send))
+                              .attr(
+                                "title",
+                                queuedSendLabel(
+                                  m,
+                                  queued.send,
+                                  index === 0 ? options.steerShortcut : null,
+                                ),
+                              )
                               .children(LucideIcon(h, ArrowUp, { size: 12 }), m(msg("Send now"))),
-                          Button(h, {
-                            variant: "ghost-muted",
-                            size: "icon-micro",
-                            disabled: !queued.editable,
-                            onPress: on.edit(queued.runId, queued.text),
-                          })
+                          // The span keeps the tooltip, and its reason, on a disabled button.
+                          h.span
                             .key("edit")
-                            .attr("aria-label", m(msg("Edit queued message")))
-                            .attr("title", m(msg("Edit queued message")))
-                            .children(ThreadIcons.pencil(h, 11)),
+                            .class("flex shrink-0")
+                            .attr(
+                              "title",
+                              options.editBlockedReason ??
+                                (index === total - 1 && options.editShortcut !== null
+                                  ? m(
+                                      msg`Edit in the composer (${{ shortcut: options.editShortcut }})`,
+                                    )
+                                  : m(msg("Edit in the composer"))),
+                            )
+                            .children(
+                              Button(h, {
+                                variant: "ghost-muted",
+                                size: "icon-micro",
+                                disabled: !queued.editable || options.editBlockedReason !== null,
+                                onPress: on.edit(queued.runId, queued.text),
+                              })
+                                .attr("aria-label", m(msg("Edit queued message")))
+                                .children(ThreadIcons.pencil(h, 11)),
+                            ),
                           Button(h, {
                             variant: "ghost-muted",
                             size: "icon-micro",

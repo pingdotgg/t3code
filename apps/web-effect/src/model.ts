@@ -158,6 +158,8 @@ export const ThreadItem = Schema.Struct({
   issues: Schema.optional(Schema.Array(ThreadIssueLink)),
   /** Subagents still running in the background, for the sidebar row's count. */
   runningSubagents: Schema.optional(Schema.Number),
+  /** The linked environment whose agent started this thread, for the header's "From" badge. */
+  linkOrigin: Schema.optional(Schema.NullOr(Schema.String)),
 });
 export type ThreadItem = typeof ThreadItem.Type;
 
@@ -511,6 +513,7 @@ const projectShellThread = (environmentId: EnvironmentId, thread: ShellThread): 
   issues: thread.issues ?? [],
   runningSubagents: (thread.pendingBackgroundTasks ?? []).filter((task) => task.kind === "subagent")
     .length,
+  linkOrigin: thread.linkOrigin?.label ?? null,
 });
 
 const byNewest = (a: ThreadItem, b: ThreadItem) => b.updatedAt.localeCompare(a.updatedAt);

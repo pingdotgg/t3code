@@ -29,6 +29,7 @@ import { I18n } from "./i18n/I18n.ts";
 import { ImageLightbox } from "./ui/ImageLightbox.ts";
 import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
 import { Toast } from "./ui/index.ts";
+import { ImageLightbox } from "./ui/ImageLightbox.ts";
 import * as ComposerApiFixtures from "./services/ComposerApi.test-fixtures.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 

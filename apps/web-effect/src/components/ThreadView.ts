@@ -11,6 +11,7 @@ import {
   ScopedThreadRef,
 } from "@t3tools/contracts";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
+import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import {
   formatAssistantCitationHref,
   parseAssistantCitationHref,
@@ -19,6 +20,7 @@ import { Command, Component, Mount, Subscription, UiSchema, type View } from "ef
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 import { shouldOfferResumeCompaction } from "@t3tools/client-runtime/state/context-window";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { mediaFileReference } from "@t3tools/client-runtime/media-reference";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -28,6 +30,7 @@ import { AsyncResult } from "effect/reactivity";
 import {
   AuthOrchestrationOperateScope,
   EnvironmentId,
+  ProviderApprovalDecision,
   type ResolvedKeybindingsConfig,
   RuntimeRequestId,
   type ServerConfig,
@@ -74,11 +77,13 @@ import * as EnvironmentServices from "../services/EnvironmentServices.ts";
 import * as Environments from "../services/Environments.ts";
 import { ProjectAvatar } from "./sidebar/sidebarVisuals.ts";
 import * as FilesApi from "../services/FilesApi.ts";
+import * as PreviewApi from "../services/PreviewApi.ts";
 import * as T3Server from "../services/T3Server.ts";
 import * as ThreadApi from "../services/ThreadApi.ts";
 import * as SidebarApi from "../services/SidebarApi.ts";
 import { Composer } from "./Composer.ts";
 import { ComposerAsk, ComposerRequest } from "./composer/composerState.ts";
+import { CustomSnoozeDialog } from "./CustomSnoozeDialog.ts";
 import { FileDropOverlay } from "./composer/FileDropOverlay.ts";
 import { PreviewMiniPlayer } from "./preview/PreviewMiniPlayer.ts";
 import type { DiffFileEntry } from "./DiffView.ts";
@@ -125,8 +130,15 @@ import {
 } from "./thread/ThreadTimeline.ts";
 import { clampFindIndex, findInRows, findMatchAt, stepFindIndex } from "./thread/threadFind.ts";
 import { minimapTurnAt, renderMinimap } from "./thread/TimelineRows.ts";
+import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { QueuedMessages } from "./thread/queuedMessages.ts";
-import { ThreadRow, ThreadSnapshot, type ThreadMeta } from "../domain/thread/timeline.ts";
+import {
+  ThreadRow,
+  ThreadSnapshot,
+  type ContextChip,
+  type ThreadMeta,
+} from "../domain/thread/timeline.ts";
+import { RuntimeModeValue, type ThreadMention } from "../domain/composer/composerSchemas.ts";
 import { LiveClientSettings } from "../queries/LiveClientSettings.ts";
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
 import { ChildThreadInput, LiveChildThreadInputs } from "../queries/LiveChildThreadInputs.ts";
@@ -135,14 +147,13 @@ import { LiveWorktreeSetup } from "../queries/LiveWorktreeSetup.ts";
 import { withWorktreeSetupRow, type WorktreeSetupState } from "../domain/thread/worktreeSetup.ts";
 import {
   Alert,
+  badgeClass,
   Button,
   ConfirmDialog,
-  Dialog,
   Input,
   InputGroup,
   LucideIcon,
   Menu,
-  NativeSelect,
   PlainButton,
   Skeleton,
   Toast,
@@ -238,9 +249,8 @@ export const ThreadViewModel = Schema.Struct({
   detailsTall: Schema.Boolean,
   titleMenuOpen: Schema.Boolean,
   titleSubmenu: Schema.NullOr(Schema.String),
-  customSnooze: Schema.NullOr(
-    Schema.Struct({ amount: Schema.String, unit: Schema.Literals(["minutes", "hours", "days"]) }),
-  ),
+  /** The title menu's Custom… snooze dialog is open. */
+  customSnoozeOpen: Schema.Boolean,
   confirmingDelete: ConfirmDialog.State(Schema.Null),
   confirmingArchive: ConfirmDialog.State(Schema.Null),
   /** Whether this session may change threads; null until the host answers. */
@@ -358,6 +368,11 @@ export const ThreadViewEvents = UiSchema.TaggedEnum({
   RequestedNewThreadOnBranch: { branch: Schema.String },
   RequestedDeleteThread: {},
   RequestedOpenProjectSettings: {},
+  /** A settings page, scrolled to `targetId` when given: Custom snooze's "Edit snooze options". */
+  RequestedOpenSettingsSection: {
+    section: Schema.String,
+    targetId: Schema.optional(Schema.String),
+  },
   RequestedOpenThread: { threadId: ThreadId },
   /** A response fork finished; it opens only while this thread is still the one on screen. */
   CreatedFork: { threadId: ThreadId },
@@ -515,7 +530,7 @@ export class RespondApproval extends Command.Service<RespondApproval>()("t3/Resp
   args: {
     threadId: ThreadId,
     requestId: RuntimeRequestId,
-    decision: Schema.Literals(["accept", "acceptForSession", "decline"]),
+    decision: ProviderApprovalDecision,
   },
   success: Schema.Union([ThreadViewMessage, Component.Noop]),
 }) {
@@ -594,6 +609,49 @@ class RunProjectScript extends Command.Service<RunProjectScript>()("t3/RunProjec
               ThreadViewMessage.FailedAction({ message: T3Server.t3ServerErrorText(error) }),
           }),
         );
+    }),
+  );
+}
+
+/**
+ * apps/web openFileInPreview: the file's asset URL, inside the workspace or out, opened as a
+ * preview tab that the right panel then shows.
+ */
+class OpenFileInPreview extends Command.Service<OpenFileInPreview>()(
+  "t3/thread/OpenFileInPreview",
+  {
+    args: { threadId: ThreadId, path: Schema.String, workspaceRoot: Schema.String },
+    success: ThreadViewMessage,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ThreadApi.ThreadApi;
+      const preview = yield* PreviewApi.PreviewApi;
+      return ({ threadId, path, workspaceRoot }) =>
+        api
+          .absoluteAssetUrl({
+            _tag:
+              mediaFileReference(path, workspaceRoot).relativePath === undefined
+                ? "media-file"
+                : "workspace-file",
+            threadId,
+            path,
+          })
+          .pipe(
+            Effect.flatMap((url) => preview.open({ threadId, url })),
+            Effect.match({
+              onSuccess: (snapshot) =>
+                ThreadViewMessage.RequestedShowPreview({ tabId: snapshot.tabId }),
+              onFailure: (error) =>
+                ThreadViewMessage.FailedAction({
+                  message:
+                    error._tag === "PreviewRequestError"
+                      ? PreviewApi.previewErrorText(error)
+                      : error.message,
+                }),
+            }),
+          );
     }),
   );
 }
@@ -1185,14 +1243,18 @@ function anchorStep<R, L>(step: ThreadViewStep<R, L>, snapshot: ThreadSnapshot) 
     : step;
 }
 
-function onTimelineEvent(event: ThreadTimelineEvents): ThreadViewMessage {
+function onTimelineEvent(event: ThreadTimelineEvents): ThreadViewMessage | undefined {
   switch (event._tag) {
     case "RequestedFork":
       return ThreadViewMessage.PressedForkFromRun({ runId: event.runId });
     case "RequestedRewind":
       return ThreadViewMessage.RequestedRewind(event);
     case "RequestedReply":
-      return ThreadViewMessage.RequestedComposerInsert({ text: event.text });
+      return ThreadViewMessage.RequestedComposerReply({
+        citation: event.citation,
+        itemId: event.itemId,
+        subagents: event.subagents,
+      });
     case "DecidedApproval":
       return ThreadViewMessage.PressedApprovalDecision({
         requestId: event.requestId,
@@ -1250,6 +1312,15 @@ function onTimelineEvent(event: ThreadTimelineEvents): ThreadViewMessage {
         ask: null,
         external: false,
       });
+    case "RequestedOpenInBrowser":
+      return ThreadViewMessage.RequestedOpenInBrowser({ path: event.path });
+    case "RequestedSendAppMessage":
+      return ThreadViewMessage.RequestedSendAppMessage({ text: event.text });
+    // apps/web keeps a full-screen app's row rendered in the list; nothing above it changes.
+    case "ChangedAppFullscreen":
+      return undefined;
+    case "RequestedOpenAutomation":
+      return ThreadViewMessage.PressedOpenAutomation({ taskId: event.taskId });
   }
 }
 
@@ -1352,7 +1423,7 @@ const ThreadViewBase = Html.component({
         detailsTall: true,
         titleMenuOpen: false,
         titleSubmenu: null,
-        customSnooze: null,
+        customSnoozeOpen: false,
         confirmingDelete: null,
         confirmingArchive: null,
         operateGranted: null,
@@ -1425,8 +1496,19 @@ const ThreadViewBase = Html.component({
         $.emit(ThreadViewEvents.RequestedCheckoutThread({ project, branch, worktreePath, prompt })),
       ReceivedRequest: ($, { seq, ask }) =>
         ThreadAsk.match(ask, {
-          Find: () => openFind($, threadFindEnabled($.queries.config)),
+          Find: () =>
+            restartFind(
+              openFind($, threadFindEnabled($.queries.config)),
+              $.model.findOpen,
+              snapshotOf($.queries.thread),
+              $.props.threadId,
+              messagesFor($.reads.i18n.locale),
+            ),
           Panel: ({ ask: panel }) => askPanel($, panel, $.props.diffPanelOpen),
+          PlacePrompt: ({ text, hiddenCharacters }) =>
+            askComposer($, ComposerAsk.PlacePrompt({ text, hiddenCharacters })),
+          LinkedPromptFailed: ({ message }) =>
+            askComposer($, ComposerAsk.LinkedPromptFailed({ message })),
           RevealTerminal: ({ terminalId }) => revealTerminal($, terminalId, $.props.terminalOpen),
         }).emit(ThreadViewEvents.HandledRequest({ seq })),
       // Once shown, the quote is not revealed again when the timeline remounts.
@@ -1438,8 +1520,20 @@ const ThreadViewBase = Html.component({
         $.model.panelRequest?.seq === seq ? $.evolve({ panelRequest: null }) : $,
       HandledComposerRequest: ($, { seq }) =>
         $.model.composerRequest?.seq === seq ? $.evolve({ composerRequest: null }) : $,
-      RequestedShowPreview: ($) =>
-        $.props.diffPanelOpen ? $ : $.emit(ThreadViewEvents.RequestedToggleDiffPanel()),
+      RequestedShowPreview: ($, { tabId }) =>
+        askPanel($, PanelAsk.ShowPreviewTab({ tabId }), $.props.diffPanelOpen),
+      RequestedOpenInBrowser: ($, { path }) =>
+        $.run(
+          OpenFileInPreview.make({ threadId: $.props.threadId, path, workspaceRoot: $.props.cwd }),
+        ),
+      RequestedSendAppMessage: ($, { text }) => askComposer($, ComposerAsk.SendQueued({ text })),
+      // apps/web's "Open automation" link: Settings → Scheduled tasks with the task's editor open.
+      PressedOpenAutomation: ($, { taskId }) =>
+        $.run(
+          OpenCitationSource.make({
+            path: `/settings/scheduled-tasks?taskId=${encodeURIComponent(taskId)}`,
+          }),
+        ),
       RequestedOpenPath: ($, { path, line, reveal }) =>
         $.run(
           OpenPath.make({
@@ -1527,12 +1621,18 @@ const ThreadViewBase = Html.component({
         }
         if (value.startsWith("snooze:")) {
           return value === "snooze:custom"
-            ? closed.evolve({ customSnooze: { amount: "2", unit: "hours" } })
+            ? closed.evolve({ customSnoozeOpen: true })
             : op({ _tag: "SnoozePreset", presetId: value.slice("snooze:".length) });
         }
         switch (value) {
           case "find":
-            return openFind(closed, threadFindEnabled($.queries.config));
+            return restartFind(
+              openFind(closed, threadFindEnabled($.queries.config)),
+              $.model.findOpen,
+              snapshot,
+              threadId,
+              messagesFor($.reads.i18n.locale),
+            );
           case "rename":
             return startRename(closed, snapshot?.detail.title ?? thread?.title ?? "");
           case "pin":
@@ -1616,25 +1716,21 @@ const ThreadViewBase = Html.component({
           RunThreadAction.make({ threadId: $.props.threadId, action: "archive" }),
         ),
       CancelledArchiveThread: ($) => $.evolve({ confirmingArchive: ConfirmDialog.closed }),
-      UpdatedCustomSnoozeAmount: ($, { value }) =>
-        $.model.customSnooze === null
-          ? $
-          : $.evolve({ customSnooze: { ...$.model.customSnooze, amount: value } }),
-      SelectedCustomSnoozeUnit: ($, { value }) =>
-        $.model.customSnooze === null ||
-        (value !== "minutes" && value !== "hours" && value !== "days")
-          ? $
-          : $.evolve({ customSnooze: { ...$.model.customSnooze, unit: value } }),
-      CancelledCustomSnooze: ($) => $.evolve({ customSnooze: null }),
-      SubmittedCustomSnooze: ($) =>
-        $.model.customSnooze === null
-          ? $
-          : $.evolve({ customSnooze: null }).run(
-              RunThreadMenuOp.make({
-                threadId: $.props.threadId,
-                op: { _tag: "SnoozeFor", ...$.model.customSnooze },
-              }),
-            ),
+      CancelledCustomSnooze: ($) => $.evolve({ customSnoozeOpen: false }),
+      PickedCustomSnooze: ($, { snoozedUntil }) =>
+        $.evolve({ customSnoozeOpen: false }).run(
+          RunThreadMenuOp.make({
+            threadId: $.props.threadId,
+            op: { _tag: "SnoozeUntil", snoozedUntil },
+          }),
+        ),
+      PressedSnoozeOptions: ($) =>
+        $.evolve({ customSnoozeOpen: false }).emit(
+          ThreadViewEvents.RequestedOpenSettingsSection({
+            section: "threads",
+            targetId: "snooze-options",
+          }),
+        ),
       PressedNewThreadInProject: ($) => $.emit(ThreadViewEvents.RequestedNewThreadInProject()),
       PressedOpenProjectSettings: ($) => $.emit(ThreadViewEvents.RequestedOpenProjectSettings()),
       // Escape anywhere in the thread: find closes and the composer takes focus, as apps/web.
@@ -1879,6 +1975,8 @@ const ThreadViewBase = Html.component({
         );
       },
       RequestedComposerInsert: ($, { text }) => askComposer($, ComposerAsk.Insert({ text })),
+      RequestedComposerReply: ($, { citation, itemId, subagents }) =>
+        askComposer($, ComposerAsk.ReplyTo({ citation, itemId, subagents })),
       EnteredFileDrop: ($) => ($.model.fileDragActive ? $ : $.evolve({ fileDragActive: true })),
       LeftFileDrop: ($) => ($.model.fileDragActive ? $.evolve({ fileDragActive: false }) : $),
       DroppedFiles: ($, { files }) =>
@@ -2088,6 +2186,8 @@ const ThreadViewBase = Html.component({
           }),
         );
       },
+      // Focus goes to the pressed button, so the title button does not take it back.
+      PressedHeaderButtonWhileRenaming: ($) => $.evolve({ isRenamingTitle: false }),
       CancelledRename: ($) =>
         $.evolve({ isRenamingTitle: false }).run(
           HtmlCommand.focus(TitleButton, () => Component.noop, { preventScroll: true }),
@@ -2297,12 +2397,25 @@ const ThreadViewBase = Html.component({
             workspaceMissing: missingWorkspace !== null,
             showAll: model.showAllQueued,
             editingRunId: model.editingQueuedRunId,
+            steerShortcut: shortcutLabelForCommand("thread.steerQueuedMessage", {
+              keybindings: keybindingsOf(h.queries.config),
+              context: { terminalFocus: false },
+            }),
+            editShortcut: shortcutLabelForCommand("thread.editQueuedMessage", {
+              keybindings: keybindingsOf(h.queries.config),
+              context: { composerFocus: true },
+            }),
+            editBlockedReason: queuedRunEditBlockedReason(
+              { openQuestionCount: meta.pendingQuestions.length },
+              m,
+            ),
             on: {
               cancel: (runId) => ThreadViewMessage.PressedCancelQueued({ runId }),
               sendNow: (runId) => ThreadViewMessage.PressedSendQueuedNow({ runId }),
               edit: (runId, text) => ThreadViewMessage.PressedEditQueued({ runId, text }),
               resume: () => ThreadViewMessage.PressedResumeQueue(),
               toggleShowAll: () => ThreadViewMessage.ToggledShowAllQueued(),
+              cancelEdit: () => ThreadViewMessage.CancelledQueuedEdit(),
             },
           }),
         missingWorkspace !== null &&
@@ -2353,6 +2466,7 @@ const ThreadViewBase = Html.component({
                 : [],
               parentThreadId: meta?.parentThreadId ?? null,
               parentTitle: model.parentTitle,
+              linkOrigin: h.props.fallbackThread?.linkOrigin ?? null,
               detailsOpen,
               terminalOpen: h.props.terminalOpen,
               rightPanelOpen: h.props.diffPanelOpen,
@@ -2360,7 +2474,22 @@ const ThreadViewBase = Html.component({
               nowMs: model.nowMs ?? Date.now(),
               keybindings: keybindingsOf(h.queries.config),
             }),
-            model.customSnooze !== null && renderCustomSnooze(h, m, model.customSnooze),
+            model.customSnoozeOpen &&
+              CustomSnoozeDialog(h, {
+                key: "custom-snooze",
+                onEmit: (event) => {
+                  switch (event._tag) {
+                    case "Snoozed":
+                      return ThreadViewMessage.PickedCustomSnooze({
+                        snoozedUntil: event.snoozedUntil,
+                      });
+                    case "Cancelled":
+                      return ThreadViewMessage.CancelledCustomSnooze();
+                    case "RequestedSnoozeOptions":
+                      return ThreadViewMessage.PressedSnoozeOptions();
+                  }
+                },
+              }),
             ConfirmDialog.Root(h, {
               m,
               state: model.confirmingDelete,
@@ -2641,6 +2770,8 @@ const ThreadViewBase = Html.component({
                                       ),
                                       threadId: h.props.threadId,
                                       theme: h.props.theme,
+                                      // The preview panel opens files here, as apps/web's.
+                                      canOpenInBrowser: true,
                                       busy: busy || isWorking,
                                       findQuery: model.findOpen ? model.findQuery : "",
                                       readOnly: false,
@@ -2736,7 +2867,11 @@ const ThreadViewBase = Html.component({
                             threadId: h.props.threadId,
                             environmentId: h.props.environmentId,
                             cwd: h.props.cwd,
+                            theme: h.props.theme,
                             ...(composerTitle === "" ? {} : { threadTitle: composerTitle }),
+                            extensionStatuses: (meta?.extensionStatuses ?? []).map(
+                              (status) => status.text,
+                            ),
                             isRunning,
                             isSending: h.isRunning(SendMessage),
                             runtimeMode: detail?.runtimeMode ?? h.props.fallbackThread?.runtimeMode,
@@ -2759,15 +2894,17 @@ const ThreadViewBase = Html.component({
                                 ? { sendDisabledReason: msg("Preparing worktree") }
                                 : {}),
                             promptHistory: derived.promptHistory,
+                            promptHistoryMentions: derived.promptHistoryMentions,
                             promptHistoryEarlier: derived.earlierPrompts,
                             request: model.composerRequest,
-                            ...(meta?.parentLink === "sideChat"
-                              ? {
-                                  sideChatDisabledReason: m(
-                                    msg("Side chats cannot start side chats."),
-                                  ),
-                                }
-                              : {}),
+                            ...withSideChatDisabledReason(
+                              sideChatDisabledReason(
+                                meta,
+                                h.queries.config,
+                                worktreeSetup?.blocksSend === true,
+                                m,
+                              ),
+                            ),
                             ...(compactTokens === null
                               ? {}
                               : { compactBeforeSendTokens: compactTokens }),
@@ -2910,7 +3047,15 @@ const ThreadViewBase = Html.component({
                 script.previewUrl === undefined ? [] : [script.previewUrl],
               ),
               ...(meta?.startsSideChats === true
-                ? { sideChats: { hasMessages: derived.hasPrompts } }
+                ? {
+                    sideChats: {
+                      hasMessages: derived.hasPrompts,
+                      // apps/web useSideChat: the new side chat takes the composer's mode.
+                      runtimeMode: runtimeModeOf(
+                        detail?.runtimeMode ?? h.props.fallbackThread?.runtimeMode,
+                      ),
+                    },
+                  }
                 : {}),
             },
             onEmit: (event) => {
@@ -2952,7 +3097,7 @@ const ThreadViewBase = Html.component({
     Component.provide(SendMessage.layer),
     Component.provide(StopThread.layer),
     Component.provide(RunProjectScript.layer),
-    Component.provide([OpenPath.layer, StartNativeFileDrag.layer]),
+    Component.provide([OpenPath.layer, StartNativeFileDrag.layer, OpenFileInPreview.layer]),
     Component.provide(RenameThread.layer),
     Component.provide(SetThreadModel.layer),
     Component.provide(SetThreadInteractionMode.layer),
@@ -3000,6 +3145,8 @@ interface SnapshotDerived {
   readonly diffFiles: ReadonlyArray<DiffFileEntry>;
   /** Prompts ArrowUp recalls: those after the newest gap, which recall loads before going past. */
   readonly promptHistory: ReadonlyArray<string>;
+  /** The threads each recalled prompt linked, by index, so recall keeps its chips. */
+  readonly promptHistoryMentions: ReadonlyArray<ReadonlyArray<ThreadMention>>;
   /** Names the older page recall loads next, so the composer sees when it arrives. */
   readonly earlierPrompts: string | null;
   readonly hasPrompts: boolean;
@@ -3133,12 +3280,65 @@ function withParentLink(
 const EMPTY_DERIVED: SnapshotDerived = {
   diffFiles: [],
   promptHistory: [],
+  promptHistoryMentions: [],
   earlierPrompts: null,
   hasPrompts: false,
   turnCount: 0,
   hasPendingApproval: false,
   isWorking: false,
 };
+
+/**
+ * apps/web ChatView's sideChatDisabledReason: why `/side` cannot start a side chat here, shown
+ * in its menu row and as a toast when sent anyway.
+ */
+function sideChatDisabledReason(
+  meta: ThreadMeta | null,
+  config: AsyncResult.AsyncResult<ServerConfig, unknown>,
+  worktreePending: boolean,
+  m: M,
+): string | null {
+  if (meta?.parentLink === "sideChat") return m(msg("Side chats cannot start side chats."));
+  // A delegated task is a remote thread's subagent.
+  if (meta !== null && !meta.startsSideChats) {
+    return m(msg("Subagent threads cannot start side chats."));
+  }
+  return Option.match(AsyncResult.value(config), {
+    onNone: () => m(msg("Side chats are not ready yet. Try again in a moment.")),
+    onSome: (value) =>
+      value.environment.capabilities.sideChats !== true
+        ? m(msg("Update this environment's T3 Code server to use side chats."))
+        : worktreePending
+          ? m(msg("Available once the thread's worktree is set up."))
+          : null,
+  });
+}
+
+const withSideChatDisabledReason = (reason: string | null) =>
+  reason === null ? {} : { sideChatDisabledReason: reason };
+
+const isRuntimeModeValue = Schema.is(RuntimeModeValue);
+const runtimeModeOf = (mode: string | undefined) =>
+  mode !== undefined && isRuntimeModeValue(mode) ? mode : null;
+
+/**
+ * apps/web recallComposerMessage: a recalled prompt keeps the thread chips its text still names.
+ */
+function threadMentionsOf(
+  text: string,
+  context: ReadonlyArray<ContextChip>,
+): ReadonlyArray<ThreadMention> {
+  const threads = context.filter((chip) => chip.kind === "thread" && chip.threadId !== null);
+  if (threads.length === 0) return [];
+  const referenced = new Set<string>(
+    collectComposerContextReferences(text).map((reference) => reference.contextId),
+  );
+  return threads.flatMap((chip) =>
+    chip.threadId !== null && referenced.has(chip.id)
+      ? [{ threadId: chip.threadId, title: chip.detail }]
+      : [],
+  );
+}
 
 // Once per snapshot, not per render: the view re-runs on every keystroke and find step, and
 // fresh arrays would re-render the Composer and DiffView each time.
@@ -3148,6 +3348,10 @@ function derivedOf(snapshot: ThreadSnapshot): SnapshotDerived {
   if (cached) return cached;
   const diffFiles: Array<DiffFileEntry> = [];
   const promptHistory: Array<string> = [];
+  const promptHistoryMentions: Array<ReadonlyArray<ThreadMention>> = [];
+  const contextOfRow = new Map(
+    snapshot.rows.flatMap((row) => (row._tag === "UserMessage" ? [[row.id, row.context]] : [])),
+  );
   let hasPrompts = false;
   let turnCount = 0;
   const gap = snapshot.meta.historyGaps.at(-1);
@@ -3162,7 +3366,10 @@ function derivedOf(snapshot: ThreadSnapshot): SnapshotDerived {
   for (const item of snapshot.detail.items) {
     if (item._tag === "UserMessage") {
       hasPrompts = true;
-      if (recallable === null || recallable.has(item.id)) promptHistory.push(item.text);
+      if (recallable === null || recallable.has(item.id)) {
+        promptHistory.push(item.text);
+        promptHistoryMentions.push(threadMentionsOf(item.text, contextOfRow.get(item.id) ?? []));
+      }
     } else if (item._tag === "Checkpoint") turnCount += 1;
     else if (item._tag === "FileChange")
       diffFiles.push({
@@ -3179,6 +3386,7 @@ function derivedOf(snapshot: ThreadSnapshot): SnapshotDerived {
   const derived = {
     diffFiles,
     promptHistory,
+    promptHistoryMentions,
     // A failed load stops recall there; the timeline offers its retry.
     earlierPrompts:
       snapshot.meta.earlierError !== null
@@ -3240,6 +3448,21 @@ function openFind<R, L>(step: ThreadViewStep<R, L>, enabled: boolean) {
         HtmlCommand.select(FindInput, () => Component.noop),
       )
     : step;
+}
+
+/**
+ * apps/web openThreadFind: asking for find while it is open with a query searches again from the
+ * first turn on screen, so the reader can pick up from where they scrolled to.
+ */
+function restartFind<R, L>(
+  step: ThreadViewStep<R, L>,
+  wasOpen: boolean,
+  snapshot: ThreadSnapshot | null,
+  threadId: ThreadId,
+  m: M,
+) {
+  if (!wasOpen || !step.model.findOpen || step.model.findQuery.trim().length === 0) return step;
+  return announceFind(searchFind(step, snapshot, threadId, step.model.findQuery), snapshot, m);
 }
 
 function closeFind<R, L>(step: ThreadViewStep<R, L>) {
@@ -3633,6 +3856,14 @@ function titleHeading(h: H, model: ThreadViewModel, title: string) {
     .children(title);
 }
 
+/**
+ * apps/web ChatHeader: pressing one of the header's buttons while renaming drops the edit instead
+ * of saving it. The press lands before the title field's blur, which then finds nothing to save.
+ */
+function cancelRename(model: ThreadViewModel) {
+  return model.isRenamingTitle ? ThreadViewMessage.PressedHeaderButtonWhileRenaming() : undefined;
+}
+
 /** As apps/web ChatHeader: a project / thread breadcrumb and the three panel toggles. */
 function renderHeader(
   h: H,
@@ -3647,6 +3878,8 @@ function renderHeader(
     readonly menuItems: ReadonlyArray<SidebarMenuItem>;
     readonly parentThreadId: ThreadId | null;
     readonly parentTitle: string | null;
+    /** The linked environment whose agent started the thread (apps/web's linkOrigin label). */
+    readonly linkOrigin: string | null;
     readonly detailsOpen: boolean;
     readonly terminalOpen: boolean;
     readonly rightPanelOpen: boolean;
@@ -3710,6 +3943,7 @@ function renderHeader(
           h.ol.class("m-0 flex min-w-0 list-none items-center gap-2 p-0 text-sm sm:gap-3").children(
             h.li
               .class("flex min-w-0 shrink items-center font-medium text-muted-foreground")
+              .on("pointerdown", () => cancelRename(model))
               .children(
                 PlainButton(h, { onPress: ThreadViewMessage.PressedNewThreadInProject() })
                   .attr("aria-label", m(msg`New thread in ${{ project: options.projectTitle }}`))
@@ -3737,6 +3971,7 @@ function renderHeader(
             options.parentThreadId !== null &&
               h.li
                 .class("flex min-w-0 shrink items-center font-medium text-muted-foreground")
+                .on("pointerdown", () => cancelRename(model))
                 .children(
                   PlainButton(h, {
                     onPress: ThreadViewMessage.PressedOpenThread({
@@ -3841,27 +4076,46 @@ function renderHeader(
                                   "size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/thread-title:opacity-100 group-focus-visible/thread-title:opacity-100",
                                 ),
                               ),
-                            Menu.Popup(h, menu)
+                            // apps/web's thread menu is its context menu: as wide as its rows.
+                            Menu.Popup(h, menu, { width: "context" })
                               .attr(
                                 "aria-label",
                                 m(msg`Thread actions for ${{ title: options.title }}`),
                               )
-                              .class("w-56")
                               .children(
                                 threadMenuRows(h, menu, options.menuItems, model.titleSubmenu),
                               ),
                           ),
                       }),
+                !model.isRenamingTitle &&
+                  options.linkOrigin !== null &&
+                  options.linkOrigin.length > 0 &&
+                  Tooltip.Trigger(h, {
+                    key: "link-origin",
+                    label: m(
+                      msg`Started by an agent on ${{ origin: options.linkOrigin }} through a linked environment.`,
+                    ),
+                    side: "bottom",
+                    render: (trigger) =>
+                      trigger(h.button.attr("type", "button"))
+                        .attr("data-slot", "badge")
+                        .class(badgeClass({ variant: "info", size: "sm" }), "ms-2 shrink-0")
+                        .children(m(msg`From ${{ origin: options.linkOrigin }}`)),
+                  }),
               ),
           ),
         ),
       options.guestShare !== null &&
-        renderGuestShareIndicator(h, m, options.guestShare, options.nowMs),
+        h.div
+          .class("contents")
+          .on("pointerdown", () => cancelRename(model))
+          .children(renderGuestShareIndicator(h, m, options.guestShare, options.nowMs)),
       Tooltip.Provider(h, {
         key: "panel-layout-tips",
         props: {},
         view: () =>
           h.div
+            .on("pointerdown", () => cancelRename(model))
             .attr("data-panel-layout-controls", "true")
             .class("flex h-full shrink-0 items-center gap-1")
             .onMount(PreloadPanelOnIntent({}))
@@ -4027,63 +4281,6 @@ function placeholderThread(
     hasPendingApproval: false,
     lastError: null,
   };
-}
-
-const SNOOZE_UNITS = [
-  { value: "minutes", label: msg("Minutes") },
-  { value: "hours", label: msg("Hours") },
-  { value: "days", label: msg("Days") },
-] as const;
-
-/** The sidebar's "Snooze for" dialog, for the title menu's Custom… entry. */
-function renderCustomSnooze(h: H, m: M, custom: NonNullable<ThreadViewModel["customSnooze"]>) {
-  return Dialog.Root(h, {
-    key: "custom-snooze",
-    props: { open: true },
-    onEmit: Dialog.events(h, { onClose: () => ThreadViewMessage.CancelledCustomSnooze() }),
-    view: (dialog) =>
-      Dialog.Content(h, dialog, {
-        size: "sm",
-        children: [
-          h.form
-            .on("submit", () => ThreadViewMessage.SubmittedCustomSnooze(), { preventDefault: true })
-            .children(
-              Dialog.Header(h).children(Dialog.Title(h, dialog).children(m(msg("Snooze for")))),
-              h.div.class("flex gap-2 px-5").children(
-                Input(h, {
-                  value: custom.amount,
-                  size: "sm",
-                  width: "w-20",
-                  onUpdate: (value) => ThreadViewMessage.UpdatedCustomSnoozeAmount({ value }),
-                })
-                  .attr("type", "number")
-                  .attr("min", "1")
-                  .attr("aria-label", m(msg("Snooze amount"))),
-                NativeSelect(h, {
-                  label: m(msg("Snooze unit")),
-                  value: custom.unit,
-                  options: SNOOZE_UNITS.map((unit) => ({
-                    value: unit.value,
-                    label: m(unit.label),
-                  })),
-                  size: "sm",
-                  onChange: (value) => ThreadViewMessage.SelectedCustomSnoozeUnit({ value }),
-                }).class("flex-1"),
-              ),
-              Dialog.Footer(h).children(
-                Button(h, {
-                  variant: "outline",
-                  size: "sm",
-                  onPress: ThreadViewMessage.CancelledCustomSnooze(),
-                }).children(m(msg("Cancel"))),
-                Button(h, { size: "sm", type: "submit" }).children(
-                  m(msg({ context: "verb, snooze the thread" })`Snooze`),
-                ),
-              ),
-            ),
-        ],
-      }),
-  });
 }
 
 /** apps/web ProviderSubagentBar: what stands where the composer would for a provider's subagent. */

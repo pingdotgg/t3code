@@ -5,6 +5,7 @@ import {
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
+  type ProviderApprovalDecision,
   type RuntimeMode,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
@@ -363,7 +364,7 @@ export function makeMemory(initial?: {
         respondApproval: Effect.fn("T3ServerMemory.respondApproval")(function* (input: {
           readonly threadId: ThreadId;
           readonly requestId: RuntimeRequestId;
-          readonly decision: "accept" | "acceptForSession" | "decline" | "cancel";
+          readonly decision: ProviderApprovalDecision;
         }) {
           yield* SubscriptionRef.update(detailsRef, (map) => {
             const existing = map[input.threadId];

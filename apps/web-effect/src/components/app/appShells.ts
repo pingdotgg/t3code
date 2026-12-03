@@ -83,6 +83,8 @@ export interface ServerConfigs {
   readonly environmentModels: ReadonlyMap<EnvironmentId, ReadonlyArray<ProviderModelOption>>;
   /** Each loaded environment's machine icon, as apps/web's resolveEnvironmentMachineKind. */
   readonly environmentMachines: ReadonlyMap<EnvironmentId, EnvironmentMachineKind>;
+  /** The loaded environments whose server searches threads (`threadFind`), as apps/web's gate. */
+  readonly findEnvironments: ReadonlySet<EnvironmentId>;
   /**
    * apps/web's useScratchProject `scratchEnvironmentId`: the primary when it has a scratch root,
    * else the only environment that has one.
@@ -153,6 +155,13 @@ export function serverConfigsOf(
                 ],
               ]
             : [],
+      ),
+    ),
+    findEnvironments: new Set(
+      [primary, ...others.map((entry) => entry.result)].flatMap((result) =>
+        AsyncResult.isSuccess(result) && result.value.threadFind === true
+          ? [result.value.environment.environmentId]
+          : [],
       ),
     ),
     environmentModels: new Map(

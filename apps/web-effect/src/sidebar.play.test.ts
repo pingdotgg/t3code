@@ -177,6 +177,24 @@ it.effect("runs current-thread actions, submenus and fuzzy thread search from th
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect("snoozes for a custom duration through the dialog the thread menu shares", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.click(
+      Locator.inside(
+        row("Port the sidebar"),
+        HtmlLocator.role("button", { name: "Snooze thread" }),
+      ),
+    );
+    yield* play.click(HtmlLocator.role("menuitem", { name: "Custom…" }));
+    yield* play.expect(HtmlLocator.role("dialog", { name: "Custom snooze" })).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Duration" }));
+    yield* play.click(HtmlLocator.role("button", { name: "Snooze" }));
+    yield* play.expect(row("Port the sidebar")).toBeAbsent();
+    yield* play.expect(HtmlLocator.role("button", { name: /^Snoozed\s*1/ })).toExist();
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("snoozes from the clock menu, shares with a guest, and drops files into a draft", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));

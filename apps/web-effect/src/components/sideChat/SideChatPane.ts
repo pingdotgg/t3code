@@ -2,6 +2,7 @@ import {
   AssistantCitation,
   AuthOrchestrationOperateScope,
   EnvironmentId,
+  ProviderApprovalDecision,
   type ServerConfig,
   ProviderInstanceId,
   RunId,
@@ -19,15 +20,18 @@ import { msg } from "gt-i18n";
 import { Trash2, X } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
+import { keybindingsOf, shortcutLabelForCommand } from "../../lib/keybindings.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import {
   QuestionAnswers,
   extractModelOptions,
   isThreadActiveStatus,
+  type ShellState,
   type ProviderModelOption,
 } from "../../model.ts";
 import { LiveClientSettings } from "../../queries/LiveClientSettings.ts";
 import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
+import { LiveShells } from "../../queries/LiveShells.ts";
 import { LiveThreadSnapshot } from "../../queries/LiveThreadSnapshot.ts";
 import * as Environments from "../../services/Environments.ts";
 import * as T3Server from "../../services/T3Server.ts";
@@ -40,6 +44,7 @@ import { closedTooltip, IconButton, OpenTooltip, type Tips, WithTooltip } from "
 import { AttachmentTarget } from "../panel/panelRequest.ts";
 import { DeliverCitation } from "../preview/PreviewComposerInbox.ts";
 import { CiteSelectionToolbar } from "../thread/mounts.ts";
+import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { QueuedMessages } from "../thread/queuedMessages.ts";
 import type { ThreadSnapshot } from "../../domain/thread/timeline.ts";
 import { ScrollRequest, ThreadTimeline } from "../thread/ThreadTimeline.ts";
@@ -91,15 +96,17 @@ const SideChatPaneModel = Schema.Struct({
    */
   composerRequest: Schema.NullOr(ComposerRequest),
   requestSeq: Schema.Number,
+  /** The environment's thread list has named this side chat, so leaving it means a delete. */
+  listed: Schema.Boolean,
 });
 
 export const SideChatPaneMessage = UiSchema.TaggedEnum({
   ReceivedSnapshot: {},
+  ReceivedShells: {},
+  /** An MCP app's approved message: sent as the user's, queued after the active turn. */
+  RequestedSendAppMessage: { text: Schema.String },
   CitedSelection: { citation: AssistantCitation },
-  PressedApprovalDecision: {
-    requestId: RuntimeRequestId,
-    decision: Schema.Literals(["accept", "acceptForSession", "decline"]),
-  },
+  PressedApprovalDecision: { requestId: RuntimeRequestId, decision: ProviderApprovalDecision },
   SubmittedQuestionAnswers: {
     requestId: RuntimeRequestId,
     answers: QuestionAnswers,
@@ -164,9 +171,7 @@ class Respond extends Command.Service<Respond>()("t3/sideChat/Respond", {
     threadId: ThreadId,
     requestId: RuntimeRequestId,
     response: Schema.Union([
-      Schema.TaggedStruct("approval", {
-        decision: Schema.Literals(["accept", "acceptForSession", "decline"]),
-      }),
+      Schema.TaggedStruct("approval", { decision: ProviderApprovalDecision }),
       Schema.TaggedStruct("answers", { answers: QuestionAnswers }),
       Schema.TaggedStruct("dismiss", {}),
     ]),
@@ -293,6 +298,12 @@ const tabState = (snapshot: ThreadSnapshot): SideChatTabState => {
 const hasMessages = (snapshot: ThreadSnapshot | null) =>
   snapshot?.rows.some((row) => row._tag === "UserMessage") === true;
 
+const listedIn = (shells: AsyncResult.AsyncResult<ShellState, unknown>, threadId: ThreadId) =>
+  Option.match(AsyncResult.value(shells), {
+    onNone: () => false,
+    onSome: (shell) => shell.threads.some((thread) => thread.id === threadId),
+  });
+
 const snapshotOf = (result: AsyncResult.AsyncResult<ThreadSnapshot, unknown>) =>
   Option.getOrNull(AsyncResult.value(result));
 
@@ -333,6 +344,14 @@ const SideChatPaneBase = Html.component({
       restore: false,
     },
     client: { query: LiveClientSettings, args: () => ({}), restore: false },
+    // apps/web SideThreadPane decides a deleted side chat from the environment's thread list. The
+    // query cache is app-wide, so this shares App's entry and stream.
+    shells: {
+      query: LiveShells,
+      args: ({ props }) => ({ environmentId: props.environmentId }),
+      restore: false,
+      onChange: () => SideChatPaneMessage.ReceivedShells(),
+    },
   },
   // Dropped files belong to the moment they were dropped; Back must not attach them again.
   restore: (model) => ({ ...model, composerRequest: null, fileDragActive: false }),
@@ -349,12 +368,18 @@ const SideChatPaneBase = Html.component({
     showAllQueued: false,
     composerRequest: null,
     requestSeq: 0,
+    listed: false,
   }),
   update: {
     EnteredFileDrop: ($) => ($.model.fileDragActive ? $.model : $.evolve({ fileDragActive: true })),
     LeftFileDrop: ($) => ($.model.fileDragActive ? $.evolve({ fileDragActive: false }) : $.model),
     DroppedFiles: ($, { files }) =>
       askComposer($.evolve({ fileDragActive: false }), ComposerAsk.Attach({ files })),
+    ReceivedShells: ($) =>
+      !$.model.listed && listedIn($.queries.shells, $.props.threadId)
+        ? $.evolve({ listed: true })
+        : $.model,
+    RequestedSendAppMessage: ($, { text }) => askComposer($, ComposerAsk.SendQueued({ text })),
     ComposerHandledRequest: ($, { seq }) =>
       $.model.composerRequest?.seq === seq ? $.evolve({ composerRequest: null }) : $.model,
     ReceivedSnapshot: ($) => {
@@ -598,13 +623,16 @@ const SideChatPaneBase = Html.component({
         );
     }
 
-    if (snapshot === null) {
+    // apps/web resolveThreadRouteRenderState: a side chat the thread list named and no longer
+    // does was deleted. One just forked may not be listed yet, so it is not missing until then.
+    const deleted = streamFailed || (model.listed && !listedIn(h.queries.shells, props.threadId));
+    if (snapshot === null || deleted) {
       return h.div
         .attr("data-side-chat-pane", props.threadId)
         .class("flex h-full min-h-0 min-w-0 flex-1 flex-col")
         .children(
           header,
-          streamFailed &&
+          deleted &&
             h.p
               .class("p-3 text-xs text-muted-foreground")
               .children(m(msg("This side chat was deleted."))),
@@ -671,6 +699,8 @@ const SideChatPaneBase = Html.component({
                           });
                         case "RequestedLoadEarlier":
                           return SideChatPaneMessage.PressedLoadEarlier();
+                        case "RequestedSendAppMessage":
+                          return SideChatPaneMessage.RequestedSendAppMessage({ text: event.text });
                         case "RequestedOpenAttachment":
                           return SideChatPaneMessage.PressedAttachment({
                             attachment: event.attachment,
@@ -686,12 +716,25 @@ const SideChatPaneBase = Html.component({
                     workspaceMissing: false,
                     showAll: model.showAllQueued,
                     editingRunId: model.editingQueuedRunId,
+                    steerShortcut: shortcutLabelForCommand("thread.steerQueuedMessage", {
+                      keybindings: keybindingsOf(h.queries.config),
+                      context: { terminalFocus: false },
+                    }),
+                    editShortcut: shortcutLabelForCommand("thread.editQueuedMessage", {
+                      keybindings: keybindingsOf(h.queries.config),
+                      context: { composerFocus: true },
+                    }),
+                    editBlockedReason: queuedRunEditBlockedReason(
+                      { openQuestionCount: snapshot.meta.pendingQuestions.length },
+                      m,
+                    ),
                     on: {
                       cancel: (runId) => SideChatPaneMessage.PressedCancelQueued({ runId }),
                       sendNow: (runId) => SideChatPaneMessage.PressedSendQueuedNow({ runId }),
                       edit: (runId, text) => SideChatPaneMessage.PressedEditQueued({ runId, text }),
                       resume: () => SideChatPaneMessage.PressedResumeQueue(),
                       toggleShowAll: () => SideChatPaneMessage.ToggledShowAllQueued(),
+                      cancelEdit: () => SideChatPaneMessage.CancelledQueuedEdit(),
                     },
                   }),
               ),
@@ -702,6 +745,7 @@ const SideChatPaneBase = Html.component({
               props: {
                 threadId: props.threadId,
                 environmentId: props.environmentId,
+                theme: props.theme,
                 sideChat: true,
                 ...(props.embedded === true
                   ? {}
@@ -808,5 +852,10 @@ export const SideChatPane = SideChatPaneBase.pipe(
   Component.provide(Configure.layer),
   Component.provide(DeleteSideChat.layer),
   Component.provide(UpdateQueuedRun.layer),
-  Component.provide([LiveThreadSnapshot.layer, LiveServerConfig.layer, LiveClientSettings.layer]),
+  Component.provide([
+    LiveThreadSnapshot.layer,
+    LiveServerConfig.layer,
+    LiveClientSettings.layer,
+    LiveShells.layer,
+  ]),
 );

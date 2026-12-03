@@ -32,10 +32,16 @@ const DRAFTS = new Set(
   ),
 );
 
-/** Find belongs to a thread or the PR and issue lists; elsewhere the browser's own find runs. */
-const handledOn = (model: AppState): ReadonlySet<string> =>
-  activeThreadOf(model) !== null
-    ? ALL
+/**
+ * Find belongs to a thread whose server searches threads (apps/web ChatView's threadFindEnabled)
+ * or the PR and issue lists; elsewhere the browser's own find runs.
+ */
+const handledOn = (model: AppState): ReadonlySet<string> => {
+  const thread = activeThreadOf(model);
+  return thread !== null
+    ? model.findEnvironments.has(thread.environmentId)
+      ? ALL
+      : WITHOUT_FIND
     : model.route._tag === "PullRequests" || model.route._tag === "Issues"
       ? LISTS
       : model.route._tag === "Workflows"
@@ -43,6 +49,7 @@ const handledOn = (model: AppState): ReadonlySet<string> =>
         : model.route._tag === "Draft" || model.route._tag === "NewThread"
           ? DRAFTS
           : WITHOUT_FIND;
+};
 
 type Press = HtmlSubscription.GlobalPayload<Html.KeyPayload>;
 
