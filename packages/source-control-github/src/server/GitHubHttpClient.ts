@@ -57,14 +57,17 @@ function inSubnet(host: string, entry: string): boolean {
 /**
  * Whether curl's NO_PROXY list, which git applies on top of `http.proxy`, sends `hostname` direct:
  * `*` matches every host, an IP matches itself or a CIDR entry, and a name matches itself and its
- * subdomains (a leading `.` is optional).
+ * subdomains (leading and trailing `.` are ignored).
  */
 export function bypassesProxy(noProxy: string, hostname: string): boolean {
-  const host = hostname.replace(/^\[|\]$/gu, "").toLowerCase();
+  const host = hostname
+    .replace(/^\[|\]$/gu, "")
+    .replace(/\.$/u, "")
+    .toLowerCase();
   const isIp = NodeNet.isIP(host) !== 0;
   return noProxy
     .split(/[\s,]+/u)
-    .map((entry) => entry.replace(/^\./u, "").toLowerCase())
+    .map((entry) => entry.replace(/^\.|\.$/gu, "").toLowerCase())
     .some(
       (entry) =>
         entry === "*" ||
