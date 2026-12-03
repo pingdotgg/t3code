@@ -27,6 +27,7 @@ function processHandle(stdout: string, code = 0, answered: Effect.Effect<void> =
   return ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(900_000_201),
     exitCode: Effect.as(answered, ChildProcessSpawner.ExitCode(code)),
+    exitStatus: Effect.as(answered, { _tag: "Exited", code: ChildProcessSpawner.ExitCode(code) }),
     isRunning: Effect.succeed(false),
     kill: () => Effect.void,
     unref: Effect.succeed(Effect.void),

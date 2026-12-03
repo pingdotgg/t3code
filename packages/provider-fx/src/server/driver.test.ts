@@ -158,6 +158,10 @@ it.layer(layerTest)("FxDriver binary path", (it) => {
             ChildProcessSpawner.makeHandle({
               pid: ChildProcessSpawner.ProcessId(2),
               exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(code)),
+              exitStatus: Effect.succeed({
+                _tag: "Exited",
+                code: ChildProcessSpawner.ExitCode(code),
+              }),
               isRunning: Effect.succeed(false),
               kill: () => Effect.void,
               unref: Effect.succeed(Effect.void),
