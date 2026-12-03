@@ -136,10 +136,37 @@ const make = Effect.gen(function* () {
         (candidate) => candidate.id === input.providerThreadId,
       )?.providerSessionId;
       if (providerSessionId == null || !(yield* providerSessions.isLive(providerSessionId))) return;
+      // Background tasks, live requests and other threads' work outlive a turn; closing the
+      // process would kill them, so any of those, or a failed check, keeps the session.
+      const unfinished = Effect.gen(function* () {
+        const others = yield* providerSessions.otherWorkingThreads({
+          providerSessionId,
+          threadId: input.threadId,
+        });
+        if (others.length > 0) return true;
+        const records = yield* projections.getThreadRecords(
+          input.threadId,
+          ["runtimeRequests", "providerThreads"],
+          { runtimeRequestStatuses: ["pending"] },
+        );
+        return (
+          records.runtimeRequests.some(
+            (request) =>
+              request.responseCapability.type === "live" &&
+              request.responseCapability.providerSessionId === providerSessionId,
+          ) ||
+          records.providerThreads.some(
+            (providerThread) =>
+              providerThread.providerSessionId === providerSessionId &&
+              (providerThread.pendingBackgroundTasks ?? []).length > 0,
+          )
+        );
+      }).pipe(Effect.orElseSucceed(() => true));
       const released = yield* providerSessions.releaseUnlessBusy({
         providerSessionId,
         ownProviderThreadIds: [],
         throughRunOrdinal: 0,
+        keepIf: unfinished,
         reason: "manual_shutdown",
         detail: `Signed in to ${input.server}; reopening through T3's MCP gateway.`,
       });

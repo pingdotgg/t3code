@@ -36,6 +36,8 @@ const harness = (options: {
   /** The provider can't connect a server again in its live session. */
   readonly noReconnect?: boolean;
   readonly busy?: boolean;
+  /** Another thread still works on the shared provider session. */
+  readonly othersWorking?: boolean;
 }) => {
   const calls = {
     t3Completed: [] as Array<string>,
@@ -93,6 +95,8 @@ const harness = (options: {
       Layer.mock(ProjectionStore.ProjectionStoreV2)({
         getThreadShell: () =>
           Effect.succeed({ projectId: null, toolOverrides: undefined } as never),
+        getThreadRecords: () =>
+          Effect.succeed({ runtimeRequests: [], providerThreads: [] } as never),
       }),
     ),
     Layer.provide(
@@ -125,10 +129,15 @@ const harness = (options: {
             },
           } as never),
         isLive: () => Effect.succeed(true),
-        releaseUnlessBusy: () =>
-          Effect.sync(() => {
+        otherWorkingThreads: () =>
+          Effect.succeed(options.othersWorking ? [ThreadId.make("thread-b")] : []),
+        releaseUnlessBusy: (release) =>
+          Effect.gen(function* () {
+            if (options.busy === true || (yield* release.keepIf ?? Effect.succeed(false))) {
+              return false;
+            }
             calls.released += 1;
-            return options.busy !== true;
+            return true;
           }),
       }),
     ),
@@ -207,6 +216,17 @@ it.effect("checks the server against current settings, and spares a session alre
     yield* other.start(input);
     yield* other.complete({ ...input, callbackUrl });
     assert.strictEqual(reopening.calls.released, 1);
+  }),
+);
+
+it.effect("keeps a provider session another thread still works on", () =>
+  Effect.gen(function* () {
+    const { calls, signIn } = harness({ enabled: true, othersWorking: true });
+    const service = yield* signIn;
+    yield* service.start(input);
+    yield* service.complete({ ...input, callbackUrl });
+    assert.deepStrictEqual(calls.t3Completed, [callbackUrl]);
+    assert.strictEqual(calls.released, 0);
   }),
 );
 
