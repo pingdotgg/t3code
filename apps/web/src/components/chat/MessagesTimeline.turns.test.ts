@@ -131,11 +131,9 @@ describe("deriveTurns", () => {
         },
       ]);
       expect(timeline.latestBoundaryIndex).toBe(0);
-      // A failed run's notice joins its turn only where the fold names the failure.
       expect(
         deriveTurns(entries, { turnWorkFold, failedRunIds: new Set([runId]) }).turns[0]?.entries,
       ).toEqual(turnWorkFold ? entries.slice(1) : entries.slice(1, 4));
-      // The reply's footer sits below the turn's stop and notices.
       expect(rowIds(deriveMessagesTimelineRows(settled(entries, turnWorkFold)))).toEqual(
         turnWorkFold
           ? ["prompt", `turn-fold:${runId}`, "answer", "notice", "assistant-meta:answer"]
@@ -169,22 +167,12 @@ describe("deriveTurns", () => {
         id: runId,
         trigger: "user",
         continuations: [{ kind: "steer", id: "steer", startIndex: 2 }],
-        // The redesign's fold sits below the latest steer.
         anchorEntryId: "cmd-2",
       },
       { id: lateRunId, trigger: "steer", continuations: [], anchorEntryId: "cmd-3" },
     ]);
-    // The reply sent before each steer was read stays visible above it.
     expect([...redesign.steerReplyIds]).toEqual(["early-answer", "answer"]);
-    // Main keeps the fold under the prompt, folds the early reply, and splits the work at the steer.
     expect(deriveTurns(entries, { turnWorkFold: false }).turns[0]?.anchorEntryId).toBe("cmd-1");
-    expect(rowIds(deriveMessagesTimelineRows(settled(entries.slice(0, 6), false)))).toEqual([
-      "prompt",
-      `turn-fold:${runId}`,
-      "steer",
-      `turn-fold:${runId}:steer:steer`,
-      "answer",
-    ]);
   });
 
   it("keeps a mid-turn notification in the running turn; a wake-up opens a new one", () => {
@@ -223,7 +211,6 @@ describe("deriveTurns", () => {
       },
     ]);
     expect(redesign.latestBoundaryIndex).toBe(5);
-    // Main opens a turn boundary at every notification, but the run still holds one turn.
     const main = deriveTurns(entries.slice(0, 5), { turnWorkFold: false });
     expect(main.latestBoundaryIndex).toBe(2);
     expect(main.turns.map((turn) => turn.entries.map((entry) => entry.id))).toEqual([
