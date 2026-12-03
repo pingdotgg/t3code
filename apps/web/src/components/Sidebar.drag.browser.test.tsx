@@ -1,4 +1,6 @@
+import appCss from "../index.css?inline";
 import { createMemoryHistory } from "@tanstack/react-router";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
@@ -9,6 +11,7 @@ import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
+import { useThreadSelectionStore } from "~/threadSelectionStore";
 import {
   ENVIRONMENT_ID,
   installFakeEnvironment,
@@ -17,6 +20,7 @@ import {
 } from "../../test/fakeEnvironment";
 import { act, render } from "../../test/render";
 import { makeThreadFixture } from "../test-fixtures";
+import { THREAD_CONTEXT_DROP_EVENT } from "./chat/threadContextDrag";
 import { SidebarSearchResultRow } from "./sidebar/SidebarThreadRow";
 
 // The socket is the only fake layer.
@@ -141,3 +145,83 @@ it("keeps focus in the search box when a click picks a search result", async () 
   // A focused result would take focus from the search box, and its recovery scrolls the list.
   await expect.element(search).toHaveFocus();
 });
+
+it.each([{ clearsSearchMidDrag: false }, { clearsSearchMidDrag: true }])(
+  "drops only the search results it started from with %o",
+  async ({ clearsSearchMidDrag }) => {
+    await page.viewport(1400, 900);
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    using _style = { [Symbol.dispose]: () => style.remove() };
+    const [open, target, alsoShown, hidden] = [
+      threadWithHistory("open", 1),
+      threadWithHistory("search-target", 1),
+      threadWithHistory("search-also", 1),
+      threadWithHistory("unrelated", 1),
+    ];
+    using _environment = installFakeEnvironment([open, target, alsoShown, hidden]);
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const router = getRouter(
+      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${open.id}`] }),
+    );
+    await router.load();
+    await using _app = await render(<AppRoot router={router} />, { router: false });
+    const selection = useThreadSelectionStore.getState();
+    selection.clearSelection();
+    for (const thread of [target, hidden, alsoShown]) {
+      selection.toggleThread(scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, thread.id)));
+    }
+    const search = page.getByRole("combobox", { name: "Search threads" });
+    await userEvent.fill(search, "search-");
+    const result = page.getByRole("option", { name: /Thread search-target/ });
+    await expect.element(result).toBeVisible();
+    await expect.element(page.getByRole("option", { name: /Thread search-also/ })).toBeVisible();
+    await vi.waitFor(() =>
+      expect(document.querySelector("[data-thread-context-drop]")).not.toBeNull(),
+    );
+    const composer = document.querySelector<HTMLElement>("[data-thread-context-drop]")!;
+    const dropped: Array<ReadonlyArray<{ readonly threadId: string }>> = [];
+    const capture = (event: Event) => {
+      dropped.push((event as CustomEvent<ReadonlyArray<{ readonly threadId: string }>>).detail);
+    };
+    composer.addEventListener(THREAD_CONTEXT_DROP_EVENT, capture);
+    using _listener = {
+      [Symbol.dispose]: () => composer.removeEventListener(THREAD_CONTEXT_DROP_EVENT, capture),
+    };
+    const from = result.element().getBoundingClientRect();
+    const to = composer.getBoundingClientRect();
+    const [endX, endY] = [to.x + to.width / 2, to.y + to.height / 2];
+    const pointer = (type: string, x: number, y: number) =>
+      new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        pointerId: 1,
+        isPrimary: true,
+        button: 0,
+        buttons: type === "pointerup" ? 0 : 1,
+        clientX: x,
+        clientY: y,
+      });
+    await act(() => {
+      result.element().dispatchEvent(pointer("pointerdown", from.x + 10, from.y + 10));
+      document.dispatchEvent(pointer("pointermove", from.x + 30, from.y + 10));
+    });
+    await act(() => document.dispatchEvent(pointer("pointermove", endX, endY)));
+    await vi.waitFor(() => expect(composer.hasAttribute("data-thread-context-over")).toBe(true));
+    if (clearsSearchMidDrag) {
+      await userEvent.fill(search, "");
+      await expect
+        .element(page.getByRole("listbox", { name: "Thread search results" }))
+        .not.toBeInTheDocument();
+      await act(() => document.dispatchEvent(pointer("pointermove", endX, endY)));
+    }
+    await act(() => document.dispatchEvent(pointer("pointerup", endX, endY)));
+    expect(dropped.map((refs) => refs.map((ref) => ref.threadId))).toEqual([
+      [target.id, alsoShown.id],
+    ]);
+  },
+);
