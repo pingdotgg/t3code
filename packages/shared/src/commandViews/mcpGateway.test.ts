@@ -2,7 +2,13 @@
 import * as NodeFS from "node:fs";
 import { describe, expect, it } from "vite-plus/test";
 
-import { parseCommandView, summarizeCommandExecution } from "./registry.ts";
+import {
+  analyzeCommandLine,
+  gatewayCallArguments,
+  gatewaySubjectArgument,
+  parseCommandView,
+  summarizeCommandExecution,
+} from "./registry.ts";
 
 const fixtureText = (name: string) =>
   NodeFS.readFileSync(new URL(`./fixtures/mcp-gateway-${name}.json`, import.meta.url), "utf8");
@@ -20,7 +26,12 @@ const SLACK_COMMAND = 'mcp-gateway call slack_search -a query="example topic"';
 const SLACK_EMPTY_COMMAND = 'mcp-gateway call slack_search -a query="example empty search"';
 const GENERIC_COMMAND =
   "mcp-gateway call get-pipeline-jobs -a project_id=example/project -a pipeline_id=101";
-const GENERIC_TITLE = { view: "mcp-gateway.call", subject: "get-pipeline-jobs", chips: [] };
+const GENERIC_TITLE = {
+  view: "mcp-gateway.call",
+  subject: "get-pipeline-jobs",
+  service: "GitLab",
+  chips: [],
+};
 
 const settled = (command: string, output: string | undefined, exitCode = 0) =>
   summarizeCommandExecution({ command, output, exitCode, running: false });
@@ -344,6 +355,7 @@ describe("mcp-gateway generic tools", () => {
     ["jira_search", "Jira"],
     ["slack_get_thread", "Slack"],
     ["confluence_get_page", "Confluence"],
+    ["gitlab_list_merge_requests", "GitLab"],
   ])("labels the service for %s even when the view is generic", (tool, service) => {
     expect(settled(`mcp-gateway call ${tool}`, genericOutput)).toEqual({
       ...GENERIC_TITLE,
@@ -351,5 +363,39 @@ describe("mcp-gateway generic tools", () => {
       service,
       chips: [{ fact: "results", count: genericFixture.items.length }],
     });
+  });
+});
+
+describe("mcp-gateway call arguments", () => {
+  const invocation = (command: string) => {
+    const parsed = analyzeCommandLine(command);
+    if (parsed === null) throw new Error(`not a simple command: ${command}`);
+    return parsed;
+  };
+
+  it("leaves a tool from an unknown service unlabelled", () => {
+    const summary = settled("mcp-gateway call datadog-query -a q=errors", genericOutput);
+    expect(summary).toMatchObject({ subject: "datadog-query" });
+    expect(summary).not.toHaveProperty("service");
+  });
+
+  it("reads -a pairs in order, splitting at the first equals sign", () => {
+    const args = gatewayCallArguments(
+      invocation('mcp-gateway call jira_search -a jql="project = PAY" -a=limit=5 --jq .issues'),
+    );
+    expect([...args]).toEqual([
+      ["jql", "project = PAY"],
+      ["limit", "5"],
+    ]);
+  });
+
+  it("names the subject with the same key order as the summary, untruncated", () => {
+    const query = "q".repeat(120);
+    const args = gatewayCallArguments(
+      invocation(`mcp-gateway call slack_search -a query=${query} -a issue_key=PAY-2`),
+    );
+    expect(gatewaySubjectArgument(args)).toEqual(["issue_key", "PAY-2"]);
+    expect(gatewaySubjectArgument(new Map([["query", query]]))).toEqual(["query", query]);
+    expect(gatewaySubjectArgument(new Map([["project_id", "x"]]))).toBeUndefined();
   });
 });
