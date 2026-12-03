@@ -589,7 +589,11 @@ describe("thread action undo", () => {
     const thread = makeThread({ pinnedAt: "2026-09-02T00:00:00.000Z", pinOrderKey: null });
     state.shells = [
       thread,
-      makeThread({ id: ThreadId.make("arranged"), pinnedAt: "2026-09-03T00:00:00.000Z", pinOrderKey: "m" }),
+      makeThread({
+        id: ThreadId.make("arranged"),
+        pinnedAt: "2026-09-03T00:00:00.000Z",
+        pinOrderKey: "m",
+      }),
     ];
     await useThreadListActions().unpinThread(thread);
     await readThreadUndoNotice()!.undo();
