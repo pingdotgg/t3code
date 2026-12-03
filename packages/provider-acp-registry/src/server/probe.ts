@@ -738,6 +738,9 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
 );
 
 const MANAGEMENT_TIMEOUT = Duration.seconds(60);
+const MAX_LISTED_SESSIONS = 256;
+// Pages past the session cap re-list the agent's page and skip what was already shown.
+const SESSION_PAGE_OFFSET_CURSOR = /^t3-offset:(\d+):(.*)$/su;
 
 export const makeAcpRegistryManagementRuntime = Effect.fn("AcpRegistryProbe.makeManagementRuntime")(
   function* (input: AcpRegistryManagementInput) {
@@ -868,8 +871,13 @@ export const listAcpRegistrySessions = Effect.fn("AcpRegistryProbe.listSessions"
   function* (input: AcpRegistryManagementInput & { readonly cursor?: string }) {
     const runtime = yield* makeAcpRegistryManagementRuntime(input);
     const initialized = yield* runtime.initialize();
-    const listed = yield* runtime.listSessions(input.cursor);
-    const sessions = listed.sessions.slice(0, 256).flatMap((session) => {
+    const offsetCursor = input.cursor?.match(SESSION_PAGE_OFFSET_CURSOR);
+    const agentCursor = offsetCursor ? offsetCursor[2] || undefined : input.cursor;
+    const offset = offsetCursor ? Number(offsetCursor[1]) : 0;
+    const listed = yield* runtime.listSessions(agentCursor);
+    const remaining = listed.sessions.slice(offset);
+    const overflowCursor = `t3-offset:${offset + MAX_LISTED_SESSIONS}:${agentCursor ?? ""}`;
+    const sessions = remaining.slice(0, MAX_LISTED_SESSIONS).flatMap((session) => {
       const sessionId = boundedOpaqueValue(session.sessionId, 1_024);
       const cwd = boundedOpaqueValue(session.cwd, 4_096);
       if (sessionId === undefined || cwd === undefined) return [];
@@ -898,9 +906,11 @@ export const listAcpRegistrySessions = Effect.fn("AcpRegistryProbe.listSessions"
     return AcpRegistryListSessionsResult.make({
       sessions,
       nextCursor:
-        listed.nextCursor === undefined || listed.nextCursor === null
-          ? null
-          : boundedText(listed.nextCursor, 2_048) || null,
+        remaining.length > MAX_LISTED_SESSIONS && overflowCursor.length <= 2_048
+          ? overflowCursor
+          : listed.nextCursor === undefined || listed.nextCursor === null
+            ? null
+            : boundedText(listed.nextCursor, 2_048) || null,
       canLoad: initialized.agentCapabilities?.loadSession === true,
       canResume: initialized.agentCapabilities?.sessionCapabilities?.resume != null,
       canDelete: initialized.agentCapabilities?.sessionCapabilities?.delete != null,
