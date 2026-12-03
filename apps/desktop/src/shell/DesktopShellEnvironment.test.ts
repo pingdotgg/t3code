@@ -1210,7 +1210,7 @@ describe("DesktopShellEnvironment", () => {
     }),
   );
 
-  it.effect("replaces a Path-spelled Windows PATH instead of adding a second key", () =>
+  it.effect("keeps the inherited Path spelling instead of adding a second PATH key", () =>
     Effect.gen(function* () {
       const env: NodeJS.ProcessEnv = { Path: "C:\\Windows\\System32" };
 
@@ -1223,7 +1223,7 @@ describe("DesktopShellEnvironment", () => {
             : "",
       });
 
-      assert.deepEqual(env, { PATH: "C:\\Shell\\Bin;C:\\Windows\\System32" });
+      assert.deepEqual(env, { Path: "C:\\Shell\\Bin;C:\\Windows\\System32" });
     }),
   );
 

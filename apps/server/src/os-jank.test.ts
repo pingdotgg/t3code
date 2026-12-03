@@ -303,22 +303,6 @@ effectIt.effect("re-reading an fnm login shell does not pile up its multishell f
   }),
 );
 
-effectIt.effect("replaces a Path-spelled Windows PATH instead of adding a second key", () =>
-  Effect.gen(function* () {
-    const env: NodeJS.ProcessEnv = { Path: "C:\\Windows" };
-
-    yield* fixPath().pipe(
-      Effect.provideService(HostProcess.Platform, "win32"),
-      Effect.provideService(HostProcess.Environment, env),
-      Effect.provideService(WindowsShellEnvironment, () => Effect.succeed({ PATH: "C:\\Tools" })),
-      Effect.provideService(CommandAvailability, () => Effect.succeed(true)),
-      Effect.provide(NodeServices.layer),
-    );
-
-    assert.deepEqual(env, { PATH: "C:\\Tools;C:\\Windows" });
-  }),
-);
-
 effectIt.effect("keeps the inherited Path spelling when hydrating the Windows PATH", () =>
   Effect.gen(function* () {
     const env: NodeJS.ProcessEnv = { Path: "C:\\Windows" };
@@ -365,6 +349,6 @@ effectIt.effect("adds a directory an installer wrote to the registry after launc
       ),
     );
 
-    assert.deepEqual(env, { PATH: `C:\\Tools;C:\\Windows;${installed}` });
+    assert.deepEqual(env, { Path: `C:\\Tools;C:\\Windows;${installed}` });
   }),
 );

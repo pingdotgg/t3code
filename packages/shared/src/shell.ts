@@ -1277,14 +1277,21 @@ function resolveKnownWindowsCliDirs(env: NodeJS.ProcessEnv): ReadonlyArray<strin
   ];
 }
 
-/** Keep one PATH spelling in copied Windows environment records. */
+/**
+ * Keep one PATH entry in Windows environment records, under its inherited spelling.
+ * .NET tools (MSBuild's ToolTask) throw on a child env whose key is not spelled `Path`.
+ */
 export function setWindowsPath(env: NodeJS.ProcessEnv, value: string | null): void {
+  let pathKey = "Path";
+  let found = false;
   for (const key of Object.keys(env)) {
     if (key.toUpperCase() === "PATH") {
+      if (!found) pathKey = key;
+      found = true;
       delete env[key];
     }
   }
-  if (value !== null) env.PATH = value;
+  if (value !== null) env[pathKey] = value;
 }
 
 function mergeWindowsEnv(

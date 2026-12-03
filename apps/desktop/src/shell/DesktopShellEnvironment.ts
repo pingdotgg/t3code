@@ -713,6 +713,11 @@ export const make = Effect.gen(function* () {
     else delete target.PATH;
   };
   stripAppImagePaths(env);
+  // Plain copies of a Windows env keep the inherited `Path` spelling, so `PATH` must read through it.
+  const readValue = (target: NodeJS.ProcessEnv, name: string) =>
+    name === "PATH" && environment.platform === "win32"
+      ? (target.PATH ?? target.Path ?? target.path)
+      : target[name];
   const inherited = { ...env };
   const key = encodeCacheKey([
     environment.platform,
@@ -752,12 +757,18 @@ export const make = Effect.gen(function* () {
       const { prepared } = discovery;
       stripAppImagePaths(fresh);
       const patch = Object.fromEntries(
-        Object.keys(ShellEnvironmentPatch.fields).map((name) => [name, fresh[name] ?? null]),
+        Object.keys(ShellEnvironmentPatch.fields).map((name) => [
+          name,
+          readValue(fresh, name) ?? null,
+        ]),
       );
       if (prepared || Option.isNone(yield* Ref.get(latest))) yield* publish(patch, prepared);
       if (prepared) {
         const cached = Object.fromEntries(
-          CACHED_ENV_NAMES.flatMap((name) => (fresh[name] ? [[name, fresh[name]]] : [])),
+          CACHED_ENV_NAMES.flatMap((name) => {
+            const value = readValue(fresh, name);
+            return value ? [[name, value]] : [];
+          }),
         );
         const persist = Effect.gen(function* () {
           const encoded = yield* encodeCache({ version: 1, key, environment: cached });
@@ -824,7 +835,10 @@ export const make = Effect.gen(function* () {
         applyShellEnvironment(baseline, cached, environment.platform);
         yield* publish(
           Object.fromEntries(
-            Object.keys(ShellEnvironmentPatch.fields).map((name) => [name, baseline[name] ?? null]),
+            Object.keys(ShellEnvironmentPatch.fields).map((name) => [
+              name,
+              readValue(baseline, name) ?? null,
+            ]),
           ),
         );
       }
