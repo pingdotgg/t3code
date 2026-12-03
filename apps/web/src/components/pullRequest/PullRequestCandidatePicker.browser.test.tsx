@@ -15,6 +15,7 @@ function Picker() {
     <PullRequestCandidatePicker
       icon="+"
       label="Request a review"
+      popupWidth="reviewers"
       allowed
       disabledReason=""
       open={open}
