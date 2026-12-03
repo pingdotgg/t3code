@@ -471,12 +471,12 @@ function queryTokens(normalizedQuery: string) {
 // inside the word is skipped: "résumé" is at "résumé".
 function wordEndAt(text: string, word: string, at: number): number {
   let end = at;
-  for (const [index, character] of Array.from(word).entries()) {
-    if (index > 0 && character !== text[end]) {
+  for (let index = 0; index < word.length; index++) {
+    if (index > 0 && word[index] !== text[end]) {
       while (end < text.length && COMBINING_ACCENT.test(text[end]!)) end++;
     }
-    if (!text.startsWith(character, end)) return -1;
-    end += character.length;
+    if (word[index] !== text[end]) return -1;
+    end++;
   }
   return end;
 }
