@@ -250,6 +250,16 @@ function mergeSettingsEntries<Value>(
   return Object.fromEntries(next);
 }
 
+// Dismissals accumulate forever otherwise. String-keyed objects iterate in
+// insertion order, so the overflow drops the oldest dismissals first — the
+// items most likely resolved or irrelevant by now.
+const MAX_BOT_EXCEPTION_DISMISSALS = 300;
+function capDismissals(dismissals: Readonly<Record<string, string>>): Record<string, string> {
+  const entries = Object.entries(dismissals);
+  if (entries.length <= MAX_BOT_EXCEPTION_DISMISSALS) return Object.fromEntries(entries);
+  return Object.fromEntries(entries.slice(entries.length - MAX_BOT_EXCEPTION_DISMISSALS));
+}
+
 // Secret persistence keys tokens by trimmed, lowercased host, so merge on the same key.
 const byHost = (tokens: unknown) =>
   Object.fromEntries(
@@ -402,6 +412,7 @@ export function applyServerSettingsPatch(
     worktreeCleanup: worktreeCleanupPatch,
     // Merged per entry below; its `null` removals must not reach deepMerge.
     usageLimitSources: usageLimitSourcesPatch,
+    botExceptionDismissals: botExceptionDismissalsPatch,
     textGenerators: textGeneratorsPatch,
     secretProviders: secretProvidersPatch,
     sourceControlHosts: sourceControlHostsPatch,
@@ -617,6 +628,13 @@ export function applyServerSettingsPatch(
           usageLimitSources: mergeSettingsEntries(
             current.usageLimitSources,
             usageLimitSourcesPatch,
+          ),
+        }
+      : {}),
+    ...(botExceptionDismissalsPatch !== undefined
+      ? {
+          botExceptionDismissals: capDismissals(
+            mergeSettingsEntries(current.botExceptionDismissals, botExceptionDismissalsPatch),
           ),
         }
       : {}),

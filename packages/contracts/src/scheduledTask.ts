@@ -258,6 +258,12 @@ export const ScheduledTask = Schema.Struct({
   updatedAt: IsoDateTime,
   nextRunAt: Schema.NullOr(IsoDateTime),
   lastRunAt: Schema.NullOr(IsoDateTime),
+  /**
+   * The thread the last run actually dispatched to. Unlike `threadId` — the
+   * bound thread, null by design for new_thread tasks — this records every
+   * dispatch, so a failure can be matched to the thread it happened in.
+   */
+  lastRunThreadId: Schema.optionalKey(Schema.NullOr(ThreadId)),
   lastRunStatus: ScheduledTaskRunStatus,
   lastRunError: Schema.NullOr(Schema.String),
   runCount: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
