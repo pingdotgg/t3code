@@ -3,6 +3,7 @@ import {
   sourceControlClients,
 } from "@t3tools/client-runtime/source-control-clients";
 import {
+  isManagedSettingPath,
   ProviderInstanceId,
   SourceControlProviderKind,
   WS_METHODS,
@@ -10,6 +11,7 @@ import {
   type IssueTrackerBindProjectInput,
   type IssueTrackerConnectInput,
   type IssueTrackerConnectionList,
+  type ModelSelection,
   type ServerConfig as ServerConfigValue,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -100,10 +102,14 @@ export interface AgentsSourceControlApi {
   ) => Effect.Effect<void, AgentsSourceControlError>;
 }
 
-const choice = (
-  selection: { readonly instanceId: ProviderInstanceId; readonly model: string } | null,
-): AgentsModelChoice | null =>
-  selection === null ? null : { instanceId: selection.instanceId, model: selection.model };
+const choice = (selection: ModelSelection | null): AgentsModelChoice | null =>
+  selection === null
+    ? null
+    : {
+        instanceId: selection.instanceId,
+        model: selection.model,
+        ...(Array.isArray(selection.options) ? { options: selection.options } : {}),
+      };
 
 export function projectSourceControlSettings(
   config: ServerConfigValue,
@@ -154,17 +160,36 @@ export function projectSourceControlSettings(
             modelName: model.name,
           })),
       ),
+    textGeneratorIds: Object.entries(settings.textGenerators)
+      .filter(([, generator]) => generator.enabled)
+      .map(([id]) => ProviderInstanceId.make(id)),
     defaultAutoPull: settings.defaultAutoPull,
     removeAgentCreditsOnMerge: settings.removeAgentCreditsOnMerge,
     pullRequestMergeMethod: settings.pullRequestMergeMethod,
     credentials,
     hostSettings,
     issueTrackerAccounts: config.environment.capabilities.issueTrackerAccounts === true,
+    managedBy: Object.fromEntries(
+      [...SOURCE_CONTROL_INHERITANCE_KEYS, "sourceControlHosts"].flatMap((key) => {
+        const policy = config.managedPolicy;
+        return policy !== undefined && isManagedSettingPath(policy, key)
+          ? [[key, policy.organization] as const]
+          : [];
+      }),
+    ),
   };
 }
 
 const modelSelection = (value: AgentsModelChoice | null) =>
-  value === null ? null : { instanceId: value.instanceId, model: value.model };
+  value === null
+    ? null
+    : {
+        instanceId: value.instanceId,
+        model: value.model,
+        ...(value.options === undefined || value.options.length === 0
+          ? {}
+          : { options: value.options }),
+      };
 
 function brandSourceControlPatch(
   patch: AgentsSourceControlPatch,

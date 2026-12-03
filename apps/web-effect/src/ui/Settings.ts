@@ -120,15 +120,17 @@ export const ResetButton = <M>(
     readonly onPress: M;
     /** Resolves this primitive's own copy; pass `messagesFor(h.reads.i18n.locale)`. */
     readonly resolve?: Messages | undefined;
+    /** What the reset goes back to, such as "Reset to inherited value"; "Reset to default" if absent. */
+    readonly tooltip?: string | undefined;
   },
 ) =>
   Button(h, { variant: "ghost-muted", size: "icon-micro", onPress: options.onPress })
     .attr("aria-label", options.label)
-    .attr("title", (options.resolve ?? mFallback)(msg("Reset to default")))
+    .attr("title", options.tooltip ?? (options.resolve ?? mFallback)(msg("Reset to default")))
     .children(Icons.rotateCcw(h, 11));
 
 /** One setting: title, description and status on the left, the control on the right. */
-export const Row = <M, C extends View.Children<M> = []>(
+export const Row = <M, C extends View.Children<M> = [], K extends View.Children<M> = []>(
   h: Html.H<M>,
   options: {
     readonly id?: string | undefined;
@@ -138,7 +140,10 @@ export const Row = <M, C extends View.Children<M> = []>(
     readonly badge?: View.Input<M> | undefined;
     /** Usually a `ResetButton`; its slot is reserved so titles don't shift when it appears. */
     readonly reset?: View.Input<M> | undefined;
+    /** Pass an array (`[child]`) to keep a component child's requirements, as `children` does. */
     readonly control?: View.Input<M> | undefined;
+    /** Instead of `control`: keeps a component child's requirements, as `children` does. */
+    readonly controls?: K | undefined;
     /** Content under the row, such as an expanded editor. */
     readonly children?: C;
     readonly disabled?: boolean | undefined;
@@ -188,17 +193,20 @@ export const Row = <M, C extends View.Children<M> = []>(
                 ? h.div.class("pt-0.5 text-xs text-muted-foreground").children(options.status)
                 : null,
             ),
-          present(options.control)
-            ? h.div
-                .class(
-                  "flex w-full min-w-0 shrink-0 items-center gap-2 @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:justify-end @min-[32rem]/settings-row:[&_[data-slot=select-trigger]]:min-w-40",
-                )
-                .children(options.control)
-            : null,
+          options.controls !== undefined
+            ? controlSlot(h).children(options.controls)
+            : present(options.control)
+              ? controlSlot(h).children(options.control)
+              : null,
         ),
       hasChildren ? options.children : null,
     );
 };
+
+const controlSlot = <M>(h: Html.H<M>) =>
+  h.div.class(
+    "flex w-full min-w-0 shrink-0 items-center gap-2 @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:justify-end @min-[32rem]/settings-row:[&_[data-slot=select-trigger]]:min-w-40",
+  );
 
 const SKELETON_CONTROLS = {
   switch: { shape: "pill", class: "h-5 w-9" },

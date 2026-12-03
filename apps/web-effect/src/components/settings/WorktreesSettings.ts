@@ -1,5 +1,5 @@
-import { ProjectId } from "@t3tools/contracts";
-import { Command, Component, Subscription, UiSchema } from "effect/ui";
+import { isManagedSettingPath, ManagedPolicySummary, ProjectId } from "@t3tools/contracts";
+import { Command, Component, Subscription, UiSchema, type View } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 import type {
   BranchNamingMode,
@@ -21,6 +21,7 @@ import {
   DEFAULT_DATA_SETTINGS,
 } from "../../services/SettingsDataApi.ts";
 import * as ServerConfig from "../../services/ServerConfig.ts";
+import * as Environments from "../../services/Environments.ts";
 import { dataSettingsSubscription } from "./dataServerSettings.ts";
 import { InheritanceBadge } from "./DataSettingInheritance.ts";
 import {
@@ -30,6 +31,7 @@ import {
   RetentionInput,
 } from "./DataUi.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
+import { LoadSettingsWriteGrant } from "./SettingsWriteGrant.ts";
 import { Alert, Input, Settings, Switch, Textarea } from "../../ui/index.ts";
 import { msg } from "gt-i18n";
 import { I18n } from "../../i18n/I18n.ts";
@@ -72,6 +74,16 @@ export const WorktreesSettingsModel = Schema.Struct({
   projectCleanupSupported: Schema.Boolean,
   /** The server can create worktrees in a chosen folder (apps/web hides the row otherwise). */
   worktreesDirectorySupported: Schema.Boolean,
+  /** The server cleans up storage, runs settled-worktree cleanup, and runs cleanup on demand. */
+  storageCleanupSupported: Schema.Boolean,
+  settledCleanupSupported: Schema.Boolean,
+  cleanupRunSupported: Schema.Boolean,
+  /** The administrator's policy, whose locked paths make rows inert. */
+  managedPolicy: Schema.NullOr(ManagedPolicySummary),
+  /** This connection holds the settings-write scope; true until the host answers. */
+  canWrite: Schema.Boolean,
+  /** An environment of "All environments" is offline, so a write here won't reach it. */
+  someOffline: Schema.Boolean,
 });
 export type WorktreesSettingsModel = typeof WorktreesSettingsModel.Type;
 
@@ -108,6 +120,14 @@ export const WorktreesSettingsMessage = UiSchema.TaggedEnum({
   ToggledAdvanced: { fold: Schema.String },
   ReceivedProjectCleanupSupport: { supported: Schema.Boolean },
   ReceivedWorktreesDirectorySupport: { supported: Schema.Boolean },
+  ReceivedManagedPolicy: { policy: Schema.NullOr(ManagedPolicySummary) },
+  ReceivedWriteGrant: { canWrite: Schema.Boolean },
+  ReceivedSomeOffline: { offline: Schema.Boolean },
+  ReceivedCleanupSupport: {
+    storage: Schema.Boolean,
+    settled: Schema.Boolean,
+    run: Schema.Boolean,
+  },
   PressedClearOverride: { key: OverrideKey },
 });
 export type WorktreesSettingsMessage = typeof WorktreesSettingsMessage.Type;
@@ -235,28 +255,50 @@ export const WorktreesSettings = Html.component({
   reads: { i18n: I18n },
 })
   .make({
-    init: ($) => ({
-      settings: null,
-      error: null,
-      drafts: {},
-      retentionDrafts: {},
-      // apps/web opens an Advanced fold when a settings search lands on a row inside it.
-      openFolds: [
-        ...($.props.searchTarget === "worktree-submodules" ? ["creation"] : []),
-        ...($.props.searchTarget === "storage-worktrees" ||
-        $.props.searchTarget === "storage-worktree-keep-when"
-          ? ["cleanup"]
-          : []),
-      ],
-      projectCleanupSupported: true,
-      worktreesDirectorySupported: true,
-    }),
+    init: ($) =>
+      $.set({
+        settings: null,
+        error: null,
+        drafts: {},
+        retentionDrafts: {},
+        // apps/web opens an Advanced fold when a settings search lands on a row inside it.
+        openFolds: [
+          ...($.props.searchTarget === "worktree-submodules" ? ["creation"] : []),
+          ...($.props.searchTarget === "storage-worktrees" ||
+          $.props.searchTarget === "storage-worktree-keep-when"
+            ? ["cleanup"]
+            : []),
+        ],
+        projectCleanupSupported: true,
+        worktreesDirectorySupported: true,
+        storageCleanupSupported: true,
+        settledCleanupSupported: true,
+        cleanupRunSupported: true,
+        managedPolicy: null,
+        canWrite: true,
+        someOffline: false,
+      }).run(
+        LoadSettingsWriteGrant.make({
+          environmentId: $.props.environmentId ?? $.props.serverSummary?.environmentId ?? null,
+        }).pipe(
+          Command.map((canWrite) => WorktreesSettingsMessage.ReceivedWriteGrant({ canWrite })),
+        ),
+      ),
     update: {
       ReceivedSettings: ($, { settings }) => $.evolve({ settings }),
       ReceivedProjectCleanupSupport: ($, { supported }) =>
         $.evolve({ projectCleanupSupported: supported }),
       ReceivedWorktreesDirectorySupport: ($, { supported }) =>
         $.evolve({ worktreesDirectorySupported: supported }),
+      ReceivedManagedPolicy: ($, { policy }) => $.evolve({ managedPolicy: policy }),
+      ReceivedWriteGrant: ($, { canWrite }) => $.evolve({ canWrite }),
+      ReceivedSomeOffline: ($, { offline }) => $.evolve({ someOffline: offline }),
+      ReceivedCleanupSupport: ($, { storage, settled, run }) =>
+        $.evolve({
+          storageCleanupSupported: storage,
+          settledCleanupSupported: settled,
+          cleanupRunSupported: run,
+        }),
       PressedClearOverride: ($, { key }) => {
         const members = projectScopeMembers($.props);
         if ($.model.settings === null || members.length === 0) return $.model;
@@ -339,8 +381,13 @@ export const WorktreesSettings = Html.component({
           $.model.settings === null
             ? null
             : scopedDataSettings($.model.settings, projectScopeMembers($.props))[key];
-        // apps/web saves only an edit that changed the value.
-        if (patch === null || current === value.trim()) return $.evolve({ drafts });
+        const members = projectScopeMembers($.props);
+        const settingsNow = $.model.settings;
+        const mixed =
+          settingsNow !== null &&
+          members.some((member) => scopedDataSettings(settingsNow, [member])[key] !== current);
+        // apps/web saves only an edit that changed the value, or one that unifies mixed values.
+        if (patch === null || (current === value.trim() && !mixed)) return $.evolve({ drafts });
         return scopedWrite(
           $.model.settings,
           patch,
@@ -389,6 +436,58 @@ export const WorktreesSettings = Html.component({
           ),
         ),
       ),
+      Subscription.make(
+        "offline-environments",
+        Stream.unwrap(
+          Effect.map(Effect.serviceOption(Environments.Environments), (environments) =>
+            Option.isNone(environments)
+              ? Stream.empty
+              : environments.value.entries.pipe(
+                  Stream.map((entries) => entries.some((entry) => entry.phase !== "connected")),
+                  Stream.changes,
+                  Stream.map((offline) =>
+                    WorktreesSettingsMessage.ReceivedSomeOffline({ offline }),
+                  ),
+                ),
+          ),
+        ),
+      ),
+      Subscription.make(
+        "managed-policy",
+        Stream.unwrap(
+          Effect.map(Effect.serviceOption(ServerConfig.ServerConfig), (config) =>
+            Option.isNone(config)
+              ? Stream.empty
+              : config.value.config.pipe(
+                  ServerConfig.selectConfig(["managedPolicy"], (value) =>
+                    WorktreesSettingsMessage.ReceivedManagedPolicy({
+                      policy: value.managedPolicy ?? null,
+                    }),
+                  ),
+                  Stream.catch(() => Stream.empty),
+                ),
+          ),
+        ),
+      ),
+      Subscription.make(
+        "cleanup-support",
+        Stream.unwrap(
+          Effect.map(Effect.serviceOption(ServerConfig.ServerConfig), (config) =>
+            Option.isNone(config)
+              ? Stream.empty
+              : config.value.config.pipe(
+                  ServerConfig.selectConfig(["environment"], (value) =>
+                    WorktreesSettingsMessage.ReceivedCleanupSupport({
+                      storage: value.environment.capabilities.storageCleanup === true,
+                      settled: value.environment.capabilities.settledWorktreeCleanup === true,
+                      run: value.environment.capabilities.storageCleanupRun === true,
+                    }),
+                  ),
+                  Stream.catch(() => Stream.empty),
+                ),
+          ),
+        ),
+      ),
     ],
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
@@ -415,6 +514,55 @@ export const WorktreesSettings = Html.component({
       }
       const change = (patch: DataSettingsPatch) =>
         WorktreesSettingsMessage.ChangedSetting({ patch });
+      // apps/web's lockable paths: a project's own rules lock as worktreeCleanup.
+      const cleanupPath = (rule: keyof WorktreeCleanupRules) =>
+        environmentWide ? "worktreeCleanup" : `storageCleanup.${rule}`;
+      const lockReason = (path: string): string | null => {
+        const policy = model.managedPolicy;
+        if (policy !== null && isManagedSettingPath(policy, path)) {
+          return m(msg`Managed by ${{ organization: policy.organization }}.`);
+        }
+        if (model.canWrite) return null;
+        const environments = h.props.serverSummary?.environmentLabel;
+        return environments === undefined
+          ? m(
+              msg(
+                "This connection lacks permission to change settings on the selected environment.",
+              ),
+            )
+          : m(msg`This connection lacks permission to change settings on ${{ environments }}.`);
+      };
+      // apps/web's inert control: shown, unusable, and its focusable wrapper names why.
+      const guarded = <C extends View.Children<WorktreesSettingsMessage> = []>(
+        path: string,
+        options: Parameters<typeof Settings.Row<WorktreesSettingsMessage, C>>[1],
+      ) => {
+        const reason = lockReason(path);
+        return Settings.Row(
+          h,
+          reason === null
+            ? options
+            : {
+                ...options,
+                reset: null,
+                control: h.span
+                  .attr("tabindex", "0")
+                  .attr("title", reason)
+                  .attr("aria-label", reason)
+                  .class(
+                    "flex w-full items-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @min-[32rem]/settings-row:w-auto",
+                  )
+                  .children(
+                    h.div
+                      .attr("inert", "")
+                      .class(
+                        "flex w-full items-center gap-2 opacity-50 @min-[32rem]/settings-row:w-auto",
+                      )
+                      .children(options.control),
+                  ),
+              },
+        );
+      };
       const scopeMembers = projectScopeMembers(h.props);
       // apps/web's project-scope reset: shown while the project overrides the setting, and it
       // clears that override; otherwise the row's own reset to the environment default.
@@ -423,14 +571,15 @@ export const WorktreesSettings = Html.component({
         environmentChanged: boolean,
         label: string,
         onEnvironmentReset: WorktreesSettingsMessage,
+        title: string,
       ) =>
         environmentWide
           ? scopeMembers.some((member) =>
               Object.hasOwn(model.settings?.projectSettingsOverrides[member] ?? {}, key),
             )
             ? Settings.ResetButton(h, {
-                label,
-                resolve: m,
+                label: m(msg`Reset ${{ title }} to default`),
+                tooltip: m(msg("Reset to inherited value")),
                 onPress: WorktreesSettingsMessage.PressedClearOverride({ key }),
               })
             : null
@@ -455,8 +604,11 @@ export const WorktreesSettings = Html.component({
         value: draft(key) ?? value,
         onInput: ({ value }: { readonly value: string }) =>
           WorktreesSettingsMessage.UpdatedDraft({ key, value }),
-        onChange: ({ value }: { readonly value: string }) =>
-          WorktreesSettingsMessage.CommittedDraft({ key, value }),
+        // apps/web saves these on blur only, never on Enter.
+        onLeave: () =>
+          draft(key) === undefined
+            ? undefined
+            : WorktreesSettingsMessage.CommittedDraft({ key, value: draft(key) ?? value }),
       });
       const defaults = DEFAULT_DATA_SETTINGS;
       const cleanup = cleanupRules(settings);
@@ -473,9 +625,27 @@ export const WorktreesSettings = Html.component({
           patch: cleanupRulePatch(model, members, rules),
         });
       const showRules = !environmentWide || (!mixedModes && mode === "custom");
+      // apps/web's mixed values: the picked project's checkouts here disagree.
+      const mixedKey = (key: keyof DataServerSettings) =>
+        environmentSettings !== null &&
+        members.length > 1 &&
+        members.some(
+          (member) =>
+            JSON.stringify(scopedDataSettings(environmentSettings, [member])[key]) !==
+            JSON.stringify(settings[key]),
+        );
+      const mixedOrigin = mixedKey("newWorktreesStartFromOrigin");
+      const mixedSubmodules = mixedKey("worktreeSubmodules");
+      const mixedBranchMode = mixedKey("branchNamingMode");
+      const mixedPrefix = mixedKey("branchNamePrefix");
+      const mixedInstructions = mixedKey("branchNameInstructions");
+      const mixedLabel = m(msg({ context: "values differ across targets" })`Mixed`);
       const directory = draftInput("worktreesDirectory", settings.worktreesDirectory);
-      const prefix = draftInput("branchNamePrefix", settings.branchNamePrefix);
-      const instructions = draftInput("branchNameInstructions", settings.branchNameInstructions);
+      const prefix = draftInput("branchNamePrefix", mixedPrefix ? "" : settings.branchNamePrefix);
+      const instructions = draftInput(
+        "branchNameInstructions",
+        mixedInstructions ? "" : settings.branchNameInstructions,
+      );
 
       return Settings.Page(h).children(
         model.error ? Alert(h, { variant: "error" }).children(model.error) : null,
@@ -485,7 +655,7 @@ export const WorktreesSettings = Html.component({
           children: [
             environmentWide || !model.worktreesDirectorySupported
               ? null
-              : Settings.Row(h, {
+              : guarded("worktreesDirectory", {
                   id: "storage-worktrees-location",
                   title: m(msg("Worktree location")),
                   badge: layers("worktreesDirectory"),
@@ -510,9 +680,9 @@ export const WorktreesSettings = Html.component({
                     .attr("placeholder", m(msg("Default")))
                     .attr("autocapitalize", "none")
                     .attr("spellcheck", "false")
-                    .on("change", directory.onChange),
+                    .on("focusout", directory.onLeave),
                 }),
-            Settings.Row(h, {
+            guarded("newWorktreesStartFromOrigin", {
               id: "start-from-origin",
               title: m(msg("Start from remote")),
               badge: layers("newWorktreesStartFromOrigin"),
@@ -526,9 +696,10 @@ export const WorktreesSettings = Html.component({
                 settings.newWorktreesStartFromOrigin !== defaults.newWorktreesStartFromOrigin,
                 m(msg("Reset new worktrees start from remote to default")),
                 change({ newWorktreesStartFromOrigin: defaults.newWorktreesStartFromOrigin }),
+                m(msg("Start from remote")),
               ),
               control: Switch(h, {
-                checked: settings.newWorktreesStartFromOrigin,
+                checked: !mixedOrigin && settings.newWorktreesStartFromOrigin,
                 label: m(msg("Start new worktrees from remote by default")),
                 onToggle: change({
                   newWorktreesStartFromOrigin: !settings.newWorktreesStartFromOrigin,
@@ -540,7 +711,7 @@ export const WorktreesSettings = Html.component({
               resolve: m,
               onToggle: WorktreesSettingsMessage.ToggledAdvanced({ fold: "creation" }),
               children: [
-                Settings.Row(h, {
+                guarded("worktreeSubmodules", {
                   id: "worktree-submodules",
                   title: m(msg("Submodules")),
                   badge: layers("worktreeSubmodules"),
@@ -556,12 +727,14 @@ export const WorktreesSettings = Html.component({
                     settings.worktreeSubmodules !== null,
                     m(msg("Reset worktree submodules to default")),
                     change({ worktreeSubmodules: null }),
+                    m(msg("Submodules")),
                   ),
                   control: SettingsSelect(h, {
                     key: "select-1",
                     width: "w-full sm:w-auto sm:min-w-40",
                     label: m(msg("Worktree submodules")),
-                    value: settings.worktreeSubmodules ?? "recursive",
+                    value: mixedSubmodules ? null : (settings.worktreeSubmodules ?? "recursive"),
+                    placeholder: mixedLabel,
                     options: SUBMODULE_CHOICES.map((choice) => ({
                       ...choice,
                       label: m(choice.label),
@@ -577,7 +750,7 @@ export const WorktreesSettings = Html.component({
           title: m(msg("Branches")),
           id: "worktree-branches",
           children: [
-            Settings.Row(h, {
+            guarded("branchNamingMode", {
               id: "worktree-branch-naming",
               title: m(msg("Worktree branch naming")),
               badge: layers("branchNamingMode"),
@@ -585,7 +758,7 @@ export const WorktreesSettings = Html.component({
                 msg("Choose how new worktree branches are named from your first message."),
               ),
               status:
-                settings.branchNamingMode === "semantic"
+                !mixedBranchMode && settings.branchNamingMode === "semantic"
                   ? m(
                       msg(
                         "The model chooses a prefix that describes the work, such as feat/add-search, fix/login-timeout, or refactor/auth.",
@@ -597,12 +770,14 @@ export const WorktreesSettings = Html.component({
                 settings.branchNamingMode !== defaults.branchNamingMode,
                 m(msg("Reset branch naming to default")),
                 change({ branchNamingMode: defaults.branchNamingMode }),
+                m(msg("Worktree branch naming")),
               ),
               control: SettingsSelect(h, {
                 key: "select-2",
                 width: "w-full sm:w-auto sm:min-w-40",
                 label: m(msg("Worktree branch naming")),
-                value: settings.branchNamingMode,
+                value: mixedBranchMode ? null : settings.branchNamingMode,
+                placeholder: mixedLabel,
                 options: BRANCH_MODE_CHOICES.map((choice) => ({
                   ...choice,
                   label: m(choice.label),
@@ -610,8 +785,8 @@ export const WorktreesSettings = Html.component({
                 onChange: (value) => change({ branchNamingMode: value }),
               }),
             }),
-            settings.branchNamingMode === "static"
-              ? Settings.Row(h, {
+            !mixedBranchMode && settings.branchNamingMode === "static"
+              ? guarded("branchNamePrefix", {
                   title: m(msg("Branch prefix")),
                   badge: layers("branchNamePrefix"),
                   description: m(
@@ -624,6 +799,7 @@ export const WorktreesSettings = Html.component({
                     settings.branchNamePrefix !== defaults.branchNamePrefix,
                     m(msg("Reset branch prefix to default")),
                     change({ branchNamePrefix: defaults.branchNamePrefix }),
+                    m(msg("Branch prefix")),
                   ),
                   control: Input(h, {
                     value: prefix.value,
@@ -631,14 +807,14 @@ export const WorktreesSettings = Html.component({
                   })
                     .attr("type", "text")
                     .attr("aria-label", m(msg("Branch prefix")))
-                    .attr("placeholder", m(msg("No prefix")))
+                    .attr("placeholder", mixedPrefix ? mixedLabel : m(msg("No prefix")))
                     .attr("autocapitalize", "none")
                     .attr("spellcheck", "false")
-                    .on("change", prefix.onChange),
+                    .on("focusout", prefix.onLeave),
                 })
               : null,
-            settings.branchNamingMode === "custom"
-              ? Settings.Row(h, {
+            !mixedBranchMode && settings.branchNamingMode === "custom"
+              ? guarded("branchNameInstructions", {
                   title: m(msg("Branch naming instructions")),
                   badge: layers("branchNameInstructions"),
                   description: m(
@@ -651,6 +827,7 @@ export const WorktreesSettings = Html.component({
                     settings.branchNameInstructions !== "",
                     m(msg("Reset branch naming instructions to default")),
                     change({ branchNameInstructions: "" }),
+                    m(msg("Branch naming instructions")),
                   ),
                   children: [
                     Textarea(h, { size: "sm" })
@@ -658,12 +835,14 @@ export const WorktreesSettings = Html.component({
                       .attr("rows", "4")
                       .attr(
                         "placeholder",
-                        m(msg("Use julius/ followed by the issue ID and a short description.")),
+                        mixedInstructions
+                          ? m(msg("Mixed. Enter instructions to apply to all selected targets."))
+                          : m(msg("Use julius/ followed by the issue ID and a short description.")),
                       )
                       .class("mt-3 max-w-2xl")
                       .value(instructions.value)
                       .on("input", instructions.onInput)
-                      .on("change", instructions.onChange),
+                      .on("focusout", instructions.onLeave),
                   ],
                 })
               : null,
@@ -683,142 +862,172 @@ export const WorktreesSettings = Html.component({
           : null,
         environmentWide && !model.projectCleanupSupported
           ? null
-          : Settings.Section(h, {
-              title: m(msg("Cleanup")),
-              id: "storage-worktrees",
-              children: [
-                environmentWide
-                  ? Settings.Row(h, {
-                      title: m(msg("Automatic worktree cleanup")),
-                      badge: layers("worktreeCleanup"),
-                      description:
-                        mode === "off"
-                          ? m(msg("Keep this project's worktrees until you delete them manually."))
-                          : mode === "custom"
-                            ? m(msg("Use these rules for this project."))
-                            : m(msg("Use each machine's worktree cleanup settings.")),
-                      reset:
-                        mode !== "inherit" || mixedModes
-                          ? Settings.ResetButton(h, {
-                              label: m(
-                                msg`Reset ${{ title: m(msg("Automatic worktree cleanup")) }} to default`,
-                              ),
-                              onPress: change({ worktreeCleanup: null }),
-                            })
-                          : null,
-                      control: SettingsSelect(h, {
-                        key: "cleanup-mode",
-                        width: "w-full sm:w-auto sm:min-w-40",
-                        label: m(msg("Automatic worktree cleanup")),
-                        value: mode,
-                        options: CLEANUP_MODE_CHOICES.map((choice) => ({
-                          ...choice,
-                          label:
-                            mixedModes && choice.value === mode ? m(msg("Mixed")) : m(choice.label),
-                        })),
-                        onChange: (value) =>
-                          change({
-                            worktreeCleanup:
-                              value === "inherit"
-                                ? null
-                                : value === "off"
-                                  ? { mode: "off" }
-                                  : { mode: "custom", rules: cleanupRules(settings) },
-                          }),
-                      }),
-                    })
-                  : null,
-                ...(showRules
-                  ? [
-                      Settings.Row(h, {
-                        title: m(msg("Delete worktrees with deleted threads")),
-                        description: m(
-                          msg(
-                            "Remove unused worktrees when active or archived threads are deleted. Worktrees with local changes are kept.",
-                          ),
-                        ),
-                        control: Switch(h, {
-                          checked: cleanup.worktreeOnDelete,
-                          label: m(msg("Delete worktrees with deleted threads")),
-                          onToggle: rule({ worktreeOnDelete: !cleanup.worktreeOnDelete }),
-                        }),
-                      }),
-                      Settings.Row(h, {
-                        title: m(msg("Delete merged worktrees")),
-                        description: m(
-                          msg(
-                            "Remove worktrees whose pull request is merged and whose commits are included in the default branch.",
-                          ),
-                        ),
-                        control: Switch(h, {
-                          checked: cleanup.worktreeOnMerge,
-                          label: m(msg("Delete merged worktrees")),
-                          onToggle: rule({ worktreeOnMerge: !cleanup.worktreeOnMerge }),
-                        }),
-                      }),
-                      Settings.Row(h, {
-                        title: m(msg("Delete inactive worktrees")),
-                        description: m(
-                          msg(
-                            "Remove worktrees after their threads have been inactive for this many days. Branches and thread history are kept.",
-                          ),
-                        ),
-                        control: retention(
-                          "worktreeAfterDays",
-                          m(msg("Delete inactive worktrees")),
-                        ),
-                      }),
-                      Settings.AdvancedFold(h, {
-                        open: model.openFolds.includes("cleanup"),
-                        resolve: m,
-                        onToggle: WorktreesSettingsMessage.ToggledAdvanced({ fold: "cleanup" }),
-                        children: [
-                          Settings.Row(h, {
-                            title: m(msg("Delete settled worktrees")),
-                            description: m(
-                              msg(
-                                "Remove worktrees this many days after their thread settles. Set 0 days to remove them at the next cleanup. Branches and thread history are kept.",
-                              ),
-                            ),
-                            control: retention(
-                              "worktreeSettledAfterDays",
-                              m(msg("Delete settled worktrees")),
-                            ),
-                          }),
-                          Settings.Row(h, {
-                            title: m(msg("Delete unchanged worktrees")),
-                            description: m(
-                              msg("Remove worktrees with no commits beyond the default branch."),
-                            ),
-                            control: Switch(h, {
-                              checked: cleanup.worktreeUnchanged,
-                              label: m(msg("Delete unchanged worktrees")),
-                              onToggle: rule({ worktreeUnchanged: !cleanup.worktreeUnchanged }),
+          : !model.storageCleanupSupported
+            ? Settings.Section(h, {
+                title: m(msg("Cleanup")),
+                id: "storage-worktrees",
+                plain: true,
+                children: [
+                  Settings.Note(h).children(
+                    m(
+                      msg(
+                        "Update the selected environments to use storage cleanup, or choose a machine that supports it.",
+                      ),
+                    ),
+                  ),
+                ],
+              })
+            : Settings.Section(h, {
+                title: m(msg("Cleanup")),
+                id: "storage-worktrees",
+                children: [
+                  environmentWide
+                    ? guarded("worktreeCleanup", {
+                        title: m(msg("Automatic worktree cleanup")),
+                        badge: layers("worktreeCleanup"),
+                        description:
+                          mode === "off"
+                            ? m(
+                                msg(
+                                  "Keep this project's worktrees until you delete them manually.",
+                                ),
+                              )
+                            : mode === "custom"
+                              ? m(msg("Use these rules for this project."))
+                              : m(msg("Use each machine's worktree cleanup settings.")),
+                        reset:
+                          mode !== "inherit" || mixedModes
+                            ? Settings.ResetButton(h, {
+                                label: m(
+                                  msg`Reset ${{ title: m(msg("Automatic worktree cleanup")) }} to default`,
+                                ),
+                                onPress: change({ worktreeCleanup: null }),
+                              })
+                            : null,
+                        control: SettingsSelect(h, {
+                          key: "cleanup-mode",
+                          width: "w-full sm:w-auto sm:min-w-40",
+                          label: m(msg("Automatic worktree cleanup")),
+                          value: mixedModes ? null : mode,
+                          placeholder: m(msg({ context: "values differ across targets" })`Mixed`),
+                          options: CLEANUP_MODE_CHOICES.map((choice) => ({
+                            ...choice,
+                            label: m(choice.label),
+                          })),
+                          onChange: (value) =>
+                            change({
+                              worktreeCleanup:
+                                value === "inherit"
+                                  ? null
+                                  : value === "off"
+                                    ? { mode: "off" }
+                                    : { mode: "custom", rules: cleanupRules(settings) },
                             }),
+                        }),
+                      })
+                    : null,
+                  ...(showRules
+                    ? [
+                        guarded(cleanupPath("worktreeOnDelete"), {
+                          title: m(msg("Delete worktrees with deleted threads")),
+                          description: m(
+                            msg(
+                              "Remove unused worktrees when active or archived threads are deleted. Worktrees with local changes are kept.",
+                            ),
+                          ),
+                          control: Switch(h, {
+                            checked: cleanup.worktreeOnDelete,
+                            label: m(msg("Delete worktrees with deleted threads")),
+                            onToggle: rule({ worktreeOnDelete: !cleanup.worktreeOnDelete }),
                           }),
-                          Settings.Row(h, {
-                            id: "storage-worktree-keep-when",
-                            title: m(msg("Keep worktrees with local changes")),
-                            description: m(KEEP_WHEN_DESCRIPTIONS[cleanup.worktreeKeepWhen]),
-                            control: SettingsSelect(h, {
-                              key: "select-3",
-                              width: "w-full sm:w-auto sm:min-w-40",
-                              label: m(msg("Keep worktrees with local changes")),
-                              value: cleanup.worktreeKeepWhen,
-                              options: KEEP_WHEN_CHOICES.map((choice) => ({
-                                ...choice,
-                                label: m(choice.label),
-                              })),
-                              onChange: (value) => rule({ worktreeKeepWhen: value }),
+                        }),
+                        guarded(cleanupPath("worktreeOnMerge"), {
+                          title: m(msg("Delete merged worktrees")),
+                          description: m(
+                            msg(
+                              "Remove worktrees whose pull request is merged and whose commits are included in the default branch.",
+                            ),
+                          ),
+                          control: Switch(h, {
+                            checked: cleanup.worktreeOnMerge,
+                            label: m(msg("Delete merged worktrees")),
+                            onToggle: rule({ worktreeOnMerge: !cleanup.worktreeOnMerge }),
+                          }),
+                        }),
+                        guarded(cleanupPath("worktreeAfterDays"), {
+                          title: m(msg("Delete inactive worktrees")),
+                          description: m(
+                            msg(
+                              "Remove worktrees after their threads have been inactive for this many days. Branches and thread history are kept.",
+                            ),
+                          ),
+                          control: retention(
+                            "worktreeAfterDays",
+                            m(msg("Delete inactive worktrees")),
+                          ),
+                        }),
+                        Settings.AdvancedFold(h, {
+                          open: model.openFolds.includes("cleanup"),
+                          resolve: m,
+                          onToggle: WorktreesSettingsMessage.ToggledAdvanced({ fold: "cleanup" }),
+                          children: [
+                            !model.settledCleanupSupported
+                              ? null
+                              : guarded(cleanupPath("worktreeSettledAfterDays"), {
+                                  title: m(msg("Delete settled worktrees")),
+                                  status:
+                                    h.props.environmentId === null && model.someOffline
+                                      ? m(msg("Offline machines will not get this setting"))
+                                      : null,
+                                  description: m(
+                                    msg(
+                                      "Remove worktrees this many days after their thread settles. Set 0 days to remove them at the next cleanup. Branches and thread history are kept.",
+                                    ),
+                                  ),
+                                  control: retention(
+                                    "worktreeSettledAfterDays",
+                                    m(msg("Delete settled worktrees")),
+                                  ),
+                                }),
+                            guarded(cleanupPath("worktreeUnchanged"), {
+                              title: m(msg("Delete unchanged worktrees")),
+                              description: m(
+                                msg("Remove worktrees with no commits beyond the default branch."),
+                              ),
+                              control: Switch(h, {
+                                checked: cleanup.worktreeUnchanged,
+                                label: m(msg("Delete unchanged worktrees")),
+                                onToggle: rule({ worktreeUnchanged: !cleanup.worktreeUnchanged }),
+                              }),
                             }),
-                          }),
-                        ],
-                      }),
-                    ]
-                  : []),
-              ],
-            }),
+                            !model.cleanupRunSupported
+                              ? null
+                              : guarded(cleanupPath("worktreeKeepWhen"), {
+                                  id: "storage-worktree-keep-when",
+                                  title: m(msg("Keep worktrees with local changes")),
+                                  description: m(KEEP_WHEN_DESCRIPTIONS[cleanup.worktreeKeepWhen]),
+                                  control: SettingsSelect(h, {
+                                    key: "select-3",
+                                    width: "w-full sm:w-auto sm:min-w-40",
+                                    label: m(msg("Keep worktrees with local changes")),
+                                    value: cleanup.worktreeKeepWhen,
+                                    options: KEEP_WHEN_CHOICES.map((choice) => ({
+                                      ...choice,
+                                      label: m(choice.label),
+                                    })),
+                                    onChange: (value) => rule({ worktreeKeepWhen: value }),
+                                  }),
+                                }),
+                          ],
+                        }),
+                      ]
+                    : []),
+                ],
+              }),
       );
     },
   })
-  .pipe(Component.provide(UpdateDataSettings.layer));
+  .pipe(
+    Component.provide(UpdateDataSettings.layer),
+    Component.provide(LoadSettingsWriteGrant.layer),
+  );

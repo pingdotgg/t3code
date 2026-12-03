@@ -32,13 +32,13 @@ const props: SettingsSectionProps = {
 
 const testLayer = () => LayersFixtures.makeTestWith({}, SettingsAgentsApiFixtures.makeMemory());
 
-it.effect("source control: a token saves on Enter, a tracker key on commit, scopes by menu", () =>
+it.effect("source control: a token saves, a tracker key commits, scopes pick by menu", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(underI18n(SourceControlSettings), props);
 
     yield* play.click(HtmlLocator.role("button", { name: "Toggle GitHub details" }));
     yield* play.type(HtmlLocator.label("GitHub token"), "ghp_secret");
-    yield* play.keydown(HtmlLocator.label("GitHub token"), "Enter");
+    yield* play.click(HtmlLocator.role("button", { name: "Save" }));
     yield* play.expect(Locator.text("Saved for github.com.")).toExist();
 
     // apps/web's SecretInput: no Save button, the key commits like a draft field.
@@ -85,5 +85,19 @@ it.effect("source control: with a project picked, repository defaults save as it
     );
     assert.isFalse(settings.defaultAutoPull);
     assert.isTrue(settings.projectSettingsOverrides[project.id]?.defaultAutoPull);
+  }).pipe(Effect.provide(testLayer())),
+);
+
+it.effect("source control: a separate writer model opens the model and effort pickers", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(underI18n(SourceControlSettings), props);
+
+    yield* play.click(HtmlLocator.role("button", { name: "Advanced" }));
+    yield* play.click(
+      HtmlLocator.role("switch", { name: "Use a separate source control writer model" }),
+    );
+    yield* play
+      .expect(HtmlLocator.role("button", { name: "Source control writer model" }))
+      .toExist();
   }).pipe(Effect.provide(testLayer())),
 );

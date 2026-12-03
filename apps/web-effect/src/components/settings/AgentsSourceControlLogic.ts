@@ -3,7 +3,7 @@ import {
   sourceControlClients,
   type SourceControlDefinition,
 } from "@t3tools/client-runtime/source-control-clients";
-import { isSecretSetting } from "@t3tools/contracts";
+import { acceptsSecretReference, isSecretSetting } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 import type {
@@ -69,6 +69,8 @@ export interface HostSettingsField {
   readonly description: string | null;
   readonly placeholder: string | null;
   readonly secret: boolean;
+  /** The field can read a secret provider's reference instead of a typed value. */
+  readonly acceptsReference: boolean;
 }
 
 function titleize(key: string): string {
@@ -112,6 +114,7 @@ export function hostSettingsFields(
             typeof annotations["description"] === "string" ? annotations["description"] : null,
           placeholder: typeof form["placeholder"] === "string" ? form["placeholder"] : null,
           secret: isSecretSetting(field),
+          acceptsReference: acceptsSecretReference(field),
         },
       ];
     });

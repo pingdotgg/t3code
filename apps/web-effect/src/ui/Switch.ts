@@ -28,6 +28,11 @@ export const Switch = <M>(
     readonly size?: "sm" | "default" | undefined;
     /** The root button, such as a tooltip trigger. */
     readonly element?: ButtonElement<M> | undefined;
+    /**
+     * Presses leave focus where it is (apps/web's `onMouseDown={preventDefault}`), so a field
+     * beside the switch isn't blurred, and doesn't commit its edit, before the toggle.
+     */
+    readonly keepFocus?: boolean | undefined;
   },
 ) => {
   const { onToggle, onCheckedChange } = options;
@@ -45,7 +50,12 @@ export const Switch = <M>(
     view: (parts) =>
       parts
         .root(
-          (options.element ?? h.button)
+          (options.keepFocus === true
+            ? (options.element ?? h.button).on("pointerdown", () => undefined, {
+                preventDefault: "always",
+              })
+            : (options.element ?? h.button)
+          )
             .attr("data-slot", "switch")
             .attr("aria-disabled", locked ? "true" : undefined)
             .attr("data-size", options.size ?? "default")

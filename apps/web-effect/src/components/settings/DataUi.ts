@@ -32,10 +32,28 @@ export const DataRetentionControl = <M>(
   },
 ) => {
   const on = options.value !== null || options.draft !== undefined;
+  // apps/web: saving an age can start a cleanup sweep, so a rule being switched on holds its
+  // age (stepped or typed) until Enter or focus leaves the row; an untouched draft drops.
+  const enabling = options.value === null && options.draft !== undefined;
+  const leave = () =>
+    options.draft === undefined
+      ? undefined
+      : enabling && options.draft !== RETENTION_DRAFT_DAYS
+        ? options.onCommit(options.draft)
+        : options.onLeave();
   return h.div
     .class("flex items-center gap-3")
-    .on("focusout", ({ within }) =>
-      within || options.draft === undefined ? undefined : options.onLeave(),
+    .on("focusout", ({ within }) => (within ? undefined : leave()))
+    .on(
+      "keydown",
+      (press) =>
+        // An unhandled Escape would close the settings page; a held age reverts instead.
+        press.key === "Escape" && options.draft !== undefined
+          ? options.onLeave()
+          : press.key === "Enter" && enabling && options.draft !== undefined
+            ? options.onCommit(options.draft)
+            : undefined,
+      { preventDefault: true },
     )
     .children(
       on
@@ -50,7 +68,8 @@ export const DataRetentionControl = <M>(
               },
               onEmit: NumberField.events(h, {
                 onUpdate: options.onUpdate,
-                onCommit: options.onCommit,
+                // While switching on, a stepper or blur commit only moves the held age.
+                onCommit: enabling ? options.onUpdate : options.onCommit,
               }),
               view: (numberField) =>
                 numberField.root(h.div.class("flex items-center gap-2")).children(
@@ -59,6 +78,8 @@ export const DataRetentionControl = <M>(
                     size: "sm",
                     resolve: options.m,
                     ref: RetentionInput.at(options.key),
+                    decreaseLabel: options.m(msg`Decrease ${{ label: options.label }}`),
+                    increaseLabel: options.m(msg`Increase ${{ label: options.label }}`),
                     // apps/web draws the unit inside the stepper, between the input and +.
                     suffix: options.m(
                       msg`${plural(
@@ -74,6 +95,8 @@ export const DataRetentionControl = <M>(
       Switch(h, {
         checked: on,
         label: options.label,
+        // Keeps focus in the age field, so switching off never commits an edited age first.
+        keepFocus: true,
         onToggle: options.onToggle(!on),
       }),
     );

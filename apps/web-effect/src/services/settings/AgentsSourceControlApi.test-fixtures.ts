@@ -35,12 +35,14 @@ const MEMORY_SOURCE_CONTROL_SETTINGS: AgentsSourceControlSettings = {
       modelName: "GPT-5 mini",
     },
   ],
+  textGeneratorIds: [],
   defaultAutoPull: false,
   removeAgentCreditsOnMerge: false,
   pullRequestMergeMethod: null,
   credentials: { github: { hosts: {}, tokens: {}, signIns: {} } },
   hostSettings: {},
   issueTrackerAccounts: true,
+  managedBy: {},
 };
 
 const MEMORY_ISSUE_TRACKERS: IssueTrackerConnectionList = {

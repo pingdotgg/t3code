@@ -1,4 +1,4 @@
-import type { ClientServerSettingsPatch, ProjectId } from "@t3tools/contracts";
+import type { ClientServerSettingsPatch, ModelSelection, ProjectId } from "@t3tools/contracts";
 import * as Struct from "effect/Struct";
 
 import type {
@@ -26,13 +26,25 @@ export const PROJECT_OVERRIDE_KEYS = {
 } as const;
 export type ProjectOverrideRow = keyof typeof PROJECT_OVERRIDE_KEYS;
 
-const choice = (
-  selection: {
-    readonly instanceId: AgentsModelChoice["instanceId"];
-    readonly model: string;
-  } | null,
-): AgentsModelChoice | null =>
-  selection === null ? null : { instanceId: selection.instanceId, model: selection.model };
+const choice = (selection: ModelSelection | null): AgentsModelChoice | null =>
+  selection === null
+    ? null
+    : {
+        instanceId: selection.instanceId,
+        model: selection.model,
+        ...(Array.isArray(selection.options) ? { options: selection.options } : {}),
+      };
+
+const selectionOf = (value: AgentsModelChoice | null): ModelSelection | null =>
+  value === null
+    ? null
+    : {
+        instanceId: value.instanceId,
+        model: value.model,
+        ...(value.options === undefined || value.options.length === 0
+          ? {}
+          : { options: value.options }),
+      };
 
 const overridesOf = (
   settings: AgentsSourceControlSettings,
@@ -118,10 +130,10 @@ export function projectSourceControlPatch(
       : { reviewGuideInstructions: patch.reviewGuideInstructions }),
     ...(patch.writerModel === undefined
       ? {}
-      : { sourceControlWriterModelSelection: choice(patch.writerModel) }),
+      : { sourceControlWriterModelSelection: selectionOf(patch.writerModel) }),
     ...(patch.reviewGuideModel === undefined
       ? {}
-      : { reviewGuideModelSelection: choice(patch.reviewGuideModel) }),
+      : { reviewGuideModelSelection: selectionOf(patch.reviewGuideModel) }),
     ...(patch.defaultAutoPull === undefined ? {} : { defaultAutoPull: patch.defaultAutoPull }),
     ...(patch.removeAgentCreditsOnMerge === undefined
       ? {}

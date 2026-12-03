@@ -1,5 +1,5 @@
 import { Query } from "effect/ui";
-import { ProviderInstanceId, ServerSettings } from "@t3tools/contracts";
+import { ProviderInstanceId, ProviderOptionSelection, ServerSettings } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 
@@ -19,6 +19,8 @@ export type AgentsMergeMethod = typeof AgentsMergeMethod.Type;
 export const AgentsModelChoice = Schema.Struct({
   instanceId: ProviderInstanceId,
   model: Schema.String,
+  /** The model's options, such as its effort; absent uses the model's defaults. */
+  options: Schema.optionalKey(Schema.Array(ProviderOptionSelection)),
 });
 export type AgentsModelChoice = typeof AgentsModelChoice.Type;
 
@@ -67,6 +69,8 @@ export const AgentsSourceControlSettings = Schema.Struct({
   reviewGuideModel: Schema.NullOr(AgentsModelChoice),
   textGenerationModel: Schema.NullOr(AgentsModelChoice),
   models: Schema.Array(AgentsModelOption),
+  /** Enabled text generators: they may write source control text, never review guides. */
+  textGeneratorIds: Schema.Array(ProviderInstanceId),
   defaultAutoPull: Schema.Boolean,
   removeAgentCreditsOnMerge: Schema.Boolean,
   pullRequestMergeMethod: Schema.NullOr(AgentsMergeMethod),
@@ -75,6 +79,8 @@ export const AgentsSourceControlSettings = Schema.Struct({
   /** Raw generic settings of hosts without `credentials`, keyed by kind. */
   hostSettings: Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Unknown)),
   issueTrackerAccounts: Schema.Boolean,
+  /** Setting keys an administrator's policy locks, each with the organization that locked it. */
+  managedBy: Schema.Record(Schema.String, Schema.String),
 });
 export type AgentsSourceControlSettings = typeof AgentsSourceControlSettings.Type;
 
