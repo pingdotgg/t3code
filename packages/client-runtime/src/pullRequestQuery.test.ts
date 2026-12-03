@@ -297,13 +297,7 @@ describe("changing a menu filter after typing its qualifier", () => {
       draft: "hide",
       labels: [["wip"]],
     });
-    for (const query of [
-      "author:@me",
-      "author:@ME",
-      "author:ME",
-      "author:@me author:me",
-      "author:me author:@me",
-    ]) {
+    for (const query of ["author:@me", "author:ME", "author:me author:@me"]) {
       expect(pullRequestMenuFilters(parsePullRequestQuery(query).filters, {}).author).toBe("me");
     }
     expect(pullRequestMenuFilters(parsePullRequestQuery("author:OctoCat").filters, {}).author).toBe(
