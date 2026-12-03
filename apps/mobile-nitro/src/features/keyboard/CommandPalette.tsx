@@ -175,28 +175,39 @@ function PaletteRowView(props: PaletteListRow["item"]) {
           cornerCurve: "continuous",
         }}
       >
-        <View layout={{ width: 24, alignItems: "center", justifyContent: "center" }}>
-          {item.project ? (
-            <ProjectFavicon
-              environmentId={item.project.environmentId}
-              faviconPath={item.project.faviconPath}
-              projectIcon={item.project.projectIcon}
-              projectTitle={item.project.title}
-              size={20}
-              workspaceRoot={item.project.workspaceRoot}
-            />
-          ) : (
-            <Icon name={itemIcon(item)} size={18} color={fg} />
-          )}
-        </View>
         <View layout={{ flex: 1, gap: 1 }}>
-          <Text fontSize={16} fontWeight="medium" color={fg} numberOfLines={1} ellipsizeMode="tail">
-            {item.title}
-          </Text>
-          {detail ? (
-            <Text fontSize={13} color={muted} numberOfLines={1} ellipsizeMode="tail">
-              {detail}
+          <View layout={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+            <View layout={{ width: 24, alignItems: "center", justifyContent: "center" }}>
+              {item.project ? (
+                <ProjectFavicon
+                  environmentId={item.project.environmentId}
+                  faviconPath={item.project.faviconPath}
+                  projectIcon={item.project.projectIcon}
+                  projectTitle={item.project.title}
+                  size={20}
+                  workspaceRoot={item.project.workspaceRoot}
+                />
+              ) : (
+                <Icon name={itemIcon(item)} size={18} color={fg} />
+              )}
+            </View>
+            <Text
+              fontSize={16}
+              fontWeight="medium"
+              color={fg}
+              numberOfLines={1}
+              ellipsizeMode="tail"
+              layout={{ flex: 1 }}
+            >
+              {item.title}
             </Text>
+          </View>
+          {detail ? (
+            <View layout={{ paddingLeft: 36 }}>
+              <Text fontSize={13} color={muted} numberOfLines={1} ellipsizeMode="tail">
+                {detail}
+              </Text>
+            </View>
           ) : null}
         </View>
         {index < 9 ? (

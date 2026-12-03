@@ -37,4 +37,17 @@ describe("markdownLinksJson", () => {
     ).toEqual(["View.tsx · L12", "path.ts"]);
     expect(entries[0].icon).toBe("file-icons/pierre_react.png");
   });
+
+  it("uses the default file icon for filenames matching Object.prototype keys", () => {
+    const entries = JSON.parse(
+      markdownLinksJson(
+        "See [proto](src/foo.constructor) and [toString](src/toString).",
+        "#0096af",
+      ),
+    );
+    expect(entries.map((entry: { icon: string }) => entry.icon)).toEqual([
+      "file-icons/pierre_default.png",
+      "file-icons/pierre_default.png",
+    ]);
+  });
 });

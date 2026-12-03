@@ -111,22 +111,27 @@ async function loadNextPages(
       );
       if (signal.aborted) return;
       if (response._tag === "Failure") throw squashAtomCommandFailure(response);
-      if (response.value.errors.length > 0) {
-        throw new Error(response.value.errors.map((error) => error.message).join("\n"));
-      }
       const pagesAtom = pullRequestListPagesFamily(pullRequestListPagesKey(target));
       const next = appendPullRequestListPage(
         currentPages((atom) => registry.get(atom), target) ?? pages,
         response.value,
         input,
       );
+      const sameAsSent =
+        JSON.stringify(Object.entries(input.cursors ?? pages.nextCursors).sort()) ===
+        JSON.stringify(Object.entries(next.nextCursors).sort());
+      if (response.value.errors.length > 0) {
+        if (
+          response.value.entries.length > 0 ||
+          !sameAsSent ||
+          next.truncated !== pages.truncated
+        ) {
+          registry.set(pagesAtom, next);
+        }
+        throw new Error(response.value.errors.map((error) => error.message).join("\n"));
+      }
       registry.set(pagesAtom, next);
-      if (
-        input.cursors &&
-        Object.keys(next.nextCursors).length > 0 &&
-        JSON.stringify(Object.entries(input.cursors).sort()) ===
-          JSON.stringify(Object.entries(next.nextCursors).sort())
-      ) {
+      if (input.cursors && Object.keys(next.nextCursors).length > 0 && sameAsSent) {
         throw new Error(mNow(msg("Couldn't advance the list. Try again.")));
       }
     }),

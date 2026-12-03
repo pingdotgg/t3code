@@ -135,6 +135,47 @@ private final class ChipAccessibilityElement: UIAccessibilityElement {
   }
 }
 
+/// While the editor has focus, a drag that starts in it selects text, so the stack's back gestures
+/// (iOS 26's full-screen one included) wait for this recognizer to fail instead of moving the page.
+private final class ComposerBackGestureBlocker: UIPanGestureRecognizer, UIGestureRecognizerDelegate {
+  private weak var textView: UITextView?
+
+  init(textView: UITextView) {
+    self.textView = textView
+    super.init(target: nil, action: nil)
+    cancelsTouchesInView = false
+    delaysTouchesEnded = false
+    delegate = self
+  }
+
+  override func shouldBeRequiredToFail(by otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+    var responder = textView?.next
+    while let current = responder {
+      if let navigation = current as? UINavigationController {
+        if otherGestureRecognizer === navigation.interactivePopGestureRecognizer { return true }
+        if #available(iOS 26.0, *),
+          otherGestureRecognizer === navigation.interactiveContentPopGestureRecognizer
+        {
+          return true
+        }
+      }
+      responder = current.next
+    }
+    return false
+  }
+
+  func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+    textView?.isFirstResponder == true
+  }
+
+  func gestureRecognizer(
+    _ gestureRecognizer: UIGestureRecognizer,
+    shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+  ) -> Bool {
+    true
+  }
+}
+
 final class ComposerTextView: UITextView {
   private static let pastedImageDirectoryName = "t3-composer-paste"
   private static let stalePastedImageAge: TimeInterval = 60 * 60
@@ -473,7 +514,8 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
     textView.isScrollEnabled = false
     textView.alwaysBounceVertical = false
     textView.showsVerticalScrollIndicator = true
-    textView.keyboardDismissMode = .interactive
+    // Scrolling a long draft must not drag the keyboard away; the feed above owns that gesture.
+    textView.keyboardDismissMode = .none
     if #available(iOS 26.0, *) {
       // UIKit can attach a nearby bar's scroll edge effect to this text view; its backdrop then
       // draws over the typed text while the caret stays visible.
@@ -494,6 +536,7 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
     chipTap.cancelsTouchesInView = false
     chipTap.delegate = self
     textView.addGestureRecognizer(chipTap)
+    textView.addGestureRecognizer(ComposerBackGestureBlocker(textView: textView))
     addSubview(textView)
 
     placeholderLabel.numberOfLines = 1

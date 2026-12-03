@@ -14,6 +14,7 @@ import {
   verifyPersistedAttachmentUpload,
 } from "@t3tools/client-runtime/state/attachments";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { nextPastedTextFileName } from "@t3tools/client-runtime/text-paste";
 import {
   AuthOrchestrationOperateScope,
@@ -126,29 +127,52 @@ function attachmentReference(
     : { type: "file", ...fields, mimeType: attachment.mimeType };
 }
 
+const UPLOAD_STALL_CHECK_MS = 10_000;
+
 /** Streams the cached file to the upload URL natively; aborting the signal cancels it. */
 async function transfer(
   url: string,
   attachment: DraftAttachment,
   signal: AbortSignal,
   onProgress: (progress: number) => void,
+  onTransportFailure: () => void,
 ): Promise<void> {
   const id = randomUUID();
   const cancel = () => t3Platform().cancelUpload(id);
   signal.addEventListener("abort", cancel);
+  // Native uploads to an origin that stopped accepting connections can hang without rejecting.
+  let stallTimer: ReturnType<typeof setTimeout> | undefined;
+  const armStallCheck = () => {
+    clearTimeout(stallTimer);
+    stallTimer = setTimeout(() => {
+      onTransportFailure();
+      armStallCheck();
+    }, UPLOAD_STALL_CHECK_MS);
+  };
+  armStallCheck();
+  let status: number;
   try {
-    const status = await t3Platform().uploadCacheFile(
+    status = await t3Platform().uploadCacheFile(
       id,
       url,
       attachment.path,
       attachment.kind === "image" ? imageMimeType(attachment) : attachment.mimeType,
-      onProgress,
+      (progress) => {
+        armStallCheck();
+        onProgress(progress);
+      },
     );
-    if (status < 200 || status >= 300) {
-      throw new Error(`Upload failed for '${attachment.name}' (${status}).`);
+  } catch (cause) {
+    if (!signal.aborted) {
+      onTransportFailure();
     }
+    throw cause;
   } finally {
+    clearTimeout(stallTimer);
     signal.removeEventListener("abort", cancel);
+  }
+  if (status < 200 || status >= 300) {
+    throw new Error(`Upload failed for '${attachment.name}' (${status}).`);
   }
 }
 
@@ -164,6 +188,12 @@ const uploadAttachment = Effect.fn("ComposerAttachments.upload")(function* (
     try: () => uploadInput(attachment),
     catch: attachmentUploadError,
   });
+  const checkHttpOrigin = () => {
+    void runAtomCommand(appAtomRegistry, attachmentCommands.checkHttpOrigin, environmentId, {
+      reportFailure: false,
+      reportDefect: false,
+    });
+  };
   const result = yield* runAttachmentUploadCycle({
     registry: appAtomRegistry,
     createUploadUrl: attachmentCommands.createUploadUrl,
@@ -181,7 +211,7 @@ const uploadAttachment = Effect.fn("ComposerAttachments.upload")(function* (
     },
     transport: (url) =>
       Effect.tryPromise({
-        try: (signal) => transfer(url, attachment, signal, onProgress),
+        try: (signal) => transfer(url, attachment, signal, onProgress, checkHttpOrigin),
         catch: attachmentUploadError,
       }),
   });

@@ -439,7 +439,7 @@ export async function unsnoozeThread(input: Thread) {
   return succeeded;
 }
 
-export async function pinThread(input: Thread, restoreOrderKey?: string) {
+export async function pinThread(input: Thread, restoreOrderKey?: string | null) {
   const thread = liveThread(input);
   const title = m(msg("Could not pin thread"));
   if (!checkPermission(thread, title)) return false;
@@ -460,7 +460,10 @@ export async function pinThread(input: Thread, restoreOrderKey?: string) {
     if (shell.pinnedAt == null || shell.pinOrderKey == null) continue;
     if (firstKey === null || shell.pinOrderKey < firstKey) firstKey = shell.pinOrderKey;
   }
-  const orderKey = restoreOrderKey ?? pinOrderKeyBetween(null, firstKey) ?? undefined;
+  const orderKey =
+    restoreOrderKey === undefined
+      ? (pinOrderKeyBetween(null, firstKey) ?? undefined)
+      : (restoreOrderKey ?? undefined);
   const key = threadKey(thread);
   // Pinning clears snooze, so older Settled or Snoozed undos would fight this pin.
   for (const kind of ["pin", "settle", "snooze"]) ThreadUndo.invalidate(kind, key);

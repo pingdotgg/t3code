@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { VcsRef } from "@t3tools/contracts";
+import { trimAsciiWhitespace, type VcsRef } from "@t3tools/contracts";
 import { sanitizeFeatureBranchName } from "@t3tools/shared/git";
 import { Atom, AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -95,7 +95,8 @@ export function GitBranchesScreen() {
   const currentBranch = git.status?.refName ?? target?.branch ?? null;
   const [newBranch, setNewBranch] = useState("");
   const [baseOverride, setBaseOverride] = useState<string | null>(null);
-  const baseBranch = baseOverride ?? currentBranch ?? "main";
+  const worktreeBaseBranch = baseOverride ?? currentBranch ?? "main";
+  const baseBranch = trimAsciiWhitespace(worktreeBaseBranch);
   const [worktreeBranch, setWorktreeBranch] = useState("");
 
   const finish = (result: unknown) => {
@@ -129,7 +130,7 @@ export function GitBranchesScreen() {
             <FieldRow
               key={currentBranch ?? ""}
               placeholder="main"
-              defaultValue={baseBranch}
+              defaultValue={worktreeBaseBranch}
               onChange={setBaseOverride}
             />
             <FieldRow
@@ -143,15 +144,14 @@ export function GitBranchesScreen() {
             icon="square.split.2x1"
             tone="primary"
             fullWidth
-            disabled={
-              !allowed || baseBranch.trim().length === 0 || worktreeBranch.trim().length === 0
-            }
+            disabled={!allowed || baseBranch.length === 0 || worktreeBranch.trim().length === 0}
             onPress={() => {
-              if (target === null) return;
+              const newBranch = worktreeBranch.trim();
+              if (target === null || baseBranch.length === 0 || newBranch.length === 0) return;
               dismissKeyboard();
               void createThreadWorktree(target, {
-                baseBranch: baseBranch.trim(),
-                newBranch: worktreeBranch.trim(),
+                baseBranch,
+                newBranch,
               }).then(finish);
             }}
           />
