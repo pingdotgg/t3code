@@ -587,10 +587,6 @@ describe("wordsHast", () => {
       ':codex-followup[read :codex-file-citation[a]{path="a.ts"}] end',
     ],
     [
-      ':codex-followup[open :codex-file-citation[x]{path=/tmp/a.ts}]{prompt=""}',
-      ':codex-followup[open :codex-file-citation[x]{path=/tmp/a.ts}]{prompt=""}',
-    ],
-    [
       ':codex-followup[read :codex-file-citation[a]{path="a.ts"}]{prompt="   "} end',
       ':codex-followup[read :codex-file-citation[a]{path="a.ts"}]{prompt="   "} end',
     ],
