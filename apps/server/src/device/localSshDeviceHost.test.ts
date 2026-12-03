@@ -27,6 +27,9 @@ const spawner = ChildProcessSpawner.make((command) =>
       remote: "hostname 192.0.2.1\nport 22\n",
       loopback: "hostname 127.0.1.1\nport 22\n",
       ipv6: "hostname ::1\nport 22\n",
+      "ipv6-expanded": "hostname 0:0:0:0:0:0:0:1\nport 22\n",
+      "ipv6-upper-local": "hostname FD7A:115C:A1E0::1\nport 22\n",
+      "ipv6-remote": "hostname 2001:DB8::1\nport 22\n",
       mapped: "hostname ::ffff:127.0.0.1\nport 22\n",
       forwarded: "hostname 127.0.0.1\nport 2222\n",
       proxy: "hostname 127.0.0.1\nport 22\nproxyjump bastion\n",
@@ -54,14 +57,24 @@ const provide = <A, E>(
 ) =>
   effect.pipe(
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-    Effect.provideService(LocalDeviceHostAddresses, new Set(["100.65.180.100"])),
+    Effect.provideService(
+      LocalDeviceHostAddresses,
+      new Set(["100.65.180.100", "fd7a:115c:a1e0::1"]),
+    ),
     Effect.provide(NodeServices.layer),
   );
 
 it.effect("skips SSH aliases resolving to this machine, including loopback", () =>
   provide(
     Effect.gen(function* () {
-      for (const target of ["mac-mini", "loopback", "ipv6", "mapped"]) {
+      for (const target of [
+        "mac-mini",
+        "loopback",
+        "ipv6",
+        "ipv6-expanded",
+        "ipv6-upper-local",
+        "mapped",
+      ]) {
         expect(yield* isLocalSshDeviceHost(host(target))).toBe(true);
       }
     }),
@@ -71,7 +84,14 @@ it.effect("skips SSH aliases resolving to this machine, including loopback", () 
 it.effect("keeps remote, forwarded, proxied, and unresolved destinations", () =>
   provide(
     Effect.gen(function* () {
-      for (const target of ["remote", "forwarded", "proxy", "command", "unresolved"]) {
+      for (const target of [
+        "remote",
+        "ipv6-remote",
+        "forwarded",
+        "proxy",
+        "command",
+        "unresolved",
+      ]) {
         expect(yield* isLocalSshDeviceHost(host(target))).toBe(false);
       }
     }),
