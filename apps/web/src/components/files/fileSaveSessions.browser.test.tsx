@@ -43,6 +43,14 @@ const target = {
 };
 const onPendingChange = vi.fn();
 
+function setup() {
+  runAtomCommand.mockReset();
+  getUnsavedFile.mockReset().mockReturnValue(null);
+  getSavedContents.mockReset();
+  setDraft.mockReset();
+  onPendingChange.mockReset();
+}
+
 // The editor and rendered-markdown surfaces are different component types, so
 // switching between them unmounts one session holder and mounts another.
 function EditorSurface() {
@@ -56,14 +64,14 @@ function MarkdownSurface() {
 
 describe("file save sessions in React", () => {
   it("writes a pending draft once when the file switches surfaces under StrictMode", async () => {
+    setup();
     let finishWrite = () => {};
-    runAtomCommand.mockReset().mockImplementation(
+    runAtomCommand.mockImplementation(
       () =>
         new Promise((resolve) => {
           finishWrite = () => resolve(AsyncResult.success({ relativePath: target.relativePath }));
         }),
     );
-    getUnsavedFile.mockReset().mockReturnValue(null);
     await using screen = await render(
       <StrictMode>
         <EditorSurface />
@@ -94,16 +102,14 @@ describe("file save sessions in React", () => {
   });
 
   it("pins the saved contents an edit replaces before the draft overwrites them", async () => {
+    setup();
     // Until its refetch lands, a confirmed save is only in the draft the next edit replaces.
     let saved = "saved";
-    getSavedContents.mockReset().mockImplementation(() => saved);
-    setDraft.mockReset().mockImplementation(() => {
+    getSavedContents.mockImplementation(() => saved);
+    setDraft.mockImplementation(() => {
       saved = "stale read";
     });
-    runAtomCommand
-      .mockReset()
-      .mockResolvedValue(AsyncResult.success({ relativePath: target.relativePath }));
-    getUnsavedFile.mockReset().mockReturnValue(null);
+    runAtomCommand.mockResolvedValue(AsyncResult.success({ relativePath: target.relativePath }));
     await using _screen = await render(<EditorSurface />, { router: false }); // no routes involved; the surface is a bare effect host
     using _timers = fakeTimers();
     changeFileSaveSession(target, "edit");

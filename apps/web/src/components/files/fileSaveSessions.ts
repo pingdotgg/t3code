@@ -45,10 +45,10 @@ export interface FileSaveSessionDeps {
   readonly persist: (
     target: FileSaveTarget,
     contents: string,
-    expectedContents: string | undefined,
+    expectedContents: string | null | undefined,
   ) => Promise<AtomCommandResult<unknown, unknown>>;
   /** The contents a save must replace, or undefined when saves to this file are unconditional. */
-  readonly readBase: (target: FileSaveTarget) => string | undefined;
+  readonly readBase: (target: FileSaveTarget) => string | null | undefined;
   readonly confirm: (target: FileSaveTarget, contents: string) => boolean;
   /** Shows a failed write until the user or a timeout dismisses it, then calls `onDismissed`. */
   readonly reportFailure: (
@@ -81,7 +81,7 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
   // The contents a draft was started from, pinned at its first edit: the file
   // query refetches after every workspace mutation, so it can already hold
   // someone else's newer contents by the time the draft saves.
-  const bases = new Map<string, string | undefined>();
+  const bases = new Map<string, string | null | undefined>();
 
   const pinBase = (key: string, target: FileSaveTarget) => {
     if (!bases.has(key)) bases.set(key, deps.readBase(target));

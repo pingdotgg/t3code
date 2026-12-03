@@ -745,6 +745,22 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
       }),
     );
 
+    it.effect("creates a file expected to be missing, unless another writer created it", () =>
+      Effect.gen(function* () {
+        const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const cwd = yield* makeTempDir;
+        const create = { cwd, relativePath: "t3.json", expectedContents: null };
+        expect(yield* service.writeFile({ ...create, contents: "first" })).toEqual({
+          relativePath: "t3.json",
+        });
+        expect(yield* service.writeFile({ ...create, contents: "second" })).toEqual({
+          relativePath: "t3.json",
+          conflict: true,
+        });
+        expect((yield* service.readFile({ cwd, relativePath: "t3.json" })).contents).toBe("first");
+      }),
+    );
+
     it.effect("checks conditional saves in the same critical section as competing writes", () =>
       Effect.gen(function* () {
         const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;

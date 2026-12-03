@@ -616,6 +616,8 @@ export const make = Effect.gen(function* () {
     return yield* withWorkspaceLease(
       realTargetPath,
       Effect.gen(function* () {
+        // The lease orders saves made through this server only. A process outside it can still
+        // write between this check and the write below, and that change is then replaced.
         if (input.expectedContents !== undefined) {
           const current = yield* readFile({
             cwd: input.cwd,
