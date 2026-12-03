@@ -1,16 +1,14 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeSqlite from "node:sqlite";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
-import * as Stream from "effect/Stream";
-import { ChildProcess } from "effect/process";
 
 import { runMigrations } from "../src/persistence/Migrations.ts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { dropResumableFamilies, runMigrateDevDb } from "./migrate-dev-db.ts";
 
@@ -158,80 +156,6 @@ const createFixtureSource = Effect.fn("createMigrateDevDbFixtureSource")(functio
   );
   return databasePath;
 });
-
-it.live("preserves the snapshot even when an overlapping CLI seed sees an old lock", () =>
-  Effect.gen(function* () {
-    if ((yield* HostProcess.Platform) !== "linux") return;
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const sourceDir = yield* fs.makeTempDirectoryScoped();
-    const destDir = yield* fs.makeTempDirectoryScoped();
-    const source = yield* createFixtureSource(sourceDir);
-    const preload = path.join(sourceDir, "pause.mjs");
-    yield* fs.writeFileString(
-      preload,
-      `const write = process.stdout.write.bind(process.stdout);
-process.stdout.write = (chunk, ...args) => {
-  const result = write(chunk, ...args);
-  if (String(chunk).includes('Running migrations on the snapshot...')) {
-    process.kill(process.pid, 'SIGSTOP');
-  }
-  return result;
-};`,
-    );
-    const child = yield* ChildProcess.make("bash", [
-      "-c",
-      `set -m
-node="$1"; preload="$2"; state_dir="$3"; shift 3
-"$node" --import "$preload" "$@" &
-first=$!
-trap 'kill -KILL "$first" 2>/dev/null || true; wait "$first" 2>/dev/null || true' EXIT
-trap 'exit 1' TERM
-wait "$first"
-[[ $? -eq 147 ]] || exit 1
-for lock_path in "$state_dir"/{statev2.sqlite.lock,migrate-dev-db-lock.sqlite}; do
-  if [[ -e "$lock_path" ]]; then
-    touch -d '10 minutes ago' "$lock_path" || exit 1
-  fi
-done
-"$node" "$@" 2>&1
-echo "Second seed exit: $?"
-kill -CONT "$first" || exit 1
-wait -f "$first"
-status=$?
-trap - EXIT
-exit "$status"`,
-      "seed-race",
-      yield* HostProcess.ExecutablePath,
-      preload,
-      path.join(destDir, "userdata"),
-      path.join(import.meta.dirname, "migrate-dev-db.ts"),
-      "--base-dir",
-      destDir,
-      "--source",
-      source,
-    ]);
-    const { stdout, stderr, exitCode } = yield* Effect.all(
-      {
-        stdout: child.stdout.pipe(Stream.decodeText(), Stream.mkString),
-        stderr: child.stderr.pipe(Stream.decodeText(), Stream.mkString),
-        exitCode: child.exitCode,
-      },
-      { concurrency: "unbounded" },
-    );
-    assert.strictEqual(Number(exitCode), 0, stderr);
-    const projects = yield* withDatabase(
-      path.join(destDir, "userdata", "statev2.sqlite"),
-      Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient;
-        return yield* sql<{ title: string }>`SELECT title FROM projection_projects`;
-      }),
-    );
-    assert.deepEqual(projects, [{ title: "Kept" }]);
-    assert.include(stdout, "Second seed exit: 1");
-    assert.include(stdout, "another seed is running");
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
 
 it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-db", (it) => {
   it.effect("keeps stopped and settled thread families and clears pending work", () =>
@@ -694,6 +618,37 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
       if (error._tag === "MigrateDevDbServerRunningError") {
         assert.equal(error.pid, process.pid);
       }
+    }),
+  );
+
+  it.effect("refuses while another seed holds the destination lock", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const sourceDir = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-seed-" });
+      const destDir = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-seed-dest-" });
+      const source = yield* createFixtureSource(sourceDir);
+      const stateDir = path.join(destDir, "userdata");
+      const inFlightSnapshot = path.join(stateDir, "statev2.sqlite.migrate-dev-db-tmp");
+      yield* fs.makeDirectory(stateDir, { recursive: true });
+      yield* fs.writeFileString(inFlightSnapshot, "first seed's snapshot");
+      const otherSeed = yield* Effect.acquireRelease(
+        Effect.sync(
+          () => new NodeSqlite.DatabaseSync(path.join(stateDir, "migrate-dev-db-lock.sqlite")),
+        ),
+        (db) => Effect.sync(() => db.close()),
+      );
+      otherSeed.exec("BEGIN IMMEDIATE");
+
+      const error = yield* runMigrateDevDb(
+        { baseDir: destDir, source, projects: 5, threadsPerProject: 10 },
+        { sharedHome: sourceDir },
+      ).pipe(Effect.flip);
+      assert.equal(error._tag, "MigrateDevDbDestinationBusyError");
+      if (error._tag === "MigrateDevDbDestinationBusyError") {
+        assert.equal(error.reason, "seed-running");
+      }
+      assert.equal(yield* fs.readFileString(inFlightSnapshot), "first seed's snapshot");
     }),
   );
 

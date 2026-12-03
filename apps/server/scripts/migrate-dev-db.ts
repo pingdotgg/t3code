@@ -607,6 +607,8 @@ const forgetPeerLinksPreviewHistory = Effect.fn("forgetPeerLinksPreviewHistory")
   );
 });
 
+const SQLITE_BUSY = 5;
+
 export const runMigrateDevDb = Effect.fn("runMigrateDevDb")(function* (
   input: RunMigrateDevDbInput,
   options: RunMigrateDevDbOptions = {},
@@ -645,6 +647,7 @@ export const runMigrateDevDb = Effect.fn("runMigrateDevDb")(function* (
   if (canonicalBaseDir === canonicalSharedHome) {
     return yield* new MigrateDevDbSharedHomeError();
   }
+  // The seed deletes or writes each of these paths; reject sources resolving to any of them.
   const canonicalSourcePath = yield* fs
     .realPath(sourcePath)
     .pipe(Effect.orElseSucceed(() => sourcePath));
@@ -658,6 +661,7 @@ export const runMigrateDevDb = Effect.fn("runMigrateDevDb")(function* (
   }
 
   yield* fs.makeDirectory(stateDir, { recursive: true });
+  // Held until the seed exits so a second seed cannot delete this one's snapshot or destination.
   const seedLock = yield* Effect.acquireRelease(
     Effect.try({
       try: () => new NodeSqlite.DatabaseSync(lockPath, { timeout: 0 }),
@@ -668,7 +672,7 @@ export const runMigrateDevDb = Effect.fn("runMigrateDevDb")(function* (
   yield* Effect.try({
     try: () => seedLock.exec("BEGIN IMMEDIATE"),
     catch: (cause) =>
-      cause instanceof Error && "errcode" in cause && cause.errcode === 5
+      cause instanceof Error && "errcode" in cause && cause.errcode === SQLITE_BUSY
         ? new MigrateDevDbDestinationBusyError({ databasePath, reason: "seed-running", cause })
         : new MigrateDevDbPhaseError({ phase: "lock", databasePath, cause }),
   });
