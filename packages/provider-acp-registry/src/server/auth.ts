@@ -33,7 +33,12 @@ const MAX_ERROR_MESSAGE_LENGTH = 500;
 const appendDetail = (detail: string, reason: string): string => {
   let message = reason.trim();
   if (message.length > MAX_ERROR_MESSAGE_LENGTH) {
-    message = `${message.slice(0, MAX_ERROR_MESSAGE_LENGTH).trimEnd()}…`;
+    let head = message.slice(0, MAX_ERROR_MESSAGE_LENGTH);
+    const lastCodeUnit = head.charCodeAt(head.length - 1);
+    if (lastCodeUnit >= 0xd800 && lastCodeUnit <= 0xdbff) {
+      head = head.slice(0, -1);
+    }
+    message = `${head.trimEnd()}…`;
   }
   if (message.length === 0) return detail;
   const trimmed = detail.trimEnd();
