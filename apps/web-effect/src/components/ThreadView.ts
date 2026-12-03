@@ -226,6 +226,11 @@ export const ThreadViewModel = Schema.Struct({
   atBottom: Schema.Boolean,
   scrollRequest: ScrollRequest,
   /**
+   * The `scrollRequest` nonce the timeline has reported scrolling after. Once it has, a timeline
+   * shown again opens where the reader was instead of replaying the request.
+   */
+  settledNonce: Schema.Number,
+  /**
    * apps/web's citation request: the quote the location's hash names in this thread, while its
    * turns load ("loading"), once the timeline jumped to it ("revealed") and once it was highlighted
    * ("shown"). Each one is new.
@@ -920,6 +925,7 @@ const ThreadViewBase = Html.component({
         showAllQueued: false,
         atBottom: true,
         scrollRequest: { rowId: null, nonce: 0 },
+        settledNonce: -1,
         citationReveal: null,
         workspaceAccess: null,
         workspaceCheck: null,
@@ -1203,9 +1209,15 @@ const ThreadViewBase = Html.component({
           : $.run(serverFindStep($.props.threadId, $.model.findQuery, match, -1));
       },
       ScrolledTimeline: ($, { firstRowId, atEnd }) =>
-        firstRowId === $.model.firstVisibleRowId && atEnd === $.model.atBottom
+        firstRowId === $.model.firstVisibleRowId &&
+        atEnd === $.model.atBottom &&
+        $.model.settledNonce === $.model.scrollRequest.nonce
           ? $
-          : $.evolve({ firstVisibleRowId: firstRowId, atBottom: atEnd }),
+          : $.evolve({
+              firstVisibleRowId: firstRowId,
+              atBottom: atEnd,
+              settledNonce: $.model.scrollRequest.nonce,
+            }),
       DismissedErrors: ($) => $.evolve({ actionError: null }),
       SubmittedComposerPrompt: ($, { text, attachments }) =>
         $.evolve({ actionError: null, scrollRequest: scrollToEnd }).run(
@@ -1810,7 +1822,9 @@ const ThreadViewBase = Html.component({
                 h.div
                   .attr("data-thread-timeline", h.props.threadId)
                   .class(
-                    "min-h-0 flex-1 overflow-y-auto px-5 transition-[padding] sm:px-12",
+                    // Only the details panel's inset slides: the end padding changes as rows arrive,
+                    // and easing it would drag the followed end along for a few frames.
+                    "min-h-0 flex-1 overflow-y-auto px-5 transition-[padding-right] sm:px-12",
                     // The timeline's last item pads its end, so following it keeps that in view.
                     hasRows ? "pt-6" : "py-6",
                     detailsOpen ? "xl:pr-[calc(var(--thread-details-panel-width)_-_32px)]" : "",
@@ -1877,6 +1891,10 @@ const ThreadViewBase = Html.component({
                                   earlierError: snapshot.meta.earlierError,
                                   historyGaps: snapshot.meta.historyGaps,
                                   scrollRequest: model.scrollRequest,
+                                  // Read when the timeline mounts: shown again, it opens here.
+                                  ...(model.settledNonce === model.scrollRequest.nonce
+                                    ? { resume: model.atBottom ? null : model.firstVisibleRowId }
+                                    : {}),
                                   ...(citedRowId === null || model.citationReveal === null
                                     ? {}
                                     : {

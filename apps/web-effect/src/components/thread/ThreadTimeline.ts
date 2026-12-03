@@ -46,6 +46,12 @@ export const ThreadTimelineProps = Schema.Struct({
     Schema.Array(Schema.Struct({ seamItemId: Schema.String, rowId: Schema.NullOr(Schema.String) })),
   ),
   scrollRequest: ScrollRequest,
+  /**
+   * Where the reader was when this thread was last on screen, read as the list mounts: a row, or
+   * the end when null. The list opens there instead of replaying `scrollRequest`, which it already
+   * followed. A newer request takes over.
+   */
+  resume: Schema.optional(Schema.NullOr(Schema.String)),
   /** The row a citation jumped to; its plan shows until the reader collapses it, per nonce. */
   citation: Schema.optional(Schema.Struct({ rowId: Schema.String, nonce: Schema.Number })),
   /** The 12/24-hour setting; the locale's when unset. */
@@ -75,13 +81,13 @@ export const ThreadTimelineEvents = UiSchema.TaggedEnum({
 });
 export type ThreadTimelineEvents = typeof ThreadTimelineEvents.Type;
 
-const ThreadTimelineMessage = UiSchema.TaggedEnum({
+export const ThreadTimelineMessage = UiSchema.TaggedEnum({
   ToggledFold: { foldId: Schema.String, open: Schema.Boolean },
   PressedFailedFold: { anchorIds: Schema.Array(TurnItemId) },
   EmittedRow: { event: TimelineRowEvents },
   PressedLoadEarlier: {},
   PressedLoadGap: { seamItemId: Schema.String },
-  ScrolledList: { first: Schema.Number, atEnd: Schema.Boolean },
+  ScrolledList: { first: Schema.Number, atEnd: Schema.Boolean, scrolling: Schema.Boolean },
 });
 
 /** How near the end counts as at it: the list follows new content from there. */
@@ -105,6 +111,39 @@ function foldLabel(header: TurnFoldRow, m: M) {
 }
 
 type TurnFoldRow = Extract<ThreadRow, { _tag: "TurnFold" }>;
+
+const Opening = Schema.Struct({ nonce: Schema.Number, rowId: Schema.NullOr(Schema.String) });
+
+/**
+ * Where the list scrolls: the reader's place while the request it opened on is current, else the
+ * request. A row that isn't in the list goes to the end.
+ */
+function scrollTarget(
+  props: ThreadTimelineProps,
+  model: { readonly opening: typeof Opening.Type | null; readonly reopened: number },
+  itemKeyOfRow: ReadonlyMap<string, string>,
+) {
+  const request = props.scrollRequest;
+  const opening = openingOf(props, model);
+  const resumes = opening !== null && opening.nonce === request.nonce;
+  const rowId = resumes ? opening.rowId : request.rowId;
+  return {
+    key: rowId === null ? undefined : itemKeyOfRow.get(rowId),
+    align: resumes ? ("start" as const) : (request.align ?? "start"),
+    id: `${props.threadId}:${model.reopened}:${resumes ? "resume:" : ""}${request.nonce}`,
+  };
+}
+
+/** The place the list opened on; after a history restore, `resume` until the list reports. */
+function openingOf(
+  props: ThreadTimelineProps,
+  model: { readonly opening: typeof Opening.Type | null; readonly reopened: number },
+) {
+  if (model.opening !== null || model.reopened === 0 || props.resume === undefined) {
+    return model.opening;
+  }
+  return { nonce: props.scrollRequest.nonce, rowId: props.resume };
+}
 type TimelineItem =
   | { readonly _tag: "Row"; readonly row: ThreadRow }
   | {
@@ -347,14 +386,43 @@ export const ThreadTimeline = Html.component({
      * view to the end. Following resumes at the next scroll report.
      */
     followHeld: Schema.Boolean,
+    /** The reader's place the list opened on; see `resume`. */
+    opening: Schema.NullOr(Opening),
+    /**
+     * History restores put back a list whose scroll is done in a fresh scroller at its top: each
+     * one asks the list to scroll again, to `resume` or the request.
+     */
+    reopened: Schema.Number,
+    /**
+     * A list mounts before its rows are measured, its markdown drawn and its target reached, which
+     * take a few frames: it stays invisible until it reports reaching the target, or a scroll it
+     * reported settling, so its first painted frame is where it lands.
+     */
+    placement: Schema.Literals(["waiting", "scrolling", "placed"]),
   }),
   message: ThreadTimelineMessage,
   events: ThreadTimelineEvents,
   reads: { i18n: I18n },
   /** What follows the rows inside the list, so following the end keeps it in view. */
   slots: ["footer"],
+  restore: (model) => ({
+    ...model,
+    opening: null,
+    reopened: model.reopened + 1,
+    placement: "waiting" as const,
+  }),
 }).make({
-  init: () => ({ expanded: {}, collapsedCitation: null, followHeld: false }),
+  init: ($) => ({
+    expanded: {},
+    collapsedCitation: null,
+    followHeld: false,
+    opening:
+      $.props.resume === undefined
+        ? null
+        : { nonce: $.props.scrollRequest.nonce, rowId: $.props.resume },
+    placement: $.props.rows.length === 0 ? "placed" : "waiting",
+    reopened: 0,
+  }),
   update: {
     ToggledFold: ($, { foldId, open }) => {
       const step = $.evolve({ expanded: (map) => ({ ...map, [foldId]: open }), followHeld: true });
@@ -380,21 +448,33 @@ export const ThreadTimeline = Html.component({
     PressedLoadEarlier: ($) => $.emit(ThreadTimelineEvents.RequestedLoadEarlier()),
     PressedLoadGap: ($, { seamItemId }) =>
       $.emit(ThreadTimelineEvents.RequestedLoadGap({ seamItemId })),
-    ScrolledList: ($, { first, atEnd }) =>
-      ($.model.followHeld ? $.evolve({ followHeld: false }) : $).emit(
-        ThreadTimelineEvents.Scrolled({
-          firstRowId: timelineLayout($.props.rows).keys[first] ?? null,
-          atEnd,
-        }),
-      ),
+    ScrolledList: ($, { first, atEnd, scrolling }) => {
+      const layout = timelineLayout($.props.rows);
+      const toRow = scrollTarget($.props, $.model, layout.itemKeyOfRow).key !== undefined;
+      const placement =
+        $.model.placement === "placed" ||
+        atEnd ||
+        toRow ||
+        ($.model.placement === "scrolling" && !scrolling)
+          ? "placed"
+          : scrolling
+            ? "scrolling"
+            : $.model.placement;
+      // Held before the report moves `resume`, which follows the reader from here.
+      const opening = openingOf($.props, $.model);
+      return (
+        $.model.followHeld || placement !== $.model.placement || opening !== $.model.opening
+          ? $.evolve({ followHeld: false, placement, opening })
+          : $
+      ).emit(ThreadTimelineEvents.Scrolled({ firstRowId: layout.keys[first] ?? null, atEnd }));
+    },
   },
   view: (h, model) => {
     const props = h.props;
     const m = messagesFor(h.reads.i18n.locale);
     const { items, keys, itemKeyOfRow } = timelineLayout(props.rows);
     const hits = findInRows(props.rows, props.findQuery).rowIds;
-    const request = props.scrollRequest;
-    const jumpKey = request.rowId === null ? undefined : itemKeyOfRow.get(request.rowId);
+    const target = scrollTarget(props, model, itemKeyOfRow);
     const gapsByKey = new Map<string | null, Array<string>>();
     for (const gap of props.historyGaps ?? []) {
       const key = gap.rowId === null ? null : (itemKeyOfRow.get(gap.rowId) ?? null);
@@ -413,7 +493,8 @@ export const ThreadTimeline = Html.component({
             : m(msg("Load skipped turns")),
         }).class("mb-4"),
       );
-    return h.div.class("flex flex-col gap-4").children(
+    const placed = model.placement === "placed";
+    return h.div.class(placed ? "flex flex-col gap-4" : "invisible flex flex-col gap-4").children(
       // apps/web TimelineHistoryControl: a ruled "Load earlier turns" row.
       (props.hasEarlier || props.earlierError !== null) &&
         h.div.class("flex flex-col gap-1.5 pb-2").children(
@@ -445,15 +526,19 @@ export const ThreadTimeline = Html.component({
           followEnd: model.followHeld ? false : { threshold: FOLLOW_THRESHOLD_PX },
           scrollTo: {
             target:
-              jumpKey === undefined
+              target.key === undefined
                 ? VirtualList.ScrollTarget.End()
-                : VirtualList.ScrollTarget.Key({ key: jumpKey }),
-            align: request.align ?? "start",
-            id: `${props.threadId}:${request.nonce}`,
+                : VirtualList.ScrollTarget.Key({ key: target.key }),
+            align: target.align,
+            id: target.id,
           },
         },
         onEmit: (event) =>
-          ThreadTimelineMessage.ScrolledList({ first: event.first, atEnd: event.atEnd }),
+          ThreadTimelineMessage.ScrolledList({
+            first: event.first,
+            atEnd: event.atEnd,
+            scrolling: event.scrolling,
+          }),
         view: (virtualList) =>
           VirtualList.List(h, virtualList).children(
             virtualList.items.map((itemIndex) => {

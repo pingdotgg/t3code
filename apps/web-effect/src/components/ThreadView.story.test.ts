@@ -82,6 +82,23 @@ describe("ThreadView", () => {
     }),
   );
 
+  it.effect("remembers the scroll request the timeline settled after, so a re-show resumes", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(ThreadView, props);
+      s.keepPending("config")
+        .keepPending("settings")
+        .loaded("thread", snapshot([["m-1", "hello"]]))
+        .send(ThreadViewMessage.ScrolledTimeline({ firstRowId: "m-1", atEnd: false }));
+      assert.strictEqual(s.model.settledNonce, s.model.scrollRequest.nonce);
+
+      // A new request is replayed until the timeline reports scrolling after it.
+      s.send(ThreadViewMessage.PressedScrollToBottom());
+      assert.notStrictEqual(s.model.settledNonce, s.model.scrollRequest.nonce);
+      s.send(ThreadViewMessage.ScrolledTimeline({ firstRowId: "m-1", atEnd: true }));
+      assert.strictEqual(s.model.settledNonce, s.model.scrollRequest.nonce);
+    }),
+  );
+
   it.effect("keeps the last snapshot when its stream fails, and retries on request", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(ThreadView, props);

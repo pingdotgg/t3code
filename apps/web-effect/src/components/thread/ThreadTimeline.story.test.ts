@@ -1,0 +1,96 @@
+import { ProviderInstanceId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import { assert, describe, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import { Story } from "effect/ui/testing";
+
+import { snapshotFromDetail } from "../../domain/thread/timeline.ts";
+import { ThreadTimeline, ThreadTimelineEvents, ThreadTimelineMessage } from "./ThreadTimeline.ts";
+
+const threadId = ThreadId.make("thread-1");
+
+const rows = snapshotFromDetail({
+  threadId,
+  title: "Long thread",
+  status: "idle",
+  provider: ProviderInstanceId.make("devReplay"),
+  model: "showcase",
+  interactionMode: "default",
+  runtimeMode: "full-access",
+  branch: null,
+  items: ["m-1", "m-2", "m-3"].map((id) => ({
+    _tag: "UserMessage" as const,
+    id: TurnItemId.make(id),
+    text: `message ${id}`,
+    createdAt: "2026-11-01T12:00:00.000Z",
+  })),
+}).rows;
+
+const props = {
+  rows,
+  threadId,
+  theme: "dark" as const,
+  busy: false,
+  findQuery: "",
+  readOnly: false,
+  guestShareId: null,
+  hasEarlier: false,
+  loadingEarlier: false,
+  earlierError: null,
+  scrollRequest: { rowId: null, nonce: 4 },
+};
+
+const scrolled = (atEnd: boolean, scrolling: boolean) =>
+  ThreadTimelineMessage.ScrolledList({ first: 0, atEnd, scrolling });
+
+// A thread shown again builds its timeline anew, and the list takes a few frames to measure its
+// rows and reach its target: those frames must not paint, or the rows jump as they settle.
+describe("ThreadTimeline", () => {
+  it.effect("stays unpainted until the list reports reaching the end", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(ThreadTimeline, props);
+      assert.strictEqual(s.model.placement, "waiting");
+
+      s.send(scrolled(false, true)).emitted(
+        ThreadTimelineEvents.Scrolled({ firstRowId: "m-1", atEnd: false }),
+      );
+      assert.strictEqual(s.model.placement, "scrolling");
+      s.send(scrolled(true, true)).emitted(
+        ThreadTimelineEvents.Scrolled({ firstRowId: "m-1", atEnd: true }),
+      );
+      assert.strictEqual(s.model.placement, "placed");
+    }),
+  );
+
+  it.effect("shows a list that stops short of its end once its scroll settles", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(ThreadTimeline, props);
+      s.send(scrolled(false, true)).emitted(
+        ThreadTimelineEvents.Scrolled({ firstRowId: "m-1", atEnd: false }),
+      );
+      s.send(scrolled(false, false)).emitted(
+        ThreadTimelineEvents.Scrolled({ firstRowId: "m-1", atEnd: false }),
+      );
+      assert.strictEqual(s.model.placement, "placed");
+    }),
+  );
+
+  it.effect("reopens where the reader was, until a newer request", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(ThreadTimeline, { ...props, resume: "m-2" });
+      assert.deepStrictEqual(s.model.opening, { nonce: 4, rowId: "m-2" });
+
+      // Reaching a row is its placement: the end isn't the target.
+      s.send(scrolled(false, false)).emitted(
+        ThreadTimelineEvents.Scrolled({ firstRowId: "m-1", atEnd: false }),
+      );
+      assert.strictEqual(s.model.placement, "placed");
+    }),
+  );
+
+  it.effect("has nothing to hide when it mounts without rows", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(ThreadTimeline, { ...props, rows: [] });
+      assert.strictEqual(s.model.placement, "placed");
+    }),
+  );
+});
