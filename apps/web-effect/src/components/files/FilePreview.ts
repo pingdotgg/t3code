@@ -1,11 +1,20 @@
-import { Command, Component, Mount, Query, Subscription, UiSchema } from "effect/ui";
+import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
-import { DEFAULT_CLIENT_SETTINGS, EDITORS, EditorId, ThreadId } from "@t3tools/contracts";
+import {
+  DEFAULT_CLIENT_SETTINGS,
+  EDITORS,
+  EditorId,
+  EnvironmentId,
+  ThreadId,
+} from "@t3tools/contracts";
 import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
 import { binaryPreviewKind, officePreviewKind } from "@t3tools/shared/filePreview";
 import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -31,8 +40,7 @@ import {
 import { msg, part, plural } from "gt-i18n";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
-import { cachedThenFresh } from "../panel/diffQueries.ts";
-import * as FileQueries from "./fileQueries.ts";
+import { ReadFile } from "../../queries/ReadFile.ts";
 import { Icons } from "../Icons.ts";
 import {
   closedTooltip,
@@ -60,6 +68,7 @@ import {
 import { SurfaceLoading } from "./previewShared.ts";
 
 export const FilePreviewProps = Schema.Struct({
+  environmentId: EnvironmentId,
   cwd: Schema.String,
   projectName: Schema.String,
   relativePath: Schema.String,
@@ -87,11 +96,10 @@ const Editing = Schema.Struct({
 });
 
 export const FilePreviewModel = Schema.Struct({
-  file: Schema.NullOr(FilesApi.WorkspaceFileContents),
-  /** Signed URL for an image, video, audio or PDF preview. */
+  /** Signed URL for an image, video, audio or PDF preview, or a large text file's download. */
   mediaUrl: Schema.NullOr(Schema.String),
-  loading: Schema.Boolean,
-  error: Schema.NullOr(Schema.String),
+  /** Why the signed URL could not be made; a text file's read error is its query's. */
+  urlError: Schema.NullOr(Schema.String),
   /** The client's word-wrap setting, and this tab's unsaved toggle of it, as apps/web's. */
   wordWrap: Schema.Boolean,
   wrapOverride: Schema.NullOr(Schema.Boolean),
@@ -115,9 +123,9 @@ export const FilePreviewModel = Schema.Struct({
 export type FilePreviewModel = typeof FilePreviewModel.Type;
 
 export const FilePreviewMessage = UiSchema.TaggedEnum({
-  SucceededReadFile: { file: FilesApi.WorkspaceFileContents },
-  FailedReadFile: { message: Schema.String },
+  ReadFileContents: {},
   SucceededCreateFileUrl: { url: Schema.String },
+  FailedCreateFileUrl: { message: Schema.String },
   PressedRetry: {},
   ToggledWrap: {},
   ChangedWordWrap: { wordWrap: Schema.Boolean },
@@ -152,7 +160,7 @@ export const FilePreviewMessage = UiSchema.TaggedEnum({
   UpdatedDraft: { value: Schema.String },
   PressedSave: {},
   PressedDiscard: {},
-  SucceededWriteFile: { contents: Schema.String },
+  SucceededWriteFile: {},
   FailedWriteFile: { message: Schema.String },
 });
 export type FilePreviewMessage = typeof FilePreviewMessage.Type;
@@ -215,32 +223,6 @@ export const previewKindOf = (path: string): PreviewKind =>
 const isLargeText = (path: string, file: FilesApi.WorkspaceFileContents | null) =>
   file !== null && file.truncated && !file.binary && previewKindOf(path) === "text";
 
-class ReadFile extends Command.Service<ReadFile>()("t3/files/ReadFile", {
-  args: { cwd: Schema.String, relativePath: Schema.String },
-  success: FilePreviewMessage,
-  stream: true,
-  mode: "switch",
-}) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const context = yield* Effect.context<FileQueries.FileQueries | Query.Cache>();
-      return (args) =>
-        cachedThenFresh(
-          FileQueries.ReadFileQuery.peek(args),
-          FileQueries.ReadFileQuery.get(args),
-        ).pipe(
-          Stream.map((file) => FilePreviewMessage.SucceededReadFile({ file })),
-          Stream.catch((error) =>
-            Stream.succeed(
-              FilePreviewMessage.FailedReadFile({ message: FilesApi.filesErrorText(error) }),
-            ),
-          ),
-          Stream.provideContext(context),
-        );
-    }),
-  );
-}
-
 class CreateFileUrl extends Command.Service<CreateFileUrl>()("t3/files/CreateFileUrl", {
   args: {
     threadId: Schema.NullOr(ThreadId),
@@ -259,30 +241,45 @@ class CreateFileUrl extends Command.Service<CreateFileUrl>()("t3/files/CreateFil
           Effect.match({
             onSuccess: (url) => FilePreviewMessage.SucceededCreateFileUrl({ url }),
             onFailure: (error) =>
-              FilePreviewMessage.FailedReadFile({ message: FilesApi.filesErrorText(error) }),
+              FilePreviewMessage.FailedCreateFileUrl({ message: FilesApi.filesErrorText(error) }),
           }),
         );
     }),
   );
 }
 
+/** The text file's tab read again: its Try again button. */
+class RereadFile extends Command.Service<RereadFile>()("t3/files/RereadFile", {
+  args: ReadFile.args,
+  invalidates: (args) => [ReadFile.entry(args)],
+}) {
+  static readonly layer = this.toLayer(() => Effect.void);
+}
+
+/** Saves an edit, and stores the saved file as the tab's read so it shows without a refetch. */
 class WriteFile extends Command.Service<WriteFile>()("t3/files/WriteFile", {
-  args: { cwd: Schema.String, relativePath: Schema.String, contents: Schema.String },
-  success: FilePreviewMessage,
+  args: {
+    ...ReadFile.args.fields,
+    previous: FilesApi.WorkspaceFileContents,
+    contents: Schema.String,
+  },
+  success: FilesApi.WorkspaceFileContents,
+  error: FilesApi.FilesRequestError,
   mode: "queue",
-  invalidates: ({ cwd, relativePath }) => [FileQueries.ReadFileQuery.entry({ cwd, relativePath })],
+  invalidates: ({ environmentId, cwd, relativePath }) => [
+    ReadFile.entry({ environmentId, cwd, relativePath }),
+  ],
+  writes: (file, { environmentId, cwd, relativePath }) => [
+    ReadFile.set({ environmentId, cwd, relativePath }, file),
+  ],
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const files = yield* FilesApi.FilesApi;
-      return (input) =>
-        files.writeFile(input).pipe(
-          Effect.match({
-            onSuccess: () => FilePreviewMessage.SucceededWriteFile({ contents: input.contents }),
-            onFailure: (error) =>
-              FilePreviewMessage.FailedWriteFile({ message: FilesApi.filesErrorText(error) }),
-          }),
-        );
+      return ({ cwd, relativePath, contents, previous }) =>
+        files
+          .writeFile({ cwd, relativePath, contents })
+          .pipe(Effect.as({ ...previous, contents, byteLength: contents.length }));
     }),
   );
 }
@@ -337,14 +334,23 @@ const openInEditor = (props: FilePreviewProps, editor: EditorId) =>
     }),
   );
 
-const loadCommand = (props: FilePreviewProps) =>
-  previewKindOf(props.relativePath) === "text"
-    ? ReadFile.make({ cwd: props.cwd, relativePath: props.relativePath })
-    : CreateFileUrl.make({
-        threadId: props.threadId ?? null,
-        cwd: props.cwd,
-        relativePath: props.relativePath,
-      });
+const fileArgs = (props: FilePreviewProps) => ({
+  environmentId: props.environmentId,
+  cwd: props.cwd,
+  relativePath: props.relativePath,
+});
+
+/** Media previews read a signed URL; text reads the file through its query. */
+const createMediaUrl = (props: FilePreviewProps) =>
+  CreateFileUrl.make({
+    threadId: props.threadId ?? null,
+    cwd: props.cwd,
+    relativePath: props.relativePath,
+  });
+
+/** The file's text, or the last read while a newer one loads. */
+const fileOf = (result: AsyncResult.AsyncResult<FilesApi.WorkspaceFileContents, unknown>) =>
+  Option.getOrNull(AsyncResult.value(result));
 
 const wrapOf = (model: Pick<FilePreviewModel, "wordWrap" | "wrapOverride">) =>
   model.wrapOverride ?? model.wordWrap;
@@ -356,14 +362,22 @@ export const FilePreviewNoDeps = Html.component({
   message: FilePreviewMessage,
   events: FilePreviewEvents,
   reads: { i18n: I18n },
+  queries: {
+    file: {
+      query: ReadFile,
+      args: ({ props }) =>
+        previewKindOf(props.relativePath) === "text" ? fileArgs(props) : undefined,
+      dropPrevious: true,
+      onChange: (result) =>
+        AsyncResult.isSuccess(result) ? FilePreviewMessage.ReadFileContents() : undefined,
+    },
+  },
   restore: false,
 }).make({
-  init: ($) =>
-    $.set({
-      file: null,
+  init: ($) => {
+    const step = $.set({
       mediaUrl: null,
-      loading: true,
-      error: null,
+      urlError: null,
       wordWrap: DEFAULT_CLIENT_SETTINGS.wordWrap,
       wrapOverride: null,
       showSource: isMarkdownPath($.props.relativePath)
@@ -381,12 +395,16 @@ export const FilePreviewNoDeps = Html.component({
       editorMenuOpen: false,
       tooltip: null,
       explorerWidth: storedExplorerWidth.readOr(EXPLORER_DEFAULT_WIDTH),
-    }).run(loadCommand($.props)),
+    });
+    return previewKindOf($.props.relativePath) === "text"
+      ? step
+      : step.run(createMediaUrl($.props));
+  },
   update: {
-    SucceededReadFile: ($, { file }) => {
-      const next = $.evolve({ file, loading: false, error: null });
-      return isLargeText($.props.relativePath, file) && $.model.mediaUrl === null
-        ? next.run(
+    // A text file past the read limit shows in full from a download URL.
+    ReadFileContents: ($) =>
+      isLargeText($.props.relativePath, fileOf($.queries.file)) && $.model.mediaUrl === null
+        ? $.run(
             CreateFileUrl.make({
               threadId: $.props.threadId ?? null,
               cwd: $.props.cwd,
@@ -394,13 +412,13 @@ export const FilePreviewNoDeps = Html.component({
               download: true,
             }),
           )
-        : next;
-    },
-    SucceededCreateFileUrl: ($, { url }) =>
-      $.evolve({ mediaUrl: url, loading: false, error: null }),
-    FailedReadFile: ($, { message }) => $.evolve({ loading: false, error: message }),
+        : $.model,
+    SucceededCreateFileUrl: ($, { url }) => $.evolve({ mediaUrl: url, urlError: null }),
+    FailedCreateFileUrl: ($, { message }) => $.evolve({ urlError: message }),
     PressedRetry: ($) =>
-      $.evolve({ loading: true, error: null, mediaUrl: null }).run(loadCommand($.props)),
+      previewKindOf($.props.relativePath) === "text"
+        ? $.evolve({ mediaUrl: null, urlError: null }).run(RereadFile.make(fileArgs($.props)))
+        : $.evolve({ mediaUrl: null, urlError: null }).run(createMediaUrl($.props)),
     ToggledWrap: ($) => $.evolve({ wrapOverride: !wrapOf($.model) }),
     ChangedWordWrap: ($, { wordWrap }) => $.evolve({ wordWrap }),
     ToggledSource: ($) =>
@@ -421,24 +439,26 @@ export const FilePreviewNoDeps = Html.component({
     PressedFindKey: ($, { key, shift }) => {
       if (key === "Escape") return $.evolve({ findOpen: false, findQuery: "", activeMatch: 0 });
       if (key !== "Enter") return $;
-      const total = countMatches($.model.file?.contents ?? "", $.model.findQuery);
+      const total = countMatches(fileOf($.queries.file)?.contents ?? "", $.model.findQuery);
       if (total === 0) return $;
       return $.evolve({
         activeMatch: (index) => (shift ? (index - 1 + total) % total : (index + 1) % total),
       });
     },
     PressedNextMatch: ($) => {
-      const total = countMatches($.model.file?.contents ?? "", $.model.findQuery);
+      const total = countMatches(fileOf($.queries.file)?.contents ?? "", $.model.findQuery);
       return total === 0 ? $ : $.evolve({ activeMatch: (index) => (index + 1) % total });
     },
     PressedPreviousMatch: ($) => {
-      const total = countMatches($.model.file?.contents ?? "", $.model.findQuery);
+      const total = countMatches(fileOf($.queries.file)?.contents ?? "", $.model.findQuery);
       return total === 0 ? $ : $.evolve({ activeMatch: (index) => (index - 1 + total) % total });
     },
     PressedCopyContents: ($) =>
-      $.model.file === null
+      fileOf($.queries.file) === null
         ? $
-        : $.evolve({ copied: true }).run(CopyText.make({ text: $.model.file.contents })),
+        : $.evolve({ copied: true }).run(
+            CopyText.make({ text: fileOf($.queries.file)?.contents ?? "" }),
+          ),
     PressedOpenInEditor: ($) =>
       $.evolve({ notice: null }).run(openInEditor($.props, preferredEditor($.model))),
     OpenedEditorMenu: ($) => $.evolve({ editorMenuOpen: true }),
@@ -487,36 +507,40 @@ export const FilePreviewNoDeps = Html.component({
         }),
       );
     },
-    PressedEdit: ($) =>
-      $.model.file === null || $.model.file.binary || $.model.file.truncated
+    PressedEdit: ($) => {
+      const file = fileOf($.queries.file);
+      return file === null || file.binary || file.truncated
         ? $
         : $.evolve({
-            editing: { draft: $.model.file.contents, saving: false, error: null },
+            editing: { draft: file.contents, saving: false, error: null },
             findOpen: false,
             showSource: true,
             notice: null,
-          }),
+          });
+    },
     UpdatedDraft: ($, { value }) =>
       $.evolve({
         editing: (editing) => (editing === null ? null : { ...editing, draft: value }),
       }),
     PressedSave: ($) => {
       const editing = $.model.editing;
-      if (editing === null || editing.saving) return $;
+      const previous = fileOf($.queries.file);
+      if (editing === null || editing.saving || previous === null) return $;
       return $.evolve({ editing: { ...editing, saving: true, error: null } }).run(
-        WriteFile.make({
-          cwd: $.props.cwd,
-          relativePath: $.props.relativePath,
-          contents: editing.draft,
-        }),
+        WriteFile.make({ ...fileArgs($.props), previous, contents: editing.draft }).pipe(
+          Command.match({
+            onSuccess: () => FilePreviewMessage.SucceededWriteFile(),
+            onFailure: (error) =>
+              FilePreviewMessage.FailedWriteFile({ message: FilesApi.filesErrorText(error) }),
+          }),
+        ),
       );
     },
     PressedDiscard: ($) => $.evolve({ editing: null }),
-    SucceededWriteFile: ($, { contents }) =>
+    SucceededWriteFile: ($) =>
       $.evolve({
         editing: null,
         notice: { text: messagesFor($.reads.i18n.locale)(msg("Saved")), tone: "success" },
-        file: (file) => (file === null ? null : { ...file, contents, byteLength: contents.length }),
       }),
     FailedWriteFile: ($, { message }) =>
       $.evolve({
@@ -556,7 +580,17 @@ export const FilePreviewNoDeps = Html.component({
     const wrap = wrapOf(model);
     const props = h.props;
     const m = messagesFor(h.reads.i18n.locale);
-    const file = model.file;
+    const file = fileOf(h.queries.file);
+    // A failed reread keeps the last read showing; only a file never read shows the error.
+    const read = h.queries.file;
+    const readError =
+      file === null && AsyncResult.isFailure(read)
+        ? Option.match(AsyncResult.error(read), {
+            onSome: FilesApi.filesErrorText,
+            onNone: () => Cause.pretty(read.cause),
+          })
+        : null;
+    const error = model.urlError ?? readError;
     const kind = previewKindOf(props.relativePath);
     const markdown = isMarkdownPath(props.relativePath);
     const rendered = renderedKindOf(props.relativePath, markdown);
@@ -653,6 +687,7 @@ export const FilePreviewNoDeps = Html.component({
               FileBreadcrumbs(h, {
                 key: "breadcrumbs",
                 props: {
+                  environmentId: props.environmentId,
                   cwd: props.cwd,
                   projectName: props.projectName,
                   relativePath: props.relativePath,
@@ -937,11 +972,11 @@ export const FilePreviewNoDeps = Html.component({
           : mediaOf(model.mediaUrl);
 
     const body =
-      model.error !== null
+      error !== null
         ? Empty(h, {
             size: "compact",
             title: m(msg("Could not read file")),
-            description: model.error,
+            description: error,
             children: [
               Button(h, {
                 variant: "outline",
@@ -1092,6 +1127,7 @@ export const FilePreviewNoDeps = Html.component({
                   FileBrowser(h, {
                     key: "explorer",
                     props: {
+                      environmentId: props.environmentId,
                       cwd: props.cwd,
                       projectName: props.projectName,
                       selectedPath: props.relativePath,
@@ -1110,7 +1146,7 @@ export const FilePreviewNoDeps = Html.component({
 });
 
 export const FilePreview = FilePreviewNoDeps.pipe(
-  Component.provide(ReadFile.layer.pipe(Layer.provide(FileQueries.layer))),
+  Component.provide(Layer.mergeAll(ReadFile.layer, RereadFile.layer)),
   Component.provide(CreateFileUrl.layer),
   Component.provide(WriteFile.layer),
   Component.provide(OpenFileInEditor.layer),

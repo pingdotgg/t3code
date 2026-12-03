@@ -1,9 +1,12 @@
-import { Command, Component, Query, Subscription, UiSchema } from "effect/ui";
+import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
-import { EDITORS, EditorId, FileManagerRevealKind } from "@t3tools/contracts";
+import { EDITORS, EditorId, EnvironmentId, FileManagerRevealKind } from "@t3tools/contracts";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Cause from "effect/Cause";
+import * as Option from "effect/Option";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -34,10 +37,9 @@ import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
-import { cachedThenFresh } from "../panel/diffQueries.ts";
-import * as FileQueries from "./fileQueries.ts";
+import { ListDirectory } from "../../queries/ListDirectory.ts";
+import { SearchEntries } from "../../queries/SearchEntries.ts";
 import { closedTooltip, IconButton, OpenTooltip, type Tips } from "../panel/chrome.ts";
-import { FocusTreeRow } from "./treeFocus.ts";
 import { isElectron } from "../../lib/desktop.ts";
 import { nativeFileMenuItems } from "../desktop/menus/fileMenu.ts";
 import { nativeMenu, ShowNativeMenu } from "../desktop/menus/nativeMenu.ts";
@@ -46,6 +48,7 @@ import { nativeMenu, ShowNativeMenu } from "../desktop/menus/nativeMenu.ts";
 export const COMPOSER_MENTION_DRAG_TYPE = "application/x-t3code-composer-mention";
 
 export const FileBrowserProps = Schema.Struct({
+  environmentId: EnvironmentId,
   cwd: Schema.String,
   projectName: Schema.String,
   /** The file shown in the panel's active file tab, highlighted in the tree. */
@@ -62,15 +65,9 @@ const RowMenu = Schema.Struct({
 });
 
 export const FileBrowserModel = Schema.Struct({
-  entriesByDir: Schema.Record(Schema.String, Schema.Array(FilesApi.WorkspaceEntry)),
-  truncatedDirs: Schema.Record(Schema.String, Schema.Boolean),
-  loadingDirs: Schema.Record(Schema.String, Schema.Boolean),
+  /** Open folders; each one's listing is a `ListDirectory` entry. */
   expanded: Schema.Record(Schema.String, Schema.Boolean),
-  error: Schema.NullOr(Schema.String),
   search: Schema.String,
-  searchResults: Schema.NullOr(Schema.Array(FilesApi.WorkspaceEntry)),
-  searchTruncated: Schema.Boolean,
-  searching: Schema.Boolean,
   menu: Schema.NullOr(RowMenu),
   openWithOpen: Schema.Boolean,
   /** What the server can open files with; empty until its config arrives. */
@@ -79,7 +76,6 @@ export const FileBrowserModel = Schema.Struct({
   notice: Schema.NullOr(Schema.String),
   /** The keyboard cursor: the row that holds the tree's single tab stop. */
   focusedPath: Schema.String,
-  focusRequest: Schema.Number,
   /** The row the list scrolls to, and a counter that asks again (focus moves and reveals). */
   scrollPath: Schema.String,
   scrollRequest: Schema.Number,
@@ -90,12 +86,8 @@ export const FileBrowserModel = Schema.Struct({
 export type FileBrowserModel = typeof FileBrowserModel.Type;
 
 export const FileBrowserMessage = UiSchema.TaggedEnum({
-  SucceededListEntries: {
-    directoryPath: Schema.String,
-    entries: Schema.Array(FilesApi.WorkspaceEntry),
-    truncated: Schema.Boolean,
-  },
-  FailedListEntries: { directoryPath: Schema.String, message: Schema.String },
+  /** Folders whose listing just arrived, and expanded folders that could not be read. */
+  ChangedListings: { listed: Schema.Array(Schema.String), failed: Schema.Array(Schema.String) },
   PressedRefresh: {},
   RequestedReveal: { path: Schema.String },
   PressedRow: { path: Schema.String, kind: Schema.Literals(["file", "directory"]) },
@@ -103,12 +95,6 @@ export const FileBrowserMessage = UiSchema.TaggedEnum({
   UpdatedSearch: { value: Schema.String },
   PressedEscapeInSearch: {},
   PressedFindShortcut: {},
-  SucceededSearchEntries: {
-    query: Schema.String,
-    entries: Schema.Array(FilesApi.WorkspaceEntry),
-    truncated: Schema.Boolean,
-  },
-  FailedSearchEntries: { query: Schema.String, message: Schema.String },
   OpenedRowMenu: {
     path: Schema.String,
     kind: Schema.Literals(["file", "directory"]),
@@ -125,6 +111,9 @@ export const FileBrowserMessage = UiSchema.TaggedEnum({
   PickedRowMenuItem: { value: Schema.String },
   PressedTreeKey: { key: Schema.String },
   FocusedRow: { path: Schema.String },
+  /** The row to focus was scrolled out of the virtual list; it is drawn after the next paint. */
+  MissedRowFocus: { path: Schema.String },
+  PaintedMissedRow: { path: Schema.String },
   SucceededOpenInEditor: {},
   FailedOpenInEditor: { message: Schema.String },
   RequestedOpenTooltip: { id: Schema.String },
@@ -140,78 +129,24 @@ export const FileBrowserEvents = UiSchema.TaggedEnum({
 export type FileBrowserEvents = typeof FileBrowserEvents.Type;
 
 const SearchInput = Html.ref("FileBrowserSearch", "input");
+const TreeRow = Html.ref("FileBrowserRow", "button");
 
-class ListEntries extends Command.Service<ListEntries>()("t3/files/ListEntries", {
-  /** `refresh` skips the cached listing. */
-  args: { cwd: Schema.String, directoryPath: Schema.String, refresh: Schema.Boolean },
-  success: FileBrowserMessage,
-  stream: true,
-  group: ["directoryPath"],
-  mode: "switch",
+/** The refresh button: every listing and search of this workspace reads again. */
+class RefreshFiles extends Command.Service<RefreshFiles>()("t3/files/RefreshFiles", {
+  args: {
+    environmentId: EnvironmentId,
+    cwd: Schema.String,
+    directories: Schema.Array(Schema.String),
+    query: Schema.String,
+  },
+  invalidates: ({ environmentId, cwd, directories, query }) => [
+    ...directories.map((directoryPath) =>
+      ListDirectory.entry({ environmentId, cwd, directoryPath }),
+    ),
+    ...(query.length > 0 ? [SearchEntries.entry({ environmentId, cwd, query })] : []),
+  ],
 }) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const context = yield* Effect.context<FileQueries.FileQueries | Query.Cache>();
-      return ({ refresh, ...args }) =>
-        (refresh
-          ? Stream.fromEffect(
-              Effect.andThen(
-                FileQueries.ListDirectoryQuery.invalidate(args),
-                FileQueries.ListDirectoryQuery.get(args),
-              ),
-            )
-          : cachedThenFresh(
-              FileQueries.ListDirectoryQuery.peek(args),
-              FileQueries.ListDirectoryQuery.get(args),
-            )
-        ).pipe(
-          Stream.map(({ entries, truncated }) =>
-            FileBrowserMessage.SucceededListEntries({
-              directoryPath: args.directoryPath,
-              entries: [...entries],
-              truncated,
-            }),
-          ),
-          Stream.catch((error) =>
-            Stream.succeed(
-              FileBrowserMessage.FailedListEntries({
-                directoryPath: args.directoryPath,
-                message: FilesApi.filesErrorText(error),
-              }),
-            ),
-          ),
-          Stream.provideContext(context),
-        );
-    }),
-  );
-}
-
-class SearchEntries extends Command.Service<SearchEntries>()("t3/files/SearchEntries", {
-  args: { cwd: Schema.String, query: Schema.String },
-  success: FileBrowserMessage,
-  mode: "switch",
-}) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const files = yield* FilesApi.FilesApi;
-      return ({ cwd, query }) =>
-        files.searchEntries({ cwd, query }).pipe(
-          Effect.match({
-            onSuccess: ({ entries, truncated }) =>
-              FileBrowserMessage.SucceededSearchEntries({
-                query,
-                entries: [...entries],
-                truncated,
-              }),
-            onFailure: (error) =>
-              FileBrowserMessage.FailedSearchEntries({
-                query,
-                message: FilesApi.filesErrorText(error),
-              }),
-          }),
-        );
-    }),
-  );
+  static readonly layer = this.toLayer(() => Effect.void);
 }
 
 const storedExpanded = (cwd: string) =>
@@ -300,11 +235,46 @@ function searchRows(results: ReadonlyArray<FilesApi.WorkspaceEntry>): ReadonlyAr
   return rows;
 }
 
-function visibleRows(model: FileBrowserModel): ReadonlyArray<Row> {
-  if (model.searchResults !== null) return searchRows(model.searchResults);
+type Listing = AsyncResult.AsyncResult<FilesApi.WorkspaceEntryList, FilesApi.FilesRequestError>;
+
+/** What the tree shows: each watched folder's listing, by folder path, and the search's. */
+interface TreeData {
+  readonly listings: ReadonlyMap<string, Listing>;
+  readonly search: Listing;
+}
+
+const treeData = (queries: {
+  readonly dirs: ReadonlyArray<{
+    readonly args: { readonly directoryPath: string };
+    readonly result: Listing;
+  }>;
+  readonly search: Listing;
+}): TreeData => ({
+  listings: new Map(queries.dirs.map(({ args, result }) => [args.directoryPath, result])),
+  search: queries.search,
+});
+
+/** A folder's entries, folders first, once read; the last read while a new one loads. */
+const entriesOf = (data: TreeData, directory: string) => {
+  const listing = data.listings.get(directory);
+  if (listing === undefined || !AsyncResult.isSuccess(listing)) return undefined;
+  return listing.value.entries.toSorted(compareEntries);
+};
+
+/** The search's matches; null while no search has answered, which shows the tree. */
+const searchResultsOf = (model: FileBrowserModel, data: TreeData) => {
+  const query = model.search.trim().toLowerCase();
+  if (query.length === 0 || !AsyncResult.isSuccess(data.search)) return null;
+  // The server ranks loosely; the tree keeps paths that hold the query, as apps/web's.
+  return data.search.value.entries.filter((entry) => entry.path.toLowerCase().includes(query));
+};
+
+function visibleRows(model: FileBrowserModel, data: TreeData): ReadonlyArray<Row> {
+  const results = searchResultsOf(model, data);
+  if (results !== null) return searchRows(results);
   const rows: Array<Row> = [];
   const walk = (directory: string, depth: number) => {
-    const entries = model.entriesByDir[directory];
+    const entries = entriesOf(data, directory);
     if (!entries) return;
     for (const entry of entries) {
       rows.push({ entry, depth, label: entry.path.split("/").at(-1) ?? entry.path });
@@ -317,30 +287,27 @@ function visibleRows(model: FileBrowserModel): ReadonlyArray<Row> {
   return rows;
 }
 
-/** Expands or collapses one folder, loading its entries the first time it opens. */
-function folderToggle(model: FileBrowserModel, cwd: string, path: string, open: boolean) {
-  const expanded = { ...model.expanded, [path]: open };
-  const load = open && !model.entriesByDir[path];
-  return {
-    expanded,
-    loadingDirs: load ? { ...model.loadingDirs, [path]: true } : model.loadingDirs,
-    commands: [
-      storedExpanded(cwd).save(expandedList(expanded)),
-      ...(load ? [ListEntries.make({ cwd, directoryPath: path, refresh: false })] : []),
-    ],
-  };
-}
+const loadedFolders = (data: TreeData) =>
+  [...data.listings.keys()].flatMap(
+    (directory) =>
+      entriesOf(data, directory)
+        ?.filter((entry) => entry.kind === "directory")
+        .map((entry) => entry.path) ?? [],
+  );
 
 /** apps/web's toggle: collapses only once every loaded folder is open, else opens them all. */
-const allFoldersExpanded = (model: FileBrowserModel) => {
-  const folders = Object.values(model.entriesByDir)
-    .flat()
-    .filter((entry) => entry.kind === "directory");
-  return folders.length > 0 && folders.every((entry) => model.expanded[entry.path] === true);
+const allFoldersExpanded = (model: FileBrowserModel, data: TreeData) => {
+  const folders = loadedFolders(data);
+  return folders.length > 0 && folders.every((path) => model.expanded[path] === true);
 };
 
 const expandedList = (expanded: Readonly<Record<string, boolean>>) =>
   Object.keys(expanded).filter((path) => expanded[path] === true);
+
+const focusRow = (path: string) =>
+  HtmlCommand.focus(TreeRow.at(path), ({ found }) =>
+    found ? Component.noop : FileBrowserMessage.MissedRowFocus({ path }),
+  );
 
 export const FileBrowserNoDeps = Html.component({
   name: "FileBrowser",
@@ -349,60 +316,82 @@ export const FileBrowserNoDeps = Html.component({
   message: FileBrowserMessage,
   events: FileBrowserEvents,
   reads: { i18n: I18n },
+  queries: {
+    // The workspace root and every open folder. A refetch keeps the last listing showing.
+    dirs: {
+      queryMany: ListDirectory,
+      args: ({ model, props }) =>
+        props.cwd.length === 0
+          ? []
+          : ["", ...expandedList(model.expanded)].map((directoryPath) => ({
+              environmentId: props.environmentId,
+              cwd: props.cwd,
+              directoryPath,
+            })),
+      onChange: (_, changes) => {
+        const listed = changes.flatMap(({ args, result }) =>
+          AsyncResult.isSuccess(result) ? [args.directoryPath] : [],
+        );
+        // A folder that vanished since it was saved as expanded is not an error; it closes.
+        const failed = changes.flatMap(({ args, result }) =>
+          AsyncResult.isFailure(result) && args.directoryPath !== "" ? [args.directoryPath] : [],
+        );
+        return listed.length === 0 && failed.length === 0
+          ? undefined
+          : FileBrowserMessage.ChangedListings({ listed, failed });
+      },
+    },
+    search: {
+      query: SearchEntries,
+      debounce: "200 millis",
+      args: ({ model, props }) => {
+        const query = model.search.trim();
+        return query.length === 0 || props.cwd.length === 0
+          ? undefined
+          : { environmentId: props.environmentId, cwd: props.cwd, query };
+      },
+    },
+  },
   restore: false,
 }).make({
-  init: ($) => {
-    const stored = storedExpanded($.props.cwd).readOr([]);
-    const expanded = Object.fromEntries(stored.map((path) => [path, true]));
-    const directories = ["", ...stored];
-    const step = $.set({
-      entriesByDir: {},
-      truncatedDirs: {},
-      loadingDirs: Object.fromEntries(directories.map((path) => [path, true])),
-      expanded,
-      error: null,
+  init: ($) =>
+    $.set({
+      expanded: Object.fromEntries(
+        storedExpanded($.props.cwd)
+          .readOr([])
+          .map((path) => [path, true]),
+      ),
       search: "",
-      searchResults: null,
-      searchTruncated: false,
-      searching: false,
       menu: null,
       openWithOpen: false,
       editors: [],
       revealKind: null,
       notice: null,
       focusedPath: "",
-      focusRequest: 0,
       scrollPath: "",
       scrollRequest: 0,
       revealPending: "",
       tooltip: null,
-    });
-    if ($.props.cwd.length === 0) return step;
-    return step.run(
-      ...directories.map((directoryPath) =>
-        ListEntries.make({ cwd: $.props.cwd, directoryPath, refresh: false }),
-      ),
-    );
-  },
+    }),
   update: {
     RequestedOpenTooltip: ($, { id }) => $.evolve({ tooltip: id }),
     RequestedCloseTooltip: ($, { id }) => $.evolve({ tooltip: closedTooltip($.model.tooltip, id) }),
-    SucceededListEntries: ($, { directoryPath, entries, truncated }) => {
-      const loaded = $.evolve({
-        entriesByDir: (prev) => ({ ...prev, [directoryPath]: [...entries].sort(compareEntries) }),
-        truncatedDirs: (prev) => ({ ...prev, [directoryPath]: truncated }),
-        loadingDirs: (prev) => ({ ...prev, [directoryPath]: false }),
-        error: null,
+    ChangedListings: ($, { listed, failed }) => {
+      const closed = $.evolve({
+        expanded: (prev) =>
+          failed.length === 0
+            ? prev
+            : { ...prev, ...Object.fromEntries(failed.map((path) => [path, false])) },
       });
       const pending = $.model.revealPending;
       // The revealed file's row exists once its folder has loaded; scroll to it then.
-      return pending.length > 0 && parentOf(pending) === directoryPath
-        ? loaded.evolve({
+      return pending.length > 0 && listed.includes(parentOf(pending))
+        ? closed.evolve({
             revealPending: "",
             scrollPath: pending,
             scrollRequest: (n) => n + 1,
           })
-        : loaded;
+        : closed;
     },
     // apps/web reveals the open file in the explorer: its folders open and it scrolls into view.
     RequestedReveal: ($, { path: requested }) => {
@@ -414,49 +403,25 @@ export const FileBrowserNoDeps = Html.component({
         ...$.model.expanded,
         ...Object.fromEntries(ancestors.map((ancestor) => [ancestor, true])),
       };
-      const missing = ancestors.filter(
-        (ancestor) => !$.model.entriesByDir[ancestor] && $.model.loadingDirs[ancestor] !== true,
-      );
-      const ready = $.model.entriesByDir[parentOf(path)] !== undefined;
+      const ready = entriesOf(treeData($.queries), parentOf(path)) !== undefined;
       return $.evolve({
         expanded,
-        loadingDirs: (prev) => ({
-          ...prev,
-          ...Object.fromEntries(missing.map((ancestor) => [ancestor, true])),
-        }),
         revealPending: ready ? "" : path,
         ...(ready ? { scrollPath: path, scrollRequest: $.model.scrollRequest + 1 } : {}),
-      }).run(
-        ...missing.map((directoryPath) =>
-          ListEntries.make({ cwd: $.props.cwd, directoryPath, refresh: false }),
-        ),
-      );
-    },
-    FailedListEntries: ($, { directoryPath, message }) =>
-      $.evolve({
-        loadingDirs: (prev) => ({ ...prev, [directoryPath]: false }),
-        // A folder that vanished since it was saved as expanded is not an error.
-        ...(directoryPath === "" ? { error: message } : {}),
-        expanded: (prev) => ({ ...prev, [directoryPath]: false }),
-      }),
-    PressedRefresh: ($) => {
-      const directories = ["", ...expandedList($.model.expanded)];
-      const step = $.evolve({
-        error: null,
-        loadingDirs: Object.fromEntries(directories.map((path) => [path, true])),
       });
-      const refreshed = step.run(
-        ...directories.map((directoryPath) =>
-          ListEntries.make({ cwd: $.props.cwd, directoryPath, refresh: true }),
-        ),
-      );
-      return $.model.search.trim().length > 0
-        ? refreshed.run(SearchEntries.make({ cwd: $.props.cwd, query: $.model.search.trim() }))
-        : refreshed;
     },
+    PressedRefresh: ($) =>
+      $.run(
+        RefreshFiles.make({
+          environmentId: $.props.environmentId,
+          cwd: $.props.cwd,
+          directories: ["", ...expandedList($.model.expanded)],
+          query: $.model.search.trim(),
+        }),
+      ),
     PressedRow: ($, { path, kind }) => {
       if (kind === "file") return $.emit(FileBrowserEvents.RequestedOpenFile({ path }));
-      if ($.model.searchResults !== null) {
+      if (searchResultsOf($.model, treeData($.queries)) !== null) {
         // A folder picked from search results opens in the tree.
         const ancestors = path
           .split("/")
@@ -465,66 +430,29 @@ export const FileBrowserNoDeps = Html.component({
           ...$.model.expanded,
           ...Object.fromEntries(ancestors.map((ancestor) => [ancestor, true])),
         };
-        const missing = ancestors.filter((ancestor) => !$.model.entriesByDir[ancestor]);
-        return $.evolve({ expanded, search: "", searchResults: null, searching: false })
-          .run(
-            ...missing.map((directoryPath) =>
-              ListEntries.make({ cwd: $.props.cwd, directoryPath, refresh: false }),
-            ),
-          )
-          .run(storedExpanded($.props.cwd).save(expandedList(expanded)));
+        return $.evolve({ expanded, search: "" }).run(
+          storedExpanded($.props.cwd).save(expandedList(expanded)),
+        );
       }
-      const toggle = folderToggle($.model, $.props.cwd, path, $.model.expanded[path] !== true);
-      return $.evolve({
-        expanded: toggle.expanded,
-        loadingDirs: toggle.loadingDirs,
-        focusedPath: path,
-      }).run(...toggle.commands);
+      const expanded = { ...$.model.expanded, [path]: $.model.expanded[path] !== true };
+      return $.evolve({ expanded, focusedPath: path }).run(
+        storedExpanded($.props.cwd).save(expandedList(expanded)),
+      );
     },
     ToggledAllFolders: ($) => {
-      if (allFoldersExpanded($.model)) {
+      const data = treeData($.queries);
+      if (allFoldersExpanded($.model, data)) {
         return $.evolve({ expanded: {} }).run(storedExpanded($.props.cwd).save([]));
       }
-      const loadedFolders = Object.values($.model.entriesByDir)
-        .flat()
-        .filter((entry) => entry.kind === "directory")
-        .map((entry) => entry.path);
-      const expanded = Object.fromEntries(loadedFolders.map((path) => [path, true]));
-      return $.evolve({ expanded }).run(
-        storedExpanded($.props.cwd).save(loadedFolders),
-        ...loadedFolders
-          .filter((path) => !$.model.entriesByDir[path])
-          .map((directoryPath) =>
-            ListEntries.make({ cwd: $.props.cwd, directoryPath, refresh: false }),
-          ),
-      );
+      const folders = loadedFolders(data);
+      return $.evolve({
+        expanded: Object.fromEntries(folders.map((path) => [path, true])),
+      }).run(storedExpanded($.props.cwd).save(folders));
     },
-    UpdatedSearch: ($, { value }) => {
-      const query = value.trim();
-      if (query.length === 0) {
-        return $.evolve({ search: value, searchResults: null, searching: false });
-      }
-      return $.evolve({ search: value, searching: true }).run(
-        SearchEntries.make({ cwd: $.props.cwd, query }),
-      );
-    },
-    PressedEscapeInSearch: ($) => $.evolve({ search: "", searchResults: null, searching: false }),
+    UpdatedSearch: ($, { value }) => $.evolve({ search: value }),
+    PressedEscapeInSearch: ($) => $.evolve({ search: "" }),
     PressedFindShortcut: ($) =>
       $.run(HtmlCommand.Focus.make({ ref: SearchInput }).pipe(Command.asNoop)),
-    SucceededSearchEntries: ($, { query, entries, truncated }) =>
-      query === $.model.search.trim()
-        ? $.evolve({
-            // The server ranks loosely; the tree keeps paths that hold the query, as apps/web's.
-            searchResults: entries.filter((entry) =>
-              entry.path.toLowerCase().includes(query.toLowerCase()),
-            ),
-            searchTruncated: truncated,
-            searching: false,
-            error: null,
-          })
-        : $.model,
-    FailedSearchEntries: ($, { query, message }) =>
-      query === $.model.search.trim() ? $.evolve({ searching: false, error: message }) : $.model,
     OpenedRowMenu: ($, menu) =>
       $.evolve({ menu, openWithOpen: false }).run(
         ...nativeMenu(
@@ -577,8 +505,14 @@ export const FileBrowserNoDeps = Html.component({
     },
     FocusedRow: ($, { path }) =>
       path === $.model.focusedPath ? $.model : $.evolve({ focusedPath: path }),
+    MissedRowFocus: ($, { path }) =>
+      $.run(HtmlCommand.waitForPaint(() => FileBrowserMessage.PaintedMissedRow({ path }))),
+    PaintedMissedRow: ($, { path }) =>
+      path === $.model.focusedPath
+        ? $.run(HtmlCommand.focus(TreeRow.at(path), () => Component.noop))
+        : $.model,
     PressedTreeKey: ($, { key }) => {
-      const rows = visibleRows($.model);
+      const rows = visibleRows($.model, treeData($.queries));
       if (rows.length === 0) return $;
       const index = Math.max(
         0,
@@ -589,10 +523,13 @@ export const FileBrowserNoDeps = Html.component({
         const next = rows[Math.min(rows.length - 1, Math.max(0, target))]!.entry.path;
         return $.evolve({
           focusedPath: next,
-          focusRequest: (n) => n + 1,
           scrollPath: next,
           scrollRequest: (n) => n + 1,
-        });
+        }).run(focusRow(next));
+      };
+      const toggle = (path: string, open: boolean) => {
+        const expanded = { ...$.model.expanded, [path]: open };
+        return $.evolve({ expanded }).run(storedExpanded($.props.cwd).save(expandedList(expanded)));
       };
       switch (key) {
         case "ArrowDown":
@@ -605,21 +542,12 @@ export const FileBrowserNoDeps = Html.component({
           return moveTo(rows.length - 1);
         case "ArrowRight":
           if (current.kind !== "directory") return $;
-          if ($.model.expanded[current.path] === true) return moveTo(index + 1);
-          {
-            const toggle = folderToggle($.model, $.props.cwd, current.path, true);
-            return $.evolve({ expanded: toggle.expanded, loadingDirs: toggle.loadingDirs }).run(
-              ...toggle.commands,
-            );
-          }
+          return $.model.expanded[current.path] === true
+            ? moveTo(index + 1)
+            : toggle(current.path, true);
         case "ArrowLeft": {
           if (current.kind === "directory" && $.model.expanded[current.path] === true) {
-            {
-              const toggle = folderToggle($.model, $.props.cwd, current.path, false);
-              return $.evolve({ expanded: toggle.expanded, loadingDirs: toggle.loadingDirs }).run(
-                ...toggle.commands,
-              );
-            }
+            return toggle(current.path, false);
           }
           const parent = current.path.includes("/")
             ? current.path.slice(0, current.path.lastIndexOf("/"))
@@ -673,12 +601,33 @@ export const FileBrowserNoDeps = Html.component({
       onOpen: (id) => FileBrowserMessage.RequestedOpenTooltip({ id }),
       onClose: (id) => FileBrowserMessage.RequestedCloseTooltip({ id }),
     };
-    const rows = visibleRows(model);
-    const rootLoading = model.loadingDirs[""] === true && !model.entriesByDir[""];
-    const allExpanded = allFoldersExpanded(model);
-    const hasFolders = (model.entriesByDir[""] ?? []).some((entry) => entry.kind === "directory");
+    const data = treeData(h.queries);
+    const rows = visibleRows(model, data);
+    const root = data.listings.get("");
+    const rootEntries = entriesOf(data, "");
+    const refreshing = root !== undefined && AsyncResult.isWaiting(root);
+    const rootLoading = root !== undefined && AsyncResult.isInitial(root) && root.waiting;
+    const allExpanded = allFoldersExpanded(model, data);
+    const hasFolders = (rootEntries ?? []).some((entry) => entry.kind === "directory");
     const searchActive = model.search.trim().length > 0;
-    const noMatches = searchActive && model.searchResults !== null && rows.length === 0;
+    const searchResults = searchResultsOf(model, data);
+    const searching = searchActive && AsyncResult.isWaiting(data.search);
+    const searchTruncated =
+      searchActive && AsyncResult.isSuccess(data.search) && data.search.value.truncated;
+    const noMatches = searchActive && searchResults !== null && rows.length === 0;
+    const failure =
+      root !== undefined && AsyncResult.isFailure(root)
+        ? root
+        : searchActive && AsyncResult.isFailure(data.search)
+          ? data.search
+          : null;
+    const error =
+      failure === null
+        ? null
+        : Option.match(AsyncResult.error(failure), {
+            onSome: FilesApi.filesErrorText,
+            onNone: () => Cause.pretty(failure.cause),
+          });
     const tabStop = rows.some((row) => row.entry.path === model.focusedPath)
       ? model.focusedPath
       : (rows[0]?.entry.path ?? "");
@@ -687,13 +636,15 @@ export const FileBrowserNoDeps = Html.component({
       const { entry, depth, label } = rows[index]!;
       const isDirectory = entry.kind === "directory";
       // A filtered tree shows every match's folders open.
-      const expanded = model.searchResults !== null || model.expanded[entry.path] === true;
+      const expanded = searchResults !== null || model.expanded[entry.path] === true;
       const selected = entry.path === props.selectedPath.replace(/\/+$/, "");
-      const loading = isDirectory && model.loadingDirs[entry.path] === true;
+      const listing = data.listings.get(entry.path);
+      const loading = isDirectory && listing !== undefined && AsyncResult.isInitial(listing);
       return (
         PlainButton(h, {
           onPress: FileBrowserMessage.PressedRow({ path: entry.path, kind: entry.kind }),
         })
+          .ref(TreeRow.at(entry.path))
           .attr("role", "treeitem")
           .attr("aria-label", entry.path)
           .attr("aria-selected", selected ? "true" : "false")
@@ -800,18 +751,16 @@ export const FileBrowserNoDeps = Html.component({
             IconButton(h, tips, {
               id: "refresh",
               label: m(msg("Refresh workspace files")),
-              tooltip:
-                model.loadingDirs[""] === true ? m(msg("Refreshing…")) : m(msg("Refresh files")),
+              tooltip: refreshing ? m(msg("Refreshing…")) : m(msg("Refresh files")),
               onPress: FileBrowserMessage.PressedRefresh(),
               variant: "ghost",
               size: "icon-xs",
-              children:
-                model.loadingDirs[""] === true
-                  ? Spinner(h, { size: 14 })
-                  : LucideIcon(h, RefreshCw, { size: 14 }).attr(
-                      "class",
-                      "pointer-events-none size-3.5",
-                    ),
+              children: refreshing
+                ? Spinner(h, { size: 14 })
+                : LucideIcon(h, RefreshCw, { size: 14 }).attr(
+                    "class",
+                    "pointer-events-none size-3.5",
+                  ),
             }),
             h.div
               .attr("role", "group")
@@ -850,12 +799,12 @@ export const FileBrowserNoDeps = Html.component({
                 })
               : null,
           ),
-        model.error !== null
+        error !== null
           ? h.button
               .attr("type", "button")
               .class("p-4 text-left text-xs leading-relaxed text-destructive")
               .on("click", () => FileBrowserMessage.PressedRefresh())
-              .children(m(msg`${{ error: model.error }} Click to retry.`))
+              .children(m(msg`${{ error }} Click to retry.`))
           : null,
         model.notice !== null
           ? h.div
@@ -863,18 +812,18 @@ export const FileBrowserNoDeps = Html.component({
               .class("px-3 py-1 text-xs text-muted-foreground")
               .children(model.notice)
           : null,
-        searchActive && model.searchTruncated && !model.searching
+        searchTruncated && !searching
           ? h.div
               .class("px-3 py-1 text-xs text-muted-foreground")
               .children(m(msg("More matches available. Refine your search.")))
           : null,
-        (rootLoading || model.searching) && rows.length === 0
+        (rootLoading || searching) && rows.length === 0
           ? h.div
               .attr("role", "status")
               .class("px-3 py-1 text-xs text-muted-foreground")
               .children(m(msg("Loading files…")))
           : null,
-        noMatches && !model.searching
+        noMatches && !searching
           ? h.div
               .attr("role", "status")
               .class("px-3 py-4 text-xs text-muted-foreground")
@@ -888,7 +837,6 @@ export const FileBrowserNoDeps = Html.component({
             })
           : h.div
               .class("flex min-h-0 flex-1 flex-col")
-              .onMount(FocusTreeRow({ path: model.focusedPath, request: model.focusRequest }))
               .on(
                 "keydown",
                 ({ key, editable }) =>
@@ -911,7 +859,7 @@ export const FileBrowserNoDeps = Html.component({
                     initialCount: 80,
                     overscan: 10,
                     keys: rows.map((entry) => entry.entry.path),
-                    dataset: model.searchResults === null ? "tree" : "search",
+                    dataset: searchResults === null ? "tree" : "search",
                     ...(model.scrollRequest > 0 && model.scrollPath.length > 0
                       ? {
                           scrollTo: {
@@ -978,7 +926,6 @@ export const FileBrowserNoDeps = Html.component({
 
 export const FileBrowser = FileBrowserNoDeps.pipe(
   Component.provide(ShowNativeMenu.layer),
-  Component.provide(ListEntries.layer.pipe(Layer.provide(FileQueries.layer))),
-  Component.provide(SearchEntries.layer),
+  Component.provide(Layer.mergeAll(ListDirectory.layer, SearchEntries.layer, RefreshFiles.layer)),
   Component.provide(OpenFileInEditor.layer),
 );

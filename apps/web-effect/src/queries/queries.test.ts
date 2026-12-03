@@ -16,6 +16,8 @@ import { Query } from "effect/ui";
 import type { ShellState } from "../model.ts";
 import * as LayersFixtures from "../services/layers.test-fixtures.ts";
 import * as ServerConfigFixtures from "../services/ServerConfig.test-fixtures.ts";
+import { inEnvironment } from "../services/EnvironmentServices.ts";
+import { FilesApi } from "../services/FilesApi.ts";
 import { SettingsCoreApi } from "../services/SettingsCoreApi.ts";
 import * as T3ServerFixtures from "../services/T3Server.test-fixtures.ts";
 import { GetEntryDetail } from "./GetEntryDetail.ts";
@@ -30,6 +32,7 @@ import { LiveTheme } from "./LiveTheme.ts";
 import { LiveThreadSnapshot } from "./LiveThreadSnapshot.ts";
 import { LiveVcsStatus } from "./LiveVcsStatus.ts";
 import { LiveWorkflowRuns } from "./LiveWorkflowRuns.ts";
+import { ReadFile } from "./ReadFile.ts";
 import { SearchEntries } from "./SearchEntries.ts";
 import { SearchThreadMessages } from "./SearchThreadMessages.ts";
 
@@ -198,6 +201,20 @@ it.effect("ListDirectory lists a folder of the workspace", () =>
       ["src/index.ts", "src/math.ts"],
     );
   }).pipe(Effect.provide(withQueries(ListDirectory.layer))),
+);
+
+// Two environments can open a folder at the same path; one's file is never served for the other.
+it.effect("ReadFile keeps a file apart per environment at the same path", () =>
+  Effect.gen(function* () {
+    const file = { cwd: "/workspace/codething-mvp", relativePath: "README.md" };
+    const local = yield* ReadFile.get({ environmentId: primary, ...file });
+    yield* inEnvironment(remote)(
+      Effect.flatMap(FilesApi, (files) => files.writeFile({ ...file, contents: "# Build box\n" })),
+    );
+    const box = yield* ReadFile.get({ environmentId: remote, ...file });
+    assert.strictEqual(box.contents, "# Build box\n");
+    assert.notStrictEqual(local.contents, box.contents);
+  }).pipe(Effect.provide(withQueries(ReadFile.layer))),
 );
 
 it.effect("SearchEntries finds files by path", () =>

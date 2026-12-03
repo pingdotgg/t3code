@@ -6,6 +6,7 @@ import { Locator, TestHost } from "effect/ui/testing";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
 
 import * as Schema from "effect/Schema";
@@ -109,6 +110,8 @@ it.effect("browses workspace files, opens a file tab and finds in it", () =>
     // The file tab takes the Files tab's place, with the tree beside it as apps/web's explorer.
     yield* play.expect(HtmlLocator.role("tab", { name: "Files" })).toBeAbsent();
     yield* play.type(HtmlLocator.label("Search codething-mvp files"), "usage");
+    // The search waits for typing to pause before it asks the server.
+    yield* TestClock.adjust("200 millis");
     yield* play
       .expect(HtmlLocator.role("treeitem", { name: "apps/web-effect/src/components/UsageView.ts" }))
       .toExist();

@@ -1,0 +1,111 @@
+import { Component } from "effect/ui";
+import { HtmlCommand } from "effect/ui/html";
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
+import { assert, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
+
+import { PersistStoredValue } from "../../lib/storage.ts";
+import { FilesRequestError } from "../../services/FilesApi.ts";
+import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
+import { FileBrowserNoDeps } from "./FileBrowser.ts";
+
+const props = {
+  environmentId: memoryEnvironmentId,
+  cwd: "/workspace/codething-mvp",
+  projectName: "codething-mvp",
+  selectedPath: "",
+  editor: "cursor",
+} as const;
+
+const at = (directoryPath: string) => ({
+  environmentId: memoryEnvironmentId,
+  cwd: props.cwd,
+  directoryPath,
+});
+
+const root = {
+  entries: [
+    { path: "src", kind: "directory", ignored: false },
+    { path: "README.md", kind: "file", ignored: false },
+  ],
+  truncated: false,
+} as const;
+
+interface Recorded {
+  readonly current: {
+    readonly pending: ReadonlyArray<{ readonly command: { readonly args: unknown } }>;
+    readonly queryInfo: () => ReadonlyArray<{ readonly name: string; readonly args: unknown }>;
+  };
+}
+
+const searchArgs = (s: Recorded) =>
+  s.current.queryInfo().find((info) => info.name === "search")?.args;
+
+/** The ref key of the first pending Command, which a focus names. */
+const focusedRef = (s: Recorded) => {
+  const args = s.current.pending[0]?.command.args;
+  return Predicate.hasProperty(args, "ref") && Predicate.hasProperty(args.ref, "key")
+    ? args.ref.key
+    : undefined;
+};
+
+it.effect("a folder that can no longer be read closes instead of failing the tree", () =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(FileBrowserNoDeps, props);
+    s.loaded("dirs", at(""), root).click(HtmlLocator.role("treeitem", { name: "src" }));
+    // Saving which folders are open is not what this covers.
+    s.resolve(PersistStoredValue, Component.noop)
+      .expect(HtmlLocator.role("treeitem", { name: "src" }))
+      .toHaveAttribute("aria-expanded", "true")
+      .loadFailed(
+        "dirs",
+        at("src"),
+        new FilesRequestError({ operation: "listEntries", target: "src", cause: "gone" }),
+      )
+      .expect(HtmlLocator.role("treeitem", { name: "src" }))
+      .toHaveAttribute("aria-expanded", "false")
+      .expect(HtmlLocator.role("button", { name: /Click to retry/ }))
+      .toBeAbsent();
+  }),
+);
+
+it.effect("arrow keys focus the next row by its ref, again after a paint if it was culled", () =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(FileBrowserNoDeps, props);
+    s.loaded("dirs", at(""), root).keydown(
+      HtmlLocator.role("treeitem", { name: "src" }),
+      "ArrowDown",
+    );
+    assert.strictEqual(focusedRef(s), "FileBrowserRow[README.md]");
+    s.resolve(HtmlCommand.Focus, { found: false })
+      .expectExact(HtmlCommand.WaitForPaint)
+      .resolve(HtmlCommand.WaitForPaint, undefined);
+    assert.strictEqual(focusedRef(s), "FileBrowserRow[README.md]");
+    s.resolve(HtmlCommand.Focus, { found: true }).expectNone();
+  }),
+);
+
+it.effect("search asks only for a typed query, and the tree shows until it answers", () =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(FileBrowserNoDeps, props);
+    s.loaded("dirs", at(""), root);
+    assert.isUndefined(searchArgs(s));
+    s.type(HtmlLocator.label("Search codething-mvp files"), "  math ");
+    assert.deepStrictEqual(searchArgs(s), {
+      environmentId: memoryEnvironmentId,
+      cwd: props.cwd,
+      query: "math",
+    });
+    s.expect(HtmlLocator.role("treeitem", { name: "README.md" }))
+      .toExist()
+      .loaded("search", {
+        entries: [{ path: "src/math.ts", kind: "file", ignored: false }],
+        truncated: false,
+      })
+      .expect(HtmlLocator.role("treeitem", { name: "src/math.ts" }))
+      .toExist()
+      .expect(HtmlLocator.role("treeitem", { name: "README.md" }))
+      .toBeAbsent();
+  }),
+);

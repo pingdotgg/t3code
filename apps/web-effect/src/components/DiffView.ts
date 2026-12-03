@@ -1638,7 +1638,13 @@ export const DiffViewNoDeps = Html.component({
         case "files":
           return FileBrowser(h, {
             key: surface.id,
-            props: { cwd: props.cwd, projectName, selectedPath: model.filesReveal, editor },
+            props: {
+              environmentId: props.environmentId,
+              cwd: props.cwd,
+              projectName,
+              selectedPath: model.filesReveal,
+              editor,
+            },
             onEmit: (event) =>
               event._tag === "RequestedOpenFile"
                 ? DiffViewMessage.RequestedOpenFileFromPanel({ path: event.path, line: 0 })
@@ -1648,6 +1654,7 @@ export const DiffViewNoDeps = Html.component({
           return FilePreview(h, {
             key: surface.id,
             props: {
+              environmentId: props.environmentId,
               cwd: props.cwd,
               projectName,
               relativePath: surface.path,

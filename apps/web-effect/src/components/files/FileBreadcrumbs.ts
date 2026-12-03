@@ -1,38 +1,31 @@
-import { Command, Component, Query, UiSchema } from "effect/ui";
+import { Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
-import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
+import { EnvironmentId } from "@t3tools/contracts";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 import { ArrowLeft, ChevronRight, Folder } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
-import { cachedThenFresh } from "../panel/diffQueries.ts";
-import * as FileQueries from "./fileQueries.ts";
-import { WorkspaceEntry } from "../../services/FilesApi.ts";
+import { ListDirectory } from "../../queries/ListDirectory.ts";
+import type { WorkspaceEntry } from "../../services/FilesApi.ts";
 import { LucideIcon, Menu, Spinner } from "../../ui/index.ts";
 import { closedTooltip, OpenTooltip, type Tips, WithTooltip } from "../panel/chrome.ts";
 import { FileTypeIcon } from "../panel/panelIcons.ts";
 
 export const FileBreadcrumbsProps = Schema.Struct({
+  environmentId: EnvironmentId,
   cwd: Schema.String,
   projectName: Schema.String,
   relativePath: Schema.String,
 });
 export type FileBreadcrumbsProps = typeof FileBreadcrumbsProps.Type;
 
-const Listing = Schema.Struct({
-  entries: Schema.Array(WorkspaceEntry),
-  truncated: Schema.Boolean,
-});
-
 export const FileBreadcrumbsModel = Schema.Struct({
   /** The crumb whose folder menu is open, by folder path, and the folder it shows now. */
   menu: Schema.NullOr(Schema.Struct({ root: Schema.String, directory: Schema.String })),
-  listings: Schema.Record(Schema.String, Listing),
-  failed: Schema.Record(Schema.String, Schema.Boolean),
   tooltip: OpenTooltip,
 });
 export type FileBreadcrumbsModel = typeof FileBreadcrumbsModel.Type;
@@ -41,8 +34,6 @@ export const FileBreadcrumbsMessage = UiSchema.TaggedEnum({
   RequestedOpenFolderMenu: { root: Schema.String },
   RequestedCloseFolderMenu: {},
   PickedFolderMenuItem: { value: Schema.String },
-  SucceededListFolder: { directory: Schema.String, listing: Listing },
-  FailedListFolder: { directory: Schema.String },
   RequestedOpenTooltip: { id: Schema.String },
   RequestedCloseTooltip: { id: Schema.String },
 });
@@ -52,34 +43,6 @@ export const FileBreadcrumbsEvents = UiSchema.TaggedEnum({
   RequestedOpenFile: { path: Schema.String },
 });
 export type FileBreadcrumbsEvents = typeof FileBreadcrumbsEvents.Type;
-
-class ListFolder extends Command.Service<ListFolder>()("t3/files/ListFolder", {
-  args: { cwd: Schema.String, directory: Schema.String },
-  success: FileBreadcrumbsMessage,
-  stream: true,
-  mode: "switch",
-}) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const context = yield* Effect.context<FileQueries.FileQueries | Query.Cache>();
-      return ({ cwd, directory }) => {
-        const args = { cwd, directoryPath: directory };
-        return cachedThenFresh(
-          FileQueries.ListDirectoryQuery.peek(args),
-          FileQueries.ListDirectoryQuery.get(args),
-        ).pipe(
-          Stream.map((listing) =>
-            FileBreadcrumbsMessage.SucceededListFolder({ directory, listing }),
-          ),
-          Stream.catch(() =>
-            Stream.succeed(FileBreadcrumbsMessage.FailedListFolder({ directory })),
-          ),
-          Stream.provideContext(context),
-        );
-      };
-    }),
-  );
-}
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
@@ -106,20 +69,6 @@ const parentOf = (directory: string): string | null =>
 const labelOf = (path: string, projectName: string) =>
   path.slice(path.lastIndexOf("/") + 1) || projectName;
 
-type FileBreadcrumbsStep = Component.Update<
-  FileBreadcrumbsModel,
-  FileBreadcrumbsMessage,
-  FileBreadcrumbsEvents,
-  FileBreadcrumbsProps
->;
-
-const browse = ($: FileBreadcrumbsStep, root: string, directory: string) => {
-  const step = $.evolve({ menu: { root, directory } });
-  return $.model.listings[directory] === undefined || $.model.failed[directory] === true
-    ? step.run(ListFolder.make({ cwd: $.props.cwd, directory }))
-    : step;
-};
-
 const CRUMB = "block max-w-40 truncate rounded-sm px-0.5";
 
 /** apps/web's FileBreadcrumbs: the project, then each folder with a menu of its contents. */
@@ -130,11 +79,25 @@ export const FileBreadcrumbsNoDeps = Html.component({
   message: FileBreadcrumbsMessage,
   events: FileBreadcrumbsEvents,
   reads: { i18n: I18n },
-  restore: false,
+  queries: {
+    // The open menu's folder. Another folder's kept listing would mislead, so it shows loading.
+    folder: {
+      query: ListDirectory,
+      args: ({ model, props }) =>
+        model.menu === null
+          ? undefined
+          : {
+              environmentId: props.environmentId,
+              cwd: props.cwd,
+              directoryPath: model.menu.directory,
+            },
+      dropPrevious: true,
+    },
+  },
 }).make({
-  init: () => ({ menu: null, listings: {}, failed: {}, tooltip: null }),
+  init: () => ({ menu: null, tooltip: null }),
   update: {
-    RequestedOpenFolderMenu: ($, { root }) => browse($, root, root),
+    RequestedOpenFolderMenu: ($, { root }) => $.evolve({ menu: { root, directory: root } }),
     RequestedCloseFolderMenu: ($) => $.evolve({ menu: null }),
     PickedFolderMenuItem: ($, { value }) => {
       const menu = $.model.menu;
@@ -144,15 +107,10 @@ export const FileBreadcrumbsNoDeps = Html.component({
       if (kind === "file") {
         return $.evolve({ menu: null }).emit(FileBreadcrumbsEvents.RequestedOpenFile({ path }));
       }
-      return kind === "dir" || kind === "back" ? browse($, menu.root, path) : $;
+      return kind === "dir" || kind === "back"
+        ? $.evolve({ menu: { root: menu.root, directory: path } })
+        : $;
     },
-    SucceededListFolder: ($, { directory, listing }) =>
-      $.evolve({
-        listings: (prev) => ({ ...prev, [directory]: listing }),
-        failed: (prev) => ({ ...prev, [directory]: false }),
-      }),
-    FailedListFolder: ($, { directory }) =>
-      $.evolve({ failed: (prev) => ({ ...prev, [directory]: true }) }),
     RequestedOpenTooltip: ($, { id }) => $.evolve({ tooltip: id }),
     RequestedCloseTooltip: ($, { id }) => $.evolve({ tooltip: closedTooltip($.model.tooltip, id) }),
   },
@@ -173,7 +131,9 @@ export const FileBreadcrumbsNoDeps = Html.component({
     const folderMenu = (root: string, label: string) => {
       const open = model.menu?.root === root;
       const directory = open && model.menu !== null ? model.menu.directory : root;
-      const listing = model.listings[directory];
+      const folder = h.queries.folder;
+      const listing = open ? Option.getOrUndefined(AsyncResult.value(folder)) : undefined;
+      const failed = open && AsyncResult.isFailure(folder);
       const children = listing ? folderChildren(listing.entries, directory) : [];
       const parent = parentOf(directory);
       const canGoBack =
@@ -229,7 +189,7 @@ export const FileBreadcrumbsNoDeps = Html.component({
                     Menu.Separator(h, menu).key("back-separator"),
                   ]
                 : null,
-              listing === undefined && model.failed[directory] !== true
+              listing === undefined && !failed
                 ? h.div
                     .key("loading")
                     .class(
@@ -347,6 +307,4 @@ export const FileBreadcrumbsNoDeps = Html.component({
   },
 });
 
-export const FileBreadcrumbs = FileBreadcrumbsNoDeps.pipe(
-  Component.provide(ListFolder.layer.pipe(Layer.provide(FileQueries.layer))),
-);
+export const FileBreadcrumbs = FileBreadcrumbsNoDeps.pipe(Component.provide(ListDirectory.layer));
