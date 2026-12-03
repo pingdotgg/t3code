@@ -489,7 +489,7 @@ interface ServerTab {
   readonly networkEntries: Array<PreviewAutomationNetworkEntry>;
   readonly actionTimeline: Array<PreviewAutomationActionEvent>;
   readonly control: SessionControl;
-  agentOperating: boolean;
+  agentOperatingCount: number;
   fileChooserIntercepted: boolean;
   readonly onFileChooser: (chooser: FileChooser) => void;
 
@@ -856,7 +856,8 @@ const make = Effect.gen(function* () {
 
   const updateFileChooserInterception = (tab: ServerTab) => {
     // Only agents and streamed controllers can answer intercepted uploads; native desktop views use the OS picker.
-    const intercept = !tab.desktop || tab.agentOperating || tab.control.controller !== null;
+    const intercept =
+      !tab.desktop || tab.agentOperatingCount > 0 || tab.control.controller !== null;
     if (intercept === tab.fileChooserIntercepted) return;
     tab.fileChooserIntercepted = intercept;
     if (intercept) tab.page.on("filechooser", tab.onFileChooser);
@@ -1395,7 +1396,7 @@ const make = Effect.gen(function* () {
       networkEntries: [],
       actionTimeline: [],
       control,
-      agentOperating: false,
+      agentOperatingCount: 0,
       fileChooserIntercepted: false,
       onFileChooser: (chooser) => {
         pendingFileChooserOffer = pendingFileChooserOffer
@@ -2954,27 +2955,33 @@ const make = Effect.gen(function* () {
                 reason: "dialogPending",
               });
             if (existing) {
-              if (url) await navigate(tab, url, "load", navigationTimeout);
+              if (url) {
+                await runAgentOperation(tab, true, () =>
+                  navigate(tab, url, "load", navigationTimeout),
+                );
+              }
             } else {
               // A failed open returns no tabId; a leftover hidden tab would block later reuse.
-              await Promise.resolve(tab.initialNavigation)
-                .then(async () => {
-                  if (url && tab.dialog?.type !== "auth") {
-                    await settleOnAuth(tab, () =>
-                      tab.page.waitForLoadState("load", { timeout: navigationTimeout }),
-                    ).catch(constVoid);
-                  }
-                  assertNavigationSucceeded(tab);
-                })
-                .catch(async (cause: unknown) => {
-                  // Playwright rejects downloads too; their tab must survive to save the file.
-                  if (cause instanceof Error && cause.message.includes("Download is starting")) {
+              await runAgentOperation(tab, Boolean(url), () =>
+                Promise.resolve(tab.initialNavigation)
+                  .then(async () => {
+                    if (url && tab.dialog?.type !== "auth") {
+                      await settleOnAuth(tab, () =>
+                        tab.page.waitForLoadState("load", { timeout: navigationTimeout }),
+                      ).catch(constVoid);
+                    }
+                    assertNavigationSucceeded(tab);
+                  })
+                  .catch(async (cause: unknown) => {
+                    // Playwright rejects downloads too; their tab must survive to save the file.
+                    if (cause instanceof Error && cause.message.includes("Download is starting")) {
+                      throw cause;
+                    }
+                    await runPromise(manager.close({ threadId: tab.threadId, tabId: tab.tabId }));
+                    dropTab(tab, false);
                     throw cause;
-                  }
-                  await runPromise(manager.close({ threadId: tab.threadId, tabId: tab.tabId }));
-                  dropTab(tab, false);
-                  throw cause;
-                });
+                  }),
+              );
             }
             const reveal = open.open ?? open.show;
             let shown: Promise<void> | undefined;
@@ -3072,7 +3079,9 @@ const make = Effect.gen(function* () {
           reason: "dialogPending",
         });
       const { accept, promptText, authChallengeId } = response;
-      await resolveDialog(tab, { accept, promptText, authChallengeId });
+      await runAgentOperation(tab, true, () =>
+        resolveDialog(tab, { accept, promptText, authChallengeId }),
+      );
       return statusWithTitle(tab, request.agentSessionId);
     }
     const agentSessionId = request.agentSessionId!;
@@ -3101,18 +3110,48 @@ const make = Effect.gen(function* () {
             reason: "dialogPending",
           });
         const generation = tab.control.generation;
-        tab.agentOperating = !READ_OPERATIONS.has(request.operation);
-        updateFileChooserInterception(tab);
         try {
-          return await executeTabOperation(tab, request, deadlineMs);
+          return await runAgentOperation(tab, !READ_OPERATIONS.has(request.operation), () =>
+            executeTabOperation(tab, request, deadlineMs),
+          );
         } finally {
-          tab.agentOperating = false;
-          updateFileChooserInterception(tab);
           if (generation !== tab.control.generation) ServerBrowserPage.invalidateRefs(tab.page);
         }
       },
       deadlineMs,
     );
+  };
+
+  const runAgentOperation = async <A>(
+    tab: ServerTab,
+    operating: boolean,
+    run: () => Promise<A>,
+  ): Promise<A> => {
+    if (!operating) return run();
+    const operationId = NodeCrypto.randomUUID();
+    const notifiedDesktop = tab.desktop !== null;
+    tab.agentOperatingCount += 1;
+    updateFileChooserInterception(tab);
+    try {
+      if (notifiedDesktop) {
+        await runPromise(
+          desktopChannel.operating({ threadId: tab.threadId, tabId: tab.tabId }, operationId, true),
+        );
+      }
+      return await run();
+    } finally {
+      tab.agentOperatingCount -= 1;
+      updateFileChooserInterception(tab);
+      if (notifiedDesktop) {
+        await runPromise(
+          desktopChannel.operating(
+            { threadId: tab.threadId, tabId: tab.tabId },
+            operationId,
+            false,
+          ),
+        ).catch(constVoid);
+      }
+    }
   };
 
   const executeTabOperation = async (

@@ -437,6 +437,11 @@ const shownDesktopTabs = new (class extends Set<string> {
 })();
 const releasedDesktopTabs: Array<string> = [];
 const desktopViewerSizes: Array<string | null> = [];
+const desktopOperating: Array<{
+  readonly tabId: string;
+  readonly operationId: string;
+  readonly active: boolean;
+}> = [];
 const desktopViewerSizeOffers = new NodeEvents.EventEmitter();
 const desktopLoadFailures = new Map<string, PreviewAutomationLoadError>();
 const desktopTurns = new NodeEvents.EventEmitter();
@@ -550,6 +555,10 @@ const dependencies = Layer.mergeAll(
         desktopViewerSizeOffers.emit("offer");
       }),
     turn: (threadId, active) => Effect.sync(() => desktopTurns.emit("turn", threadId, active)),
+    operating: (key, operationId, active) =>
+      Effect.sync(() => {
+        desktopOperating.push({ tabId: key.tabId, operationId, active });
+      }),
   }),
   PreviewAgentActivity.layer,
 ).pipe(
@@ -635,6 +644,7 @@ beforeEach(() => {
   desktopReleased = Promise.withResolvers<void>();
   releasedDesktopTabs.length = 0;
   desktopViewerSizes.length = 0;
+  desktopOperating.length = 0;
   desktopConnections.length = 0;
 });
 
@@ -5070,6 +5080,136 @@ it.effect("reports a desktop tab's load failure from before the server connected
       });
       expect(yield* status()).not.toHaveProperty("loadError");
       expect(yield* snapshot()).not.toHaveProperty("loadError");
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("signals desktop operating state for mutating agent operations but not reads", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const browser = yield* ServerBrowser.ServerBrowser;
+      const broker = yield* Broker.PreviewAutomationBroker;
+      const manager = yield* Manager.PreviewManager;
+      yield* Effect.yieldNow;
+      desktopRendersNext = true;
+      const opened = yield* manager.open({ threadId: scope.thread.threadId, runtime: "server" });
+      yield* browser.attachViewer(viewerInput(opened.tabId, false));
+      const tabId = PreviewTabId.make(opened.tabId);
+      desktopOperating.length = 0;
+
+      // Read-only operations must not emit operating signals.
+      yield* broker.invoke({ scope, operation: "status", input: {}, tabId });
+      yield* broker.invoke({ scope, operation: "snapshot", input: {}, tabId });
+      yield* broker.invoke({
+        scope,
+        operation: "waitFor",
+        input: { urlIncludes: "about:blank" },
+        tabId,
+      });
+      expect(desktopOperating).toEqual([]);
+
+      // Mutating operations report operating=true before execution and operating=false with the same operationId on settle.
+      const session = desktopConnections[0]!.context.sessions[0]!;
+      const defaultSend = session.send.getMockImplementation()!;
+      let seenWhileRunning: typeof desktopOperating = [];
+      session.send.mockImplementationOnce(async (method, params) => {
+        seenWhileRunning = [...desktopOperating];
+        return defaultSend(method, params);
+      });
+      yield* broker.invoke({
+        scope,
+        operation: "evaluate",
+        input: { expression: "1 + 1" },
+        tabId,
+      });
+      expect(seenWhileRunning).toHaveLength(1);
+      expect(seenWhileRunning[0]).toMatchObject({ tabId: opened.tabId, active: true });
+      const evalOperationId = seenWhileRunning[0]!.operationId;
+      expect(desktopOperating).toEqual([
+        { tabId: opened.tabId, operationId: evalOperationId, active: true },
+        { tabId: opened.tabId, operationId: evalOperationId, active: false },
+      ]);
+
+      // Failed mutating operations still release operating=false with the matching operationId.
+      desktopOperating.length = 0;
+      session.send.mockImplementationOnce(async () => {
+        throw new Error("boom");
+      });
+      yield* broker
+        .invoke<void>({
+          scope,
+          operation: "evaluate",
+          input: { expression: "throw new Error('boom')" },
+          tabId,
+        })
+        .pipe(Effect.flip);
+      expect(desktopOperating).toHaveLength(2);
+      expect(desktopOperating[0]).toMatchObject({ tabId: opened.tabId, active: true });
+      expect(desktopOperating[1]).toEqual({
+        tabId: opened.tabId,
+        operationId: desktopOperating[0]!.operationId,
+        active: false,
+      });
+
+      // Resolving a browser dialog emits its own operating pair with a distinct operationId.
+      desktopOperating.length = 0;
+      const page = desktopConnections[0]!.context.page;
+      page.emit("dialog", {
+        type: () => "confirm",
+        message: () => "Download report?",
+        defaultValue: () => "",
+        accept: vi.fn(async () => {}),
+        dismiss: vi.fn(async () => {}),
+      });
+      yield* broker.invoke({ scope, operation: "dialog", input: { accept: true }, tabId });
+      expect(desktopOperating).toHaveLength(2);
+      expect(desktopOperating[0]).toMatchObject({ tabId: opened.tabId, active: true });
+      expect(desktopOperating[1]).toEqual({
+        tabId: opened.tabId,
+        operationId: desktopOperating[0]!.operationId,
+        active: false,
+      });
+      expect(desktopOperating[0]!.operationId).not.toBe(evalOperationId);
+
+      // Reused-tab open with a URL emits operating; new-tab open with a URL emits operating; without a URL emits nothing.
+      desktopOperating.length = 0;
+      yield* broker.invoke({
+        scope,
+        operation: "open",
+        input: { url: "http://127.0.0.1:4173/reused", show: false },
+        tabId,
+      });
+      expect(desktopOperating).toHaveLength(2);
+      expect(desktopOperating[0]).toMatchObject({ tabId: opened.tabId, active: true });
+      expect(desktopOperating[1]).toEqual({
+        tabId: opened.tabId,
+        operationId: desktopOperating[0]!.operationId,
+        active: false,
+      });
+
+      desktopOperating.length = 0;
+      desktopRendersNext = true;
+      const openedWithUrl = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { url: "http://127.0.0.1:4173/fresh", reuseExistingTab: false, show: false },
+      });
+      expect(desktopOperating).toHaveLength(2);
+      expect(desktopOperating[0]).toMatchObject({ tabId: openedWithUrl.tabId, active: true });
+      expect(desktopOperating[1]).toEqual({
+        tabId: openedWithUrl.tabId,
+        operationId: desktopOperating[0]!.operationId,
+        active: false,
+      });
+
+      desktopOperating.length = 0;
+      desktopRendersNext = true;
+      yield* broker.invoke({
+        scope,
+        operation: "open",
+        input: { reuseExistingTab: false, show: false },
+      });
+      expect(desktopOperating).toEqual([]);
     }),
   ).pipe(Effect.provide(layer)),
 );

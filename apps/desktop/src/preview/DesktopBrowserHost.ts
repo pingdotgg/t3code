@@ -133,6 +133,8 @@ interface AttachedTab {
   pendingDownloadGuid: string | null;
   readonly downloadCompletions: Map<string, (() => void) | null>;
   agentInputAt: number;
+  /** IDs of mutating agent browser operations currently running on this tab. */
+  readonly activeOperations: Set<string>;
   /** When the agent last drove the page with no person's input through a viewer since. */
   agentLedAt: number;
   focusEmulated: boolean;
@@ -492,6 +494,7 @@ export const make = Effect.gen(function* () {
     tab.downloadCompletions.clear();
     tab.screencasts.clear();
     tab.agentUsed = false;
+    tab.activeOperations.clear();
     setViewerSize(tab, null);
     dropFocusHolds(tab);
   };
@@ -764,6 +767,7 @@ export const make = Effect.gen(function* () {
       pendingDownloadGuid: null,
       downloadCompletions: new Map(),
       agentInputAt: Number.NEGATIVE_INFINITY,
+      activeOperations: new Set(),
       agentLedAt: Number.NEGATIVE_INFINITY,
       focusEmulated: false,
       focusChange: null,
@@ -904,13 +908,26 @@ export const make = Effect.gen(function* () {
         setViewerSize(tab, command.value.size);
         return;
       }
+      if (command.value.type === "operating") {
+        if (command.value.active) {
+          tab.activeOperations.add(command.value.operationId);
+          tab.agentInputAt = performance.now();
+        } else if (tab.activeOperations.delete(command.value.operationId)) {
+          tab.agentInputAt = performance.now();
+        }
+        return;
+      }
       if (AGENT_INPUT_COMMAND.test(command.value.message)) tab.agentInputAt = performance.now();
       relayFor(tab).receive(command.value.message);
     });
 
   const humanStartedDownload = (source: Electron.WebContents) => {
     const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
-    return tab !== undefined && performance.now() - tab.agentInputAt > AGENT_INPUT_WINDOW_MS;
+    return (
+      tab !== undefined &&
+      tab.activeOperations.size === 0 &&
+      performance.now() - tab.agentInputAt > AGENT_INPUT_WINDOW_MS
+    );
   };
 
   const agentLedPage = (source: Electron.WebContents) => {
@@ -953,10 +970,13 @@ export const make = Effect.gen(function* () {
       }),
     ).pipe(
       Stream.map((event) => lineEncoder.encode(`${encodeEvent(event)}\n`)),
-      // The backend that asked for these sizes has gone.
+      // The backend that asked for these sizes and operations has gone.
       Stream.ensuring(
         Effect.sync(() => {
-          for (const tab of tabs.values()) setViewerSize(tab, null);
+          for (const tab of tabs.values()) {
+            tab.activeOperations.clear();
+            setViewerSize(tab, null);
+          }
         }),
       ),
     ),

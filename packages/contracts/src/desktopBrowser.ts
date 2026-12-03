@@ -50,5 +50,12 @@ export const DesktopBrowserCommand = Schema.Union([
     threadId: TrimmedNonEmptyString,
     active: Schema.Boolean,
   }),
+  /** Whether a mutating agent browser operation is running on this tab. */
+  Schema.Struct({
+    type: Schema.Literal("operating"),
+    ...TabKey,
+    operationId: TrimmedNonEmptyString,
+    active: Schema.Boolean,
+  }),
 ]);
 export type DesktopBrowserCommand = typeof DesktopBrowserCommand.Type;
