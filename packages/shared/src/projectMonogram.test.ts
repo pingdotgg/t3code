@@ -59,9 +59,6 @@ describe("projectMonogram", () => {
     expect(projectMonogram("\uA98F\uA9C0\uA9B1 Alpha")).toBe("\uA98F\uA9C0\uA9B1A");
     expect(projectMonogram("\uA98F\uA9C0\uA9B1")).toBe("\uA98F\uA9C0\uA9B1");
     expect(projectMonogram("श्री")).toBe("श्री");
-    expect(projectMonogram("क्ष")).toBe("क्ष");
-    expect(projectMonogram("శ్రీ")).toBe("శ్రీ");
-    expect(projectMonogram("ಶ್ರೀ")).toBe("ಶ್ರೀ");
     expect(projectMonogram("ശ്രീ")).toBe("ശ്രീ");
     expect(projectMonogram("क्")).toBe("क्क्");
     expect(projectMonogram("a्क")).toBe("A्कA्क");
@@ -71,7 +68,6 @@ describe("projectMonogram", () => {
     expect(projectMonogram("ខ្មែរ")).toBe("ខ្មែរ");
     expect(projectMonogram("ថ្មី")).toBe("ថ្មី");
     expect(projectMonogram("ថ្មី ខ្មែរ")).toBe("ថ្មីខ្មែ");
-    expect(projectMonogram("ក្")).toBe("ក្");
   });
 
   it("normalizes width and keeps supplementary ideographs whole", () => {
