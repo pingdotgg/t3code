@@ -38,6 +38,7 @@ export const makeSlots = (initial: number) => {
     handOut();
   };
   return {
+    hasRoom: Effect.sync(() => waiting.size === 0 && used < size),
     resize: (next: number) =>
       Effect.sync(() => {
         size = next;
@@ -85,6 +86,27 @@ export const makeSlots = (initial: number) => {
 
 export type Slots = ReturnType<typeof makeSlots>;
 
+const recountIfShared = <CE>(
+  slots: Slots,
+  sizeFor: (others: number) => number,
+  countOthers: Effect.Effect<number | null, CE>,
+) =>
+  countOthers.pipe(
+    Effect.flatMap((others) =>
+      others === null ? Effect.succeed(false) : slots.resize(sizeFor(others)).pipe(Effect.as(true)),
+    ),
+    Effect.orElseSucceed(() => true),
+  );
+
+export const hasRoomNow = <CE>(
+  slots: Slots,
+  sizeFor: (others: number) => number,
+  countOthers: Effect.Effect<number | null, CE>,
+) =>
+  recountIfShared(slots, sizeFor, countOthers).pipe(
+    Effect.flatMap((shared) => (shared ? slots.hasRoom : Effect.succeed(true))),
+  );
+
 /**
  * Runs `effect` in its turn for one of `slots`, sized to what the E2B account has left once every
  * sandbox that is not this host's copy is counted (`sizeFor`), and counted again while it waits.
@@ -99,12 +121,7 @@ export const withSharedRoom = <A, E, R, CE, ET = never>(
   limit?: { readonly after: Duration.Input; readonly fail: ET },
 ) => {
   // The count logs its own failure, once per listing rather than once per waiter.
-  const recount = countOthers.pipe(
-    Effect.flatMap((others) =>
-      others === null ? Effect.succeed(false) : slots.resize(sizeFor(others)).pipe(Effect.as(true)),
-    ),
-    Effect.orElseSucceed(() => true),
-  );
+  const recount = recountIfShared(slots, sizeFor, countOthers);
   const recounting = Effect.forever(Effect.sleep(E2B_RECOUNT).pipe(Effect.andThen(recount)));
   const waiting: Effect.Effect<never, ET> =
     limit === undefined

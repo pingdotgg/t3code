@@ -36,8 +36,9 @@ export const ForkExecRequest = Schema.Struct({
   /** Host paths the copy brings back to the same place once the command exits. */
   outputs: Schema.optional(HostPaths),
   /**
-   * A worktree-forks platform this host configures, else its default. A copy of a cloud machine
-   * runs on the machine's own provider whatever this says.
+   * A worktree-forks platform this host configures, else its default, or another with room and a
+   * base when the default has none. A copy of a cloud machine runs on the machine's own provider
+   * whatever this says.
    */
   platform: Schema.optional(Schema.Literals(["modal", "e2b"])),
 });
