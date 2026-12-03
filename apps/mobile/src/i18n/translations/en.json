@@ -7363,6 +7363,21 @@
   "88bfd515a4849e8f": "The thread could not be deleted.",
   "aee4f63ebd0a7bc5": "The thread could not be settled.",
   "57e709214d46e57b": "The thread could not be un-settled.",
+  "1b63f7396c987870": "Thread no longer exists",
+  "0d4a1a2384cea90f": [
+    "“",
+    ["title"],
+    "” is no longer on its server. It was probably deleted on another device, and this list is showing an old copy."
+  ],
+  "a51e035ce74eef1f": "Keep",
+  "fa646f3760e72497": "Remove from list",
+  "a6a352ab02e83543": "Thread is archived",
+  "1972a37ba160b1b4": [
+    "“",
+    ["title"],
+    "” is archived, so it is already out of your active list. Unarchive it first, then try again."
+  ],
+  "23b9335e655cc1be": "Unarchive",
   "a2412ead2d9184c9": "Could not archive thread",
   "042e6c3043feea7e": "Could not unarchive thread",
   "909243eceb30cb0f": "Could not settle thread",

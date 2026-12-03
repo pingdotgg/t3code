@@ -7562,6 +7562,21 @@
   "88bfd515a4849e8f": "Le fil n’a pas pu être supprimé.",
   "aee4f63ebd0a7bc5": "Le fil n’a pas pu être clos.",
   "57e709214d46e57b": "Le fil n’a pas pu être rouvert.",
+  "1b63f7396c987870": "Le fil n’existe plus",
+  "0d4a1a2384cea90f": [
+    "« ",
+    ["title"],
+    " » n’est plus sur son serveur. Il a probablement été supprimé sur un autre appareil et cette liste affiche une ancienne copie."
+  ],
+  "a51e035ce74eef1f": "Conserver",
+  "fa646f3760e72497": "Retirer de la liste",
+  "a6a352ab02e83543": "Le fil est archivé",
+  "1972a37ba160b1b4": [
+    "« ",
+    ["title"],
+    " » est archivé et ne figure donc plus dans votre liste active. Désarchivez-le d’abord, puis réessayez."
+  ],
+  "23b9335e655cc1be": "Désarchiver",
   "a2412ead2d9184c9": "Impossible d’archiver le fil",
   "042e6c3043feea7e": "Impossible de désarchiver le fil",
   "909243eceb30cb0f": "Impossible de clore le fil",

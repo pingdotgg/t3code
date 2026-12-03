@@ -8422,6 +8422,21 @@
   "88bfd515a4849e8f": "Nie udało się usunąć wątku.",
   "aee4f63ebd0a7bc5": "Nie udało się dokończyć wątku.",
   "57e709214d46e57b": "Nie udało się cofnąć dokończenia wątku.",
+  "1b63f7396c987870": "Wątek już nie istnieje",
+  "0d4a1a2384cea90f": [
+    "Wątku „",
+    ["title"],
+    "” nie ma już na serwerze. Prawdopodobnie został usunięty na innym urządzeniu, a ta lista pokazuje nieaktualną kopię."
+  ],
+  "a51e035ce74eef1f": "Zachowaj",
+  "fa646f3760e72497": "Usuń z listy",
+  "a6a352ab02e83543": "Wątek jest zarchiwizowany",
+  "1972a37ba160b1b4": [
+    "Wątek „",
+    ["title"],
+    "” jest zarchiwizowany, więc nie ma go już na liście aktywnych wątków. Najpierw przywróć go z archiwum, a następnie spróbuj ponownie."
+  ],
+  "23b9335e655cc1be": "Przywróć z archiwum",
   "a2412ead2d9184c9": "Nie udało się zarchiwizować wątku",
   "042e6c3043feea7e": "Nie udało się odarchiwizować wątku",
   "909243eceb30cb0f": "Nie udało się dokończyć wątku",

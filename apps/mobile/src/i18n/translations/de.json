@@ -7585,6 +7585,21 @@
   "88bfd515a4849e8f": "Der Thread konnte nicht gelöscht werden.",
   "aee4f63ebd0a7bc5": "Der Thread konnte nicht erledigt werden.",
   "57e709214d46e57b": "Der Erledigt-Status des Threads konnte nicht aufgehoben werden.",
+  "1b63f7396c987870": "Der Thread existiert nicht mehr",
+  "0d4a1a2384cea90f": [
+    "„",
+    ["title"],
+    "“ ist nicht mehr auf dem Server vorhanden. Der Thread wurde wahrscheinlich auf einem anderen Gerät gelöscht, und diese Liste zeigt eine alte Kopie an."
+  ],
+  "a51e035ce74eef1f": "Behalten",
+  "fa646f3760e72497": "Aus Liste entfernen",
+  "a6a352ab02e83543": "Der Thread ist archiviert",
+  "1972a37ba160b1b4": [
+    "„",
+    ["title"],
+    "“ ist archiviert und daher bereits aus deiner aktiven Liste entfernt. Hebe zuerst die Archivierung auf und versuche es dann erneut."
+  ],
+  "23b9335e655cc1be": "Wiederherstellen",
   "a2412ead2d9184c9": "Thread konnte nicht archiviert werden",
   "042e6c3043feea7e": "Thread konnte nicht wiederhergestellt werden",
   "909243eceb30cb0f": "Thread konnte nicht erledigt werden",

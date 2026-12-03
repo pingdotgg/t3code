@@ -7511,6 +7511,21 @@
   "88bfd515a4849e8f": "Não foi possível excluir a thread.",
   "aee4f63ebd0a7bc5": "Não foi possível concluir a thread.",
   "57e709214d46e57b": "Não foi possível reabrir a thread.",
+  "1b63f7396c987870": "A thread não existe mais",
+  "0d4a1a2384cea90f": [
+    "“",
+    ["title"],
+    "” não está mais no servidor. Ela provavelmente foi excluída em outro dispositivo, e esta lista está mostrando uma cópia antiga."
+  ],
+  "a51e035ce74eef1f": "Manter",
+  "fa646f3760e72497": "Remover da lista",
+  "a6a352ab02e83543": "A thread está arquivada",
+  "1972a37ba160b1b4": [
+    "“",
+    ["title"],
+    "” está arquivada, então já está fora da sua lista ativa. Desarquive-a primeiro e tente novamente."
+  ],
+  "23b9335e655cc1be": "Desarquivar",
   "a2412ead2d9184c9": "Não foi possível arquivar a thread",
   "042e6c3043feea7e": "Não foi possível desarquivar a thread",
   "909243eceb30cb0f": "Não foi possível concluir a thread",
