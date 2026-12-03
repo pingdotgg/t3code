@@ -7,7 +7,7 @@ import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 
 import { T3_HOME } from "../e2e.config.ts";
-import { rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 const recording = [
   { type: "expect_outbound", frame: { kind: "request", method: "session/prompt" } },
@@ -56,6 +56,7 @@ test(
       "replay/dev-replay-agent.ts": replayAgent,
       "replay/dev-replay/showcase_transcript.ndjson": recording,
     });
+    const instanceId = ProviderInstanceId.make("scenario-choice-agent");
     await runPromise(
       Effect.gen(function* () {
         const client = yield* rpcClient(T3_HOME, app.baseUrl ?? "");
@@ -63,10 +64,10 @@ test(
           patch: {},
           providerInstanceMutation: {
             operation: "upsert",
-            instanceId: ProviderInstanceId.make("devReplay"),
+            instanceId,
             instance: {
               driver: ProviderDriverKind.make("acpRegistry"),
-              displayName: "Replay (dev)",
+              displayName: "Choice fixture",
               enabled: true,
               config: {
                 source: "local",
@@ -78,13 +79,28 @@ test(
         });
       }).pipe(Effect.scoped),
     );
-    const thread = await t3.thread({
-      project,
-      title: "Choose test targets",
-      messages: ["Ask me where to run the tests."],
-      model: "default",
-    });
-    await t3.open(thread);
+    const { cli } = makeState(T3_HOME);
+    const started = await runPromise(
+      cli(
+        [
+          "thread",
+          "start",
+          project,
+          "Ask me where to run the tests.",
+          "--title",
+          "Choose test targets",
+          "--provider",
+          instanceId,
+          "--model",
+          "default",
+          "--wait",
+          "--json",
+        ],
+        [2],
+      ),
+    );
+    const { threadId } = JSON.parse(started.stdout) as { threadId: string };
+    await t3.open({ threadId });
 
     const web = screen.getByRole("button", { name: /^Web\b/ });
     const submit = screen.getByRole("button", { name: "Submit", exact: true });
