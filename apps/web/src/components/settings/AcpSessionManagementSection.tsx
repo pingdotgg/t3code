@@ -41,6 +41,8 @@ interface AcpSessionProject {
 
 const isAcpRegistryOperationError = Schema.is(AcpRegistryOperationError);
 
+type SessionOwnership = Pick<AcpRegistrySession, "importedThreadId" | "nativeHistoryPending">;
+
 function needsImport(session: AcpRegistrySession) {
   return session.importedThreadId === null || session.nativeHistoryPending === true;
 }
@@ -125,11 +127,13 @@ function InstanceSessionManagement(
   const { projectId } = props;
   const projectGeneration = useRef(0);
   const deletionsDuringList = useRef<Set<string> | null>(null);
+  const ownershipDuringList = useRef<Map<string, SessionOwnership> | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Late continuations must not act on a replaced project scope.
   useLayoutEffect(() => {
     return () => {
       projectGeneration.current += 1;
       deletionsDuringList.current = null;
+      ownershipDuringList.current = null;
     };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Retiring a project invalidates its pending operations even when the instance stays mounted.
   }, [projectId]);
@@ -199,6 +203,8 @@ function InstanceSessionManagement(
     if (projectId === null || loading) return;
     const deletedSessionIds = new Set<string>();
     deletionsDuringList.current = deletedSessionIds;
+    const ownershipUpdates = new Map<string, SessionOwnership>();
+    ownershipDuringList.current = ownershipUpdates;
     setLoading(true);
     const result = await listSessions({
       environmentId: props.environmentId,
@@ -210,12 +216,16 @@ function InstanceSessionManagement(
     });
     if (generation !== projectGeneration.current) return;
     deletionsDuringList.current = null;
+    ownershipDuringList.current = null;
     setLoading(false);
     if (result._tag === "Success") {
-      // A pending list can return a snapshot taken before a deletion completed.
-      const listedSessions = result.value.sessions.filter(
-        (session) => !deletedSessionIds.has(session.sessionId),
-      );
+      // A pending list can return a snapshot taken before a deletion or import completed.
+      const listedSessions = result.value.sessions
+        .filter((session) => !deletedSessionIds.has(session.sessionId))
+        .map((session) => {
+          const ownership = ownershipUpdates.get(session.sessionId);
+          return ownership === undefined ? session : { ...session, ...ownership };
+        });
       setSessions((current) =>
         cursor === undefined ? listedSessions : [...current, ...listedSessions],
       );
@@ -223,6 +233,15 @@ function InstanceSessionManagement(
       return;
     }
     reportFailure(gt`Could not list ACP sessions`, result);
+  };
+
+  const recordOwnership = (sessionId: string, ownership: SessionOwnership) => {
+    ownershipDuringList.current?.set(sessionId, ownership);
+    setSessions((current) =>
+      current.map((candidate) =>
+        candidate.sessionId === sessionId ? { ...candidate, ...ownership } : candidate,
+      ),
+    );
   };
 
   const importNativeSession = async (session: AcpRegistrySession) => {
@@ -247,13 +266,10 @@ function InstanceSessionManagement(
     if (generation !== projectGeneration.current) return;
     setImportingSessionId(null);
     if (result._tag === "Success") {
-      setSessions((current) =>
-        current.map((candidate) =>
-          candidate.sessionId === session.sessionId
-            ? { ...candidate, importedThreadId: result.value.threadId, nativeHistoryPending: false }
-            : candidate,
-        ),
-      );
+      recordOwnership(session.sessionId, {
+        importedThreadId: result.value.threadId,
+        nativeHistoryPending: false,
+      });
       toastManager.add({
         type: "success",
         title: result.value.imported ? gt`ACP session imported` : gt`ACP session already imported`,
@@ -264,13 +280,7 @@ function InstanceSessionManagement(
     const threadId = isAcpRegistryOperationError(error) ? error.threadId : undefined;
     if (threadId !== undefined) {
       // The thread now owns the native session; only its history copy needs a retry.
-      setSessions((current) =>
-        current.map((candidate) =>
-          candidate.sessionId === session.sessionId
-            ? { ...candidate, importedThreadId: threadId, nativeHistoryPending: true }
-            : candidate,
-        ),
-      );
+      recordOwnership(session.sessionId, { importedThreadId: threadId, nativeHistoryPending: true });
     }
     reportFailure(gt`Could not import ACP session`, result);
   };
