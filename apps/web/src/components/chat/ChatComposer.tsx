@@ -1399,6 +1399,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     projectSelectionRequired ||
     environmentUnavailable !== null ||
     !hasMessageToSend;
+  // Resume lives in the timeline, so the collapsed composer never offers it.
   const collapsedComposerPrimaryActionLabel = composerSendHeld
     ? gt`Sending when ready`
     : props.resumeCompactionTokens !== null && !props.keepFullHistory
@@ -4318,6 +4319,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     compact={isComposerPrimaryActionsCompact}
                     canOperateThread={canOperateThread}
                     pendingAction={pendingPrimaryAction}
+                    // Stop and Resume live in the timeline, so no canInterrupt, runId or canResume here.
                     isRunning={(phase === "running" || phase === "connecting") && !draftRunsLocally}
                     followUpBehavior={followUpBehavior}
                     canSteer={canSteer}
