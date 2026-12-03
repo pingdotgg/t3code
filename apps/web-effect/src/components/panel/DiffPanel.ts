@@ -1,5 +1,5 @@
 import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
-import { Html, HtmlCommand } from "effect/ui/html";
+import { Html } from "effect/ui/html";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
@@ -1660,9 +1660,7 @@ export const DiffPanelNoDeps = Html.component({
           );
     },
     PressedCommentGutter: ($, { fileId, comment }) =>
-      $.evolve({ commentDraft: { fileId, comment, text: "" } }).run(
-        HtmlCommand.focus(DiffCommentField, () => Component.noop, { preventScroll: true }),
-      ),
+      $.evolve({ commentDraft: { fileId, comment, text: "" } }),
     UpdatedComment: ($, { text }) =>
       $.evolve({
         commentDraft: (draft) => (draft === null ? null : { ...draft, text }),
@@ -3166,7 +3164,19 @@ export const DiffPanelNoDeps = Html.component({
 const reviewKeyOf = (props: DiffPanelProps) =>
   props.threadId.length > 0 ? threadReviewCommentsKey(props.environmentId, props.threadId) : "";
 
-const DiffCommentField = Html.ref("DiffCommentField", "textarea");
+// apps/web focuses a new draft's field. Pierre's gutter button takes focus as the press that
+// opened the draft ends, so the field focuses itself on the next frame, after that press.
+const FocusCommentField = Mount.make("DiffCommentFocus", { args: {} }, (node: HTMLElement) =>
+  Effect.gen(function* () {
+    const view = node.ownerDocument.defaultView;
+    if (view === null) return Component.noop;
+    yield* Effect.acquireRelease(
+      Effect.sync(() => view.requestAnimationFrame(() => node.focus({ preventScroll: true }))),
+      (frame) => Effect.sync(() => view.cancelAnimationFrame(frame)),
+    );
+    return Component.noop;
+  }),
+);
 
 type CommentEntry =
   | { readonly kind: "comment"; readonly comment: ReviewCommentContext }
@@ -3268,7 +3278,7 @@ const commentDraftView = (
     )
     .children(
       Textarea(h, { size: "sm" })
-        .ref(DiffCommentField)
+        .onMount(FocusCommentField({}))
         .attr(
           "aria-label",
           m(msg`Comment on lines ${{ rangeLabel: reviewCommentRangeText(comment.rangeLabel, m) }}`),
