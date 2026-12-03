@@ -427,6 +427,22 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     expect(
       scoreThreadSearch(query, { title: "Cafe\u093f install", activityAt: null }, 0),
     ).toBeNull();
+    const lastWord = foldSearchQuery('"open cafe"');
+    expect(
+      scoreThreadSearch(lastWord, { title: "Open Cafe\u0301teria", activityAt: null }, 0),
+    ).toBeNull();
+    expect(
+      scoreThreadSearch(lastWord, { title: "Open Cafe\u0301 today", activityAt: null }, 0),
+    ).toMatchObject({ ranges: [{ start: 0, end: 10 }] });
+    expect(
+      scoreThreadSearch(lastWord, { title: "Open Cafe\u1ab0teria", activityAt: null }, 0),
+    ).toBeNull();
+    expect(
+      scoreThreadSearch(lastWord, { title: "Open CaféTools", activityAt: null }, 0),
+    ).toMatchObject({ ranges: [{ start: 0, end: 9 }] });
+    expect(
+      scoreThreadSearch(lastWord, { title: "Open Cafe\u0301Tools", activityAt: null }, 0),
+    ).toMatchObject({ ranges: [{ start: 0, end: 10 }] });
     expect(
       scoreThreadSearch(
         foldSearchQuery('"кафе install"'),
@@ -857,7 +873,7 @@ describe("findSearchTokenRanges", () => {
       { start: 7, end: 14 },
     ]);
     expect(findSearchTokenRanges("i i\u0307 i i", '"İ i"')).toEqual([
-      { start: 0, end: 3 },
+      { start: 0, end: 4 },
       { start: 5, end: 8 },
     ]);
     // Token order does not matter.
@@ -1014,6 +1030,38 @@ describe("scoreMessageMatch", () => {
     ] as const) {
       expect(scoreMessageMatch(text, query), `${query} in ${text}`).toEqual(expected);
     }
+  });
+
+  it("reads words as together across a decomposed accent before whitespace", () => {
+    for (const query of ['"cafe install"', '"café install"']) {
+      expect(scoreMessageMatch("Cafe\u0301 install", query), query).toEqual({
+        quality: 1.25,
+        offset: 0,
+      });
+      expect(findSearchTokenRanges("Cafe\u0301 install", query), query).toEqual([
+        { start: 0, end: 13 },
+      ]);
+    }
+    expect(scoreMessageMatch("Cafe\u0301 install", "cafe install")).toEqual({
+      quality: 1.25,
+      offset: 0,
+    });
+    expect(scoreMessageMatch("Cafe\u0301install", '"cafe install"')).toBeNull();
+    expect(scoreMessageMatch("Cafe\u093f install", '"cafe install"')).toBeNull();
+    // The last word ends past its accents: "résumés" is not "résumé".
+    expect(scoreMessageMatch("Cafe\u0301 resume\u0301s", '"cafe resume"')).toBeNull();
+    expect(findSearchTokenRanges("Cafe\u0301 resume\u0301", '"cafe resume"')).toEqual([
+      { start: 0, end: 13 },
+    ]);
+    // A word after a mark continues the word before it, so no phrase starts there.
+    expect(scoreMessageMatch("x\u0301cafe install, then cafe is open", "cafe install")).toEqual({
+      quality: 1.1,
+      offset: 7,
+    });
+    // A word of only a mark matches no phrase across a run of marks.
+    expect(
+      scoreMessageMatch(`${"\u0301".repeat(64)} unrelated install`, '"\u0301 install"'),
+    ).toBeNull();
   });
 
   it("keeps Indic and Thai vowel signs intact when grading matches", () => {
