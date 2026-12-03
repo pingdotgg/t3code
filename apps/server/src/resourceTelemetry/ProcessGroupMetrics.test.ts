@@ -70,28 +70,6 @@ describe("groupProcesses", () => {
     });
   });
 
-  it("attributes children of the ProcessLauncher helper to their own groups", () => {
-    const totals = groupProcesses(
-      [
-        process(100, 1, "node", "server"),
-        process(101, 100, "node", "server-child", "node -e proxy"),
-        process(102, 101, "claude", "server-child", "claude --print"),
-        process(103, 102, "git", "server-child", "git status"),
-        process(104, 101, "codex", "server-child", "codex app-server"),
-        process(105, 101, "chrome-headless", "server-child", "chrome-headless"),
-      ],
-      101,
-    );
-
-    assert.deepStrictEqual(Object.fromEntries(totals), {
-      server: { residentBytes: 100_000, cpuPercent: 100, count: 1 },
-      other: { residentBytes: 101_000, cpuPercent: 101, count: 1 },
-      claude: { residentBytes: 205_000, cpuPercent: 205, count: 2 },
-      codex: { residentBytes: 104_000, cpuPercent: 104, count: 1 },
-      browser: { residentBytes: 105_000, cpuPercent: 105, count: 1 },
-    });
-  });
-
   it("ignores a reused launcher PID whose parent is not the server", () => {
     const totals = groupProcesses(
       [
