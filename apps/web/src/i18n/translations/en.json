@@ -21958,5 +21958,7 @@
         "v": "v"
       }
     }
-  ]
+  ],
+  "643b9d39c27099a9": [["downloaded"], " MB downloaded"],
+  "0891bff5d3933631": [["downloaded"], " MB of ", ["total"], " MB downloaded"]
 }
