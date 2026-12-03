@@ -105,6 +105,9 @@ const REVIEW_UNTRACKED_MAX_BYTES = 256 * 1024 * 1024;
 const UNTRACKED_TOTALS_RETRY_MIN_MS = 60_000;
 const UNTRACKED_TOTALS_RETRY_MAX_MS = 30 * 60_000;
 const REVIEW_DIFF_FILE_MAX_OUTPUT_BYTES = 1024 * 1024;
+const REVIEW_FILE_FINGERPRINT_MAX_BYTES = 256 * 1024;
+const REVIEW_FILE_FINGERPRINT_TOTAL_BYTES = 4 * 1024 * 1024;
+const ZERO_GIT_OID_PATTERN = /^0+$/;
 // Git's ident clean step (convert.c ident_to_git): `$Id:` up to the next `$` on the same line.
 const GIT_IDENT_KEYWORD = /\$Id:[^$\n]*\$/g;
 const REVIEW_BRANCH_COMMIT_LIMIT = 100;
@@ -268,33 +271,81 @@ function rawChangeType(status: string): ReviewDiffChangeType {
   }
 }
 
-// Parses `--numstat -z`, optionally preceded by `--raw` records that carry each file's change type.
-function parseReviewNumstat(stdout: string): ReviewDiffFileStat[] {
+interface ParsedReviewRawMeta {
+  readonly oldMode: string;
+  readonly newMode: string;
+  readonly oldOid: string;
+  readonly newOid: string;
+  readonly status: string;
+}
+
+interface ParsedReviewNumstat {
+  readonly files: ReviewDiffFileStat[];
+  readonly rawByPath: ReadonlyMap<string, ParsedReviewRawMeta>;
+}
+
+// Parses `--numstat -z`, optionally preceded by `--raw` records that carry change type and blob OIDs.
+function parseReviewNumstatWithMeta(stdout: string): ParsedReviewNumstat {
   const fields = stdout.split("\0");
   const changeTypes = new Map<string, ReviewDiffChangeType>();
+  const rawByPath = new Map<string, ParsedReviewRawMeta>();
   const files: ReviewDiffFileStat[] = [];
   for (let index = 0; index < fields.length; index++) {
     const field = fields[index]!;
     if (field.startsWith(":")) {
-      const status = field.slice(field.lastIndexOf(" ") + 1);
+      const parts = field.slice(1).split(" ");
+      const status = parts[parts.length - 1] ?? "";
       if (/^[RC]/.test(status)) index++;
-      changeTypes.set(fields[++index]!, rawChangeType(status));
+      const filePath = fields[++index]!;
+      changeTypes.set(filePath, rawChangeType(status));
+      if (parts.length >= 5) {
+        rawByPath.set(filePath, {
+          oldMode: parts[0]!,
+          newMode: parts[1]!,
+          oldOid: parts[2]!,
+          newOid: parts[3]!,
+          status,
+        });
+      }
       continue;
     }
     const match = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(field);
     if (!match) continue;
     const previousPath = match[3] === "" ? fields[++index]! : null;
-    const path = previousPath !== null ? fields[++index]! : match[3]!;
-    const changeType = changeTypes.get(path);
+    const filePath = previousPath !== null ? fields[++index]! : match[3]!;
+    const changeType = changeTypes.get(filePath);
     files.push({
-      path,
+      path: filePath,
       previousPath,
       ...(changeType === undefined ? {} : { changeType }),
       additions: match[1] === "-" ? 0 : Number(match[1]),
       deletions: match[2] === "-" ? 0 : Number(match[2]),
     });
   }
-  return files;
+  return { files, rawByPath };
+}
+
+function diffAppendedReviewFiles(
+  trackedFiles: ReadonlyArray<ReviewDiffFileStat>,
+  completeFiles: ReadonlyArray<ReviewDiffFileStat>,
+): ReadonlyArray<ReviewDiffFileStat> | null {
+  const fileKey = (file: ReviewDiffFileStat) =>
+    JSON.stringify([
+      file.path,
+      file.previousPath,
+      file.changeType ?? null,
+      file.additions,
+      file.deletions,
+      file.fingerprint ?? null,
+    ]);
+  const completeKeys = new Set(completeFiles.map(fileKey));
+  for (const file of trackedFiles) {
+    if (!completeKeys.has(fileKey(file))) return null;
+  }
+  const trackedKeys = new Set(trackedFiles.map(fileKey));
+  const added = completeFiles.filter((file) => !trackedKeys.has(fileKey(file)));
+  if (added.length + trackedFiles.length !== completeFiles.length) return null;
+  return added;
 }
 
 // Space-separated fields precede the path in each porcelain v2 record type. The path itself
@@ -3703,7 +3754,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             () => Effect.flatMap(readEmptyTreeHash(cwd), readNumstat),
           ),
           Effect.flatMap((result) => {
-            if (result.exitCode === 0) return Effect.succeed(parseReviewNumstat(result.stdout));
+            if (result.exitCode === 0) {
+              return Effect.succeed(parseReviewNumstatWithMeta(result.stdout).files);
+            }
             return Effect.fail(
               new GitCommandError({
                 ...gitCommandContext({
@@ -5725,7 +5778,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
     let insertions = 0;
     let deletions = 0;
-    for (const file of parseReviewNumstat(result.stdout)) {
+    for (const file of parseReviewNumstatWithMeta(result.stdout).files) {
       insertions += file.additions;
       deletions += file.deletions;
     }
@@ -5894,6 +5947,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       input.sourceKind ?? null,
       input.ignoreWhitespace === true,
       input.metadataOnly === true,
+      input.includeFileFingerprints === true,
     ]);
   const takeTrackedReviewPreview = Effect.fn("takeTrackedReviewPreview")(function* (
     input: ReviewDiffPreviewInput,
@@ -5971,6 +6025,136 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             }),
         ),
       );
+    const attachFileFingerprints = Effect.fn("GitVcsDriver.getReviewDiffPreview.fingerprints")(
+      function* (parsed: ParsedReviewNumstat) {
+        if (!input.includeFileFingerprints || input.file !== undefined) {
+          return parsed.files;
+        }
+        const statFallback = (
+          file: ReviewDiffFileStat,
+          oldTag: string,
+          status: string,
+          size: bigint,
+          mtime: Option.Option<Date>,
+        ): ReviewDiffFileStat => {
+          const mtimeMs = Option.isSome(mtime) ? mtime.value.getTime() : 0;
+          return {
+            ...file,
+            fingerprint: `${oldTag}:stat-${size}-${mtimeMs}:${status}`,
+          };
+        };
+        const inspected = yield* Effect.forEach(
+          parsed.files,
+          (file) =>
+            Effect.gen(function* () {
+              const meta = parsed.rawByPath.get(file.path);
+              if (meta === undefined) return { _tag: "done" as const, file };
+              const oldTag = `${meta.oldMode}:${meta.newMode}:${meta.oldOid.slice(0, 16)}`;
+              if (meta.newMode === "000000" || !ZERO_GIT_OID_PATTERN.test(meta.newOid)) {
+                return {
+                  _tag: "done" as const,
+                  file: {
+                    ...file,
+                    fingerprint: `${oldTag}:${meta.newOid.slice(0, 16)}:${meta.status}`,
+                  },
+                };
+              }
+              // Submodule directory stat does not reflect edits inside the submodule.
+              if (meta.newMode === "160000") return { _tag: "done" as const, file };
+              const fullPath = path.resolve(cwd, file.path);
+              const relative = path.relative(cwd, fullPath);
+              if (
+                relative === ".." ||
+                relative.startsWith(`..${path.sep}`) ||
+                path.isAbsolute(relative)
+              ) {
+                return { _tag: "done" as const, file };
+              }
+              if (meta.newMode === "120000") {
+                const target = yield* fileSystem
+                  .readLink(fullPath)
+                  .pipe(Effect.orElseSucceed(() => null));
+                if (target === null) return { _tag: "done" as const, file };
+                const targetHash = yield* digest
+                  .digest(Digest.sha256, new TextEncoder().encode(target))
+                  .pipe(
+                    Effect.map((bytes) => Hex.encode(bytes).slice(0, 16)),
+                    Effect.orElseSucceed(() => null),
+                  );
+                return {
+                  _tag: "done" as const,
+                  file:
+                    targetHash === null
+                      ? file
+                      : { ...file, fingerprint: `${oldTag}:link-${targetHash}:${meta.status}` },
+                };
+              }
+              const info = yield* fileSystem.stat(fullPath).pipe(Effect.orElseSucceed(() => null));
+              if (info === null) return { _tag: "done" as const, file };
+              return {
+                _tag: "stat" as const,
+                file,
+                oldTag,
+                status: meta.status,
+                fullPath,
+                info,
+              };
+            }),
+          { concurrency: 16 },
+        );
+        // Allocate the content-hash byte budget in deterministic file order so concurrent stats
+        // cannot flip files between wt-<hash> and stat-<size>-<mtime> across refreshes.
+        let remainingHashBytes = REVIEW_FILE_FINGERPRINT_TOTAL_BYTES;
+        const planned = inspected.map((entry) => {
+          if (entry._tag === "done") return entry;
+          const size = Number(entry.info.size);
+          const shouldHash =
+            entry.info.type === "File" &&
+            size <= REVIEW_FILE_FINGERPRINT_MAX_BYTES &&
+            remainingHashBytes >= size;
+          if (shouldHash) remainingHashBytes -= size;
+          return { ...entry, shouldHash };
+        });
+        return yield* Effect.forEach(
+          planned,
+          (entry) => {
+            if (entry._tag === "done") return Effect.succeed(entry.file);
+            if (!entry.shouldHash) {
+              return Effect.succeed(
+                statFallback(
+                  entry.file,
+                  entry.oldTag,
+                  entry.status,
+                  entry.info.size,
+                  entry.info.mtime,
+                ),
+              );
+            }
+            return fileSystem.readFile(entry.fullPath).pipe(
+              Effect.flatMap((bytes) =>
+                digest
+                  .digest(Digest.sha256, bytes)
+                  .pipe(Effect.map((digestBytes) => Hex.encode(digestBytes).slice(0, 16))),
+              ),
+              Effect.map((contentHash): ReviewDiffFileStat => ({
+                ...entry.file,
+                fingerprint: `${entry.oldTag}:wt-${contentHash}:${entry.status}`,
+              })),
+              Effect.orElseSucceed(() =>
+                statFallback(
+                  entry.file,
+                  entry.oldTag,
+                  entry.status,
+                  entry.info.size,
+                  entry.info.mtime,
+                ),
+              ),
+            );
+          },
+          { concurrency: 16 },
+        );
+      },
+    );
     if (input.commitSha !== undefined || input.file?.sourceKind === "commit") {
       if (!input.commitSha || (input.file && input.file.sourceKind !== "commit")) {
         return yield* reviewCommitError(cwd, "Selected commit request is invalid.");
@@ -5987,7 +6171,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         [...diffArgs, "--raw", "--numstat", "-z", commit.parent, commit.sha, "--", ...pathArgs],
         { maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES },
       );
-      const files = parseReviewNumstat(stat.stdout);
+      const files = yield* attachFileFingerprints(parseReviewNumstatWithMeta(stat.stdout));
       const patch =
         input.metadataOnly && !input.file
           ? { stdout: "", stdoutTruncated: false }
@@ -6043,7 +6227,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         [...args, ref, "--", ...pathArgs],
         { allowNonZeroExit: true, maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES, env },
       );
-      if (result.exitCode === 0) return { ref, files: parseReviewNumstat(result.stdout) };
+      if (result.exitCode === 0) {
+        return {
+          ref,
+          files: yield* attachFileFingerprints(parseReviewNumstatWithMeta(result.stdout)),
+        };
+      }
       if (ref === "HEAD" && isUnbornHeadStderr(result.stderr)) {
         const emptyTree = yield* readEmptyTreeHash(cwd);
         const stdout = yield* runGitStdoutWithOptions(
@@ -6052,7 +6241,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           [...args, emptyTree, "--", ...pathArgs],
           { maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES, env },
         );
-        return { ref: emptyTree, files: parseReviewNumstat(stdout) };
+        return {
+          ref: emptyTree,
+          files: yield* attachFileFingerprints(parseReviewNumstatWithMeta(stdout)),
+        };
       }
       return yield* new GitCommandError({
         operation: "GitVcsDriver.getReviewDiffPreview.stat",
@@ -6097,7 +6289,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
       return { ...patch, files: stat.files };
     });
-    const [dirtyTrackedResult, baseResult] = yield* Effect.gen(function* () {
+    const [dirtyTrackedResult, baseResult, completionUnchanged] = yield* Effect.gen(function* () {
       const untracked =
         input.trackedOnly || indexed
           ? { env: undefined, omitted: false }
@@ -6106,7 +6298,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const complete = untracked !== null && !untracked.omitted;
       // With no untracked files to add, the tracked read already is the complete diff.
       if (tracked !== undefined && complete && untracked.env === undefined) {
-        return [tracked.dirty, tracked.base] as const;
+        return [tracked.dirty, tracked.base, true] as const;
       }
       const metadataOnly = input.metadataOnly === true && !input.file && complete;
       const [dirty, base] =
@@ -6121,11 +6313,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               ],
               { concurrency: 2 },
             );
-      if (complete) return [dirty, base] as const;
+      if (complete) return [dirty, base, false] as const;
       const incomplete = (ref: string | null, result: typeof dirty) =>
         ref === null ? result : { ...result, files: undefined, stdoutTruncated: true };
-      return [incomplete(dirtyRef, dirty), incomplete(review.mergeBase, base)] as const;
+      return [incomplete(dirtyRef, dirty), incomplete(review.mergeBase, base), false] as const;
     }).pipe(Effect.scoped);
+    if (completionUnchanged && input.completionDelta === true) {
+      return {
+        cwd: input.cwd,
+        generatedAt: yield* DateTime.now,
+        sources: [],
+        completionMode: "unchanged" as const,
+      };
+    }
     let completionToken: string | undefined;
     if (input.trackedOnly && reusesTracked && dirtyTrackedResult.files && baseResult.files) {
       completionToken = yield* random.uuidV4();
@@ -6182,13 +6382,55 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           : {}),
       },
     ];
+    const filteredSources = input.sourceKind
+      ? sources.filter((source) => source.kind === input.sourceKind)
+      : sources;
+
+    if (
+      tracked !== undefined &&
+      input.completionDelta === true &&
+      input.metadataOnly === true &&
+      !input.file &&
+      dirtyFiles !== undefined &&
+      baseFiles !== undefined
+    ) {
+      const deltaSources: ReviewDiffPreviewSource[] = [];
+      let canAppend = true;
+      let hasAdditions = false;
+      for (const source of filteredSources) {
+        const previousFiles =
+          source.kind === "working-tree" ? tracked.dirty.files : tracked.base.files;
+        const addedFiles =
+          source.files === undefined ? null : diffAppendedReviewFiles(previousFiles, source.files);
+        if (addedFiles === null) {
+          canAppend = false;
+          break;
+        }
+        if (addedFiles.length > 0) hasAdditions = true;
+        deltaSources.push({ ...source, files: addedFiles });
+      }
+      if (canAppend) {
+        if (!hasAdditions) {
+          return {
+            cwd: input.cwd,
+            generatedAt: yield* DateTime.now,
+            sources: [],
+            completionMode: "unchanged" as const,
+          };
+        }
+        return {
+          cwd: input.cwd,
+          generatedAt: yield* DateTime.now,
+          sources: deltaSources,
+          completionMode: "append-files" as const,
+        };
+      }
+    }
 
     return {
       cwd: input.cwd,
       generatedAt: yield* DateTime.now,
-      sources: input.sourceKind
-        ? sources.filter((source) => source.kind === input.sourceKind)
-        : sources,
+      sources: filteredSources,
       ...(input.trackedOnly ? { incomplete: true } : {}),
       ...(completionToken === undefined ? {} : { completionToken }),
     };

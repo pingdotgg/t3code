@@ -3435,3 +3435,100 @@ it.effect("a session that can only read sees a workflow run but cannot steer it"
     assert.deepEqual(calls, []);
   }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
 );
+
+const vcsRefreshStatusRpcs = WsRpcGroup.omit(
+  ...[...WsRpcGroup.requests.keys()].filter(
+    (
+      tag,
+    ): tag is Exclude<
+      keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES,
+      typeof WS_METHODS.vcsRefreshStatus
+    > => tag !== WS_METHODS.vcsRefreshStatus,
+  ),
+);
+
+it.effect("vcs.refreshStatus omits the full status payload when omitResult is true", () =>
+  Effect.gen(function* () {
+    const scopes = [AuthOrchestrationReadScope, AuthSourceControlWriteScope];
+    const calls: Array<{ readonly cwd: string; readonly localOnly?: boolean }> = [];
+    const fullStatus = {
+      isRepo: true,
+      hasPrimaryRemote: true,
+      isDefaultRef: false,
+      refName: "feature/opt",
+      hasWorkingTreeChanges: true,
+      workingTree: {
+        files: [{ path: "a.ts", insertions: 10, deletions: 2 }],
+        insertions: 10,
+        deletions: 2,
+      },
+      hasUpstream: true,
+      aheadCount: 1,
+      behindCount: 0,
+      pr: null,
+      refsDigest: "digest-1",
+    };
+    let includeRefsDigest = true;
+    const services = Layer.mergeAll(
+      layerUnusedConfigRpcServices,
+      Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({
+        refreshStatus: (cwd, options) =>
+          Effect.sync(() => {
+            calls.push({
+              cwd,
+              ...(options?.localOnly === undefined ? {} : { localOnly: options.localOnly }),
+            });
+            if (includeRefsDigest) return fullStatus;
+            const { refsDigest: _refsDigest, ...withoutDigest } = fullStatus;
+            return withoutDigest;
+          }),
+      }),
+      Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+      Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+      Layer.mock(UsageLimitSources.UsageLimitSources)({}),
+      Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+      Layer.mock(DirectEndpoints.DirectEndpoints)({}),
+      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+      Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+      Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+      Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+    );
+    const client = yield* RpcTest.makeClient(vcsRefreshStatusRpcs).pipe(
+      Effect.provide(
+        layerWsRpc(
+          {
+            sessionId: AuthSessionId.make("vcs-refresh-test"),
+            subject: "vcs-refresh-test",
+            method: "browser-session-cookie",
+            scopes,
+          },
+          {},
+          yield* ServerBrowser.ServerBrowser,
+          () => Effect.void,
+          { secretReferences: true },
+        ).pipe(Layer.provide(services), Layer.merge(RpcAuthorization.layer(scopes))),
+      ),
+    );
+
+    assert.deepEqual(yield* client[WS_METHODS.vcsRefreshStatus]({ cwd: "/repo" }), fullStatus);
+    assert.deepEqual(
+      yield* client[WS_METHODS.vcsRefreshStatus]({ cwd: "/repo", omitResult: true }),
+      { omitted: true, refsDigest: "digest-1" },
+    );
+
+    includeRefsDigest = false;
+    assert.deepEqual(
+      yield* client[WS_METHODS.vcsRefreshStatus]({
+        cwd: "/repo",
+        localOnly: true,
+        omitResult: true,
+      }),
+      { omitted: true },
+    );
+    assert.deepEqual(calls, [
+      { cwd: "/repo", localOnly: false },
+      { cwd: "/repo", localOnly: false },
+      { cwd: "/repo", localOnly: true },
+    ]);
+  }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
+);

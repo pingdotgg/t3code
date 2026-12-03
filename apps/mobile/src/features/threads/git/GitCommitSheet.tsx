@@ -6,7 +6,7 @@ import { Button } from "../../../components/ui/Button";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { T, useGT, Var } from "gt-react-native";
 import { useState } from "react";
-import { Pressable, View } from "react-native";
+import { ActivityIndicator, Pressable, View } from "react-native";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 
 import { SymbolView } from "../../../components/ui/AppSymbol";
@@ -54,7 +54,7 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
   const gitActions = useSelectedThreadGitActions(repository);
   const { canWriteSourceControl, canCreateFeatureBranch } = gitActions;
 
-  const gitStatus = useEnvironmentQuery(
+  const slimGitStatus = useEnvironmentQuery(
     selectedThread !== null && selectedThreadCwd !== null
       ? vcsEnvironment.status({
           environmentId: selectedThread.environmentId,
@@ -62,9 +62,22 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
         })
       : null,
   );
+  const gitStatus = useEnvironmentQuery(
+    selectedThread !== null && selectedThreadCwd !== null
+      ? vcsEnvironment.status({
+          environmentId: selectedThread.environmentId,
+          input: { cwd: selectedThreadCwd, omitWorkingTreeFiles: false },
+        })
+      : null,
+  );
 
-  const isDefaultRef = gitStatus.data?.isDefaultRef ?? false;
-  const allFiles = gitStatus.data?.workingTree?.files ?? [];
+  const commitStatus = gitStatus.data ?? slimGitStatus.data;
+  const isFilesLoading =
+    gitStatus.isPending &&
+    (commitStatus === null || commitStatus.workingTree.filesOmitted === true);
+  const isDefaultRef = commitStatus?.isDefaultRef ?? false;
+  const allFiles =
+    commitStatus?.workingTree.filesOmitted === true ? [] : (commitStatus?.workingTree.files ?? []);
 
   const selectionKey =
     selectedThread !== null && selectedThreadCwd !== null
@@ -91,7 +104,7 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
     }
   }
   const [selectionBranch, setSelectionBranch] = useState(
-    retained !== undefined ? retained.refName : (gitStatus.data?.refName ?? null),
+    retained !== undefined ? retained.refName : (commitStatus?.refName ?? null),
   );
   const [consumedTransfer, setConsumedTransfer] = useState<typeof retained>();
   const createdBranch =
@@ -99,10 +112,10 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
       ? retained.createdBranch
       : undefined;
   const busy = gitState.gitOperationLabel !== null || createdBranch === null;
-  if (gitStatus.data && selectionBranch !== gitStatus.data.refName && createdBranch !== null) {
-    setSelectionBranch(gitStatus.data.refName);
+  if (commitStatus && selectionBranch !== commitStatus.refName && createdBranch !== null) {
+    setSelectionBranch(commitStatus.refName);
     setConsumedTransfer(retained);
-    if (createdBranch !== gitStatus.data.refName) {
+    if (createdBranch !== commitStatus.refName) {
       setExcludedFiles(new Set());
     }
   }
@@ -158,7 +171,10 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
       header={
         <SheetHeader
           title={gt`Commit changes`}
-          subtitle={[repository?.name, gitStatus.data?.refName ?? gt`(detached HEAD)`]
+          subtitle={[
+            repository?.name,
+            commitStatus !== null ? (commitStatus.refName ?? gt`(detached HEAD)`) : null,
+          ]
             .filter(Boolean)
             .join(" · ")}
           onCancel={() => navigation.goBack()}
@@ -198,13 +214,15 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
             <Text className="text-base font-t3-bold text-foreground">
               <T>Changed files</T>
             </Text>
-            <Text className="text-xs text-foreground-muted">
-              <T>
-                <Var>{selectedFiles.length}</Var> of <Var>{allFiles.length}</Var> selected · +
-                <Var>{formatDiffCount(selectedInsertions)}</Var> −
-                <Var>{formatDiffCount(selectedDeletions)}</Var>
-              </T>
-            </Text>
+            {!isFilesLoading ? (
+              <Text className="text-xs text-foreground-muted">
+                <T>
+                  <Var>{selectedFiles.length}</Var> of <Var>{allFiles.length}</Var> selected · +
+                  <Var>{formatDiffCount(selectedInsertions)}</Var> −
+                  <Var>{formatDiffCount(selectedDeletions)}</Var>
+                </T>
+              </Text>
+            ) : null}
           </View>
           {allFiles.length > 0 ? (
             <Button
@@ -224,7 +242,11 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
             />
           ) : null}
         </View>
-        {allFiles.length === 0 ? (
+        {isFilesLoading ? (
+          <View className="items-center py-4">
+            <ActivityIndicator />
+          </View>
+        ) : allFiles.length === 0 ? (
           <Text className="py-4 text-sm text-foreground-muted">
             <T>No changed files to commit.</T>
           </Text>

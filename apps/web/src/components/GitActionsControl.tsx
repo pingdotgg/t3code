@@ -215,7 +215,7 @@ const inlineSuccessExpiresAt = () => Date.now() + GIT_ACTION_SUCCESS_VISIBLE_MS;
 
 type RefreshVcsStatus = (target: {
   readonly environmentId: ScopedThreadRef["environmentId"];
-  readonly input: { readonly cwd: string };
+  readonly input: { readonly cwd: string; readonly omitResult?: boolean };
 }) => Promise<unknown>;
 
 function requestVcsStatusRefresh(
@@ -226,7 +226,7 @@ function requestVcsStatusRefresh(
   if (environmentId === null || cwd === null) {
     return;
   }
-  void refresh({ environmentId, input: { cwd } });
+  void refresh({ environmentId, input: { cwd, omitResult: true } });
 }
 const RUNNING_SOURCE_CONTROL_ACTIONS = ["runStackedAction", "pull", "publishRepository"] as const;
 
@@ -1120,10 +1120,26 @@ function CheckoutGitActionsControl({
       setExcludedFiles(new Set());
     }
   }
-  const allFiles = gitStatusForActions?.workingTree.files ?? [];
+  const commitFilesStatusQuery = useEnvironmentQuery(
+    isCommitDialogOpen && activeEnvironmentId !== null && gitCwd !== null
+      ? vcsEnvironment.status({
+          environmentId: activeEnvironmentId,
+          input: { cwd: gitCwd, omitWorkingTreeFiles: false },
+        })
+      : null,
+  );
+  const commitFilesStatus = commitFilesStatusQuery.data ?? gitStatusForActions;
+  const isCommitFilesLoading =
+    isCommitDialogOpen &&
+    (commitFilesStatus === null ||
+      (commitFilesStatus.workingTree.filesOmitted === true && commitFilesStatusQuery.isPending));
+  const allFiles =
+    commitFilesStatus?.workingTree.filesOmitted === true
+      ? []
+      : (commitFilesStatus?.workingTree.files ?? []);
   // Changed-file paths are repository-relative, so they must resolve against
   // the worktree root from the same status snapshot, not the project cwd.
-  const workingTreeRoot = gitStatusForActions?.workingTree.rootPath ?? null;
+  const workingTreeRoot = commitFilesStatus?.workingTree.rootPath ?? null;
   // A stash can temporarily hide excluded paths. Only current files affect the commit.
   const selectedFiles = allFiles.filter((f) => !excludedFiles.has(f.path));
   const allSelected = selectedFiles.length === allFiles.length;
@@ -1867,7 +1883,11 @@ function CheckoutGitActionsControl({
                     </Button>
                   )}
                 </div>
-                {!gitStatusForActions || allFiles.length === 0 ? (
+                {isCommitFilesLoading ? (
+                  <div className="flex items-center py-2">
+                    <Spinner size="sm" />
+                  </div>
+                ) : !commitFilesStatus || allFiles.length === 0 ? (
                   <p className="font-medium">
                     <T context="no files">none</T>
                   </p>

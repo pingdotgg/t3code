@@ -24,8 +24,95 @@ interface PreviewRevisionState {
   readonly key: string | null;
   /** When the preview's pending read was first seen; set only while it waits. */
   readonly requestedAt: number | undefined;
-  /** The revision patches are read under. */
-  readonly revision: string | null;
+  /** Monotonic revision patches are read under. */
+  readonly revision: number;
+}
+
+function mergeReviewDiffPreviewCompletion(
+  tracked: ReviewDiffPreviewResult,
+  completion: ReviewDiffPreviewResult,
+): ReviewDiffPreviewResult {
+  if (completion.completionMode === "unchanged") {
+    const { incomplete: _incomplete, completionToken: _token, ...base } = tracked;
+    return {
+      ...base,
+      generatedAt: completion.generatedAt,
+    };
+  }
+  if (completion.completionMode === "append-files") {
+    const deltaByKind = new Map(completion.sources.map((source) => [source.kind, source]));
+    const { incomplete: _incomplete, completionToken: _token, ...base } = tracked;
+    return {
+      ...base,
+      generatedAt: completion.generatedAt,
+      sources: tracked.sources.map((source) => {
+        const delta = deltaByKind.get(source.kind);
+        if (delta === undefined) return source;
+        const mergedFiles =
+          source.files === undefined && delta.files === undefined
+            ? undefined
+            : [...(source.files ?? []), ...(delta.files ?? [])].sort((left, right) =>
+                left.path < right.path ? -1 : left.path > right.path ? 1 : 0,
+              );
+        return {
+          ...delta,
+          ...(mergedFiles === undefined ? {} : { files: mergedFiles }),
+        };
+      }),
+    };
+  }
+  return completion;
+}
+
+function filePreviewContentKey(
+  preview: ReviewDiffPreviewResult,
+  file: NonNullable<ReviewDiffPreviewInput["file"]>,
+): string | null {
+  const source = preview.sources.find((candidate) => candidate.kind === file.sourceKind);
+  if (source === undefined) return null;
+  const stat = source.files?.find(
+    (candidate) => candidate.path === file.path && candidate.previousPath === file.previousPath,
+  );
+  if (stat !== undefined && stat.fingerprint !== undefined) {
+    return JSON.stringify([
+      source.baseRef,
+      source.headRef,
+      source.mergeBase ?? null,
+      stat.path,
+      stat.previousPath,
+      stat.changeType ?? null,
+      stat.additions,
+      stat.deletions,
+      stat.fingerprint,
+    ]);
+  }
+  // Without a per-file fingerprint, deferred or truncated previews do not hash file contents;
+  // fall back to generatedAt so same-line-count edits on older servers or submodules still refresh.
+  const fallbackStamp =
+    source.patchesDeferred === true || source.truncated === true
+      ? DateTime.formatIso(preview.generatedAt)
+      : null;
+  if (stat !== undefined) {
+    return JSON.stringify([
+      source.baseRef,
+      source.headRef,
+      source.mergeBase ?? null,
+      source.diffHash,
+      fallbackStamp,
+      stat.path,
+      stat.previousPath,
+      stat.changeType ?? null,
+      stat.additions,
+      stat.deletions,
+    ]);
+  }
+  return JSON.stringify([
+    source.baseRef,
+    source.headRef,
+    source.mergeBase ?? null,
+    source.diffHash,
+    fallbackStamp,
+  ]);
 }
 
 export function createReviewEnvironmentAtoms<R, E>(
@@ -48,6 +135,8 @@ export function createReviewEnvironmentAtoms<R, E>(
       emit: (value: ReviewDiffPreviewResult) => Effect.Effect<void>,
       previous: Option.Option<ReviewDiffPreviewResult>,
     ) {
+      const requestInput =
+        input.file === undefined ? { ...input, includeFileFingerprints: true } : input;
       const hasCompletePreview = Option.exists(previous, (preview) => !preview.incomplete);
       if (
         !hasCompletePreview &&
@@ -57,20 +146,22 @@ export function createReviewEnvironmentAtoms<R, E>(
         !input.trackedOnly
       ) {
         const tracked = yield* request(WS_METHODS.reviewGetDiffPreview, {
-          ...input,
+          ...requestInput,
           trackedOnly: true,
         });
         // Older servers ignore trackedOnly and already return the complete preview.
         if (!tracked.incomplete) return tracked;
         yield* emit(tracked);
         if (tracked.completionToken !== undefined) {
-          return yield* request(WS_METHODS.reviewGetDiffPreview, {
-            ...input,
+          const completion = yield* request(WS_METHODS.reviewGetDiffPreview, {
+            ...requestInput,
             completionToken: tracked.completionToken,
+            completionDelta: true,
           });
+          return mergeReviewDiffPreviewCompletion(tracked, completion);
         }
       }
-      return yield* request(WS_METHODS.reviewGetDiffPreview, input);
+      return yield* request(WS_METHODS.reviewGetDiffPreview, requestInput);
     }),
     ...(options.onDiffPreviewAnswer === undefined ? {} : { onAnswer: options.onDiffPreviewAnswer }),
   });
@@ -79,6 +170,7 @@ export function createReviewEnvironmentAtoms<R, E>(
   // read, such as the Diff panel's patches requested as it revalidates on show, is as fresh as it.
   const previewRevision = (
     target: Parameters<typeof diffPreview>[0],
+    file: NonNullable<ReviewDiffPreviewInput["file"]>,
     patch: Atom.Atom<AsyncResult.AsyncResult<unknown, unknown>>,
   ) => {
     // Held outside the node so a swept and rebuilt node does not report a revision change.
@@ -89,24 +181,23 @@ export function createReviewEnvironmentAtoms<R, E>(
       // A failed refresh keeps the last revision, so an error does not refresh every patch.
       const key = Option.match(AsyncResult.value(result), {
         onNone: () => null,
-        onSome: (preview) => DateTime.formatIso(preview.generatedAt),
+        onSome: (preview) => filePreviewContentKey(preview, file),
       });
       const previous = states.get(get.registry);
       const requestedAt = result.waiting
         ? // @effect-diagnostics-next-line globalDate:off - Compared with `AsyncResult` timestamps, which come from `Date.now`.
           (previous?.requestedAt ?? Date.now())
         : undefined;
-      let revision = key;
-      if (previous !== undefined && key === previous.key) revision = previous.revision;
-      else if (previous !== undefined) {
+      let revision = previous?.revision ?? 0;
+      if (previous !== undefined && key !== null && key !== previous.key) {
         const since = requestedAt ?? previous.requestedAt;
         const read = get.once(patch);
         const fresh =
           since !== undefined &&
           (read.waiting || (read._tag === "Success" && read.timestamp >= since));
-        if (fresh) revision = previous.revision;
+        if (!fresh) revision = previous.revision + 1;
       }
-      states.set(get.registry, { key, requestedAt, revision });
+      states.set(get.registry, { key: key ?? previous?.key ?? null, requestedAt, revision });
       return revision;
     });
   };
@@ -123,7 +214,7 @@ export function createReviewEnvironmentAtoms<R, E>(
       refreshTrigger: ({ environmentId, input }, patch) =>
         input.preview === undefined
           ? undefined
-          : previewRevision({ environmentId, input: input.preview }, patch),
+          : previewRevision({ environmentId, input: input.preview }, input.request.file, patch),
       execute: (input: {
         request: ReviewDiffPreviewInput & { file: NonNullable<ReviewDiffPreviewInput["file"]> };
         cacheKey: string;

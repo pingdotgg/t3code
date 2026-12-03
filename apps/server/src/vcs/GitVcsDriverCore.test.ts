@@ -4315,6 +4315,165 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    it.effect(
+      "returns completionDelta unchanged or append-files on completionToken pass 2 and falls back on renames",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          yield* writeTextFile(cwd, "README.md", "changed\n");
+
+          // Zero untracked files: opt-in completionDelta short-circuits without resending sources.
+          const trackedNoUntracked = yield* driver.getReviewDiffPreview({
+            cwd,
+            sourceKind: "working-tree",
+            trackedOnly: true,
+            metadataOnly: true,
+          });
+          assert.isTrue(trackedNoUntracked.incomplete);
+          assert.isDefined(trackedNoUntracked.completionToken);
+          const unchanged = yield* driver.getReviewDiffPreview({
+            cwd,
+            sourceKind: "working-tree",
+            metadataOnly: true,
+            completionToken: trackedNoUntracked.completionToken!,
+            completionDelta: true,
+          });
+          assert.equal(unchanged.completionMode, "unchanged");
+          assert.deepStrictEqual(unchanged.sources, []);
+          assert.isUndefined(unchanged.incomplete);
+
+          // Legacy pass 2 without completionDelta still receives the full sources payload.
+          const trackedLegacy = yield* driver.getReviewDiffPreview({
+            cwd,
+            sourceKind: "working-tree",
+            trackedOnly: true,
+            metadataOnly: true,
+          });
+          const legacyComplete = yield* driver.getReviewDiffPreview({
+            cwd,
+            sourceKind: "working-tree",
+            metadataOnly: true,
+            completionToken: trackedLegacy.completionToken!,
+          });
+          assert.isUndefined(legacyComplete.completionMode);
+          assert.deepStrictEqual(
+            legacyComplete.sources[0]!.files?.map((file) => file.path),
+            ["README.md"],
+          );
+
+          // With an untracked file added, metadataOnly completionDelta sends only the new file.
+          yield* writeTextFile(cwd, "untracked.txt", "new line\n");
+          const trackedWithUntracked = yield* driver.getReviewDiffPreview({
+            cwd,
+            sourceKind: "working-tree",
+            trackedOnly: true,
+            metadataOnly: true,
+          });
+          assert.deepStrictEqual(
+            trackedWithUntracked.sources[0]!.files?.map((file) => file.path),
+            ["README.md"],
+          );
+          const appended = yield* driver.getReviewDiffPreview({
+            cwd,
+            sourceKind: "working-tree",
+            metadataOnly: true,
+            completionToken: trackedWithUntracked.completionToken!,
+            completionDelta: true,
+          });
+          assert.equal(appended.completionMode, "append-files");
+          assert.deepStrictEqual(
+            appended.sources[0]!.files?.map((file) => file.path),
+            ["untracked.txt"],
+          );
+
+          // An unstaged rename alters a pass-1 tracked entry (deleted -> renamed), so fall back to full payload.
+          yield* writeTextFile(cwd, "origin.txt", "line 1\nline 2\nline 3\nline 4\n");
+          yield* git(cwd, ["add", "origin.txt"]);
+          yield* git(cwd, ["commit", "-m", "Add origin.txt"]);
+          yield* fileSystem.remove(path.join(cwd, "origin.txt"));
+          yield* writeTextFile(cwd, "renamed.txt", "line 1\nline 2\nline 3\nline 4\n");
+          const trackedBeforeRename = yield* driver.getReviewDiffPreview({
+            cwd,
+            sourceKind: "working-tree",
+            trackedOnly: true,
+            metadataOnly: true,
+          });
+          const renameFallback = yield* driver.getReviewDiffPreview({
+            cwd,
+            sourceKind: "working-tree",
+            metadataOnly: true,
+            completionToken: trackedBeforeRename.completionToken!,
+            completionDelta: true,
+          });
+          assert.isUndefined(renameFallback.completionMode);
+          assert.isTrue(
+            renameFallback.sources[0]!.files?.some(
+              (file) => file.path === "renamed.txt" && file.previousPath === "origin.txt",
+            ),
+          );
+        }),
+    );
+
+    it.effect(
+      "attaches stable per-file fingerprints when includeFileFingerprints is requested",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          yield* writeTextFile(cwd, "a.txt", "aaa\n");
+          yield* writeTextFile(cwd, "b.txt", "bbb\n");
+          yield* git(cwd, ["add", "a.txt", "b.txt"]);
+          yield* git(cwd, ["commit", "-m", "Add a and b"]);
+          yield* writeTextFile(cwd, "a.txt", "111\n");
+          yield* writeTextFile(cwd, "b.txt", "222\n");
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+
+          const withoutFlag = yield* driver.getReviewDiffPreview({
+            cwd,
+            sourceKind: "working-tree",
+            metadataOnly: true,
+          });
+          assert.isUndefined(withoutFlag.sources[0]!.files?.[0]?.fingerprint);
+
+          const first = yield* driver.getReviewDiffPreview({
+            cwd,
+            sourceKind: "working-tree",
+            metadataOnly: true,
+            includeFileFingerprints: true,
+          });
+          const second = yield* driver.getReviewDiffPreview({
+            cwd,
+            sourceKind: "working-tree",
+            metadataOnly: true,
+            includeFileFingerprints: true,
+          });
+          const fpOf = (preview: ReviewDiffPreviewResult, filePath: string) =>
+            preview.sources[0]!.files?.find((file) => file.path === filePath)?.fingerprint;
+          const aFirst = fpOf(first, "a.txt");
+          const bFirst = fpOf(first, "b.txt");
+          assert.isDefined(aFirst);
+          assert.isDefined(bFirst);
+          assert.equal(fpOf(second, "a.txt"), aFirst);
+          assert.equal(fpOf(second, "b.txt"), bFirst);
+
+          // Same byte length and line counts within the same tick must still move a.txt's fingerprint only.
+          yield* writeTextFile(cwd, "a.txt", "333\n");
+          const afterEdit = yield* driver.getReviewDiffPreview({
+            cwd,
+            sourceKind: "working-tree",
+            metadataOnly: true,
+            includeFileFingerprints: true,
+          });
+          assert.isDefined(fpOf(afterEdit, "a.txt"));
+          assert.notEqual(fpOf(afterEdit, "a.txt"), aFirst);
+          assert.equal(fpOf(afterEdit, "b.txt"), bFirst);
+        }),
+    );
+
     it.effect("propagates patch failures instead of reporting an empty complete diff", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
