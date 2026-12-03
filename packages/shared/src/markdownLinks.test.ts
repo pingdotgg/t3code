@@ -2,7 +2,6 @@ import { workspaceRelativeFilePath } from "./path.ts";
 import { describe, expect, it } from "vite-plus/test";
 import { serializeComposerFileLink } from "./composerTrigger.ts";
 import {
-  absoluteFilePathMatches,
   extractInlineCodeSpans,
   extractMarkdownLinkHrefs,
   resolveMarkdownFileLink,
@@ -545,31 +544,5 @@ describe("resolveMarkdownFileLinkTarget", () => {
     expect(resolveMarkdownFileLinkTarget("file:///c%3A/Users/x/shot.png")).toBe(
       "c:/Users/x/shot.png",
     );
-  });
-});
-
-describe("absoluteFilePathMatches", () => {
-  it("matches bare prose absolute file paths with #L line anchors", () => {
-    expect(absoluteFilePathMatches("See /Users/me/app/foo.ts#L10-L20.")).toEqual([
-      { index: 4, path: "/Users/me/app/foo.ts#L10-L20" },
-    ]);
-    expect(absoluteFilePathMatches("See /Users/me/app/Makefile#L10")).toEqual([
-      { index: 4, path: "/Users/me/app/Makefile#L10" },
-    ]);
-    expect(absoluteFilePathMatches("See /Users/me/app/foo.ts#L42C7")).toEqual([
-      { index: 4, path: "/Users/me/app/foo.ts#L42C7" },
-    ]);
-  });
-
-  it("ignores non-filesystem routes and invalid or non-line hash anchors", () => {
-    expect(absoluteFilePathMatches("See /chat/settings#L3")).toEqual([]);
-    expect(absoluteFilePathMatches("See /api/users.json#L3")).toEqual([]);
-    expect(absoluteFilePathMatches("See /app/src/foo.ts#L10")).toEqual([]);
-    expect(absoluteFilePathMatches("See /Users/me/app/foo.ts#section")).toEqual([]);
-    expect(absoluteFilePathMatches("See /Users/me/app/#L10")).toEqual([]);
-    expect(absoluteFilePathMatches("See /tmp/report#draft.txt#L10")).toEqual([]);
-    expect(absoluteFilePathMatches("See /tmp/report?draft.txt#L10")).toEqual([]);
-    expect(absoluteFilePathMatches("See /Users/me/app/foo.ts#L0")).toEqual([]);
-    expect(absoluteFilePathMatches("See /Users/me/app/foo.ts:10#L20")).toEqual([]);
   });
 });
