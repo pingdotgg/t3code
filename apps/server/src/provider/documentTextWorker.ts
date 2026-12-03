@@ -604,6 +604,7 @@ function xml(
     if (odf && (node.name === "p" || node.name === "h")) collapseOdfWhitespace(node);
     // Keep compatibility fallbacks suppressed when a hidden drawing is omitted from a branch.
     if (node.docxHidden) parent.docxHiddenContent = true;
+    const epubRoot = extension === ".epub" ? (stack[1] ?? node).name : undefined;
     // Hidden spans may contain a nested style that explicitly makes its text visible.
     if (
       node.pptxHidden ||
@@ -617,11 +618,11 @@ function xml(
       (extension === ".epub" &&
         node.name === "metadata" &&
         namespaceOf(tag.name, [...stack, node]) === SVG_NS) ||
-      (extension === ".epub" &&
-        (stack[1] ?? node).name === "html" &&
-        ((Object.hasOwn(tag.attributes, "hidden") &&
-          !/^until-found$/i.test(String(tag.attributes.hidden))) ||
-          hasImportantDisplayNone(tag.attributes.style ?? ""))) ||
+      (epubRoot === "html" &&
+        Object.hasOwn(tag.attributes, "hidden") &&
+        !/^until-found$/i.test(String(tag.attributes.hidden))) ||
+      ((epubRoot === "html" || epubRoot === "svg") &&
+        hasImportantDisplayNone(tag.attributes.style ?? "")) ||
       (extension === ".docx" && node.name === "del") ||
       wordRunHidden ||
       (odf && node.name === "annotation" && parent.name !== "semantics") ||
