@@ -40,3 +40,30 @@ it("keeps combining marks with their letter at both cuts of a long branch name",
     "t3/abcdefgh…pqrstuvwxy",
   );
 });
+
+it("omits split Indic conjuncts at both cuts of a long branch name", () => {
+  for (const conjunct of ["क्ष", "ক্ষ", "ൻ്റ"]) {
+    expect(compactMenuBranchLabel("a".repeat(10) + conjunct + "z".repeat(20)), conjunct).toBe(
+      "aaaaaaaaaa…zzzzzzzzzzz",
+    );
+    expect(compactMenuBranchLabel("a".repeat(20) + conjunct + "z".repeat(10)), conjunct).toBe(
+      "aaaaaaaaaaaa…zzzzzzzzzz",
+    );
+  }
+});
+
+it("omits split Indic conjuncts with their attached Malayalam dot reph", () => {
+  expect(compactMenuBranchLabel("a".repeat(11) + "ൎക്ത" + "z".repeat(10))).toBe(
+    "aaaaaaaaaaa…zzzzzzzzzz",
+  );
+});
+
+it("honors a ZWNJ break inside a long Indic branch name", () => {
+  const separatedLetters = "क्\u200cष";
+  expect(compactMenuBranchLabel("a".repeat(9) + separatedLetters + "z".repeat(20))).toBe(
+    "aaaaaaaaaक्\u200c…zzzzzzzzzzz",
+  );
+  expect(compactMenuBranchLabel("a".repeat(20) + separatedLetters + "z".repeat(10))).toBe(
+    "aaaaaaaaaaaa…षzzzzzzzzzz",
+  );
+});
