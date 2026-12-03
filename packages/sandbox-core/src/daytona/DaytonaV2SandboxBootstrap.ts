@@ -203,6 +203,14 @@ const makeBootstrap = Effect.gen(function* () {
       return { mountPath, archilMounted: false };
     }
 
+    const mountCheck = yield* run(
+      "mount_archil",
+      input.sandbox.exec(["mountpoint", "-q", mountPath]),
+    );
+    if (mountCheck.exitCode === 0) {
+      return { mountPath, archilMounted: true };
+    }
+
     const mountArgv = buildArchilMountArgv({ ...input.archil, mountPath });
     const mountResult = yield* run(
       "mount_archil",

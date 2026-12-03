@@ -29,6 +29,7 @@ describe("DaytonaV2SandboxBootstrap", () => {
       }> = [];
 
       const writtenFiles = new Map<string, string>();
+      let archilMounted = false;
 
       const fakeSandbox = {
         sandboxId: "sbx_acme_1",
@@ -57,6 +58,10 @@ describe("DaytonaV2SandboxBootstrap", () => {
               command,
               ...(options?.env === undefined ? {} : { env: options.env }),
             });
+            if (command[0] === "mountpoint") {
+              return { exitCode: archilMounted ? 0 : 32, stdout: "", stderr: "", result: "" };
+            }
+            archilMounted = true;
             return { exitCode: 0, stdout: "", stderr: "", result: "" };
           }),
         start: (
@@ -141,12 +146,16 @@ describe("DaytonaV2SandboxBootstrap", () => {
           environmentId: EnvironmentId.make("env-acme-1"),
           orgId: "org_acme",
           relayUrl: "https://relay.planasolutions.ai",
+          archil: {
+            diskId: "dsk-acme-1",
+            mountToken: Redacted.make("archil-mount-secret"),
+          },
         });
         expect(started).toEqual({
           environmentId: EnvironmentId.make("env-acme-1"),
           externalId: "sbx_acme_1",
           t3ProcessId: "proc-t3-1",
-          archilMounted: false,
+          archilMounted: true,
         });
 
         expect(seenDirs).toEqual([
@@ -159,6 +168,7 @@ describe("DaytonaV2SandboxBootstrap", () => {
           new Map([["/var/lib/t3/env-acme-1/userdata/environment-id", "env-acme-1\n"]]),
         );
         expect(seenExecs).toEqual([
+          { command: ["mountpoint", "-q", "/mnt/plana"] },
           {
             command: [
               "archil",
@@ -171,6 +181,7 @@ describe("DaytonaV2SandboxBootstrap", () => {
             ],
             env: { ARCHIL_MOUNT_TOKEN: "archil-mount-secret" },
           },
+          { command: ["mountpoint", "-q", "/mnt/plana"] },
         ]);
         expect(seenStarts).toHaveLength(2);
         expect(seenStarts[0]).toMatchObject({
