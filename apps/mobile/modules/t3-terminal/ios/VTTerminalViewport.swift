@@ -235,6 +235,9 @@ final class VTTerminalViewport: UIView {
       width: sharedGrid.count == 2 && sharedGrid[0] > 0 ? min(sharedGrid[0], cols) : cols,
       height: sharedGrid.count == 2 && sharedGrid[1] > 0 ? min(sharedGrid[1], rows) : rows)
     if let terminal, visibleGrid != grid || previousCellSize != cellSize || gridScale != scale {
+      // A held frame was laid out for the old grid; the new one draws immediately, as in Ghostty.
+      syncTimeout?.cancel()
+      syncTimeout = nil
       contentScaleFactor = scale
       gridScale = scale
       grid = visibleGrid
@@ -308,7 +311,9 @@ final class VTTerminalViewport: UIView {
     colors.size = MemoryLayout<GhosttyRenderStateColors>.size
     var cursor = GhosttyRenderStateCursor()
     cursor.size = MemoryLayout<GhosttyRenderStateCursor>.size
-    _ = visitRows({ row, cells in
+    // During a synchronized-output hold, any redraw (a keystroke's scroll to bottom, a queued
+    // display) repaints the last complete frame instead of the half-written live screen.
+    _ = visitRows(refresh: syncTimeout == nil, { row, cells in
       self.drawRow(row, cells: cells, colors: colors, cursor: cursor, in: context)
     }, prepare: {
       ghostty_render_state_get(state, GHOSTTY_RENDER_STATE_DATA_COLORS, &colors)
@@ -554,10 +559,10 @@ final class VTTerminalViewport: UIView {
   }
 
   private func visitRows(
-    _ visit: (Int, GhosttyRenderStateRowCells) -> Void, prepare: () -> Void = {}
+    refresh: Bool = true, _ visit: (Int, GhosttyRenderStateRowCells) -> Void, prepare: () -> Void = {}
   ) -> Bool {
     guard let terminal, let state, var iterator, var cells,
-      ghostty_render_state_update(state, terminal) == GHOSTTY_SUCCESS,
+      !refresh || ghostty_render_state_update(state, terminal) == GHOSTTY_SUCCESS,
       ghostty_render_state_get(state, GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR, &iterator) == GHOSTTY_SUCCESS
     else { return false }
     prepare()
