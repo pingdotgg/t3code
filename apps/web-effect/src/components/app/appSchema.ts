@@ -165,6 +165,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   PressedWorkspaceFocusKey: { backward: Schema.Boolean },
   /** Opens the thread with its right panel showing; the palette's "Show linked items". */
   RequestedShowLinkedItems: { thread: ScopedThreadRef },
+  /** A sidebar badge's pull request: the thread opens with it in the right panel. */
+  RequestedOpenPullRequestInThread: { thread: ScopedThreadRef, url: Schema.String },
   RequestedFindInThread: {},
   RequestedOpenCommandPaletteWithQuery: {
     query: Schema.String,

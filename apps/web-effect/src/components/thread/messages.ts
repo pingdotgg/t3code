@@ -109,6 +109,18 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   RequestedComposerThreadMention: { threadId: ThreadId, title: Schema.String },
   PressedSideChat: { threadId: ThreadId },
   PressedOpenChanges: {},
+  /**
+   * apps/web's useOpenPrLink and openIssue: a pull request or issue opens in the right panel,
+   * `ask` naming it when the click already knows it; a modified click, or the setting turned
+   * off, opens `url` in the browser.
+   */
+  RequestedOpenChangeRequest: {
+    url: Schema.String,
+    ask: Schema.NullOr(PanelAsk),
+    external: Schema.Boolean,
+  },
+  /** A followed link resolved to a pull request or issue the panel opens. */
+  ResolvedChangeRequestLink: { ask: PanelAsk },
   /** The right panel or the composer acted on the ask with this `seq`. */
   HandledPanelRequest: { seq: Schema.Number },
   /** The cited quote was scrolled to and highlighted. */

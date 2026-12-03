@@ -30,6 +30,7 @@ import * as SourceControlApi from "../../services/SourceControlApi.ts";
 import * as ThreadApi from "../../services/ThreadApi.ts";
 import { Button, Dialog, LucideIcon, PlainButton, Popover, Tooltip } from "../../ui/index.ts";
 import { OpenExternal } from "../pullRequest/listShared.ts";
+import { PanelAsk } from "../panel/panelRequest.ts";
 import {
   allowedActions,
   checksSummary,
@@ -78,7 +79,7 @@ const Overlay = Schema.NullOr(Schema.Literals(["checks", "merge"]));
 const DetailsPullRequestMessage = UiSchema.TaggedEnum({
   SucceededLoadDetail: { detail: PullRequestDetail },
   FailedLoadDetail: {},
-  PressedOpen: {},
+  PressedOpen: { external: Schema.Boolean },
   PressedChip: {},
   RequestedOverlay: { overlay: Overlay },
   ConfirmedMerge: {},
@@ -93,7 +94,32 @@ export const DetailsPullRequestEvents = UiSchema.TaggedEnum({
   FailedAction: { message: Schema.String },
   /** Resolve writes its task into this thread's composer, as apps/web's composerTarget does. */
   RequestedComposerInsert: { text: Schema.String },
+  /** apps/web's useOpenPrLink: the pull request opens in the right panel, or `url` in the browser. */
+  RequestedOpenChangeRequest: {
+    url: Schema.String,
+    ask: Schema.NullOr(PanelAsk),
+    external: Schema.Boolean,
+  },
 });
+
+/** The row's pull request as the panel opens it; a branch's own reads its URL for the repository. */
+const panelAsk = (props: typeof DetailsPullRequestProps.Type): PanelAsk | null => {
+  if (props.host !== null && props.repository !== null) {
+    return PanelAsk.OpenPullRequest({
+      host: props.host,
+      repository: props.repository,
+      number: props.number,
+    });
+  }
+  const link = sourceControlClients.parseChangeRequestUrl(props.url)?.link;
+  return link === undefined
+    ? null
+    : PanelAsk.OpenPullRequest({
+        host: link.authority ?? link.host,
+        repository: link.repository,
+        number: link.number,
+      });
+};
 
 const field = (value: string) => value.replace(/\s+/gu, " ").trim();
 
@@ -301,7 +327,14 @@ export const DetailsPullRequest = Html.component({
     update: {
       SucceededLoadDetail: ($, { detail }) => $.evolve({ detail }),
       FailedLoadDetail: ($) => $,
-      PressedOpen: ($) => $.run(OpenExternal.make({ url: $.props.url })),
+      PressedOpen: ($, { external }) =>
+        $.emit(
+          DetailsPullRequestEvents.RequestedOpenChangeRequest({
+            url: $.props.url,
+            ask: panelAsk($.props),
+            external,
+          }),
+        ),
       PressedChip: ($) => {
         const action = rowAction($.model.detail);
         if (action === "merge") return $.evolve({ overlay: "merge" });
@@ -396,10 +429,10 @@ export const DetailsPullRequest = Html.component({
           key: "open",
           label: openLabel,
           render: (trigger) =>
-            PlainButton(h, {
-              element: trigger(h.button),
-              onPress: DetailsPullRequestMessage.PressedOpen(),
-            })
+            PlainButton(h, { element: trigger(h.button) })
+              .on("click", ({ meta, ctrl, shift, alt }) =>
+                DetailsPullRequestMessage.PressedOpen({ external: meta || ctrl || shift || alt }),
+              )
               .attr("aria-label", openLabel)
               .class(className)
               .children(

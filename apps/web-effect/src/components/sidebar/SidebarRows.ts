@@ -95,7 +95,7 @@ function IssueBadge(h: H, m: M, thread: SidebarThread) {
 }
 
 /** apps/web's ThreadLinkBadge: the state icon and the badge text, in the state's tone. */
-function PullRequestBadge(h: H, badge: PullRequestBadgePresentation) {
+function PullRequestBadge(h: H, badge: PullRequestBadgePresentation, thread: ScopedThreadRef) {
   const body = [
     LucideIcon(h, PR_BADGE_ICONS[badge.icon], { size: 12 }).attr("class", "size-3 shrink-0"),
     h.span.class("max-w-16 truncate").children(badge.text),
@@ -115,7 +115,15 @@ function PullRequestBadge(h: H, badge: PullRequestBadgePresentation) {
         .attr("target", "_blank")
         .attr("rel", "noopener noreferrer")
         .attr("aria-label", badge.label)
-        .on("click", () => undefined)
+        // A modified or middle click keeps the link's browser meaning.
+        .on(
+          "click",
+          ({ button, meta, ctrl, shift, alt }) =>
+            button !== 0 || meta || ctrl || shift || alt || badge.url === null
+              ? undefined
+              : SidebarMessage.PressedPullRequestBadge({ thread, url: badge.url }),
+          { preventDefault: true },
+        )
         .class(...cls)
         .children(...body);
 }
@@ -625,7 +633,7 @@ function drawThreadCard(h: H, thread: SidebarThread, view: RowView) {
               h.span.key("env").class("min-w-0 flex-1 truncate").children(envLabel),
             ]
           : h.span.class("flex-1"),
-        prBadge !== null && PullRequestBadge(h, prBadge),
+        prBadge !== null && PullRequestBadge(h, prBadge, thread.ref),
         issueBadge,
         diff &&
           h.span

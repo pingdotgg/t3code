@@ -71,6 +71,8 @@ import { ComposerAsk, ComposerRequest } from "./composer/composerState.ts";
 import { PreviewMiniPlayer } from "./preview/PreviewMiniPlayer.ts";
 import type { DiffFileEntry } from "./DiffView.ts";
 import { PanelAsk, PanelRequest } from "./panel/panelRequest.ts";
+import { ResolveChangeRequestLink } from "./panel/openChangeRequest.ts";
+import { OpenExternal } from "./pullRequest/listShared.ts";
 import { Icons } from "./Icons.ts";
 import { ServerFindMatch, ThreadAsk, ThreadRequest, ThreadViewMessage } from "./thread/messages.ts";
 import { CiteSelectionToolbar, HighlightFindMatches, RevealCitation } from "./thread/mounts.ts";
@@ -820,6 +822,12 @@ function onTimelineEvent(event: ThreadTimelineEvents): ThreadViewMessage {
       return ThreadViewMessage.PressedRunScript({ command: event.command });
     case "RequestedFileDrag":
       return ThreadViewMessage.StartedFileDrag({ path: event.path });
+    case "RequestedOpenChangeRequest":
+      return ThreadViewMessage.RequestedOpenChangeRequest({
+        url: event.url,
+        ask: null,
+        external: false,
+      });
   }
 }
 
@@ -1343,6 +1351,37 @@ const ThreadViewBase = Html.component({
       RequestedComposerThreadMention: ($, { threadId, title }) =>
         askComposer($, ComposerAsk.Insert({ text: "", thread: { threadId, title } })),
       PressedOpenChanges: ($) => askPanel($, PanelAsk.OpenChanges(), $.props.diffPanelOpen),
+      RequestedOpenChangeRequest: ($, { url, ask, external }) => {
+        const pullRequestsInApp = Option.match(AsyncResult.value($.queries.settings), {
+          onNone: () => true,
+          onSome: (settings) => settings.pullRequestLinksOpenInApp,
+        });
+        const issuesSupported = Option.exists(
+          AsyncResult.value($.queries.config),
+          (config) => config.environment.capabilities.issues === true,
+        );
+        if (external) return $.run(OpenExternal.make({ url }));
+        if (ask === null) {
+          return $.run(
+            ResolveChangeRequestLink.make({
+              url,
+              environmentId: $.props.environmentId,
+              threadId: $.props.threadId,
+              pullRequestsInApp,
+              issuesSupported,
+            }).pipe(
+              Command.map((resolved) =>
+                resolved === null
+                  ? Component.noop
+                  : ThreadViewMessage.ResolvedChangeRequestLink({ ask: resolved }),
+              ),
+            ),
+          );
+        }
+        const inApp = ask._tag === "OpenIssue" ? issuesSupported : pullRequestsInApp;
+        return inApp ? askPanel($, ask, $.props.diffPanelOpen) : $.run(OpenExternal.make({ url }));
+      },
+      ResolvedChangeRequestLink: ($, { ask }) => askPanel($, ask, $.props.diffPanelOpen),
       PressedSideChat: ($, { threadId }) =>
         askPanel($, PanelAsk.OpenSideChat({ threadId }), $.props.diffPanelOpen),
       ReceivedFavicon: ($, { url }) => $.evolve({ faviconUrl: url }),
@@ -1695,6 +1734,8 @@ const ThreadViewBase = Html.component({
                       return ThreadViewMessage.PressedSideChat({ threadId: event.threadId });
                     case "RequestedShowPreview":
                       return ThreadViewMessage.RequestedShowPreview({ tabId: event.tabId });
+                    case "RequestedOpenChangeRequest":
+                      return ThreadViewMessage.RequestedOpenChangeRequest(event);
                     case "FailedAction":
                       return ThreadViewMessage.FailedAction({ message: event.message });
                     case "RequestedComposerInsert":
@@ -2153,7 +2194,11 @@ const ThreadViewBase = Html.component({
     Component.provide(SearchThreadFind.layer),
     Component.provide(LoadFoldWork.layer),
     Component.provide(RunThreadAction.layer),
-    Component.provide([RunThreadMenuOp.layer, ShowNativeMenu.layer]),
+    Component.provide([
+      RunThreadMenuOp.layer,
+      ShowNativeMenu.layer,
+      ResolveChangeRequestLink.layer,
+    ]),
   );
 
 /**

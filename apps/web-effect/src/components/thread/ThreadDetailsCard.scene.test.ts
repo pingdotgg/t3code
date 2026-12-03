@@ -1,0 +1,74 @@
+import { DEFAULT_CLIENT_SETTINGS, ThreadId } from "@t3tools/contracts";
+import { Component } from "effect/ui";
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
+import type { Locator } from "effect/ui/testing";
+import { assert, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+
+import { I18n } from "../../i18n/I18n.ts";
+import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
+import { ThreadDetailsCard, UpdateItemSettings } from "./ThreadDetailsCard.ts";
+
+const props = {
+  threadId: ThreadId.make("thread-1"),
+  environmentId: memoryEnvironmentId,
+  cwd: "/repo",
+  environmentLabel: "Local",
+  scripts: [],
+  belowFind: false,
+  branch: "t3/feature",
+  worktreePath: null,
+};
+
+const grips = (root: Locator.Node) =>
+  HtmlLocator.queryAllByRole(root, "button", { name: /^Move /, hidden: true }).map((grip) =>
+    HtmlLocator.nameOf(root, grip).slice("Move ".length),
+  );
+
+const REST = [
+  "git",
+  "repositories",
+  "servers",
+  "automations",
+  "relationships",
+  "tasks",
+  "usage",
+  "context",
+  "machineLoad",
+];
+
+it.effect("draws blocks in the saved order and saves a dropped or arrow-key move", () =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(ThreadDetailsCard, props);
+    s.shared(I18n, { locale: "en" })
+      .keepPending("vcs")
+      .keepPending("config")
+      .keepPending("relations")
+      .keepPending("facts")
+      .loaded("settings", {
+        ...DEFAULT_CLIENT_SETTINGS,
+        threadDetailsOrder: ["scripts", "environment", "openIn", "branch", ...REST],
+      });
+    assert.deepStrictEqual(grips(s.current.root).slice(0, 4), [
+      "Project scripts",
+      "Environment and worktree",
+      "Open in editor",
+      "Branch and pull request",
+    ]);
+
+    // Dropping Project scripts on Open in editor restores the default, which saves as [].
+    s.drop(HtmlLocator.role("button", { name: "Move Open in editor" }), {
+      data: { "application/x-t3-thread-details-block": "scripts" },
+    })
+      .expectExact(UpdateItemSettings.make({ patch: { threadDetailsOrder: [] } }))
+      .resolve(UpdateItemSettings, Component.noop);
+
+    s.keydown(HtmlLocator.role("button", { name: "Move Environment and worktree" }), "ArrowDown")
+      .expectExact(
+        UpdateItemSettings.make({
+          patch: { threadDetailsOrder: ["scripts", "openIn", "environment", "branch", ...REST] },
+        }),
+      )
+      .resolve(UpdateItemSettings, Component.noop);
+  }),
+);

@@ -1,5 +1,5 @@
 import { UiSchema } from "effect/ui";
-import { ThreadId } from "@t3tools/contracts";
+import { IssueTrackerKind, ProjectId, ThreadId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 import { SurfaceKind } from "./SurfaceLauncher.ts";
@@ -26,6 +26,24 @@ export const PanelAsk = UiSchema.TaggedEnum({
   TogglePreview: { show: Schema.Boolean },
   /** The app's `view.reopenClosed`: reopen the last closed tab. */
   ReopenClosed: {},
+  /**
+   * apps/web's openPullRequest: the pull request in its own tab. `projectId` names the project
+   * that reads it when that is not the thread's own, such as one lent for a link on its host.
+   */
+  OpenPullRequest: {
+    host: Schema.String,
+    repository: Schema.String,
+    number: Schema.Number,
+    projectId: Schema.optional(ProjectId),
+  },
+  /** apps/web's openIssue: the issue in its own tab; `host` is empty for the tracker's default. */
+  OpenIssue: {
+    projectId: ProjectId,
+    tracker: IssueTrackerKind,
+    host: Schema.String,
+    scope: Schema.String,
+    key: Schema.String,
+  },
 });
 export type PanelAsk = typeof PanelAsk.Type;
 

@@ -182,6 +182,8 @@ export const timelineRowEventFields = {
   RequestedRevealFile: { path: Schema.String },
   RequestedRunInTerminal: { command: Schema.String },
   RequestedFileDrag: { path: Schema.String },
+  /** A pull request or issue link: it opens in the right panel, or in the browser. */
+  RequestedOpenChangeRequest: { url: Schema.String },
 } as const;
 
 export const TimelineRowEvents = UiSchema.TaggedEnum({
@@ -1588,6 +1590,8 @@ export const TimelineRow = Html.component({
             return $.emit(TimelineRowEvents.RequestedRunInTerminal(event));
           case "RequestedFileDrag":
             return $.emit(TimelineRowEvents.RequestedFileDrag(event));
+          case "RequestedOpenChangeRequest":
+            return $.emit(TimelineRowEvents.RequestedOpenChangeRequest(event));
         }
       },
       PressedCopy: ($, { id, text }) => $.run(CopyText.make({ id, text })),

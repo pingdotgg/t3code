@@ -9,10 +9,13 @@ import {
   resolveBrowserProfiles,
   ThreadId,
   EnvironmentId,
+  IssueTrackerKind,
+  ProjectId,
   ScopedProjectRef,
   ScopedThreadRef,
 } from "@t3tools/contracts";
 import * as Arr from "effect/Array";
+import { AsyncResult } from "effect/reactivity";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -37,6 +40,7 @@ import * as SettingsCoreApi from "../services/SettingsCoreApi.ts";
 import * as ThreadApi from "../services/ThreadApi.ts";
 import {
   ArrowLeft,
+  CircleDot,
   GitPullRequestArrow,
   Link2,
   Maximize2,
@@ -86,11 +90,23 @@ import { SideChatPane, SideChatTabState } from "./sideChat/SideChatPane.ts";
 const LinkedItemsPanel = Component.lazy("LinkedItemsPanel", () =>
   import("./panel/LinkedItemsPanel.ts").then((module) => module.LinkedItemsPanel),
 );
+const LazyIssueDetailPanel = Component.lazy("IssueDetailPanel", () =>
+  import("./issue/IssueDetailPanel.ts").then((module) => module.IssueDetailPanel),
+);
 
 /** A timeline file edit; kept as the original name so ThreadView's import stays valid. */
 export const DiffFileEntry = TimelineDiffFile;
 export type DiffFileEntry = TimelineDiffFile;
 
+/** apps/web's issue surface: one tab per issue, which a second open brings to front. */
+const IssueTarget = Schema.Struct({
+  projectId: ProjectId,
+  tracker: IssueTrackerKind,
+  host: Schema.String,
+  scope: Schema.String,
+  key: Schema.String,
+});
+type IssueTarget = typeof IssueTarget.Type;
 export const DiffViewProps = Schema.Struct({
   /**
    * False while its thread stays mounted but hidden: it takes no document keys, and its device and
@@ -133,10 +149,12 @@ const Surface = Schema.Union([
       "device",
       "linked-items",
       "pull-request",
+      "issue",
     ]),
     /**
-     * A file's path, a preview's server tab id, or a pull request tab's `host\nrepository\nnumber`
-     * (empty for the branch's own pull request).
+     * A file's path, a preview's server tab id, a pull request tab's
+     * `host\nrepository\nnumber[\nprojectId]` (empty for the branch's own pull request), or an
+     * issue tab's `projectId\ntracker\nhost\nscope\nkey`.
      */
     path: Schema.String,
     revealLine: Schema.Number,
@@ -288,7 +306,9 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
     host: Schema.String,
     repository: Schema.String,
     number: Schema.Number,
+    projectId: Schema.optional(ProjectId),
   },
+  RequestedOpenIssue: { issue: IssueTarget },
   PressedBackToLinkedItems: { id: Schema.String },
   RequestedLinkPullRequest: {},
   ClosedLinkDialog: {},
@@ -360,16 +380,48 @@ const pullRequestPath = (link: {
   readonly host: string;
   readonly repository: string;
   readonly number: number;
-}) => `${link.host}\n${link.repository}\n${link.number}`;
+  readonly projectId?: string | undefined;
+}) =>
+  `${link.host}\n${link.repository}\n${link.number}${link.projectId === undefined ? "" : `\n${link.projectId}`}`;
 
-/** The pull request a Pull request tab shows: the one it names, else the branch's own. */
-const pullRequestOf = (surface: Surface, relations: ThreadRelations | null) => {
+/**
+ * The pull request a Pull request tab shows: the one it names, else the branch's own. A named one
+ * may carry the project that reads it, when that is not the thread's.
+ */
+const pullRequestOf = (
+  surface: Surface,
+  relations: ThreadRelations | null,
+): {
+  readonly host: string;
+  readonly repository: string;
+  readonly number: number;
+  readonly projectId?: ProjectId;
+} | null => {
   if (relations === null) return null;
   if (surface.path.length > 0) {
-    const [host = "", repository = "", number = ""] = surface.path.split("\n");
-    return { host, repository, number: Number(number) };
+    const [host = "", repository = "", number = "", projectId = ""] = surface.path.split("\n");
+    return {
+      host,
+      repository,
+      number: Number(number),
+      ...(projectId.length > 0 ? { projectId: projectId as ProjectId } : {}),
+    };
   }
   return relations.current;
+};
+
+const issuePath = (issue: IssueTarget) =>
+  [issue.projectId, issue.tracker, issue.host.toLowerCase(), issue.scope, issue.key].join("\n");
+const issueSurface = (issue: IssueTarget): Surface => ({
+  id: `issue:${issuePath(issue)}`,
+  kind: "issue",
+  path: issuePath(issue),
+  revealLine: 0,
+});
+const decodeIssueTarget = Schema.decodeUnknownOption(IssueTarget);
+const issueOf = (surface: Surface) => {
+  const [projectId, tracker, host, scope, key] = surface.path.split("\n");
+  return Option.getOrNull(decodeIssueTarget({ projectId, tracker, host, scope, key }));
 };
 
 /** apps/web's visible links: the branch's pull request first, then the rest. */
@@ -433,6 +485,11 @@ const surfaceTitle = (
     case "pull-request": {
       const pullRequest = pullRequestOf(surface, relations);
       return pullRequest === null ? m(msg("Pull request")) : `#${pullRequest.number}`;
+    }
+    case "issue": {
+      // A git host numbers its issues; a tracker with keys of its own, such as Linear, names them.
+      const key = issueOf(surface)?.key ?? "";
+      return /^\d+$/.test(key) ? `#${key}` : key;
     }
   }
 };
@@ -825,6 +882,15 @@ const requestMessage = (ask: PanelAsk): DiffViewMessage =>
     OpenSurface: ({ kind }) => DiffViewMessage.PickedAddSurface({ kind }),
     TogglePreview: ({ show }) => DiffViewMessage.ReceivedPreviewToggle({ show }),
     ReopenClosed: () => DiffViewMessage.ReceivedReopenClosed(),
+    OpenPullRequest: ({ host, repository, number, projectId }) =>
+      DiffViewMessage.RequestedOpenPullRequest({
+        host,
+        repository,
+        number,
+        ...(projectId === undefined ? {} : { projectId }),
+      }),
+    OpenIssue: ({ projectId, tracker, host, scope, key }) =>
+      DiffViewMessage.RequestedOpenIssue({ issue: { projectId, tracker, host, scope, key } }),
   });
 
 export const DiffViewNoDeps = Html.component({
@@ -1028,6 +1094,17 @@ export const DiffViewNoDeps = Html.component({
         listIndex === -1
           ? [...withoutPullRequest, next]
           : withoutPullRequest.map((surface, index) => (index === listIndex ? next : surface));
+      const activeId = next.id;
+      return $.evolve({ surfaces, activeId, addMenuOpen: false }).run(
+        persistPanel($.props, { ...$.model, surfaces, activeId }),
+        ...focusChanged($.model.activeId, activeId),
+      );
+    },
+    RequestedOpenIssue: ($, { issue }) => {
+      const next = issueSurface(issue);
+      const surfaces = $.model.surfaces.some((surface) => surface.id === next.id)
+        ? $.model.surfaces
+        : [...$.model.surfaces, next];
       const activeId = next.id;
       return $.evolve({ surfaces, activeId, addMenuOpen: false }).run(
         persistPanel($.props, { ...$.model, surfaces, activeId }),
@@ -1438,6 +1515,10 @@ export const DiffViewNoDeps = Html.component({
     const keybindings = keybindingsOf(h.queries.config);
     const m = messagesFor(h.reads.i18n.locale);
     const threadId = props.threadId;
+    const issuesSupported = Option.exists(
+      AsyncResult.value(h.queries.config),
+      (config) => config.environment.capabilities.issues === true,
+    );
     const editor = props.editor ?? "vscode";
     const projectName = props.projectName ?? (props.cwd.split("/").at(-1) || m(msg("Project")));
     const availability = surfaceAvailability(props, model);
@@ -1469,6 +1550,8 @@ export const DiffViewNoDeps = Html.component({
           return icon(Link2);
         case "pull-request":
           return icon(GitPullRequestArrow);
+        case "issue":
+          return icon(CircleDot);
         case "preview":
         case "browser-new":
           return icon(Globe2);
@@ -1909,19 +1992,47 @@ export const DiffViewNoDeps = Html.component({
               threadId,
               links: linkedPullRequests(model.relations),
               issues: model.relations?.issues ?? [],
+              issuesInPanel: issuesSupported,
             },
-            onEmit: (event) =>
-              event._tag === "RequestedOpenPullRequest"
-                ? DiffViewMessage.RequestedOpenPullRequest({
+            onEmit: (event) => {
+              switch (event._tag) {
+                case "RequestedOpenPullRequest":
+                  return DiffViewMessage.RequestedOpenPullRequest({
                     host: event.host,
                     repository: event.repository,
                     number: event.number,
-                  })
-                : DiffViewMessage.RequestedLinkPullRequest(),
+                  });
+                case "RequestedOpenIssue":
+                  return DiffViewMessage.RequestedOpenIssue({ issue: event.issue });
+                case "RequestedLinkPullRequest":
+                  return DiffViewMessage.RequestedLinkPullRequest();
+              }
+            },
           });
+        case "issue": {
+          const issue = issueOf(surface);
+          if (issue === null) {
+            return Empty(h, { size: "compact", title: m(msg("Issues")) });
+          }
+          return LazyIssueDetailPanel(h, {
+            key: surface.id,
+            props: {
+              reference: { environmentId: props.environmentId, ...issue },
+              theme: props.theme,
+            },
+            onEmit: (event) =>
+              event._tag === "RequestedOpenThread"
+                ? DiffViewMessage.RequestedOpenThreadFromPullRequest({ thread: event.thread })
+                : undefined,
+            fallback: () =>
+              h.div
+                .class("flex flex-1 items-center justify-center")
+                .children(Spinner(h, { size: 14 })),
+          });
+        }
         case "pull-request": {
           const pullRequest = pullRequestOf(surface, model.relations);
-          const projectId = model.relations?.projectId ?? null;
+          const projectId = pullRequest?.projectId ?? model.relations?.projectId ?? null;
           if (pullRequest === null || projectId === null) {
             return Empty(h, {
               size: "compact",
@@ -1982,6 +2093,9 @@ export const DiffViewNoDeps = Html.component({
                       host: pullRequest.host,
                       repository: pullRequest.repository,
                       number: event.number,
+                      ...(pullRequest.projectId === undefined
+                        ? {}
+                        : { projectId: pullRequest.projectId }),
                     });
                   default:
                     return undefined;

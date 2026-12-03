@@ -6,6 +6,8 @@ import {
   EnvironmentId,
   ORCHESTRATION_V2_WS_METHODS,
   ThreadId,
+  IssueTrackerKind,
+  ProjectId,
   ThreadIssueLink,
   ThreadPullRequestLink,
 } from "@t3tools/contracts";
@@ -40,6 +42,8 @@ export const LinkedItemsPanelProps = Schema.Struct({
   threadId: ThreadId,
   links: Schema.Array(ThreadPullRequestLink),
   issues: Schema.Array(ThreadIssueLink),
+  /** Whether the environment reads issues, so a plain click opens one in its own tab. */
+  issuesInPanel: Schema.optional(Schema.Boolean),
 });
 export type LinkedItemsPanelProps = typeof LinkedItemsPanelProps.Type;
 
@@ -55,7 +59,7 @@ const LinkedItemsPanelMessage = UiSchema.TaggedEnum({
   DismissedMenu: {},
   PickedAction: { key: Schema.String, action: Schema.String },
   PressedRow: { key: Schema.String },
-  PressedIssue: { url: Schema.String },
+  PressedIssue: { url: Schema.String, external: Schema.Boolean },
   PressedLink: {},
   CompletedUnlink: {},
   FailedUnlink: { message: Schema.String },
@@ -69,6 +73,16 @@ export const LinkedItemsPanelEvents = UiSchema.TaggedEnum({
     host: Schema.String,
     repository: Schema.String,
     number: Schema.Number,
+  },
+  /** apps/web's openIssue: the issue in its own tab. */
+  RequestedOpenIssue: {
+    issue: Schema.Struct({
+      projectId: ProjectId,
+      tracker: IssueTrackerKind,
+      host: Schema.String,
+      scope: Schema.String,
+      key: Schema.String,
+    }),
   },
   RequestedLinkPullRequest: {},
 });
@@ -209,7 +223,22 @@ export const LinkedItemsPanelNoDeps = Html.component({
             }),
           );
     },
-    PressedIssue: ($, { url }) => $.run(OpenExternal.make({ url })),
+    PressedIssue: ($, { url, external }) => {
+      const issue = $.props.issues.find((entry) => entry.url === url);
+      return issue === undefined || external || $.props.issuesInPanel !== true
+        ? $.run(OpenExternal.make({ url }))
+        : $.emit(
+            LinkedItemsPanelEvents.RequestedOpenIssue({
+              issue: {
+                projectId: issue.projectId,
+                tracker: issue.tracker,
+                host: issue.host,
+                scope: issue.scope,
+                key: issue.key,
+              },
+            }),
+          );
+    },
     PressedLink: ($) => $.emit(LinkedItemsPanelEvents.RequestedLinkPullRequest()),
     CompletedUnlink: ($) => $,
     FailedUnlink: ($, { message }) =>
@@ -384,7 +413,12 @@ export const LinkedItemsPanelNoDeps = Html.component({
                     .key(issue.url)
                     .attr("type", "button")
                     .class(ROW)
-                    .on("click", () => LinkedItemsPanelMessage.PressedIssue({ url: issue.url }))
+                    .on("click", ({ meta, ctrl, shift, alt }) =>
+                      LinkedItemsPanelMessage.PressedIssue({
+                        url: issue.url,
+                        external: meta || ctrl || shift || alt,
+                      }),
+                    )
                     .children(
                       h.span
                         .class("shrink-0 font-mono text-xs text-muted-foreground")

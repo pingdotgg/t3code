@@ -228,6 +228,8 @@ export const SidebarModel = Schema.Struct({
 export type SidebarModel = typeof SidebarModel.Type;
 
 export const SidebarMessage = UiSchema.TaggedEnum({
+  /** A plain click on a row's pull request badge. */
+  PressedPullRequestBadge: { thread: ScopedThreadRef, url: Schema.String },
   UpdatedSearch: { value: Schema.String },
   PressedClearSearch: {},
   PressedSearchKey: { key: Schema.String },
@@ -354,6 +356,8 @@ export const SidebarMessage = UiSchema.TaggedEnum({
 export type SidebarMessage = typeof SidebarMessage.Type;
 
 export const SidebarEvents = UiSchema.TaggedEnum({
+  /** apps/web's badge click: the thread opens with its pull request in the right panel. */
+  RequestedOpenPullRequest: { thread: ScopedThreadRef, url: Schema.String },
   SelectedThread: { thread: ScopedThreadRef },
   RequestedCreateThread: { project: ScopedProjectRef },
   /** `nextThread` is the row to open when the settled thread was the open one. */

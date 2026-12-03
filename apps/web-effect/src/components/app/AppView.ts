@@ -433,6 +433,11 @@ export function AppView(
                 return AppMessage.RequestedUnsnoozeThread({
                   thread: event.thread,
                 });
+              case "RequestedOpenPullRequest":
+                return AppMessage.RequestedOpenPullRequestInThread({
+                  thread: event.thread,
+                  url: event.url,
+                });
               case "RequestedDeleteThread":
                 return AppMessage.RequestedDeleteThread({ thread: event.thread });
               case "RequestedTogglePinThread":

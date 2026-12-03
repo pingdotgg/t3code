@@ -1157,9 +1157,12 @@ function TypographySection(h: CoreFormH, context: CoreFormContext) {
 
 function ThreadDetailsRow(h: CoreFormH, { m, client, model }: CoreFormContext) {
   const enabled = THREAD_DETAILS_ITEMS.filter((item) => threadDetailsVisible(item, client)).length;
-  const isDefault = THREAD_DETAILS_ITEMS.every(
-    (item) => threadDetailsVisible(item, client) === item.defaultVisible,
-  );
+  // A saved order is never the default one: moving a block back saves `[]`.
+  const isDefault =
+    client.threadDetailsOrder.length === 0 &&
+    THREAD_DETAILS_ITEMS.every(
+      (item) => threadDetailsVisible(item, client) === item.defaultVisible,
+    );
   const open = model.open["thread-details-items"] === true;
   return Collapsible.Root(h, {
     key: "thread-details-items",
@@ -1171,13 +1174,19 @@ function ThreadDetailsRow(h: CoreFormH, { m, client, model }: CoreFormContext) {
           id: "thread-details-items",
           title: settingTitle("thread-details-items", m),
           description: m(
-            msg("Choose what the thread details card shows. You can also right-click the card."),
+            msg(
+              "Choose what the thread details card shows. On the card, right-click for this list or drag an item to move it.",
+            ),
           ),
           reset: isDefault
             ? null
             : Settings.ResetButton(h, {
                 label: m(msg("Reset thread details to default")),
-                onPress: setClient({ threadDetailsItems: {}, threadDetailsUsageEnabled: false }),
+                onPress: setClient({
+                  threadDetailsItems: {},
+                  threadDetailsOrder: [],
+                  threadDetailsUsageEnabled: false,
+                }),
               }),
           control: Button(h, {
             variant: "outline",

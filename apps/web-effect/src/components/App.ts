@@ -60,6 +60,8 @@ import {
 import { AppMessage, AppModel, AppProps, type AppRequest, PageAsk } from "./app/appSchema.ts";
 import { ThreadAsk } from "./thread/messages.ts";
 import { PanelAsk } from "./panel/panelRequest.ts";
+import { OpenExternal } from "./pullRequest/listShared.ts";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
   activeThreadOf,
   homeRoute,
@@ -669,6 +671,35 @@ export const AppNoDeps = Html.component({
             PageAsk.Thread({
               threadKey: key,
               ask: ThreadAsk.Panel({ ask: PanelAsk.OpenSurface({ kind: "pullRequests" }) }),
+            }),
+          ),
+        }).run(
+          RightPanelStore.set(withRightPanelOpen($.reads.rightPanelStore, key, true)),
+          Router.push(AppRoute, threadRoute(thread)).pipe(Command.asNoop),
+        );
+      },
+      // apps/web SidebarThreadRow's badge: the thread opens with its pull request beside it.
+      RequestedOpenPullRequestInThread: ($, { thread, url }) => {
+        const inApp = Option.match(AsyncResult.value($.queries.clientSettings), {
+          onNone: () => true,
+          onSome: (settings) => settings.pullRequestLinksOpenInApp,
+        });
+        const link = sourceControlClients.parseChangeRequestUrl(url)?.link;
+        if (!inApp || link === undefined) return $.run(OpenExternal.make({ url }));
+        const key = scopedThreadKey(thread);
+        return $.evolve({
+          lastActiveThread: thread,
+          ...ask(
+            $.model,
+            PageAsk.Thread({
+              threadKey: key,
+              ask: ThreadAsk.Panel({
+                ask: PanelAsk.OpenPullRequest({
+                  host: link.authority ?? link.host,
+                  repository: link.repository,
+                  number: link.number,
+                }),
+              }),
             }),
           ),
         }).run(

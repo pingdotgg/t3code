@@ -624,6 +624,8 @@ export const SidebarNoDeps = SidebarDef.make({
     PressedSnoozeThread: ($, { thread }) => $.combine(snoozeDefault(thread)),
     PressedUnsnoozeThread: ($, { thread }) =>
       $.emit(SidebarEvents.RequestedUnsnoozeThread({ thread })),
+    PressedPullRequestBadge: ($, { thread, url }) =>
+      $.emit(SidebarEvents.RequestedOpenPullRequest({ thread, url })),
     PressedDeleteThread: ($, { thread }) => $.emit(SidebarEvents.RequestedDeleteThread({ thread })),
     PressedUndo: ($) => $.combine(runUndo),
     ExpiredUndo: ($, { token }) =>

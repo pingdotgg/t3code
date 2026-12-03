@@ -41,6 +41,7 @@ import { LINK_HERE } from "../model.ts";
 import { I18n } from "../i18n/I18n.ts";
 import { messagesFor } from "../i18n/messages.ts";
 import { isElectron } from "./desktop.ts";
+import { mayOpenInPanel } from "../components/panel/openChangeRequest.ts";
 import { nativeMenu, ShowNativeMenu } from "../components/desktop/menus/nativeMenu.ts";
 import * as ThreadApi from "../services/ThreadApi.ts";
 import { Menu } from "../ui/index.ts";
@@ -1279,7 +1280,8 @@ type DrawEvent =
   | { readonly _tag: "run"; readonly command: string }
   | { readonly _tag: "drag"; readonly path: string }
   | { readonly _tag: "images"; readonly requests: ReadonlyArray<ImageRequest> }
-  | { readonly _tag: "gallery"; readonly gallery: LightboxGallery };
+  | { readonly _tag: "gallery"; readonly gallery: LightboxGallery }
+  | { readonly _tag: "changeRequest"; readonly url: string };
 
 /** `MountWordsMarkdown` that reports presses to `ChatMarkdown`, and shows which table copied. */
 const DrawChatMarkdown = Mount.makeStream(
@@ -1379,6 +1381,27 @@ const DrawChatMarkdown = Mount.makeStream(
           return element === null ? undefined : chipTargets.get(element);
         };
         node.addEventListener("click", (event) => {
+          // apps/web ChatMarkdown: a plain click on a pull request or issue link opens it beside
+          // the thread; modified clicks keep the browser's meaning.
+          const link =
+            event.target instanceof Element
+              ? event.target.closest<HTMLAnchorElement>("a[target='_blank'][href]")
+              : null;
+          if (
+            link !== null &&
+            actions &&
+            event.button === 0 &&
+            !event.metaKey &&
+            !event.ctrlKey &&
+            !event.shiftKey &&
+            !event.altKey &&
+            mayOpenInPanel(link.href)
+          ) {
+            event.preventDefault();
+            event.stopPropagation();
+            offer({ _tag: "changeRequest", url: link.href });
+            return;
+          }
           const target = chipFor(event);
           if (target === undefined) return;
           event.preventDefault();
@@ -1445,6 +1468,8 @@ export const ChatMarkdownEvents = UiSchema.TaggedEnum({
   RequestedRunInTerminal: { command: Schema.String },
   /** Desktop only: a file chip's drag, which the owner turns into a drag of the file. */
   RequestedFileDrag: { path: Schema.String },
+  /** A plain click on a pull request or issue link, which the owner may open beside the thread. */
+  RequestedOpenChangeRequest: { url: Schema.String },
 });
 export type ChatMarkdownEvents = typeof ChatMarkdownEvents.Type;
 
@@ -1463,6 +1488,7 @@ const ChatMarkdownMessage = UiSchema.TaggedEnum({
   ClosedFileMenu: {},
   PickedFileAction: { value: Schema.String },
   PressedRunCommand: { command: Schema.String },
+  PressedChangeRequestLink: { url: Schema.String },
   StartedFileChipDrag: { path: Schema.String },
   RequestedImages: { requests: Schema.Array(ImageRequestSchema) },
   ResolvedImages: { images: ImageUrls },
@@ -1719,6 +1745,8 @@ export const ChatMarkdown = Html.component({
         $.props.actions === true
           ? $.emit(ChatMarkdownEvents.RequestedRunInTerminal({ command }))
           : $,
+      PressedChangeRequestLink: ($, { url }) =>
+        $.emit(ChatMarkdownEvents.RequestedOpenChangeRequest({ url })),
       StartedFileChipDrag: ($, { path }) =>
         $.props.actions === true ? $.emit(ChatMarkdownEvents.RequestedFileDrag({ path })) : $,
       RequestedImages: ($, { requests }) => {
@@ -1771,6 +1799,8 @@ export const ChatMarkdown = Html.component({
                   return ChatMarkdownMessage.RequestedImages({ requests: event.requests });
                 case "gallery":
                   return ChatMarkdownMessage.PressedImage({ gallery: event.gallery });
+                case "changeRequest":
+                  return ChatMarkdownMessage.PressedChangeRequestLink({ url: event.url });
               }
             }),
           ),

@@ -41,6 +41,7 @@ import {
   GitCommitHorizontal,
   GitFork,
   GitMerge,
+  GripVertical,
   CircleDot,
   Github,
   MessagesSquare,
@@ -77,6 +78,7 @@ import * as T3Server from "../../services/T3Server.ts";
 import * as ThreadApi from "../../services/ThreadApi.ts";
 import { ContextMenu, LucideIcon, Menu, PlainButton, Spinner, Tooltip } from "../../ui/index.ts";
 import { storedDiffSelection } from "../panel/diffSelection.ts";
+import { PanelAsk } from "../panel/panelRequest.ts";
 import { ScriptIcon } from "../settings/DataProjects.ts";
 import {
   ThreadFacts,
@@ -86,19 +88,24 @@ import {
   type WorkflowPhase,
 } from "../../domain/thread/detailsData.ts";
 import {
+  isDefaultThreadDetailsOrder,
   isDefaultThreadDetailsVisibility,
   itemSettingsOf,
+  moveThreadDetailsBlock,
+  resolveThreadDetailsOrder,
   resolveThreadDetailsVisibility,
   RESET_THREAD_DETAILS_ITEMS,
   setThreadDetailsItem,
+  THREAD_DETAILS_BLOCKS,
   THREAD_DETAILS_ITEMS,
+  type ThreadDetailsBlock,
+  type ThreadDetailsBlockId,
   ThreadDetailsItemSettings,
   type ThreadDetailsVisibility,
 } from "./details/items.ts";
 import { BranchMenu } from "./details/BranchMenu.ts";
 import { RepositoryRow } from "./details/RepositoryRow.ts";
 import { ServersSection } from "./details/ServersSection.ts";
-import { OpenExternal } from "../pullRequest/listShared.ts";
 import { DetailsPullRequest, DetailsPullRequestProps } from "./detailsPullRequest.ts";
 import { DetailsScriptEditor, ScriptSettings } from "./detailsScriptEditor.ts";
 import {
@@ -193,10 +200,21 @@ export const ThreadDetailsCardMessage = UiSchema.TaggedEnum({
   CompletedAction: {},
   FailedAction: { message: Schema.String },
   RequestedComposerInsert: { text: Schema.String },
+  RequestedOpenChangeRequest: {
+    url: Schema.String,
+    ask: Schema.NullOr(PanelAsk),
+    external: Schema.Boolean,
+  },
   OpenedItemsMenu: { x: Schema.Number, y: Schema.Number },
   ClosedItemsMenu: {},
   ToggledItem: { id: Schema.String, visible: Schema.Boolean },
   PressedResetItems: {},
+  StartedBlockDrag: { id: Schema.String },
+  EndedBlockDrag: {},
+  EnteredBlockDrop: { id: Schema.String },
+  LeftBlockDrop: { id: Schema.String },
+  /** A block dropped on `target`, or moved one place by the keyboard on its grip. */
+  MovedBlock: { id: Schema.String, target: Schema.String },
   ToggledWorkflow: { threadId: ThreadId },
   ToggledPhase: { key: Schema.String, open: Schema.Boolean },
   PressedMergeBack: {},
@@ -206,7 +224,7 @@ export const ThreadDetailsCardMessage = UiSchema.TaggedEnum({
   CompletedLineageAction: { openThreadId: Schema.NullOr(ThreadId) },
   FailedLineageAction: { message: Schema.String },
   ToggledIssues: {},
-  PressedIssue: { url: Schema.String },
+  PressedIssue: { link: ThreadIssueLink, external: Schema.Boolean },
   RequestedShowPreview: { tabId: Schema.String },
 });
 type ThreadDetailsCardMessage = typeof ThreadDetailsCardMessage.Type;
@@ -221,6 +239,12 @@ export const ThreadDetailsCardEvents = UiSchema.TaggedEnum({
   RequestedComposerInsert: { text: Schema.String },
   /** A server opened in a browser tab of this thread; the right panel should show that tab. */
   RequestedShowPreview: { tabId: Schema.String },
+  /** A pull request or issue row: it opens in the right panel, or `url` in the browser. */
+  RequestedOpenChangeRequest: {
+    url: Schema.String,
+    ask: Schema.NullOr(PanelAsk),
+    external: Schema.Boolean,
+  },
 });
 
 /** The branch diff is slow on a big branch, so it fills the Changes totals in after status. */
@@ -325,7 +349,7 @@ const UsageSection = Component.lazy("ThreadDetailsUsage", () =>
   import("./details/UsageSection.ts").then((module) => module.UsageSection),
 );
 
-class UpdateItemSettings extends Command.Service<UpdateItemSettings>()(
+export class UpdateItemSettings extends Command.Service<UpdateItemSettings>()(
   "t3/thread/details/UpdateItemSettings",
   { args: { patch: Schema.Record(Schema.String, Schema.Unknown) }, success: Component.Noop },
 ) {
@@ -429,10 +453,14 @@ const ThreadDetailsCardModel = Schema.Struct({
   /** Commit opens the panel's commit dialog, as apps/web's git actions do. */
   commitOpen: Schema.Boolean,
   issuesExpanded: Schema.Boolean,
+  /** The block being dragged by its grip, and the block it is over, for the drop line. */
+  draggedBlock: Schema.NullOr(Schema.String),
+  dropOver: Schema.NullOr(Schema.String),
 });
 
 const DEFAULT_ITEM_SETTINGS: ThreadDetailsItemSettings = {
   threadDetailsItems: {},
+  threadDetailsOrder: [],
   threadDetailsUsageEnabled: false,
 };
 
@@ -566,6 +594,8 @@ export const ThreadDetailsCard = Html.component({
         phaseOpen: {},
         lineageBusy: null,
         issuesExpanded: false,
+        draggedBlock: null,
+        dropOver: null,
         commitOpen: false,
       }),
     update: {
@@ -678,6 +708,8 @@ export const ThreadDetailsCard = Html.component({
         $.emit(ThreadDetailsCardEvents.RequestedOpenSideChat({ threadId })),
       CompletedAction: ($) => $,
       FailedAction: ($, { message }) => $.emit(ThreadDetailsCardEvents.FailedAction({ message })),
+      RequestedOpenChangeRequest: ($, event) =>
+        $.emit(ThreadDetailsCardEvents.RequestedOpenChangeRequest(event)),
       RequestedComposerInsert: ($, { text }) =>
         $.emit(ThreadDetailsCardEvents.RequestedComposerInsert({ text })),
       OpenedItemsMenu: ($, { x, y }) => $.evolve({ itemsMenu: { x, y }, menu: null }),
@@ -692,6 +724,21 @@ export const ThreadDetailsCard = Html.component({
         $.evolve({ itemsMenu: null }).run(
           UpdateItemSettings.make({ patch: RESET_THREAD_DETAILS_ITEMS }),
         ),
+      StartedBlockDrag: ($, { id }) => $.evolve({ draggedBlock: id, dropOver: null }),
+      EndedBlockDrag: ($) => $.evolve({ draggedBlock: null, dropOver: null }),
+      EnteredBlockDrop: ($, { id }) => $.evolve({ dropOver: id }),
+      LeftBlockDrop: ($, { id }) => ($.model.dropOver === id ? $.evolve({ dropOver: null }) : $),
+      MovedBlock: ($, { id, target }) => {
+        const cleared = $.evolve({ draggedBlock: null, dropOver: null });
+        const order = resolveThreadDetailsOrder(itemSettingsFrom(valueOf($.queries.settings)));
+        const from = order.find((block) => block === id);
+        const to = order.find((block) => block === target);
+        return from === undefined || to === undefined || from === to
+          ? cleared
+          : cleared.run(
+              UpdateItemSettings.make({ patch: moveThreadDetailsBlock(order, from, to) }),
+            );
+      },
       ToggledWorkflow: ($, { threadId }) =>
         $.evolve({ workflowOpen: (open) => ({ ...open, [threadId]: !(open[threadId] ?? false) }) }),
       ToggledPhase: ($, { key, open }) =>
@@ -755,7 +802,20 @@ export const ThreadDetailsCard = Html.component({
       FailedLineageAction: ($, { message }) =>
         $.evolve({ lineageBusy: null }).emit(ThreadDetailsCardEvents.FailedAction({ message })),
       ToggledIssues: ($) => $.evolve({ issuesExpanded: !$.model.issuesExpanded }),
-      PressedIssue: ($, { url }) => $.run(OpenExternal.make({ url })),
+      PressedIssue: ($, { link, external }) =>
+        $.emit(
+          ThreadDetailsCardEvents.RequestedOpenChangeRequest({
+            url: link.url,
+            ask: PanelAsk.OpenIssue({
+              projectId: link.projectId,
+              tracker: link.tracker,
+              host: link.host,
+              scope: link.scope,
+              key: link.key,
+            }),
+            external,
+          }),
+        ),
       RequestedShowPreview: ($, { tabId }) =>
         $.emit(ThreadDetailsCardEvents.RequestedShowPreview({ tabId })),
     },
@@ -807,13 +867,110 @@ export const ThreadDetailsCard = Html.component({
         visible.gitActions && facts !== null
           ? facts.repositories.filter((repository) => repository.cwd !== props.cwd)
           : [];
-      const showWorkspace = visible.environment || visible.openIn || visible.scripts;
-      const showVcs =
-        (isRepo && (visible.branch || visible.changes)) ||
-        visible.branch ||
-        visible.gitActions ||
-        repositories.length > 0;
-      const showUsage = visible.usage || (visible.context && facts?.context != null);
+      const order = resolveThreadDetailsOrder(model.itemSettings);
+      const itemsDefault =
+        isDefaultThreadDetailsVisibility(visible) && isDefaultThreadDetailsOrder(order);
+      const usageSection = (key: "usage" | "context") =>
+        facts !== null &&
+        UsageSection(h, {
+          key,
+          props: {
+            environmentId: props.environmentId,
+            providerInstanceId: facts.providerInstanceId,
+            model: facts.model,
+            context: facts.context,
+            showUsage: key === "usage" && visible.usage,
+            showContext: key === "context" && visible.context,
+          },
+          fallback: () => h.div.class("hidden"),
+        });
+      const blocks = {
+        environment: [
+          visible.environment &&
+            environmentRow(h, m, props.environmentLabel, props.worktreePath, isRepo),
+        ],
+        openIn: [visible.openIn && editorRow(h, m, model)],
+        scripts: [visible.scripts && scriptsRow(h, m, model, scripts)],
+        branch: [
+          isRepo &&
+            visible.branch &&
+            BranchMenu(h, {
+              key: "branch",
+              props: branchRow(model, props.cwd, props.branch),
+              onEmit: (event) =>
+                event._tag === "Switched"
+                  ? ThreadDetailsCardMessage.SwitchedBranch({ refName: event.refName })
+                  : ThreadDetailsCardMessage.CreatedBranch({ refName: event.refName }),
+            }),
+          visible.branch &&
+            props.threadId !== null &&
+            pullRequestRows(h, m, model, props.threadId, props.environmentId, !isRepo),
+          visible.branch &&
+            relations !== null &&
+            issueRows(h, m, relations.issues, model.issuesExpanded),
+        ],
+        git: [
+          visible.gitActions &&
+            (!isRepo
+              ? PlainButton(h, {
+                  onPress: ThreadDetailsCardMessage.PressedQuickAction({ action: "init" }),
+                })
+                  .class(ROW)
+                  .children(
+                    LucideIcon(h, GitBranchPlus, { size: 14 }).attr("class", "size-3.5 shrink-0"),
+                    h.span.class("ml-0.5", LABEL).children(m(msg("Initialize Git"))),
+                  )
+              : status !== null && gitRow(h, m, status, model.menu === "git")),
+          isRepo &&
+            visible.changes &&
+            status !== null &&
+            changesRow(h, m, resolveChanges(status, model.branchChanges)),
+        ],
+        repositories: repositories.map((repository) =>
+          RepositoryRow(h, {
+            key: `repo:${repository.key}`,
+            props: {
+              name: repository.name,
+              cwd: repository.cwd,
+              environmentId: props.environmentId,
+            },
+          }),
+        ),
+        servers: [
+          visible.servers &&
+            props.threadId !== null &&
+            ServersSection(h, {
+              key: "servers",
+              props: { threadId: props.threadId, environmentId: props.environmentId },
+              onEmit: (event) =>
+                event._tag === "RequestedShowPreview"
+                  ? ThreadDetailsCardMessage.RequestedShowPreview({ tabId: event.tabId })
+                  : ThreadDetailsCardMessage.FailedAction({ message: event.message }),
+            }),
+        ],
+        automations: [
+          visible.automations &&
+            props.threadId !== null &&
+            AutomationsSection(h, {
+              key: "automations",
+              props: { threadId: props.threadId },
+              onEmit: (event) => ThreadDetailsCardMessage.FailedAction({ message: event.message }),
+              fallback: () => h.div.class("hidden"),
+            }),
+        ],
+        relationships: [
+          visible.lineage &&
+            relations !== null &&
+            lineageSection(h, m, model, relations, facts, visible),
+          visible.sideChats && relations !== null && sideChatsSection(h, m, model, relations),
+        ],
+        tasks: [],
+        usage: [visible.usage && usageSection("usage")],
+        context: [visible.context && facts?.context != null && usageSection("context")],
+        machineLoad: [],
+      } satisfies Record<ThreadDetailsBlockId, ReadonlyArray<unknown>>;
+      const units = blockUnits(order, (id) => rendersSomething(blocks[id]));
+      const shownIds = units.flatMap((unit) => unit.blocks.map((block) => block.id));
       return h.aside
         .attr("aria-label", m(msg("Thread details")))
         .attr("data-workspace-area", "details")
@@ -834,122 +991,40 @@ export const ThreadDetailsCard = Html.component({
               preventDefault: true,
             })
             .children(
-              showWorkspace &&
-                h.section
-                  .attr("aria-label", m(msg("Workspace")))
-                  .class(SECTION)
-                  .children(
-                    h.div
-                      .class("flex flex-col")
-                      .children(
-                        visible.environment &&
-                          environmentRow(h, m, props.environmentLabel, props.worktreePath, isRepo),
-                        visible.openIn && editorRow(h, m, model),
-                        visible.scripts && scriptsRow(h, m, model, scripts),
-                      ),
-                  ),
-              showVcs &&
-                h.section
-                  .attr("aria-label", m(msg("Version Control")))
-                  .class(SECTION, showWorkspace && SECTION_RULE)
-                  .children(
-                    h.div.class("flex flex-col").children(
-                      isRepo &&
-                        visible.branch &&
-                        BranchMenu(h, {
-                          key: "branch",
-                          props: branchRow(model, props.cwd, props.branch),
-                          onEmit: (event) =>
-                            event._tag === "Switched"
-                              ? ThreadDetailsCardMessage.SwitchedBranch({ refName: event.refName })
-                              : ThreadDetailsCardMessage.CreatedBranch({ refName: event.refName }),
-                        }),
-                      visible.branch &&
-                        props.threadId !== null &&
-                        pullRequestRows(h, m, model, props.threadId, props.environmentId, !isRepo),
-                      visible.branch &&
-                        relations !== null &&
-                        issueRows(h, m, relations.issues, model.issuesExpanded),
-                      visible.gitActions &&
-                        (!isRepo
-                          ? PlainButton(h, {
-                              onPress: ThreadDetailsCardMessage.PressedQuickAction({
-                                action: "init",
-                              }),
-                            })
-                              .class(ROW)
-                              .children(
-                                LucideIcon(h, GitBranchPlus, { size: 14 }).attr(
-                                  "class",
-                                  "size-3.5 shrink-0",
-                                ),
-                                h.span.class("ml-0.5", LABEL).children(m(msg("Initialize Git"))),
-                              )
-                          : status !== null && gitRow(h, m, status, model.menu === "git")),
-                      isRepo &&
-                        visible.changes &&
-                        status !== null &&
-                        changesRow(h, m, resolveChanges(status, model.branchChanges)),
-                      repositories.map((repository) =>
-                        RepositoryRow(h, {
-                          key: `repo:${repository.key}`,
-                          props: {
-                            name: repository.name,
-                            cwd: repository.cwd,
-                            environmentId: props.environmentId,
-                          },
-                        }),
-                      ),
-                    ),
-                  ),
-              visible.servers &&
-                props.threadId !== null &&
-                ServersSection(h, {
-                  key: "servers",
-                  props: { threadId: props.threadId, environmentId: props.environmentId },
-                  onEmit: (event) =>
-                    event._tag === "RequestedShowPreview"
-                      ? ThreadDetailsCardMessage.RequestedShowPreview({ tabId: event.tabId })
-                      : ThreadDetailsCardMessage.FailedAction({ message: event.message }),
-                }),
-              visible.automations &&
-                props.threadId !== null &&
-                AutomationsSection(h, {
-                  key: "automations",
-                  props: { threadId: props.threadId },
-                  onEmit: (event) =>
-                    ThreadDetailsCardMessage.FailedAction({ message: event.message }),
-                  fallback: () => h.div.class("hidden"),
-                }),
-              visible.lineage &&
-                relations !== null &&
-                lineageSection(h, m, model, relations, facts, visible),
-              visible.sideChats && relations !== null && sideChatsSection(h, m, model, relations),
-              showUsage &&
-                facts !== null &&
-                UsageSection(h, {
-                  key: "usage",
-                  props: {
-                    environmentId: props.environmentId,
-                    providerInstanceId: facts.providerInstanceId,
-                    model: facts.model,
-                    context: facts.context,
-                    showUsage: visible.usage,
-                    showContext: visible.context,
-                  },
-                  fallback: () => h.div.class("hidden"),
-                }),
+              // Built here, not in a helper, so each block keeps its own requirements.
+              units.map((unit) => {
+                const shell = unitShell(h, m, unit);
+                const rows = unit.blocks.map((block) => {
+                  const parts = blockShell(
+                    h,
+                    m,
+                    model,
+                    block,
+                    shownIds,
+                    unit.group === null ? "section" : "row",
+                  );
+                  return parts.root.children(
+                    parts.content.children(...blocks[block.id]),
+                    ...parts.chrome,
+                  );
+                });
+                return shell.root.children(
+                  shell.section === null
+                    ? rows
+                    : shell.section.children(h.div.class("flex flex-col").children(rows)),
+                );
+              }),
               // Only when nothing above shows, so an emptied card can be refilled.
               !hasVisibleItem(visible) &&
                 h.div.class("p-2").children(
-                  itemsMenu(h, m, model.itemsMenu, visible, {
+                  itemsMenu(h, m, model.itemsMenu, visible, itemsDefault, {
                     label: m(msg("Choose what to show")),
                   }),
                 ),
             ),
           hasVisibleItem(visible) &&
             model.itemsMenu !== null &&
-            itemsMenu(h, m, model.itemsMenu, visible),
+            itemsMenu(h, m, model.itemsMenu, visible, itemsDefault),
           model.commitOpen &&
             model.status !== null &&
             CommitDialog(h, {
@@ -1002,12 +1077,138 @@ export const ThreadDetailsCard = Html.component({
 const hasVisibleItem = (visible: ThreadDetailsVisibility) =>
   THREAD_DETAILS_ITEMS.some((item) => visible[item.id]);
 
+const BLOCK_DRAG_TYPE = "application/x-t3-thread-details-block";
+const GROUP_TITLES = { workspace: msg("Workspace"), versionControl: msg("Version Control") };
+
+const rendersSomething = (children: ReadonlyArray<unknown>) =>
+  children.some((child) => child !== null && child !== undefined && child !== false);
+
+// A unit hides when no section renders inside it (a nested component can draw nothing), and a
+// rule follows only a unit that shows. The sections' own top rules give way to these.
+const UNIT =
+  "border-border/65 not-has-[section]:hidden [&_section]:border-t-0 [&_section+section]:border-t [[data-thread-details-unit]:has(section)~&]:border-t";
+const GRIP =
+  "absolute z-10 flex h-8 w-2.5 cursor-grab touch-none items-center justify-center rounded-sm text-muted-foreground/70 opacity-0 outline-none hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-hover/block:opacity-100 active:cursor-grabbing pointer-coarse:hidden";
+
+interface BlockUnit {
+  readonly key: string;
+  readonly group: ThreadDetailsBlock["group"];
+  readonly blocks: ReadonlyArray<ThreadDetailsBlock>;
+}
+
+/**
+ * apps/web ThreadDetailsBlocks: the card's blocks that render, in the saved order, as units.
+ * Neighbors of one group share a section, as the card laid them out before blocks could move.
+ */
+function blockUnits(
+  order: ReadonlyArray<ThreadDetailsBlockId>,
+  renders: (id: ThreadDetailsBlockId) => boolean,
+): ReadonlyArray<BlockUnit> {
+  const runs: Array<Array<ThreadDetailsBlock>> = [];
+  for (const block of THREAD_DETAILS_BLOCKS.filter((block) => renders(block.id)).toSorted(
+    (a, b) => order.indexOf(a.id) - order.indexOf(b.id),
+  )) {
+    const last = runs.at(-1);
+    if (last !== undefined && block.group !== null && last[0]?.group === block.group) {
+      last.push(block);
+    } else runs.push([block]);
+  }
+  return runs.map((run, index) => {
+    const group = run[0]?.group ?? null;
+    return {
+      // Stable while blocks move within a run, so the section keeps its children's state.
+      key:
+        group === null
+          ? (run[0]?.id ?? "")
+          : `${group}-${runs.slice(0, index).filter((other) => other[0]?.group === group).length}`,
+      group,
+      blocks: run,
+    };
+  });
+}
+
+const unitShell = (h: H, m: M, unit: BlockUnit) => ({
+  root: h.div.key(`unit:${unit.key}`).attr("data-thread-details-unit", "").class(UNIT),
+  section:
+    unit.group === null
+      ? null
+      : h.section.attr("aria-label", m(GROUP_TITLES[unit.group])).class(SECTION),
+});
+
+/** A block's wrapper: the drop target, with its drop line and the grip that moves it. */
+function blockShell(
+  h: H,
+  m: M,
+  model: Shown,
+  block: ThreadDetailsBlock,
+  ids: ReadonlyArray<ThreadDetailsBlockId>,
+  inset: "section" | "row",
+) {
+  const index = ids.indexOf(block.id);
+  const dragging = model.draggedBlock === block.id;
+  const draggedIndex = ids.findIndex((id) => id === model.draggedBlock);
+  const name = m(block.label);
+  return {
+    root: h.div
+      .key(`block:${block.id}`)
+      .attr("data-thread-details-block-id", block.id)
+      .class("group/block relative", dragging && "opacity-40")
+      .dropTarget({ accepts: [BLOCK_DRAG_TYPE], dropEffect: "move" })
+      .on("dragenter", () => ThreadDetailsCardMessage.EnteredBlockDrop({ id: block.id }))
+      .on("dragleave", () => ThreadDetailsCardMessage.LeftBlockDrop({ id: block.id }))
+      .on("drop", ({ data }) => {
+        const from = data[BLOCK_DRAG_TYPE];
+        return from === undefined
+          ? ThreadDetailsCardMessage.EndedBlockDrag()
+          : ThreadDetailsCardMessage.MovedBlock({ id: from, target: block.id });
+      }),
+    content: h.div.attr("data-thread-details-block", ""),
+    chrome: [
+      model.dropOver === block.id &&
+        !dragging &&
+        h.div
+          .attr("data-thread-details-drop-line", "")
+          .attr("aria-hidden", "true")
+          // A block moved down lands after its target, and one moved up lands before it.
+          .class(
+            "pointer-events-none absolute inset-x-2 z-10 h-0.5 rounded-full bg-primary",
+            draggedIndex !== -1 && draggedIndex < index ? "-bottom-px" : "-top-px",
+          ),
+      h.button
+        .attr("type", "button")
+        .attr("aria-label", m(msg`Move ${{ name }}`))
+        .class(
+          GRIP,
+          inset === "section" ? "start-0 top-2" : "-start-2 top-0",
+          dragging && "opacity-100",
+        )
+        .draggable({ [BLOCK_DRAG_TYPE]: block.id }, { effectAllowed: "move" })
+        .on("dragstart", () => ThreadDetailsCardMessage.StartedBlockDrag({ id: block.id }))
+        .on("dragend", () => ThreadDetailsCardMessage.EndedBlockDrag())
+        .on(
+          "keydown",
+          ({ key }) => {
+            const target =
+              key === "ArrowUp" ? ids[index - 1] : key === "ArrowDown" ? ids[index + 1] : undefined;
+            return target === undefined
+              ? undefined
+              : ThreadDetailsCardMessage.MovedBlock({ id: block.id, target });
+          },
+          { preventDefault: true },
+        )
+        .children(LucideIcon(h, GripVertical, { size: 12 }).attr("class", "size-3")),
+    ],
+  };
+}
+
 /** apps/web ThreadDetailsItemsMenu: what the card shows, shared with Settings → Appearance. */
 function itemsMenu(
   h: H,
   m: M,
   at: { readonly x: number; readonly y: number } | null,
   visible: ThreadDetailsVisibility,
+  /** Visibility and block order are both the default, so Reset has nothing to do. */
+  isDefault: boolean,
   /** The empty card's "Choose what to show" row opens it from itself instead of a pointer. */
   trigger?: { readonly label: string },
 ) {
@@ -1025,7 +1226,7 @@ function itemsMenu(
         {
           value: RESET,
           label: m(msg("Reset to default")),
-          disabled: isDefaultThreadDetailsVisibility(visible),
+          disabled: isDefault,
         },
       ],
       ...(at === null || trigger !== undefined
@@ -1084,7 +1285,10 @@ function issueRows(h: H, m: M, issues: ReadonlyArray<ThreadIssueLink>, expanded:
       .key(`issue:${link.url}`)
       .class("pb-1.5")
       .children(
-        PlainButton(h, { onPress: ThreadDetailsCardMessage.PressedIssue({ url: link.url }) })
+        PlainButton(h)
+          .on("click", ({ meta, ctrl, shift, alt }) =>
+            ThreadDetailsCardMessage.PressedIssue({ link, external: meta || ctrl || shift || alt }),
+          )
           .attr("aria-label", m(msg`Issue ${{ key: link.displayKey }}: ${{ title: link.title }}`))
           .attr("title", link.title)
           .class(ROW, "h-auto min-h-8 items-start pt-1.5 pb-0")
@@ -1440,10 +1644,16 @@ function pullRequestRows(
     DetailsPullRequest(h, {
       key,
       props: { threadId, environmentId, projectId, inThisThread, ...input },
-      onEmit: (event) =>
-        event._tag === "FailedAction"
-          ? ThreadDetailsCardMessage.FailedAction({ message: event.message })
-          : ThreadDetailsCardMessage.RequestedComposerInsert({ text: event.text }),
+      onEmit: (event) => {
+        switch (event._tag) {
+          case "FailedAction":
+            return ThreadDetailsCardMessage.FailedAction({ message: event.message });
+          case "RequestedComposerInsert":
+            return ThreadDetailsCardMessage.RequestedComposerInsert({ text: event.text });
+          case "RequestedOpenChangeRequest":
+            return ThreadDetailsCardMessage.RequestedOpenChangeRequest(event);
+        }
+      },
     });
   const linkRow = (link: NonNullable<typeof current>) =>
     row(`pr:${link.host}/${link.repository}#${link.number}`, {
