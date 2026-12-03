@@ -389,24 +389,20 @@ function serializeAnchor(anchor: Element, inTableCell: boolean): string {
   if (!/^(?:https?:\/\/|mailto:)/i.test(href)) return content;
   const label = content.trim();
   if (!label) return content;
-  // Markdown drops spaces at a label's edges, so they go outside the link to keep words apart.
-  const start = content.indexOf(label);
-  return (
-    content.slice(0, start) +
-    serializeLinkLabel(label, href, inTableCell) +
-    content.slice(start + label.length)
-  );
-}
-
-function serializeLinkLabel(label: string, href: string, inTableCell: boolean): string {
   // The label arrives escaped; a bare address goes out as shown, since GFM links it again.
   const shown = label.replace(ESCAPED_PUNCTUATION, "$1");
   const bare = !/&#?[A-Za-z0-9]+;/.test(href) && autolinksBare(shown, href);
-  if (bare) return escapeTablePipes(shown, inTableCell);
   // GFM autolinks a bare address only when it fits this shape.
-  if (href === `mailto:${shown}` && /^[\w.+-]+@[\w-]+(?:\.[\w-]+)+(?<=[a-zA-Z])$/.test(shown))
-    return shown;
-  return markdownAnchor(label, href, inTableCell);
+  const bareEmail =
+    href === `mailto:${shown}` && /^[\w.+-]+@[\w-]+(?:\.[\w-]+)+(?<=[a-zA-Z])$/.test(shown);
+  if (bare || bareEmail) {
+    // Spaces the label had stay beside the address so neighbouring words stay apart.
+    const start = content.indexOf(label);
+    const address = bare ? escapeTablePipes(shown, inTableCell) : shown;
+    return content.slice(0, start) + address + content.slice(start + label.length);
+  }
+  // Markdown keeps spaces inside a label, so the link pastes back as it rendered.
+  return markdownAnchor(content, href, inTableCell);
 }
 
 /**

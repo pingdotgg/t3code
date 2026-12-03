@@ -142,15 +142,23 @@ describe("copying rendered Markdown links", () => {
     {
       source: 'abc<a href="https://example.com/"> there </a>friend',
       text: "abc there friend",
-      hrefs: ["https://example.com/"],
+      links: [["https://example.com/", " there "]],
+    },
+    {
+      source: "[ label ](https://example.com/)!",
+      text: "label !",
+      links: [["https://example.com/", " label "]],
     },
     {
       source:
         "Visit[ https://example.com/ ](https://example.com/)or[ hi@example.com ](mailto:hi@example.com)today.",
       text: "Visit https://example.com/ or hi@example.com today.",
-      hrefs: ["https://example.com/", "mailto:hi@example.com"],
+      links: [
+        ["https://example.com/", "https://example.com/"],
+        ["mailto:hi@example.com", "hi@example.com"],
+      ],
     },
-  ])("keeps link edge spaces when copying $source", ({ source, text, hrefs }) => {
+  ])("keeps link edge spaces when copying $source", ({ source, text, links }) => {
     const container = document.createElement("div");
     const renderMarkdown = (markdown: string) => {
       container.innerHTML = toHtml(
@@ -174,8 +182,11 @@ describe("copying rendered Markdown links", () => {
       const pasted = renderMarkdown(copied!.text);
       expect(pasted.innerText).toBe(text);
       expect(
-        [...pasted.querySelectorAll("a")].map((anchor) => anchor.getAttribute("href")),
-      ).toEqual(hrefs);
+        [...pasted.querySelectorAll("a")].map((anchor) => [
+          anchor.getAttribute("href"),
+          anchor.textContent,
+        ]),
+      ).toEqual(links);
     } finally {
       selection.removeAllRanges();
       container.remove();
