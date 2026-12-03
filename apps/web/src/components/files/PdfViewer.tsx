@@ -238,6 +238,10 @@ function PdfPage(props: {
                   event.preventDefault();
                   props.onPageLink(link.page);
                 }}
+                onAuxClick={(event) => {
+                  // Middle-clicking an <a> skips onClick and would open #page=N in a new app tab.
+                  if (event.button === 1) event.preventDefault();
+                }}
               />
             );
           })}
@@ -621,6 +625,7 @@ export default function PdfViewer(props: {
           <FileSurfaceFailure
             message={error}
             onRetry={() => {
+              scroll.current?.focus({ preventScroll: true });
               setError(null);
               setPdf(null);
               setRetrying(true);
