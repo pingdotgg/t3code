@@ -712,6 +712,18 @@ describe("hosted thread links", () => {
       [`[${hosted}]( https://example.com "Example")`],
       [`[${hosted}](\n<https://example.com>)`],
       [
+        `[${hosted}]( https://example.com/a(b(c))) ${hosted}`,
+        `[${hosted}]( https://example.com/a(b(c))) ${relabeled}`,
+      ],
+      [
+        `[${hosted}](https://example.com/a\\(b) ${hosted}`,
+        `[${hosted}](https://example.com/a\\(b) ${relabeled}`,
+      ],
+      [
+        `[${hosted}](https://example.com/a(b ${hosted})`,
+        `[${relabeled}](https://example.com/a(b ${relabeled})`,
+      ],
+      [
         `[${hosted}]( https://example.com) ${hosted}`,
         `[${hosted}]( https://example.com) ${relabeled}`,
       ],
