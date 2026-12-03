@@ -28,7 +28,10 @@ describe("FilesystemBrowseInput", () => {
     const decode = Schema.decodeUnknownSync(FilesystemBrowseInput);
     const maxLen = `/${"a".repeat(4095)}`;
     const tooLong = `/${"a".repeat(4096)}`;
-    expect(decode({ partialPath: maxLen, cwd: maxLen })).toEqual({ partialPath: maxLen, cwd: maxLen });
+    expect(decode({ partialPath: maxLen, cwd: maxLen })).toEqual({
+      partialPath: maxLen,
+      cwd: maxLen,
+    });
     expect(() => decode({ partialPath: tooLong })).toThrow();
     expect(() => decode({ partialPath: "./child", cwd: tooLong })).toThrow();
   });
