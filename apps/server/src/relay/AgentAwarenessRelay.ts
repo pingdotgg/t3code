@@ -483,7 +483,7 @@ export const make = Effect.gen(function* () {
   const publishConfirmDeadlines = new Map<ThreadId, number>();
   // Threads whose confirmation holds a completion, so a thread that settles during the hold still alerts.
   const heldCompletions = new Set<ThreadId>();
-  const unhiddenThreads = new Set<ThreadId>();
+  const unhiddenAtByThread = new Map<ThreadId, number>();
   let schedulePublishConfirm: (threadId: ThreadId) => Effect.Effect<void> = () => Effect.void;
   const publishRetries = new Map<
     ThreadId,
@@ -508,7 +508,6 @@ export const make = Effect.gen(function* () {
   });
 
   const publishThreadUnsafe = Effect.fn("publishThreadUnsafe")(function* (threadId: ThreadId) {
-    const unhidden = unhiddenThreads.delete(threadId);
     const publishAgentActivity = yield* readPublishAgentActivityEnabled;
     if (!publishAgentActivity) {
       yield* cancelPublishRetries;
@@ -614,9 +613,8 @@ export const make = Effect.gen(function* () {
       (snapshot.state?.phase === "completed" || snapshot.state?.phase === "failed") &&
       !hasLivePublishedState(publishedStateByThread, threadId)
     ) {
-      if (unhidden || Option.isNone(thread) || !terminalWorkSinceStart(thread.value, startedAt)) {
-        return;
-      }
+      const alertsAfter = Math.max(startedAt, unhiddenAtByThread.get(threadId) ?? startedAt);
+      if (Option.isNone(thread) || !terminalWorkSinceStart(thread.value, alertsAfter)) return;
     }
     if (
       publishedStateByThread.get(threadId) === publishIdentity &&
@@ -992,7 +990,9 @@ export const make = Effect.gen(function* () {
           if (!shouldPublishAgentAwarenessEvent(event)) {
             return Effect.void;
           }
-          if (event.type === "thread.unhidden") unhiddenThreads.add(threadId);
+          if (event.type === "thread.unhidden") {
+            unhiddenAtByThread.set(threadId, DateTime.toEpochMillis(event.occurredAt));
+          }
           return Effect.logDebug("agent activity publishing queued thread publish", {
             eventType: event.type,
             threadId,

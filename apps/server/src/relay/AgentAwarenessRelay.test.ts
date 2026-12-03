@@ -847,11 +847,14 @@ describe("AgentAwarenessRelay", () => {
         ["running", null, "waiting_for_approval", null, "waiting_for_input", null],
       );
 
-      const unhide = Effect.fnUntraced(function* (next: OrchestrationV2ThreadShell) {
+      const emit = Effect.fnUntraced(function* (
+        type: "thread.unhidden" | "thread.metadata-updated",
+        next: OrchestrationV2ThreadShell,
+      ) {
         yield* Ref.set(currentShell, next);
         yield* Queue.offer(events, {
-          id: EventId.make(`event:unhidden:${next.status}`),
-          type: "thread.unhidden",
+          id: EventId.make(`event:${type}:${next.status}:${next.title}`),
+          type,
           threadId: THREAD_ID,
           occurredAt: yield* DateTime.now,
           payload: { ...next, lastVisitedAt: null },
@@ -861,9 +864,11 @@ describe("AgentAwarenessRelay", () => {
         yield* TestClock.adjust("5 seconds");
         yield* relay.drain;
       });
-      yield* unhide(shell({ status: "completed", latestRunCompletedAt: yield* DateTime.now }));
+      const completed = shell({ status: "completed", latestRunCompletedAt: yield* DateTime.now });
+      yield* emit("thread.unhidden", completed);
+      yield* emit("thread.metadata-updated", { ...completed, title: "Renamed thread" });
       assert.lengthOf(publications, 6);
-      yield* unhide(shell());
+      yield* emit("thread.unhidden", shell());
       assert.equal(publications[6]?.state?.phase, "running");
     }),
   );
