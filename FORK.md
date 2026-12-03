@@ -69,12 +69,13 @@ Names and ids are set in `fork/ids.ts`; `node --test fork/rebrand.test.ts` holds
 
 ## Upstream files edited
 
-38 files, one row each; `fork/upstream-merge.sh` fails where this table and the edits differ.
+39 files, one row each; `fork/upstream-merge.sh` fails where this table and the edits differ.
 
 | File                                                  | Why                                                                                                                                                                                                                                                 |
 | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `.github/README.md`                                   | Added: the repository's front page: what this is, unofficial, no T3 marks; the root README stays upstream's                                                                                                                                         |
 | `.github/workflows/fork.yml`                          | Added: the fork's own checks on every pull request and on main: its tests, its table of upstream files, a bundle looked through by `fork/check-dist.mjs`                                                                                            |
+| `.github/workflows/release-mac.yml`                   | Added: a `v*` tag builds, signs, notarizes and staples the Mac app on the Mac mini's release runner (`fork/mac/release.sh`), kept as the run's artifact                                                                                             |
 | `.github/workflows/upstream-sync.yml`                 | Added: once a day, upstream's main merged on an `upstream-sync/` branch (`fork/upstream-merge.sh`) and opened as a pull request that lands itself when clean and green; the sync App's token is used by a job that runs nothing of the repository's |
 | `.github/workflows/ci.yml`                            | Each job's `runs-on` is a GitHub-hosted runner (`ubuntu-24.04`, `macos-latest`), not upstream's Blacksmith ones; nothing else of it changes, and its task-cache step stays upstream's alone                                                         |
 | `apps/desktop/package.json`                           | Product name `Invincible` (Electron's app name and data folder)                                                                                                                                                                                     |
@@ -124,7 +125,7 @@ Names and ids are set in `fork/ids.ts`; `node --test fork/rebrand.test.ts` holds
 | `fork/upstream-merge.sh`                                                                                                                                                                                                                        | Taking upstream's changes                                |
 | `fork/sync-ultra.sh`, `fork/ultra/build.sh`, `fork/ultra/tests.sh`, `fork/ultra/failures.mjs`, `fork/ultra/verdict.mjs`, `fork/ultra/known-failing.txt`, `fork/ultra/left.sh`                                                                   | Building and testing on Ultra                            |
 | `fork/release-ultra.sh`, `fork/ultra/gate.sh`, `fork/ultra/gate.test.ts`, `fork/ultra/zone.sh`, `fork/ultra/release.sh`, `fork/ultra/setup.sh`, `fork/ultra/invz.service`, `fork/ultra/invz-egress.{nft,service}`, `fork/ultra/node-writes.mjs` | Releasing a gated commit to a zone                       |
-| `fork/mini-build.sh`, `fork/mac/`                                                                                                                                                                                                               | The Mac app: built on the mini, signed on the MacBook    |
+| `fork/mini-build.sh`, `fork/mac/` (`release.sh`, the release runner's `runner-job-started.sh`)                                                                                                                                                  | The Mac app: built on the mini, signed on the MacBook    |
 | `fork/mobile/`                                                                                                                                                                                                                                  | The phone app's identity and look-through                |
 | `fork/push/`                                                                                                                                                                                                                                    | A zone's Apple push sender                               |
 
@@ -163,6 +164,17 @@ All builds and tests run on Ultra as `invbuild` (`fork/sync-ultra.sh`), never on
 - A **zone** is one server of this fork on a machine, apart from every other: `INVAPP_ZONE` and `INVAPP_PORT` name it
   (`fork/ultra/zone.sh`), with its own Linux user `invz-<zone>`, folder `/opt/invz-<zone>`, unit, port and egress rule. The
   scripts refuse to touch the old fork's live server (user `invapp`, unit `invincible-app`, port 7480).
+
+## The Mac release
+
+A `v*` tag runs `.github/workflows/release-mac.yml` on a self-hosted runner on the Mac mini (user `galahad`,
+`~/actions-runner-invincible`, a LaunchAgent at nice 10, its one label `invincible-release`). `fork/mac/release.sh` builds
+the app in a copy of the tagged commit (the fork's icons and words, the compile cache's script reworded too, no update
+feed), signs it with the Developer ID in `~/Library/Keychains/invincible-signing.keychain-db` (unlocked for the job and
+locked after; neither the identity, the team nor the password is printed), notarizes it with that keychain's profile
+`invincible-notary`, staples it, and keeps the zip as the run's artifact. The runner's job-started hook
+(`fork/mac/runner-job-started.sh`, `node --test fork/mac/runner.test.ts`) refuses every job but a `v*` tag of this repository
+running that workflow, before its first step, so no pull request or branch reaches the keychain.
 
 ## Left out of inv2, for now
 

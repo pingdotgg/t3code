@@ -1,0 +1,50 @@
+name: Release Mac
+
+# A v* tag builds the Mac app on the release runner (the Mac mini; its one label is invincible-release), signs it with the
+# Developer ID in the runner user's signing keychain, notarizes it with that keychain's profile invincible-notary, staples
+# it, and keeps it as this run's artifact (fork/mac/release.sh). The runner refuses any other job before its first step
+# (fork/mac/runner-job-started.sh, its job-started hook), so no pull request or branch reaches the keychain.
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-mac
+  cancel-in-progress: false
+
+jobs:
+  mac:
+    name: Mac app
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: invincible-release
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Vite+
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install: "false"
+
+      - name: Build, sign, notarize and staple
+        run: fork/mac/release.sh "${GITHUB_REF_NAME#v}" "$RUNNER_TEMP/out"
+
+      - name: Keep the app
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: invincible-mac-${{ github.ref_name }}
+          path: ${{ runner.temp }}/out/*.zip
+          if-no-files-found: error
