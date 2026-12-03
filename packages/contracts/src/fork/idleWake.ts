@@ -13,8 +13,8 @@ export const IDLE_WAKE_WS_METHODS = {
 } as const;
 
 export const IDLE_WAKE_PROMPT_MAX_CHARS = 4_000;
-export const IDLE_WAKE_GUARD_PATH_MAX_CHARS = 4_096;
-export const IDLE_WAKE_DEDUP_KEY_MAX_CHARS = 256;
+const IDLE_WAKE_GUARD_PATH_MAX_CHARS = 4_096;
+const IDLE_WAKE_DEDUP_KEY_MAX_CHARS = 256;
 
 const issue = (message: string) => new SchemaIssue.InvalidValue({ message });
 
