@@ -458,6 +458,44 @@ describe("MessagesTimeline work rows", () => {
     expect(screen.text()).not.toContain("Maximum update depth exceeded");
   });
 
+  it("settles an expanded group that overflows only while it has the allowance", async () => {
+    // A group whose content measures taller with the allowance's extra height than without
+    // it (a resized pane rewrapping rows) used to toggle the allowance until React gave up.
+    const scrollHeight = Object.getOwnPropertyDescriptor(Element.prototype, "scrollHeight")!;
+    Object.defineProperty(Element.prototype, "scrollHeight", {
+      configurable: true,
+      get(this: Element) {
+        if (!(this instanceof HTMLElement) || !this.hasAttribute("data-tool-group-scroll")) {
+          return scrollHeight.get!.call(this) as number;
+        }
+        const withAllowance = this.style.maxHeight.endsWith(" 48px)");
+        return this.clientHeight + (withAllowance ? 2 : 40);
+      },
+    });
+    onTestFinished(() => {
+      Object.defineProperty(Element.prototype, "scrollHeight", scrollHeight);
+    });
+    await using screen = await renderTimeline(
+      Array.from({ length: 13 }, (_, index) =>
+        work(`tool-${index}`, {
+          tone: "tool",
+          itemType: "dynamic_tool",
+          label: `Tool ${index}`,
+          toolLifecycleStatus: "completed",
+        }),
+      ),
+    );
+    await click(
+      screen.container.querySelector<HTMLElement>('[data-timeline-row-kind="work-toggle"] button')!,
+    );
+    await vi.waitFor(() => {
+      expect(
+        screen.container.querySelector<HTMLElement>("[data-tool-group-scroll]")?.clientHeight,
+      ).toBeGreaterThan(0);
+    });
+    expect(screen.text()).not.toContain("Maximum update depth exceeded");
+  });
+
   it("wraps a clipped notice in place and collapses it again", async () => {
     const notice = "MCP client failed to start. ".repeat(14).trim();
     const projectedItem = v2Item("system_notice", { message: notice, level: "warning" });
