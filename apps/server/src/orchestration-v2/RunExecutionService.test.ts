@@ -5023,6 +5023,50 @@ it.effect.each([
   }),
 );
 
+it.effect.each([
+  { name: "a coding thread keeps", lesson: false, expected: ["https://ocw.example/ps1-sol.pdf"] },
+  { name: "a lesson stores no", lesson: true, expected: [] },
+])("$name web search result links", ({ lesson, expected }) =>
+  Effect.gen(function* () {
+    const urls = yield* Ref.make<ReadonlyArray<string>>([]);
+    yield* runBackgroundItemScenario(
+      `lesson-search-${lesson}`,
+      (ids) => [
+        {
+          type: "turn_item.updated",
+          driver,
+          turnItem: {
+            ...makeLinkedChildTurnItemFixture({ ids, driver, type: "command_execution" }),
+            id: ids.itemId,
+            threadId: ids.threadId,
+            runId: ids.runId,
+            nodeId: ids.rootNodeId,
+            status: "completed",
+            type: "web_search",
+            patterns: ["8.01SC problem set solutions"],
+            results: [{ title: "PS1 solutions", url: "https://ocw.example/ps1-sol.pdf" }],
+          },
+        } as ProviderAdapter.ProviderAdapterV2Event,
+        rootTerminalEvent(ids, "completed"),
+      ],
+      {
+        lesson,
+        onIngest: (event) =>
+          event.type === "turn_item.updated" && event.turnItem.type === "web_search"
+            ? Ref.update(urls, (current) => [
+                ...current,
+                ...(
+                  (event.turnItem as { readonly results?: ReadonlyArray<{ url?: string }> })
+                    .results ?? []
+                ).flatMap((result) => (result.url === undefined ? [] : [result.url])),
+              ])
+            : Effect.void,
+      },
+    );
+    assert.deepEqual(yield* Ref.get(urls), expected);
+  }),
+);
+
 it("resolves every course answer tool before redacting", () => {
   for (const name of RunExecutionService.COURSE_ANSWER_TOOLS) {
     assert.strictEqual(resolveT3McpToolId(`mcp__t3-code__${name}`), name);
