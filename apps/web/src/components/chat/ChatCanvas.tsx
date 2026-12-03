@@ -242,7 +242,7 @@ export function ChatCanvas({
             render={
               <div
                 role="separator"
-                aria-label={gt("Resize conversation")}
+                aria-label={gt`Resize conversation`}
                 aria-orientation="vertical"
                 aria-valuemin={640}
                 aria-valuemax={maxHalfWidth * 2}

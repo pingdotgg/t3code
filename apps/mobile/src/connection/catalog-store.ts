@@ -19,18 +19,24 @@ export const CONNECTION_CATALOG_KEY = "t3code.connection-catalog.v1";
 export const LEGACY_CONNECTIONS_KEY = "t3code.connections";
 
 const CATALOG_ERROR_MESSAGES = {
-  decode: msg("Could not decode the local connection catalog: {cause}"),
-  encode: msg("Could not encode the local connection catalog: {cause}"),
-  load: msg("Could not load the local connection catalog: {cause}"),
-  save: msg("Could not save the local connection catalog: {cause}"),
-  delete: msg("Could not delete the local connection catalog: {cause}"),
-  migrate: msg("Could not migrate the local connection catalog: {cause}"),
+  decode: ({ cause }: { cause: string }) =>
+    msg`Could not decode the local connection catalog: ${{ cause }}`,
+  encode: ({ cause }: { cause: string }) =>
+    msg`Could not encode the local connection catalog: ${{ cause }}`,
+  load: ({ cause }: { cause: string }) =>
+    msg`Could not load the local connection catalog: ${{ cause }}`,
+  save: ({ cause }: { cause: string }) =>
+    msg`Could not save the local connection catalog: ${{ cause }}`,
+  delete: ({ cause }: { cause: string }) =>
+    msg`Could not delete the local connection catalog: ${{ cause }}`,
+  migrate: ({ cause }: { cause: string }) =>
+    msg`Could not migrate the local connection catalog: ${{ cause }}`,
 };
 
 function catalogError(operation: keyof typeof CATALOG_ERROR_MESSAGES, cause: unknown) {
   return new ConnectionTransientError({
     reason: "remote-unavailable",
-    detail: m(CATALOG_ERROR_MESSAGES[operation], { cause: String(cause) }),
+    detail: m(CATALOG_ERROR_MESSAGES[operation]({ cause: String(cause) })),
   });
 }
 

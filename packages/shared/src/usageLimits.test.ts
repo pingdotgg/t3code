@@ -57,6 +57,72 @@ function provider(overrides: Partial<ServerProvider>): ServerProvider {
   };
 }
 
+describe("fork Antigravity quota sources", () => {
+  const r = EnvironmentId.make("f09bd817-fad0-40a4-b898-c48fbf35c250");
+  const s = EnvironmentId.make("43f8a287-6d11-4ba2-86a2-9ac38931676c");
+  const k = EnvironmentId.make("c06cd036-7c49-4340-a4f9-0cb4c4fe8022");
+  const m5 = EnvironmentId.make("2c1670a2-2196-43fc-8527-d51cc6e7650a");
+  const other = EnvironmentId.make("other");
+  const instanceId = ProviderInstanceId.make("antigravity");
+  const driver = ProviderDriverKind.make("antigravity");
+  const current = "2026-09-03T12:00:00.000Z";
+  const report = (checkedAt: string, usedPercent: number) =>
+    provider({
+      driver,
+      instanceId,
+      usageLimits: { checkedAt, windows: [{ ...window, usedPercent }] },
+    });
+  const primary = report("2026-09-03T11:59:00.000Z", 21);
+  const fallback = report(current, 22);
+  const unavailable = provider({
+    driver,
+    instanceId,
+    usageLimits: {
+      checkedAt: current,
+      windows: [],
+      unavailable: { reason: "unsupported", message: "Sign in with Google." },
+    },
+  });
+  const presentation = (
+    label: string,
+    providers: readonly ServerProvider[],
+    phase = "connected",
+  ) => ({
+    entry: { target: { label } },
+    connection: { phase },
+    serverConfig: { providers },
+  });
+
+  it.each([
+    { name: "prefers R even when S has a newer report", primary, winner: 21 },
+    {
+      name: "falls back when R's reading is stale",
+      primary: report("2026-09-03T11:44:00.000Z", 21),
+      winner: 22,
+    },
+    { name: "falls back when R can't read quota", primary: unavailable, winner: 22 },
+    { name: "falls back when R is offline", primary, phase: "offline", winner: 22 },
+  ])("$name", ({ primary, phase, winner }) => {
+    const input = new Map([
+      [s, presentation("s", [fallback])],
+      [k, presentation("k", [report(current, 23)])],
+      [m5, presentation("m5", [unavailable])],
+      [r, presentation("Renamed primary", [primary], phase)],
+      [other, presentation("Other", [report(current, 42)])],
+    ]);
+
+    expect(
+      collectLimitAccounts(input, now).map(({ limits }) => limits.windows[0]?.usedPercent),
+    ).toEqual([winner, 42]);
+    expect(collectLimitNotices(input, undefined, now)).toEqual([]);
+  });
+
+  it("keeps local quota when neither preferred host is selected", () => {
+    const input = new Map([[k, presentation("k", [report(current, 23)])]]);
+    expect(collectLimitAccounts(input, now)).toHaveLength(1);
+  });
+});
+
 describe("new thread model fallback", () => {
   const selection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.1-sol" };
   const fallback = { instanceId: ProviderInstanceId.make("claude"), model: "claude-fable-5-1" };

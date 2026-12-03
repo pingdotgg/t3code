@@ -1,5 +1,5 @@
 import {
-  type EnvironmentId,
+  EnvironmentId,
   type ModelSelection,
   type ServerSettings,
   type ProjectId,
@@ -159,9 +159,7 @@ function cursorUsageWindowRank(id: string): number {
   return rank < 0 ? CURSOR_USAGE_WINDOWS.length : rank;
 }
 
-export function providersWithLimits(
-  providers: readonly ServerProvider[],
-): readonly ServerProvider[] {
+function providersWithLimits(providers: readonly ServerProvider[]): readonly ServerProvider[] {
   return providers.filter(
     (provider) =>
       provider.enabled &&
@@ -175,12 +173,56 @@ export type LimitPresentations = ReadonlyMap<
   EnvironmentId,
   {
     readonly entry: { readonly target: { readonly label: string } };
+    readonly connection?: { readonly phase: string };
     readonly serverConfig: {
       readonly providers: readonly ServerProvider[];
       readonly usageLimitSources?: UsageLimitSourceSnapshots | undefined;
     } | null;
   }
 >;
+
+const fleetAntigravitySources = [
+  EnvironmentId.make("f09bd817-fad0-40a4-b898-c48fbf35c250"), // R
+  EnvironmentId.make("43f8a287-6d11-4ba2-86a2-9ac38931676c"), // S
+] as const;
+const fleetAntigravityHosts = new Set<EnvironmentId>([
+  ...fleetAntigravitySources,
+  EnvironmentId.make("c06cd036-7c49-4340-a4f9-0cb4c4fe8022"), // K
+  EnvironmentId.make("f56b3990-f031-4e7a-9c9b-c6166a702eb7"), // M3
+  EnvironmentId.make("2c1670a2-2196-43fc-8527-d51cc6e7650a"), // M5
+]);
+
+function isFleetAntigravityInstance(provider: ServerProvider): boolean {
+  return provider.driver === "antigravity" && provider.instanceId === "antigravity";
+}
+
+export function visibleQuotaProviders(presentations: LimitPresentations, now?: number) {
+  // The fork's default Antigravity instances share one subscription.
+  const selected = fleetAntigravitySources.filter((id) => presentations.has(id));
+  const readable = selected.flatMap((id) => {
+    const presentation = presentations.get(id);
+    if (presentation?.connection && presentation.connection.phase !== "connected") return [];
+    const provider = providersWithLimits(presentation?.serverConfig?.providers ?? []).find(
+      isFleetAntigravityInstance,
+    );
+    const limits = provider?.usageLimits;
+    return limits && limitsNotice(limits) === null ? [{ id, limits }] : [];
+  });
+  const source =
+    readable.find(
+      ({ limits }) => now === undefined || now - Date.parse(limits.checkedAt) <= 15 * MINUTE,
+    )?.id ??
+    readable[0]?.id ??
+    selected[0];
+  return (environmentId: EnvironmentId, providers: readonly ServerProvider[]) =>
+    providersWithLimits(providers).filter(
+      (provider) =>
+        source === undefined ||
+        environmentId === source ||
+        !fleetAntigravityHosts.has(environmentId) ||
+        !isFleetAntigravityInstance(provider),
+    );
+}
 
 export function collectExternalUsageLinks(
   presentations: LimitPresentations,
@@ -339,7 +381,10 @@ export function collectHttpQuotaSources(presentations: Parameters<typeof collect
   );
 }
 
-export function collectLimitAccounts(presentations: LimitPresentations): readonly LimitAccount[] {
+export function collectLimitAccounts(
+  presentations: LimitPresentations,
+  now?: number,
+): readonly LimitAccount[] {
   const accounts = new Map<string, LimitAccount>();
   const creditSources = new Map<string, LimitAccount>();
   const hubRedeems = new Map<string, LimitAccount>();
@@ -413,9 +458,10 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
     });
   };
   const resolveKey = limitAccountKeyResolver(presentations);
+  const visible = visibleQuotaProviders(presentations, now);
   for (const [environmentId, presentation] of presentations) {
     const label = presentation.entry.target.label;
-    for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
+    for (const provider of visible(environmentId, presentation.serverConfig?.providers ?? [])) {
       if (!provider.usageLimits || limitsNotice(provider.usageLimits) !== null) continue;
       merge(nativeRowKey(resolveKey, environmentId, provider), {
         key: `${environmentId}:${provider.instanceId}`,
@@ -473,11 +519,13 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
 /** Hub accounts whose read failed and that no other report shows as a row, with their names. */
 export function unshownFailedHubAccounts(
   presentations: LimitPresentations,
+  now?: number,
 ): ReadonlyMap<UsageLimitSourceAccount, string> {
   const resolveKey = limitAccountKeyResolver(presentations);
+  const visible = visibleQuotaProviders(presentations, now);
   const shownRows = new Set<string>();
   for (const [environmentId, presentation] of presentations) {
-    for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
+    for (const provider of visible(environmentId, presentation.serverConfig?.providers ?? [])) {
       if (provider.usageLimits && limitsNotice(provider.usageLimits) === null) {
         shownRows.add(nativeRowKey(resolveKey, environmentId, provider));
       }

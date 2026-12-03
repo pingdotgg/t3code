@@ -34,6 +34,7 @@ interface MappedText {
 interface Interpreter {
   readonly language: string;
   readonly inline: (flag: string) => boolean;
+  readonly optionalInline?: ReadonlySet<string>;
   readonly shortFlags?: RegExp;
   readonly valueOptions?: ReadonlySet<string>;
   readonly scriptFileOptions?: ReadonlySet<string>;
@@ -100,13 +101,29 @@ const INTERPRETERS: Record<string, Interpreter> = {
   fish: {
     language: "fish",
     inline: flagIn("-c", "--command"),
-    // Bundles like -lc and -ic; a c after -C, -d, -o or -p is that option's value.
+    // Bundles like -lc and -ic; a c after a value option such as -C or -d is that option's value.
     shortFlags: /^-(?!-)[hilnNPv]*/u,
+    valueOptions: new Set([
+      "-C",
+      "--init-command",
+      "-d",
+      "--debug",
+      "-D",
+      "--debug-stack-frames",
+      "-o",
+      "--debug-output",
+      "-p",
+      "--profile",
+      "--profile-startup",
+      "-f",
+      "--features",
+    ]),
     stdin: "without-script-file",
   },
   node: {
     language: "javascript",
-    inline: flagIn("-e", "--eval", "-p", "--print", "-pe"),
+    inline: flagIn("-e", "--eval", "-pe"),
+    optionalInline: new Set(["-p", "--print"]),
     valueOptions: new Set([
       "-r",
       "--require",
@@ -118,6 +135,11 @@ const INTERPRETERS: Record<string, Interpreter> = {
       "--env-file",
       "--env-file-if-exists",
       "--experimental-loader",
+      "--title",
+      "--inspect-port",
+      "--disable-warning",
+      "--unhandled-rejections",
+      "--redirect-warnings",
     ]),
     stdin: "without-script-file",
   },
@@ -154,6 +176,7 @@ const INTERPRETERS: Record<string, Interpreter> = {
     inline: flagIn("-e"),
     valueOptions: new Set(["-l", "-s"]),
     stdin: "without-script-file",
+    repeatable: true,
   },
   pwsh: {
     language: "powershell",
@@ -476,8 +499,12 @@ function interpreterArgs(
         if (value === undefined) index += shellOptionValues(program, flag);
         continue;
       }
-      if (interpreter.inline(name)) {
+      const optionalInline = interpreter.optionalInline?.has(name);
+      if (optionalInline || interpreter.inline(name)) {
         const next = args[index + 1];
+        if (optionalInline && value === undefined && (!next || next.value.startsWith("-"))) {
+          continue;
+        }
         if (value !== undefined) scripts.push({ word: arg, start: flag.length - value.length });
         else if (next) scripts.push(whole(next));
         else return { scripts, scriptFromFile: true };
