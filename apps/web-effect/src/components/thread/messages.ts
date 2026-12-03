@@ -88,6 +88,9 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   DismissedQuestion: { requestId: RuntimeRequestId },
   TickedClock: { now: Schema.Number },
   PressedForkFromRun: { runId: RunId },
+  PressedRetryWorkspacePreparation: { runId: RunId },
+  /** The worktree setup card's Open terminal: the drawer opens on the setup script's terminal. */
+  RequestedOpenSetupTerminal: { terminalId: Schema.String },
   SucceededForkFromRun: { threadId: ThreadId },
   RequestedRewind: {
     checkpointId: CheckpointId,

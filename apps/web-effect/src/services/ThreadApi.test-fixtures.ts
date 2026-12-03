@@ -9,6 +9,7 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import { type ThreadSnapshot } from "../domain/thread/timeline.ts";
 import { type ThreadRelations } from "../domain/thread/detailsData.ts";
+import { type WorktreeSetupState } from "../domain/thread/worktreeSetup.ts";
 import * as Environments from "./Environments.ts";
 import { type ThreadApiCall, ThreadApi } from "./ThreadApi.ts";
 
@@ -21,6 +22,8 @@ export const makeMemory = (options?: {
   readonly relations?: Readonly<Record<string, ThreadRelations>>;
   /** What the server's find answers; without it the search fails. */
   readonly search?: OrchestrationV2SearchThreadResult;
+  /** Each thread's worktree setup; without one a thread has none. */
+  readonly worktreeSetup?: Readonly<Record<string, WorktreeSetupState>>;
 }) =>
   Layer.effect(
     ThreadApi,
@@ -54,6 +57,11 @@ export const makeMemory = (options?: {
         editQueuedRun: ({ threadId, runId, text }) =>
           record({ _tag: "editQueuedRun", threadId, runId, text }),
         resumeQueue: (threadId) => record({ _tag: "resumeQueue", threadId }),
+        worktreeSetup: (threadId) => Stream.succeed(options?.worktreeSetup?.[threadId] ?? null),
+        cancelWorktreeSetup: (threadId) =>
+          record({ _tag: "cancelWorktreeSetup", threadId }).pipe(Effect.as(true)),
+        retryWorkspacePreparation: ({ threadId, runId }) =>
+          record({ _tag: "retryWorkspacePreparation", threadId, runId }),
         resolveGuestMessage: ({ threadId, guestMessageId, decision }) =>
           record({ _tag: "resolveGuestMessage", threadId, guestMessageId, decision }),
         closeGuestShare: (threadId) => record({ _tag: "closeGuestShare", threadId }),

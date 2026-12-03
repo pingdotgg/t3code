@@ -10,6 +10,7 @@ import {
   ThreadId,
   CheckpointScopeId,
   RuntimeRequestId,
+  type WorktreeSetupSnapshot,
 } from "@t3tools/contracts";
 import { turnItemOutputText } from "@t3tools/client-runtime/work-log/item-detail";
 import { TimestampFormat } from "@t3tools/contracts/settings";
@@ -41,6 +42,7 @@ import {
   MessageCircle,
   MessagesSquare,
   Minimize2,
+  RotateCcw,
   Zap,
 } from "lucide";
 import { snoozeWakeLabel } from "@t3tools/client-runtime/state/thread-settled";
@@ -62,6 +64,8 @@ import {
   InlineButton,
   LucideIcon,
   PlainButton,
+  Popover,
+  Spinner,
 } from "../../ui/index.ts";
 import { Icons } from "../Icons.ts";
 import { QuestionCard } from "../QuestionCard.ts";
@@ -77,6 +81,7 @@ import {
   type WorkEntry,
 } from "../../domain/thread/timeline.ts";
 import { WorkingTimer } from "./WorkingTimer.ts";
+import { WorktreeSetupCard } from "./WorktreeSetupCard.ts";
 import * as ThreadApi from "../../services/ThreadApi.ts";
 import { GetEntryDetail } from "../../queries/GetEntryDetail.ts";
 import {
@@ -144,6 +149,8 @@ export const TimelineRowMessage = UiSchema.TaggedEnum({
   PressedCitation: { path: Schema.String },
   PressedStatusAction: { action: Schema.Literals(["unsettle", "unsnooze"]) },
   EmittedMarkdown: { event: ChatMarkdownEvents },
+  PressedRetryWorkspacePreparation: { runId: RunId },
+  RequestedOpenSetupTerminal: { terminalId: Schema.String },
 });
 type TimelineRowMessage = typeof TimelineRowMessage.Type;
 
@@ -165,6 +172,9 @@ export const timelineRowEventFields = {
   },
   DismissedQuestion: { requestId: RuntimeRequestId },
   RequestedOpenThread: { threadId: ThreadId },
+  /** A stopped worktree preparation's Retry. */
+  RequestedRetryWorkspacePreparation: { runId: RunId },
+  RequestedOpenSetupTerminal: { terminalId: Schema.String },
   /** The status line's way out: un-settle or wake the thread. */
   RequestedStatusAction: { action: Schema.Literals(["unsettle", "unsnooze"]) },
   /** A markdown file or folder link: the right panel's Files tab opens it. */
@@ -1223,8 +1233,20 @@ function renderNotice(
           AlertTitle(h).children(m(row.message)),
           row.detail.length > 0 &&
             AlertDescription(h).class("whitespace-pre-wrap break-words").children(row.detail),
+          row.retryRunId !== undefined &&
+            !props.readOnly &&
+            h.div.class("pt-1").children(retryButton(h, m, row.retryRunId, true)),
         ),
     );
+}
+
+/** apps/web's Retry for a worktree preparation that failed or was stopped. */
+function retryButton(h: H, m: M, runId: RunId, withIcon: boolean) {
+  return Button(h, {
+    size: "xs",
+    variant: "outline",
+    onPress: TimelineRowMessage.PressedRetryWorkspacePreparation({ runId }),
+  }).children(withIcon && LucideIcon(h, RotateCcw), m(msg("Retry")));
 }
 
 function notificationIcon(h: H, icon: Extract<ThreadRow, { _tag: "Notification" }>["icon"]) {
@@ -1391,6 +1413,68 @@ function renderDivider(
     );
 }
 
+function renderDividerRow(
+  h: H,
+  m: M,
+  row: Extract<ThreadRow, { _tag: "Divider" }>,
+  props: TimelineRowProps,
+) {
+  if (row.retryRunId === undefined || props.readOnly) return renderDivider(h, m, row, props);
+  return h.div.children(
+    renderDivider(h, m, row, props),
+    h.div.class("flex justify-center pb-2").children(retryButton(h, m, row.retryRunId, false)),
+  );
+}
+
+/** apps/web BackgroundWorktreeSetupChip: setup still running after the agent started. */
+function backgroundSetupChip(
+  h: H,
+  m: M,
+  snapshot: WorktreeSetupSnapshot,
+  props: TimelineRowProps,
+  model: Model,
+) {
+  const state = toggle(model, "background-setup", false);
+  const scriptName = snapshot.setupScript?.name ?? m(msg("Setup script"));
+  return Popover.Root(h, {
+    key: "background-setup",
+    props: { open: state.open, side: "bottom", align: "end" },
+    onEmit: Popover.events(h, {
+      onOpen: () => (state.open ? undefined : state.onPress),
+      onClose: () => (state.open ? state.onPress : undefined),
+    }),
+    view: (popover) =>
+      h.span.class("ml-auto flex min-w-0 shrink-0").children(
+        Button(h, {
+          size: "micro",
+          variant: "ghost-muted",
+          element: popover.trigger({ element: h.button }),
+        })
+          .attr(
+            "aria-label",
+            m(msg`Background setup is still running: ${{ scriptName }}. Show setup progress.`),
+          )
+          .class("min-w-0")
+          .children(
+            Spinner(h, { size: 12, resolve: m }),
+            h.span.class("truncate").children(m(msg("Background setup"))),
+          ),
+        Popover.Content(h, popover, {
+          popupClass: "w-[min(28rem,var(--available-width))] px-2 py-2",
+          padding: "none",
+          children: [
+            WorktreeSetupCard(h, {
+              key: "background-setup-card",
+              props: { threadId: props.threadId, snapshot, embedded: true },
+              onEmit: (event) =>
+                TimelineRowMessage.RequestedOpenSetupTerminal({ terminalId: event.terminalId }),
+            }),
+          ],
+        }),
+      ),
+  });
+}
+
 // apps/web ThreadStatusLine.
 function renderStatus(
   h: H,
@@ -1484,7 +1568,7 @@ function renderRow(h: H, m: M, props: TimelineRowProps, model: Model, locale: st
     case "Compaction":
       return renderCompaction(h, m, row);
     case "Divider":
-      return renderDivider(h, m, row, props);
+      return renderDividerRow(h, m, row, props);
     case "HtmlRender":
       return h.div
         .attr("data-timeline-row", "html-render")
@@ -1536,8 +1620,26 @@ function renderRow(h: H, m: M, props: TimelineRowProps, model: Model, locale: st
       return h.div
         .attr("data-timeline-row", "working")
         .attr("aria-live", "polite")
-        .class("flex h-6 items-center px-1 text-sm text-muted-foreground")
-        .children(WorkingTimer(h, { props: { startedAt: row.startedAt } }));
+        .class("flex h-6 items-center gap-2 px-1 text-sm text-muted-foreground")
+        .children(
+          row.preparing === true
+            ? h.span.class("shrink-0 whitespace-nowrap").children(m(msg("Setting up worktree…")))
+            : WorkingTimer(h, { props: { startedAt: row.startedAt } }),
+          row.backgroundSetup !== undefined &&
+            !props.readOnly &&
+            backgroundSetupChip(h, m, row.backgroundSetup, props, model),
+        );
+    case "WorktreeSetup":
+      return h.div.attr("data-timeline-row", "worktree-setup").children(
+        WorktreeSetupCard(h, {
+          key: row.id,
+          props: { threadId: props.threadId, snapshot: row.snapshot, embedded: row.embedded },
+          onEmit: (event) =>
+            props.readOnly
+              ? undefined
+              : TimelineRowMessage.RequestedOpenSetupTerminal({ terminalId: event.terminalId }),
+        }),
+      );
     case "Status":
       return renderStatus(h, m, row, props);
     case "TurnFold":
@@ -1631,6 +1733,10 @@ export const TimelineRow = Html.component({
         $.emit(TimelineRowEvents.RequestedOpenThread({ threadId })),
       PressedStatusAction: ($, { action }) =>
         $.emit(TimelineRowEvents.RequestedStatusAction({ action })),
+      PressedRetryWorkspacePreparation: ($, { runId }) =>
+        $.emit(TimelineRowEvents.RequestedRetryWorkspacePreparation({ runId })),
+      RequestedOpenSetupTerminal: ($, { terminalId }) =>
+        $.emit(TimelineRowEvents.RequestedOpenSetupTerminal({ terminalId })),
     },
     view: (h, model) =>
       renderRow(

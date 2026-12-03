@@ -6380,6 +6380,7 @@
   "17b875b68b15c9d7": "Zum Ende scrollen",
   "c2c58c0234355f79": "Subagent",
   "4cf9f622f256004d": "Arbeitsordner fehlt",
+  "1d71de619ed453a1": "Worktree wird vorbereitet",
   "a3bf0c85c10be78d": "Nebenchats können keine Nebenchats starten.",
   "071b8c1c6ac06f60": "Sende eine Nachricht, um abzulehnen und den Agenten umzulenken",
   "b155a9a21242207e": "Kontext aus",
@@ -8274,7 +8275,7 @@
   "6c2d0fc2a693a5d9": "Modus des Eingabefelds",
   "ba0cd5615e96a43c": "Kommentar",
   "628f5a2b4d213790": ["Review (", ["count"], ")"],
-  "80eea8bf570080ab": "Review",
+  "80eea8bf570080ab": "Prüfen",
   "4a572ab5c4fd3b68": [
     [
       "term",
@@ -11858,7 +11859,7 @@
   "e8a547c694121ff3": ["Automatisch (", ["language"], ")"],
   "845177f66a2eebea": "Automatisch",
   "49948e775d2c43a0": ["Diese Umgebung kann kein Audio transkribieren: ", ["reason"], "."],
-  "bad8d825cfbc6c4c": "Auto",
+  "bad8d825cfbc6c4c": "Automatisch",
   "b85ba380508d8652": [["model"], " erkennt die Sprache automatisch."],
   "d05b9862a47ea56a": [["model"], " verwendet eine feste Sprache."],
   "8acdb96ca18744ad": "Ins Englische übersetzen",
@@ -12580,6 +12581,13 @@
   "faafe7a671300409": "Läuft",
   "8fb2556815ae2a75": "Subagenten-Thread öffnen",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " Tokens"],
+  "f4863adc6ba72b82": "Setup-Skript",
+  "573cc24c455d486e": [
+    "Die Einrichtung im Hintergrund läuft noch: ",
+    ["scriptName"],
+    ". Fortschritt anzeigen."
+  ],
+  "9f8348a59b2613e2": "Einrichtung im Hintergrund",
   "28b9ab2fb372233a": ["Zurückgestellt, noch ", ["remaining"]],
   "623ede11df14bf5a": ["Erledigt ", ["time"]],
   "728c07da35340d07": "Erledigt aufheben",
@@ -12592,6 +12600,17 @@
   "dcd6d2153897f9d9": "Benutzernachricht",
   "3df0b29e0cfed1a8": "Arbeitet...",
   "db44555e00604086": ["Arbeitet seit ", ["duration"]],
+  "9ec40be10697b223": "Worktree wird eingerichtet…",
+  "46f608cd8fa95054": "Worktree bereit, Setup-Skript fehlgeschlagen",
+  "969bb2ebedd0a18d": "Worktree bereit",
+  "82be4cf064746ea6": "Worktree-Einrichtung fehlgeschlagen",
+  "c9be494877701d18": "Worktree-Einrichtung abgebrochen",
+  "0064c9cb5e658322": "übersprungen",
+  "34833af61791166e": "Basis",
+  "5e4172ced7f6928f": "Pfad",
+  "e5f11412ceb567b8": "Einrichten",
+  "b45e82f739d3d83f": "Worktree-Einrichtung",
+  "b0fa7077d63b1b71": "Terminal öffnen",
   "b7699bf8ae4569c3": [
     [
       "count",

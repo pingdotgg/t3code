@@ -115,6 +115,8 @@ import { ThreadRow, ThreadSnapshot, type ThreadMeta } from "../domain/thread/tim
 import { LiveClientSettings } from "../queries/LiveClientSettings.ts";
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
 import { LiveThreadSnapshot } from "../queries/LiveThreadSnapshot.ts";
+import { LiveWorktreeSetup } from "../queries/LiveWorktreeSetup.ts";
+import { withWorktreeSetupRow, type WorktreeSetupState } from "../domain/thread/worktreeSetup.ts";
 import {
   Alert,
   Button,
@@ -260,6 +262,8 @@ export const ThreadViewModel = Schema.Struct({
   ),
   /** Bumped by Check again. */
   workspaceCheckNonce: Schema.Number,
+  /** The terminal the drawer shows when it opens: the worktree setup script's, once asked for. */
+  revealTerminalId: Schema.NullOr(Schema.String),
 });
 export type ThreadViewModel = typeof ThreadViewModel.Type;
 
@@ -566,6 +570,28 @@ class ForkFromRun extends Command.Service<ForkFromRun>()("t3/ForkFromRun", {
   );
 }
 
+class RetryWorkspacePreparation extends Command.Service<RetryWorkspacePreparation>()(
+  "t3/RetryWorkspacePreparation",
+  {
+    args: { threadId: ThreadId, runId: RunId },
+    success: Schema.Union([ThreadViewMessage, Component.Noop]),
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ThreadApi.ThreadApi;
+      return (args) =>
+        api.retryWorkspacePreparation(args).pipe(
+          Effect.match({
+            onSuccess: () => Component.noop,
+            onFailure: (error) =>
+              ThreadViewMessage.FailedAction({ message: ThreadApi.threadApiErrorText(error) }),
+          }),
+        );
+    }),
+  );
+}
+
 class RewindThread extends Command.Service<RewindThread>()("t3/RewindThread", {
   args: {
     threadId: ThreadId,
@@ -796,6 +822,10 @@ function onTimelineEvent(event: ThreadTimelineEvents): ThreadViewMessage {
       return ThreadViewMessage.DismissedQuestion({ requestId: event.requestId });
     case "RequestedOpenThread":
       return ThreadViewMessage.PressedOpenThread({ threadId: event.threadId });
+    case "RequestedRetryWorkspacePreparation":
+      return ThreadViewMessage.PressedRetryWorkspacePreparation({ runId: event.runId });
+    case "RequestedOpenSetupTerminal":
+      return ThreadViewMessage.RequestedOpenSetupTerminal({ terminalId: event.terminalId });
     case "RequestedStatusAction":
       return ThreadViewMessage.PickedThreadAction({ value: event.action });
     case "RequestedLoadEarlier":
@@ -898,6 +928,11 @@ const ThreadViewBase = Html.component({
       restore: false,
     },
     settings: { query: LiveClientSettings, args: () => ({}), restore: false },
+    worktreeSetup: {
+      query: LiveWorktreeSetup,
+      args: ({ props }) => ({ environmentId: props.environmentId, threadId: props.threadId }),
+      restore: false,
+    },
   },
   // A pending ask belongs to the moment it was made; Back must not repeat it.
   restore: (model) => ({
@@ -941,6 +976,7 @@ const ThreadViewBase = Html.component({
         settledNonce: -1,
         citationReveal: null,
         workspaceAccess: null,
+        revealTerminalId: null,
         workspaceCheck: null,
         workspaceCheckNonce: 0,
       });
@@ -1294,6 +1330,16 @@ const ThreadViewBase = Html.component({
         );
       },
       SucceededForkFromRun: ($, { threadId }) => $.emit(ThreadViewEvents.CreatedFork({ threadId })),
+      PressedRetryWorkspacePreparation: ($, { runId }) =>
+        $.evolve({ actionError: null }).run(
+          RetryWorkspacePreparation.make({ threadId: $.props.threadId, runId }),
+        ),
+      RequestedOpenSetupTerminal: ($, { terminalId }) => {
+        const revealed = $.evolve({ revealTerminalId: terminalId });
+        return $.props.terminalOpen
+          ? revealed
+          : revealed.emit(ThreadViewEvents.RequestedOpenTerminal());
+      },
       RequestedRewind: ($, { checkpointId, scopeId, restoreFiles, text }) =>
         $.evolve({ actionError: null }).run(
           RewindThread.make({
@@ -1510,7 +1556,8 @@ const ThreadViewBase = Html.component({
           ? step
           : step.emit(ThreadViewEvents.RequestedToggleDiffPanel());
       },
-      PressedToggleTerminal: ($) => $.emit(ThreadViewEvents.RequestedToggleTerminal()),
+      PressedToggleTerminal: ($) =>
+        $.evolve({ revealTerminalId: null }).emit(ThreadViewEvents.RequestedToggleTerminal()),
       FailedAction: ($, { message }) => $.evolve({ actionError: message }),
     },
     subscriptions: ({ props, model, queries }) => {
@@ -1648,6 +1695,7 @@ const ThreadViewBase = Html.component({
       const workspaceCwd =
         meta?.worktreePath ?? h.props.fallbackThread?.worktreePath ?? h.props.cwd;
       const missingWorkspace = missingWorkspaceOf(model, snapshot, h.props);
+      const worktreeSetup = Option.getOrNull(AsyncResult.value(h.queries.worktreeSetup));
       const hasRows = snapshot !== null && snapshot.rows.length > 0;
       // After the rows, inside the timeline's list while it has rows.
       const footer = [
@@ -1936,7 +1984,10 @@ const ThreadViewBase = Html.component({
                             : ThreadTimeline(h, {
                                 props: {
                                   ...(hidden ? { onScreen: false } : {}),
-                                  rows: withParentLink(snapshot, model.parentTitle, m),
+                                  rows: withWorktreeSetupRows(
+                                    withParentLink(snapshot, model.parentTitle, m),
+                                    worktreeSetup,
+                                  ),
                                   threadId: h.props.threadId,
                                   theme: h.props.theme,
                                   busy: busy || isWorking,
@@ -2036,7 +2087,9 @@ const ThreadViewBase = Html.component({
                         // A queued message can still be edited; sending, steering or resuming waits.
                         ...(missingWorkspace !== null && model.editingQueuedRunId === null
                           ? { sendDisabledReason: msg("Workspace folder missing") }
-                          : {}),
+                          : worktreeSetup?.blocksSend === true
+                            ? { sendDisabledReason: msg("Preparing worktree") }
+                            : {}),
                         promptHistory: derived.promptHistory,
                         promptHistoryEarlier: derived.earlierPrompts,
                         request: model.composerRequest,
@@ -2115,6 +2168,7 @@ const ThreadViewBase = Html.component({
                   cwd: workspaceCwd || ".",
                   theme: h.props.theme,
                   keybindings: keybindingsOf(h.queries.config),
+                  revealTerminalId: model.revealTerminalId,
                 },
                 onEmit: (event) =>
                   event._tag === "RequestedClose"
@@ -2194,7 +2248,7 @@ const ThreadViewBase = Html.component({
     Component.provide(RespondApproval.layer),
     Component.provide(RespondUserInput.layer),
     Component.provide(DismissUserInput.layer),
-    Component.provide(ForkFromRun.layer),
+    Component.provide([ForkFromRun.layer, RetryWorkspacePreparation.layer]),
     Component.provide(RewindThread.layer),
     Component.provide(UpdateQueuedRun.layer),
     Component.provide(GuestShareAction.layer),
@@ -2218,7 +2272,12 @@ export const ThreadView = Component.provide(ThreadViewBase, {
   layer: EnvironmentServices.environmentLayer,
 }).pipe(
   Component.provide(
-    Layer.mergeAll(LiveThreadSnapshot.layer, LiveServerConfig.layer, LiveClientSettings.layer),
+    Layer.mergeAll(
+      LiveThreadSnapshot.layer,
+      LiveServerConfig.layer,
+      LiveClientSettings.layer,
+      LiveWorktreeSetup.layer,
+    ),
   ),
 );
 
@@ -2243,6 +2302,24 @@ const parentLinkRows = new WeakMap<
   ReadonlyArray<ThreadRow>,
   { readonly title: string; readonly rows: ReadonlyArray<ThreadRow> }
 >();
+const setupRows = new WeakMap<
+  ReadonlyArray<ThreadRow>,
+  { readonly setup: WorktreeSetupState; readonly rows: ReadonlyArray<ThreadRow> }
+>();
+
+/** The rows with the worktree setup placed in them, kept by identity while neither changes. */
+function withWorktreeSetupRows(
+  rows: ReadonlyArray<ThreadRow>,
+  setup: WorktreeSetupState | null,
+): ReadonlyArray<ThreadRow> {
+  if (setup === null) return rows;
+  const hit = setupRows.get(rows);
+  if (hit !== undefined && hit.setup === setup) return hit.rows;
+  const next = withWorktreeSetupRow(rows, setup);
+  setupRows.set(rows, { setup, rows: next });
+  return next;
+}
+
 function withParentLink(
   snapshot: ThreadSnapshot,
   parentTitle: string | null,

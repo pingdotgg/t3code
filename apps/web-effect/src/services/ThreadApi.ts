@@ -8,6 +8,10 @@ import {
   ThreadCommandQueue,
 } from "@t3tools/client-runtime/state/threads";
 import { VcsStatuses } from "@t3tools/client-runtime/state/vcs";
+import {
+  holdWorktreeSetupSnapshot,
+  type HeldWorktreeSetup,
+} from "@t3tools/client-runtime/worktree-setup";
 import { isProjectFaviconFallbackUrl } from "@t3tools/shared/projectFavicon";
 import {
   CheckpointId,
@@ -46,6 +50,11 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import { projectThreadSnapshot, type ThreadSnapshot } from "../domain/thread/timeline.ts";
 import {
+  followsWorktreeSetup,
+  resolveWorktreeSetupState,
+  type WorktreeSetupState,
+} from "../domain/thread/worktreeSetup.ts";
+import {
   deriveThreadRelations,
   untitledLineage,
   type ThreadRelations,
@@ -73,6 +82,12 @@ export type ThreadApiCall =
       readonly text: string;
     }
   | { readonly _tag: "resumeQueue"; readonly threadId: ThreadId }
+  | { readonly _tag: "cancelWorktreeSetup"; readonly threadId: ThreadId }
+  | {
+      readonly _tag: "retryWorkspacePreparation";
+      readonly threadId: ThreadId;
+      readonly runId: RunId;
+    }
   | {
       readonly _tag: "resolveGuestMessage";
       readonly threadId: ThreadId;
@@ -112,6 +127,8 @@ const THREAD_API_FAILURES = {
   startQueuedRun: "Send queued message failed",
   editQueuedRun: "Edit queued message failed",
   resumeQueue: "Resume queue failed",
+  cancelWorktreeSetup: "Cancel worktree setup failed",
+  retryWorkspacePreparation: "Retry failed",
   resolveGuest: "Guest message failed",
   closeGuestShare: "Stop sharing failed",
   stopWatchingPullRequest: "Stop watching failed",
@@ -139,6 +156,8 @@ export class ThreadApiRequestError extends Schema.TaggedError<ThreadApiRequestEr
       "startQueuedRun",
       "editQueuedRun",
       "resumeQueue",
+      "cancelWorktreeSetup",
+      "retryWorkspacePreparation",
       "resolveGuest",
       "closeGuestShare",
       "stopWatchingPullRequest",
@@ -235,6 +254,20 @@ export class ThreadApi extends Context.Service<
       readonly text: string;
     }) => Effect.Effect<void, RequestError>;
     readonly resumeQueue: (threadId: ThreadId) => Effect.Effect<void, RequestError>;
+    /**
+     * The thread's worktree setup as its timeline shows it, live (apps/web useWorktreeSetup);
+     * null while it has none to show. Subscribes only while the thread may have one.
+     */
+    readonly worktreeSetup: (
+      threadId: ThreadId,
+    ) => Stream.Stream<WorktreeSetupState | null, Environments.ClientError>;
+    /** Stops a running setup; false when it had already ended. */
+    readonly cancelWorktreeSetup: (threadId: ThreadId) => Effect.Effect<boolean, RequestError>;
+    /** Prepares the run's worktree again after its preparation failed or was cancelled. */
+    readonly retryWorkspacePreparation: (input: {
+      readonly threadId: ThreadId;
+      readonly runId: RunId;
+    }) => Effect.Effect<void, RequestError>;
     /** Sends a guest's waiting message as a turn, or dismisses it. */
     readonly resolveGuestMessage: (input: {
       readonly threadId: ThreadId;
@@ -640,6 +673,59 @@ const make = Effect.gen(function* () {
       command("editQueuedRun", threadId)(Operations.editQueuedRun({ threadId, runId, text })),
     resumeQueue: (threadId) =>
       command("resumeQueue", threadId)(Operations.resumeThreadQueue({ threadId })),
+    worktreeSetup: (threadId) =>
+      Stream.unwrap(
+        Effect.map(refOf(threadId), (ref) => {
+          const projections = threads.changes(ref).pipe(
+            Stream.filterMap((state) => Result.fromOption(state.data, () => undefined)),
+            Stream.changesWith(
+              (a, b) =>
+                a.thread === b.thread &&
+                a.runs === b.runs &&
+                a.turnItems === b.turnItems &&
+                a.messages === b.messages,
+            ),
+          );
+          // The server drops a finished setup; holding it keeps its result in the timeline.
+          const live = rpc
+            .follow((client) => client[WS_METHODS.subscribeWorktreeSetup]({ threadId }))
+            .pipe(
+              Stream.scan(() => null as HeldWorktreeSetup | null, holdWorktreeSetupSnapshot),
+              Stream.map((held) => held?.snapshot ?? null),
+              // `follow` resubscribes on the next session; the last setup stays shown meanwhile.
+              Stream.catchCause(() => Stream.never),
+            );
+          const setup = projections.pipe(
+            Stream.map(followsWorktreeSetup),
+            Stream.changes,
+            Stream.switchMap((follows) => (follows ? live : Stream.succeed(null))),
+          );
+          return Stream.zipLatest(setup, projections).pipe(
+            Stream.map(([snapshot, projection]) => resolveWorktreeSetupState(snapshot, projection)),
+            Stream.changesWith(
+              (a, b) =>
+                a === b ||
+                (a !== null &&
+                  b !== null &&
+                  a.snapshot === b.snapshot &&
+                  a.handedOff === b.handedOff &&
+                  a.blocksSend === b.blocksSend),
+            ),
+          );
+        }),
+      ),
+    cancelWorktreeSetup: Effect.fn("ThreadApi.cancelWorktreeSetup")(function* (threadId) {
+      const client = yield* rpc.client;
+      const result = yield* client[WS_METHODS.worktreeSetupCancel]({ threadId }).pipe(
+        Effect.mapError(request("cancelWorktreeSetup", threadId)),
+      );
+      return result.cancelled;
+    }),
+    retryWorkspacePreparation: ({ threadId, runId }) =>
+      command(
+        "retryWorkspacePreparation",
+        threadId,
+      )(Operations.retryWorkspacePreparation({ threadId, runId })),
     resolveGuestMessage: ({ threadId, guestMessageId, decision }) =>
       command(
         "resolveGuest",

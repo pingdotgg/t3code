@@ -1,4 +1,4 @@
-import { ThreadId, TurnItemId } from "@t3tools/contracts";
+import { RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { Story } from "effect/ui/testing";
@@ -82,6 +82,30 @@ describe("TimelineRow", () => {
         TimelineRowEvents.ToggledDisclosure(),
       );
       assert.lengthOf(s.queries.details, 0);
+    }),
+  );
+});
+
+describe("TimelineRow worktree preparation", () => {
+  it.effect("a stopped preparation's Retry asks the thread to prepare that run again", () =>
+    Effect.gen(function* () {
+      const runId = RunId.make("run-setup");
+      const s = yield* Story.make(TimelineRow, {
+        ...props,
+        row: ThreadRow.Divider({
+          id: "interrupt-1",
+          foldId: null,
+          label: "Run interrupted",
+          detail: "Worktree setup cancelled.",
+          icon: "stop",
+          threadId: null,
+          actionLabel: "",
+          retryRunId: runId,
+        }),
+      });
+      s.send(TimelineRowMessage.PressedRetryWorkspacePreparation({ runId })).emitted(
+        TimelineRowEvents.RequestedRetryWorkspacePreparation({ runId }),
+      );
     }),
   );
 });

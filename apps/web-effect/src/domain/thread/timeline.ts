@@ -14,7 +14,10 @@ import {
   historyGapSeamsByRow,
   type ThreadHistoryGapSeam,
 } from "@t3tools/client-runtime/state/thread-history-merge";
-import { turnItemIsWorkspacePreparation } from "@t3tools/client-runtime/state/turn-item-presentation";
+import {
+  turnItemIsWorkspacePreparation,
+  workspacePreparationRetryRunIds,
+} from "@t3tools/client-runtime/state/turn-item-presentation";
 import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { deriveThreadQueueWorkflowState } from "@t3tools/client-runtime/state/thread-workflows";
@@ -53,6 +56,8 @@ import {
   TurnItemId,
   ProviderThreadId,
   ThreadGuestShare,
+  ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
+  WorktreeSetupSnapshot,
 } from "@t3tools/contracts";
 import {
   IDLE_COMPACTION_TITLES,
@@ -268,6 +273,8 @@ export const ThreadRow = UiSchema.TaggedEnum({
     /** The thread its action opens; the divider is plain when null. */
     threadId: Schema.NullOr(ThreadId),
     actionLabel: Schema.String,
+    /** A worktree preparation that stopped and can run again (apps/web V2LifecycleRow Retry). */
+    retryRunId: Schema.optional(RunId),
   },
   Notice: {
     id: Schema.String,
@@ -285,6 +292,8 @@ export const ThreadRow = UiSchema.TaggedEnum({
         threadId: ThreadId,
       }),
     ),
+    /** A failed worktree preparation that can run again. */
+    retryRunId: Schema.optional(RunId),
   },
   HtmlRender: {
     id: Schema.String,
@@ -343,7 +352,16 @@ export const ThreadRow = UiSchema.TaggedEnum({
     local: Schema.Boolean,
     ...RequestState,
   },
-  Working: { id: Schema.String, startedAt: Schema.String },
+  Working: {
+    id: Schema.String,
+    startedAt: Schema.String,
+    /** Worktree setup still running after the agent started, shown as a chip on this row. */
+    backgroundSetup: Schema.optional(WorktreeSetupSnapshot),
+    /** The run's worktree is still being prepared: the row says so instead of timing work. */
+    preparing: Schema.optional(Schema.Boolean),
+  },
+  /** apps/web WorktreeSetupCard; `embedded` is the folded form once the agent has started. */
+  WorktreeSetup: { id: Schema.String, snapshot: WorktreeSetupSnapshot, embedded: Schema.Boolean },
   /** apps/web ThreadStatusLine: a settled or snoozed thread says so at its end. */
   Status: {
     id: Schema.String,
@@ -1170,6 +1188,7 @@ export function projectThreadSnapshot(
   );
   const runById = new Map(projection.runs.map((run) => [run.id as string, run]));
   const rewind = rewindTargets(projection);
+  const retryableRuns = workspacePreparationRetryRunIds(projection.runs, projection.turnItems);
 
   const entries: Array<Entry> = [];
   const interruptedRuns = new Set<string | null>();
@@ -1372,11 +1391,17 @@ export function projectThreadSnapshot(
           }),
         );
         continue;
-      case "error":
+      case "error": {
         if (runId !== null && item.status === "failed" && item.parentItemId === null) {
           (item.failure.class === "usage_limit" ? usageLimitedRuns : failedRuns).add(runId);
         }
-        card("card", "", () =>
+        const retryRunId =
+          item.runId !== null &&
+          retryableRuns.has(item.runId) &&
+          item.failure.code === ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE
+            ? item.runId
+            : null;
+        card("card", retryRunId ?? "", () =>
           ThreadRow.Notice({
             inline: false,
             mcpSignIn: null,
@@ -1384,9 +1409,11 @@ export function projectThreadSnapshot(
             foldId: null,
             tone: item.status === "completed" ? "info" : "error",
             ...providerErrorPresentation(item),
+            ...(retryRunId === null ? {} : { retryRunId }),
           }),
         );
         continue;
+      }
       case "system_notice":
         card("card", "", () =>
           ThreadRow.Notice({
@@ -1438,9 +1465,11 @@ export function projectThreadSnapshot(
       case "run_interrupt_request":
         interruptedRuns.add(runId);
         continue;
-      case "run_interrupt_result":
+      case "run_interrupt_result": {
         interruptedRuns.add(runId);
-        card("standalone", "", () =>
+        const retryRunId =
+          local && item.runId !== null && retryableRuns.has(item.runId) ? item.runId : null;
+        card("standalone", retryRunId ?? "", () =>
           ThreadRow.Divider({
             id: item.id,
             foldId: null,
@@ -1449,9 +1478,11 @@ export function projectThreadSnapshot(
             icon: "stop",
             threadId: null,
             actionLabel: "",
+            ...(retryRunId === null ? {} : { retryRunId }),
           }),
         );
         continue;
+      }
       case "compaction": {
         if (runId !== null) compactedRuns.add(runId);
         const reason = runId === null ? undefined : compactionRuns.get(runId);
@@ -1737,6 +1768,7 @@ export function projectThreadSnapshot(
       ThreadRow.Working({
         id: `working:${activeRun.id}`,
         startedAt: iso(activeRun.workStartedAt ?? activeRun.startedAt ?? activeRun.requestedAt),
+        ...(activeRun.status === "preparing" ? { preparing: true } : {}),
       }),
     );
   }

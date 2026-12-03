@@ -48,6 +48,7 @@ describe("ThreadView", () => {
       s.given((model) => ({ ...model, findOpen: true }))
         .keepPending("config")
         .keepPending("settings")
+        .loaded("worktreeSetup", null)
         .loaded("thread", snapshot([["m-new", "nothing here"]]))
         .send(ThreadViewMessage.UpdatedFindQuery({ value: "needle" }));
       const before = s.model.scrollRequest.nonce;
@@ -87,6 +88,7 @@ describe("ThreadView", () => {
       const s = yield* Story.make(ThreadView, props);
       s.keepPending("config")
         .keepPending("settings")
+        .loaded("worktreeSetup", null)
         .loaded("thread", snapshot([["m-1", "hello"]]))
         .send(ThreadViewMessage.ScrolledTimeline({ firstRowId: "m-1", atEnd: false }));
       assert.strictEqual(s.model.settledNonce, s.model.scrollRequest.nonce);
@@ -104,6 +106,7 @@ describe("ThreadView", () => {
       const s = yield* Story.make(ThreadView, props);
       s.keepPending("config")
         .keepPending("settings")
+        .loaded("worktreeSetup", null)
         .loaded("thread", snapshot([["m-1", "hello"]]))
         .loadFailed(
           "thread",

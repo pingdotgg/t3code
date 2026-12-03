@@ -1,4 +1,4 @@
-import { Command, Component, Mount, UiSchema } from "effect/ui";
+import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { AsyncResult } from "effect/reactivity";
 import { Html } from "effect/ui/html";
 import {
@@ -18,6 +18,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import {
   Plus,
   Square,
@@ -58,6 +59,8 @@ export const TerminalDrawerProps = Schema.Struct({
   placement: Schema.optional(Schema.Literals(["drawer", "panel"])),
   /** The user's keymap, which the terminal's own shortcuts and their labels follow. */
   keybindings: ResolvedKeybindingsConfig,
+  /** A terminal to show, such as the worktree setup script's; opened and focused if missing. */
+  revealTerminalId: Schema.optional(Schema.NullOr(Schema.String)),
 });
 export type TerminalDrawerProps = typeof TerminalDrawerProps.Type;
 
@@ -161,6 +164,8 @@ export const TerminalDrawerMessage = UiSchema.TaggedEnum({
   RequestedCloseTooltip: { id: Schema.String },
   PickedMenuItem: { value: Schema.String },
   DismissedMenu: {},
+  /** The parent named a terminal to show, such as the worktree setup script's. */
+  ChangedRevealTerminal: { terminalId: Schema.String },
 });
 export type TerminalDrawerMessage = typeof TerminalDrawerMessage.Type;
 
@@ -278,6 +283,12 @@ const persistGroups = (
   activeId: string,
 ) => storedGroups(threadId).save({ groups, activeId });
 
+/** The groups with `terminalId` in one, as its own group when it is new. */
+const withTerminal = (groups: ReadonlyArray<TerminalGroup>, terminalId: string) =>
+  groups.some((group) => group.terminalIds.includes(terminalId))
+    ? groups
+    : [...groups, single(terminalId)];
+
 const groupOf = (groups: ReadonlyArray<TerminalGroup>, terminalId: string) =>
   groups.find((group) => group.terminalIds.includes(terminalId)) ?? null;
 
@@ -343,11 +354,13 @@ export const TerminalDrawer = Html.component({
     init: ($) => {
       const stored = Option.getOrNull(storedGroups($.props.threadId).read());
       const kept = (stored?.groups ?? []).filter((group) => group.terminalIds.length > 0);
-      const groups = kept.length > 0 ? kept : [single(DEFAULT_TERMINAL_ID)];
+      const reveal = $.props.revealTerminalId ?? null;
+      const base = kept.length > 0 ? kept : [single(DEFAULT_TERMINAL_ID)];
+      const groups = reveal === null ? base : withTerminal(base, reveal);
       const terminalIds = groups.flatMap((group) => group.terminalIds);
-      const activeId = terminalIds.includes(stored?.activeId ?? "")
-        ? stored!.activeId
-        : terminalIds[0]!;
+      const activeId =
+        reveal ??
+        (terminalIds.includes(stored?.activeId ?? "") ? stored!.activeId : terminalIds[0]!);
       return {
         groups,
         activeId,
@@ -448,6 +461,15 @@ export const TerminalDrawer = Html.component({
           sessions: (prev) => ({ ...prev, [id]: connecting(0) }),
         }).run(persistGroups($.props.threadId, groups, id));
       },
+      ChangedRevealTerminal: ($, { terminalId }) => {
+        if ($.model.activeId === terminalId) return $;
+        const groups = withTerminal($.model.groups, terminalId);
+        return $.evolve({
+          groups,
+          activeId: terminalId,
+          sessions: (prev) => (prev[terminalId] ? prev : { ...prev, [terminalId]: connecting(0) }),
+        }).run(persistGroups($.props.threadId, groups, terminalId));
+      },
       SelectedTerminal: ($, { terminalId }) =>
         $.evolve({ activeId: terminalId }).run(
           persistGroups($.props.threadId, $.model.groups, terminalId),
@@ -487,6 +509,13 @@ export const TerminalDrawer = Html.component({
       ResizedDrawer: ($, { height }) => $.evolve({ height }).run(storedHeight.save(height)),
       FailedTerminalCommand: ($, { message }) => $.evolve({ error: message }),
     },
+    subscriptions: ({ props }) => [
+      // Showing the named terminal is idempotent, so a remount that delivers it again is harmless.
+      props.revealTerminalId != null &&
+        Subscription.make("reveal", props.revealTerminalId, (terminalId) =>
+          Stream.succeed(TerminalDrawerMessage.ChangedRevealTerminal({ terminalId })),
+        ),
+    ],
     view: (h, model) => {
       const props = h.props;
       const settings = terminalSettingsOf(h.queries);
