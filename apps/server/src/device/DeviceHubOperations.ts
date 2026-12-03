@@ -55,6 +55,7 @@ const HubActionResult = Schema.Struct({
     Schema.Array(Schema.Struct({ message: Schema.String, error: Schema.optional(Schema.String) })),
   ),
 });
+const HubRejection = Schema.Struct({ error: Schema.String });
 
 // Hub diagnostics can carry a whole stderr dump.
 const boundDiagnostics = (text: string) =>
@@ -112,10 +113,32 @@ export const makeDeviceHubOperations = (options: {
     operation: string,
     timeout: Duration.Input = Duration.seconds(15),
   ) =>
-    fetchJson(request, schema).pipe(
+    httpClient.execute(request).pipe(
+      Effect.flatMap(HttpClientResponse.filterStatusOk),
+      Effect.flatMap(HttpClientResponse.schemaBodyJson(schema)),
+      Effect.catchReason("HttpClientError", "StatusCodeError", ({ response }, cause) =>
+        // Only the hub's `error` string is surfaced; other bodies can be private hub output.
+        HttpClientResponse.schemaBodyJson(HubRejection)(response).pipe(
+          Effect.map(({ error }) => errorHead(error)),
+          Effect.orElseSucceed(() => ""),
+          Effect.flatMap((detail) =>
+            Effect.fail(
+              new DeviceOperationError({
+                operation,
+                reason: "hub_rejected",
+                ...(detail ? { diagnostics: boundDiagnostics(detail) } : {}),
+                cause,
+              }),
+            ),
+          ),
+        ),
+      ),
+      Effect.scoped,
       Effect.timeout(timeout),
-      Effect.mapError(
-        (cause) => new DeviceOperationError({ operation, reason: "request_failed", cause }),
+      Effect.mapError((cause) =>
+        cause._tag === "DeviceOperationError"
+          ? cause
+          : new DeviceOperationError({ operation, reason: "request_failed", cause }),
       ),
     );
 
