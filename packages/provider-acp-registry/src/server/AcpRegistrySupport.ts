@@ -1643,15 +1643,14 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
   ) {
     for (let attempt = 0; attempt < INSTALL_LOCK_RETRY_COUNT; attempt += 1) {
       const acquired = yield* Effect.acquireRelease(
-        fileSystem.writeFileString(lockPath, "", { flag: "wx" }).pipe(
-          Effect.as(true),
-          Effect.catchIf(
-            (error) => isAlreadyExists(error),
-            () => Effect.succeed(false),
-          ),
+        fileSystem.writeFileString(lockPath, "", { flag: "wx" }),
+        () => fileSystem.remove(lockPath, { force: true }).pipe(Effect.ignore),
+      ).pipe(
+        Effect.as(true),
+        Effect.catchIf(
+          (error) => isAlreadyExists(error),
+          () => Effect.succeed(false),
         ),
-        (created) =>
-          created ? fileSystem.remove(lockPath, { force: true }).pipe(Effect.ignore) : Effect.void,
       );
       if (acquired) return;
       const now = yield* Clock.currentTimeMillis;
