@@ -32,6 +32,7 @@ export {
   type ListRowRoot,
   type ListRowTone,
 } from "./ListRow.ts";
+export { PickerRowContent } from "./PickerRowContent.ts";
 export {
   DEFAULT_PROJECT_LUCIDE_ICON,
   filterProjectLucideIcons,

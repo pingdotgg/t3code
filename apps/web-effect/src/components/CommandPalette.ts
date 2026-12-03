@@ -106,6 +106,7 @@ import {
   KbdGroup,
   LucideIcon,
   type LucideIconNode,
+  PickerRowContent,
   PlainButton,
   Toast,
 } from "../ui/index.ts";
@@ -1833,26 +1834,21 @@ function PaletteRow(
       )
       .children(
         // apps/web keeps the slot when a row has no icon, so titles still line up.
-        h.span.class("flex h-5 shrink-0 items-center self-start pt-0.5").children(icon),
-        hasDescription
-          ? h.span
-              .class("flex min-w-0 flex-1 flex-col")
-              .children(
-                item.context === undefined
-                  ? h.span.class(titleClass).children(title)
-                  : h.span
-                      .class("flex min-w-0 items-center gap-1.5 text-sm text-foreground")
-                      .children(
-                        h.span.class(titleClass).children(title),
-                        h.span
-                          .class("max-w-[45%] shrink-0 truncate text-xs text-muted-foreground/70")
-                          .children(item.context),
-                      ),
-                h.span
-                  .class("min-w-0 truncate text-xs text-muted-foreground/70")
-                  .children(subtitle),
-              )
-          : h.span.class("min-w-0 flex-1", titleClass).children(title),
+        PickerRowContent(h, {
+          variant: "palette",
+          icon,
+          title: [
+            h.span.class(titleClass).children(title),
+            hasDescription && item.context !== undefined
+              ? h.span
+                  .class("max-w-[45%] shrink-0 truncate text-xs text-muted-foreground/70")
+                  .children(item.context)
+              : null,
+          ],
+          description: hasDescription
+            ? h.span.class("min-w-0 truncate text-xs text-muted-foreground/70").children(subtitle)
+            : undefined,
+        }),
         item.trailing !== undefined &&
           h.span.class("ms-auto shrink-0 text-xs text-muted-foreground/70").children(item.trailing),
         // apps/web's Setup Required button; the row itself opens the host's settings here.

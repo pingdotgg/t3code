@@ -57,6 +57,7 @@ import {
   Input,
   LucideIcon,
   Menu,
+  PickerRowContent,
   PlainButton,
   Popover,
   SearchInput,
@@ -648,17 +649,17 @@ function ThreadPickerDialog(
                             "flex w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm outline-none hover:bg-accent focus-visible:bg-accent disabled:pointer-events-none disabled:opacity-64",
                           )
                           .children(
-                            LucideIcon(h, MessageSquare, { size: 16 }),
-                            h.span
-                              .class("flex min-w-0 flex-1 flex-col")
-                              .children(
-                                h.span
-                                  .class("truncate")
-                                  .children(thread.title || m(msg("Untitled thread"))),
-                                h.span
-                                  .class("truncate text-xs text-muted-foreground")
-                                  .children(thread.projectTitle),
-                              ),
+                            PickerRowContent(h, {
+                              icon: LucideIcon(h, MessageSquare, { size: 16 }),
+                              title: h.span
+                                .class("truncate")
+                                .children(thread.title || m(msg("Untitled thread"))),
+                              description: thread.projectTitle
+                                ? h.span
+                                    .class("truncate text-xs text-muted-foreground")
+                                    .children(thread.projectTitle)
+                                : undefined,
+                            }),
                             linked
                               ? [
                                   LucideIcon(h, Check, { size: 14 }),

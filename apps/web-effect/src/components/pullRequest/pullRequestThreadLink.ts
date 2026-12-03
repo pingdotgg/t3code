@@ -7,7 +7,14 @@ import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import * as SourceControlApi from "../../services/SourceControlApi.ts";
-import { Dialog, LucideIcon, PlainButton, SearchInput, Spinner } from "../../ui/index.ts";
+import {
+  Dialog,
+  LucideIcon,
+  PickerRowContent,
+  PlainButton,
+  SearchInput,
+  Spinner,
+} from "../../ui/index.ts";
 import {
   type DetailH,
   PullRequestDetailPanelMessage,
@@ -144,17 +151,17 @@ export function PullRequestThreadPickerDialog(
                             "flex w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm outline-none hover:bg-accent focus-visible:bg-accent disabled:pointer-events-none disabled:opacity-64",
                           )
                           .children(
-                            LucideIcon(h, MessageSquare, { size: 16 }),
-                            h.span
-                              .class("flex min-w-0 flex-1 flex-col")
-                              .children(
-                                h.span
-                                  .class("truncate")
-                                  .children(thread.title || m(msg("Untitled thread"))),
-                                h.span
-                                  .class("truncate text-xs text-muted-foreground")
-                                  .children(thread.projectTitle),
-                              ),
+                            PickerRowContent(h, {
+                              icon: LucideIcon(h, MessageSquare, { size: 16 }),
+                              title: h.span
+                                .class("truncate")
+                                .children(thread.title || m(msg("Untitled thread"))),
+                              description: thread.projectTitle
+                                ? h.span
+                                    .class("truncate text-xs text-muted-foreground")
+                                    .children(thread.projectTitle)
+                                : undefined,
+                            }),
                             thread.linked
                               ? [
                                   LucideIcon(h, Check, { size: 14 }),
