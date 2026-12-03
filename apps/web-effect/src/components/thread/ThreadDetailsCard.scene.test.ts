@@ -85,6 +85,7 @@ it.effect(
         threadId: null,
         projectId: ProjectId.make("project-1"),
       });
+      s.expectMount(FitDetailsDensity({ density: "full" }));
       s.shared(I18n, { locale: "en" })
         .keepPending("access")
         .keepPending("config")

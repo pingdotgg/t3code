@@ -24,7 +24,11 @@ export class LiveProjectFavicon extends Query.StreamService<LiveProjectFavicon>(
       return (target) =>
         favicons
           .stream([{ id: target.cwd, ...target }])
-          .pipe(Stream.map((found) => found[target.cwd] ?? null));
+          // A folder with nothing to report draws its monogram rather than failing the reader.
+          .pipe(
+            Stream.map((found) => found[target.cwd] ?? null),
+            Stream.orElseIfEmpty(() => Stream.succeed(null)),
+          );
     }),
   );
 }
