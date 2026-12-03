@@ -248,8 +248,8 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
             }),
           );
 
-          yield* materializeCodexShadowHome(layout);
-          yield* materializeCodexShadowHome(layout);
+          yield* materializeCodexHomeLayout(layout);
+          yield* materializeCodexHomeLayout(layout);
 
           const desktopCacheLinkResult = yield* fileSystem
             .readLink(shadowDesktopCache)
