@@ -4442,6 +4442,57 @@ it.effect("preserves check observation time on cache hits and advances it on ref
   }),
 );
 
+it.effect.each(["merged", "closed"] as const)(
+  "does not read a %s pull request's detail from the host again",
+  (state) =>
+    Effect.gen(function* () {
+      let reads = 0;
+      const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+      const service = yield* makeService({
+        projects: [
+          project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" }),
+        ],
+        providers: [
+          fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+            getChangeRequest: () =>
+              Effect.sync(() => {
+                reads += 1;
+                return { ...hostedChangeRequest("body"), state };
+              }),
+          }),
+        ],
+      });
+      yield* service.detail(reference);
+      yield* TestClock.adjust("11 minutes");
+      yield* service.detail(reference);
+      yield* Effect.yieldNow;
+      expect(reads).toBe(1);
+    }),
+);
+
+it.effect("does not read a merged pull request's checks from the host again", () =>
+  Effect.gen(function* () {
+    let reads = 0;
+    const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequestChecks: () =>
+            Effect.sync(() => {
+              reads += 1;
+              return { state: "merged" as const, checks: [] };
+            }),
+        }),
+      ],
+    });
+    yield* service.checks(reference);
+    yield* TestClock.adjust("16 seconds");
+    yield* service.checks(reference);
+    expect(reads).toBe(1);
+  }),
+);
+
 it.effect("reuses an observed merged state for strict settlement reads", () =>
   Effect.gen(function* () {
     const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
