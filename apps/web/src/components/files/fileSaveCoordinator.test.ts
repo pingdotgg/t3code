@@ -185,15 +185,15 @@ describe("FileSaveCoordinator", () => {
     expect(onPendingChange).not.toHaveBeenCalledWith(false);
   });
 
-  it("reports a failed write once per run of failures", async () => {
+  it("reports every write that does not succeed, including an interrupted one", async () => {
     vi.useFakeTimers();
+    const interrupted = AsyncResult.failure(Cause.interrupt());
     const failure = AsyncResult.failure(Cause.fail(new Error("permission denied")));
     const persist = vi
       .fn()
+      .mockResolvedValueOnce(interrupted)
       .mockResolvedValueOnce(failure)
-      .mockResolvedValueOnce(failure)
-      .mockResolvedValueOnce(AsyncResult.success(undefined))
-      .mockResolvedValueOnce(failure);
+      .mockResolvedValueOnce(AsyncResult.success(undefined));
     const onFailed = vi.fn();
     const coordinator = new FileSaveCoordinator({
       debounceMs: 500,
@@ -203,18 +203,12 @@ describe("FileSaveCoordinator", () => {
       onFailed,
     });
 
-    for (const [contents, reports] of [
-      ["first", 1],
-      ["second", 1],
-      ["saved", 1],
-      ["third", 2],
-    ] as const) {
+    for (const contents of ["first", "second", "saved"]) {
       coordinator.change(contents);
       await vi.advanceTimersByTimeAsync(500);
-      expect(onFailed).toHaveBeenCalledTimes(reports);
     }
-    expect(persist).toHaveBeenCalledTimes(4);
-    expect(onFailed).toHaveBeenLastCalledWith(failure);
+    expect(persist).toHaveBeenCalledTimes(3);
+    expect(onFailed.mock.calls).toEqual([[interrupted], [failure]]);
   });
 
   it("ignores editor changes emitted after disposal", async () => {

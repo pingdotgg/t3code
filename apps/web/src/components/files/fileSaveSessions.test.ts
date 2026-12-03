@@ -235,8 +235,33 @@ describe("file save sessions", () => {
     expect(h.reportFailure).toHaveBeenCalledWith(
       target,
       AsyncResult.failure(Cause.fail("offline")),
+      expect.any(Function),
     );
     expect(h.onPendingChange).toHaveBeenLastCalledWith("file.txt", false);
+  });
+
+  it("shows one failure at a time and reports again once it is dismissed", async () => {
+    using h = setup();
+    const failure = AsyncResult.failure(Cause.fail("permission denied"));
+    h.persist
+      .mockResolvedValueOnce(AsyncResult.failure(Cause.interrupt()))
+      .mockResolvedValueOnce(failure)
+      .mockResolvedValueOnce(failure);
+    h.sessions.acquire(target, h.onPendingChange);
+    h.sessions.change(target, "a");
+    await vi.advanceTimersByTimeAsync(500);
+    expect(h.reportFailure).toHaveBeenCalledOnce();
+    h.sessions.change(target, "ab");
+    await vi.advanceTimersByTimeAsync(500);
+    expect(h.reportFailure).toHaveBeenCalledOnce();
+
+    const [, , dismiss] = h.reportFailure.mock.calls[0]!;
+    dismiss();
+    h.sessions.change(target, "abc");
+    await vi.advanceTimersByTimeAsync(500);
+    expect(h.reportFailure).toHaveBeenCalledTimes(2);
+    expect(h.reportFailure).toHaveBeenLastCalledWith(target, failure, expect.any(Function));
+    expect(h.onPendingChange).toHaveBeenLastCalledWith("file.txt", true);
   });
 
   it("keeps edits pending while unwritable and resumes them when access returns", async () => {
