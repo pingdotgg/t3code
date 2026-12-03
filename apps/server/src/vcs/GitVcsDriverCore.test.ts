@@ -1985,11 +1985,48 @@ describe("pullCurrentBranch", () => {
         ),
       );
 
-      yield* Effect.result(driver.pullCurrentBranch(cwd));
+      const result = yield* Effect.result(driver.pullCurrentBranch(cwd));
 
       assert.isTrue(moved);
+      assert.isTrue(Result.isFailure(result));
       assert.equal(yield* git(cwd, ["rev-parse", "feature"]), originalHead);
-      assert.equal(yield* git(cwd, ["rev-parse", initialBranch]), remoteHead);
+      assert.equal(yield* git(cwd, ["rev-parse", initialBranch]), originalHead);
+      // The checkout went back, so the switched-in branch shows no stray changes.
+      assert.equal(yield* git(cwd, ["status", "--porcelain"]), "");
+      assert.notEqual(remoteHead, originalHead);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("refuses to pull while a merge is unfinished", () =>
+    Effect.gen(function* () {
+      const { cwd, initialBranch } = yield* cloneBehindRemote;
+      const originalHead = yield* git(cwd, ["rev-parse", "HEAD"]);
+      yield* git(cwd, ["switch", "--quiet", "-c", "side"]);
+      yield* git(cwd, ["commit", "--quiet", "--allow-empty", "-m", "side commit"]);
+      yield* git(cwd, ["switch", "--quiet", initialBranch]);
+      yield* git(cwd, ["merge", "--no-ff", "--no-commit", "-s", "ours", "side"]);
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+
+      const error = yield* Effect.flip(driver.pullCurrentBranch(cwd));
+
+      assert.include(error.detail, "MERGE_HEAD exists");
+      assert.equal(yield* git(cwd, ["rev-parse", initialBranch]), originalHead);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("reports a branch ahead of its upstream as up to date", () =>
+    Effect.gen(function* () {
+      const { cwd } = yield* cloneBehindRemote;
+      yield* git(cwd, ["fetch", "--quiet", "origin"]);
+      yield* git(cwd, ["merge", "--quiet", "--ff-only", "@{upstream}"]);
+      yield* git(cwd, ["commit", "--quiet", "--allow-empty", "-m", "local commit"]);
+      const localHead = yield* git(cwd, ["rev-parse", "HEAD"]);
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+
+      const result = yield* driver.pullCurrentBranch(cwd);
+
+      assert.equal(result.status, "skipped_up_to_date");
+      assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), localHead);
     }).pipe(Effect.provide(layerTest)),
   );
 

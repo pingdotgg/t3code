@@ -5185,16 +5185,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ["symbolic-ref", "--quiet", "HEAD"],
       true,
     ).pipe(Effect.map(trimAsciiWhitespace));
-    if (headRef !== branchRef) {
-      return yield* new GitCommandError({
-        ...gitCommandContext({
-          operation: "GitVcsDriver.pullCurrentBranch",
-          cwd,
-          args: ["pull", "--ff-only"],
-        }),
-        detail: "The checked-out branch changed before the pull started.",
-      });
-    }
+    const branchChanged = new GitCommandError({
+      ...gitCommandContext({
+        operation: "GitVcsDriver.pullCurrentBranch",
+        cwd,
+        args: ["pull", "--ff-only"],
+      }),
+      detail: "The checked-out branch changed before the pull started.",
+    });
+    if (headRef !== branchRef) return yield* branchChanged;
     const readCommit = (operation: string, revision: string) =>
       runGitStdout(operation, cwd, ["rev-parse", "--verify", "--quiet", revision], true).pipe(
         Effect.map(trimAsciiWhitespace),
@@ -5206,9 +5205,34 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       cwd,
       upstreamArgs,
     ).pipe(Effect.map(trimAsciiWhitespace));
-    if (beforeSha === upstreamSha) {
+    const isAncestor = (ancestor: string, descendant: string) =>
+      executeGit(
+        "GitVcsDriver.pullCurrentBranch.isAncestor",
+        cwd,
+        ["merge-base", "--is-ancestor", ancestor, descendant],
+        { allowNonZeroExit: true },
+      ).pipe(Effect.map((result) => result.exitCode === 0));
+    if (
+      beforeSha === upstreamSha ||
+      (beforeSha.length > 0 && (yield* isAncestor(upstreamSha, beforeSha)))
+    ) {
       yield* unlock;
       return { status: "skipped_up_to_date" as const, refName, upstreamRef };
+    }
+    // `git merge` refuses to start while a merge or cherry-pick is unfinished; plumbing does not.
+    for (const operationHead of ["MERGE_HEAD", "CHERRY_PICK_HEAD"]) {
+      if (
+        (yield* readCommit("GitVcsDriver.pullCurrentBranch.operationHead", operationHead)) !== ""
+      ) {
+        return yield* new GitCommandError({
+          ...gitCommandContext({
+            operation: "GitVcsDriver.pullCurrentBranch.pull",
+            cwd,
+            args: ["pull", "--ff-only"],
+          }),
+          detail: `You have not concluded your ${operationHead === "MERGE_HEAD" ? "merge" : "cherry-pick"} (${operationHead} exists).`,
+        });
+      }
     }
     if (beforeSha.length > 0) {
       const ancestorArgs = ["merge-base", "--is-ancestor", beforeSha, upstreamSha];
@@ -5240,18 +5264,27 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     yield* Effect.uninterruptible(
       Effect.gen(function* () {
         yield* checkout(beforeSha.length > 0 ? [beforeSha, upstreamSha] : [upstreamSha]);
+        const revert =
+          beforeSha.length > 0
+            ? checkout([upstreamSha, beforeSha]).pipe(Effect.ignore)
+            : Effect.void;
+        // A switch already past its index write can repoint HEAD until the branch moves.
+        const headRefAfterCheckout = yield* runGitStdout(
+          "GitVcsDriver.pullCurrentBranch.headRef",
+          cwd,
+          ["symbolic-ref", "--quiet", "HEAD"],
+          true,
+        ).pipe(Effect.map(trimAsciiWhitespace));
+        if (headRefAfterCheckout !== branchRef) {
+          yield* revert;
+          return yield* branchChanged;
+        }
         yield* executeGit(
           "GitVcsDriver.pullCurrentBranch.moveRef",
           cwd,
           ["update-ref", "-m", "pull: Fast-forward", branchRef, upstreamSha, beforeSha],
           { fallbackErrorDetail: "git failed to move the branch onto its upstream" },
-        ).pipe(
-          Effect.tapError(() =>
-            beforeSha.length > 0
-              ? checkout([upstreamSha, beforeSha]).pipe(Effect.ignore)
-              : Effect.void,
-          ),
-        );
+        ).pipe(Effect.tapError(() => revert));
         yield* unlock;
       }),
     );
