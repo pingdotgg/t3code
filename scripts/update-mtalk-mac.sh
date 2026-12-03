@@ -26,15 +26,16 @@ if [ ! -d "$BUILT_APP" ]; then
 fi
 
 WAS_RUNNING=0
-if pgrep -x "mTalk" >/dev/null 2>&1; then
+if pgrep -f "/Applications/mTalk.app" >/dev/null 2>&1; then
   WAS_RUNNING=1
   echo "==> Quitting running mTalk..."
   osascript -e 'tell application id "com.markwai.mtalk" to quit' >/dev/null 2>&1 || true
   for _ in $(seq 1 20); do
-    pgrep -x "mTalk" >/dev/null 2>&1 || break
+    pgrep -f "/Applications/mTalk.app" >/dev/null 2>&1 || break
     sleep 0.25
   done
-  pkill -x "mTalk" >/dev/null 2>&1 || true
+  pkill -f "/Applications/mTalk.app" >/dev/null 2>&1 || true
+  sleep 1
 fi
 
 echo "==> Installing into /Applications/mTalk.app..."

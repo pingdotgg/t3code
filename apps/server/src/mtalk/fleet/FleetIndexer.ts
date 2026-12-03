@@ -262,16 +262,22 @@ export const scanLocalState = Effect.fn("FleetIndexer.scanLocalState")(function*
       }
     }
 
-    // Fetch user & assistant messages modified since cursor.
+    // Fetch user & assistant messages modified since cursor (extracting only text in SQLite).
     const messageRows = yield* sql<{
       readonly message_id: string;
       readonly thread_id: string;
       readonly role: string;
       readonly created_at: string;
       readonly updated_at: string;
-      readonly payload_json: string;
+      readonly message_text: string | null;
     }>`
-      SELECT m.message_id, m.thread_id, m.role, m.created_at, m.updated_at, m.payload_json
+      SELECT
+        m.message_id,
+        m.thread_id,
+        m.role,
+        m.created_at,
+        m.updated_at,
+        substr(COALESCE(json_extract(m.payload_json, '$.text'), ''), 1, ${MAX_MESSAGE_CHARS + 64}) AS message_text
       FROM orchestration_v2_projection_messages m
       JOIN orchestration_v2_projection_threads t ON t.thread_id = m.thread_id
       WHERE t.deleted_at IS NULL
@@ -284,9 +290,7 @@ export const scanLocalState = Effect.fn("FleetIndexer.scanLocalState")(function*
 
     for (const row of messageRows) {
       if (skippedSubagentThreadIds.has(row.thread_id)) continue;
-      const payload = tryParseJson(row.payload_json);
-      const rawText = typeof payload?.text === "string" ? payload.text : "";
-      const text = clamp(rawText, MAX_MESSAGE_CHARS);
+      const text = clamp(row.message_text ?? "", MAX_MESSAGE_CHARS);
       if (!text) continue;
       items.push({
         itemId: `msg:${row.message_id}`,
@@ -301,15 +305,39 @@ export const scanLocalState = Effect.fn("FleetIndexer.scanLocalState")(function*
       }
     }
 
-    // Fetch tool-call turn items modified since cursor.
+    // Fetch tool-call turn items modified since cursor — project only lightweight fields in SQLite
+    // so multi-megabyte command output blobs are never loaded into memory.
     const toolRows = yield* sql<{
       readonly turn_item_id: string;
       readonly thread_id: string;
       readonly type: string;
       readonly updated_at: string;
-      readonly payload_json: string;
+      readonly tool_name: string | null;
+      readonly tool_title: string | null;
+      readonly tool_input: string | null;
+      readonly tool_extra: string | null;
     }>`
-      SELECT i.turn_item_id, i.thread_id, i.type, i.updated_at, i.payload_json
+      SELECT
+        i.turn_item_id,
+        i.thread_id,
+        i.type,
+        i.updated_at,
+        json_extract(i.payload_json, '$.toolName') AS tool_name,
+        json_extract(i.payload_json, '$.title') AS tool_title,
+        substr(COALESCE(json_extract(i.payload_json, '$.input'), ''), 1, 600) AS tool_input,
+        substr(
+          COALESCE(
+            json_extract(i.payload_json, '$.command'),
+            json_extract(i.payload_json, '$.files'),
+            json_extract(i.payload_json, '$.changes'),
+            json_extract(i.payload_json, '$.patterns'),
+            json_extract(i.payload_json, '$.pattern'),
+            json_extract(i.payload_json, '$.path'),
+            ''
+          ),
+          1,
+          400
+        ) AS tool_extra
       FROM orchestration_v2_projection_turn_items i
       JOIN orchestration_v2_projection_threads t ON t.thread_id = i.thread_id
       WHERE t.deleted_at IS NULL
@@ -320,7 +348,13 @@ export const scanLocalState = Effect.fn("FleetIndexer.scanLocalState")(function*
 
     for (const row of toolRows) {
       if (skippedSubagentThreadIds.has(row.thread_id)) continue;
-      const summary = summarizeToolTurnItem(row.type, row.payload_json);
+      const parts = [
+        row.tool_name?.trim() || row.type,
+        row.tool_title?.trim() || "",
+        row.tool_input?.trim() || "",
+        row.tool_extra?.trim() || "",
+      ].filter(Boolean);
+      const summary = clamp(parts.join(" · "), MAX_TOOL_SUMMARY_CHARS);
       if (!summary) continue;
       items.push({
         itemId: `tool:${row.turn_item_id}`,

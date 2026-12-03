@@ -211,16 +211,26 @@ export const make = Effect.fn("FleetService.make")(function* (
       Effect.provideService(RepositoryIdentityResolver.RepositoryIdentityResolver, repoResolver),
     );
     const nowIso = yield* nowIsoEffect;
-    return db.ingestFeed({
-      environmentId,
-      label,
-      isLocal: true,
-      syncedAt: nowIso,
-      nextCursor: delta.nextCursor,
-      threads: delta.threads,
-      items: delta.items,
-      repos: delta.repos,
+    const stats = yield* Effect.try({
+      try: () =>
+        db.ingestFeed({
+          environmentId,
+          label,
+          isLocal: true,
+          syncedAt: nowIso,
+          nextCursor: delta.nextCursor,
+          threads: delta.threads,
+          items: delta.items,
+          repos: delta.repos,
+        }),
+      catch: (cause) => new FleetError({ message: "Failed to ingest local fleet delta.", cause }),
     });
+    if (stats.threadsUpserted > 0 || stats.itemsUpserted > 0) {
+      yield* Effect.logInfo(
+        `[mtalk:fleet] indexed ${stats.threadsUpserted} threads, ${stats.itemsUpserted} items, ${delta.repos.length} repos`,
+      );
+    }
+    return stats;
   });
 
   const syncPeersNow = Effect.fn("FleetService.syncPeersNow")(function* () {
