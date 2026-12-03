@@ -10,6 +10,21 @@ import {
 export const THREAD_FACTS_APP_CONTEXT_KEY = "rucode_thread_facts";
 
 const MAX_LINKS_PER_LIST = 10;
+const MAX_VALUE_BYTES = 1024;
+const MAX_CARD_BYTES = 8192;
+const TRUNCATED = "…[truncated]";
+
+function truncate(text: string, maxBytes: number): string {
+  const encoder = new TextEncoder();
+  const buffer = new Uint8Array(maxBytes);
+  if (encoder.encodeInto(text, buffer).read === text.length) return text;
+  const room = buffer.subarray(0, maxBytes - encoder.encode(TRUNCATED).length);
+  return `${text.slice(0, encoder.encodeInto(text, room).read)}${TRUNCATED}`;
+}
+
+// Provider adapters wrap the card in <external_…> tags unescaped, so no value may close them or add lines.
+const cardValue = (value: string) =>
+  truncate(value.replace(/[<>\p{Cc}\p{Zl}\p{Zp}]/gu, encodeURIComponent), MAX_VALUE_BYTES);
 
 export function threadFactsCard(
   thread: Pick<
@@ -23,14 +38,15 @@ export function threadFactsCard(
   >,
 ): string | undefined {
   const lines: string[] = [];
-  if (thread.worktreePath) lines.push(`Worktree: ${thread.worktreePath}`);
-  if (thread.branch) lines.push(`Branch: ${thread.branch}`);
+  if (thread.worktreePath) lines.push(`Worktree: ${cardValue(thread.worktreePath)}`);
+  if (thread.branch) lines.push(`Branch: ${cardValue(thread.branch)}`);
 
   const pullRequests = visibleThreadPullRequests(threadPullRequestsOf(thread));
   if (pullRequests.length > 0) {
     lines.push("Pull requests:");
     for (const link of pullRequests.slice(0, MAX_LINKS_PER_LIST)) {
-      lines.push(`- #${link.number} ${link.url}${link.watch !== undefined ? " (watched)" : ""}`);
+      const watched = link.watch !== undefined ? " (watched)" : "";
+      lines.push(`- #${link.number} ${cardValue(link.url)}${watched}`);
     }
     if (pullRequests.length > MAX_LINKS_PER_LIST) {
       lines.push(`- and ${pullRequests.length - MAX_LINKS_PER_LIST} more`);
@@ -39,7 +55,7 @@ export function threadFactsCard(
 
   const issues = thread.issues ?? [];
   if (issues.length > 0) {
-    const keys = issues.slice(0, MAX_LINKS_PER_LIST).map((issue) => issue.displayKey);
+    const keys = issues.slice(0, MAX_LINKS_PER_LIST).map((issue) => cardValue(issue.displayKey));
     if (issues.length > MAX_LINKS_PER_LIST) {
       keys.push(`and ${issues.length - MAX_LINKS_PER_LIST} more`);
     }
@@ -47,7 +63,10 @@ export function threadFactsCard(
   }
 
   if (lines.length === 0) return undefined;
-  return `RuCode thread facts (current as of this message):\n${lines.join("\n")}`;
+  return truncate(
+    `RuCode thread facts (current as of this message):\n${lines.join("\n")}`,
+    MAX_CARD_BYTES,
+  );
 }
 
 export const forProvider = Effect.fn("ThreadFacts.forProvider")(function* (

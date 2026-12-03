@@ -15689,12 +15689,22 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             let offerCommitted = false;
             const appContextBefore = currentTurn.appContextOffered;
             const appContextOffered =
-              userMessage === steerMessage ? undefined : claudeAppContextDigests(appContext);
+              userMessage === steerMessage
+                ? undefined
+                : new Map(claudeAppContextDigests(appContext));
             const commitOffer = () => {
               if (offerCommitted) return;
               offerCommitted = true;
               pdfReservation.commit();
               if (appContextOffered !== undefined) {
+                // Read at commit time, so a card that compaction cleared stays cleared.
+                const cardDigest = currentTurn.appContextOffered?.get(THREAD_FACTS_APP_CONTEXT_KEY);
+                if (
+                  cardDigest !== undefined &&
+                  !appContextOffered.has(THREAD_FACTS_APP_CONTEXT_KEY)
+                ) {
+                  appContextOffered.set(THREAD_FACTS_APP_CONTEXT_KEY, cardDigest);
+                }
                 currentTurn.appContextOffered = appContextOffered;
               }
             };

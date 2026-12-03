@@ -8337,6 +8337,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       const matchers = harness.getOpenedOptions()?.hooks?.SessionStart;
       assert.lengthOf(matchers ?? [], 1);
       const sessionStart = matchers![0]!;
+      assert.equal(sessionStart.matcher, "compact");
       const stop = harness.getOpenedOptions()?.hooks?.Stop?.[0]?.hooks[0];
       assert.isFunction(stop);
       for (const deviceToolsAvailable of [true, false]) {
@@ -8353,6 +8354,98 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           assert.deepEqual(options.hooks?.SessionStart, [sessionStart]);
         }
       }
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
+  it.effect("records the thread-facts card a steered turn sent", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarnessWithOptions({
+        close: (sdkMessages) => Queue.shutdown(sdkMessages),
+        freshQueueOnReopen: true,
+      });
+      const lastOffered = () => {
+        const content = harness.offeredMessages.at(-1)?.message.content;
+        return typeof content === "string"
+          ? content
+          : (content ?? []).map((block) => (block.type === "text" ? block.text : "")).join("\n");
+      };
+      const card = (branch: string) =>
+        `RuCode thread facts (current as of this message):\nBranch: ${branch}`;
+      const wrapped = (branch: string) =>
+        `<external_rucode_thread_facts>${card(branch)}</external_rucode_thread_facts>`;
+      const runTurn = Effect.fnUntraced(function* (ordinal: number, branch: string) {
+        yield* harness.runtime.startTurn({
+          ...makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make(`thread-facts-steer-${ordinal}`),
+            providerTurnOrdinal: ordinal,
+            text: "What is the state of this thread?",
+            attachments: [],
+          }),
+          appContext: [{ key: "rucode_thread_facts", text: card(branch) }],
+        });
+        return lastOffered();
+      });
+      const steer = Effect.fnUntraced(function* (ordinal: number) {
+        const attemptId = `thread-facts-steer-${ordinal}`;
+        const note = `Widget note ${ordinal}`;
+        yield* harness.runtime.steerTurn({
+          threadId: harness.threadId,
+          runId: RunId.make(`run-${attemptId}`),
+          providerThread: harness.providerThread,
+          providerTurnId: (yield* IdAllocator.IdAllocatorV2).derive.providerTurn({
+            driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+            nativeTurnId: `turn:${attemptId}`,
+          }),
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId: MessageId.make(`steer-${attemptId}`),
+            text: "What did the app report now?",
+            attachments: [],
+          },
+          appContext: [{ key: "mcp_app_item-1", text: note }],
+        });
+        assert.include(lastOffered(), note);
+      });
+      const finishTurn = Effect.fnUntraced(function* (ordinal: number) {
+        yield* harness.offerAndWait(
+          makeResultFrame({ uuid: `thread-facts-steer-result-${ordinal}`, result: "Done." }),
+        );
+        assert.equal((yield* Queue.take(harness.terminalReceipts)).status, "completed");
+      });
+
+      // A first card, then a steer.
+      assert.include(yield* runTurn(1, "widgets-a"), wrapped("widgets-a"));
+      yield* steer(1);
+      yield* finishTurn(1);
+      assert.notInclude(yield* runTurn(2, "widgets-a"), "<external_rucode_thread_facts>");
+      yield* finishTurn(2);
+
+      // A changed card, then a steer, then a switch back to the older card.
+      assert.include(yield* runTurn(3, "widgets-b"), wrapped("widgets-b"));
+      yield* steer(3);
+      yield* finishTurn(3);
+      assert.include(yield* runTurn(4, "widgets-a"), wrapped("widgets-a"));
+      yield* finishTurn(4);
+
+      // A changed card, then a steer, with the same card next turn.
+      assert.include(yield* runTurn(5, "widgets-c"), wrapped("widgets-c"));
+      yield* steer(5);
+      yield* finishTurn(5);
+      assert.notInclude(yield* runTurn(6, "widgets-c"), "<external_rucode_thread_facts>");
+      yield* finishTurn(6);
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
