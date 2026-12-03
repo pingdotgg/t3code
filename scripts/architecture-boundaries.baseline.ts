@@ -154,12 +154,6 @@ export const UPSTREAM_REFERENCE_BASELINE: ReadonlyArray<{
     reason: REPOSITORY,
   },
   {
-    file: "apps/web/src/legalLinks.ts",
-    refs: { "t3.codes": 1 },
-    reason: HOSTED,
-    tracking: ["#57"],
-  },
-  {
     file: "infra/relay/src/mobileTelemetry/monitoring.ts",
     refs: { "pingdotgg/t3code": 1 },
     reason: REPOSITORY,

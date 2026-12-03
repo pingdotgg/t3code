@@ -34,6 +34,7 @@ import {
 import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import { resolvePastedPath } from "@t3tools/shared/path";
+import { PRODUCT_NAME } from "@t3tools/shared/productIdentity";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import { APP_VERSION, HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
@@ -2601,8 +2602,13 @@ export function AboutSettingsPanel() {
           {...setting("privacy-policy")}
           description={
             telemetryOff === undefined
-              ? gt("How we handle your data, including the anonymous usage data T3 Code collects.")
-              : gt("How we handle your data. {telemetryOff}", { telemetryOff })
+              ? gt("How {productName} handles optional usage telemetry.", {
+                  productName: PRODUCT_NAME,
+                })
+              : gt("How {productName} handles optional usage telemetry. {telemetryOff}", {
+                  productName: PRODUCT_NAME,
+                  telemetryOff,
+                })
           }
           control={
             <Button
