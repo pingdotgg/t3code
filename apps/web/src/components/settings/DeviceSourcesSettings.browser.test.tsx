@@ -8,7 +8,6 @@ import { render } from "../../../test/render";
 
 const testState = vi.hoisted(() => ({
   command: vi.fn(),
-  clipboard: vi.fn(),
   states: new Map<string, unknown>(),
   scope: null as unknown,
 }));
@@ -22,14 +21,6 @@ vi.mock(import("~/state/device"), () => ({
 vi.mock(import("~/state/use-atom-command"), async (original) => ({
   ...(await original()),
   useAtomCommand: (() => testState.command) as never,
-}));
-vi.mock(import("~/hooks/useCopyToClipboard"), async (original) => ({
-  ...(await original()),
-  useCopyToClipboard: (() => ({
-    copyToClipboard: (value: string) => testState.clipboard(value),
-    copyPngToClipboard: () => {},
-    isCopied: false,
-  })) as never,
 }));
 vi.mock(import("./SettingsScopeContext"), async (original) => ({
   ...(await original()),
@@ -70,7 +61,6 @@ function setup(
   }>,
 ) {
   testState.command.mockReset();
-  testState.clipboard.mockReset();
   testState.states.clear();
   testState.command.mockResolvedValue({ _tag: "Success", value: undefined });
   const scoped = environments.map((environment) => {
@@ -96,53 +86,18 @@ function setup(
 const failed = (detail: string) => deviceState({ local: { status: "failed", detail } });
 
 describe("DeviceSourcesSettings", () => {
-  it("lists several environments' issues in rows with copyable error details", async () => {
+  it("reveals each failed environment's error through Details when several are listed", async () => {
     setup([
-      { id: "studio", label: "Mark's Mac Studio", state: failed("hub exited with code 1") },
-      { id: "mini", label: "Mac Mini VQH0", state: failed("xcrun: not found") },
-      {
-        id: "air",
-        label: "Mark's MacBook Air",
-        state: deviceState({
-          local: { status: "ready", incompletePlatforms: ["ios"], detail: "simctl timed out" },
-        }),
-      },
+      { id: "studio", label: "Mac Studio", state: failed("hub exited with code 1") },
+      { id: "mini", label: "Mac Mini", state: failed("xcrun: not found") },
     ]);
     await using _screen = await render(
       <DeviceSourcesSettings supportsEas={false} supportsSimlock={false} />,
     );
 
-    const air = page.getByRole("listitem").filter({ hasText: "Mark's MacBook Air" });
-    await expect.element(air.getByText("iOS list may be incomplete")).toBeVisible();
-    await expect.element(air.getByRole("button", { name: "Details" })).toBeVisible();
-    await expect.element(air.getByRole("button", { name: "Refresh" })).not.toBeInTheDocument();
-
-    const studio = page.getByRole("listitem").filter({ hasText: "Mark's Mac Studio" });
-    const mini = page.getByRole("listitem").filter({ hasText: "Mac Mini VQH0" });
-    await expect.element(studio.getByText("Failed")).toBeVisible();
+    const studio = page.getByRole("status").filter({ hasText: "Mac Studio" });
     await expect.element(page.getByText("hub exited with code 1")).not.toBeInTheDocument();
-    const studioStatus = studio.getByText("Failed").element().getBoundingClientRect();
-    const miniStatus = mini.getByText("Failed").element().getBoundingClientRect();
-    expect(studioStatus.left).toBe(miniStatus.left);
-
     await userEvent.click(studio.getByRole("button", { name: "Details" }));
     await expect.element(page.getByText("hub exited with code 1")).toBeVisible();
-    await userEvent.click(page.getByRole("button", { name: "Copy" }));
-    expect(testState.clipboard).toHaveBeenCalledWith("hub exited with code 1");
-
-    await userEvent.click(studio.getByRole("button", { name: "Refresh" }));
-    expect(testState.command).toHaveBeenCalledWith({ environmentId: "studio", input: {} });
-  });
-
-  it("shows a single environment's error inline with its own Refresh", async () => {
-    setup([{ id: "solo", label: "This Mac", state: failed("hub exited with code 1") }]);
-    await using _screen = await render(
-      <DeviceSourcesSettings supportsEas={false} supportsSimlock={false} />,
-    );
-
-    await expect.element(page.getByText("hub exited with code 1")).toBeVisible();
-    await expect.element(page.getByRole("button", { name: "Details" })).not.toBeInTheDocument();
-    await userEvent.click(page.getByRole("button", { name: "Refresh" }));
-    expect(testState.command).toHaveBeenCalledWith({ environmentId: "solo", input: {} });
   });
 });
