@@ -1,6 +1,6 @@
 # Remote Environments
 
-> **Status:** Implemented — Phases 1–4 shipped across Server, CLI, Web/Desktop, Mobile, and SSH.
+> **Status:** Implemented — Phases 1–4 shipped across Server, CLI, Web/Desktop, Mobile, and SSH. See [SETUP.md](SETUP.md) for the step-by-step Multi-Mac Fleet & iOS setup runbook.
 
 ## 1. Problem & Goal
 

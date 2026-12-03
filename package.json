@@ -51,6 +51,7 @@
     "dist:desktop:dmg": "node scripts/build-desktop-artifact.ts --platform mac --target dmg",
     "dist:desktop:dmg:arm64": "node scripts/build-desktop-artifact.ts --platform mac --target dmg --arch arm64",
     "update:mac": "scripts/update-mtalk-mac.sh",
+    "release:mac": "scripts/mtalk/publish-mac-release.sh",
     "update:ios": "scripts/update-mtalk-ios.sh",
     "migrate:t3": "scripts/migrate-t3-live-threads.sh",
     "check:mtalk": "node scripts/mtalk/invariants.ts",
