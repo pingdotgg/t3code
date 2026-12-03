@@ -39,6 +39,8 @@ import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "../ui/men
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
+import { ThreadDetailsSqueezeList } from "./ThreadDetailsSqueezeList";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   THREAD_DETAILS_PANEL_ICON_CLASS,
   THREAD_DETAILS_PANEL_LABEL_CLASS,
@@ -384,21 +386,37 @@ export function ThreadRepositorySections(props: ThreadRepositorySectionsProps) {
             : gt`This thread has no repository worktrees yet.`}
         </p>
       ) : null}
-      {sections.visible.map(renderSection)}
-      {sections.hidden.length > 0 ||
-      (showAll && sections.visible.length > THREAD_REPOSITORY_SECTIONS_VISIBLE) ? (
-        <ThreadDetailsControl
-          size="sm"
-          variant="ghost"
-          part="row"
-          tone="muted"
-          aria-expanded={showAll}
-          onClick={() => setShowAll((current) => !current)}
-        >
-          <span className={cn("ms-6.5", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
-            {showAll ? gt`Show fewer` : gt`Show ${{ count: sections.hidden.length }} more`}
-          </span>
-        </ThreadDetailsControl>
+      {sections.visible.length > 0 ? (
+        <ThreadDetailsSqueezeList
+          id="repositories"
+          threadKey={scopedThreadKey(threadRef)}
+          rows={sections.visible.map(renderSection)}
+          moreCount={sections.hidden.length}
+          moreRows={() =>
+            sections.hidden.map((section, index) =>
+              renderSection(section, sections.visible.length + index),
+            )
+          }
+          squeezable={!showAll}
+          renderRows={(rows) => <div className="flex flex-col">{rows}</div>}
+          footer={
+            sections.hidden.length > 0 ||
+            (showAll && sections.visible.length > THREAD_REPOSITORY_SECTIONS_VISIBLE) ? (
+              <ThreadDetailsControl
+                size="sm"
+                variant="ghost"
+                part="row"
+                tone="muted"
+                aria-expanded={showAll}
+                onClick={() => setShowAll((current) => !current)}
+              >
+                <span className={cn("ms-6.5", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
+                  {showAll ? gt`Show fewer` : gt`Show ${{ count: sections.hidden.length }} more`}
+                </span>
+              </ThreadDetailsControl>
+            ) : null
+          }
+        />
       ) : null}
       {offersPicker ? (
         <Menu open={isPickerOpen} onOpenChange={setIsPickerOpen}>

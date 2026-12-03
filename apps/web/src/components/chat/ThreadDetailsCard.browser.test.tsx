@@ -9,6 +9,7 @@ import { ChatCanvasContext } from "./ChatCanvasContext";
 import { resolveChatCanvasLayout } from "./chatCanvasLayout";
 import { ThreadDetailsCard } from "./ThreadDetailsCard";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
+import { ThreadDetailsSqueezeList } from "./ThreadDetailsSqueezeList";
 import { THREAD_DETAILS_CARD_GAP } from "./threadDetailsCardLayout";
 import { ThreadRepositorySections } from "./ThreadRepositorySections";
 import { useThreadRepositoryPinsStore } from "../../threadRepositoryPinsStore";
@@ -473,4 +474,127 @@ it("keeps the repository list reachable after Show more expands it", async () =>
   await page.getByRole("button", { name: "Show 26 more" }).click();
 
   await expect.element(page.getByRole("button", { name: "Show fewer" })).toBeVisible();
+});
+
+function SqueezeCard({
+  fixture,
+  height,
+  measureDetailsCard = () => {},
+}: {
+  fixture: ReturnType<typeof setup>;
+  height: number;
+  measureDetailsCard?: (measurement: { fullContentHeight: number }) => void;
+}) {
+  const at = { ...placement, height };
+  const rows = (name: string, count: number) =>
+    Array.from({ length: count }, (_, index) => (
+      <li key={index} style={{ height: 40 }}>
+        {`${name} ${index + 1}`}
+      </li>
+    ));
+  return (
+    <StrictMode>
+      <ChatCanvasContext
+        value={{
+          container,
+          lane: { padding: 48, minChatWidth: 640 },
+          layout: resolveChatCanvasLayout({ container, preview: null }),
+          previewKey: null,
+          measureDetailsCard,
+          detailsCardTopInset: 0,
+          preferredDetailsCard: at,
+          detailsCardPlacement: at,
+        }}
+      >
+        <ThreadDetailsCard threadRef={threadB} anchor={fixture.anchor} handle={fixture.handle}>
+          {({ cut, reveal }) => (
+            <section>
+              <p style={{ height: 100 }}>Details for thread-b</p>
+              {[
+                ["Child", 6],
+                ["Schedule", 3],
+              ].map(([name, count]) => (
+                <div key={name} data-thread-details-unit="cards" hidden={cut.has("cards")}>
+                  <ThreadDetailsSqueezeList
+                    id={String(name)}
+                    threadKey="thread-b"
+                    rows={rows(String(name), Number(count))}
+                    renderRows={(shown) => (
+                      <ul style={{ margin: 0, padding: 0, listStyle: "none" }}>{shown}</ul>
+                    )}
+                  />
+                </div>
+              ))}
+              {reveal}
+            </section>
+          )}
+        </ThreadDetailsCard>
+      </ChatCanvasContext>
+    </StrictMode>
+  );
+}
+
+const shownRows = (name: string) =>
+  [...document.querySelectorAll("li")].filter(
+    (row) =>
+      row.textContent?.startsWith(name) &&
+      !row.closest("[hidden]") &&
+      getComputedStyle(row).visibility !== "hidden",
+  ).length;
+
+it("shortens the longest list before dropping a section and opens it in place", async () => {
+  using fixture = setup();
+  useRightPanelStore.getState().setThreadPanelOpen(threadB, "inline", true);
+  const measureDetailsCard = vi.fn<(measurement: { fullContentHeight: number }) => void>();
+  await using _screen = await render(
+    <SqueezeCard fixture={fixture} height={400} measureDetailsCard={measureDetailsCard} />,
+  );
+  // 100px, six 40px children and three 40px schedules is 460px in 400px: the children give way.
+  const more = page.getByRole("button", { name: "Show 3 more" });
+  await expect.element(more).toBeVisible();
+  expect(shownRows("Child")).toBe(3);
+  expect(shownRows("Schedule")).toBe(3);
+  await expect
+    .element(page.getByRole("button", { name: "Show all details" }))
+    .not.toBeInTheDocument();
+  // Shortened, the card still reports its full height, so nothing chases itself.
+  await vi.waitFor(() => expect(measureDetailsCard.mock.calls.length).toBeGreaterThan(1));
+  expect(new Set(measureDetailsCard.mock.calls.map(([call]) => call.fullContentHeight))).toEqual(
+    new Set([460]),
+  );
+
+  await more.click();
+  const less = page.getByRole("button", { name: "Show less" });
+  await expect.element(less).toHaveFocus();
+  expect(shownRows("Child")).toBe(6);
+  await less.click();
+  await expect.element(page.getByRole("button", { name: "Show 3 more" })).toHaveFocus();
+});
+
+it("never shows more rows in a shorter card, and never measures itself differently", async () => {
+  using fixture = setup();
+  useRightPanelStore.getState().setThreadPanelOpen(threadB, "inline", true);
+  const measureDetailsCard = vi.fn<(measurement: { fullContentHeight: number }) => void>();
+  const card = (height: number) => (
+    <SqueezeCard fixture={fixture} height={height} measureDetailsCard={measureDetailsCard} />
+  );
+  await using screen = await render(card(600));
+  await vi.waitFor(() => expect(measureDetailsCard).toHaveBeenCalled());
+  const count = () => [shownRows("Child"), shownRows("Schedule")];
+  let previous = count();
+  for (let height = 600; height >= 160; height--) {
+    await screen.rerender(card(height));
+    const rows = count();
+    expect(rows[0]).toBeLessThanOrEqual(previous[0]!);
+    expect(rows[1]).toBeLessThanOrEqual(previous[1]!);
+    // The same height gives the same rows.
+    await screen.rerender(card(height));
+    expect(count()).toEqual(rows);
+    previous = rows;
+  }
+  expect(previous).toEqual([0, 0]);
+  // Shortened, cut or whole, the card reports one full height, so no answer feeds back.
+  expect(new Set(measureDetailsCard.mock.calls.map(([call]) => call.fullContentHeight))).toEqual(
+    new Set([460]),
+  );
 });

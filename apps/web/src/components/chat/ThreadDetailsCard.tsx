@@ -22,7 +22,10 @@ import {
   THREAD_DETAILS_CUT_ORDER,
   resolveThreadDetailsCut,
   type ThreadDetailsCutUnit,
+  type ThreadDetailsList,
+  type ThreadDetailsListBudgets,
 } from "./threadDetailsCardLayout";
+import { ThreadDetailsListBudgetsContext } from "./ThreadDetailsSqueezeList";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { observeResize } from "../../lib/observeResize";
 import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
@@ -35,9 +38,16 @@ export interface ThreadDetailsCardLayout {
 }
 
 type Slots = Partial<Record<ThreadDetailsCutUnit, number>>;
+type Lists = Partial<Record<ThreadDetailsCutUnit, ReadonlyArray<ThreadDetailsList>>>;
+
+const NO_BUDGETS: ThreadDetailsListBudgets = {};
 
 const isCutUnit = (value: string | undefined): value is ThreadDetailsCutUnit =>
   THREAD_DETAILS_CUT_ORDER.some((unit) => unit === value);
+
+// Fractional, so a height summed from a shortened card's parts equals the full card's exactly.
+const boxHeight = (element: Element) => element.getBoundingClientRect().height;
+const round = (value: number) => Math.round(value * 100) / 100;
 
 // A cut section takes its stack gap with it, so its slot is its boxes plus the gap before each.
 const unitHeight = (unit: HTMLElement) => {
@@ -45,19 +55,49 @@ const unitHeight = (unit: HTMLElement) => {
   while (stack && getComputedStyle(stack).display === "contents") stack = stack.parentElement;
   const gap = stack ? parseFloat(getComputedStyle(stack).rowGap) || 0 : 0;
   if (getComputedStyle(unit).display !== "contents")
-    return unit.offsetHeight > 0 ? unit.offsetHeight + gap : 0;
+    return boxHeight(unit) > 0 ? boxHeight(unit) + gap : 0;
   let height = 0;
   for (const child of unit.children) {
-    if (child instanceof HTMLElement && child.offsetHeight > 0) height += child.offsetHeight + gap;
+    if (boxHeight(child) > 0) height += boxHeight(child) + gap;
   }
   return height;
 };
+
+// A shortened list keeps its full rows laid out under its clip, so this reads the full list.
+const measureList = (root: HTMLElement): ThreadDetailsList | null => {
+  const content = root.firstElementChild;
+  const rows = content?.firstElementChild;
+  if (!content || !rows) return null;
+  const top = content.getBoundingClientRect().top;
+  const full = boxHeight(content);
+  const rowBottoms: number[] = [];
+  for (const row of rows.children) {
+    const box = row.getBoundingClientRect();
+    // Rows a list scrolls to are not part of its full height.
+    if (box.height > 0 && box.bottom - top <= full + 0.5) rowBottoms.push(round(box.bottom - top));
+  }
+  const unit = root.closest<HTMLElement>("[data-thread-details-unit]")?.dataset.threadDetailsUnit;
+  return {
+    id: root.dataset.threadDetailsList!,
+    unit: isCutUnit(unit) ? unit : null,
+    full: round(full),
+    rowBottoms,
+  };
+};
+
+const sameList = (a: ThreadDetailsList, b: ThreadDetailsList) =>
+  a.id === b.id &&
+  a.unit === b.unit &&
+  a.full === b.full &&
+  a.rowBottoms.length === b.rowBottoms.length &&
+  a.rowBottoms.every((bottom, index) => bottom === b.rowBottoms[index]);
 
 const sameSlots = (a: Slots, b: Slots) =>
   THREAD_DETAILS_CUT_ORDER.every((unit) => a[unit] === b[unit]);
 
 // Lists a "Show N more" row opened. Cutting their section would hide the row that folds them.
-const OPEN_LIST_SELECTOR = "[data-thread-details-pr-list], [data-thread-details-issue-list]";
+const OPEN_LIST_SELECTOR =
+  "[data-thread-details-pr-list], [data-thread-details-issue-list], [data-thread-details-open-list]";
 
 export function ThreadDetailsCard({
   threadRef,
@@ -100,19 +140,29 @@ export function ThreadDetailsCard({
     slots: {} as Slots,
     reveal: 0,
     keep: THREAD_DETAILS_CUT_ORDER.length as number,
+    lists: [] as ReadonlyArray<ThreadDetailsList>,
+    more: 0,
   });
-  // Last measured height of each section, kept while the section is cut and has no box.
-  const slotCache = useRef<{ key: string; slots: Slots }>({ key: fitKey, slots: {} });
-  const neededCut =
+  // Last measured height and lists of each section, kept while the section is cut and has no box.
+  const slotCache = useRef<{ key: string; slots: Slots; lists: Lists }>({
+    key: fitKey,
+    slots: {},
+    lists: {},
+  });
+  // The "Show N more" row's height, from the last one shown; it stays when none shows.
+  const moreHeight = useRef(0);
+  const layout =
     mode === "inline" && fit.key === fitKey && fit.full > 0
       ? resolveThreadDetailsCut(height, fit)
-      : 0;
+      : null;
+  const neededCut = layout?.cut ?? 0;
   // Expanding holds for the height it was asked at; a moved or closed preview brings back the short card.
   const expandKey = `${fitKey}:${height}`;
   const [expandedAt, setExpandedAt] = useState<string | null>(null);
   const expanded = neededCut > 0 && expandedAt === expandKey;
   const cutCount = expanded ? 0 : neededCut;
   const cut = new Set(THREAD_DETAILS_CUT_ORDER.slice(0, cutCount));
+  const budgets = (!expanded && layout?.budgets) || NO_BUDGETS;
   const asideRef = useRef<HTMLElement>(null);
   const revealRef = useRef<HTMLButtonElement>(null);
   const collapse = (refocus: boolean) => {
@@ -150,12 +200,50 @@ export function ThreadDetailsCard({
   useLayoutEffect(() => {
     const element = contentElement;
     if (!element) return;
+    // A clipped list's rows can change size without changing the card's, so each list is watched too.
+    const watched = new Map<Element, () => void>();
     const measure = () => {
       const frame = element.closest<HTMLElement>("[data-thread-details-frame]");
-      const cached = slotCache.current.key === fitKey ? slotCache.current.slots : {};
+      const cached =
+        slotCache.current.key === fitKey
+          ? slotCache.current
+          : { slots: {} as Slots, lists: {} as Lists };
+      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
       const slots: Slots = {};
+      const listsByUnit: Record<string, ThreadDetailsList[]> = {};
       const hidden = new Set<ThreadDetailsCutUnit>();
       let keep: number = THREAD_DETAILS_CUT_ORDER.length;
+      // What shortened lists take off the full card: the clipped rows less their Show more rows.
+      const shortenedBy: Record<string, number> = {};
+      const unitOf = (node: Element) => {
+        const name = node.closest<HTMLElement>("[data-thread-details-unit]")?.dataset
+          .threadDetailsUnit;
+        return isCutUnit(name) ? name : "none";
+      };
+      const listContents = new Set<Element>();
+      for (const root of element.querySelectorAll<HTMLElement>("[data-thread-details-list]")) {
+        if (root.firstElementChild) listContents.add(root.firstElementChild);
+        if (root.closest("[hidden]")) continue;
+        const list = measureList(root);
+        if (!list) continue;
+        const unit = list.unit ?? "none";
+        (listsByUnit[unit] ??= []).push(list);
+        shortenedBy[unit] = (shortenedBy[unit] ?? 0) + list.full - boxHeight(root);
+      }
+      for (const [content, unwatch] of watched) {
+        if (listContents.has(content)) continue;
+        unwatch();
+        watched.delete(content);
+      }
+      for (const content of listContents) {
+        if (!watched.has(content)) watched.set(content, observeResize(content, measure));
+      }
+      for (const more of element.querySelectorAll("[data-thread-details-squeeze-more]")) {
+        if (more.closest("[hidden]")) continue;
+        moreHeight.current = boxHeight(more);
+        const unit = unitOf(more);
+        shortenedBy[unit] = (shortenedBy[unit] ?? 0) - moreHeight.current;
+      }
       for (const unit of element.querySelectorAll<HTMLElement>("[data-thread-details-unit]")) {
         const name = unit.dataset.threadDetailsUnit;
         if (!isCutUnit(name)) continue;
@@ -165,30 +253,47 @@ export function ThreadDetailsCard({
         else slots[name] = (slots[name] ?? 0) + unitHeight(unit);
       }
       let hiddenHeight = 0;
-      for (const name of hidden) {
-        slots[name] = cached[name] ?? 0;
-        hiddenHeight += slots[name];
+      const lists: Lists = {};
+      for (const name of THREAD_DETAILS_CUT_ORDER) {
+        if (hidden.has(name)) {
+          slots[name] = cached.slots[name] ?? 0;
+          hiddenHeight += slots[name];
+          lists[name] = cached.lists[name] ?? [];
+        } else {
+          if (slots[name] !== undefined)
+            slots[name] = round(slots[name] + (shortenedBy[name] ?? 0));
+          lists[name] = listsByUnit[name] ?? [];
+        }
       }
-      slotCache.current = { key: fitKey, slots };
+      slotCache.current = { key: fitKey, slots, lists };
+      const allLists = [
+        ...THREAD_DETAILS_CUT_ORDER.flatMap((name) => lists[name] ?? []),
+        ...(listsByUnit.none ?? []),
+      ];
       const revealElement = element.querySelector<HTMLElement>("[data-thread-details-reveal]");
       // Before the row first shows, its size is its padding plus one 1.75rem row.
-      const reveal =
-        revealElement?.offsetHeight ||
-        parseFloat(getComputedStyle(document.documentElement).fontSize) * 1.875;
-      // The full height counts cut sections, so the canvas and the cut never chase each other.
-      const full =
-        element.offsetHeight -
-        (revealElement?.offsetHeight ?? 0) +
-        hiddenHeight +
-        (frame ? frame.offsetHeight - frame.clientHeight : 0);
+      const reveal = revealElement?.offsetHeight || rem * 1.875;
+      const more = moreHeight.current || rem * 1.75;
+      // The full height counts cut sections and shortened rows, so the canvas and the cut never
+      // chase each other.
+      const full = round(
+        boxHeight(element) -
+          (revealElement ? boxHeight(revealElement) : 0) +
+          hiddenHeight +
+          Object.values(shortenedBy).reduce((sum, value) => sum + value, 0) +
+          (frame ? frame.offsetHeight - frame.clientHeight : 0),
+      );
       setFit((current) =>
         current.key === fitKey &&
         current.full === full &&
         current.reveal === reveal &&
         current.keep === keep &&
-        sameSlots(current.slots, slots)
+        current.more === more &&
+        sameSlots(current.slots, slots) &&
+        current.lists.length === allLists.length &&
+        current.lists.every((list, index) => sameList(list, allLists[index]!))
           ? current
-          : { key: fitKey, full, slots, reveal, keep },
+          : { key: fitKey, full, slots, reveal, keep, lists: allLists, more },
       );
       // Only the laid-out DOM knows the full card height, and the canvas keeps preview
       // frames clear of it, so it is reported from this measure effect.
@@ -201,14 +306,24 @@ export function ThreadDetailsCard({
       }
     };
     measure();
-    return observeResize(element, measure);
+    const stop = observeResize(element, measure);
+    return () => {
+      stop();
+      for (const unwatch of watched.values()) unwatch();
+    };
   }, [contentElement, cardWidth, measureDetailsCard, environmentId, threadId, fitKey]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves DOM focus off a row the squeeze just hid, before the browser drops it to the page
   useLayoutEffect(() => {
     const active = document.activeElement;
-    if (cutCount > 0 && active && contentElement?.contains(active) && active.closest("[hidden]"))
-      revealRef.current?.focus();
-  }, [cutCount, contentElement]);
+    if (cutCount === 0 && Object.keys(budgets).length === 0) return;
+    if (!active || !contentElement?.contains(active)) return;
+    if (cutCount > 0 && active.closest("[hidden]")) revealRef.current?.focus();
+    // A row past a shortened list's clip hands focus to the list's "Show N more" row.
+    else if (getComputedStyle(active).visibility === "hidden") {
+      const more = active.closest("[data-thread-details-list]")?.nextElementSibling;
+      if (more instanceof HTMLElement) more.focus();
+    }
+  }, [cutCount, budgets, contentElement]);
   const reveal =
     neededCut > 0 ? (
       <div className="px-0.5 pt-0.5" data-thread-details-reveal>
@@ -245,11 +360,13 @@ export function ThreadDetailsCard({
       onContextMenu={onContextMenu}
       onPointerDownCapture={onPointerDownCapture}
       data-thread-details-frame
-      data-thread-details-squeezed={cutCount > 0 || undefined}
+      data-thread-details-squeezed={cutCount > 0 || Object.keys(budgets).length > 0 || undefined}
     >
       <ScrollArea orientation="vertical" className="min-h-0 min-w-0">
         <div ref={setContentElement} className="min-w-0 overflow-x-clip">
-          {children({ cut, reveal: mode === "inline" ? reveal : null })}
+          <ThreadDetailsListBudgetsContext value={budgets}>
+            {children({ cut, reveal: mode === "inline" ? reveal : null })}
+          </ThreadDetailsListBudgetsContext>
         </div>
       </ScrollArea>
     </div>

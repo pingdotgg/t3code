@@ -1,6 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
+import { ThreadDetailsSqueezeList } from "./ThreadDetailsSqueezeList";
+import { cn } from "../../lib/utils";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { m as resolveMessage } from "~/i18n/messages";
@@ -146,8 +148,10 @@ export function ThreadAutomationsPanel(props: {
       }
       data-thread-automations-panel
     >
-      <div className="max-h-[13.5rem] overflow-x-hidden overflow-y-auto">
-        {boundTasks.map((task) => (
+      <ThreadDetailsSqueezeList
+        id="automations"
+        threadKey={`${props.environmentId}:${props.threadId}`}
+        rows={boundTasks.map((task) => (
           <div key={task.id} className={`${THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS} min-h-9`}>
             <ThreadDetailsControl
               className="min-w-0 flex-1"
@@ -209,7 +213,18 @@ export function ThreadAutomationsPanel(props: {
             />
           </div>
         ))}
-      </div>
+        renderRows={(rows, _part, shortened) => (
+          // Shortened, its clip shows the top rows; a scroll would bring hidden ones under it.
+          <div
+            className={cn(
+              "max-h-[13.5rem] overflow-x-hidden",
+              shortened ? "overflow-y-hidden" : "overflow-y-auto",
+            )}
+          >
+            {rows}
+          </div>
+        )}
+      />
       {tasksQuery.error !== null ? (
         <p className="px-2 py-1 text-caption text-error-foreground">
           <T>

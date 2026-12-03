@@ -23,10 +23,28 @@ export const THREAD_DETAILS_CUT_ORDER = [
 ] as const;
 export type ThreadDetailsCutUnit = (typeof THREAD_DETAILS_CUT_ORDER)[number];
 
+/** Rows a shortened list keeps before the card drops whole sections. */
+const THREAD_DETAILS_LIST_MIN_ROWS = 2;
+
+/** A list of rows the squeezed card can draw shorter, measured as the full card draws it. */
+export interface ThreadDetailsList {
+  readonly id: string;
+  readonly unit: ThreadDetailsCutUnit | null;
+  /** The list's height in the full card, its own "Show more" row included. */
+  readonly full: number;
+  /** Where each row ends, from the top of the list. */
+  readonly rowBottoms: ReadonlyArray<number>;
+}
+
+/** Rows a shortened list shows, and the height that clips it after the last of them. */
+export type ThreadDetailsListBudgets = Readonly<Record<string, { rows: number; clip: number }>>;
+
+const NO_BUDGETS: ThreadDetailsListBudgets = {};
+
 /**
- * How many sections of THREAD_DETAILS_CUT_ORDER to drop so the rest and the reveal row fit.
- * Every height is the section's full one, cut or not, so the answer never feeds back into its input.
- * Sections from `keep` on stay, however tall: the user opened a list there and its toggle is inside.
+ * Shortens lists a row at a time, longest first, in an order `height` does not change, then
+ * drops sections in THREAD_DETAILS_CUT_ORDER. All heights are full ones, so the answer never
+ * feeds back. Sections from `keep` on stay: the user opened a list there and its toggle is inside.
  */
 export function resolveThreadDetailsCut(
   height: number,
@@ -35,16 +53,64 @@ export function resolveThreadDetailsCut(
     readonly slots: Partial<Record<ThreadDetailsCutUnit, number>>;
     readonly reveal: number;
     readonly keep?: number;
+    readonly lists?: ReadonlyArray<ThreadDetailsList>;
+    /** The height of the "Show N more" row a shortened list ends with. */
+    readonly more?: number;
   },
-) {
-  if (content.full <= height) return 0;
-  let total = content.full + content.reveal;
-  for (const [index, unit] of THREAD_DETAILS_CUT_ORDER.entries()) {
-    if (total <= height || index === content.keep) return index;
-    total -= content.slots[unit] ?? 0;
+): { readonly cut: number; readonly budgets: ThreadDetailsListBudgets } {
+  if (content.full <= height) return { cut: 0, budgets: NO_BUDGETS };
+  const more = content.more ?? 0;
+  const lists = (content.lists ?? []).map((list) => ({
+    list,
+    rows: list.rowBottoms.length,
+    height: list.full,
+    rank: list.unit === null ? THREAD_DETAILS_CUT_ORDER.length : unitIndex(list.unit),
+  }));
+  // A list's next step is its longest shorter form that is still shorter than it is now; the
+  // first step also pays for the "Show N more" row.
+  const nextRows = (entry: (typeof lists)[number]) => {
+    const min = Math.min(THREAD_DETAILS_LIST_MIN_ROWS, entry.list.rowBottoms.length);
+    for (let rows = entry.rows - 1; rows >= min; rows--) {
+      if (entry.list.rowBottoms[rows - 1]! + more < entry.height) return rows;
+    }
+    return null;
+  };
+  let total = content.full;
+  const budgets: Record<string, { rows: number; clip: number }> = {};
+  while (total > height) {
+    let next: { entry: (typeof lists)[number]; rows: number } | null = null;
+    for (const entry of lists) {
+      const rows = nextRows(entry);
+      if (rows === null) continue;
+      if (
+        next === null ||
+        entry.rows > next.entry.rows ||
+        (entry.rows === next.entry.rows && entry.rank < next.entry.rank)
+      )
+        next = { entry, rows };
+    }
+    if (next === null) break;
+    const clip = next.entry.list.rowBottoms[next.rows - 1]!;
+    total -= next.entry.height - (clip + more);
+    next.entry.rows = next.rows;
+    next.entry.height = clip + more;
+    budgets[next.entry.list.id] = { rows: next.rows, clip };
   }
-  return THREAD_DETAILS_CUT_ORDER.length;
+  const shortened = Object.keys(budgets).length > 0 ? budgets : NO_BUDGETS;
+  if (total <= height) return { cut: 0, budgets: shortened };
+  // Cut sections lose their lists; the lists left keep their shortest form.
+  total += content.reveal;
+  for (const [index, unit] of THREAD_DETAILS_CUT_ORDER.entries()) {
+    if (total <= height || index === content.keep) return { cut: index, budgets: shortened };
+    const saved = lists
+      .filter((entry) => entry.list.unit === unit)
+      .reduce((sum, entry) => sum + entry.list.full - entry.height, 0);
+    total -= (content.slots[unit] ?? 0) - saved;
+  }
+  return { cut: THREAD_DETAILS_CUT_ORDER.length, budgets: shortened };
 }
+
+const unitIndex = (unit: ThreadDetailsCutUnit) => THREAD_DETAILS_CUT_ORDER.indexOf(unit);
 
 export function resolveThreadDetailsCardLayout({
   container,

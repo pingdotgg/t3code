@@ -3,8 +3,11 @@ import { resolveChatCanvasLayout, type ChatCanvasPreview } from "./chatCanvasLay
 import { resizePreviewMiniPlayer } from "../preview/previewMiniPlayerLayout";
 import {
   THREAD_DETAILS_CARD_GAP,
+  THREAD_DETAILS_CUT_ORDER,
   resolveThreadDetailsCardDensity,
   resolveThreadDetailsCardLayout,
+  resolveThreadDetailsCut,
+  type ThreadDetailsList,
 } from "./threadDetailsCardLayout";
 
 const preview: ChatCanvasPreview = {
@@ -422,5 +425,85 @@ describe("workspace card beside chat", () => {
     expect(place(1344, 1124)).toMatchObject({ x: 1344 - 272 - THREAD_DETAILS_CARD_GAP });
     // A window resize mid-animation leaves the sampled ends wider than the canvas.
     expect(place(900, 1344)).toBeNull();
+  });
+});
+
+describe("squeezed details card", () => {
+  // Rows of `height` 2px apart, then an optional paging row of `footer`.
+  const list = (
+    id: string,
+    unit: ThreadDetailsList["unit"],
+    rows: number,
+    height: number,
+    footer = 0,
+  ): ThreadDetailsList => ({
+    id,
+    unit,
+    rowBottoms: Array.from({ length: rows }, (_, index) => index * (height + 2) + height),
+    full: rows * (height + 2) - 2 + footer,
+  });
+  const lists = [
+    list("lineage:active", "cards", 6, 40, 32),
+    list("side-chats", "cards", 4, 40),
+    list("automations", "cards", 3, 36),
+    list("repositories", "repositories", 4, 44, 28),
+  ];
+  const fixed = 400;
+  const content = {
+    full: fixed + lists.reduce((sum, entry) => sum + entry.full, 0),
+    slots: { cards: 282 + 166 + 112 + 24, usage: 80, scripts: 28, repositories: 210 },
+    reveal: 30,
+    more: 28,
+    lists,
+  };
+  const visibleRows = (height: number) => {
+    const { cut, budgets } = resolveThreadDetailsCut(height, content);
+    const dropped = new Set<string>(THREAD_DETAILS_CUT_ORDER.slice(0, cut));
+    return Object.fromEntries(
+      lists.map((entry) => [
+        entry.id,
+        entry.unit !== null && dropped.has(entry.unit)
+          ? 0
+          : (budgets[entry.id]?.rows ?? entry.rowBottoms.length),
+      ]),
+    );
+  };
+
+  it("shortens the longest lists first and keeps every section while their rows can go", () => {
+    expect(resolveThreadDetailsCut(content.full, content)).toEqual({ cut: 0, budgets: {} });
+    const { cut, budgets } = resolveThreadDetailsCut(content.full - 150, content);
+    expect(cut).toBe(0);
+    // The lineage gives way to the other long lists' length, then they take turns; the
+    // three-row list stays whole.
+    expect(budgets).toEqual({
+      "lineage:active": { rows: 3, clip: 124 },
+      "side-chats": { rows: 3, clip: 124 },
+      repositories: { rows: 3, clip: 136 },
+    });
+  });
+
+  it("drops sections only once every list is down to its last two rows", () => {
+    // Every list at two rows and its "Show N more" row.
+    const shortest = 400 + (82 + 28) + (82 + 28) + (74 + 28) + (90 + 28);
+    expect(resolveThreadDetailsCut(shortest, content).cut).toBe(0);
+    const { cut, budgets } = resolveThreadDetailsCut(shortest - 1, content);
+    expect(cut).toBe(1);
+    expect(Object.values(budgets).map((budget) => budget.rows)).toEqual([2, 2, 2, 2]);
+  });
+
+  it("never shows more rows in a shorter card", () => {
+    let previous = visibleRows(1117);
+    for (let height = 1116; height >= 317; height--) {
+      const rows = visibleRows(height);
+      for (const entry of lists) expect(rows[entry.id]).toBeLessThanOrEqual(previous[entry.id]!);
+      expect(visibleRows(height)).toEqual(rows);
+      previous = rows;
+    }
+    expect(previous).toEqual({
+      "lineage:active": 0,
+      "side-chats": 0,
+      automations: 0,
+      repositories: 0,
+    });
   });
 });

@@ -6,6 +6,7 @@ import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
+import { ThreadDetailsSqueezeList } from "./ThreadDetailsSqueezeList";
 import { SubagentTooltipContent } from "./SubagentTooltipContent";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -133,7 +134,11 @@ function ThreadLineageRowList(props: {
   readonly id?: string;
   readonly hiddenCount: number;
   readonly onShowMore: () => void;
-  readonly children: ReactNode;
+  readonly rows: ReadonlyArray<ReactNode>;
+  /** Lets a squeezed card shorten the list; see ThreadDetailsSqueezeList. */
+  readonly squeeze?:
+    | Omit<ComponentProps<typeof ThreadDetailsSqueezeList>, "rows" | "footer" | "renderRows">
+    | undefined;
 }) {
   const gt = useGT();
   const listRef = useRef<HTMLUListElement>(null);
@@ -143,26 +148,40 @@ function ThreadLineageRowList(props: {
     // The button unmounts on the final page; focus the list so focus isn't dropped.
     if (exhausting) listRef.current?.focus({ preventScroll: true });
   };
+  // The list grows by page and the details panel scrolls it; a nested scroller would trap the wheel.
+  const list = (rows: ReadonlyArray<ReactNode>, part: "rows" | "rest" = "rows") => (
+    <ul
+      ref={part === "rows" ? listRef : undefined}
+      id={part === "rows" ? props.id : undefined}
+      tabIndex={-1}
+      aria-label={gt`Related threads`}
+      className="m-0 flex flex-col gap-0.5 list-none overflow-x-clip p-0 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+    >
+      {rows}
+    </ul>
+  );
+  const paging =
+    props.hiddenCount > 0 ? (
+      <ThreadDetailsControl onClick={showMore} tone="muted">
+        <PlusIcon aria-hidden className="size-4 shrink-0" />
+        <T>
+          Show <Var>{Math.min(props.hiddenCount, THREAD_LINEAGE_PAGE_COUNT)}</Var> more
+        </T>
+      </ThreadDetailsControl>
+    ) : null;
+  if (props.squeeze)
+    return (
+      <ThreadDetailsSqueezeList
+        {...props.squeeze}
+        rows={props.rows}
+        footer={paging}
+        renderRows={list}
+      />
+    );
   return (
     <>
-      {/* The list grows by page and the details panel scrolls it; a nested scroller would trap the wheel. */}
-      <ul
-        ref={listRef}
-        id={props.id}
-        tabIndex={-1}
-        aria-label={gt`Related threads`}
-        className="m-0 flex flex-col gap-0.5 list-none overflow-x-clip p-0 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
-      >
-        {props.children}
-      </ul>
-      {props.hiddenCount > 0 ? (
-        <ThreadDetailsControl onClick={showMore} tone="muted">
-          <PlusIcon aria-hidden className="size-4 shrink-0" />
-          <T>
-            Show <Var>{Math.min(props.hiddenCount, THREAD_LINEAGE_PAGE_COUNT)}</Var> more
-          </T>
-        </ThreadDetailsControl>
-      ) : null}
+      {list(props.rows)}
+      {paging}
     </>
   );
 }
@@ -181,11 +200,13 @@ const isFinishedAgentStatus = (status: string | null | undefined) =>
   ["completed", "failed", "error", "cancelled", "interrupted", "idle"].includes(status ?? "");
 
 function ThreadLineageGroup<Row extends LineageRow>(props: {
+  readonly id: string;
+  readonly threadKey: string;
   readonly label: string | null;
   readonly rows: ReadonlyArray<Row>;
   readonly expanded?: boolean;
   readonly onExpandedChange?: ((expanded: boolean) => void) | undefined;
-  readonly children: (rows: ReadonlyArray<Row>) => ReactNode;
+  readonly children: (rows: ReadonlyArray<Row>) => ReadonlyArray<ReactNode>;
 }) {
   const gt = useGT();
   const listId = useId();
@@ -207,9 +228,20 @@ function ThreadLineageGroup<Row extends LineageRow>(props: {
       id={listId}
       hiddenCount={hiddenCount}
       onShowMore={() => setVisibleCount((count) => count + THREAD_LINEAGE_PAGE_COUNT)}
-    >
-      {props.children(visibleRows)}
-    </ThreadLineageRowList>
+      rows={props.children(visibleRows)}
+      // Previous agents open from their own row, so only the lists always shown are shortened.
+      squeeze={
+        props.label
+          ? undefined
+          : {
+              id: `lineage:${props.id}`,
+              threadKey: props.threadKey,
+              squeezable: visibleCount === THREAD_LINEAGE_INITIAL_COUNT,
+              moreCount: hiddenCount,
+              moreRows: () => props.children(props.rows.slice(visibleRows.length)),
+            }
+      }
+    />
   );
   if (!props.label) return rows;
   return (
@@ -1408,18 +1440,27 @@ export function ThreadRelationshipsPanel(props: {
           data-thread-relationships-panel
         >
           {delegatedFrom === undefined ? null : (
-            <ThreadLineageRowList hiddenCount={0} onShowMore={() => {}}>
-              <DelegatedFromRow
-                delegatedFrom={delegatedFrom}
-                fallbackLabel={currentThread?.linkOrigin?.label}
-                anyInstanceBadge={hasInstanceBadge(providerEntries)}
-              />
-            </ThreadLineageRowList>
+            <ThreadLineageRowList
+              hiddenCount={0}
+              onShowMore={() => {}}
+              rows={[
+                <DelegatedFromRow
+                  key="delegated-from"
+                  delegatedFrom={delegatedFrom}
+                  fallbackLabel={currentThread?.linkOrigin?.label}
+                  anyInstanceBadge={hasInstanceBadge(providerEntries)}
+                />,
+              ]}
+            />
           )}
           {groups
             .filter((group) => group.id !== "previous")
             .map((group) => (
-              <ThreadLineageGroup key={`${threadScopeKey}:${group.id}`} {...group}>
+              <ThreadLineageGroup
+                key={`${threadScopeKey}:${group.id}`}
+                threadKey={threadScopeKey}
+                {...group}
+              >
                 {(visibleRows) => visibleRows.map((row) => renderLineageRow(row))}
               </ThreadLineageGroup>
             ))}
@@ -1428,6 +1469,7 @@ export function ThreadRelationshipsPanel(props: {
             .map((group) => (
               <div key={`${threadScopeKey}:${group.id}`} className="not-first:mt-1.5">
                 <ThreadLineageGroup
+                  threadKey={threadScopeKey}
                   {...group}
                   onExpandedChange={(expanded) =>
                     setExpandedPreviousKey(expanded ? threadScopeKey : null)
@@ -1463,6 +1505,8 @@ export function ThreadRelationshipsPanel(props: {
         >
           <ThreadLineageGroup
             key={`${scopedThreadKey(ref)}:side-chats`}
+            id="side-chats"
+            threadKey={threadScopeKey}
             label={null}
             rows={sideChats}
           >
