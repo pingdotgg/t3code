@@ -690,9 +690,15 @@ function startsWordAt(text: string, index: number): boolean {
   );
 }
 
-// Whether a word ends right before `end` in `text`.
+// Whether a word ends right before `end` in `text`. Decomposed accents there belong
+// to the letter before them, so "cafe" ends a word in "Café" but not "Caféteria".
 function endsWordAt(text: string, end: number): boolean {
-  return end >= text.length || !ALPHANUMERIC.test(text[end]!) || startsWordAt(text, end);
+  let after = end;
+  while (after < text.length && COMBINING_ACCENT.test(text[after]!)) after++;
+  if (after >= text.length || !ALPHANUMERIC.test(text[after]!)) return true;
+  if (after === end) return startsWordAt(text, end);
+  // As in `foldSearchField`, the accented letter stands before the next one: "CaféTools".
+  return isWordStart(text[end - 2] ?? "", text[end - 1]!, text[after]!, text[after + 1] ?? "");
 }
 
 // Where a phrase sits in `text` at or after `from` as whole words, by the rule single
