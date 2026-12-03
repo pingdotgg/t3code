@@ -454,7 +454,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
     threadRef.environmentId,
     AuthOrchestrationOperateScope,
   );
-  const canEditLinks = canOperateThread && thread?.archivedAt == null;
+  const canEditLinks = canOperateThread && thread !== null && thread.archivedAt == null;
   const issues = thread?.issues ?? [];
   const projects = useProjects();
   // Derive lines before later hooks to preserve compiler caching and avoid LegendList renders.

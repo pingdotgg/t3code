@@ -174,7 +174,7 @@ export function ThreadDetailsThreadPrRows({
     threadRef.environmentId,
     AuthOrchestrationOperateScope,
   );
-  const canEditWatch = canOperateThread && thread?.archivedAt == null;
+  const canEditWatch = canOperateThread && thread !== null && thread.archivedAt == null;
   const displayed = useThreadDisplayedPullRequest(
     threadRef.environmentId,
     thread,
