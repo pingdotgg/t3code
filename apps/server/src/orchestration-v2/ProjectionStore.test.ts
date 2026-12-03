@@ -4295,6 +4295,42 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     }),
   );
 
+  it.effect("reads the active shell index without opening any thread's payload", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const { statements, tracer } = traceSqlStatements();
+      yield* store.listActiveShellIndex().pipe(Effect.withTracer(tracer));
+      assert.lengthOf(statements, 1);
+
+      const [table] = yield* sql<{ readonly rootpage: number }>`
+        SELECT rootpage FROM sqlite_master WHERE name = 'orchestration_v2_projection_threads'
+      `;
+      const [payload] = yield* sql<{ readonly cid: number }>`
+        SELECT cid FROM pragma_table_info('orchestration_v2_projection_threads')
+        WHERE name = 'payload_json'
+      `;
+      const program = yield* sql.unsafe<{
+        readonly addr: number;
+        readonly opcode: string;
+        readonly p1: number;
+        readonly p2: number;
+      }>(`EXPLAIN ${statements[0]}`);
+      const threadCursors = program
+        .filter((op) => op.opcode === "OpenRead" && op.p2 === table!.rootpage)
+        .map((op) => op.p1);
+      const payloadReads = program.filter(
+        (op) => op.opcode === "Column" && threadCursors.includes(op.p1) && op.p2 === payload!.cid,
+      );
+      // The one read is the pull request watch check, which only a thread with a link reaches.
+      assert.lengthOf(payloadReads, 1, `${statements[0]}`);
+      assert.include(
+        (yield* queryPlan(statements[0])).join("\n"),
+        "orchestration_v2_projection_threads_active_shell_idx",
+      );
+    }),
+  );
+
   it.effect(
     "SQL recovery selects unfinished runless native subagents",
     () => runlessNativeSubagentNeedsRecovery,
