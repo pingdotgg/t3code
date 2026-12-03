@@ -53,7 +53,7 @@ const threadA = scopeThreadRef(EnvironmentId.make("local"), ThreadId.make("threa
 const threadB = scopeThreadRef(EnvironmentId.make("local"), ThreadId.make("other-thread"));
 const folderField = () => page.getByPlaceholder("Choose a workspace folder");
 
-it("reports a save that fails after leaving the thread in a toast", async () => {
+it("closes the picker when leaving its thread and reports a later save failure in a toast", async () => {
   using toast = vi.spyOn(toastManager, "add");
   const { promise, resolve } = Promise.withResolvers<unknown>();
   scopes.moveWorkspace.mockReset().mockReturnValue(promise);
