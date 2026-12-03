@@ -304,10 +304,27 @@ function hasImportantDisplayNone(style: string): boolean {
       return '""';
     },
   );
-  // Semicolons in blocks can be part of a declaration's value.
-  if (badString || /[()[\]{}]/.test(declarations)) return false;
+  if (badString) return false;
+  // Semicolons in blocks are part of a declaration's value, so split only at depth zero.
+  const closers: string[] = [];
+  const parts: string[] = [];
+  let start = 0;
+  for (let index = 0; index < declarations.length; index++) {
+    const char = declarations[index];
+    if (char === "(") closers.push(")");
+    else if (char === "[") closers.push("]");
+    else if (char === "{") closers.push("}");
+    else if (char === ")" || char === "]" || char === "}") {
+      if (closers.pop() !== char) return false;
+    } else if (char === ";" && closers.length === 0) {
+      parts.push(declarations.slice(start, index));
+      start = index + 1;
+    }
+  }
+  if (closers.length > 0) return false;
+  parts.push(declarations.slice(start));
   let hidden = false;
-  for (const [declaration] of declarations.matchAll(/[^;]+/g)) {
+  for (const declaration of parts) {
     const match =
       /^[\t\n\f\r ]*(display|all)[\t\n\f\r ]*:([^!]+)![\t\n\f\r ]*important[\t\n\f\r ]*$/i.exec(
         declaration,
