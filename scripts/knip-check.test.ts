@@ -6,7 +6,7 @@ import * as NodeProcess from "node:process";
 import { expect, it } from "vite-plus/test";
 
 it("agrees with an uncached run after a new file takes over an import or an imported type changes", () => {
-  // Keeping the disposable project here gives it the same Effect installation as the scripts.
+  // Inside the repository, so git lists the project's files and the check keeps its caches.
   const cwd = NodeFS.mkdtempSync(NodePath.join(import.meta.dirname, ".knip-test-"));
   const write = (file: string, content: string) => {
     NodeFS.mkdirSync(NodePath.dirname(NodePath.join(cwd, file)), { recursive: true });
@@ -34,13 +34,18 @@ it("agrees with an uncached run after a new file takes over an import or an impo
         workspaces: { "apps/web": { entry: ["main.ts"], project: ["**/*.ts"] } },
       }),
     );
-    write(
-      "apps/web/package.json",
-      JSON.stringify({ name: "web", type: "module", dependencies: { effect: "*" } }),
-    );
+    write("apps/web/package.json", JSON.stringify({ name: "web", type: "module" }));
     write(
       "apps/web/tsconfig.json",
-      JSON.stringify({ compilerOptions: { module: "ESNext", moduleResolution: "Bundler" } }),
+      // Without these every cold run's type check parses the DOM and Node typings.
+      JSON.stringify({
+        compilerOptions: {
+          module: "ESNext",
+          moduleResolution: "Bundler",
+          lib: ["ES2022"],
+          types: [],
+        },
+      }),
     );
     write(
       "apps/web/main.ts",
@@ -51,9 +56,16 @@ it("agrees with an uncached run after a new file takes over an import or an impo
     `,
     );
     write("apps/web/entry.ts", `export const Value = null as unknown as import("./shape").Shape;`);
+    // Knip's preprocessor recognizes a schema by this marker property alone, so a local
+    // declaration stands in for Effect's, whose typings every cold run would parse.
+    write(
+      "apps/web/schema.ts",
+      `export declare const Text: { readonly "~effect/Schema/Schema": "~effect/Schema/Schema" };
+      export declare const Count: { readonly "~effect/Schema/Schema": "~effect/Schema/Schema" };`,
+    );
     write(
       "apps/web/shape/index.ts",
-      `import * as S from "effect/Schema"; export type Shape = typeof S.String;`,
+      `import * as S from "../schema"; export type Shape = typeof S.Text;`,
     );
     const first = run();
     expect(first.status, first.output).toBe(0);
@@ -68,11 +80,11 @@ it("agrees with an uncached run after a new file takes over an import or an impo
     expect(takenOver.output).not.toContain("shape.ts");
     expect(takenOver).toEqual(uncached());
 
-    // Only a file that entry.ts imports changes.
-    run();
+    // Only a file that entry.ts imports changes. The uncached run above left both caches
+    // warm for the state it checked.
     write(
       "apps/web/shape.ts",
-      `import * as S from "effect/Schema"; export type Shape = typeof S.Number;`,
+      `import * as S from "./schema"; export type Shape = typeof S.Count;`,
     );
     const schemaAgain = run();
     expect(schemaAgain.status, schemaAgain.output).toBe(0);
