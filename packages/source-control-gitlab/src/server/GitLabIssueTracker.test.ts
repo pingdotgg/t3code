@@ -217,7 +217,16 @@ describe("GitLabIssueTracker", () => {
         const stdout = encode({ errors: [{ message, extensions: { code: "undefinedField" } }] });
         const stderr = `glab: ${message}`;
         expect(input.acceptNonZeroOutput?.(stdout, stderr)).toBe(true);
-        expect(input.acceptNonZeroOutput?.("", "glab: 404 Not Found (HTTP 404)")).toBe(true);
+        for (const status of [404, 405, 501]) {
+          expect(
+            input.acceptNonZeroOutput?.("<html>Gateway error</html>", `glab: HTTP ${status}\n`),
+          ).toBe(true);
+          expect(input.acceptNonZeroOutput?.("", `glab: Request failed (HTTP ${status})\n`)).toBe(
+            true,
+          );
+        }
+        expect(input.acceptNonZeroOutput?.("", "glab: HTTP 401")).toBe(false);
+        expect(input.acceptNonZeroOutput?.("", "glab: HTTP 429")).toBe(false);
         expect(input.acceptNonZeroOutput?.("", "glab: Too Many Requests (HTTP 429)")).toBe(false);
         return TestSourceControlHost.processOutput(stdout, {
           stderr,

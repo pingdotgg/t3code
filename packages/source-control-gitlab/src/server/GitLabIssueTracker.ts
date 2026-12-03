@@ -513,7 +513,10 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
           },
           // glab exits nonzero even for HTTP 200 responses containing GraphQL validation errors.
           acceptNonZeroOutput: (stdout, stderr) =>
-            isUnsupportedIssueStatesGraphql(stdout) || /\(HTTP (404|405|501)\)/.test(stderr),
+            isUnsupportedIssueStatesGraphql(stdout) ||
+            /^(?:glab:[ \t]*)?HTTP (?:404|405|501)[ \t]*\r?$|\(HTTP (?:404|405|501)\)/m.test(
+              stderr,
+            ),
         }).pipe(Effect.mapError(fail(operation)));
         if (result.exitCode === 0) {
           const decoded = decodeIssueStatesJson(result.stdout);
