@@ -1082,6 +1082,13 @@ describe("chunked Markdown footnotes", () => {
     ["ordered list starting at two", "| a |\n| --- |\n| x |\n2. item | [^1]", ["1"]],
     ["list item with code", "| a | b |\n| --- | --- |\n| x | y |\n- `unclosed | [^1] | `", []],
     ["lazy quote continuation", "> quote\n`unclosed\n| --- |\n[^1] | `", []],
+    ["nonbreaking space in the header", "\u00a0| a |\n| --- |\nx | [^1]", ["1"]],
+    ["indented code after a table", "| a |\n| --- |\n    code\nprose | [^1]", ["1"]],
+    ["delimiter outside a list item", "- intro\n  | a |\n| --- |\nx | [^1]", ["1"]],
+    ["delimiter inside a list item", "- intro\n  | a |\n  | --- |\n  x | [^1]", []],
+    ["lazy header inside a list item", "- intro\n| a |\n  | --- |\n  x | [^1]", []],
+    ["prose outside a list table", "- intro\n  | a |\n    | --- |\nx | [^1]", ["1"]],
+    ["overindented list table header", "- intro\n      | a |\n    | --- |\n  x | [^1]", ["1"]],
   ])("matches GFM footnotes around a table boundary: %s", (_name, block, refs) => {
     const filler = "filler paragraph text.\n\n".repeat(10);
     const text = `${filler}${block}\n\n${filler}[^1]: note\n`;
@@ -1093,6 +1100,21 @@ describe("chunked Markdown footnotes", () => {
 
   it.each([
     ["inline math pipes in body", "| a | b |\n| --- | --- |\n| $|x|$ | [^1] |", ["1"]],
+    [
+      "math after a short HTML comment",
+      "| a | b |\n| --- | --- |\n| <!--> $x|y$ --> | [^1] |",
+      ["1"],
+    ],
+    [
+      "footnote text inside TeX parens",
+      "| a | b |\n| --- | --- |\n| `open | \\(x[^1]\\) | ` |",
+      [],
+    ],
+    [
+      "footnote after TeX brackets",
+      "| a | b |\n| --- | --- |\n| `open | \\[x[^1]\\] [^1] | ` |",
+      ["1"],
+    ],
     ["double-dollar math pipes in body", "| a | b |\n| --- | --- |\n| $$|x|$$ | [^1] |", ["1"]],
     ["inline math pipes in header", "| $|x|$ | [^1] |\n| --- | --- |\n| y | z |", ["1"]],
     ["unclosed dollar before pipes", "| a | b |\n| --- | --- |\n| $|x | [^1] |", []],

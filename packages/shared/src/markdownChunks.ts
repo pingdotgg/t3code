@@ -15,7 +15,7 @@ const ATX_HEADING = /^ {0,3}#{1,6}(?:[ \t]|\r?$)/;
 // "===" is paragraph text unless it underlines one, so it is left out.
 const THEMATIC_BREAK = /^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})\r?$/;
 const SETEXT_UNDERLINE = /^ {0,3}(?:=+|-+)[ \t]*\r?$/;
-const TABLE_DELIMITER = /^ {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*(?:\|[ \t]*)?\r?$/;
+const TABLE_DELIMITER = /^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*(?:\|[ \t]*)?\r?$/;
 // A column-0 paragraph, quote or table after a blank line closes any open list, quote or table.
 const BLOCK_START = /^[\p{L}\p{N}`[!|>]/u;
 const LIST_ITEM = /^( {0,3}(?:[-*+]|\d{1,9}[.)]))([ \t]+|(?=\r?$))/;
@@ -454,7 +454,7 @@ function matchTableTexMathEnd(
   text: string,
   start: number,
   next: "(" | "[",
-  state: TableMathScanState,
+  state: Pick<TableMathScanState, "parenFailedUntil" | "bracketFailedUntil">,
 ): number {
   if (next === "(" ? start < state.parenFailedUntil : start < state.bracketFailedUntil) {
     return -1;
@@ -575,7 +575,7 @@ function findTableRowLiteralRanges(text: string): ReadonlyArray<readonly [number
       let end = -1;
       if (text.startsWith("<!--", i)) {
         if (!unclosedComment) {
-          const close = text.indexOf("-->", i + 4);
+          const close = text.indexOf("-->", i + 2);
           if (close !== -1) end = close + 3;
           else unclosedComment = true;
         }
@@ -622,7 +622,7 @@ function findTableRowLiteralRanges(text: string): ReadonlyArray<readonly [number
 }
 
 function splitTableCells(line: string): string[] {
-  const trimmed = line.trim();
+  const trimmed = line.replace(/^[ \t]+|(?<![ \t\r])[ \t\r]+$/g, "");
   const cells: string[] = [];
   let cellStart = 0;
   const mathState: TableMathScanState = {
@@ -676,11 +676,16 @@ function splitTableCells(line: string): string[] {
 }
 
 /** Finds matching footnote references in body prose, skipping escapes, code spans, inline math, HTML tags and comments, and link destinations. */
-function extractFootnoteRefs(text: string, definedKeys: ReadonlySet<string>, tableCell = false): string[] {
+function extractFootnoteRefs(
+  text: string,
+  definedKeys: ReadonlySet<string>,
+  tableCell = false,
+): string[] {
   if (!text.includes("[^")) return [];
   const refs: string[] = [];
   // Scans that found no close mark where later ones would fail too, so no text is rescanned.
   let mathUnclosedUntil = -1;
+  let texMathState: Pick<TableMathScanState, "parenFailedUntil" | "bracketFailedUntil"> | undefined;
   let commentUnclosed = false;
   // Unmatched `[`; a `](` without one is literal text, not the start of a destination.
   let openBrackets = 0;
@@ -702,6 +707,15 @@ function extractFootnoteRefs(text: string, definedKeys: ReadonlySet<string>, tab
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
     if (ch === "\\") {
+      const next = text[i + 1];
+      if (tableCell && (next === "(" || next === "[")) {
+        texMathState ??= { parenFailedUntil: 0, bracketFailedUntil: 0 };
+        const end = matchTableTexMathEnd(text, i, next, texMathState);
+        if (end !== -1) {
+          i = end;
+          continue;
+        }
+      }
       i++;
       continue;
     }
@@ -762,7 +776,7 @@ function extractFootnoteRefs(text: string, definedKeys: ReadonlySet<string>, tab
         continue;
       }
       if (!commentUnclosed && text.startsWith("<!--", i)) {
-        const close = text.indexOf("-->", i + 4);
+        const close = text.indexOf("-->", i + 2);
         if (close !== -1) {
           i = close + 2;
           continue;
@@ -864,6 +878,7 @@ function splitMarkdownBlocks(
   let emptyListItem = false;
   let paragraphOpen = false;
   let inTable = false;
+  let previousIndent = 0;
   // Prose after a quote line may be its lazy continuation, which an underline cannot end.
   let afterQuote = false;
   let definitionChars = 0;
@@ -1061,21 +1076,6 @@ function splitMarkdownBlocks(
           openedStandaloneBlock = false;
           handledAsFootnote = true;
         } else {
-          const startsTable: boolean =
-            !(inTable || afterQuote) &&
-            paragraphOpen &&
-            (line.includes("|") || line.includes(":")) &&
-            TABLE_DELIMITER.test(line) &&
-            splitTableCells(sourceLines[lineIndex - 1]!).length === splitTableCells(line).length;
-          const continuesTable: boolean = paragraphOpen && (inTable || startsTable);
-          // An underline below a table row or a list item's lazy continuation is just text.
-          setextHeading =
-            !ambiguousHtml &&
-            paragraphOpen &&
-            !continuesTable &&
-            !afterQuote &&
-            listContentIndent === Infinity &&
-            SETEXT_UNDERLINE.test(line);
           const afterStandaloneBlock = afterHeading && openedStandaloneBlock && dedented;
           const thematicBreak = THEMATIC_BREAK.test(line);
           // Find the item this line can continue without dropping deeper items on lazy prose.
@@ -1090,6 +1090,27 @@ function splitMarkdownBlocks(
             : (nestedListIndents[survivingItems - 1] ?? listContentIndent);
           const canStartBlock = indent - contentColumn <= 3;
           const content = canStartBlock ? line.slice(whitespace.length) : "";
+          const staysInContainer =
+            listContentIndent === Infinity ||
+            (!dedented && survivingItems === nestedListIndents.length);
+          const startsTable: boolean =
+            !(inTable || afterQuote) &&
+            paragraphOpen &&
+            staysInContainer &&
+            previousIndent - contentColumn <= 3 &&
+            (content.includes("|") || content.includes(":")) &&
+            TABLE_DELIMITER.test(content) &&
+            splitTableCells(sourceLines[lineIndex - 1]!).length === splitTableCells(content).length;
+          const continuesTable: boolean =
+            paragraphOpen && staysInContainer && (inTable || startsTable);
+          // An underline below a table row or a list item's lazy continuation is just text.
+          setextHeading =
+            !ambiguousHtml &&
+            paragraphOpen &&
+            !continuesTable &&
+            !afterQuote &&
+            listContentIndent === Infinity &&
+            SETEXT_UNDERLINE.test(line);
           const item = thematicBreak ? null : LIST_ITEM.exec(content);
           const marker = item?.[1];
           let itemContent = item ? content.slice(item[0].length) : "";
@@ -1176,9 +1197,14 @@ function splitMarkdownBlocks(
               : null;
           const indentedCode: boolean =
             !canStartBlock &&
-            !paragraphOpen &&
             !blank &&
-            (contentColumn > 0 || first || afterBlankLine || afterHeading || afterClosedBlock);
+            (continuesTable ||
+              (!paragraphOpen &&
+                (contentColumn > 0 ||
+                  first ||
+                  afterBlankLine ||
+                  afterHeading ||
+                  afterClosedBlock)));
           // Indented code has no closing marker. Reprocess the first dedented line outside it.
           blockIndent = indentedCode ? contentColumn + 4 : listCloser ? fenceIndent : 0;
           const closer: ReturnType<typeof blockCloser> = indentedCode
@@ -1333,6 +1359,7 @@ function splitMarkdownBlocks(
     afterBlankLine = blank;
     afterClosedBlock = closedBlock;
     afterPlainProse = plainProse;
+    previousIndent = indent;
     if (afterBlankLine) {
       ambiguousHtml = false;
       resetFlow(lineIndex + 1);
