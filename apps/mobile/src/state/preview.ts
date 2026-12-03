@@ -65,6 +65,8 @@ function applyEvent(current: ThreadPreviewTabs, event: PreviewEvent): ThreadPrev
   return { ...current, serverEpoch: event.serverEpoch, revision: event.revision, sessions };
 }
 
+const PREVIEW_TABS_IDLE_TTL_MS = 5 * 60_000;
+
 const threadPreviewTabsAtom = Atom.family((threadKey: string) => {
   const ref = parseScopedThreadKey(threadKey);
   if (ref === null) return emptyTabsAtom;
@@ -74,7 +76,6 @@ const threadPreviewTabsAtom = Atom.family((threadKey: string) => {
   });
   const eventsAtom = previewEnvironment.events({ environmentId: ref.environmentId, input: {} });
   return Atom.make((get) => {
-    let disposed = false;
     let state = EMPTY_TABS;
     // Lists can land after events they predate; replay newer events on each list.
     let list: PreviewListResult | null = null;
@@ -92,9 +93,6 @@ const threadPreviewTabsAtom = Atom.family((threadKey: string) => {
       );
       return events.reduce<ThreadPreviewTabs>(applyEvent, { ...result, listed: true });
     };
-    get.addFinalizer(() => {
-      disposed = true;
-    });
     get.subscribe(listAtom, (result) => {
       if (!AsyncResult.isSuccess(result)) return;
       const next = applyList(result.value);
@@ -116,11 +114,11 @@ const threadPreviewTabsAtom = Atom.family((threadKey: string) => {
     get.mount(eventsAtom);
     const cached = get.once(listAtom);
     if (AsyncResult.isSuccess(cached)) state = applyList(cached.value) ?? state;
-    queueMicrotask(() => {
-      if (!disposed) get.refresh(listAtom);
-    });
     return state;
-  }).pipe(Atom.setIdleTTL(1_000), Atom.withLabel(`mobile-preview-tabs:${threadKey}`));
+  }).pipe(
+    Atom.setIdleTTL(PREVIEW_TABS_IDLE_TTL_MS),
+    Atom.withLabel(`mobile-preview-tabs:${threadKey}`),
+  );
 });
 
 interface ServerBrowserTabs {
@@ -142,7 +140,7 @@ const serverBrowserTabsAtom = Atom.family((threadKey: string) =>
       tabs: tabs.sessions.filter((session) => session.runtime === "server"),
       loaded: tabs.listed,
     };
-  }).pipe(Atom.withEquality(sameServerBrowserTabs), Atom.setIdleTTL(1_000)),
+  }).pipe(Atom.withEquality(sameServerBrowserTabs), Atom.setIdleTTL(PREVIEW_TABS_IDLE_TTL_MS)),
 );
 const emptyServerBrowserTabsAtom = Atom.make<ServerBrowserTabs>({ tabs: [], loaded: false });
 const serverBrowserTabCountAtom = Atom.family((threadKey: string) =>
