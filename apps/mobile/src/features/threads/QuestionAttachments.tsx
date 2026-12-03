@@ -8,7 +8,7 @@ import { useNativePaste } from "../../lib/useNativePaste";
 import { convertPastedImagesToAttachments } from "../../lib/composerImages";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, type UserInputQuestion } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { View, type TextInputInstance } from "react-native";
+import { Linking, View, type TextInputInstance } from "react-native";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { ComposerAttachmentButton } from "./ComposerAttachmentButton";
 import { ComposerAttachmentStrip } from "../../components/ComposerAttachmentStrip";
@@ -78,21 +78,25 @@ export function QuestionAttachments(props: {
     nativeText.current = "";
     inputRef.current?.clear();
   }, [props.value]);
-  const append = (
-    key: string,
-    attachments: Parameters<typeof appendComposerDraftAttachments>[1],
-  ) => {
+  const countRequestAttachments = (excludeKey?: string) => {
     if (!selectedThread) return 0;
     const current = appAtomRegistry.get(composerDraftsAtom);
-    const otherCount = props.questions.reduce((count, question) => {
+    return props.questions.reduce((count, question) => {
       const target = questionAttachmentDraftKey(
         selectedThread.environmentId,
         selectedThread.id,
         props.requestId,
         question.id,
       );
-      return target === key ? count : count + (current[target]?.attachments.length ?? 0);
+      return target === excludeKey ? count : count + (current[target]?.attachments.length ?? 0);
     }, 0);
+  };
+  const append = (
+    key: string,
+    attachments: Parameters<typeof appendComposerDraftAttachments>[1],
+  ) => {
+    if (!selectedThread) return 0;
+    const otherCount = countRequestAttachments(key);
     return appendComposerDraftAttachments(key, attachments, {
       maxAttachments: Math.max(0, PROVIDER_SEND_TURN_MAX_ATTACHMENTS - otherCount),
     });
@@ -137,22 +141,36 @@ export function QuestionAttachments(props: {
     props.question.id,
   );
   const attachments = drafts[key]?.attachments ?? [];
-  const pick = async (kind: "media" | "files") => {
+  const pick = async (kind: "media" | "camera" | "files") => {
     const scope = pickerScope.current;
+    const alertTitle = kind === "camera" ? gt`Could not take photo` : gt`Could not attach file`;
     const picked = await settlePromise(async () => {
       const result = await pickQuestionAttachments({
         key,
         kind,
+        existingCount: countRequestAttachments(),
         maxUploadBytes: capabilities?.fileAttachments?.maxUploadBytes,
         isActive: () => scope.active,
         append: (attachments) => append(key, attachments),
       });
+      if (!scope.active) return;
+      if (result.permissionDenied) {
+        Dialog.alert(
+          gt`Camera access needed`,
+          gt`Camera access was denied for this app. Open Settings to enable it.`,
+          [
+            { text: gt`Cancel`, style: "cancel" },
+            { text: gt`Open Settings`, onPress: () => void Linking.openSettings() },
+          ],
+        );
+        return;
+      }
       if (result.error || result.rejected > 0)
-        Dialog.alert(gt`Could not attach file`, result.error ?? gt`Too many attachments.`);
+        Dialog.alert(alertTitle, result.error ?? gt`Too many attachments.`);
     });
-    if (AsyncResult.isFailure(picked)) {
+    if (AsyncResult.isFailure(picked) && scope.active) {
       const error = squashAtomCommandFailure(picked);
-      Dialog.alert(gt`Could not attach file`, errorDisplayMessage(error, m) ?? gt`Try again.`);
+      Dialog.alert(alertTitle, errorDisplayMessage(error, m) ?? gt`Try again.`);
     }
   };
   return (
@@ -162,6 +180,7 @@ export function QuestionAttachments(props: {
           disabled={props.disabled}
           supportsFiles
           onPickMedia={() => pick("media")}
+          onTakePhoto={() => pick("camera")}
           onPickFiles={() => pick("files")}
         />
       ) : null}
