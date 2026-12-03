@@ -372,6 +372,10 @@ export const make = Effect.fn("CourseService.make")(function* (stateDir: string)
         const { taken, courses } = yield* readAll;
         const linked = courses.filter((course) => course.lessonThreadId === input.lessonThreadId);
         const same = linked.find((course) => course.title === title);
+        const retiredPrepThreadIds = linked.flatMap((course) => [
+          ...course.prepThreadIds,
+          ...(course.retiredPrepThreadIds ?? []),
+        ]);
         if (same && "ingested" in input && same.kind === source.kind)
           return yield* repair(same, source);
         if (same) return same;
@@ -396,6 +400,7 @@ export const make = Effect.fn("CourseService.make")(function* (stateDir: string)
             prepared: { plan: false, quiz: false },
           })),
           prepThreadIds: [],
+          ...(retiredPrepThreadIds.length > 0 ? { retiredPrepThreadIds } : {}),
           ...(source.problemSets
             ? {
                 problemSets: problemSetMetadata(source),
@@ -800,7 +805,11 @@ export const make = Effect.fn("CourseService.make")(function* (stateDir: string)
   });
   const isPrepThread = Effect.fn("CourseService.isPrepThread")(function* (threadId: ThreadId) {
     const { courses } = yield* locked(readAll);
-    return courses.some((course) => course.prepThreadIds.includes(threadId));
+    return courses.some(
+      (course) =>
+        course.prepThreadIds.includes(threadId) ||
+        (course.retiredPrepThreadIds?.includes(threadId) ?? false),
+    );
   });
   const visuals = path.join(stateDir, "visuals");
   const clearCachedClips = locked(
