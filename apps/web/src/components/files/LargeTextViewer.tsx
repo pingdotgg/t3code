@@ -6,6 +6,7 @@ import { m } from "~/i18n/messages";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { Spinner } from "~/components/ui/spinner";
 import { parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
+import { decodeFilePreviewText } from "@t3tools/shared/filePreview";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { useClientSettings } from "~/hooks/useSettings";
 import { FileSurfaceFailure, FileSurfaceLoading, FileSurfaceNotice } from "./fileSurfaceChrome";
@@ -228,10 +229,13 @@ export default function LargeTextViewer(props: {
             await response.body?.cancel();
             return;
           }
-          const total = Number(response.headers.get("content-range")?.split("/")[1]);
-          const text = await response.text();
-          rememberFirstScreen(src, text, total <= FIRST_SCREEN_BYTES);
-          paintFirstScreen(text, total <= FIRST_SCREEN_BYTES);
+          const complete =
+            Number(response.headers.get("content-range")?.split("/")[1]) <= FIRST_SCREEN_BYTES;
+          const bytes = new Uint8Array(await response.arrayBuffer());
+          // Same UTF-8 then GB18030 order the worker uses; binary or undecodable bytes wait for it.
+          const text = decodeFilePreviewText(bytes, !complete).text;
+          rememberFirstScreen(src, text, complete);
+          paintFirstScreen(text, complete);
         })
         .catch(() => {
           // The worker reports authorization, network and format failures.
