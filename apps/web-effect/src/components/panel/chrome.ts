@@ -69,7 +69,7 @@ export const IconButton = <M>(
     readonly onPress: M;
     readonly disabled?: boolean;
     readonly size?: ButtonSize;
-    readonly variant?: "ghost" | "ghost-muted";
+    readonly variant?: "ghost" | "ghost-muted" | "secondary";
     readonly children: View.Content<M>;
   },
 ) =>

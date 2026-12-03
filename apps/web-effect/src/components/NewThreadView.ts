@@ -305,6 +305,7 @@ export const NewThreadModel = Schema.Struct({
   // As the thread view: inline beside the chat lane while it fits, otherwise a popover.
   detailsPopoverOpen: Schema.Boolean,
   detailsFits: Schema.Boolean,
+  detailsTall: Schema.Boolean,
 });
 export type NewThreadModel = typeof NewThreadModel.Type;
 
@@ -354,7 +355,7 @@ export const NewThreadMessage = UiSchema.TaggedEnum({
   PressedAddProject: {},
   PressedNewThreadInProject: { project: ScopedProjectRef },
   PressedToggleDetails: {},
-  ChangedCanvasFit: { fits: Schema.Boolean },
+  ChangedCanvasFit: { fits: Schema.Boolean, tall: Schema.Boolean },
   DismissedDetailsPopover: {},
   PressedPinProject: {
     project: ScopedProjectRef,
@@ -1165,6 +1166,7 @@ export const NewThreadViewNoDeps = Html.component({
       detailsOpen: true,
       detailsPopoverOpen: false,
       detailsFits: true,
+      detailsTall: true,
       draftId,
       scratch: session.scratch,
       previousWorktree: null,
@@ -1517,13 +1519,13 @@ export const NewThreadViewNoDeps = Html.component({
     PressedNewThreadInProject: ($, { project }) =>
       $.emit(NewThreadEvents.RequestedNewThreadInProject({ project })),
     PressedToggleDetails: ($) =>
-      $.model.detailsFits
+      $.model.detailsFits && $.model.detailsTall
         ? $.evolve({ detailsOpen: (open) => !open })
         : $.evolve({ detailsPopoverOpen: (open) => !open }),
-    ChangedCanvasFit: ($, { fits }) =>
-      $.model.detailsFits === fits
+    ChangedCanvasFit: ($, { fits, tall }) =>
+      $.model.detailsFits === fits && $.model.detailsTall === tall
         ? $.model
-        : $.evolve({ detailsFits: fits, detailsPopoverOpen: false }),
+        : $.evolve({ detailsFits: fits, detailsTall: tall, detailsPopoverOpen: false }),
     DismissedDetailsPopover: ($) => $.evolve({ detailsPopoverOpen: false }),
     PressedPinProject: ($, { project, members, pinned }) =>
       $.run(
@@ -2476,9 +2478,10 @@ export const NewThreadViewNoDeps = Html.component({
           : h.h1.class(HEADLINE).children(m(msg("Add a project to start")));
 
     const detailsAvailable = project !== undefined && !scratchDraft;
-    const detailsInline = detailsAvailable && model.detailsFits && model.detailsOpen;
-    const detailsPopover = detailsAvailable && !model.detailsFits && model.detailsPopoverOpen;
-    const detailsOpen = model.detailsFits ? model.detailsOpen : model.detailsPopoverOpen;
+    const inlineMode = model.detailsFits && model.detailsTall;
+    const detailsInline = detailsAvailable && inlineMode && model.detailsOpen;
+    const detailsPopover = detailsAvailable && !inlineMode && model.detailsPopoverOpen;
+    const detailsOpen = inlineMode ? model.detailsOpen : model.detailsPopoverOpen;
     // apps/web's PanelLayoutControls: each toggle's tooltip below it, with its shortcut.
     const panelToggle = (
       pressed: boolean,
@@ -2640,9 +2643,7 @@ export const NewThreadViewNoDeps = Html.component({
           .attr("data-chat-canvas", "")
           .attr("data-details-inline", detailsInline ? "" : undefined)
           .onMount(
-            TrackChatCanvas({}).pipe(
-              Mount.map((fits) => NewThreadMessage.ChangedCanvasFit({ fits })),
-            ),
+            TrackChatCanvas({}).pipe(Mount.map((fit) => NewThreadMessage.ChangedCanvasFit(fit))),
           )
           .class(
             // apps/web's draft hero: the composer starts 5rem above the canvas middle (less the

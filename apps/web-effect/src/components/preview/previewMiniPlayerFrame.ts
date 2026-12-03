@@ -9,6 +9,7 @@ import {
 } from "./previewMiniPlayerGesture.ts";
 import { resolveChatCanvasLayout } from "./chatCanvasLayout.ts";
 import {
+  PREVIEW_MINI_PLAYER_EDGE_GAP,
   type PreviewMiniPlayerFrame,
   type PreviewMiniPlayerObstacles,
   type PreviewMiniPlayerPosition,
@@ -39,30 +40,43 @@ export const forgetPreviewMiniPlayerPlacement = (threadId: string) => {
   placements.delete(threadId);
 };
 
+// Where the inline card sits at full density, per canvas: a compacted card, or one a player
+// pushed into popover mode, must not let the player in under it, or the two would trade places
+// every frame (apps/web keeps the measured fullContentHeight and the preferred placement).
+const fullCards = new WeakMap<Element, number>();
+
 const detailsCardObstacle = (
   overlay: HTMLElement,
   bounds: DOMRect,
 ): PreviewMiniPlayerObstacles["detailsCard"] => {
-  // apps/web counts the card only while it sits inline; its popover floats over the chat.
-  if (overlay.closest("[data-chat-canvas]")?.hasAttribute("data-details-inline") !== true) {
-    return null;
+  const canvas = overlay.closest("[data-chat-canvas]");
+  // apps/web counts the card only while it is open inline (or pushed out by the player).
+  if (canvas === null || !canvas.hasAttribute("data-details-inline")) return null;
+  const aside = canvas.querySelector<HTMLElement>("[data-thread-details-panel=inline]");
+  const card = aside?.querySelector<HTMLElement>("[data-thread-details-card]") ?? null;
+  const rect = card?.getBoundingClientRect();
+  if (card && aside && rect && rect.width > 0 && rect.bottom > bounds.top) {
+    const density = aside.getAttribute("data-density");
+    // The content's height, not the box: a player above caps the box, which must not move this.
+    const bottom =
+      rect.top - bounds.top + card.scrollHeight + (card.offsetHeight - card.clientHeight);
+    if (density === "full" || !fullCards.has(canvas)) fullCards.set(canvas, bottom);
+    return {
+      left: rect.left - bounds.left,
+      right: rect.right - bounds.left,
+      bottom: Math.max(fullCards.get(canvas) ?? bottom, bottom),
+    };
   }
-  const card = overlay
-    .closest("[data-thread-view]")
-    ?.querySelector<HTMLElement>("[data-thread-details-card]");
-  if (!card) return null;
-  const rect = card.getBoundingClientRect();
-  if (rect.width === 0 || rect.bottom <= bounds.top) return null;
-  return {
-    left: rect.left - bounds.left,
-    right: rect.right - bounds.left,
-    bottom: rect.bottom - bounds.top,
-  };
+  const bottom = fullCards.get(canvas);
+  if (bottom === undefined) return null;
+  const width = remPx(getComputedStyle(canvas).getPropertyValue("--thread-details-panel-width"));
+  const right = bounds.width - PREVIEW_MINI_PLAYER_EDGE_GAP;
+  return { left: right - width, right, bottom };
 };
 
 /**
- * Places the player (the overlay's first child) inside the overlay, which covers the conversation
- * area, and drags it by its corner handle or resizes it from its edges, as apps/web's MiniPlayerShell.
+ * Places the player (the overlay's first child) inside the overlay, which covers the chat canvas
+ * (conversation and composer), and drags it by its corner handle or resizes it from its edges, as apps/web's MiniPlayerShell.
  * The frame is written to the player's style, so a gesture never re-renders the component.
  */
 export const FloatPreviewMiniPlayer = Mount.makeStream(
@@ -129,6 +143,15 @@ export const FloatPreviewMiniPlayer = Mount.makeStream(
             detailsCard: detailsCardObstacle(overlay, overlay.getBoundingClientRect()),
           });
           if (result.frame) draw(result.frame);
+          // apps/web: a player over the inline card leaves it only the height above the player,
+          // so the card steps down to a compact layout (FitDetailsDensity).
+          const area = canvas();
+          if (area && result.frame && result.overlapsDetailsCard) {
+            const top = overlay.getBoundingClientRect().top - area.getBoundingClientRect().top;
+            area.style.setProperty("--details-card-pip-top", `${top + result.frame.y}px`);
+          } else {
+            area?.style.removeProperty("--details-card-pip-top");
+          }
           canvas()?.style.setProperty(
             "--chat-lane-preview-right",
             `${result.chat.left + result.chat.width}px`,
@@ -279,6 +302,7 @@ export const FloatPreviewMiniPlayer = Mount.makeStream(
               });
             return () => {
               lane?.style.removeProperty("--chat-lane-preview-right");
+              lane?.style.removeProperty("--details-card-pip-top");
               resizes.disconnect();
               mutations.disconnect();
               overlay.removeEventListener("pointerdown", onDown);

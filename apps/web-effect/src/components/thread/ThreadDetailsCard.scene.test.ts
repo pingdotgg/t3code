@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
+import { FitDetailsDensity } from "./details/detailsDensity.ts";
 import { ThreadDetailsCard, UpdateItemSettings } from "./ThreadDetailsCard.ts";
 
 const props = {
@@ -49,7 +50,8 @@ it.effect("draws blocks in the saved order and saves a dropped or arrow-key move
       .loaded("settings", {
         ...DEFAULT_CLIENT_SETTINGS,
         threadDetailsOrder: ["scripts", "environment", "openIn", "branch", ...REST],
-      });
+      })
+      .expectMount(FitDetailsDensity({ density: "full" }));
     assert.deepStrictEqual(grips(s.current.root).slice(0, 4), [
       "Project scripts",
       "Environment and worktree",

@@ -230,6 +230,7 @@ export const ThreadViewModel = Schema.Struct({
   // apps/web's popover mode: the canvas is too narrow for the inline card, which then opens on demand.
   detailsPopoverOpen: Schema.Boolean,
   detailsFits: Schema.Boolean,
+  detailsTall: Schema.Boolean,
   titleMenuOpen: Schema.Boolean,
   titleSubmenu: Schema.NullOr(Schema.String),
   customSnooze: Schema.NullOr(
@@ -1350,6 +1351,7 @@ const ThreadViewBase = Html.component({
         detailsCardOpen: true,
         detailsPopoverOpen: false,
         detailsFits: true,
+        detailsTall: true,
         titleMenuOpen: false,
         titleSubmenu: null,
         customSnooze: null,
@@ -1470,13 +1472,21 @@ const ThreadViewBase = Html.component({
           .emit(ThreadViewEvents.RequestedOpenTerminal())
           .run(RunProjectScript.make({ threadId: $.props.threadId, command })),
       ToggledDetailsCard: ($) =>
-        $.model.detailsFits
+        $.model.detailsFits && $.model.detailsTall
           ? $.evolve({ detailsCardOpen: (v) => !v })
           : $.evolve({ detailsPopoverOpen: (v) => !v }),
-      ChangedCanvasFit: ($, { fits }) =>
-        $.model.detailsFits === fits
+      ChangedCanvasFit: ($, { fits, tall }) =>
+        $.model.detailsFits === fits && $.model.detailsTall === tall
           ? $.model
-          : $.evolve({ detailsFits: fits, detailsPopoverOpen: false }),
+          : $.evolve({
+              detailsFits: fits,
+              detailsTall: tall,
+              // As apps/web, the popover flag closes whenever the card's mode changes.
+              detailsPopoverOpen:
+                (fits && tall) === ($.model.detailsFits && $.model.detailsTall)
+                  ? $.model.detailsPopoverOpen
+                  : false,
+            }),
       DismissedDetailsPopover: ($) => $.evolve({ detailsPopoverOpen: false }),
       RequestedTitleMenu: ($, { open }) =>
         $.evolve({ titleMenuOpen: open, titleSubmenu: open ? $.model.titleSubmenu : null }),
@@ -2253,9 +2263,13 @@ const ThreadViewBase = Html.component({
           ? rowOfEntry(snapshot.rows, model.citationReveal.messageId)
           : null;
       // apps/web's chat canvas: inline beside the lane while it fits, otherwise a popover.
-      const detailsInline = model.detailsFits && model.detailsCardOpen && !h.props.diffPanelOpen;
-      const detailsPopover =
-        !model.detailsFits && model.detailsPopoverOpen && !h.props.diffPanelOpen;
+      // The lane and a floating preview keep clear of where the inline card sits whenever it is
+      // open and the canvas is wide enough, even while the preview leaves it too little height
+      // and it shows as a popover (apps/web preferredDetailsCard).
+      const detailsPreferred = model.detailsFits && model.detailsCardOpen && !h.props.diffPanelOpen;
+      const inlineMode = model.detailsFits && model.detailsTall;
+      const detailsInline = detailsPreferred && model.detailsTall;
+      const detailsPopover = !inlineMode && model.detailsPopoverOpen && !h.props.diffPanelOpen;
       const detailsOpen = detailsInline || detailsPopover;
       // The popover closes on a press outside it or Escape; inline, the toggle alone closes it.
       const inPopover = <R>(card: View.Child<ThreadViewMessage, R>) =>
@@ -2312,12 +2326,10 @@ const ThreadViewBase = Html.component({
         h.section
           .attr("data-thread-view", "")
           .attr("data-chat-canvas", "")
-          .attr("data-details-inline", detailsInline ? "" : undefined)
+          .attr("data-details-inline", detailsPreferred ? "" : undefined)
           .class("relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background")
           .onMount(
-            TrackChatCanvas({}).pipe(
-              Mount.map((fits) => ThreadViewMessage.ChangedCanvasFit({ fits })),
-            ),
+            TrackChatCanvas({}).pipe(Mount.map((fit) => ThreadViewMessage.ChangedCanvasFit(fit))),
           )
           .children(
             renderHeader(h, m, model, {

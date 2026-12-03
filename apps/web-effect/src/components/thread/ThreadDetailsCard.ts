@@ -1,4 +1,4 @@
-import { Command, Component, Query, Subscription, UiSchema } from "effect/ui";
+import { Command, Component, Mount, Query, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlSubscription } from "effect/ui/html";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import { branchChangesStatusRevision } from "@t3tools/client-runtime/state/revisionedQuery";
@@ -117,6 +117,7 @@ import {
   ThreadDetailsItemSettings,
   type ThreadDetailsVisibility,
 } from "./details/items.ts";
+import { FitDetailsDensity, ThreadDetailsDensity } from "./details/detailsDensity.ts";
 import { BranchMenu } from "./details/BranchMenu.ts";
 import {
   resolveBranchSelectionTarget,
@@ -250,6 +251,7 @@ export const ThreadDetailsCardMessage = UiSchema.TaggedEnum({
     external: Schema.Boolean,
   },
   OpenedItemsMenu: { x: Schema.Number, y: Schema.Number },
+  ChangedDensity: { density: Schema.Literals(["full", "compact", "essential"]) },
   ClosedItemsMenu: {},
   ToggledItem: { id: Schema.String, visible: Schema.Boolean },
   PressedResetItems: {},
@@ -605,6 +607,8 @@ const ThreadDetailsCardModel = Schema.Struct({
   /** The lineage action in flight: "merge", "detach" or the thread being stopped. */
   lineageBusy: Schema.NullOr(Schema.String),
   ...gitControlFields,
+  /** apps/web's card density: what fits above a floating preview or in a short window. */
+  density: ThreadDetailsDensity,
   issuesExpanded: Schema.Boolean,
   /** The block being dragged by its grip, and the block it is over, for the drop line. */
   draggedBlock: Schema.NullOr(Schema.String),
@@ -781,6 +785,7 @@ export const ThreadDetailsCard = Html.component({
         workflowOpen: {},
         phaseOpen: {},
         lineageBusy: null,
+        density: "full",
         issuesExpanded: false,
         draggedBlock: null,
         dropOver: null,
@@ -1002,6 +1007,8 @@ export const ThreadDetailsCard = Html.component({
       RequestedComposerInsert: ($, { text }) =>
         $.emit(ThreadDetailsCardEvents.RequestedComposerInsert({ text })),
       OpenedItemsMenu: ($, { x, y }) => $.evolve({ itemsMenu: { x, y }, menu: null }),
+      ChangedDensity: ($, { density }) =>
+        $.model.density === density ? $.model : $.evolve({ density }),
       ClosedItemsMenu: ($) => $.evolve({ itemsMenu: null }),
       ToggledItem: ($, { id, visible }) =>
         $.run(
@@ -1170,12 +1177,17 @@ export const ThreadDetailsCard = Html.component({
           },
           fallback: () => h.div.class("hidden"),
         });
+      // apps/web ThreadDetailsPanel: compact drops the environment, the git action row and the
+      // thread's servers, automations and lineage; essential also drops Open in and repositories.
+      const density = model.density;
+      const full = density === "full";
       const blocks = {
         environment: [
-          visible.environment &&
+          full &&
+            visible.environment &&
             environmentRow(h, m, props.environmentLabel, props.worktreePath, isRepo),
         ],
-        openIn: [visible.openIn && editorRow(h, m, model)],
+        openIn: [density !== "essential" && visible.openIn && editorRow(h, m, model)],
         scripts: [visible.scripts && scriptsRow(h, m, model, scripts)],
         branch: [
           isRepo &&
@@ -1209,6 +1221,7 @@ export const ThreadDetailsCard = Html.component({
                     h.span.class("ml-0.5", LABEL).children(m(msg("Initialize Git"))),
                   )
               : status !== null &&
+                (full || model.gitProgress !== null || model.gitSuccess !== null) &&
                 gitActionsControl(h, m, {
                   key: "git",
                   status,
@@ -1229,7 +1242,8 @@ export const ThreadDetailsCard = Html.component({
             changesRow(h, m, resolveChanges(status, model.branchChanges)),
         ],
         repositories: [
-          visible.gitActions &&
+          density !== "essential" &&
+            visible.gitActions &&
             (props.threadId === null || facts !== null) &&
             RepositoriesSection(h, {
               key: "repositories",
@@ -1248,7 +1262,8 @@ export const ThreadDetailsCard = Html.component({
             }),
         ],
         servers: [
-          visible.servers &&
+          full &&
+            visible.servers &&
             props.threadId !== null &&
             ServersSection(h, {
               key: "servers",
@@ -1260,7 +1275,8 @@ export const ThreadDetailsCard = Html.component({
             }),
         ],
         automations: [
-          visible.automations &&
+          full &&
+            visible.automations &&
             props.threadId !== null &&
             AutomationsSection(h, {
               key: "automations",
@@ -1270,10 +1286,14 @@ export const ThreadDetailsCard = Html.component({
             }),
         ],
         relationships: [
-          visible.lineage &&
+          full &&
+            visible.lineage &&
             relations !== null &&
             lineageSection(h, m, model, relations, facts, visible),
-          visible.sideChats && relations !== null && sideChatsSection(h, m, model, relations),
+          full &&
+            visible.sideChats &&
+            relations !== null &&
+            sideChatsSection(h, m, model, relations),
         ],
         tasks: [],
         usage: [visible.usage && usageSection("usage")],
@@ -1294,7 +1314,8 @@ export const ThreadDetailsCard = Html.component({
         .attr("data-workspace-area", "details")
         .attr("data-workspace-order", "3")
         .attr("tabindex", "-1")
-        .attr("data-thread-details-panel", "inline")
+        .attr("data-thread-details-panel", props.popover === true ? "popover" : "inline")
+        .attr("data-density", density)
         .class(
           "absolute right-3 z-20 w-(--thread-details-panel-width)",
           props.belowFind ? "top-[112px]" : props.popover === true ? "top-[60px]" : "top-[64px]",
@@ -1305,13 +1326,18 @@ export const ThreadDetailsCard = Html.component({
             .class(
               "dropdown-glass isolate flex max-h-[calc(100dvh-6.5rem)] min-w-0 flex-col overflow-y-auto overflow-x-hidden rounded-2xl",
             )
+            .onMount(
+              FitDetailsDensity({ density }).pipe(
+                Mount.map((next) => ThreadDetailsCardMessage.ChangedDensity({ density: next })),
+              ),
+            )
             .on("contextmenu", ({ x, y }) => ThreadDetailsCardMessage.OpenedItemsMenu({ x, y }), {
               preventDefault: true,
             })
             .children(
               // Built here, not in a helper, so each block keeps its own requirements.
               units.map((unit) => {
-                const shell = unitShell(h, m, unit);
+                const shell = unitShell(h, m, unit, density);
                 const rows = unit.blocks.map((block) => {
                   const parts = blockShell(
                     h,
@@ -1449,7 +1475,9 @@ const rendersSomething = (children: ReadonlyArray<unknown>) =>
 // A unit hides when no section renders inside it (a nested component can draw nothing), and a
 // rule follows only a unit that shows. The sections' own top rules give way to these.
 const UNIT =
-  "border-border/65 not-has-[section]:hidden [&_section]:border-t-0 [&_section+section]:border-t [[data-thread-details-unit]:has(section)~&]:border-t";
+  "border-border/65 not-has-[section]:hidden [&_section]:border-t-0 [&_section+section]:border-t";
+// apps/web ThreadDetailsBlocks: below full density the version control group joins the rows above.
+const UNIT_RULE = "[[data-thread-details-unit]:has(section)~&]:border-t";
 const GRIP =
   "absolute z-10 flex h-8 w-2.5 cursor-grab touch-none items-center justify-center rounded-sm text-muted-foreground/70 opacity-0 outline-none hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-hover/block:opacity-100 active:cursor-grabbing pointer-coarse:hidden";
 
@@ -1490,8 +1518,11 @@ function blockUnits(
   });
 }
 
-const unitShell = (h: H, m: M, unit: BlockUnit) => ({
-  root: h.div.key(`unit:${unit.key}`).attr("data-thread-details-unit", "").class(UNIT),
+const unitShell = (h: H, m: M, unit: BlockUnit, density: ThreadDetailsDensity) => ({
+  root: h.div
+    .key(`unit:${unit.key}`)
+    .attr("data-thread-details-unit", "")
+    .class(UNIT, (unit.group !== "versionControl" || density === "full") && UNIT_RULE),
   section:
     unit.group === null
       ? null

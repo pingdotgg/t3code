@@ -179,12 +179,23 @@ interface HostedTab {
   zoomFactor: number;
   slot: HTMLElement | null;
   shown: boolean;
+  /** The desktop floats this tab's guest in its own window; the guest keeps painting meanwhile. */
+  pictureInPicture: boolean;
+  hasWebContents: boolean;
   lastSize: { readonly width: number; readonly height: number };
   crashes: ReadonlyArray<number>;
   readonly dispose: Array<() => void>;
 }
 
 /** Whether a tab is drawn by a desktop webview: a server tab of the primary environment, not headless. */
+export interface PictureInPictureState {
+  /** The guest has a page the desktop can float. */
+  readonly available: boolean;
+  readonly open: boolean;
+}
+
+const NO_PICTURE_IN_PICTURE: PictureInPictureState = { available: false, open: false };
+
 export const hostsNatively = (snapshot: PreviewSessionSnapshot) =>
   snapshot.runtime === "server" && snapshot.headless !== true;
 
@@ -245,6 +256,17 @@ export class DesktopPreviewHost extends Context.Service<
     ) => Effect.Effect<DesktopPreviewRecordingArtifact | null, DesktopPreviewError>;
     /** Whether the tab is recording, now and on every change. */
     readonly recording: (threadId: string, tabId: string) => Stream.Stream<boolean>;
+    /** The tab's popped-out window, now and on every change: whether it can open, and is open. */
+    readonly pictureInPicture: (
+      threadId: string,
+      tabId: string,
+    ) => Stream.Stream<PictureInPictureState>;
+    /** Pops the tab's page into the desktop's separate window, or closes that window. */
+    readonly setPictureInPicture: (
+      threadId: string,
+      tabId: string,
+      open: boolean,
+    ) => Effect.Effect<void, DesktopPreviewError>;
   }
 >()("@t3tools/web-effect/services/desktop/DesktopPreviewHost") {}
 
@@ -352,6 +374,8 @@ const disabled = DesktopPreviewHost.of({
     return yield* Effect.succeed(null);
   }),
   recording: () => Stream.make(false),
+  pictureInPicture: () => Stream.make(NO_PICTURE_IN_PICTURE),
+  setPictureInPicture: Effect.fn("DesktopPreviewHost.setPictureInPicture")(function* () {}),
 });
 
 const make = Effect.gen(function* () {
@@ -401,8 +425,10 @@ const make = Effect.gen(function* () {
     wrapper.height = `${height}px`;
     wrapper.zIndex = visible ? "30" : "-1";
     wrapper.pointerEvents = visible ? "auto" : "none";
+    // A popped-out guest keeps painting into its window while parked here.
+    const rendering = visible || tab.pictureInPicture;
     // Electron can permanently blank a macOS webview after `visibility: hidden`.
-    wrapper.visibility = visible || isMac() ? "visible" : "hidden";
+    wrapper.visibility = rendering || isMac() ? "visible" : "hidden";
     if (tab.viewport._tag === "fill") {
       webview.left = "0px";
       webview.width = "100%";
@@ -415,7 +441,7 @@ const make = Effect.gen(function* () {
       webview.height = `${tab.viewport.height}px`;
       webview.transform = scale === 1 ? "" : `scale(${scale})`;
     }
-    setShown(tab, visible);
+    setShown(tab, rendering);
   };
 
   const attachWebview = (
@@ -655,10 +681,38 @@ const make = Effect.gen(function* () {
     return recording.stopping;
   };
 
+  const pictureInPictureListeners = new Set<() => void>();
+  const publishPictureInPicture = () => {
+    for (const listener of pictureInPictureListeners) listener();
+  };
+  yield* Effect.acquireRelease(
+    Effect.sync(() =>
+      bridge.onStateChange((runtimeTabId, state) => {
+        const tab = [...tabs.values()].find((each) => each.runtimeTabId === runtimeTabId);
+        if (!tab) return;
+        const hasWebContents = state.webContentsId !== null;
+        if (
+          tab.pictureInPicture === state.pictureInPicture &&
+          tab.hasWebContents === hasWebContents
+        ) {
+          return;
+        }
+        tab.hasWebContents = hasWebContents;
+        if (tab.pictureInPicture !== state.pictureInPicture) {
+          tab.pictureInPicture = state.pictureInPicture;
+          layout(tab);
+        }
+        publishPictureInPicture();
+      }),
+    ),
+    (unsubscribe) => Effect.sync(unsubscribe),
+  );
+
   const drop = (key: string) => {
     const tab = tabs.get(key);
     if (!tab) return;
     tabs.delete(key);
+    publishPictureInPicture();
     for (const dispose of tab.dispose) dispose();
     tab.wrapper.remove();
     const recorded = endRecording(key).catch(() => null);
@@ -688,11 +742,14 @@ const make = Effect.gen(function* () {
       zoomFactor: snapshot.zoomFactor ?? 1,
       slot: null,
       shown: false,
+      pictureInPicture: false,
+      hasWebContents: false,
       lastSize: { width: window.innerWidth, height: window.innerHeight },
       crashes: [],
       dispose: [],
     };
     tabs.set(key, tab);
+    publishPictureInPicture();
     layer.append(wrapper);
     void enqueue(tab, () =>
       bridge.createTab(runtimeTabId, {
@@ -976,6 +1033,35 @@ const make = Effect.gen(function* () {
           (listener) => Effect.sync(() => recordingListeners.delete(listener)),
         ),
       ).pipe(Stream.changes),
+    pictureInPicture: (threadId, tabId) =>
+      Stream.callback<PictureInPictureState>((queue) =>
+        Effect.acquireRelease(
+          Effect.sync(() => {
+            const key = keyOf(threadId, tabId);
+            const listener = () => {
+              const tab = tabs.get(key);
+              Queue.offerUnsafe(
+                queue,
+                tab
+                  ? { available: tab.hasWebContents, open: tab.pictureInPicture }
+                  : NO_PICTURE_IN_PICTURE,
+              );
+            };
+            pictureInPictureListeners.add(listener);
+            listener();
+            return listener;
+          }),
+          (listener) => Effect.sync(() => pictureInPictureListeners.delete(listener)),
+        ),
+      ).pipe(Stream.changesWith((a, b) => a.available === b.available && a.open === b.open)),
+    setPictureInPicture: Effect.fn("DesktopPreviewHost.setPictureInPicture")(
+      function* (threadId, tabId, open) {
+        yield* hostedTab("pictureInPicture", threadId, tabId);
+        yield* call("pictureInPicture", threadId, tabId, (id) =>
+          open ? bridge.pictureInPicture.open(id) : bridge.pictureInPicture.close(id),
+        );
+      },
+    ),
   });
 });
 

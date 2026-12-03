@@ -706,18 +706,22 @@ export const TrackChatCanvas = Mount.makeStream(
   "TrackChatCanvas",
   { args: {} },
   (node: HTMLElement) =>
-    Stream.callback<boolean>((queue) =>
+    Stream.callback<{ readonly fits: boolean; readonly tall: boolean }>((queue) =>
       Effect.acquireRelease(
         Effect.sync(() => {
           const view = node.ownerDocument.defaultView ?? window;
-          let reported: boolean | null = null;
+          let reported = "";
           const measure = () => {
             const width = node.clientWidth;
             // A kept-alive thread in the background measures 0; its last layout stands.
             if (width === 0) return;
-            node.style.setProperty("--chat-canvas-width", `${width}px`);
+            // Written only on change: the style observer below would otherwise see every write.
+            const write = (name: string, value: string) => {
+              if (node.style.getPropertyValue(name) !== value) node.style.setProperty(name, value);
+            };
+            write("--chat-canvas-width", `${width}px`);
             const timeline = node.querySelector<HTMLElement>("[data-thread-timeline]");
-            node.style.setProperty(
+            write(
               "--chat-timeline-gutter",
               `${timeline ? (timeline.offsetWidth - timeline.clientWidth) / 2 : 0}px`,
             );
@@ -728,17 +732,35 @@ export const TrackChatCanvas = Mount.makeStream(
               view.matchMedia("(min-width: 640px)").matches ? "3rem" : "0.75rem",
             );
             const fits = width - card - 12 - 32 - pad >= remPx(view, "40rem");
-            if (fits !== reported) {
-              reported = fits;
-              Queue.offerUnsafe(queue, fits);
+            // apps/web resolveThreadDetailsCardLayout: below 160px of height, above a floating
+            // preview that overlaps it (--details-card-pip-top) or in a short window, the card
+            // opens as a popover instead.
+            const header = node.querySelector<HTMLElement>(":scope > [data-chat-header]");
+            const top = (header ? header.offsetTop + header.offsetHeight : 0) + 12;
+            const preview = Number.parseFloat(
+              node.style.getPropertyValue("--details-card-pip-top"),
+            );
+            const below = node.clientHeight - top - 12;
+            const tall =
+              (Number.isFinite(preview) ? Math.min(below, preview - top - 12) : below) >= 160;
+            const key = `${fits}:${tall}`;
+            if (key !== reported) {
+              reported = key;
+              Queue.offerUnsafe(queue, { fits, tall });
             }
           };
           measure();
           const observer = new view.ResizeObserver(measure);
           observer.observe(node);
-          return observer;
+          const preview = new MutationObserver(measure);
+          preview.observe(node, { attributes: true, attributeFilter: ["style"] });
+          return { observer, preview };
         }),
-        (observer) => Effect.sync(() => observer.disconnect()),
+        ({ observer, preview }) =>
+          Effect.sync(() => {
+            observer.disconnect();
+            preview.disconnect();
+          }),
       ).pipe(Effect.andThen(Effect.never)),
     ),
 );

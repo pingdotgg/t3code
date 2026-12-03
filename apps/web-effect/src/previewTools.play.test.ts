@@ -102,6 +102,8 @@ const fakeHost = (pickVoices: Array<DesktopPreviewHost.AnnotationVoice | undefin
       startRecording: () => Effect.void,
       stopRecording: () => Effect.succeed(null),
       recording: () => Stream.make(false),
+      pictureInPicture: () => Stream.make({ available: true, open: false }),
+      setPictureInPicture: () => Effect.void,
     }),
   );
 

@@ -326,7 +326,7 @@ describe("ThreadView", () => {
         .keepPending("thread")
         .loaded("worktreeSetup", null)
         .loaded("childInputs", []);
-      s.send(ThreadViewMessage.ChangedCanvasFit({ fits: false })).send(
+      s.send(ThreadViewMessage.ChangedCanvasFit({ fits: false, tall: true })).send(
         ThreadViewMessage.ToggledDetailsCard(),
       );
       // The inline card's choice is kept for when the canvas widens again.
@@ -335,9 +335,15 @@ describe("ThreadView", () => {
       s.send(ThreadViewMessage.DismissedDetailsPopover());
       assert.isFalse(s.model.detailsPopoverOpen);
       s.send(ThreadViewMessage.ToggledDetailsCard()).send(
-        ThreadViewMessage.ChangedCanvasFit({ fits: true }),
+        ThreadViewMessage.ChangedCanvasFit({ fits: true, tall: true }),
       );
       assert.isFalse(s.model.detailsPopoverOpen);
+      assert.isTrue(s.model.detailsCardOpen);
+      // A floating preview leaving the card under 160px also turns it into a popover.
+      s.send(ThreadViewMessage.ChangedCanvasFit({ fits: true, tall: false })).send(
+        ThreadViewMessage.ToggledDetailsCard(),
+      );
+      assert.isTrue(s.model.detailsPopoverOpen);
       assert.isTrue(s.model.detailsCardOpen);
     }),
   );
