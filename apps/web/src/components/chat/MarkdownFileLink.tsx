@@ -60,19 +60,22 @@ interface MarkdownFileLinkProps {
 const MARKDOWN_FILE_LINK_CLASS_NAME = "chat-markdown-file-link";
 const PENDING_OPEN_INDICATOR_DELAY_MS = 150;
 
-const usePendingPanelOpen = create<{ owner: symbol | null }>(() => ({ owner: null }));
+const usePendingPanelOpen = create<{ owner: symbol | null; targetPath: string | null }>(() => ({
+  owner: null,
+  targetPath: null,
+}));
 let latestPanelOpen = 0;
 
-function trackPanelOpen(owner: symbol, open: Promise<void> | void) {
+function trackPanelOpen(owner: symbol, targetPath: string, open: Promise<void> | void) {
   const id = ++latestPanelOpen;
-  usePendingPanelOpen.setState({ owner: null });
+  usePendingPanelOpen.setState({ owner: null, targetPath: null });
   if (!open) return;
   const timer = setTimeout(() => {
-    if (latestPanelOpen === id) usePendingPanelOpen.setState({ owner });
+    if (latestPanelOpen === id) usePendingPanelOpen.setState({ owner, targetPath });
   }, PENDING_OPEN_INDICATOR_DELAY_MS);
   const settle = () => {
     clearTimeout(timer);
-    if (latestPanelOpen === id) usePendingPanelOpen.setState({ owner: null });
+    if (latestPanelOpen === id) usePendingPanelOpen.setState({ owner: null, targetPath: null });
   };
   void open.then(settle, settle);
 }
@@ -105,7 +108,9 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   const nativeDrag = useNativeFileDrag(environmentId, resolveDragPath);
   const isDirectory = useFileMetadata(environmentId, iconPath)?.kind === "directory";
   const [pendingOwner] = useState(() => Symbol("markdown-file-link"));
-  const isOpenPending = usePendingPanelOpen((state) => state.owner === pendingOwner);
+  const isOpenPending = usePendingPanelOpen(
+    (state) => state.owner === pendingOwner && state.targetPath === targetPath,
+  );
   const handleOpenInEditor = () => {
     if (!onOpen) {
       return;
@@ -146,7 +151,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
 
   const handleOpenInFilePreview = () => {
     if (threadRef && panelPath) {
-      trackPanelOpen(pendingOwner, onOpenInPanel(panelPath, line));
+      trackPanelOpen(pendingOwner, targetPath, onOpenInPanel(panelPath, line));
       return;
     }
     if (onOpenMedia) {
