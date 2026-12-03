@@ -62,7 +62,11 @@ export const makeIsManagedWorktreePath = Effect.gen(function* () {
       }),
     );
 
-  return Effect.fn("worktreesDirectory.isManagedWorktreePath")(function* (worktreePath: string) {
+  /** `within` also accepts paths inside a managed worktree, such as a task folder's project folder. */
+  return Effect.fn("worktreesDirectory.isManagedWorktreePath")(function* (
+    worktreePath: string,
+    options?: { readonly within?: boolean },
+  ) {
     // git resolves a relative path against the project, not the server cwd.
     if (!path.isAbsolute(worktreePath)) return false;
     // Require normalized paths; Git and realPath disagree on .. after symlink traversal.
@@ -89,7 +93,7 @@ export const makeIsManagedWorktreePath = Effect.gen(function* () {
       const segments = relative.split(path.sep);
       return (
         !path.isAbsolute(relative) &&
-        segments.length === 2 &&
+        (options?.within === true ? segments.length >= 2 : segments.length === 2) &&
         segments.every((segment) => segment !== "" && segment !== "..")
       );
     });
