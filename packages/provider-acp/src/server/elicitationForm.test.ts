@@ -101,7 +101,7 @@ describe("parseElicitationForm", () => {
     const expected = [
       ['""', '""', ""],
       ['"\\"\\""', '"\\"\\""', '""'],
-      ['"fast"', "Quick run", "fast"],
+      ["Fast", "Quick run", "fast"],
     ];
     assert.deepStrictEqual(
       form.questions.map((question) =>
@@ -113,6 +113,28 @@ describe("parseElicitationForm", () => {
       mode: '""',
       tags: ["", '""'],
     });
+
+    // A quoted value can collide with another title; every value is quoted then.
+    const quoted = parseElicitationForm(
+      {
+        type: "object",
+        properties: {
+          mode: {
+            type: "string",
+            oneOf: [
+              { const: "a", title: "Same" },
+              { const: "b", title: "Same" },
+              { const: "c", title: '"a"' },
+            ],
+          },
+        },
+      },
+      "Choose",
+    );
+    assert.deepStrictEqual(
+      quoted?.questions[0]?.options.map((option) => option.label),
+      ['"a"', '"b"', '"c"'],
+    );
   });
 
   it("asks each question once when a choice has a free-text companion field", () => {
