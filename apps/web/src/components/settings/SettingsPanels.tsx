@@ -485,7 +485,7 @@ function AboutVersionSection() {
   );
 }
 
-function useSettingsRestore(onRestored?: () => void) {
+export function useSettingsRestore(onRestored?: () => void) {
   const messages = useMessages();
   const gt = useGT();
   const {
