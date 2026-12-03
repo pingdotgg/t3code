@@ -86,9 +86,13 @@ export const renderCliShim = (input: {
   }
   const run = (root: string) =>
     `"${root}/${target.executableName}" "${root}/resources/app.asar/${SERVER_ENTRY}" "$@"`;
+  const launchDecision = '"$work/launch-decision"';
+  const claimLaunchDecision = `mkdir ${launchDecision} 2>/dev/null`;
   const childScript =
     "trap 'exit 130' INT TERM HUP; " +
-    'exec 7<"$2/start"; exec 8>&-; printf "%s\\n" "$$" >"$2/cli" || exit 1; kill -USR1 "$1"; shift 2; IFS= read -r launch <&7 || exit 130; exec 7<&-; [ "$launch" = run ] || exit 130; exec "$@"';
+    'work=$2; exec 7<"$work/start"; exec 8>&-; printf "%s\\n" "$$" >"$work/cli" || exit 1; kill -USR1 "$1"; shift 2; IFS= read -r launch <&7 || exit 130; exec 7<&-; [ "$launch" = run ] || exit 130; ' +
+    `if ! ${claimLaunchDecision}; then [ ! -d ${launchDecision} ] || exit 130; ` +
+    'echo "Could not commit the AppImage CLI launch." >&2; exit 1; fi; exec "$@"';
   return [
     ...header,
     "if ! env --default-signal=INT true 2>/dev/null; then",
@@ -133,7 +137,12 @@ export const renderCliShim = (input: {
     "ready=",
     'release() { if [ -n "$worker" ] && [ -n "$ready" ] && [ -z "$launch" ]; then IFS= read -r cli <"$work/cli" || { exec 8>&-; return; }; printf \'%s\\n\' "${launch:=${pending:-run}}" >&8; exec 8>&-; fi; }',
     "trap 'ready=1; release' USR1",
-    `on_signal() { pending=$1; [ -z "$cli" ] || kill -"$1" "$cli" 2>/dev/null; }`,
+    // After the token, the first mkdir decides between cancellation and launch before forwarding can race exec.
+    "on_signal() {",
+    "  pending=$1",
+    `  if [ "$launch" = run ] && [ ! -d ${launchDecision} ]; then ${claimLaunchDecision} || :; fi`,
+    '  [ -z "$cli" ] || kill -"$1" "$cli" 2>/dev/null',
+    "}",
     "trap 'on_signal TERM' TERM",
     "trap 'on_signal HUP' HUP",
     "trap 'on_signal INT' INT",
