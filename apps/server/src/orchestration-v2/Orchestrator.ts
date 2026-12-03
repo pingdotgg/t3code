@@ -5468,7 +5468,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             thread.hiddenAt != null &&
             thread.pinnedAt == null &&
             thread.snoozedUntil == null &&
-            thread.settledOverride == null;
+            thread.settledOverride !== "settled";
+          const settled = thread.settledOverride === "settled";
           return {
             ...thread,
             hiddenAt: thread.hiddenAt ?? now,
@@ -5476,9 +5477,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             pinOrderKey: null,
             snoozedUntil: null,
             snoozedAt: null,
-            settledOverride: null,
-            settledAt: null,
-            unsettledAt: null,
+            settledOverride: settled ? null : thread.settledOverride,
+            settledAt: settled ? null : thread.settledAt,
+            unsettledAt: thread.settledOverride === "active" ? thread.unsettledAt : null,
             limitRecovery: thread.limitRecovery
               ? { ...thread.limitRecovery, snooze: false }
               : thread.limitRecovery,
