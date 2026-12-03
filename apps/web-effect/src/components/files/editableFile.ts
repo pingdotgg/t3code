@@ -127,6 +127,7 @@ export const RenderEditableFile = Mount.makeStream(
         let instance: File<CommentGroup> | null = null;
         let renderedTheme = "";
         let editor: FileEditor | null = null;
+        let markersReady = false;
         let detachEditor: (() => void) | null = null;
         // The editor's text, which `contents` only replaces when it changes on disk.
         let text = initial.contents;
@@ -193,10 +194,14 @@ export const RenderEditableFile = Mount.makeStream(
             if (instance !== file || editor !== null || !current.editable) return;
             const next: FileEditor = new edit.Editor<"file", CommentGroup, undefined>("file", {
               searchPanel: "host",
+              // The text document exists only once the editor attaches, as apps/web's onAttach.
+              onAttach: (attached) => {
+                markersReady = true;
+                attached.setMarkers(markersOf(current.markers));
+              },
             });
             editor = next;
             detachEditor = next.edit(file);
-            next.setMarkers(markersOf(current.markers));
             focusEditor();
           };
           if (file.isReadyToEdit()) start();
@@ -204,6 +209,7 @@ export const RenderEditableFile = Mount.makeStream(
         };
 
         const detach = () => {
+          markersReady = false;
           detachEditor?.();
           detachEditor = null;
           editor = null;
@@ -268,7 +274,7 @@ export const RenderEditableFile = Mount.makeStream(
         const draw = (args: typeof initial) => {
           const previous = current;
           current = args;
-          if (JSON.stringify(previous.markers) !== JSON.stringify(args.markers)) {
+          if (markersReady && JSON.stringify(previous.markers) !== JSON.stringify(args.markers)) {
             editor?.setMarkers(markersOf(args.markers));
           }
           const file = instance;

@@ -210,6 +210,25 @@ const canSaveOf = (access: AsyncResult.AsyncResult<boolean, unknown> | undefined
   access === undefined || !AsyncResult.isSuccess(access) || access.value;
 
 /** apps/web asks before the tab closes with an unsaved draft; held while the draft is. */
+// The block this file drops is released when its Subscription's fiber ends, after this update's
+// Commands start, so a Router.Retry issued with the release is stopped by the closing block.
+class RetryLeave extends Command.Service<RetryLeave>()("workflows/RetryLeave", {
+  args: { attempt: Router.Attempt },
+  success: Router.Outcome,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      Router.Router,
+      (router) =>
+        ({ attempt }) =>
+          Effect.gen(function* () {
+            for (let tick = 0; tick < 20 && router.blocked(); tick++) yield* Effect.yieldNow;
+            return yield* router.retry(attempt);
+          }),
+    ),
+  );
+}
+
 export const HoldUnload = Mount.makeStream("HoldUnload", { args: {} }, () =>
   Stream.callback<never>(() =>
     Effect.acquireRelease(
@@ -307,12 +326,11 @@ export const WorkflowDefinitions = Html.component({
           ),
         });
       },
-      // Releasing the block and retrying in one update navigates.
       ConfirmedLeave: ($) => {
         const leaving = $.model.leaving;
         if (leaving === null) return $.model;
         return $.evolve({ leaving: ConfirmDialog.closed, released: true }).run(
-          Router.Retry.make({ attempt: leaving.subject }).pipe(Command.asNoop),
+          RetryLeave.make({ attempt: leaving.subject }).pipe(Command.asNoop),
         );
       },
       CancelledLeave: ($) => $.evolve({ leaving: ConfirmDialog.closed }),
@@ -694,4 +712,5 @@ export const WorkflowDefinitions = Html.component({
     Component.provide(GetWorkflowWriteAccess.layer),
     Component.provide(SaveDefinition.layer),
     Component.provide(DeleteDefinition.layer),
+    Component.provide(RetryLeave.layer),
   );

@@ -897,23 +897,32 @@ export const AppNoDeps = Html.component({
           commandPaletteMode: "command",
           commandPaletteQuery: { query, ...(linkedThreads ? { linkedThreads } : {}) },
         }),
-      RequestedWorkflowsSearch: ($, { search, history }) =>
-        $.model.route._tag === "Workflows"
-          ? $.run(
-              Router.patchSearch(
-                AppRoute,
-                $.model.route,
-                {
-                  run: search.run,
-                  pane: search.pane,
-                  tab: search.tab,
-                  definitions: search.definitions,
-                  file: search.file,
-                },
-                { history },
-              ).pipe(Command.asNoop),
-            )
-          : $,
+      RequestedWorkflowsSearch: ($, { search, history }) => {
+        const route = $.model.route;
+        if (route._tag !== "Workflows") return $;
+        const patch = {
+          run: search.run,
+          pane: search.pane,
+          tab: search.tab,
+          definitions: search.definitions,
+          file: search.file,
+        };
+        // Leaving the open file is a navigation an unsaved draft can stop (Router.blocked does not
+        // stop a search patch), as apps/web's blocker stops it.
+        const leavesFile =
+          route.search.file !== undefined &&
+          (search.file !== route.search.file || search.definitions !== route.search.definitions);
+        if (leavesFile) {
+          const next = AppRoute.Workflows({ search: { ...route.search, ...patch } });
+          return $.run(
+            (history === "push"
+              ? Router.push(AppRoute, next)
+              : Router.replace(AppRoute, next)
+            ).pipe(Command.asNoop),
+          );
+        }
+        return $.run(Router.patchSearch(AppRoute, route, patch, { history }).pipe(Command.asNoop));
+      },
       RequestedRoute: ($, { route }) => $.run(Router.push(AppRoute, route).pipe(Command.asNoop)),
       RequestedSettingsEnvironment: ($, { environmentId }) =>
         $.evolve({ settingsEnvironmentId: environmentId }),
