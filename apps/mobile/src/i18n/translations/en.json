@@ -12597,5 +12597,9 @@
   "2df76011417604dd": "This thread will continue in an empty folder. Its conversation stays here.",
   "9ed416604a3e6a5f": "The conversation stays with the thread. Files stay in their current folder.",
   "6837963e9a802a65": "Current folder",
-  "730db67b8fa5c1ac": [["label"], " · unavailable"]
+  "730db67b8fa5c1ac": [["label"], " · unavailable"],
+  "adf5b34fa8c2558e": "Could not save video",
+  "803b8be95bc84f86": ["Saved to ", ["folder"]],
+  "bfea4e1c08096661": "Saving video…",
+  "aaa8d2ef5b9ce1ab": "Save video"
 }

@@ -12670,5 +12670,9 @@
   "2df76011417604dd": "Tråden fortsätter i en tom mapp. Konversationen finns kvar här.",
   "9ed416604a3e6a5f": "Konversationen följer med tråden. Filerna ligger kvar i den nuvarande mappen.",
   "6837963e9a802a65": "Nuvarande mapp",
-  "730db67b8fa5c1ac": [["label"], " · inte tillgänglig"]
+  "730db67b8fa5c1ac": [["label"], " · inte tillgänglig"],
+  "adf5b34fa8c2558e": "Kunde inte spara videon",
+  "803b8be95bc84f86": ["Sparad i ", ["folder"]],
+  "bfea4e1c08096661": "Sparar videon…",
+  "aaa8d2ef5b9ce1ab": "Spara video"
 }

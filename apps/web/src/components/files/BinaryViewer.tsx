@@ -301,7 +301,7 @@ export default function BinaryViewer(props: {
               </TooltipTrigger>
               <TooltipPopup>
                 {sizeBytes !== null
-                  ? formatAttachmentSize(sizeBytes, messages)
+                  ? formatAttachmentSize(sizeBytes, messages, locale)
                   : gt`Size unavailable`}
               </TooltipPopup>
             </Tooltip>
@@ -340,6 +340,7 @@ export default function BinaryViewer(props: {
             <FileSurfaceAction
               label={gt`Previous rows`}
               disabled={busy || page === 0}
+              focusableWhenDisabled
               onPress={() => selectPage(page - 1)}
             >
               <ChevronLeftIcon className="size-3.5" />
@@ -352,6 +353,7 @@ export default function BinaryViewer(props: {
             <FileSurfaceAction
               label={gt`Next rows`}
               disabled={busy || (page + 1) * SQLITE_PAGE_SIZE >= table.count}
+              focusableWhenDisabled
               onPress={() => selectPage(page + 1)}
             >
               <ChevronRightIcon className="size-3.5" />
@@ -370,7 +372,7 @@ export default function BinaryViewer(props: {
                   {rows ? columnsLabel(rows.columns.length, gt, numberFormat) : gt`… columns`}
                 </span>
                 {sizeBytes !== null ? (
-                  <span className="block">{formatAttachmentSize(sizeBytes, messages)}</span>
+                  <span className="block">{formatAttachmentSize(sizeBytes, messages, locale)}</span>
                 ) : null}
               </TooltipPopup>
             </Tooltip>
@@ -461,7 +463,7 @@ export default function BinaryViewer(props: {
                     </Button>
                   </td>
                   <td className="w-20 border-b border-border/60 px-3 py-2 text-right whitespace-nowrap text-muted-foreground tabular-nums">
-                    {formatAttachmentSize(item.size, messages)}
+                    {formatAttachmentSize(item.size, messages, locale)}
                   </td>
                   <td className="w-28 border-b border-border/60 px-3 py-2 text-right whitespace-nowrap text-muted-foreground">
                     {formatArchiveModifiedDate(item.modified, locale)}
