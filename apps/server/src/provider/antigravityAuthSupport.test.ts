@@ -701,12 +701,12 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         yield* fs.writeFileString(userMcpConfig, '{"mcpServers":{"hub":{"serverUrl":"x"}}}');
         yield* fs.writeFileString(profileMcpConfig, "");
 
-        yield* prepareAntigravityProfile({ profileDirectory, userHome });
+        yield* prepareAntigravityProfile({ profileDirectory, userHome, platform: "linux" });
         expect(yield* fs.readLink(profileMcpConfig)).toBe(userMcpConfig);
 
         yield* fs.remove(profileMcpConfig);
         yield* fs.writeFileString(profileMcpConfig, '{"mcpServers":{"own":{"command":"x"}}}');
-        yield* prepareAntigravityProfile({ profileDirectory, userHome });
+        yield* prepareAntigravityProfile({ profileDirectory, userHome, platform: "linux" });
         expect(yield* fs.readFileString(profileMcpConfig)).toBe(
           '{"mcpServers":{"own":{"command":"x"}}}',
         );
