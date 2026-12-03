@@ -1,5 +1,5 @@
 import { Command, Component, Router, Subscription, UiSchema } from "effect/ui";
-import { Html, HtmlCommand } from "effect/ui/html";
+import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 import * as Stream from "effect/Stream";
 import {
   PullRequestInvolvement,
@@ -14,7 +14,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
-import { msg, plural, part } from "gt-i18n";
+import { msg, plural, part, select } from "gt-i18n";
 import {
   ArrowDownUp,
   CircleCheck,
@@ -50,6 +50,7 @@ import {
   SearchInput,
   Separator,
   Spinner,
+  Toast,
   Tooltip,
   VirtualList,
 } from "../ui/index.ts";
@@ -89,6 +90,8 @@ import {
   ReviewDecisionGlyph,
   RowLabels,
   TEXT_2XS,
+  ACTION_FAILURE,
+  ACTION_SUCCESS,
 } from "./pullRequest/presentation.ts";
 import {
   activeFilterCount,
@@ -118,8 +121,25 @@ import {
   type Partitions,
   type RestoredList,
 } from "./pullRequest/pullRequestListQueries.ts";
-import { PullRequestRefArgs, pullRequestRefKey } from "./pullRequest/pullRequestRef.ts";
-import { PrefetchPullRequest } from "./pullRequest/pullRequestWrites.ts";
+import {
+  PullRequestRefArgs,
+  pullRequestRefKey,
+  toPullRequestRef,
+} from "./pullRequest/pullRequestRef.ts";
+import { PrefetchPullRequest, PullRequestDetailTag } from "./pullRequest/pullRequestWrites.ts";
+import { allowedMergeMethods } from "./pullRequest/PullRequestDetailHeader.ts";
+import {
+  hostActionsOf,
+  QUICK_ACTION_IMMEDIATE,
+  QUICK_ACTION_LABEL,
+  quickActionNumbered,
+  quickActions,
+  type QuickAction,
+  QUICK_ACTION_HINT,
+  QuickActionSchema,
+  readableFailure,
+  sweptRows,
+} from "./pullRequest/quickActions.ts";
 import {
   ChecksFilter,
   DraftFilter,
@@ -196,7 +216,8 @@ export type PullRequestsProps = typeof PullRequestsProps.Type;
 
 const DetailOverride = Schema.Struct({
   state: Schema.Literals(["open", "closed", "merged"]),
-  isDraft: Schema.Boolean,
+  /** Null keeps the row's own draft state. */
+  isDraft: Schema.NullOr(Schema.Boolean),
   title: Schema.String,
 });
 
@@ -220,6 +241,12 @@ export const PullRequestsModel = Schema.Struct({
   namingView: Schema.NullOr(Schema.String),
   rowMenu: Schema.NullOr(RowMenu),
   notice: Schema.NullOr(Schema.String),
+  /** apps/web's speed mode: Shift alone is held, so each row shows its quick actions. */
+  speedMode: Schema.Boolean,
+  /** Quick actions running, by row key. */
+  rowActions: Schema.Record(Schema.String, QuickActionSchema),
+  /** A Close dragged across rows: the row it started on and the row under the pointer. */
+  sweep: Schema.NullOr(Schema.Struct({ origin: Schema.String, target: Schema.String })),
 });
 export type PullRequestsModel = typeof PullRequestsModel.Type;
 
@@ -263,6 +290,26 @@ export const PullRequestsMessage = UiSchema.TaggedEnum({
   RequestedLaunchThreadFromDetail: { project: ScopedProjectRef, prompt: Schema.String },
   RequestedOpenThreadFromDetail: { thread: ScopedThreadRef },
   RequestedStackLayerFromDetail: { number: Schema.Number },
+  ChangedSpeedMode: { on: Schema.Boolean },
+  PressedQuickAction: { reference: PullRequestRefArgs, action: QuickActionSchema },
+  SucceededQuickAction: { reference: PullRequestRefArgs, action: QuickActionSchema },
+  /** `reason`: what the host said, or null to show the action's hint. */
+  FailedQuickAction: {
+    reference: PullRequestRefArgs,
+    action: QuickActionSchema,
+    reason: Schema.NullOr(Schema.String),
+  },
+  StartedCloseSweep: { key: Schema.String },
+  SweptToRow: { key: Schema.String },
+  ReleasedCloseSweep: {},
+  CancelledCloseSweep: {},
+  SucceededCloseBatch: {
+    closed: Schema.Array(PullRequestRefArgs),
+    failures: Schema.Array(
+      Schema.Struct({ number: Schema.Number, reason: Schema.NullOr(Schema.String) }),
+    ),
+    batch: Schema.Array(PullRequestRefArgs),
+  },
   RequestedCheckoutFromDetail: {
     project: ScopedProjectRef,
     branch: Schema.String,
@@ -289,6 +336,90 @@ export const PullRequestsEvents = UiSchema.TaggedEnum({
   },
 });
 export type PullRequestsEvents = typeof PullRequestsEvents.Type;
+
+const QUICK_STATE = {
+  close: { state: "closed", isDraft: null },
+  merge: { state: "merged", isDraft: null },
+  ready: { state: "open", isDraft: false },
+  reopen: { state: "open", isDraft: null },
+} as const;
+
+/** One quick action on a list row; a merge uses the first method the repository allows. */
+class RunQuickAction extends Command.Service<RunQuickAction>()("pullRequests/RunQuickAction", {
+  args: { reference: PullRequestRefArgs, action: QuickActionSchema },
+  success: PullRequestsMessage,
+  invalidates: () => [PullRequestDetailTag],
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SourceControlApi.SourceControlApi;
+      return ({ reference, action }) => {
+        const ref = toPullRequestRef(reference);
+        return Effect.gen(function* () {
+          const method =
+            action === "merge"
+              ? allowedMergeMethods(yield* api.pullRequestDetail(ref))[0]
+              : undefined;
+          yield* api.runPullRequestAction({
+            ...ref,
+            action,
+            ...(method === undefined ? {} : { mergeMethod: method }),
+          });
+        }).pipe(
+          Effect.match({
+            onSuccess: () => PullRequestsMessage.SucceededQuickAction({ reference, action }),
+            onFailure: (error) =>
+              PullRequestsMessage.FailedQuickAction({
+                reference,
+                action,
+                reason: readableFailure(error),
+              }),
+          }),
+        );
+      };
+    }),
+  );
+}
+
+/** apps/web's usePullRequestCloseBatch: closes every swept row at once and reports the tally. */
+export class CloseBatch extends Command.Service<CloseBatch>()("pullRequests/CloseBatch", {
+  args: { references: Schema.Array(PullRequestRefArgs) },
+  success: PullRequestsMessage,
+  invalidates: () => [PullRequestDetailTag],
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SourceControlApi.SourceControlApi;
+      return ({ references }) =>
+        Effect.forEach(
+          references,
+          (reference) =>
+            api.runPullRequestAction({ ...toPullRequestRef(reference), action: "close" }).pipe(
+              Effect.match({
+                onSuccess: () => ({ reference, failure: null }),
+                onFailure: (error) => ({
+                  reference,
+                  failure: { number: reference.number, reason: readableFailure(error) },
+                }),
+              }),
+            ),
+          { concurrency: "unbounded" },
+        ).pipe(
+          Effect.map((outcomes) =>
+            PullRequestsMessage.SucceededCloseBatch({
+              closed: outcomes.flatMap((outcome) =>
+                outcome.failure === null ? [outcome.reference] : [],
+              ),
+              failures: outcomes.flatMap((outcome) =>
+                outcome.failure === null ? [] : [outcome.failure],
+              ),
+              batch: references,
+            }),
+          ),
+        );
+    }),
+  );
+}
 
 const ALL = "all";
 const CLOSED_MENU = { open: null, submenu: null };
@@ -416,7 +547,7 @@ function overridePatch(overrides: PullRequestsModel["overrides"]) {
       : {
           ...entry,
           state: override.state,
-          isDraft: override.isDraft,
+          isDraft: override.isDraft ?? entry.isDraft,
           title: override.title.length > 0 ? override.title : entry.title,
         };
   };
@@ -433,6 +564,53 @@ type Stats = ReturnType<typeof statsByKey>;
 /** Whether the held rows are the hosts' answer to the query as typed now. */
 const answers = (held: Option.Option<HeldList>, route: PullRequestsRoute) =>
   Option.exists(held, ({ pages }) => pages[0]?.query === (route.search.q ?? "").trim());
+
+const withoutKeys = <V>(rows: Readonly<Record<string, V>>, keys: ReadonlyArray<string>) =>
+  Object.fromEntries(Object.entries(rows).filter(([key]) => !keys.includes(key)));
+
+/** The rows a close sweep covers now: open rows of the origin's group the host lets close. */
+function sweptCloseRows(
+  list: Pick<ReturnType<typeof listState>, "groups" | "data">,
+  sweep: { readonly origin: string; readonly target: string },
+  running: PullRequestsModel["rowActions"],
+) {
+  const group = list.groups.find((candidate) =>
+    candidate.entries.some((entry) => pullRequestRefKey(entry) === sweep.origin),
+  );
+  if (group === undefined) return [];
+  const actionsOf = hostActionsOf(list.data.providers);
+  return sweptRows(
+    list.groups.flatMap((candidate) => candidate.entries),
+    sweep.origin,
+    sweep.target,
+    (entry) =>
+      group.entries.includes(entry) &&
+      entry.state === "open" &&
+      actionsOf(entry).has("close") &&
+      running[pullRequestRefKey(entry)] === undefined,
+  );
+}
+
+/** The state a quick action leaves its rows in, shown until the list re-reads them. */
+const overridesAfter =
+  (references: ReadonlyArray<PullRequestRefArgs>, action: QuickAction) =>
+  (overrides: PullRequestsModel["overrides"]): PullRequestsModel["overrides"] => ({
+    ...overrides,
+    ...Object.fromEntries(
+      references.map((reference) => {
+        const key = pullRequestRefKey(reference);
+        const after = QUICK_STATE[action];
+        return [
+          key,
+          {
+            state: after.state,
+            isDraft: after.isDraft ?? overrides[key]?.isDraft ?? null,
+            title: overrides[key]?.title ?? "",
+          },
+        ];
+      }),
+    ),
+  });
 
 /** The list as the search, the held pages, their line counts and the detail panel's changes make it. */
 function listState(
@@ -561,6 +739,9 @@ export const PullRequestsView = Html.component({
         namingView: null,
         rowMenu: null,
         notice: null,
+        speedMode: false,
+        rowActions: {},
+        sweep: null,
       }).run(HtmlCommand.focus(PullRequestSearchInput, () => Component.noop)),
     update: {
       ReceivedFindRequest: ($, { seq }) =>
@@ -733,6 +914,107 @@ export const PullRequestsView = Html.component({
         $.emit(PullRequestsEvents.RequestedLaunchThread({ project, prompt })),
       RequestedOpenThreadFromDetail: ($, { thread }) =>
         $.emit(PullRequestsEvents.RequestedOpenThread({ thread })),
+      ChangedSpeedMode: ($, { on }) => ($.model.speedMode === on ? $ : $.evolve({ speedMode: on })),
+      PressedQuickAction: ($, { reference, action }) => {
+        const key = pullRequestRefKey(reference);
+        if ($.model.rowActions[key] !== undefined) return $;
+        return $.evolve({ rowActions: (rows) => ({ ...rows, [key]: action }) }).run(
+          RunQuickAction.make({ reference, action }),
+        );
+      },
+      SucceededQuickAction: ($, { reference, action }) => {
+        const m = messagesFor($.reads.i18n.locale);
+        return $.evolve({
+          rowActions: (rows) => withoutKeys(rows, [pullRequestRefKey(reference)]),
+          overrides: overridesAfter([reference], action),
+        }).send(
+          Toast.Owner,
+          Toast.add({
+            id: `pr-quick:${pullRequestRefKey(reference)}`,
+            variant: "success",
+            title: m(ACTION_SUCCESS[action]),
+          }),
+        );
+      },
+      FailedQuickAction: ($, { reference, action, reason }) => {
+        const m = messagesFor($.reads.i18n.locale);
+        const key = pullRequestRefKey(reference);
+        return $.evolve({ rowActions: (rows) => withoutKeys(rows, [key]) }).send(
+          Toast.Owner,
+          Toast.add({
+            id: `pr-quick:${key}`,
+            variant: "error",
+            title: m(ACTION_FAILURE[action]),
+            description: reason ?? m(QUICK_ACTION_HINT[action]),
+          }),
+        );
+      },
+      StartedCloseSweep: ($, { key }) =>
+        $.model.rowActions[key] !== undefined
+          ? $
+          : $.evolve({ sweep: { origin: key, target: key } }),
+      SweptToRow: ($, { key }) =>
+        $.model.sweep === null || $.model.sweep.target === key
+          ? $
+          : $.evolve({ sweep: { origin: $.model.sweep.origin, target: key } }),
+      CancelledCloseSweep: ($) => ($.model.sweep === null ? $ : $.evolve({ sweep: null })),
+      ReleasedCloseSweep: ($) => {
+        const sweep = $.model.sweep;
+        // A press that never left its row is a click, which closes that row alone.
+        if (sweep === null || sweep.origin === sweep.target) return $.evolve({ sweep: null });
+        const current = heldPages($.queries.list, $.queries.restored);
+        const list = listState(
+          $,
+          current,
+          heldPartitions(routeOf($).search, $.queries.partitions, $.queries.restored),
+          NO_STATS,
+          answers(current, routeOf($)),
+        );
+        const rows = sweptCloseRows(list, sweep, $.model.rowActions);
+        if (rows.length === 0) return $.evolve({ sweep: null });
+        return $.evolve({
+          sweep: null,
+          rowActions: (current) => ({
+            ...current,
+            ...Object.fromEntries(rows.map((row) => [pullRequestRefKey(row), "close" as const])),
+          }),
+        }).run(CloseBatch.make({ references: rows.map(entryRef) }));
+      },
+      SucceededCloseBatch: ($, { closed, failures, batch }) => {
+        const m = messagesFor($.reads.i18n.locale);
+        const total = batch.length;
+        const done = $.evolve({
+          rowActions: (rows) => withoutKeys(rows, batch.map(pullRequestRefKey)),
+          overrides: overridesAfter(closed, "close"),
+        });
+        return done.send(
+          Toast.Owner,
+          Toast.add(
+            failures.length > 0
+              ? {
+                  id: "pr-close-batch",
+                  variant: "error",
+                  title: m(
+                    msg`${plural({ total }, { one: part`Closed ${{ closed: closed.length }} of ${{ total }} pull request`, other: part`Closed ${{ closed: closed.length }} of ${{ total }} pull requests` })}`,
+                  ),
+                  description: failures
+                    .slice(0, 3)
+                    .map(
+                      (failure) =>
+                        `#${failure.number}: ${failure.reason ?? m(QUICK_ACTION_HINT.close)}`,
+                    )
+                    .join("\n"),
+                }
+              : {
+                  id: "pr-close-batch",
+                  variant: "success",
+                  title: m(
+                    msg`${plural({ closed: closed.length }, { one: part`Closed ${{ closed: closed.length }} pull request`, other: part`Closed ${{ closed: closed.length }} pull requests` })}`,
+                  ),
+                },
+          ),
+        );
+      },
       RequestedStackLayerFromDetail: ($, { number }) => {
         if (selectedOf(routeOf($).search) === null) return $;
         const { localRoute, commands } = navigate($, { number });
@@ -753,6 +1035,32 @@ export const PullRequestsView = Html.component({
         Subscription.make(
           `find:${props.findRequest}`,
           Stream.succeed(PullRequestsMessage.ReceivedFindRequest({ seq: props.findRequest })),
+        ),
+      // apps/web's speed mode follows Shift held alone; a running sweep ends on Escape first.
+      HtmlSubscription.onDocument(
+        "keydown",
+        (press) => {
+          if (model.sweep !== null && press.key === "Escape")
+            return PullRequestsMessage.CancelledCloseSweep();
+          // As apps/web's editable-ignoring modifier state: Shift typed into a field is text.
+          const on = !press.editable && press.shift && !press.meta && !press.ctrl && !press.alt;
+          return on === model.speedMode ? undefined : PullRequestsMessage.ChangedSpeedMode({ on });
+        },
+        { capture: true, preventDefault: true },
+      ),
+      model.speedMode &&
+        HtmlSubscription.onDocument("keyup", (press) =>
+          press.shift ? undefined : PullRequestsMessage.ChangedSpeedMode({ on: false }),
+        ),
+      model.speedMode &&
+        HtmlSubscription.onWindow("blur", () =>
+          PullRequestsMessage.ChangedSpeedMode({ on: false }),
+        ),
+      model.sweep !== null &&
+        HtmlSubscription.onDocument("pointerup", () => PullRequestsMessage.ReleasedCloseSweep()),
+      model.sweep !== null &&
+        HtmlSubscription.onDocument("pointercancel", () =>
+          PullRequestsMessage.CancelledCloseSweep(),
         ),
     ],
     view: (h, model) => {
@@ -1030,12 +1338,90 @@ export const PullRequestsView = Html.component({
         },
       ];
 
+      const actionsOf = hostActionsOf(data.providers);
+      const swept = new Set(
+        model.sweep === null
+          ? []
+          : sweptCloseRows({ groups, data }, model.sweep, model.rowActions).map(pullRequestRefKey),
+      );
+      const quickActionGroup = (entry: SourceControlApi.ListedPullRequest, key: string) => {
+        const actions = quickActions(entry, actionsOf(entry));
+        const running = model.rowActions[key] !== undefined;
+        const sweeping = swept.has(key);
+        if (actions.length === 0 || !(model.speedMode || running || sweeping)) return null;
+        const busy = running || sweeping;
+        return h.div
+          .class("flex shrink-0 items-center gap-1 pr-3")
+          .attr("role", "group")
+          .attr(
+            "aria-label",
+            m(
+              msg`Quick actions for ${select({ term: "pr" }, { mr: "merge request", cr: "change request", other: "pull request" })} #${{ number: entry.number }}`,
+            ),
+          )
+          .children(
+            actions.map((action) => {
+              const stacked = action === "merge" && entry.stack !== undefined;
+              return Tooltip.Trigger(h, {
+                key: `quick:${key}:${action}`,
+                label: stacked
+                  ? m(
+                      msg`Open this ${select({ term: "pr" }, { mr: "merge request", cr: "change request", other: "pull request" })} to merge its stack`,
+                    )
+                  : action === "close"
+                    ? m(msg("Close immediately, or drag across rows to close several"))
+                    : m(QUICK_ACTION_IMMEDIATE[action]),
+                render: (trigger) =>
+                  trigger(
+                    Button(h, {
+                      variant: action === "close" ? "destructive-outline" : "outline",
+                      size: "xs",
+                      disabled: busy || stacked,
+                      onPress: PullRequestsMessage.PressedQuickAction({
+                        reference: entryRef(entry),
+                        action,
+                      }),
+                    }),
+                  )
+                    .attr("aria-label", m(quickActionNumbered(action, entry.number)))
+                    .on("pointerdown", ({ button }) =>
+                      action === "close" && button === 0
+                        ? PullRequestsMessage.StartedCloseSweep({ key })
+                        : undefined,
+                    )
+                    .children(
+                      busy
+                        ? Spinner(h, { size: 12, resolve: m })
+                        : PullRequestStateGlyph(
+                            h,
+                            {
+                              state:
+                                action === "close"
+                                  ? "closed"
+                                  : action === "merge"
+                                    ? "merged"
+                                    : "open",
+                              isDraft: false,
+                            },
+                            m,
+                            12,
+                          ),
+                      m(QUICK_ACTION_LABEL[action]),
+                    ),
+              });
+            }),
+          );
+      };
+
       const row = (entry: SourceControlApi.ListedPullRequest) => {
         const key = pullRequestRefKey(entry);
         const isSelected = key === selectedKey;
         const environmentLabel = environments.length > 1 ? environmentLabelOf(entry) : null;
         return h.div
           .class("flex items-center rounded-md", isSelected ? "bg-accent" : "hover:bg-accent/60")
+          .on("pointerenter", () =>
+            model.sweep === null ? undefined : PullRequestsMessage.SweptToRow({ key }),
+          )
           .children(
             PlainButton(h, {
               onPress: PullRequestsMessage.SelectedPullRequest({ reference: entryRef(entry) }),
@@ -1126,6 +1512,7 @@ export const PullRequestsView = Html.component({
                     ),
                 ),
               ),
+            quickActionGroup(entry, key),
           );
       };
 
@@ -1559,4 +1946,6 @@ export const PullRequestsView = Html.component({
     Component.provide(RefreshPullRequests.layer),
     Component.provide(CopyToClipboard.layer),
     Component.provide(PrefetchPullRequest.layer),
+    Component.provide(RunQuickAction.layer),
+    Component.provide(CloseBatch.layer),
   );
