@@ -2396,6 +2396,119 @@ describe("environment shell cold start", () => {
   );
 
   it.effect(
+    "never marks a project-only enrichment snapshot live when boot-cursor cache hydration misses",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW);
+        const originWithIdentities: Persistence.ShellCacheOrigin = {
+          ...RECENT_ORIGIN,
+          ...FAMILY_FLAGS,
+          knownProjectIdentities: "fp-1",
+        };
+        const subs = yield* Queue.unbounded<{
+          readonly input: unknown;
+          readonly events: Queue.Queue<OrchestrationV2ShellStreamItem>;
+        }>();
+        const releaseMissing =
+          yield* Deferred.make<Option.Option<Persistence.CachedShellSnapshot>>();
+        const client = {
+          [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: (input: unknown) =>
+            Stream.unwrap(
+              Effect.gen(function* () {
+                const events = yield* Queue.unbounded<OrchestrationV2ShellStreamItem>();
+                yield* Queue.offer(subs, { input, events });
+                return Stream.fromQueue(events);
+              }),
+            ),
+        } as unknown as WsRpcProtocolClient;
+        const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+          target: TARGET,
+          state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
+          session: yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(
+            Option.some({
+              ...session(client),
+              initialConfig: Effect.succeed(
+                FAMILY_CONFIG,
+              ) as unknown as RpcSession.RpcSession["initialConfig"],
+            }),
+          ),
+          prepared: yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(
+            Option.some({ ...PREPARED, descriptor: FAMILY_DESCRIPTOR }),
+          ),
+          connect: Effect.void,
+          disconnect: Effect.void,
+          retryNow: Effect.void,
+        });
+
+        const shellState = yield* makeEnvironmentShellState().pipe(
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          Effect.provideService(
+            Persistence.EnvironmentCacheStore,
+            Persistence.EnvironmentCacheStore.of({
+              loadShell: () => Deferred.await(releaseMissing),
+              saveShell: () => Effect.void,
+              loadThread: () => Effect.succeedNone,
+              saveThread: () => Effect.void,
+              removeThread: () => Effect.void,
+              loadServerConfig: () => Effect.succeedNone,
+              saveServerConfig: () => Effect.void,
+              loadVcsRefs: () => Effect.succeedNone,
+              saveVcsRefs: () => Effect.void,
+              removeVcsRefs: () => Effect.void,
+              clearVcsRefs: () => Effect.void,
+              clear: () => Effect.void,
+              readBootSyncCursorSync: () => ({
+                shellSequence: CACHED_SEQUENCE,
+                origin: originWithIdentities,
+              }),
+            }),
+          ),
+          Effect.provideService(
+            ShellSnapshotLoader.ShellSnapshotLoader,
+            ShellSnapshotLoader.ShellSnapshotLoader.of({ load: () => Effect.succeedNone }),
+          ),
+        );
+
+        const initialBootSub = yield* Queue.take(subs);
+        expect(initialBootSub.input).toMatchObject({ afterSequence: CACHED_SEQUENCE });
+
+        // Server sends a non-authoritative project-only enrichment snapshot (threads: [])
+        // plus synchronized while SQLite hydration is still in flight.
+        yield* Queue.offerAll(initialBootSub.events, [
+          {
+            kind: "snapshot",
+            snapshot: { ...v2ShellSnapshot, threads: [] },
+            resolvedRepositoryIdentityRoots: [],
+          },
+          { kind: "synchronized" },
+        ]);
+
+        // SQLite misses; shell must NOT mark the empty list live and must request a full reload.
+        yield* Deferred.succeed(releaseMissing, Option.none());
+        const selfHealSub = yield* Queue.take(subs);
+        expect(selfHealSub.input).not.toHaveProperty("afterSequence");
+
+        const duringReload = yield* SubscriptionRef.get(shellState);
+        expect(duringReload.status).not.toBe("live");
+        expect(Option.isNone(duringReload.snapshot)).toBe(true);
+
+        // Full reload arrives and marks the real snapshot live.
+        yield* Queue.offerAll(selfHealSub.events, [
+          { kind: "snapshot", snapshot: v2ShellSnapshot },
+          { kind: "synchronized" },
+        ]);
+        const live = yield* SubscriptionRef.changes(shellState).pipe(
+          Stream.filter((state) => state.status === "live"),
+          Stream.runHead,
+        );
+        expect(Option.isSome(live)).toBe(true);
+        expect(Option.getOrThrow(Option.getOrThrow(live).snapshot).threads).toEqual(
+          v2ShellSnapshot.threads,
+        );
+      }),
+  );
+
+  it.effect(
     "pipelines subscribeShell on openingSession for a relay route with a valid cached DPoP token",
     () =>
       Effect.gen(function* () {

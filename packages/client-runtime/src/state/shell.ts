@@ -525,6 +525,12 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         continue;
       }
       const authoritative = item.resolvedRepositoryIdentityRoots === undefined;
+      if (!authoritative && Option.isNone(next.snapshot)) {
+        // Project-only enrichment snapshots carry empty thread lists; never treat one as a base
+        // shell when a boot-cursor resume has no hydrated rows.
+        snapshotRequired = true;
+        continue;
+      }
       if (item.projectIdentities !== undefined) {
         receivedProjectIdentities = item.projectIdentities;
         invalidatedProjectIdentities = false;
@@ -767,8 +773,13 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
             // A fresh authoritative WS/HTTP snapshot already landed; ignore the older cache.
             if (Option.isSome(current.snapshot)) return;
             if (Option.isNone(loaded) || loaded.value.snapshotSequence < bootSequence) {
-              // Cache missing/corrupt or behind the boot cursor; reload a full snapshot.
+              // Cache missing/corrupt or behind the boot cursor; invalidate the optimistic
+              // boot-cursor subscription and reload a full authoritative snapshot.
+              yield* replaceActiveSubscription(null);
               yield* Ref.set(origin, undefined);
+              yield* SubscriptionRef.update(state, (latest) =>
+                latest.cacheHydrating === true ? { ...latest, cacheHydrating: false } : latest,
+              );
               yield* Queue.offer(reloadRequests, undefined);
               return;
             }

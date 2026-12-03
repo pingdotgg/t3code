@@ -31,78 +31,93 @@ const bearer = (httpBaseUrl: string, socketUrl = SOCKET_URL): PreparedConnection
   }),
 });
 
+const directDpop = (httpBaseUrl: string, socketUrl = SOCKET_URL): PreparedConnection => ({
+  environmentId,
+  label: "Host",
+  httpBaseUrl,
+  socketUrl,
+  socketHeaders: { authorization: "DPoP access", dpop: "proof" },
+  httpAuthorization: {
+    _tag: "Dpop",
+    accessToken: "access",
+    expiresAtEpochMs: 1,
+    directConnection: { connectionId: "saved-2", httpBaseUrl },
+  },
+  target: new BearerConnectionTarget({
+    environmentId,
+    label: "Host",
+    connectionId: "learned:environment-1:https://host.example.test@saved-2",
+  }),
+});
+
 describe("launchHintFor", () => {
-  it("names a saved bearer credential by its store key, not by its value", () => {
-    const hint = launchHintFor(bearer("https://host.example.test"), SOCKET_URL);
-    expect(hint).toEqual({
-      url: SOCKET_URL,
-      protocols: [],
-      environmentId,
-      scheme: "Bearer",
-      credential: { store: "credentials", key: "saved-1" },
-    });
-    expect(JSON.stringify(hint)).not.toContain("secret");
+  it("refuses reusable Bearer credentials even on wss:// and loopback so they verify the descriptor first", () => {
+    expect(launchHintFor(bearer("https://host.example.test"), SOCKET_URL)).toBeNull();
+    const loopbackUrl = "ws://127.0.0.1:3773/ws?frameParts=1";
+    expect(launchHintFor(bearer("http://127.0.0.1:3773", loopbackUrl), loopbackUrl)).toBeNull();
   });
 
-  it("names a T3 Connect token by environment and a direct DPoP token by connection", () => {
+  it("names a T3 Connect token by environment and a direct DPoP token by connection, never by token value", () => {
     const relay: PreparedConnection = {
       ...bearer("https://relay.example.test"),
       socketHeaders: { authorization: "DPoP access", dpop: "proof" },
       httpAuthorization: { _tag: "Dpop", accessToken: "access", expiresAtEpochMs: 1 },
       target: new RelayConnectionTarget({ environmentId, label: "Host" }),
     };
-    expect(launchHintFor(relay, SOCKET_URL)?.credential).toEqual({
-      store: "remoteDpopTokens",
-      key: environmentId,
+    const relayHint = launchHintFor(relay, SOCKET_URL);
+    expect(relayHint).toEqual({
+      url: SOCKET_URL,
+      protocols: [],
+      environmentId,
+      scheme: "DPoP",
+      credential: { store: "remoteDpopTokens", key: environmentId },
     });
+    expect(JSON.stringify(relayHint)).not.toContain("access");
 
-    const direct: PreparedConnection = {
-      ...relay,
-      httpAuthorization: {
-        _tag: "Dpop",
-        accessToken: "access",
-        expiresAtEpochMs: 1,
-        directConnection: { connectionId: "saved-2", httpBaseUrl: "https://host.example.test" },
-      },
-    };
-    expect(launchHintFor(direct, SOCKET_URL)).toMatchObject({
+    const directHint = launchHintFor(directDpop("https://host.example.test"), SOCKET_URL);
+    expect(directHint).toMatchObject({
       scheme: "DPoP",
       credential: { store: "credentials", key: "saved-2" },
     });
+    expect(JSON.stringify(directHint)).not.toContain("access");
   });
 
   it("gives no hint where a credential must wait for the descriptor", () => {
     const lanUrl = "ws://192.168.1.4:3773/ws?frameParts=1";
-    expect(launchHintFor(bearer("http://192.168.1.4:3773", lanUrl), lanUrl)).toBeNull();
-    expect(launchHintFor(bearer("https://host.example.test"), lanUrl)).toBeNull();
+    expect(launchHintFor(directDpop("http://192.168.1.4:3773", lanUrl), lanUrl)).toBeNull();
+    expect(launchHintFor(directDpop("https://host.example.test"), lanUrl)).toBeNull();
 
     // Never fooled by hostnames starting with "127." that are not IPv4 loopback.
     const spoofedUrl = "ws://127.evil.com:3773/ws?frameParts=1";
-    expect(launchHintFor(bearer("http://127.evil.com:3773", spoofedUrl), spoofedUrl)).toBeNull();
+    expect(
+      launchHintFor(directDpop("http://127.evil.com:3773", spoofedUrl), spoofedUrl),
+    ).toBeNull();
 
     const loopbackIpv4 = "ws://127.0.0.1:3773/ws?frameParts=1";
     expect(
-      launchHintFor(bearer("http://127.0.0.1:3773", loopbackIpv4), loopbackIpv4),
+      launchHintFor(directDpop("http://127.0.0.1:3773", loopbackIpv4), loopbackIpv4),
     ).not.toBeNull();
 
     const loopbackName = "ws://localhost:3773/ws?frameParts=1";
     expect(
-      launchHintFor(bearer("http://localhost:3773", loopbackName), loopbackName),
+      launchHintFor(directDpop("http://localhost:3773", loopbackName), loopbackName),
     ).not.toBeNull();
 
     const loopbackIpv6 = "ws://[::1]:3773/ws?frameParts=1";
-    expect(launchHintFor(bearer("http://[::1]:3773", loopbackIpv6), loopbackIpv6)).not.toBeNull();
+    expect(
+      launchHintFor(directDpop("http://[::1]:3773", loopbackIpv6), loopbackIpv6),
+    ).not.toBeNull();
   });
 
   it("gives no hint when the socket headers do not carry the prepared credential", () => {
     const prepared = {
-      ...bearer("https://host.example.test"),
-      socketHeaders: { authorization: "Bearer other" },
+      ...directDpop("https://host.example.test"),
+      socketHeaders: { authorization: "DPoP other", dpop: "proof" },
     };
     expect(launchHintFor(prepared, SOCKET_URL)).toBeNull();
   });
 
-  it("includes validated bootstrapFrames for wss:// and loopback hints, never for plain non-loopback ws://", () => {
+  it("includes validated bootstrapFrames for wss:// and loopback DPoP hints, never for plain non-loopback ws://", () => {
     const frames = [
       JSON.stringify({ _tag: "Request", id: "1", tag: "subscribeServerConfig", payload: {} }),
       JSON.stringify({ _tag: "Request", id: "2", tag: "subscribeShell", payload: {} }),
@@ -114,20 +129,24 @@ describe("launchHintFor", () => {
       }),
     ];
 
-    const wssHint = launchHintFor(bearer("https://host.example.test"), SOCKET_URL, {
+    const wssHint = launchHintFor(directDpop("https://host.example.test"), SOCKET_URL, {
       bootstrapFrames: frames,
     });
     expect(wssHint?.bootstrapFrames).toEqual(frames);
 
     const loopbackUrl = "ws://127.0.0.1:3773/ws?frameParts=1";
-    const loopbackHint = launchHintFor(bearer("http://127.0.0.1:3773", loopbackUrl), loopbackUrl, {
-      bootstrapFrames: frames,
-    });
+    const loopbackHint = launchHintFor(
+      directDpop("http://127.0.0.1:3773", loopbackUrl),
+      loopbackUrl,
+      {
+        bootstrapFrames: frames,
+      },
+    );
     expect(loopbackHint?.bootstrapFrames).toEqual(frames);
 
     const lanUrl = "ws://192.168.1.4:3773/ws?frameParts=1";
     expect(
-      launchHintJson(bearer("http://192.168.1.4:3773", lanUrl), lanUrl, {
+      launchHintJson(directDpop("http://192.168.1.4:3773", lanUrl), lanUrl, {
         bootstrapFrames: frames,
       }),
     ).toBeNull();
@@ -170,7 +189,7 @@ describe("launchHintFor", () => {
     expect(validated).toHaveLength(MAX_LAUNCH_HINT_BOOTSTRAP_FRAMES);
     expect(validated).toEqual(manyValid.slice(0, MAX_LAUNCH_HINT_BOOTSTRAP_FRAMES));
 
-    const hintWithOnlyInvalid = launchHintFor(bearer("https://host.example.test"), SOCKET_URL, {
+    const hintWithOnlyInvalid = launchHintFor(directDpop("https://host.example.test"), SOCKET_URL, {
       bootstrapFrames: invalidFrames,
     });
     expect(hintWithOnlyInvalid?.bootstrapFrames).toBeUndefined();

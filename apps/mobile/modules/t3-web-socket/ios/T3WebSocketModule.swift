@@ -64,6 +64,10 @@ public final class T3WebSocketModule: Module {
       T3EarlySocket.forgetHint(environmentId: environmentId)
     }
 
+    Function("forgetRelayLaunchHint") { () in
+      T3EarlySocket.forgetRelayHint()
+    }
+
     Function("sendText") { (id: Int, text: String) in
       guard let connection = self.connection(id), let task = connection.task else { return }
       task.send(.string(text)) { [weak self] error in

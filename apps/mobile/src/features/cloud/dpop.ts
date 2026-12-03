@@ -294,7 +294,7 @@ const checkStoredKey = (privateJwk: DpopPrivateJwk): Effect.Effect<void, CloudDp
   const privateKey = base64UrlToBytes(d);
   const publicKey = uncompressedPublicKeyFromJwk(publicJwk);
   const keys = nativeDpopKeys();
-  if (keys.dpopKeyMatchesSync) return requireMatch(keys.dpopKeyMatchesSync(privateKey, publicKey));
+  // Run legacy unverified key verification off the JS thread; verified keys skip this entirely.
   const matches = keys.dpopKeyMatches(privateKey, publicKey);
   // Observed here so a key that is never verified does not report an unhandled rejection.
   matches.catch(() => undefined);

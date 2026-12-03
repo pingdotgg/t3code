@@ -262,6 +262,22 @@ export function forgetEnvironmentLaunchHint(environmentId: EnvironmentId): void 
   NativeWebSocket.forgetLaunchHint(environmentId);
 }
 
+/** Immediately invalidates any cached or persisted relay-backed early-socket launch hints on sign-out. */
+export function forgetRelayLaunchHints(): void {
+  for (const [environmentId, validated] of validatedSockets) {
+    const auth = validated.prepared.httpAuthorization;
+    if (auth?._tag === "Dpop" && auth.directConnection === undefined) {
+      validatedSockets.delete(environmentId);
+      if (activeHintEnvironmentId === environmentId) {
+        activeHintEnvironmentId = null;
+        lastWrittenHintJson = null;
+      }
+      NativeWebSocket.forgetLaunchHint(environmentId);
+    }
+  }
+  NativeWebSocket.forgetRelayLaunchHint();
+}
+
 /** Resets module state between isolated unit tests. */
 export function resetLaunchHintStateForTests(): void {
   validatedSockets.clear();

@@ -127,8 +127,10 @@ private struct Catalog: Decodable {
 
   struct RelayToken: Decodable {
     let environmentId: String
+    let accountId: String?
     let accessToken: String
     let expiresAtEpochMs: Double
+    let dpopThumbprint: String?
   }
 
   let targets: [Target]
@@ -153,6 +155,7 @@ final class T3EarlySocket: NSObject, URLSessionWebSocketDelegate {
   private static let hintKey = "t3.earlySocket.hint"
   private static let catalogKey = "t3code.connection-catalog.v1"
   private static let dpopKeyKey = "t3code.cloud.dpop-proof-key"
+  private static let relayAccountKey = "t3code.cloud.relay-account"
   private static let maxBootstrapFrames = 8
   private static let maxBootstrapFrameBytes = 64 * 1024
   private static let maxBufferedFrames = 512
@@ -193,6 +196,7 @@ final class T3EarlySocket: NSObject, URLSessionWebSocketDelegate {
     guard
       let data = json.data(using: .utf8),
       let hint = try? JSONDecoder().decode(LaunchHint.self, from: data),
+      hint.scheme == "DPoP",
       let url = URL(string: hint.url),
       isSecureOrLoopback(url)
     else { return }
@@ -204,6 +208,13 @@ final class T3EarlySocket: NSObject, URLSessionWebSocketDelegate {
       UserDefaults.standard.removeObject(forKey: hintKey)
     }
     shared.giveUpIfEnvironment(environmentId, reason: "forgotten")
+  }
+
+  static func forgetRelayHint() {
+    if let hint = readHint(), hint.credential.store == "remoteDpopTokens" {
+      UserDefaults.standard.removeObject(forKey: hintKey)
+      shared.giveUpIfEnvironment(hint.environmentId, reason: "forgotten")
+    }
   }
 
   private static func readHint() -> LaunchHint? {
@@ -331,42 +342,52 @@ final class T3EarlySocket: NSObject, URLSessionWebSocketDelegate {
 
   /// The upgrade request JS would send, or nil when the hint is unsafe or its credential is gone.
   private static func request(for hint: LaunchHint) -> URLRequest? {
+    // Only key-bound DPoP credentials may dial before JS verifies /.well-known/t3/environment.
+    guard hint.scheme == "DPoP" else { return nil }
     guard let url = URL(string: hint.url), isSecureOrLoopback(url) else { return nil }
     guard
       let catalogJson = readKeychain(catalogKey),
       let catalog = try? JSONDecoder().decode(Catalog.self, from: catalogJson),
       catalog.targets.contains(where: { $0.environmentId == hint.environmentId }),
       !(catalog.disabledEnvironmentIds ?? []).contains(hint.environmentId),
-      let token = token(in: catalog, for: hint)
+      let signingKey = loadDpopSigningKey(),
+      let token = token(in: catalog, for: hint, proofKeyThumbprint: signingKey.thumbprint),
+      let proof = dpopProof(url: url, accessToken: token, signingKey: signingKey)
     else { return nil }
 
     var request = URLRequest(url: url)
-    request.setValue("\(hint.scheme) \(token)", forHTTPHeaderField: "authorization")
-    if hint.scheme == "DPoP" {
-      guard let proof = dpopProof(url: url, accessToken: token) else { return nil }
-      request.setValue(proof, forHTTPHeaderField: "dpop")
-    }
+    request.setValue("DPoP \(token)", forHTTPHeaderField: "authorization")
+    request.setValue(proof, forHTTPHeaderField: "dpop")
     if !hint.protocols.isEmpty {
       request.setValue(hint.protocols.joined(separator: ", "), forHTTPHeaderField: "Sec-WebSocket-Protocol")
     }
     return request
   }
 
-  private static func token(in catalog: Catalog, for hint: LaunchHint) -> String? {
+  private static func token(
+    in catalog: Catalog,
+    for hint: LaunchHint,
+    proofKeyThumbprint: String
+  ) -> String? {
     let token: String?
     let expiresAt: Double?
     switch (hint.credential.store, hint.scheme) {
-    case ("credentials", "Bearer"):
-      token = catalog.credentials.first { $0.connectionId == hint.credential.key }?.credential.token
-      expiresAt = nil
     case ("credentials", "DPoP"):
       let secret = catalog.credentials.first { $0.connectionId == hint.credential.key }?.credential
       token = secret?.accessToken
       expiresAt = secret?.expiresAtEpochMs
     case ("remoteDpopTokens", "DPoP"):
-      let stored = catalog.remoteDpopTokens.first { $0.environmentId == hint.credential.key }
-      token = stored?.accessToken
-      expiresAt = stored?.expiresAtEpochMs
+      // Require the saved relay account marker and proof-key thumbprint to match JS validation.
+      guard
+        let accountData = readKeychain(relayAccountKey),
+        let activeAccountId = String(data: accountData, encoding: .utf8),
+        !activeAccountId.isEmpty,
+        let stored = catalog.remoteDpopTokens.first(where: { $0.environmentId == hint.credential.key }),
+        stored.accountId == activeAccountId,
+        stored.dpopThumbprint == proofKeyThumbprint
+      else { return nil }
+      token = stored.accessToken
+      expiresAt = stored.expiresAtEpochMs
     default:
       return nil
     }
@@ -394,17 +415,30 @@ final class T3EarlySocket: NSObject, URLSessionWebSocketDelegate {
     return nil
   }
 
-  /// The RFC 9449 proof JS mints for an upgrade: GET, the request URL as htu, ath of the token.
-  private static func dpopProof(url: URL, accessToken: String) -> String? {
+  private struct DpopSigningKey {
+    let jwk: PrivateJwk
+    let key: P256.Signing.PrivateKey
+    let thumbprint: String
+  }
+
+  /// Loads and validates the stored P-256 DPoP keypair and computes its RFC 7638 JWK thumbprint.
+  private static func loadDpopSigningKey() -> DpopSigningKey? {
     guard
       let keyJson = readKeychain(dpopKeyKey),
       let jwk = try? JSONDecoder().decode(PrivateJwk.self, from: keyJson),
       jwk.kty == "EC", jwk.crv == "P-256",
       let d = base64UrlDecode(jwk.d), let x = base64UrlDecode(jwk.x), let y = base64UrlDecode(jwk.y),
       let key = try? P256.Signing.PrivateKey(rawRepresentation: d),
-      key.publicKey.x963Representation == Data([0x04]) + x + y,
-      var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+      key.publicKey.x963Representation == Data([0x04]) + x + y
     else { return nil }
+    let canonical = "{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"\(jwk.x)\",\"y\":\"\(jwk.y)\"}"
+    let thumbprint = base64UrlEncode(Data(SHA256.hash(data: Data(canonical.utf8))))
+    return DpopSigningKey(jwk: jwk, key: key, thumbprint: thumbprint)
+  }
+
+  /// The RFC 9449 proof JS mints for an upgrade: GET, the request URL as htu, ath of the token.
+  private static func dpopProof(url: URL, accessToken: String, signingKey: DpopSigningKey) -> String? {
+    guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
     let secure = components.scheme?.lowercased() == "wss"
     components.scheme = secure ? "https" : "http"
     if components.port == (secure ? 443 : 80) { components.port = nil }
@@ -413,6 +447,7 @@ final class T3EarlySocket: NSObject, URLSessionWebSocketDelegate {
     components.fragment = nil
     guard let htu = components.string else { return nil }
 
+    let jwk = signingKey.jwk
     let header: [String: Any] = [
       "typ": "dpop+jwt",
       "alg": "ES256",
@@ -428,7 +463,7 @@ final class T3EarlySocket: NSObject, URLSessionWebSocketDelegate {
     guard
       let headerData = try? JSONSerialization.data(withJSONObject: header, options: [.withoutEscapingSlashes]),
       let payloadData = try? JSONSerialization.data(withJSONObject: payload, options: [.withoutEscapingSlashes]),
-      let signature = try? key.signature(for: Data("\(base64UrlEncode(headerData)).\(base64UrlEncode(payloadData))".utf8))
+      let signature = try? signingKey.key.signature(for: Data("\(base64UrlEncode(headerData)).\(base64UrlEncode(payloadData))".utf8))
     else { return nil }
     return "\(base64UrlEncode(headerData)).\(base64UrlEncode(payloadData)).\(base64UrlEncode(signature.rawRepresentation))"
   }

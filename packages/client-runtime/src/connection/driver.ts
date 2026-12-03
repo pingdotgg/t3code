@@ -18,7 +18,7 @@ import type { ConnectionCatalogEntry, ConnectionRoute } from "./catalog.ts";
 import type { ConnectionAttemptError, PreparedConnection } from "./model.ts";
 import { ConnectionTransientError, DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS } from "./model.ts";
 import { orchestrationProtocolCompatibilityError } from "./compatibility.ts";
-import { isHostCredentialRefusal } from "./errors.ts";
+import { environmentMismatchError, isHostCredentialRefusal } from "./errors.ts";
 import * as ConnectionResolver from "./resolver.ts";
 import {
   connectionRouteId,
@@ -111,8 +111,12 @@ export class ConnectionDriver extends Context.Service<
       options?: {
         /** The route that last reached a validated session, which may be dialed early. */
         readonly lastRouteId?: string | undefined;
+        /** Defers committing the launch hint until the caller adopts this lease. */
+        readonly speculative?: boolean | undefined;
       },
     ) => Effect.Effect<EnvironmentConnectionLease, ConnectionAttemptError, Scope.Scope>;
+    /** Commits post-selection side effects (such as the native early-socket hint) for an adopted lease. */
+    readonly commitValidatedLease?: (lease: EnvironmentConnectionLease) => Effect.Effect<void>;
     readonly preflight: (
       entry: ConnectionCatalogEntry,
       route: ConnectionRoute,
@@ -465,6 +469,7 @@ export const make = Effect.gen(function* () {
   const routeOrder = yield* ConnectionRouteOrder;
   const httpClient = yield* HttpClient.HttpClient;
   const headerSocketValidated = yield* RpcSession.HeaderSocketValidated;
+  const upgradeHeaders = yield* RpcSession.WebSocketUpgradeHeaders;
   const relayTokens = yield* Effect.serviceOption(TokenStore.RemoteDpopAccessTokenStore);
 
   // A relay token missing or near expiry would make an early dial wait on the
@@ -502,18 +507,23 @@ export const make = Effect.gen(function* () {
             httpBaseUrl,
             timeoutMs,
           })
-        : fetchRemoteEnvironmentDescriptor({
-            httpBaseUrl,
-            timeoutMs: FIRST_DESCRIPTOR_CHECK_TIMEOUT_MS,
-          }).pipe(
-            Effect.catchTags({
-              RemoteEnvironmentAuthTimeoutError: () =>
-                fetchRemoteEnvironmentDescriptor({
-                  httpBaseUrl,
-                  timeoutMs: ROUTE_CHECK_TIMEOUT_MS - FIRST_DESCRIPTOR_CHECK_TIMEOUT_MS,
-                }),
-            }),
-          );
+        : upgradeHeaders
+          ? fetchRemoteEnvironmentDescriptor({
+              httpBaseUrl,
+              timeoutMs: FIRST_DESCRIPTOR_CHECK_TIMEOUT_MS,
+            }).pipe(
+              Effect.catchTags({
+                RemoteEnvironmentAuthTimeoutError: () =>
+                  fetchRemoteEnvironmentDescriptor({
+                    httpBaseUrl,
+                    timeoutMs: ROUTE_CHECK_TIMEOUT_MS - FIRST_DESCRIPTOR_CHECK_TIMEOUT_MS,
+                  }),
+              }),
+            )
+          : fetchRemoteEnvironmentDescriptor({
+              httpBaseUrl,
+              timeoutMs: ROUTE_CHECK_TIMEOUT_MS,
+            });
     return fetchDescriptor.pipe(
       Effect.option,
       // The connect this check leads to skips its own read. Every answer, even a
@@ -554,10 +564,21 @@ export const make = Effect.gen(function* () {
       }),
     );
 
+  const commitValidatedLease = (lease: EnvironmentConnectionLease) =>
+    lease.prepared.socketHeaders !== undefined
+      ? headerSocketValidated({
+          prepared: lease.prepared,
+          socketUrl: RpcSession.sessionSocketUrl(lease.prepared.socketUrl),
+        })
+      : Effect.void;
+
   const connect = Effect.fn("ConnectionDriver.connect")(function* (
     entry: ConnectionCatalogEntry,
     reportProgress: ReportProgress,
-    options?: { readonly lastRouteId?: string | undefined },
+    options?: {
+      readonly lastRouteId?: string | undefined;
+      readonly speculative?: boolean | undefined;
+    },
   ) {
     const target = entry.target;
     yield* Effect.annotateCurrentSpan({
@@ -611,9 +632,32 @@ export const make = Effect.gen(function* () {
       (route) => checkRoute(entry, route),
       Effect.fnUntraced(function* (route, report) {
         let { prepared, opened } = yield* openRoute(route, report);
-        // A proxy that drops upgrade headers refuses a credential its ticket would carry.
-        // The ticket retry also renews a credential the host refused for itself.
+        // A host that rejected an upgrade with 426 because the socket opened before the
+        // descriptor check still needs its descriptor read so Update Host flows trigger.
         if (
+          Result.isFailure(opened) &&
+          opened.failure._tag === "ConnectionTransientError" &&
+          opened.failure.httpStatus === 426
+        ) {
+          const descriptor = yield* fetchRemoteEnvironmentDescriptor({
+            httpBaseUrl: prepared.httpBaseUrl,
+            timeoutMs: ROUTE_CHECK_TIMEOUT_MS,
+          }).pipe(
+            Effect.option,
+            Effect.provideService(FetchHttpClient.RequestInit, { cache: "no-store" }),
+            Effect.provideService(HttpClient.HttpClient, httpClient),
+          );
+          if (Option.isSome(descriptor)) {
+            if (descriptor.value.environmentId !== prepared.environmentId) {
+              return yield* environmentMismatchError({
+                expected: prepared.environmentId,
+                actual: descriptor.value.environmentId,
+              });
+            }
+            const compatibilityError = orchestrationProtocolCompatibilityError(descriptor.value);
+            if (compatibilityError !== null) return yield* compatibilityError;
+          }
+        } else if (
           Result.isFailure(opened) &&
           isUpgradeRefusal(prepared, opened.failure) &&
           remote.setUpgradeHeadersRefused !== undefined
@@ -652,12 +696,9 @@ export const make = Effect.gen(function* () {
       }),
       { routeOrder, reportProgress, ...(earlyRouteId === undefined ? {} : { earlyRouteId }) },
     );
-    // Persist launch hint and start token renewal only after this route wins selection.
-    if (lease.prepared.socketHeaders !== undefined) {
-      yield* headerSocketValidated({
-        prepared: lease.prepared,
-        socketUrl: RpcSession.sessionSocketUrl(lease.prepared.socketUrl),
-      });
+    // Persist launch hint only after this route wins selection (speculative dials commit on adoption).
+    if (!options?.speculative) {
+      yield* commitValidatedLease(lease);
     }
     const authorization = lease.prepared.httpAuthorization;
     // The server closes a socket when its session expires, unless the same key renewed it.
@@ -688,7 +729,7 @@ export const make = Effect.gen(function* () {
       resolver.prepare(routeEntry(entry, route)),
     ).pipe(Effect.withSpan("ConnectionDriver.preflight"));
 
-  return ConnectionDriver.of({ connect, preflight, checkHost });
+  return ConnectionDriver.of({ connect, commitValidatedLease, preflight, checkHost });
 });
 
 export const layer = Layer.effect(ConnectionDriver, make);
