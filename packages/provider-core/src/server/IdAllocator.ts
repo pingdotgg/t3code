@@ -201,6 +201,18 @@ const encodePart = (part: string | number): string => encodeURIComponent(String(
 const joinId = (prefix: string, ...parts: ReadonlyArray<string | number>): string =>
   [prefix, ...parts.map(encodePart)].join(":");
 
+// Synthetic native ids often embed T3's own derived ids, so each nesting level re-encodes
+// the one below. Hash long ones to bound the stored id; vendor ids stay well under the limit.
+const MAX_NATIVE_ID_LENGTH = 128;
+
+const nativeIdParts = (label: string, nativeId: string): ReadonlyArray<string> =>
+  nativeId.length <= MAX_NATIVE_ID_LENGTH
+    ? [label, nativeId]
+    : [
+        `${label}-digest`,
+        NodeCrypto.createHash("sha256").update(nativeId).digest("hex").slice(0, 32),
+      ];
+
 export function deriveThreadFromProviderThread(input: {
   readonly driver: ProviderDriverKind;
   readonly providerInstanceId?: ProviderInstanceId;
@@ -311,15 +323,34 @@ export const derive: IdAllocatorV2Derive = {
   providerThread: deriveProviderThread,
   providerTurn: (input) =>
     ProviderTurnId.make(
-      joinId("provider-turn", "provider", input.driver, "native-turn", input.nativeTurnId),
+      joinId(
+        "provider-turn",
+        "provider",
+        input.driver,
+        ...nativeIdParts("native-turn", input.nativeTurnId),
+      ),
     ),
   nodeFromProviderItem: (input) =>
-    NodeId.make(joinId("node", "provider", input.driver, "native-item", input.nativeItemId)),
+    NodeId.make(
+      joinId("node", "provider", input.driver, ...nativeIdParts("native-item", input.nativeItemId)),
+    ),
   messageFromProviderItem: (input) =>
-    MessageId.make(joinId("message", "provider", input.driver, "native-item", input.nativeItemId)),
+    MessageId.make(
+      joinId(
+        "message",
+        "provider",
+        input.driver,
+        ...nativeIdParts("native-item", input.nativeItemId),
+      ),
+    ),
   turnItemFromProviderItem: (input) =>
     TurnItemId.make(
-      joinId("turn-item", "provider", input.driver, "native-item", input.nativeItemId),
+      joinId(
+        "turn-item",
+        "provider",
+        input.driver,
+        ...nativeIdParts("native-item", input.nativeItemId),
+      ),
     ),
   approvalNode: (input) => NodeId.make(joinId("node", "runtime-request", input.requestId)),
   approvalTurnItem: (input) =>
