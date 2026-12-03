@@ -23,6 +23,7 @@ import {
   type DraftId,
   composerFileMatchesReattachMarker,
   composerFileNeedsReattach,
+  terminalContextDedupKey,
   useComposerDraftStore,
 } from "../../composerDraftStore";
 import { type PendingUserInput } from "../../session-logic";
@@ -102,7 +103,9 @@ export function useComposerContextImport(input: {
   readonly composerContextRecords: ComposerDraftContextRecords;
   readonly composerImages: ReadonlyArray<ComposerImageAttachment>;
   readonly pendingThreadImportsRef: RefObject<Map<string, number>>;
-  readonly addComposerFilesToDraft: (files: ComposerFileAttachment[]) => string[];
+  readonly addComposerFilesToDraft: (files: ComposerFileAttachment[]) => {
+    readonly committedIds: ReadonlyArray<string>;
+  };
   readonly removedQueuedAttachments?: ReadonlyArray<QueuedAttachmentContextBinding> | undefined;
   readonly onRestoreQueuedAttachment?: ((attachment: ChatAttachment) => void) | undefined;
 }) {
@@ -176,14 +179,13 @@ export function useComposerContextImport(input: {
     record: Extract<ComposerContextRecord, { kind: "image" | "file" }>,
     localId: string,
     sourceEnvironmentId: EnvironmentId,
-    importTargetKey: string,
     releaseQuestionPreparation: () => void,
   ) => {
     const fail = (reason: string) => {
       toastManager.add({
         type: "error",
-        title: m(msg("Couldn't bring {name} into this message", { name: record.name })),
-        description: m(msg("{reason} Remove the chip or attach the file again.", { reason })),
+        title: m(msg`Couldn't bring ${{ name: record.name }} into this message`),
+        description: m(msg`${{ reason }} Remove the chip or attach the file again.`),
       });
     };
     const copiedFile = copiedComposerAttachmentFile(sourceEnvironmentId, record.attachmentId);
@@ -263,11 +265,7 @@ export function useComposerContextImport(input: {
             sizeBytes: file.size,
           }),
       );
-    if (
-      !replacesFileMarker &&
-      (pendingThreadImportsRef.current.get(importTargetKey) ?? 0) > 0 &&
-      countReservedAttachments() >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS
-    ) {
+    if (!replacesFileMarker && countReservedAttachments() >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
       fail(m(msg("The attachment limit has been reached.")));
       return;
     }
@@ -288,7 +286,7 @@ export function useComposerContextImport(input: {
         .getState()
         .appendPersistedAttachments(attachmentDraftTarget, [image], serialized);
     } else {
-      const accepted = addComposerFilesToDraft([
+      const { committedIds } = addComposerFilesToDraft([
         {
           type: "file",
           id: localId,
@@ -298,7 +296,7 @@ export function useComposerContextImport(input: {
           file,
         },
       ]);
-      if (!accepted.includes(localId))
+      if (!committedIds.includes(localId))
         fail(m(msg("The draft rejected this attachment (duplicate or attachment limit reached).")));
     }
   };
@@ -325,7 +323,6 @@ export function useComposerContextImport(input: {
       record,
       localId,
       sourceEnvironmentId,
-      importTargetKey,
       releaseQuestionPreparation,
     ).finally(() => {
       releaseQuestionPreparation();
@@ -411,7 +408,12 @@ export function useComposerContextImport(input: {
           addComposerDraftTerminalContexts(composerDraftTarget, [draft], {
             appendReference: false,
           });
-          rewritten.set(record.contextId, terminalContextReference(draft).contextId);
+          // The store drops an excerpt the draft already holds; point the chip at the held one.
+          const dedupKey = terminalContextDedupKey(draft);
+          const kept = getComposerDraft(composerDraftTarget)?.terminalContexts.find(
+            (entry) => terminalContextDedupKey(entry) === dedupKey,
+          );
+          rewritten.set(record.contextId, terminalContextReference(kept ?? draft).contextId);
           break;
         }
         case "review-comment": {

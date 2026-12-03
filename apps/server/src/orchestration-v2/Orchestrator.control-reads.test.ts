@@ -419,6 +419,98 @@ it.effect(
     }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("a change to a thread's tool overrides waits for its work and replaces its session", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const threadId = ThreadId.make("thread:tool-overrides");
+    const sessionId = ProviderSessionId.make("session:tool-overrides");
+    const now = yield* DateTime.now;
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-tool-overrides"),
+      threadId,
+      projectId: ProjectId.make("project:tool-overrides"),
+      title: "Tools",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* projections.apply({
+      id: EventId.make("session:tool-overrides"),
+      type: "provider-session.attached",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: sessionId,
+        driver: adapter.driver,
+        providerInstanceId: instanceId,
+        status: "ready",
+        cwd: "/repo",
+        model: modelSelection.model,
+        capabilities: CodexProviderCapabilitiesV2,
+        createdAt: now,
+        updatedAt: now,
+        lastError: null,
+      },
+    });
+    const request = (status: "pending" | "resolved") =>
+      projections.apply({
+        id: EventId.make(`request:tool-overrides:${status}`),
+        type: "runtime-request.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: RuntimeRequestId.make("tool-overrides"),
+          nodeId: NodeId.make("node:tool-overrides"),
+          providerTurnId: null,
+          nativeRequestRef: null,
+          kind: "command",
+          status,
+          responseCapability: {
+            type: "live",
+            providerSessionId: sessionId,
+            supportsFeedback: false,
+          },
+          createdAt: now,
+          resolvedAt: status === "resolved" ? now : null,
+        },
+      });
+    const setOverrides = (commandId: CommandId) =>
+      orchestrator.dispatch({
+        type: "thread.tool-overrides.set",
+        commandId,
+        threadId,
+        toolOverrides: { mcpServers: { github: true } },
+      });
+
+    yield* request("pending");
+    const busy = CommandId.make("tool-overrides:busy");
+    assert.isTrue(Result.isFailure(yield* setOverrides(busy).pipe(Effect.result)));
+    assert.deepEqual(yield* outbox.listByCommandId(busy), []);
+
+    yield* request("resolved");
+    const changed = CommandId.make("tool-overrides:changed");
+    yield* setOverrides(changed);
+    assert.deepEqual((yield* projections.getThreadProjection(threadId)).thread.toolOverrides, {
+      mcpServers: { github: true },
+    });
+    assert.deepEqual(
+      (yield* outbox.listByCommandId(changed)).map((effect) => effect.request),
+      [{ type: "provider-session.detach", providerSessionId: sessionId, detail: "Tools changed." }],
+    );
+    // The same switches again leave the session alone.
+    const unchanged = CommandId.make("tool-overrides:unchanged");
+    yield* setOverrides(unchanged);
+    assert.deepEqual(yield* outbox.listByCommandId(unchanged), []);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("marks a never-visited thread's first completion unread", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -636,11 +728,13 @@ it.effect(
       (message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json)
       VALUES ('obsolete', ${threadId}, NULL, NULL, 'assistant', 0, ${DateTime.formatIso(now)}, ${DateTime.formatIso(now)}, '{"obsolete":true}')`;
       assert.equal((yield* Effect.exit(projections.getThreadProjection(threadId)))._tag, "Failure");
+      yield* sql`UPDATE orchestration_v2_projection_messages SET role = 'user' WHERE message_id = 'obsolete'`;
       yield* orchestrator.dispatch({
         type: "queue.resume",
         commandId: CommandId.make("resume-empty-queue"),
         threadId,
       });
+      yield* sql`UPDATE orchestration_v2_projection_messages SET role = 'assistant' WHERE message_id = 'obsolete'`;
       yield* orchestrator.dispatch({
         type: "thread.metadata.update",
         commandId: CommandId.make("rename-control"),
@@ -933,9 +1027,9 @@ it.effect("keeps the store's read failure as the cause when a command projection
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const sql = yield* SqlClient.SqlClient;
     const now = DateTime.formatIso(yield* DateTime.now);
-    const unreadableMessage = ThreadId.make("thread:control-unreadable-message");
+    const unreadableQueue = ThreadId.make("thread:control-unreadable-queue");
     const unreadableRequest = ThreadId.make("thread:control-unreadable-request");
-    for (const threadId of [unreadableMessage, unreadableRequest]) {
+    for (const threadId of [unreadableQueue, unreadableRequest]) {
       yield* orchestrator.dispatch({
         type: "thread.create",
         commandId: CommandId.make(`create:${threadId}`),
@@ -951,9 +1045,9 @@ it.effect("keeps the store's read failure as the cause when a command projection
         creationSource: "web",
       });
     }
-    yield* sql`INSERT INTO orchestration_v2_projection_messages
-      (message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json)
-      VALUES ('obsolete-user', ${unreadableMessage}, NULL, NULL, 'user', 0, ${now}, ${now}, '{"obsolete":true}')`;
+    yield* sql`INSERT INTO orchestration_v2_projection_runs
+      (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+      VALUES ('unreadable-run', ${unreadableQueue}, 1, 'codex', 'queued', ${now}, '{}')`;
     yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests
       (runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json)
       VALUES ('request:unreadable', ${unreadableRequest}, 'node:unreadable', 'user-input', 'pending', ${now}, '{}')`;
@@ -961,7 +1055,7 @@ it.effect("keeps the store's read failure as the cause when a command projection
       {
         type: "queue.resume",
         commandId: CommandId.make("resume-unreadable"),
-        threadId: unreadableMessage,
+        threadId: unreadableQueue,
       },
       {
         type: "thread.user-input.dismiss",
@@ -3002,7 +3096,8 @@ it.effect("queued-message commands read a long thread's history without walking 
             (detail.includes("TEMP B-TREE FOR GROUP BY") && query.includes("json_each")) ||
             (/^SEARCH .*(node|turn_item).* \(thread_id=\?\)$/.test(detail) &&
               !detail.includes("USING COVERING INDEX") &&
-              // That full ordering pass, through an index that holds only message items.
+              // Partial index holding only failed errors, or the full message-ordering pass.
+              !detail.includes("failed_error_idx") &&
               !(detail.includes("message_ordinal_idx") && !query.includes("json_each"))) ||
             // Every active run in the environment, not only this thread's.
             /^SEARCH .*runs.* \(status=\?\)$/.test(detail) ||
