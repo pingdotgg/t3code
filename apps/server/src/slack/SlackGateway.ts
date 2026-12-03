@@ -185,9 +185,18 @@ export const SlackToolResponses = {
           name: Schema.optional(Schema.String),
           real_name: Schema.optional(Schema.String),
           is_bot: Schema.optional(Schema.Boolean),
-          profile: Schema.optional(Schema.Struct({ display_name: Schema.optional(Schema.String) })),
+          deleted: Schema.optional(Schema.Boolean),
+          profile: Schema.optional(
+            Schema.Struct({
+              display_name: Schema.optional(Schema.String),
+              email: Schema.optional(Schema.String),
+            }),
+          ),
         }),
       ),
+    ),
+    response_metadata: Schema.optional(
+      Schema.Struct({ next_cursor: Schema.optional(Schema.String) }),
     ),
   }),
   slack_stream_ticket: Schema.Struct({
