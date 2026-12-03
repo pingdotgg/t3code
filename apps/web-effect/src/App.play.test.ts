@@ -8,16 +8,17 @@ import {
   ProjectId,
   ProviderInstanceId,
 } from "@t3tools/contracts";
-import { Router } from "effect/ui";
+import { Component, Router } from "effect/ui";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
 import { Locator, TestHost } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
-import { AppNoDeps } from "./components/App.ts";
+import { AppNoDeps, appHostLayer } from "./components/App.ts";
 import { AppMessage } from "./components/app/appSchema.ts";
 import { notificationKindOf } from "./components/app/ThreadNotifications.ts";
 import { loadLocale } from "./i18n/messages.ts";
@@ -73,6 +74,32 @@ it.effect("renders projects, threads, routes to thread URL, and sends a prompt",
       .expect(Locator.text("Echo from Effect UI memory server: Build the sidebar"))
       .toExist();
   }).pipe(Effect.provide(makeTestLayer())),
+);
+
+// main.ts mounts App over a domain Layer that is still building on App's first render, and App
+// reads shared Atoms then. Without the host's registry the app failed and the page stayed blank.
+it.effect("starts while its domain Layer is still building", () =>
+  Effect.gen(function* () {
+    const domainBuilt = yield* Deferred.make<void>();
+    const domain = Layer.effectDiscard(Deferred.await(domainBuilt)).pipe(
+      Layer.provideMerge(
+        LayersFixtures.layerMemory.pipe(Layer.provideMerge(T3ServerFixtures.makeMemory())),
+      ),
+    );
+    const play = yield* HtmlPlay.make(
+      AppNoDeps.pipe(Component.provide(domain)),
+      Router.props(AppRoute),
+    );
+
+    yield* Deferred.succeed(domainBuilt, undefined);
+    yield* play.expect(Locator.text("Try Effect UI")).toExist();
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(Router.memory({ routes: AppRoute, url: "/" }), appHostLayer).pipe(
+        Layer.provideMerge(TestHost.layer()),
+      ),
+    ),
+  ),
 );
 
 it.effect("shows pairing screen when unauthenticated and connects after pairing", () =>

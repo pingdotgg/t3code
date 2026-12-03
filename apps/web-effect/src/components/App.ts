@@ -2,6 +2,7 @@ import { Command, Component, Head, Router, Subscription } from "effect/ui";
 import { Html, HtmlHead, HtmlSubscription } from "effect/ui/html";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { AtomRegistry } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
@@ -1225,3 +1226,9 @@ export const AppNoDeps = Html.component({
 
 /** The app with its domain: one live instance of every service, built while the app is mounted. */
 export const App = AppNoDeps.pipe(Component.provide(Layers.layer));
+
+/**
+ * What the host provides above the mount. App reads shared Atoms on its first render, before its
+ * own Layers are ready, so the registry the services share can't live in the domain Layer.
+ */
+export const appHostLayer = AtomRegistry.layer;

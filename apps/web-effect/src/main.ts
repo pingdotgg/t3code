@@ -8,7 +8,7 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import { App } from "./components/App.ts";
+import { App, appHostLayer } from "./components/App.ts";
 import { crashErrorOf, renderCrashPage } from "./components/app/CrashPage.ts";
 import { systemUiLanguages } from "./components/app/desktopShell.ts";
 import { loadLocale, resolveUiLocale } from "./i18n/messages.ts";
@@ -32,6 +32,7 @@ if (!root) {
 
 const Main = BrowserHost.mount(App, Router.props(AppRoute), root).pipe(
   Layer.provide(BrowserRouter.layer({ routes: AppRoute })),
+  Layer.provide(appHostLayer),
   Layer.provide(import.meta.env.DEV ? DevTools.layer({ position: "BottomRight" }) : Layer.empty),
 );
 
