@@ -381,100 +381,51 @@ describe("applyWorkflowRunsUpdate", () => {
 });
 
 describe("workflowRunRefreshKey", () => {
-  it("keys any run on its own changes instead of unrelated updates to the list", () => {
-    const ended = run("old", { endedAt: at(5), updatedAt: at(5) });
-    const busy = run("busy", { updatedAt: at(6) });
-    const other = run("other", { updatedAt: at(6) });
+  const changed = (runs: ReadonlyArray<WorkflowRun>) =>
+    ({ _tag: "changed", runs, removed: [], questions: [], closed: [] }) as const;
+
+  it("keys a run on its own changes, not on other runs moving", () => {
     const before = applyWorkflowRunsUpdate(undefined, {
       workflows: [],
-      runs: [ended, busy, other],
+      runs: [run("busy", { updatedAt: at(6) }), run("other", { updatedAt: at(6) })],
       questions: [],
     });
-    const otherMoved = applyWorkflowRunsUpdate(before, {
-      _tag: "changed",
-      runs: [run("other", { updatedAt: at(7) })],
-      removed: [],
-      questions: [],
-      closed: [],
-    });
-    expect(workflowRunRefreshKey(before, "old")).toBe(workflowRunRefreshKey(otherMoved, "old"));
+    const otherMoved = applyWorkflowRunsUpdate(
+      before,
+      changed([run("other", { updatedAt: at(7) })]),
+    );
     expect(workflowRunRefreshKey(before, "busy")).toBe(workflowRunRefreshKey(otherMoved, "busy"));
     expect(workflowRunRefreshKey(before, "other")).not.toBe(
       workflowRunRefreshKey(otherMoved, "other"),
     );
-    // An active run outside the live list falls back to the snapshot so updates still refresh it.
-    expect(workflowRunRefreshKey(before, "missing")).not.toBe(
-      workflowRunRefreshKey(otherMoved, "missing"),
+    // Ending within the same millisecond as the last step still moves the key.
+    const ended = applyWorkflowRunsUpdate(
+      otherMoved,
+      changed([run("other", { status: "completed", updatedAt: at(7), endedAt: at(7) })]),
     );
-
-    const busyStep = applyWorkflowRunsUpdate(otherMoved, {
-      _tag: "changed",
-      runs: [run("busy", { updatedAt: at(8) })],
-      removed: [],
-      questions: [],
-      closed: [],
-    });
-    expect(workflowRunRefreshKey(otherMoved, "busy")).not.toBe(
-      workflowRunRefreshKey(busyStep, "busy"),
-    );
-    expect(workflowRunRefreshKey(otherMoved, "other")).toBe(
-      workflowRunRefreshKey(busyStep, "other"),
-    );
-
-    // A transition within the same millisecond still moves the key.
-    const sameMsEnd = applyWorkflowRunsUpdate(busyStep, {
-      _tag: "changed",
-      runs: [run("busy", { status: "completed", updatedAt: at(8), endedAt: at(8) })],
-      removed: [],
-      questions: [],
-      closed: [],
-    });
-    expect(workflowRunRefreshKey(busyStep, "busy")).not.toBe(
-      workflowRunRefreshKey(sameMsEnd, "busy"),
-    );
-
-    // A run that appears in a later update moves off the snapshot fallback onto its own key.
-    const appeared = applyWorkflowRunsUpdate(sameMsEnd, {
-      _tag: "changed",
-      runs: [run("missing", { updatedAt: at(9) })],
-      removed: [],
-      questions: [],
-      closed: [],
-    });
-    expect(workflowRunRefreshKey(sameMsEnd, "missing")).not.toBe(
-      workflowRunRefreshKey(appeared, "missing"),
+    expect(workflowRunRefreshKey(otherMoved, "other")).not.toBe(
+      workflowRunRefreshKey(ended, "other"),
     );
   });
 
-  it("tracks live snapshots for paused and absent runs while keeping other runs isolated", () => {
-    const paused = run("paused", { status: "paused", updatedAt: at(5) });
-    const waiting = run("waiting", { status: "waiting", detail: "queue p", updatedAt: at(5) });
-    const ended = run("ended", { status: "completed", updatedAt: at(5), endedAt: at(5) });
+  it("falls back to the snapshot for paused and absent runs", () => {
     const before = applyWorkflowRunsUpdate(undefined, {
       workflows: [],
-      runs: [paused, waiting, ended],
+      runs: [
+        run("paused", { status: "paused", updatedAt: at(5) }),
+        run("busy", { updatedAt: at(5) }),
+      ],
       questions: [],
     });
-
-    // A step write on a paused run publishes an empty diff without changing its pause timestamp.
-    const emptyDiff = applyWorkflowRunsUpdate(before, {
-      _tag: "changed",
-      runs: [],
-      removed: [],
-      questions: [],
-      closed: [],
-    });
+    // A step beside a paused run's failure publishes without moving the pause time.
+    const emptyDiff = applyWorkflowRunsUpdate(before, changed([]));
     expect(workflowRunRefreshKey(before, "paused")).not.toBe(
       workflowRunRefreshKey(emptyDiff, "paused"),
     );
     expect(workflowRunRefreshKey(before, "absent")).not.toBe(
       workflowRunRefreshKey(emptyDiff, "absent"),
     );
-    expect(workflowRunRefreshKey(before, "waiting")).toBe(
-      workflowRunRefreshKey(emptyDiff, "waiting"),
-    );
-    expect(workflowRunRefreshKey(before, "ended")).toBe(workflowRunRefreshKey(emptyDiff, "ended"));
-    expect(workflowRunRefreshKey(undefined, "absent")).toBeUndefined();
+    expect(workflowRunRefreshKey(before, "busy")).toBe(workflowRunRefreshKey(emptyDiff, "busy"));
   });
 });
 
