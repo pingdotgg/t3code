@@ -443,6 +443,35 @@ describe("ThreadView", () => {
     }),
   );
 
+  it.effect("a message search match opens find on its text, from its message", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(ThreadView, props);
+      s.loaded("worktreeSetup", null)
+        .keepPending("settings")
+        .loaded(
+          "thread",
+          snapshot([
+            ["m-1", "needle one"],
+            ["m-2", "needle two"],
+          ]),
+        )
+        .loaded("config", ServerConfigFixtures.serverConfig({ threadFind: true }))
+        .loaded("childInputs", [])
+        .send(
+          ThreadViewMessage.ReceivedRequest({
+            seq: 1,
+            ask: ThreadAsk.FindText({ query: "needle", entryId: "m-2" }),
+          }),
+        )
+        .emitted(ThreadViewEvents.HandledRequest({ seq: 1 }))
+        .resolve(HtmlCommand.Focus, { found: true })
+        .resolve(HtmlCommand.Select, { found: true });
+      assert.isTrue(s.model.findOpen);
+      assert.strictEqual(s.model.findQuery, "needle");
+      assert.strictEqual(s.model.findIndex, 1);
+    }),
+  );
+
   it.effect("deletes without asking while the confirm-delete setting is off", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(ThreadView, props);

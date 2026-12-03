@@ -38,6 +38,8 @@ export type ServerFindMatch = typeof ServerFindMatch.Type;
 export const ThreadAsk = UiSchema.TaggedEnum({
   /** Open the find bar. */
   Find: {},
+  /** Open the find bar on `query`, its first match at or after message `entryId`. */
+  FindText: { query: Schema.String, entryId: Schema.optional(Schema.String) },
   /** Something for the right panel, which opens for it. */
   Panel: { ask: PanelAsk },
   /** A linked prompt's text for the composer, its first `hiddenCharacters` kept out of sight. */

@@ -1532,6 +1532,21 @@ const ThreadViewBase = Html.component({
               $.props.threadId,
               messagesFor($.reads.i18n.locale),
             ),
+          // apps/web's openThreadFindOnQuery, for a message search match.
+          FindText: ({ query, entryId }) =>
+            threadFindEnabled($.queries.config)
+              ? announceFind(
+                  searchFind(
+                    openFind($, true),
+                    snapshotOf($.queries.thread),
+                    $.props.threadId,
+                    query,
+                    entryId,
+                  ),
+                  snapshotOf($.queries.thread),
+                  messagesFor($.reads.i18n.locale),
+                )
+              : $,
           Panel: ({ ask: panel }) => askPanel($, panel, $.props.diffPanelOpen),
           PlacePrompt: ({ text, hiddenCharacters }) =>
             askComposer(
@@ -3594,10 +3609,14 @@ function searchFind<R, L>(
   snapshot: ThreadSnapshot | null,
   threadId: ThreadId,
   value: string,
+  /** A message to start at instead of the first turn on screen. */
+  startEntryId?: string,
 ) {
   const rows = snapshot?.rows ?? [];
   const result = findInRows(rows, value);
-  const firstVisible = rows.findIndex((row) => row.id === $.model.firstVisibleRowId);
+  const startRow =
+    startEntryId === undefined ? $.model.firstVisibleRowId : rowOfEntry(rows, startEntryId);
+  const firstVisible = rows.findIndex((row) => row.id === startRow);
   const rowIndex = new Map(rows.map((row, index) => [row.id, index]));
   let index = 0;
   for (const hit of result.hits) {
@@ -3614,6 +3633,18 @@ function searchFind<R, L>(
   if (query.length === 0 || !hasUnloadedHistory(snapshot)) return step;
   // Only history the client has not loaded needs the server: it counts from the local
   // selection, or, with none loaded, picks the newest match.
+  // A start message not loaded yet is found by the server, from that message.
+  if (startEntryId !== undefined && startRow === null) {
+    return step.run(
+      SearchThreadFind.make({
+        threadId,
+        query,
+        start: { entryId: startEntryId, occurrence: 0 },
+        offset: 0,
+        debounce: false,
+      }),
+    );
+  }
   const local = findMatchAt(result, index >= result.total ? 0 : index);
   const row = local === null ? undefined : rows.find((r) => r.id === local.rowId);
   return step.run(
