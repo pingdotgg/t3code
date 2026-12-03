@@ -40,6 +40,31 @@ function links(markdown: string) {
   return found;
 }
 
+function renderFootnoteSegment(segment: ReturnType<typeof splitPullRequestBody>[number]) {
+  if (segment.kind !== "markdown") return { anchors: [] as Array<[unknown, unknown]>, text: "" };
+  const tree = wordsHast(segment.text, {
+    math: false,
+    breaks: false,
+    escapeHtml: false,
+    insights: false,
+    extensions: segment.footnotes
+      ? pullRequestFootnoteExtensions(undefined, segment.footnotes)
+      : {},
+  });
+  const anchors: Array<[unknown, unknown]> = [];
+  let text = "";
+  const visit = (node: Root | Element) => {
+    for (const child of node.children) {
+      if (child.type === "text") text += child.value;
+      if (child.type !== "element") continue;
+      if (child.tagName === "a") anchors.push([child.properties.id, child.properties.href]);
+      visit(child);
+    }
+  };
+  visit(tree);
+  return { anchors, text };
+}
+
 describe("splitPullRequestBody", () => {
   it.each([
     ["caret-prefixed", "^release notes"],
@@ -163,6 +188,66 @@ describe("splitPullRequestBody", () => {
     };
     expect(render(segments[0]!).refs).toEqual(["#user-content-fn-1"]);
     expect(render(segments[3]!).text).toContain("note");
+  });
+
+  it("ignores fenced footnote text after a leading BOM when numbering across lifted video", () => {
+    const body = [
+      "\uFEFF```\n[^b] fake\n```",
+      "https://github.com/user-attachments/assets/a.mp4",
+      "First[^a] then[^b].",
+      "[^a]: note a\n[^b]: note b",
+    ].join("\n\n");
+    const segments = splitPullRequestBody(body);
+    expect(renderFootnoteSegment(segments[2]!).anchors).toEqual([
+      ["user-content-user-content-fnref-1", "#user-content-fn-1"],
+      ["user-content-user-content-fnref-2", "#user-content-fn-2"],
+    ]);
+    expect(segments.map((segment) => [segment.kind, segment.footnotes])).toEqual([
+      ["markdown", undefined],
+      ["attachment", undefined],
+      ["markdown", "omit"],
+      ["markdown", "only"],
+    ]);
+    expect(renderFootnoteSegment(segments[0]!).anchors).toEqual([]);
+    const notes = renderFootnoteSegment(segments[3]!);
+    expect(notes.anchors.map(([, href]) => href)).toEqual([
+      "#user-content-fnref-1",
+      "#user-content-fnref-2",
+    ]);
+    expect(notes.text.indexOf("note a")).toBeLessThan(notes.text.indexOf("note b"));
+  });
+
+  it("keeps mid-document U+FEFF literal when numbering footnotes across lifted videos", () => {
+    const body = [
+      "https://github.com/user-attachments/assets/a.mp4",
+      "\uFEFF    First[^b].",
+      "Second[^a].",
+      "https://github.com/user-attachments/assets/b.mp4",
+      "Again[^b].",
+      "[^a]: note a\n[^b]: note b",
+    ].join("\n\n");
+    const segments = splitPullRequestBody(body);
+    expect(segments.map((segment) => [segment.kind, segment.footnotes])).toEqual([
+      ["attachment", undefined],
+      ["markdown", "omit"],
+      ["attachment", undefined],
+      ["markdown", "omit-seeded"],
+      ["markdown", "only"],
+    ]);
+    expect(renderFootnoteSegment(segments[1]!).anchors).toEqual([
+      ["user-content-user-content-fnref-1", "#user-content-fn-1"],
+      ["user-content-user-content-fnref-2", "#user-content-fn-2"],
+    ]);
+    expect(renderFootnoteSegment(segments[3]!).anchors).toEqual([
+      ["user-content-user-content-fnref-1-2", "#user-content-fn-1"],
+    ]);
+    const notes = renderFootnoteSegment(segments[4]!);
+    expect(notes.anchors.map(([, href]) => href)).toEqual([
+      "#user-content-fnref-1",
+      "#user-content-fnref-1-2",
+      "#user-content-fnref-2",
+    ]);
+    expect(notes.text.indexOf("note b")).toBeLessThan(notes.text.indexOf("note a"));
   });
 
   it("renders a body whose footnote seeds pass the budget as one document", () => {
