@@ -455,23 +455,67 @@ it("bounds the decodes spent on gzip header byte runs without limiting real memb
   }
 });
 
-it("lists v7 TAR folders, marked only by a trailing slash, as folders", async () => {
+it.each([
+  {
+    // bsdtar --format=v7 writes folders as plain members whose names end in a slash.
+    name: "v7 folders are marked only by a trailing slash",
+    members: [
+      { path: "d/", contents: "" },
+      { path: "d/sub/", contents: "" },
+      { path: "d/sub/f.txt", contents: "hi\n" },
+    ],
+    listed: [
+      { path: "d/", directory: true },
+      { path: "d/sub/", directory: true },
+      { path: "d/sub/f.txt", directory: false },
+    ],
+  },
+  {
+    name: "a file replaces an earlier empty folder",
+    members: [
+      { path: "report/", contents: "", type: "5" },
+      { path: "report", contents: "Latest\n" },
+    ],
+    listed: [{ path: "report", directory: false }],
+  },
+  {
+    name: "a file replaces an earlier folder written as ./",
+    members: [
+      { path: "./report/", contents: "", type: "5" },
+      { path: "report", contents: "Latest\n" },
+    ],
+    listed: [{ path: "report", directory: false }],
+  },
+  {
+    name: "a folder replaces an earlier file",
+    members: [
+      { path: "report", contents: "Old\n" },
+      { path: "./report/", contents: "", type: "5" },
+    ],
+    listed: [{ path: "./report/", directory: true }],
+  },
+  {
+    name: "a folder stays when no member replaces it",
+    members: [
+      { path: "report/", contents: "", type: "5" },
+      { path: "report.txt", contents: "Latest\n" },
+    ],
+    listed: [
+      { path: "report/", directory: true },
+      { path: "report.txt", directory: false },
+    ],
+  },
+])("lists TAR folders and files when $name", async ({ members, listed }) => {
   const encode = (value: string) => new TextEncoder().encode(value);
-  // bsdtar --format=v7 writes folders as plain members whose names end in a slash.
-  const entries = [
-    { path: "d/", contents: "" },
-    { path: "d/sub/", contents: "" },
-    { path: "d/sub/f.txt", contents: "hi\n" },
-  ];
-  const bytes = new Uint8Array(5 * 512 + 1024);
+  const bytes = new Uint8Array(members.length * 1024 + 1024);
   let offset = 0;
-  for (const entry of entries) {
-    const contents = encode(entry.contents);
-    bytes.set(encode(entry.path), offset);
+  for (const member of members) {
+    const contents = encode(member.contents);
+    bytes.set(encode(member.path), offset);
     bytes.set(encode(contents.length.toString(8).padStart(11, "0") + "\0"), offset + 124);
     bytes.set(encode("00000000000\0"), offset + 136);
     bytes.fill(32, offset + 148, offset + 156);
-    bytes.set(encode("0"), offset + 156);
+    bytes.set(encode(member.type ?? "0"), offset + 156);
     const sum = bytes.subarray(offset, offset + 512).reduce((acc, byte) => acc + byte, 0);
     bytes.set(encode(sum.toString(8).padStart(6, "0") + "\0 "), offset + 148);
     bytes.set(contents, offset + 512);
@@ -483,15 +527,11 @@ it("lists v7 TAR folders, marked only by a trailing slash, as folders", async ()
     const result = await request({
       type: "open",
       kind: "archive",
-      name: "v7.tar",
+      name: "backup.tar",
       bytes: bytes.buffer,
     });
     if (result.type !== "archive") throw new Error(`Expected archive, got ${result.type}`);
-    expect(result.entries.map(({ path, directory }) => ({ path, directory }))).toEqual([
-      { path: "d/", directory: true },
-      { path: "d/sub/", directory: true },
-      { path: "d/sub/f.txt", directory: false },
-    ]);
+    expect(result.entries.map(({ path, directory }) => ({ path, directory }))).toEqual(listed);
   } finally {
     vi.unstubAllGlobals();
   }
@@ -550,66 +590,6 @@ it("shows no date for a ZIP member whose stored date was never set", async () =>
       type: "archive",
       entries: [{ path: "a.txt", size: 2, directory: false, modified: null }],
     });
-  } finally {
-    vi.unstubAllGlobals();
-  }
-});
-
-it.each([
-  {
-    name: "a file replaces an earlier empty folder",
-    members: [
-      { type: "5", path: "report/", contents: "" },
-      { type: "0", path: "report", contents: "Latest\n" },
-    ],
-    listed: [{ path: "report", directory: false }],
-  },
-  {
-    name: "a folder replaces an earlier file",
-    members: [
-      { type: "0", path: "report", contents: "Old\n" },
-      { type: "5", path: "report/", contents: "" },
-    ],
-    listed: [{ path: "report/", directory: true }],
-  },
-  {
-    name: "a folder stays when no member replaces it",
-    members: [
-      { type: "5", path: "report/", contents: "" },
-      { type: "0", path: "report.txt", contents: "Latest\n" },
-    ],
-    listed: [
-      { path: "report/", directory: true },
-      { path: "report.txt", directory: false },
-    ],
-  },
-])("lists one TAR entry per name when $name", async ({ members, listed }) => {
-  const encode = (value: string) => new TextEncoder().encode(value);
-  const bytes = new Uint8Array(members.length * 1024 + 1024);
-  let offset = 0;
-  for (const member of members) {
-    const contents = encode(member.contents);
-    bytes.set(encode(member.path), offset);
-    bytes.set(encode(contents.length.toString(8).padStart(11, "0") + "\0"), offset + 124);
-    bytes.set(encode("00000000000\0"), offset + 136);
-    bytes.fill(32, offset + 148, offset + 156);
-    bytes.set(encode(member.type), offset + 156);
-    const sum = bytes.subarray(offset, offset + 512).reduce((acc, byte) => acc + byte, 0);
-    bytes.set(encode(sum.toString(8).padStart(6, "0") + "\0 "), offset + 148);
-    bytes.set(contents, offset + 512);
-    offset += 512 + Math.ceil(contents.length / 512) * 512;
-  }
-
-  try {
-    const request = await startWorker();
-    const result = await request({
-      type: "open",
-      kind: "archive",
-      name: "backup.tar",
-      bytes: bytes.buffer,
-    });
-    if (result.type !== "archive") throw new Error(`Expected archive, got ${result.type}`);
-    expect(result.entries.map(({ path, directory }) => ({ path, directory }))).toEqual(listed);
   } finally {
     vi.unstubAllGlobals();
   }
