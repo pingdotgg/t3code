@@ -59,7 +59,18 @@ export const pullRequestListPreferencesStore = storedJson(
   PullRequestListPreferences,
 );
 
-const bounded = (value: string) => [...value].slice(0, TEXT_MAX).join("");
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/** Cut between grapheme clusters so a flag or joined emoji is never left half drawn. */
+function boundPullRequestFilterText(value: string): string {
+  if (value.length <= TEXT_MAX) return value;
+  let end = 0;
+  for (const { index, segment } of graphemes.segment(value)) {
+    if (index + segment.length > TEXT_MAX) break;
+    end = index + segment.length;
+  }
+  return value.slice(0, end);
+}
 
 /** The search's list filters, as apps/web stores them: defaults and the open row left out. */
 export function preferencesOfSearch(search: PullRequestsSearch): PullRequestListPreferences {
@@ -68,13 +79,15 @@ export function preferencesOfSearch(search: PullRequestsSearch): PullRequestList
     state: search.state,
     ...(search.environmentId ? { environmentId: search.environmentId } : {}),
     ...(search.projectId ? { projectId: search.projectId } : {}),
-    ...(search.host ? { host: bounded(search.host) } : {}),
-    ...(search.q ? { q: bounded(search.q) } : {}),
+    ...(search.host ? { host: boundPullRequestFilterText(search.host) } : {}),
+    ...(search.q ? { q: boundPullRequestFilterText(search.q) } : {}),
     ...(search.draft === "all" ? {} : { draft: search.draft }),
     ...(search.review === "all" ? {} : { review: search.review }),
     ...(search.checks === "all" ? {} : { checks: search.checks }),
-    ...(search.author ? { author: bounded(search.author) } : {}),
-    ...(search.labels?.length ? { labels: search.labels.slice(0, LABELS_MAX).map(bounded) } : {}),
+    ...(search.author ? { author: boundPullRequestFilterText(search.author) } : {}),
+    ...(search.labels?.length
+      ? { labels: search.labels.slice(0, LABELS_MAX).map(boundPullRequestFilterText) }
+      : {}),
     ...(search.sort === "ready" ? {} : { sort: search.sort }),
   };
 }
