@@ -40,6 +40,29 @@ function links(markdown: string) {
   return found;
 }
 
+function renderFootnoteSegment(segment: ReturnType<typeof splitPullRequestBody>[number]) {
+  if (segment.kind !== "markdown") return [];
+  const tree = wordsHast(segment.text, {
+    math: false,
+    breaks: false,
+    escapeHtml: false,
+    insights: false,
+    extensions: segment.footnotes
+      ? pullRequestFootnoteExtensions(undefined, segment.footnotes)
+      : {},
+  });
+  const anchors: Array<[unknown, unknown]> = [];
+  const visit = (node: Root | Element) => {
+    for (const child of node.children) {
+      if (child.type !== "element") continue;
+      if (child.tagName === "a") anchors.push([child.properties.id, child.properties.href]);
+      visit(child);
+    }
+  };
+  visit(tree);
+  return anchors;
+}
+
 describe("splitPullRequestBody", () => {
   it.each([
     ["caret-prefixed", "^release notes"],
@@ -163,6 +186,20 @@ describe("splitPullRequestBody", () => {
     };
     expect(render(segments[0]!).refs).toEqual(["#user-content-fn-1"]);
     expect(render(segments[3]!).text).toContain("note");
+  });
+
+  it("ignores fenced footnote text after a leading BOM when numbering across lifted video", () => {
+    const body = [
+      "\uFEFF```\n[^b] fake\n```",
+      "https://github.com/user-attachments/assets/a.mp4",
+      "First[^a] then[^b].",
+      "[^a]: note a\n[^b]: note b",
+    ].join("\n\n");
+    const segments = splitPullRequestBody(body);
+    expect(renderFootnoteSegment(segments[2]!)).toEqual([
+      ["user-content-user-content-fnref-1", "#user-content-fn-1"],
+      ["user-content-user-content-fnref-2", "#user-content-fn-2"],
+    ]);
   });
 
   it("renders a body whose footnote seeds pass the budget as one document", () => {
