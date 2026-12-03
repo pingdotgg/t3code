@@ -24,11 +24,16 @@ describe("parseIgnoreFile", () => {
 
   it("supports globstars, classes, escapes, and folder-only patterns", () => {
     expect(decide("**/gen/*.ts", "gen/a.ts")).toBe("ignored");
+    expect(decide("***/gen/*.ts", "x/y/gen/a.ts")).toBe("ignored");
     expect(decide("a/**/b", "a/x/y/b")).toBe("ignored");
+    expect(decide("a/***/b", "a/x/y/b")).toBe("ignored");
+    expect(decide("a/***/b", "a/b")).toBe("ignored");
     expect(decide("a/**/b", "a/b")).toBe("ignored");
     expect(decide("foo/**/bar", "foo/xbar")).toBeUndefined();
     expect(decide("foo/**/bar", "foo/x/ybar")).toBeUndefined();
+    expect(decide("a/***b/c", "a/x/yb/c")).toBeUndefined();
     expect(decide("out/**", "out/x/y")).toBe("ignored");
+    expect(decide("out/***", "out/x/y")).toBe("ignored");
     expect(decide("link-[0-9]", "link-7")).toBe("ignored");
     expect(decide("link-[!0-9]", "link-7")).toBeUndefined();
     expect(decide("link-?", "link-/")).toBeUndefined();

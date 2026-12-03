@@ -79,17 +79,18 @@ function parseLine(rawLine: string): Pattern | undefined {
   let classesClose = true;
   for (let index = 0; index < chars.length; index += 1) {
     const char = chars[index]!;
-    if (char === "*" && chars[index + 1] === "*") {
-      const atSegmentStart = index === 0 || chars[index - 1] === "/";
-      const next = chars[index + 2];
-      if (atSegmentStart && next === "/") {
+    if (char === "*" && chars[index + 1] === "*" && (index === 0 || chars[index - 1] === "/")) {
+      let end = index + 2;
+      while (chars[end] === "*") end += 1;
+      const next = chars[end];
+      if (next === "/") {
         tokens.push({ type: "folders" });
-        index += 2;
+        index = end;
         continue;
       }
-      if (atSegmentStart && next === undefined) {
+      if (next === undefined) {
         tokens.push({ type: "any" });
-        index += 1;
+        index = end - 1;
         continue;
       }
     }
