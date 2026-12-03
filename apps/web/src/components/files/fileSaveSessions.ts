@@ -60,8 +60,6 @@ interface FileSaveSession {
   leases: number;
   /** The last release flushed, and the session stays open until that settles. */
   flushingOnRelease: boolean;
-  /** Dismisses the visible failure, if any. */
-  dismissFailure: (() => void) | null;
 }
 
 /**
@@ -72,6 +70,8 @@ interface FileSaveSession {
  */
 export function createFileSaveSessions(deps: FileSaveSessionDeps) {
   const sessions = new Map<string, FileSaveSession>();
+  /** Dismisses each file's visible failure; it outlives the session that reported it. */
+  const visibleFailures = new Map<string, () => void>();
 
   const recover = (target: FileSaveTarget, coordinator: FileSaveCoordinator) => {
     if (!deps.canPersist(target)) return;
@@ -92,18 +92,18 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
       persist: (contents) => deps.persist(target, contents),
       // A successful write means the file saves again, so an earlier failure is outdated.
       onConfirmed: (contents) => {
-        const dismissFailure = session.dismissFailure;
-        session.dismissFailure = null;
+        const dismissFailure = visibleFailures.get(key);
+        visibleFailures.delete(key);
         dismissFailure?.();
         return deps.confirm(target, contents);
       },
       // One visible error per file: a draft that keeps failing while the user types does not stack errors.
       onFailed: (result) => {
-        if (session.dismissFailure) return;
+        if (visibleFailures.has(key)) return;
         const dismiss = deps.reportFailure(target, result, () => {
-          if (session.dismissFailure === dismiss) session.dismissFailure = null;
+          if (visibleFailures.get(key) === dismiss) visibleFailures.delete(key);
         });
-        session.dismissFailure = dismiss;
+        visibleFailures.set(key, dismiss);
       },
       onSettled: () => {
         if (!session.flushingOnRelease) return;
@@ -124,7 +124,6 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
       unsubscribeWritable,
       leases: 0,
       flushingOnRelease: false,
-      dismissFailure: null,
     };
     return session;
   };

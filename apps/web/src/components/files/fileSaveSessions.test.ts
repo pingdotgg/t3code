@@ -313,6 +313,30 @@ describe("file save sessions", () => {
     expect(h.dismissFailure).toHaveBeenCalledTimes(2);
   });
 
+  it("dismisses a failure from a released session once a reopened session saves", async () => {
+    using h = setup();
+    h.persist
+      .mockResolvedValueOnce(AsyncResult.failure(Cause.fail("permission denied")))
+      .mockResolvedValueOnce(AsyncResult.failure(Cause.fail("permission denied")));
+    const release = h.sessions.acquire(target, h.onPendingChange);
+    h.sessions.change(target, "draft");
+    h.state.unsaved = "draft";
+    await vi.advanceTimersByTimeAsync(500);
+    release();
+    await vi.runAllTimersAsync();
+    expect(h.reportFailure).toHaveBeenCalledOnce();
+    expect(h.dismissFailure).not.toHaveBeenCalled();
+
+    h.sessions.acquire(target, h.onPendingChange);
+    await vi.runAllTimersAsync();
+    expect(h.writes()).toEqual([
+      [target, "draft"],
+      [target, "draft"],
+      [target, "draft"],
+    ]);
+    expect(h.dismissFailure).toHaveBeenCalledOnce();
+  });
+
   it("keeps edits pending while unwritable and resumes them when access returns", async () => {
     using h = setup();
     h.sessions.acquire(target, h.onPendingChange);
