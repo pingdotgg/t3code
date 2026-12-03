@@ -46,7 +46,10 @@ const LinkEnvironment = Schema.Union([Schema.Literal(LINK_HERE), EnvironmentId])
 
 export const AppRoute = Route.union({
   Home: Route.make("/"),
-  Pair: Route.make("/pair"),
+  /** `host` (and `label`) with a `#token=` make apps/web's hosted "add backend" link. */
+  Pair: Route.make("/pair", {
+    search: { host: Schema.optional(Schema.String), label: Schema.optional(Schema.String) },
+  }),
   Welcome: Route.make("/welcome"),
   ConnectAgent: Route.make("/connect-agent"),
   ConnectCli: Route.make("/connect"),

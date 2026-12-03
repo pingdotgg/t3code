@@ -111,6 +111,19 @@ it.effect("an address naming an environment that is away says so, not another's 
   }).pipe(Effect.provide(makeTestLayer("/workflows"))),
 );
 
+it.effect("a hosted pairing link opens its own page even in a paired browser", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const router = yield* Router.Router;
+    yield* router.push(AppRoute.Pair({ search: { host: "https://box.example.com" } }));
+    // The test host has no address bar, so the token is missing, as a link cut short reads.
+    yield* play
+      .expect(Locator.text("This pairing link is missing its backend host or token."))
+      .toExist();
+    assert.match(router.location().url, /^\/pair\?host=/);
+  }).pipe(Effect.provide(makeTestLayer("/workflows"))),
+);
+
 it.effect("opens workflow definitions and edits a file", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));

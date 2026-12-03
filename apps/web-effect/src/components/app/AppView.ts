@@ -95,6 +95,9 @@ const UsageView = Component.lazy("UsageView", () =>
   import("../UsageView.ts").then((module) => module.UsageView),
 );
 
+const HostedPairingView = Component.lazy("HostedPairingView", () =>
+  import("../auth/HostedPairingView.ts").then((module) => module.HostedPairingView),
+);
 const GuestView = Component.lazy("GuestView", () =>
   import("../auth/GuestView.ts").then((module) => module.GuestView),
 );
@@ -142,6 +145,10 @@ export function AppView(
   },
 ) {
   const m = messagesFor(model.locale);
+  // apps/web's hosted-pairing gate: it needs no session on this origin, so it comes first.
+  if (model.route._tag === "Pair" && model.route.search.host !== undefined) {
+    return HostedPairingView(h, { fallback: pageFallback(h, m) });
+  }
   if (model.authState === "checking") {
     return h.div
       .class("flex h-full w-full items-center justify-center text-xs text-muted-foreground")

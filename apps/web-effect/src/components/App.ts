@@ -479,7 +479,10 @@ export const AppNoDeps = Html.component({
         // apps/web sends an unpaired visit to /pair; a guest or agent page keeps its own URL.
         const tag = $.model.route._tag;
         // apps/web's /pair sends a paired browser home.
-        if (authenticated && tag === "Pair")
+        // A hosted pairing link adds a backend whatever this browser is already paired with.
+        const hostedPairing =
+          $.model.route._tag === "Pair" && $.model.route.search.host !== undefined;
+        if (authenticated && tag === "Pair" && !hostedPairing)
           return step.run(Router.replace(AppRoute, AppRoute.Home()).pipe(Command.asNoop));
         return authenticated ||
           tag === "Pair" ||
