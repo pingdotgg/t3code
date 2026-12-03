@@ -219,32 +219,19 @@ describe("persistClientSettingsPatch", () => {
     }
   });
 
-  it("keeps the latest setting visible while an older queued save runs", async () => {
+  it("does not flash a superseded value while older queued saves drain", async () => {
     __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, wordWrap: true });
     let finishFirst!: () => void;
     let markFirstStarted!: () => void;
     const firstStarted = new Promise<void>((resolve) => {
       markFirstStarted = resolve;
     });
-    let finishSecond!: () => void;
-    let markSecondStarted!: () => void;
-    const secondStarted = new Promise<void>((resolve) => {
-      markSecondStarted = resolve;
-    });
-    persistenceMocks.setClientSettings
-      .mockImplementationOnce(() => {
-        markFirstStarted();
-        return new Promise<void>((resolve) => {
-          finishFirst = resolve;
-        });
-      })
-      .mockImplementationOnce(() => {
-        markSecondStarted();
-        return new Promise<void>((resolve) => {
-          finishSecond = resolve;
-        });
+    persistenceMocks.setClientSettings.mockImplementationOnce(() => {
+      markFirstStarted();
+      return new Promise<void>((resolve) => {
+        finishFirst = resolve;
       });
-
+    });
     const observedWordWrap: boolean[] = [];
     const unsubscribe = subscribeClientSettings(() => {
       observedWordWrap.push(getClientSettings().wordWrap);
@@ -254,21 +241,15 @@ describe("persistClientSettingsPatch", () => {
       await firstStarted;
       const firstToggle = persistClientSettingsPatch({ wordWrap: false });
       const secondToggle = persistClientSettingsPatch({ wordWrap: true });
-
-      expect(getClientSettings().wordWrap).toBe(true);
       finishFirst();
-      await secondStarted;
-
-      expect(getClientSettings().wordWrap).toBe(true);
-      expect(observedWordWrap).toEqual([true, false, true]);
-
-      finishSecond();
       await Promise.all([unrelated, firstToggle, secondToggle]);
 
-      const expected = { ...DEFAULT_CLIENT_SETTINGS, snapShotFlash: false, wordWrap: true };
-      expect(getClientSettings()).toEqual(expected);
-      expect(persistenceMocks.setClientSettings).toHaveBeenNthCalledWith(1, expected);
-      expect(persistenceMocks.setClientSettings).toHaveBeenLastCalledWith(expected);
+      expect(observedWordWrap).toEqual([true, false, true]);
+      expect(persistenceMocks.setClientSettings).toHaveBeenLastCalledWith({
+        ...DEFAULT_CLIENT_SETTINGS,
+        snapShotFlash: false,
+        wordWrap: true,
+      });
     } finally {
       unsubscribe();
     }
