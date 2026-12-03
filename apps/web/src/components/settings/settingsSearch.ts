@@ -598,6 +598,15 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta workflow durable runs automation steps schedule webhook folder")],
   },
   {
+    id: "bot-verification-evidence",
+    title: msg("Verification with evidence"),
+    to: "/settings/labs",
+    scope: "environment",
+    searchTerms: [
+      msg("beta verification evidence checker deterministic tests verified unconfirmed pipeline"),
+    ],
+  },
+  {
     id: "bot-run-reports",
     title: msg("Bot run reports"),
     to: "/settings/labs",

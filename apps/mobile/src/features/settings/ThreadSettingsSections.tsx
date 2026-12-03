@@ -64,6 +64,13 @@ export function SettingsLabsRouteScreen() {
             "Let agents on a machine work on your other machines, and theirs on it. Turn it on for each machine. While off, nothing new starts over a link; running tasks finish.",
           )}
         />
+        <VerificationEvidenceBetaSection
+          title={gt("Verification with evidence")}
+          icon="checkmark.circle"
+          description={gt(
+            "Verify pipeline work with evidence: deterministic checks run first, then an independent checker inspects the request, sources and exact artifact before a run can report verified.",
+          )}
+        />
         <SettingsSection title={gt("Client")}>
           <SettingsSwitchRow
             icon="checkmark.circle"
@@ -333,6 +340,65 @@ export function NewThreadSettingsSection() {
 type MachineBetaSetting = "linkedEnvironmentsEnabled" | "fastWorktreeCheckout";
 
 /** One switch per connected machine that offers the beta, since each machine's own setting decides. */
+/**
+ * The verification-with-evidence toggle, per connected machine. Unlike the machine beta rows it
+ * needs no server capability gate: every server decodes the setting, defaulting off.
+ */
+function VerificationEvidenceBetaSection({
+  title,
+  icon,
+  description,
+}: {
+  readonly title: string;
+  readonly icon: ComponentProps<typeof SettingsSwitchRow>["icon"];
+  readonly description: string;
+}) {
+  const gt = useGT();
+  const { environments } = useEnvironments();
+  const connected = environments.filter(
+    (environment) => environment.connection.phase === "connected",
+  );
+  const writable = useEnvironmentsWithScope(connected, AuthSettingsWriteScope);
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
+    label: "botVerificationEvidenceEnabled beta update",
+    reportFailure: true,
+  });
+  if (connected.length === 0) return null;
+  return (
+    <View className="gap-3">
+      <SettingsSection title={gt("Beta: {feature}", { feature: title })}>
+        {connected.map((environment) => {
+          const policy = environment.serverConfig?.managedPolicy;
+          const managed = isManagedSettingPath(policy, "botVerificationEvidenceEnabled");
+          return (
+            <SettingsSwitchRow
+              key={environment.environmentId}
+              icon={icon}
+              label={environment.label}
+              {...(managed
+                ? {
+                    subtitle: gt("Managed by {organization}.", {
+                      organization: policy?.organization,
+                    }),
+                  }
+                : {})}
+              value={environment.serverConfig?.settings.botVerificationEvidenceEnabled === true}
+              disabled={managed || !writable.has(environment.environmentId)}
+              onValueChange={(value) =>
+                void updateSettings({
+                  environmentId: environment.environmentId,
+                  input: { patch: { botVerificationEvidenceEnabled: value } },
+                })
+              }
+            />
+          );
+        })}
+      </SettingsSection>
+      <Text className="px-2 text-sm text-foreground-muted">{description}</Text>
+    </View>
+  );
+}
+
 function MachineBetaSection({
   title,
   icon,

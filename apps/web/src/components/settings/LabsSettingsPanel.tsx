@@ -27,6 +27,7 @@ export function LabsSettingsPanel() {
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
         <LinkedEnvironmentsRow />
         <WorkflowsRow />
+        <BotVerificationEvidenceRow />
         <BotRunReportsRow />
         <PromptSuggestionsRow />
         <SimlockHostsRow />
@@ -328,6 +329,33 @@ function WorkflowsRow() {
           checked={settings.workflowsEnabled}
           onCheckedChange={(checked) => updateSettings({ workflowsEnabled: Boolean(checked) })}
           aria-label={gt("Workflows")}
+        />
+      }
+    />
+  );
+}
+
+function BotVerificationEvidenceRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("bot-verification-evidence")}
+      settingKeys={["botVerificationEvidenceEnabled"]}
+      description={gt(
+        "Verify pipeline work with evidence: deterministic checks run first, then an independent checker on a separate thread inspects the original request, cited sources and the exact artifact before a run can report verified. While off, verified pipelines stop instead of running.",
+      )}
+      control={
+        <ScopedSwitch
+          settingKeys={["botVerificationEvidenceEnabled"]}
+          checked={settings.botVerificationEvidenceEnabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ botVerificationEvidenceEnabled: Boolean(checked) })
+          }
+          aria-label={gt("Verification with evidence")}
         />
       }
     />
