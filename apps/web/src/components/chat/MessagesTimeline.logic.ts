@@ -3209,13 +3209,11 @@ export function deriveMessagesTimelineRows(
   const setup = input.worktreeSetup ?? null;
   const setupHandedOff =
     setup !== null && worktreeSetupAgentStarted(setup) && input.latestRun?.startedAt != null;
-  // A running or finished setup belongs to its turn, and the working row draws its stages.
+  // A running or finished setup belongs to its turn, and the working row draws its stages
+  // where the turn starts, so an ended setup never sits below the turn's newer work.
   const setupInTurn = setup !== null && (setup.phase === "running" || setup.phase === "done");
   const setupOwnsWorkingSlot = setupInTurn && !setupHandedOff;
-  const setupDrawnByWorkingRow =
-    setup !== null &&
-    (!setupHandedOff ? setupInTurn : setup.phase === "running") &&
-    nextRows.some((row) => row.kind === "working");
+  const setupDrawnByWorkingRow = setupInTurn && nextRows.some((row) => row.kind === "working");
   if (setup !== null && !setupDrawnByWorkingRow) {
     const userRows = nextRows.flatMap((row, index) =>
       row.kind === "message" && row.message.role === "user"
@@ -3223,19 +3221,26 @@ export function deriveMessagesTimelineRows(
         : [],
     );
     const firstUserRowIndex = userRows[0]?.index ?? -1;
-    // A background setup that settles after a follow-up belongs at the end of that turn.
+    // A background setup that settles after a follow-up sits in that turn where it ended.
     const lateTurn = setupHandedOff
       ? worktreeSetupSettledTurn(
           setup,
           userRows.map((row) => row.sentAt),
         )
       : -1;
-    const insertAt =
-      lateTurn > 0
-        ? (userRows[lateTurn + 1]?.index ?? nextRows.length)
-        : firstUserRowIndex >= 0
-          ? firstUserRowIndex + 1
-          : nextRows.length;
+    let insertAt = firstUserRowIndex >= 0 ? firstUserRowIndex + 1 : nextRows.length;
+    if (lateTurn > 0) {
+      const turnEnd = userRows[lateTurn + 1]?.index ?? nextRows.length;
+      const endedAt = Date.parse(setup.endedAt!);
+      const laterRow = nextRows.findIndex(
+        (row, index) =>
+          index > userRows[lateTurn]!.index &&
+          index < turnEnd &&
+          row.createdAt !== null &&
+          Date.parse(row.createdAt) > endedAt,
+      );
+      insertAt = laterRow >= 0 ? laterRow : turnEnd;
+    }
     // A setup that ended the run keeps its stages above the run's outcome.
     nextRows.splice(
       insertAt,
@@ -3839,7 +3844,13 @@ export function applyWorkingWindow(
     else if (row.kind === "message" && row.message.role === "user") inSupersededAttempt = false;
     (inSupersededAttempt ? supersededAttempts : before).push(row);
   }
-  const after = keptRows(windowStartIndex + 1);
+  const after: MessagesTimelineRow[] = [];
+  for (let index = windowStartIndex + 1; index < rows.length; index += 1) {
+    const row = rows[index]!;
+    if (row === workingRow || rowIsReplacedByWindow(row, ids)) continue;
+    // A setup row above the bar is history from before the turn's work, never newer work.
+    (row.kind === "worktree-setup" && index < workingIndex ? before : after).push(row);
+  }
   const window: WorkingWindow = {
     key,
     items,

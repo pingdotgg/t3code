@@ -22,6 +22,7 @@ import {
   type OrchestrationV2Subagent,
   type OrchestrationV2ProjectedTurnItem,
   type ServerProvider,
+  type WorktreeSetupSnapshot,
 } from "@t3tools/contracts";
 import { type LegendListRef } from "@legendapp/list/react";
 import {
@@ -4583,6 +4584,121 @@ describe("MessagesTimeline work rows", () => {
     await screen.rerender(<MessagesTimeline {...props} />);
     expect(screen.text()).toContain("Working for");
     expect(screen.text()).not.toContain("Paused at");
+  });
+
+  it("keeps a failed handed-off worktree setup at the top of the running turn, drawn once", async () => {
+    using _turnWorkFold = withTurnWorkFold();
+    const runId = RunId.make("worktree-failed-setup-run");
+    const openTerminal = vi.fn();
+    const baseSetup: WorktreeSetupSnapshot = {
+      threadId: ThreadId.make("thread-setup"),
+      phase: "running",
+      startedAt: CREATED_AT,
+      endedAt: null,
+      branch: "t3/feature",
+      baseRef: "main",
+      worktreePath: "/repo/.t3/worktrees/feature",
+      setupScript: {
+        name: "Setup Worktree",
+        command: "pnpm install",
+        terminalId: "term-setup",
+      },
+      stages: [
+        {
+          id: "fetch",
+          status: "done",
+          startedAt: CREATED_AT,
+          endedAt: "2026-09-14T12:00:01.000Z",
+          percent: null,
+          detail: null,
+          tail: [],
+        },
+        {
+          id: "checkout",
+          status: "done",
+          startedAt: "2026-09-14T12:00:01.000Z",
+          endedAt: "2026-09-14T12:00:05.000Z",
+          percent: null,
+          detail: null,
+          tail: [],
+        },
+        {
+          id: "setup-script",
+          status: "running",
+          startedAt: "2026-09-14T12:00:05.000Z",
+          endedAt: null,
+          percent: null,
+          detail: null,
+          tail: [],
+        },
+        {
+          id: "agent",
+          status: "done",
+          startedAt: "2026-09-14T12:00:05.000Z",
+          endedAt: "2026-09-14T12:00:06.000Z",
+          percent: null,
+          detail: null,
+          tail: [],
+        },
+      ],
+      error: null,
+      sequence: 1,
+    };
+    const failedSetup: WorktreeSetupSnapshot = {
+      ...baseSetup,
+      phase: "done",
+      endedAt: "2026-09-14T12:00:07.000Z",
+      sequence: 2,
+      stages: baseSetup.stages.map((stage) =>
+        stage.id === "setup-script"
+          ? {
+              ...stage,
+              status: "failed" as const,
+              endedAt: "2026-09-14T12:00:07.000Z",
+              detail: "exited with 1",
+            }
+          : stage,
+      ),
+    };
+    const entries = [
+      message("Check setup", { runId }),
+      ...Array.from({ length: 16 }, (_, index) =>
+        message(`Working step ${index}`, { runId, role: "assistant" }, `setup-step-${index}`),
+      ),
+    ];
+    const props = {
+      ...baseProps(),
+      timelineEntries: entries,
+      isWorking: true,
+      activeTurnInProgress: true,
+      activeTurnStartedAt: CREATED_AT,
+      latestRun: {
+        runId,
+        status: "running" as const,
+        startedAt: "2026-09-14T12:00:06.000Z",
+        completedAt: null,
+      },
+      onOpenWorktreeSetupTerminal: openTerminal,
+    };
+
+    await using screen = await renderElement(
+      <MessagesTimeline {...props} worktreeSetup={baseSetup} />,
+    );
+    expect(screen.container.querySelectorAll("[data-worktree-setup-phase]").length).toBe(1);
+
+    await screen.rerender(<MessagesTimeline {...props} worktreeSetup={failedSetup} />);
+    await expect.element(screen.getByText("Setup failed", { exact: true })).toBeVisible();
+    const sections = screen.container.querySelectorAll("[data-worktree-setup-phase]");
+    expect(sections.length).toBe(1);
+    expect(screen.container.querySelector('[data-timeline-row-kind="worktree-setup"]')).toBeNull();
+    const history = screen.container.querySelector('[role="region"][aria-label="Work history"]');
+    expect(history?.contains(sections[0]!)).toBe(true);
+    const laterStep = screen.getByText("Working step 14", { exact: true }).element();
+    expect(
+      sections[0]!.compareDocumentPosition(laterStep) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Open terminal" }));
+    expect(openTerminal).toHaveBeenCalledWith("term-setup");
   });
 
   it.each(["run-backed", "runless"] as const)(

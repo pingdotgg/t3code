@@ -5452,6 +5452,57 @@ it("keeps the working header in place across worktree setup handoff", () => {
     "user-2",
     "assistant-2",
   ]);
+
+  // An ended setup stays where the turn starts while the turn runs, never below newer work.
+  const failedAfterHandoff: WorktreeSetupSnapshot = {
+    ...snapshot,
+    phase: "done",
+    endedAt: "2026-01-01T00:00:12Z",
+    stages: [{ ...stage("setup-script", "done"), status: "failed" }, stage("agent", "done")],
+  };
+  const runningInput = (turnWorkFold: boolean, worktreeSetup: WorktreeSetupSnapshot) => ({
+    timelineEntries: [userEntry, toolEntry],
+    latestRun: liveTurn,
+    isWorking: true,
+    activeTurnStartedAt: "2026-01-01T00:00:00Z",
+    turnDiffSummaries: [],
+    supportsConversationRollback: false,
+    turnWorkFold,
+    worktreeSetup,
+  });
+  for (const turnWorkFold of [true, false]) {
+    const input = runningInput(turnWorkFold, failedAfterHandoff);
+    const rows = deriveMessagesTimelineRows(input);
+    expect(rows.some((row) => row.kind === "worktree-setup")).toBe(false);
+    expect(rows.findIndex((row) => row.kind === "working")).toBe(1);
+  }
+  const failedInput = runningInput(true, failedAfterHandoff);
+  expect(
+    applyWorkingWindow(deriveMessagesTimelineRows(failedInput), failedInput).map((row) => row.kind),
+  ).toEqual(["message", "working"]);
+  const checkoutFailedInput = runningInput(true, { ...snapshot, phase: "failed" });
+  expect(
+    applyWorkingWindow(deriveMessagesTimelineRows(checkoutFailedInput), checkoutFailedInput).map(
+      (row) => row.kind,
+    ),
+  ).toEqual(["message", "worktree-setup", "working"]);
+
+  const runningFollowUpInput = {
+    ...runningInput(true, { ...failedAfterHandoff, endedAt: "2026-01-01T00:01:15Z" }),
+    timelineEntries: [userEntry, doneEntry, followUpEntry, followUpReply],
+    latestRun: { ...liveTurn, runId: "turn-2" as never, startedAt: "2026-01-01T00:01:05Z" },
+    activeTurnStartedAt: "2026-01-01T00:01:05Z",
+  };
+  expect(
+    deriveMessagesTimelineRows(runningFollowUpInput).some((row) => row.kind === "worktree-setup"),
+  ).toBe(false);
+  expect(settledSetupRows("2026-01-01T00:01:15Z")).toEqual([
+    "user-1",
+    "assistant-1",
+    "user-2",
+    "worktree-setup",
+    "assistant-2",
+  ]);
 });
 
 describe("failed turn transcript", () => {

@@ -511,7 +511,15 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
               <T>Cancel</T>
             </Button>
           ) : null}
-          {window ? <WorkingBarSlot window={window} pendingRequest={pendingRequest} /> : null}
+          {window ? (
+            <WorkingBarSlot
+              window={window}
+              pendingRequest={pendingRequest}
+              setupFailed={
+                worktreeSetup?.stages.some((stage) => stage.status === "failed") ?? false
+              }
+            />
+          ) : null}
         </div>
       </div>
       {window ? (
@@ -1456,9 +1464,12 @@ const transitionsSettled = (element: HTMLElement | null) =>
 function WorkingBarSlot({
   window,
   pendingRequest,
+  setupFailed,
 }: {
   window: WorkingWindow;
   pendingRequest: TimelinePendingRequest | null;
+  /** The turn's worktree setup failed; its rows scroll out of the window as work arrives. */
+  setupFailed: boolean;
 }) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
@@ -1542,6 +1553,16 @@ function WorkingBarSlot({
                 other: part`${{ count }} tests failed`,
               },
             )}`}
+      </span>
+    );
+  }
+  if (setupFailed) {
+    return (
+      <span className="inline-flex shrink-0 items-center gap-1.5 text-meta text-error-foreground">
+        <CircleXIcon aria-hidden className="size-3" />
+        <span>
+          <T>Setup failed</T>
+        </span>
       </span>
     );
   }
