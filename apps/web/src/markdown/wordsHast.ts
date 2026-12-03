@@ -1451,7 +1451,7 @@ const footnoteRefAnchor = (node: Element) => {
 /** Labels of the footnotes `markdown` defines, in quotes and lists too, as Words reads them. */
 export function markdownFootnoteLabels(markdown: string): string[] {
   const candidates = new Map<string, string>();
-  for (const match of markdown.matchAll(/\[\^([^\s[\]]+)\]:/g)) {
+  for (const match of markdown.matchAll(/\[\^((?:[^\s\\[\]]|\\.)+)\]:/g)) {
     const key = match[1]!.toLowerCase();
     if (!candidates.has(key)) candidates.set(key, match[1]!);
   }
