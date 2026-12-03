@@ -101,6 +101,17 @@ describe("ssh command", () => {
     }),
   );
 
+  it.effect("submits a prompted secret once per login", () =>
+    Effect.sync(() => {
+      const target = { alias: "devbox", hostname: "devbox", username: null, port: null };
+      assert.include(
+        baseSshArgs(target, { batchMode: "no", authSecret: "123456" }),
+        "NumberOfPasswordPrompts=1",
+      );
+      assert.notInclude(baseSshArgs(target, { batchMode: "no" }), "NumberOfPasswordPrompts=1");
+    }),
+  );
+
   // Remote servers store state under this key, so it must not change across releases.
   it.effect("derives a stable remote state key", () =>
     Effect.gen(function* () {

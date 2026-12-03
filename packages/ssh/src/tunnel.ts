@@ -1562,6 +1562,9 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
   const directArgs = [
     ...baseSshArgs(input.resolvedTarget, {
       batchMode: input.authOptions.batchMode ?? "no",
+      ...(input.authOptions.authSecret === undefined
+        ? {}
+        : { authSecret: input.authOptions.authSecret }),
     }),
     "-o",
     "ExitOnForwardFailure=yes",

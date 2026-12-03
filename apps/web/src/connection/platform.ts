@@ -22,6 +22,7 @@ import {
 } from "@t3tools/client-runtime/connection";
 import { bootstrapRemoteBearerSession } from "@t3tools/client-runtime/authorization";
 import { fetchRemoteEnvironmentDescriptor } from "@t3tools/client-runtime/environment";
+import { isSshAuthFailure } from "@t3tools/shared/sshAuthFailure";
 import { managedRelayAccountChanges, managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import { EnvironmentRpcRequestObserver } from "@t3tools/client-runtime/rpc";
 import { clearIssueCommentDraftsEnvironment } from "@t3tools/client-runtime/state/issues";
@@ -195,10 +196,12 @@ function sshPreparationError(cause: unknown) {
       detail: message,
     });
   }
-  return new ConnectionTransientError({
-    reason: "remote-unavailable",
-    detail: m(msg`Could not prepare the SSH environment: ${{ message }}`),
-  });
+  const detail = m(msg`Could not prepare the SSH environment: ${{ message }}`);
+  // Each retry is a new login and code prompt; on MFA hosts repeated refusals lock the account.
+  if (isSshAuthFailure(message)) {
+    return new ConnectionBlockedError({ reason: "authentication", detail });
+  }
+  return new ConnectionTransientError({ reason: "remote-unavailable", detail });
 }
 
 // IPC keeps running after its waiter is interrupted. A retry can adopt only

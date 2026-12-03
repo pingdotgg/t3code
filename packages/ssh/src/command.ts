@@ -111,11 +111,14 @@ export const buildSshHostSpecEffect = (
 
 export function baseSshArgs(
   target: DesktopSshEnvironmentTarget,
-  input?: { readonly batchMode?: "yes" | "no" },
+  input?: { readonly batchMode?: "yes" | "no"; readonly authSecret?: string | null },
 ): string[] {
   return [
     "-o",
     `BatchMode=${input?.batchMode ?? "no"}`,
+    // The askpass helper answers every prompt with the same secret, so a retry within one
+    // login only repeats it; on a one-time-code host each repeat is another failed attempt.
+    ...(input?.authSecret === undefined ? [] : ["-o", "NumberOfPasswordPrompts=1"]),
     "-o",
     "ConnectTimeout=10",
     // T3 always supplies its own remote command or only forwards ports, so a host
@@ -267,6 +270,7 @@ const runSshCommandInScope = Effect.fn("ssh/command.runSshCommand.inScope")(func
   const args = [
     ...baseSshArgs(target, {
       batchMode: input.batchMode ?? (input.interactiveAuth ? "no" : "yes"),
+      ...(input.authSecret === undefined ? {} : { authSecret: input.authSecret }),
     }),
     // Cold installs need a long command budget; a lost connection must fail sooner.
     "-o",
