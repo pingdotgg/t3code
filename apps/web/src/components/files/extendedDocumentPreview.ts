@@ -772,15 +772,16 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   let nestedRowEnd = -1;
   let run = "";
   let fallback = 0;
-  // \pagebb lasts until \pard, so a paragraph that inherits it starts a page before its first output.
+  // \pagebb lasts until \pard or the end of its group, so a paragraph that still has it when its
+  // first output arrives starts a page.
   let pageBreakDue = false;
   const startParagraph = () => {
     if (!pageBreakDue || noteDepth !== undefined) return;
     pageBreakDue = false;
-    if (html) finishPage();
+    if (html && state.pageBreakBefore) finishPage();
   };
   const endParagraph = () => {
-    if (noteDepth === undefined) pageBreakDue = state.pageBreakBefore;
+    if (noteDepth === undefined) pageBreakDue = true;
   };
   const hidden = () => state.skip || state.deleted || state.hiddenText;
   // A table cell's lines share its column, so the row stays on one line.
