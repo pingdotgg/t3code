@@ -189,6 +189,40 @@ it("does not show a dismissed attempt's failure after reopening", async () => {
   expect(page.getByRole("alert").query()).toBeNull();
 });
 
+it("resets visibility to Private after reopening", async () => {
+  setup();
+  function Harness() {
+    const [open, setOpen] = useState(true);
+    return (
+      <>
+        <button type="button" onClick={() => setOpen(true)}>
+          Reopen
+        </button>
+        <PublishRepositoryDialog
+          open={open}
+          onOpenChange={setOpen}
+          environmentId={null}
+          threadRef={null}
+          gitCwd="/repo"
+          offeredProviders={undefined}
+        />
+      </>
+    );
+  }
+  await using _screen = await render(<Harness />);
+  await page.getByRole("button", { name: "Next" }).click();
+  await page.getByRole("radio", { name: /Public/ }).click();
+  await expect.element(page.getByRole("radio", { name: /Public/ })).toBeChecked();
+
+  await page.getByRole("button", { name: "Back" }).click();
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+
+  await page.getByRole("button", { name: "Reopen" }).click();
+  await page.getByRole("button", { name: "Next" }).click();
+  await expect.element(page.getByRole("radio", { name: /Private/ })).toBeChecked();
+});
+
 it("keeps edits to a retry selection when branch status arrives after the failure", async () => {
   const status: VcsStatusResult = {
     isRepo: true,
