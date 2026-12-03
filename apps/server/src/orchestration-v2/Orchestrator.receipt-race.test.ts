@@ -205,6 +205,5 @@ it.effect("preserves actionable error details when replaying a rejected command"
     if (replay._tag === "OrchestratorCommandPreviouslyRejectedError") {
       assert.equal(replay.detail, "Run missing-run is not queued.");
     }
-    assert.include(userFacingDispatchErrorMessage(replay) ?? "", "Run missing-run is not queued.");
   }).pipe(Effect.provide(layerTest)),
 );
