@@ -1,8 +1,10 @@
-import type { View } from "effect/ui";
-import type { Html } from "effect/ui/html";
+import { Subscription, UiSchema, type View } from "effect/ui";
+import { Html } from "effect/ui/html";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { mFallback, msg } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
-import { ToastProvider as KitToastProvider, type ToastItem } from "effect/ui/kit";
+import { ToastData, ToastProvider as KitToastProvider, type ToastItem } from "effect/ui/kit";
 import { CircleAlert, CircleCheck, Info, TriangleAlert, X } from "lucide";
 
 import { Button } from "./Button.ts";
@@ -59,6 +61,87 @@ export const update = (id: string, changes: Omit<ToastInput, "id">) =>
   }) as const;
 
 export const close = (id: string) => ({ _tag: "RequestedClose", id }) as const;
+
+// apps/web's thread-scoped toasts (`data.threadRef`) show only while their thread is open. The
+// kit stacks every toast it holds, so a scoped toast goes through `Scoped` instead: it reaches
+// the kit only while its scope is the open one, waits while it isn't, and closes on leaving.
+// Senders below `Scoped` post `$.send(Toast.ScopedOwner, Toast.addScoped(scope, toast))`.
+
+const ScopedMessage = UiSchema.TaggedEnum({
+  RequestedScopedAdd: { scope: Schema.String, toast: ToastData },
+  RequestedScopedClose: { id: Schema.String },
+  ChangedScope: { scope: Schema.NullOr(Schema.String) },
+});
+
+const ScopedEntry = Schema.Struct({ scope: Schema.String, toast: ToastData });
+
+/** Shows `toast` only while `scope` (e.g. a thread key) is the open one. */
+export const addScoped = (scope: string, toast: ToastInput) =>
+  ({ _tag: "RequestedScopedAdd", scope, toast: add(toast).toast }) as const;
+
+/** Closes a scoped toast, shown or waiting. */
+export const closeScoped = (id: string) => ({ _tag: "RequestedScopedClose", id }) as const;
+
+/** The relay App draws below `Provider`, with the open thread's key as `scope`. */
+export const ScopedOwner = Html.component({
+  name: "ScopedToasts",
+  props: Schema.Struct({ scope: Schema.NullOr(Schema.String) }),
+  model: Schema.Struct({ waiting: Schema.Array(ScopedEntry), shown: Schema.Array(ScopedEntry) }),
+  message: ScopedMessage,
+  shares: { value: () => ({}), receives: ["RequestedScopedAdd", "RequestedScopedClose"] },
+  restore: false,
+}).make({
+  init: () => ({ waiting: [], shown: [] }),
+  update: {
+    RequestedScopedAdd: ($, { scope, toast }) => {
+      const others = (entries: ReadonlyArray<typeof ScopedEntry.Type>) =>
+        entries.filter((entry) => entry.toast.id !== toast.id);
+      const entry = { scope, toast };
+      return scope === $.props.scope
+        ? $.evolve({
+            shown: [...others($.model.shown), entry],
+            waiting: others($.model.waiting),
+          }).send(Owner, { _tag: "RequestedAdd", toast })
+        : $.evolve({ waiting: [...others($.model.waiting), entry] });
+    },
+    RequestedScopedClose: ($, { id }) => {
+      const wasShown = $.model.shown.some((entry) => entry.toast.id === id);
+      const step = $.evolve({
+        shown: $.model.shown.filter((entry) => entry.toast.id !== id),
+        waiting: $.model.waiting.filter((entry) => entry.toast.id !== id),
+      });
+      return wasShown ? step.send(Owner, close(id)) : step;
+    },
+    // Leaving a scope closes its toasts; opening one shows the toasts that waited for it.
+    ChangedScope: ($, { scope }) => {
+      const requests = [
+        ...$.model.shown
+          .filter((entry) => entry.scope !== scope)
+          .map((entry) => close(entry.toast.id)),
+        ...$.model.waiting
+          .filter((entry) => entry.scope === scope)
+          .map((entry) => ({ _tag: "RequestedAdd", toast: entry.toast }) as const),
+      ];
+      const next = $.evolve({
+        shown: [
+          ...$.model.shown.filter((entry) => entry.scope === scope),
+          ...$.model.waiting.filter((entry) => entry.scope === scope),
+        ],
+        waiting: $.model.waiting.filter((entry) => entry.scope !== scope),
+      });
+      const [head, ...rest] = requests;
+      if (head === undefined) return next;
+      let step = next.send(Owner, head);
+      for (const request of rest) step = step.send(Owner, request);
+      return step;
+    },
+  },
+  subscriptions: ({ props }) => [
+    Subscription.make("scope", [props.scope], ([scope]) =>
+      Stream.succeed(ScopedMessage.ChangedScope({ scope })),
+    ),
+  ],
+});
 
 const VIEWPORT =
   "fixed inset-auto top-[calc(var(--toast-inset)+var(--toast-header-offset))] right-(--toast-inset) m-0 flex w-[calc(100%-var(--toast-inset)*2)] max-w-90 overflow-visible border-0 bg-transparent p-0 outline-none [--toast-header-offset:var(--workspace-topbar-height)] [--toast-inset:--spacing(4)] sm:[--toast-inset:--spacing(8)]";

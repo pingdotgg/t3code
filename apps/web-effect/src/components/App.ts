@@ -1218,6 +1218,9 @@ export const AppNoDeps = Html.component({
         panels: panelStoresOf(h.reads),
         keybindings: keybindingsOf(h.queries.config),
       };
+      // Thread-scoped toasts show while their thread is the open one.
+      const activeThread = activeThreadOf(model);
+      const activeThreadScope = activeThread === null ? null : scopedThreadKey(activeThread);
       return I18n(h, {
         key: "i18n",
         props: { locale: model.locale },
@@ -1267,7 +1270,12 @@ export const AppNoDeps = Html.component({
                     onPress: AppMessage.SelectedThread({ thread: ref.thread }),
                   };
             },
-            children: [h.div.class("contents").children(AppView(h, model))],
+            children: [
+              Toast.ScopedOwner(h, {
+                props: { scope: activeThreadScope },
+                view: () => h.div.class("contents").children(AppView(h, model)),
+              }),
+            ],
           }),
       });
     },
