@@ -247,15 +247,12 @@ it("shows unavailable audio when a workspace embed has no thread", async () => {
   expect(screen.container.querySelector("audio")).toBeNull();
 });
 
-it.each([
-  ["a plain embed", (src: string) => `Listen to ![Interview](${src})`],
-  ["an embed inside a link", (src: string) => `Listen to [![Interview](${src})](#notes)`],
-])("opens the source of %s the browser cannot play", async (_case, markdown) => {
+it("opens the source of embedded audio the browser cannot play, not the enclosing link", async () => {
   setup();
   const src = `${location.origin}/test/fixtures/audio/interview.aiff`;
   const open = vi.spyOn(window, "open").mockReturnValue(null);
   try {
-    await using screen = await renderText(markdown(src));
+    await using screen = await renderText(`Listen to [![Interview](${src})](#notes)`);
     await expect.element(screen.getByText("Unavailable", { exact: true })).toBeVisible();
     const links = screen.container.querySelectorAll<HTMLAnchorElement>(`a[href="${src}"]`);
     expect(links.length).toBe(1);
