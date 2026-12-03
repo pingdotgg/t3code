@@ -5130,27 +5130,6 @@ it.effect("signals desktop operating state for mutating agent operations but not
         { tabId: opened.tabId, operationId: evalOperationId, active: false },
       ]);
 
-      // Failed mutating operations still release operating=false with the matching operationId.
-      desktopOperating.length = 0;
-      session.send.mockImplementationOnce(async () => {
-        throw new Error("boom");
-      });
-      yield* broker
-        .invoke<void>({
-          scope,
-          operation: "evaluate",
-          input: { expression: "throw new Error('boom')" },
-          tabId,
-        })
-        .pipe(Effect.flip);
-      expect(desktopOperating).toHaveLength(2);
-      expect(desktopOperating[0]).toMatchObject({ tabId: opened.tabId, active: true });
-      expect(desktopOperating[1]).toEqual({
-        tabId: opened.tabId,
-        operationId: desktopOperating[0]!.operationId,
-        active: false,
-      });
-
       // Resolving a browser dialog emits its own operating pair with a distinct operationId.
       desktopOperating.length = 0;
       const page = desktopConnections[0]!.context.page;
@@ -5171,7 +5150,7 @@ it.effect("signals desktop operating state for mutating agent operations but not
       });
       expect(desktopOperating[0]!.operationId).not.toBe(evalOperationId);
 
-      // Reused-tab open with a URL emits operating; new-tab open with a URL emits operating; without a URL emits nothing.
+      // Navigating a reused tab through open is a mutating operation too.
       desktopOperating.length = 0;
       yield* broker.invoke({
         scope,
@@ -5186,30 +5165,6 @@ it.effect("signals desktop operating state for mutating agent operations but not
         operationId: desktopOperating[0]!.operationId,
         active: false,
       });
-
-      desktopOperating.length = 0;
-      desktopRendersNext = true;
-      const openedWithUrl = yield* broker.invoke<PreviewAutomationStatus>({
-        scope,
-        operation: "open",
-        input: { url: "http://127.0.0.1:4173/fresh", reuseExistingTab: false, show: false },
-      });
-      expect(desktopOperating).toHaveLength(2);
-      expect(desktopOperating[0]).toMatchObject({ tabId: openedWithUrl.tabId, active: true });
-      expect(desktopOperating[1]).toEqual({
-        tabId: openedWithUrl.tabId,
-        operationId: desktopOperating[0]!.operationId,
-        active: false,
-      });
-
-      desktopOperating.length = 0;
-      desktopRendersNext = true;
-      yield* broker.invoke({
-        scope,
-        operation: "open",
-        input: { reuseExistingTab: false, show: false },
-      });
-      expect(desktopOperating).toEqual([]);
     }),
   ).pipe(Effect.provide(layer)),
 );

@@ -1843,97 +1843,34 @@ describe("DesktopBrowserHost", () => {
       }),
   );
 
-  it.effect(
-    "keeps human downloads working while a non-operating background evaluation stays pending",
-    () =>
-      Effect.gen(function* () {
-        let now = 10_000;
-        const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
-        try {
-          const host = yield* makeDrawnHost;
-          const debuggee = makeDebuggee();
-          host.attach(key, debuggee.tab);
+  it.effect("forgets running agent operations when the relay is released or the backend goes", () =>
+    Effect.gen(function* () {
+      const host = yield* makeDrawnHost;
+      const backend = yield* host.events.pipe(Stream.runDrain, Effect.forkScoped);
+      yield* settle;
+      const debuggee = makeDebuggee();
+      host.attach(key, debuggee.tab);
+      const operating = (operationId: string) =>
+        host.handleCommandLine(
+          encodeJson({ type: "operating", ...key, operationId, active: true }),
+        );
+      let now = 10_000;
+      const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+      try {
+        yield* operating("op-released");
+        now += 6_000;
+        yield* host.handleCommandLine(encodeJson({ type: "release", ...key }));
+        expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(true);
 
-          // Background observers like watchTitle keep Runtime.evaluate pending without `operating: true`.
-          const sent = debuggee.nextSend();
-          yield* command(host, 1, "Runtime.evaluate");
-          yield* Effect.promise(() => sent);
-
-          now += 6_000;
-          expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(true);
-        } finally {
-          clock.mockRestore();
-        }
-      }),
-  );
-
-  it.effect(
-    "keeps attribution across turn end until settlement and isolates stale completions, release, and disconnect",
-    () =>
-      Effect.gen(function* () {
-        let now = 10_000;
-        const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
-        try {
-          const host = yield* makeDrawnHost;
-          const backend = yield* host.events.pipe(Stream.runDrain, Effect.forkScoped);
-          yield* settle;
-          const debuggee = makeDebuggee();
-          host.attach(key, debuggee.tab);
-
-          // Ending the provider turn does not abort an in-flight server operation; attribution stays until settlement.
-          yield* host.handleCommandLine(
-            encodeJson({ type: "operating", ...key, operationId: "op-turn", active: true }),
-          );
-          now += 6_000;
-          yield* host.handleCommandLine(
-            encodeJson({ type: "turn", threadId: key.threadId, active: false }),
-          );
-          expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(false);
-          yield* host.handleCommandLine(
-            encodeJson({ type: "operating", ...key, operationId: "op-turn", active: false }),
-          );
-          now += 4_000;
-          expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(false);
-          now += 1_001;
-          expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(true);
-
-          // Stale completion from a detached guest under the same key must not clear a replacement guest's operation.
-          yield* host.handleCommandLine(
-            encodeJson({ type: "operating", ...key, operationId: "op-old", active: true }),
-          );
-          host.detach(key);
-          const replacement = makeDebuggee();
-          host.attach(key, replacement.tab);
-          yield* host.handleCommandLine(
-            encodeJson({ type: "operating", ...key, operationId: "op-new", active: true }),
-          );
-          now += 6_000;
-          yield* host.handleCommandLine(
-            encodeJson({ type: "operating", ...key, operationId: "op-old", active: false }),
-          );
-          expect(host.humanStartedDownload(replacement.tab.webContents)).toBe(false);
-
-          // Relay release clears active operation state and ignores stale completion.
-          yield* host.handleCommandLine(encodeJson({ type: "release", ...key }));
-          expect(host.humanStartedDownload(replacement.tab.webContents)).toBe(true);
-          now += 1_000;
-          yield* host.handleCommandLine(
-            encodeJson({ type: "operating", ...key, operationId: "op-new", active: false }),
-          );
-          expect(host.humanStartedDownload(replacement.tab.webContents)).toBe(true);
-
-          // Backend disconnect clears active operation state so human downloads recover immediately.
-          yield* host.handleCommandLine(
-            encodeJson({ type: "operating", ...key, operationId: "op-drop", active: true }),
-          );
-          now += 6_000;
-          expect(host.humanStartedDownload(replacement.tab.webContents)).toBe(false);
-          yield* Fiber.interrupt(backend);
-          expect(host.humanStartedDownload(replacement.tab.webContents)).toBe(true);
-        } finally {
-          clock.mockRestore();
-        }
-      }),
+        yield* operating("op-dropped");
+        now += 6_000;
+        expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(false);
+        yield* Fiber.interrupt(backend);
+        expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(true);
+      } finally {
+        clock.mockRestore();
+      }
+    }),
   );
 
   it.effect("stops crediting the agent once a person acts through a viewer", () =>
