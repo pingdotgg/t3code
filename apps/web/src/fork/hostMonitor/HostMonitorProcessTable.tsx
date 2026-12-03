@@ -16,7 +16,6 @@ import { formatBytes } from "../../lib/formatBytes";
 import { cn } from "../../lib/utils";
 import { readLocalApi } from "../../localApi";
 import {
-  findProcessNode,
   flattenFocusedProcessTree,
   flattenProcessList,
   formatDuration,
@@ -48,6 +47,7 @@ const DESCENDING_ONLY: ReadonlySet<ProcessSortBy> = new Set(["cpu", "memory"]);
 
 /** Deeper rows keep this indent, so a deep tree never pushes into the metric columns on a phone. */
 const MAX_INDENT_DEPTH = 6;
+const NARROW_MAX_INDENT_DEPTH = 4;
 const LONG_PRESS_MS = 500;
 const LONG_PRESS_MOVE_PX = 10;
 
@@ -57,10 +57,11 @@ interface LongPressState {
   x: number;
   y: number;
   suppressClick: boolean;
+  menuToken: number;
 }
 
 const GRID =
-  "grid grid-cols-[minmax(0,1fr)_4.25rem_5rem] items-center gap-x-3 sm:grid-cols-[minmax(0,1fr)_4.25rem_4.5rem_4.75rem_5.5rem]";
+  "grid grid-cols-[minmax(0,1fr)_5.25rem_5rem] items-center gap-x-2 sm:gap-x-3 @[38rem]/process-table:grid-cols-[minmax(0,1fr)_4.25rem_4.5rem_5.25rem_5.5rem]";
 
 function defaultDirection(sortBy: ProcessSortBy): SortDirection {
   return sortBy === "name" || sortBy === "pid" ? "asc" : "desc";
@@ -92,18 +93,31 @@ export function HostMonitorProcessTable({ forest, memoryTotalBytes }: ProcessTab
   const [searchQuery, setSearchQuery] = useState("");
   const [focused, setFocused] = useState<FocusedTarget | null>(null);
   const [collapsedKeys, setCollapsedKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const rowsContainerRef = useRef<HTMLDivElement | null>(null);
   const longPressRef = useRef<LongPressState>({
     timer: null,
     pointerId: null,
     x: 0,
     y: 0,
     suppressClick: false,
+    menuToken: 0,
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Clears a pending touch long-press timer when the process table unmounts.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Clears touch long-press state on unmount and preserves click suppression across native contextmenu replacements.
   useEffect(() => {
     const state = longPressRef.current;
+    const onWindowContextMenuCapture = (event: globalThis.MouseEvent) => {
+      if (!state.suppressClick) return;
+      const target = event.target;
+      if (!(target instanceof Node) || !rowsContainerRef.current?.contains(target)) return;
+      const element = target instanceof Element ? target : target.parentElement;
+      if (element?.closest('[data-process-row="true"]')) {
+        state.menuToken = state.menuToken + 1;
+      }
+    };
+    window.addEventListener("contextmenu", onWindowContextMenuCapture, true);
     return () => {
+      window.removeEventListener("contextmenu", onWindowContextMenuCapture, true);
       if (state.timer !== null) {
         clearTimeout(state.timer);
         state.timer = null;
@@ -120,18 +134,22 @@ export function HostMonitorProcessTable({ forest, memoryTotalBytes }: ProcessTab
     state.pointerId = null;
   };
 
-  const rows =
+  const focusedTree =
     focused === null
-      ? flattenProcessList(forest, { sortBy, sortDir, searchQuery })
+      ? null
       : flattenFocusedProcessTree(forest, {
           targetKey: focused.key,
           sortBy,
           sortDir,
           collapsedKeys,
         });
-  const liveTarget = focused === null ? null : findProcessNode(forest, focused.key);
-  const focusedProgram = liveTarget
-    ? splitCommandDisplay(liveTarget.process.command, liveTarget.process.name).program
+  const rows =
+    focusedTree === null
+      ? flattenProcessList(forest, { sortBy, sortDir, searchQuery })
+      : focusedTree.rows;
+  const focusedProgram = focusedTree?.target
+    ? splitCommandDisplay(focusedTree.target.process.command, focusedTree.target.process.name)
+        .program
     : focused?.program;
 
   const selectSort = (next: ProcessSortBy) => {
@@ -169,8 +187,12 @@ export function HostMonitorProcessTable({ forest, memoryTotalBytes }: ProcessTab
       { id: "copy-pid", label: "Copy PID" },
       { id: "copy-command", label: "Copy command" },
     );
+    const menuToken = longPressRef.current.menuToken + 1;
+    longPressRef.current.menuToken = menuToken;
     const selected = await readLocalApi()?.contextMenu.show(items, position, source);
-    longPressRef.current.suppressClick = false;
+    if (longPressRef.current.menuToken === menuToken) {
+      longPressRef.current.suppressClick = false;
+    }
     if (selected === "show-tree") {
       setFocused({ key: row.key, program, pid: row.process.pid });
       setCollapsedKeys(new Set());
@@ -235,9 +257,9 @@ export function HostMonitorProcessTable({ forest, memoryTotalBytes }: ProcessTab
   };
 
   return (
-    <section className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <section className="@container/process-table flex min-w-0 shrink-0 grow flex-col md:min-h-0 md:flex-1">
       {focused === null ? (
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b px-4 py-2.5 sm:px-5">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b px-3 py-2.5 sm:px-5">
           <Input
             type="search"
             size="sm"
@@ -252,7 +274,7 @@ export function HostMonitorProcessTable({ forest, memoryTotalBytes }: ProcessTab
           </span>
         </div>
       ) : (
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b px-4 py-2.5 sm:px-5">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b px-3 py-2.5 sm:px-5">
           <div className="flex min-w-0 items-center gap-2">
             <Button
               size="xs"
@@ -269,20 +291,20 @@ export function HostMonitorProcessTable({ forest, memoryTotalBytes }: ProcessTab
               {`Process tree · ${focusedProgram} (PID ${focused.pid})`}
             </span>
           </div>
-          {rows.length > 0 ? (
+          {focusedTree !== null && focusedTree.totalCount > 0 ? (
             <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-              {`${rows.length} in lineage`}
+              {`${focusedTree.totalCount} in lineage`}
             </span>
           ) : null}
         </div>
       )}
 
-      <div className="min-h-0 flex-1 overflow-y-auto" role="table">
+      <div ref={rowsContainerRef} className="md:min-h-0 md:flex-1 md:overflow-y-auto" role="table">
         <div
           role="row"
           className={cn(
             GRID,
-            "sticky top-0 z-10 h-8 border-b bg-background px-4 text-xs text-muted-foreground sm:px-5",
+            "sticky top-0 z-10 h-8 border-b bg-background px-3 text-xs text-muted-foreground sm:px-5",
           )}
         >
           {SORT_COLUMNS.map((column) => (
@@ -295,9 +317,11 @@ export function HostMonitorProcessTable({ forest, memoryTotalBytes }: ProcessTab
               }
               onClick={() => selectSort(column.value)}
               className={cn(
-                "flex min-w-0 items-center gap-1 font-medium hover:text-foreground",
+                column.value === "pid" || column.value === "uptime"
+                  ? "hidden @[38rem]/process-table:flex"
+                  : "flex",
+                "min-w-0 items-center gap-1 font-medium hover:text-foreground",
                 column.value === "name" ? "justify-start" : "justify-end",
-                (column.value === "pid" || column.value === "uptime") && "max-sm:hidden",
                 sortBy === column.value && "text-foreground",
               )}
             >
@@ -313,7 +337,7 @@ export function HostMonitorProcessTable({ forest, memoryTotalBytes }: ProcessTab
           ))}
         </div>
         {rows.length === 0 ? (
-          <p className="px-4 py-9 text-center text-sm text-muted-foreground sm:px-5">
+          <p className="px-3 py-9 text-center text-sm text-muted-foreground sm:px-5">
             {focused === null ? "No matching processes." : "This process is no longer running."}
           </p>
         ) : (
@@ -364,6 +388,7 @@ function ProcessTableRow({
   return (
     <div
       role="row"
+      data-process-row="true"
       aria-expanded={expandable ? row.expanded : undefined}
       tabIndex={0}
       onClick={expandable ? onToggleCollapsed : undefined}
@@ -381,18 +406,24 @@ function ProcessTableRow({
       onPointerCancel={onPointerEnd}
       className={cn(
         GRID,
-        "min-h-8.5 border-b px-4 text-sm outline-none transition-colors duration-100 last:border-b-0 hover:bg-accent/40 focus-visible:bg-accent/50 sm:px-5",
+        "min-h-8.5 border-b px-3 text-sm outline-none transition-colors duration-100 last:border-b-0 hover:bg-accent/40 focus-visible:bg-accent/50 sm:px-5",
         expandable && "cursor-pointer",
         row.isTarget && "bg-muted/50",
       )}
     >
-      <div role="cell" className="flex min-w-0 items-center gap-1.5 self-stretch overflow-hidden">
+      <div
+        role="cell"
+        className="flex min-w-0 items-center gap-1 self-stretch overflow-hidden sm:gap-1.5"
+      >
         {inTree && row.depth > 0 ? (
           <span aria-hidden className="flex shrink-0 self-stretch">
             {Array.from({ length: Math.min(row.depth, MAX_INDENT_DEPTH) }, (_, level) => (
               <span
                 key={level}
-                className="w-3 shrink-0 self-stretch border-s border-border/60 sm:w-3.5"
+                className={cn(
+                  "w-1.5 shrink-0 self-stretch border-s border-border/60 @[38rem]/process-table:w-3.5",
+                  level >= NARROW_MAX_INDENT_DEPTH && "hidden @[38rem]/process-table:block",
+                )}
               />
             ))}
           </span>
@@ -401,7 +432,7 @@ function ProcessTableRow({
           row.hasChildren ? (
             <span
               aria-hidden
-              className="flex size-4 shrink-0 items-center justify-center text-muted-foreground"
+              className="flex size-3.5 shrink-0 items-center justify-center text-muted-foreground sm:size-4"
             >
               {row.expanded ? (
                 <ChevronDownIcon className="size-3.5" />
@@ -410,14 +441,19 @@ function ProcessTableRow({
               )}
             </span>
           ) : (
-            <span aria-hidden className="size-4 shrink-0" />
+            <span aria-hidden className="size-3.5 shrink-0 sm:size-4" />
           )
         ) : null}
-        <span className="max-w-28 min-w-0 truncate font-medium text-foreground sm:max-w-48">
+        <span
+          className={cn(
+            "min-w-0 truncate font-medium text-foreground",
+            args !== "" && "max-w-44 sm:max-w-56",
+          )}
+        >
           {program}
         </span>
         {row.rolledUpCount > 0 ? (
-          <span className="shrink-0 rounded bg-foreground/8 px-1.5 py-px text-2xs font-medium text-muted-foreground tabular-nums">
+          <span className="shrink-0 rounded bg-foreground/8 px-1 py-px text-2xs font-medium text-muted-foreground tabular-nums sm:px-1.5">
             {`+${row.rolledUpCount}`}
           </span>
         ) : null}
@@ -427,10 +463,16 @@ function ProcessTableRow({
           </span>
         ) : null}
       </div>
-      <div role="cell" className="text-end text-muted-foreground tabular-nums max-sm:hidden">
+      <div
+        role="cell"
+        className="hidden text-end text-muted-foreground tabular-nums @[38rem]/process-table:block"
+      >
         {process.pid}
       </div>
-      <div role="cell" className="text-end text-muted-foreground tabular-nums max-sm:hidden">
+      <div
+        role="cell"
+        className="hidden text-end text-muted-foreground tabular-nums @[38rem]/process-table:block"
+      >
         {formatDuration(process.uptimeSeconds)}
       </div>
       <div role="cell" className={cn("truncate text-end tabular-nums", cpuTone(metrics.cpu))}>

@@ -48,6 +48,12 @@ export interface FocusedTreeOptions {
   readonly collapsedKeys: ReadonlySet<string>;
 }
 
+export interface FocusedProcessTree {
+  readonly rows: ReadonlyArray<ProcessRow>;
+  readonly target: ProcessNode | null;
+  readonly totalCount: number;
+}
+
 export function metricValue(
   triplet: HostMonitorMetricTriplet | null | undefined,
   mode: HostMonitorMode,
@@ -60,20 +66,110 @@ export interface CommandDisplay {
   readonly args: string;
 }
 
+function pathBasename(path: string): string {
+  return path.split("/").findLast((segment) => segment.length > 0) ?? path;
+}
+
+function basenameSegmentStart(path: string): number {
+  let end = path.length;
+  while (end > 0 && path.charCodeAt(end - 1) === 47) end -= 1;
+  return path.lastIndexOf("/", end - 1) + 1;
+}
+
+function utf8ByteLength(text: string): number {
+  let bytes = 0;
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    if (code <= 0x7f) {
+      bytes += 1;
+    } else if (code <= 0x7ff) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff && index + 1 < text.length) {
+      bytes += 4;
+      index += 1;
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
+}
+
+function matchesComm(basename: string, comm: string, commTruncated: boolean): boolean {
+  if (comm === "") return false;
+  if (basename === comm) return true;
+  // Linux /proc/<pid>/stat truncates comm to 15 UTF-8 bytes.
+  return commTruncated && basename.startsWith(comm);
+}
+
+function stopsPathScan(token: string): boolean {
+  return (
+    token.startsWith("/") ||
+    token.startsWith("./") ||
+    token.startsWith("../") ||
+    token.includes("://") ||
+    (token.startsWith("-") && token.length > 1) ||
+    (token.includes("=") && !token.includes("/"))
+  );
+}
+
 /** The executable's basename and its arguments, read from the command line when it has one. */
 export function splitCommandDisplay(command: string, fallbackName: string): CommandDisplay {
   const trimmed = command.trim();
   if (trimmed === "") return { program: fallbackName, args: "" };
+  const trimmedComm = fallbackName.trim();
+  if (trimmedComm !== "" && trimmed === trimmedComm) return { program: trimmed, args: "" };
   if (trimmed.startsWith("[")) {
     const close = trimmed.indexOf("]");
     if (close > 0) {
       return { program: trimmed.slice(0, close + 1), args: trimmed.slice(close + 1).trim() };
     }
   }
-  const match = /^(\S+)\s*([\s\S]*)$/.exec(trimmed)!;
-  const firstToken = match[1]!;
-  const program = firstToken.split("/").findLast((segment) => segment.length > 0) ?? firstToken;
-  return { program, args: match[2]!.trim() };
+
+  // Keep raw fallbackName (including any trailing space) so a 15-byte Linux comm like
+  // "My Application " still requires the space and following word in the executable basename.
+  const comm = trimmedComm === "" ? "" : fallbackName;
+  const commTruncated = comm !== "" && utf8ByteLength(comm) === 15;
+  const firstMatch = /^\S+/.exec(trimmed)!;
+  const firstToken = firstMatch[0];
+
+  if (!firstToken.includes("/")) {
+    if (comm !== "" && trimmed.startsWith(comm)) {
+      if (/\s/.test(trimmed[comm.length]!)) {
+        return { program: comm.trimEnd(), args: trimmed.slice(comm.length).trim() };
+      }
+      if (commTruncated) {
+        const restSpace = trimmed.slice(comm.length).search(/\s/);
+        const end = restSpace === -1 ? trimmed.length : comm.length + restSpace;
+        return { program: trimmed.slice(0, end), args: trimmed.slice(end).trim() };
+      }
+    }
+    return { program: firstToken, args: trimmed.slice(firstToken.length).trim() };
+  }
+
+  let matchedSegmentStart = -1;
+  let matchedEnd: number | null = null;
+  let tokenIndex = 0;
+  for (const match of trimmed.matchAll(/\S+/g)) {
+    const token = match[0];
+    const end = match.index + token.length;
+    if (tokenIndex > 0 && stopsPathScan(token)) break;
+    const candidate = trimmed.slice(0, end);
+    const segmentStart = basenameSegmentStart(candidate);
+    if (
+      segmentStart > matchedSegmentStart &&
+      matchesComm(pathBasename(candidate), comm, commTruncated)
+    ) {
+      matchedSegmentStart = segmentStart;
+      matchedEnd = end;
+    }
+    tokenIndex += 1;
+  }
+
+  const end = matchedEnd ?? firstToken.length;
+  return {
+    program: pathBasename(trimmed.slice(0, end)),
+    args: trimmed.slice(end).trim(),
+  };
 }
 
 function processRowKey(process: Pick<HostMonitorProcess, "pid" | "startTimeTicks">) {
@@ -255,19 +351,6 @@ export function flattenProcessList(
     }));
 }
 
-export function findProcessNode(
-  forest: ReadonlyArray<ProcessNode>,
-  targetKey: string,
-): ProcessNode | null {
-  const stack = [...forest];
-  while (stack.length > 0) {
-    const node = stack.pop()!;
-    if (node.key === targetKey) return node;
-    stack.push(...node.children);
-  }
-  return null;
-}
-
 function findAncestorPath(
   nodes: ReadonlyArray<ProcessNode>,
   targetKey: string,
@@ -287,11 +370,12 @@ function findAncestorPath(
 export function flattenFocusedProcessTree(
   forest: ReadonlyArray<ProcessNode>,
   options: FocusedTreeOptions,
-): ReadonlyArray<ProcessRow> {
+): FocusedProcessTree {
   const path = findAncestorPath(forest, options.targetKey);
-  if (path === null) return [];
+  if (path === null) return { rows: [], target: null, totalCount: 0 };
 
-  let focusedRoot: ProcessNode = path.at(-1)!;
+  const target = path.at(-1)!;
+  let focusedRoot: ProcessNode = target;
   for (let index = path.length - 2; index >= 0; index -= 1) {
     const ancestor = path[index]!;
     focusedRoot = {
@@ -328,7 +412,11 @@ export function flattenFocusedProcessTree(
     }
   };
   walk(focusedRoot, 0);
-  return rows;
+  return {
+    rows,
+    target,
+    totalCount: 1 + focusedRoot.descendantCount,
+  };
 }
 
 export function formatPercent(value: number | null, digits = 0): string {

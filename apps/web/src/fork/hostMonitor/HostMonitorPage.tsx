@@ -188,7 +188,7 @@ function HostMonitorBody({
       ) : (
         <>
           <LastUpdated shown={shown} paused={paused} pollFailed={view.stale} />
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden md:grid md:grid-cols-[17rem_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)]">
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto md:grid md:grid-cols-[17rem_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)] md:overflow-hidden">
             <HostMonitorCards snapshot={shown.snapshot} mode={mode} />
             <HostMonitorProcessTable
               forest={forest}

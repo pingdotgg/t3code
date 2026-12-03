@@ -3,7 +3,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildProcessTree,
-  findProcessNode,
   flattenFocusedProcessTree,
   flattenProcessList,
   formatDuration,
@@ -152,10 +151,12 @@ describe("flattenFocusedProcessTree", () => {
   const forest = buildProcessTree(processes, "live");
 
   it("shows only the root-to-target ancestor chain, target, and descendants", () => {
-    const rows = flattenFocusedProcessTree(forest, {
+    const { rows, target, totalCount } = flattenFocusedProcessTree(forest, {
       ...focusedDefaults,
       targetKey: "2:20",
     });
+    expect(target?.process.pid).toBe(2);
+    expect(totalCount).toBe(4);
     expect(rows.map((row) => [row.process.pid, row.depth, row.isTarget])).toEqual([
       [1, 0, false],
       [2, 1, true],
@@ -169,10 +170,12 @@ describe("flattenFocusedProcessTree", () => {
   });
 
   it("excludes siblings of every ancestor when focusing on a leaf", () => {
-    const rows = flattenFocusedProcessTree(forest, {
+    const { rows, target, totalCount } = flattenFocusedProcessTree(forest, {
       ...focusedDefaults,
       targetKey: "4:40",
     });
+    expect(target?.process.command).toBe("/opt/tool --serve");
+    expect(totalCount).toBe(3);
     expect(rows.map((row) => [row.process.pid, row.depth, row.isTarget])).toEqual([
       [1, 0, false],
       [2, 1, false],
@@ -181,14 +184,16 @@ describe("flattenFocusedProcessTree", () => {
     expect(rows[2]!.hasChildren).toBe(false);
   });
 
-  it("rolls up only focused descendants when collapsing the target or an ancestor", () => {
+  it("rolls up only focused descendants while keeping totalCount and live target stable", () => {
     const collapsedTarget = flattenFocusedProcessTree(forest, {
       ...focusedDefaults,
       targetKey: "2:20",
       collapsedKeys: new Set(["2:20"]),
     });
-    expect(collapsedTarget.map((row) => row.process.pid)).toEqual([1, 2]);
-    const two = collapsedTarget[1]!;
+    expect(collapsedTarget.target?.process.pid).toBe(2);
+    expect(collapsedTarget.totalCount).toBe(4);
+    expect(collapsedTarget.rows.map((row) => row.process.pid)).toEqual([1, 2]);
+    const two = collapsedTarget.rows[1]!;
     expect(two.expanded).toBe(false);
     expect(two.rolledUpCount).toBe(2);
     expect(two.metrics.cpu).toBe(65);
@@ -200,8 +205,10 @@ describe("flattenFocusedProcessTree", () => {
       targetKey: "2:20",
       collapsedKeys: new Set(["1:10"]),
     });
-    expect(collapsedAncestor.map((row) => row.process.pid)).toEqual([1]);
-    const root = collapsedAncestor[0]!;
+    expect(collapsedAncestor.target?.process.pid).toBe(2);
+    expect(collapsedAncestor.totalCount).toBe(4);
+    expect(collapsedAncestor.rows.map((row) => row.process.pid)).toEqual([1]);
+    const root = collapsedAncestor.rows[0]!;
     expect(root.expanded).toBe(false);
     expect(root.rolledUpCount).toBe(3);
     expect(root.metrics.cpu).toBe(66);
@@ -209,21 +216,11 @@ describe("flattenFocusedProcessTree", () => {
   });
 
   it("returns empty when the target process has exited", () => {
-    const rows = flattenFocusedProcessTree(forest, {
+    const tree = flattenFocusedProcessTree(forest, {
       ...focusedDefaults,
       targetKey: "999:9990",
     });
-    expect(rows).toEqual([]);
-  });
-});
-
-describe("findProcessNode", () => {
-  const forest = buildProcessTree(processes, "live");
-
-  it("finds roots and deep descendants by stable row key", () => {
-    expect(findProcessNode(forest, "1:10")?.process.pid).toBe(1);
-    expect(findProcessNode(forest, "4:40")?.process.command).toBe("/opt/tool --serve");
-    expect(findProcessNode(forest, "999:9990")).toBeNull();
+    expect(tree).toEqual({ rows: [], target: null, totalCount: 0 });
   });
 });
 
@@ -254,6 +251,127 @@ describe("splitCommandDisplay", () => {
     expect(splitCommandDisplay("[lxc monitor] /var/lib/containers app", "lxc-monitord")).toEqual({
       program: "[lxc monitor]",
       args: "/var/lib/containers app",
+    });
+  });
+
+  it("preserves spaces in executable paths without absorbing relative-path or URL arguments", () => {
+    expect(splitCommandDisplay("/opt/My App/bin/worker --serve", "worker")).toEqual({
+      program: "worker",
+      args: "--serve",
+    });
+    expect(
+      splitCommandDisplay(
+        "/Applications/My App.app/Contents/MacOS/My App --type=renderer",
+        "My App",
+      ),
+    ).toEqual({
+      program: "My App",
+      args: "--type=renderer",
+    });
+    expect(
+      splitCommandDisplay("/opt/My App/bin/very-long-executable-name --serve", "very-long-execu"),
+    ).toEqual({
+      program: "very-long-executable-name",
+      args: "--serve",
+    });
+    expect(
+      splitCommandDisplay("/opt/My App/bin/My Application Worker --serve", "My Application "),
+    ).toEqual({
+      program: "My Application Worker",
+      args: "--serve",
+    });
+    expect(
+      splitCommandDisplay("/opt/My App/bin/My Application Worker 30", "My Application "),
+    ).toEqual({
+      program: "My Application Worker",
+      args: "30",
+    });
+    expect(splitCommandDisplay("/opt/My App/bin/worker", "worker")).toEqual({
+      program: "worker",
+      args: "",
+    });
+    expect(splitCommandDisplay("bin/My App 30", "My App")).toEqual({
+      program: "My App",
+      args: "30",
+    });
+    expect(splitCommandDisplay("/opt/My App - Beta/bin/worker --serve", "worker")).toEqual({
+      program: "worker",
+      args: "--serve",
+    });
+    expect(
+      splitCommandDisplay(
+        "/Applications/Visual Studio Code - Insiders.app/Contents/MacOS/Electron --type=renderer",
+        "Electron",
+      ),
+    ).toEqual({
+      program: "Electron",
+      args: "--type=renderer",
+    });
+    expect(splitCommandDisplay("/opt/My App/build=release/bin/worker --serve", "worker")).toEqual({
+      program: "worker",
+      args: "--serve",
+    });
+    expect(splitCommandDisplay("/opt/worker v2/bin/worker --serve", "worker")).toEqual({
+      program: "worker",
+      args: "--serve",
+    });
+    expect(
+      splitCommandDisplay("/home/ubuntu/claude workspace/bin/claude --resume", "claude"),
+    ).toEqual({
+      program: "claude",
+      args: "--resume",
+    });
+    expect(splitCommandDisplay("/opt/My App Studio/bin/My App --serve", "My App")).toEqual({
+      program: "My App",
+      args: "--serve",
+    });
+    expect(splitCommandDisplay("/usr/bin/python3 scripts/train.py --epochs 10", "python3")).toEqual(
+      {
+        program: "python3",
+        args: "scripts/train.py --epochs 10",
+      },
+    );
+    expect(
+      splitCommandDisplay("/usr/bin/node dist/server.js config/prod.json", "MainThread"),
+    ).toEqual({
+      program: "node",
+      args: "dist/server.js config/prod.json",
+    });
+    expect(
+      splitCommandDisplay("/usr/bin/python3 scripts/train.py --epochs 10", "MainThread"),
+    ).toEqual({
+      program: "python3",
+      args: "scripts/train.py --epochs 10",
+    });
+    expect(splitCommandDisplay("/usr/bin/node https://example.com/api/v1", "MainThread")).toEqual({
+      program: "node",
+      args: "https://example.com/api/v1",
+    });
+    // Does not absorb normal arguments when the first token already fills Linux's 15-byte comm limit.
+    expect(
+      splitCommandDisplay("/tmp/example/bin/background-sync Worker 30", "background-sync"),
+    ).toEqual({
+      program: "background-sync",
+      args: "Worker 30",
+    });
+    expect(splitCommandDisplay("/usr/bin/node --config=/etc/node", "node")).toEqual({
+      program: "node",
+      args: "--config=/etc/node",
+    });
+  });
+
+  it("keeps multi-word fallback comm names intact when cmdline falls back to comm", () => {
+    expect(splitCommandDisplay("Web Content", "Web Content")).toEqual({
+      program: "Web Content",
+      args: "",
+    });
+    expect(splitCommandDisplay("Isolated Web Co", "Isolated Web Co")).toEqual({
+      program: "Isolated Web Co",
+      args: "",
+    });
+    expect(splitCommandDisplay("kworker/0:1", "kworker/0:1")).toEqual({
+      program: "kworker/0:1",
+      args: "",
     });
   });
 });

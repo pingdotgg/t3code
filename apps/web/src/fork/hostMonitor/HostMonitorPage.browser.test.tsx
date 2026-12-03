@@ -6,7 +6,7 @@ import {
   type HostMonitorSnapshot,
 } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import { act, fakeTimers, render } from "../../../test/render";
 import { dismissContextMenu } from "../../contextMenuFallback";
@@ -459,7 +459,7 @@ describe("HostMonitorPage", () => {
     const search = dialog().getByRole("searchbox", { name: "Filter processes..." });
     await search.fill("writer");
     await expect.element(dialog().getByText("1 process", { exact: true })).toBeVisible();
-    await expect.element(dialog().getByText("writer --serve")).toBeVisible();
+    await expect.element(dialog().getByText("postgres: writer", { exact: true })).toBeVisible();
     await expect.element(dialog().getByText("claude", { exact: true })).not.toBeInTheDocument();
     await search.fill("no-such-process");
     await expect.element(dialog().getByText("0 processes", { exact: true })).toBeVisible();
@@ -566,12 +566,15 @@ describe("HostMonitorPage", () => {
         }),
       );
       await act(() => vi.advanceTimersByTime(500));
-      expect(document.querySelector('[data-context-menu="true"]')).not.toBeNull();
+      const firstMenu = document.querySelector('[data-context-menu="true"]');
+      expect(firstMenu).not.toBeNull();
 
       await act(() => vi.advanceTimersByTime(50));
       openRowContextMenu("claude");
       await act(() => vi.advanceTimersByTime(50));
-      expect(document.querySelector('[data-context-menu="true"]')).not.toBeNull();
+      const replacementMenu = document.querySelector('[data-context-menu="true"]');
+      expect(replacementMenu).not.toBeNull();
+      expect(replacementMenu).not.toBe(firstMenu);
     }
 
     const showTree = page.getByRole("menuitem", { name: "Show process tree", exact: true });
@@ -594,6 +597,7 @@ describe("HostMonitorPage", () => {
 
     await dialog().getByText("t3-server", { exact: true }).click();
     await expect.element(dialog().getByText("claude", { exact: true })).not.toBeInTheDocument();
+    await expect.element(dialog().getByText("4 in lineage", { exact: true })).toBeVisible();
 
     mockState.view = ready({
       ...snapshot,
@@ -775,6 +779,226 @@ describe("HostMonitorPage", () => {
     );
     expect(nameCell.scrollWidth).toBeLessThanOrEqual(nameCell.clientWidth);
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+  });
+
+  it("keeps the Process column unsqueezed at the 768px Split Cockpit breakpoint and expands to 5 columns when wider", async () => {
+    reset(ready());
+    await using _tablet = await useViewport(768, 800);
+    await using _screen = await render(<HostMonitorPage />, { router: "/system" });
+    const vitals = dialog().getByRole("complementary", { name: "System vitals" });
+    const table = (dialog().element() as HTMLElement).querySelector('[role="table"]')!;
+    expect((vitals.element() as HTMLElement).getBoundingClientRect().right).toBeLessThanOrEqual(
+      table.getBoundingClientRect().left + 1,
+    );
+    await expect
+      .element(dialog().getByRole("columnheader", { name: "PID", includeHidden: true }))
+      .not.toBeVisible();
+    await expect
+      .element(dialog().getByRole("columnheader", { name: "Uptime", includeHidden: true }))
+      .not.toBeVisible();
+    const claudeCell = rowByProgram("claude").querySelector('[role="cell"]') as HTMLElement;
+    expect(claudeCell.getBoundingClientRect().width).toBeGreaterThanOrEqual(160);
+
+    await using _desktop = await useViewport(1024, 800);
+    await expect.element(dialog().getByRole("columnheader", { name: "PID" })).toBeVisible();
+    await expect.element(dialog().getByRole("columnheader", { name: "Uptime" })).toBeVisible();
+    expect(claudeCell.getBoundingClientRect().width).toBeGreaterThanOrEqual(200);
+  });
+
+  it("keeps medium program names and argless program names untruncated when the Process cell has room", async () => {
+    const fixture = hostMonitorFixture();
+    reset(
+      ready({
+        ...fixture,
+        processes: [
+          ...fixture.processes,
+          proc(601, 1, "systemd-journald", 5, 0.2, {
+            command: "/usr/lib/systemd/systemd-journald --flush",
+          }),
+          proc(602, 1, "chrome-headless-shell-worker-bin", 4, 0.2, {
+            command: "/usr/bin/chrome-headless-shell-worker-bin",
+          }),
+        ],
+      }),
+    );
+    await using _desktop = await useViewport(1280, 800);
+    await using _screen = await render(<HostMonitorPage />, { router: "/system" });
+    const argless = dialog().getByText("chrome-headless-shell-worker-bin", { exact: true });
+    await expect.element(argless).toBeVisible();
+    const arglessEl = argless.element() as HTMLElement;
+    expect(arglessEl.scrollWidth).toBeLessThanOrEqual(arglessEl.clientWidth);
+
+    await using _phone = await useViewport(361, 662);
+    const medium = dialog().getByText("systemd-journald", { exact: true });
+    await expect.element(medium).toBeVisible();
+    const mediumEl = medium.element() as HTMLElement;
+    expect(mediumEl.scrollWidth).toBeLessThanOrEqual(mediumEl.clientWidth);
+  });
+
+  it("keeps process rows reachable on short stacked viewports and phone virtual keyboards", async () => {
+    const extra = Array.from({ length: 20 }, (_, index) =>
+      proc(700 + index, 1, `svc-${index}`, 0.5, 0.05),
+    );
+    const fixture = hostMonitorFixture();
+    reset(ready({ ...fixture, processes: [...fixture.processes, ...extra] }));
+    await using _keyboard = await useViewport(361, 280);
+    await using _screen = await render(<HostMonitorPage />, { router: "/system" });
+    const dialogEl = dialog().element() as HTMLElement;
+    const headerRect = dialogEl.querySelector("header")!.getBoundingClientRect();
+    const targetRow = rowByProgram("svc-10");
+    targetRow.scrollIntoView({ block: "center" });
+    const rowRect = targetRow.getBoundingClientRect();
+    expect(rowRect.height).toBeGreaterThan(0);
+    expect(rowRect.top).toBeGreaterThanOrEqual(headerRect.bottom - 1);
+    expect(rowRect.bottom).toBeLessThanOrEqual(dialogEl.getBoundingClientRect().bottom + 1);
+  });
+
+  it("keeps the program name visible on a deep collapsed row on a 361px phone", async () => {
+    const deep = Array.from({ length: 12 }, (_, index) =>
+      proc(500 + index, index === 0 ? 1 : 499 + index, `deep-${index + 1}`, 1, 0.1),
+    );
+    const extraChildren = Array.from({ length: 10 }, (_, index) =>
+      proc(550 + index, 507, `leaf-${index + 1}`, 0.5, 0.05),
+    );
+    const fixture = hostMonitorFixture();
+    reset(ready({ ...fixture, processes: [...fixture.processes, ...deep, ...extraChildren] }));
+    await using _viewport = await useViewport(361, 662);
+    await using _screen = await render(<HostMonitorPage />, { router: "/system" });
+    using _menu = { [Symbol.dispose]: () => dismissContextMenu(false) };
+    await expect.element(dialog()).toHaveFocus();
+
+    openRowContextMenu("deep-8");
+    await userEvent.click(page.getByRole("menuitem", { name: "Show process tree", exact: true }));
+    await dialog().getByText("deep-8", { exact: true }).click();
+    await expect.element(dialog().getByText("+14", { exact: true })).toBeVisible();
+
+    const programEl = dialog().getByText("deep-8", { exact: true }).element() as HTMLElement;
+    expect(programEl.getBoundingClientRect().width).toBeGreaterThanOrEqual(40);
+    expect(programEl.scrollWidth).toBeLessThanOrEqual(programEl.clientWidth);
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
+  });
+
+  it("does not truncate 5-digit multicore CPU percentages", async () => {
+    const fixture = hostMonitorFixture();
+    reset(
+      ready({
+        ...fixture,
+        processes: [
+          ...fixture.processes,
+          proc(650, 1, "big-compile", 10_000, 4.2, { uptimeSeconds: 90 }),
+        ],
+      }),
+    );
+    await using _desktop = await useViewport(1280, 800);
+    await using _screen = await render(<HostMonitorPage />, { router: "/system" });
+    const cpuCell = rowByProgram("big-compile").querySelectorAll<HTMLElement>('[role="cell"]')[3]!;
+    expect(cpuCell.textContent).toBe("10000.0%");
+    expect(cpuCell.scrollWidth).toBeLessThanOrEqual(cpuCell.clientWidth);
+
+    await using _phone = await useViewport(361, 662);
+    expect(cpuCell.scrollWidth).toBeLessThanOrEqual(cpuCell.clientWidth);
+  });
+
+  it("keeps suppressing the synthetic click when a native contextmenu replaces an open long-press menu", async () => {
+    reset(ready());
+    await using _viewport = await useViewport(361, 662);
+    await using _screen = await render(<HostMonitorPage />, { router: "/system" });
+    using _menu = { [Symbol.dispose]: () => dismissContextMenu(false) };
+    await expect.element(dialog()).toHaveFocus();
+
+    openRowContextMenu("claude");
+    await userEvent.click(page.getByRole("menuitem", { name: "Show process tree", exact: true }));
+    await expect.element(dialog().getByText("Process tree · claude (PID 101)")).toBeVisible();
+
+    const row = rowByProgram("t3-server");
+    row.scrollIntoView({ block: "center" });
+    const bounds = row.getBoundingClientRect();
+    const frame = window.frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 };
+    const startX = Math.round(bounds.left + 20);
+    const startY = Math.round(bounds.top + bounds.height / 2);
+
+    const events = new AbortController();
+    using _listeners = { [Symbol.dispose]: () => events.abort() };
+    const captureOptions = { capture: true, signal: events.signal };
+    let trustedContextMenu = false;
+    document.addEventListener(
+      "contextmenu",
+      (event) => {
+        if (row.contains(event.target as Node)) trustedContextMenu = event.isTrusted;
+      },
+      captureOptions,
+    );
+    // Isolate the browser-generated contextmenu event from the right-button press used to trigger it.
+    document.addEventListener(
+      "pointerdown",
+      (event) => {
+        if (event.button !== 2) return;
+        event.stopImmediatePropagation();
+        event.preventDefault();
+      },
+      captureOptions,
+    );
+    document.addEventListener(
+      "mousedown",
+      (event) => {
+        if (event.button === 2) event.preventDefault();
+      },
+      captureOptions,
+    );
+
+    let firstMenu: Element | null;
+    {
+      using _timers = fakeTimers();
+      row.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          bubbles: true,
+          isPrimary: true,
+          pointerId: 3,
+          pointerType: "touch",
+          clientX: startX,
+          clientY: startY,
+        }),
+      );
+      await act(() => vi.advanceTimersByTime(500));
+      firstMenu = document.querySelector('[data-context-menu="true"]');
+      expect(firstMenu).not.toBeNull();
+      // Advance past contextMenuFallback's next animation frame so contextmenu dismissal is armed.
+      await act(() => vi.advanceTimersByTime(50));
+    }
+
+    for (const [type, buttons] of [
+      ["mousePressed", 2],
+      ["mouseReleased", 0],
+    ] as const) {
+      await cdp().send("Input.dispatchMouseEvent", {
+        type,
+        button: "right",
+        buttons,
+        clickCount: 1,
+        x: Math.round(bounds.right - 20) + frame.left,
+        y: startY + frame.top,
+      });
+    }
+
+    const replacementMenu = document.querySelector('[data-context-menu="true"]');
+    expect(trustedContextMenu).toBe(true);
+    expect(replacementMenu).not.toBeNull();
+    expect(replacementMenu).not.toBe(firstMenu);
+    expect(row.getAttribute("aria-expanded")).toBe("true");
+
+    // A synthetic click from the touch release must still be suppressed.
+    await act(() => {
+      row.click();
+    });
+    expect(row.getAttribute("aria-expanded")).toBe("true");
+
+    await expect.element(dialog().getByText("claude", { exact: true })).toBeVisible();
+    dismissContextMenu(false);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    await dialog().getByText("t3-server", { exact: true }).click();
+    await expect.element(dialog().getByText("claude", { exact: true })).not.toBeInTheDocument();
   });
 
   it("needs environment maintain access", async () => {
