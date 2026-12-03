@@ -76,9 +76,11 @@ const verifySession = (runtime: Runtime, mapError: (cause: unknown) => ProviderS
   runtime.start().pipe(
     Effect.mapError(mapError),
     Effect.flatMap((started) =>
-      runtime
-        .deleteSession(started.sessionId)
-        .pipe(Effect.timeoutOption("5 seconds"), Effect.ignore),
+      Effect.addFinalizer(() =>
+        runtime
+          .deleteSession(started.sessionId)
+          .pipe(Effect.timeoutOption("5 seconds"), Effect.ignore),
+      ),
     ),
   );
 
