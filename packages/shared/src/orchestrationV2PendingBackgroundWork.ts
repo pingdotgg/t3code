@@ -109,7 +109,9 @@ export function backgroundWorkHoldsCompletion(
 
 // Commands and monitors are as often a dev server or its watchdog as a wait, so they hold
 // only when the agent marks them awaited.
-function backgroundWorkKindHoldsCompletion(kind: PendingBackgroundWorkTask["kind"]): boolean {
+export function backgroundWorkKindHoldsCompletion(
+  kind: PendingBackgroundWorkTask["kind"],
+): boolean {
   switch (kind) {
     case "command":
     case "monitor":

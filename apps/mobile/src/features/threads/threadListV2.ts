@@ -324,12 +324,15 @@ export function resolveThreadListV2Status(
   }
   const connectionStatus = resolveThreadConnectionStatus(thread);
   if (connectionStatus !== null) return connectionStatus;
-  if (thread.runtime?.status === "running" && thread.blockedOnThreadWait === true) {
+  if (
+    thread.runtime?.status === "waiting" ||
+    (thread.runtime?.status === "running" && thread.blockedOnThreadWait === true)
+  ) {
     return "waiting";
   }
   if (
     thread.runtime !== null &&
-    ["preparing", "queued", "starting", "running", "waiting"].includes(thread.runtime.status)
+    ["preparing", "queued", "starting", "running"].includes(thread.runtime.status)
   ) {
     return "working";
   }

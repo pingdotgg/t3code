@@ -997,7 +997,10 @@ export function resolveSidebarThreadStatus(thread: SidebarThreadStatusInput): Si
   }
   const connectionStatus = resolveThreadConnectionStatus(thread);
   if (connectionStatus !== null) return connectionStatus;
-  if (thread.runtime?.status === "running" && thread.blockedOnThreadWait === true) {
+  if (
+    thread.runtime?.status === "waiting" ||
+    (thread.runtime?.status === "running" && thread.blockedOnThreadWait === true)
+  ) {
     return "waiting";
   }
   if (thread.runtime?.status === "preparing") {
@@ -1005,7 +1008,7 @@ export function resolveSidebarThreadStatus(thread: SidebarThreadStatusInput): Si
   }
   if (
     thread.runtime !== null &&
-    ["queued", "starting", "running", "waiting"].includes(thread.runtime.status)
+    ["queued", "starting", "running"].includes(thread.runtime.status)
   ) {
     return "working";
   }
@@ -1305,8 +1308,7 @@ export function resolveThreadStatusPill(input: {
 
   if (
     thread.remoteWorking ||
-    (thread.runtime?.status === "running" && thread.blockedOnThreadWait !== true) ||
-    thread.runtime?.status === "waiting"
+    (thread.runtime?.status === "running" && thread.blockedOnThreadWait !== true)
   ) {
     return {
       label: msg("Working"),
@@ -1335,7 +1337,11 @@ export function resolveThreadStatusPill(input: {
     dotClass: "bg-sidebar-muted-foreground",
     pulse: false,
   };
-  if (thread.runtime?.status === "running" && thread.blockedOnThreadWait === true) return waiting;
+  if (
+    thread.runtime?.status === "waiting" ||
+    (thread.runtime?.status === "running" && thread.blockedOnThreadWait === true)
+  )
+    return waiting;
 
   // A failed run goes to the inbox even while background work holds the thread.
   if (hasUnseenRunFailure(thread)) {

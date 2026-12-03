@@ -2,6 +2,10 @@
 import { threadRuntimeIsActive, type EnvironmentThreadShell } from "./models.ts";
 import { toSortableTimestamp } from "./threadSort.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
+import {
+  backgroundWorkHoldsCompletion,
+  backgroundWorkKindHoldsCompletion,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 
 type WorkingThreadInput = Pick<
   EnvironmentThreadShell,
@@ -13,12 +17,25 @@ type WorkingThreadInput = Pick<
   | "latestRun"
   | "runtime"
   | "remoteWorking"
->;
+  | "blockedOnThreadWait"
+> & {
+  readonly pendingBackgroundTasks?: EnvironmentThreadShell["pendingBackgroundTasks"];
+};
 
 export function isThreadWorking(thread: WorkingThreadInput): boolean {
   if (thread.hasPendingApprovals || thread.hasPendingUserInput) return false;
   if (thread.pendingSubagentRequest != null) return false;
   if (thread.remoteWorking) return true;
+  if (thread.runtime?.status === "waiting") return false;
+  if (thread.runtime?.status === "running" && thread.blockedOnThreadWait === true) return false;
+  if (thread.runtime?.status === "idle") {
+    const tasks = thread.pendingBackgroundTasks ?? [];
+    if (
+      backgroundWorkHoldsCompletion(tasks) &&
+      !tasks.some((task) => backgroundWorkKindHoldsCompletion(task.kind))
+    )
+      return false;
+  }
   if (!threadRuntimeIsActive(thread.runtime) && thread.runtime?.status !== "idle") return false;
   const run = thread.latestRun;
   const runSettled =
