@@ -33,6 +33,7 @@ import {
   type WorkspaceMcpActiveItem,
   type WorkspaceMcpAppPage,
 } from "./workspaceMcpApps";
+import { workspaceMcpFetch } from "./workspaceMcpHttp";
 
 function saveDownloadedBytes(bytes: Uint8Array, name: string, mimeType: string) {
   const copy = new Uint8Array(bytes.byteLength);
@@ -180,7 +181,7 @@ function StandaloneMcpAppFrameInstance({
       if (!visible) {
         throw new McpAppHostRefusal({ message: "The app is in the background." });
       }
-      const res = await fetch("/api/workspace-mcp-apps/call-tool", {
+      const res = await workspaceMcpFetch("/api/workspace-mcp-apps/call-tool", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -216,7 +217,7 @@ function StandaloneMcpAppFrameInstance({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the MCP App HTML document from the backend for this keyed frame instance
   useEffect(() => {
     let cancelled = false;
-    void fetch(page.uiUrl)
+    void workspaceMcpFetch(page.uiUrl)
       .then(async (res) => {
         if (!res.ok) {
           const data = (await res.json().catch(() => ({}))) as { error?: string };

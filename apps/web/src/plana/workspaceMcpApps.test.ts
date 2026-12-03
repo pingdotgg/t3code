@@ -71,6 +71,7 @@ describe("parseWorkspaceMcpUiLink", () => {
 
 describe("fetchWorkspaceMcpApps", () => {
   afterEach(() => {
+    Reflect.deleteProperty(globalThis, "window");
     vi.unstubAllGlobals();
   });
 
@@ -94,8 +95,14 @@ describe("fetchWorkspaceMcpApps", () => {
       ),
     );
 
+    Object.defineProperty(globalThis, "window", {
+      configurable: true,
+      value: { location: { href: "http://127.0.0.1:3773/", origin: "http://127.0.0.1:3773" } },
+    });
+
     const older = fetchWorkspaceMcpApps(true);
     const newer = fetchWorkspaceMcpApps(true);
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
     answers[1]!("plana-lagstiftning");
     await newer;
     answers[0]!("plana-mallar");
