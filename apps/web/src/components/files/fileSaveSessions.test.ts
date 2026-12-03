@@ -25,7 +25,8 @@ function setup() {
   const persist = vi.fn<FileSaveSessionDeps["persist"]>(async () => AsyncResult.success(undefined));
   const confirm = vi.fn((_target: FileSaveTarget, _contents: string) => true);
   const onPendingChange = vi.fn();
-  const reportFailure = vi.fn<FileSaveSessionDeps["reportFailure"]>();
+  const dismissFailure = vi.fn();
+  const reportFailure = vi.fn<FileSaveSessionDeps["reportFailure"]>(() => dismissFailure);
   const sessions = createFileSaveSessions({
     debounceMs: 500,
     canPersist: () => state.writable,
@@ -47,6 +48,7 @@ function setup() {
     persist,
     confirm,
     reportFailure,
+    dismissFailure,
     onPendingChange,
     writes,
     [Symbol.dispose]: () => vi.useRealTimers(),
@@ -286,6 +288,29 @@ describe("file save sessions", () => {
     expect(h.reportFailure).toHaveBeenCalledTimes(2);
     expect(h.reportFailure).toHaveBeenLastCalledWith(target, failure, expect.any(Function));
     expect(h.onPendingChange).toHaveBeenLastCalledWith("file.txt", true);
+  });
+
+  it("dismisses a shown failure once a later write succeeds", async () => {
+    using h = setup();
+    h.persist.mockResolvedValueOnce(AsyncResult.failure(Cause.fail("permission denied")));
+    h.sessions.acquire(target, h.onPendingChange);
+    h.sessions.change(target, "a");
+    await vi.advanceTimersByTimeAsync(500);
+    expect(h.reportFailure).toHaveBeenCalledOnce();
+    expect(h.dismissFailure).not.toHaveBeenCalled();
+
+    h.sessions.change(target, "ab");
+    await vi.advanceTimersByTimeAsync(500);
+    expect(h.dismissFailure).toHaveBeenCalledOnce();
+    expect(h.onPendingChange).toHaveBeenLastCalledWith("file.txt", false);
+
+    h.persist.mockResolvedValueOnce(AsyncResult.failure(Cause.fail("permission denied")));
+    h.sessions.change(target, "abc");
+    await vi.advanceTimersByTimeAsync(500);
+    expect(h.reportFailure).toHaveBeenCalledTimes(2);
+    h.sessions.change(target, "abcd");
+    await vi.advanceTimersByTimeAsync(500);
+    expect(h.dismissFailure).toHaveBeenCalledTimes(2);
   });
 
   it("keeps edits pending while unwritable and resumes them when access returns", async () => {
