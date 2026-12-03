@@ -818,8 +818,7 @@ export function createDeviceStreamClient(
                 await reader.cancel().catch(() => {});
                 if (!isCurrent()) return;
                 if (serveSimOnly)
-                  setStatus(
-                    "error",
+                  fail(
                     resolve(
                       msg`This browser cannot decode this device's ${{ codec: avcCodecString(chunk.payload) }} stream.`,
                     ),
