@@ -1,5 +1,5 @@
 diff --git a/dist/NodeChildProcessSpawner.d.ts b/dist/NodeChildProcessSpawner.d.ts
-index ac7b04423778ade34fa967d28731d0f128610759..0ad793f0c33d802d4663af1f20f383120522f62c 100644
+index 8d4fbd9ac654d24110de00a3a50ed6b8668f8cb1..cebce918b00077ee7c7505bd80aead6fb2bfd889 100644
 --- a/dist/NodeChildProcessSpawner.d.ts
 +++ b/dist/NodeChildProcessSpawner.d.ts
 @@ -35,6 +35,8 @@
@@ -32,10 +32,10 @@ index ac7b04423778ade34fa967d28731d0f128610759..0ad793f0c33d802d4663af1f20f38312
      readonly currentPid: Effect.Effect<Option.Option<ProcessId>>;
  }>;
 diff --git a/dist/NodeChildProcessSpawner.js b/dist/NodeChildProcessSpawner.js
-index 025709824cffb7bb2a8f4c20b79806dea794c34e..f166bc3b5244f76c2e8fa0a673e8420a0e6645c3 100644
+index 3f8f1f1d151de7f87f23afebe74ca017d13e2fe9..4ecce2093977538686d806b58412aa53570e7ed8 100644
 --- a/dist/NodeChildProcessSpawner.js
 +++ b/dist/NodeChildProcessSpawner.js
-@@ -88,20 +88,36 @@ const isProcessAlive = (command, childProcess) => {
+@@ -103,14 +103,30 @@ const isProcessAlive = (command, childProcess) => {
      return isUnsignallableProcessGroup(error);
    }
  };
@@ -63,20 +63,22 @@ index 025709824cffb7bb2a8f4c20b79806dea794c34e..f166bc3b5244f76c2e8fa0a673e8420a
 +    stdio: "ignore",
      windowsHide: true
 -  }, onExit);
-+  });
++  }, []);
 +  killer.on("error", finish);
 +  killer.on("exit", code => finish(code === 0 ? null : new Error(`taskkill exited with code ${code}`)));
  };
- const spawnDirect = (command, args, options) => NodeChildProcess.spawn(command, args, options);
+ const spawnDirect = (command, args, options, halfOpen) => {
+   const childProcess = NodeChildProcess.spawn(command, args, options);
+@@ -123,7 +139,7 @@ const spawnDirect = (command, args, options, halfOpen) => {
  // Returns the function that launches a command. The proxy process layer waits
  // here, interruptibly, for a proxy process that is ready, since the launch
  // itself cannot be interrupted.
--const makeWith = /*#__PURE__*/Effect.fnUntraced(function* (prepareSpawn) {
-+const makeWith = /*#__PURE__*/Effect.fnUntraced(function* (prepareSpawn, killSpawn) {
+-const makeWith = /*#__PURE__*/Effect.fnUntraced(function* (prepareSpawn, supportsInheritedFds) {
++const makeWith = /*#__PURE__*/Effect.fnUntraced(function* (prepareSpawn, supportsInheritedFds, killSpawn) {
    const fs = yield* FileSystem.FileSystem;
    const path = yield* Path.Path;
    const resolveWorkingDirectory = Effect.fnUntraced(function* (options) {
-@@ -372,7 +388,7 @@ const makeWith = /*#__PURE__*/Effect.fnUntraced(function* (prepareSpawn) {
+@@ -418,7 +434,7 @@ const makeWith = /*#__PURE__*/Effect.fnUntraced(function* (prepareSpawn, support
    const killProcessGroup = (command, childProcess, signal) => {
      if (globalThis.process.platform === "win32") {
        return Effect.callback(resume => {
@@ -85,27 +87,34 @@ index 025709824cffb7bb2a8f4c20b79806dea794c34e..f166bc3b5244f76c2e8fa0a673e8420a
            if (error) {
              resume(Effect.fail(toPlatformError("kill", toError(error), command)));
            } else {
-@@ -813,6 +829,7 @@ export class ProxyProcess extends /*#__PURE__*/Context.Service()("@effect/platfo
+@@ -854,6 +870,7 @@ export class ProxyProcess extends /*#__PURE__*/Context.Service()("@effect/platfo
   * @category layers
   * @since 4.1.6
   */
-+export const layerWithSpawn = spawnProcess => Layer.effect(ChildProcessSpawner, makeWith(Effect.succeed(spawnProcess), spawnProcess));
++export const layerWithSpawn = spawnProcess => Layer.effect(ChildProcessSpawner, makeWith(Effect.succeed(spawnProcess), true, spawnProcess));
  export const layerProxyProcess = options => Layer.effectContext(Effect.gen(function* () {
    if (globalThis.process.platform === "win32") {
      return yield* Effect.fail(PlatformError.systemError({
 diff --git a/dist/internal/proxyProcess.js b/dist/internal/proxyProcess.js
-index edd291c8c09466ff05c45f9b68f0d50c6f74f6f6..137e9fb89b05647de48bad93ba607f0af624d6e5 100644
+index aa481514522573c3d707c362e8bce49ac43af1fa..8bbee76d5e285dd043f22eda8f5f0588f1e4b22e 100644
 --- a/dist/internal/proxyProcess.js
 +++ b/dist/internal/proxyProcess.js
-@@ -164,6 +164,7 @@ class Proxy {
+@@ -168,11 +168,14 @@ class Proxy {
    child;
    // Bounds the wait for `Ready`, and for the reply to each sent request
    timers = /*#__PURE__*/new Map();
 +  heard = 0;
++  socketPath;
    constructor(options) {
      this.options = options;
      try {
-@@ -186,7 +187,7 @@ class Proxy {
+       this.directory = Fs.mkdtempSync(Path.join(Os.tmpdir(), "effect-proxy-"));
+       const socketPath = Path.join(this.directory, "socket");
++      this.socketPath = socketPath;
+       if (Buffer.byteLength(socketPath) > maxSocketPathLength) {
+         throw new Error(`The proxy process socket path ${socketPath} exceeds ${maxSocketPathLength} bytes; set TMPDIR to a shorter directory`);
+       }
+@@ -190,7 +193,7 @@ class Proxy {
        }
        this.child = NodeChildProcess.spawn(options.executable ?? globalThis.process.execPath, options.args ?? ["--input-type=module", "-e", source], {
          env,
@@ -114,27 +123,36 @@ index edd291c8c09466ff05c45f9b68f0d50c6f74f6f6..137e9fb89b05647de48bad93ba607f0a
          windowsHide: true
        });
        this.pid = this.child.pid;
-@@ -295,21 +296,31 @@ class Proxy {
+@@ -299,26 +302,35 @@ class Proxy {
    }
    startTimer(key) {
      const millis = this.options.responseTimeoutMillis;
 -    const timer = setTimeout(() => {
--      this.stop(Object.assign(new Error(`The proxy process did not respond within ${millis} ms`), {
--        code: "ETIMEDOUT"
--      }));
+-      // Defer past the I/O poll so queued replies are read first; keep
+-      // referenced so an idle loop still runs the check immediately.
+-      setImmediate(() => {
+-        if (this.timers.get(key) !== timer) return;
+-        this.stop(Object.assign(new Error(`The proxy process did not respond within ${millis} ms`), {
+-          code: "ETIMEDOUT"
+-        }));
+-      });
 -    }, millis);
 -    // Whatever waits for the reply keeps the application running
 -    timer.unref();
 -    this.timers.set(key, timer);
 +    // Effect-TS/effect#11008: a blocked event loop runs due timers before it reads waiting replies.
 +    const arm = heard => {
-+      const timer = setTimeout(() => setImmediate(() => {
-+        if (this.timers.get(key) !== timer) return;
-+        if (this.heard !== heard) return arm(this.heard);
-+        this.stop(Object.assign(new Error(`The proxy process did not respond within ${millis} ms`), {
-+          code: "ETIMEDOUT"
-+        }));
-+      }), millis);
++      const timer = setTimeout(() => {
++        // Defer past the I/O poll so queued replies are read first; keep
++        // referenced so an idle loop still runs the check immediately.
++        setImmediate(() => {
++          if (this.timers.get(key) !== timer) return;
++          if (this.heard !== heard) return arm(this.heard);
++          this.stop(Object.assign(new Error(`The proxy process did not respond within ${millis} ms`), {
++            code: "ETIMEDOUT"
++          }));
++        });
++      }, millis);
 +      // Whatever waits for the reply keeps the application running
 +      timer.unref();
 +      this.timers.set(key, timer);
@@ -155,7 +173,7 @@ index edd291c8c09466ff05c45f9b68f0d50c6f74f6f6..137e9fb89b05647de48bad93ba607f0a
      this.closeServer();
    }
    updateRef() {
-@@ -322,6 +333,7 @@ class Proxy {
+@@ -331,6 +343,7 @@ class Proxy {
      }
    }
    receive(message) {
@@ -163,6 +181,19 @@ index edd291c8c09466ff05c45f9b68f0d50c6f74f6f6..137e9fb89b05647de48bad93ba607f0a
      if (message._tag === "Ready") return this.onReady();
      const command = this.commands.get(message.id);
      if (command === undefined) return;
+@@ -439,9 +452,10 @@ export const make = options => {
+   const get = () => {
+     if (current.exited) {
+       current = new Proxy(options);
+-    } else if (current.credentials !== credentials()) {
++    } else if (current.credentials !== credentials() || current.ready && !Fs.existsSync(current.socketPath)) {
+       // The application changed its credentials, so its commands must not
+-      // run with the old ones
++      // run with the old ones. Or a temp-directory cleanup deleted the socket,
++      // so every command's stdio would fail to connect.
+       const previous = current;
+       current = new Proxy(options);
+       retired.add(previous);
 diff --git a/dist/internal/proxyProcessSource.js b/dist/internal/proxyProcessSource.js
 index 3cd0dabe30e9f90ac854462cdb65440d9acd5c83..3d11435f1ba567d0929505e85f54aa5e2d427560 100644
 --- a/dist/internal/proxyProcessSource.js

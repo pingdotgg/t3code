@@ -1,12 +1,13 @@
 import { githubHeadingSlug } from "./markdownFragments";
 
 // Footnotes, raw HTML, container directives and display math can tie blocks together.
-const DOCUMENT_WIDE_SYNTAX = /^ {0,3}(?:<[A-Za-z!?/]|:::|\$\$)|\[\^/m;
+const DOCUMENT_WIDE_SYNTAX = /^ {0,3}(?:<[A-Za-z!?/]|:::|\$\$|\\\[)|\[\^/m;
 // Link definitions apply document-wide, even inside quotes or list items and with multiline labels.
 const REFERENCE_DEFINITION_PATTERN =
   /^[ \t]*(?:(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t]))[ \t]*)*\[(?:\\[\s\S]|[^[\]\\])+\]:/m;
 // A backtick fence's info string cannot contain a backtick, so "```a``` is inline" is a code span.
 const FENCE_PATTERN = /^ {0,3}(`{3,}(?![^`\n]*`)|~{3,})/;
+const BLANK_LINE_PATTERN = /^[ \t]*$/;
 // After a blank line these still continue the previous block: a list item or indented content.
 const CONTINUATION_PATTERN = /^(?:[ \t]|(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$))/;
 // Claude insight fences render as one callout, so they stay in one block until the closing rule.
@@ -73,14 +74,14 @@ export function splitMarkdownBlocks(text: string): string[] | null {
         opener &&
         opener[0] === fence[0] &&
         opener.length >= fence.length &&
-        line.trim() === opener
+        BLANK_LINE_PATTERN.test(line.slice(line.indexOf(opener) + opener.length))
       ) {
         fence = null;
       }
     } else if (insightIndent !== null && INSIGHT_CLOSE_PATTERN.exec(line)?.[1] === insightIndent) {
       insightIndent = null;
       afterBlankLine = false;
-    } else if (line.trim() === "") {
+    } else if (BLANK_LINE_PATTERN.test(line)) {
       afterBlankLine = true;
     } else {
       if (headingNeedsWholeDocument(line, mayUnderline)) return null;

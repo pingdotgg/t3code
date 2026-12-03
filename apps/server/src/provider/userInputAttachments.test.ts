@@ -783,6 +783,46 @@ describe("question answer paths", () => {
           ],
         },
         {
+          ext: "epub",
+          bounded: true,
+          parts: {
+            "META-INF/container.xml": '<container><rootfile full-path="book.opf"/></container>',
+            "book.opf":
+              '<package><manifest><item id="a" href="dawn.xht" media-type="application/xhtml+xml"/><item id="b" href="dusk.xht" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/><itemref idref="b"/></spine></package>',
+            "dawn.xht":
+              '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Take the 07:15 ferry.</p></body></html>',
+            "dusk.xht":
+              '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Meet at Pier 8.</p></body></html>',
+          },
+          expected: ["## Chapter 1\nTake the 07:15 ferry.\n\n## Chapter 2\nMeet at Pier 8."],
+          absent: ["Skipped document part"],
+        },
+        {
+          ext: "epub",
+          parts: {
+            "META-INF/container.xml": '<container><rootfile full-path="book.opf"/></container>',
+            "book.opf":
+              '<package><manifest><item id="schedule" href="schedule.csv" media-type="text/csv" fallback="data"/>' +
+              '<item id="data" href="schedule.xml" media-type="application/vnd.example.schedule+xml" fallback="book"/>' +
+              '<item id="book" href="schedule.dtb" media-type="application/x-dtbook+xml" fallback="text"/>' +
+              '<item id="text" href="departures.xhtml" media-type="application/xhtml+xml" fallback="arrival"/>' +
+              '<item id="arrival" href="arrival.svg" media-type="image/svg+xml"/>' +
+              '<item id="loop" href="loop.csv" media-type="text/csv" fallback="loop"/></manifest>' +
+              '<spine><itemref idref="schedule"/><itemref idref="arrival"/><itemref idref="loop"/></spine></package>',
+            "schedule.csv": "departure,07:15",
+            "schedule.xml": "<data>Raw schedule metadata</data>",
+            "schedule.dtb": "<dtbook><p>Unloaded DTBook copy</p></dtbook>",
+            "departures.xhtml": "<html><body><p>Take the 07:15 ferry.</p></body></html>",
+            "arrival.svg":
+              '<svg xmlns="http://www.w3.org/2000/svg"><text>Meet at Pier 8.</text></svg>',
+          },
+          expected: [
+            "## Chapter 1\nTake the 07:15 ferry.\n\n## Chapter 2\nMeet at Pier 8.",
+            "[Skipped document part: chapter 3 (missing or invalid XML).]",
+          ],
+          absent: ["Raw schedule metadata"],
+        },
+        {
           ext: "docx",
           bounded: true,
           parts: {
@@ -790,6 +830,16 @@ describe("question answer paths", () => {
               '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Before</w:t></w:r><w:r><w:drawing><w:txbxContent><w:p><w:r><w:t>Box text</w:t></w:r></w:p></w:txbxContent></w:drawing></w:r><w:r><w:t>After</w:t></w:r></w:p></w:body></w:document>',
           },
           expected: ["Before\nBox text\nAfter"],
+        },
+        {
+          ext: "docx",
+          bounded: true,
+          parts: {
+            // Pretty-printed WordprocessingML: only <w:t> text is document content.
+            "word/document.xml":
+              '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">\n  <w:body>\n    <w:p>\n      <w:r>\n        <w:t xml:space="preserve">Invoice </w:t>\n      </w:r>\n      <w:r>\n        <w:rPr>\n          <w:b/>\n        </w:rPr>\n        <w:t>INV-</w:t>\n      </w:r>\n      <w:r>\n        <w:t xml:space="preserve">0042: $1</w:t>\n      </w:r>\n      <w:r>\n        <w:rPr>\n          <w:b/>\n        </w:rPr>\n        <w:t>200</w:t>\n      </w:r>\n      <w:r>\n        <w:t xml:space="preserve"> due.</w:t>\n      </w:r>\n    </w:p>\n  </w:body>\n</w:document>',
+          },
+          expected: ["Invoice INV-0042: $1200 due."],
         },
         {
           ext: "epub",
