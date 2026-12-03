@@ -51,7 +51,18 @@ function choiceOptions(
 ): Option[] | undefined {
   if (!Array.isArray(entries) || entries.length === 0) return undefined;
   const options = entries.map(toOption);
-  return options.every((option) => option !== undefined) ? options : undefined;
+  return options.every((option) => option !== undefined) ? distinctLabels(options) : undefined;
+}
+
+/** A label can collide with another option's label; quote every value in that case. */
+function distinctLabels(options: Option[]): Option[] {
+  return new Set(options.map((option) => option.label)).size === options.length
+    ? options
+    : options.map((option) => {
+        const label = JSON.stringify(option.value);
+        const description = option.description === option.label ? label : option.description;
+        return { ...option, label, description };
+      });
 }
 
 function enumOptions(entries: unknown): Option[] | undefined {
@@ -68,13 +79,7 @@ function enumOptions(entries: unknown): Option[] | undefined {
     const label = plain !== "" && counts.get(plain) === 1 ? plain : JSON.stringify(value);
     return { label, description: label, value };
   });
-  // A quoted fallback can collide with a literal label; quote every value in that case.
-  return new Set(options.map((option) => option.label)).size === options.length
-    ? options
-    : options.map((option) => {
-        const label = JSON.stringify(option.value);
-        return { ...option, label, description: label };
-      });
+  return distinctLabels(options);
 }
 
 /** Titled entries (`oneOf` on strings, `anyOf` on array items) carry a title for their `const`. */
