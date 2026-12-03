@@ -7,6 +7,7 @@ import {
   AuthSourceControlWriteScope,
   EnvironmentId,
   ProjectId,
+  type ScopedProjectRef,
   ThreadId,
 } from "@t3tools/contracts";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -39,7 +40,7 @@ const scopes = vi.hoisted(() => ({
   createNewProject: vi.fn<() => Promise<typeof createdProject>>(),
   openDraft: vi.fn<() => Promise<void>>(),
   addProject: vi.fn<() => Promise<{ _tag: "Success"; value: Partial<EnvironmentProject> }>>(),
-  waitForProject: vi.fn<() => Promise<EnvironmentProject | undefined>>(),
+  waitForProject: vi.fn<(ref: ScopedProjectRef) => Promise<EnvironmentProject>>(),
 }));
 const setup = (deniedScope?: string, sourceControl?: unknown, isBrowsePending = false) => {
   scopes.denied = deniedScope;
@@ -54,7 +55,7 @@ const setup = (deniedScope?: string, sourceControl?: unknown, isBrowsePending = 
     value: { id: ProjectId.make("project-cloned") },
   });
   scopes.isBrowsePending = isBrowsePending;
-  scopes.waitForProject.mockReset().mockResolvedValue(undefined);
+  scopes.waitForProject.mockReset().mockRejectedValue(new Error("The project did not appear."));
 };
 const githubAvailable = {
   versionControlSystems: [],
@@ -115,7 +116,10 @@ vi.mock("../state/use-atom-command", () => ({
         ? scopes.addProject
         : command === projectEnvironment.moveThreadWorkspace
           ? scopes.moveWorkspace
-          : async () => ({ _tag: "Success", value: { projectId: "project-cloned" } }),
+          : async () => ({
+              _tag: "Success",
+              value: { projectId: "project-cloned", cwd: "/workspace/project-cloned" },
+            }),
 }));
 vi.mock("../state/use-atom-query-runner", () => ({
   // Doubles as the add-project folder scan, which finds nothing to track.
@@ -380,6 +384,10 @@ async function startLateProjectAdd(source: string, input: string, draftId?: Draf
   const created = Promise.withResolvers<typeof createdProject>();
   scopes.createNewProject.mockReturnValue(created.promise);
   scopes.openDraft.mockReturnValue(finished.promise);
+  if (source === "New project") {
+    // A new project opens once its synced record arrives.
+    scopes.waitForProject.mockImplementation(async (ref) => project(ref.projectId));
+  }
   scopes.addProject.mockImplementation(async () => {
     await finished.promise;
     return { _tag: "Success", value: project("added") };
@@ -522,6 +530,64 @@ it.each([
       });
       expect(store.getDraftSession(draftId)?.projectId).toBe(row.assignments[index]);
     }
+  } finally {
+    store.clearDraftThread(draftId);
+  }
+});
+
+it.each([
+  { projectUpdate: "on time", arrives: true },
+  { projectUpdate: "late", arrives: false },
+])("moves the draft to a clone whose project update arrives $projectUpdate", async (row) => {
+  setup();
+  const draftId = DraftId.make("draft-cloning-project");
+  const store = useComposerDraftStore.getState();
+  store.setProjectDraftThreadId(
+    scopeProjectRef(environmentId, ProjectId.make("original")),
+    draftId,
+  );
+  store.setPrompt(draftId, "Keep this draft");
+  const update = Promise.withResolvers<EnvironmentProject>();
+  const synced = Promise.withResolvers<EnvironmentProject>();
+  scopes.waitForProject.mockReturnValueOnce(update.promise).mockReturnValue(synced.promise);
+  const clonedRecord: EnvironmentProject = {
+    ...project("project-cloned"),
+    repositoryIdentity: {
+      canonicalKey: "example.com/team/project-cloned",
+      locator: {
+        source: "git-remote",
+        remoteName: "origin",
+        remoteUrl: "https://example.com/team/project-cloned.git",
+      },
+      rootPath: "/workspace/project-cloned",
+    },
+  };
+  try {
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+    await act(() => openCommandPalette({ open: "add-project", draftId }));
+    await page.getByText("Git URL", { exact: true }).click();
+    await page.getByRole("combobox").fill("https://example.com/team/project-cloned.git");
+    await userEvent.keyboard("{Enter}");
+    await page.getByRole("combobox").fill("/workspace/project-cloned");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByRole("combobox")).not.toBeInTheDocument();
+
+    expect(scopes.waitForProject).toHaveBeenCalledOnce();
+    await act(async () => {
+      if (row.arrives) update.resolve(clonedRecord);
+      else update.reject(new Error("The project did not appear."));
+      await update.promise.catch(() => undefined);
+    });
+    expect(store.getDraftSession(draftId)?.projectId).toBe("project-cloned");
+    await act(async () => {
+      synced.resolve(clonedRecord);
+      await synced.promise;
+    });
+    expect(
+      store.getDraftSessionByLogicalProjectKey("example.com/team/project-cloned")?.draftId,
+    ).toBe(draftId);
+    expect(store.getComposerDraft(draftId)?.prompt).toBe("Keep this draft");
+    expect(scopes.openDraft).not.toHaveBeenCalled();
   } finally {
     store.clearDraftThread(draftId);
   }
