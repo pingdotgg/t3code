@@ -1477,3 +1477,42 @@ code {
 [data-sidebar-state="collapsed"] .workspace-titlebar {
   padding-left: var(--workspace-titlebar-content-left);
 }
+
+/* apps/web's chat canvas lane (chatCanvasLayout.ts): the column stays centred until it would
+   reach the inline details card, then slides left to clear it by 32px and narrows; the end
+   padding below carries the shift. TrackChatCanvas measures --chat-canvas-width; a size
+   container would also trap the fixed cite button. */
+@layer components {
+  [data-chat-canvas] {
+    --chat-canvas: var(--chat-canvas-width, 100vw);
+    --chat-lane-pad: 0.75rem;
+    --chat-lane-right: calc(var(--chat-canvas) - var(--chat-lane-pad));
+    --chat-lane-width: max(
+      0px,
+      min(
+        var(--chat-content-max-width),
+        var(--chat-canvas) - 2 * var(--chat-lane-pad),
+        var(--chat-lane-right) - var(--chat-lane-pad)
+      )
+    );
+    --chat-lane-left: max(
+      var(--chat-lane-pad),
+      min(
+        (var(--chat-canvas) - var(--chat-lane-width)) / 2,
+        var(--chat-lane-right) - var(--chat-lane-width)
+      )
+    );
+    --chat-lane-inset-end: max(
+      0px,
+      var(--chat-canvas) - 2 * var(--chat-lane-left) - var(--chat-lane-width)
+    );
+  }
+  @media (min-width: 640px) {
+    [data-chat-canvas] {
+      --chat-lane-pad: 3rem;
+    }
+  }
+  [data-chat-canvas][data-details-inline] {
+    --chat-lane-right: calc(var(--chat-canvas) - var(--thread-details-panel-width) - 12px - 32px);
+  }
+}

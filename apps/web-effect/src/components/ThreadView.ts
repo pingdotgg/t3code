@@ -14,7 +14,7 @@ import {
   formatAssistantCitationHref,
   parseAssistantCitationHref,
 } from "@t3tools/shared/assistantCitations";
-import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
+import { Command, Component, Mount, Subscription, UiSchema, type View } from "effect/ui";
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 import { shouldOfferResumeCompaction } from "@t3tools/client-runtime/state/context-window";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
@@ -79,8 +79,10 @@ import { ServerFindMatch, ThreadAsk, ThreadRequest, ThreadViewMessage } from "./
 import {
   CiteSelectionToolbar,
   FocusOnEnter,
+  DismissDetailsPopover,
   HighlightFindMatches,
   RevealCitation,
+  TrackChatCanvas,
 } from "./thread/mounts.ts";
 import { DeliverCitation } from "./preview/PreviewComposerInbox.ts";
 import {
@@ -207,6 +209,9 @@ export const ThreadViewModel = Schema.Struct({
   titleDraft: Schema.String,
   editor: Schema.Literals(["cursor", "vscode", "zed"]),
   detailsCardOpen: Schema.Boolean,
+  // apps/web's popover mode: the canvas is too narrow for the inline card, which then opens on demand.
+  detailsPopoverOpen: Schema.Boolean,
+  detailsFits: Schema.Boolean,
   titleMenuOpen: Schema.Boolean,
   titleSubmenu: Schema.NullOr(Schema.String),
   customSnooze: Schema.NullOr(
@@ -982,6 +987,8 @@ const ThreadViewBase = Html.component({
         titleDraft: "",
         editor: "cursor",
         detailsCardOpen: true,
+        detailsPopoverOpen: false,
+        detailsFits: true,
         titleMenuOpen: false,
         titleSubmenu: null,
         customSnooze: null,
@@ -1092,7 +1099,15 @@ const ThreadViewBase = Html.component({
         $.evolve({ actionError: null })
           .emit(ThreadViewEvents.RequestedOpenTerminal())
           .run(RunProjectScript.make({ threadId: $.props.threadId, command })),
-      ToggledDetailsCard: ($) => $.evolve({ detailsCardOpen: (v) => !v }),
+      ToggledDetailsCard: ($) =>
+        $.model.detailsFits
+          ? $.evolve({ detailsCardOpen: (v) => !v })
+          : $.evolve({ detailsPopoverOpen: (v) => !v }),
+      ChangedCanvasFit: ($, { fits }) =>
+        $.model.detailsFits === fits
+          ? $.model
+          : $.evolve({ detailsFits: fits, detailsPopoverOpen: false }),
+      DismissedDetailsPopover: ($) => $.evolve({ detailsPopoverOpen: false }),
       RequestedTitleMenu: ($, { open }) =>
         $.evolve({ titleMenuOpen: open, titleSubmenu: open ? $.model.titleSubmenu : null }),
       PressedTitleMenuAt: ($, { x, y }) => {
@@ -1788,7 +1803,24 @@ const ThreadViewBase = Html.component({
         snapshot !== null
           ? rowOfEntry(snapshot.rows, model.citationReveal.messageId)
           : null;
-      const detailsOpen = model.detailsCardOpen && !h.props.diffPanelOpen;
+      // apps/web's chat canvas: inline beside the lane while it fits, otherwise a popover.
+      const detailsInline = model.detailsFits && model.detailsCardOpen && !h.props.diffPanelOpen;
+      const detailsPopover =
+        !model.detailsFits && model.detailsPopoverOpen && !h.props.diffPanelOpen;
+      const detailsOpen = detailsInline || detailsPopover;
+      // The popover closes on a press outside it or Escape; inline, the toggle alone closes it.
+      const inPopover = <R>(card: View.Child<ThreadViewMessage, R>) =>
+        detailsPopover
+          ? h.div
+              .key("details-popover")
+              .class("contents")
+              .onMount(
+                DismissDetailsPopover({}).pipe(
+                  Mount.map(() => ThreadViewMessage.DismissedDetailsPopover()),
+                ),
+              )
+              .children(card)
+          : card;
       // The thread's own checkout: a worktree thread's git state is its worktree's, not the project's.
       const workspaceCwd =
         meta?.worktreePath ?? h.props.fallbackThread?.worktreePath ?? h.props.cwd;
@@ -1830,7 +1862,14 @@ const ThreadViewBase = Html.component({
       return root.children(
         h.section
           .attr("data-thread-view", "")
+          .attr("data-chat-canvas", "")
+          .attr("data-details-inline", detailsInline ? "" : undefined)
           .class("relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background")
+          .onMount(
+            TrackChatCanvas({}).pipe(
+              Mount.map((fits) => ThreadViewMessage.ChangedCanvasFit({ fits })),
+            ),
+          )
           .children(
             renderHeader(h, m, model, {
               // apps/web ChatHeader: a scratch project reads as "No project".
@@ -1887,41 +1926,44 @@ const ThreadViewBase = Html.component({
             detailsOpen &&
               snapshot !== null &&
               workspaceCwd.length > 0 &&
-              ThreadDetailsCard(h, {
-                key: workspaceCwd,
-                props: {
-                  ...(hidden ? { onScreen: false } : {}),
-                  threadId: h.props.threadId,
-                  environmentId: h.props.environmentId,
-                  cwd: workspaceCwd,
-                  environmentLabel:
-                    h.props.environmentLabel ?? m(msg({ context: "machine location" })`Local`),
-                  scripts: h.props.scripts ?? [],
-                  belowFind: model.findOpen,
-                  branch: h.props.fallbackThread?.branch ?? null,
-                  worktreePath: workspaceCwd === h.props.cwd ? null : workspaceCwd,
-                },
-                onEmit: (event) => {
-                  switch (event._tag) {
-                    case "RequestedOpenChanges":
-                      return ThreadViewMessage.PressedOpenChanges();
-                    case "RequestedRunScript":
-                      return ThreadViewMessage.PressedRunScript({ command: event.command });
-                    case "RequestedOpenThread":
-                      return ThreadViewMessage.PressedOpenThread({ threadId: event.threadId });
-                    case "RequestedOpenSideChat":
-                      return ThreadViewMessage.PressedSideChat({ threadId: event.threadId });
-                    case "RequestedShowPreview":
-                      return ThreadViewMessage.RequestedShowPreview({ tabId: event.tabId });
-                    case "RequestedOpenChangeRequest":
-                      return ThreadViewMessage.RequestedOpenChangeRequest(event);
-                    case "FailedAction":
-                      return ThreadViewMessage.FailedAction({ message: event.message });
-                    case "RequestedComposerInsert":
-                      return ThreadViewMessage.RequestedComposerInsert({ text: event.text });
-                  }
-                },
-              }),
+              inPopover(
+                ThreadDetailsCard(h, {
+                  key: workspaceCwd,
+                  props: {
+                    ...(hidden ? { onScreen: false } : {}),
+                    threadId: h.props.threadId,
+                    environmentId: h.props.environmentId,
+                    cwd: workspaceCwd,
+                    environmentLabel:
+                      h.props.environmentLabel ?? m(msg({ context: "machine location" })`Local`),
+                    scripts: h.props.scripts ?? [],
+                    belowFind: model.findOpen,
+                    ...(detailsPopover ? { popover: true } : {}),
+                    branch: h.props.fallbackThread?.branch ?? null,
+                    worktreePath: workspaceCwd === h.props.cwd ? null : workspaceCwd,
+                  },
+                  onEmit: (event) => {
+                    switch (event._tag) {
+                      case "RequestedOpenChanges":
+                        return ThreadViewMessage.PressedOpenChanges();
+                      case "RequestedRunScript":
+                        return ThreadViewMessage.PressedRunScript({ command: event.command });
+                      case "RequestedOpenThread":
+                        return ThreadViewMessage.PressedOpenThread({ threadId: event.threadId });
+                      case "RequestedOpenSideChat":
+                        return ThreadViewMessage.PressedSideChat({ threadId: event.threadId });
+                      case "RequestedShowPreview":
+                        return ThreadViewMessage.RequestedShowPreview({ tabId: event.tabId });
+                      case "RequestedOpenChangeRequest":
+                        return ThreadViewMessage.RequestedOpenChangeRequest(event);
+                      case "FailedAction":
+                        return ThreadViewMessage.FailedAction({ message: event.message });
+                      case "RequestedComposerInsert":
+                        return ThreadViewMessage.RequestedComposerInsert({ text: event.text });
+                    }
+                  },
+                }),
+              ),
 
             model.findOpen &&
               h.div
@@ -2076,10 +2118,10 @@ const ThreadViewBase = Html.component({
                 h.div
                   .attr("data-thread-timeline", h.props.threadId)
                   .class(
-                    "scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto px-5 sm:px-12",
+                    // apps/web's lane padding, less the scrollbar gutter both edges keep.
+                    "scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto ps-[calc(var(--chat-lane-pad)-var(--chat-timeline-gutter,0px))] pe-[calc(var(--chat-lane-pad)+var(--chat-lane-inset-end)-var(--chat-timeline-gutter,0px))]",
                     // The timeline's last item pads its end, so following it keeps that in view.
                     hasRows ? "pt-6" : "py-6",
-                    detailsOpen ? "xl:pr-[calc(var(--thread-details-panel-width)_-_32px)]" : "",
                   )
                   .children(
                     !hidden &&
@@ -2179,8 +2221,7 @@ const ThreadViewBase = Html.component({
                   snapshot.rows.length > 0 &&
                   h.div
                     .class(
-                      "pointer-events-none absolute inset-x-0 bottom-1.5 z-30 flex justify-center py-1.5",
-                      detailsOpen ? "xl:pr-[calc(var(--thread-details-panel-width)_-_32px)]" : "",
+                      "pointer-events-none absolute start-0 end-(--chat-lane-inset-end) bottom-1.5 z-30 flex justify-center py-1.5",
                     )
                     .children(
                       Button(h, {
@@ -2205,8 +2246,8 @@ const ThreadViewBase = Html.component({
               .attr("role", meta?.providerSubagent != null ? "region" : undefined)
               .attr("aria-label", meta?.providerSubagent != null ? m(msg("Subagent")) : undefined)
               .class(
-                "sm:px-7",
-                detailsOpen ? "xl:pr-[calc(var(--thread-details-panel-width)_-_52px)]" : "",
+                // With the composer's own px-5, apps/web's 3rem lane padding plus the lane's shift.
+                "pe-(--chat-lane-inset-end) sm:ps-7 sm:pe-[calc(1.75rem+var(--chat-lane-inset-end))]",
               )
               .children(
                 meta?.providerSubagent != null

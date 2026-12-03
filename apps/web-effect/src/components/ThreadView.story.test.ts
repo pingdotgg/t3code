@@ -299,4 +299,27 @@ describe("ThreadView", () => {
       assert.isNull(s.model.confirmingDelete);
     }),
   );
+
+  it.effect("the details toggle opens a popover once the canvas is too narrow for the card", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(ThreadView, props);
+      s.keepPending("config")
+        .keepPending("settings")
+        .keepPending("thread")
+        .loaded("worktreeSetup", null);
+      s.send(ThreadViewMessage.ChangedCanvasFit({ fits: false })).send(
+        ThreadViewMessage.ToggledDetailsCard(),
+      );
+      // The inline card's choice is kept for when the canvas widens again.
+      assert.isTrue(s.model.detailsCardOpen);
+      assert.isTrue(s.model.detailsPopoverOpen);
+      s.send(ThreadViewMessage.DismissedDetailsPopover());
+      assert.isFalse(s.model.detailsPopoverOpen);
+      s.send(ThreadViewMessage.ToggledDetailsCard()).send(
+        ThreadViewMessage.ChangedCanvasFit({ fits: true }),
+      );
+      assert.isFalse(s.model.detailsPopoverOpen);
+      assert.isTrue(s.model.detailsCardOpen);
+    }),
+  );
 });

@@ -688,3 +688,95 @@ export const FocusOnEnter = Mount.make(
       return Component.noop;
     }),
 );
+
+const remPx = (view: Window, value: string) => {
+  const amount = Number.parseFloat(value);
+  if (!Number.isFinite(amount)) return 0;
+  return value.trim().endsWith("rem")
+    ? amount * Number.parseFloat(view.getComputedStyle(view.document.documentElement).fontSize)
+    : amount;
+};
+
+/**
+ * apps/web's ChatCanvas measurement: writes the canvas width the lane CSS works from, and reports
+ * whether the inline details card fits beside a 40rem chat column (apps/web's
+ * resolveThreadDetailsCardLayout); when it doesn't, the card opens as a popover instead.
+ */
+export const TrackChatCanvas = Mount.makeStream(
+  "TrackChatCanvas",
+  { args: {} },
+  (node: HTMLElement) =>
+    Stream.callback<boolean>((queue) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const view = node.ownerDocument.defaultView ?? window;
+          let reported: boolean | null = null;
+          const measure = () => {
+            const width = node.clientWidth;
+            // A kept-alive thread in the background measures 0; its last layout stands.
+            if (width === 0) return;
+            node.style.setProperty("--chat-canvas-width", `${width}px`);
+            const timeline = node.querySelector<HTMLElement>("[data-thread-timeline]");
+            node.style.setProperty(
+              "--chat-timeline-gutter",
+              `${timeline ? (timeline.offsetWidth - timeline.clientWidth) / 2 : 0}px`,
+            );
+            const styles = view.getComputedStyle(node);
+            const card = remPx(view, styles.getPropertyValue("--thread-details-panel-width"));
+            const pad = remPx(
+              view,
+              view.matchMedia("(min-width: 640px)").matches ? "3rem" : "0.75rem",
+            );
+            const fits = width - card - 12 - 32 - pad >= remPx(view, "40rem");
+            if (fits !== reported) {
+              reported = fits;
+              Queue.offerUnsafe(queue, fits);
+            }
+          };
+          measure();
+          const observer = new view.ResizeObserver(measure);
+          observer.observe(node);
+          return observer;
+        }),
+        (observer) => Effect.sync(() => observer.disconnect()),
+      ).pipe(Effect.andThen(Effect.never)),
+    ),
+);
+
+/**
+ * Closes the details card's popover on a press outside it or Escape, as apps/web's Base UI
+ * popover does. Its own menus portal out, and the toggle handles itself.
+ */
+export const DismissDetailsPopover = Mount.makeStream(
+  "DismissDetailsPopover",
+  { args: {} },
+  (node: HTMLElement) =>
+    Stream.callback<void>((queue) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const document = node.ownerDocument;
+          const outside = (target: EventTarget | null) =>
+            target instanceof Element &&
+            !node.contains(target) &&
+            target.closest(
+              "[data-panel-layout-controls], [data-slot=popup-positioner], [role=dialog]",
+            ) === null;
+          const onPointerDown = (event: PointerEvent) => {
+            if (outside(event.target)) Queue.offerUnsafe(queue, undefined);
+          };
+          const onKeyDown = (event: KeyboardEvent) => {
+            if (event.key === "Escape" && !event.defaultPrevented)
+              Queue.offerUnsafe(queue, undefined);
+          };
+          document.addEventListener("pointerdown", onPointerDown, true);
+          document.addEventListener("keydown", onKeyDown);
+          return { onPointerDown, onKeyDown };
+        }),
+        ({ onPointerDown, onKeyDown }) =>
+          Effect.sync(() => {
+            node.ownerDocument.removeEventListener("pointerdown", onPointerDown, true);
+            node.ownerDocument.removeEventListener("keydown", onKeyDown);
+          }),
+      ).pipe(Effect.andThen(Effect.never)),
+    ),
+);

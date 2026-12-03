@@ -48,6 +48,8 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   PressedRetryStream: {},
   PressedRunScript: { command: Schema.String },
   ToggledDetailsCard: {},
+  ChangedCanvasFit: { fits: Schema.Boolean },
+  DismissedDetailsPopover: {},
   RequestedTitleMenu: { open: Schema.Boolean },
   /** The desktop app's title press: the OS menu at the pointer. */
   PressedTitleMenuAt: { x: Schema.Number, y: Schema.Number },

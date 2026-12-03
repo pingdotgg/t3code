@@ -169,6 +169,8 @@ export const ThreadDetailsCardProps = Schema.Struct({
   scripts: Schema.Array(ProjectScriptItem),
   /** The find bar is open above it, so the card steps down below the bar. */
   belowFind: Schema.Boolean,
+  /** Opened as apps/web's popover, 8px under the header rather than beside the chat lane. */
+  popover: Schema.optional(Schema.Boolean),
   /** The thread's branch as the app knows it, shown until git status answers. */
   branch: Schema.NullOr(Schema.String),
   /** The thread's own worktree, which names the run context as apps/web does. */
@@ -997,7 +999,7 @@ export const ThreadDetailsCard = Html.component({
         .attr("data-thread-details-panel", "inline")
         .class(
           "absolute right-3 z-20 w-(--thread-details-panel-width)",
-          props.belowFind ? "top-[112px]" : "top-[64px]",
+          props.belowFind ? "top-[112px]" : props.popover === true ? "top-[60px]" : "top-[64px]",
         )
         .children(
           h.div

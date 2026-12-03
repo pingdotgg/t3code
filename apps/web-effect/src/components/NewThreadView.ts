@@ -1,4 +1,4 @@
-import { Command, Component, Router, Subscription, UiSchema, type View } from "effect/ui";
+import { Command, Component, Mount, Router, Subscription, UiSchema, type View } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 import {
   DEFAULT_MODEL_BY_PROVIDER,
@@ -66,6 +66,7 @@ import { AppRoute, DraftId, threadRoute } from "../routes.ts";
 import * as ComposerApi from "../services/ComposerApi.ts";
 import * as Environments from "../services/Environments.ts";
 import { ThreadDetailsCard } from "./thread/ThreadDetailsCard.ts";
+import { DismissDetailsPopover, TrackChatCanvas } from "./thread/mounts.ts";
 import * as EnvironmentServices from "../services/EnvironmentServices.ts";
 import * as ProjectFavicons from "../services/ProjectFavicons.ts";
 import * as T3Server from "../services/T3Server.ts";
@@ -220,6 +221,9 @@ export const NewThreadModel = Schema.Struct({
   error: Schema.NullOr(Schema.String),
   /** The header's details toggle, kept here as ThreadView keeps its own. */
   detailsOpen: Schema.Boolean,
+  // As the thread view: inline beside the chat lane while it fits, otherwise a popover.
+  detailsPopoverOpen: Schema.Boolean,
+  detailsFits: Schema.Boolean,
 });
 export type NewThreadModel = typeof NewThreadModel.Type;
 
@@ -256,6 +260,8 @@ export const NewThreadMessage = UiSchema.TaggedEnum({
   PressedAddProject: {},
   PressedNewThreadInProject: { project: ScopedProjectRef },
   PressedToggleDetails: {},
+  ChangedCanvasFit: { fits: Schema.Boolean },
+  DismissedDetailsPopover: {},
   PressedPinProject: {
     project: ScopedProjectRef,
     members: Schema.Array(ScopedProjectRef),
@@ -867,6 +873,8 @@ export const NewThreadViewNoDeps = Html.component({
       picker: "none",
       error: null,
       detailsOpen: true,
+      detailsPopoverOpen: false,
+      detailsFits: true,
       draftId,
       scratch: session.scratch,
       previousWorktree: null,
@@ -1028,7 +1036,15 @@ export const NewThreadViewNoDeps = Html.component({
       $.evolve({ picker: "none", projectQuery: "" }).emit(NewThreadEvents.RequestedAddProject()),
     PressedNewThreadInProject: ($, { project }) =>
       $.emit(NewThreadEvents.RequestedNewThreadInProject({ project })),
-    PressedToggleDetails: ($) => $.evolve({ detailsOpen: (open) => !open }),
+    PressedToggleDetails: ($) =>
+      $.model.detailsFits
+        ? $.evolve({ detailsOpen: (open) => !open })
+        : $.evolve({ detailsPopoverOpen: (open) => !open }),
+    ChangedCanvasFit: ($, { fits }) =>
+      $.model.detailsFits === fits
+        ? $.model
+        : $.evolve({ detailsFits: fits, detailsPopoverOpen: false }),
+    DismissedDetailsPopover: ($) => $.evolve({ detailsPopoverOpen: false }),
     PressedPinProject: ($, { project, members, pinned }) =>
       $.run(
         PinProjectGroup.make({
@@ -1861,7 +1877,10 @@ export const NewThreadViewNoDeps = Html.component({
           ? chooseHeading()
           : h.h1.class(HEADLINE).children(m(msg("Add a project to start")));
 
-    const detailsOpen = model.detailsOpen;
+    const detailsAvailable = project !== undefined && !scratchDraft;
+    const detailsInline = detailsAvailable && model.detailsFits && model.detailsOpen;
+    const detailsPopover = detailsAvailable && !model.detailsFits && model.detailsPopoverOpen;
+    const detailsOpen = model.detailsFits ? model.detailsOpen : model.detailsPopoverOpen;
     // apps/web's PanelLayoutControls: each toggle's tooltip below it, with its shortcut.
     const panelToggle = (
       pressed: boolean,
@@ -1901,7 +1920,7 @@ export const NewThreadViewNoDeps = Html.component({
       .key("header")
       .attr("data-chat-header", "true")
       .class(
-        "workspace-titlebar relative flex h-[52px] min-h-[52px] shrink-0 items-center gap-3 bg-background px-5",
+        "workspace-titlebar relative flex h-[52px] min-h-[52px] shrink-0 items-center gap-3 bg-background ps-5 pe-[13px]",
       )
       .children(
         h.nav
@@ -1983,41 +2002,54 @@ export const NewThreadViewNoDeps = Html.component({
               ),
         }),
       );
-    const showDetails = project !== undefined && !scratchDraft && detailsOpen;
 
     return h.section
       .class("relative flex min-h-0 flex-1 flex-col bg-background text-foreground")
       .children(
         header,
         // apps/web shows the draft's details card: the folder's workspace, git and scripts.
-        showDetails &&
+        (detailsInline || detailsPopover) &&
           project !== undefined &&
-          h.div
-            .key("details")
-            .class("hidden xl:block")
-            .children(
-              ThreadDetailsCard(h, {
-                key: `details:${model.selectedEnvironmentId}:${project.workspaceRoot}`,
-                props: {
-                  threadId: null,
-                  environmentId: model.selectedEnvironmentId,
-                  cwd: project.workspaceRoot,
-                  environmentLabel:
-                    environment?.label ?? m(msg({ context: "machine location" })`Local`),
-                  scripts: project.scripts ?? [],
-                  belowFind: false,
-                  branch: model.selectedBranch,
-                  worktreePath: null,
-                },
-              }),
-            ),
+          (detailsPopover
+            ? h.div
+                .key("details-popover")
+                .onMount(
+                  DismissDetailsPopover({}).pipe(
+                    Mount.map(() => NewThreadMessage.DismissedDetailsPopover()),
+                  ),
+                )
+            : h.div.key("details")
+          ).children(
+            ThreadDetailsCard(h, {
+              key: `details:${model.selectedEnvironmentId}:${project.workspaceRoot}`,
+              props: {
+                threadId: null,
+                environmentId: model.selectedEnvironmentId,
+                cwd: project.workspaceRoot,
+                environmentLabel:
+                  environment?.label ?? m(msg({ context: "machine location" })`Local`),
+                scripts: project.scripts ?? [],
+                belowFind: false,
+                ...(detailsPopover ? { popover: true } : {}),
+                branch: model.selectedBranch,
+                worktreePath: null,
+              },
+            }),
+          ),
         h.div
           .key("body")
+          .attr("data-chat-canvas", "")
+          .attr("data-details-inline", detailsInline ? "" : undefined)
+          .onMount(
+            TrackChatCanvas({}).pipe(
+              Mount.map((fits) => NewThreadMessage.ChangedCanvasFit({ fits })),
+            ),
+          )
           .class(
-            // apps/web's draft hero: the composer sits a little above the middle, lower in short
-            // windows, and beside the details card when it shows.
-            "relative flex min-h-0 flex-1 flex-col items-center px-4 before:basis-[max(0px,calc(50%-5rem))] *:shrink-0 [@media(max-height:34rem)]:before:basis-[max(0px,calc(100%-12rem))]",
-            showDetails ? "xl:pr-[calc(var(--thread-details-panel-width)_-_32px)]" : "",
+            // apps/web's draft hero: the composer starts 5rem above the canvas middle (less the
+            // composer's own pt-2), lower in short windows, in the chat lane beside the details
+            // card. The lane's padding holds the composer's own 1.25rem inset.
+            "flex min-h-0 flex-1 flex-col items-center ps-[max(0px,var(--chat-lane-pad)-1.25rem)] pe-[max(0px,var(--chat-lane-pad)-1.25rem+var(--chat-lane-inset-end))] before:basis-[max(0px,calc(50%-5.5rem))] *:shrink-0 [@media(max-height:34rem)]:before:basis-[max(0px,calc(100%-12.5rem))]",
           )
           .children(
             h.div
@@ -2025,7 +2057,7 @@ export const NewThreadViewNoDeps = Html.component({
               .class("relative w-full max-w-[calc(46rem+2.5rem)]")
               .children(
                 h.div.class("absolute inset-x-0 bottom-full px-5").children(
-                  h.div.class("pb-4").children(
+                  h.div.class("pb-2").children(
                     h.div.class("mx-auto flex w-full max-w-5xl flex-col items-center").children(
                       headline,
                       // apps/web's DraftHeroHeadline: the scratch draft names its picker below the
