@@ -21,11 +21,12 @@ import { useEffect, useState } from "react";
 
 import { kinAccessMeAtom } from "../kinAccess.ts";
 import type { KinClient } from "../kinClient.ts";
-import { kinRatesOf } from "../kinCurrency.ts";
+import { kinRatesOf, type KinRates } from "../kinCurrency.ts";
 import { kinCalendarHeld, kinCalendarState, type KinCalendarHeld } from "../kinCalendar.ts";
 import { kinReadDates, type KinDatesRead, type KinDatesWindow } from "../kinDates.ts";
 import { KIN_INVOICES, kinIssueNotice, kinReceiptNotice } from "../kinInvoices.ts";
 import {
+  KIN_LIST_DEFAULT_FILTER,
   kinAmountConfirmed,
   kinListQuery,
   kinListSameFilter,
@@ -38,6 +39,7 @@ import { kinListBeside, kinListBesideFor, type KinListBeside } from "../kinMoney
 import type { KinMoneyUse, KinScreenTarget } from "../kinScreenReads.ts";
 import { kinWorkAgent, type KinWorkPlace } from "../kinWorkHome.ts";
 import { kinWorkReadState, type KinWorkReadState } from "../kinWorkForms.ts";
+import { kinFinancialYearStart, kinSubscriptionsView } from "../kinSubscriptions.ts";
 import {
   createKinListEntries,
   kinPagedListInitial,
@@ -45,6 +47,8 @@ import {
 } from "../kinWorkList.ts";
 import type { KinHookApp, KinUseMoneyLive, KinUseOpenChat } from "./kinHookApp.ts";
 import { runKinCommand } from "../kinRunCommand.ts";
+
+const ALL_ENTRIES = { ...KIN_LIST_DEFAULT_FILTER, show: "all" as const };
 
 /** The app's own hooks and atoms Money's hooks read through. */
 export interface KinMoneyUses {
@@ -246,6 +250,25 @@ export function makeKinMoneyHooks<R, ER>(app: KinHookApp<R, ER>, uses: KinMoneyU
     };
   }
 
+  /** The subscriptions list's entries, read the way Money reads them, live, with its view. */
+  function useKinSubscriptions(
+    target: KinScreenTarget,
+    def: KinListDefinition,
+    directory: KinMoneyDirectory,
+    seq: number | null,
+    rates: KinRates | null,
+  ) {
+    const context = useKinListContext(target, directory);
+    const { state, entries } = useKinListEntries(target, def.list, ALL_ENTRIES, seq);
+    const view = kinSubscriptionsView(
+      def,
+      state.records,
+      context,
+      rates,
+      kinFinancialYearStart(context.now, context.yearStartMonth),
+    );
+    return { state, entries, view };
+  }
   /** Everything dated in a window, across lists, read again when the window or Work changes. */
   function useKinDates(
     { environmentId, orgId }: KinScreenTarget,
@@ -726,6 +749,7 @@ export function makeKinMoneyHooks<R, ER>(app: KinHookApp<R, ER>, uses: KinMoneyU
     useKinMoneySummary,
     useKinListContext,
     useKinListEntries,
+    useKinSubscriptions,
     useKinDates,
     useKinCalendar,
     useKinEntryChanges,
