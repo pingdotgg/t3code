@@ -130,6 +130,17 @@ export const AccountView = Schema.Struct({
 export type AccountView = typeof AccountView.Type;
 export const AccountReadResult = Schema.Struct({ account: AccountView });
 
+const IdentityScope = Schema.NullOr(Schema.Struct({ id: Schema.String }));
+const IdentityView = Schema.Struct({
+  id: Schema.String,
+  workspace: Schema.optional(IdentityScope),
+  organization: Schema.optional(IdentityScope),
+});
+type IdentityView = typeof IdentityView.Type;
+const IdentityReadResult = Schema.Struct({
+  identity: Schema.optional(Schema.NullOr(IdentityView)),
+});
+
 export const ConfigModelEntry = Schema.Struct({
   name: Schema.String,
   alias: Schema.optional(Schema.String),
@@ -242,6 +253,9 @@ export class VibeAppServerClient extends Context.Service<
     readonly accountRead: (
       sessionId: string,
     ) => Effect.Effect<AccountView, VibeError.VibeAppServerError>;
+    readonly identityRead: (
+      sessionId: string,
+    ) => Effect.Effect<IdentityView | null, VibeError.VibeAppServerError>;
     readonly configRead: (
       sessionId?: string,
     ) => Effect.Effect<ConfigView, VibeError.VibeAppServerError>;
@@ -450,6 +464,10 @@ export const make = Effect.fn("@t3tools/vibe-app-server/VibeAppServerClient.make
     accountRead: Effect.fn("VibeAppServerClient.accountRead")(function* (sessionId) {
       const result = yield* typed("account/read", AccountReadResult, { sessionId });
       return result.account;
+    }),
+    identityRead: Effect.fn("VibeAppServerClient.identityRead")(function* (sessionId) {
+      const result = yield* typed("identity/read", IdentityReadResult, { sessionId });
+      return result.identity ?? null;
     }),
     configRead: Effect.fn("VibeAppServerClient.configRead")(function* (sessionId) {
       const result = yield* typed(

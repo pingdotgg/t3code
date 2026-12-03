@@ -40,6 +40,10 @@ import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import {
+  isProviderNativeImageAttachment,
+  providerMessageTextWithAttachmentPaths,
+} from "@t3tools/provider-core/server/attachmentPrompt";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { withAgentDeviceEnvironment } from "@t3tools/provider-core/server/mcpSession";
@@ -1265,16 +1269,18 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
     const ensureThread: ProviderAdapter.ProviderAdapterV2SessionRuntime["ensureThread"] = (input) =>
       turnInputLock.withPermits(1)(adoptThread(input));
 
-    const attachmentBlocks = Effect.fn("VibeAdapterV2.attachmentBlocks")(function* (
+    const prepareTurnMessage = Effect.fn("VibeAdapterV2.prepareTurnMessage")(function* (
+      text: string,
       attachments: ReadonlyArray<ChatAttachment>,
     ) {
-      return yield* Effect.forEach(attachments, (attachment) =>
+      const nativeImages = attachments.filter(isProviderNativeImageAttachment);
+      const images = yield* Effect.forEach(nativeImages, (attachment) =>
         Effect.gen(function* () {
           const attachmentPath = host.resolveAttachmentPath(attachment);
-          if (attachment.type !== "image" || attachmentPath === null) {
+          if (attachmentPath === null) {
             return yield* new ProviderAdapter.ProviderAdapterProtocolError({
               driver: VIBE_PROVIDER,
-              detail: "Vibe can only send readable image attachments.",
+              detail: "Vibe could not resolve the attached image.",
               reason: "attachment_unreadable",
             });
           }
@@ -1300,6 +1306,15 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
           };
         }),
       );
+      const message = yield* providerMessageTextWithAttachmentPaths({
+        text,
+        attachments: attachments.filter(
+          (attachment) => !isProviderNativeImageAttachment(attachment),
+        ),
+        resolveAttachmentPath: host.resolveAttachmentPath,
+        resolveExtractedTextPath: host.resolveExtractedTextPath,
+      });
+      return { text: message, images };
     });
 
     const startTurn: ProviderAdapter.ProviderAdapterV2SessionRuntime["startTurn"] = Effect.fn(
@@ -1329,7 +1344,10 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
           detail: "No Mistral Vibe session owns this thread.",
         });
       }
-      const images = yield* attachmentBlocks(turnInput.message.attachments);
+      const message = yield* prepareTurnMessage(
+        turnInput.resume ? ProviderAdapter.RESUME_PROMPT : turnInput.message.text,
+        turnInput.message.attachments,
+      );
       const modelAlias = resolveVibeModelId(turnInput.modelSelection.model);
       const modelWriteRejected = (cause: unknown) =>
         new ProviderAdapter.ProviderAdapterTurnStartError({
@@ -1353,7 +1371,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       const mcpSession = yield* mcpSessions.read(turnInput.threadId);
       const hasDeviceTools = !state.planMode && mcpSession?.capabilities?.has("device") === true;
       const promptText = t3OrchestrationPrompt({
-        prompt: turnInput.resume ? ProviderAdapter.RESUME_PROMPT : turnInput.message.text,
+        prompt: message.text,
         hasT3Mcp: !state.planMode && mcpSession !== undefined,
         hasDeviceTools,
         orchestrationDelivered: state.instructionsDelivered.orchestration,
@@ -1373,7 +1391,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
           sessionId: nativeSessionId,
           clientUserMessageId: turnInput.message.messageId,
           ...(turnInput.resume ? { userDisplayContent: VIBE_RESUME_DISPLAY_CONTENT } : {}),
-          message: [{ type: "text", text: promptText }, ...images],
+          message: [{ type: "text", text: promptText }, ...message.images],
         })
         .pipe(
           Effect.mapError(protocolError),
@@ -1411,13 +1429,16 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
           detail: "The Vibe turn to steer is no longer active.",
         });
       }
-      const images = yield* attachmentBlocks(steerInput.message.attachments);
+      const message = yield* prepareTurnMessage(
+        steerInput.message.text,
+        steerInput.message.attachments,
+      );
       yield* Effect.mapError(
         connection.client.turnSteer({
           sessionId: nativeSessionId,
           clientUserMessageId: steerInput.message.messageId,
           expectedTurnId: activeTurn.nativeTurnId,
-          message: [{ type: "text", text: steerInput.message.text }, ...images],
+          message: [{ type: "text", text: message.text }, ...message.images],
         }),
         protocolError,
       );

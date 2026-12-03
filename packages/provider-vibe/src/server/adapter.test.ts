@@ -316,6 +316,60 @@ describe("Vibe adapter against an in-memory app-server", () => {
       ),
   );
 
+  it.effect(
+    "fingerprints the account behind a Vibe allowance without publishing its identity",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const probe = (workspaceId: string | null, accountId = "mistral-user-id") =>
+            Effect.gen(function* () {
+              const { spawner } = yield* fakeVibeProcess((method, params) => {
+                if (method === "account/read") {
+                  return {
+                    result: { account: { status: "ready", budget: { usagePercentage: 25 } } },
+                  };
+                }
+                if (method === "identity/read") {
+                  expect(params["sessionId"]).toBe("native-session");
+                  return workspaceId === null
+                    ? { error: { code: "method_not_found", message: "Unsupported" } }
+                    : {
+                        result: {
+                          identity: {
+                            id: accountId,
+                            email: "private@example.test",
+                            workspace: { id: workspaceId, name: "Private workspace" },
+                          },
+                        },
+                      };
+                }
+                return undefined;
+              });
+              return yield* checkVibeProviderStatus(
+                decodeSettings({ enabled: true }),
+                {},
+                process.cwd(),
+              ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+            });
+          const first = yield* probe("workspace-one");
+          const sameAccount = yield* probe("workspace-one");
+          const otherWorkspace = yield* probe("workspace-two");
+          const otherAccount = yield* probe("workspace-one", "different-user-id");
+          const legacy = yield* probe(null);
+          const fingerprint = first.usageLimits?.credentialFingerprint;
+          expect(fingerprint).toMatch(/^[a-f0-9]{64}$/);
+          expect(sameAccount.usageLimits?.credentialFingerprint).toBe(fingerprint);
+          expect(otherWorkspace.usageLimits?.credentialFingerprint).not.toBe(fingerprint);
+          expect(otherAccount.usageLimits?.credentialFingerprint).not.toBe(fingerprint);
+          expect(JSON.stringify(first)).not.toMatch(
+            /private@example\.test|mistral-user-id|workspace-one/,
+          );
+          expect(legacy.usageLimits?.credentialFingerprint).toBeUndefined();
+          expect(legacy.usageLimits?.windows).toMatchObject([{ usedPercent: 25 }]);
+        }),
+      ),
+  );
+
   it.effect("preserves the orchestrator's provider thread id on resume and streamed turns", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -1030,6 +1084,16 @@ describe("Vibe adapter against an in-memory app-server", () => {
           sizeBytes: 3,
         };
         yield* fs.writeFile(host.resolveAttachmentPath(image)!, new Uint8Array([1, 2, 3]));
+        const file = {
+          type: "file" as const,
+          id: ChatAttachmentId.make("csv-report"),
+          name: "report.csv",
+          mimeType: "text/csv",
+          sizeBytes: 3,
+        };
+        const filePath = host.resolveAttachmentPath(file)!;
+        yield* fs.writeFileString(filePath, "a,b");
+        const filePrompt = `[Attached file "report.csv" is saved at: ${filePath}]`;
         const input = (ordinal: number): ProviderAdapter.ProviderAdapterV2TurnInput => ({
           threadId,
           providerThread,
@@ -1071,7 +1135,11 @@ describe("Vibe adapter against an in-memory app-server", () => {
             creationSource: "web",
           },
         });
-        yield* runtime.startTurn(input(1));
+        const firstInput = input(1);
+        yield* runtime.startTurn({
+          ...firstInput,
+          message: { ...firstInput.message, attachments: [image, file] },
+        });
         const firstStart = yield* takeRequest("turn/start");
         expect(firstStart).not.toHaveProperty("userDisplayContent");
         expect(firstStart).toMatchObject({
@@ -1086,7 +1154,9 @@ describe("Vibe adapter against an in-memory app-server", () => {
         });
         expect(firstStart["message"]).toEqual([
           expect.objectContaining({
-            text: expect.stringContaining("<user_request>\nFix this layout\n</user_request>"),
+            text: expect.stringContaining(
+              `<user_request>\nFix this layout\n\n${filePrompt}\n</user_request>`,
+            ),
           }),
           expect.objectContaining({ type: "image" }),
         ]);
@@ -1160,7 +1230,11 @@ describe("Vibe adapter against an in-memory app-server", () => {
           ...stale,
           threadId,
           runId: input(3).runId,
-          message: { ...input(3).message, messageId: MessageId.make("steered-message") },
+          message: {
+            ...input(3).message,
+            messageId: MessageId.make("steered-message"),
+            attachments: [file, image],
+          },
         };
         expect((yield* Effect.flip(runtime.steerTurn(steer)))._tag).toBe(
           "ProviderAdapterProtocolError",
@@ -1170,7 +1244,7 @@ describe("Vibe adapter against an in-memory app-server", () => {
           clientUserMessageId: "steered-message",
           expectedTurnId: "turn-2",
           message: [
-            { type: "text", text: "Fix this layout" },
+            { type: "text", text: `Fix this layout\n\n${filePrompt}` },
             {
               type: "image",
               attachment: { source: { kind: "inline", data: "AQID" }, mimeType: "image/png" },

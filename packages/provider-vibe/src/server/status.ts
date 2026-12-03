@@ -6,7 +6,9 @@ import {
 } from "@t3tools/contracts";
 import type { VibeSettings } from "../settings.ts";
 import * as DateTime from "effect/DateTime";
+import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { createModelCapabilities } from "@t3tools/shared/model";
 
@@ -17,7 +19,7 @@ import {
   resolveProviderProbeTimeoutMs,
   type ServerProviderDraft,
 } from "@t3tools/provider-core/server/snapshotProbe";
-import type { AccountView, ConfigView } from "@t3tools/vibe-app-server/client";
+import type { AccountView, ConfigView, VibeAppServerClient } from "@t3tools/vibe-app-server/client";
 import { DEFAULT_VIBE_MODEL, withVibeAppServerClient } from "./appServerSupport.ts";
 import { accountViewToUsageLimits } from "./usageLimits.ts";
 
@@ -139,6 +141,28 @@ export const buildInitialVibeProviderSnapshot = Effect.fn(
   });
 });
 
+const readVibeAllowanceFingerprint = Effect.fn("VibeStatus.readAllowanceFingerprint")(function* (
+  client: VibeAppServerClient["Service"],
+  sessionId: string,
+) {
+  const result = yield* client.identityRead(sessionId).pipe(
+    Effect.orElseSucceed(() => null),
+    Effect.timeoutOption("2 seconds"),
+  );
+  const identity = Option.getOrNull(result);
+  const accountId = identity?.id.trim();
+  if (!accountId) return undefined;
+  const hash = yield* Digest.Digest;
+  // Use provider-issued IDs so linked environments match without sending an e-mail or raw IDs.
+  const key = JSON.stringify([
+    "vibe-allowance",
+    accountId,
+    identity?.workspace?.id.trim() || null,
+    identity?.organization?.id.trim() || null,
+  ]);
+  return yield* hash.digestHex(Digest.sha256, new TextEncoder().encode(key));
+});
+
 export interface VibeProbeResult {
   readonly version: string | null;
   readonly auth: ServerProviderAuth;
@@ -186,11 +210,20 @@ const probeVibeAppServer = Effect.fn("VibeStatus.probeVibeAppServer")(function* 
           const config = yield* client
             .configRead(sessionId)
             .pipe(Effect.orElseSucceed(() => ({}) as ConfigView));
+          const usageLimits = accountViewToUsageLimits(account, checkedAt);
+          const credentialFingerprint =
+            account.status === "ready" && usageLimits.windows.length > 0
+              ? yield* readVibeAllowanceFingerprint(client, sessionId).pipe(
+                  Effect.provide(Digest.layerWebCrypto),
+                )
+              : undefined;
           yield* client.sessionDelete(sessionId).pipe(Effect.ignore);
           return {
             version,
             auth: authFromAccount(account),
-            usageLimits: accountViewToUsageLimits(account, checkedAt),
+            usageLimits: credentialFingerprint
+              ? { ...usageLimits, credentialFingerprint }
+              : usageLimits,
             models: vibeModelsFromConfig(config),
             defaultAgent: config.defaultAgent ?? undefined,
             installed: true,
