@@ -32,6 +32,15 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   and returns no credential to the approver, so `access:write` alone is enough, as it is for
   turning the setting off.
   On an Avalon Flow host the CLI's revoke ends only the session; see [Avalon Flow's sign-in rules](../kin/auth.md).
+- **Key agreement is delegated; signatures are classical.** Connect has no key exchange of its
+  own. Confidentiality is the TLS of each network hop: by default the connector starts cloudflared
+  in its post-quantum mode, which refuses a classical handshake with the edge
+  ([`ManagedEndpointRuntime.ts`](../../apps/server/src/cloud/ManagedEndpointRuntime.ts)), and
+  clients and the server's outbound requests use their platform's TLS. Signatures are classical.
+  Clients sign DPoP proofs with ES256, so replacing it needs every client and server version to
+  follow. Relay and environment JWTs are Ed25519 between the relay and the server
+  ([`relayJwt.ts`](../../packages/shared/src/relayJwt.ts)), so replacing it moves those two
+  together.
 - **Anti-hijack and anti-SSRF rules.** Managed tunnels expose only the server's own loopback HTTP
   origin (ignoring caller-supplied origins). The relay refuses to relink an active environment ID
   under a different key until unlinked, resolves endpoints only from its own managed allocations,

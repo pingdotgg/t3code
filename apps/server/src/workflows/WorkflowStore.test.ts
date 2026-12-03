@@ -352,15 +352,21 @@ it.effect("counts what waits on a person, and finds the run's latest agent threa
       });
       assert.deepStrictEqual(yield* store.counts, { needsYou: 2, active: 2, total: 3 });
 
-      assert.isNull(yield* store.latestThread("r2"));
+      assert.deepStrictEqual(yield* store.latestThreads(["r1", "r2"]), new Map());
       yield* store.stepStarted("r2", "write", "agent");
       yield* store.stepThread("r2", "write", "thread-1", null, "turn-1");
       yield* store.stepStarted("r2", "review", "agent");
       yield* store.stepThread("r2", "review", "thread-2", "env-b", "turn-2");
-      assert.deepStrictEqual(yield* store.latestThread("r2"), {
-        threadId: "thread-2",
-        environmentId: "env-b",
-      });
+      yield* store.stepStarted("r3", "write", "agent");
+      yield* store.stepThread("r3", "write", "thread-3", null, "turn-3");
+      yield* store.stepStarted("r3", "check", "step");
+      assert.deepStrictEqual(
+        yield* store.latestThreads(["r1", "r2", "r3", "r2", "missing"]),
+        new Map([
+          ["r2", { threadId: "thread-2", environmentId: "env-b" }],
+          ["r3", { threadId: "thread-3", environmentId: null }],
+        ]),
+      );
     }),
   ),
 );
@@ -856,7 +862,7 @@ it.effect("prunes past the kept number when runs share a start time, and tells w
   ),
 );
 
-it.effect("pruning keeps the keys of runs opened issues and pull requests started", () =>
+it.effect("pruning keeps the key of every skipped run it deletes", () =>
   withStore(
     Effect.gen(function* () {
       const store = yield* WorkflowStore.WorkflowStore;
@@ -873,10 +879,12 @@ it.effect("pruning keeps the keys of runs opened issues and pull requests starte
       }
       assert.equal(yield* store.pruneSkipped(0, 100), keys.length);
       assert.deepStrictEqual(yield* store.runs(undefined), []);
-      assert.deepStrictEqual(
-        yield* Effect.forEach(keys, (key) => store.openedRunSeen("intake", key)),
-        [true, true, false, false],
-      );
+      assert.deepStrictEqual(yield* Effect.forEach(keys, (key) => store.runSeen("intake", key)), [
+        true,
+        true,
+        true,
+        true,
+      ]);
     }),
   ),
 );
