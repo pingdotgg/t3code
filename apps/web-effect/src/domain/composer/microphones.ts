@@ -23,21 +23,29 @@ export function microphoneOrder(settings: {
 }
 
 /**
- * apps/web's preferredMicrophoneId: the first saved entry that is connected now, as a `deviceId`,
- * or "" for System default. Before permission the browser hides ids, so the first entry is used.
+ * apps/web's preferredMicrophone: the first saved entry that is connected now. Before permission
+ * the browser hides ids, so the first entry is used.
  */
+export function preferredMicrophone(
+  order: ReadonlyArray<VoiceMicrophoneEntry>,
+  devices: ReadonlyArray<BrowserMicrophone>,
+): VoiceMicrophoneEntry {
+  if (devices.every((device) => !device.deviceId)) return order[0] ?? SYSTEM_DEFAULT;
+  return (
+    order.find(
+      (entry) =>
+        entry.kind === "default" || devices.some((device) => device.deviceId === entry.deviceId),
+    ) ?? SYSTEM_DEFAULT
+  );
+}
+
+/** apps/web's preferredMicrophoneId: the preferred entry's `deviceId`, or "" for System default. */
 export function preferredMicrophoneId(
   order: ReadonlyArray<VoiceMicrophoneEntry>,
   devices: ReadonlyArray<BrowserMicrophone>,
 ): string {
-  const entry = devices.every((device) => !device.deviceId)
-    ? order[0]
-    : order.find(
-        (candidate) =>
-          candidate.kind === "default" ||
-          devices.some((device) => device.deviceId === candidate.deviceId),
-      );
-  return entry?.kind === "device" ? entry.deviceId : "";
+  const entry = preferredMicrophone(order, devices);
+  return entry.kind === "device" ? entry.deviceId : "";
 }
 
 const entryKey = (entry: VoiceMicrophoneEntry) =>

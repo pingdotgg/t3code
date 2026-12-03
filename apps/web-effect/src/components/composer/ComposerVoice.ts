@@ -12,7 +12,7 @@ import { Check, CircleAlert, Mic, RefreshCw, X } from "lucide";
 import * as ComposerApi from "../../services/ComposerApi.ts";
 import { Button, Dialog, LucideIcon, NativeSelect, Spinner, Tooltip } from "../../ui/index.ts";
 import { ComposerMessage, type VoiceSetup, type VoiceState } from "./composerState.ts";
-import { preferredMicrophoneId } from "../../domain/composer/microphones.ts";
+import { preferredMicrophone } from "../../domain/composer/microphones.ts";
 
 type H = Html.H<ComposerMessage>;
 
@@ -308,13 +308,14 @@ const MicrophoneStep = (
   m: M,
   order: ReadonlyArray<VoiceMicrophoneEntry>,
 ) => {
-  const selected = preferredMicrophoneId(order, setup.microphones);
-  const unavailable =
-    selected !== "" && !setup.microphones.some((device) => device.deviceId === selected);
+  // apps/web: until the browser reports device ids, the saved entry stays picked under its name.
+  const entry = preferredMicrophone(order, setup.microphones);
+  const selected = entry.kind === "device" ? entry.deviceId : "";
+  const selectedDevice = setup.microphones.find((device) => device.deviceId === selected);
   const options = [
     { value: "system-default", label: m(msg("System default")) },
-    ...(unavailable
-      ? [{ value: `device:${selected}`, label: m(msg("Selected microphone (Unavailable)")) }]
+    ...(entry.kind === "device" && selected !== "" && selectedDevice === undefined
+      ? [{ value: `device:${selected}`, label: entry.label || m(msg("Saved microphone")) }]
       : []),
     ...setup.microphones.map((device) => ({
       value: `device:${device.deviceId}`,
@@ -351,10 +352,6 @@ const MicrophoneStep = (
         .attr("aria-label", m(msg("Refresh microphones")))
         .children(LucideIcon(h, RefreshCw, { size: 14 })),
     ),
-    unavailable &&
-      h.p
-        .class("text-xs text-destructive")
-        .children(m(msg("That microphone is unplugged. Pick another one."))),
   );
 };
 
