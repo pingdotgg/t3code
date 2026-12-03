@@ -14,6 +14,7 @@ import * as ForkOneShotSettleReactor from "./orchestration-v2/ForkOneShotSettleR
 import * as ForkBotInboxReactor from "./orchestration-v2/ForkBotInboxReactor.ts"; // fork: bots
 import * as ForkBotHubReporter from "./orchestration-v2/ForkBotHubReporter.ts"; // fork: bots
 import * as ForkBots from "./orchestration-v2/ForkBots.ts"; // fork: bots
+import * as ForkThreadOwners from "./mcp/forkThreadOwners.ts"; // fork: bots
 import * as MilestoneHub from "./milestones/MilestoneHub.ts";
 import * as OrchestrationMilestones from "./milestones/OrchestrationMilestones.ts";
 // Effect wraps this raw Node HTTP server after its startup and write-error guards attach.
@@ -822,7 +823,12 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   // One hub, which the feeders above and the workflow store inside the runtime publish to.
   Layer.provideMerge(MilestoneHub.layer),
   Layer.provideMerge(
-    Layer.mergeAll(layerTaskFolders, LayoutCommandApprovalWrites.layer, ForkBots.layer),
+    Layer.mergeAll(
+      layerTaskFolders,
+      LayoutCommandApprovalWrites.layer,
+      ForkBots.layer,
+      ForkThreadOwners.layer, // fork: bots
+    ),
   ), // fork: bots
   Layer.provideMerge(RuntimeLayer.layerEventInfrastructure),
   // Settlement registers queued settle scripts in PendingSettleScripts; storage cleanup reads them.

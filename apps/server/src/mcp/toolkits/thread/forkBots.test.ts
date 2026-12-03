@@ -73,7 +73,12 @@ const withServer = (dispatched: Array<OrchestrationV2ServerCommand>, botId?: str
     Layer.provide(NodeCrypto.layer),
     Layer.provide(
       Layer.mock(ThreadManagement.ThreadManagementService)({
-        getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
+        // A thread id starting with "bot:" is a bot thread.
+        getThreadShell: (id) =>
+          Effect.succeed({
+            ...McpToolAccessTestkit.liveThreadShell(id),
+            ...(id.startsWith("bot:") ? { botId: id.slice(4) } : {}),
+          }),
         getProjectThreadRecords: ({ threadId: id }) => {
           const projection = McpToolAccessTestkit.idleThreadProjection(
             McpToolAccessTestkit.liveThreadShell(id),
@@ -220,4 +225,26 @@ it.effect("t3_bot_status takes the queue as items, and needs items or asks", () 
     expect(dispatched).toMatchObject([{ type: "thread.bot.report", threadId, items }]);
     expect(dispatched).toHaveLength(1);
   }).pipe(Effect.provide(withServer(dispatched, "needs-you")));
+});
+
+it.effect("set_owner hands a thread to a live bot thread, and clear_owner takes it back", () => {
+  const dispatched: Array<OrchestrationV2ServerCommand> = [];
+  return Effect.gen(function* () {
+    const set = yield* organize({ action: "set_owner", ownerThreadId: "bot:cfo" }, listing);
+    expect(set.isError).toBe(false);
+    const cleared = yield* organize({ action: "clear_owner" }, listing);
+    expect(cleared.isError).toBe(false);
+    const plain = yield* organize({ action: "set_owner", ownerThreadId: "thread:plain" }, listing);
+    expect(declaredFailure(plain)).toMatchObject({
+      message: "Thread thread:plain is not a live bot thread, so it cannot own threads.",
+    });
+    const missing = yield* organize({ action: "set_owner" }, listing);
+    expect(declaredFailure(missing)).toMatchObject({
+      message: expect.stringContaining("set_owner requires ownerThreadId"),
+    });
+    expect(dispatched).toMatchObject([
+      { type: "thread.owner.set", threadId, ownerBotThreadId: "bot:cfo" },
+      { type: "thread.owner.set", threadId, ownerBotThreadId: null },
+    ]);
+  }).pipe(Effect.provide(withServer(dispatched)));
 });

@@ -148,6 +148,7 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import { forkBotInboxSend } from "./forkBotInbox.ts"; // fork: bots
+import { ForkThreadOwners } from "./forkThreadOwners.ts"; // fork: bots
 
 // Return recoverable handles before common MCP client timeouts expire.
 const DEFAULT_WAIT_TIMEOUT_MS = 30_000;
@@ -1095,6 +1096,8 @@ function listItemFromShell(
     parentThreadId: shell.lineage.parentThreadId,
     relationshipToParent: shell.lineage.relationshipToParent,
     ...(shell.delegatedFrom == null ? {} : { delegatedFrom: shell.delegatedFrom }),
+    ...(shell.ownerBotThreadId ? { ownerBotThreadId: shell.ownerBotThreadId } : {}), // fork: bots
+    ...(shell.archivedAt === null ? {} : { archived: true as const }), // fork: bots
     itemCount: shell.visibleItemCount,
     createdAt: DateTime.formatIso(shell.createdAt),
     updatedAt: DateTime.formatIso(shell.updatedAt),
@@ -3713,6 +3716,63 @@ const make = Effect.gen(function* () {
           ? null
           : new Set(input.statuses);
       const titleContains = input.titleContains?.toLocaleLowerCase();
+      // fork: bots. A bot's owned threads, archived ones included, newest first.
+      const forkThreadOwners = yield* ForkThreadOwners;
+      if (typeof input.ownerBotThreadId === "string") {
+        const owned = yield* forkThreadOwners
+          .owned(input.ownerBotThreadId)
+          .pipe(Effect.mapError(listFailure));
+        const snapshot = (location: "active" | "archive", archived: boolean) => {
+          const threadIds = owned.flatMap((row) =>
+            Boolean(row.archived) === archived ? [row.threadId] : [],
+          );
+          return threadIds.length === 0
+            ? Effect.succeed([])
+            : threadManagement.getShellSnapshot({ location, threadIds }).pipe(
+                // An archive read returns its shells as `archivedThreads`.
+                Effect.map((result) => [...result.threads, ...result.archivedThreads]),
+                Effect.mapError(listFailure),
+              );
+        };
+        const shells = [
+          ...(yield* snapshot("active", false)),
+          ...(yield* snapshot("archive", true)),
+        ]
+          .filter((shell) => projectId === null || shell.projectId === projectId)
+          .filter(
+            (shell) =>
+              input.settled === undefined || threadSettlement(shell).settled === input.settled,
+          )
+          .filter(
+            (shell) =>
+              titleContains === undefined ||
+              shell.title.toLocaleLowerCase().includes(titleContains),
+          )
+          .filter((shell) => statuses === null || statuses.has(threadStatus(shell)))
+          .toSorted(
+            (left, right) =>
+              DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt),
+          );
+        const cursor = input.cursor ?? 0;
+        const limit = input.limit ?? DEFAULT_THREAD_LIST_LIMIT;
+        return {
+          projectId,
+          currentThreadId: parent?.thread.id ?? null,
+          threads: shells
+            .slice(cursor, cursor + limit)
+            .map((shell) => listItemFromShell(scope, shell, nowMs)),
+          nextCursor: cursor + limit < shells.length ? cursor + limit : null,
+          total: shells.length,
+        } satisfies OrchestratorMcpThreadListResult;
+      }
+      const claimed =
+        input.ownerBotThreadId === null
+          ? new Set(
+              (yield* forkThreadOwners.claimed.pipe(Effect.mapError(listFailure))).map(
+                (row) => row.threadId,
+              ),
+            )
+          : null;
       // A live status needs a source the index's mayBeLive covers, so a live-only filter
       // skips building shells for every thread that cannot match.
       const mayBeLiveIds =
@@ -3728,6 +3788,7 @@ const make = Effect.gen(function* () {
           : null;
       const candidates = projectThreads
         .filter((thread) => mayBeLiveIds === null || mayBeLiveIds.has(thread.id))
+        .filter((thread) => claimed === null || !claimed.has(thread.id)) // fork: bots
         .filter(
           (thread) =>
             input.settled === undefined || threadSettlement(thread).settled === input.settled,

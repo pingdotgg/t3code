@@ -37,7 +37,7 @@ import { ForkBotStatusTool } from "./forkBotStatus.ts"; // fork: bots
 
 const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
   description:
-    "Pin, snooze, settle, archive, mark unread, or set a thread's bot. Omit `threadId` for this thread. `snooze` needs `snoozedUntil`; `set_bot` needs `botId`, a bot file name without `.md`. Settling this thread applies at turn end. A failed turn or queued message leaves it active.",
+    "Pin, snooze, settle, archive, mark unread, or set a thread's bot or owner. Omit `threadId` for this thread. `snooze` needs `snoozedUntil`; `set_bot` needs `botId`, a bot file name without `.md`; `set_owner` needs `ownerThreadId`, the bot thread that owns and follows this one. Settling this thread applies at turn end. A failed turn or queued message leaves it active.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
@@ -51,11 +51,16 @@ const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
       "archive",
       "unarchive",
       "mark_unread",
-      "set_bot", // fork: bots
-      "clear_bot", // fork: bots
+      // fork: bots
+      "set_bot",
+      "clear_bot",
+      "set_owner",
+      "clear_owner",
     ]),
     snoozedUntil: Schema.optional(IsoDateTime),
-    botId: Schema.optional(ForkBotId), // fork: bots
+    // fork: bots
+    botId: Schema.optional(ForkBotId),
+    ownerThreadId: Schema.optional(ThreadId),
   }),
   success: Schema.Union([
     OrchestrationV2DispatchCommandResult,

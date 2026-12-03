@@ -622,6 +622,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   toolOverrides: Schema.optional(ThreadToolOverrides),
   botId: Schema.optional(Schema.NullOr(Schema.String)), // fork: bots
   botReport: Schema.optional(Schema.NullOr(ForkBotReport)), // fork: bots
+  /** fork: bots. The bot thread that owns this one and keeps following it. */
+  ownerBotThreadId: Schema.optional(Schema.NullOr(ThreadId)),
   botInbox: Schema.optional(Schema.Array(ForkBotInboxMessage)), // fork: bots
   lastVisitedAt: Schema.NullOr(Schema.DateTimeUtc).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
@@ -2619,6 +2621,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   toolOverrides: Schema.optional(ThreadToolOverrides),
   botId: Schema.optional(Schema.NullOr(Schema.String)), // fork: bots
   botReport: Schema.optional(Schema.NullOr(ForkBotReport)), // fork: bots
+  /** fork: bots. The bot thread that owns this one and keeps following it. */
+  ownerBotThreadId: Schema.optional(Schema.NullOr(ThreadId)),
   lastVisitedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   opens: Schema.optional(LenientThreadOpens),
   titleRegeneration: Schema.optional(
@@ -3621,6 +3625,13 @@ export const OrchestrationV2Command = Schema.Union([
     status: Schema.String,
     due: Schema.Boolean,
     items: ForkBotReport.fields.items,
+  }),
+  // fork: bots. Hands the thread to a bot thread that owns it, or clears the owner.
+  Schema.Struct({
+    type: Schema.Literal("thread.owner.set"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    ownerBotThreadId: Schema.NullOr(ThreadId),
   }),
   // fork: bots. Leaves a message for the bot's next run, and drops the ones a run took.
   Schema.Struct({

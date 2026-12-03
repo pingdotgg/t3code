@@ -31,6 +31,7 @@ import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOr
 import { rejectionText } from "../../../orchestration-v2/runOutput.ts";
 import { ThreadToolkit } from "./tools.ts";
 import { forkBotToSet } from "../../../orchestration-v2/ForkBots.ts"; // fork: bots
+import { forkOwnerToSet } from "../../forkThreadOwners.ts"; // fork: bots
 import { forkBotStatusHandler } from "./forkBotStatus.ts"; // fork: bots
 
 function queueEntry(
@@ -450,6 +451,16 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           break;
         case "clear_bot": // fork: bots
           command = { ...common, type: "thread.bot.set", botId: null };
+          break;
+        case "set_owner": // fork: bots
+          command = {
+            ...common,
+            type: "thread.owner.set",
+            ownerBotThreadId: yield* forkOwnerToSet(input.ownerThreadId),
+          };
+          break;
+        case "clear_owner": // fork: bots
+          command = { ...common, type: "thread.owner.set", ownerBotThreadId: null };
           break;
         case "pin": {
           // Always send a key, as the client does: the reducer ignores it for a

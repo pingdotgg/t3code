@@ -377,6 +377,13 @@ export const OrchestratorMcpThreadListInput = Schema.Struct({
   settled: Schema.optional(Schema.Boolean),
   snoozed: Schema.optional(Schema.Boolean),
   includeSubagents: Schema.optional(Schema.Boolean),
+  // fork: bots
+  ownerBotThreadId: Schema.optional(
+    Schema.NullOr(ThreadId).annotate({
+      description:
+        "A bot thread's id: only the threads it owns, archived ones included. null: only open threads with no owner, bot threads left out.",
+    }),
+  ),
   cursor: Schema.optional(NonNegativeInt),
   limit: Schema.optional(clampedPositiveInt(100)),
 });
@@ -436,6 +443,9 @@ export const OrchestratorMcpThreadListItem = Schema.Struct({
   relationshipToParent: Schema.NullOr(Schema.Literals(["fork", "subagent"])),
   /** The linked environment's thread that delegated this one; absent otherwise. */
   delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
+  // fork: bots
+  ownerBotThreadId: Schema.optional(ThreadId),
+  archived: Schema.optional(Schema.Literal(true)),
   itemCount: NonNegativeInt,
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,

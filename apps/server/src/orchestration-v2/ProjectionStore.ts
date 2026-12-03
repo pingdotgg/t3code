@@ -2101,6 +2101,9 @@ export function threadShellFromProjection(
     ...(projection.thread.botReport
       ? { botReport: forkBotShellReport(projection.thread.botReport) }
       : {}), // fork: bots
+    ...(projection.thread.ownerBotThreadId
+      ? { ownerBotThreadId: projection.thread.ownerBotThreadId }
+      : {}), // fork: bots
     lastVisitedAt: projection.thread.lastVisitedAt,
     opens: projection.thread.opens ?? null,
     titleRegeneration: projection.thread.titleRegeneration ?? null,
@@ -2415,6 +2418,9 @@ function shellFromState(input: {
     ...(input.state.thread.botId ? { botId: input.state.thread.botId } : {}), // fork: bots
     ...(input.state.thread.botReport
       ? { botReport: forkBotShellReport(input.state.thread.botReport) }
+      : {}), // fork: bots
+    ...(input.state.thread.ownerBotThreadId
+      ? { ownerBotThreadId: input.state.thread.ownerBotThreadId }
       : {}), // fork: bots
     lastVisitedAt: input.state.thread.lastVisitedAt,
     opens: input.state.thread.opens ?? null,

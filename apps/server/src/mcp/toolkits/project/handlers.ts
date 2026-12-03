@@ -54,6 +54,7 @@ import { newCommandId, readCaller, resolveProjectId, unavailable } from "../../t
 import { readThread } from "../../threadAccess.ts"; // fork: thread-project-move
 import { moveThreadToProject } from "../../../project/ForkThreadProjectMove.ts"; // fork: thread-project-move
 import { ProjectToolkit } from "./tools.ts";
+import { forkOwnLaunchedThreads } from "../../forkThreadOwners.ts"; // fork: bots
 
 const isAboveCeilingError = Schema.is(OrchestratorRuntimeModeAboveCeilingError);
 
@@ -545,6 +546,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         );
         const thread = result.projection.thread;
         const run = result.projection.runs.find((run) => run.userMessageId === messageId);
+        yield* forkOwnLaunchedThreads([thread.id]); // fork: bots
         return {
           threadId: thread.id,
           link: McpInvocationContext.threadLinkFor(scope, thread.id, thread.title),
