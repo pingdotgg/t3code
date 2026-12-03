@@ -95,13 +95,11 @@ export function formatScheduledTaskInterval(
   if (!window) return interval;
   const minutes = everyMs / MINUTE;
   const cadence =
-    everyMs % MINUTE === 0 && minutes >= 1
-      ? resolve(msg("Every {minutes} min", { minutes }))
-      : interval;
+    everyMs % MINUTE === 0 && minutes >= 1 ? resolve(msg`Every ${{ minutes }} min`) : interval;
   const selected = new Set(window.weekdays ?? []);
   const days =
     selected.size === 0 || selected.size === 7
-      ? resolve(msg("every day"))
+      ? resolve(msg`every day`)
       : selected.size === 5 && [1, 2, 3, 4, 5].every((day) => selected.has(day))
         ? [1, 5]
             .map((day) =>
@@ -119,12 +117,7 @@ export function formatScheduledTaskInterval(
             )
             .join(", ");
   return resolve(
-    msg("{interval}, {days} {start}–{end}", {
-      interval: cadence,
-      days,
-      start: window.start,
-      end: window.end,
-    }),
+    msg`${{ interval: cadence }}, ${{ days }} ${{ start: window.start }}–${{ end: window.end }}`,
   );
 }
 

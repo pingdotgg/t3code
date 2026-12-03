@@ -366,7 +366,7 @@ function WeekdayToggleGroup({
       multiple
       variant="outline"
       size="sm"
-      aria-label={gt("Days to run")}
+      aria-label={gt`Days to run`}
       value={[...weekdays].map(String)}
       onValueChange={(values) => {
         if (!allowEmpty && values.length === 0) return;
@@ -1709,8 +1709,8 @@ function ScheduledTaskEditorForm({
     }
     if (schedule.type === "interval" && schedule.window !== undefined && !offersIntervalWindow) {
       reportFailure(
-        gt("Time windows are not available here"),
-        gt("Update this environment to use interval time windows."),
+        gt`Time windows are not available here`,
+        gt`Update this environment to use interval time windows.`,
       );
       return;
     }
@@ -2350,32 +2350,32 @@ function ScheduledTaskEditorForm({
               </div>
             ) : (
               <div className="space-y-3">
-              <div className="flex items-center gap-2">
-                <Label htmlFor="scheduled-task-interval">
-                  <T>Run every</T>
-                </Label>
-                <Input
-                  type="number"
-                  id="scheduled-task-interval"
-                  nativeInput
-                  min={1}
-                  step="any"
-                  className="w-24"
-                  value={draft.intervalMinutes}
-                  onChange={(event) =>
-                    setDraft((current) => ({ ...current, intervalMinutes: event.target.value }))
-                  }
-                />
-                <span className="text-xs text-muted-foreground">
-                  {gt`${plural(
-                    { count: Number(draft.intervalMinutes) },
-                    {
-                      one: "minute",
-                      other: "minutes",
-                    },
-                  )}`}
-                </span>
-              </div>
+                <div className="flex items-center gap-2">
+                  <Label htmlFor="scheduled-task-interval">
+                    <T>Run every</T>
+                  </Label>
+                  <Input
+                    type="number"
+                    id="scheduled-task-interval"
+                    nativeInput
+                    min={1}
+                    step="any"
+                    className="w-24"
+                    value={draft.intervalMinutes}
+                    onChange={(event) =>
+                      setDraft((current) => ({ ...current, intervalMinutes: event.target.value }))
+                    }
+                  />
+                  <span className="text-xs text-muted-foreground">
+                    {gt`${plural(
+                      { count: Number(draft.intervalMinutes) },
+                      {
+                        one: "minute",
+                        other: "minutes",
+                      },
+                    )}`}
+                  </span>
+                </div>
                 <div className="flex items-center justify-between gap-4">
                   <div className="min-w-0 space-y-1">
                     <Label htmlFor="scheduled-task-interval-window">

@@ -78,6 +78,7 @@ function nextLocalTime(
 ): DateTime.DateTime | null {
   const allowed = weekdaySet(weekdays);
   for (let offset = 0; offset <= 7; offset += 1) {
+    // Resolve the wall time afresh so a repeated fall-back hour is scheduled only once.
     const candidate = DateTime.mutate(DateTime.add(from, { days: offset }), (date) =>
       date.setUTCHours(time.hour, time.minute, 0, 0),
     );
@@ -102,10 +103,7 @@ export function nextScheduledRunAt(
   }
   if (schedule.type === "interval") {
     // Intervals advance elapsed time, including across daylight-saving changes.
-    const candidate = DateTime.addDuration(
-      from,
-      effectiveIntervalMs(schedule.everyMs),
-    );
+    const candidate = DateTime.addDuration(from, effectiveIntervalMs(schedule.everyMs));
     const window = schedule.window;
     if (window === undefined) return candidate;
     const start = parseTimeOfDay(window.start);
@@ -149,7 +147,11 @@ function sameWindow(a: IntervalWindow | undefined, b: IntervalWindow | undefined
 
 export function isSameSchedule(a: ScheduledTaskSchedule, b: ScheduledTaskSchedule): boolean {
   if (a.type === "interval") {
-    return b.type === "interval" && effectiveIntervalMs(a.everyMs) === effectiveIntervalMs(b.everyMs) && sameWindow(a.window, b.window);
+    return (
+      b.type === "interval" &&
+      effectiveIntervalMs(a.everyMs) === effectiveIntervalMs(b.everyMs) &&
+      sameWindow(a.window, b.window)
+    );
   }
   if (a.type === "webhook") return b.type === "webhook";
   if (a.type === "once") return b.type === "once" && Date.parse(a.runAt) === Date.parse(b.runAt);

@@ -64,14 +64,14 @@ export function scheduleLabel(
   if (schedule.type === "interval") {
     const minutes = schedule.everyMs / 60_000;
     const cadence = Number.isInteger(minutes)
-      ? resolve(msg("Every {minutes} min", { minutes }))
-      : resolve(msg("Every {seconds} sec", { seconds: Math.round(schedule.everyMs / 1000) }));
+      ? resolve(msg`Every ${{ minutes }} min`)
+      : resolve(msg`Every ${{ seconds: Math.round(schedule.everyMs / 1000) }} sec`);
     const window = schedule.window;
     if (!window) return cadence;
     const selected = new Set(window.weekdays ?? []);
     const days =
       selected.size === 0 || selected.size === 7
-        ? resolve(msg("every day"))
+        ? resolve(msg`every day`)
         : selected.size === 5 && [1, 2, 3, 4, 5].every((day) => selected.has(day))
           ? [1, 5].map((day) => weekdayShortLabel(day, locale)).join("–")
           : [...selected]
@@ -83,8 +83,8 @@ export function scheduleLabel(
     const end = formatTimeOfDay(window.end, timestampFormat);
     const zone = scheduleTimeZoneLabel(timeZone, runAt);
     return zone === undefined
-      ? resolve(msg("{cadence}, {days} {start}–{end}", { cadence, days, start, end }))
-      : resolve(msg("{cadence}, {days} {start}–{end} {zone}", { cadence, days, start, end, zone }));
+      ? resolve(msg`${{ cadence }}, ${{ days }} ${{ start }}–${{ end }}`)
+      : resolve(msg`${{ cadence }}, ${{ days }} ${{ start }}–${{ end }} ${{ zone }}`);
   }
   const weekdays = [...new Set(schedule.weekdays ?? [])]
     .filter((day) => day >= 0 && day <= 6)
@@ -235,22 +235,22 @@ export function scheduleDraftErrors(draft: DraftState, resolve: MessageResolver 
     if (start === null || end === null)
       return [
         {
-          title: resolve(msg("Invalid time window")),
-          description: resolve(msg("Enter a start and end time.")),
+          title: resolve(msg`Invalid time window`),
+          description: resolve(msg`Enter a start and end time.`),
         },
       ];
     if (end <= start)
       return [
         {
-          title: resolve(msg("Invalid time window")),
-          description: resolve(msg("End must be after start.")),
+          title: resolve(msg`Invalid time window`),
+          description: resolve(msg`End must be after start.`),
         },
       ];
     if (draft.weekdays.size === 0)
       return [
         {
-          title: resolve(msg("Choose days")),
-          description: resolve(msg("Select at least one day.")),
+          title: resolve(msg`Choose days`),
+          description: resolve(msg`Select at least one day.`),
         },
       ];
     return [];
