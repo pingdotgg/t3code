@@ -398,7 +398,13 @@ const NavigateTarget = Schema.Literals(["new", "pull-requests", "issues", "workf
 
 export const CommandPaletteEvents = UiSchema.TaggedEnum({
   RequestedClose: {},
-  SelectedThread: { thread: ScopedThreadRef },
+  SelectedThread: {
+    thread: ScopedThreadRef,
+    /** A message match: open the thread's find on this text, from this message. */
+    find: Schema.optional(
+      Schema.Struct({ query: Schema.String, entryId: Schema.optional(Schema.String) }),
+    ),
+  },
   RequestedCreateThread: { project: ScopedProjectRef },
   RequestedCreateThreadOnBranch: { project: ScopedProjectRef, branch: Schema.String },
   RequestedOpenSettings: {},
@@ -1473,7 +1479,12 @@ function resolveAction(props: CommandPaletteProps, action: PaletteAction, now: s
   });
   switch (action._tag) {
     case "SelectThread":
-      return events(CommandPaletteEvents.SelectedThread({ thread: action.thread }));
+      return events(
+        CommandPaletteEvents.SelectedThread({
+          thread: action.thread,
+          ...(action.find === undefined ? {} : { find: action.find }),
+        }),
+      );
     case "CreateThread":
       return events(CommandPaletteEvents.RequestedCreateThread({ project: action.project }));
     case "CreateThreadOnBranch":

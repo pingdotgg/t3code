@@ -695,7 +695,10 @@ export function AppView(
               case "RequestedFocusWorkspaceArea":
                 return AppMessage.PressedWorkspaceFocusKey({ backward: event.backward });
               case "SelectedThread":
-                return AppMessage.SelectedThread({ thread: event.thread });
+                return AppMessage.SelectedThread({
+                  thread: event.thread,
+                  ...(event.find === undefined ? {} : { find: event.find }),
+                });
               case "RequestedCreateThread":
                 return AppMessage.RequestedCreateThread({
                   project: event.project,

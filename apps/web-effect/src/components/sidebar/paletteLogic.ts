@@ -83,6 +83,7 @@ import {
   type SidebarMenuIcon,
   type SidebarMenuItem,
 } from "./sidebarMenus.ts";
+import { findForMessageMatch } from "./messageFind.ts";
 import { SidebarOperation, type ThreadMessageMatch } from "./sidebarSchema.ts";
 
 export const RECENT_THREAD_LIMIT = 12;
@@ -93,7 +94,12 @@ export type PaletteNavigateTarget = "new" | "pull-requests" | "issues" | "workfl
 
 /** What choosing a row does; the palette maps each to an event or a Command. */
 export type PaletteAction =
-  | { readonly _tag: "SelectThread"; readonly thread: ScopedThreadRef }
+  | {
+      readonly _tag: "SelectThread";
+      readonly thread: ScopedThreadRef;
+      /** A message match opens the thread's find on the matched text, from that message. */
+      readonly find?: { readonly query: string; readonly entryId?: string };
+    }
   | { readonly _tag: "CreateThread"; readonly project: ScopedProjectRef }
   | {
       readonly _tag: "CreateThreadOnBranch";
@@ -1664,10 +1670,16 @@ function searchGroups(
     const thread = findThread(input, match.thread);
     if (!thread || listed.has(thread)) return [];
     listed.add(thread);
+    const item = threadItem(input, thread, "message");
     return [
       {
-        ...threadItem(input, thread, "message"),
+        ...item,
         match: { source: match.source, snippet: match.snippet, query },
+        action: {
+          _tag: "SelectThread" as const,
+          thread: thread.ref,
+          find: findForMessageMatch(match, input.query.trim()),
+        },
       },
     ];
   });

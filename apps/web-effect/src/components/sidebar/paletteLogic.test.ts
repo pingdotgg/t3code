@@ -148,6 +148,26 @@ describe("command palette rows", () => {
     assert.notInclude(rows(true, true), "thread-action:continue-elsewhere");
   });
 
+  it("open a message match's thread with find on the matched word, from its message", () => {
+    const matched = thread("Unrelated title");
+    const row = buildPaletteGroups(
+      input({
+        threads: [matched],
+        query: "migration",
+        messageMatches: [
+          { thread: matched.ref, snippet: "the Migrations ran twice", messageId: "message-7" },
+        ],
+      }),
+    )
+      .find((group) => group.id === "messages")
+      ?.items.at(0);
+    assert.deepStrictEqual(row?.action, {
+      _tag: "SelectThread",
+      thread: matched.ref,
+      find: { query: "Migration", entryId: "message-7" },
+    });
+  });
+
   it("list forwarded ports with their actions, and forward a thread's server or a typed port", () => {
     assert.notInclude(ids(input()), "action:port-forwards");
     const remote = EnvironmentId.make("devbox");
