@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 
 import { AuthKinChatScope, EnvironmentAuthorizationError } from "./auth.ts";
 import { IsoDateTime, NonNegativeInt, PositiveInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { KinRequestId } from "./kinSchemas.ts";
 import { KinChatError, KinOrgId, KinPersonId, KinTrimmedText } from "./kinChat.ts";
 import { KinSacCode } from "./kinFinance.ts";
 import {
@@ -315,7 +316,7 @@ export const KinMoneyBudgetSetInput = Schema.Struct({
   limitMinor: Schema.NullOr(
     Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER })),
   ),
-  clientRequestId: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
+  clientRequestId: KinRequestId,
 });
 export type KinMoneyBudgetSetInput = typeof KinMoneyBudgetSetInput.Type;
 
@@ -353,7 +354,7 @@ export const KinInvoiceFromQuoteInput = Schema.Struct({
   orgId: KinOrgId,
   key: KinRecordKey,
   /** The same id again returns what that request made. */
-  clientRequestId: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
+  clientRequestId: KinRequestId,
 });
 export type KinInvoiceFromQuoteInput = typeof KinInvoiceFromQuoteInput.Type;
 /** The draft invoice, once per quote, and its document made with the quote's lines. */
@@ -394,7 +395,7 @@ export const KinNewInvoiceInput = Schema.Struct({
    */
   amountConfirmed: Schema.optional(Schema.Boolean),
   /** The same id with the same details returns what that request made. */
-  clientRequestId: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
+  clientRequestId: KinRequestId,
 });
 export type KinNewInvoiceInput = typeof KinNewInvoiceInput.Type;
 
@@ -421,7 +422,7 @@ export const KinNewExpenseInput = Schema.Struct({
    * `farAbove` for the person to confirm, and true saves it. Left out, nothing is asked.
    */
   amountConfirmed: Schema.optional(Schema.Boolean),
-  clientRequestId: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
+  clientRequestId: KinRequestId,
 });
 export type KinNewExpenseInput = typeof KinNewExpenseInput.Type;
 export const KinNewExpenseResult = Schema.Struct({ expense: KinRecordKey });

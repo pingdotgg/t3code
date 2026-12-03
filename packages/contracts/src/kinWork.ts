@@ -10,6 +10,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+import { kinEntityId, KinRequestId } from "./kinSchemas.ts";
 import {
   KinAgentId,
   KinAttachment,
@@ -43,7 +44,7 @@ import { KinWatchLine } from "./kinWatchLine.ts";
  * Work: everything someone owes someone, as entries in lists. Built in: Work, and the light CRM's
  * clients (and vendors), their contacts and projects. Owner-only reads and writes; amounts later.
  */
-export const KinRecordId = TrimmedNonEmptyString.pipe(Schema.brand("KinRecordId"));
+export const KinRecordId = kinEntityId("KinRecordId");
 export type KinRecordId = typeof KinRecordId.Type;
 /** The short handle leads cite and people see small, such as `W-142`. Server-issued per list. */
 export const KinRecordKey = Schema.String.check(
@@ -955,7 +956,7 @@ export const KinWorkCreateInput = Schema.Struct({
   /** A task's people and agents besides its holder. */
   alsoOn: Schema.optional(KinWorkAlsoOn),
   /** A retry with the same id returns the same entry. */
-  clientRequestId: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
+  clientRequestId: KinRequestId,
 });
 export type KinWorkCreateInput = typeof KinWorkCreateInput.Type;
 
@@ -1235,7 +1236,6 @@ const ContactDetails = Schema.Array(KinText.check(Schema.isMaxLength(200))).chec
 const ContactDetailsRead = Schema.Array(KinTrimmedText).pipe(
   Schema.withDecodingDefaultKey(Effect.succeed([])),
 );
-const RequestId = TrimmedNonEmptyString.check(Schema.isMaxLength(120));
 const Address = KinTrimmedText.check(Schema.isMaxLength(500));
 const PlaceOfSupply = KinTrimmedText.check(Schema.isMaxLength(60));
 const PageLimit = Schema.Int.check(
@@ -1726,7 +1726,7 @@ export const KinPartyCreateInput = Schema.Struct({
   /** Labels everything pointing at it sensitive too. */
   sensitive: Schema.optional(Schema.Boolean),
   contact: Schema.optional(KinPartyFirstContact),
-  clientRequestId: RequestId,
+  clientRequestId: KinRequestId,
 });
 export type KinPartyCreateInput = typeof KinPartyCreateInput.Type;
 /**
@@ -1774,7 +1774,7 @@ export const KinContactCreateInput = Schema.Struct({
   tags: Schema.optional(Tags),
   notes: Schema.optional(Notes),
   sensitive: Schema.optional(Schema.Boolean),
-  clientRequestId: RequestId,
+  clientRequestId: KinRequestId,
 });
 export type KinContactCreateInput = typeof KinContactCreateInput.Type;
 export const KinTouchLogInput = Schema.Struct({
@@ -1792,7 +1792,7 @@ export const KinTouchLogInput = Schema.Struct({
       dueAllDay: Schema.optional(Schema.Boolean),
     }),
   ),
-  clientRequestId: RequestId,
+  clientRequestId: KinRequestId,
 });
 export type KinTouchLogInput = typeof KinTouchLogInput.Type;
 export const KinTouchRemoveInput = Schema.Struct({
@@ -1851,7 +1851,7 @@ export const KinProjectCreateInput = Schema.Struct({
   audience: Schema.optional(Schema.NullOr(KinPartyTag)),
   notes: Schema.optional(Notes),
   sensitive: Schema.optional(Schema.Boolean),
-  clientRequestId: RequestId,
+  clientRequestId: KinRequestId,
 });
 export type KinProjectCreateInput = typeof KinProjectCreateInput.Type;
 /** Done or dropped is refused while open entries point at it; `open` reopens it. */

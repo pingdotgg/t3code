@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 
 import { EnvironmentAuthorizationError, AuthKinChatScope } from "./auth.ts";
 import { IsoDateTime, NonNegativeInt, PositiveInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { KinRequestId } from "./kinSchemas.ts";
 import { KinEmbed } from "./kinEmbed.ts";
 import { KinMemoryItemId, KinWorkerId } from "./kinLead.ts";
 import { KinSocialPlatform } from "./kinSocial.ts";
@@ -387,7 +388,7 @@ export const KinDocEditSectionInput = Schema.Struct({
   /** Its new markdown; without a heading line the heading stays. */
   text: Schema.String.check(Schema.isMaxLength(200_000)),
   /** The same id and text again returns what that request made. */
-  clientRequestId: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
+  clientRequestId: KinRequestId,
 });
 export type KinDocEditSectionInput = typeof KinDocEditSectionInput.Type;
 
@@ -479,7 +480,7 @@ export const KinDocRenderInput = Schema.Struct({
   title: Schema.optional(KinTrimmedText.check(Schema.isMaxLength(120))),
   preview: Schema.optional(Schema.Boolean),
   /** The same id again returns what that request made. */
-  clientRequestId: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
+  clientRequestId: KinRequestId,
 });
 export type KinDocRenderInput = typeof KinDocRenderInput.Type;
 export const KinDocRenderResult = Schema.Struct({
