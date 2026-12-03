@@ -9489,6 +9489,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       )
                   )
               )
+              AND NOT EXISTS (
+                -- The orchestrator rejects settlement while a user's queued message is held, so a
+                -- candidate here would only make the sweep retry the same failing command.
+                SELECT 1
+                FROM orchestration_v2_projection_runs held
+                JOIN orchestration_v2_projection_messages message
+                  ON message.message_id = json_extract(held.payload_json, '$.userMessageId')
+                WHERE held.thread_id = t.thread_id
+                  AND held.status = 'queued'
+                  AND message.role = 'user'
+                  AND json_extract(message.payload_json, '$.createdBy') = 'user'
+                  AND json_extract(message.payload_json, '$.scheduledTaskId') IS NULL
+                  AND json_extract(message.payload_json, '$.notification') IS NULL
+                  AND json_extract(message.payload_json, '$.delegatedCompletion') IS NULL
+              )
             ORDER BY t.updated_at ASC, t.thread_id ASC
           `;
             if (rows.length === 0) return [];
