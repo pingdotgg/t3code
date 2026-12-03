@@ -1277,6 +1277,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
 
         // A stall: the launcher answers, but only after the one-second deadline.
         process.kill(launcherPid!, "SIGSTOP");
+        // @effect-diagnostics-next-line globalTimersInEffect:off - Ends the stall while the spawn below waits.
         const resume = setTimeout(() => {
           try {
             process.kill(launcherPid!, "SIGCONT");
