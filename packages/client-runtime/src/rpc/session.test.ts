@@ -9,7 +9,14 @@ import {
   WS_METHODS,
   UsageLimitSourceId,
   CALM_HOST_PRESSURE,
+  compactProviderModelCapabilities,
+  diffServerSettingsWire,
+  encodeSparseServerSettings,
 } from "@t3tools/contracts";
+import {
+  DEFAULT_RESOLVED_KEYBINDINGS,
+  compileResolvedKeybindingsConfig,
+} from "@t3tools/shared/keybindings";
 import { splitSocketFrame } from "@t3tools/shared/socketFrameParts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
@@ -1259,6 +1266,179 @@ describe("RpcSessionFactory", () => {
       expect(config.keybindings).toEqual([{ command: "terminal.toggle", shortcut }]);
       expect(config.issues).toEqual([]);
       expect(config.availableEditors).toEqual(["zed"]);
+    }),
+  );
+
+  it.effect(
+    "expands compactSnapshot, modelCapabilityProfiles, settingsPatched, and keybinding overrides transparently",
+    () =>
+      Effect.gen(function* () {
+        const sharedDescriptors = [
+          {
+            id: "effort",
+            label: "Effort",
+            type: "select" as const,
+            currentValue: "high",
+            options: [
+              { id: "low", label: "Low" },
+              { id: "high", label: "High", isDefault: true },
+            ],
+          },
+        ];
+        const fullProviders = [
+          {
+            ...PROVIDER,
+            models: [
+              {
+                slug: "gpt-a",
+                name: "GPT A",
+                isCustom: false,
+                capabilities: { optionDescriptors: sharedDescriptors },
+              },
+              {
+                slug: "gpt-b",
+                name: "GPT B",
+                isCustom: false,
+                capabilities: { optionDescriptors: sharedDescriptors },
+              },
+            ],
+          },
+        ];
+        const compacted = compactProviderModelCapabilities(fullProviders);
+        const initialSettings = {
+          ...DEFAULT_SERVER_SETTINGS,
+          idleCompaction: "onReturn" as const,
+        };
+        const { factory, sockets } = yield* makeFactory({
+          keybindingsOverridesOnly: true,
+          modelCapabilityProfiles: true,
+          sparseSettings: true,
+        });
+        const session = yield* factory.connect(PREPARED);
+        const readyFiber = yield* Effect.forkChild(session.ready);
+        const socket = yield* awaitSocket(sockets);
+        socket.open();
+
+        const request = yield* awaitRequest(socket);
+        expect(request).toMatchObject({
+          _tag: "Request",
+          tag: WS_METHODS.subscribeServerConfig,
+          payload: {
+            keybindingsOverridesOnly: true,
+            modelCapabilityProfiles: true,
+            sparseSettings: true,
+            workspaceSnapshotsOnDemand: true,
+          },
+        });
+        const { settings: _omitted, ...baseServerConfig } = SERVER_CONFIG;
+        socket.serverMessage(
+          encodeJson({
+            _tag: "Chunk",
+            requestId: request.id,
+            values: [
+              encodeServerConfigStreamEvent({
+                version: 1,
+                type: "compactSnapshot",
+                config: {
+                  ...baseServerConfig,
+                  providers: compacted.providers,
+                  ...(compacted.modelCapabilityProfiles === undefined
+                    ? {}
+                    : { modelCapabilityProfiles: compacted.modelCapabilityProfiles }),
+                  sparseSettings: encodeSparseServerSettings(initialSettings),
+                },
+              }),
+            ],
+          }),
+        );
+        yield* Fiber.join(readyFiber);
+
+        const initial = yield* session.initialConfig;
+        expect(initial.keybindings).toEqual(DEFAULT_RESOLVED_KEYBINDINGS);
+        expect(initial.providers).toEqual(fullProviders);
+        expect(initial.settings).toEqual(initialSettings);
+
+        const nextSettings = { ...initialSettings, defaultAutoPull: true };
+        const overrideRule = compileResolvedKeybindingsConfig([
+          { key: "mod+alt+k", command: "terminal.toggle" },
+        ]);
+        const subscribed = yield* Deferred.make<void>();
+        const eventsFiber = yield* session
+          .subscribeServerConfig({
+            keybindingsOverridesOnly: true,
+            modelCapabilityProfiles: true,
+            sparseSettings: true,
+          })
+          .pipe(
+            Stream.tap(() => Deferred.succeed(subscribed, undefined)),
+            Stream.take(3),
+            Stream.runCollect,
+            Effect.forkChild,
+          );
+        yield* Deferred.await(subscribed);
+
+        yield* publishConfigEvents(socket, [
+          {
+            version: 1,
+            type: "settingsPatched",
+            payload: diffServerSettingsWire(initialSettings, nextSettings),
+          },
+          {
+            version: 1,
+            type: "keybindingsUpdated",
+            payload: { keybindings: overrideRule, issues: [] },
+          },
+        ]);
+
+        const received = Array.from(yield* Fiber.join(eventsFiber));
+        expect(socket.sent.map((message) => decodeJson(message)).filter(isRpcRequest)).toHaveLength(
+          1,
+        );
+        expect(received[0]?.type).toBe("snapshot");
+        expect(received[1]?.type).toBe("settingsUpdated");
+        if (received[1]?.type === "settingsUpdated") {
+          expect(received[1].payload.settings).toEqual(nextSettings);
+        }
+        expect(received[2]?.type).toBe("keybindingsUpdated");
+        if (received[2]?.type === "keybindingsUpdated") {
+          expect(received[2].payload.keybindings).toHaveLength(DEFAULT_RESOLVED_KEYBINDINGS.length);
+          expect(
+            received[2].payload.keybindings.filter((rule) => rule.command === "terminal.toggle"),
+          ).toEqual(overrideRule);
+        }
+      }),
+  );
+
+  it.effect("stays compatible with an older server that ignores compact opt-in flags", () =>
+    Effect.gen(function* () {
+      const { factory, sockets } = yield* makeFactory({
+        keybindingsOverridesOnly: true,
+        modelCapabilityProfiles: true,
+        sparseSettings: true,
+      });
+      const session = yield* factory.connect(PREPARED);
+      const readyFiber = yield* Effect.forkChild(session.ready);
+      const socket = yield* awaitSocket(sockets);
+      socket.open();
+
+      yield* completeInitialConfig(
+        socket,
+        {
+          ...ENCODED_SERVER_CONFIG,
+          keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
+        },
+        {
+          keybindingsOverridesOnly: true,
+          modelCapabilityProfiles: true,
+          sparseSettings: true,
+          workspaceSnapshotsOnDemand: true,
+        },
+      );
+      yield* Fiber.join(readyFiber);
+
+      const initial = yield* session.initialConfig;
+      expect(initial.keybindings).toEqual(DEFAULT_RESOLVED_KEYBINDINGS);
+      expect(initial.settings).toEqual(DEFAULT_SERVER_SETTINGS);
     }),
   );
 });

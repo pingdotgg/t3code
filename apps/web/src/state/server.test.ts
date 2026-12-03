@@ -1,6 +1,11 @@
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { EnvironmentId, type KeybindingRule, type ServerConfig } from "@t3tools/contracts";
-import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
+import {
+  DEFAULT_KEYBINDINGS,
+  DEFAULT_RESOLVED_KEYBINDINGS,
+  compileResolvedKeybindingsConfig,
+  extractKeybindingOverrides,
+} from "@t3tools/shared/keybindings";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -129,6 +134,41 @@ describe("createShortcutKeybindingsAtom", () => {
 
     harness.registry.set(harness.primaryEnvironmentIdAtom, null);
     expect(harness.cmdN()).toBe("chat.newLocal");
+  });
+
+  it("produces identical shortcuts for overrides-only defaults, custom bindings, and unbinds", () => {
+    const emptyOverrides = makeHarness({
+      primaryEnvironmentId: PRIMARY,
+      primaryConfig: config([]),
+    });
+    expect(emptyOverrides.keybindings()).toEqual(DEFAULT_RESOLVED_KEYBINDINGS);
+    expect(emptyOverrides.cmdN()).toBe("chat.new");
+
+    const unbindCmdN: KeybindingRule[] = [
+      { key: "mod+n", command: "chat.new", when: "false" },
+      { key: "mod+shift+o", command: "chat.new" },
+    ];
+    const resolvedFull = compileResolvedKeybindingsConfig([
+      ...DEFAULT_KEYBINDINGS.filter((rule) => rule.command !== "chat.new"),
+      ...unbindCmdN,
+    ]);
+    const overrides = extractKeybindingOverrides(resolvedFull);
+    expect(overrides).toHaveLength(2);
+    const withUnbind = makeHarness({
+      primaryEnvironmentId: PRIMARY,
+      primaryConfig: {
+        ...config([]),
+        keybindings: overrides,
+      },
+    });
+    expect(withUnbind.cmdN()).toBeNull();
+    expect(
+      resolveShortcutCommand(
+        { key: "o", metaKey: true, ctrlKey: false, shiftKey: true, altKey: false },
+        withUnbind.keybindings(),
+        { platform: "MacIntel" },
+      ),
+    ).toBe("chat.new");
   });
 });
 

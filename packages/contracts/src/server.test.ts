@@ -1,21 +1,47 @@
+import * as Duration from "effect/Duration";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
+import { EnvironmentId, ProjectId } from "./baseSchemas.ts";
 import { ExecutionEnvironmentDescriptor } from "./environment.ts";
+import type { ProviderOptionDescriptor } from "./model.ts";
+import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 import {
   applyServerProviderDeltas,
+  compactProviderModelCapabilities,
+  expandCompactServerConfig,
+  expandProviderModelCapabilities,
   OtlpEndpointCheckInput,
   resolveEnvironmentMachineKind,
   ServerConfigProviderStatusDeltasPayload,
+  ServerConfigStreamEvent,
   ServerObservability,
   ServerProvider,
   serverProviderDeltas,
   ServerProviders,
 } from "./server.ts";
-import { ServerSettings } from "./settings.ts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  ServerSettings,
+  ServerSettingsUpdateResult,
+  applyServerSettingsWirePatch,
+  decodeSparseServerSettings,
+  diffServerSettingsWire,
+  encodeSparseServerSettings,
+} from "./settings.ts";
 
 const decodeServerProvider = Schema.decodeUnknownSync(ServerProvider);
 const decodeServerProviders = Schema.decodeUnknownSync(ServerProviders);
+const serverConfigStreamEventJson = Schema.toCodecJson(ServerConfigStreamEvent);
+const encodeServerConfigStreamEvent = Schema.encodeSync(serverConfigStreamEventJson);
+const decodeServerConfigStreamEvent = Schema.decodeUnknownSync(serverConfigStreamEventJson);
+const serverSettingsJson = Schema.toCodecJson(ServerSettings);
+const encodeServerSettingsJson = Schema.encodeSync(serverSettingsJson);
+const serverSettingsUpdateResultJson = Schema.toCodecJson(ServerSettingsUpdateResult);
+const encodeServerSettingsUpdateResult = Schema.encodeSync(serverSettingsUpdateResultJson);
+const decodeServerSettingsUpdateResult = Schema.decodeUnknownSync(serverSettingsUpdateResultJson);
+const textEncoder = new TextEncoder();
+const utf8Bytes = (value: string) => textEncoder.encode(value).byteLength;
 
 const baseProviderSnapshot = {
   instanceId: "codex",
@@ -166,5 +192,366 @@ describe("OtlpEndpointCheckInput", () => {
     for (const url of ["data:text/plain,ok", "file:///etc/hosts", "collector:4318/v1/traces"]) {
       expect(() => decode({ signal: "traces", url })).toThrow();
     }
+  });
+});
+
+describe("modelCapabilityProfiles", () => {
+  const sharedClaudeOptions: ReadonlyArray<ProviderOptionDescriptor> = [
+    {
+      id: "effort",
+      label: "Effort",
+      type: "select",
+      currentValue: "high",
+      options: [
+        { id: "low", label: "Low" },
+        { id: "medium", label: "Medium" },
+        { id: "high", label: "High", isDefault: true },
+        { id: "max", label: "Max" },
+      ],
+    },
+    {
+      id: "fastMode",
+      label: "Fast mode",
+      type: "boolean",
+      currentValue: false,
+      description: "Prioritize lower latency for interactive runs.",
+    },
+    {
+      id: "contextWindow",
+      label: "Context window",
+      type: "select",
+      currentValue: "200k",
+      options: [
+        { id: "200k", label: "200K", isDefault: true },
+        { id: "1m", label: "1M" },
+      ],
+    },
+  ];
+  const uniqueCodexOptions: ReadonlyArray<ProviderOptionDescriptor> = [
+    {
+      id: "reasoningEffort",
+      label: "Reasoning effort",
+      type: "select",
+      currentValue: "medium",
+      options: [
+        { id: "low", label: "Low" },
+        { id: "medium", label: "Medium", isDefault: true },
+        { id: "high", label: "High" },
+      ],
+    },
+  ];
+
+  it("hoists repeated optionDescriptors across providers and workspace snapshots and round-trips cleanly", () => {
+    const claudeModels = Array.from({ length: 12 }, (_, index) => ({
+      slug: `claude-model-${index}`,
+      name: `Claude Model ${index}`,
+      isCustom: false,
+      capabilities: { optionDescriptors: sharedClaudeOptions },
+    }));
+    const providers = [
+      decodeServerProvider({
+        ...baseProviderSnapshot,
+        instanceId: "claudeAgent",
+        driver: "claudeAgent",
+        models: claudeModels,
+        workspaceSnapshots: [
+          {
+            cwd: "/workspace/a",
+            checkedAt: "2026-04-10T00:00:00.000Z",
+            slashCommands: [],
+            skills: [],
+            models: claudeModels.slice(0, 3),
+          },
+        ],
+      }),
+      decodeServerProvider({
+        ...baseProviderSnapshot,
+        instanceId: "claude-work",
+        driver: "claudeAgent",
+        models: claudeModels,
+      }),
+      decodeServerProvider({
+        ...baseProviderSnapshot,
+        instanceId: "codex",
+        driver: "codex",
+        models: [
+          {
+            slug: "gpt-unique",
+            name: "GPT Unique",
+            isCustom: false,
+            capabilities: { optionDescriptors: uniqueCodexOptions },
+          },
+          { slug: "gpt-plain", name: "GPT Plain", isCustom: false, capabilities: null },
+        ],
+      }),
+    ];
+
+    const compacted = compactProviderModelCapabilities(providers);
+    expect(Object.keys(compacted.modelCapabilityProfiles ?? {})).toEqual(["p0"]);
+    expect(compacted.providers[0]?.models[0]?.capabilities).toEqual({ optionProfileId: "p0" });
+    expect(compacted.providers[0]?.workspaceSnapshots?.[0]?.models?.[0]?.capabilities).toEqual({
+      optionProfileId: "p0",
+    });
+    expect(compacted.providers[1]?.models[0]?.capabilities).toEqual({ optionProfileId: "p0" });
+    // Single-use descriptors remain inline instead of adding a one-entry profile table.
+    expect(compacted.providers[2]?.models[0]?.capabilities).toEqual({
+      optionDescriptors: uniqueCodexOptions,
+    });
+
+    const wire = JSON.parse(
+      JSON.stringify(
+        encodeServerConfigStreamEvent({
+          version: 1,
+          type: "providerStatuses",
+          payload: {
+            providers: compacted.providers,
+            ...(compacted.modelCapabilityProfiles === undefined
+              ? {}
+              : { modelCapabilityProfiles: compacted.modelCapabilityProfiles }),
+          },
+        }),
+      ),
+    );
+    const decoded = decodeServerConfigStreamEvent(wire);
+    expect(decoded.type).toBe("providerStatuses");
+    if (decoded.type !== "providerStatuses") throw new Error("expected providerStatuses");
+    expect(
+      expandProviderModelCapabilities(
+        decoded.payload.providers,
+        decoded.payload.modelCapabilityProfiles,
+      ),
+    ).toEqual(providers);
+
+    const legacyBytes = utf8Bytes(
+      JSON.stringify(
+        encodeServerConfigStreamEvent({
+          version: 1,
+          type: "providerStatuses",
+          payload: { providers },
+        }),
+      ),
+    );
+    const compactBytes = utf8Bytes(JSON.stringify(wire));
+    expect(compactBytes).toBeLessThan(legacyBytes * 0.4);
+  });
+
+  it("leaves providers untouched when no optionDescriptors repeat", () => {
+    const providers = [
+      decodeServerProvider({
+        ...baseProviderSnapshot,
+        models: [
+          {
+            slug: "single",
+            name: "Single",
+            isCustom: false,
+            capabilities: { optionDescriptors: uniqueCodexOptions },
+          },
+        ],
+      }),
+    ];
+    const compacted = compactProviderModelCapabilities(providers);
+    expect(compacted.modelCapabilityProfiles).toBeUndefined();
+    expect(compacted.providers).toBe(providers);
+  });
+});
+
+describe("sparse ServerSettings wire encoding", () => {
+  it("strips default fields and restores defaults and derived legacy maps identically", () => {
+    const serverNormalizedDefault = {
+      ...DEFAULT_SERVER_SETTINGS,
+      idleCompaction: "onReturn" as const,
+    };
+    const sparseDefault = encodeSparseServerSettings(serverNormalizedDefault);
+    expect(sparseDefault).toEqual({ idleCompaction: "onReturn" });
+    expect(decodeSparseServerSettings(sparseDefault)).toEqual(serverNormalizedDefault);
+
+    const fullBytes = utf8Bytes(JSON.stringify(encodeServerSettingsJson(serverNormalizedDefault)));
+    const sparseBytes = utf8Bytes(JSON.stringify(sparseDefault));
+    expect(sparseBytes).toBeLessThan(fullBytes * 0.05);
+
+    const projectId = ProjectId.make("project-1");
+    const customSettings = {
+      ...serverNormalizedDefault,
+      defaultAutoPull: true,
+      enableProviderUpdateChecks: false,
+      defaultThreadEnvMode: "worktree" as const,
+      idleCompaction: "beforeCacheExpires" as const,
+      compactIdleThreads: true,
+      storageCleanup: {
+        ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+        worktreeOnMerge: true,
+        logsAfterDays: 14,
+      },
+      observability: {
+        ...DEFAULT_SERVER_SETTINGS.observability,
+        otlpTracesUrl: "https://collector.example.test/v1/traces",
+      },
+      cloudSpeechCredentials: {
+        ...DEFAULT_SERVER_SETTINGS.cloudSpeechCredentials,
+        openai: "configured",
+      },
+      sourceControlWritingStyle: {
+        ...DEFAULT_SERVER_SETTINGS.sourceControlWritingStyle,
+        mode: "conventional_commits" as const,
+      },
+      backgroundActivity: {
+        schemaVersion: 1 as const,
+        profile: "performance" as const,
+        overrides: {},
+      },
+      automaticGitFetchInterval: Duration.seconds(15),
+      providerHealthRefreshInterval: Duration.minutes(1),
+      backgroundActivityProfile: "performance" as const,
+      projectSettingsOverrides: {
+        [projectId]: {
+          defaultAutoPull: true,
+          enableAgentBrowserAccess: false,
+          defaultProjectScripts: [
+            {
+              id: "build",
+              name: "Build",
+              command: "vp build",
+              icon: "build" as const,
+              runOnWorktreeCreate: false,
+            },
+          ],
+        },
+      },
+      projectAutoPullOverrides: { [projectId]: true },
+      projectAgentBrowserAccessOverrides: { [projectId]: false },
+      projectScriptOverrides: {
+        [projectId]: [
+          {
+            id: "build",
+            name: "Build",
+            command: "vp build",
+            icon: "build" as const,
+            runOnWorktreeCreate: false,
+          },
+        ],
+      },
+      providerInstances: {
+        [ProviderInstanceId.make("codex")]: {
+          driver: ProviderDriverKind.make("codex"),
+          enabled: false,
+          config: {},
+        },
+      },
+    };
+
+    const sparseCustom = encodeSparseServerSettings(customSettings);
+    // Legacy project override maps mirror `projectSettingsOverrides` and are omitted on the wire.
+    expect(sparseCustom).not.toHaveProperty("projectAutoPullOverrides");
+    expect(sparseCustom).not.toHaveProperty("projectAgentBrowserAccessOverrides");
+    expect(sparseCustom).not.toHaveProperty("projectScriptOverrides");
+    expect(sparseCustom.storageCleanup).toEqual({ worktreeOnMerge: true, logsAfterDays: 14 });
+    expect(sparseCustom.observability).toEqual({
+      otlpTracesUrl: "https://collector.example.test/v1/traces",
+    });
+
+    const roundTripped = decodeSparseServerSettings(JSON.parse(JSON.stringify(sparseCustom)));
+    expect(roundTripped).toEqual(customSettings);
+    expect(Duration.toMillis(roundTripped.automaticGitFetchInterval)).toBe(15_000);
+    expect(Duration.toMillis(roundTripped.providerHealthRefreshInterval)).toBe(60_000);
+    expect(roundTripped.projectAutoPullOverrides).toEqual({ [projectId]: true });
+    expect(roundTripped.projectAgentBrowserAccessOverrides).toEqual({ [projectId]: false });
+    expect(roundTripped.projectScriptOverrides).toEqual(customSettings.projectScriptOverrides);
+
+    // Non-derived legacy maps are preserved explicitly instead of being overwritten by derivation.
+    const divergentLegacy = { ...customSettings, projectAutoPullOverrides: {} };
+    const sparseDivergent = encodeSparseServerSettings(divergentLegacy);
+    expect(sparseDivergent.projectAutoPullOverrides).toEqual({});
+    expect(decodeSparseServerSettings(sparseDivergent)).toEqual(divergentLegacy);
+  });
+
+  it("diffs and applies single-field updates and resets back to defaults", () => {
+    const initial = {
+      ...DEFAULT_SERVER_SETTINGS,
+      idleCompaction: "onReturn" as const,
+      worktreesDirectory: "/custom/worktrees",
+      storageCleanup: {
+        ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+        worktreeOnMerge: true,
+        logsAfterDays: 7,
+      },
+    };
+    const edited = { ...initial, defaultAutoPull: true };
+    const editPatch = diffServerSettingsWire(initial, edited);
+    expect(editPatch).toEqual({ set: { defaultAutoPull: true } });
+    expect(applyServerSettingsWirePatch(initial, editPatch)).toEqual(edited);
+
+    const resetBack = {
+      ...edited,
+      defaultAutoPull: false,
+      worktreesDirectory: "",
+      storageCleanup: { ...DEFAULT_SERVER_SETTINGS.storageCleanup },
+    };
+    const resetPatch = diffServerSettingsWire(edited, resetBack);
+    expect(resetPatch.set).toEqual({});
+    expect(new Set(resetPatch.reset)).toEqual(
+      new Set(["defaultAutoPull", "worktreesDirectory", "storageCleanup"]),
+    );
+    expect(applyServerSettingsWirePatch(edited, resetPatch)).toEqual(resetBack);
+  });
+
+  it("encodes ServerSettingsUpdateResult sparsely only when opted in and decodes both forms", () => {
+    const updated = {
+      ...DEFAULT_SERVER_SETTINGS,
+      idleCompaction: "onReturn" as const,
+      defaultAutoPull: true,
+    };
+    const legacyWire = JSON.parse(JSON.stringify(encodeServerSettingsUpdateResult(updated)));
+    expect(legacyWire).not.toHaveProperty("_tag");
+    expect(decodeServerSettingsUpdateResult(legacyWire)).toEqual(updated);
+
+    const sparseWire = JSON.parse(
+      JSON.stringify(encodeServerSettingsUpdateResult({ ...updated, sparseWire: true as const })),
+    );
+    expect(sparseWire).toEqual({
+      _tag: "SparseServerSettings",
+      settings: { idleCompaction: "onReturn", defaultAutoPull: true },
+    });
+    const decodedSparse = decodeServerSettingsUpdateResult(sparseWire);
+    expect(decodedSparse).not.toHaveProperty("sparseWire");
+    expect(decodedSparse).toEqual(updated);
+
+    const legacyBytes = utf8Bytes(JSON.stringify(legacyWire));
+    const sparseBytes = utf8Bytes(JSON.stringify(sparseWire));
+    expect(sparseBytes).toBeLessThan(legacyBytes * 0.1);
+  });
+
+  it("expands CompactServerConfig with sparseSettings and modelCapabilityProfiles", () => {
+    const compact = expandCompactServerConfig({
+      environment: {
+        environmentId: EnvironmentId.make("env-1"),
+        label: "Env",
+        platform: { os: "linux", arch: "x64" },
+        serverVersion: "1.0.0",
+        capabilities: { repositoryIdentity: true },
+      },
+      auth: {
+        policy: "loopback-browser",
+        bootstrapMethods: [],
+        sessionMethods: ["browser-session-cookie"],
+        sessionCookieName: "t3_session",
+      },
+      cwd: "/tmp",
+      keybindingsConfigPath: "/tmp/keybindings.json",
+      keybindings: [],
+      issues: [],
+      providers: [],
+      availableEditors: [],
+      observability: {
+        logsDirectoryPath: "/tmp/logs",
+        localTracingEnabled: false,
+        otlpTracesEnabled: false,
+        otlpMetricsEnabled: false,
+        otlpLogsEnabled: false,
+      },
+      sparseSettings: { defaultAutoPull: true },
+    });
+    expect(compact.settings.defaultAutoPull).toBe(true);
+    expect(compact.settings.enableProviderUpdateChecks).toBe(true);
+    expect(compact).not.toHaveProperty("sparseSettings");
   });
 });

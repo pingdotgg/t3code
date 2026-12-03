@@ -26,6 +26,7 @@ import {
   type WorkflowRunsSnapshot,
   WS_METHODS,
 } from "@t3tools/contracts";
+import { mergeWithDefaultKeybindings } from "@t3tools/shared/keybindings";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
@@ -503,6 +504,9 @@ const cachedConfigSnapshotEvent = (config: ServerConfig): ServerConfigStreamEven
 
 export interface ServerConfigSubscriptionOptions {
   readonly omitKeybindings?: boolean;
+  readonly keybindingsOverridesOnly?: boolean;
+  readonly modelCapabilityProfiles?: boolean;
+  readonly sparseSettings?: boolean;
   readonly environmentThemes?: boolean;
   readonly usageLimitSources?: boolean;
   readonly hostPressure?: boolean;
@@ -700,8 +704,13 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
     ) => Option.Option<ServerConfigProjection>;
     // Written and read inside the one update loop below.
     let fetchedCatalogs: ReadonlyArray<FetchedMachineCatalog> = [];
+    const keybindingsOverridesOnly =
+      subscription.omitKeybindings !== true && subscription.keybindingsOverridesOnly === true;
     const configUpdates = subscribe(WS_METHODS.subscribeServerConfig, {
       ...(subscription.omitKeybindings === true ? { omitKeybindings: true } : {}),
+      ...(keybindingsOverridesOnly ? { keybindingsOverridesOnly: true } : {}),
+      ...(subscription.modelCapabilityProfiles === true ? { modelCapabilityProfiles: true } : {}),
+      ...(subscription.sparseSettings === true ? { sparseSettings: true } : {}),
       ...(subscription.environmentThemes === true ? { environmentThemes: true } : {}),
       ...(subscription.usageLimitSources === true ? { usageLimitSources: true } : {}),
       ...(subscription.hostPressure === true ? { hostPressure: true } : {}),
@@ -711,7 +720,7 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
       ...(subscription.providerStatusDeltas === true ? { providerStatusDeltas: true } : {}),
     }).pipe(
       Stream.map((event): Update => (current) => {
-        const next = applyServerConfigProjection(current, event);
+        const next = applyServerConfigProjection(current, event, { keybindingsOverridesOnly });
         return fetchedCatalogs.length === 0
           ? next
           : Option.map(next, (projection) =>
@@ -1011,6 +1020,9 @@ export function createServerEnvironmentAtoms<R, E>(
       environmentId: EnvironmentId,
     ) => Atom.Atom<ServerConfig | null>;
     readonly omitKeybindings?: boolean;
+    readonly keybindingsOverridesOnly?: boolean;
+    readonly modelCapabilityProfiles?: boolean;
+    readonly sparseSettings?: boolean;
     readonly environmentThemes?: boolean;
     readonly usageLimitSources?: boolean;
     readonly hostPressure?: boolean;
@@ -1028,6 +1040,8 @@ export function createServerEnvironmentAtoms<R, E>(
     mode: "serial" as const,
     key: ({ environmentId }: { readonly environmentId: string }) => environmentId,
   };
+  const requestKeybindingsOverridesOnly =
+    options.omitKeybindings !== true && options.keybindingsOverridesOnly === true;
   const fetchedMachineCatalogsAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make<ReadonlyArray<FetchedMachineCatalog>>([]).pipe(
       Atom.keepAlive,
@@ -1041,6 +1055,9 @@ export function createServerEnvironmentAtoms<R, E>(
           environmentId,
           {
             ...(options.omitKeybindings === true ? { omitKeybindings: true } : {}),
+            ...(requestKeybindingsOverridesOnly ? { keybindingsOverridesOnly: true } : {}),
+            ...(options.modelCapabilityProfiles === true ? { modelCapabilityProfiles: true } : {}),
+            ...(options.sparseSettings === true ? { sparseSettings: true } : {}),
             ...(options.environmentThemes === true ? { environmentThemes: true } : {}),
             ...(options.usageLimitSources === true ? { usageLimitSources: true } : {}),
             ...(options.hostPressure === true ? { hostPressure: true } : {}),
@@ -1586,6 +1603,13 @@ export function createServerEnvironmentAtoms<R, E>(
     tag: WS_METHODS.serverUpdateSettings,
     scheduler: configScheduler,
     concurrency: configConcurrency,
+    execute: (input) =>
+      requestGuarded(
+        WS_METHODS.serverUpdateSettings,
+        options.sparseSettings === true && input.sparseResult === undefined
+          ? { ...input, sparseResult: true }
+          : input,
+      ),
   });
 
   return {
@@ -1948,12 +1972,38 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.serverUpsertKeybinding,
       scheduler: configScheduler,
       concurrency: configConcurrency,
+      execute: (input) =>
+        requestGuarded(
+          WS_METHODS.serverUpsertKeybinding,
+          requestKeybindingsOverridesOnly && input.overridesOnly === undefined
+            ? { ...input, overridesOnly: true }
+            : input,
+        ).pipe(
+          Effect.map((result) =>
+            requestKeybindingsOverridesOnly
+              ? { ...result, keybindings: mergeWithDefaultKeybindings(result.keybindings) }
+              : result,
+          ),
+        ),
     }),
     removeKeybinding: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:remove-keybinding",
       tag: WS_METHODS.serverRemoveKeybinding,
       scheduler: configScheduler,
       concurrency: configConcurrency,
+      execute: (input) =>
+        requestGuarded(
+          WS_METHODS.serverRemoveKeybinding,
+          requestKeybindingsOverridesOnly && input.overridesOnly === undefined
+            ? { ...input, overridesOnly: true }
+            : input,
+        ).pipe(
+          Effect.map((result) =>
+            requestKeybindingsOverridesOnly
+              ? { ...result, keybindings: mergeWithDefaultKeybindings(result.keybindings) }
+              : result,
+          ),
+        ),
     }),
     updateSettings,
     mutateProviderInstance: updateSettings,

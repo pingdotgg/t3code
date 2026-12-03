@@ -1,9 +1,13 @@
 import {
-  worstHostPressureLevel,
   applyServerProviderDeltas,
+  applyServerSettingsWirePatch,
+  expandCompactServerConfig,
+  expandProviderModelCapabilities,
+  worstHostPressureLevel,
   type ServerConfig,
   type ServerConfigStreamEvent,
 } from "@t3tools/contracts";
+import { mergeWithDefaultKeybindings } from "@t3tools/shared/keybindings";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 
@@ -103,10 +107,94 @@ function withHeldProviderCatalogs(
   });
 }
 
+export function normalizeServerConfigStreamEvent(
+  event: ServerConfigStreamEvent,
+  currentConfig: ServerConfig | undefined,
+  options?: { readonly keybindingsOverridesOnly?: boolean },
+): ServerConfigStreamEvent {
+  const mergeKeybindings = options?.keybindingsOverridesOnly === true;
+  switch (event.type) {
+    case "compactSnapshot": {
+      const expanded = expandCompactServerConfig(event.config);
+      return {
+        version: 1,
+        type: "snapshot",
+        config: mergeKeybindings
+          ? { ...expanded, keybindings: mergeWithDefaultKeybindings(expanded.keybindings) }
+          : expanded,
+      };
+    }
+    case "snapshot":
+      return mergeKeybindings
+        ? {
+            ...event,
+            config: {
+              ...event.config,
+              keybindings: mergeWithDefaultKeybindings(event.config.keybindings),
+            },
+          }
+        : event;
+    case "keybindingsUpdated":
+      return mergeKeybindings
+        ? {
+            ...event,
+            payload: {
+              ...event.payload,
+              keybindings: mergeWithDefaultKeybindings(event.payload.keybindings),
+            },
+          }
+        : event;
+    case "providerStatuses":
+      return event.payload.modelCapabilityProfiles === undefined
+        ? event
+        : {
+            version: 1,
+            type: "providerStatuses",
+            payload: {
+              providers: expandProviderModelCapabilities(
+                event.payload.providers,
+                event.payload.modelCapabilityProfiles,
+              ),
+            },
+          };
+    case "providerStatusDeltas":
+      return event.payload.modelCapabilityProfiles === undefined
+        ? event
+        : {
+            version: 1,
+            type: "providerStatusDeltas",
+            payload: {
+              providers: expandProviderModelCapabilities(
+                event.payload.providers,
+                event.payload.modelCapabilityProfiles,
+              ),
+            },
+          };
+    case "settingsPatched":
+      return currentConfig === undefined
+        ? event
+        : {
+            version: 1,
+            type: "settingsUpdated",
+            payload: {
+              settings: applyServerSettingsWirePatch(currentConfig.settings, event.payload),
+            },
+          };
+    default:
+      return event;
+  }
+}
+
 export function applyServerConfigProjection(
   current: Option.Option<ServerConfigProjection>,
-  event: ServerConfigStreamEvent,
+  rawEvent: ServerConfigStreamEvent,
+  options?: { readonly keybindingsOverridesOnly?: boolean },
 ): Option.Option<ServerConfigProjection> {
+  const event = normalizeServerConfigStreamEvent(
+    rawEvent,
+    Option.getOrUndefined(current)?.config,
+    options,
+  );
   switch (event.type) {
     case "snapshot": {
       // Wire snapshots never contain published themes. Keep the previous set
@@ -144,7 +232,7 @@ export function applyServerConfigProjection(
       return Option.map(current, (projection) => ({
         config: {
           ...projection.config,
-          keybindings: event.payload.keybindings,
+          keybindings: reuseUnchanged(projection.config.keybindings, event.payload.keybindings),
           issues: event.payload.issues,
         },
         latestEvent: event,
@@ -216,5 +304,8 @@ export function applyServerConfigProjection(
         latestEvent: event,
         source: "live",
       }));
+    case "compactSnapshot":
+    case "settingsPatched":
+      return current;
   }
 }

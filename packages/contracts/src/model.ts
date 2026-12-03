@@ -105,8 +105,15 @@ function canonicalSelectionsToLegacyObject(
 
 export const ModelCapabilities = Schema.Struct({
   optionDescriptors: Schema.optional(Schema.Array(ProviderOptionDescriptor)),
+  optionProfileId: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type ModelCapabilities = typeof ModelCapabilities.Type;
+
+export const ModelCapabilityProfiles = Schema.Record(
+  TrimmedNonEmptyString,
+  Schema.Array(ProviderOptionDescriptor),
+);
+export type ModelCapabilityProfiles = typeof ModelCapabilityProfiles.Type;
 
 export const CustomModelEntry = Schema.Struct({
   slug: TrimmedNonEmptyString,

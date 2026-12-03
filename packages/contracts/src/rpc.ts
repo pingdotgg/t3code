@@ -433,6 +433,7 @@ import {
   DatabaseStorageStatus,
   ServerSettings,
   ServerSettingsError,
+  ServerSettingsUpdateResult,
   ClientServerSettingsPatch,
   ListTextGeneratorModelsInput,
   ListTextGeneratorModelsResult,
@@ -1126,8 +1127,10 @@ const WsServerUpdateSettingsRpc = Rpc.make(WS_METHODS.serverUpdateSettings, {
   payload: Schema.Struct({
     patch: ClientServerSettingsPatch,
     providerInstanceMutation: Schema.optionalKey(ProviderInstanceMutation),
+    /** Opt-in: encode the reply as default-stripped sparse settings; older servers ignore this flag. */
+    sparseResult: Schema.optionalKey(Schema.Boolean),
   }),
-  success: ServerSettings,
+  success: ServerSettingsUpdateResult,
   error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
 });
 
@@ -2422,6 +2425,12 @@ export const WsSubscribeServerConfigRpc = Rpc.make(WS_METHODS.subscribeServerCon
   payload: Schema.Struct({
     /** Skip keybinding rules and updates for clients without a keybinding UI. */
     omitKeybindings: Schema.optional(Schema.Boolean),
+    /** Send only keybinding rules that differ from defaults; clients merge defaults locally. */
+    keybindingsOverridesOnly: Schema.optional(Schema.Boolean),
+    /** Hoist repeated model `optionDescriptors` into `modelCapabilityProfiles` on snapshots and status events. */
+    modelCapabilityProfiles: Schema.optional(Schema.Boolean),
+    /** Strip default `ServerSettings` fields on snapshots (`compactSnapshot`) and send diffs (`settingsPatched`). */
+    sparseSettings: Schema.optional(Schema.Boolean),
     /** Opt-in protects older clients that reject unknown theme event types. */
     environmentThemes: Schema.optional(Schema.Boolean),
     usageLimitSources: Schema.optional(Schema.Boolean),
