@@ -1,5 +1,6 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import {
+  ACP_REGISTRY_SESSION_CURSOR_MAX_LENGTH,
   AcpRegistryListProvidersResult,
   AcpRegistryOperationError,
   AcpRegistryListSessionsResult,
@@ -897,10 +898,11 @@ export const listAcpRegistrySessions = Effect.fn("AcpRegistryProbe.listSessions"
     });
     return AcpRegistryListSessionsResult.make({
       sessions,
+      // A shortened cursor names a different page, so an oversized one ends paging instead.
       nextCursor:
         listed.nextCursor === undefined || listed.nextCursor === null
           ? null
-          : boundedText(listed.nextCursor, 2_048) || null,
+          : (boundedOpaqueValue(listed.nextCursor, ACP_REGISTRY_SESSION_CURSOR_MAX_LENGTH) ?? null),
       canLoad: initialized.agentCapabilities?.loadSession === true,
       canResume: initialized.agentCapabilities?.sessionCapabilities?.resume != null,
       canDelete: initialized.agentCapabilities?.sessionCapabilities?.delete != null,
