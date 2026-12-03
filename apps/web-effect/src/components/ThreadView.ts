@@ -36,6 +36,7 @@ import * as Stream from "effect/Stream";
 import { msg, plural, part } from "gt-i18n";
 import {
   ArrowUpLeft,
+  CircleAlert,
   ChevronDown,
   ChevronUp,
   PanelBottom,
@@ -317,6 +318,8 @@ export const ThreadViewModel = Schema.Struct({
   workspaceCheckNonce: Schema.Number,
   /** The terminal the drawer shows when it opens: the worktree setup script's, once asked for. */
   revealTerminalId: Schema.NullOr(Schema.String),
+  /** The runtime error banner the user dismissed, by `runtimeErrorKey`. */
+  dismissedRuntimeError: Schema.NullOr(Schema.String),
 });
 export type ThreadViewModel = typeof ThreadViewModel.Type;
 
@@ -1086,6 +1089,7 @@ const ThreadViewBase = Html.component({
         citationReveal: null,
         workspaceAccess: null,
         revealTerminalId: null,
+        dismissedRuntimeError: null,
         workspaceCheck: null,
         workspaceCheckNonce: 0,
       });
@@ -1423,6 +1427,7 @@ const ThreadViewBase = Html.component({
       NavigatedTimelineAway: ($) =>
         $.model.followRelease === "following" ? $.evolve({ followRelease: "navigated" }) : $,
       DismissedErrors: ($) => $.evolve({ actionError: null }),
+      DismissedRuntimeError: ($, { key }) => $.evolve({ dismissedRuntimeError: key }),
       SubmittedComposerPrompt: ($, { text, attachments }) =>
         $.evolve({
           actionError: null,
@@ -2199,6 +2204,7 @@ const ThreadViewBase = Html.component({
                   )
                   .children(
                     model.fileDragActive && meta?.providerSubagent == null && FileDropOverlay(h, m),
+                    runtimeErrorBanner(h, m, meta?.runtimeError ?? null, model, h.props.threadId),
                     h.div
                       .attr("data-thread-timeline", h.props.threadId)
                       .class(
@@ -2639,6 +2645,67 @@ const parentLinkRows = new WeakMap<
   ReadonlyArray<ThreadRow>,
   { readonly title: string; readonly rows: ReadonlyArray<ThreadRow> }
 >();
+const runtimeErrorKey = (
+  threadId: ThreadId,
+  error: { readonly message: string; readonly source: string | null },
+) => `${threadId}\u0000${error.source ?? ""}\u0000${error.message}`;
+
+/** apps/web getThreadErrorBannerMessage: a JSON error body shows its nested message. */
+function runtimeErrorText(error: string): string {
+  try {
+    const payload: unknown = JSON.parse(error);
+    if (typeof payload !== "object" || payload === null || !("error" in payload)) return error;
+    const nested = payload.error;
+    if (typeof nested !== "object" || nested === null || !("message" in nested)) return error;
+    return typeof nested.message === "string" && nested.message.trim().length > 0
+      ? nested.message
+      : error;
+  } catch {
+    return error;
+  }
+}
+
+/** apps/web ThreadErrorBanner: the latest runtime error, pinned over the timeline's top. */
+function runtimeErrorBanner(
+  h: H,
+  m: M,
+  error: NonNullable<ThreadMeta["runtimeError"]> | null,
+  model: { readonly dismissedRuntimeError: string | null },
+  threadId: ThreadId,
+) {
+  if (error === null) return null;
+  const key = runtimeErrorKey(threadId, error);
+  if (model.dismissedRuntimeError === key) return null;
+  return (
+    h.div
+      .key("runtime-error")
+      // apps/web's chat-banner-lane: centred on the chat lane, which ends before the details card.
+      .class(
+        "pointer-events-none absolute start-0 end-(--chat-lane-inset-end) top-0 z-30 flex justify-center px-4",
+      )
+      .children(
+        Alert(h, { variant: error.usageLimit ? "warning" : "error" })
+          .class(
+            "pointer-events-auto mt-3 flex w-fit max-w-[min(48rem,calc(100%-2rem))] items-start gap-2 shadow-lg backdrop-blur",
+          )
+          .children(
+            LucideIcon(h, CircleAlert, { size: 16 }).attr("class", "mt-0.5 size-4 shrink-0"),
+            h.span
+              .class("min-w-0 flex-1 break-words text-sm")
+              .attr("title", error.message)
+              .children(runtimeErrorText(error.message)),
+            Button(h, {
+              variant: "ghost",
+              size: "icon-xs",
+              onPress: ThreadViewMessage.DismissedRuntimeError({ key }),
+            })
+              .attr("aria-label", m(msg("Dismiss error")))
+              .children(LucideIcon(h, X)),
+          ),
+      )
+  );
+}
+
 const setupRows = new WeakMap<
   ReadonlyArray<ThreadRow>,
   { readonly setup: WorktreeSetupState; readonly rows: ReadonlyArray<ThreadRow> }

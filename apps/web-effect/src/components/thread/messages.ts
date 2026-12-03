@@ -74,6 +74,8 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   /** The reader moved the timeline up, letting go of the live end. */
   NavigatedTimelineAway: {},
   DismissedErrors: {},
+  /** The runtime error banner's Dismiss; `key` names the error, so a new one shows again. */
+  DismissedRuntimeError: { key: Schema.String },
   SubmittedComposerPrompt: {
     text: Schema.String,
     attachments: Schema.optional(Schema.Array(UploadedAttachment)),

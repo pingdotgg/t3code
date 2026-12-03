@@ -26,6 +26,7 @@ import { ThreadApi } from "../../services/ThreadApi.ts";
 import { Button } from "../../ui/Button.ts";
 import { LucideIcon } from "../../ui/Lucide.ts";
 import { Spinner } from "../../ui/Spinner.ts";
+import { shimmerLabel } from "./activityShimmer.ts";
 
 // apps/web WorktreeSetupCard: a new worktree's stages as work-log rows, with the setup script's
 // last output lines, and Cancel / Open terminal while it runs.
@@ -163,9 +164,11 @@ function line(
                     )
                     .children(stageIcon(h, m, input.status)),
                 ),
-              h.span
-                .class("block min-w-0 flex-1 truncate", stageTone(input.status))
-                .children(input.label),
+              input.status === "running"
+                ? shimmerLabel(h, input.label, `block min-w-0 flex-1 ${stageTone(input.status)}`)
+                : h.span
+                    .class("block min-w-0 flex-1 truncate", stageTone(input.status))
+                    .children(input.label),
             ),
           input.trailing[0]
             ? h.span

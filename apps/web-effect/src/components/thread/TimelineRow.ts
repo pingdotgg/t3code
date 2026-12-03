@@ -139,6 +139,7 @@ import {
 import { WorkingTimer } from "./WorkingTimer.ts";
 import { collapsedPlanPreview, planExportMarkdown, planFileName } from "./proposedPlan.ts";
 import { WorktreeSetupCard } from "./WorktreeSetupCard.ts";
+import { shimmerLabel } from "./activityShimmer.ts";
 import * as ThreadApi from "../../services/ThreadApi.ts";
 import { GetEntryDetail } from "../../queries/GetEntryDetail.ts";
 import {
@@ -2055,9 +2056,6 @@ function renderNotice(
           AlertTitle(h).children(m(row.message)),
           row.detail.length > 0 &&
             AlertDescription(h).class("whitespace-pre-wrap break-words").children(row.detail),
-          row.retryRunId !== undefined &&
-            !props.readOnly &&
-            h.div.class("pt-1").children(retryButton(h, m, row.retryRunId, true)),
         ),
     );
 }
@@ -2548,7 +2546,7 @@ function renderRow(h: H, m: M, props: TimelineRowProps, model: Model, locale: st
             .children(
               h.span.class("relative shrink-0 overflow-hidden whitespace-nowrap").children(
                 row.preparing === true
-                  ? m(msg("Setting up worktree…"))
+                  ? shimmerLabel(h, m(msg("Setting up worktree…")))
                   : row.compacting
                     ? h.span.class("inline-flex items-center gap-1.5").children(
                         LucideIcon(h, Minimize2, { size: 12 }),

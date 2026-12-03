@@ -5,6 +5,7 @@ import { ThreadId, type WorktreeSetupSnapshot } from "@t3tools/contracts";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
+import { ObserveVisibleAnimation } from "../../lib/visibleAnimation.ts";
 import * as ThreadApiFixtures from "../../services/ThreadApi.test-fixtures.ts";
 import {
   CancelWorktreeSetup,
@@ -60,8 +61,8 @@ it.effect("a running setup shows its script's output and offers Cancel and Open 
       snapshot: snapshot("running", "running", ["resolving", "fetching", "linking"]),
       embedded: false,
     });
-    s.expect(Locator.text("Install deps"))
-      .toExist()
+    // The running stage's shimmer runs only while it is on screen.
+    s.expectMount(ObserveVisibleAnimation({}))
       .expect(Locator.text("linking"))
       .toExist()
       .click(button("Open terminal"))

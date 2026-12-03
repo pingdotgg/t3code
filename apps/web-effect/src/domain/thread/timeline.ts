@@ -530,6 +530,17 @@ export const ThreadMeta = Schema.Struct({
   missingWorkspace: Schema.NullOr(
     Schema.Struct({ path: Schema.String, failureKey: Schema.String }),
   ),
+  /**
+   * apps/web ThreadErrorBanner: the thread's latest runtime error, with the source that keys its
+   * dismissal; `usageLimit` draws it as a warning.
+   */
+  runtimeError: Schema.NullOr(
+    Schema.Struct({
+      message: Schema.String,
+      source: Schema.NullOr(Schema.String),
+      usageLimit: Schema.Boolean,
+    }),
+  ),
   archived: Schema.Boolean,
   /** A move to another machine is under way. */
   handoffActive: Schema.Boolean,
@@ -566,6 +577,7 @@ export const emptyThreadMeta: ThreadMeta = {
   parentLink: null,
   providerSubagent: null,
   missingWorkspace: null,
+  runtimeError: null,
   archived: false,
   handoffActive: false,
   hasEarlier: false,
@@ -2170,6 +2182,14 @@ export function projectThreadSnapshot(
           : {
               path: missingPath,
               failureKey: runtime?.lastErrorSource ?? latestRun?.runId ?? projection.thread.id,
+            },
+      runtimeError:
+        runtime?.lastError == null || missingPath !== undefined
+          ? null
+          : {
+              message: runtime.lastError,
+              source: runtime.lastErrorSource ?? null,
+              usageLimit: runtime.lastErrorClass === "usage_limit",
             },
       archived: projection.thread.archivedAt != null,
       handoffActive: !threadCanStartHandoff(projection.thread.handoff),
