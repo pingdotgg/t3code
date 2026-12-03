@@ -685,7 +685,8 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       }),
   );
 
-  it.effect.skipIf(!symlinksSupported)(
+  // Windows copies these files instead; the copy test below covers that path.
+  it.effect.skipIf(!symlinksSupported || HostProcess.Platform.defaultValue() === "win32")(
     "links the user's global MCP config over the CLI's empty placeholder only",
     () =>
       Effect.gen(function* () {
@@ -701,12 +702,12 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         yield* fs.writeFileString(userMcpConfig, '{"mcpServers":{"hub":{"serverUrl":"x"}}}');
         yield* fs.writeFileString(profileMcpConfig, "");
 
-        yield* prepareAntigravityProfile({ profileDirectory, userHome, platform: "linux" });
+        yield* prepareAntigravityProfile({ profileDirectory, userHome });
         expect(yield* fs.readLink(profileMcpConfig)).toBe(userMcpConfig);
 
         yield* fs.remove(profileMcpConfig);
         yield* fs.writeFileString(profileMcpConfig, '{"mcpServers":{"own":{"command":"x"}}}');
-        yield* prepareAntigravityProfile({ profileDirectory, userHome, platform: "linux" });
+        yield* prepareAntigravityProfile({ profileDirectory, userHome });
         expect(yield* fs.readFileString(profileMcpConfig)).toBe(
           '{"mcpServers":{"own":{"command":"x"}}}',
         );
