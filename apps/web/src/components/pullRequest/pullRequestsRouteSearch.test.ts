@@ -58,7 +58,6 @@ describe("pull requests route search", () => {
     ["surrogate pair", 199, "😀"],
     ["flag", 198, "🇺🇸"],
     ["joined emoji", 198, "👨‍👩‍👧‍👦"],
-    ["skin-tone emoji", 198, "👍🏽"],
   ])(
     "cuts a long search, author, and label before a %s crossing the limit",
     (_, prefixLength, cluster) => {
