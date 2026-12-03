@@ -103,6 +103,165 @@ describe("terminal output window", () => {
         assert.equal((yield* Queue.take(responses))._tag, "Exit");
       }).pipe(Effect.provide(RpcSerialization.layerJson)),
   );
+
+  it.effect.each([
+    ORCHESTRATION_V2_WS_METHODS.subscribeThread,
+    WS_METHODS.subscribeTerminalMetadata,
+    ORCHESTRATION_V2_WS_METHODS.subscribeCommandOutput,
+  ] as const)("releases ackWindow chunks per Ack on %s while preserving backpressure", (tag) =>
+    Effect.gen(function* () {
+      const group = RpcGroup.make(
+        Rpc.make(tag, { success: TerminalAttachStreamEventSchema, stream: true }),
+      );
+      const output = yield* Queue.unbounded<TerminalAttachStreamEvent>();
+      const responses = yield* Queue.unbounded<RpcMessage.FromServerEncoded>();
+      const receive = yield* Deferred.make<Parameters<RpcServer.Protocol["Service"]["run"]>[0]>();
+      const protocol = yield* RpcServer.Protocol.make((write) =>
+        Effect.gen(function* () {
+          yield* Deferred.succeed(receive, write);
+          const serialization = yield* RpcSerialization.RpcSerialization;
+          return {
+            disconnects: yield* Queue.unbounded<number>(),
+            send: (_clientId, response) => Queue.offer(responses, response),
+            end: () => Effect.void,
+            clientIds: Effect.succeed(new Set([0])),
+            initialMessage: Effect.succeedNone,
+            supportsAck: true,
+            supportsTransferables: false,
+            supportsSpanPropagation: false,
+            supportsNotifications: true,
+            codecFor: serialization.codecFor,
+          };
+        }),
+      );
+      yield* RpcServer.make(group).pipe(
+        Effect.provide(group.toLayerHandler(tag, () => Stream.fromQueue(output))),
+        Effect.provideService(RpcServer.Protocol, withOutputWindow(protocol, { ackWindow: 4 })),
+        Effect.forkScoped,
+      );
+      const write = yield* Deferred.await(receive);
+      yield* write(0, { _tag: "Request", id: "1", tag, payload: null, headers: [] });
+
+      for (let index = 0; index < 8; index++) {
+        const value = eventWith("data", `c-${index}`);
+        yield* Queue.offer(output, value);
+        yield* TestClock.adjust(0);
+        assert.deepEqual(yield* Queue.take(responses), {
+          _tag: "Chunk",
+          requestId: "1",
+          values: [value],
+        });
+      }
+      const ninth = eventWith("data", "c-8");
+      yield* Queue.offer(output, ninth);
+      yield* TestClock.adjust(0);
+      assert.equal(yield* Queue.size(responses), 0);
+
+      yield* write(0, { _tag: "Ack", requestId: "1" });
+      assert.deepEqual(yield* Queue.take(responses), {
+        _tag: "Chunk",
+        requestId: "1",
+        values: [ninth],
+      });
+      for (let index = 9; index < 12; index++) {
+        const value = eventWith("data", `c-${index}`);
+        yield* Queue.offer(output, value);
+        yield* TestClock.adjust(0);
+        assert.deepEqual(yield* Queue.take(responses), {
+          _tag: "Chunk",
+          requestId: "1",
+          values: [value],
+        });
+      }
+      const thirteenth = eventWith("data", "c-12");
+      yield* Queue.offer(output, thirteenth);
+      yield* TestClock.adjust(0);
+      assert.equal(yield* Queue.size(responses), 0);
+
+      yield* write(0, { _tag: "Ack", requestId: "1" });
+      assert.deepEqual(yield* Queue.take(responses), {
+        _tag: "Chunk",
+        requestId: "1",
+        values: [thirteenth],
+      });
+      for (let index = 13; index < 16; index++) {
+        const value = eventWith("data", `c-${index}`);
+        yield* Queue.offer(output, value);
+        yield* TestClock.adjust(0);
+        assert.deepEqual(yield* Queue.take(responses), {
+          _tag: "Chunk",
+          requestId: "1",
+          values: [value],
+        });
+      }
+
+      yield* write(0, { _tag: "Interrupt", requestId: "1" });
+      assert.equal((yield* Queue.take(responses))._tag, "Exit");
+    }).pipe(Effect.provide(RpcSerialization.layerJson)),
+  );
+
+  it.effect(
+    "unblocks byte-windowed terminalAttach after a 64 KiB chunk on one Ack with ackWindow=4",
+    () =>
+      Effect.gen(function* () {
+        const tag = WS_METHODS.terminalAttach;
+        const group = RpcGroup.make(
+          Rpc.make(tag, { success: TerminalAttachStreamEventSchema, stream: true }),
+        );
+        const output = yield* Queue.unbounded<TerminalAttachStreamEvent>();
+        const responses = yield* Queue.unbounded<RpcMessage.FromServerEncoded>();
+        const receive = yield* Deferred.make<Parameters<RpcServer.Protocol["Service"]["run"]>[0]>();
+        const protocol = yield* RpcServer.Protocol.make((write) =>
+          Effect.gen(function* () {
+            yield* Deferred.succeed(receive, write);
+            const serialization = yield* RpcSerialization.RpcSerialization;
+            return {
+              disconnects: yield* Queue.unbounded<number>(),
+              send: (_clientId, response) => Queue.offer(responses, response),
+              end: () => Effect.void,
+              clientIds: Effect.succeed(new Set([0])),
+              initialMessage: Effect.succeedNone,
+              supportsAck: true,
+              supportsTransferables: false,
+              supportsSpanPropagation: false,
+              supportsNotifications: true,
+              codecFor: serialization.codecFor,
+            };
+          }),
+        );
+        yield* RpcServer.make(group).pipe(
+          Effect.provide(group.toLayerHandler(tag, () => Stream.fromQueue(output))),
+          Effect.provideService(RpcServer.Protocol, withOutputWindow(protocol, { ackWindow: 4 })),
+          Effect.forkScoped,
+        );
+        const write = yield* Deferred.await(receive);
+        yield* write(0, { _tag: "Request", id: "1", tag, payload: null, headers: [] });
+
+        const large = eventWith("data", "x".repeat(64 * 1024));
+        yield* Queue.offer(output, large);
+        yield* TestClock.adjust(0);
+        assert.deepEqual(yield* Queue.take(responses), {
+          _tag: "Chunk",
+          requestId: "1",
+          values: [large],
+        });
+
+        const next = eventWith("data", "after-large");
+        yield* Queue.offer(output, next);
+        yield* TestClock.adjust(0);
+        assert.equal(yield* Queue.size(responses), 0);
+
+        yield* write(0, { _tag: "Ack", requestId: "1" });
+        assert.deepEqual(yield* Queue.take(responses), {
+          _tag: "Chunk",
+          requestId: "1",
+          values: [next],
+        });
+
+        yield* write(0, { _tag: "Interrupt", requestId: "1" });
+        assert.equal((yield* Queue.take(responses))._tag, "Exit");
+      }).pipe(Effect.provide(RpcSerialization.layerJson)),
+  );
 });
 
 const output = (data: string): TerminalAttachStreamEvent => ({

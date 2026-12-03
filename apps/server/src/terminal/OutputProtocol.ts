@@ -70,9 +70,19 @@ interface Window {
   readonly sizes: number[];
 }
 
+export interface OutputWindowOptions {
+  readonly ackWindow?: number;
+}
+
 export function withOutputWindow(
   protocol: RpcServer.Protocol["Service"],
+  options?: OutputWindowOptions,
 ): RpcServer.Protocol["Service"] {
+  // Keep at least two ack windows inside MAX_PENDING_CHUNKS so batching never stalls a stream.
+  const ackWindow = Math.max(
+    1,
+    Math.min(Math.floor(options?.ackWindow ?? 1), Math.floor(MAX_PENDING_CHUNKS / 2)),
+  );
   // RpcServer drops a disconnected client before its streams exit, so their Exit never
   // reaches send; departed clients are pruned when a window opens instead.
   const clients = new Map<number, Map<string, Window>>();
@@ -87,7 +97,12 @@ export function withOutputWindow(
     for (const id of clients.keys()) if (!connected.has(id)) clients.delete(id);
     let windows = clients.get(clientId);
     if (!windows) clients.set(clientId, (windows = new Map()));
-    if (!windows.has(requestId)) windows.set(requestId, { bytes, sizes: [] });
+    let window = windows.get(requestId);
+    if (!window) {
+      window = { bytes, sizes: [] };
+      windows.set(requestId, window);
+    }
+    return window;
   });
   return {
     ...protocol,
@@ -102,11 +117,13 @@ export function withOutputWindow(
                 Effect.andThen(write(clientId, message)),
               );
             }
+          } else if (message._tag === "Interrupt") {
+            clients.get(clientId)?.delete(String(message.requestId));
           } else if (message._tag === "Ack") {
             const window = windowFor(clientId, String(message.requestId));
             if (window) {
               const wasFull = isFull(window.sizes);
-              window.sizes.shift();
+              window.sizes.splice(0, ackWindow);
               if (!wasFull || isFull(window.sizes)) return Effect.void;
             }
           }
@@ -120,8 +137,8 @@ export function withOutputWindow(
         if (response._tag === "Exit") {
           clients.get(clientId)?.delete(String(response.requestId));
         } else if (response._tag === "Chunk") {
-          const window = windowFor(clientId, String(response.requestId));
-          if (window) {
+          const requestId = String(response.requestId);
+          const pushAndAck = (window: Window) => {
             window.sizes.push(window.bytes ? chunkSize(response.values) : 0);
             if (!isFull(window.sizes)) {
               return send.pipe(
@@ -133,6 +150,16 @@ export function withOutputWindow(
                 ),
               );
             }
+            return send;
+          };
+          const window = windowFor(clientId, requestId);
+          if (window) {
+            return pushAndAck(window);
+          }
+          // When windowed Acks are negotiated, lazily count-window every stream so clients
+          // can batch Acks uniformly without stalling on unwindowed 1-chunk streams.
+          if (ackWindow > 1) {
+            return openWindow(clientId, requestId, false).pipe(Effect.flatMap(pushAndAck));
           }
         }
         return send;
