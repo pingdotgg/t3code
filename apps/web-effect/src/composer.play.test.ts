@@ -284,6 +284,16 @@ it.effect("composer fits images to the provider's byte limit before uploading th
   ),
 );
 
+it.effect("a file dropped on the composer attaches, not as a folder", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    const file = new File(["hello"], "notes.txt", { type: "text/plain" });
+    yield* play.drop(Locator.attr("data-chat-composer-surface", "true"), { files: [file] });
+    yield* play.expect(HtmlLocator.role("button", { name: "Remove notes.txt" })).toExist();
+    yield* play.expect(Locator.text("Type the folder path with @ instead.")).toBeAbsent();
+  }).pipe(Effect.provide(LayersFixtures.makeTest({ url: "/threads/thread-1" }))),
+);
+
 it.effect("new thread starts one worktree thread per chosen model and opens the first", () => {
   const launched: Array<LaunchThreadInput> = [];
   return Effect.gen(function* () {

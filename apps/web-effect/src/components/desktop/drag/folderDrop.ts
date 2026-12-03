@@ -28,7 +28,7 @@ export const splitDroppedFolders = (files: ReadonlyArray<File>) =>
         Effect.as(file),
       ),
     { concurrency: "unbounded" },
-  ).pipe(Effect.map(([folders, plainFiles]) => ({ folders, files: plainFiles })));
+  ).pipe(Effect.map(([plainFiles, folders]) => ({ folders, files: plainFiles })));
 
 /** The absolute path the desktop gives a dropped entry; null in a browser or when it has none. */
 export const droppedPath = (file: File): string | null => {
