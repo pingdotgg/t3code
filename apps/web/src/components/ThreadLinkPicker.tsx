@@ -56,10 +56,17 @@ export function ThreadLinkPicker({
         {candidates.length === 0 ? (
           <div className="px-3 py-6 text-center text-sm text-muted-foreground">
             {matchesElsewhere ? (
-              <T>
-                No matching active threads on <Var>{environmentLabel}</Var>. Threads on other
-                environments can't be linked here.
-              </T>
+              query.trim() === "" ? (
+                <T>
+                  No active threads on <Var>{environmentLabel}</Var>. Threads on other environments
+                  can't be linked here.
+                </T>
+              ) : (
+                <T>
+                  No matching active threads on <Var>{environmentLabel}</Var>. Threads on other
+                  environments can't be linked here.
+                </T>
+              )
             ) : (
               <T>No active threads found.</T>
             )}
