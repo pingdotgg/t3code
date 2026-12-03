@@ -7308,6 +7308,89 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     }),
   );
 
+  it.effect("only a newer run moves the thread off the provider thread that ran last", () =>
+    Effect.gen(function* () {
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:earlier-provider-update");
+      const created = {
+        id: EventId.make("event:earlier-provider-update:thread"),
+        type: "thread.created",
+        threadId,
+        occurredAt: now,
+        payload: {
+          createdBy: "user",
+          creationSource: "web",
+          id: threadId,
+          projectId: ProjectId.make("project:earlier-provider-update"),
+          title: "Earlier provider update",
+          providerInstanceId,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          activeProviderThreadId: null,
+          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+          archivedAt: null,
+          settledOverride: null,
+          settledAt: null,
+          lastVisitedAt: null,
+          deletedAt: null,
+        },
+      } as const;
+      const providerThread = (suffix: string, lastRunOrdinal: number) => ({
+        id: ProviderThreadId.make(`provider-thread:earlier-provider-update:${suffix}`),
+        driver,
+        providerInstanceId,
+        providerSessionId: null,
+        appThreadId: threadId,
+        ownerNodeId: null,
+        nativeThreadRef: null,
+        nativeConversationHeadRef: null,
+        status: "idle" as const,
+        firstRunOrdinal: 1,
+        lastRunOrdinal,
+        handoffIds: [],
+        forkedFrom: null,
+        createdAt: now,
+        updatedAt: now,
+      });
+      const earlier = {
+        ...providerThread("earlier", 1),
+        pendingBackgroundTasks: [{ taskId: "dev-server", kind: "command" as const }],
+      };
+      const latest = providerThread("latest", 2);
+      let memory = ProjectionStore.emptyProjection(created);
+      yield* projectionStore.apply(created);
+      const update = Effect.fn(function* (payload: OrchestrationV2ProviderThread) {
+        const event = {
+          id: EventId.make(`event:earlier-provider-update:${payload.id}:${payload.lastRunOrdinal}`),
+          type: "provider-thread.updated",
+          threadId,
+          driver,
+          occurredAt: now,
+          payload,
+        } as const;
+        yield* projectionStore.apply(event);
+        memory = ProjectionStore.applyToProjection(memory, event);
+        const stored = yield* projectionStore.getThreadProjection(threadId);
+        return [stored.thread.activeProviderThreadId, memory.thread.activeProviderThreadId];
+      });
+
+      yield* update(earlier);
+      assert.deepEqual(yield* update(latest), [latest.id, latest.id]);
+      assert.deepEqual(yield* update({ ...earlier, pendingBackgroundTasks: [] }), [
+        latest.id,
+        latest.id,
+      ]);
+      assert.deepEqual(yield* update({ ...earlier, lastRunOrdinal: 3 }), [earlier.id, earlier.id]);
+    }),
+  );
+
   it.effect("shows the native goal of the active provider thread on the shell", () =>
     Effect.gen(function* () {
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;

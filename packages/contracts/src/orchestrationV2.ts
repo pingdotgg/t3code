@@ -1493,6 +1493,19 @@ export function isQueuedProviderThreadPlaceholder(
   );
 }
 
+export function providerThreadRanBeforeActive(
+  providerThread: Pick<OrchestrationV2ProviderThread, "id" | "lastRunOrdinal">,
+  active: Pick<OrchestrationV2ProviderThread, "id" | "lastRunOrdinal"> | undefined,
+): boolean {
+  return (
+    active !== undefined &&
+    active.id !== providerThread.id &&
+    active.lastRunOrdinal !== null &&
+    providerThread.lastRunOrdinal !== null &&
+    providerThread.lastRunOrdinal < active.lastRunOrdinal
+  );
+}
+
 export const OrchestrationV2RuntimeRequest = Schema.Struct({
   id: RuntimeRequestId,
   nodeId: NodeId,
