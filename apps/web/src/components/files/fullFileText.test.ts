@@ -42,6 +42,32 @@ describe("downloadText", () => {
       }),
   );
 
+  it.effect(
+    "reads a file as GB18030 once a later chunk is not UTF-8, as the preview read does",
+    () =>
+      Effect.gen(function* () {
+        const gbk = new Uint8Array([0xd6, 0xd0, 0xce, 0xc4]);
+        const utf8 = encoder.encode("中文");
+        const cases = [
+          { chunks: [encoder.encode("ascii\n"), gbk], text: "ascii\n中文" },
+          {
+            chunks: [encoder.encode("ascii\n"), gbk.subarray(0, 1), gbk.subarray(1)],
+            text: "ascii\n中文",
+          },
+          {
+            chunks: [new Uint8Array([...encoder.encode("ab"), 0xd6]), gbk.subarray(1)],
+            text: "ab中文",
+          },
+          { chunks: [gbk], text: "中文" },
+          { chunks: [encoder.encode("ascii\n"), gbk.subarray(0, 1)], text: "ascii\n\ufffd" },
+          { chunks: [utf8.subarray(0, 2), utf8.subarray(2)], text: "中文" },
+        ];
+        for (const { chunks, text } of cases) {
+          expect((yield* downloadChunks(chunks)).text).toBe(text);
+        }
+      }),
+  );
+
   it.effect("stops at the first text past the lines the main thread can lay out", () =>
     Effect.gen(function* () {
       const file = yield* download(encoder.encode("\n".repeat(RENDERED_MAX_LINES + 10)));

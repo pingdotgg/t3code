@@ -20,6 +20,13 @@ interface Downloaded {
   readonly cr: boolean;
 }
 
+interface Decoding {
+  readonly decoder: TextDecoder;
+  // The last bytes read while the file is still UTF-8; null once it is read as GB18030.
+  readonly tail: Uint8Array | null;
+  readonly file: Downloaded;
+}
+
 export function countLineBreaks(text: string, prevCr = false): number {
   let lines = 0;
   for (let i = 0; i < text.length; i += 1) {
@@ -28,6 +35,60 @@ export function countLineBreaks(text: string, prevCr = false): number {
     prevCr = code === 13;
   }
   return lines;
+}
+
+const appendText = (file: Downloaded, chunk: string): Downloaded => ({
+  text: file.text + chunk,
+  lines: file.lines + countLineBreaks(chunk, file.cr),
+  cr: chunk ? chunk.endsWith("\r") : file.cr,
+});
+
+const EMPTY: Downloaded = { text: "", lines: 1, cr: false };
+
+/** The bytes of a UTF-8 sequence that `bytes` ends partway through. */
+function unfinishedUtf8(bytes: Uint8Array): Uint8Array {
+  for (let i = bytes.length - 1; i >= Math.max(0, bytes.length - 3); i -= 1) {
+    const byte = bytes[i]!;
+    if (byte < 0x80) break;
+    if (byte >= 0xc0) {
+      const length = byte >= 0xf0 ? 4 : byte >= 0xe0 ? 3 : 2;
+      return bytes.length - i < length ? bytes.subarray(i) : new Uint8Array();
+    }
+  }
+  return new Uint8Array();
+}
+
+const lastBytes = (tail: Uint8Array, bytes: Uint8Array) => {
+  const joined = new Uint8Array(tail.length + bytes.length);
+  joined.set(tail);
+  joined.set(bytes, tail.length);
+  return joined.slice(-3);
+};
+
+/** Decodes the next bytes, or flushes without them; text that is not UTF-8 restarts as GB18030. */
+function decodeNext(state: Decoding, bytes?: Uint8Array): Decoding {
+  const stream = bytes !== undefined;
+  if (state.tail === null)
+    return { ...state, file: appendText(state.file, state.decoder.decode(bytes, { stream })) };
+  try {
+    const text = state.decoder.decode(bytes, { stream });
+    return {
+      decoder: state.decoder,
+      tail: bytes ? lastBytes(state.tail, bytes) : state.tail,
+      file: appendText(state.file, text),
+    };
+  } catch {
+    // As in the 1 MB preview read. The text so far was valid UTF-8, so encoding it gives its bytes.
+    const read = new TextEncoder().encode(state.file.text);
+    const pending = unfinishedUtf8(state.tail);
+    const rest = bytes ?? new Uint8Array();
+    const all = new Uint8Array(read.length + pending.length + rest.length);
+    all.set(read);
+    all.set(pending, read.length);
+    all.set(rest, read.length + pending.length);
+    const decoder = new TextDecoder("gb18030");
+    return { decoder, tail: null, file: appendText(EMPTY, decoder.decode(all, { stream })) };
+  }
 }
 
 // Past either cap the main thread cannot hold or lay the text out.
@@ -42,14 +103,17 @@ export const downloadText = (src: string) =>
     Effect.provideService(FetchHttpClient.RequestInit, { cache: "no-store" }),
     Stream.unwrap,
     // Drops a leading BOM, as the 1 MB preview read does.
-    Stream.decodeText,
-    Stream.scan(
-      (): Downloaded => ({ text: "", lines: 1, cr: false }),
-      (file, chunk) => ({
-        text: file.text + chunk,
-        lines: file.lines + countLineBreaks(chunk, file.cr),
-        cr: chunk ? chunk.endsWith("\r") : file.cr,
+    Stream.mapAccum(
+      (): Decoding => ({
+        decoder: new TextDecoder("utf-8", { fatal: true }),
+        tail: new Uint8Array(),
+        file: EMPTY,
       }),
+      (state, bytes: Uint8Array) => {
+        const next = decodeNext(state, bytes);
+        return [next, [next.file]];
+      },
+      { onHalt: (state) => [decodeNext(state).file] },
     ),
     Stream.takeUntil(tooLarge),
     Stream.groupedWithin(Number.MAX_SAFE_INTEGER, SWAP_INTERVAL),
