@@ -2,7 +2,7 @@
 
 Report security vulnerabilities in Avalon Flow privately, with GitHub's private vulnerability
 reporting: open this repository's **Security** tab and choose **Report a vulnerability**, or go
-straight to [the report form](https://github.com/GLDRoger/t3code/security/advisories/new). Don't
+straight to [the report form](https://github.com/Questili/avalon-flow/security/advisories/new). Don't
 open a public issue, and don't disclose the vulnerability publicly until it has been investigated
 and fixed.
 

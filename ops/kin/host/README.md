@@ -29,13 +29,13 @@ export XDG_RUNTIME_DIR=/run/user/$(id -u)
 
 Root runs only scripts from a **root-owned clone**, `/root/kin-ops`. A clone `kin` or your own user can write would hand root to whoever changes it, so `setup.sh` refuses to run from one, or below any directory that isn't root-owned or is writable by others. Before each root step, refresh it as root: `sudo git -C /root/kin-ops pull --ff-only`.
 
-0. As the owner: `sudo git clone --branch kin https://github.com/GLDRoger/t3code /root/kin-ops`.
+0. As the owner: `sudo git clone --branch kin https://github.com/Questili/avalon-flow /root/kin-ops`.
 1. As the owner: `sudo /root/kin-ops/ops/kin/host/setup.sh`. It creates `kin`, installs the units and reports what is still missing. `--dry-run` changes nothing.
 2. In a kin shell, install the tools in kin's own home so the owner's logins never reach it:
    - mise: `curl https://mise.run | sh` (it lands in `~/.local/bin`), then `mise use -g node@<engines.node from package.json>`. The global default puts npm-installed CLIs such as `codex` on mise's shims, which the unit's `PATH` includes. A Node bump in the repo installs the new Node, but globals installed under the old one don't move: rerun `mise use -g node@<new>` and reinstall them.
    - `vp` ([Vite+](https://viteplus.dev/guide/)), Claude Code and Codex. Sign the two CLIs in to the owner's plans.
    - `git`, `gh`, `git-filter-repo`, `gitleaks`, `sqlite3`, `pkg-config`, `libsecret-1-dev` and `gcc` come from the distribution, system-wide. `update.sh` builds the desktop bundle, which compiles a small native helper against libsecret.
-3. In a kin shell: `git clone https://github.com/GLDRoger/t3code ~/t3code && cd ~/t3code && git switch kin && cp .env.example .env && ops/kin/host/update.sh <commit>`, with the commit the release check passed (`--tip` takes `kin`'s tip unchecked). That builds the first release into `~/kin-builds/<sha>`, points `~/kin-current` at it and starts the server.
+3. In a kin shell: `git clone https://github.com/Questili/avalon-flow ~/t3code && cd ~/t3code && git switch kin && cp .env.example .env && ops/kin/host/update.sh <commit>`, with the commit the release check passed (`--tip` takes `kin`'s tip unchecked). That builds the first release into `~/kin-builds/<sha>`, points `~/kin-current` at it and starts the server.
 4. As the owner: `sudo git -C /root/kin-ops pull --ff-only && sudo /root/kin-ops/ops/kin/host/setup.sh` again. Every check should pass. Never run root scripts from `~kin/t3code`: kin owns it.
 
 `~/t3code` is only the clone `update.sh` fetches into. The server runs from `~/kin-current`, a link to a finished build.

@@ -3,7 +3,7 @@
 The code keeps the earlier name "Kin" in its identifiers (commands, file and folder names, environment variables, tool names), and this document writes them as they are.
 
 Status: draft v2, 7 Nov 2026. Owner: Nishchay Chandra.
-Base: `GLDRoger/t3code`, a fork of [T3 Code](https://github.com/pingdotgg/t3code). This version replaces v1 (lineages, houses, wills, keeper, chaos program, Bend). v1 is kept at the tag `archive/kin-lineages-2026-11-07`.
+Base: `Questili/avalon-flow`, a fork of [T3 Code](https://github.com/pingdotgg/t3code). This version replaces v1 (lineages, houses, wills, keeper, chaos program, Bend). v1 is kept at the tag `archive/kin-lineages-2026-11-07`.
 
 **The end goal is in [VISION.md](VISION.md): run an entire company from the phone. Read it first.**
 
@@ -301,7 +301,7 @@ A partner, such as a consultant, sets up and runs Avalon Flow for a client that 
 
 ## 11. Phases (each one works on its own)
 
-1. **Direct chat:** chat contracts and service; mobile chat list and direct chat; task and deferral cards; the lead and its memory; morning and evening routines; GitHub events; deferrals on `once`. The lead works on `GLDRoger/t3code`, with memory in `GLDRoger/kin-memory`.
+1. **Direct chat:** chat contracts and service; mobile chat list and direct chat; task and deferral cards; the lead and its memory; morning and evening routines; GitHub events; deferrals on `once`. The lead works on `Questili/avalon-flow`, with memory in `GLDRoger/kin-memory`.
 2. **First group:** lead + QA; roles and provenance ceilings; floor manager; decision cards and polls; generated widgets; notification actions beyond deferrals (phase 1 already has deferral actions).
 3. **Teams and router:** more teams; the router and its agenda; cross-team requests; live widgets, Live Activities, pinned dashboards; delegations and next of kin (section 9.9).
 4. **Front doors:** an MCP hub so ChatGPT, Grok and Claude.ai reach the same leads and widgets, with the same section 9 rules.
@@ -332,7 +332,7 @@ Review before release:
 - **Who pays for other people's requests.** For now Avalon Flow uses whatever providers and sign-ins the owner's T3 Code is set up with. Before anyone else uses it, check the providers' terms (consumer plans are for one person) and decide between an organization API key, a Team plan, and members' own plans through their own agents (section 9.8).
 - **Where Avalon Flow runs.** Decided: one always-on Avalon Flow host, reached from the laptop and phone through T3's remote environments. For now it's `nishchay-linux`, a Linux machine; a Mac mini may replace it later (triggers spec, "Running on the Avalon Flow host"). A missed `once` trigger runs on wake-up with "This was due at 9:00".
 - **Where each organization's memory repo lives.** A client's memory belongs in the client's GitHub account; the consultant gets access through the partner grant (section 10b).
-- **The code is public, memory is not.** `GLDRoger/t3code` is a public fork of `pingdotgg/t3code`. Organization data, memory and credentials never go in it; memory repos stay private.
+- **The code is public, memory is not.** `Questili/avalon-flow` is a public fork of `pingdotgg/t3code`. Organization data, memory and credentials never go in it; memory repos stay private.
 
 ## 13. Later: ideas, not commitments
 

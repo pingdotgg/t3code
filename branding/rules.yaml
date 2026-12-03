@@ -648,7 +648,7 @@ text:
   # Windows' uninstall entry shows this as its support and "more info" links; Kin's source.
   - files: [scripts/build-desktop-artifact.ts]
     from: https://t3.codes
-    to: https://github.com/GLDRoger/t3code
+    to: https://github.com/Questili/avalon-flow
     exact: true
   - files: [scripts/build-desktop-artifact.ts]
     from: T3-Code-
@@ -814,13 +814,13 @@ text:
     exact: true
   - files: [apps/web/src/branding.ts, apps/web/src/lib/bootError.ts]
     from: https://t3.codes/download
-    to: https://github.com/GLDRoger/t3code
+    to: https://github.com/Questili/avalon-flow
     exact: true
   # Startup recovery: Avalon Flow publishes no releases, so its recovery links open its source, not
   # T3 Code's releases (the reinstall link's tag path is dropped in kinBrandGuards.ts).
   - files: [apps/desktop/src/app/DesktopStartupRecovery.ts]
     from: https://github.com/pingdotgg/t3code/releases
-    to: https://github.com/GLDRoger/t3code
+    to: https://github.com/Questili/avalon-flow
     exact: true
   - files: [apps/desktop/src/app/DesktopStartupRecovery.ts]
     from: Get a different version from the releases page.
@@ -839,7 +839,7 @@ text:
   # The startup error page's bug report goes to Kin's tracker, not T3 Code's.
   - files: [apps/web/src/lib/bootError.ts]
     from: https://github.com/pingdotgg/t3code/issues/new
-    to: https://github.com/GLDRoger/t3code/issues/new
+    to: https://github.com/Questili/avalon-flow/issues/new
     exact: true
   # Shared client and provider diagnostics.
   - files: [packages/client-runtime/src/contractLabels.ts]
