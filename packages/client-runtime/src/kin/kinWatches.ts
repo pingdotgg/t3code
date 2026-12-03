@@ -21,6 +21,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import type * as EnvironmentRegistry from "../connection/registry.ts";
 import { createKinQueryAtomFamily, createKinRpcCommand } from "./kinAccess.ts";
 import type { kinGuardedRead } from "./kinClient.ts";
+import { KIN_DAY_MS } from "./kinDays.ts";
 import { kinAskedByLine } from "./kinDeferralPresentation.ts";
 import { createKinRefreshTriggers } from "./kinRefresh.ts";
 
@@ -30,7 +31,6 @@ export interface KinWatchWords {
   readonly locale?: string | undefined;
 }
 
-const DAY_MS = 86_400_000;
 const zoneOf = (words: KinWatchWords) =>
   words.zone ?? new Intl.DateTimeFormat().resolvedOptions().timeZone;
 const ms = (iso: string) => Date.parse(iso);
@@ -87,7 +87,7 @@ export function kinWatchLine(
 ): KinWatchLineView | null {
   const time = (iso: string) => kinWatchTime(ms(iso), now, words);
   if (watch.state !== "open") {
-    if (watch.closedAt === null || now - ms(watch.closedAt) > KIN_WATCH_AGAIN_DAYS * DAY_MS)
+    if (watch.closedAt === null || now - ms(watch.closedAt) > KIN_WATCH_AGAIN_DAYS * KIN_DAY_MS)
       return null;
     const text =
       watch.state === "closed"
@@ -188,7 +188,7 @@ export function kinWatchLogDay(day: string, now: number, words: KinWatchWords = 
   const zone = zoneOf(words);
   const today = kinWhenParts(now, zone).isoDay;
   if (day === today) return "Today";
-  if (day === kinWhenParts(now - DAY_MS, zone).isoDay) return "Yesterday";
+  if (day === kinWhenParts(now - KIN_DAY_MS, zone).isoDay) return "Yesterday";
   // Noon UTC on that day falls on it in every zone within 12 hours of UTC; the label is the day's own.
   return formatKinWhen(Date.parse(`${day}T12:00:00Z`), "day", {
     zone: "UTC",

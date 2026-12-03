@@ -7,6 +7,8 @@ import {
   type KinTasksKey,
 } from "@t3tools/contracts";
 
+import { kinCount } from "./kinCount.ts";
+import { KIN_DAY_MS } from "./kinDays.ts";
 import type { KinDevice } from "./kinDevice.ts";
 import { formatKinTime } from "./kinScreenState.ts";
 
@@ -76,14 +78,11 @@ export interface KinTasksKeyRow {
   readonly canRemove: boolean;
 }
 
-const DAY_MS = 86_400_000;
-const days = (count: number) => `${count} ${count === 1 ? "day" : "days"}`;
-
 function expiresText(expiresAt: Date, now: Date): string {
   const when = formatKinTime(expiresAt, now);
   if (expiresAt.toDateString() === now.toDateString()) return `Expires today at ${when}`;
-  const left = Math.max(1, Math.ceil((expiresAt.getTime() - now.getTime()) / DAY_MS));
-  return `Expires ${when}, in ${days(left)}`;
+  const left = Math.max(1, Math.ceil((expiresAt.getTime() - now.getTime()) / KIN_DAY_MS));
+  return `Expires ${when}, in ${kinCount(left, "day")}`;
 }
 
 /** "Made 11 Nov · Expires 11 Dec, in 30 days · Never used". */
