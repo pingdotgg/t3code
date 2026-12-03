@@ -589,6 +589,14 @@ describe("kin-brand", () => {
             yield* fs.readFileString(path.join(checkout, file)),
           );
         }
+        // A host rule that forgets fullBrandOnly would move the live server's home or address.
+        for (const file of files.filter((file) =>
+          matchesAny(file, rules.scopes?.host?.files ?? []),
+        )) {
+          const text = yield* read(file);
+          for (const moved of ["~/.kin", "$HOME/.kin", "kin.service", "app.avalonflow.app"])
+            assert.notInclude(text, moved, file);
+        }
       });
       // Outside the scope nothing changes, and its rules don't count as matching nothing.
       yield* brand(repo, target, { inPlace: true, scope, useDefaultGuards: true });
