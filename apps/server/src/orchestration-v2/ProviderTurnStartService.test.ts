@@ -3777,6 +3777,35 @@ effectIt.effect("fails the run without a retry when the provider needs sign-in",
   }),
 );
 
+effectIt.effect("shows why a Codex session failed to open instead of its session id", () =>
+  Effect.gen(function* () {
+    const driver = ProviderDriverKind.make("codex");
+    const providerSessionId = ProviderSessionId.make(
+      "provider-session:provider-instance:codex:shared",
+    );
+    const harness = makeLocalCommandHarness({
+      text: "Continue",
+      openFailure: new ProviderAdapter.ProviderAdapterOpenSessionError({
+        driver,
+        providerSessionId,
+        cause: new ProviderAdapter.ProviderAdapterEventStreamError({
+          driver,
+          providerSessionId,
+          cause: "Codex app-server did not answer initialize within 30 seconds.",
+        }),
+      }),
+    });
+
+    yield* harness.start;
+
+    const [item] = harness.projection().turnItems;
+    expect(item).toMatchObject({ type: "error", status: "failed" });
+    const message = (item as { failure: { message: string } }).failure.message;
+    expect(message).toContain("Codex app-server did not answer initialize within 30 seconds.");
+    expect(message).not.toContain(providerSessionId);
+  }),
+);
+
 effectIt.effect("does not terminalize a provider-session open interruption", () =>
   Effect.gen(function* () {
     const harness = makeLocalCommandHarness({ text: "Continue", interruptOpen: true });
