@@ -16,7 +16,7 @@ import {
   applyAntigravityAcpModelSelection,
 } from "../provider/acp/AntigravityAcpSupport.ts";
 import { removeAntigravitySessionFiles } from "../provider/acp/AntigravitySessionFiles.ts";
-import { antigravityApiErrorMessage } from "../provider/acp/AntigravityTurnOutcome.ts";
+import { antigravityApiErrorStatus } from "../provider/acp/AntigravityTurnOutcome.ts";
 import {
   ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE,
   isAntigravitySignInRequiredError,
@@ -339,13 +339,13 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
           rawResult,
         ).pipe(
           Effect.mapError((error) => {
-            const backendError = antigravityApiErrorMessage(rawResult);
+            const backendError = antigravityApiErrorStatus(rawResult);
             return backendError === undefined
               ? error
               : new TextGenerationError({
                   operation,
-                  detail: `Antigravity returned an error: ${backendError}`,
-                  cause: error,
+                  detail: `Antigravity's backend rejected the request with HTTP ${backendError.httpStatus}${backendError.status === undefined ? "" : ` (${backendError.status})`}.`,
+                  cause: rawResult,
                 });
           }),
         );

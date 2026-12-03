@@ -166,10 +166,17 @@ function statusError(text: string) {
   return match === null ? null : ([match[0], match[2], match[3], match[1]] as const);
 }
 
-/** The upstream API message in Antigravity's rendering of a backend error, if the text holds one. */
-export function antigravityApiErrorMessage(text: string): string | undefined {
-  const message = (API_ERROR.exec(text) ?? statusError(text))?.[2]?.trim();
-  return message ? message : undefined;
+const STATUS_NAME = /^[A-Z_]{1,64}$/;
+
+/** The HTTP status and gRPC status name of a backend error in Antigravity's text, if it holds one. */
+export function antigravityApiErrorStatus(text: string) {
+  const match = API_ERROR.exec(text) ?? statusError(text);
+  if (match === null) return undefined;
+  const [, httpStatus, , status] = match;
+  return {
+    httpStatus: Number(httpStatus),
+    status: status !== undefined && STATUS_NAME.test(status) ? status : undefined,
+  };
 }
 
 function balancedJsonObject(text: string, start: number): string | undefined {
