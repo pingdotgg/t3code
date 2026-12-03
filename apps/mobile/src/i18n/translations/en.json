@@ -10815,13 +10815,13 @@
   "667bf02685203ecc": "Close arrange threads",
   "7f26d39b2e4645a9": "Loading",
   "b655b62eded46c1a": "Could not load older threads. Retry",
-  "3869625fab56d674": [
+  "9d9449dceadb1b2c": [
     [
       "count",
       "plural",
       {
-        "one": ["Show more (", ["count"], " settled hidden)"],
-        "other": ["Show more (", ["count"], " settled hidden)"]
+        "one": ["Show ", ["count"], " more"],
+        "other": ["Show ", ["count"], " more"]
       }
     ]
   ],

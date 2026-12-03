@@ -11006,13 +11006,13 @@
   "667bf02685203ecc": "Cerrar Organizar hilos",
   "7f26d39b2e4645a9": "Cargando",
   "b655b62eded46c1a": "No se pudieron cargar los hilos anteriores. Reintentar",
-  "3869625fab56d674": [
+  "9d9449dceadb1b2c": [
     [
       "count",
       "plural",
       {
-        "one": ["Mostrar más (", ["count"], " resuelto oculto)"],
-        "other": ["Mostrar más (", ["count"], " resueltos ocultos)"]
+        "one": ["Mostrar ", ["count"], " más"],
+        "other": ["Mostrar ", ["count"], " más"]
       }
     ]
   ],

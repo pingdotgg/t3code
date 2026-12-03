@@ -11001,13 +11001,13 @@
   "667bf02685203ecc": "Fechar organização de threads",
   "7f26d39b2e4645a9": "Carregando",
   "b655b62eded46c1a": "Não foi possível carregar threads mais antigas. Tentar novamente",
-  "3869625fab56d674": [
+  "9d9449dceadb1b2c": [
     [
       "count",
       "plural",
       {
-        "one": ["Mostrar mais (", ["count"], " concluída oculta)"],
-        "other": ["Mostrar mais (", ["count"], " concluídas ocultas)"]
+        "one": ["Mostrar mais ", ["count"]],
+        "other": ["Mostrar mais ", ["count"]]
       }
     ]
   ],

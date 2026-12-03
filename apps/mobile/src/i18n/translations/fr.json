@@ -11052,13 +11052,13 @@
   "667bf02685203ecc": "Fermer l’organisation des fils",
   "7f26d39b2e4645a9": "Chargement",
   "b655b62eded46c1a": "Impossible de charger les fils plus anciens. Réessayer",
-  "3869625fab56d674": [
+  "9d9449dceadb1b2c": [
     [
       "count",
       "plural",
       {
-        "one": ["Afficher plus (", ["count"], " clos masqué)"],
-        "other": ["Afficher plus (", ["count"], " clos masqués)"]
+        "one": ["Afficher ", ["count"], " de plus"],
+        "other": ["Afficher ", ["count"], " de plus"]
       }
     ]
   ],

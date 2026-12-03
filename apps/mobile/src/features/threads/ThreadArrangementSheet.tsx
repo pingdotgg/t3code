@@ -562,8 +562,8 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
                                   : gt`${plural(
                                       { count: settledCount - visibleSettled.length },
                                       {
-                                        one: part`Show more (${{ count: settledCount - visibleSettled.length }} settled hidden)`,
-                                        other: part`Show more (${{ count: settledCount - visibleSettled.length }} settled hidden)`,
+                                        one: part`Show ${{ count: settledCount - visibleSettled.length }} more`,
+                                        other: part`Show ${{ count: settledCount - visibleSettled.length }} more`,
                                       },
                                     )}`}
                             </Text>

@@ -11029,13 +11029,13 @@
   "667bf02685203ecc": "Threads anordnen schließen",
   "7f26d39b2e4645a9": "Wird geladen",
   "b655b62eded46c1a": "Ältere Threads konnten nicht geladen werden. Erneut versuchen",
-  "3869625fab56d674": [
+  "9d9449dceadb1b2c": [
     [
       "count",
       "plural",
       {
-        "one": ["Mehr anzeigen (", ["count"], " erledigter ausgeblendet)"],
-        "other": ["Mehr anzeigen (", ["count"], " erledigte ausgeblendet)"]
+        "one": ["", ["count"], " weiteren anzeigen"],
+        "other": ["", ["count"], " weitere anzeigen"]
       }
     ]
   ],

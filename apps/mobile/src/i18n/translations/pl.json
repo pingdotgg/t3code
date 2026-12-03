@@ -11987,15 +11987,15 @@
   "667bf02685203ecc": "Zamknij uporządkowanie wątków",
   "7f26d39b2e4645a9": "Ładowanie",
   "b655b62eded46c1a": "Nie udało się załadować starszych wątków. Ponów",
-  "3869625fab56d674": [
+  "9d9449dceadb1b2c": [
     [
       "count",
       "plural",
       {
-        "few": ["Pokaż więcej (", ["count"], " dokończone ukryte)"],
-        "many": ["Pokaż więcej (", ["count"], " dokończonych ukrytych)"],
-        "one": ["Pokaż więcej (", ["count"], " dokończony ukryty)"],
-        "other": ["Pokaż więcej (", ["count"], " dokończonych ukrytych)"]
+        "one": ["Pokaż ", ["count"], " więcej"],
+        "few": ["Pokaż ", ["count"], " więcej"],
+        "many": ["Pokaż ", ["count"], " więcej"],
+        "other": ["Pokaż ", ["count"], " więcej"]
       }
     ]
   ],

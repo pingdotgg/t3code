@@ -574,8 +574,8 @@ export const ThreadListV2ShowMoreRow = memo(function ThreadListV2ShowMoreRow(pro
         : gt`${plural(
             { count: props.hiddenCount },
             {
-              one: part`Show more (${{ count: props.hiddenCount }} settled hidden)`,
-              other: part`Show more (${{ count: props.hiddenCount }} settled hidden)`,
+              one: part`Show ${{ count: props.hiddenCount }} more`,
+              other: part`Show ${{ count: props.hiddenCount }} more`,
             },
           )}`;
   return (
