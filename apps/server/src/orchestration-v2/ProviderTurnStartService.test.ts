@@ -107,16 +107,11 @@ const normalize = (target: string) => {
 const layerWorktreeLocation = (worktreesDir = managedWorktreesDir) =>
   Layer.mergeAll(
     Path.layer,
-<<<<<<< origin/main
-    Layer.mock(ServerConfig.ServerConfig)({
-      worktreesDir,
-      worktreeCheckoutCacheDir: "/tmp/provider-turn-start-caches/worktree-checkouts",
-=======
     NodeCrypto.layer,
     Layer.mock(ServerConfig.ServerConfig)({
       worktreesDir,
+      worktreeCheckoutCacheDir: "/tmp/provider-turn-start-caches/worktree-checkouts",
       stateDir: "/tmp/provider-turn-start-state",
->>>>>>> upstream/main
     } as ServerConfig.ServerConfig["Service"]),
     ServerSettings.layerTest(),
   );

@@ -8265,12 +8265,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         Effect.ensuring(invalidateWorktreeCreationCaches(input.cwd)),
       );
     }),
-<<<<<<< origin/main
     applyWorktreeCheckoutSettings: checkoutSites.apply,
-=======
     updateWorktreeSubmodules,
-    clearWorktreeCheckoutCache: checkoutCache?.clear ?? Effect.void,
->>>>>>> upstream/main
     fetchRefIntoBranch: Effect.fnUntraced(function* (input) {
       return yield* withListRefsInvalidation(input.cwd, fetchRefIntoBranch(input));
     }),

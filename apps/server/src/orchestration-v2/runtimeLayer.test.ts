@@ -14002,7 +14002,7 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
         effects: [
           {
             id: captureEffectId,
-            commandId: CommandId.make(`${prefix}-capture`),
+            commandId: CommandId.make(`command:effect:checkpoint.capture:${run.id}`),
             threadId: idle,
             request: { type: "checkpoint.capture", runId: run.id, scopeId },
           },

@@ -631,40 +631,12 @@ it.layer(
           pendingSetup: Effect.map(ThreadWorktreeRestore, (restore) => restore.pendingSetup),
         }).pipe(
           Effect.provide(
-<<<<<<< origin/main
-            Layer.mergeAll(
-              Layer.mock(ServerConfig.ServerConfig)({
-                worktreesDir,
-                worktreeCheckoutCacheDir: "/synthetic-caches/worktree-checkouts",
-              } as ServerConfig.ServerConfig["Service"]),
-              ServerSettings.layerTest(),
-              Layer.mock(ProjectService.ProjectService)({
-                getById: () => Effect.succeedSome({ workspaceRoot: baseDir } as never),
-              }),
-              layerNoTaskFolders,
-              Layer.mock(GitWorkflowService.GitWorkflowService)({
-                pruneWorktrees: () => Effect.void,
-                listLocalBranchNames: () => Effect.succeed(["feature"]),
-                createWorktree: () =>
-                  Effect.gen(function* () {
-                    creations++;
-                    yield* fs.makeDirectory(cwd, { recursive: true }).pipe(Effect.orDie);
-                    const cleanup = yield* withWorkspaceLease(
-                      worktreePath,
-                      Effect.sync(() => {
-                        assert.equal(ptyAdapter.spawnInputs.length, 1);
-                      }),
-                    ).pipe(Effect.forkChild({ startImmediately: true }));
-                    yield* Deferred.succeed(cleanupQueued, cleanup);
-                    return {} as never;
-                  }),
-              }),
-=======
             Layer.provide(
               layerThreadWorktreeRestore,
               Layer.mergeAll(
                 Layer.mock(ServerConfig.ServerConfig)({
                   worktreesDir,
+                  worktreeCheckoutCacheDir: "/synthetic-caches/worktree-checkouts",
                   stateDir: path.join(baseDir, "state"),
                 } as ServerConfig.ServerConfig["Service"]),
                 ServerSettings.layerTest(),
@@ -690,7 +662,6 @@ it.layer(
                     }),
                 }),
               ),
->>>>>>> upstream/main
             ),
           ),
         );

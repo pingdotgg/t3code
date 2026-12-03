@@ -517,12 +517,6 @@ export class GitVcsDriver extends Context.Service<
       input: VcsCreateWorktreeInput,
       options?: CreateWorktreeOptions,
     ) => Effect.Effect<VcsCreateWorktreeResult, GitCommandError>;
-<<<<<<< origin/main
-    /** Picks the checkout cache for these settings and deletes the others in the background. */
-    readonly applyWorktreeCheckoutSettings: (
-      retention: CheckoutCacheRetention,
-    ) => Effect.Effect<void>;
-=======
     /**
      * Checks out a worktree's submodules as worktree creation does, honoring the same setting.
      * Best effort: a failure is logged and leaves them incomplete.
@@ -531,9 +525,10 @@ export class GitVcsDriver extends Context.Service<
       worktreePath: string,
       options?: Pick<CreateWorktreeOptions, "progress" | "submodules">,
     ) => Effect.Effect<void>;
-    /** Deletes the macOS worktree checkout cache in the background. */
-    readonly clearWorktreeCheckoutCache: Effect.Effect<void>;
->>>>>>> upstream/main
+    /** Picks the checkout cache for these settings and deletes the others in the background. */
+    readonly applyWorktreeCheckoutSettings: (
+      retention: CheckoutCacheRetention,
+    ) => Effect.Effect<void>;
     /** Force-updates local `branch` to the primary remote's `ref`. */
     readonly fetchRefIntoBranch: (
       input: GitFetchRefInput & { readonly branch: string },
