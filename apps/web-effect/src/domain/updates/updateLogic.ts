@@ -138,6 +138,15 @@ export function updateTooltip(state: DesktopUpdateState, m: M): string {
   return m(msg("Up to date"));
 }
 
+/** The hover card prints the version on its own line, so the plain titles leave it out. */
+export function updateCardTitle(state: DesktopUpdateState, m: M): string {
+  if (state.errorContext === null && state.notAppliedVersion !== downloadedVersionOf(state)) {
+    if (state.status === "available") return m(msg("Update ready to download"));
+    if (state.status === "downloaded") return m(msg("Update ready to install"));
+  }
+  return updateTooltip(state, m);
+}
+
 export function installConfirmationText(state: DesktopUpdateState, m: M): string {
   const version = state.downloadedVersion ?? state.availableVersion;
   return version

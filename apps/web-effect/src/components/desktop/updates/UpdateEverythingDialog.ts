@@ -20,6 +20,8 @@ export interface UpdateEverythingDialogOptions<M> {
   readonly open: boolean;
   readonly m: Messages;
   readonly version: string | null;
+  /** `version` is where servers move to; this app has no update in this run. */
+  readonly serversOnly?: boolean | undefined;
   readonly providerCount: number;
   readonly rows: ReadonlyArray<UpdateEverythingRow>;
   /** Running threads on the machines that restart; null while counting. */
@@ -68,7 +70,12 @@ export function UpdateEverythingDialog<M>(h: Html.H<M>, options: UpdateEverythin
   const hasNothingToUpdate = options.title === undefined && updating.length === 0;
   const hasBody = notes.length > 0 || updating.length > 0 || skipped.length > 0;
   const description = [
-    options.version !== null ? `T3 Code ${options.version}` : null,
+    options.version === null
+      ? null
+      : options.serversOnly === true
+        ? // Servers move to this app's version, which is not always the newest release.
+          m(msg`Servers to ${{ version: options.version }}`)
+        : `T3 Code ${options.version}`,
     options.providerCount > 0
       ? m(
           msg`${plural({ count: options.providerCount }, { one: gtPart`${{ count: options.providerCount }} provider update`, other: gtPart`${{ count: options.providerCount }} provider updates` })}`,

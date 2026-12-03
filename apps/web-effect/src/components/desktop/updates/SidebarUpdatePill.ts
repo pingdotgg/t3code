@@ -29,6 +29,7 @@ import {
   downloadedVersionOf,
   releaseAgeText,
   resolveUpdateAction,
+  updateCardTitle,
   updateDisabledReason,
   updateTooltip,
 } from "../../../domain/updates/updateLogic.ts";
@@ -168,32 +169,23 @@ function StatusIcon(h: H, status: IconStatus, percent: number | null) {
 }
 
 /** apps/web's SidebarUpdateReleaseNotes, read-only: links live in Settings → About. */
-function ReleaseNotes(h: H, state: DesktopUpdateState, tooltip: string, m: M) {
+function ReleaseNotes(h: H, state: DesktopUpdateState, m: M) {
   const now = Date.now();
-  const releasedAt = state.releaseNotes.find(
-    (note) => note.version === state.availableVersion,
-  )?.releasedAt;
+  const version = downloadedVersionOf(state);
+  const releasedAt = state.releaseNotes.find((note) => note.version === version)?.releasedAt;
   return h.div
     .class(
       "flex max-h-[min(28rem,calc(100vh-6rem))] w-fit max-w-[min(24rem,calc(100vw-2rem))] flex-col overflow-y-auto text-left text-pretty",
     )
     .children(
-      state.status === "available"
-        ? h.div.children(
-            h.div
-              .class("whitespace-nowrap text-sm leading-5 font-medium")
-              .children(m(msg("Update ready to download"))),
-            state.availableVersion
-              ? h.div
-                  .class("mt-0.5 text-xs leading-4 text-muted-foreground")
-                  .children(
-                    releasedAt
-                      ? `${state.availableVersion} · ${releaseAgeText(releasedAt, now, m)}`
-                      : state.availableVersion,
-                  )
-              : null,
-          )
-        : h.div.class("text-sm leading-5 font-medium").children(tooltip),
+      h.div.children(
+        h.div.class("text-sm leading-5 font-medium").children(updateCardTitle(state, m)),
+        version
+          ? h.div
+              .class("mt-0.5 text-xs leading-4 text-muted-foreground")
+              .children(releasedAt ? `${version} · ${releaseAgeText(releasedAt, now, m)}` : version)
+          : null,
+      ),
       state.releaseNotes.map((note, index) => {
         const generated = note.stats !== undefined || note.intro !== undefined;
         return h.section
@@ -201,7 +193,7 @@ function ReleaseNotes(h: H, state: DesktopUpdateState, tooltip: string, m: M) {
           .class("mt-3")
           .children(
             generated
-              ? note.version === state.availableVersion
+              ? note.version === version
                 ? null
                 : h.h3
                     .class("mb-1 text-xs leading-4 font-medium text-muted-foreground")
@@ -504,7 +496,13 @@ export const SidebarUpdatePill = Html.component({
         const everything = everythingOf($.model, messagesFor(locale));
         if (everything.confirmsEverything) {
           // Machines that still cache an older latest version add their rows while it is open.
-          return $.evolve({ confirming: true, checkingProviders: true, running: null })
+          const opened = $.evolve({ confirming: true, checkingProviders: true, running: null });
+          // With no app update on offer, a newer build found now adds this app's row too.
+          const checked =
+            isElectron && everything.action === "none" && canCheckForUpdate(state)
+              ? opened.run(CheckForDesktopUpdate.make({ locale }).pipe(Command.asNoop))
+              : opened;
+          return checked
             .run(
               RefreshProviderUpdates.make({}).pipe(
                 Command.map(() => SidebarUpdatePillMessage.FinishedProviderCheck()),
@@ -607,6 +605,7 @@ export const SidebarUpdatePill = Html.component({
         open: model.confirming,
         m,
         version: everything.plan.version,
+        serversOnly: everything.localUpdateVersion === null,
         providerCount: everything.plan.providerCount,
         rows: everything.plan.rows,
         running: model.running,
@@ -649,6 +648,12 @@ export const SidebarUpdatePill = Html.component({
       const action = state === null ? "none" : resolveUpdateAction(state);
       const showsUpdate = action !== "none" || status === "downloading" || runsEverything;
       const disabledReason = showsUpdate ? null : updateDisabledReason(state, m);
+      // A failed check leaves no offer to show, so the idle button says why.
+      const idleDetail =
+        disabledReason ??
+        (!showsUpdate && status !== "checking" && state?.status === "error"
+          ? updateTooltip(state, m)
+          : null);
       const disabled = runsEverything
         ? pending
         : pending ||
@@ -665,16 +670,16 @@ export const SidebarUpdatePill = Html.component({
               ? m(msg("Updates unavailable"))
               : m(msg("Check for updates"));
       const label =
-        disabledReason === null ? tooltip : m(msg`${{ tooltip }}: ${{ detail: disabledReason }}`);
+        idleDetail === null ? tooltip : m(msg`${{ tooltip }}: ${{ detail: idleDetail }}`);
       const tipContent =
-        !runsEverything && showsUpdate && state !== null && state.releaseNotes.length > 0
-          ? ReleaseNotes(h, state, tooltip, m)
-          : disabledReason !== null
+        showsUpdate && state !== null && state.releaseNotes.length > 0
+          ? ReleaseNotes(h, state, m)
+          : idleDetail !== null
             ? h.div
                 .class("text-left")
                 .children(
                   h.div.class("font-medium").children(tooltip),
-                  h.div.class("text-muted-foreground").children(disabledReason),
+                  h.div.class("text-muted-foreground").children(idleDetail),
                 )
             : h.span.class("whitespace-pre-line").children(tooltip);
       return h.div.class("ml-auto shrink-0").children(
