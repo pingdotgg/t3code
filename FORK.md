@@ -5,8 +5,8 @@ Base: upstream `main` (github.com/pingdotgg/t3code, remote `upstream`, push disa
 
 **Unofficial**: an app derived from the T3 Code source code (MIT), not affiliated with, endorsed by or maintained by
 T3 Tools, Inc. `LICENSE` and `third-party-licenses/` are upstream's, untouched. Settings, About says so in the app
-(`fork/attribution.ts`). Before this repository is published anywhere, `README.md` must lose T3's name and marks
-(`TRADEMARK.md`); it is upstream's as long as nothing is published.
+(`fork/attribution.ts`). The repository's front page is the fork's own `.github/README.md` (GitHub shows it before the root one), which
+carries no T3 mark; the root `README.md` stays upstream's, so it merges.
 
 inv2 is a thin layer: the fork's own files are in `fork/`, and upstream's files are edited only where a default decides
 what the app touches, or where something of T3's is turned off. Everything else is upstream's, so a merge of upstream's
@@ -69,10 +69,11 @@ Names and ids are set in `fork/ids.ts`; `node --test fork/rebrand.test.ts` holds
 
 ## Upstream files edited
 
-33 files, one row each; `fork/upstream-merge.sh` fails where this table and the edits differ.
+34 files, one row each; `fork/upstream-merge.sh` fails where this table and the edits differ.
 
 | File                                                  | Why                                                                                            |
 | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `.github/README.md`                                   | Added: the repository's front page: what this is, unofficial, no T3 marks; the root README stays upstream's |
 | `apps/desktop/package.json`                           | Product name `Invincible` (Electron's app name and data folder)                                |
 | `apps/desktop/scripts/electron-launcher.mjs`          | A desktop run from source is `Invincible (Dev)`, id `sh.invincible.desk.dev.*`, not T3 Code's  |
 | `apps/desktop/src/app/DesktopApp.ts`                  | Port 7480; the command is not installed on first launch (Settings installs it)                 |
