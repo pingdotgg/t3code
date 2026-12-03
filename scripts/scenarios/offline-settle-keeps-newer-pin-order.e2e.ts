@@ -11,17 +11,8 @@ test(
   WEB,
   async ({ t3, app, browser, screen }) => {
     const project = await t3.project("demo");
-    const startThread = (title: string) => {
-      const input = { project, title, messages: ["Start"] };
-      return t3.thread({ ...input, model: "default" }).catch((error: unknown) => {
-        if (!String(error).includes("Model default is not advertised by provider devReplay.")) {
-          throw error;
-        }
-        return t3.thread(input);
-      });
-    };
-    const moved = await startThread("First pinned thread");
-    const other = await startThread("Second pinned thread");
+    const moved = await t3.thread({ project, title: "First pinned thread", messages: ["Start"] });
+    const other = await t3.thread({ project, title: "Second pinned thread", messages: ["Start"] });
 
     const withClient = <A, E>(
       use: (client: Effect.Success<ReturnType<typeof rpcClient>>) => Effect.Effect<A, E>,
@@ -97,21 +88,12 @@ test(
     await pending.waitFor({ state: "detached" });
 
     await app.screenshot("pin-after-reconnect");
-    const section = await withClient((client) =>
-      client["orchestration.getThreadProjection"]({ threadId: ThreadId.make(moved.threadId) }).pipe(
-        Effect.map(({ thread }) =>
-          thread.pinnedAt != null
-            ? "Pinned"
-            : thread.settledOverride === "settled"
-              ? "Settled"
-              : "Active",
-        ),
-      ),
-    );
-    expect(section).toBe("Pinned");
-    const pinOrderKey = await withClient((client) =>
+    const { thread } = await withClient((client) =>
       client["orchestration.getThreadProjection"]({ threadId: ThreadId.make(moved.threadId) }),
-    ).then(({ thread }) => thread.pinOrderKey);
-    expect(pinOrderKey).toBe("t");
+    );
+    expect({ pinned: thread.pinnedAt != null, pinOrderKey: thread.pinOrderKey }).toEqual({
+      pinned: true,
+      pinOrderKey: "t",
+    });
   },
 );
