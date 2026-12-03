@@ -14764,6 +14764,66 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ),
   );
 
+  it.effect("keeps a turn whose API retries keep arriving past the retry budget", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarnessWithOptions({
+        close: (sdkMessages) => Queue.shutdown(sdkMessages),
+      });
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("attempt-claude-retry-budget-active"),
+          text: "Summarize the repo.",
+          attachments: [],
+        }),
+      );
+      // Offline, each attempt fails fast, so the CLI reports one retry after another.
+      for (let attempt = 1; attempt <= 20; attempt++) {
+        yield* Queue.offer(
+          harness.sdkMessages,
+          claudeSdkFrame({
+            type: "system",
+            subtype: "api_retry",
+            attempt,
+            max_retries: 400,
+            retry_delay_ms: 60_000,
+            error_status: null,
+            error: "unknown",
+            uuid: `00000000-0000-4000-8000-${String(900 + attempt).padStart(12, "0")}`,
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+        yield* harness.until(() =>
+          harness.events.some(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "error" &&
+              event.turnItem.retry?.attempt === attempt,
+          ),
+        );
+        yield* TestClock.adjust("1 minute");
+        assert.lengthOf(harness.terminalEvents(), 0, "an actively retrying turn hit the budget");
+      }
+      // Silence after the last attempt still fails the turn.
+      yield* TestClock.adjust("9 minutes");
+      const terminal = yield* Queue.take(harness.terminalReceipts);
+      assert.equal(terminal.status, "failed");
+      if (terminal.status !== "failed") return;
+      assert.equal(terminal.retry?.attempt, 20);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect("keeps a user Stop interrupted when the retry budget passes before it settles", () =>
     Effect.gen(function* () {
       const harness = yield* makeWakeHarness;
