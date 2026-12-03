@@ -46,18 +46,18 @@ While enabled, Active is sorted by most recent return (manual reordering is paus
 
 ### Group threads by project (beta)
 
-Enable **Settings → Labs → Boring sidebar (group by project)** on web/desktop (per device) to group active threads into collapsible project folders. Pinned threads stay above; Snoozed and Settled stay below. In this mode, the Working section and sidebar drag-reordering are disabled (dragging a thread onto the composer still works).
+Enable **Settings → Labs → Boring sidebar (group by project)** on web/desktop (per device) to group active threads into collapsible project folders. Pinned threads stay above; Snoozed, Settled, and Hidden stay below. In this mode, the Working section and sidebar drag-reordering are disabled (dragging a thread onto the composer still works).
 
 ## Settle, snooze, hide, and archive
 
-| Action      | When to use                   | Effect                                                                                                                                                                                                                                            |
-| ----------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Settle**  | Task is done for now          | Moves to **Settled**; stays searchable; any new message reactivates it. Closes idle terminals (and stops actions with `stopOnSettle: true`).                                                                                                      |
-| **Snooze**  | Defer until later             | Hides until wake time (thread keeps working in the background). Wakes early on approvals, questions, errors, or new messages.                                                                                                                     |
-| **Hide**    | Keep it running, out of sight | Moves to the collapsed **Hidden** section at the bottom; keeps working, but sends no completion notifications. Nothing brings it back automatically, not even new messages: choose **Unhide**, **Pin**, or **Snooze**. Clears its pin and snooze. |
-| **Archive** | Out of the way                | Leaves sidebar and search; lives in **Settings → Archive**. Refuses new messages (including from agents and scheduled tasks) until unarchived.                                                                                                    |
+| Action      | When to use                   | Effect                                                                                                                                                                                                                                                                                                             |
+| ----------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Settle**  | Task is done for now          | Moves to **Settled**; stays searchable; any new message reactivates it. Closes idle terminals (and stops actions with `stopOnSettle: true`).                                                                                                                                                                       |
+| **Snooze**  | Defer until later             | Hides until wake time (thread keeps working in the background). Wakes early on approvals, questions, errors, or new messages.                                                                                                                                                                                      |
+| **Hide**    | Keep it running, out of sight | Moves to the collapsed **Hidden** section at the bottom; keeps working but never settles. Notifies only when it needs an approval or an answer. Nothing brings it back automatically, not even new messages or usage limits: choose **Unhide**, **Pin**, or **Snooze**. Clears its pin, snooze, and settled state. |
+| **Archive** | Out of the way                | Leaves sidebar and search; lives in **Settings → Archive**. Refuses new messages (including from agents and scheduled tasks) until unarchived.                                                                                                                                                                     |
 
-> Tip: If a scheduled task targets a thread, settle it instead of archiving—archiving causes scheduled runs to fail.
+> Tip: If a scheduled task targets a thread, hide it instead of archiving—archiving causes scheduled runs to fail, and a hidden thread stays out of sight between runs.
 
 ### Settlement rules and hooks
 
