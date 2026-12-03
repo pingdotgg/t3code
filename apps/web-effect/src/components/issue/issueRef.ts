@@ -50,13 +50,18 @@ export function toIssueScopeRef(ref: IssueScopeArgs): InEnvironment<IssueScopeRe
   };
 }
 
+/**
+ * apps/web's issueEntryKey: one row per project, so the same issue under two projects (or two
+ * machines' clones) lists under each.
+ */
 export function issueRefKey(ref: {
+  readonly projectId: string;
   readonly tracker: string;
   readonly host: string;
   readonly scope: string;
   readonly key: string;
 }): string {
-  return `${ref.tracker}:${ref.host.toLowerCase()}:${ref.scope.toLowerCase()}:${ref.key}`;
+  return `${ref.projectId}:${ref.tracker}:${ref.host.toLowerCase()}:${ref.scope.toLowerCase()}:${ref.key}`;
 }
 
 export function issueScopeKey(ref: {
