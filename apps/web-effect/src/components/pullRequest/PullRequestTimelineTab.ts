@@ -362,13 +362,13 @@ function CommitRow(h: DetailH, commit: PullRequestCommit, m: M) {
 }
 
 function LifecycleRow(h: DetailH, event: Extract<TimelineEvent, { kind: "lifecycle" }>, m: M) {
-  const term = { term: "pr" };
+  const term = "pr";
   const label =
     event.state === "open"
-      ? msg`${select(term, { mr: "Merge request", cr: "Change request", other: "Pull request" })} opened`
+      ? msg`${select({ term }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} opened`
       : event.state === "merged"
-        ? msg`${select(term, { mr: "Merge request", cr: "Change request", other: "Pull request" })} merged`
-        : msg`${select(term, { mr: "Merge request", cr: "Change request", other: "Pull request" })} closed`;
+        ? msg`${select({ term }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} merged`
+        : msg`${select({ term }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} closed`;
   return h.div
     .key(event.key)
     .class(ROW)
