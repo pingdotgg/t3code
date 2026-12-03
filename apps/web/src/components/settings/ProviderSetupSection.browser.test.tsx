@@ -9,7 +9,7 @@ import {
 import { userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { act, render } from "../../../test/render";
+import { act, render, stubGlobal } from "../../../test/render";
 
 const setup = vi.hoisted(() => ({
   auth: null as ProviderAuthState | null,
@@ -25,6 +25,11 @@ const setup = vi.hoisted(() => ({
   cancelInstall: vi.fn(),
   removeInstall: vi.fn(),
   confirm: vi.fn(),
+  openExternal: vi.fn(async () => undefined),
+  connection: {
+    target: { _tag: "BearerConnectionTarget", connectionId: "saved:remote" },
+    httpBaseUrl: "https://remote.example",
+  } as { target: { _tag: string; connectionId?: string }; httpBaseUrl: string } | null,
 }));
 
 vi.mock(import("../../state/server"), async (original) => {
@@ -75,7 +80,12 @@ const publish = () =>
   });
 vi.mock(import("../../localApi"), async (original) => ({
   ...(await original()),
-  ensureLocalApi: () => ({ dialogs: { confirm: setup.confirm } }) as never,
+  ensureLocalApi: () =>
+    ({ dialogs: { confirm: setup.confirm }, shell: { openExternal: setup.openExternal } }) as never,
+}));
+vi.mock(import("../../state/session"), async (original) => ({
+  ...(await original()),
+  readPreparedConnection: (() => setup.connection) as never,
 }));
 
 import { ProviderSetupSection } from "./ProviderSetupSection";
@@ -154,6 +164,11 @@ async function renderSetup(options: SectionOptions = {}) {
 
 function resetSetup() {
   vi.clearAllMocks();
+  setup.openExternal.mockResolvedValue(undefined);
+  setup.connection = {
+    target: { _tag: "BearerConnectionTarget", connectionId: "saved:remote" },
+    httpBaseUrl: "https://remote.example",
+  };
   setup.auth = authState();
   setup.installation = {
     driver: ProviderDriverKind.make("antigravity"),
@@ -265,6 +280,94 @@ describe("Antigravity setup", () => {
     expect(setup.completeAuth).not.toHaveBeenCalled();
     expect(setup.authState).toHaveBeenLastCalledWith({ environmentId, input: { instanceId } });
   });
+
+  it("automatically sends a desktop callback only to the flow that opened the browser", async () => {
+    resetSetup();
+    const authorizationUrl = setup.auth!.authorizationUrl!;
+    const callbackUrl = "http://127.0.0.1:5555/?state=test-only&code=test-only";
+    const oldCallback = Promise.withResolvers<string>();
+    const receiveProviderAuthCallback = vi
+      .fn<() => Promise<string>>()
+      .mockReturnValueOnce(oldCallback.promise)
+      .mockResolvedValueOnce(callbackUrl);
+    const cancelProviderAuthCallback = vi.fn(async () => undefined);
+    using _bridge = stubGlobal("desktopBridge", {
+      receiveProviderAuthCallback,
+      cancelProviderAuthCallback,
+      getLocalEnvironmentBootstraps: () => [],
+    });
+    await using screen = await renderSetup();
+
+    await screen.click("Open browser");
+    setup.auth = authState({ flowId: "flow-2" });
+    await publish();
+    await act(async () => oldCallback.resolve(callbackUrl));
+    expect(cancelProviderAuthCallback).toHaveBeenCalledWith(authorizationUrl);
+    expect(setup.completeAuth).not.toHaveBeenCalled();
+
+    await screen.click("Open browser");
+    expect(setup.completeAuth).toHaveBeenCalledExactlyOnceWith({
+      environmentId,
+      input: { instanceId, flowId: "flow-2", callbackUrl },
+    });
+    expect(screen.occurrences("Signed in.")).toBe(0);
+  });
+
+  it("uses the desktop callback listener for SSH environments with a loopback tunnel URL", async () => {
+    resetSetup();
+    setup.connection = {
+      target: { _tag: "SshConnectionTarget" },
+      httpBaseUrl: "http://127.0.0.1:41234",
+    };
+    const callbackUrl = "http://127.0.0.1:5555/?state=test-only&code=test-only";
+    const receiveProviderAuthCallback = vi.fn(async () => callbackUrl);
+    using _bridge = stubGlobal("desktopBridge", {
+      receiveProviderAuthCallback,
+      cancelProviderAuthCallback: vi.fn(async () => undefined),
+      getLocalEnvironmentBootstraps: () => [],
+    });
+    await using screen = await renderSetup();
+
+    await screen.click("Open browser");
+    expect(receiveProviderAuthCallback).toHaveBeenCalledExactlyOnceWith(
+      setup.auth!.authorizationUrl,
+    );
+    expect(setup.openExternal).not.toHaveBeenCalled();
+    expect(setup.completeAuth).toHaveBeenCalledExactlyOnceWith({
+      environmentId,
+      input: { instanceId, flowId: "flow-1", callbackUrl },
+    });
+  });
+
+  it.each([
+    [
+      "local loopback environment",
+      { target: { _tag: "PrimaryConnectionTarget" }, httpBaseUrl: "http://127.0.0.1:3773" },
+    ],
+    [
+      "local 127.0.0.2 loopback environment",
+      { target: { _tag: "PrimaryConnectionTarget" }, httpBaseUrl: "http://127.0.0.2:3773" },
+    ],
+    ["unknown environment connection", null],
+  ] as const)(
+    "opens the browser directly instead of binding a desktop listener for a %s",
+    async (_label, connection) => {
+      resetSetup();
+      setup.connection = connection;
+      const receiveProviderAuthCallback = vi.fn(async () => "http://127.0.0.1:5555/?code=unused");
+      using _bridge = stubGlobal("desktopBridge", {
+        receiveProviderAuthCallback,
+        cancelProviderAuthCallback: vi.fn(async () => undefined),
+        getLocalEnvironmentBootstraps: () => [],
+      });
+      await using screen = await renderSetup();
+
+      await screen.click("Open browser");
+      expect(receiveProviderAuthCallback).not.toHaveBeenCalled();
+      expect(setup.openExternal).toHaveBeenCalledExactlyOnceWith(setup.auth!.authorizationUrl);
+      expect(setup.completeAuth).not.toHaveBeenCalled();
+    },
+  );
 
   it("does not let a shared managed install hide an invalid custom binary path", async () => {
     resetSetup();

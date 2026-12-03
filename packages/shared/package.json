@@ -527,9 +527,13 @@
       "types": "./src/providerAuthReturnUrl.ts",
       "import": "./src/providerAuthReturnUrl.ts"
     },
-    "./codexAuthCallback": {
-      "types": "./src/codexAuthCallback.ts",
-      "import": "./src/codexAuthCallback.ts"
+    "./antigravityAuthCallback": {
+      "types": "./src/antigravityAuthCallback.ts",
+      "import": "./src/antigravityAuthCallback.ts"
+    },
+    "./providerAuthCallback": {
+      "types": "./src/providerAuthCallback.ts",
+      "import": "./src/providerAuthCallback.ts"
     },
     "./codexAuthHandoff": {
       "types": "./src/codexAuthHandoff.ts",
