@@ -206,12 +206,21 @@ export function clampFileAttachmentUploadBytes(advertisedMaxUploadBytes: number)
   return Math.min(advertisedMaxUploadBytes, PROVIDER_SEND_TURN_MAX_FILE_BYTES);
 }
 
-export function formatAttachmentSize(sizeBytes: number, resolve: M = mFallback): string {
+export function formatAttachmentSize(
+  sizeBytes: number,
+  resolve: M = mFallback,
+  locale: string = "en-US",
+): string {
   if (sizeBytes === 0) return resolve(msg("0 bytes"));
   const kilobytes = Math.max(1, Math.ceil(sizeBytes / 1024));
+  const megabytes = new Intl.NumberFormat(locale, {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+    useGrouping: false,
+  });
   // Pick the unit after rounding, so 1023.5 KB reads "1.0 MB", not "1024 KB".
   return kilobytes >= 1024
-    ? resolve(msg`${{ size: (sizeBytes / (1024 * 1024)).toFixed(1) }} MB`)
+    ? resolve(msg`${{ size: megabytes.format(sizeBytes / (1024 * 1024)) }} MB`)
     : resolve(msg`${{ size: kilobytes }} KB`);
 }
 

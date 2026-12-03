@@ -154,4 +154,14 @@ describe("formatAttachmentSize", () => {
   ])("formats %d bytes as %s", (sizeBytes, label) => {
     expect(formatAttachmentSize(sizeBytes)).toBe(label);
   });
+
+  it.each([
+    ["en-US", 1_572_864, "1.5 MB"],
+    ["de", 1_572_864, "1,5 MB"],
+    ["de", 1_048_576, "1,0 MB"],
+    ["de", 2_147_483_648, "2048,0 MB"],
+    ["de", 1_536, "2 KB"],
+  ])("formats sizes in %s: %d bytes as %s", (locale, sizeBytes, label) => {
+    expect(formatAttachmentSize(sizeBytes, undefined, locale)).toBe(label);
+  });
 });
