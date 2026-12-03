@@ -6,7 +6,11 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { threadSupportsProviderHandoff } from "@t3tools/client-runtime/state/thread-workflows";
+import {
+  resolveActiveThreadRun,
+  threadCanSteer,
+  threadSupportsProviderHandoff,
+} from "@t3tools/client-runtime/state/thread-workflows";
 import {
   type AssistantCitation,
   AuthOrchestrationOperateScope,
@@ -289,6 +293,14 @@ export function SideChatComposer(props: {
     props.onPendingUserInputCustomAnswerChange?.(next, nextCursor);
     setCaret({ key: caretKey, cursor: nextCursor });
   };
+  // Once Stop reaches the run the server refuses a steer, so a send queues as in the lesson.
+  const canSteer =
+    props.pendingApprovalCount === 0 &&
+    threadCanSteer(props.projection ?? null, {
+      compactCommandIsActive: false,
+      compactionRunning: false,
+      activeRunId: props.projection ? resolveActiveThreadRun(props.projection)?.id : null,
+    });
   const planSend = (input: { readonly sendInFlight: boolean; readonly prompt: string }) =>
     planSideChatSend({
       canOperate,
@@ -337,7 +349,7 @@ export function SideChatComposer(props: {
           running: turnRunning,
           alternateModifier,
           activeTurnDefault: followUpBehavior,
-          canSteer: props.pendingApprovalCount === 0,
+          canSteer,
         });
 
     sendInFlight.current = true;
@@ -509,7 +521,7 @@ export function SideChatComposer(props: {
     running: turnRunning,
     alternateModifier: false,
     activeTurnDefault: followUpBehavior,
-    canSteer: props.pendingApprovalCount === 0,
+    canSteer,
   });
   const sendTip = showStop
     ? "Stop"
@@ -519,7 +531,7 @@ export function SideChatComposer(props: {
         (plan._tag === "Invalid"
           ? plan.message
           : turnRunning
-            ? props.pendingApprovalCount > 0
+            ? !canSteer
               ? "Queue message"
               : `Click to ${followUpBehavior}, ${isMacPlatform(navigator.platform) ? "⌘" : "Ctrl"}-click to ${alternateComposerDispatchAction(followUpBehavior)}`
             : "Send"));
