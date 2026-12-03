@@ -1053,6 +1053,18 @@ describe("scoreMessageMatch", () => {
     expect(findSearchTokenRanges("Cafe\u0301 resume\u0301", '"cafe resume"')).toEqual([
       { start: 0, end: 13 },
     ]);
+    // A single word ends past its accents too: "cafe" is whole in "Café", not "Caféteria".
+    for (const [text, query, expected] of [
+      ["Cafe\u0301teria", '"cafe"', null],
+      ["Cafe\u0301teria", "cafe", { quality: 0.8, offset: 0 }],
+      ["Cafe\u0301 today", '"cafe"', { quality: 1, offset: 0 }],
+      ["Cafe\u0301Tools", '"cafe"', { quality: 1, offset: 0 }],
+    ] as const) {
+      expect(scoreMessageMatch(text, query), `${query} in ${text}`).toEqual(expected);
+    }
+    expect(findSearchTokenRanges("Cafe\u0301teria, cafe\u0301", '"cafe"')).toEqual([
+      { start: 12, end: 16 },
+    ]);
     // A word after a mark continues the word before it, so no phrase starts there.
     expect(scoreMessageMatch("x\u0301cafe install, then cafe is open", "cafe install")).toEqual({
       quality: 1.1,
