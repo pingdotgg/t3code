@@ -127,6 +127,7 @@ Names and ids are set in `fork/ids.ts`; `node --test fork/rebrand.test.ts` holds
 | `fork/mini-build.sh`, `fork/mac/`                                                                                                                                                                                                               | The Mac app: built on the mini, signed on the MacBook    |
 | `fork/mobile/`                                                                                                                                                                                                                                  | The phone app's identity and look-through                |
 | `fork/push/`                                                                                                                                                                                                                                    | A zone's Apple push sender                               |
+| `fork/optimus-runner.md`                                                                                                                                                                                                                        | Design only: a walled runner on optimus                  |
 
 ## Taking upstream's changes
 
