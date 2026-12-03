@@ -28,7 +28,6 @@ import {
   HttpServerResponse,
 } from "effect/http";
 
-import * as McpOAuth from "../auth/McpOAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
@@ -244,10 +243,9 @@ it.effect(
 
         yield* a.settings.updateSettings({ linkedEnvironmentsEnabled: true });
         yield* b.settings.updateSettings({ linkedEnvironmentsEnabled: false });
-        expect(yield* link.pipe(Effect.flip)).toMatchObject({
-          reason: "disabled",
-          message: McpOAuth.PEER_LINKED_ENVIRONMENTS_OFF,
-        });
+        const refusedThere = yield* link.pipe(Effect.flip);
+        expect(refusedThere.reason).toBe("disabled");
+        expect(refusedThere.message).toMatch(/^Linked environments is off on that machine/);
         expect(yield* linkedSessions(b)).toEqual([]);
 
         yield* b.settings.updateSettings({ linkedEnvironmentsEnabled: true });

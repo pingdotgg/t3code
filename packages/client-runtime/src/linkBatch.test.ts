@@ -1,9 +1,8 @@
-import { DEFAULT_SERVER_SETTINGS, EnvironmentId, PeerLinkError } from "@t3tools/contracts";
+import { EnvironmentId, PeerLinkError } from "@t3tools/contracts";
 import * as Result from "effect/Result";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  environmentsWithLinksOff,
   linkBackOffer,
   linkBatchCandidates,
   linkBatchSummary,
@@ -23,9 +22,6 @@ const machine = (name: string, overrides: Partial<LinkableMachine> = {}): Linkab
   ...overrides,
 });
 const id = (name: string) => EnvironmentId.make(`environment-${name}`);
-const settings = (linkedEnvironmentsEnabled: boolean) => ({
-  settings: { ...DEFAULT_SERVER_SETTINGS, linkedEnvironmentsEnabled },
-});
 
 describe("linkBatchCandidates", () => {
   it("offers only machines the client can mint a code on and has an address for", () => {
@@ -36,22 +32,10 @@ describe("linkBatchCandidates", () => {
       machine("connect", { connected: false, connectOnly: true }),
       machine("viewer"),
       machine("loopback", { urls: [] }),
-      machine("links-off"),
     ];
-    const writable = new Set([
-      id("ready"),
-      id("linked"),
-      id("offline"),
-      id("loopback"),
-      id("links-off"),
-    ]);
-    const linksOff = environmentsWithLinksOff([
-      { environmentId: id("ready"), serverConfig: settings(true) },
-      { environmentId: id("offline"), serverConfig: null },
-      { environmentId: id("links-off"), serverConfig: settings(false) },
-    ]);
+    const writable = new Set([id("ready"), id("linked"), id("offline"), id("loopback")]);
     expect(
-      linkBatchCandidates(machines, writable, "loaded", linksOff).map(({ machine, blocked }) => [
+      linkBatchCandidates(machines, writable, "loaded").map(({ machine, blocked }) => [
         machine.label,
         blocked,
       ]),
@@ -62,7 +46,6 @@ describe("linkBatchCandidates", () => {
       ["connect", "not_connected"],
       ["viewer", "no_access"],
       ["loopback", "no_address"],
-      ["links-off", "links_off"],
     ]);
   });
 
@@ -71,9 +54,7 @@ describe("linkBatchCandidates", () => {
     const machines = [machine("ready"), machine("linked-but-unlisted")];
     const writable = new Set(machines.map((entry) => entry.environmentId));
     const blockedWhen = (query: Parameters<typeof linkListState>[0]) =>
-      linkBatchCandidates(machines, writable, linkListState(query), new Set()).map(
-        ({ blocked }) => blocked,
-      );
+      linkBatchCandidates(machines, writable, linkListState(query)).map(({ blocked }) => blocked);
     expect(linkListState({ data: null, error: null })).toBe("loading");
     expect(linkListState({ data: null, error: "The environment request failed." })).toBe("failed");
     expect(blockedWhen({ data: null, error: null })).toEqual(["links_unknown", "links_unknown"]);

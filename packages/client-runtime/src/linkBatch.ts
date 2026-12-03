@@ -5,7 +5,6 @@ import {
   type PeerLinkFailureKind,
   type PeerLinkSummary,
   peerLinkFailureKind,
-  type ServerConfig,
 } from "@t3tools/contracts";
 import * as Result from "effect/Result";
 import { mFallback, msg } from "gt-i18n";
@@ -24,7 +23,6 @@ export type LinkBatchBlock =
   | "links_unknown"
   | "linked"
   | "not_connected"
-  | "links_off"
   | "no_access"
   | "no_address";
 
@@ -41,20 +39,6 @@ export interface LinkBatchCandidate {
   readonly blocked: LinkBatchBlock | null;
 }
 
-export const environmentsWithLinksOff = (
-  environments: ReadonlyArray<{
-    readonly environmentId: EnvironmentId;
-    readonly serverConfig: Pick<ServerConfig, "settings"> | null;
-  }>,
-): ReadonlySet<EnvironmentId> =>
-  new Set(
-    environments.flatMap((environment) =>
-      environment.serverConfig?.settings.linkedEnvironmentsEnabled === false
-        ? [environment.environmentId]
-        : [],
-    ),
-  );
-
 /**
  * `writable` holds the machines where this client's session may create pairing codes.
  * Until `links` has loaded, no machine's `linked` is known, and linking one that is
@@ -64,7 +48,6 @@ export const linkBatchCandidates = (
   machines: ReadonlyArray<LinkableMachine>,
   writable: ReadonlySet<EnvironmentId>,
   links: LinkListState,
-  linksOff: ReadonlySet<EnvironmentId>,
 ): ReadonlyArray<LinkBatchCandidate> =>
   machines.map((machine) => ({
     machine,
@@ -75,13 +58,11 @@ export const linkBatchCandidates = (
           ? "linked"
           : !machine.connected
             ? "not_connected"
-            : linksOff.has(machine.environmentId)
-              ? "links_off"
-              : !writable.has(machine.environmentId)
-                ? "no_access"
-                : machine.urls.length === 0
-                  ? "no_address"
-                  : null,
+            : !writable.has(machine.environmentId)
+              ? "no_access"
+              : machine.urls.length === 0
+                ? "no_address"
+                : null,
   }));
 
 export const linkBatchBlockLabel = (blocked: LinkBatchBlock, resolve: M = mFallback): string => {
@@ -92,8 +73,6 @@ export const linkBatchBlockLabel = (blocked: LinkBatchBlock, resolve: M = mFallb
       return resolve(msg("Already linked"));
     case "not_connected":
       return resolve(msg("This app is not connected to it"));
-    case "links_off":
-      return resolve(msg("Linked environments is off there"));
     case "no_access":
       return resolve(msg("Your session there cannot create pairing codes"));
     case "no_address":

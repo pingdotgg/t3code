@@ -1,5 +1,4 @@
 import {
-  environmentsWithLinksOff,
   linkBatchBlockLabel,
   linkBatchCandidates,
   linkBatchFailureLabel,
@@ -15,12 +14,8 @@ import {
   type EnvironmentId,
 } from "@t3tools/contracts";
 import * as Result from "effect/Result";
-import { T, msg, useGT, useMessages, plural, part, n } from "gt-react";
-import { CheckIcon, ChevronRightIcon, CopyIcon } from "lucide-react";
+import { T, useGT, useMessages, plural, part, n } from "gt-react";
 import { useId, useRef, useState } from "react";
-
-import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
-import { cn } from "~/lib/utils";
 
 import { useEnvironments } from "~/state/environments";
 import { mintPairingCodeOn } from "~/state/peerPairingCode";
@@ -41,66 +36,10 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
-import { toastManager } from "../ui/toast";
 import { LinkAccessPicker } from "./LinkAccessPicker";
 
 const NO_MACHINES: ReadonlySet<EnvironmentId> = new Set();
 const NO_OUTCOMES: ReadonlyMap<EnvironmentId, LinkBatchOutcome> = new Map();
-
-function LinkFailureDetail({ text }: { readonly text: string }) {
-  const gt = useGT();
-  const [expanded, setExpanded] = useState(false);
-  const { copyToClipboard, isCopied } = useCopyToClipboard({
-    target: {
-      target: "link failure details",
-      unavailableMessage: msg("Clipboard API is unavailable while copying link failure details."),
-      failureMessage: msg("Failed to copy link failure details to the clipboard."),
-    },
-    onError: (error) =>
-      toastManager.add({
-        type: "error",
-        title: gt`Could not copy details`,
-        description: error.message,
-      }),
-  });
-  return (
-    <div className="flex flex-wrap items-center justify-end gap-1 pr-3 pb-2 pl-16 text-xs text-muted-foreground">
-      <p
-        className={cn(
-          "min-w-0 py-0.5",
-          expanded ? "basis-full break-words select-text" : "flex-1 truncate",
-        )}
-      >
-        {text}
-      </p>
-      <Button
-        type="button"
-        size="micro"
-        variant="ghost-muted"
-        aria-expanded={expanded}
-        onClick={() => setExpanded((current) => !current)}
-      >
-        <T>Details</T>
-        <ChevronRightIcon
-          aria-hidden
-          className={cn(
-            "transition-transform duration-150 motion-reduce:transition-none",
-            expanded && "rotate-90",
-          )}
-        />
-      </Button>
-      <Button
-        type="button"
-        size="icon-micro"
-        variant="ghost-muted"
-        aria-label={isCopied ? gt`Copied details` : gt`Copy details`}
-        onClick={() => copyToClipboard(text, undefined)}
-      >
-        {isCopied ? <CheckIcon /> : <CopyIcon />}
-      </Button>
-    </div>
-  );
-}
 
 export function LinkSeveralEnvironmentsAction({
   environmentId,
@@ -145,8 +84,7 @@ export function LinkSeveralEnvironmentsDialog({
   const gt = useGT();
   const m = useMessages();
   const formId = useId();
-  const { environments } = useEnvironments();
-  const sourceLabel = environments.find(
+  const sourceLabel = useEnvironments().environments.find(
     (environment) => environment.environmentId === environmentId,
   )?.label;
   const known = useLinkableMachines(environmentId, open);
@@ -178,12 +116,7 @@ export function LinkSeveralEnvironmentsDialog({
     ...quiet,
   });
   const [alsoLinkBack, setAlsoLinkBack] = useState(false);
-  const candidates = linkBatchCandidates(
-    machines,
-    writable,
-    linksState,
-    environmentsWithLinksOff(environments),
-  );
+  const candidates = linkBatchCandidates(machines, writable, linksState);
   const selectable = candidates.flatMap(({ machine, blocked }) =>
     blocked === null && outcomes.get(machine.environmentId)?.kind !== "linked" ? [machine] : [],
   );
@@ -393,8 +326,18 @@ export function LinkSeveralEnvironmentsDialog({
                             kind={machine.machine}
                             className="size-4 shrink-0 text-muted-foreground"
                           />
-                          <span className="min-w-0 flex-1 truncate font-medium">
-                            {machine.label}
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate font-medium">{machine.label}</span>
+                            {outcome?.kind === "failed" && outcome.detail !== null ? (
+                              <span className="block text-xs text-destructive">
+                                {outcome.detail}
+                              </span>
+                            ) : null}
+                            {back?.kind === "failed" ? (
+                              <span className="block text-xs text-destructive">
+                                {gt`Could not link back: ${{ reason: back.detail ?? linkBatchFailureLabel(back.failure, m) }}`}
+                              </span>
+                            ) : null}
                           </span>
                           {status === null ? null : (
                             <span
@@ -408,14 +351,6 @@ export function LinkSeveralEnvironmentsDialog({
                             </span>
                           )}
                         </label>
-                        {outcome?.kind === "failed" && outcome.detail !== null ? (
-                          <LinkFailureDetail text={outcome.detail} />
-                        ) : null}
-                        {back?.kind === "failed" ? (
-                          <LinkFailureDetail
-                            text={gt`Could not link back: ${{ reason: back.detail ?? linkBatchFailureLabel(back.failure, m) }}`}
-                          />
-                        ) : null}
                       </li>
                     );
                   })}

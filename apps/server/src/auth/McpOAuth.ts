@@ -61,8 +61,6 @@ const MAX_REDIRECT_URI_LENGTH = 512;
 const MAX_UNBOUNDED_CLIENT_ID_REDIRECT_URIS = 5;
 const MAX_CLIENT_ID_LENGTH = 10_240;
 const DEFAULT_CLIENT_NAME = "MCP client";
-export const PEER_LINKED_ENVIRONMENTS_OFF =
-  'Linked environments is off on that machine. Turn it on in its Settings → Labs, or set "linkedEnvironmentsEnabled": true in its ~/.t3/userdata/settings.json.';
 const LOOPBACK_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const CODE_CHALLENGE_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 const CODE_VERIFIER_PATTERN = /^[A-Za-z0-9\-._~]{43,128}$/;
@@ -354,7 +352,8 @@ const make = Effect.gen(function* () {
       if (peerLink && !(yield* linksEnabled)) {
         return yield* new AuthMcpRegistrationError({
           error: "invalid_client_metadata",
-          error_description: PEER_LINKED_ENVIRONMENTS_OFF,
+          error_description:
+            'Linked environments is off on that machine. Turn it on in its Settings → Labs, or without a desktop, set "linkedEnvironmentsEnabled": true in userdata/settings.json in its T3 home (~/.t3 by default).',
           t3_reason: "linked_environments_off",
         });
       }
