@@ -2805,13 +2805,9 @@ it.each(["Next sheet", "Previous sheet"] as const)(
       .toBeVisible();
     // Chromium moves focus off a disabled button at its next rendering update.
     await expect.element(button).not.toHaveFocus();
-    const preview = button.element().closest(".flex-col");
-    expect(
-      preview?.contains(document.activeElement)
-        ? "Focus is in the preview"
-        : "Focus left the preview",
-    ).toBe("Focus is in the preview");
-    expect(document.activeElement?.matches(":focus-visible")).toBe(true);
+    const focused = document.activeElement;
+    expect(focused !== document.body && focused?.contains(button.element())).toBe(true);
+    expect(focused?.matches(":focus-visible")).toBe(true);
   },
 );
 
