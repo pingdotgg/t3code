@@ -5,6 +5,7 @@ import {
   ThreadPullRequestWatch,
 } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
+import * as Schema from "effect/Schema";
 
 import {
   PULL_REQUEST_WATCH_WAKE_LIMIT,
@@ -22,6 +23,8 @@ const evaluatePullRequestWatch = (
 ) => evaluate(watch, detail, remarks, 0, ownPostsSince);
 
 const STARTED = "2026-10-02T12:00:00.000Z";
+const decodeWatch = Schema.decodeSync(ThreadPullRequestWatch);
+const encodeWatch = Schema.encodeSync(ThreadPullRequestWatch);
 
 const watch = (overrides: Partial<ThreadPullRequestWatch> = {}): ThreadPullRequestWatch => ({
   startedAt: STARTED,
@@ -947,6 +950,21 @@ describe("evaluatePullRequestWatch", () => {
       evaluatePullRequestWatch(report.next, detail(), remarks, { everywhere: since }).changes,
       [],
     );
+  });
+
+  it("delivers a new own post once in the enable second while skipping seen IDs", () => {
+    const second = "2026-10-02T12:04:01Z";
+    const before = { ...remark("agent-user", second), id: "before" };
+    const after = { ...remark("agent-user", second), id: "after" };
+    const posts = [before, after];
+    const settings = { everywhere: Date.parse("2026-10-02T12:04:01.250Z") };
+    const previous = evaluatePullRequestWatch(watch(), detail(), [before]);
+    assert.deepEqual(previous.changes, []);
+    const report = evaluatePullRequestWatch(previous.next, detail(), posts, settings);
+    assert.deepEqual(report.changes, [{ kind: "remarks", remarks: [after] }]);
+    assert.deepEqual(evaluatePullRequestWatch(report.next, detail(), posts, settings).changes, []);
+    const restored = decodeWatch(encodeWatch(report.next));
+    assert.deepEqual(evaluatePullRequestWatch(restored, detail(), posts, settings).changes, []);
   });
 
   it.each([
