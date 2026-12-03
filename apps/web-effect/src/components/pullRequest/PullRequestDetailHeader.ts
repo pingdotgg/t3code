@@ -717,27 +717,29 @@ export function PullRequestDetailHeader(
   const autoMergeLabel = detail.autoMergeMethod
     ? m(AUTO_MERGE_LABEL[detail.autoMergeMethod])
     : m(msg("Auto-merge"));
-  const confirmable = (action: "merge" | "enable-auto-merge", label: string) =>
-    Button(h, {
+  const confirmable = (action: "merge" | "enable-auto-merge", label: string) => {
+    const armed = model.armed === `primary:${action}`;
+    return Button(h, {
       variant: "default",
       size: "xs",
       disabled: pending !== null,
-      onPress: Msg.PressedAction({ action }),
+      onPress: Msg.PressedAction({ action, primary: true }),
     })
+      .on("blur", () => (armed ? Msg.PressedCancelConfirm() : undefined))
       .attr(
         "aria-label",
         pending === action
           ? action === "merge"
             ? m(msg("Merging..."))
             : m(msg("Enabling..."))
-          : model.armed === action
+          : armed
             ? action === "merge"
               ? m(msg("Confirm merge?"))
               : m(msg("Confirm auto-merge?"))
             : label,
       )
       .children(
-        LucideIcon(h, model.armed === action ? Check : GitMerge, { size: 14 }),
+        LucideIcon(h, armed ? Check : GitMerge, { size: 14 }),
         h.span
           .class("@max-[30rem]/pr-header:hidden")
           .children(
@@ -745,13 +747,14 @@ export function PullRequestDetailHeader(
               ? action === "merge"
                 ? m(msg("Merging..."))
                 : m(msg("Enabling..."))
-              : model.armed === action
+              : armed
                 ? action === "merge"
                   ? m(msg("Confirm merge?"))
                   : m(msg("Confirm auto-merge?"))
                 : label,
           ),
       );
+  };
   const armedBadge = Tooltip.Trigger(h, {
     key: "auto-merge-armed",
     label: m(

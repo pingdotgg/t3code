@@ -219,7 +219,21 @@ export const PullRequestDetailPanel = Html.component({
         labelCandidates: null,
         reviewerCandidates: null,
       }),
-    subscriptions: ({ props, queries }) => [
+    subscriptions: ({ props, queries, model }) => [
+      // As apps/web's useInlineActionConfirm: an armed confirm disarms on Escape, which it takes
+      // before the page's own Escape, when the window loses focus, and after 3 seconds.
+      model.armed !== null &&
+        HtmlSubscription.onDocument(
+          "keydown",
+          (press) => (press.key === "Escape" ? Msg.PressedCancelConfirm() : undefined),
+          { capture: true, preventDefault: true },
+        ),
+      model.armed !== null && HtmlSubscription.onWindow("blur", () => Msg.PressedCancelConfirm()),
+      model.armed !== null &&
+        Subscription.make(
+          `disarm:${model.armed}`,
+          Stream.fromEffect(Effect.sleep("3 seconds").pipe(Effect.as(Msg.PressedCancelConfirm()))),
+        ),
       // apps/web's copy-number shortcut works anywhere the pull request shows.
       props.onScreen !== false &&
         HtmlSubscription.onDocument(
@@ -418,11 +432,12 @@ export const PullRequestDetailPanel = Html.component({
         $.evolve({ unseenHeadSha: null, replies: {} }).run(reload($.props.reference, true)),
       DismissedNotice: ($) => $.evolve({ notice: null, writeError: null }),
       SelectedMergeMethod: ($, { method }) => $.evolve({ mergeMethod: method, armed: null }),
-      PressedAction: ($, { action }) => {
+      PressedAction: ($, { action, primary }) => {
         const detail = readOf($.queries)?.detail;
         if (!detail || $.model.pending !== null) return $;
-        if (CONFIRMED_ACTIONS.has(action) && $.model.armed !== action)
-          return $.evolve({ armed: action });
+        const armKey = primary === true ? `primary:${action}` : action;
+        if (CONFIRMED_ACTIONS.has(action) && $.model.armed !== armKey)
+          return $.evolve({ armed: armKey });
         const methods = allowedMergeMethods(detail);
         const mergeMethod =
           action === "merge" || action === "enable-auto-merge"

@@ -139,7 +139,8 @@ export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
   PressedLoadNewCommits: {},
   DismissedNotice: {},
   SelectedMergeMethod: { method: PullRequestMergeMethod },
-  PressedAction: { action: PullRequestAction },
+  /** `primary`: the header's main button, which arms apart from the menu's same action. */
+  PressedAction: { action: PullRequestAction, primary: Schema.optional(Schema.Boolean) },
   PressedCancelConfirm: {},
   PressedUpdateBranch: { method: Schema.Literals(["merge", "rebase"]) },
   RequestedOpenHeaderMenu: { menu: Schema.Literals(["actions", "checkout", "freshness"]) },
