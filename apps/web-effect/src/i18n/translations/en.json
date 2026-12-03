@@ -2987,7 +2987,6 @@
   "4e2c7d3a46bfc1a4": "Could not authorize the environment request.",
   "a38602a0ece3f34d": "The environment rejected the renewed session authorization.",
   "7d58eea9b7b3617b": "Could not synchronize environment data.",
-  "45fefda8ed839d5d": "Could not synchronize the thread.",
   "da591440b6b0d949": "Could not load earlier activity.",
   "716d2957c562c136": "Work history changed. Retry loading it.",
   "83297c79d5753217": "This environment is not connected.",
@@ -3597,6 +3596,7 @@
       }
     ]
   ],
+  "45fefda8ed839d5d": "Could not synchronize the thread.",
   "435de8cfdaf4f8f6": [
     [
       "total",
@@ -6108,6 +6108,7 @@
   "423bf0fb5c489b8d": "Confirm",
   "783b07af89f80cc1": "No threads found",
   "12f9d264060c664a": "In messages",
+  "4fb8f22ba6bb3b31": "Search failed",
   "784b49560c5d717d": "No projects yet",
   "ca631f58b4dc43da": "No active threads in these projects",
   "90ed733a01d81862": ["No active threads in ", ["project"]],
@@ -6281,7 +6282,6 @@
   "cca1b18e73991009": [["model"], " subagent: ", ["status"]],
   "3f40d4f6cd9d3016": "Runs on its own",
   "43d4ed1d0f0b2b36": "Open parent",
-  "4fb8f22ba6bb3b31": "Search failed",
   "00820760aab71c06": "Reset applied. Your windows have cleared.",
   "4a026afae5f2ff86": "Nothing to reset right now.",
   "31f9b9adac633168": "No reset credit left.",
@@ -6423,6 +6423,7 @@
   "459bdd06ca72b5c2": "No models are available for this provider.",
   "76b7c1e02f8274aa": [["provider"], " provider is unavailable."],
   "41d6c5d93adb0138": [["provider"], " provider has limited availability."],
+  "480022a9b9a61408": "This link has ended or is not valid",
   "080ef65b235039f8": "Invalid pairing token. Check the token and try again.",
   "f43387bd4ffb6ab4": "Enter a name on one line.",
   "d498e8e9a32fe62b": "Could not reach the server.",
@@ -6430,15 +6431,15 @@
   "96049c45cbd5f0e5": "Could not load earlier turns. Try again.",
   "5c2718d4f7ef8bb4": "Authentication failed.",
   "6299380f954608f7": "Could not reach this environment. Try again.",
-  "480022a9b9a61408": "This link has ended or is not valid",
   "6cef19241d706e5d": ["Settings stream error: ", ["error"]],
+  "aec2324f3fc3587e": [["family"], " isn't installed on this device."],
   "3da7bd7eaf07f4f9": "The license manifest could not load.",
   "fde6363e9a175991": "The license manifest took too long to load.",
   "d1904a749c9a71c2": "Clipboard API is unavailable while copying text.",
   "f29b5cd5f7b28391": "Could not read that file. Paste the JSON below instead.",
   "b9b72518eb8efd40": ["Couldn't reach transcription on this environment. ", ["error"]],
-  "aec2324f3fc3587e": [["family"], " isn't installed on this device."],
   "66900542779613c5": ["\"", ["font"], "\" isn't monospace"],
+  "87b82791a6e1e422": ["Sent ", ["signal"], " to process ", ["pid"], "."],
   "6616b62ee0ab1f0d": ["Could not save settings: ", ["detail"]],
   "27c561953cf60eb0": "Could not load archived threads",
   "ac6cda4a07280973": "Failed to unarchive thread",
@@ -6475,7 +6476,6 @@
   "de3b206b657617d7": ["Could not list folders: ", ["detail"]],
   "3b68d6e93d4e69d5": ["Could not scan folders: ", ["detail"]],
   "ce6972cd8f367f64": ["Could not send ", ["signal"]],
-  "87b82791a6e1e422": ["Sent ", ["signal"], " to process ", ["pid"], "."],
   "ffdd21efa04271ce": "Process already exited",
   "23b3f2a1a09d7f81": "Could not update T3 Connect access.",
   "385a9f8ad88f5675": [["message"], " Trace ID: ", ["traceId"]],
@@ -6488,9 +6488,9 @@
   "a66adbf37d8ff53b": "Could not connect the T3 Connect environment.",
   "a48963b25994c507": "Your session there cannot create pairing codes. Paste a code from there instead.",
   "20bffb7848e2f607": "Could not get a pairing code from there. Paste a code from there instead.",
+  "dce481196200c160": "Pairing required",
   "9fc46d7c46a85171": "Session requires pairing",
   "70a1cf200c5e035f": "Not authenticated",
-  "dce481196200c160": "Pairing required",
   "2977f7f54e6a20c3": "Clear",
   "9c6f2abdf56fc77e": ["Show ", ["label"], " options"],
   "17c9ab9aeaeaba26": ["Remove ", ["label"]],
@@ -6511,13 +6511,14 @@
   "31a015355ca74dc7": "Thread unavailable",
   "30caa4d6c6d72ca4": "This thread is on an environment this app is not connected to.",
   "71ebc48ada52f182": "Open Environments",
+  "7539c28ebaa62190": "This page couldn't load.",
+  "a8e0f5a433096bf3": "Go home",
   "5b2cf51e7db16b2b": "Page not found",
   "d066510a65d8297a": [
     "This link doesn't point to a page in ",
     ["appName"],
     ". Go home to choose a project or start a thread."
   ],
-  "a8e0f5a433096bf3": "Go home",
   "3285a72e3c54dfb1": "Unknown device",
   "c9ae01efe6a2940b": ["A device wants to connect to ", ["environmentLabel"]],
   "ea9f59d3a7aa3392": [["device"], ". Approve only if it shows code ", ["code"], "."],
@@ -6950,19 +6951,6 @@
   "44efb3045fac788d": "Cancel download",
   "a749074814609067": "Download model",
   "6375a9201388c544": "Start dictating",
-  "2e90146a23faa738": "Ask anything. @ files, $ skills, / commands",
-  "e9be2b28ba668425": [["scope"], " skill"],
-  "574819fc38a37ad1": "Run provider skill",
-  "9b9e4718603d7ee4": "Switch response model for this thread",
-  "7622fc5f36567f48": "Ask a side question in a new side chat",
-  "fc03ea4f0b8998b7": "Same as /side",
-  "cdba0f49a3696806": "Start a fresh session; earlier messages stay visible",
-  "5b64e8bec77304dd": "Run provider command",
-  "cd358c393d027b01": "No skills found. Try / to browse provider commands.",
-  "9b58ae686ab3c847": "No matching files or folders.",
-  "a43cf2a1a5360b1d": ["No pull request matches ", ["query"], "."],
-  "44de1e00d6788061": "No pull requests found in this repository.",
-  "c073826b4a985c97": "No matching command.",
   "525b4957642458df": "This SSH verification prompt expired. Try connecting again.",
   "be40f211fbbc30c2": "SSH verification prompt failed.",
   "5c471ed8cce26f12": "SSH verification required",
@@ -7312,8 +7300,6 @@
   ],
   "bb0a33c01dbe99e6": "Showing the first 1,024 columns. Source and Save retain every column.",
   "d1a544b5c08bbcdd": "This file is empty.",
-  "a58519defb2dad1b": "This document took too long to preview. Open it in another app.",
-  "5ae735fc2dd948da": "Could not load the Office viewer. Close the file and try again.",
   "848822d3afa775b2": "Decrease reading size",
   "5d389cb6fccc8743": "Increase reading size",
   "2344a4d2b1304376": "Reset reading size",
@@ -7364,8 +7350,6 @@
   "15c077af28a80771": "Cell values only. Charts, images, and formatting are not shown. Preview limited to 250,000 rows, 1,024 columns, and bounded cell text.",
   "05222a2449fdb67e": "Cell values only. Charts, images, and formatting are not shown.",
   "1b663256ff527feb": "Could not render this Office document.",
-  "5cf1904d8d2547e8": "Could not load the Office viewer.",
-  "77aaf74150206a69": "Could not read the Office viewer response.",
   "aabd9c9f4b98dfe1": "Fit to width",
   "be5ae55a5f9b5e2a": "Preview limited. Save it or open it in another app to read the full document.",
   "f1437ead1647b865": "The file could not be loaded. Close it and try again.",
@@ -7451,6 +7435,9 @@
   "73b730302b8f5dda": "This ebook requires a reader that supports its DRM.",
   "5fa8c0a0aa63ccbb": "This file contains too many archive entries to preview.",
   "38ba7f6a28ec3fab": "This is not a valid Office Open XML file.",
+  "a58519defb2dad1b": "This document took too long to preview. Open it in another app.",
+  "5ae735fc2dd948da": "Could not load the Office viewer. Close the file and try again.",
+  "5cf1904d8d2547e8": "Could not load the Office viewer.",
   "ff81197abcc7f1b3": "The Office engine stopped",
   "c252a565d232cc28": "The Office engine sent an unreadable reply",
   "b2e270059d7496e5": "This browser has no fonts in workers",
@@ -8953,7 +8940,6 @@
   "093313bf5d058a1a": ["Signed in as ", ["account"], " with EXPO_TOKEN on the server."],
   "3c13e8661fe5ee4c": ["Signed in as ", ["account"], " with the server's eas login."],
   "b7081d2139dc9690": ["Signed in as ", ["account"], " with the access token saved here."],
-  "63e02425f156cba0": "Could not check the agent token",
   "4ec0de91eee41e29": ["Using this machine's agent-device token (", ["signedInAs"], ")."],
   "589fd089a068b764": ["Accepted as ", ["signedInAs"], "."],
   "b29f24537a1881ef": "Device sources",
@@ -9302,22 +9288,6 @@
   "d732f806391636c1": "Import",
   "3c6be5794e9cb5d5": ["Delete session ", ["name"]],
   "c6ab5df45811c818": "Delete",
-  "8df2dbefb38f01e9": "Setting not saved",
-  "7953697281ca958d": "Could not read sign-in state",
-  "85e01dbf5f32faa0": "Provider sign-in failed",
-  "fb8ce8014808647e": "Could not finish sign-in",
-  "0a41b5be454130be": "Could not remove sign-in method",
-  "6d4657113daf6094": "Could not read install state",
-  "98c23df0e0b2d81c": "Install failed",
-  "04dcca382b7e3742": "Could not cancel install",
-  "0a7dc5991c783a9f": "Could not search the ACP Registry",
-  "e7646f93a1d1a204": "Could not prepare the agent",
-  "8c30281a3191639a": "Managed binary cleanup failed",
-  "5225dbce031c356d": "Could not list ACP sessions",
-  "c4f2e7b1283ce298": "Could not import ACP session",
-  "3862574b70773511": "Could not delete ACP session",
-  "13c2417b4cc6349d": "The model list couldn't load",
-  "5207923ffaa3ba45": ["Voice · ", ["provider"]],
   "1782dacf498be3dc": "Repository conventions",
   "64f07bc30640ed5c": "Commit messages and pull request titles and descriptions match each project's history.",
   "06365705636b0fb8": "Conventional Commits",
@@ -10141,16 +10111,6 @@
   "ea5bf68561e439e3": "Updating...",
   "99e00c68ff416064": "Installing...",
   "7c16da895b8f6c2a": "Update",
-  "726e44c1a56e4a44": "Background",
-  "7f5185486aa8e9e7": "Surface",
-  "9af41779502534ed": "Text",
-  "79ce979a89f21966": "Muted text",
-  "8e373b62a1f163c4": "Border",
-  "a84968b2e0b44ae9": "Accent",
-  "28ad2a593c155fd9": "Accent text",
-  "a304b478ac9d5bd6": "Sidebar background",
-  "93c2ccb847f8cbe9": "Sidebar text",
-  "506a913cf8c3de06": "Code surface",
   "08313078e159e90b": "Select ref",
   "f652df7b3176c9d3": ["From ", ["branch"], " (remote)"],
   "4cf55c59589f8f86": "Could not load refs.",
@@ -12233,12 +12193,12 @@
   "7cce0e18c3b34eb8": "You:",
   "8a8014097c2994b2": "Agent:",
   "54fccb6e1ebbd42a": [["label"], ":"],
-  "79183ccad52902e4": "Terminal input",
-  "44d5235a44eca3e1": "Terminal scrollback",
   "843cddde704c0c07": "Clipboard API is unavailable while copying terminal selection.",
   "6fc4482855a523db": "Failed to copy terminal selection to the clipboard.",
   "e76f9c4c7d0eb93c": "Clipboard API is unavailable while reading terminal input.",
   "8d36fa86f5700c05": "Failed to read terminal input from the clipboard.",
+  "79183ccad52902e4": "Terminal input",
+  "44d5235a44eca3e1": "Terminal scrollback",
   "26f6de51334196e1": ["Preview ", ["label"]],
   "247271111f0b1553": ["Sign in to ", ["server"]],
   "26b95e1b582381ed": "Approve access in your browser. It then opens a page that may not load: copy that page's address and paste it here.",
@@ -12550,10 +12510,10 @@
   "ef2f7c9e97179446": ["Allow ", ["server"], " to run ", ["tool"], "?"],
   "87a3348166130447": ["Save ", ["names"], " from ", ["server"], "?"],
   "ef8901e73886377b": ["The ", ["server"], " app was closed"],
-  "66181bbbc33b88fc": "Cite",
+  "ffabe82493bb2edc": "Selection is too long to cite",
   "9e1e62e0dcb6c4a6": "Cite selection in composer",
   "3f14c9a413fb5094": "Shorten selection",
-  "ffabe82493bb2edc": "Selection is too long to cite",
+  "66181bbbc33b88fc": "Cite",
   "fcd156036dc2d6e9": "Could not change the workspace.",
   "a2b6a9bf7a33afb7": "Change project folder",
   "16b4c53c12aac779": "Choose folder",
@@ -12564,67 +12524,6 @@
   "e9500a8df9584e76": "Current folder",
   "16a8dea865f34121": "Destination project",
   "6984eaf8ef935d1e": "Move thread",
-  "257edec5a125ff6e": "Provider error",
-  "8d7d4c2cb1e435e6": ["Retrying provider (", ["progress"], ")"],
-  "bbcaa620cee86923": [
-    [
-      "attempt",
-      "plural",
-      {
-        "one": ["Provider recovered (", ["progress"], " retries)"],
-        "other": ["Provider recovered (", ["progress"], " retries)"]
-      }
-    ]
-  ],
-  "4eabca0c205a03e4": [
-    [
-      "attempt",
-      "plural",
-      {
-        "one": ["Usage limit reached after ", ["progress"], " retries"],
-        "other": ["Usage limit reached after ", ["progress"], " retries"]
-      }
-    ]
-  ],
-  "16c4ec04bb4ced1f": [
-    [
-      "attempt",
-      "plural",
-      {
-        "one": ["Provider error after ", ["progress"], " retries"],
-        "other": ["Provider error after ", ["progress"], " retries"]
-      }
-    ]
-  ],
-  "aa136a6a72e0aa8b": ["Provider retry stopped (", ["progress"], ")"],
-  "087a8b438583ce99": "Thinking",
-  "506b8c7398c3eba8": "Command",
-  "2f7cc468e7ae06d8": ["Changed ", ["fileName"]],
-  "3e46100a6e6ab6cf": "File change",
-  "6e56a289346003a5": "File search",
-  "d4471bc42477dbff": "Searched the web",
-  "c88c197f21703ff3": "Web search",
-  "35856b73c20c09cc": "Tool call",
-  "2f0365a92862cf13": "Tool",
-  "9d13b8d79d337e93": ["Tasks ", ["done"], "/", ["total"], " · ", ["current"]],
-  "3eea9d71e49b0c3f": ["Tasks ", ["done"], "/", ["total"]],
-  "2f4fd2c1c3dd6a80": "Answered questions",
-  "07f0df035a3cea89": "Input requested",
-  "4e61e6a74e395adc": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["path"], " +", ["count"], " more"],
-        "other": [["path"], " +", ["count"], " more"]
-      }
-    ]
-  ],
-  "c2cd1abeed1da46d": "Context compaction",
-  "d62145682f19ece0": "Open source conversation",
-  "576dfa37e05731fb": "Open fork",
-  "55dc1654eb112592": ["Context handed off (", ["strategy"], ")"],
-  "bd4f319919f61b8c": "Run interrupted",
   "7f15d170cbbd82d3": [
     "Push & create ",
     [
@@ -12840,16 +12739,6 @@
   "d1d1a52cef61e4ec": "Standard",
   "713e62905a105d79": "Fast",
   "b451c62a2d45932a": "Ultrafast",
-  "71d97f138542bbf4": [["field"], " is required on ", ["target"], "."],
-  "e54f751c41b4342b": "Use non-negative numbers for prices.",
-  "2ffd304d8c1d42b1": "Enter a model ID.",
-  "851047236f2ca6d3": "This model already has a row. Edit its prices there.",
-  "bb2db27d3ed868e3": "Map to a different model.",
-  "f8bfe6b9e3a7d662": [
-    ["target"],
-    " maps this model. Remove it from \"Apply to\" or clear its mapping first."
-  ],
-  "ffcc98184d347eb2": ["Model mappings cannot form a cycle on ", ["target"], "."],
   "9bede76932d0f612": "Saved, but it does not run yet.",
   "a452844ccad82afd": "Not saved. Nothing changed on the server.",
   "b84ceb271c31d4d2": "Deleted, but what runs has not caught up yet.",
@@ -12971,6 +12860,381 @@
       }
     ]
   ],
+  "2e90146a23faa738": "Ask anything. @ files, $ skills, / commands",
+  "e9be2b28ba668425": [["scope"], " skill"],
+  "574819fc38a37ad1": "Run provider skill",
+  "9b9e4718603d7ee4": "Switch response model for this thread",
+  "7622fc5f36567f48": "Ask a side question in a new side chat",
+  "fc03ea4f0b8998b7": "Same as /side",
+  "cdba0f49a3696806": "Start a fresh session; earlier messages stay visible",
+  "5b64e8bec77304dd": "Run provider command",
+  "cd358c393d027b01": "No skills found. Try / to browse provider commands.",
+  "9b58ae686ab3c847": "No matching files or folders.",
+  "a43cf2a1a5360b1d": ["No pull request matches ", ["query"], "."],
+  "44de1e00d6788061": "No pull requests found in this repository.",
+  "c073826b4a985c97": "No matching command.",
+  "5207923ffaa3ba45": ["Voice · ", ["provider"]],
+  "726e44c1a56e4a44": "Background",
+  "7f5185486aa8e9e7": "Surface",
+  "9af41779502534ed": "Text",
+  "79ce979a89f21966": "Muted text",
+  "8e373b62a1f163c4": "Border",
+  "a84968b2e0b44ae9": "Accent",
+  "28ad2a593c155fd9": "Accent text",
+  "a304b478ac9d5bd6": "Sidebar background",
+  "93c2ccb847f8cbe9": "Sidebar text",
+  "506a913cf8c3de06": "Code surface",
+  "257edec5a125ff6e": "Provider error",
+  "8d7d4c2cb1e435e6": ["Retrying provider (", ["progress"], ")"],
+  "bbcaa620cee86923": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["Provider recovered (", ["progress"], " retries)"],
+        "other": ["Provider recovered (", ["progress"], " retries)"]
+      }
+    ]
+  ],
+  "4eabca0c205a03e4": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["Usage limit reached after ", ["progress"], " retries"],
+        "other": ["Usage limit reached after ", ["progress"], " retries"]
+      }
+    ]
+  ],
+  "16c4ec04bb4ced1f": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["Provider error after ", ["progress"], " retries"],
+        "other": ["Provider error after ", ["progress"], " retries"]
+      }
+    ]
+  ],
+  "aa136a6a72e0aa8b": ["Provider retry stopped (", ["progress"], ")"],
+  "087a8b438583ce99": "Thinking",
+  "506b8c7398c3eba8": "Command",
+  "2f7cc468e7ae06d8": ["Changed ", ["fileName"]],
+  "3e46100a6e6ab6cf": "File change",
+  "6e56a289346003a5": "File search",
+  "d4471bc42477dbff": "Searched the web",
+  "c88c197f21703ff3": "Web search",
+  "35856b73c20c09cc": "Tool call",
+  "2f0365a92862cf13": "Tool",
+  "9d13b8d79d337e93": ["Tasks ", ["done"], "/", ["total"], " · ", ["current"]],
+  "3eea9d71e49b0c3f": ["Tasks ", ["done"], "/", ["total"]],
+  "2f4fd2c1c3dd6a80": "Answered questions",
+  "07f0df035a3cea89": "Input requested",
+  "4e61e6a74e395adc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["path"], " +", ["count"], " more"],
+        "other": [["path"], " +", ["count"], " more"]
+      }
+    ]
+  ],
+  "c2cd1abeed1da46d": "Context compaction",
+  "d62145682f19ece0": "Open source conversation",
+  "576dfa37e05731fb": "Open fork",
+  "55dc1654eb112592": ["Context handed off (", ["strategy"], ")"],
+  "bd4f319919f61b8c": "Run interrupted",
+  "7cb1ccf72da24094": ["its server predates database checks; update it on ", ["from"], " first"],
+  "5bf1bff850b56ce0": [
+    ["version"],
+    " predates database checks; wait for a newer ",
+    ["to"],
+    " release"
+  ],
+  "666705b3d02b63b1": [
+    "its database has changes ",
+    ["version"],
+    " does not support yet; stay on ",
+    ["from"],
+    " until ",
+    ["to"],
+    " has them"
+  ],
+  "95e8a42009e3e264": "This app cannot switch: its server is not connected, so its database cannot be checked.",
+  "5481d774ff388a5c": [
+    "This app cannot switch: its server predates database checks; update it on ",
+    ["from"],
+    " first."
+  ],
+  "60e720e394f3ad68": [
+    "This app cannot switch: ",
+    ["version"],
+    " predates database checks; wait for a newer ",
+    ["to"],
+    " release."
+  ],
+  "cd28639518a583e3": [
+    "This app cannot switch: its database has changes ",
+    ["version"],
+    " does not support yet; stay on ",
+    ["from"],
+    " until ",
+    ["to"],
+    " has them."
+  ],
+  "c7a96a282279387e": "update T3 Code on that machine",
+  "9e1ce5b0b20181ef": "turned off",
+  "4a537961b4c9ed6d": "not connected",
+  "f484d07028f10b3b": "still loading",
+  "7ec0981306bb10d9": "no permission",
+  "2554fd24078d8752": "already updating",
+  "b65827a0bb2842d9": "needs a manual update",
+  "034c3b83bc55849a": ["on the ", ["channel"], " channel"],
+  "57b3e781016d3dff": "runs a preview build",
+  "c046472a4d7893f5": "change the update track on that machine",
+  "a939bb5278f574b8": "switch the Mac app on that Mac",
+  "87bfe43f232120be": ["run `", ["command"], "` there"],
+  "041ee8b4635da2e2": ["Every connected machine is already on ", ["label"], "."],
+  "e8008eac68e87309": ["No machine can switch to ", ["label"], " now."],
+  "a771da0f0109a587": [
+    "Every connected machine is already on ",
+    ["label"],
+    ". This only saves the track."
+  ],
+  "8e37da8f57090188": ["No machine can switch to ", ["label"], " now. This only saves the track."],
+  "b901380bbc18e512": "<1m",
+  "dc8379827614781d": "updating providers",
+  "5d4ce58a69bafd3b": "downloading",
+  "c277f3ed47d88909": "restarting",
+  "ff69810de5340bfb": "done",
+  "b3ca03ce18aecae6": ["Restart in ", ["seconds"], "s"],
+  "6b03a76101be7b38": [["done"], " of ", ["total"], " updated"],
+  "ec53e7669c2028c5": ["Downloading ", ["percent"], "%"],
+  "ad034b5017a756fd": [["machine"], " failed"],
+  "34a97cfcb55a8a1b": ["This app: ", ["failure"]],
+  "ade9e9a774a9731d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["machines"], " is still restarting."],
+        "other": [["machines"], " are still restarting."]
+      }
+    ]
+  ],
+  "048f1619c9b7a71d": "Update failed",
+  "510fc278326d3020": [
+    "Update this app, ",
+    [
+      "servers",
+      "plural",
+      {
+        "one": [["servers"], " server"],
+        "other": [["servers"], " servers"]
+      }
+    ],
+    ", and ",
+    [
+      "providers",
+      "plural",
+      {
+        "one": [["providers"], " provider"],
+        "other": [["providers"], " providers"]
+      }
+    ]
+  ],
+  "1bced8645b636cf9": [
+    "Updated this app, ",
+    [
+      "servers",
+      "plural",
+      {
+        "one": [["servers"], " server"],
+        "other": [["servers"], " servers"]
+      }
+    ],
+    ", and ",
+    [
+      "providers",
+      "plural",
+      {
+        "one": [["providers"], " provider"],
+        "other": [["providers"], " providers"]
+      }
+    ]
+  ],
+  "5a23363fdeebac94": [
+    "Update this app and ",
+    [
+      "servers",
+      "plural",
+      {
+        "one": [["servers"], " server"],
+        "other": [["servers"], " servers"]
+      }
+    ]
+  ],
+  "5310e4732b9b10c4": [
+    "Updated this app and ",
+    [
+      "servers",
+      "plural",
+      {
+        "one": [["servers"], " server"],
+        "other": [["servers"], " servers"]
+      }
+    ]
+  ],
+  "b522a0f7e58274df": [
+    "Update this app and ",
+    [
+      "providers",
+      "plural",
+      {
+        "one": [["providers"], " provider"],
+        "other": [["providers"], " providers"]
+      }
+    ]
+  ],
+  "bde5b19a84d2c099": [
+    "Updated this app and ",
+    [
+      "providers",
+      "plural",
+      {
+        "one": [["providers"], " provider"],
+        "other": [["providers"], " providers"]
+      }
+    ]
+  ],
+  "169f5097f7df38bc": [
+    "Update ",
+    [
+      "servers",
+      "plural",
+      {
+        "one": [["servers"], " server"],
+        "other": [["servers"], " servers"]
+      }
+    ],
+    " and ",
+    [
+      "providers",
+      "plural",
+      {
+        "one": [["providers"], " provider"],
+        "other": [["providers"], " providers"]
+      }
+    ]
+  ],
+  "50f2dbc80465fa2b": [
+    "Updated ",
+    [
+      "servers",
+      "plural",
+      {
+        "one": [["servers"], " server"],
+        "other": [["servers"], " servers"]
+      }
+    ],
+    " and ",
+    [
+      "providers",
+      "plural",
+      {
+        "one": [["providers"], " provider"],
+        "other": [["providers"], " providers"]
+      }
+    ]
+  ],
+  "a1add452670131e4": "Update this app",
+  "38cbf60286c00f12": "Updated this app",
+  "a9349aae14b4e3be": [
+    "Update ",
+    [
+      "servers",
+      "plural",
+      {
+        "one": [["servers"], " server"],
+        "other": [["servers"], " servers"]
+      }
+    ]
+  ],
+  "3f5e485e9c58c003": [
+    "Updated ",
+    [
+      "servers",
+      "plural",
+      {
+        "one": [["servers"], " server"],
+        "other": [["servers"], " servers"]
+      }
+    ]
+  ],
+  "e1d8d85e5aa14824": [
+    "Update ",
+    [
+      "providers",
+      "plural",
+      {
+        "one": [["providers"], " provider"],
+        "other": [["providers"], " providers"]
+      }
+    ]
+  ],
+  "8c02abf264b9f963": [
+    "Updated ",
+    [
+      "providers",
+      "plural",
+      {
+        "one": [["providers"], " provider"],
+        "other": [["providers"], " providers"]
+      }
+    ]
+  ],
+  "98fa843b3d894abe": ["Update ", ["items"]],
+  "0a9ab095e055f9f1": "This Mac has Apple Silicon, but T3 Code is still running the Intel build under Rosetta. Download the available update to switch to the native Apple Silicon build.",
+  "f7fa423b8e364a86": "This Mac has Apple Silicon, but T3 Code is still running the Intel build under Rosetta. Restart to install the downloaded Apple Silicon build.",
+  "8f474b265b1c1c18": "This Mac has Apple Silicon, but T3 Code is still running the Intel build under Rosetta. The next app update will replace it with the native Apple Silicon build.",
+  "936b24e87270b744": "Nightly",
+  "e0b83984bb26f730": "Stable",
+  "58403ab5a809153d": ["Update ", ["version"], " did not apply. Click to retry."],
+  "5bfbd8914c1139f8": ["Download failed for ", ["version"], ". Click to retry."],
+  "2e6c772c4d4be938": "Update available ready to download",
+  "0e1c64e5095b181a": ["Update ", ["version"], " ready to download"],
+  "c45575c537bfaa12": ["Downloading update (", ["percent"], "%)"],
+  "2a93fc6963cb16d8": "Downloading update",
+  "0290bf8141e1211f": ["Install failed for ", ["version"], ". Click to retry."],
+  "4028a06ca7011326": "Update ready downloaded. Click to restart and install.",
+  "37c66d57c4c2cc2d": ["Update ", ["version"], " downloaded. Click to restart and install."],
+  "b80079f025b79057": [
+    "This ",
+    ["build"],
+    " build ignores ",
+    ["track"],
+    " releases. Review the update track in Settings to finish the switch."
+  ],
+  "3ac5c5f3a546423a": [
+    "Install update ",
+    ["version"],
+    " and restart T3 Code?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing."
+  ],
+  "3675d866837f3ca0": "Install update and restart T3 Code?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing.",
+  "592fa6b64e637926": "Automatic updates are not available in this build.",
+  "e5c53813e256fccc": "today",
+  "9775810a912ece0a": [["days"], "d ago"],
+  "71d97f138542bbf4": [["field"], " is required on ", ["target"], "."],
+  "e54f751c41b4342b": "Use non-negative numbers for prices.",
+  "2ffd304d8c1d42b1": "Enter a model ID.",
+  "851047236f2ca6d3": "This model already has a row. Edit its prices there.",
+  "bb2db27d3ed868e3": "Map to a different model.",
+  "f8bfe6b9e3a7d662": [
+    ["target"],
+    " maps this model. Remove it from \"Apply to\" or clear its mapping first."
+  ],
+  "ffcc98184d347eb2": ["Model mappings cannot form a cycle on ", ["target"], "."],
   "66d7c8b47243bc61": ["Go to quoted response: ", ["label"]],
   "ca2745d6d9c14356": ["File options for ", ["label"]],
   "dc739255cb39d311": "Open in file viewer",
@@ -13015,6 +13279,37 @@
   "286aeaf4c29719a2": ["Desktop-local backend ", ["id"], " is not ready yet."],
   "3d972ff4e82a7a4a": "Desktop secure storage is unavailable in this system context.",
   "a35015b99f6767d7": "SSH environments are only available in the desktop app.",
+  "d37284be709c98cf": "Could not install update",
+  "c92ee2b4eb62994b": ["This app downloaded nothing, not ", ["version"], " or newer."],
+  "f33eefd0ed491c5f": ["This app downloaded ", ["downloaded"], ", not ", ["version"], " or newer."],
+  "bf51e139bf7b5f36": "Could not download update",
+  "f2b9f0ec0a0cdd88": "Could not start update download",
+  "9e415f0ae5ad30e1": "Provider update interrupted",
+  "a7be9c004ebea0fa": ["Not back after ", ["minutes"], " minutes"],
+  "ef55990f7990c126": [["machine"], ": ", ["failure"]],
+  "8c7ca771b5379228": "Could not update everything",
+  "e419a0d544b3220c": "Could not start the update",
+  "666af1b83069d690": "Provider update failed.",
+  "eb94b23fe20192fe": "Provider update did not finish.",
+  "32fc030f2962f0cf": "Connect to this server to check releases.",
+  "14cba9a2080ebbc9": "This server does not support registry lookups. Update it before switching tracks.",
+  "5d381e48fec89417": "Could not check this environment's npm registry. Check the connection and registry settings.",
+  "86fc7cdafcf9b958": "Connect to a server to check releases.",
+  "8df2dbefb38f01e9": "Setting not saved",
+  "7953697281ca958d": "Could not read sign-in state",
+  "85e01dbf5f32faa0": "Provider sign-in failed",
+  "fb8ce8014808647e": "Could not finish sign-in",
+  "0a41b5be454130be": "Could not remove sign-in method",
+  "6d4657113daf6094": "Could not read install state",
+  "98c23df0e0b2d81c": "Install failed",
+  "04dcca382b7e3742": "Could not cancel install",
+  "0a7dc5991c783a9f": "Could not search the ACP Registry",
+  "e7646f93a1d1a204": "Could not prepare the agent",
+  "8c30281a3191639a": "Managed binary cleanup failed",
+  "5225dbce031c356d": "Could not list ACP sessions",
+  "c4f2e7b1283ce298": "Could not import ACP session",
+  "3862574b70773511": "Could not delete ACP session",
+  "13c2417b4cc6349d": "The model list couldn't load",
   "6443f220f6574402": ["Preview ", ["path"]],
   "f0dee97ffafeeb7d": ["View cited assistant text: ", ["label"]],
   "df82478034ae69c6": "Edit citation comment",
@@ -13300,23 +13595,11 @@
   "f2005ff2300b594c": "What's changed",
   "00f4c5ada2729c12": ["Changes in ", ["version"]],
   "e821adbeb7085e2f": "Later",
-  "b3ca03ce18aecae6": ["Restart in ", ["seconds"], "s"],
-  "5d4ce58a69bafd3b": "downloading",
   "4abee348e58b2712": "Restart to update",
   "090e7070ddac5217": "Checking for updates…",
   "21f3082feec7a4a3": "Updates unavailable",
   "785d723afe13e35d": "Check for updates",
   "59872434619c8cae": [["tooltip"], ": ", ["detail"]],
-  "d37284be709c98cf": "Could not install update",
-  "c92ee2b4eb62994b": ["This app downloaded nothing, not ", ["version"], " or newer."],
-  "f33eefd0ed491c5f": ["This app downloaded ", ["downloaded"], ", not ", ["version"], " or newer."],
-  "bf51e139bf7b5f36": "Could not download update",
-  "f2b9f0ec0a0cdd88": "Could not start update download",
-  "9e415f0ae5ad30e1": "Provider update interrupted",
-  "a7be9c004ebea0fa": ["Not back after ", ["minutes"], " minutes"],
-  "ef55990f7990c126": [["machine"], ": ", ["failure"]],
-  "8c7ca771b5379228": "Could not update everything",
-  "e419a0d544b3220c": "Could not start the update",
   "bd552766bcbbe3b3": "Desktop app",
   "e28909c9679de967": [
     [
@@ -13385,12 +13668,6 @@
     ]
   ],
   "14eb31f3eb6dda11": "Update",
-  "666af1b83069d690": "Provider update failed.",
-  "eb94b23fe20192fe": "Provider update did not finish.",
-  "32fc030f2962f0cf": "Connect to this server to check releases.",
-  "14cba9a2080ebbc9": "This server does not support registry lookups. Update it before switching tracks.",
-  "5d381e48fec89417": "Could not check this environment's npm registry. Check the connection and registry settings.",
-  "86fc7cdafcf9b958": "Connect to a server to check releases.",
   "9009d3dd5fa62bb6": ["Could not switch to ", ["label"]],
   "f185179de4cad4e1": [
     "Could not find the latest ",
@@ -13405,289 +13682,11 @@
     ". Try again in a few minutes."
   ],
   "0a00f9710fca6bfb": ["This app found no build of ", ["version"], " to install."],
-  "7cb1ccf72da24094": ["its server predates database checks; update it on ", ["from"], " first"],
-  "5bf1bff850b56ce0": [
-    ["version"],
-    " predates database checks; wait for a newer ",
-    ["to"],
-    " release"
-  ],
-  "666705b3d02b63b1": [
-    "its database has changes ",
-    ["version"],
-    " does not support yet; stay on ",
-    ["from"],
-    " until ",
-    ["to"],
-    " has them"
-  ],
-  "95e8a42009e3e264": "This app cannot switch: its server is not connected, so its database cannot be checked.",
-  "5481d774ff388a5c": [
-    "This app cannot switch: its server predates database checks; update it on ",
-    ["from"],
-    " first."
-  ],
-  "60e720e394f3ad68": [
-    "This app cannot switch: ",
-    ["version"],
-    " predates database checks; wait for a newer ",
-    ["to"],
-    " release."
-  ],
-  "cd28639518a583e3": [
-    "This app cannot switch: its database has changes ",
-    ["version"],
-    " does not support yet; stay on ",
-    ["from"],
-    " until ",
-    ["to"],
-    " has them."
-  ],
   "3ef224a6d1edb064": "Could not check for updates",
-  "592fa6b64e637926": "Automatic updates are not available in this build.",
   "3bd99f4244a51051": "Update check failed.",
   "f1db4339a19ab6c7": "Unable to open release notes",
   "bb8efb117b692fd9": "Update downloaded",
   "418d1f94b9306fc9": "Restart the app from the update button to install it.",
-  "c7a96a282279387e": "update T3 Code on that machine",
-  "9e1ce5b0b20181ef": "turned off",
-  "4a537961b4c9ed6d": "not connected",
-  "f484d07028f10b3b": "still loading",
-  "7ec0981306bb10d9": "no permission",
-  "2554fd24078d8752": "already updating",
-  "b65827a0bb2842d9": "needs a manual update",
-  "034c3b83bc55849a": ["on the ", ["channel"], " channel"],
-  "57b3e781016d3dff": "runs a preview build",
-  "c046472a4d7893f5": "change the update track on that machine",
-  "a939bb5278f574b8": "switch the Mac app on that Mac",
-  "87bfe43f232120be": ["run `", ["command"], "` there"],
-  "041ee8b4635da2e2": ["Every connected machine is already on ", ["label"], "."],
-  "e8008eac68e87309": ["No machine can switch to ", ["label"], " now."],
-  "a771da0f0109a587": [
-    "Every connected machine is already on ",
-    ["label"],
-    ". This only saves the track."
-  ],
-  "8e37da8f57090188": ["No machine can switch to ", ["label"], " now. This only saves the track."],
-  "b901380bbc18e512": "<1m",
-  "dc8379827614781d": "updating providers",
-  "c277f3ed47d88909": "restarting",
-  "ff69810de5340bfb": "done",
-  "6b03a76101be7b38": [["done"], " of ", ["total"], " updated"],
-  "ec53e7669c2028c5": ["Downloading ", ["percent"], "%"],
-  "ad034b5017a756fd": [["machine"], " failed"],
-  "34a97cfcb55a8a1b": ["This app: ", ["failure"]],
-  "ade9e9a774a9731d": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["machines"], " is still restarting."],
-        "other": [["machines"], " are still restarting."]
-      }
-    ]
-  ],
-  "048f1619c9b7a71d": "Update failed",
-  "510fc278326d3020": [
-    "Update this app, ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " server"],
-        "other": [["servers"], " servers"]
-      }
-    ],
-    ", and ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " provider"],
-        "other": [["providers"], " providers"]
-      }
-    ]
-  ],
-  "1bced8645b636cf9": [
-    "Updated this app, ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " server"],
-        "other": [["servers"], " servers"]
-      }
-    ],
-    ", and ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " provider"],
-        "other": [["providers"], " providers"]
-      }
-    ]
-  ],
-  "5a23363fdeebac94": [
-    "Update this app and ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " server"],
-        "other": [["servers"], " servers"]
-      }
-    ]
-  ],
-  "5310e4732b9b10c4": [
-    "Updated this app and ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " server"],
-        "other": [["servers"], " servers"]
-      }
-    ]
-  ],
-  "b522a0f7e58274df": [
-    "Update this app and ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " provider"],
-        "other": [["providers"], " providers"]
-      }
-    ]
-  ],
-  "bde5b19a84d2c099": [
-    "Updated this app and ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " provider"],
-        "other": [["providers"], " providers"]
-      }
-    ]
-  ],
-  "169f5097f7df38bc": [
-    "Update ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " server"],
-        "other": [["servers"], " servers"]
-      }
-    ],
-    " and ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " provider"],
-        "other": [["providers"], " providers"]
-      }
-    ]
-  ],
-  "50f2dbc80465fa2b": [
-    "Updated ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " server"],
-        "other": [["servers"], " servers"]
-      }
-    ],
-    " and ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " provider"],
-        "other": [["providers"], " providers"]
-      }
-    ]
-  ],
-  "a1add452670131e4": "Update this app",
-  "38cbf60286c00f12": "Updated this app",
-  "a9349aae14b4e3be": [
-    "Update ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " server"],
-        "other": [["servers"], " servers"]
-      }
-    ]
-  ],
-  "3f5e485e9c58c003": [
-    "Updated ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " server"],
-        "other": [["servers"], " servers"]
-      }
-    ]
-  ],
-  "e1d8d85e5aa14824": [
-    "Update ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " provider"],
-        "other": [["providers"], " providers"]
-      }
-    ]
-  ],
-  "8c02abf264b9f963": [
-    "Updated ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " provider"],
-        "other": [["providers"], " providers"]
-      }
-    ]
-  ],
-  "98fa843b3d894abe": ["Update ", ["items"]],
-  "0a9ab095e055f9f1": "This Mac has Apple Silicon, but T3 Code is still running the Intel build under Rosetta. Download the available update to switch to the native Apple Silicon build.",
-  "f7fa423b8e364a86": "This Mac has Apple Silicon, but T3 Code is still running the Intel build under Rosetta. Restart to install the downloaded Apple Silicon build.",
-  "8f474b265b1c1c18": "This Mac has Apple Silicon, but T3 Code is still running the Intel build under Rosetta. The next app update will replace it with the native Apple Silicon build.",
-  "936b24e87270b744": "Nightly",
-  "e0b83984bb26f730": "Stable",
-  "58403ab5a809153d": ["Update ", ["version"], " did not apply. Click to retry."],
-  "5bfbd8914c1139f8": ["Download failed for ", ["version"], ". Click to retry."],
-  "2e6c772c4d4be938": "Update available ready to download",
-  "0e1c64e5095b181a": ["Update ", ["version"], " ready to download"],
-  "c45575c537bfaa12": ["Downloading update (", ["percent"], "%)"],
-  "2a93fc6963cb16d8": "Downloading update",
-  "0290bf8141e1211f": ["Install failed for ", ["version"], ". Click to retry."],
-  "4028a06ca7011326": "Update ready downloaded. Click to restart and install.",
-  "37c66d57c4c2cc2d": ["Update ", ["version"], " downloaded. Click to restart and install."],
-  "b80079f025b79057": [
-    "This ",
-    ["build"],
-    " build ignores ",
-    ["track"],
-    " releases. Review the update track in Settings to finish the switch."
-  ],
-  "3ac5c5f3a546423a": [
-    "Install update ",
-    ["version"],
-    " and restart T3 Code?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing."
-  ],
-  "3675d866837f3ca0": "Install update and restart T3 Code?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing.",
-  "e5c53813e256fccc": "today",
-  "9775810a912ece0a": [["days"], "d ago"],
   "397d7cee615a9376": [["count"], "+ pages"],
   "36e79f10e316305e": "Preview limited to 1,000 pages.",
   "d2020568c10f6da4": "This slide could not be drawn.",
@@ -13823,6 +13822,5 @@
   "a082cfba804653ff": ["Context: ", ["used"], "% used"],
   "c881c77ced4aa81e": ["Context: ", ["usedTokens"], " tokens used"],
   "e284d76bb8a2f715": [["used"], " of ", ["max"], " tokens"],
-  "0114626b2f60c7b9": ["Compacts automatically at about ", ["tokens"], " tokens."],
-  "7539c28ebaa62190": "This page couldn't load."
+  "0114626b2f60c7b9": ["Compacts automatically at about ", ["tokens"], " tokens."]
 }

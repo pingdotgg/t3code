@@ -3050,7 +3050,6 @@
   "4e2c7d3a46bfc1a4": "Não foi possível autorizar a solicitação ao ambiente.",
   "a38602a0ece3f34d": "O ambiente rejeitou a autorização da sessão renovada.",
   "7d58eea9b7b3617b": "Não foi possível sincronizar os dados do ambiente.",
-  "45fefda8ed839d5d": "Não foi possível sincronizar a thread.",
   "da591440b6b0d949": "Não foi possível carregar a atividade anterior.",
   "716d2957c562c136": "O histórico de trabalho mudou. Tente carregá-lo novamente.",
   "83297c79d5753217": "Este ambiente não está conectado.",
@@ -3684,6 +3683,7 @@
       }
     ]
   ],
+  "45fefda8ed839d5d": "Não foi possível sincronizar a thread.",
   "435de8cfdaf4f8f6": [
     [
       "total",
@@ -6230,6 +6230,7 @@
   "423bf0fb5c489b8d": "Confirmar",
   "783b07af89f80cc1": "Nenhuma thread encontrada",
   "12f9d264060c664a": "Nas mensagens",
+  "4fb8f22ba6bb3b31": "Falha na pesquisa",
   "784b49560c5d717d": "Nenhum projeto ainda",
   "ca631f58b4dc43da": "Nenhuma thread ativa nestes projetos",
   "90ed733a01d81862": ["Nenhuma thread ativa em ", ["project"]],
@@ -6403,7 +6404,6 @@
   "cca1b18e73991009": ["Subagente ", ["model"], ": ", ["status"]],
   "3f40d4f6cd9d3016": "Roda por conta própria",
   "43d4ed1d0f0b2b36": "Abrir thread pai",
-  "4fb8f22ba6bb3b31": "Falha na pesquisa",
   "00820760aab71c06": "Redefinição aplicada. Suas janelas foram zeradas.",
   "4a026afae5f2ff86": "Nada para redefinir no momento.",
   "31f9b9adac633168": "Nenhum crédito de redefinição restante.",
@@ -6549,6 +6549,7 @@
   "459bdd06ca72b5c2": "Nenhum modelo disponível para este provedor.",
   "76b7c1e02f8274aa": ["O provedor ", ["provider"], " não está disponível."],
   "41d6c5d93adb0138": ["O provedor ", ["provider"], " tem disponibilidade limitada."],
+  "480022a9b9a61408": "Este link expirou ou não é válido",
   "080ef65b235039f8": "Token de pareamento inválido. Verifique o token e tente novamente.",
   "f43387bd4ffb6ab4": "Digite um nome em uma única linha.",
   "d498e8e9a32fe62b": "Não foi possível acessar o servidor.",
@@ -6556,15 +6557,15 @@
   "96049c45cbd5f0e5": "Não foi possível carregar os turnos anteriores. Tente novamente.",
   "5c2718d4f7ef8bb4": "Falha na autenticação.",
   "6299380f954608f7": "Não foi possível acessar este ambiente. Tente novamente.",
-  "480022a9b9a61408": "Este link expirou ou não é válido",
   "6cef19241d706e5d": ["Erro no stream de configurações: ", ["error"]],
+  "aec2324f3fc3587e": [["family"], " não está instalada neste dispositivo."],
   "3da7bd7eaf07f4f9": "Não foi possível carregar o manifesto de licenças.",
   "fde6363e9a175991": "O manifesto de licenças demorou demais para carregar.",
   "d1904a749c9a71c2": "A API da área de transferência não está disponível ao copiar o texto.",
   "f29b5cd5f7b28391": "Não foi possível ler esse arquivo. Cole o JSON abaixo.",
   "b9b72518eb8efd40": ["Não foi possível acessar a transcrição neste ambiente. ", ["error"]],
-  "aec2324f3fc3587e": [["family"], " não está instalada neste dispositivo."],
   "66900542779613c5": ["\"", ["font"], "\" não é monoespaçada"],
+  "87b82791a6e1e422": [["signal"], " enviado ao processo ", ["pid"], "."],
   "6616b62ee0ab1f0d": ["Não foi possível salvar as configurações: ", ["detail"]],
   "27c561953cf60eb0": "Não foi possível carregar as threads arquivadas",
   "ac6cda4a07280973": "Falha ao desarquivar a thread",
@@ -6601,7 +6602,6 @@
   "de3b206b657617d7": ["Não foi possível listar as pastas: ", ["detail"]],
   "3b68d6e93d4e69d5": ["Não foi possível examinar as pastas: ", ["detail"]],
   "ce6972cd8f367f64": ["Não foi possível enviar ", ["signal"]],
-  "87b82791a6e1e422": [["signal"], " enviado ao processo ", ["pid"], "."],
   "ffdd21efa04271ce": "O processo já foi encerrado",
   "23b3f2a1a09d7f81": "Não foi possível atualizar o acesso ao T3 Connect.",
   "385a9f8ad88f5675": [["message"], " ID de rastreamento: ", ["traceId"]],
@@ -6614,9 +6614,9 @@
   "a66adbf37d8ff53b": "Não foi possível conectar o ambiente do T3 Connect.",
   "a48963b25994c507": "Sua sessão lá não pode criar códigos de pareamento. Cole um código de lá.",
   "20bffb7848e2f607": "Não foi possível obter um código de pareamento de lá. Cole um código de lá.",
+  "dce481196200c160": "Pareamento necessário",
   "9fc46d7c46a85171": "A sessão exige pareamento",
   "70a1cf200c5e035f": "Não autenticado",
-  "dce481196200c160": "Pareamento necessário",
   "2977f7f54e6a20c3": "Limpar",
   "9c6f2abdf56fc77e": ["Mostrar opções de ", ["label"]],
   "17c9ab9aeaeaba26": ["Remover ", ["label"]],
@@ -6637,13 +6637,14 @@
   "31a015355ca74dc7": "Thread indisponível",
   "30caa4d6c6d72ca4": "Esta thread está em um ambiente ao qual este app não está conectado.",
   "71ebc48ada52f182": "Abrir Ambientes",
+  "7539c28ebaa62190": "Não foi possível carregar esta página.",
+  "a8e0f5a433096bf3": "Ir para o início",
   "5b2cf51e7db16b2b": "Página não encontrada",
   "d066510a65d8297a": [
     "Este link não leva a uma página do ",
     ["appName"],
     ". Volte ao início para escolher um projeto ou iniciar uma thread."
   ],
-  "a8e0f5a433096bf3": "Ir para o início",
   "3285a72e3c54dfb1": "Dispositivo desconhecido",
   "c9ae01efe6a2940b": ["Um dispositivo quer se conectar a ", ["environmentLabel"]],
   "ea9f59d3a7aa3392": [["device"], ". Aprove apenas se ele mostrar o código ", ["code"], "."],
@@ -7084,19 +7085,6 @@
   "44efb3045fac788d": "Cancelar download",
   "a749074814609067": "Baixar modelo",
   "6375a9201388c544": "Começar a ditar",
-  "2e90146a23faa738": "Pergunte qualquer coisa. @ arquivos, $ skills, / comandos",
-  "e9be2b28ba668425": ["Skill ", ["scope"]],
-  "574819fc38a37ad1": "Executar skill do provedor",
-  "9b9e4718603d7ee4": "Trocar o modelo de resposta desta thread",
-  "7622fc5f36567f48": "Fazer uma pergunta paralela em um novo chat paralelo",
-  "fc03ea4f0b8998b7": "Igual a /side",
-  "cdba0f49a3696806": "Iniciar uma nova sessão; as mensagens anteriores continuam visíveis",
-  "5b64e8bec77304dd": "Executar comando do provedor",
-  "cd358c393d027b01": "Nenhuma skill encontrada. Use / para ver os comandos do provedor.",
-  "9b58ae686ab3c847": "Nenhum arquivo ou pasta correspondente.",
-  "a43cf2a1a5360b1d": ["Nenhum pull request corresponde a ", ["query"], "."],
-  "44de1e00d6788061": "Nenhum pull request encontrado neste repositório.",
-  "c073826b4a985c97": "Nenhum comando correspondente.",
   "525b4957642458df": "Este pedido de verificação SSH expirou. Tente conectar novamente.",
   "be40f211fbbc30c2": "Falha no pedido de verificação SSH.",
   "5c471ed8cce26f12": "Verificação SSH necessária",
@@ -7455,8 +7443,6 @@
   ],
   "bb0a33c01dbe99e6": "Mostrando as primeiras 1.024 colunas. O código-fonte e o arquivo salvo mantêm todas as colunas.",
   "d1a544b5c08bbcdd": "Este arquivo está vazio.",
-  "a58519defb2dad1b": "A pré-visualização deste documento demorou demais. Abra-o em outro app.",
-  "5ae735fc2dd948da": "Não foi possível carregar o visualizador do Office. Feche o arquivo e tente novamente.",
   "848822d3afa775b2": "Diminuir tamanho de leitura",
   "5d389cb6fccc8743": "Aumentar tamanho de leitura",
   "2344a4d2b1304376": "Redefinir tamanho de leitura",
@@ -7507,8 +7493,6 @@
   "15c077af28a80771": "Só valores das células. Gráficos, imagens e formatação não são mostrados. Pré-visualização limitada a 250.000 linhas, 1.024 colunas e texto de célula limitado.",
   "05222a2449fdb67e": "Só valores das células. Gráficos, imagens e formatação não são mostrados.",
   "1b663256ff527feb": "Não foi possível renderizar este documento do Office.",
-  "5cf1904d8d2547e8": "Não foi possível carregar o visualizador do Office.",
-  "77aaf74150206a69": "Não foi possível ler a resposta do visualizador do Office.",
   "aabd9c9f4b98dfe1": "Ajustar à largura",
   "be5ae55a5f9b5e2a": "Pré-visualização limitada. Salve-o ou abra-o em outro app para ler o documento completo.",
   "f1437ead1647b865": "Não foi possível carregar o arquivo. Feche-o e tente novamente.",
@@ -7594,6 +7578,9 @@
   "73b730302b8f5dda": "Este e-book exige um leitor compatível com seu DRM.",
   "5fa8c0a0aa63ccbb": "Este arquivo contém entradas compactadas demais para pré-visualizar.",
   "38ba7f6a28ec3fab": "Este não é um arquivo Office Open XML válido.",
+  "a58519defb2dad1b": "A pré-visualização deste documento demorou demais. Abra-o em outro app.",
+  "5ae735fc2dd948da": "Não foi possível carregar o visualizador do Office. Feche o arquivo e tente novamente.",
+  "5cf1904d8d2547e8": "Não foi possível carregar o visualizador do Office.",
   "ff81197abcc7f1b3": "O mecanismo do Office parou",
   "c252a565d232cc28": "O mecanismo do Office enviou uma resposta ilegível",
   "b2e270059d7496e5": "Este navegador não tem fontes em workers",
@@ -9077,7 +9064,6 @@
   "093313bf5d058a1a": ["Conectado como ", ["account"], " com o EXPO_TOKEN do servidor."],
   "3c13e8661fe5ee4c": ["Conectado como ", ["account"], " com o eas login do servidor."],
   "b7081d2139dc9690": ["Conectado como ", ["account"], " com o token de acesso salvo aqui."],
-  "63e02425f156cba0": "Não foi possível verificar o token do agente",
   "4ec0de91eee41e29": ["Usando o token agent-device desta máquina (", ["signedInAs"], ")."],
   "589fd089a068b764": ["Aceito como ", ["signedInAs"], "."],
   "b29f24537a1881ef": "Fontes de dispositivos",
@@ -9427,22 +9413,6 @@
   "d732f806391636c1": "Importar",
   "3c6be5794e9cb5d5": ["Excluir sessão ", ["name"]],
   "c6ab5df45811c818": "Excluir",
-  "8df2dbefb38f01e9": "Configuração não salva",
-  "7953697281ca958d": "Não foi possível ler o estado de login",
-  "85e01dbf5f32faa0": "Falha no login do provedor",
-  "fb8ce8014808647e": "Não foi possível concluir o login",
-  "0a41b5be454130be": "Não foi possível remover o método de login",
-  "6d4657113daf6094": "Não foi possível ler o estado da instalação",
-  "98c23df0e0b2d81c": "Falha na instalação",
-  "04dcca382b7e3742": "Não foi possível cancelar a instalação",
-  "0a7dc5991c783a9f": "Não foi possível pesquisar no ACP Registry",
-  "e7646f93a1d1a204": "Não foi possível preparar o agente",
-  "8c30281a3191639a": "Falha na limpeza dos binários gerenciados",
-  "5225dbce031c356d": "Não foi possível listar as sessões ACP",
-  "c4f2e7b1283ce298": "Não foi possível importar a sessão ACP",
-  "3862574b70773511": "Não foi possível excluir a sessão ACP",
-  "13c2417b4cc6349d": "Não foi possível carregar a lista de modelos",
-  "5207923ffaa3ba45": ["Voz · ", ["provider"]],
   "1782dacf498be3dc": "Convenções do repositório",
   "64f07bc30640ed5c": "As mensagens de commit e os títulos e descrições de pull requests seguem o histórico de cada projeto.",
   "06365705636b0fb8": "Conventional Commits",
@@ -10266,16 +10236,6 @@
   "ea5bf68561e439e3": "Atualizando...",
   "99e00c68ff416064": "Instalando...",
   "7c16da895b8f6c2a": "Atualizar",
-  "726e44c1a56e4a44": "Fundo",
-  "7f5185486aa8e9e7": "Superfície",
-  "9af41779502534ed": "Texto",
-  "79ce979a89f21966": "Texto atenuado",
-  "8e373b62a1f163c4": "Borda",
-  "a84968b2e0b44ae9": "Destaque",
-  "28ad2a593c155fd9": "Texto de destaque",
-  "a304b478ac9d5bd6": "Fundo da barra lateral",
-  "93c2ccb847f8cbe9": "Texto da barra lateral",
-  "506a913cf8c3de06": "Superfície do código",
   "08313078e159e90b": "Selecionar ref",
   "f652df7b3176c9d3": ["A partir de ", ["branch"], " (remoto)"],
   "4cf55c59589f8f86": "Não foi possível carregar as refs.",
@@ -12429,12 +12389,12 @@
   "7cce0e18c3b34eb8": "Você:",
   "8a8014097c2994b2": "Agente:",
   "54fccb6e1ebbd42a": [["label"], ":"],
-  "79183ccad52902e4": "Entrada do terminal",
-  "44d5235a44eca3e1": "Histórico de rolagem do terminal",
   "843cddde704c0c07": "A API da área de transferência não está disponível ao copiar a seleção do terminal.",
   "6fc4482855a523db": "Falha ao copiar a seleção do terminal para a área de transferência.",
   "e76f9c4c7d0eb93c": "A API da área de transferência não está disponível ao ler a entrada do terminal.",
   "8d36fa86f5700c05": "Falha ao ler a entrada do terminal da área de transferência.",
+  "79183ccad52902e4": "Entrada do terminal",
+  "44d5235a44eca3e1": "Histórico de rolagem do terminal",
   "26f6de51334196e1": ["Pré-visualizar ", ["label"]],
   "247271111f0b1553": ["Entrar em ", ["server"]],
   "26b95e1b582381ed": "Aprove o acesso no navegador. Depois ele abre uma página que pode não carregar: copie o endereço dessa página e cole aqui.",
@@ -12746,10 +12706,10 @@
   "ef2f7c9e97179446": ["Permitir que ", ["server"], " execute ", ["tool"], "?"],
   "87a3348166130447": ["Salvar ", ["names"], " de ", ["server"], "?"],
   "ef8901e73886377b": ["O app ", ["server"], " foi fechado"],
-  "66181bbbc33b88fc": "Citar",
+  "ffabe82493bb2edc": "A seleção é longa demais para citar",
   "9e1e62e0dcb6c4a6": "Citar a seleção no editor de mensagens",
   "3f14c9a413fb5094": "Encurtar seleção",
-  "ffabe82493bb2edc": "A seleção é longa demais para citar",
+  "66181bbbc33b88fc": "Citar",
   "fcd156036dc2d6e9": "Não foi possível alterar o espaço de trabalho.",
   "a2b6a9bf7a33afb7": "Alterar pasta do projeto",
   "16b4c53c12aac779": "Escolher pasta",
@@ -12760,67 +12720,6 @@
   "e9500a8df9584e76": "Pasta atual",
   "16a8dea865f34121": "Projeto de destino",
   "6984eaf8ef935d1e": "Mover thread",
-  "257edec5a125ff6e": "Erro do provedor",
-  "8d7d4c2cb1e435e6": ["Tentando o provedor novamente (", ["progress"], ")"],
-  "bbcaa620cee86923": [
-    [
-      "attempt",
-      "plural",
-      {
-        "one": ["Provedor recuperado (", ["progress"], " tentativas)"],
-        "other": ["Provedor recuperado (", ["progress"], " tentativas)"]
-      }
-    ]
-  ],
-  "4eabca0c205a03e4": [
-    [
-      "attempt",
-      "plural",
-      {
-        "one": ["Limite de uso atingido após ", ["progress"], " tentativas"],
-        "other": ["Limite de uso atingido após ", ["progress"], " tentativas"]
-      }
-    ]
-  ],
-  "16c4ec04bb4ced1f": [
-    [
-      "attempt",
-      "plural",
-      {
-        "one": ["Erro do provedor após ", ["progress"], " tentativas"],
-        "other": ["Erro do provedor após ", ["progress"], " tentativas"]
-      }
-    ]
-  ],
-  "aa136a6a72e0aa8b": ["Novas tentativas no provedor interrompidas (", ["progress"], ")"],
-  "087a8b438583ce99": "Pensando",
-  "506b8c7398c3eba8": "Comando",
-  "2f7cc468e7ae06d8": [["fileName"], " alterado"],
-  "3e46100a6e6ab6cf": "Alteração de arquivo",
-  "6e56a289346003a5": "Pesquisa de arquivos",
-  "d4471bc42477dbff": "Pesquisou na web",
-  "c88c197f21703ff3": "Pesquisa na web",
-  "35856b73c20c09cc": "Chamada de ferramenta",
-  "2f0365a92862cf13": "Ferramenta",
-  "9d13b8d79d337e93": ["Tarefas ", ["done"], "/", ["total"], " · ", ["current"]],
-  "3eea9d71e49b0c3f": ["Tarefas ", ["done"], "/", ["total"]],
-  "2f4fd2c1c3dd6a80": "Perguntas respondidas",
-  "07f0df035a3cea89": "Resposta solicitada",
-  "4e61e6a74e395adc": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["path"], " e mais ", ["count"]],
-        "other": [["path"], " e mais ", ["count"]]
-      }
-    ]
-  ],
-  "c2cd1abeed1da46d": "Compactação do contexto",
-  "d62145682f19ece0": "Abrir a conversa de origem",
-  "576dfa37e05731fb": "Abrir fork",
-  "55dc1654eb112592": ["Contexto transferido (", ["strategy"], ")"],
-  "bd4f319919f61b8c": "Execução interrompida",
   "7f15d170cbbd82d3": [
     "Push e criar ",
     [
@@ -13036,16 +12935,6 @@
   "d1d1a52cef61e4ec": "Padrão",
   "713e62905a105d79": "Rápido",
   "b451c62a2d45932a": "Ultrarrápido",
-  "71d97f138542bbf4": [["field"], " é obrigatório em ", ["target"], "."],
-  "e54f751c41b4342b": "Use números não negativos para os preços.",
-  "2ffd304d8c1d42b1": "Informe o ID de um modelo.",
-  "851047236f2ca6d3": "Este modelo já tem uma linha. Edite os preços dele lá.",
-  "bb2db27d3ed868e3": "Mapeie para outro modelo.",
-  "f8bfe6b9e3a7d662": [
-    ["target"],
-    " mapeia este modelo. Remova-o de \"Aplicar a\" ou limpe o mapeamento dele primeiro."
-  ],
-  "ffcc98184d347eb2": ["Os mapeamentos de modelos não podem formar um ciclo em ", ["target"], "."],
   "9bede76932d0f612": "Salvo, mas ainda não está em execução.",
   "a452844ccad82afd": "Não salvo. Nada mudou no servidor.",
   "b84ceb271c31d4d2": "Excluído, mas o que está em execução ainda não foi atualizado.",
@@ -13175,6 +13064,394 @@
       }
     ]
   ],
+  "2e90146a23faa738": "Pergunte qualquer coisa. @ arquivos, $ skills, / comandos",
+  "e9be2b28ba668425": ["Skill ", ["scope"]],
+  "574819fc38a37ad1": "Executar skill do provedor",
+  "9b9e4718603d7ee4": "Trocar o modelo de resposta desta thread",
+  "7622fc5f36567f48": "Fazer uma pergunta paralela em um novo chat paralelo",
+  "fc03ea4f0b8998b7": "Igual a /side",
+  "cdba0f49a3696806": "Iniciar uma nova sessão; as mensagens anteriores continuam visíveis",
+  "5b64e8bec77304dd": "Executar comando do provedor",
+  "cd358c393d027b01": "Nenhuma skill encontrada. Use / para ver os comandos do provedor.",
+  "9b58ae686ab3c847": "Nenhum arquivo ou pasta correspondente.",
+  "a43cf2a1a5360b1d": ["Nenhum pull request corresponde a ", ["query"], "."],
+  "44de1e00d6788061": "Nenhum pull request encontrado neste repositório.",
+  "c073826b4a985c97": "Nenhum comando correspondente.",
+  "5207923ffaa3ba45": ["Voz · ", ["provider"]],
+  "726e44c1a56e4a44": "Fundo",
+  "7f5185486aa8e9e7": "Superfície",
+  "9af41779502534ed": "Texto",
+  "79ce979a89f21966": "Texto atenuado",
+  "8e373b62a1f163c4": "Borda",
+  "a84968b2e0b44ae9": "Destaque",
+  "28ad2a593c155fd9": "Texto de destaque",
+  "a304b478ac9d5bd6": "Fundo da barra lateral",
+  "93c2ccb847f8cbe9": "Texto da barra lateral",
+  "506a913cf8c3de06": "Superfície do código",
+  "257edec5a125ff6e": "Erro do provedor",
+  "8d7d4c2cb1e435e6": ["Tentando o provedor novamente (", ["progress"], ")"],
+  "bbcaa620cee86923": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["Provedor recuperado (", ["progress"], " tentativas)"],
+        "other": ["Provedor recuperado (", ["progress"], " tentativas)"]
+      }
+    ]
+  ],
+  "4eabca0c205a03e4": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["Limite de uso atingido após ", ["progress"], " tentativas"],
+        "other": ["Limite de uso atingido após ", ["progress"], " tentativas"]
+      }
+    ]
+  ],
+  "16c4ec04bb4ced1f": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["Erro do provedor após ", ["progress"], " tentativas"],
+        "other": ["Erro do provedor após ", ["progress"], " tentativas"]
+      }
+    ]
+  ],
+  "aa136a6a72e0aa8b": ["Novas tentativas no provedor interrompidas (", ["progress"], ")"],
+  "087a8b438583ce99": "Pensando",
+  "506b8c7398c3eba8": "Comando",
+  "2f7cc468e7ae06d8": [["fileName"], " alterado"],
+  "3e46100a6e6ab6cf": "Alteração de arquivo",
+  "6e56a289346003a5": "Pesquisa de arquivos",
+  "d4471bc42477dbff": "Pesquisou na web",
+  "c88c197f21703ff3": "Pesquisa na web",
+  "35856b73c20c09cc": "Chamada de ferramenta",
+  "2f0365a92862cf13": "Ferramenta",
+  "9d13b8d79d337e93": ["Tarefas ", ["done"], "/", ["total"], " · ", ["current"]],
+  "3eea9d71e49b0c3f": ["Tarefas ", ["done"], "/", ["total"]],
+  "2f4fd2c1c3dd6a80": "Perguntas respondidas",
+  "07f0df035a3cea89": "Resposta solicitada",
+  "4e61e6a74e395adc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["path"], " e mais ", ["count"]],
+        "other": [["path"], " e mais ", ["count"]]
+      }
+    ]
+  ],
+  "c2cd1abeed1da46d": "Compactação do contexto",
+  "d62145682f19ece0": "Abrir a conversa de origem",
+  "576dfa37e05731fb": "Abrir fork",
+  "55dc1654eb112592": ["Contexto transferido (", ["strategy"], ")"],
+  "bd4f319919f61b8c": "Execução interrompida",
+  "7cb1ccf72da24094": [
+    "o servidor dele é anterior às verificações de banco de dados; atualize-o em ",
+    ["from"],
+    " primeiro"
+  ],
+  "5bf1bff850b56ce0": [
+    ["version"],
+    " é anterior às verificações de banco de dados; aguarde uma versão ",
+    ["to"],
+    " mais nova"
+  ],
+  "666705b3d02b63b1": [
+    "o banco de dados dele tem alterações que ",
+    ["version"],
+    " ainda não suporta; continue em ",
+    ["from"],
+    " até que ",
+    ["to"],
+    " as tenha"
+  ],
+  "95e8a42009e3e264": "Este app não pode mudar: o servidor dele não está conectado, então o banco de dados não pode ser verificado.",
+  "5481d774ff388a5c": [
+    "Este app não pode mudar: o servidor dele é anterior às verificações de banco de dados; atualize-o em ",
+    ["from"],
+    " primeiro."
+  ],
+  "60e720e394f3ad68": [
+    "Este app não pode mudar: ",
+    ["version"],
+    " é anterior às verificações de banco de dados; aguarde uma versão mais recente de ",
+    ["to"],
+    "."
+  ],
+  "cd28639518a583e3": [
+    "Este app não pode mudar: o banco de dados dele tem alterações que ",
+    ["version"],
+    " ainda não suporta; fique em ",
+    ["from"],
+    " até que ",
+    ["to"],
+    " as tenha."
+  ],
+  "c7a96a282279387e": "atualize o T3 Code nessa máquina",
+  "9e1ce5b0b20181ef": "desativado",
+  "4a537961b4c9ed6d": "não conectado",
+  "f484d07028f10b3b": "ainda carregando",
+  "7ec0981306bb10d9": "sem permissão",
+  "2554fd24078d8752": "já está atualizando",
+  "b65827a0bb2842d9": "precisa de atualização manual",
+  "034c3b83bc55849a": ["no canal ", ["channel"]],
+  "57b3e781016d3dff": "roda uma build de pré-visualização",
+  "c046472a4d7893f5": "mude o canal de atualização nessa máquina",
+  "a939bb5278f574b8": "mude o app para Mac naquele Mac",
+  "87bfe43f232120be": ["execute `", ["command"], "` lá"],
+  "041ee8b4635da2e2": ["Todas as máquinas conectadas já estão em ", ["label"], "."],
+  "e8008eac68e87309": ["Nenhuma máquina pode mudar para ", ["label"], " agora."],
+  "a771da0f0109a587": [
+    "Todas as máquinas conectadas já estão em ",
+    ["label"],
+    ". Isso só salva o canal."
+  ],
+  "8e37da8f57090188": [
+    "Nenhuma máquina pode mudar para ",
+    ["label"],
+    " agora. Isso só salva o canal."
+  ],
+  "b901380bbc18e512": "<1 min",
+  "dc8379827614781d": "atualizando provedores",
+  "5d4ce58a69bafd3b": "baixando",
+  "c277f3ed47d88909": "reiniciando",
+  "ff69810de5340bfb": "concluído",
+  "b3ca03ce18aecae6": ["Reiniciar em ", ["seconds"], " s"],
+  "6b03a76101be7b38": [["done"], " de ", ["total"], " atualizados"],
+  "ec53e7669c2028c5": ["Baixando ", ["percent"], "%"],
+  "ad034b5017a756fd": [["machine"], " falhou"],
+  "34a97cfcb55a8a1b": ["Este app: ", ["failure"]],
+  "ade9e9a774a9731d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["machines"], " ainda está reiniciando."],
+        "other": [["machines"], " ainda estão reiniciando."]
+      }
+    ]
+  ],
+  "048f1619c9b7a71d": "Falha na atualização",
+  "510fc278326d3020": [
+    "Atualizar este app, ",
+    [
+      "servers",
+      "plural",
+      {
+        "one": [["servers"], " servidor"],
+        "other": [["servers"], " servidores"]
+      }
+    ],
+    " e ",
+    [
+      "providers",
+      "plural",
+      {
+        "one": [["providers"], " provedor"],
+        "other": [["providers"], " provedores"]
+      }
+    ]
+  ],
+  "1bced8645b636cf9": [
+    "Este app, ",
+    [
+      "servers",
+      "plural",
+      {
+        "one": [["servers"], " servidor"],
+        "other": [["servers"], " servidores"]
+      }
+    ],
+    " e ",
+    [
+      "providers",
+      "plural",
+      {
+        "one": [["providers"], " provedor"],
+        "other": [["providers"], " provedores"]
+      }
+    ],
+    " atualizados"
+  ],
+  "5a23363fdeebac94": [
+    "Atualizar este app e ",
+    [
+      "servers",
+      "plural",
+      {
+        "one": [["servers"], " servidor"],
+        "other": [["servers"], " servidores"]
+      }
+    ]
+  ],
+  "5310e4732b9b10c4": [
+    "Este app e ",
+    [
+      "servers",
+      "plural",
+      {
+        "one": [["servers"], " servidor"],
+        "other": [["servers"], " servidores"]
+      }
+    ],
+    " atualizados"
+  ],
+  "b522a0f7e58274df": [
+    "Atualizar este app e ",
+    [
+      "providers",
+      "plural",
+      {
+        "one": [["providers"], " provedor"],
+        "other": [["providers"], " provedores"]
+      }
+    ]
+  ],
+  "bde5b19a84d2c099": [
+    "Este app e ",
+    [
+      "providers",
+      "plural",
+      {
+        "one": [["providers"], " provedor"],
+        "other": [["providers"], " provedores"]
+      }
+    ],
+    " atualizados"
+  ],
+  "169f5097f7df38bc": [
+    "Atualizar ",
+    [
+      "servers",
+      "plural",
+      {
+        "one": [["servers"], " servidor"],
+        "other": [["servers"], " servidores"]
+      }
+    ],
+    " e ",
+    [
+      "providers",
+      "plural",
+      {
+        "one": [["providers"], " provedor"],
+        "other": [["providers"], " provedores"]
+      }
+    ]
+  ],
+  "50f2dbc80465fa2b": [
+    [
+      "servers",
+      "plural",
+      {
+        "one": [["servers"], " servidor"],
+        "other": [["servers"], " servidores"]
+      }
+    ],
+    " e ",
+    [
+      "providers",
+      "plural",
+      {
+        "one": [["providers"], " provedor"],
+        "other": [["providers"], " provedores"]
+      }
+    ],
+    " atualizados"
+  ],
+  "a1add452670131e4": "Atualizar este app",
+  "38cbf60286c00f12": "Este app foi atualizado",
+  "a9349aae14b4e3be": [
+    "Atualizar ",
+    [
+      "servers",
+      "plural",
+      {
+        "one": [["servers"], " servidor"],
+        "other": [["servers"], " servidores"]
+      }
+    ]
+  ],
+  "3f5e485e9c58c003": [
+    [
+      "servers",
+      "plural",
+      {
+        "one": [["servers"], " servidor atualizado"],
+        "other": [["servers"], " servidores atualizados"]
+      }
+    ]
+  ],
+  "e1d8d85e5aa14824": [
+    "Atualizar ",
+    [
+      "providers",
+      "plural",
+      {
+        "one": [["providers"], " provedor"],
+        "other": [["providers"], " provedores"]
+      }
+    ]
+  ],
+  "8c02abf264b9f963": [
+    [
+      "providers",
+      "plural",
+      {
+        "one": [["providers"], " provedor atualizado"],
+        "other": [["providers"], " provedores atualizados"]
+      }
+    ]
+  ],
+  "98fa843b3d894abe": ["Atualizar ", ["items"]],
+  "0a9ab095e055f9f1": "Este Mac tem Apple Silicon, mas o T3 Code ainda está rodando a versão Intel pelo Rosetta. Baixe a atualização disponível para mudar para a versão nativa para Apple Silicon.",
+  "f7fa423b8e364a86": "Este Mac tem Apple Silicon, mas o T3 Code ainda está rodando a versão Intel pelo Rosetta. Reinicie para instalar a versão para Apple Silicon baixada.",
+  "8f474b265b1c1c18": "Este Mac tem Apple Silicon, mas o T3 Code ainda está rodando a versão Intel pelo Rosetta. A próxima atualização do app vai substituí-la pela versão nativa para Apple Silicon.",
+  "936b24e87270b744": "Nightly",
+  "e0b83984bb26f730": "Estável",
+  "58403ab5a809153d": [
+    "A atualização ",
+    ["version"],
+    " não foi aplicada. Clique para tentar novamente."
+  ],
+  "5bfbd8914c1139f8": ["Falha ao baixar ", ["version"], ". Clique para tentar novamente."],
+  "2e6c772c4d4be938": "Atualização disponível para baixar",
+  "0e1c64e5095b181a": ["Atualização ", ["version"], " pronta para baixar"],
+  "c45575c537bfaa12": ["Baixando atualização (", ["percent"], "%)"],
+  "2a93fc6963cb16d8": "Baixando atualização",
+  "0290bf8141e1211f": ["Falha ao instalar ", ["version"], ". Clique para tentar novamente."],
+  "4028a06ca7011326": "Atualização baixada. Clique para reiniciar e instalar.",
+  "37c66d57c4c2cc2d": ["Atualização ", ["version"], " baixada. Clique para reiniciar e instalar."],
+  "b80079f025b79057": [
+    "Esta build ",
+    ["build"],
+    " ignora as versões ",
+    ["track"],
+    ". Revise o canal de atualização em Configurações para concluir a troca."
+  ],
+  "3ac5c5f3a546423a": [
+    "Instalar a atualização ",
+    ["version"],
+    " e reiniciar o T3 Code?\n\nAs tarefas em execução serão interrompidas. Verifique se está tudo pronto antes de continuar."
+  ],
+  "3675d866837f3ca0": "Instalar a atualização e reiniciar o T3 Code?\n\nAs tarefas em execução serão interrompidas. Verifique se está tudo pronto antes de continuar.",
+  "592fa6b64e637926": "Atualizações automáticas não estão disponíveis nesta versão.",
+  "e5c53813e256fccc": "hoje",
+  "9775810a912ece0a": ["há ", ["days"], " d"],
+  "71d97f138542bbf4": [["field"], " é obrigatório em ", ["target"], "."],
+  "e54f751c41b4342b": "Use números não negativos para os preços.",
+  "2ffd304d8c1d42b1": "Informe o ID de um modelo.",
+  "851047236f2ca6d3": "Este modelo já tem uma linha. Edite os preços dele lá.",
+  "bb2db27d3ed868e3": "Mapeie para outro modelo.",
+  "f8bfe6b9e3a7d662": [
+    ["target"],
+    " mapeia este modelo. Remova-o de \"Aplicar a\" ou limpe o mapeamento dele primeiro."
+  ],
+  "ffcc98184d347eb2": ["Os mapeamentos de modelos não podem formar um ciclo em ", ["target"], "."],
   "66d7c8b47243bc61": ["Ir para a resposta citada: ", ["label"]],
   "ca2745d6d9c14356": ["Opções do arquivo ", ["label"]],
   "dc739255cb39d311": "Abrir no visualizador de arquivos",
@@ -13219,6 +13496,43 @@
   "286aeaf4c29719a2": ["O backend local do desktop ", ["id"], " ainda não está pronto."],
   "3d972ff4e82a7a4a": "O armazenamento seguro do desktop não está disponível neste contexto do sistema.",
   "a35015b99f6767d7": "Ambientes SSH só estão disponíveis no app para desktop.",
+  "d37284be709c98cf": "Não foi possível instalar a atualização",
+  "c92ee2b4eb62994b": ["Este app não baixou nada, nem ", ["version"], " nem mais recente."],
+  "f33eefd0ed491c5f": [
+    "Este app baixou ",
+    ["downloaded"],
+    ", não ",
+    ["version"],
+    " ou mais recente."
+  ],
+  "bf51e139bf7b5f36": "Não foi possível baixar a atualização",
+  "f2b9f0ec0a0cdd88": "Não foi possível iniciar o download da atualização",
+  "9e415f0ae5ad30e1": "Atualização do provedor interrompida",
+  "a7be9c004ebea0fa": ["Não voltou após ", ["minutes"], " minutos"],
+  "ef55990f7990c126": [["machine"], ": ", ["failure"]],
+  "8c7ca771b5379228": "Não foi possível atualizar tudo",
+  "e419a0d544b3220c": "Não foi possível iniciar a atualização",
+  "666af1b83069d690": "Falha ao atualizar o provedor.",
+  "eb94b23fe20192fe": "A atualização do provedor não terminou.",
+  "32fc030f2962f0cf": "Conecte-se a este servidor para verificar as versões.",
+  "14cba9a2080ebbc9": "Este servidor não permite consultas ao registro. Atualize-o antes de trocar de canal.",
+  "5d381e48fec89417": "Não foi possível verificar o registro npm deste ambiente. Verifique a conexão e as configurações do registro.",
+  "86fc7cdafcf9b958": "Conecte-se a um servidor para verificar as versões.",
+  "8df2dbefb38f01e9": "Configuração não salva",
+  "7953697281ca958d": "Não foi possível ler o estado de login",
+  "85e01dbf5f32faa0": "Falha no login do provedor",
+  "fb8ce8014808647e": "Não foi possível concluir o login",
+  "0a41b5be454130be": "Não foi possível remover o método de login",
+  "6d4657113daf6094": "Não foi possível ler o estado da instalação",
+  "98c23df0e0b2d81c": "Falha na instalação",
+  "04dcca382b7e3742": "Não foi possível cancelar a instalação",
+  "0a7dc5991c783a9f": "Não foi possível pesquisar no ACP Registry",
+  "e7646f93a1d1a204": "Não foi possível preparar o agente",
+  "8c30281a3191639a": "Falha na limpeza dos binários gerenciados",
+  "5225dbce031c356d": "Não foi possível listar as sessões ACP",
+  "c4f2e7b1283ce298": "Não foi possível importar a sessão ACP",
+  "3862574b70773511": "Não foi possível excluir a sessão ACP",
+  "13c2417b4cc6349d": "Não foi possível carregar a lista de modelos",
   "6443f220f6574402": ["Pré-visualizar ", ["path"]],
   "f0dee97ffafeeb7d": ["Ver o texto citado do assistente: ", ["label"]],
   "df82478034ae69c6": "Editar comentário da citação",
@@ -13504,29 +13818,11 @@
   "f2005ff2300b594c": "O que mudou",
   "00f4c5ada2729c12": ["Alterações em ", ["version"]],
   "e821adbeb7085e2f": "Depois",
-  "b3ca03ce18aecae6": ["Reiniciar em ", ["seconds"], " s"],
-  "5d4ce58a69bafd3b": "baixando",
   "4abee348e58b2712": "Reiniciar para atualizar",
   "090e7070ddac5217": "Verificando atualizações…",
   "21f3082feec7a4a3": "Atualizações indisponíveis",
   "785d723afe13e35d": "Verificar atualizações",
   "59872434619c8cae": [["tooltip"], ": ", ["detail"]],
-  "d37284be709c98cf": "Não foi possível instalar a atualização",
-  "c92ee2b4eb62994b": ["Este app não baixou nada, nem ", ["version"], " nem mais recente."],
-  "f33eefd0ed491c5f": [
-    "Este app baixou ",
-    ["downloaded"],
-    ", não ",
-    ["version"],
-    " ou mais recente."
-  ],
-  "bf51e139bf7b5f36": "Não foi possível baixar a atualização",
-  "f2b9f0ec0a0cdd88": "Não foi possível iniciar o download da atualização",
-  "9e415f0ae5ad30e1": "Atualização do provedor interrompida",
-  "a7be9c004ebea0fa": ["Não voltou após ", ["minutes"], " minutos"],
-  "ef55990f7990c126": [["machine"], ": ", ["failure"]],
-  "8c7ca771b5379228": "Não foi possível atualizar tudo",
-  "e419a0d544b3220c": "Não foi possível iniciar a atualização",
   "bd552766bcbbe3b3": "App desktop",
   "e28909c9679de967": [
     [
@@ -13598,12 +13894,6 @@
     ]
   ],
   "14eb31f3eb6dda11": "Atualizar",
-  "666af1b83069d690": "Falha ao atualizar o provedor.",
-  "eb94b23fe20192fe": "A atualização do provedor não terminou.",
-  "32fc030f2962f0cf": "Conecte-se a este servidor para verificar as versões.",
-  "14cba9a2080ebbc9": "Este servidor não permite consultas ao registro. Atualize-o antes de trocar de canal.",
-  "5d381e48fec89417": "Não foi possível verificar o registro npm deste ambiente. Verifique a conexão e as configurações do registro.",
-  "86fc7cdafcf9b958": "Conecte-se a um servidor para verificar as versões.",
   "9009d3dd5fa62bb6": ["Não foi possível mudar para ", ["label"]],
   "f185179de4cad4e1": [
     "Não foi possível encontrar a versão mais recente de ",
@@ -13618,302 +13908,11 @@
     ". Tente novamente em alguns minutos."
   ],
   "0a00f9710fca6bfb": ["Este app não encontrou nenhuma build de ", ["version"], " para instalar."],
-  "7cb1ccf72da24094": [
-    "o servidor dele é anterior às verificações de banco de dados; atualize-o em ",
-    ["from"],
-    " primeiro"
-  ],
-  "5bf1bff850b56ce0": [
-    ["version"],
-    " é anterior às verificações de banco de dados; aguarde uma versão ",
-    ["to"],
-    " mais nova"
-  ],
-  "666705b3d02b63b1": [
-    "o banco de dados dele tem alterações que ",
-    ["version"],
-    " ainda não suporta; continue em ",
-    ["from"],
-    " até que ",
-    ["to"],
-    " as tenha"
-  ],
-  "95e8a42009e3e264": "Este app não pode mudar: o servidor dele não está conectado, então o banco de dados não pode ser verificado.",
-  "5481d774ff388a5c": [
-    "Este app não pode mudar: o servidor dele é anterior às verificações de banco de dados; atualize-o em ",
-    ["from"],
-    " primeiro."
-  ],
-  "60e720e394f3ad68": [
-    "Este app não pode mudar: ",
-    ["version"],
-    " é anterior às verificações de banco de dados; aguarde uma versão mais recente de ",
-    ["to"],
-    "."
-  ],
-  "cd28639518a583e3": [
-    "Este app não pode mudar: o banco de dados dele tem alterações que ",
-    ["version"],
-    " ainda não suporta; fique em ",
-    ["from"],
-    " até que ",
-    ["to"],
-    " as tenha."
-  ],
   "3ef224a6d1edb064": "Não foi possível verificar atualizações",
-  "592fa6b64e637926": "Atualizações automáticas não estão disponíveis nesta versão.",
   "3bd99f4244a51051": "A verificação de atualizações falhou.",
   "f1db4339a19ab6c7": "Não foi possível abrir as notas da versão",
   "bb8efb117b692fd9": "Atualização baixada",
   "418d1f94b9306fc9": "Reinicie o app pelo botão de atualização para instalá-la.",
-  "c7a96a282279387e": "atualize o T3 Code nessa máquina",
-  "9e1ce5b0b20181ef": "desativado",
-  "4a537961b4c9ed6d": "não conectado",
-  "f484d07028f10b3b": "ainda carregando",
-  "7ec0981306bb10d9": "sem permissão",
-  "2554fd24078d8752": "já está atualizando",
-  "b65827a0bb2842d9": "precisa de atualização manual",
-  "034c3b83bc55849a": ["no canal ", ["channel"]],
-  "57b3e781016d3dff": "roda uma build de pré-visualização",
-  "c046472a4d7893f5": "mude o canal de atualização nessa máquina",
-  "a939bb5278f574b8": "mude o app para Mac naquele Mac",
-  "87bfe43f232120be": ["execute `", ["command"], "` lá"],
-  "041ee8b4635da2e2": ["Todas as máquinas conectadas já estão em ", ["label"], "."],
-  "e8008eac68e87309": ["Nenhuma máquina pode mudar para ", ["label"], " agora."],
-  "a771da0f0109a587": [
-    "Todas as máquinas conectadas já estão em ",
-    ["label"],
-    ". Isso só salva o canal."
-  ],
-  "8e37da8f57090188": [
-    "Nenhuma máquina pode mudar para ",
-    ["label"],
-    " agora. Isso só salva o canal."
-  ],
-  "b901380bbc18e512": "<1 min",
-  "dc8379827614781d": "atualizando provedores",
-  "c277f3ed47d88909": "reiniciando",
-  "ff69810de5340bfb": "concluído",
-  "6b03a76101be7b38": [["done"], " de ", ["total"], " atualizados"],
-  "ec53e7669c2028c5": ["Baixando ", ["percent"], "%"],
-  "ad034b5017a756fd": [["machine"], " falhou"],
-  "34a97cfcb55a8a1b": ["Este app: ", ["failure"]],
-  "ade9e9a774a9731d": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["machines"], " ainda está reiniciando."],
-        "other": [["machines"], " ainda estão reiniciando."]
-      }
-    ]
-  ],
-  "048f1619c9b7a71d": "Falha na atualização",
-  "510fc278326d3020": [
-    "Atualizar este app, ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " servidor"],
-        "other": [["servers"], " servidores"]
-      }
-    ],
-    " e ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " provedor"],
-        "other": [["providers"], " provedores"]
-      }
-    ]
-  ],
-  "1bced8645b636cf9": [
-    "Este app, ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " servidor"],
-        "other": [["servers"], " servidores"]
-      }
-    ],
-    " e ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " provedor"],
-        "other": [["providers"], " provedores"]
-      }
-    ],
-    " atualizados"
-  ],
-  "5a23363fdeebac94": [
-    "Atualizar este app e ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " servidor"],
-        "other": [["servers"], " servidores"]
-      }
-    ]
-  ],
-  "5310e4732b9b10c4": [
-    "Este app e ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " servidor"],
-        "other": [["servers"], " servidores"]
-      }
-    ],
-    " atualizados"
-  ],
-  "b522a0f7e58274df": [
-    "Atualizar este app e ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " provedor"],
-        "other": [["providers"], " provedores"]
-      }
-    ]
-  ],
-  "bde5b19a84d2c099": [
-    "Este app e ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " provedor"],
-        "other": [["providers"], " provedores"]
-      }
-    ],
-    " atualizados"
-  ],
-  "169f5097f7df38bc": [
-    "Atualizar ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " servidor"],
-        "other": [["servers"], " servidores"]
-      }
-    ],
-    " e ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " provedor"],
-        "other": [["providers"], " provedores"]
-      }
-    ]
-  ],
-  "50f2dbc80465fa2b": [
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " servidor"],
-        "other": [["servers"], " servidores"]
-      }
-    ],
-    " e ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " provedor"],
-        "other": [["providers"], " provedores"]
-      }
-    ],
-    " atualizados"
-  ],
-  "a1add452670131e4": "Atualizar este app",
-  "38cbf60286c00f12": "Este app foi atualizado",
-  "a9349aae14b4e3be": [
-    "Atualizar ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " servidor"],
-        "other": [["servers"], " servidores"]
-      }
-    ]
-  ],
-  "3f5e485e9c58c003": [
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " servidor atualizado"],
-        "other": [["servers"], " servidores atualizados"]
-      }
-    ]
-  ],
-  "e1d8d85e5aa14824": [
-    "Atualizar ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " provedor"],
-        "other": [["providers"], " provedores"]
-      }
-    ]
-  ],
-  "8c02abf264b9f963": [
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " provedor atualizado"],
-        "other": [["providers"], " provedores atualizados"]
-      }
-    ]
-  ],
-  "98fa843b3d894abe": ["Atualizar ", ["items"]],
-  "0a9ab095e055f9f1": "Este Mac tem Apple Silicon, mas o T3 Code ainda está rodando a versão Intel pelo Rosetta. Baixe a atualização disponível para mudar para a versão nativa para Apple Silicon.",
-  "f7fa423b8e364a86": "Este Mac tem Apple Silicon, mas o T3 Code ainda está rodando a versão Intel pelo Rosetta. Reinicie para instalar a versão para Apple Silicon baixada.",
-  "8f474b265b1c1c18": "Este Mac tem Apple Silicon, mas o T3 Code ainda está rodando a versão Intel pelo Rosetta. A próxima atualização do app vai substituí-la pela versão nativa para Apple Silicon.",
-  "936b24e87270b744": "Nightly",
-  "e0b83984bb26f730": "Estável",
-  "58403ab5a809153d": [
-    "A atualização ",
-    ["version"],
-    " não foi aplicada. Clique para tentar novamente."
-  ],
-  "5bfbd8914c1139f8": ["Falha ao baixar ", ["version"], ". Clique para tentar novamente."],
-  "2e6c772c4d4be938": "Atualização disponível para baixar",
-  "0e1c64e5095b181a": ["Atualização ", ["version"], " pronta para baixar"],
-  "c45575c537bfaa12": ["Baixando atualização (", ["percent"], "%)"],
-  "2a93fc6963cb16d8": "Baixando atualização",
-  "0290bf8141e1211f": ["Falha ao instalar ", ["version"], ". Clique para tentar novamente."],
-  "4028a06ca7011326": "Atualização baixada. Clique para reiniciar e instalar.",
-  "37c66d57c4c2cc2d": ["Atualização ", ["version"], " baixada. Clique para reiniciar e instalar."],
-  "b80079f025b79057": [
-    "Esta build ",
-    ["build"],
-    " ignora as versões ",
-    ["track"],
-    ". Revise o canal de atualização em Configurações para concluir a troca."
-  ],
-  "3ac5c5f3a546423a": [
-    "Instalar a atualização ",
-    ["version"],
-    " e reiniciar o T3 Code?\n\nAs tarefas em execução serão interrompidas. Verifique se está tudo pronto antes de continuar."
-  ],
-  "3675d866837f3ca0": "Instalar a atualização e reiniciar o T3 Code?\n\nAs tarefas em execução serão interrompidas. Verifique se está tudo pronto antes de continuar.",
-  "e5c53813e256fccc": "hoje",
-  "9775810a912ece0a": ["há ", ["days"], " d"],
   "397d7cee615a9376": [["count"], "+ páginas"],
   "36e79f10e316305e": "Pré-visualização limitada a 1.000 páginas.",
   "d2020568c10f6da4": "Não foi possível desenhar este slide.",
@@ -14057,6 +14056,5 @@
   "a082cfba804653ff": ["Contexto: ", ["used"], "% usado"],
   "c881c77ced4aa81e": ["Contexto: ", ["usedTokens"], " tokens usados"],
   "e284d76bb8a2f715": [["used"], " de ", ["max"], " tokens"],
-  "0114626b2f60c7b9": ["Compacta automaticamente em cerca de ", ["tokens"], " tokens."],
-  "7539c28ebaa62190": "Não foi possível carregar esta página."
+  "0114626b2f60c7b9": ["Compacta automaticamente em cerca de ", ["tokens"], " tokens."]
 }

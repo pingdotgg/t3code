@@ -3039,7 +3039,6 @@
   "4e2c7d3a46bfc1a4": "Kunde inte auktorisera miljöbegäran.",
   "a38602a0ece3f34d": "Miljön avvisade den förnyade sessionsauktoriseringen.",
   "7d58eea9b7b3617b": "Kunde inte synkronisera miljöns data.",
-  "45fefda8ed839d5d": "Kunde inte synkronisera tråden.",
   "da591440b6b0d949": "Kunde inte läsa in tidigare aktivitet.",
   "716d2957c562c136": "Arbetshistoriken ändrades. Försök läsa in den igen.",
   "83297c79d5753217": "Den här miljön är inte ansluten.",
@@ -3653,6 +3652,7 @@
       }
     ]
   ],
+  "45fefda8ed839d5d": "Kunde inte synkronisera tråden.",
   "435de8cfdaf4f8f6": [
     [
       "total",
@@ -6181,6 +6181,7 @@
   "423bf0fb5c489b8d": "Bekräfta",
   "783b07af89f80cc1": "Inga trådar hittades",
   "12f9d264060c664a": "I meddelanden",
+  "4fb8f22ba6bb3b31": "Sökningen misslyckades",
   "784b49560c5d717d": "Inga projekt än",
   "ca631f58b4dc43da": "Inga aktiva trådar i de här projekten",
   "90ed733a01d81862": ["Inga aktiva trådar i ", ["project"]],
@@ -6354,7 +6355,6 @@
   "cca1b18e73991009": [["model"], "-subagent: ", ["status"]],
   "3f40d4f6cd9d3016": "Körs på egen hand",
   "43d4ed1d0f0b2b36": "Öppna överordnad",
-  "4fb8f22ba6bb3b31": "Sökningen misslyckades",
   "00820760aab71c06": "Återställningen tillämpades. Dina fönster har nollställts.",
   "4a026afae5f2ff86": "Inget att återställa just nu.",
   "31f9b9adac633168": "Ingen återställningskredit kvar.",
@@ -6497,6 +6497,7 @@
   "459bdd06ca72b5c2": "Inga modeller är tillgängliga för den här leverantören.",
   "76b7c1e02f8274aa": ["Leverantören ", ["provider"], " är inte tillgänglig."],
   "41d6c5d93adb0138": ["Leverantören ", ["provider"], " har begränsad tillgänglighet."],
+  "480022a9b9a61408": "Den här länken har upphört eller är ogiltig",
   "080ef65b235039f8": "Ogiltig parkopplingstoken. Kontrollera token och försök igen.",
   "f43387bd4ffb6ab4": "Ange ett namn på en rad.",
   "d498e8e9a32fe62b": "Kunde inte nå servern.",
@@ -6504,15 +6505,15 @@
   "96049c45cbd5f0e5": "Kunde inte läsa in tidigare omgångar. Försök igen.",
   "5c2718d4f7ef8bb4": "Autentiseringen misslyckades.",
   "6299380f954608f7": "Kunde inte nå den här miljön. Försök igen.",
-  "480022a9b9a61408": "Den här länken har upphört eller är ogiltig",
   "6cef19241d706e5d": ["Fel i inställningsströmmen: ", ["error"]],
+  "aec2324f3fc3587e": [["family"], " är inte installerat på den här enheten."],
   "3da7bd7eaf07f4f9": "Licensmanifestet kunde inte läsas in.",
   "fde6363e9a175991": "Det tog för lång tid att läsa in licensmanifestet.",
   "d1904a749c9a71c2": "Urklipps-API:t är inte tillgängligt vid kopiering av text.",
   "f29b5cd5f7b28391": "Kunde inte läsa filen. Klistra in JSON nedan i stället.",
   "b9b72518eb8efd40": ["Kunde inte nå transkriberingen i den här miljön. ", ["error"]],
-  "aec2324f3fc3587e": [["family"], " är inte installerat på den här enheten."],
   "66900542779613c5": ["”", ["font"], "” är inte ett teckensnitt med fast bredd"],
+  "87b82791a6e1e422": ["Skickade ", ["signal"], " till process ", ["pid"], "."],
   "6616b62ee0ab1f0d": ["Kunde inte spara inställningar: ", ["detail"]],
   "27c561953cf60eb0": "Kunde inte läsa in arkiverade trådar",
   "ac6cda4a07280973": "Det gick inte att avarkivera tråden",
@@ -6549,7 +6550,6 @@
   "de3b206b657617d7": ["Kunde inte lista mappar: ", ["detail"]],
   "3b68d6e93d4e69d5": ["Kunde inte skanna mappar: ", ["detail"]],
   "ce6972cd8f367f64": ["Kunde inte skicka ", ["signal"]],
-  "87b82791a6e1e422": ["Skickade ", ["signal"], " till process ", ["pid"], "."],
   "ffdd21efa04271ce": "Processen har redan avslutats",
   "23b3f2a1a09d7f81": "Kunde inte uppdatera åtkomsten till T3 Connect.",
   "385a9f8ad88f5675": [["message"], " Spårnings-ID: ", ["traceId"]],
@@ -6562,9 +6562,9 @@
   "a66adbf37d8ff53b": "Kunde inte ansluta T3 Connect-miljön.",
   "a48963b25994c507": "Din session där kan inte skapa parkopplingskoder. Klistra in en kod därifrån i stället.",
   "20bffb7848e2f607": "Kunde inte hämta en parkopplingskod där. Klistra in en kod därifrån i stället.",
+  "dce481196200c160": "Parkoppling krävs",
   "9fc46d7c46a85171": "Sessionen kräver parkoppling",
   "70a1cf200c5e035f": "Inte autentiserad",
-  "dce481196200c160": "Parkoppling krävs",
   "2977f7f54e6a20c3": "Rensa",
   "9c6f2abdf56fc77e": ["Visa alternativ för ", ["label"]],
   "17c9ab9aeaeaba26": ["Ta bort ", ["label"]],
@@ -6585,13 +6585,14 @@
   "31a015355ca74dc7": "Tråden är inte tillgänglig",
   "30caa4d6c6d72ca4": "Den här tråden finns i en miljö som den här appen inte är ansluten till.",
   "71ebc48ada52f182": "Öppna Miljöer",
+  "7539c28ebaa62190": "Den här sidan kunde inte läsas in.",
+  "a8e0f5a433096bf3": "Gå till startsidan",
   "5b2cf51e7db16b2b": "Sidan hittades inte",
   "d066510a65d8297a": [
     "Den här länken pekar inte på en sida i ",
     ["appName"],
     ". Gå till startsidan för att välja ett projekt eller starta en tråd."
   ],
-  "a8e0f5a433096bf3": "Gå till startsidan",
   "3285a72e3c54dfb1": "Okänd enhet",
   "c9ae01efe6a2940b": ["En enhet vill ansluta till ", ["environmentLabel"]],
   "ea9f59d3a7aa3392": [["device"], ". Godkänn bara om den visar koden ", ["code"], "."],
@@ -7028,19 +7029,6 @@
   "44efb3045fac788d": "Avbryt nedladdning",
   "a749074814609067": "Ladda ned modell",
   "6375a9201388c544": "Börja diktera",
-  "2e90146a23faa738": "Fråga vad som helst. @ filer, $ färdigheter, / kommandon",
-  "e9be2b28ba668425": [["scope"], "-färdighet"],
-  "574819fc38a37ad1": "Kör leverantörsfärdighet",
-  "9b9e4718603d7ee4": "Byt svarsmodell för den här tråden",
-  "7622fc5f36567f48": "Ställ en sidofråga i en ny sidochatt",
-  "fc03ea4f0b8998b7": "Samma som /side",
-  "cdba0f49a3696806": "Starta en ny session; tidigare meddelanden förblir synliga",
-  "5b64e8bec77304dd": "Kör leverantörskommando",
-  "cd358c393d027b01": "Inga färdigheter hittades. Prova / för att bläddra bland leverantörens kommandon.",
-  "9b58ae686ab3c847": "Inga matchande filer eller mappar.",
-  "a43cf2a1a5360b1d": ["Ingen pull request matchar ", ["query"], "."],
-  "44de1e00d6788061": "Inga pull requests hittades i det här repot.",
-  "c073826b4a985c97": "Inget matchande kommando.",
   "525b4957642458df": "Den här SSH-verifieringsfrågan har gått ut. Försök ansluta igen.",
   "be40f211fbbc30c2": "SSH-verifieringsfrågan misslyckades.",
   "5c471ed8cce26f12": "SSH-verifiering krävs",
@@ -7399,8 +7387,6 @@
   ],
   "bb0a33c01dbe99e6": "Visar de första 1 024 kolumnerna. Källa och Spara behåller alla kolumner.",
   "d1a544b5c08bbcdd": "Den här filen är tom.",
-  "a58519defb2dad1b": "Det tog för lång tid att förhandsvisa dokumentet. Öppna det i en annan app.",
-  "5ae735fc2dd948da": "Kunde inte läsa in Office-visaren. Stäng filen och försök igen.",
   "848822d3afa775b2": "Minska textstorleken för läsning",
   "5d389cb6fccc8743": "Öka textstorleken för läsning",
   "2344a4d2b1304376": "Återställ textstorleken för läsning",
@@ -7451,8 +7437,6 @@
   "15c077af28a80771": "Endast cellvärden. Diagram, bilder och formatering visas inte. Förhandsvisningen är begränsad till 250 000 rader, 1 024 kolumner och begränsad celltext.",
   "05222a2449fdb67e": "Endast cellvärden. Diagram, bilder och formatering visas inte.",
   "1b663256ff527feb": "Kunde inte rendera det här Office-dokumentet.",
-  "5cf1904d8d2547e8": "Kunde inte läsa in Office-visaren.",
-  "77aaf74150206a69": "Kunde inte läsa svaret från Office-visaren.",
   "aabd9c9f4b98dfe1": "Anpassa till bredd",
   "be5ae55a5f9b5e2a": "Förhandsvisningen är begränsad. Spara den eller öppna den i en annan app för att läsa hela dokumentet.",
   "f1437ead1647b865": "Filen kunde inte läsas in. Stäng den och försök igen.",
@@ -7538,6 +7522,9 @@
   "73b730302b8f5dda": "Den här e-boken kräver en läsare som stöder dess DRM.",
   "5fa8c0a0aa63ccbb": "Den här filen innehåller för många arkivposter för att förhandsvisas.",
   "38ba7f6a28ec3fab": "Det här är inte en giltig Office Open XML-fil.",
+  "a58519defb2dad1b": "Det tog för lång tid att förhandsvisa dokumentet. Öppna det i en annan app.",
+  "5ae735fc2dd948da": "Kunde inte läsa in Office-visaren. Stäng filen och försök igen.",
+  "5cf1904d8d2547e8": "Kunde inte läsa in Office-visaren.",
   "ff81197abcc7f1b3": "Office-motorn stoppades",
   "c252a565d232cc28": "Office-motorn skickade ett oläsligt svar",
   "b2e270059d7496e5": "Den här webbläsaren har inga typsnitt i workers",
@@ -9029,7 +9016,6 @@
   "093313bf5d058a1a": ["Inloggad som ", ["account"], " med EXPO_TOKEN på servern."],
   "3c13e8661fe5ee4c": ["Inloggad som ", ["account"], " med serverns eas login."],
   "b7081d2139dc9690": ["Inloggad som ", ["account"], " med åtkomsttoken som sparats här."],
-  "63e02425f156cba0": "Kunde inte kontrollera agent-token",
   "4ec0de91eee41e29": ["Använder den här datorns agent-device-token (", ["signedInAs"], ")."],
   "589fd089a068b764": ["Godkänd som ", ["signedInAs"], "."],
   "b29f24537a1881ef": "Enhetskällor",
@@ -9383,22 +9369,6 @@
   "d732f806391636c1": "Importera",
   "3c6be5794e9cb5d5": ["Ta bort sessionen ", ["name"]],
   "c6ab5df45811c818": "Ta bort",
-  "8df2dbefb38f01e9": "Inställningen sparades inte",
-  "7953697281ca958d": "Kunde inte läsa inloggningsstatus",
-  "85e01dbf5f32faa0": "Inloggningen hos leverantören misslyckades",
-  "fb8ce8014808647e": "Kunde inte slutföra inloggningen",
-  "0a41b5be454130be": "Kunde inte ta bort inloggningsmetoden",
-  "6d4657113daf6094": "Kunde inte läsa installationsstatus",
-  "98c23df0e0b2d81c": "Installationen misslyckades",
-  "04dcca382b7e3742": "Kunde inte avbryta installationen",
-  "0a7dc5991c783a9f": "Kunde inte söka i ACP Registry",
-  "e7646f93a1d1a204": "Kunde inte förbereda agenten",
-  "8c30281a3191639a": "Rensning av hanterade binärer misslyckades",
-  "5225dbce031c356d": "Kunde inte lista ACP-sessioner",
-  "c4f2e7b1283ce298": "Kunde inte importera ACP-sessionen",
-  "3862574b70773511": "Kunde inte ta bort ACP-sessionen",
-  "13c2417b4cc6349d": "Modellistan kunde inte läsas in",
-  "5207923ffaa3ba45": ["Röst · ", ["provider"]],
   "1782dacf498be3dc": "Repokonventioner",
   "64f07bc30640ed5c": "Commit-meddelanden och titlar och beskrivningar för pull requests följer varje projekts historik.",
   "06365705636b0fb8": "Conventional Commits",
@@ -10222,16 +10192,6 @@
   "ea5bf68561e439e3": "Uppdaterar...",
   "99e00c68ff416064": "Installerar...",
   "7c16da895b8f6c2a": "Uppdatera",
-  "726e44c1a56e4a44": "Bakgrund",
-  "7f5185486aa8e9e7": "Yta",
-  "9af41779502534ed": "Text",
-  "79ce979a89f21966": "Nedtonad text",
-  "8e373b62a1f163c4": "Kantlinje",
-  "a84968b2e0b44ae9": "Accent",
-  "28ad2a593c155fd9": "Accenttext",
-  "a304b478ac9d5bd6": "Sidofältets bakgrund",
-  "93c2ccb847f8cbe9": "Sidofältstext",
-  "506a913cf8c3de06": "Kodyta",
   "08313078e159e90b": "Välj ref",
   "f652df7b3176c9d3": ["Från ", ["branch"], " (fjärr)"],
   "4cf55c59589f8f86": "Kunde inte läsa in refs.",
@@ -12328,12 +12288,12 @@
   "7cce0e18c3b34eb8": "Du:",
   "8a8014097c2994b2": "Agent:",
   "54fccb6e1ebbd42a": [["label"], ":"],
-  "79183ccad52902e4": "Terminalinmatning",
-  "44d5235a44eca3e1": "Terminalens rullningshistorik",
   "843cddde704c0c07": "Urklipps-API:t är inte tillgängligt vid kopiering av terminalmarkeringen.",
   "6fc4482855a523db": "Kunde inte kopiera terminalmarkeringen till urklipp.",
   "e76f9c4c7d0eb93c": "Urklipps-API:t är inte tillgängligt vid läsning av terminalindata.",
   "8d36fa86f5700c05": "Kunde inte läsa terminalindata från urklipp.",
+  "79183ccad52902e4": "Terminalinmatning",
+  "44d5235a44eca3e1": "Terminalens rullningshistorik",
   "26f6de51334196e1": ["Förhandsvisa ", ["label"]],
   "247271111f0b1553": ["Logga in på ", ["server"]],
   "26b95e1b582381ed": "Godkänn åtkomsten i webbläsaren. Den öppnar sedan en sida som kanske inte laddas: kopiera sidans adress och klistra in den här.",
@@ -12645,10 +12605,10 @@
   "ef2f7c9e97179446": ["Tillåta ", ["server"], " att köra ", ["tool"], "?"],
   "87a3348166130447": ["Spara ", ["names"], " från ", ["server"], "?"],
   "ef8901e73886377b": ["Appen ", ["server"], " stängdes"],
-  "66181bbbc33b88fc": "Citera",
+  "ffabe82493bb2edc": "Markeringen är för lång för att citeras",
   "9e1e62e0dcb6c4a6": "Citera markeringen i inmatningsfältet",
   "3f14c9a413fb5094": "Korta ned markeringen",
-  "ffabe82493bb2edc": "Markeringen är för lång för att citeras",
+  "66181bbbc33b88fc": "Citera",
   "fcd156036dc2d6e9": "Det gick inte att byta arbetsyta.",
   "a2b6a9bf7a33afb7": "Byt projektmapp",
   "16b4c53c12aac779": "Välj mapp",
@@ -12659,67 +12619,6 @@
   "e9500a8df9584e76": "Nuvarande mapp",
   "16a8dea865f34121": "Målprojekt",
   "6984eaf8ef935d1e": "Flytta tråd",
-  "257edec5a125ff6e": "Leverantörsfel",
-  "8d7d4c2cb1e435e6": ["Försöker igen med leverantören (", ["progress"], ")"],
-  "bbcaa620cee86923": [
-    [
-      "attempt",
-      "plural",
-      {
-        "one": ["Leverantören återhämtade sig (", ["progress"], " försök)"],
-        "other": ["Leverantören återhämtade sig (", ["progress"], " försök)"]
-      }
-    ]
-  ],
-  "4eabca0c205a03e4": [
-    [
-      "attempt",
-      "plural",
-      {
-        "one": ["Användningsgränsen nåddes efter ", ["progress"], " försök"],
-        "other": ["Användningsgränsen nåddes efter ", ["progress"], " försök"]
-      }
-    ]
-  ],
-  "16c4ec04bb4ced1f": [
-    [
-      "attempt",
-      "plural",
-      {
-        "one": ["Leverantörsfel efter ", ["progress"], " försök"],
-        "other": ["Leverantörsfel efter ", ["progress"], " försök"]
-      }
-    ]
-  ],
-  "aa136a6a72e0aa8b": ["Nya försök med leverantören stoppades (", ["progress"], ")"],
-  "087a8b438583ce99": "Tänker",
-  "506b8c7398c3eba8": "Kommando",
-  "2f7cc468e7ae06d8": ["Ändrade ", ["fileName"]],
-  "3e46100a6e6ab6cf": "Filändring",
-  "6e56a289346003a5": "Filsökning",
-  "d4471bc42477dbff": "Sökte på webben",
-  "c88c197f21703ff3": "Webbsökning",
-  "35856b73c20c09cc": "Verktygsanrop",
-  "2f0365a92862cf13": "Verktyg",
-  "9d13b8d79d337e93": ["Uppgifter ", ["done"], "/", ["total"], " · ", ["current"]],
-  "3eea9d71e49b0c3f": ["Uppgifter ", ["done"], "/", ["total"]],
-  "2f4fd2c1c3dd6a80": "Besvarade frågor",
-  "07f0df035a3cea89": "Input begärd",
-  "4e61e6a74e395adc": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["path"], " +", ["count"], " till"],
-        "other": [["path"], " +", ["count"], " till"]
-      }
-    ]
-  ],
-  "c2cd1abeed1da46d": "Kontextkomprimering",
-  "d62145682f19ece0": "Öppna källkonversation",
-  "576dfa37e05731fb": "Öppna fork",
-  "55dc1654eb112592": ["Kontext överlämnad (", ["strategy"], ")"],
-  "bd4f319919f61b8c": "Körningen avbröts",
   "7f15d170cbbd82d3": [
     "Pusha och skapa ",
     [
@@ -12913,16 +12812,6 @@
   "d1d1a52cef61e4ec": "Standard",
   "713e62905a105d79": "Snabb",
   "b451c62a2d45932a": "Ultrasnabb",
-  "71d97f138542bbf4": [["field"], " krävs på ", ["target"], "."],
-  "e54f751c41b4342b": "Använd icke-negativa tal för priser.",
-  "2ffd304d8c1d42b1": "Ange ett modell-id.",
-  "851047236f2ca6d3": "Modellen har redan en rad. Redigera dess priser där.",
-  "bb2db27d3ed868e3": "Mappa till en annan modell.",
-  "f8bfe6b9e3a7d662": [
-    ["target"],
-    " mappar den här modellen. Ta bort den från ”Tillämpa på” eller rensa dess mappning först."
-  ],
-  "ffcc98184d347eb2": ["Modellmappningar får inte bilda en cykel på ", ["target"], "."],
   "9bede76932d0f612": "Sparad, men den körs inte än.",
   "a452844ccad82afd": "Inte sparad. Inget ändrades på servern.",
   "b84ceb271c31d4d2": "Borttagen, men det som körs har inte hunnit ikapp än.",
@@ -13052,6 +12941,401 @@
       }
     ]
   ],
+  "2e90146a23faa738": "Fråga vad som helst. @ filer, $ färdigheter, / kommandon",
+  "e9be2b28ba668425": [["scope"], "-färdighet"],
+  "574819fc38a37ad1": "Kör leverantörsfärdighet",
+  "9b9e4718603d7ee4": "Byt svarsmodell för den här tråden",
+  "7622fc5f36567f48": "Ställ en sidofråga i en ny sidochatt",
+  "fc03ea4f0b8998b7": "Samma som /side",
+  "cdba0f49a3696806": "Starta en ny session; tidigare meddelanden förblir synliga",
+  "5b64e8bec77304dd": "Kör leverantörskommando",
+  "cd358c393d027b01": "Inga färdigheter hittades. Prova / för att bläddra bland leverantörens kommandon.",
+  "9b58ae686ab3c847": "Inga matchande filer eller mappar.",
+  "a43cf2a1a5360b1d": ["Ingen pull request matchar ", ["query"], "."],
+  "44de1e00d6788061": "Inga pull requests hittades i det här repot.",
+  "c073826b4a985c97": "Inget matchande kommando.",
+  "5207923ffaa3ba45": ["Röst · ", ["provider"]],
+  "726e44c1a56e4a44": "Bakgrund",
+  "7f5185486aa8e9e7": "Yta",
+  "9af41779502534ed": "Text",
+  "79ce979a89f21966": "Nedtonad text",
+  "8e373b62a1f163c4": "Kantlinje",
+  "a84968b2e0b44ae9": "Accent",
+  "28ad2a593c155fd9": "Accenttext",
+  "a304b478ac9d5bd6": "Sidofältets bakgrund",
+  "93c2ccb847f8cbe9": "Sidofältstext",
+  "506a913cf8c3de06": "Kodyta",
+  "257edec5a125ff6e": "Leverantörsfel",
+  "8d7d4c2cb1e435e6": ["Försöker igen med leverantören (", ["progress"], ")"],
+  "bbcaa620cee86923": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["Leverantören återhämtade sig (", ["progress"], " försök)"],
+        "other": ["Leverantören återhämtade sig (", ["progress"], " försök)"]
+      }
+    ]
+  ],
+  "4eabca0c205a03e4": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["Användningsgränsen nåddes efter ", ["progress"], " försök"],
+        "other": ["Användningsgränsen nåddes efter ", ["progress"], " försök"]
+      }
+    ]
+  ],
+  "16c4ec04bb4ced1f": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["Leverantörsfel efter ", ["progress"], " försök"],
+        "other": ["Leverantörsfel efter ", ["progress"], " försök"]
+      }
+    ]
+  ],
+  "aa136a6a72e0aa8b": ["Nya försök med leverantören stoppades (", ["progress"], ")"],
+  "087a8b438583ce99": "Tänker",
+  "506b8c7398c3eba8": "Kommando",
+  "2f7cc468e7ae06d8": ["Ändrade ", ["fileName"]],
+  "3e46100a6e6ab6cf": "Filändring",
+  "6e56a289346003a5": "Filsökning",
+  "d4471bc42477dbff": "Sökte på webben",
+  "c88c197f21703ff3": "Webbsökning",
+  "35856b73c20c09cc": "Verktygsanrop",
+  "2f0365a92862cf13": "Verktyg",
+  "9d13b8d79d337e93": ["Uppgifter ", ["done"], "/", ["total"], " · ", ["current"]],
+  "3eea9d71e49b0c3f": ["Uppgifter ", ["done"], "/", ["total"]],
+  "2f4fd2c1c3dd6a80": "Besvarade frågor",
+  "07f0df035a3cea89": "Input begärd",
+  "4e61e6a74e395adc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["path"], " +", ["count"], " till"],
+        "other": [["path"], " +", ["count"], " till"]
+      }
+    ]
+  ],
+  "c2cd1abeed1da46d": "Kontextkomprimering",
+  "d62145682f19ece0": "Öppna källkonversation",
+  "576dfa37e05731fb": "Öppna fork",
+  "55dc1654eb112592": ["Kontext överlämnad (", ["strategy"], ")"],
+  "bd4f319919f61b8c": "Körningen avbröts",
+  "7cb1ccf72da24094": [
+    "dess server är äldre än databaskontrollerna; uppdatera den på ",
+    ["from"],
+    " först"
+  ],
+  "5bf1bff850b56ce0": [
+    ["version"],
+    " är äldre än databaskontrollerna; vänta på en nyare ",
+    ["to"],
+    "-version"
+  ],
+  "666705b3d02b63b1": [
+    "dess databas har ändringar som ",
+    ["version"],
+    " inte stöder än; stanna på ",
+    ["from"],
+    " tills ",
+    ["to"],
+    " har dem"
+  ],
+  "95e8a42009e3e264": "Den här appen kan inte byta: dess server är inte ansluten, så dess databas kan inte kontrolleras.",
+  "5481d774ff388a5c": [
+    "Den här appen kan inte byta: dess server är äldre än databaskontrollerna; uppdatera den på ",
+    ["from"],
+    " först."
+  ],
+  "60e720e394f3ad68": [
+    "Den här appen kan inte byta: ",
+    ["version"],
+    " är äldre än databaskontrollerna; vänta på en nyare version av ",
+    ["to"],
+    "."
+  ],
+  "cd28639518a583e3": [
+    "Den här appen kan inte byta: dess databas har ändringar som ",
+    ["version"],
+    " inte stöder än; stanna på ",
+    ["from"],
+    " tills ",
+    ["to"],
+    " har dem."
+  ],
+  "c7a96a282279387e": "uppdatera T3 Code på den datorn",
+  "9e1ce5b0b20181ef": "avstängd",
+  "4a537961b4c9ed6d": "inte ansluten",
+  "f484d07028f10b3b": "läses fortfarande in",
+  "7ec0981306bb10d9": "ingen behörighet",
+  "2554fd24078d8752": "uppdateras redan",
+  "b65827a0bb2842d9": "behöver uppdateras manuellt",
+  "034c3b83bc55849a": ["på kanalen ", ["channel"]],
+  "57b3e781016d3dff": "kör en förhandsversion",
+  "c046472a4d7893f5": "byt uppdateringsspår på den datorn",
+  "a939bb5278f574b8": "byt Mac-appen på den Macen",
+  "87bfe43f232120be": ["kör `", ["command"], "` där"],
+  "041ee8b4635da2e2": ["Alla anslutna datorer har redan ", ["label"], "."],
+  "e8008eac68e87309": ["Ingen dator kan byta till ", ["label"], " nu."],
+  "a771da0f0109a587": [
+    "Alla anslutna datorer har redan ",
+    ["label"],
+    ". Detta sparar bara spåret."
+  ],
+  "8e37da8f57090188": ["Ingen dator kan byta till ", ["label"], " nu. Detta sparar bara spåret."],
+  "b901380bbc18e512": "<1 min",
+  "dc8379827614781d": "uppdaterar leverantörer",
+  "5d4ce58a69bafd3b": "laddar ned",
+  "c277f3ed47d88909": "startar om",
+  "ff69810de5340bfb": "klar",
+  "b3ca03ce18aecae6": ["Startar om om ", ["seconds"], " s"],
+  "6b03a76101be7b38": [["done"], " av ", ["total"], " uppdaterade"],
+  "ec53e7669c2028c5": ["Laddar ned ", ["percent"], " %"],
+  "ad034b5017a756fd": [["machine"], " misslyckades"],
+  "34a97cfcb55a8a1b": ["Den här appen: ", ["failure"]],
+  "ade9e9a774a9731d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["machines"], " startar fortfarande om."],
+        "other": [["machines"], " startar fortfarande om."]
+      }
+    ]
+  ],
+  "048f1619c9b7a71d": "Uppdateringen misslyckades",
+  "510fc278326d3020": [
+    "Uppdatera den här appen, ",
+    [
+      "servers",
+      "plural",
+      {
+        "one": [["servers"], " server"],
+        "other": [["servers"], " servrar"]
+      }
+    ],
+    " och ",
+    [
+      "providers",
+      "plural",
+      {
+        "one": [["providers"], " leverantör"],
+        "other": [["providers"], " leverantörer"]
+      }
+    ]
+  ],
+  "1bced8645b636cf9": [
+    "Uppdaterade den här appen, ",
+    [
+      "servers",
+      "plural",
+      {
+        "one": [["servers"], " server"],
+        "other": [["servers"], " servrar"]
+      }
+    ],
+    " och ",
+    [
+      "providers",
+      "plural",
+      {
+        "one": [["providers"], " leverantör"],
+        "other": [["providers"], " leverantörer"]
+      }
+    ]
+  ],
+  "5a23363fdeebac94": [
+    "Uppdatera den här appen och ",
+    [
+      "servers",
+      "plural",
+      {
+        "one": [["servers"], " server"],
+        "other": [["servers"], " servrar"]
+      }
+    ]
+  ],
+  "5310e4732b9b10c4": [
+    "Uppdaterade den här appen och ",
+    [
+      "servers",
+      "plural",
+      {
+        "one": [["servers"], " server"],
+        "other": [["servers"], " servrar"]
+      }
+    ]
+  ],
+  "b522a0f7e58274df": [
+    "Uppdatera den här appen och ",
+    [
+      "providers",
+      "plural",
+      {
+        "one": [["providers"], " leverantör"],
+        "other": [["providers"], " leverantörer"]
+      }
+    ]
+  ],
+  "bde5b19a84d2c099": [
+    "Uppdaterade den här appen och ",
+    [
+      "providers",
+      "plural",
+      {
+        "one": [["providers"], " leverantör"],
+        "other": [["providers"], " leverantörer"]
+      }
+    ]
+  ],
+  "169f5097f7df38bc": [
+    "Uppdatera ",
+    [
+      "servers",
+      "plural",
+      {
+        "one": [["servers"], " server"],
+        "other": [["servers"], " servrar"]
+      }
+    ],
+    " och ",
+    [
+      "providers",
+      "plural",
+      {
+        "one": [["providers"], " leverantör"],
+        "other": [["providers"], " leverantörer"]
+      }
+    ]
+  ],
+  "50f2dbc80465fa2b": [
+    "Uppdaterade ",
+    [
+      "servers",
+      "plural",
+      {
+        "one": [["servers"], " server"],
+        "other": [["servers"], " servrar"]
+      }
+    ],
+    " och ",
+    [
+      "providers",
+      "plural",
+      {
+        "one": [["providers"], " leverantör"],
+        "other": [["providers"], " leverantörer"]
+      }
+    ]
+  ],
+  "a1add452670131e4": "Uppdatera den här appen",
+  "38cbf60286c00f12": "Uppdaterade den här appen",
+  "a9349aae14b4e3be": [
+    "Uppdatera ",
+    [
+      "servers",
+      "plural",
+      {
+        "one": [["servers"], " server"],
+        "other": [["servers"], " servrar"]
+      }
+    ]
+  ],
+  "3f5e485e9c58c003": [
+    "Uppdaterade ",
+    [
+      "servers",
+      "plural",
+      {
+        "one": [["servers"], " server"],
+        "other": [["servers"], " servrar"]
+      }
+    ]
+  ],
+  "e1d8d85e5aa14824": [
+    "Uppdatera ",
+    [
+      "providers",
+      "plural",
+      {
+        "one": [["providers"], " leverantör"],
+        "other": [["providers"], " leverantörer"]
+      }
+    ]
+  ],
+  "8c02abf264b9f963": [
+    "Uppdaterade ",
+    [
+      "providers",
+      "plural",
+      {
+        "one": [["providers"], " leverantör"],
+        "other": [["providers"], " leverantörer"]
+      }
+    ]
+  ],
+  "98fa843b3d894abe": ["Uppdatera ", ["items"]],
+  "0a9ab095e055f9f1": "Den här Macen har Apple Silicon, men T3 Code kör fortfarande Intel-versionen under Rosetta. Ladda ned den tillgängliga uppdateringen för att byta till den inbyggda Apple Silicon-versionen.",
+  "f7fa423b8e364a86": "Den här Macen har Apple Silicon, men T3 Code kör fortfarande Intel-versionen under Rosetta. Starta om för att installera den nedladdade Apple Silicon-versionen.",
+  "8f474b265b1c1c18": "Den här Macen har Apple Silicon, men T3 Code kör fortfarande Intel-versionen under Rosetta. Nästa appuppdatering ersätter den med den inbyggda Apple Silicon-versionen.",
+  "936b24e87270b744": "Nightly",
+  "e0b83984bb26f730": "Stable",
+  "58403ab5a809153d": [
+    "Uppdateringen ",
+    ["version"],
+    " tillämpades inte. Klicka för att försöka igen."
+  ],
+  "5bfbd8914c1139f8": [
+    "Nedladdningen av ",
+    ["version"],
+    " misslyckades. Klicka för att försöka igen."
+  ],
+  "2e6c772c4d4be938": "En uppdatering är redo att laddas ned",
+  "0e1c64e5095b181a": ["Uppdateringen ", ["version"], " är redo att laddas ned"],
+  "c45575c537bfaa12": ["Laddar ned uppdatering (", ["percent"], " %)"],
+  "2a93fc6963cb16d8": "Laddar ned uppdatering",
+  "0290bf8141e1211f": [
+    "Installationen av ",
+    ["version"],
+    " misslyckades. Klicka för att försöka igen."
+  ],
+  "4028a06ca7011326": "Uppdateringen har laddats ned. Klicka för att starta om och installera.",
+  "37c66d57c4c2cc2d": [
+    "Uppdateringen ",
+    ["version"],
+    " har laddats ned. Klicka för att starta om och installera."
+  ],
+  "b80079f025b79057": [
+    "Den här ",
+    ["build"],
+    "-versionen ignorerar ",
+    ["track"],
+    "-versioner. Granska uppdateringsspåret i Inställningar för att slutföra bytet."
+  ],
+  "3ac5c5f3a546423a": [
+    "Installera uppdateringen ",
+    ["version"],
+    " och starta om T3 Code?\n\nPågående uppgifter avbryts. Se till att du är redo innan du fortsätter."
+  ],
+  "3675d866837f3ca0": "Installera uppdateringen och starta om T3 Code?\n\nPågående uppgifter avbryts. Se till att du är redo innan du fortsätter.",
+  "592fa6b64e637926": "Automatiska uppdateringar är inte tillgängliga i den här versionen.",
+  "e5c53813e256fccc": "i dag",
+  "9775810a912ece0a": ["för ", ["days"], " d sedan"],
+  "71d97f138542bbf4": [["field"], " krävs på ", ["target"], "."],
+  "e54f751c41b4342b": "Använd icke-negativa tal för priser.",
+  "2ffd304d8c1d42b1": "Ange ett modell-id.",
+  "851047236f2ca6d3": "Modellen har redan en rad. Redigera dess priser där.",
+  "bb2db27d3ed868e3": "Mappa till en annan modell.",
+  "f8bfe6b9e3a7d662": [
+    ["target"],
+    " mappar den här modellen. Ta bort den från ”Tillämpa på” eller rensa dess mappning först."
+  ],
+  "ffcc98184d347eb2": ["Modellmappningar får inte bilda en cykel på ", ["target"], "."],
   "66d7c8b47243bc61": ["Gå till citerat svar: ", ["label"]],
   "ca2745d6d9c14356": ["Filalternativ för ", ["label"]],
   "dc739255cb39d311": "Öppna i filvisaren",
@@ -13099,6 +13383,43 @@
   "286aeaf4c29719a2": ["Den lokala skrivbordsbackenden ", ["id"], " är inte redo än."],
   "3d972ff4e82a7a4a": "Skrivbordsappens säkra lagring är inte tillgänglig i den här systemkontexten.",
   "a35015b99f6767d7": "SSH-miljöer finns bara i skrivbordsappen.",
+  "d37284be709c98cf": "Kunde inte installera uppdateringen",
+  "c92ee2b4eb62994b": ["Appen laddade inte ned något, varken ", ["version"], " eller nyare."],
+  "f33eefd0ed491c5f": [
+    "Appen laddade ned ",
+    ["downloaded"],
+    ", inte ",
+    ["version"],
+    " eller nyare."
+  ],
+  "bf51e139bf7b5f36": "Kunde inte ladda ned uppdateringen",
+  "f2b9f0ec0a0cdd88": "Kunde inte starta nedladdningen av uppdateringen",
+  "9e415f0ae5ad30e1": "Leverantörsuppdateringen avbröts",
+  "a7be9c004ebea0fa": ["Inte tillbaka efter ", ["minutes"], " minuter"],
+  "ef55990f7990c126": [["machine"], ": ", ["failure"]],
+  "8c7ca771b5379228": "Kunde inte uppdatera allt",
+  "e419a0d544b3220c": "Kunde inte starta uppdateringen",
+  "666af1b83069d690": "Leverantörsuppdateringen misslyckades.",
+  "eb94b23fe20192fe": "Leverantörsuppdateringen slutfördes inte.",
+  "32fc030f2962f0cf": "Anslut till den här servern för att söka efter versioner.",
+  "14cba9a2080ebbc9": "Den här servern stöder inte registeruppslag. Uppdatera den innan du byter spår.",
+  "5d381e48fec89417": "Kunde inte kontrollera den här miljöns npm-register. Kontrollera anslutningen och registerinställningarna.",
+  "86fc7cdafcf9b958": "Anslut till en server för att söka efter versioner.",
+  "8df2dbefb38f01e9": "Inställningen sparades inte",
+  "7953697281ca958d": "Kunde inte läsa inloggningsstatus",
+  "85e01dbf5f32faa0": "Inloggningen hos leverantören misslyckades",
+  "fb8ce8014808647e": "Kunde inte slutföra inloggningen",
+  "0a41b5be454130be": "Kunde inte ta bort inloggningsmetoden",
+  "6d4657113daf6094": "Kunde inte läsa installationsstatus",
+  "98c23df0e0b2d81c": "Installationen misslyckades",
+  "04dcca382b7e3742": "Kunde inte avbryta installationen",
+  "0a7dc5991c783a9f": "Kunde inte söka i ACP Registry",
+  "e7646f93a1d1a204": "Kunde inte förbereda agenten",
+  "8c30281a3191639a": "Rensning av hanterade binärer misslyckades",
+  "5225dbce031c356d": "Kunde inte lista ACP-sessioner",
+  "c4f2e7b1283ce298": "Kunde inte importera ACP-sessionen",
+  "3862574b70773511": "Kunde inte ta bort ACP-sessionen",
+  "13c2417b4cc6349d": "Modellistan kunde inte läsas in",
   "6443f220f6574402": ["Förhandsvisa ", ["path"]],
   "f0dee97ffafeeb7d": ["Visa citerad assistenttext: ", ["label"]],
   "df82478034ae69c6": "Redigera citatkommentar",
@@ -13384,29 +13705,11 @@
   "f2005ff2300b594c": "Vad har ändrats",
   "00f4c5ada2729c12": ["Ändringar i ", ["version"]],
   "e821adbeb7085e2f": "Senare",
-  "b3ca03ce18aecae6": ["Startar om om ", ["seconds"], " s"],
-  "5d4ce58a69bafd3b": "laddar ned",
   "4abee348e58b2712": "Starta om för att uppdatera",
   "090e7070ddac5217": "Söker efter uppdateringar…",
   "21f3082feec7a4a3": "Uppdateringar är inte tillgängliga",
   "785d723afe13e35d": "Sök efter uppdateringar",
   "59872434619c8cae": [["tooltip"], ": ", ["detail"]],
-  "d37284be709c98cf": "Kunde inte installera uppdateringen",
-  "c92ee2b4eb62994b": ["Appen laddade inte ned något, varken ", ["version"], " eller nyare."],
-  "f33eefd0ed491c5f": [
-    "Appen laddade ned ",
-    ["downloaded"],
-    ", inte ",
-    ["version"],
-    " eller nyare."
-  ],
-  "bf51e139bf7b5f36": "Kunde inte ladda ned uppdateringen",
-  "f2b9f0ec0a0cdd88": "Kunde inte starta nedladdningen av uppdateringen",
-  "9e415f0ae5ad30e1": "Leverantörsuppdateringen avbröts",
-  "a7be9c004ebea0fa": ["Inte tillbaka efter ", ["minutes"], " minuter"],
-  "ef55990f7990c126": [["machine"], ": ", ["failure"]],
-  "8c7ca771b5379228": "Kunde inte uppdatera allt",
-  "e419a0d544b3220c": "Kunde inte starta uppdateringen",
   "bd552766bcbbe3b3": "Skrivbordsapp",
   "e28909c9679de967": [
     [
@@ -13472,12 +13775,6 @@
     ]
   ],
   "14eb31f3eb6dda11": "Uppdatera",
-  "666af1b83069d690": "Leverantörsuppdateringen misslyckades.",
-  "eb94b23fe20192fe": "Leverantörsuppdateringen slutfördes inte.",
-  "32fc030f2962f0cf": "Anslut till den här servern för att söka efter versioner.",
-  "14cba9a2080ebbc9": "Den här servern stöder inte registeruppslag. Uppdatera den innan du byter spår.",
-  "5d381e48fec89417": "Kunde inte kontrollera den här miljöns npm-register. Kontrollera anslutningen och registerinställningarna.",
-  "86fc7cdafcf9b958": "Anslut till en server för att söka efter versioner.",
   "9009d3dd5fa62bb6": ["Kunde inte byta till ", ["label"]],
   "f185179de4cad4e1": [
     "Kunde inte hitta den senaste versionen av ",
@@ -13492,309 +13789,11 @@
     ". Försök igen om några minuter."
   ],
   "0a00f9710fca6bfb": ["Appen hittade ingen version av ", ["version"], " att installera."],
-  "7cb1ccf72da24094": [
-    "dess server är äldre än databaskontrollerna; uppdatera den på ",
-    ["from"],
-    " först"
-  ],
-  "5bf1bff850b56ce0": [
-    ["version"],
-    " är äldre än databaskontrollerna; vänta på en nyare ",
-    ["to"],
-    "-version"
-  ],
-  "666705b3d02b63b1": [
-    "dess databas har ändringar som ",
-    ["version"],
-    " inte stöder än; stanna på ",
-    ["from"],
-    " tills ",
-    ["to"],
-    " har dem"
-  ],
-  "95e8a42009e3e264": "Den här appen kan inte byta: dess server är inte ansluten, så dess databas kan inte kontrolleras.",
-  "5481d774ff388a5c": [
-    "Den här appen kan inte byta: dess server är äldre än databaskontrollerna; uppdatera den på ",
-    ["from"],
-    " först."
-  ],
-  "60e720e394f3ad68": [
-    "Den här appen kan inte byta: ",
-    ["version"],
-    " är äldre än databaskontrollerna; vänta på en nyare version av ",
-    ["to"],
-    "."
-  ],
-  "cd28639518a583e3": [
-    "Den här appen kan inte byta: dess databas har ändringar som ",
-    ["version"],
-    " inte stöder än; stanna på ",
-    ["from"],
-    " tills ",
-    ["to"],
-    " har dem."
-  ],
   "3ef224a6d1edb064": "Kunde inte söka efter uppdateringar",
-  "592fa6b64e637926": "Automatiska uppdateringar är inte tillgängliga i den här versionen.",
   "3bd99f4244a51051": "Sökningen efter uppdateringar misslyckades.",
   "f1db4339a19ab6c7": "Det gick inte att öppna versionsinformationen",
   "bb8efb117b692fd9": "Uppdateringen har laddats ned",
   "418d1f94b9306fc9": "Starta om appen från uppdateringsknappen för att installera den.",
-  "c7a96a282279387e": "uppdatera T3 Code på den datorn",
-  "9e1ce5b0b20181ef": "avstängd",
-  "4a537961b4c9ed6d": "inte ansluten",
-  "f484d07028f10b3b": "läses fortfarande in",
-  "7ec0981306bb10d9": "ingen behörighet",
-  "2554fd24078d8752": "uppdateras redan",
-  "b65827a0bb2842d9": "behöver uppdateras manuellt",
-  "034c3b83bc55849a": ["på kanalen ", ["channel"]],
-  "57b3e781016d3dff": "kör en förhandsversion",
-  "c046472a4d7893f5": "byt uppdateringsspår på den datorn",
-  "a939bb5278f574b8": "byt Mac-appen på den Macen",
-  "87bfe43f232120be": ["kör `", ["command"], "` där"],
-  "041ee8b4635da2e2": ["Alla anslutna datorer har redan ", ["label"], "."],
-  "e8008eac68e87309": ["Ingen dator kan byta till ", ["label"], " nu."],
-  "a771da0f0109a587": [
-    "Alla anslutna datorer har redan ",
-    ["label"],
-    ". Detta sparar bara spåret."
-  ],
-  "8e37da8f57090188": ["Ingen dator kan byta till ", ["label"], " nu. Detta sparar bara spåret."],
-  "b901380bbc18e512": "<1 min",
-  "dc8379827614781d": "uppdaterar leverantörer",
-  "c277f3ed47d88909": "startar om",
-  "ff69810de5340bfb": "klar",
-  "6b03a76101be7b38": [["done"], " av ", ["total"], " uppdaterade"],
-  "ec53e7669c2028c5": ["Laddar ned ", ["percent"], " %"],
-  "ad034b5017a756fd": [["machine"], " misslyckades"],
-  "34a97cfcb55a8a1b": ["Den här appen: ", ["failure"]],
-  "ade9e9a774a9731d": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["machines"], " startar fortfarande om."],
-        "other": [["machines"], " startar fortfarande om."]
-      }
-    ]
-  ],
-  "048f1619c9b7a71d": "Uppdateringen misslyckades",
-  "510fc278326d3020": [
-    "Uppdatera den här appen, ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " server"],
-        "other": [["servers"], " servrar"]
-      }
-    ],
-    " och ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " leverantör"],
-        "other": [["providers"], " leverantörer"]
-      }
-    ]
-  ],
-  "1bced8645b636cf9": [
-    "Uppdaterade den här appen, ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " server"],
-        "other": [["servers"], " servrar"]
-      }
-    ],
-    " och ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " leverantör"],
-        "other": [["providers"], " leverantörer"]
-      }
-    ]
-  ],
-  "5a23363fdeebac94": [
-    "Uppdatera den här appen och ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " server"],
-        "other": [["servers"], " servrar"]
-      }
-    ]
-  ],
-  "5310e4732b9b10c4": [
-    "Uppdaterade den här appen och ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " server"],
-        "other": [["servers"], " servrar"]
-      }
-    ]
-  ],
-  "b522a0f7e58274df": [
-    "Uppdatera den här appen och ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " leverantör"],
-        "other": [["providers"], " leverantörer"]
-      }
-    ]
-  ],
-  "bde5b19a84d2c099": [
-    "Uppdaterade den här appen och ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " leverantör"],
-        "other": [["providers"], " leverantörer"]
-      }
-    ]
-  ],
-  "169f5097f7df38bc": [
-    "Uppdatera ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " server"],
-        "other": [["servers"], " servrar"]
-      }
-    ],
-    " och ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " leverantör"],
-        "other": [["providers"], " leverantörer"]
-      }
-    ]
-  ],
-  "50f2dbc80465fa2b": [
-    "Uppdaterade ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " server"],
-        "other": [["servers"], " servrar"]
-      }
-    ],
-    " och ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " leverantör"],
-        "other": [["providers"], " leverantörer"]
-      }
-    ]
-  ],
-  "a1add452670131e4": "Uppdatera den här appen",
-  "38cbf60286c00f12": "Uppdaterade den här appen",
-  "a9349aae14b4e3be": [
-    "Uppdatera ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " server"],
-        "other": [["servers"], " servrar"]
-      }
-    ]
-  ],
-  "3f5e485e9c58c003": [
-    "Uppdaterade ",
-    [
-      "servers",
-      "plural",
-      {
-        "one": [["servers"], " server"],
-        "other": [["servers"], " servrar"]
-      }
-    ]
-  ],
-  "e1d8d85e5aa14824": [
-    "Uppdatera ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " leverantör"],
-        "other": [["providers"], " leverantörer"]
-      }
-    ]
-  ],
-  "8c02abf264b9f963": [
-    "Uppdaterade ",
-    [
-      "providers",
-      "plural",
-      {
-        "one": [["providers"], " leverantör"],
-        "other": [["providers"], " leverantörer"]
-      }
-    ]
-  ],
-  "98fa843b3d894abe": ["Uppdatera ", ["items"]],
-  "0a9ab095e055f9f1": "Den här Macen har Apple Silicon, men T3 Code kör fortfarande Intel-versionen under Rosetta. Ladda ned den tillgängliga uppdateringen för att byta till den inbyggda Apple Silicon-versionen.",
-  "f7fa423b8e364a86": "Den här Macen har Apple Silicon, men T3 Code kör fortfarande Intel-versionen under Rosetta. Starta om för att installera den nedladdade Apple Silicon-versionen.",
-  "8f474b265b1c1c18": "Den här Macen har Apple Silicon, men T3 Code kör fortfarande Intel-versionen under Rosetta. Nästa appuppdatering ersätter den med den inbyggda Apple Silicon-versionen.",
-  "936b24e87270b744": "Nightly",
-  "e0b83984bb26f730": "Stable",
-  "58403ab5a809153d": [
-    "Uppdateringen ",
-    ["version"],
-    " tillämpades inte. Klicka för att försöka igen."
-  ],
-  "5bfbd8914c1139f8": [
-    "Nedladdningen av ",
-    ["version"],
-    " misslyckades. Klicka för att försöka igen."
-  ],
-  "2e6c772c4d4be938": "En uppdatering är redo att laddas ned",
-  "0e1c64e5095b181a": ["Uppdateringen ", ["version"], " är redo att laddas ned"],
-  "c45575c537bfaa12": ["Laddar ned uppdatering (", ["percent"], " %)"],
-  "2a93fc6963cb16d8": "Laddar ned uppdatering",
-  "0290bf8141e1211f": [
-    "Installationen av ",
-    ["version"],
-    " misslyckades. Klicka för att försöka igen."
-  ],
-  "4028a06ca7011326": "Uppdateringen har laddats ned. Klicka för att starta om och installera.",
-  "37c66d57c4c2cc2d": [
-    "Uppdateringen ",
-    ["version"],
-    " har laddats ned. Klicka för att starta om och installera."
-  ],
-  "b80079f025b79057": [
-    "Den här ",
-    ["build"],
-    "-versionen ignorerar ",
-    ["track"],
-    "-versioner. Granska uppdateringsspåret i Inställningar för att slutföra bytet."
-  ],
-  "3ac5c5f3a546423a": [
-    "Installera uppdateringen ",
-    ["version"],
-    " och starta om T3 Code?\n\nPågående uppgifter avbryts. Se till att du är redo innan du fortsätter."
-  ],
-  "3675d866837f3ca0": "Installera uppdateringen och starta om T3 Code?\n\nPågående uppgifter avbryts. Se till att du är redo innan du fortsätter.",
-  "e5c53813e256fccc": "i dag",
-  "9775810a912ece0a": ["för ", ["days"], " d sedan"],
   "397d7cee615a9376": [["count"], "+ sidor"],
   "36e79f10e316305e": "Förhandsvisningen är begränsad till 1 000 sidor.",
   "d2020568c10f6da4": "Bilden kunde inte ritas.",
@@ -13938,6 +13937,5 @@
   "a082cfba804653ff": ["Kontext: ", ["used"], " % använt"],
   "c881c77ced4aa81e": ["Kontext: ", ["usedTokens"], " token använda"],
   "e284d76bb8a2f715": [["used"], " av ", ["max"], " token"],
-  "0114626b2f60c7b9": ["Komprimeras automatiskt vid cirka ", ["tokens"], " token."],
-  "7539c28ebaa62190": "Den här sidan kunde inte läsas in."
+  "0114626b2f60c7b9": ["Komprimeras automatiskt vid cirka ", ["tokens"], " token."]
 }
