@@ -57,6 +57,7 @@ function makeHeicFile(options?: {
   width?: number;
   height?: number;
   lastModified?: number;
+  paddingBytes?: number;
 }): File {
   const encoder = new TextEncoder();
   const makeBox = (name: string, ...contents: Uint8Array[]) => {
@@ -80,6 +81,7 @@ function makeHeicFile(options?: {
   return new File(
     [
       makeBox("ftyp", encoder.encode("heic"), new Uint8Array(4)),
+      ...(options?.paddingBytes ? [makeBox("free", new Uint8Array(options.paddingBytes))] : []),
       makeBox("meta", new Uint8Array(4), properties),
     ],
     options?.name ?? "photo.heic",
@@ -385,6 +387,18 @@ describe("HEIC attachment preparation", () => {
       reason: "too-large",
     });
     expect(mocks.heicTo).not.toHaveBeenCalled();
+  });
+
+  it("finds HEIC metadata after a top-level box larger than the metadata read limit", async () => {
+    const original = makeHeicFile({ paddingBytes: 2 * 1024 * 1024 });
+    const { close } = stubCanvasPipeline(() => 4);
+    vi.mocked(createImageBitmap).mockRejectedValue(new Error("HEIC is not supported natively"));
+    mocks.heicTo.mockResolvedValueOnce({ width: 4000, height: 3000, close });
+
+    const result = await prepareImageForAttachment(original, 1024);
+
+    expect(mocks.heicTo).toHaveBeenCalledTimes(1);
+    expect(result.ok && result.file.type).toBe("image/jpeg");
   });
 
   it("rejects unsafe HEIC sources before loading the decoder", async () => {

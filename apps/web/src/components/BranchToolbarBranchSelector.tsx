@@ -18,7 +18,7 @@ import {
   type VcsRef,
   type ThreadId,
 } from "@t3tools/contracts";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var, select, plural, part } from "gt-react";
 import { ChevronDownIcon, ExternalLinkIcon, GitBranchIcon } from "lucide-react";
 import type { MessageResolver } from "../i18n/messages";
 import {
@@ -81,6 +81,7 @@ import { ComboboxItem, ComboboxTrigger } from "./ui/combobox";
 import { ComposerControl } from "./chat/ComposerControl";
 import { MiddleTruncate } from "./ui/middle-truncate";
 import { Skeleton } from "./ui/skeleton";
+import { closeOpenPopups } from "./ui/open-popups";
 import { BranchPicker, BranchPickerGroupLabel, BranchPickerRefItem } from "./BranchPicker";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 
@@ -194,8 +195,8 @@ function buildBranchPickerItems({
     const ref = branchByName.get(itemValue);
     if (!ref) return null;
     return ref.isRemote
-      ? resolve(msg("Remote", { $context: "branch picker group, remote branches" }))
-      : resolve(msg("Local", { $context: "branch picker group, local branches" }));
+      ? resolve(msg({ context: "branch picker group, remote branches" })`Remote`)
+      : resolve(msg({ context: "branch picker group, local branches" })`Local`);
   });
   return {
     branchByName,
@@ -406,8 +407,9 @@ export function BranchToolbarBranchSelector({
     branchRefState.data?.nextCursor !== null && branchRefState.data?.nextCursor !== undefined;
   const isFetchingNextPage = branchRefState.isFetchingNextPage;
   const isInitialBranchesLoadPending = branchRefState.isPending && branchRefState.data === null;
-  const currentGitBranch =
-    branchStatusQuery.data?.refName ?? refs.find((refName) => refName.current)?.name ?? null;
+  const currentGitBranch = branchStatusQuery.data?.isRepo
+    ? branchStatusQuery.data.refName
+    : refs.find((refName) => refName.current)?.name;
   const sourceControlPresentation = getSourceControlPresentation(
     branchStatusQuery.data?.sourceControlProvider,
   );
@@ -465,10 +467,14 @@ export function BranchToolbarBranchSelector({
     createBranchItemValue,
     checkoutPullRequestItemValue,
     normalizedQuery: normalizedBranchQuery,
-    changeRequestGroupLabel: gt(
-      "{term, select, mr {Merge requests} cr {Change requests} other {Pull requests}}",
+    changeRequestGroupLabel: gt`${select(
       { term: changeRequestTermKind(sourceControlPresentation.terminology) },
-    ),
+      {
+        mr: "Merge requests",
+        cr: "Change requests",
+        other: "Pull requests",
+      },
+    )}`,
     resolve: messages,
   });
   const [resolvedActiveBranch, setOptimisticBranch] = useOptimistic(
@@ -501,14 +507,17 @@ export function BranchToolbarBranchSelector({
   const [isBranchActionPending, startBranchActionTransition] = useTransition();
   const totalBranchCount = branchRefState.data?.totalCount ?? 0;
   const branchStatusText = branchRefState.isLoadingFirstPage
-    ? gt("Loading refs...")
+    ? gt`Loading refs...`
     : isFetchingNextPage
-      ? gt("Loading more refs...")
+      ? gt`Loading more refs...`
       : hasNextPage
-        ? gt(
-            "{total, plural, one {Showing {shown} of {total} refs} other {Showing {shown} of {total} refs}}",
-            { shown: refs.length, total: totalBranchCount },
-          )
+        ? gt`${plural(
+            { total: totalBranchCount },
+            {
+              one: part`Showing ${{ shown: refs.length }} of ${{ total: totalBranchCount }} refs`,
+              other: part`Showing ${{ shown: refs.length }} of ${{ total: totalBranchCount }} refs`,
+            },
+          )}`
         : null;
 
   const copyBranchName = (branchName: string) => {
@@ -520,7 +529,7 @@ export function BranchToolbarBranchSelector({
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt("Failed to copy branch name"),
+          title: gt`Failed to copy branch name`,
           description: toBranchActionErrorMessage(error),
         }),
       );
@@ -534,7 +543,7 @@ export function BranchToolbarBranchSelector({
     event.preventDefault();
     event.stopPropagation();
     const items: ContextMenuItem<"copy-branch-name">[] = [
-      { id: "copy-branch-name", label: gt("Copy branch name"), icon: "copy" },
+      { id: "copy-branch-name", label: gt`Copy branch name`, icon: "copy" },
     ];
     void api.contextMenu
       .show(items, { x: event.clientX, y: event.clientY }, contextMenuSourceOf(event))
@@ -551,8 +560,8 @@ export function BranchToolbarBranchSelector({
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt("Action unavailable"),
-          description: gt("This connection cannot change the thread's branch."),
+          title: gt`Action unavailable`,
+          description: gt`This connection cannot change the thread's branch.`,
         }),
       );
       return;
@@ -713,7 +722,7 @@ export function BranchToolbarBranchSelector({
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: gt("Failed to switch ref."),
+            title: gt`Failed to switch ref.`,
             description: toBranchActionErrorMessage(squashAtomCommandFailure(checkoutResult)),
           }),
         );
@@ -765,7 +774,7 @@ export function BranchToolbarBranchSelector({
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: gt("Failed to create and switch ref."),
+            title: gt`Failed to create and switch ref.`,
             description: toBranchActionErrorMessage(squashAtomCommandFailure(createBranchResult)),
           }),
         );
@@ -850,12 +859,13 @@ export function BranchToolbarBranchSelector({
     () => ({
       focus: () => triggerRef.current?.focus({ preventScroll: true }),
       open: () => {
-        if (isInitialBranchesLoadPending || isBranchActionPending) return;
+        if (isInitialBranchesLoadPending || isBranchActionPending || isBranchMenuOpen) return;
+        closeOpenPopups();
         setFocusBranchSearch(true);
         handleOpenChange(true);
       },
     }),
-    [handleOpenChange, isBranchActionPending, isInitialBranchesLoadPending],
+    [handleOpenChange, isBranchActionPending, isBranchMenuOpen, isInitialBranchesLoadPending],
   );
 
   // Until git reports the ref, a placeholder holds the label's place so the
@@ -939,10 +949,14 @@ export function BranchToolbarBranchSelector({
             <SourceControlIcon className="size-3.5 shrink-0 text-muted-foreground" />
             <span className="flex min-w-0 flex-col items-start">
               <span className="truncate font-medium">
-                {gt(
-                  "Checkout {term, select, mr {merge request} cr {change request} other {pull request}}",
+                {gt`Checkout ${select(
                   { term: changeRequestTermKind(sourceControlPresentation.terminology) },
-                )}
+                  {
+                    mr: "merge request",
+                    cr: "change request",
+                    other: "pull request",
+                  },
+                )}`}
               </span>
               <span className="truncate text-muted-foreground text-xs">{prReference}</span>
             </span>
@@ -991,7 +1005,7 @@ export function BranchToolbarBranchSelector({
               <span
                 role="button"
                 tabIndex={-1}
-                aria-label={gt("Open #{number}", { number: pullRequest.number })}
+                aria-label={gt`Open #${{ number: pullRequest.number }}`}
                 className="grid size-5 shrink-0 place-items-center rounded-row text-dim-foreground hover:text-foreground"
                 onPointerDown={(event) => event.stopPropagation()}
                 onClick={(event) => {
@@ -1077,7 +1091,7 @@ export function BranchToolbarBranchSelector({
         displayMode === "toolbar" && renderWorkspaceMenu
           ? (children) =>
               renderWorkspaceMenu({
-                label: isActiveBranchResolving ? gt("Loading ref…") : triggerLabel,
+                label: isActiveBranchResolving ? gt`Loading ref…` : triggerLabel,
                 disabled: isBranchActionPending,
                 open: isBranchMenuOpen,
                 focusSearch: focusBranchSearch,
@@ -1138,7 +1152,7 @@ export function BranchToolbarBranchSelector({
               className="min-w-0 max-w-full active:scale-100"
               disabled={isInitialBranchesLoadPending || isBranchActionPending}
               // NVDA browse mode re-reads a combobox when its attributes change, not when its text does.
-              aria-label={gt("Branch: {branch}", { branch: triggerLabel })}
+              aria-label={gt`Branch: ${{ branch: triggerLabel }}`}
             >
               <GitBranchIcon
                 className={cn(

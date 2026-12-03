@@ -1008,7 +1008,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
                     title:
                       title.trim() ||
                       surface.target?.name ||
-                      m(msg("Device", { $context: "a simulator or emulator" })),
+                      m(msg({ context: "a simulator or emulator" })`Device`),
                   }
                 : surface,
             ),
@@ -1729,6 +1729,10 @@ export function selectThreadRightPanelState(
 ): ThreadRightPanelState {
   if (!ref) return EMPTY_THREAD_STATE;
   return byThreadKey[scopedThreadKey(ref)] ?? EMPTY_THREAD_STATE;
+}
+
+export function isRightPanelOpen(ref: ScopedThreadRef | null): boolean {
+  return selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref).isOpen;
 }
 
 export function selectThreadPanelVisibility(

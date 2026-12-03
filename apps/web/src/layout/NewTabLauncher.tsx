@@ -275,7 +275,7 @@ function NewTabLauncherBody({
   return (
     <div
       ref={attachLauncher}
-      {...workspaceAreaProps("launcher", 1, gt("New tab"))}
+      {...workspaceAreaProps("launcher", 1, gt`New tab`)}
       data-new-tab-launcher=""
       data-surface-reaches-under-header=""
       className={cn(
@@ -285,10 +285,10 @@ function NewTabLauncherBody({
     >
       <div
         role="list"
-        aria-label={gt("New tab")}
+        aria-label={gt`New tab`}
         className="flex w-full max-w-110 flex-col gap-0.5 py-6"
       >
-        <DraftProjectGroupLabel>{gt("Start a thread in")}</DraftProjectGroupLabel>
+        <DraftProjectGroupLabel>{gt`Start a thread in`}</DraftProjectGroupLabel>
         <ProjectPickerRows
           model={model}
           groupLabels={false}
@@ -313,14 +313,14 @@ function NewTabLauncherBody({
         <div aria-hidden className="mx-2.5 my-1 h-px bg-border" />
         <DraftProjectRow
           icon={<PullRequestGlyph.pullRequest className="size-4 shrink-0 text-muted-foreground" />}
-          label={gt("All pull requests")}
+          label={gt`All pull requests`}
           detail=""
           onSelect={() => openPage("pull-requests")}
         />
         {issuesSupported ? (
           <DraftProjectRow
             icon={<IssueGlyph.issue className="size-4 shrink-0 text-muted-foreground" />}
-            label={gt("All issues")}
+            label={gt`All issues`}
             detail=""
             onSelect={() => openPage("issues")}
           />
@@ -328,7 +328,7 @@ function NewTabLauncherBody({
         {workflowsReachable ? (
           <DraftProjectRow
             icon={<WorkflowIcon className="size-4 shrink-0 text-muted-foreground" />}
-            label={gt("Workflows")}
+            label={gt`Workflows`}
             detail=""
             onSelect={() => openPage("workflows")}
           />
@@ -391,11 +391,11 @@ function LauncherThreadLabel({
       className="flex min-w-0 items-baseline gap-1 px-2.5 pt-2 pb-1 text-caption text-dim-foreground"
     >
       <span className="shrink-0">
-        {gt("Open for", { $context: "followed by the thread that new tools open for" })}
+        {gt({ context: "followed by the thread that new tools open for" })`Open for`}
       </span>
       <span className="flex min-w-0">
         <ThreadContextChip
-          record={{ ...threadRef, title: thread?.title ?? gt("New thread") }}
+          record={{ ...threadRef, title: thread?.title ?? gt`New thread` }}
           projectId={projectId}
           onClick={(event) => {
             if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -463,11 +463,11 @@ function WorkspaceWayBackHint() {
     <p className="pointer-events-none absolute inset-x-0 bottom-4 text-center text-meta text-dim-foreground">
       {back
         ? way === "up"
-          ? gt("{shortcut} goes back up.", { shortcut: back })
-          : gt("{shortcut} goes back down.", { shortcut: back })
+          ? gt`${{ shortcut: back }} goes back up.`
+          : gt`${{ shortcut: back }} goes back down.`
         : null}
       {back && overview ? " " : null}
-      {overview ? gt("{shortcut} shows every workspace.", { shortcut: overview }) : null}
+      {overview ? gt`${{ shortcut: overview }} shows every workspace.` : null}
     </p>
   );
 }
@@ -516,7 +516,7 @@ function LauncherTabNotch({ tabId }: { tabId: string | null }) {
             </span>
           </div>
           {closable && tabId !== null ? (
-            <LayoutTabCloseButton tabId={tabId} title={gt("New tab")} />
+            <LayoutTabCloseButton tabId={tabId} title={gt`New tab`} />
           ) : null}
         </span>
         {siblingTabs.after.map((tab) => (

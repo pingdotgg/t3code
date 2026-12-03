@@ -72,7 +72,7 @@ function RelayClientInstallChecklist({ view }: { readonly view: RelayClientInsta
   return (
     <div className="flex flex-col gap-4">
       <ol
-        aria-label={gt("Relay client installation steps")}
+        aria-label={gt`Relay client installation steps`}
         className="flex flex-col gap-2 rounded-lg surface-well px-3 py-2.5 text-body"
       >
         {installSteps.map((step, index) => {
@@ -109,7 +109,7 @@ function RelayClientInstallChecklist({ view }: { readonly view: RelayClientInsta
         })}
       </ol>
       <div
-        aria-label={gt("Relay client installation progress")}
+        aria-label={gt`Relay client installation progress`}
         aria-valuemax={installSteps.length}
         aria-valuemin={0}
         aria-valuenow={activeIndex + 1}
@@ -214,7 +214,7 @@ export function RelayClientInstallDialog() {
                 onClick={cancelRelayClientInstall}
                 variant="secondary"
               >
-                {installingView.cancelling ? gt("Cancelling…") : gt("Cancel")}
+                {installingView.cancelling ? gt`Cancelling…` : gt`Cancel`}
               </Button>
               <Button size="standard" disabled>
                 <T>Installing…</T>

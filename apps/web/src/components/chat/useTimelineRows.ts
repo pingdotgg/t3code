@@ -80,7 +80,14 @@ export function useStableRows(
     readonly source: MessagesTimelineRow[] | null;
     readonly input: StableTimelineRowsInput | null;
     readonly stable: StableMessagesTimelineRowsState;
-  }>({ identity, source: null, input: null, stable: { byId: new Map(), result: [] } });
+    readonly holdAnswers: boolean;
+  }>({
+    identity,
+    source: null,
+    input: null,
+    stable: { byId: new Map(), result: [] },
+    holdAnswers: false,
+  });
   if (state.identity === identity && state.source === rows && state.input !== null) {
     const {
       expandedWorkGroupIds: previousGroups,
@@ -107,7 +114,7 @@ export function useStableRows(
   // Labs fold off: the running turn streams in place and wake-ups keep their rows, like main.
   if (!input.turnWorkFold) {
     const stable = computeStableMessagesTimelineRows(rows, previous);
-    setState({ identity, source: rows, input, stable });
+    setState({ identity, source: rows, input, stable, holdAnswers: false });
     return stable.result;
   }
   const windowed = input.windowlessCitation
@@ -122,9 +129,18 @@ export function useStableRows(
     )
       ? rows
       : windowed;
-  const groupedRows = applyBackgroundActivityGroups(visibleRows, input, previous.result);
+  // Read when the timeline changes, so returning to the end does not pull an answer from view.
+  const holdAnswers =
+    state.identity === identity && state.input?.timelineEntries === input.timelineEntries
+      ? state.holdAnswers
+      : !input.following;
+  const groupedRows = applyBackgroundActivityGroups(
+    visibleRows,
+    { ...input, holdAnswers },
+    previous.result,
+  );
   const stable = computeStableMessagesTimelineRows(groupedRows, previous);
-  setState({ identity, source: rows, input, stable });
+  setState({ identity, source: rows, input, stable, holdAnswers });
   return stable.result;
 }
 
@@ -141,6 +157,7 @@ type StableTimelineRowsInput = Parameters<typeof applyBackgroundActivityGroups>[
   readonly windowlessCitation: boolean;
   readonly activeFindEntryId: string | null;
   readonly turnWorkFold: boolean;
+  readonly following: boolean;
 };
 
 export function useTimelineSlashCommandCatalog(

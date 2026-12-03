@@ -1,6 +1,9 @@
 import * as DateTime from "effect/DateTime";
-import { msg } from "gt-react";
-import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
+import { msg, plural, part } from "gt-react";
+import {
+  worktreeSetupAgentStarted,
+  worktreeSetupSettledTurn,
+} from "@t3tools/client-runtime/worktree-setup";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import { changedFileTotals } from "@t3tools/client-runtime/state/thread-repositories";
 import { isLiveSubagentTurnItem } from "@t3tools/client-runtime/state/subagentRuntime";
@@ -57,6 +60,7 @@ import {
   type RunAttemptId,
   type RuntimeRequestId,
   RunId,
+  type ScheduledTaskId,
   type ThreadId,
   type TurnItemId,
 } from "@t3tools/contracts";
@@ -202,10 +206,13 @@ export function workEntryDisplayLabel(
     return entry.changedFiles!.length === 1
       ? path
       : resolve(
-          msg("{count, plural, one {{path} +{count} more} other {{path} +{count} more}}", {
-            path,
-            count: entry.changedFiles!.length - 1,
-          }),
+          msg`${plural(
+            { count: entry.changedFiles!.length - 1 },
+            {
+              one: part`${{ path }} +${{ count: entry.changedFiles!.length - 1 }} more`,
+              other: part`${{ path }} +${{ count: entry.changedFiles!.length - 1 }} more`,
+            },
+          )}`,
         );
   }
   if (action === "read" && !entry.viewedImagePath) {
@@ -271,14 +278,14 @@ export function liveWorkEntryLabel(
     }
     return resolve(
       status === "inProgress"
-        ? msg("Running {program}", { program })
+        ? msg`Running ${{ program }}`
         : status === "failed"
-          ? msg("Failed {program}", { program })
+          ? msg`Failed ${{ program }}`
           : status === "declined"
-            ? msg("Declined {program}", { program })
+            ? msg`Declined ${{ program }}`
             : status === "stopped"
-              ? msg("Stopped {program}", { program })
-              : msg("Ran {program}", { program }),
+              ? msg`Stopped ${{ program }}`
+              : msg`Ran ${{ program }}`,
     );
   }
   return (
@@ -558,6 +565,8 @@ export type MessagesTimelineRow = MessagesTimelineRowContent & {
   /** A work row or closed fold directly above a prompt keeps a full turn gap below it. */
   readonly precedesPrompt?: boolean;
   readonly historyEndOrdinal?: number | undefined;
+  /** A closed fold, or a turn's closing row above one, that the next turn sits a turn gap below. */
+  readonly endsTurn?: boolean;
 };
 
 export function timelineRowHistoryEndOrdinal(row: MessagesTimelineRow): number | undefined {
@@ -591,16 +600,21 @@ type MessagesTimelineRowContent =
       runIds: readonly RunId[];
       updateCount: number;
       updates: readonly OrchestrationV2Notification[];
+      /** The task of each folded scheduled run, in order. */
+      automations: readonly ScheduledTaskId[];
       active: boolean;
       expanded: boolean;
       /** The rows this fold shows only while open, in order. Empty while it is closed. */
       revealedRowIds: readonly string[];
+      /** The first line of the answer the closed fold hides once something follows it. */
+      foldedAnswer?: string;
     }
   | {
       kind: "worktree-setup";
       id: string;
       createdAt: string | null;
       snapshot: WorktreeSetupSnapshot;
+      embedded?: boolean;
     }
   | {
       kind: "work";
@@ -1542,10 +1556,10 @@ function deriveMainTurnFolds(input: {
     const duration = elapsedMs !== null ? formatDuration(elapsedMs, resolve) : null;
     const label = isStoppedTurn
       ? duration
-        ? resolve(msg("You stopped after {duration}", { duration }))
+        ? resolve(msg`You stopped after ${{ duration }}`)
         : resolve(msg("You stopped this response"))
       : duration
-        ? resolve(msg("Worked for {duration}", { duration }))
+        ? resolve(msg`Worked for ${{ duration }}`)
         : resolve(msg("Worked"));
 
     // The top row keeps the whole turn's time, steers included. Work after a
@@ -1582,9 +1596,7 @@ function deriveMainTurnFolds(input: {
         entryIds: new Set(entries.map((entry) => entry.id)),
         label:
           segmentMs !== null
-            ? resolve(
-                msg("Continued for {duration}", { duration: formatDuration(segmentMs, resolve) }),
-              )
+            ? resolve(msg`Continued for ${{ duration: formatDuration(segmentMs, resolve) }}`)
             : resolve(msg("Continued")),
         ...MAIN_FOLD_ENDING,
       });
@@ -1906,20 +1918,18 @@ function turnFoldLabel(
   switch (ending) {
     case "stopped":
       return duration
-        ? resolve(msg("Stopped at {duration}", { duration }))
-        : resolve(msg("Stopped", { $context: "how a turn ended" }));
+        ? resolve(msg`Stopped at ${{ duration }}`)
+        : resolve(msg({ context: "how a turn ended" })`Stopped`);
     case "failed":
       return duration
-        ? resolve(msg("Failed after {duration}", { duration }))
-        : resolve(msg("Failed", { $context: "how a turn ended" }));
+        ? resolve(msg`Failed after ${{ duration }}`)
+        : resolve(msg({ context: "how a turn ended" })`Failed`);
     case "limited":
       return duration
-        ? resolve(msg("Limited at {duration}", { duration }))
-        : resolve(msg("Limited", { $context: "how a turn ended, usage limit reached" }));
+        ? resolve(msg`Limited at ${{ duration }}`)
+        : resolve(msg({ context: "how a turn ended, usage limit reached" })`Limited`);
     case "worked":
-      return duration
-        ? resolve(msg("Worked for {duration}", { duration }))
-        : resolve(msg("Worked"));
+      return duration ? resolve(msg`Worked for ${{ duration }}`) : resolve(msg("Worked"));
   }
 }
 
@@ -2636,7 +2646,7 @@ export function deriveMessagesTimelineRows(
     const reason = compactionRuns.get(runId);
     if (reason !== undefined) return resolve(IDLE_COMPACTION_TITLES[reason]);
     const age = resumeCompactionAgeByEntryId.get(entryId);
-    return age ? resolve(msg("Context compacted after {age} idle", { age })) : undefined;
+    return age ? resolve(msg`Context compacted after ${{ age }} idle`) : undefined;
   };
   const activeCompactionEntry = timelineEntries.find(
     (entry): entry is Extract<TimelineEntry, { kind: "work" }> =>
@@ -2680,9 +2690,12 @@ export function deriveMessagesTimelineRows(
     endedRunId !== null &&
     timelineEntries.findLastIndex((entry) => timelineEntryRunId(entry) === endedRunId) >=
       activeTurnHeaderIndex;
+  const workingRowSuppressed =
+    compactionOnlyRunFinished ||
+    zenAnswerLanded ||
+    (runningCompactionRunId !== null && activeCompactionRunId === null);
   const appendWorkingRow = () => {
-    if (compactionOnlyRunFinished || zenAnswerLanded) return;
-    if (runningCompactionRunId !== null && activeCompactionRunId === null) return;
+    if (workingRowSuppressed) return;
     nextRows.push({
       kind: "working",
       id: "working-indicator-row",
@@ -3199,14 +3212,33 @@ export function deriveMessagesTimelineRows(
   // A running or finished setup belongs to its turn, and the working row draws its stages.
   const setupInTurn = setup !== null && (setup.phase === "running" || setup.phase === "done");
   const setupOwnsWorkingSlot = setupInTurn && !setupHandedOff;
-  const setupDrawnByWorkingRow = setupInTurn && nextRows.some((row) => row.kind === "working");
+  const setupDrawnByWorkingRow =
+    setup !== null &&
+    (!setupHandedOff ? setupInTurn : setup.phase === "running") &&
+    nextRows.some((row) => row.kind === "working");
   if (setup !== null && !setupDrawnByWorkingRow) {
-    const firstUserRowIndex = nextRows.findIndex(
-      (row) => row.kind === "message" && row.message.role === "user",
+    const userRows = nextRows.flatMap((row, index) =>
+      row.kind === "message" && row.message.role === "user"
+        ? [{ index, sentAt: row.createdAt }]
+        : [],
     );
+    const firstUserRowIndex = userRows[0]?.index ?? -1;
+    // A background setup that settles after a follow-up belongs at the end of that turn.
+    const lateTurn = setupHandedOff
+      ? worktreeSetupSettledTurn(
+          setup,
+          userRows.map((row) => row.sentAt),
+        )
+      : -1;
+    const insertAt =
+      lateTurn > 0
+        ? (userRows[lateTurn + 1]?.index ?? nextRows.length)
+        : firstUserRowIndex >= 0
+          ? firstUserRowIndex + 1
+          : nextRows.length;
     // A setup that ended the run keeps its stages above the run's outcome.
     nextRows.splice(
-      firstUserRowIndex >= 0 ? firstUserRowIndex + 1 : nextRows.length,
+      insertAt,
       0,
       setupOwnsWorkingSlot
         ? {
@@ -3219,6 +3251,7 @@ export function deriveMessagesTimelineRows(
             id: WORKTREE_SETUP_ROW_ID,
             createdAt: setup.startedAt,
             snapshot: setup,
+            embedded: setupHandedOff,
           },
     );
   }
@@ -3343,8 +3376,10 @@ function withPromptGrouping(rows: ReadonlyArray<MessagesTimelineRow>): MessagesT
         (row.kind !== "background-activity" || !row.expanded) && timelineRowIsUserPrompt(next);
       const isWorkLog = timelineRowIsWorkLog(row);
       const continuesWorkLog = isWorkLog && timelineRowIsWorkLog(next);
+      const endsTurn = row.kind === "background-activity" && foldEndsTurn(row, next);
       if (
         (row.precedesPrompt ?? false) === precedesPrompt &&
+        (row.endsTurn ?? false) === endsTurn &&
         (!isWorkLog || (row.continuesWorkLog ?? false) === continuesWorkLog)
       ) {
         return row;
@@ -3352,10 +3387,16 @@ function withPromptGrouping(rows: ReadonlyArray<MessagesTimelineRow>): MessagesT
       return {
         ...row,
         precedesPrompt,
+        ...((row.endsTurn ?? false) !== endsTurn ? { endsTurn } : {}),
         ...(isWorkLog && (row.continuesWorkLog ?? false) !== continuesWorkLog
           ? { continuesWorkLog }
           : {}),
       };
+    }
+    // A turn that ends without an answer keeps a turn gap above the fold that follows it.
+    if (row.kind === "turn-fold") {
+      const endsTurn = !row.expanded && next?.kind === "background-activity";
+      return (row.endsTurn ?? false) === endsTurn ? row : { ...row, endsTurn };
     }
     if (row.kind !== "message" || !timelineRowIsUserPrompt(row)) return row;
     const own = timelineRowIsOwnUserMessage(row);
@@ -3371,6 +3412,19 @@ function withPromptGrouping(rows: ReadonlyArray<MessagesTimelineRow>): MessagesT
     }
     return { ...row, continuesPromptStack, groupedWithNext, groupedWithPrevious };
   });
+}
+
+/** A closed fold with none of its own rows under it is where its turn ends. */
+function foldEndsTurn(
+  row: Extract<MessagesTimelineRow, { kind: "background-activity" }>,
+  next: MessagesTimelineRow | undefined,
+): boolean {
+  if (row.expanded || row.active || next === undefined) return false;
+  const keptAnswer =
+    (next.kind === "message" || next.kind === "assistant-meta") &&
+    next.message.runId != null &&
+    row.runIds.includes(next.message.runId);
+  return !keptAnswer;
 }
 
 function timelineRowIsUserPrompt(row: MessagesTimelineRow | undefined): boolean {
@@ -3837,7 +3891,21 @@ function entryRunId(entry: TimelineEntry, item: ReturnType<typeof entryTurnItem>
     : (item?.runId ?? timelineEntryRunId(entry));
 }
 
-/** Fold persisted notification deliveries; ordinary prompts and actionable runs stay visible. */
+function firstTextLine(text: string) {
+  for (let start = 0; start < text.length;) {
+    const end = text.indexOf("\n", start);
+    const line = text.slice(start, end === -1 ? undefined : end).trim();
+    if (line.length > 0) return line;
+    if (end === -1) break;
+    start = end + 1;
+  }
+  return "";
+}
+
+/**
+ * Fold persisted notification deliveries and settled scheduled runs; typed prompts and
+ * actionable runs stay visible.
+ */
 export function applyBackgroundActivityGroups(
   rows: MessagesTimelineRow[],
   input: Pick<
@@ -3846,17 +3914,31 @@ export function applyBackgroundActivityGroups(
   > & {
     hasPendingRequest: boolean;
     hasThreadError: boolean;
+    /** Scrolled away from the end: answers on screen stay until she follows again. */
+    holdAnswers?: boolean;
   },
   previousRows: ReadonlyArray<MessagesTimelineRow> = [],
 ): MessagesTimelineRow[] {
-  const notifications = new Map<RunId, Map<string, OrchestrationV2Notification>>();
+  const notifications = new Map<
+    RunId,
+    Map<string, OrchestrationV2Notification | ScheduledTaskId>
+  >();
+  const scheduledRunIds = new Set<RunId>();
   for (const entry of input.timelineEntries) {
     const item = entryTurnItem(entry);
-    if (item?.type !== "notification") continue;
+    const scheduledTaskId =
+      entry.kind === "message" && entry.message.role === "user"
+        ? entry.message.scheduledTaskId
+        : undefined;
+    if (item?.type !== "notification" && scheduledTaskId === undefined) continue;
     const runId = entryRunId(entry, item);
     if (runId == null) continue;
-    const ids = notifications.get(runId) ?? new Map<string, OrchestrationV2Notification>();
-    ids.set(item.id, item);
+    const ids =
+      notifications.get(runId) ?? new Map<string, OrchestrationV2Notification | ScheduledTaskId>();
+    if (scheduledTaskId !== undefined) {
+      ids.set(entry.id, scheduledTaskId);
+      scheduledRunIds.add(runId);
+    } else if (item?.type === "notification") ids.set(item.id, item);
     notifications.set(runId, ids);
   }
   // Most threads have no deliveries to fold; only they need the per-entry runs and exclusions.
@@ -3871,21 +3953,25 @@ export function applyBackgroundActivityGroups(
     if (runId == null) continue;
     entryRuns.set(entry.id, runId);
     if (runId === activeRunId) activeRunHasEntries = true;
+    // Failed tool calls the agent carried on from fold; the turn's own failure or stop does not.
     if (
-      (entry.kind === "message" && entry.message.role === "user") ||
+      (entry.kind === "message" &&
+        entry.message.role === "user" &&
+        entry.message.scheduledTaskId === undefined) ||
       entry.kind === "proposed-plan" ||
-      item?.type === "error" ||
-      item?.type === "system_notice" ||
-      item?.status === "failed" ||
+      (item?.type === "error" && item.status === "failed" && item.parentItemId === null) ||
+      item?.type === "run_interrupt_result" ||
+      // Info notices and MCP sign-in prompts repeat on every run; warnings and errors need a look.
+      (item?.type === "system_notice" && item.level !== "info" && item.mcpSignIn === undefined) ||
       // A failed check is the wake's subject, not a failure of the agent's response.
       (item?.type === "notification" && item.outcome === "failed" && runId === activeRunId) ||
       ((item?.type === "approval_request" || item?.type === "user_input_request") &&
-        (item.status === "pending" || item.status === "running" || item.status === "waiting")) ||
-      (entry.kind === "work" &&
-        (entry.entry.tone === "error" || workEntryDisplayIndicatesToolFailure(entry.entry)))
+        (item.status === "pending" || item.status === "running" || item.status === "waiting"))
     ) {
       excluded.add(runId);
     }
+    // A scheduled run folds once it settles.
+    if (scheduledRunIds.has(runId) && runId === activeRunId) excluded.add(runId);
   }
   const latestRunId = input.latestRun?.runId ?? activeRunId;
   if (
@@ -3898,9 +3984,18 @@ export function applyBackgroundActivityGroups(
   if (notifications.size === 0) return rows;
   const pendingRunId = activeRunId !== null && !activeRunHasEntries ? activeRunId : null;
   const previousGroupIds = new Map<RunId, string>();
+  const previousGroups = new Map<string, MessagesTimelineRow>();
   for (const row of previousRows) {
     if (row.kind !== "background-activity") continue;
+    previousGroups.set(row.id, row);
     for (const runId of row.runIds) previousGroupIds.set(runId, row.id);
+  }
+  // Only a group with nothing settled after it keeps its answer under the closed fold.
+  let settledEnd = rows.length;
+  while (settledEnd > 0) {
+    const kind = rows[settledEnd - 1]!.kind;
+    if (kind !== "working" && kind !== "thinking" && kind !== "work-live") break;
+    settledEnd -= 1;
   }
 
   const rowRunId = (row: MessagesTimelineRow): RunId | null => {
@@ -3942,6 +4037,7 @@ export function applyBackgroundActivityGroups(
     const runIds = new Set<RunId>();
     const updateIds = new Set<string>();
     const updates: OrchestrationV2Notification[] = [];
+    const automations: ScheduledTaskId[] = [];
     while (index < rows.length) {
       const nextRow = rows[index]!;
       const nextRunId = rowRunId(nextRow);
@@ -3952,7 +4048,8 @@ export function applyBackgroundActivityGroups(
       const update = notifications.get(nextRunId)?.get(nextRow.id);
       if (update) {
         updateIds.add(nextRow.id);
-        updates.push(update);
+        if (typeof update === "string") automations.push(update);
+        else updates.push(update);
       }
       index += 1;
     }
@@ -3972,9 +4069,16 @@ export function applyBackgroundActivityGroups(
         row.message.role === "assistant" &&
         (row.message.runId === activeRunId || !row.message.streaming),
     );
-    // The answer and its meta stay when the fold closes.
+    // An answer on screen when the next turn arrived stays while she reads away from the end.
+    const previous = previousGroups.get(id);
+    const keepsAnswer =
+      index >= settledEnd ||
+      (input.holdAnswers === true &&
+        previous?.kind === "background-activity" &&
+        !previous.expanded &&
+        previous.foldedAnswer === undefined);
     const keptRows =
-      finalAnswer?.kind === "message"
+      finalAnswer?.kind === "message" && keepsAnswer
         ? groupRows.filter(
             (row) =>
               row === finalAnswer ||
@@ -3988,11 +4092,15 @@ export function applyBackgroundActivityGroups(
       runIds: [...runIds],
       updateCount: updateIds.size,
       updates,
+      automations,
       active: activeRunId !== null && runIds.has(activeRunId),
       expanded,
       revealedRowIds: expanded
         ? groupRows.filter((row) => !keptRows.includes(row)).map((row) => row.id)
         : [],
+      ...(finalAnswer?.kind === "message" && !keepsAnswer && !expanded
+        ? { foldedAnswer: firstTextLine(finalAnswer.message.text) }
+        : {}),
     });
     // Expansion returns the original virtual rows, identities, disclosures and actions.
     result.push(...(expanded ? groupRows : keptRows));
@@ -4348,6 +4456,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
   if (a.superseded !== b.superseded) return false;
   if (a.continuesWorkLog !== b.continuesWorkLog) return false;
   if (a.precedesPrompt !== b.precedesPrompt) return false;
+  if (a.endsTurn !== b.endsTurn) return false;
 
   switch (a.kind) {
     case "background-activity": {
@@ -4356,10 +4465,12 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.createdAt === bg.createdAt &&
         a.updateCount === bg.updateCount &&
         shallow(a.updates, bg.updates) &&
+        shallow(a.automations, bg.automations) &&
         a.active === bg.active &&
         a.expanded === bg.expanded &&
         shallow(a.runIds, bg.runIds) &&
-        shallow(a.revealedRowIds, bg.revealedRowIds)
+        shallow(a.revealedRowIds, bg.revealedRowIds) &&
+        a.foldedAnswer === bg.foldedAnswer
       );
     }
     case "working":
@@ -4535,9 +4646,7 @@ export function pendingApprovalSlotLabel(
         .filter((word) => word.length > 0 && !/^[A-Z_][A-Z0-9_]*=/u.test(word))
         .slice(0, 2)
         .join(" ");
-      return words
-        ? resolve(msg("Approve {command}", { command: words }))
-        : resolve(msg("Approve command"));
+      return words ? resolve(msg`Approve ${{ command: words }}`) : resolve(msg("Approve command"));
     }
     case "file-read":
       return resolve(msg("Approve file read"));
@@ -4545,7 +4654,7 @@ export function pendingApprovalSlotLabel(
       return resolve(msg("Approve file change"));
     case "mcp-elicitation":
       return approval.appName
-        ? resolve(msg("Approve {app}", { app: approval.appName }))
+        ? resolve(msg`Approve ${{ app: approval.appName }}`)
         : resolve(msg("Approve app access"));
     default:
       return resolve(msg("Approve permission"));

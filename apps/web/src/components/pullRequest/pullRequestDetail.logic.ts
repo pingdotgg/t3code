@@ -49,7 +49,7 @@ import {
   visibleThreadPullRequests,
 } from "@t3tools/client-runtime/thread-pull-requests";
 
-import { msg } from "gt-react";
+import { msg, plural, part } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
 import { inferReviewCommentFenceLanguage, type ReviewCommentContext } from "~/reviewCommentContext";
@@ -256,13 +256,13 @@ export function pullRequestHandoffLabels(inThisThread: boolean, resolve: Message
   // Beside a composer a remark's Fix shares its header with Add to chat.
   return inThisThread
     ? {
-        fixFinding: resolve(msg("Fix", { $context: "verb, fix a review finding" })),
+        fixFinding: resolve(msg({ context: "verb, fix a review finding" })`Fix`),
         fixCheck: resolve(msg("Fix in this thread")),
         fixFindings: resolve(msg("Fix findings in this thread")),
       }
     : {
         fixFinding: resolve(msg("Fix in a thread")),
-        fixCheck: resolve(msg("Fix", { $context: "verb, fix a review finding" })),
+        fixCheck: resolve(msg({ context: "verb, fix a review finding" })`Fix`),
         fixFindings: resolve(msg("Fix findings in a thread")),
       };
 }
@@ -347,18 +347,16 @@ export function describePullRequestChecks(
   const passed = checks.filter((check) => check.status === "success").length;
   const parts: string[] = [];
   const total = checks.length;
-  if (failed > 0) parts.push(resolve(msg("{failed} of {total} failing", { failed, total })));
+  if (failed > 0) parts.push(resolve(msg`${{ failed }} of ${{ total }} failing`));
   if (actionRequired > 0) {
-    parts.push(
-      resolve(msg("{actionRequired} of {total} awaiting action", { actionRequired, total })),
-    );
+    parts.push(resolve(msg`${{ actionRequired }} of ${{ total }} awaiting action`));
   }
-  if (pending > 0) parts.push(resolve(msg("{pending} of {total} running", { pending, total })));
+  if (pending > 0) parts.push(resolve(msg`${{ pending }} of ${{ total }} running`));
   if (parts.length === 0) {
     return [
       passed === total
         ? resolve(msg("All checks passed"))
-        : resolve(msg("{passed} of {total} passing", { passed, total })),
+        : resolve(msg`${{ passed }} of ${{ total }} passing`),
     ];
   }
   return parts;
@@ -846,35 +844,53 @@ export function formatPullRequestConversationFoldLabel(
   switch (summary.kind) {
     case "resolved":
       return resolve(
-        msg("{count, plural, one {1 resolved thread} other {{count} resolved threads}}", {
-          count: summary.count,
-        }),
+        msg`${plural(
+          { count: summary.count },
+          {
+            one: "1 resolved thread",
+            other: part`${{ count: summary.count }} resolved threads`,
+          },
+        )}`,
       );
     case "dismissed":
       return resolve(
-        msg("{count, plural, one {1 dismissed review} other {{count} dismissed reviews}}", {
-          count: summary.count,
-        }),
+        msg`${plural(
+          { count: summary.count },
+          {
+            one: "1 dismissed review",
+            other: part`${{ count: summary.count }} dismissed reviews`,
+          },
+        )}`,
       );
     case "resolved-or-dismissed":
       return resolve(
-        msg(
-          "{count, plural, one {1 resolved or dismissed} other {{count} resolved or dismissed}}",
+        msg`${plural(
           { count: summary.count },
-        ),
+          {
+            one: "1 resolved or dismissed",
+            other: part`${{ count: summary.count }} resolved or dismissed`,
+          },
+        )}`,
       );
     case "automatic":
       return resolve(
-        msg("{count, plural, one {1 automatic} other {{count} automatic}}", {
-          count: summary.count,
-        }),
+        msg`${plural(
+          { count: summary.count },
+          {
+            one: "1 automatic",
+            other: part`${{ count: summary.count }} automatic`,
+          },
+        )}`,
       );
     case "mixed":
       return resolve(
-        msg(
-          "{count, plural, one {1 resolved or automatic} other {{count} resolved or automatic}}",
+        msg`${plural(
           { count: summary.count },
-        ),
+          {
+            one: "1 resolved or automatic",
+            other: part`${{ count: summary.count }} resolved or automatic`,
+          },
+        )}`,
       );
   }
 }

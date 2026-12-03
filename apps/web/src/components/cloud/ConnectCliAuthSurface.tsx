@@ -89,10 +89,8 @@ export function ConnectCliAuthorizeSurface() {
           <SquareTerminalIcon />
         </StandalonePageIcon>
         <StandaloneCardHeader
-          title={gt("This connect link is incomplete")}
-          description={gt(
-            "The link is missing its authorization request. Re-run `t3 connect` in your terminal and open the freshly printed URL.",
-          )}
+          title={gt`This connect link is incomplete`}
+          description={gt`The link is missing its authorization request. Re-run \`t3 connect\` in your terminal and open the freshly printed URL.`}
         />
       </StandalonePage>
     );
@@ -104,30 +102,28 @@ export function ConnectCliAuthorizeSurface() {
         <SquareTerminalIcon />
       </StandalonePageIcon>
       <StandaloneCardHeader
-        title={gt("Connecting your terminal")}
+        title={gt`Connecting your terminal`}
         description={
           redirecting
-            ? gt("Redirecting to authorize T3 Connect for your CLI…")
+            ? gt`Redirecting to authorize T3 Connect for your CLI…`
             : isSignedIn
-              ? gt("Authorize T3 Connect for your CLI. Check that the code matches your terminal.")
-              : gt("Sign in to continue authorizing T3 Connect for your CLI.")
+              ? gt`Authorize T3 Connect for your CLI. Check that the code matches your terminal.`
+              : gt`Sign in to continue authorizing T3 Connect for your CLI.`
         }
       />
 
       <dl className="flex flex-col gap-1.5 rounded-lg surface-well px-3 py-2.5 text-meta">
-        <ConnectCliRequestRow label={gt("Authorization request")}>
+        <ConnectCliRequestRow label={gt`Authorization request`}>
           {/* oxlint-disable-next-line t3code/no-untranslated-copy -- CLI command */}
           {"t3 connect login"}
         </ConnectCliRequestRow>
         {request.device ? (
-          <ConnectCliRequestRow
-            label={gt("Device", { $context: "the device requesting CLI login" })}
-          >
+          <ConnectCliRequestRow label={gt({ context: "the device requesting CLI login" })`Device`}>
             {request.device}
           </ConnectCliRequestRow>
         ) : null}
         <ConnectCliRequestRow
-          label={gt("Code", { $context: "authorization code shown in the terminal" })}
+          label={gt({ context: "authorization code shown in the terminal" })`Code`}
         >
           {connectAuthorizeRequestCode(request.state)}
         </ConnectCliRequestRow>
@@ -151,8 +147,8 @@ export function ConnectCliAuthorizeSurface() {
           <Button autoFocus disabled={!isLoaded || redirecting} size="sm" type="submit">
             {redirecting ? <Spinner /> : null}
             {isSignedIn
-              ? gt("Authorize", { $context: "verb, approves the CLI login" })
-              : gt("Sign in and authorize")}
+              ? gt({ context: "verb, approves the CLI login" })`Authorize`
+              : gt`Sign in and authorize`}
             {redirecting ? null : <Kbd>⏎</Kbd>}
           </Button>
         )}

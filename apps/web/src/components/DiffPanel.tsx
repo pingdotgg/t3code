@@ -1,4 +1,4 @@
-import { T, useGT, useMessages, Var } from "gt-react";
+import { T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import type { FileDiffContentsLoader, FileDiffMetadata } from "@pierre/diffs";
 import {
@@ -34,10 +34,15 @@ import { useFilesystemReadAccess } from "~/state/filesystem";
 import { useOpenInPreferredEditor } from "../editorPreferences";
 import { useFileContextMenuHandler } from "../fileContextMenu";
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
-import { openDiffFilePrimaryAction, resolveDiffPathForWorkspace } from "../diffFileActions";
+import {
+  joinDiffFilePath,
+  openDiffFilePrimaryAction,
+  resolveDiffPathForWorkspace,
+} from "../diffFileActions";
 import { toolCallDiff } from "../lib/toolCallDiff";
 import { useCheckpointDiff, useTurnItemDetail } from "~/state/queries";
 import {
+  branchChangesStatusRevision,
   revisionedQuery,
   workingTreeStatusRevision,
 } from "@t3tools/client-runtime/state/revisionedQuery";
@@ -46,13 +51,14 @@ import {
   type DiffPanelSelection,
   resolveToolCallDiffTarget,
   selectThreadBranchBaseRef,
+  selectThreadGitRepositoryPath,
   selectThreadDiffPanelSelection,
   useDiffPanelSessionStore,
   useDiffPanelStore,
 } from "../diffPanelStore";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
-import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
+import { workspaceRelativeFilePath } from "@t3tools/shared/path";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { ChatMarkdownAssetImage } from "./chat/ChatMarkdownMedia";
 import { workspaceAssetResource } from "./files/filePreviewMode";
@@ -183,9 +189,7 @@ function DiffFileCollapseToggle({
           variant="ghost"
           className="-ms-0.5"
           aria-label={
-            collapsed
-              ? gt("Expand {path}", { path: filePath })
-              : gt("Collapse {path}", { path: filePath })
+            collapsed ? gt`Expand ${{ path: filePath }}` : gt`Collapse ${{ path: filePath }}`
           }
           aria-expanded={!collapsed}
           ref={(node) => {
@@ -205,7 +209,7 @@ function DiffFileCollapseToggle({
           }}
         />
       }
-      label={collapsed ? gt("Expand diff") : gt("Collapse diff")}
+      label={collapsed ? gt`Expand diff` : gt`Collapse diff`}
     >
       {collapsed ? (
         <ChevronRightIcon className={cn("size-4", iconClassName)} />
@@ -411,11 +415,20 @@ export default function DiffPanel({
     folders: projectFoldersQuery.data?.folders ?? null,
     threadCwd: activeCwd ?? null,
   });
-  const [gitRepositoryPath, setGitRepositoryPath] = useState<string | null>(null);
+  const gitRepositoryPath = useDiffPanelStore((state) =>
+    selectThreadGitRepositoryPath(state, panelThreadRef),
+  );
+  const savedGitRepository = gitRepositories.find(
+    (repository) => repository.repositoryPath === gitRepositoryPath,
+  );
+  // Until the listing names the saved repository, reading the thread folder would show its history.
+  const gitRepositoryResolving =
+    gitRepositoryPath !== null &&
+    savedGitRepository === undefined &&
+    (taskFolderQuery.isPending || projectFoldersQuery.isPending);
   const gitRepository =
-    gitRepositories.find((repository) => repository.repositoryPath === gitRepositoryPath) ??
-    (threadFolderIsRepo ? null : (gitRepositories[0] ?? null));
-  const gitCwd = gitRepository?.cwd ?? activeCwd;
+    savedGitRepository ?? (threadFolderIsRepo ? null : (gitRepositories[0] ?? null));
+  const gitCwd = gitRepositoryResolving ? null : (gitRepository?.cwd ?? activeCwd);
   const isGitRepo = threadFolderIsRepo || gitRepository !== null;
   const turnDiffSummaries = useThreadCheckpointSummaries(projectCheckout ? null : routeThreadRef);
   const orderedTurnDiffSummaries = turnDiffSummaries.toSorted((left, right) => {
@@ -538,14 +551,17 @@ export default function DiffPanel({
   const canRefreshGitDiff = isGitRepo && isGitSelection && activeThread != null && gitCwd != null;
   // The repository the preview reads; the same query as the thread folder's when they match.
   const gitCwdStatusQuery = useEnvironmentQuery(
-    selectedGitScope === "unstaged" && activeThread && gitCwd
+    branchDiffPreviewInput && selectedCommitSha === null && activeThread && gitCwd
       ? vcsEnvironment.status({
           environmentId: activeThread.environmentId,
           input: { cwd: gitCwd },
         })
       : null,
   );
-  const statusRevision = workingTreeStatusRevision(gitCwdStatusQuery.data);
+  const statusRevision =
+    selectedGitScope === "unstaged"
+      ? workingTreeStatusRevision(gitCwdStatusQuery.data)
+      : branchChangesStatusRevision(gitCwdStatusQuery.data);
   // Read under the workspace mutation id, so each mutation refetches the diff; the panel stays
   // mounted while hidden, so a mutation made then is already reflected when it shows.
   const branchDiffPreviewAtom =
@@ -594,35 +610,36 @@ export default function DiffPanel({
   const comparisonBaseRef =
     selectedGitSource?.baseRef ??
     selectedBaseRef ??
-    gt("Automatic", { $context: "compare against the default base ref" });
+    gt({ context: "compare against the default base ref" })`Automatic`;
   const selectedCommitSubject =
     selectedCommitSha !== null && selectedGitSource?.headRef === selectedCommitSha
       ? selectedGitSource.commitSubject
       : undefined;
   const selectedGitScopeLabel =
     selectedCommitSha !== null
-      ? (selectedCommitSubject ?? gt("Commit {sha}", { sha: selectedCommitSha.slice(0, 7) }))
+      ? (selectedCommitSubject ?? gt`Commit ${{ sha: selectedCommitSha.slice(0, 7) }}`)
       : selectedGitScope === "unstaged"
-        ? gt("Working tree")
-        : gt("Branch changes");
-  const selectedTurnLabel = gt("Turn {count}", { count: selectedCheckpointTurnCount ?? "?" });
+        ? gt`Working tree`
+        : gt`Branch changes`;
+  const selectedTurnLabel = gt`Turn ${{ count: selectedCheckpointTurnCount ?? "?" }}`;
   const selectedScopeLabel = toolCallSelection
-    ? gt("Tool call")
+    ? gt`Tool call`
     : selectedRunId === null
       ? selectedCommitSha !== null
-        ? (selectedCommitSubject ?? gt("Commit", { $context: "a git commit" }))
+        ? (selectedCommitSubject ?? gt({ context: "a git commit" })`Commit`)
         : selectedGitScopeLabel
       : selectedTurn?.runId === latestTurn?.runId
-        ? gt("Latest turn")
+        ? gt`Latest turn`
         : selectedTurnLabel;
   const reviewSectionTitle = toolCallSelection
-    ? gt("Tool call")
+    ? gt`Tool call`
     : selectedTurn
       ? selectedTurnLabel
       : selectedGitScopeLabel;
   const headerCommitSha = selectedRunId === null ? selectedCommitSha : null;
   // The project's remote is the thread folder's; another repository's commits are not on it.
-  const commitLinkIdentity = gitRepository === null ? activeProject?.repositoryIdentity : null;
+  const commitLinkIdentity =
+    gitRepository === null && !gitRepositoryResolving ? activeProject?.repositoryIdentity : null;
   const selectedCommitUrl =
     headerCommitSha !== null ? projectCommitUrl(commitLinkIdentity, headerCommitSha) : null;
   const openLink = useOpenLink(routeThreadRef);
@@ -637,7 +654,7 @@ export default function DiffPanel({
   const refreshPreviewQuery = branchDiffPreview.refresh;
   const refreshDiffFromUserAction = refreshPreviewQuery;
 
-  const threadFolderName = activeProject?.title ?? gt("Project folder");
+  const threadFolderName = activeProject?.title ?? gt`Project folder`;
   const preview = branchDiffPreview.data;
   const gitDiff = selectedGitSource?.diff;
 
@@ -731,7 +748,7 @@ export default function DiffPanel({
       : undefined;
   const loadDiffFiles: FileDiffContentsLoader = useStableCallback(async (fileDiff) => {
     if (!currentLoadDiffFiles) {
-      throw new Error(gt("Diff file contents are unavailable for this selection."));
+      throw new Error(gt`Diff file contents are unavailable for this selection.`);
     }
     return currentLoadDiffFiles(fileDiff);
   });
@@ -936,13 +953,30 @@ export default function DiffPanel({
   const repositoryFileTarget = (filePath: string) => {
     // A Git scope of a repository lists paths from that repository's folder.
     if (isGitSelection && gitRepository !== null) {
-      return { path: filePath, insideThreadFolder: false, cwd: gitRepository.cwd };
+      const folder = workspaceRelativeFilePath(gitRepository.cwd, activeCwd);
+      // A leading `~` reads as the home folder and a POSIX backslash as a separator.
+      const readable = folder !== null && !folder.startsWith("~") && !folder.includes("\\");
+      const threadPath = !readable ? null : folder === "." ? filePath : `${folder}/${filePath}`;
+      return {
+        path: filePath,
+        // A path the file action would refuse (a POSIX folder named `a:repo`) opens in the editor.
+        threadPath:
+          threadPath !== null &&
+          resolveDiffPathForWorkspace({
+            filePath: threadPath,
+            workspaceRoot: activeCwd,
+            repositoryRoot: undefined,
+          }) !== null
+            ? threadPath
+            : null,
+        cwd: gitRepository.cwd,
+      };
     }
     const match = repositorySectionForPath(repositorySections, filePath);
     if (match === null) return null;
     return {
       path: match.path,
-      insideThreadFolder: isRelativePathInsideFolder(match.section.relativePath),
+      threadPath: isRelativePathInsideFolder(match.section.relativePath) ? filePath : null,
       cwd: selectedTurn?.repositories?.find(
         (repository) => repository.repositoryPath === match.section.repositoryPath,
       )?.cwd,
@@ -958,13 +992,13 @@ export default function DiffPanel({
     ) {
       return null;
     }
-    if (gitRepository !== null) return resolvePathLinkTarget(filePath, gitRepository.cwd);
+    if (gitRepository !== null) return joinDiffFilePath(gitRepository.cwd, filePath);
     const workspacePath = resolveDiffPathForWorkspace({
       filePath,
       workspaceRoot: activeCwd,
       repositoryRoot: activeRepositoryRoot,
     });
-    return workspacePath === null ? null : resolvePathLinkTarget(workspacePath, activeCwd);
+    return workspacePath === null ? null : joinDiffFilePath(activeCwd, workspacePath);
   };
   const imagePreviewPath = (fileDiff: FileDiffMetadata) => {
     const filePath = resolveFileDiffPath(fileDiff);
@@ -1004,9 +1038,10 @@ export default function DiffPanel({
     const repositoryFile = repositoryFileTarget(filePath);
     openDiffFilePrimaryAction({
       // The file viewer reads below the thread's folder; a repository outside it opens in the editor.
-      threadRef: repositoryFile?.insideThreadFolder === false ? null : panelThreadRef,
-      filePath: repositoryFile?.insideThreadFolder === false ? repositoryFile.path : filePath,
-      activeCwd: repositoryFile?.insideThreadFolder === false ? repositoryFile.cwd : activeCwd,
+      threadRef: repositoryFile?.threadPath === null ? null : panelThreadRef,
+      filePath:
+        repositoryFile === null ? filePath : (repositoryFile.threadPath ?? repositoryFile.path),
+      activeCwd: repositoryFile?.threadPath === null ? repositoryFile.cwd : activeCwd,
       repositoryRoot: repositoryFile ? undefined : diffPathRepositoryRoot,
       openInEditor: (targetPath) => {
         void (async () => {
@@ -1071,7 +1106,7 @@ export default function DiffPanel({
   const selectGitRepository = (value: string) => {
     const nextPath = value === THREAD_FOLDER ? null : value;
     if (nextPath === (gitRepository?.repositoryPath ?? null)) return;
-    setGitRepositoryPath(nextPath);
+    if (panelThreadRef) useDiffPanelStore.getState().selectGitRepository(panelThreadRef, nextPath);
     // A commit or base ref of the repository being left means nothing in the next one.
     if (selectedCommitSha === null && rememberedBaseRef === null) return;
     selectBranchBaseRef(null);
@@ -1103,7 +1138,13 @@ export default function DiffPanel({
       selectGitScope("branch");
     } else if (value.startsWith("commit:")) {
       if (panelThreadRef) {
-        useDiffPanelStore.getState().selectCommit(panelThreadRef, value.slice("commit:".length));
+        useDiffPanelStore
+          .getState()
+          .selectCommit(
+            panelThreadRef,
+            value.slice("commit:".length),
+            gitRepository?.repositoryPath ?? null,
+          );
       }
     } else if (value === "latest") {
       if (latestTurn) selectTurn(latestTurn.runId);
@@ -1123,7 +1164,7 @@ export default function DiffPanel({
             repositorySections.length > 0 && "min-w-14 shrink",
           )}
           title={selectedScopeLabel}
-          aria-label={gt("Diff scope: {scope}", { scope: selectedScopeLabel })}
+          aria-label={gt`Diff scope: ${{ scope: selectedScopeLabel }}`}
           data-workspace-focus-default
         >
           <span className="truncate">{selectedScopeLabel}</span>
@@ -1263,9 +1304,7 @@ export default function DiffPanel({
                                 href={commitUrl}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                aria-label={gt("Open commit {sha}", {
-                                  sha: commit.sha.slice(0, 7),
-                                })}
+                                aria-label={gt`Open commit ${{ sha: commit.sha.slice(0, 7) }}`}
                               />
                             }
                             onClick={(event) => openCommitUrl(event, commitUrl)}
@@ -1288,8 +1327,8 @@ export default function DiffPanel({
                 ) : !canReadFiles ? (
                   <DropdownMenuItem disabled>
                     {fileAccess.isPending
-                      ? gt("Checking file access...")
-                      : (fileAccess.error ?? gt("This connection cannot read local diffs."))}
+                      ? gt`Checking file access...`
+                      : (fileAccess.error ?? gt`This connection cannot read local diffs.`)}
                   </DropdownMenuItem>
                 ) : branchCommits === null ? (
                   <DropdownMenuItem disabled>
@@ -1301,10 +1340,13 @@ export default function DiffPanel({
                   </DropdownMenuItem>
                 ) : branchCommits.truncated ? (
                   <DropdownMenuItem disabled>
-                    {gt(
-                      "{count, plural, one {Showing latest {count} commits} other {Showing latest {count} commits}}",
+                    {gt`${plural(
                       { count: branchCommits.commits.length },
-                    )}
+                      {
+                        one: part`Showing latest ${{ count: branchCommits.commits.length }} commits`,
+                        other: part`Showing latest ${{ count: branchCommits.commits.length }} commits`,
+                      },
+                    )}`}
                   </DropdownMenuItem>
                 ) : null}
               </DropdownMenuSubContent>
@@ -1317,9 +1359,7 @@ export default function DiffPanel({
           <DropdownMenuTrigger
             render={<Button size="xs" variant="ghost-muted" />}
             className="min-w-14 max-w-48 shrink"
-            aria-label={gt("Repository: {name}", {
-              name: gitRepository?.name ?? threadFolderName,
-            })}
+            aria-label={gt`Repository: ${{ name: gitRepository?.name ?? threadFolderName }}`}
           >
             <span className="truncate">{gitRepository?.name ?? threadFolderName}</span>
             <ChevronDownIcon className="size-3.5 shrink-0 opacity-70" />
@@ -1352,11 +1392,9 @@ export default function DiffPanel({
           <DropdownMenuTrigger
             render={<Button size="xs" variant="ghost-muted" />}
             className="min-w-14 max-w-48 shrink"
-            aria-label={gt("Repository: {name}", {
-              name: selectedSection?.name ?? gt("All repositories"),
-            })}
+            aria-label={gt`Repository: ${{ name: selectedSection?.name ?? gt`All repositories` }}`}
           >
-            <span className="truncate">{selectedSection?.name ?? gt("All repositories")}</span>
+            <span className="truncate">{selectedSection?.name ?? gt`All repositories`}</span>
             <ChevronDownIcon className="size-3.5 shrink-0 opacity-70" />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="max-h-80 max-w-72">
@@ -1388,10 +1426,7 @@ export default function DiffPanel({
       {canSelectBranchBase && (
         <div
           className="flex min-w-16 max-w-full items-center gap-2 overflow-hidden text-meta text-muted-foreground"
-          aria-label={gt("Comparing {head} against {base}", {
-            head: comparisonHeadRef,
-            base: comparisonBaseRef,
-          })}
+          aria-label={gt`Comparing ${{ head: comparisonHeadRef }} against ${{ base: comparisonBaseRef }}`}
         >
           <Tooltip>
             <TooltipTrigger
@@ -1426,9 +1461,7 @@ export default function DiffPanel({
             <ComboboxTrigger
               render={<Button variant="ghost-muted" size="xs" />}
               className="min-w-9 max-w-48 shrink"
-              aria-label={gt("Change comparison target. Currently {base}", {
-                base: comparisonBaseRef,
-              })}
+              aria-label={gt`Change comparison target. Currently ${{ base: comparisonBaseRef }}`}
             >
               <span className="min-w-0 truncate font-normal">{comparisonBaseRef}</span>
               <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
@@ -1438,7 +1471,7 @@ export default function DiffPanel({
               className="w-72 min-w-0 max-w-[calc(100vw-1rem)] overflow-hidden"
             >
               <ComboboxSearchInput
-                placeholder={gt("Search refs...")}
+                placeholder={gt`Search refs...`}
                 value={baseRefQuery}
                 onChange={(event) => setBaseRefQuery(event.target.value)}
               />
@@ -1490,7 +1523,7 @@ export default function DiffPanel({
                             onPointerDown={(event) => event.stopPropagation()}
                           >
                             <Switch
-                              aria-label={gt("Use remote version of {ref}", { ref: choice.label })}
+                              aria-label={gt`Use remote version of ${{ ref: choice.label }}`}
                               checked={useRemote}
                               className="[--thumb-size:--spacing(3)]"
                               onCheckedChange={(checked) => {
@@ -1505,7 +1538,7 @@ export default function DiffPanel({
                               <span className="flex justify-end text-muted-foreground">
                                 <CheckIcon
                                   role="img"
-                                  aria-label={gt("Remote only")}
+                                  aria-label={gt`Remote only`}
                                   className="size-3"
                                 />
                               </span>
@@ -1565,27 +1598,27 @@ export default function DiffPanel({
       {!activeThread ? (
         <PanelEmptyState
           icon={<FileDiffIcon />}
-          title={gt("No thread selected")}
-          description={gt("Pick a thread to see what its turns changed.")}
+          title={gt`No thread selected`}
+          description={gt`Pick a thread to see what its turns changed.`}
         />
       ) : !isGitRepo && !hasRepositoryChanges && !toolCallSelection ? (
         <PanelEmptyState
           icon={<FolderGit2Icon />}
-          title={gt("Not a git repository")}
-          description={gt("Diffs compare git checkpoints, so this folder has none to show.")}
+          title={gt`Not a git repository`}
+          description={gt`Diffs compare git checkpoints, so this folder has none to show.`}
         />
       ) : selectedRunId !== null && orderedTurnDiffSummaries.length === 0 ? (
         <PanelEmptyState
           icon={<HistoryIcon />}
-          title={gt("No turns yet")}
-          description={gt("Each finished turn's changes land here.")}
+          title={gt`No turns yet`}
+          description={gt`Each finished turn's changes land here.`}
         />
       ) : isGitSelection && !canReadFiles ? (
         fileAccess.isPending ? (
-          <DiffPanelLoadingState label={gt("Checking file access...")} />
+          <DiffPanelLoadingState label={gt`Checking file access...`} />
         ) : (
           <div className="flex flex-1 items-center justify-center px-5 text-center text-meta text-dim-foreground">
-            {fileAccess.error ?? gt("This connection cannot read local diffs.")}
+            {fileAccess.error ?? gt`This connection cannot read local diffs.`}
           </div>
         )
       ) : (
@@ -1601,19 +1634,15 @@ export default function DiffPanel({
             {preview?.incomplete && (
               <PanelFrame.Notice density="compact" render={<p />}>
                 {selectedPatchError
-                  ? gt(
-                      "Showing tracked changes. Untracked changes could not be loaded. Refresh to retry.",
-                    )
-                  : gt("Showing tracked changes. Checking untracked files...")}
+                  ? gt`Showing tracked changes. Untracked changes could not be loaded. Refresh to retry.`
+                  : gt`Showing tracked changes. Checking untracked files...`}
               </PanelFrame.Notice>
             )}
             {isSelectedPatchTruncated && !lazySource && (
               <PanelFrame.Notice density="compact" render={<p />}>
                 {isGitSelection && selectedGitSource?.files && !preview?.incomplete
-                  ? gt(
-                      "This preview exceeds the size limit. Changes shown are incomplete. Totals include all changes.",
-                    )
-                  : gt("This preview exceeds the size limit. Changes shown are incomplete.")}
+                  ? gt`This preview exceeds the size limit. Changes shown are incomplete. Totals include all changes.`
+                  : gt`This preview exceeds the size limit. Changes shown are incomplete.`}
               </PanelFrame.Notice>
             )}
             {selectedPatchError && lazySource ? (
@@ -1623,13 +1652,7 @@ export default function DiffPanel({
             ) : null}
             {omittedToolCallFiles > 0 && (
               <PanelFrame.Notice density="compact" render={<p />}>
-                {gt(
-                  "This tool call changed {recorded} files. The recorded patch omits {omitted} of them.",
-                  {
-                    recorded: recordedToolCallFileCount,
-                    omitted: omittedToolCallFiles,
-                  },
-                )}
+                {gt`This tool call changed ${{ recorded: recordedToolCallFileCount }} files. The recorded patch omits ${{ omitted: omittedToolCallFiles }} of them.`}
               </PanelFrame.Notice>
             )}
             {!renderablePatch && toolCallPreview && toolCallPreview.content.length > 0 ? (
@@ -1649,7 +1672,7 @@ export default function DiffPanel({
                         wordWrap && "whitespace-pre-wrap wrap-break-word",
                       )}
                     >
-                      {text === "" ? gt("Empty content.") : text}
+                      {text === "" ? gt`Empty content.` : text}
                     </pre>
                   </div>
                 ))}
@@ -1659,21 +1682,21 @@ export default function DiffPanel({
                 <DiffPanelLoadingState
                   label={
                     toolCallSelection
-                      ? gt("Loading tool call diff...")
+                      ? gt`Loading tool call diff...`
                       : selectedTurn
-                        ? gt("Loading checkpoint diff...")
+                        ? gt`Loading checkpoint diff...`
                         : selectedGitScope === "unstaged"
-                          ? gt("Loading uncommitted changes...")
+                          ? gt`Loading uncommitted changes...`
                           : selectedGitScope === "commit"
-                            ? gt("Loading commit...")
-                            : gt("Loading changes...")
+                            ? gt`Loading commit...`
+                            : gt`Loading changes...`
                   }
                 />
               ) : selectedPatchError ? (
                 <PanelEmptyState
                   tone="error"
                   icon={<TriangleAlertIcon />}
-                  title={gt("Couldn't load this diff")}
+                  title={gt`Couldn't load this diff`}
                   description={selectedPatchError}
                   action={
                     !selectedTurn && canRefreshGitDiff ? (
@@ -1690,34 +1713,37 @@ export default function DiffPanel({
               ) : hasNoNetChanges ? (
                 <PanelEmptyState
                   icon={<FileCheckIcon />}
-                  title={gt("No changes")}
+                  title={gt`No changes`}
                   description={
                     selectedTurn
-                      ? gt("This turn left every file as it was.")
+                      ? gt`This turn left every file as it was.`
                       : selectedGitScope === "unstaged"
-                        ? gt("The working tree matches the last commit.")
+                        ? gt`The working tree matches the last commit.`
                         : selectedGitScope === "commit"
-                          ? gt("This commit has no changes.")
-                          : gt("This branch has no changes against its base.")
+                          ? gt`This commit has no changes.`
+                          : gt`This branch has no changes against its base.`
                   }
                 />
               ) : (
                 <PanelEmptyState
                   icon={<FileDiffIcon />}
-                  title={gt("No patch available")}
-                  description={gt("There is nothing to show for this selection.")}
+                  title={gt`No patch available`}
+                  description={gt`There is nothing to show for this selection.`}
                 />
               )
             ) : shownFileEntries.length === 0 && testFileCount > 0 ? (
               <div className="flex h-full flex-wrap items-center justify-center gap-2 px-3 py-2 text-meta text-dim-foreground">
                 <p>
-                  {gt(
-                    "{count, plural, one {{count} test file hidden} other {{count} test files hidden}}",
+                  {gt`${plural(
                     { count: testFileCount },
-                  )}
+                    {
+                      one: part`${{ count: testFileCount }} test file hidden`,
+                      other: part`${{ count: testFileCount }} test files hidden`,
+                    },
+                  )}`}
                 </p>
                 <InlineButton onClick={() => setHideTestFiles(false)}>
-                  {gt("Show test files")}
+                  {gt`Show test files`}
                 </InlineButton>
               </div>
             ) : lazySource || renderablePatch?.kind === "files" ? (
@@ -1734,7 +1760,7 @@ export default function DiffPanel({
                   }}
                   onContextMenuCapture={(event) => {
                     const composedPath = event.nativeEvent.composedPath?.() ?? [];
-                    const filePath = diffHeaderTitlePath(composedPath)?.trim();
+                    const filePath = diffHeaderTitlePath(composedPath);
                     if (!filePath) return;
                     event.preventDefault();
                     const repositoryFile = repositoryFileTarget(filePath);
@@ -1838,10 +1864,10 @@ export default function DiffPanel({
                     resizable
                     storageKey="t3code:diff-file-tree-width"
                     defaultWidthFraction={0.4}
-                    resizeLabel={gt("Resize Changes files")}
+                    resizeLabel={gt`Resize Changes files`}
                   >
                     <DiffFileTree
-                      ariaLabel={gt("{section} files", { section: reviewSectionTitle })}
+                      ariaLabel={gt`${{ section: reviewSectionTitle }} files`}
                       entries={fileTreeEntries}
                       selectedPath={selectedFilePath}
                       revealRequestId={selectedFileRevealRequestId}

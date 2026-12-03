@@ -20,8 +20,8 @@ export const WORKSPACE_TAB_LABELS = {
   ...NAVIGATION_TAB_LABELS,
   ...(Platform.OS === "ios"
     ? {
-        threads: msg("Chats", { $context: "navigation tab, list of chat threads" }),
-        pullRequests: msg("PRs", { $context: "navigation tab, pull requests" }),
+        threads: msg({ context: "navigation tab, list of chat threads" })`Chats`,
+        pullRequests: msg({ context: "navigation tab, pull requests" })`PRs`,
       }
     : {}),
 };

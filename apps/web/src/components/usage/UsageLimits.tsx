@@ -145,20 +145,11 @@ function WindowBar({
   const summary =
     timeLeft === null
       ? resetsIn
-        ? gt("{label}: {remaining}% left, {resetsIn}", { label, remaining, resetsIn })
-        : gt("{label}: {remaining}% left", { label, remaining })
+        ? gt`${{ label }}: ${{ remaining }}% left, ${{ resetsIn }}`
+        : gt`${{ label }}: ${{ remaining }}% left`
       : resetsIn
-        ? gt("{label}: {remaining}% left, {timeLeft}% of the window left, {resetsIn}", {
-            label,
-            remaining,
-            timeLeft,
-            resetsIn,
-          })
-        : gt("{label}: {remaining}% left, {timeLeft}% of the window left", {
-            label,
-            remaining,
-            timeLeft,
-          });
+        ? gt`${{ label }}: ${{ remaining }}% left, ${{ timeLeft }}% of the window left, ${{ resetsIn }}`
+        : gt`${{ label }}: ${{ remaining }}% left, ${{ timeLeft }}% of the window left`;
 
   return (
     <SharedTooltipTrigger
@@ -173,10 +164,8 @@ function WindowBar({
       }
       label={
         <div className="flex flex-col gap-0.5">
-          <span className="text-foreground">{gt("{remaining}% left", { remaining })}</span>
-          {timeLeft !== null ? (
-            <span>{gt("{timeLeft}% of the window left", { timeLeft })}</span>
-          ) : null}
+          <span className="text-foreground">{gt`${{ remaining }}% left`}</span>
+          {timeLeft !== null ? <span>{gt`${{ timeLeft }}% of the window left`}</span> : null}
           {timeLeft !== null ? (
             <span className="text-muted-foreground">
               <T>The line is where even spending would be.</T>
@@ -184,7 +173,7 @@ function WindowBar({
           ) : null}
           {pace ? <Text variant="meta">{m(PACE[pace].label)}</Text> : null}
           {resetsAt ? (
-            <span className="text-muted-foreground">{gt("Resets {resetsAt}", { resetsAt })}</span>
+            <span className="text-muted-foreground">{gt`Resets ${{ resetsAt }}`}</span>
           ) : null}
           {resetsIn ? <span className="text-muted-foreground">{resetsIn}</span> : null}
         </div>
@@ -250,7 +239,7 @@ export function LimitWindows({
             </span>
             <WindowBar color={color} window={window} now={now} />
             <Text variant="meta" numeric>
-              {gt("{remaining}% left", { remaining: remainingPercent(window) })}
+              {gt`${{ remaining: remainingPercent(window) }}% left`}
             </Text>
           </Fragment>
         );
@@ -364,7 +353,7 @@ export function ResetCredits({
               disabled={busy || !canManageProviders}
               onClick={() => confirm(choice)}
             >
-              {busy ? gt("Using…") : choice.actionLabel}
+              {busy ? gt`Using…` : choice.actionLabel}
             </Button>
           ) : null}
         </div>
