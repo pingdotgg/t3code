@@ -1512,7 +1512,7 @@ describe("pullCurrentBranch", () => {
           const handle = yield* delegate.spawn(command);
           const isPull =
             ChildProcess.isStandardCommand(command) &&
-            command.args.includes("pull") &&
+            command.args[0] === "merge" &&
             command.args.includes("--ff-only");
           if (isPull) onPull?.(command.args.map(String));
           return isPull
@@ -1572,7 +1572,11 @@ describe("pullCurrentBranch", () => {
         const spawner = ChildProcessSpawner.make((command) =>
           Effect.gen(function* () {
             const handle = yield* delegate.spawn(command);
-            if (!ChildProcess.isStandardCommand(command) || !command.args.includes("fetch"))
+            // Pull's own fetch writes FETCH_HEAD; a status fetch does not.
+            if (
+              !ChildProcess.isStandardCommand(command) ||
+              !command.args.includes("--no-write-fetch-head")
+            )
               return handle;
             const commandCwd = String(command.options.cwd);
             if (commandCwd === targetPath) targetFetches++;
@@ -1825,12 +1829,12 @@ describe("pullCurrentBranch", () => {
           Effect.gen(function* () {
             if (!ChildProcess.isStandardCommand(command)) return yield* delegate.spawn(command);
             const target = NodeFS.realpathSync.native(String(command.options.cwd)) === targetPath;
-            if (target && command.args.includes("pull")) {
+            if (target && command.args[0] === "fetch") {
               events.push("pull-spawn");
               yield* Deferred.succeed(pullStarted, undefined);
             }
             const handle = yield* delegate.spawn(command);
-            if (target && command.args.includes("fetch")) {
+            if (target && command.args.includes("--no-write-fetch-head")) {
               yield* Deferred.succeed(fetchStarted, undefined);
               yield* Deferred.await(releaseFetch);
               yield* handle.exitCode;
@@ -1889,38 +1893,91 @@ describe("pullCurrentBranch", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("does not fast-forward a branch switched to after the pull checked HEAD", () =>
+  // The pull's fetch starts after it has read the branch, the upstream and HEAD.
+  it.effect.each([false, true])(
+    "does not fast-forward a branch switched to after the pull checked HEAD, switched back=%s",
+    (switchedBack) =>
+      Effect.gen(function* () {
+        const { cwd, updater, initialBranch } = yield* cloneBehindRemote;
+        const baseHead = yield* git(cwd, ["rev-parse", "HEAD"]);
+        yield* git(updater, ["checkout", "-b", "feature", "HEAD~1"]);
+        yield* writeTextFile(updater, "feature.txt", "feature\n");
+        yield* git(updater, ["add", "feature.txt"]);
+        yield* git(updater, ["commit", "-m", "feature commit"]);
+        yield* git(updater, ["push", "origin", "feature"]);
+        yield* git(cwd, ["fetch", "origin"]);
+        yield* git(cwd, ["branch", "feature", baseHead]);
+        yield* git(cwd, ["branch", "--set-upstream-to", "origin/feature", "feature"]);
+        const targetPath = NodeFS.realpathSync.native(cwd);
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const switchTo = (branch: string) =>
+          NodeChildProcess.execFileSync("git", ["switch", "--quiet", branch], { cwd });
+        const spawner = ChildProcessSpawner.make((command) =>
+          Effect.gen(function* () {
+            const fetch =
+              ChildProcess.isStandardCommand(command) &&
+              command.args[0] === "fetch" &&
+              String(command.options.cwd) === targetPath;
+            if (fetch) switchTo("feature");
+            const handle = yield* delegate.spawn(command);
+            if (!fetch || !switchedBack) return handle;
+            return ChildProcessSpawner.makeHandle({
+              ...handle,
+              exitCode: handle.exitCode.pipe(
+                Effect.tap(() => Effect.sync(() => switchTo(initialBranch))),
+              ),
+            });
+          }),
+        );
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+
+        const error = yield* Effect.flip(driver.pullCurrentBranch(cwd));
+
+        assert.include(error.detail, "moved to another branch");
+        assert.equal(yield* git(cwd, ["rev-parse", "feature"]), baseHead);
+        assert.equal(yield* git(cwd, ["rev-parse", initialBranch]), baseHead);
+        assert.equal(yield* git(cwd, ["status", "--porcelain"]), "");
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  // `git pull` refreshes the index before it checks out; the same must hold on a locked copy.
+  it.effect("pulls a change to a file whose stat no longer matches the index", () =>
     Effect.gen(function* () {
+      const driver = yield* GitVcsDriver.GitVcsDriver;
       const { cwd, updater, initialBranch } = yield* cloneBehindRemote;
-      const baseHead = yield* git(cwd, ["rev-parse", "HEAD"]);
-      yield* git(updater, ["checkout", "-b", "feature", "HEAD~1"]);
-      yield* writeTextFile(updater, "feature.txt", "feature\n");
-      yield* git(updater, ["add", "feature.txt"]);
-      yield* git(updater, ["commit", "-m", "feature commit"]);
-      yield* git(updater, ["push", "origin", "feature"]);
+      yield* writeTextFile(updater, "README.md", "updated upstream\n");
+      yield* git(updater, ["commit", "-am", "update readme"]);
+      yield* git(updater, ["push", "origin", initialBranch]);
+      const remoteHead = yield* git(updater, ["rev-parse", "HEAD"]);
+      yield* git(cwd, ["update-index", "--refresh"]);
+      const { atimeMs, mtimeMs } = NodeFS.statSync(`${cwd}/README.md`);
+      NodeFS.utimesSync(`${cwd}/README.md`, atimeMs / 1000, mtimeMs / 1000 + 5);
+
+      const result = yield* driver.pullCurrentBranch(cwd);
+
+      assert.equal(result.status, "pulled");
+      assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), remoteHead);
+      assert.equal(yield* git(cwd, ["status", "--porcelain"]), "");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("still fails when the remote no longer has the upstream branch", () =>
+    Effect.gen(function* () {
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const { cwd, updater } = yield* cloneBehindRemote;
+      const before = yield* git(cwd, ["rev-parse", "HEAD"]);
+      yield* git(updater, ["push", "origin", "HEAD:refs/heads/other"]);
       yield* git(cwd, ["fetch", "origin"]);
-      yield* git(cwd, ["branch", "feature", baseHead]);
-      yield* git(cwd, ["branch", "--set-upstream-to", "origin/feature", "feature"]);
-      const targetPath = NodeFS.realpathSync.native(cwd);
-      const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const spawner = ChildProcessSpawner.make((command) => {
-        if (
-          ChildProcess.isStandardCommand(command) &&
-          command.args.includes("pull") &&
-          String(command.options.cwd) === targetPath
-        ) {
-          NodeChildProcess.execFileSync("git", ["switch", "--quiet", "feature"], { cwd });
-        }
-        return delegate.spawn(command);
-      });
-      const driver = yield* makeGitVcsDriverCore().pipe(
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-      );
+      yield* git(cwd, ["checkout", "-b", "other", before]);
+      yield* git(cwd, ["branch", "--set-upstream-to", "origin/other"]);
+      yield* git(updater, ["push", "origin", ":other"]);
 
-      yield* Effect.result(driver.pullCurrentBranch(cwd));
+      const error = yield* Effect.flip(driver.pullCurrentBranch(cwd));
 
-      assert.equal(yield* git(cwd, ["rev-parse", "feature"]), baseHead);
-      assert.equal(yield* git(cwd, ["rev-parse", initialBranch]), baseHead);
+      assert.equal(error.detail, "git pull failed");
+      assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), before);
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -2035,7 +2092,7 @@ describe("pullCurrentBranch", () => {
         const spawner = ChildProcessSpawner.make((command) =>
           Effect.gen(function* () {
             const handle = yield* delegate.spawn(command);
-            if (!ChildProcess.isStandardCommand(command) || !command.args.includes("pull")) {
+            if (!ChildProcess.isStandardCommand(command) || command.args[0] !== "fetch") {
               return handle;
             }
             pulls += 1;
@@ -2134,7 +2191,9 @@ describe("pullCurrentBranch", () => {
         const spawner = ChildProcessSpawner.make((command) =>
           Effect.gen(function* () {
             const handle = yield* delegate.spawn(command);
-            if (!ChildProcess.isStandardCommand(command) || command.args[0] !== subcommand) {
+            // Pull checks out with the merge that follows its fetch.
+            const checkout = subcommand === "pull" ? "merge" : subcommand;
+            if (!ChildProcess.isStandardCommand(command) || command.args[0] !== checkout) {
               return handle;
             }
             yield* Deferred.succeed(checkoutStarted, undefined);
