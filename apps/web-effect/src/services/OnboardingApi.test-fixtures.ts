@@ -30,6 +30,8 @@ export interface OnboardingMemoryState {
     readonly credential: string;
     readonly events: ReadonlyArray<GuestStreamEvent>;
   } | null;
+  /** Whether Welcome was already finished; not by default. */
+  readonly completed?: boolean;
 }
 
 export const defaultOnboardingMemoryState: OnboardingMemoryState = {
@@ -79,7 +81,7 @@ export const makeMemory = (initial: OnboardingMemoryState = defaultOnboardingMem
   Layer.effect(
     OnboardingApi,
     Effect.gen(function* () {
-      const completedRef = yield* Ref.make(false);
+      const completedRef = yield* Ref.make(initial.completed ?? false);
       const pairedRef = yield* Ref.make(false);
       const guestPaired = yield* Ref.make(false);
       return {

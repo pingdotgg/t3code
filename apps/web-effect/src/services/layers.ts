@@ -38,19 +38,21 @@ import { AccountPageRoots } from "../components/clerk/accountPages.ts";
  * Every live service. The app-wide ones talk to the primary environment, the page's own
  * server; `EnvironmentServices` builds the thread services for any other environment.
  */
+const settingsCore = SettingsCoreApi.layer.pipe(Layer.provideMerge(ServerSettingsApi.layer));
+
 export const layer = Layer.mergeAll(
   T3Server.layer,
   ThreadApi.layer,
   ComposerApi.layer,
   SidebarApi.layer,
-  SettingsCoreApi.layer.pipe(Layer.provideMerge(ServerSettingsApi.layer)),
+  settingsCore,
   SettingsAgentsApi.layer,
   SettingsDataAcrossEnvironments.layer.pipe(Layer.provide(SettingsDataApi.layer)),
   FilesApi.layer,
   PreviewApi.layer,
   SourceControlAcrossEnvironments.layer.pipe(Layer.provide(SourceControlApi.layer)),
   WorkflowsApi.layer,
-  OnboardingApi.layer,
+  OnboardingApi.layer.pipe(Layer.provide(settingsCore)),
   DeviceApi.layer,
   LinkedThreadsApi.layer,
   ProjectFavicons.layer,

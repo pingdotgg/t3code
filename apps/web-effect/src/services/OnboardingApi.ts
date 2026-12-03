@@ -39,8 +39,8 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
 
-import { storedString } from "../lib/storage.ts";
 import type * as Environments from "./Environments.ts";
+import * as SettingsCoreApi from "./SettingsCoreApi.ts";
 import * as T3Rpc from "./T3Rpc.ts";
 
 /** What the pairing page needs to word itself: how this environment lets a browser in. */
@@ -286,10 +286,6 @@ export class OnboardingApi extends Context.Service<
 const GuestErrorBody = Schema.Struct({ message: Schema.String });
 
 const UNREACHABLE = msg("Could not reach this environment. Try again.");
-const onboardingCompletedAt = storedString(
-  "t3code:web-effect:onboarding-completed-at",
-  Schema.String,
-);
 
 export const isImportSource = Schema.is(AgentSessionSource);
 
@@ -352,6 +348,7 @@ const providerBinaryPaths = (settings: unknown): Readonly<Record<string, string>
 
 const make = Effect.gen(function* () {
   const rpc = yield* T3Rpc.T3Rpc;
+  const settings = yield* SettingsCoreApi.SettingsCoreApi;
   const http = rpc.http;
 
   const authInfo = http.execute(HttpClientRequest.get("/api/auth/session")).pipe(
@@ -672,7 +669,11 @@ const make = Effect.gen(function* () {
     refreshProviders,
     scanProjects,
     allowUsageAccess,
-    onboardingCompleted: Effect.map(onboardingCompletedAt.get, Option.isSome),
+    // apps/web's firstRun: the completion is a client setting, so the desktop app keeps it too.
+    onboardingCompleted: settings.clientSettings.pipe(
+      Stream.runHead,
+      Effect.map(Option.exists((client) => client.onboardingCompletedAt != null)),
+    ),
     runSetupCommand,
     turnOnProvider: Effect.fn("OnboardingApi.turnOnProvider")(function* (
       instanceId: ProviderInstanceId,
@@ -728,7 +729,7 @@ const make = Effect.gen(function* () {
       return result.importedCount;
     }),
     completeOnboarding: Effect.flatMap(DateTime.now, (at) =>
-      onboardingCompletedAt.set(DateTime.formatIso(at)),
+      settings.updateClientSettings({ onboardingCompletedAt: DateTime.formatIso(at) }),
     ),
   };
 });
