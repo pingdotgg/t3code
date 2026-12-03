@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
+import { isStreamSchema } from "effect/rpc/RpcSchema";
 
 import { AssetCreateUrlResult, AttachmentCreateUploadUrlResult } from "./assets.ts";
 import { AuthSourceControlWriteScope } from "./auth.ts";
@@ -21,7 +22,19 @@ import {
   PluginRunSessionsInput,
   PluginRunSessionsPage,
 } from "./pluginCards.ts";
+import {
+  ReviewAskRecord,
+  ReviewAskSearchPeopleInput,
+  ReviewAskSendInput,
+  ReviewAskSuggestInput,
+  ReviewAskThreadInput,
+  ReviewerSuggestions,
+} from "./reviewAsk.ts";
 import { WS_METHODS, WsRpcGroup } from "./rpc.ts";
+
+const decodeSearchPeopleSuccess = Schema.decodeSync(
+  WsRpcGroup.requests.get("reviewAsk.searchPeople")!.successSchema,
+);
 
 describe("WebSocket RPC contracts", () => {
   it.each([
@@ -53,6 +66,61 @@ describe("WebSocket RPC contracts", () => {
     };
     expect(decodeError(pluginError)).toMatchObject(pluginError);
     expect(decodeError(authError)).toMatchObject(authError);
+  });
+
+  describe("review ask", () => {
+    const reviewAskError = { _tag: "ReviewAskError", reason: "disabled", message: "Disabled." };
+    const authError = {
+      _tag: "EnvironmentAuthorizationError",
+      message: "Scope required.",
+      requiredScope: "orchestration:operate",
+    };
+
+    it.each([
+      ["reviewAskSuggest", "reviewAsk.suggest", ReviewAskSuggestInput, ReviewerSuggestions],
+      ["reviewAskSearchPeople", "reviewAsk.searchPeople", ReviewAskSearchPeopleInput, null],
+      ["reviewAskSend", "reviewAsk.send", ReviewAskSendInput, ReviewAskRecord],
+      ["reviewAskDismiss", "reviewAsk.dismiss", ReviewAskThreadInput, Schema.Void],
+      ["reviewAskUndismiss", "reviewAsk.undismiss", ReviewAskThreadInput, Schema.Void],
+      ["reviewAskStop", "reviewAsk.stop", ReviewAskThreadInput, Schema.Void],
+    ] as const)("binds %s to its unary wire schemas", (key, method, payload, success) => {
+      expect(WS_METHODS[key]).toBe(method);
+      const rpc = WsRpcGroup.requests.get(method);
+      if (rpc === undefined) throw new Error(`${method} is not registered`);
+      expect(rpc.payloadSchema).toBe(payload);
+      if (success === null) {
+        const people = [{ slackUserId: "U01", name: "Ada", title: "Engineer" }];
+        expect(decodeSearchPeopleSuccess(people)).toStrictEqual(people);
+      } else {
+        expect(rpc.successSchema).toBe(success);
+      }
+
+      const decodeError = Schema.decodeUnknownSync(rpc.errorSchema);
+      expect(decodeError(reviewAskError)).toMatchObject(reviewAskError);
+      expect(decodeError(authError)).toMatchObject(authError);
+    });
+
+    it("streams review ask records for a required thread ID", () => {
+      expect(WS_METHODS.reviewAskSubscribe).toBe("reviewAsk.subscribe");
+      const rpc = WsRpcGroup.requests.get("reviewAsk.subscribe");
+      if (rpc === undefined) throw new Error("reviewAsk.subscribe is not registered");
+      const decodePayload = Schema.decodeUnknownSync(rpc.payloadSchema);
+      expect(decodePayload({ threadId: "thread-1" })).toStrictEqual({ threadId: "thread-1" });
+      expect(() => decodePayload({})).toThrow(/threadId/);
+      if (!isStreamSchema(rpc.successSchema))
+        throw new Error("reviewAsk.subscribe is not a stream");
+      expect(rpc.successSchema.success).toBe(ReviewAskRecord);
+      const decodeError = Schema.decodeUnknownSync(rpc.successSchema.error);
+      expect(decodeError(authError)).toMatchObject(authError);
+      expect(() => decodeError(reviewAskError)).toThrow(/EnvironmentAuthorizationError/);
+    });
+
+    it.each(["reviewAsk.send", "reviewAsk.dismiss", "reviewAsk.undismiss", "reviewAsk.stop"])(
+      "requires the operate scope for %s",
+      (method) => {
+        expect(clientRpcRequiredScopes(method, undefined)).toStrictEqual(["orchestration:operate"]);
+      },
+    );
   });
 
   it("only accepts asset and upload URLs on their own server routes", () => {

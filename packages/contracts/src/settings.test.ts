@@ -722,6 +722,10 @@ describe("voice settings", () => {
 });
 
 describe("ServerSettings outbound defaults", () => {
+  it("keeps review asks off for settings without a saved preference", () => {
+    expect(decodeServerSettings({}).reviewAskEnabled).toBe(false);
+  });
+
   it("keeps the upstream model list and version lookups off until the user switches them on", () => {
     expect(decodeServerSettings({}).enableProviderUpdateChecks).toBe(false);
     expect(DEFAULT_SERVER_SETTINGS.enableProviderUpdateChecks).toBe(false);

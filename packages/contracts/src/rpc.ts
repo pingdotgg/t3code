@@ -251,6 +251,16 @@ import {
   SlackStreamEvent,
 } from "./slack.ts";
 import {
+  ReviewAskError,
+  ReviewAskRecord,
+  ReviewAskSearchPeopleInput,
+  ReviewAskSendInput,
+  ReviewAskSuggestInput,
+  ReviewAskThreadInput,
+  ReviewerSuggestions,
+  SlackPerson,
+} from "./reviewAsk.ts";
+import {
   GuestShareCreateError,
   GuestShareCreateInput,
   GuestShareCreateResult,
@@ -840,6 +850,14 @@ export const WS_METHODS = {
   slackMarkUnseen: "slack.markUnseen",
   slackDismiss: "slack.dismiss",
   slackUndismiss: "slack.undismiss",
+
+  reviewAskSuggest: "reviewAsk.suggest",
+  reviewAskSearchPeople: "reviewAsk.searchPeople",
+  reviewAskSend: "reviewAsk.send",
+  reviewAskDismiss: "reviewAsk.dismiss",
+  reviewAskUndismiss: "reviewAsk.undismiss",
+  reviewAskStop: "reviewAsk.stop",
+  reviewAskSubscribe: "reviewAsk.subscribe",
 
   sourceControlLookupRepository: "sourceControl.lookupRepository",
   sourceControlCloneRepository: "sourceControl.cloneRepository",
@@ -1797,6 +1815,51 @@ const WsSlackUndismissRpc = Rpc.make(WS_METHODS.slackUndismiss, {
   payload: SlackActivityKeyInput,
   success: Schema.Void,
   error: SlackRpcError,
+});
+
+const ReviewAskRpcError = Schema.Union([ReviewAskError, EnvironmentAuthorizationError]);
+
+const WsReviewAskSuggestRpc = Rpc.make(WS_METHODS.reviewAskSuggest, {
+  payload: ReviewAskSuggestInput,
+  success: ReviewerSuggestions,
+  error: ReviewAskRpcError,
+});
+
+const WsReviewAskSearchPeopleRpc = Rpc.make(WS_METHODS.reviewAskSearchPeople, {
+  payload: ReviewAskSearchPeopleInput,
+  success: Schema.Array(SlackPerson),
+  error: ReviewAskRpcError,
+});
+
+const WsReviewAskSendRpc = Rpc.make(WS_METHODS.reviewAskSend, {
+  payload: ReviewAskSendInput,
+  success: ReviewAskRecord,
+  error: ReviewAskRpcError,
+});
+
+const WsReviewAskDismissRpc = Rpc.make(WS_METHODS.reviewAskDismiss, {
+  payload: ReviewAskThreadInput,
+  success: Schema.Void,
+  error: ReviewAskRpcError,
+});
+
+const WsReviewAskUndismissRpc = Rpc.make(WS_METHODS.reviewAskUndismiss, {
+  payload: ReviewAskThreadInput,
+  success: Schema.Void,
+  error: ReviewAskRpcError,
+});
+
+const WsReviewAskStopRpc = Rpc.make(WS_METHODS.reviewAskStop, {
+  payload: ReviewAskThreadInput,
+  success: Schema.Void,
+  error: ReviewAskRpcError,
+});
+
+const WsReviewAskSubscribeRpc = Rpc.make(WS_METHODS.reviewAskSubscribe, {
+  payload: Schema.Struct({ threadId: ThreadId }),
+  success: ReviewAskRecord,
+  error: EnvironmentAuthorizationError,
+  stream: true,
 });
 
 const WsSourceControlLookupRepositoryRpc = Rpc.make(WS_METHODS.sourceControlLookupRepository, {
@@ -2940,6 +3003,13 @@ export const WsRpcGroup = RpcGroup.make(
   WsSlackMarkUnseenRpc,
   WsSlackDismissRpc,
   WsSlackUndismissRpc,
+  WsReviewAskSuggestRpc,
+  WsReviewAskSearchPeopleRpc,
+  WsReviewAskSendRpc,
+  WsReviewAskDismissRpc,
+  WsReviewAskUndismissRpc,
+  WsReviewAskStopRpc,
+  WsReviewAskSubscribeRpc,
   WsGuestShareCreateRpc,
   WsServerProbeRpc,
   WsServerGetConfigRpc,
