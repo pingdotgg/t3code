@@ -1,4 +1,4 @@
-import type { CommandView } from "@t3tools/shared/commandViews";
+import { type CommandView, gatewayService } from "@t3tools/shared/commandViews";
 import { useGT } from "gt-react";
 import { type ReactNode, useState } from "react";
 
@@ -13,18 +13,12 @@ interface CommandViewPanelProps extends CommandViewOutputInput {
 
 const GATEWAY_TOOL = /\bmcp-gateway\s+call\s+["']?([\w.-]+)/;
 
-const GATEWAY_SERVICES: ReadonlyArray<readonly [prefix: string, service: string]> = [
-  ["jira_", "Jira"],
-  ["slack_", "Slack"],
-  ["confluence_", "Confluence"],
-];
-
 /** Names the tool and service in a generic gateway view's header; other views pass through. */
 export function withGatewayHeader(view: CommandView, command: string): CommandView {
   if (view.view !== "mcp-gateway.call" || view.kind !== "generic") return view;
   const toolName = GATEWAY_TOOL.exec(command)?.[1];
   if (toolName === undefined) return view;
-  const service = GATEWAY_SERVICES.find(([prefix]) => toolName.startsWith(prefix))?.[1];
+  const service = gatewayService(toolName);
   return service === undefined ? { ...view, toolName } : { ...view, toolName, service };
 }
 
