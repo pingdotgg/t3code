@@ -5,12 +5,12 @@ const pendingNativeCaptures = new WeakMap<Electron.WebContents, Promise<Electron
 export const hasPendingGuestCapture = (webContents: Electron.WebContents) =>
   pendingNativeCaptures.has(webContents);
 
-const captureNativePage = (webContents: Electron.WebContents) => {
+export const captureNativePage = (webContents: Electron.WebContents, stayHidden = true) => {
   if (hasPendingGuestCapture(webContents))
     throw new Error(
       "A native capture is still in progress on this guest. Try again after it settles.",
     );
-  const capture = webContents.capturePage(undefined, { stayHidden: true });
+  const capture = webContents.capturePage(undefined, { stayHidden });
   pendingNativeCaptures.set(webContents, capture);
   const settled = () => {
     if (pendingNativeCaptures.get(webContents) === capture)
