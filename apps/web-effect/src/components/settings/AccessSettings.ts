@@ -30,7 +30,7 @@ import {
   type AgentsClientSession,
   type AgentsConnectDevice,
   type AgentsPairingLink,
-} from "./AgentsModel.ts";
+} from "../../domain/settings/AgentsModel.ts";
 import { SaveServerSettings } from "./AgentsProvidersCommands.ts";
 import { GetAgentsAccess } from "./AgentsQueries.ts";
 import { UseInAnotherAppDialog } from "./IntegrationsSettings.ts";

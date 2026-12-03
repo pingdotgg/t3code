@@ -8,7 +8,7 @@ import {
   previewStreamModifiers,
   type PreviewStreamViewport,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
-import { PreviewViewportSetting, ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
@@ -17,6 +17,7 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
+import { BrowserAction } from "../../domain/preview.ts";
 import * as PreviewApi from "../../services/PreviewApi.ts";
 
 /** What the stream reports to the preview surface; frames stay on the canvas. */
@@ -40,19 +41,6 @@ export const ServerBrowserEvent = UiSchema.TaggedEnum({
   HandledCommand: { seq: Schema.Number },
 });
 export type ServerBrowserEvent = typeof ServerBrowserEvent.Type;
-
-/** What the preview chrome asks the page to do. */
-export const BrowserAction = UiSchema.TaggedEnum({
-  Navigate: { url: Schema.String },
-  History: { delta: Schema.Literals([-1, 1]) },
-  Reload: { ignoreCache: Schema.Boolean },
-  StopLoading: {},
-  SetViewport: { setting: PreviewViewportSetting },
-  TakeControl: {},
-  ReleaseControl: {},
-  AnswerDialog: { accept: Schema.Boolean, promptText: Schema.String },
-});
-export type BrowserAction = typeof BrowserAction.Type;
 
 /**
  * The chrome's pending ask of the page. A mount runs a new `seq` once and reports

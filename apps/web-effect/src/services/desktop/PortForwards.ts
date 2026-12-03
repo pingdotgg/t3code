@@ -7,8 +7,8 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import { desktopBridge } from "../../../lib/desktop.ts";
-import * as T3Rpc from "../../../services/T3Rpc.ts";
+import { desktopBridge } from "../../lib/desktop.ts";
+import * as T3Rpc from "../T3Rpc.ts";
 
 export class PortForwardError extends Schema.TaggedError<PortForwardError>()("PortForwardError", {
   port: Schema.Number,
@@ -65,7 +65,7 @@ export class PortForwards extends Context.Service<
       port: number,
     ) => Effect.Effect<void, PortForwardError>;
   }
->()("@t3tools/web-effect/components/desktop/preview/PortForwards") {}
+>()("@t3tools/web-effect/services/desktop/PortForwards") {}
 
 const unavailable = PortForwards.of({
   forwards: Stream.succeed([]),

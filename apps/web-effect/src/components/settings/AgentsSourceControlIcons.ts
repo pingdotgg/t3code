@@ -6,7 +6,7 @@ import {
 
 import { Icons } from "../Icons.ts";
 
-import type { AgentsSourceControlItem } from "./AgentsModel.ts";
+import type { AgentsSourceControlItem } from "../../domain/settings/AgentsModel.ts";
 import { sourceControlDefinition } from "./AgentsSourceControlLogic.ts";
 
 // apps/web's GitIcon and JujutsuIcon (components/Icons.tsx), drawn as images: Effect UI's HTML

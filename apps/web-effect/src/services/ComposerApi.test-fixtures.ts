@@ -1,0 +1,196 @@
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import {
+  StashEntry,
+  StoredDraft,
+  ComposerCatalog,
+  type ComposerEnvironmentNotices,
+  type LaunchThreadInput,
+  ThreadMention,
+  type SendPromptInput,
+} from "../domain/composer/composerSchemas.ts";
+import * as T3Server from "./T3Server.ts";
+import { ComposerRequestError, IDLE_ACTIVITY, ComposerApi, makeStashEntry } from "./ComposerApi.ts";
+
+const NO_NOTICES: ComposerEnvironmentNotices = { connection: null, serverUpdate: null };
+
+// Written as the wire carries it; decoding brands its ids.
+const MEMORY_COMPOSER_CATALOG = Schema.decodeSync(ComposerCatalog)({
+  freshContextSupported: true,
+  multipleModelsSupported: true,
+  environmentId: "env-local",
+  serverVersion: null,
+  providers: [
+    {
+      instanceId: "devReplay",
+      driver: "devReplay",
+      displayName: "Replay (dev)",
+      supportedRuntimeModes: [],
+      showInteractionModeToggle: true,
+      models: [{ slug: "showcase", name: "Showcase", descriptors: [] }],
+      skills: [
+        {
+          name: "review",
+          displayName: "Review",
+          description: "Review the current diff",
+          path: "/skills/review/SKILL.md",
+          enabled: true,
+        },
+      ],
+      slashCommands: [{ name: "compact", description: "Summarize the conversation" }],
+    },
+    {
+      instanceId: "codex",
+      driver: "codex",
+      displayName: "Codex",
+      supportedRuntimeModes: ["approval-required", "auto", "full-access"],
+      showInteractionModeToggle: true,
+      models: [
+        {
+          slug: "gpt-5",
+          name: "GPT-5",
+          descriptors: [
+            {
+              id: "reasoningEffort",
+              label: "Reasoning",
+              type: "select",
+              options: [
+                { id: "low", label: "Low" },
+                { id: "medium", label: "Medium", isDefault: true },
+                { id: "high", label: "High" },
+              ],
+            },
+            { id: "fastMode", label: "Fast mode", type: "boolean", currentValue: false },
+          ],
+        },
+      ],
+      skills: [],
+      slashCommands: [{ name: "usage-limits", description: "Show this provider's usage limits" }],
+    },
+  ],
+});
+
+const MEMORY_THREADS = Schema.decodeSync(Schema.Array(ThreadMention))([
+  { threadId: "thread-1", title: "Try Effect UI" },
+]);
+
+export interface ComposerApiMemoryOptions {
+  readonly catalog?: ComposerCatalog;
+  readonly threads?: ReadonlyArray<ThreadMention>;
+  readonly suggestion?: string;
+  readonly onSend?: (input: SendPromptInput) => void;
+  readonly onLaunch?: (input: LaunchThreadInput) => void;
+  /** The banner stack's environment state, so a test can drive offline and update notices. */
+  readonly notices?: Stream.Stream<ComposerEnvironmentNotices>;
+  readonly onRetryConnection?: (environmentId: EnvironmentId) => void;
+  /** Dictation in place of the microphone and transcriber, which tests never touch. */
+  readonly voice?: Partial<ComposerApi["Service"]["voice"]>;
+}
+
+export const makeMemory = (options?: ComposerApiMemoryOptions) =>
+  Layer.effect(
+    ComposerApi,
+    Effect.gen(function* () {
+      const drafts = yield* Ref.make(new Map<string, StoredDraft>());
+      const stash = yield* Ref.make<ReadonlyArray<StashEntry>>([]);
+      // With a memory T3Server alongside, sends reach its thread so app-level tests see replies.
+      const server = yield* Effect.serviceOption(T3Server.T3Server);
+      let launched = 0;
+      return {
+        catalog: Stream.succeed(options?.catalog ?? MEMORY_COMPOSER_CATALOG),
+        loadDraft: (key) =>
+          Ref.get(drafts).pipe(Effect.map((map) => Option.fromNullishOr(map.get(key)))),
+        saveDraft: (key, draft) =>
+          Ref.update(drafts, (map) => {
+            const next = new Map(map);
+            if (draft.text.length === 0 && draft.attachments.length === 0) next.delete(key);
+            else next.set(key, draft);
+            return next;
+          }),
+        listStash: Ref.get(stash),
+        saveStash: (input) =>
+          makeStashEntry(input).pipe(
+            Effect.flatMap((entry) => Ref.updateAndGet(stash, (list) => [entry, ...list])),
+          ),
+        removeStash: (id) => Ref.updateAndGet(stash, (list) => list.filter((e) => e.id !== id)),
+        sendPrompt: (input) =>
+          Effect.sync(() => options?.onSend?.(input)).pipe(
+            Effect.andThen(
+              Option.match(server, {
+                onNone: () => Effect.void,
+                onSome: (t3) =>
+                  t3.sendMessage({
+                    threadId: input.threadId,
+                    text: input.text,
+                    provider: input.provider,
+                    model: input.model,
+                    attachments: input.attachments,
+                  }),
+              }),
+            ),
+            Effect.catchTags({
+              T3ServerRequestError: (cause) =>
+                Effect.fail(new ComposerRequestError({ operation: "sendPrompt", cause })),
+            }),
+          ),
+        launchThread: (input, threadId) =>
+          Effect.sync(() => {
+            options?.onLaunch?.(input);
+            launched += 1;
+            return threadId ?? ThreadId.make(`thread-launched-${launched}`);
+          }),
+        listDraftRefs: () => Effect.succeed([]),
+        previousWorktree: () => Stream.succeed(null),
+        ensureScratchProject: Effect.fail(
+          new ComposerRequestError({ operation: "ensureScratch", cause: "no scratch project" }),
+        ),
+        setRuntimeMode: () => Effect.void,
+        refreshWorkspace: () => Effect.void,
+        limitRecovery: () => Stream.succeed(null),
+        updateLimitRecovery: () => Effect.void,
+        providerStatus: () => Stream.succeed(null),
+        refreshProviderStatus: () => Effect.void,
+        projectClone: () => Stream.succeed(null),
+        projectCloneAction: () => Effect.void,
+        searchThreads: (query) =>
+          Effect.succeed(
+            query.trim().length < 2
+              ? []
+              : (options?.threads ?? MEMORY_THREADS).filter((thread) =>
+                  thread.title.toLowerCase().includes(query.trim().toLowerCase()),
+                ),
+          ),
+        searchProjects: () => Effect.succeed([]),
+        promptSuggestion: () =>
+          options?.suggestion === undefined ? Stream.empty : Stream.succeed(options.suggestion),
+        forkSideChat: () => Effect.succeed(ThreadId.make("thread-side-1")),
+        restartAgentSession: () => Effect.void,
+        notices: () => options?.notices ?? Stream.succeed(NO_NOTICES),
+        retryConnection: (environmentId) =>
+          Effect.sync(() => options?.onRetryConnection?.(environmentId)),
+        disconnect: () => Effect.void,
+        voice: {
+          available: Effect.succeed(false),
+          status: Effect.succeed(null),
+          start: () => Effect.void,
+          activity: Stream.succeed(IDLE_ACTIVITY),
+          stop: Effect.succeed(""),
+          stopRecording: Effect.succeed(null),
+          cancel: Effect.void,
+          cleanUp: (request) => Effect.succeed(request.transcript),
+          models: () => Effect.succeed({ models: [] }),
+          downloadModel: () => Effect.succeed({ models: [] }),
+          selectModel: () => Effect.void,
+          cancelModelDownload: () => Effect.void,
+          ...options?.voice,
+        },
+      } satisfies ComposerApi["Service"];
+    }),
+  );
+
+export const layerMemory = makeMemory();

@@ -10,7 +10,7 @@ import {
 } from "@t3tools/contracts";
 import * as Equal from "effect/Equal";
 
-import type { CoreThemeState, CoreThemeStatePatch } from "./CoreThemes.ts";
+import type { CoreThemeState, CoreThemeStatePatch } from "../../domain/settings/CoreThemes.ts";
 
 // apps/web's "Restore device defaults" (useSettingsRestore in SettingsPanels.tsx): the theme, the
 // device's client settings and the primary environment's server settings it lists, in its order.

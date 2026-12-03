@@ -46,7 +46,7 @@ import {
   usageAccessAnswers,
   type UsageAccessPrompt,
 } from "./usage/UsageAccess.ts";
-import { usageErrorText } from "./usage/usageApi.ts";
+import { usageErrorText } from "../services/UsageApi.ts";
 import { limitPresentations, ResetCreditDialog, UsageLimits } from "./usage/UsageLimits.ts";
 import {
   DEFAULT_USAGE_PREFERENCES,
@@ -60,7 +60,7 @@ import {
   UsageWindowDays,
   PriceTarget,
   type PriceDialog,
-} from "./usage/usageModel.ts";
+} from "../domain/usage/usageModel.ts";
 import { UsageModelDialog } from "./usage/UsageModelDialog.ts";
 import { SEGMENTED_CLASS, UsageOverview, UsageSkeleton } from "./usage/UsageOverview.ts";
 import { UsagePriceDialog } from "./usage/UsagePriceDialog.ts";
@@ -71,7 +71,7 @@ import {
   USAGE_PRICE_FIELDS,
   usagePricePatch,
   usagePriceRowsChanged,
-} from "./usage/usagePrices.ts";
+} from "../domain/usage/usagePrices.ts";
 import {
   METRIC_OPTIONS,
   PROVIDER_ORDER,
@@ -80,7 +80,7 @@ import {
 } from "./usage/usagePresentation.ts";
 import { Breadcrumb, BreadcrumbItem, BreadcrumbSeparator } from "./workflows/breadcrumb.ts";
 
-export { UsageEvents, UsageMessage, UsageModel, UsageProps } from "./usage/usageModel.ts";
+export { UsageEvents, UsageMessage, UsageModel, UsageProps } from "../domain/usage/usageModel.ts";
 
 const OUTCOME_TEXT: Record<string, string> = {
   reset: msg("Reset applied. Your windows have cleared."),

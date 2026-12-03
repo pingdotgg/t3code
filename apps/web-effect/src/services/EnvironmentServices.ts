@@ -20,8 +20,6 @@ import * as PreviewApi from "./PreviewApi.ts";
 import * as SettingsDataApi from "./SettingsDataApi.ts";
 import * as SettingsAgentsApi from "./SettingsAgentsApi.ts";
 import * as ServerSettingsApi from "./ServerSettingsApi.ts";
-import * as SettingsCoreApi from "./SettingsCoreApi.ts";
-import type { CoreServerState } from "../components/settings/CoreSettingsDomain.ts";
 import * as LinkedThreadsApi from "./LinkedThreadsApi.ts";
 
 /**
@@ -130,50 +128,6 @@ const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(EnvironmentServices, make);
-
-/** Tests: each environment gets its own memory T3Server, seeded by `shells`. */
-export const makeMemory = (
-  seeds: Readonly<Record<string, Parameters<typeof T3Server.makeMemory>[0]>> = {},
-  sidebarApi: Layer.Layer<SidebarApi.SidebarApi> = SidebarApi.layerMemory,
-  /** Each environment's server settings, by environment id. */
-  serverSeeds: Readonly<Record<string, Partial<CoreServerState>>> = {},
-) =>
-  Layer.effect(
-    EnvironmentServices,
-    Effect.gen(function* () {
-      const environments = yield* Environments.Environments;
-      const map = yield* LayerMap.make((environmentId: EnvironmentId) =>
-        Layer.mergeAll(
-          T3Server.makeMemory({ environmentId, ...seeds[environmentId] }),
-          ThreadApi.layerMemory,
-          ComposerApi.layerMemory,
-          FilesApi.layerMemory,
-          SourceControlApi.makeMemory(environmentId),
-          sidebarApi,
-          LinkedThreadsApi.layerMemory,
-          WorkflowsApi.layerMemory,
-          SettingsDataApi.layerMemory,
-          SettingsAgentsApi.layerMemory,
-          // Fresh: the root built this same layer for the primary's settings.
-          Layer.fresh(
-            SettingsCoreApi.layerServerSettingsFromMemory.pipe(
-              Layer.provide(
-                SettingsCoreApi.makeMemory({ server: serverSeeds[environmentId] ?? {} }),
-              ),
-            ),
-          ),
-          DeviceApi.layerMemory,
-          PreviewApi.layerMemory,
-          ServerConfig.layerMemory,
-          T3Rpc.layerUnavailable,
-        ),
-      );
-      return EnvironmentServices.of({
-        primaryId: environments.primaryId,
-        get: (environmentId) => map.get(environmentId),
-      });
-    }),
-  );
 
 /**
  * Hands `run` the T3Server of `environmentId` (the app root's for the primary), holding that

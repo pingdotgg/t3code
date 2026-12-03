@@ -16,16 +16,18 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
-import { App } from "./components/App.ts";
-import { projectThreadSnapshot } from "./components/thread/timeline.ts";
+import { AppNoDeps } from "./components/App.ts";
+import { projectThreadSnapshot } from "./domain/thread/timeline.ts";
 import type { ShellState, ThreadItem } from "./model.ts";
 import { AppRoute } from "./routes.ts";
 import * as Environments from "./services/Environments.ts";
-import * as Layers from "./services/layers.ts";
 import * as SidebarApi from "./services/SidebarApi.ts";
-import * as T3Server from "./services/T3Server.ts";
 import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
-import * as ThreadApi from "./services/ThreadApi.ts";
+import * as ThreadApiFixtures from "./services/ThreadApi.test-fixtures.ts";
+import * as SidebarApiFixtures from "./services/SidebarApi.test-fixtures.ts";
+import * as T3ServerFixtures from "./services/T3Server.test-fixtures.ts";
+import * as EnvironmentsFixtures from "./services/Environments.test-fixtures.ts";
+import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 
 const threadId = ThreadId.make("thread-1");
 
@@ -75,7 +77,7 @@ const sidebarApi = (options: { readonly capable: boolean; readonly moves?: Array
         moveThreadWorkspace: (input) => Effect.sync(() => void options.moves?.push(input)),
       }),
     ),
-  ).pipe(Layer.provide(SidebarApi.layerMemory));
+  ).pipe(Layer.provide(SidebarApiFixtures.layerMemory));
 
 /** A session that may read threads but not change them. */
 const readOnlySession = Layer.effect(
@@ -86,7 +88,7 @@ const readOnlySession = Layer.effect(
       sessionGrants: () => Effect.succeed({ authenticated: true, scopes: [] }),
     }),
   ),
-).pipe(Layer.provide(Environments.makeMemory([Layers.PRIMARY_MEMORY_ENVIRONMENT])));
+).pipe(Layer.provide(EnvironmentsFixtures.makeMemory([LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT])));
 
 const FakeHtmlHost = Layer.succeed(Html.Host, {
   focus: () => undefined,
@@ -104,8 +106,8 @@ const appLayer = <Override = never>(
   override?: Layer.Layer<Override>,
 ) =>
   Layer.mergeAll(
-    Layers.makeMemory([Layers.PRIMARY_MEMORY_ENVIRONMENT], {}, sidebar).pipe(
-      Layer.provideMerge(T3Server.makeMemory({ shell })),
+    LayersFixtures.makeMemory([LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT], {}, sidebar).pipe(
+      Layer.provideMerge(T3ServerFixtures.makeMemory({ shell })),
     ),
     Router.memory({ routes: AppRoute, url: "/threads/thread-1" }),
     TestGlobalEvents.layer,
@@ -118,7 +120,7 @@ const pointer = { button: 2, x: 40, y: 40, shift: false, ctrl: false, alt: false
 const moveItem = HtmlLocator.role("menuitem", { name: "Move to project…" });
 
 const openThreadMenu = Effect.gen(function* () {
-  const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
+  const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
   yield* play.fire(row("Port the sidebar"), "contextmenu", pointer);
   yield* play.expect(HtmlLocator.role("menuitem", { name: "Rename thread" })).toExist();
   return play;
@@ -232,7 +234,7 @@ const missingFolder = {
 it.effect("pauses sending on a missing workspace folder and picks a new one in the palette", () => {
   const moves: Array<Move> = [];
   return Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     yield* play.expect(Locator.text("Workspace folder missing")).toExist();
     yield* play.expect(Locator.text("/repo")).toExist();
     yield* play
@@ -255,7 +257,7 @@ it.effect("pauses sending on a missing workspace folder and picks a new one in t
     Effect.provide(
       appLayer(
         sidebarApi({ capable: true, moves }),
-        ThreadApi.makeMemory({
+        ThreadApiFixtures.makeMemory({
           snapshots: { [threadId]: projectThreadSnapshot(missingFolder) },
         }),
       ),

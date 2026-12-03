@@ -10,7 +10,7 @@ import { msg, plural, part as gtPart } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { Button, Dialog } from "../../ui/index.ts";
-import { UsageMessage } from "./usageModel.ts";
+import { UsageMessage } from "../../domain/usage/usageModel.ts";
 import { ProviderMark, ShareBar } from "./UsageOverview.ts";
 import {
   cacheHitRate,

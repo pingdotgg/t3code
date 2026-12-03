@@ -6,7 +6,7 @@ import * as Stream from "effect/Stream";
 
 import { desktopBridge, isElectron } from "../../lib/desktop.ts";
 import { APP_SHORTCUT_COMMANDS } from "../../lib/keybindings.ts";
-import { type CoreThemeState, resolveCoreTheme } from "../settings/CoreThemes.ts";
+import { type CoreThemeState, resolveCoreTheme } from "../../domain/settings/CoreThemes.ts";
 import { AppMessage } from "./appSchema.ts";
 
 /** The macOS desktop app, whose traffic lights sit inside the page's top bar. */
@@ -67,19 +67,28 @@ interface WindowControlsOverlay extends EventTarget {
 /**
  * apps/web's window chrome classes on `<html>`: `electron` (drag regions), `electron-windows`
  * (the resize inset) and `wco` while Windows and Linux draw caption buttons over the page.
+ * Applied while it runs; it removes its classes and listener when it stops.
  */
-export function startWindowChrome(): void {
-  if (!isElectron || typeof document === "undefined") return;
-  const root = document.documentElement;
-  root.classList.add("electron");
-  if (desktopBridge?.getClientPlatform() === "win32") root.classList.add("electron-windows");
-  const overlay = (navigator as Navigator & { windowControlsOverlay?: WindowControlsOverlay })
-    .windowControlsOverlay;
-  if (overlay === undefined) return;
-  const sync = () => root.classList.toggle("wco", overlay.visible);
-  sync();
-  overlay.addEventListener("geometrychange", sync);
-}
+export const windowChrome: Stream.Stream<never> = Stream.callback(() =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      const root = document.documentElement;
+      const classes = ["electron"];
+      if (desktopBridge?.getClientPlatform() === "win32") classes.push("electron-windows");
+      root.classList.add(...classes);
+      const overlay = (navigator as Navigator & { windowControlsOverlay?: WindowControlsOverlay })
+        .windowControlsOverlay;
+      const sync = () => root.classList.toggle("wco", overlay?.visible === true);
+      sync();
+      overlay?.addEventListener("geometrychange", sync);
+      return () => {
+        overlay?.removeEventListener("geometrychange", sync);
+        root.classList.remove(...classes, "wco");
+      };
+    }),
+    (release) => Effect.sync(release),
+  ),
+);
 
 /** Clears the macOS traffic lights while windowed; fullscreen hides them. */
 export function applyTrafficLightInset(fullscreen: boolean): void {

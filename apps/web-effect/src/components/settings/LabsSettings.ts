@@ -6,7 +6,7 @@ import {
   type ServerSettings,
 } from "@t3tools/contracts";
 
-import type { CoreServerState } from "./CoreSettingsDomain.ts";
+import type { CoreServerState } from "../../domain/settings/CoreSettingsDomain.ts";
 import {
   CoreFormMessage,
   makeCoreSettingsForm,

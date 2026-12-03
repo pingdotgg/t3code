@@ -13,14 +13,14 @@ import * as Schema from "effect/Schema";
 
 import * as SettingsAgentsApi from "../../services/SettingsAgentsApi.ts";
 import { AuthOutcome, authOutcome, Outcome, outcome } from "./AgentsCommands.ts";
-import { AgentsEnvironmentTag } from "./AgentsModel.ts";
+import { AgentsEnvironmentTag } from "../../domain/settings/AgentsModel.ts";
 import {
   AgentsAcpAgent,
   AgentsAcpSessions,
   AgentsInstallState,
   AgentsProviderSettings,
   AgentsTextGeneratorModel,
-} from "./AgentsProvidersModel.ts";
+} from "../../domain/settings/AgentsProvidersModel.ts";
 
 export const AgentsAcpSessionsTag = Query.Tag("settings-agents/acp-sessions");
 

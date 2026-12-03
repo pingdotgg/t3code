@@ -12,7 +12,7 @@ import * as Stream from "effect/Stream";
 import { desktopBridge } from "../../../lib/desktop.ts";
 import type * as ComposerApi from "../../../services/ComposerApi.ts";
 import type * as SettingsCoreApi from "../../../services/SettingsCoreApi.ts";
-import { microphoneOrder } from "../../composer/microphones.ts";
+import { microphoneOrder } from "../../../domain/composer/microphones.ts";
 import { appleSpeechBridge, transcribeWithAppleSpeech } from "./appleSpeech.ts";
 
 /** Whether this device chose Apple Speech, which only the macOS desktop app offers. */

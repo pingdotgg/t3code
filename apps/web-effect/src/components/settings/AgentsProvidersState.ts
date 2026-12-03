@@ -2,8 +2,8 @@ import { UiSchema } from "effect/ui";
 import { ProjectId, ProviderInstanceId, SecretProviderId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
-import { AgentsAuthState } from "./AgentsModel.ts";
-import { AgentsInstallState } from "./AgentsProvidersModel.ts";
+import { AgentsAuthState } from "../../domain/settings/AgentsModel.ts";
+import { AgentsInstallState } from "../../domain/settings/AgentsProvidersModel.ts";
 
 const Removal = Schema.Struct({
   instanceId: ProviderInstanceId,

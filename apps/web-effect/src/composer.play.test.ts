@@ -21,8 +21,6 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
-import * as Environments from "./services/Environments.ts";
-import * as Layers from "./services/layers.ts";
 
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
@@ -36,29 +34,33 @@ import type {
   ComposerEnvironmentNotices,
   LaunchThreadInput,
   SendPromptInput,
-} from "./components/composer/composerSchemas.ts";
+} from "./domain/composer/composerSchemas.ts";
 import { NewThreadView, NewThreadProps } from "./components/NewThreadView.ts";
 import { AppRoute } from "./routes.ts";
 import * as ComposerApi from "./services/ComposerApi.ts";
-import * as EnvironmentServices from "./services/EnvironmentServices.ts";
-import * as FilesApi from "./services/FilesApi.ts";
-import * as ServerConfig from "./services/ServerConfig.ts";
-import * as SourceControlApi from "./services/SourceControlApi.ts";
-import * as T3Rpc from "./services/T3Rpc.ts";
-import * as T3Server from "./services/T3Server.ts";
-import * as LinkedThreadsApi from "./services/LinkedThreadsApi.ts";
-import * as SidebarApi from "./services/SidebarApi.ts";
-import * as ThreadApi from "./services/ThreadApi.ts";
-import * as WorkflowsApi from "./services/WorkflowsApi.ts";
-import * as SettingsAgentsApi from "./services/SettingsAgentsApi.ts";
-import * as DeviceApi from "./services/DeviceApi.ts";
-import * as PreviewApi from "./services/PreviewApi.ts";
-import * as PortForwards from "./components/desktop/preview/PortForwards.ts";
-import * as SnapShots from "./components/desktop/snapshot/SnapShots.ts";
-import * as SettingsDataApi from "./services/SettingsDataApi.ts";
+import * as PortForwards from "./services/desktop/PortForwards.ts";
+import * as SnapShots from "./services/desktop/SnapShots.ts";
 import { Toast } from "./ui/index.ts";
 import * as SettingsCoreApi from "./services/SettingsCoreApi.ts";
 import { I18n } from "./i18n/I18n.ts";
+import * as ThreadApiFixtures from "./services/ThreadApi.test-fixtures.ts";
+import * as T3RpcFixtures from "./services/T3Rpc.test-fixtures.ts";
+import * as ServerConfigFixtures from "./services/ServerConfig.test-fixtures.ts";
+import * as LinkedThreadsApiFixtures from "./services/LinkedThreadsApi.test-fixtures.ts";
+import * as DeviceApiFixtures from "./services/DeviceApi.test-fixtures.ts";
+import * as PreviewApiFixtures from "./services/PreviewApi.test-fixtures.ts";
+import * as SidebarApiFixtures from "./services/SidebarApi.test-fixtures.ts";
+import * as FilesApiFixtures from "./services/FilesApi.test-fixtures.ts";
+import * as SettingsDataApiFixtures from "./services/SettingsDataApi.test-fixtures.ts";
+import * as SettingsAgentsApiFixtures from "./services/SettingsAgentsApi.test-fixtures.ts";
+import * as SourceControlApiFixtures from "./services/SourceControlApi.test-fixtures.ts";
+import * as WorkflowsApiFixtures from "./services/WorkflowsApi.test-fixtures.ts";
+import * as ComposerApiFixtures from "./services/ComposerApi.test-fixtures.ts";
+import * as SettingsCoreApiFixtures from "./services/SettingsCoreApi.test-fixtures.ts";
+import * as T3ServerFixtures from "./services/T3Server.test-fixtures.ts";
+import * as EnvironmentsFixtures from "./services/Environments.test-fixtures.ts";
+import * as EnvironmentServicesFixtures from "./services/EnvironmentServices.test-fixtures.ts";
+import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 
 // The composer toasts through the Toast owner App puts above it.
 const HostedComposer = Html.component({
@@ -178,12 +180,12 @@ it.effect("composer inserts @ and # mentions, and sends model options and thread
   }).pipe(
     Effect.provide(
       Layer.mergeAll(
-        T3Server.makeMemory(),
-        SettingsCoreApi.layerServerSettingsFromMemory.pipe(
-          Layer.provideMerge(SettingsCoreApi.makeMemory()),
+        T3ServerFixtures.makeMemory(),
+        SettingsCoreApiFixtures.layerServerSettingsFromMemory.pipe(
+          Layer.provideMerge(SettingsCoreApiFixtures.makeMemory()),
         ),
-        ComposerApi.makeMemory({ onSend: (input) => sent.push(input) }),
-        SourceControlApi.layerMemory,
+        ComposerApiFixtures.makeMemory({ onSend: (input) => sent.push(input) }),
+        SourceControlApiFixtures.layerMemory,
         Router.memory({ routes: AppRoute, url: "/threads/thread-1" }),
         SnapShots.layerUnavailable,
         PortForwards.layerUnavailable,
@@ -193,14 +195,14 @@ it.effect("composer inserts @ and # mentions, and sends model options and thread
   );
 });
 
-const composerLayers = (voice: ComposerApi.ComposerApiMemoryOptions) =>
+const composerLayers = (voice: ComposerApiFixtures.ComposerApiMemoryOptions) =>
   Layer.mergeAll(
-    T3Server.makeMemory(),
-    SettingsCoreApi.layerServerSettingsFromMemory.pipe(
-      Layer.provideMerge(SettingsCoreApi.makeMemory()),
+    T3ServerFixtures.makeMemory(),
+    SettingsCoreApiFixtures.layerServerSettingsFromMemory.pipe(
+      Layer.provideMerge(SettingsCoreApiFixtures.makeMemory()),
     ),
-    ComposerApi.makeMemory(voice),
-    SourceControlApi.layerMemory,
+    ComposerApiFixtures.makeMemory(voice),
+    SourceControlApiFixtures.layerMemory,
     Router.memory({ routes: AppRoute, url: "/threads/thread-1" }),
     SnapShots.layerUnavailable,
     PortForwards.layerUnavailable,
@@ -308,12 +310,12 @@ it.effect("composer fits images to the provider's byte limit before uploading th
   }).pipe(
     Effect.provide(
       Layer.mergeAll(
-        T3Server.makeMemory(),
-        SettingsCoreApi.layerServerSettingsFromMemory.pipe(
-          Layer.provideMerge(SettingsCoreApi.makeMemory()),
+        T3ServerFixtures.makeMemory(),
+        SettingsCoreApiFixtures.layerServerSettingsFromMemory.pipe(
+          Layer.provideMerge(SettingsCoreApiFixtures.makeMemory()),
         ),
-        ComposerApi.layerMemory,
-        SourceControlApi.layerMemory,
+        ComposerApiFixtures.layerMemory,
+        SourceControlApiFixtures.layerMemory,
         Router.memory({ routes: AppRoute, url: "/threads/thread-1" }),
         SnapShots.layerUnavailable,
         PortForwards.layerUnavailable,
@@ -367,27 +369,29 @@ it.effect("new thread starts one worktree thread per chosen model and opens the 
   }).pipe(
     Effect.provide(
       Layer.mergeAll(
-        T3Server.makeMemory(),
-        SettingsCoreApi.layerServerSettingsFromMemory.pipe(
-          Layer.provideMerge(SettingsCoreApi.makeMemory()),
+        T3ServerFixtures.makeMemory(),
+        SettingsCoreApiFixtures.layerServerSettingsFromMemory.pipe(
+          Layer.provideMerge(SettingsCoreApiFixtures.makeMemory()),
         ),
-        ComposerApi.makeMemory({ onLaunch: (input) => launched.push(input) }),
+        ComposerApiFixtures.makeMemory({ onLaunch: (input) => launched.push(input) }),
         // NewThreadView passes the parent's environment services through.
-        EnvironmentServices.makeMemory().pipe(
-          Layer.provideMerge(Environments.makeMemory([Layers.PRIMARY_MEMORY_ENVIRONMENT])),
+        EnvironmentServicesFixtures.makeMemory().pipe(
+          Layer.provideMerge(
+            EnvironmentsFixtures.makeMemory([LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT]),
+          ),
         ),
-        FilesApi.layerMemory,
-        ServerConfig.layerMemory,
-        SourceControlApi.layerMemory,
-        T3Rpc.layerUnavailable,
-        ThreadApi.layerMemory,
-        SidebarApi.layerMemory,
-        LinkedThreadsApi.layerMemory,
-        WorkflowsApi.layerMemory,
-        SettingsDataApi.layerMemory,
-        SettingsAgentsApi.layerMemory,
-        DeviceApi.layerMemory,
-        PreviewApi.layerMemory,
+        FilesApiFixtures.layerMemory,
+        ServerConfigFixtures.layerMemory,
+        SourceControlApiFixtures.layerMemory,
+        T3RpcFixtures.layerUnavailable,
+        ThreadApiFixtures.layerMemory,
+        SidebarApiFixtures.layerMemory,
+        LinkedThreadsApiFixtures.layerMemory,
+        WorkflowsApiFixtures.layerMemory,
+        SettingsDataApiFixtures.layerMemory,
+        SettingsAgentsApiFixtures.layerMemory,
+        DeviceApiFixtures.layerMemory,
+        PreviewApiFixtures.layerMemory,
         Router.memory({ routes: AppRoute, url: "/new" }),
         SnapShots.layerUnavailable,
         PortForwards.layerUnavailable,
@@ -463,15 +467,15 @@ it.effect("composer banners follow the environment's connection and server updat
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
-          T3Server.makeMemory(),
-          SettingsCoreApi.layerServerSettingsFromMemory.pipe(
-            Layer.provideMerge(SettingsCoreApi.makeMemory()),
+          T3ServerFixtures.makeMemory(),
+          SettingsCoreApiFixtures.layerServerSettingsFromMemory.pipe(
+            Layer.provideMerge(SettingsCoreApiFixtures.makeMemory()),
           ),
-          ComposerApi.makeMemory({
+          ComposerApiFixtures.makeMemory({
             notices: SubscriptionRef.changes(notices),
             onRetryConnection: (id) => retried.push(id),
           }),
-          SourceControlApi.layerMemory,
+          SourceControlApiFixtures.layerMemory,
           Router.memory({ routes: AppRoute, url: "/threads/thread-1" }),
           SnapShots.layerUnavailable,
           PortForwards.layerUnavailable,

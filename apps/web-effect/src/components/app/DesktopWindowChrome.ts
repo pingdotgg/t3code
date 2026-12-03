@@ -12,7 +12,7 @@ import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import * as DesktopShell from "../../services/desktop/DesktopShell.ts";
 import { LucideIcon } from "../../ui/index.ts";
-import { applyTrafficLightInset } from "./desktopShell.ts";
+import { applyTrafficLightInset, windowChrome } from "./desktopShell.ts";
 
 const HistoryDirection = Schema.Literals(["back", "forward"]);
 type HistoryDirection = typeof HistoryDirection.Type;
@@ -284,8 +284,9 @@ const fullscreenInset = Stream.unwrap(
 );
 
 /**
- * The Electron window's own chrome: the traffic-light inset that fullscreen drops, the quit
- * hint, and swipe navigation with its edge indicator. Mounted only in the desktop app.
+ * The Electron window's own chrome: the `<html>` chrome classes, the traffic-light inset that
+ * fullscreen drops, the quit hint, and swipe navigation with its edge indicator. Mounted only
+ * in the desktop app.
  */
 export const DesktopWindowChrome = Html.component({
   name: "DesktopWindowChrome",
@@ -309,6 +310,7 @@ export const DesktopWindowChrome = Html.component({
   subscriptions: () => {
     const mac = isMacPlatform(navigator.platform);
     return [
+      Subscription.make("window-chrome", windowChrome),
       Subscription.make("fullscreen-inset", fullscreenInset),
       Subscription.make("quit-hint", quitHints),
       mac && Subscription.make("history-swipe", swipes),

@@ -33,7 +33,7 @@ import {
   StashEntry,
   StoredDraft,
   ThreadMention,
-} from "./composerSchemas.ts";
+} from "../../domain/composer/composerSchemas.ts";
 
 /** What a parent asks of the composer. */
 export const ComposerAsk = UiSchema.TaggedEnum({

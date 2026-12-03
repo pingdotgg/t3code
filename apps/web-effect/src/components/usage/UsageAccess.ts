@@ -12,8 +12,8 @@ import * as WorkflowsApi from "../../services/WorkflowsApi.ts";
 import { Button, Dialog, Switch } from "../../ui/index.ts";
 import { ProviderIcon } from "../composer/providerIcons.ts";
 import { makeInEnvironment } from "../palette/paletteEnvironment.ts";
-import { usageErrorText } from "./usageApi.ts";
-import { UsageAccessAnswer, type UsageAccessContext } from "./usageModel.ts";
+import { usageErrorText } from "../../services/UsageApi.ts";
+import { UsageAccessAnswer, type UsageAccessContext } from "../../domain/usage/usageModel.ts";
 
 // apps/web's UsageAccessDialog and UsageAccessReads: which agents T3 Code may read usage from.
 

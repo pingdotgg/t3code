@@ -11,7 +11,7 @@ import { messagesFor } from "../../../i18n/messages.ts";
 import * as DesktopHost from "../../../services/DesktopHost.ts";
 import * as Confirm from "../../../ui/Confirm.ts";
 import * as Toast from "../../../ui/Toast.ts";
-import { installConfirmationText } from "./updateLogic.ts";
+import { installConfirmationText } from "../../../domain/updates/updateLogic.ts";
 
 // The desktop update actions the sidebar pill and Settings → About share. Each ends in an
 // `UpdateOutcome`, which `outcomeToasts` turns into the toasts apps/web showed.

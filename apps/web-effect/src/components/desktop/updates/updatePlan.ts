@@ -2,15 +2,15 @@ import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import type { M } from "gt-i18n";
 
-import type { ChannelSwitchRelease } from "./trackSwitch.ts";
-import type { FleetMachine } from "./UpdateFleet.ts";
+import type { ChannelSwitchRelease } from "../../../domain/updates/trackSwitch.ts";
+import type { FleetMachine } from "../../../services/desktop/UpdateFleet.ts";
 import {
   collectChannelSwitchTargets,
   collectRestartingMachines,
   collectServerUpdateTargets,
   describeUpdateEverything,
   type UpdateEverythingRun,
-} from "./updateEverything.logic.ts";
+} from "../../../domain/updates/updateEverything.logic.ts";
 
 // apps/web's useUpdateEverything without the hook: what a run would do with the machines as
 // they are now. Components derive it in render; the start command derives it again on confirm.

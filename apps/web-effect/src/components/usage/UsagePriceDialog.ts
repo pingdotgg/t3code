@@ -6,8 +6,12 @@ import { ChevronDown, Plus, RotateCcw, X } from "lucide";
 import { Button, Dialog, Input, Label, LucideIcon, Menu, Table, Tooltip } from "../../ui/index.ts";
 import { interleave, part } from "../workflows/workflowUi.ts";
 import { ALL_ENVIRONMENTS } from "./UsageFilters.ts";
-import { UsageMessage, type PriceDialog, type PriceTarget } from "./usageModel.ts";
-import { USAGE_PRICE_FIELDS, usagePriceRowErrors, type UsagePriceRow } from "./usagePrices.ts";
+import { UsageMessage, type PriceDialog, type PriceTarget } from "../../domain/usage/usageModel.ts";
+import {
+  USAGE_PRICE_FIELDS,
+  usagePriceRowErrors,
+  type UsagePriceRow,
+} from "../../domain/usage/usagePrices.ts";
 
 type H = Html.H<UsageMessage>;
 

@@ -51,7 +51,7 @@ import * as ServerConfig from "../../services/ServerConfig.ts";
 import { UnlinkPeer } from "./AgentsCommands.ts";
 import { ConnectionsMap, type PeerLinkSummary } from "./AgentsConnectionsMap.ts";
 import { MachineIcon } from "./AgentsMachineIcon.ts";
-import type { AgentsPeerLink } from "./AgentsModel.ts";
+import type { AgentsPeerLink } from "../../domain/settings/AgentsModel.ts";
 import { GetAgentsPeerLinks } from "./AgentsQueries.ts";
 import { AGENTS_ACCESS_LEVELS, accessLevelLabel } from "./AgentsScopes.ts";
 import { AgentsBanner, StatusDot } from "./AgentsSettingsUi.ts";

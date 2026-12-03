@@ -13,7 +13,7 @@ import { messagesFor } from "../../i18n/messages.ts";
 import { PlainButton, Skeleton, VirtualList } from "../../ui/index.ts";
 import { Icons } from "../Icons.ts";
 import { findInRows } from "./threadFind.ts";
-import { ThreadRow } from "./timeline.ts";
+import { ThreadRow } from "../../domain/thread/timeline.ts";
 import {
   formatTime,
   TimelineRow,

@@ -22,7 +22,7 @@ import * as SettingsAgentsApi from "../../services/SettingsAgentsApi.ts";
 import * as Environments from "../../services/Environments.ts";
 import * as ServerConfig from "../../services/ServerConfig.ts";
 import * as T3Connect from "../../services/T3Connect.ts";
-import { AgentsPeerLinksTag } from "../settings/AgentsModel.ts";
+import { AgentsPeerLinksTag } from "../../domain/settings/AgentsModel.ts";
 import { MarkedTextSchema, RelayAccountTag } from "./t3ConnectCommands.ts";
 
 // What apps/web's CloudEnvironmentConnectRows reads from relay discovery and the connection

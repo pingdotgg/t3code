@@ -6,11 +6,11 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import { App } from "./components/App.ts";
+import { AppNoDeps } from "./components/App.ts";
 import { AppRoute } from "./routes.ts";
 import * as DesktopShell from "./services/desktop/DesktopShell.ts";
-import * as Layers from "./services/layers.ts";
-import * as T3Server from "./services/T3Server.ts";
+import * as T3ServerFixtures from "./services/T3Server.test-fixtures.ts";
+import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 
 /** The bridge calls App's window shell makes, with the menu listener kept to drive it. */
 const fakeBridge = () => {
@@ -45,7 +45,7 @@ const fakeBridge = () => {
 it.effect("runs the desktop app menu and shortcuts a focused preview forwards", () => {
   const fake = fakeBridge();
   return Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     const router = yield* Router.Router;
     yield* play.expect(Locator.text("codething-mvp")).toExist();
 
@@ -60,7 +60,7 @@ it.effect("runs the desktop app menu and shortcuts a focused preview forwards", 
   }).pipe(
     Effect.provide(
       Layer.mergeAll(
-        Layers.layerMemory.pipe(Layer.provideMerge(T3Server.makeMemory())),
+        LayersFixtures.layerMemory.pipe(Layer.provideMerge(T3ServerFixtures.makeMemory())),
         DesktopShell.layerFor(fake.bridge),
         Router.memory({ routes: AppRoute, url: "/" }),
       ).pipe(Layer.provideMerge(TestHost.layer())),

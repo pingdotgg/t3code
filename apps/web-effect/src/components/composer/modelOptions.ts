@@ -26,7 +26,7 @@ import type {
   ModelFavorite,
   ModelOptionSelection,
   PickerTab,
-} from "./composerSchemas.ts";
+} from "../../domain/composer/composerSchemas.ts";
 
 export function findCatalogProvider(
   catalog: ComposerCatalog | null,

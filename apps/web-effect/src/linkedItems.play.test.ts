@@ -11,11 +11,11 @@ import * as Schema from "effect/Schema";
 import { DiffView, DiffViewProps } from "./components/DiffView.ts";
 import { I18n } from "./i18n/I18n.ts";
 import { AppRoute } from "./routes.ts";
-import * as Layers from "./services/layers.ts";
-import * as T3Server from "./services/T3Server.ts";
 import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
-import * as ThreadApi from "./services/ThreadApi.ts";
 import { Toast } from "./ui/index.ts";
+import * as ThreadApiFixtures from "./services/ThreadApi.test-fixtures.ts";
+import * as T3ServerFixtures from "./services/T3Server.test-fixtures.ts";
+import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 
 const rect = { x: 0, y: 0, width: 0, height: 0, top: 0, right: 0, bottom: 0, left: 0 };
 const FakeHtmlHost = Layer.succeed(Html.Host, {
@@ -41,10 +41,10 @@ const link = {
 };
 
 const testLayer = Layer.mergeAll(
-  T3Server.makeMemory(),
-  Layers.layerMemory,
+  T3ServerFixtures.makeMemory(),
+  LayersFixtures.layerMemory,
   // The thread links the pull request the memory source control serves.
-  ThreadApi.makeMemory({
+  ThreadApiFixtures.makeMemory({
     relations: {
       [threadId]: {
         projectId: ProjectId.make("proj-1"),

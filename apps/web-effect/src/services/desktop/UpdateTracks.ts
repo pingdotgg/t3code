@@ -9,10 +9,10 @@ import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-import * as Environments from "../../../services/Environments.ts";
-import * as ServerConfig from "../../../services/ServerConfig.ts";
-import * as T3Rpc from "../../../services/T3Rpc.ts";
-import type { ChannelSwitchRelease, HostedServer } from "./trackSwitch.ts";
+import * as Environments from "../Environments.ts";
+import * as ServerConfig from "../ServerConfig.ts";
+import * as T3Rpc from "../T3Rpc.ts";
+import type { ChannelSwitchRelease, HostedServer } from "../../domain/updates/trackSwitch.ts";
 
 /** Why the newest release on a track could not be looked up; `reason` is already worded. */
 export class TrackReleaseError extends Schema.TaggedError<TrackReleaseError>()(
@@ -42,7 +42,7 @@ export class UpdateTracks extends Context.Service<
     /** The servers this app runs; only the primary is known here. */
     readonly hostedServers: Effect.Effect<ReadonlyArray<HostedServer>>;
   }
->()("@t3tools/web-effect/components/desktop/updates/UpdateTracks") {}
+>()("@t3tools/web-effect/services/desktop/UpdateTracks") {}
 
 const make = Effect.gen(function* () {
   const rpc = yield* T3Rpc.T3Rpc;

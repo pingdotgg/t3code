@@ -5,7 +5,7 @@ import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { ThreadViewMessage } from "./messages.ts";
-import type { ThreadRow } from "./timeline.ts";
+import type { ThreadRow } from "../../domain/thread/timeline.ts";
 import { LucideIcon, PlainButton } from "../../ui/index.ts";
 import { ForwardMinimapWheel } from "./mounts.ts";
 

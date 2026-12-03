@@ -41,7 +41,11 @@ import {
 } from "../../ui/index.ts";
 import { ProviderIcon } from "../composer/providerIcons.ts";
 import { interleave, part } from "../workflows/workflowUi.ts";
-import { UsageMessage, type LimitSource, type ResetCreditChoiceView } from "./usageModel.ts";
+import {
+  UsageMessage,
+  type LimitSource,
+  type ResetCreditChoiceView,
+} from "../../domain/usage/usageModel.ts";
 import { driverColor } from "./usagePresentation.ts";
 
 type H = Html.H<UsageMessage>;

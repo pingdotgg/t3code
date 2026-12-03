@@ -27,10 +27,10 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
-import { desktopBridge } from "../../../lib/desktop.ts";
-import * as PreviewApi from "../../../services/PreviewApi.ts";
-import * as T3Rpc from "../../../services/T3Rpc.ts";
-import type { BrowserAction } from "../../preview/serverBrowser.ts";
+import { desktopBridge } from "../../lib/desktop.ts";
+import * as PreviewApi from "../PreviewApi.ts";
+import * as T3Rpc from "../T3Rpc.ts";
+import type { BrowserAction } from "../../domain/preview.ts";
 import { createRecordingCompositor } from "./recordingCompositor.ts";
 
 export class DesktopPreviewError extends Schema.TaggedError<DesktopPreviewError>()(
@@ -243,7 +243,7 @@ export class DesktopPreviewHost extends Context.Service<
     /** Whether the tab is recording, now and on every change. */
     readonly recording: (threadId: string, tabId: string) => Stream.Stream<boolean>;
   }
->()("@t3tools/web-effect/components/desktop/preview/DesktopPreviewHost") {}
+>()("@t3tools/web-effect/services/desktop/DesktopPreviewHost") {}
 
 const PARKED_OFFSET = -100_000;
 const CRASH_WINDOW_MS = 30_000;

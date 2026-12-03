@@ -29,7 +29,7 @@ import {
   currentPlatform,
   shortcutToKeybindingInput,
 } from "../../settings/CoreKeybindingsLogic.ts";
-import * as SnapShots from "./SnapShots.ts";
+import * as SnapShots from "../../../services/desktop/SnapShots.ts";
 import {
   configChangeLines,
   formatSnapShotShortcutLabel,

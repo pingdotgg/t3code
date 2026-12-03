@@ -13,7 +13,7 @@ import * as ComposerApi from "../../services/ComposerApi.ts";
 import { Button, Dialog, LucideIcon, NativeSelect, Spinner } from "../../ui/index.ts";
 import { WithTooltip } from "./ComposerControls.ts";
 import { ComposerMessage, type VoiceSetup, type VoiceState } from "./composerState.ts";
-import { preferredMicrophoneId } from "./microphones.ts";
+import { preferredMicrophoneId } from "../../domain/composer/microphones.ts";
 
 type H = Html.H<ComposerMessage>;
 

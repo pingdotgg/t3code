@@ -29,7 +29,7 @@ import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import * as Schema from "effect/Schema";
 
-import type { AgentsEnvironment, AgentsLiveProvider } from "./AgentsModel.ts";
+import type { AgentsEnvironment, AgentsLiveProvider } from "../../domain/settings/AgentsModel.ts";
 
 export type ProviderClientDefinition = (typeof providerClients.definitions)[number];
 

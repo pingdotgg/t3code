@@ -17,11 +17,12 @@ import {
 import { PullRequestsView } from "./components/PullRequestsView.ts";
 import * as EnvironmentServices from "./services/EnvironmentServices.ts";
 import * as DesktopShell from "./services/desktop/DesktopShell.ts";
-import * as Layers from "./services/layers.ts";
-import * as SettingsCoreApi from "./services/SettingsCoreApi.ts";
 import * as SourceControlApi from "./services/SourceControlApi.ts";
-import * as T3Server from "./services/T3Server.ts";
 import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
+import * as SourceControlApiFixtures from "./services/SourceControlApi.test-fixtures.ts";
+import * as SettingsCoreApiFixtures from "./services/SettingsCoreApi.test-fixtures.ts";
+import * as T3ServerFixtures from "./services/T3Server.test-fixtures.ts";
+import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 
 // Without a route the views keep their search locally, so the Router is never asked.
 // App provides the list queries app-wide, so a slow read outlives the page.
@@ -30,7 +31,7 @@ const listQueries = Layer.mergeAll(
   ListPullRequestPartitions.layer,
   RestoredPullRequestList.layer,
   ListIssues.layer,
-).pipe(Layer.provideMerge(SourceControlApi.layerMemory));
+).pipe(Layer.provideMerge(SourceControlApiFixtures.layerMemory));
 
 // Records where each focus command lands, by the element's accessible name.
 const focused: Array<string | undefined> = [];
@@ -49,8 +50,8 @@ const recordingHost = Layer.succeed(Html.Host, {
 const testLayer = Layer.mergeAll(
   listQueries,
   recordingHost,
-  SettingsCoreApi.layerServerSettingsFromMemory.pipe(
-    Layer.provideMerge(SettingsCoreApi.layerMemory),
+  SettingsCoreApiFixtures.layerServerSettingsFromMemory.pipe(
+    Layer.provideMerge(SettingsCoreApiFixtures.layerMemory),
   ),
   DesktopShell.layerFor(undefined),
   Router.PatchSearch.toLayer(() => Effect.succeed("stale" as const)),
@@ -215,8 +216,8 @@ it.effect("issues: detail activity, state changes, labels and comments", () =>
 
 // Both memory hosts hold the same project id, with the same pull request and issue.
 const buildBox = EnvironmentId.make("build-box");
-const twoEnvironments = Layers.makeMemory([
-  Layers.PRIMARY_MEMORY_ENVIRONMENT,
+const twoEnvironments = LayersFixtures.makeMemory([
+  LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT,
   {
     environmentId: buildBox,
     label: "Build box",
@@ -225,7 +226,7 @@ const twoEnvironments = Layers.makeMemory([
     error: null,
     address: "https://build-box.example",
   },
-]).pipe(Layer.provideMerge(T3Server.makeMemory()));
+]).pipe(Layer.provideMerge(T3ServerFixtures.makeMemory()));
 
 it.effect(
   "a pull request or issue goes to the environment that listed it, not its project id's",

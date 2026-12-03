@@ -26,7 +26,7 @@ import { Alert, Button, Input, Spinner, Textarea } from "../../ui/index.ts";
 import { Icons } from "../Icons.ts";
 import { FollowTimeline } from "../thread/mounts.ts";
 import { ThreadTimeline } from "../thread/ThreadTimeline.ts";
-import { projectThreadSnapshot, type ThreadRow } from "../thread/timeline.ts";
+import { projectThreadSnapshot, type ThreadRow } from "../../domain/thread/timeline.ts";
 import {
   applyGuestStreamEvent,
   formatGuestExpiry,

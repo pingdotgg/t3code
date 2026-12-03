@@ -8,7 +8,7 @@ import { AsyncResult } from "effect/reactivity";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { DeviceAction, RunDeviceAction } from "./AgentsCommands.ts";
-import type { AgentsDeviceState, AgentsToolVersion } from "./AgentsModel.ts";
+import type { AgentsDeviceState, AgentsToolVersion } from "../../domain/settings/AgentsModel.ts";
 import { GetAgentsDevices, GetAgentsEnvironment } from "./AgentsQueries.ts";
 import { AgentsDeviceSources } from "./AgentsDevicesSources.ts";
 import { AgentsBanner } from "./AgentsSettingsUi.ts";

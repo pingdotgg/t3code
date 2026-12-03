@@ -4,7 +4,7 @@ import type { M as Messages } from "gt-i18n";
 
 import { Button } from "../../../ui/index.ts";
 import * as Dialog from "../../../ui/Dialog.ts";
-import type { UpdateEverythingRow } from "./updateEverything.logic.ts";
+import type { UpdateEverythingRow } from "../../../domain/updates/updateEverything.logic.ts";
 
 // Port of apps/web's UpdateEverythingDialog: one row per machine with what updates there, the
 // skipped machines and why, and how many running threads the restarts interrupt.

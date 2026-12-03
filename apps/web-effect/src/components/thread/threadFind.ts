@@ -2,7 +2,7 @@ import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContext
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
 import { countThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
 
-import type { ThreadRow } from "./timeline.ts";
+import type { ThreadRow } from "../../domain/thread/timeline.ts";
 
 export interface ThreadFindMatch {
   readonly rowId: string;

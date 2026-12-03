@@ -49,7 +49,7 @@ import {
   changedDeviceSettingLabels,
   deviceDefaultsPatches,
 } from "./settings/CoreSettingsRestore.ts";
-import { CoreThemeState } from "./settings/CoreThemes.ts";
+import { CoreThemeState } from "../domain/settings/CoreThemes.ts";
 import {
   SETTINGS_NAV_LABELS,
   availableSettingsSearchItems,

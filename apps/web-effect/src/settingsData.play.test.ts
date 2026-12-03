@@ -24,15 +24,17 @@ import { WorktreesSettings } from "./components/settings/WorktreesSettings.ts";
 import { AppRoute } from "./routes.ts";
 import * as SettingsDataApi from "./services/SettingsDataApi.ts";
 import * as SettingsCoreApi from "./services/SettingsCoreApi.ts";
-import * as FilesApi from "./services/FilesApi.ts";
-import * as ProjectFavicons from "./services/ProjectFavicons.ts";
-import * as ServerConfig from "./services/ServerConfig.ts";
 import { Confirm } from "./ui/index.ts";
 import * as Toast from "./ui/Toast.ts";
 import * as DesktopHost from "./services/DesktopHost.ts";
 import * as DesktopShell from "./services/desktop/DesktopShell.ts";
 import * as T3Connect from "./services/T3Connect.ts";
-import * as T3Rpc from "./services/T3Rpc.ts";
+import * as ProjectFaviconsFixtures from "./services/ProjectFavicons.test-fixtures.ts";
+import * as T3RpcFixtures from "./services/T3Rpc.test-fixtures.ts";
+import * as ServerConfigFixtures from "./services/ServerConfig.test-fixtures.ts";
+import * as FilesApiFixtures from "./services/FilesApi.test-fixtures.ts";
+import * as SettingsDataApiFixtures from "./services/SettingsDataApi.test-fixtures.ts";
+import * as SettingsCoreApiFixtures from "./services/SettingsCoreApi.test-fixtures.ts";
 
 const props: SettingsSectionProps = {
   serverSummary: {
@@ -96,16 +98,19 @@ const projectScripts = Effect.flatMap(SettingsCoreApi.SettingsCoreApi, (core) =>
   ),
 );
 
-const makeTestLayer = (seed?: SettingsDataApi.SettingsDataMemorySeed, url = "/settings/threads") =>
+const makeTestLayer = (
+  seed?: SettingsDataApiFixtures.SettingsDataMemorySeed,
+  url = "/settings/threads",
+) =>
   Layer.mergeAll(
-    SettingsDataApi.makeMemory(seed),
-    SettingsCoreApi.layerServerSettingsFromMemory.pipe(
-      Layer.provideMerge(SettingsCoreApi.makeMemory()),
+    SettingsDataApiFixtures.makeMemory(seed),
+    SettingsCoreApiFixtures.layerServerSettingsFromMemory.pipe(
+      Layer.provideMerge(SettingsCoreApiFixtures.makeMemory()),
     ),
-    ServerConfig.layerMemory,
-    FilesApi.layerMemory,
-    ProjectFavicons.layerMemory,
-    T3Rpc.layerUnavailable,
+    ServerConfigFixtures.layerMemory,
+    FilesApiFixtures.layerMemory,
+    ProjectFaviconsFixtures.layerMemory,
+    T3RpcFixtures.layerUnavailable,
     T3Connect.layerUnavailable,
     DesktopHost.layerUnavailable,
     DesktopShell.layerFor(undefined),

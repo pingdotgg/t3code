@@ -47,7 +47,7 @@ import {
   showsArm64IntelWarning,
   updateDisabledReason,
   updateTooltip,
-} from "./updateLogic.ts";
+} from "../../../domain/updates/updateLogic.ts";
 import {
   CountRunningThreads,
   everythingCommandLayers,
@@ -57,7 +57,10 @@ import {
   StartTrackSwitch,
   TrackSwitchPlan,
 } from "./everythingCommands.ts";
-import { awaitsTrackSwitch, nothingToMove } from "./updateEverything.logic.ts";
+import {
+  awaitsTrackSwitch,
+  nothingToMove,
+} from "../../../domain/updates/updateEverything.logic.ts";
 import { UpdateEverythingDialog } from "./UpdateEverythingDialog.ts";
 import { FleetMachinesSchema, planUpdateEverything } from "./updatePlan.ts";
 

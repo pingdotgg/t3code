@@ -44,7 +44,7 @@ import {
   type CoreServerState,
   type CoreSpeechCatalog,
   type CoreSpeechModel,
-} from "./CoreSettingsDomain.ts";
+} from "../../domain/settings/CoreSettingsDomain.ts";
 import { DataModelPicker, DataModelOptionValue } from "./DataModelPicker.ts";
 import { DataSelectComponent } from "./DataSelect.ts";
 import { InheritanceBadge } from "./DataSettingInheritance.ts";

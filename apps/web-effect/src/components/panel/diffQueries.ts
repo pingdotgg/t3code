@@ -9,7 +9,7 @@ import * as Stream from "effect/Stream";
 
 import * as FilesApi from "../../services/FilesApi.ts";
 import * as T3Server from "../../services/T3Server.ts";
-import { PatchFile } from "./patch.ts";
+import { PatchFile } from "../../domain/patch.ts";
 
 // The Diff panel's reads, cached across panel reopens as apps/web's review atoms are: a preview
 // is served at once and revalidated after 5 seconds, a file patch is kept per preview revision.

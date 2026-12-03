@@ -15,21 +15,21 @@ import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
 import { SnapShotDesktopSettings } from "./components/desktop/snapshot/SnapShotDesktopSettings.ts";
-import * as SnapShots from "./components/desktop/snapshot/SnapShots.ts";
+import * as SnapShots from "./services/desktop/SnapShots.ts";
 import { DesktopUpdateSettingsRows } from "./components/desktop/updates/DesktopUpdateSettingsRows.ts";
 import { SidebarUpdatePill } from "./components/desktop/updates/SidebarUpdatePill.ts";
-import * as UpdateEverything from "./components/desktop/updates/UpdateEverything.ts";
-import * as UpdateFleet from "./components/desktop/updates/UpdateFleet.ts";
-import type { FleetMachine } from "./components/desktop/updates/UpdateFleet.ts";
-import * as UpdateTracks from "./components/desktop/updates/UpdateTracks.ts";
+import * as UpdateEverything from "./services/desktop/UpdateEverything.ts";
+import * as UpdateFleet from "./services/desktop/UpdateFleet.ts";
+import type { FleetMachine } from "./services/desktop/UpdateFleet.ts";
+import * as UpdateTracks from "./services/desktop/UpdateTracks.ts";
 import { I18n } from "./i18n/I18n.ts";
 import { AppRoute } from "./routes.ts";
 import * as DesktopHost from "./services/DesktopHost.ts";
-import * as Layers from "./services/layers.ts";
-import * as SettingsCoreApi from "./services/SettingsCoreApi.ts";
-import * as T3Server from "./services/T3Server.ts";
 import { Confirm } from "./ui/index.ts";
 import * as Toast from "./ui/Toast.ts";
+import * as SettingsCoreApiFixtures from "./services/SettingsCoreApi.test-fixtures.ts";
+import * as T3ServerFixtures from "./services/T3Server.test-fixtures.ts";
+import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 
 const NIGHTLY = "9.9.0-nightly.20261130.1";
 
@@ -189,8 +189,8 @@ it.effect(
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
-          T3Server.makeMemory(),
-          Layers.layerMemory,
+          T3ServerFixtures.makeMemory(),
+          LayersFixtures.layerMemory,
           Router.memory({ routes: AppRoute, url: "/settings/about" }),
           // After layerMemory, so these replace its bridgeless host and empty fleet.
           UpdateEverything.layerFor(fleet, DesktopHost.layerFor(bridge as DesktopBridge)),
@@ -243,10 +243,10 @@ it.effect("the shortcut recorder checks a new shortcut with the desktop before s
   }).pipe(
     Effect.provide(
       Layer.mergeAll(
-        T3Server.makeMemory(),
-        Layers.layerMemory,
+        T3ServerFixtures.makeMemory(),
+        LayersFixtures.layerMemory,
         Router.memory({ routes: AppRoute, url: "/settings/snapshots" }),
-        SettingsCoreApi.makeMemory({ client: { snapShotEnabled: true } }),
+        SettingsCoreApiFixtures.makeMemory({ client: { snapShotEnabled: true } }),
         SnapShots.layerFor(bridge as DesktopBridge),
       ).pipe(Layer.provideMerge(TestHost.layer())),
     ),

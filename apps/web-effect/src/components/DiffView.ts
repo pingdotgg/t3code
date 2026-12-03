@@ -51,7 +51,7 @@ import { devicePanelAvailable, LazyDevicePanel } from "./panel/deviceSlot.ts";
 import { DiffPanel, DiffRevealRequest, TimelineDiffFile } from "./panel/DiffPanel.ts";
 import { PanelAsk, PanelRequest } from "./panel/panelRequest.ts";
 import { LinkPullRequestDialog } from "./palette/LinkPullRequestDialog.ts";
-import { ThreadRelations } from "./thread/detailsData.ts";
+import { ThreadRelations } from "../domain/thread/detailsData.ts";
 import { closedTooltip, IconToggle, OpenTooltip, type Tips } from "./panel/chrome.ts";
 import { FileTypeIcon } from "./panel/panelIcons.ts";
 import { ResizeHandle } from "./panel/resize.ts";

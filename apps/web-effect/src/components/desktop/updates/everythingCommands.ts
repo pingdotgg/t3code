@@ -13,13 +13,16 @@ import { msg } from "gt-i18n";
 
 import { messagesFor } from "../../../i18n/messages.ts";
 import * as DesktopHost from "../../../services/DesktopHost.ts";
-import { localSwitchBlockReason, localUpdaterStaysPut } from "./trackSwitch.ts";
-import { UpdateEverything, type UpdateNotice } from "./UpdateEverything.ts";
-import { UpdateFleet, type FleetMachine } from "./UpdateFleet.ts";
+import {
+  localSwitchBlockReason,
+  localUpdaterStaysPut,
+} from "../../../domain/updates/trackSwitch.ts";
+import { UpdateEverything, type UpdateNotice } from "../../../services/desktop/UpdateEverything.ts";
+import { UpdateFleet, type FleetMachine } from "../../../services/desktop/UpdateFleet.ts";
 import { planUpdateEverything } from "./updatePlan.ts";
-import type { UpdateEverythingRun } from "./updateEverything.logic.ts";
-import { channelLabel } from "./updateLogic.ts";
-import { UpdateTracks } from "./UpdateTracks.ts";
+import type { UpdateEverythingRun } from "../../../domain/updates/updateEverything.logic.ts";
+import { channelLabel } from "../../../domain/updates/updateLogic.ts";
+import { UpdateTracks } from "../../../services/desktop/UpdateTracks.ts";
 
 // The Commands and Subscriptions the sidebar pill and Settings → About use to plan, start and
 // steer an "update everything" run or an update-track switch.

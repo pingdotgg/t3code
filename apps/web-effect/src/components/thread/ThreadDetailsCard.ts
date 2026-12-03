@@ -71,7 +71,7 @@ import {
   type LineageRow,
   type WorkflowMember,
   type WorkflowPhase,
-} from "./detailsData.ts";
+} from "../../domain/thread/detailsData.ts";
 import {
   isDefaultThreadDetailsVisibility,
   itemSettingsOf,

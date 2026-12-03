@@ -54,7 +54,7 @@ import {
   type FontFamilyKey,
 } from "./CoreSettingsForm.ts";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
-import { fontDefaultFamilies } from "./CoreAppearance.ts";
+import { fontDefaultFamilies } from "../../domain/settings/CoreAppearance.ts";
 import { CodeFontPreview, PromptFontPreview, TerminalFontPreview } from "./CoreFontPreviews.ts";
 import { CoreIcon } from "./CoreSettingsIcons.ts";
 import { settingTitle } from "./CoreSettingsSearch.ts";
@@ -74,7 +74,7 @@ import {
   type CoreThemeHalves,
   type CoreThemeState,
   type CoreThemeStatePatch,
-} from "./CoreThemes.ts";
+} from "../../domain/settings/CoreThemes.ts";
 import {
   Alert,
   Button,

@@ -70,7 +70,7 @@ import { nativeFileMenuItems } from "../desktop/menus/fileMenu.ts";
 import { nativeMenu, ShowNativeMenu } from "../desktop/menus/nativeMenu.ts";
 import { FileTypeIcon } from "./panelIcons.ts";
 import * as DiffQueries from "./diffQueries.ts";
-import { PatchFile } from "./patch.ts";
+import { PatchFile } from "../../domain/patch.ts";
 import { ResizeHandle } from "./resize.ts";
 import { storedJson } from "../../lib/storage.ts";
 import { storedDiffSelection } from "./diffSelection.ts";

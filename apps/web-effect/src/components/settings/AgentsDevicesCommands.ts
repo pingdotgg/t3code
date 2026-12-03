@@ -10,9 +10,9 @@ import {
   AgentsDeviceHostsTag,
   AgentsEasAccount,
   AgentsSimlockIdentity,
-} from "./AgentsDevicesModel.ts";
+} from "../../domain/settings/AgentsDevicesModel.ts";
 import { Outcome, outcome } from "./AgentsCommands.ts";
-import { AgentsDevicesTag } from "./AgentsModel.ts";
+import { AgentsDevicesTag } from "../../domain/settings/AgentsModel.ts";
 
 export class GetAgentsDeviceHosts extends Query.Service<GetAgentsDeviceHosts>()(
   "settings-agents/GetAgentsDeviceHosts",

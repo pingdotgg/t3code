@@ -13,7 +13,7 @@ import { OnePasswordIconImage } from "./AgentsSourceControlIcons.ts";
 import { redactedPlaceholder } from "./AgentsSourceControlLogic.ts";
 import { ENVIRONMENT_WIDE_NOTE, projectScopeMembers } from "./DataProjectScope.ts";
 import { SaveAgentsSettings } from "./AgentsCommands.ts";
-import type { AgentsEnvironment, AgentsSecretProvider } from "./AgentsModel.ts";
+import type { AgentsEnvironment, AgentsSecretProvider } from "../../domain/settings/AgentsModel.ts";
 import { GetAgentsEnvironment } from "./AgentsQueries.ts";
 import { AgentsBanner } from "./AgentsSettingsUi.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";

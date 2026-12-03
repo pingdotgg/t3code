@@ -70,7 +70,7 @@ import {
   Toast,
 } from "../ui/index.ts";
 import { LinkPullRequestDialog } from "./palette/LinkPullRequestDialog.ts";
-import { CoreThemeHalves, themeDefinitions, themeModes } from "./settings/CoreThemes.ts";
+import { CoreThemeHalves, themeDefinitions, themeModes } from "../domain/settings/CoreThemes.ts";
 import {
   EnvironmentFeatures,
   environmentFeatures,

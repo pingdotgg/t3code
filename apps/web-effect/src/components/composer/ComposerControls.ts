@@ -48,14 +48,14 @@ import {
   modelKey,
   RUNTIME_MODE_CONFIG,
   type ComposerMenuItem,
-} from "./composerLogic.ts";
+} from "../../domain/composer/composerLogic.ts";
 import type {
   ComposerCatalogProvider,
   ModelFavorite,
   PickerTab,
   RuntimeModeValue,
   StashEntry,
-} from "./composerSchemas.ts";
+} from "../../domain/composer/composerSchemas.ts";
 import { Icons } from "../Icons.ts";
 import { ComposerMessage } from "./composerState.ts";
 import { ComposerIcons } from "./composerIcons.ts";

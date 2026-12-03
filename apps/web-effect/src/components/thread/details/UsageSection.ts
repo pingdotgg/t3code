@@ -37,7 +37,7 @@ import {
   type UsageAccessPrompt,
 } from "../../usage/UsageAccess.ts";
 import { SECTION, SECTION_RULE } from "../detailsStyles.ts";
-import { ContextWindow } from "../detailsData.ts";
+import { ContextWindow } from "../../../domain/thread/detailsData.ts";
 import {
   formatContextWindowTokens,
   nextPoolReset,

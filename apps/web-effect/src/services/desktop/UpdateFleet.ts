@@ -28,8 +28,8 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-import { isElectron } from "../../../lib/desktop.ts";
-import * as Environments from "../../../services/Environments.ts";
+import { isElectron } from "../../lib/desktop.ts";
+import * as Environments from "../Environments.ts";
 import {
   oneClickProviderUpdates,
   type ProviderUpdateCandidate,
@@ -37,7 +37,7 @@ import {
   type ServerUpdateOutcome,
   type ServerUpdateTarget,
   type UpdateEverythingMachine,
-} from "./updateEverything.logic.ts";
+} from "../../domain/updates/updateEverything.logic.ts";
 
 /** One environment as an update run sees it. `connectionError` is a marked msg, or plain text. */
 export interface FleetMachine extends UpdateEverythingMachine {
@@ -81,7 +81,7 @@ export class UpdateFleet extends Context.Service<
       state: ServerUpdateState,
     ) => Effect.Effect<void>;
   }
->()("@t3tools/web-effect/components/desktop/updates/UpdateFleet") {}
+>()("@t3tools/web-effect/services/desktop/UpdateFleet") {}
 
 const isRunning = (status: string) =>
   status === "preparing" || status === "starting" || status === "running";

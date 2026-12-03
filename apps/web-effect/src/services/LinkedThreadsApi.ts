@@ -106,31 +106,3 @@ const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(LinkedThreadsApi, make);
-
-/** Tests: the linked threads in `threads`, read through this environment. */
-export const makeMemory = (
-  threads: Readonly<Record<string, ThreadDetail>> = {},
-  names: ReadonlyMap<EnvironmentId, string> = new Map(),
-) =>
-  Layer.succeed(
-    LinkedThreadsApi,
-    LinkedThreadsApi.of({
-      pairClient: Effect.fn("LinkedThreadsApi.pairClient")(function* () {
-        return yield* Effect.succeed(null);
-      }),
-      names: Effect.succeed(names),
-      follow: ({ threadId }) => {
-        const detail = threads[threadId];
-        return Stream.concat(
-          Stream.succeed({
-            detail: detail ?? null,
-            working: false,
-            error: detail === undefined ? { _tag: "ThreadMissing" } : null,
-          }),
-          Stream.never,
-        );
-      },
-    }),
-  );
-
-export const layerMemory = makeMemory();

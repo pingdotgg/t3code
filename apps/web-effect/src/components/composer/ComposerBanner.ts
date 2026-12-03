@@ -18,7 +18,7 @@ import type {
   LimitRecoveryNotice,
   ProjectCloneNotice,
   ProviderStatusNotice,
-} from "./composerSchemas.ts";
+} from "../../domain/composer/composerSchemas.ts";
 import { ComposerMessage, type ComposerModel } from "./composerState.ts";
 
 type H = Html.H<ComposerMessage>;

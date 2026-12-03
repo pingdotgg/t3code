@@ -10,14 +10,14 @@ import * as Schema from "effect/Schema";
 
 import * as SettingsAgentsApi from "../../services/SettingsAgentsApi.ts";
 import { Outcome, outcome } from "./AgentsCommands.ts";
-import { AgentsSourceControlTag } from "./AgentsModel.ts";
+import { AgentsSourceControlTag } from "../../domain/settings/AgentsModel.ts";
 import {
   AgentsIssueTrackersTag,
   AgentsSignInPrompt,
   AgentsSourceControlPatch,
   AgentsSourceControlSettings,
   AgentsSourceControlSettingsTag,
-} from "./AgentsSourceControlModel.ts";
+} from "../../domain/settings/AgentsSourceControlModel.ts";
 
 export class GetSourceControlSettings extends Query.Service<GetSourceControlSettings>()(
   "settings-agents/GetSourceControlSettings",

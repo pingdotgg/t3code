@@ -16,7 +16,7 @@ import { Alert, Button, SearchInput, Select, Spinner } from "../../ui/index.ts";
 import { Icons } from "../Icons.ts";
 import { resolveCopy } from "./CoreSettingsForm.ts";
 import { CoreIcon } from "./CoreSettingsIcons.ts";
-import { CoreThemeDefinition } from "./CoreThemes.ts";
+import { CoreThemeDefinition } from "../../domain/settings/CoreThemes.ts";
 
 // apps/web's ThemeSearchSection: search Open VSX for open-source color themes and install one as
 // a theme collection. Searching waits for typing to settle; a newer search replaces one in flight.

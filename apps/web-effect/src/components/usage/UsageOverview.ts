@@ -31,7 +31,7 @@ import { SegmentedControl } from "../../ui/ToggleGroup.ts";
 import { ProviderIcon } from "../composer/providerIcons.ts";
 import { Icons } from "../Icons.ts";
 import { interleave, part } from "../workflows/workflowUi.ts";
-import { UsageMessage } from "./usageModel.ts";
+import { UsageMessage } from "../../domain/usage/usageModel.ts";
 import {
   costTypeSegments,
   modelShare,

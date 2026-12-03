@@ -5,7 +5,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { ServerBrowserCommand } from "../../preview/serverBrowser.ts";
-import * as DesktopPreviewHost from "./DesktopPreviewHost.ts";
+import * as DesktopPreviewHost from "../../../services/desktop/DesktopPreviewHost.ts";
 
 export const HostedBrowserEvent = UiSchema.TaggedEnum({
   FailedCommand: { seq: Schema.Number, message: Schema.String },

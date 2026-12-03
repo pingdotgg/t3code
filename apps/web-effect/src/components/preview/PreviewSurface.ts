@@ -60,19 +60,15 @@ import {
 import { desktopBridge } from "../../lib/desktop.ts";
 import * as DesktopShell from "../../services/desktop/DesktopShell.ts";
 import { Icons } from "../Icons.ts";
-import * as DesktopPreviewHost from "../desktop/preview/DesktopPreviewHost.ts";
-import { hostsNatively } from "../desktop/preview/DesktopPreviewHost.ts";
+import * as DesktopPreviewHost from "../../services/desktop/DesktopPreviewHost.ts";
+import { hostsNatively } from "../../services/desktop/DesktopPreviewHost.ts";
 import { HostedBrowserEvent, HostedBrowserPage } from "../desktop/preview/hostedBrowserPage.ts";
 import { makeAnnotationVoice } from "../desktop/speech/annotationVoice.ts";
 import { closedTooltip, IconButton, OpenTooltip, type Tips, WithTooltip } from "../panel/chrome.ts";
 import { PanelIcons } from "../panel/panelIcons.ts";
 import { CopyText } from "../panel/clipboard.ts";
-import {
-  BrowserAction,
-  ServerBrowserCommand,
-  ServerBrowserEvent,
-  StreamServerBrowser,
-} from "./serverBrowser.ts";
+import { BrowserAction } from "../../domain/preview.ts";
+import { ServerBrowserCommand, ServerBrowserEvent, StreamServerBrowser } from "./serverBrowser.ts";
 import { LocalServers } from "./PreviewStart.ts";
 import { PreviewComposerInbox } from "./PreviewComposerInbox.ts";
 import {

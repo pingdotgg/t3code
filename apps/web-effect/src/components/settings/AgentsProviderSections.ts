@@ -29,7 +29,7 @@ import { AsyncResult } from "effect/reactivity";
 import { I18n } from "../../i18n/I18n.ts";
 import { ProviderIcon } from "../composer/providerIcons.ts";
 import { Icons } from "../Icons.ts";
-import type { AgentsEnvironment } from "./AgentsModel.ts";
+import type { AgentsEnvironment } from "../../domain/settings/AgentsModel.ts";
 import { providerDefinition } from "./AgentsProviderLogic.ts";
 import {
   CheckTextGenerator,

@@ -12,9 +12,9 @@ import { DesktopUpdateSettingsRows } from "./components/desktop/updates/DesktopU
 import { I18n } from "./i18n/I18n.ts";
 import { AppRoute } from "./routes.ts";
 import * as DesktopHost from "./services/DesktopHost.ts";
-import * as Layers from "./services/layers.ts";
-import * as T3Server from "./services/T3Server.ts";
 import * as Toast from "./ui/Toast.ts";
+import * as T3ServerFixtures from "./services/T3Server.test-fixtures.ts";
+import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 
 const idle: DesktopUpdateState = {
   enabled: true,
@@ -99,8 +99,8 @@ it.effect("Settings → About checks, then downloads, then offers to install the
   }).pipe(
     Effect.provide(
       Layer.mergeAll(
-        T3Server.makeMemory(),
-        Layers.layerMemory,
+        T3ServerFixtures.makeMemory(),
+        LayersFixtures.layerMemory,
         Router.memory({ routes: AppRoute, url: "/settings/about" }),
         // After layerMemory, so it replaces the bridgeless DesktopHost there.
         DesktopHost.layerFor(updater.bridge),

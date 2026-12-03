@@ -29,7 +29,7 @@ import {
   OTHER_MCP_APP_STEPS,
   type AgentsMcpApp,
 } from "./AgentsMcpApps.ts";
-import { AgentsMcpCode } from "./AgentsModel.ts";
+import { AgentsMcpCode } from "../../domain/settings/AgentsModel.ts";
 import { AGENTS_ACCESS_LEVELS, accessLevelLabel } from "./AgentsScopes.ts";
 import * as CloudAuth from "../../services/CloudAuth.ts";
 import * as ServerConfig from "../../services/ServerConfig.ts";

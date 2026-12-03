@@ -9,7 +9,7 @@ import * as Schema from "effect/Schema";
 
 import { DevicePanel, DevicePanelProps } from "./components/device/DevicePanel.ts";
 import { I18n } from "./i18n/I18n.ts";
-import * as DeviceApi from "./services/DeviceApi.ts";
+import * as DeviceApiFixtures from "./services/DeviceApi.test-fixtures.ts";
 
 const rect = { x: 0, y: 0, width: 0, height: 0, top: 0, right: 0, bottom: 0, left: 0 };
 
@@ -24,8 +24,8 @@ const FakeHtmlHost = Layer.succeed(Html.Host, {
   showPicker: () => true,
 });
 
-const layerWith = (state = DeviceApi.MEMORY_DEVICE_STATE) =>
-  Layer.mergeAll(DeviceApi.makeMemory(state), FakeHtmlHost).pipe(
+const layerWith = (state = DeviceApiFixtures.MEMORY_DEVICE_STATE) =>
+  Layer.mergeAll(DeviceApiFixtures.makeMemory(state), FakeHtmlHost).pipe(
     Layer.provideMerge(TestHost.layer()),
   );
 
@@ -84,7 +84,9 @@ it.effect("walks the setup wizard before the first device", () =>
     yield* play.expect(Locator.text("Set up devices")).toBeAbsent();
     yield* play.expect(Locator.text("iOS Simulators")).toExist();
   }).pipe(
-    Effect.provide(layerWith({ ...DeviceApi.MEMORY_DEVICE_STATE, onboardingCompleted: false })),
+    Effect.provide(
+      layerWith({ ...DeviceApiFixtures.MEMORY_DEVICE_STATE, onboardingCompleted: false }),
+    ),
   ),
 );
 
@@ -102,5 +104,5 @@ it.effect("shows the empty and no-thread states", () =>
     const none = yield* HtmlPlay.make(HostedDevicePanel, { threadId: null, theme: "dark" });
     yield* none.expect(Locator.text("Devices are only available from a thread.")).toExist();
     assert.deepStrictEqual(none.root.emitted, []);
-  }).pipe(Effect.provide(layerWith({ ...DeviceApi.MEMORY_DEVICE_STATE, devices: [] }))),
+  }).pipe(Effect.provide(layerWith({ ...DeviceApiFixtures.MEMORY_DEVICE_STATE, devices: [] }))),
 );

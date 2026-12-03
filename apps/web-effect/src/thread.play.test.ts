@@ -28,28 +28,26 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
 
-import type { SendPromptInput } from "./components/composer/composerSchemas.ts";
+import type { SendPromptInput } from "./domain/composer/composerSchemas.ts";
 import { CiteSelection } from "./components/thread/mounts.ts";
 import { findInRows, findMatchAt } from "./components/thread/threadFind.ts";
 import { ThreadTimeline } from "./components/thread/ThreadTimeline.ts";
-import {
-  projectThreadSnapshot,
-  ThreadRow,
-  type ThreadSnapshot,
-} from "./components/thread/timeline.ts";
+import { projectThreadSnapshot, ThreadRow, type ThreadSnapshot } from "./domain/thread/timeline.ts";
 import { AppRoute } from "./routes.ts";
 import { GuestView } from "./components/auth/GuestView.ts";
 import { ThreadView, ThreadViewProps } from "./components/ThreadView.ts";
 import { I18n } from "./i18n/I18n.ts";
 import { Toast } from "./ui/index.ts";
-import * as Layers from "./services/layers.ts";
-import * as OnboardingApi from "./services/OnboardingApi.ts";
-import * as T3Server from "./services/T3Server.ts";
 import * as ComposerApi from "./services/ComposerApi.ts";
 import * as ThreadApi from "./services/ThreadApi.ts";
 import { ComposerMessage } from "./components/Composer.ts";
 import { MountPromptEditor } from "./components/composer/promptEditor/PromptEditor.ts";
 import { ThreadAsk } from "./components/thread/messages.ts";
+import * as ThreadApiFixtures from "./services/ThreadApi.test-fixtures.ts";
+import * as OnboardingApiFixtures from "./services/OnboardingApi.test-fixtures.ts";
+import * as ComposerApiFixtures from "./services/ComposerApi.test-fixtures.ts";
+import * as T3ServerFixtures from "./services/T3Server.test-fixtures.ts";
+import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 
 // ThreadView's panels read the UI locale from the I18n owner App puts above them.
 const HostedThreadView = Html.component({
@@ -68,7 +66,7 @@ const HostedThreadView = Html.component({
 });
 
 const testLayer = Layer.mergeAll(
-  Layers.layerMemory.pipe(Layer.provideMerge(T3Server.makeMemory())),
+  LayersFixtures.layerMemory.pipe(Layer.provideMerge(T3ServerFixtures.makeMemory())),
   Router.memory({ routes: AppRoute, url: "/" }),
 ).pipe(Layer.provideMerge(TestHost.layer()));
 
@@ -299,7 +297,7 @@ it.effect("folds a finished turn, forks a response, rewinds, and removes a queue
       theme: "dark",
     }).pipe(
       Effect.provide(
-        ThreadApi.makeMemory({
+        ThreadApiFixtures.makeMemory({
           snapshots: { [threadId]: projectThreadSnapshot(deferred) },
           calls,
         }),
@@ -369,7 +367,10 @@ it.effect("the owner sends a guest's waiting message and stops sharing", () =>
       theme: "dark",
     }).pipe(
       Effect.provide(
-        ThreadApi.makeMemory({ snapshots: { [threadId]: projectThreadSnapshot(shared) }, calls }),
+        ThreadApiFixtures.makeMemory({
+          snapshots: { [threadId]: projectThreadSnapshot(shared) },
+          calls,
+        }),
       ),
     );
 
@@ -398,7 +399,7 @@ it.effect("details card shows git's branch", () =>
       theme: "dark",
     }).pipe(
       Effect.provide(
-        ThreadApi.makeMemory({
+        ThreadApiFixtures.makeMemory({
           snapshots: { [threadId]: projectThreadSnapshot(projection) },
           vcs: {
             status: {
@@ -438,7 +439,9 @@ it.effect("cancelling a title rename returns focus to the thread title", () => {
       theme: "dark",
     }).pipe(
       Effect.provide(
-        ThreadApi.makeMemory({ snapshots: { [threadId]: projectThreadSnapshot(projection) } }),
+        ThreadApiFixtures.makeMemory({
+          snapshots: { [threadId]: projectThreadSnapshot(projection) },
+        }),
       ),
     );
     const title = HtmlLocator.role("button", { name: /^Thread actions for/ });
@@ -490,7 +493,7 @@ it.effect("details card hides and restores items from its right-click menu", () 
       theme: "dark",
     }).pipe(
       Effect.provide(
-        ThreadApi.makeMemory({
+        ThreadApiFixtures.makeMemory({
           snapshots: { [threadId]: projectThreadSnapshot(projection) },
           vcs: {
             status: {
@@ -614,7 +617,9 @@ it.effect("answers a secret request and loads earlier history", () =>
       diffPanelOpen: false,
       terminalOpen: false,
       theme: "dark",
-    }).pipe(Effect.provide(ThreadApi.makeMemory({ snapshots: { [threadId]: snapshot }, calls })));
+    }).pipe(
+      Effect.provide(ThreadApiFixtures.makeMemory({ snapshots: { [threadId]: snapshot }, calls })),
+    );
 
     yield* play.click(HtmlLocator.role("button", { name: "Load earlier turns" }));
     yield* play.type(HtmlLocator.label("OpenAI API key"), "sk-test");
@@ -658,7 +663,7 @@ it.effect("jumps find straight to an old match and loads turns a jump skipped", 
       request: { seq: 1, ask: ThreadAsk.Find() },
     }).pipe(
       Effect.provide(
-        ThreadApi.makeMemory({
+        ThreadApiFixtures.makeMemory({
           snapshots: { [threadId]: snapshot },
           calls,
           search: {
@@ -689,8 +694,8 @@ it.effect("shows a guest the read-only timeline with their waiting message", () 
       entry: { shareId: GuestShareId.make("share-1"), credential: "share-1.signature" },
     }).pipe(
       Effect.provide(
-        OnboardingApi.makeMemory({
-          ...OnboardingApi.defaultOnboardingMemoryState,
+        OnboardingApiFixtures.makeMemory({
+          ...OnboardingApiFixtures.defaultOnboardingMemoryState,
           guest: {
             credential: "share-1.signature",
             events: [
@@ -815,8 +820,10 @@ it.effect(
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
-            ThreadApi.makeMemory({ snapshots: { [threadId]: projectThreadSnapshot(projection) } }),
-            ComposerApi.makeMemory({ onSend: (input) => sent.push(input) }),
+            ThreadApiFixtures.makeMemory({
+              snapshots: { [threadId]: projectThreadSnapshot(projection) },
+            }),
+            ComposerApiFixtures.makeMemory({ onSend: (input) => sent.push(input) }),
           ),
         ),
       );
@@ -898,7 +905,7 @@ const pagedThreadApi = (
           ),
       } satisfies ThreadApi.ThreadApi["Service"];
     }),
-  ).pipe(Layer.provide(ThreadApi.makeMemory({ calls })));
+  ).pipe(Layer.provide(ThreadApiFixtures.makeMemory({ calls })));
 
 const recallDraft = <E>(
   play: {

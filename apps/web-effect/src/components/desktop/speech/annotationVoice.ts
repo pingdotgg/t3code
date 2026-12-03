@@ -13,8 +13,8 @@ import { formatShortcutLabel, shortcutForCommand } from "../../../lib/keybinding
 import { AppRoute } from "../../../routes.ts";
 import * as ComposerApi from "../../../services/ComposerApi.ts";
 import * as SettingsCoreApi from "../../../services/SettingsCoreApi.ts";
-import { replaceRange } from "../../composer/composerLogic.ts";
-import type { AnnotationVoice } from "../preview/DesktopPreviewHost.ts";
+import { replaceRange } from "../../../domain/composer/composerLogic.ts";
+import type { AnnotationVoice } from "../../../services/desktop/DesktopPreviewHost.ts";
 import {
   cleansUp,
   cleanUpTranscript,

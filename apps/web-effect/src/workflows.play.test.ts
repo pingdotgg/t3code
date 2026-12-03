@@ -9,25 +9,26 @@ import * as Schema from "effect/Schema";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { TestClock } from "effect/testing";
 
-import { App } from "./components/App.ts";
+import { AppNoDeps } from "./components/App.ts";
 import { ConnectAgentView } from "./components/auth/ConnectAgentView.ts";
 import { PairingScreen } from "./components/PairingScreen.ts";
 import { AppRoute } from "./routes.ts";
-import * as Layers from "./services/layers.ts";
-import * as OnboardingApi from "./services/OnboardingApi.ts";
-import * as T3Server from "./services/T3Server.ts";
 import * as WorkflowsApi from "./services/WorkflowsApi.ts";
+import * as OnboardingApiFixtures from "./services/OnboardingApi.test-fixtures.ts";
+import * as WorkflowsApiFixtures from "./services/WorkflowsApi.test-fixtures.ts";
+import * as T3ServerFixtures from "./services/T3Server.test-fixtures.ts";
+import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 
 const makeTestLayer = (url: string) =>
   Layer.mergeAll(
-    T3Server.makeMemory(),
-    Layers.layerMemory,
+    T3ServerFixtures.makeMemory(),
+    LayersFixtures.layerMemory,
     Router.memory({ routes: AppRoute, url }),
   ).pipe(Layer.provideMerge(TestHost.layer()));
 
 it.effect("answers a workflow question that requires a reason, then lists the run as done", () =>
   Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
 
     yield* play.expect(Locator.text("Ship release 2.0.1?")).toExist();
     yield* play.click(HtmlLocator.role("button", { name: "Hold" }));
@@ -47,7 +48,7 @@ it.effect("answers a workflow question that requires a reason, then lists the ru
 
 it.effect("opens a run's transcript and pull request in tabs beside it, in the address", () =>
   Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     const router = yield* Router.Router;
 
     yield* play.click(HtmlLocator.role("button", { name: "All" }));
@@ -80,7 +81,7 @@ it.effect("opens a run's transcript and pull request in tabs beside it, in the a
 
 it.effect("closes the run's right panel, reopens it, and shows a run its link names (#46644)", () =>
   Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     const router = yield* Router.Router;
     const panel = HtmlLocator.role("complementary", { name: "Release 2.0.1" });
 
@@ -103,7 +104,7 @@ it.effect("closes the run's right panel, reopens it, and shows a run its link na
 
 it.effect("opens workflow definitions and edits a file", () =>
   Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
 
     yield* play.click(HtmlLocator.role("button", { name: "Definitions" }));
     yield* play.click(HtmlLocator.role("button", { name: /nightly-review\.ts/ }));
@@ -119,7 +120,7 @@ it.effect("undoing the only edit to a CRLF workflow file leaves it clean (#46636
     const api = yield* WorkflowsApi.WorkflowsApi;
     const source = "// Original notes\r\nexport default 1;\r\n";
     yield* api.saveDefinition({ name: "nightly-review.ts", source });
-    const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
 
     yield* play.click(HtmlLocator.role("button", { name: "Definitions" }));
     yield* play.click(HtmlLocator.role("button", { name: /nightly-review\.ts/ }));
@@ -135,7 +136,7 @@ it.effect("undoing the only edit to a CRLF workflow file leaves it clean (#46636
 
 it.effect("shows usage totals, switches metrics, opens a model, and lists limits", () =>
   Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
 
     // apps/web opens Usage on Limits until a tab is picked.
     yield* play.expect(Locator.text("35%")).toExist();
@@ -203,7 +204,7 @@ it.effect("asks which agents' usage to read and saves the answer for each", () =
       Readonly<Record<ProviderInstanceId, ProviderUsageAccess>>
     >({});
     yield* Effect.gen(function* () {
-      const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
 
       yield* play.expect(Locator.text("Show agent usage?")).toExist();
       yield* play.expect(Locator.text("Session history and sign-in")).toExist();
@@ -214,8 +215,8 @@ it.effect("asks which agents' usage to read and saves the answer for each", () =
       Effect.provide(
         Layer.mergeAll(
           makeTestLayer("/usage"),
-          WorkflowsApi.makeMemory({
-            ...WorkflowsApi.defaultWorkflowsMemoryState,
+          WorkflowsApiFixtures.makeMemory({
+            ...WorkflowsApiFixtures.defaultWorkflowsMemoryState,
             usage: { access },
           }),
         ),
@@ -228,9 +229,10 @@ it.effect("asks which agents' usage to read and saves the answer for each", () =
   }),
 );
 
-const onboardingLayer = Layer.mergeAll(Layers.layerMemory, T3Server.makeMemory()).pipe(
-  Layer.provideMerge(TestHost.layer()),
-);
+const onboardingLayer = Layer.mergeAll(
+  LayersFixtures.layerMemory,
+  T3ServerFixtures.makeMemory(),
+).pipe(Layer.provideMerge(TestHost.layer()));
 
 it.effect("pairs with a token after a rejected one", () =>
   Effect.gen(function* () {
@@ -276,12 +278,12 @@ const readyClaude = Schema.decodeSync(ServerProvider)({
 
 it.effect("welcome reads no agent history until asked, then lists the projects it found", () =>
   Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(App, Router.props(AppRoute)).pipe(
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute)).pipe(
       Effect.provide(
-        OnboardingApi.makeMemory({
-          ...OnboardingApi.defaultOnboardingMemoryState,
+        OnboardingApiFixtures.makeMemory({
+          ...OnboardingApiFixtures.defaultOnboardingMemoryState,
           welcome: {
-            ...OnboardingApi.defaultOnboardingMemoryState.welcome,
+            ...OnboardingApiFixtures.defaultOnboardingMemoryState.welcome,
             providers: [readyClaude],
           },
         }),
@@ -298,7 +300,7 @@ it.effect("welcome reads no agent history until asked, then lists the projects i
 
 it.effect("welcome without an agent scans nothing and starts", () =>
   Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     const router = yield* Router.Router;
 
     yield* play.expect(Locator.text("Welcome to T3 Code")).toExist();

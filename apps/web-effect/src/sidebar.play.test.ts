@@ -8,13 +8,13 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
 
-import { App } from "./components/App.ts";
+import { AppNoDeps } from "./components/App.ts";
 import type { ShellState, ThreadItem } from "./model.ts";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 
 import { AppRoute } from "./routes.ts";
-import * as Layers from "./services/layers.ts";
-import * as T3Server from "./services/T3Server.ts";
+import * as T3ServerFixtures from "./services/T3Server.test-fixtures.ts";
+import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 
 const thread = (id: string, title: string, updatedAt: string): ThreadItem => ({
   id: ThreadId.make(id),
@@ -52,8 +52,8 @@ const shell: ShellState = {
 };
 
 const testLayer = Layer.mergeAll(
-  T3Server.makeMemory({ shell }),
-  Layers.layerMemory,
+  T3ServerFixtures.makeMemory({ shell }),
+  LayersFixtures.layerMemory,
   Router.memory({ routes: AppRoute, url: "/threads/thread-1" }),
   TestGlobalEvents.layer,
   Layer.succeed(Html.Host, {
@@ -72,7 +72,7 @@ const pointer = { button: 2, x: 40, y: 40, shift: false, ctrl: false, alt: false
 
 it.effect("renames from the context menu, settles with undo, and bulk-settles a selection", () =>
   Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     const router = yield* Router.Router;
 
     yield* play.fire(row("Port the sidebar"), "contextmenu", pointer);
@@ -107,7 +107,7 @@ it.effect("renames from the context menu, settles with undo, and bulk-settles a 
 
 it.effect("filters threads by search and project, and moves between threads by keyboard", () =>
   Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     const router = yield* Router.Router;
 
     yield* play.type(HtmlLocator.label("Search threads"), "keybind");
@@ -134,7 +134,7 @@ it.effect("filters threads by search and project, and moves between threads by k
 
 it.effect("runs current-thread actions, submenus and fuzzy thread search from the palette", () =>
   Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     const router = yield* Router.Router;
     const search = HtmlLocator.label("Command palette search");
     const mod = isMacPlatform(navigator.platform) ? { meta: true } : { ctrl: true };
@@ -174,7 +174,7 @@ it.effect("runs current-thread actions, submenus and fuzzy thread search from th
 
 it.effect("snoozes from the clock menu, shares with a guest, and drops files into a draft", () =>
   Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     const router = yield* Router.Router;
 
     yield* play.click(

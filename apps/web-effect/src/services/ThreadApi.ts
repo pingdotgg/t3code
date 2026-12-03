@@ -38,20 +38,19 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
-import { projectThreadSnapshot, type ThreadSnapshot } from "../components/thread/timeline.ts";
+import { projectThreadSnapshot, type ThreadSnapshot } from "../domain/thread/timeline.ts";
 import {
   deriveThreadRelations,
   untitledLineage,
   type ThreadRelations,
-} from "../components/thread/detailsData.ts";
-import * as ThreadDetailsData from "../components/thread/detailsData.ts";
+} from "../domain/thread/detailsData.ts";
+import * as ThreadDetailsData from "../domain/thread/detailsData.ts";
 import type { EditorId, VcsListRefsResult } from "@t3tools/contracts";
 import { nextId, nextThreadId } from "../lib/clientIds.ts";
 import * as Environments from "./Environments.ts";
@@ -932,98 +931,3 @@ const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(ThreadApi, make);
-
-/** Records every call; `snapshots` seeds a fixed timeline per thread for play tests. */
-export const makeMemory = (options?: {
-  readonly snapshots?: Readonly<Record<string, ThreadSnapshot>>;
-  readonly calls?: Ref.Ref<ReadonlyArray<ThreadApiCall>>;
-  /** A folder's git status; without it git is unavailable. */
-  readonly vcs?: { readonly status: VcsStatusResult };
-  readonly relations?: Readonly<Record<string, ThreadRelations>>;
-  /** What the server's find answers; without it the search fails. */
-  readonly search?: OrchestrationV2SearchThreadResult;
-}) =>
-  Layer.effect(
-    ThreadApi,
-    Effect.gen(function* () {
-      const calls = options?.calls ?? (yield* Ref.make<ReadonlyArray<ThreadApiCall>>([]));
-      const record = Effect.fn("ThreadApiMemory.record")(function* (call: ThreadApiCall) {
-        yield* Ref.update(calls, (all) => [...all, call]);
-      });
-      const seeded = options?.snapshots;
-      return {
-        snapshots: seeded
-          ? (threadId: ThreadId) => {
-              const snapshot = seeded[threadId];
-              return snapshot ? Stream.succeed(snapshot) : Stream.empty;
-            }
-          : null,
-        forkFromRun: Effect.fn("ThreadApiMemory.forkFromRun")(function* ({
-          sourceThreadId,
-          runId,
-        }) {
-          yield* record({ _tag: "forkFromRun", threadId: sourceThreadId, runId });
-          // The memory server mints the fork's id.
-          return ThreadId.make(`fork-of-${sourceThreadId}`);
-        }),
-        rewind: ({ threadId, checkpointId, restoreFiles }) =>
-          record({ _tag: "rewind", threadId, checkpointId, restoreFiles }),
-        cancelQueuedRun: ({ threadId, runId }) =>
-          record({ _tag: "cancelQueuedRun", threadId, runId }),
-        startQueuedRun: ({ threadId, runId }) =>
-          record({ _tag: "startQueuedRun", threadId, runId }),
-        editQueuedRun: ({ threadId, runId, text }) =>
-          record({ _tag: "editQueuedRun", threadId, runId, text }),
-        resumeQueue: (threadId) => record({ _tag: "resumeQueue", threadId }),
-        resolveGuestMessage: ({ threadId, guestMessageId, decision }) =>
-          record({ _tag: "resolveGuestMessage", threadId, guestMessageId, decision }),
-        closeGuestShare: (threadId) => record({ _tag: "closeGuestShare", threadId }),
-        loadEarlier: (threadId, range) => record({ _tag: "loadEarlier", threadId, ...range }),
-        loadWork: ({ threadId, anchorIds }) => record({ _tag: "loadWork", threadId, anchorIds }),
-        vcsStatus: () =>
-          options?.vcs
-            ? Stream.succeed(options.vcs.status)
-            : Stream.fail(new Environments.RpcUnavailableError()),
-        runGitAction: () => Effect.void,
-        refreshVcsStatus: () => Effect.void,
-        stopWatchingPullRequest: () => Effect.void,
-        threadRelations: (threadId) => {
-          const relations = options?.relations?.[threadId];
-          return relations ? Stream.succeed(relations) : Stream.empty;
-        },
-        vcsBranches: () => Effect.succeed([]),
-        prefetch: () => Effect.void,
-        projectFavicon: () => Stream.succeed(null),
-        threadTitle: () => Stream.empty,
-        assetUrl: () => Effect.fail(new Environments.RpcUnavailableError()),
-        answerSecret: (input) => record({ _tag: "answerSecret", input }),
-        answerFeedback: (input) => record({ _tag: "answerFeedback", input }),
-        answerLink: (input) => record({ _tag: "answerLink", input }),
-        turnItem: () => Effect.succeed(null),
-        mcpToolInfo: () => Effect.fail(new Environments.RpcUnavailableError()),
-        mcpCallTool: () => Effect.fail(new Environments.RpcUnavailableError()),
-        mcpReadResource: () => Effect.fail(new Environments.RpcUnavailableError()),
-        mcpUpdateModelContext: () => Effect.fail(new Environments.RpcUnavailableError()),
-        mcpSignInStart: () => Effect.fail(new Environments.RpcUnavailableError()),
-        mcpSignInComplete: () => Effect.fail(new Environments.RpcUnavailableError()),
-        searchThread: () =>
-          options?.search
-            ? Effect.succeed(options.search)
-            : Effect.fail(new Environments.RpcUnavailableError()),
-        writeProjectFile: () => Effect.void,
-        threadFacts: () => Stream.empty,
-        runLineageAction: () => Effect.void,
-        vcsRefs: () =>
-          Effect.succeed({
-            refs: [],
-            isRepo: true,
-            hasPrimaryRemote: false,
-            nextCursor: null,
-            totalCount: 0,
-          }),
-        openInEditor: () => Effect.void,
-      } satisfies ThreadApi["Service"];
-    }),
-  );
-
-export const layerMemory = makeMemory();

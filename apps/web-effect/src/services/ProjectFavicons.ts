@@ -56,6 +56,3 @@ const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(ProjectFavicons, make);
-
-/** Play tests have no server: every project shows its monogram. */
-export const layerMemory = Layer.succeed(ProjectFavicons, { stream: () => Stream.empty });

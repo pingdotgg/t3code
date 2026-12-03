@@ -12,7 +12,7 @@ import { Icons } from "../Icons.ts";
 import { closedTooltip, IconButton, OpenTooltip, type Tips } from "../panel/chrome.ts";
 import { PanelIcons } from "../panel/panelIcons.ts";
 import * as PreviewApi from "../../services/PreviewApi.ts";
-import * as DesktopPreviewHost from "../desktop/preview/DesktopPreviewHost.ts";
+import * as DesktopPreviewHost from "../../services/desktop/DesktopPreviewHost.ts";
 import { HostedBrowserPage } from "../desktop/preview/hostedBrowserPage.ts";
 import { ServerBrowserEvent, StreamServerBrowser } from "./serverBrowser.ts";
 

@@ -9,7 +9,7 @@ import * as Schema from "effect/Schema";
 import type {
   AgentsHostCredentials,
   AgentsSourceControlAccount,
-} from "./AgentsSourceControlModel.ts";
+} from "../../domain/settings/AgentsSourceControlModel.ts";
 
 export const sourceControlDefinition = (kind: string): SourceControlDefinition | undefined =>
   sourceControlClients.definitions.find((definition) => definition.kind === kind);

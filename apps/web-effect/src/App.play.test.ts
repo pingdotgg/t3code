@@ -19,18 +19,18 @@ import * as Stream from "effect/Stream";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { threadRefOf } from "./model.ts";
 
-import { App } from "./components/App.ts";
+import { AppNoDeps } from "./components/App.ts";
 import { AppMessage } from "./components/app/appSchema.ts";
 import { notificationOf } from "./components/app/appState.ts";
 import { loadLocale } from "./i18n/messages.ts";
 import { TimelineItem } from "./model.ts";
 import { AppRoute } from "./routes.ts";
-import * as Layers from "./services/layers.ts";
 import * as SettingsCoreApi from "./services/SettingsCoreApi.ts";
-import * as T3Server from "./services/T3Server.ts";
 import { memoryShell } from "./services/T3Server.test-fixtures.ts";
 import { ComposerMessage } from "./components/Composer.ts";
 import { MountPromptEditor } from "./components/composer/promptEditor/PromptEditor.ts";
+import * as T3ServerFixtures from "./services/T3Server.test-fixtures.ts";
+import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 
 // TestHost runs no mounts, so the prompt editor's reports are sent as its mount would send them.
 const edited = (value: string) =>
@@ -40,16 +40,16 @@ const edited = (value: string) =>
 const settingsButton = (name: string) => HtmlLocator.role("button", { name, hidden: true });
 
 const makeTestLayer = (
-  options?: Parameters<typeof T3Server.makeMemory>[0] & { readonly url?: string },
+  options?: Parameters<typeof T3ServerFixtures.makeMemory>[0] & { readonly url?: string },
 ) =>
   Layer.mergeAll(
-    Layers.layerMemory.pipe(Layer.provideMerge(T3Server.makeMemory(options))),
+    LayersFixtures.layerMemory.pipe(Layer.provideMerge(T3ServerFixtures.makeMemory(options))),
     Router.memory({ routes: AppRoute, url: options?.url ?? "/" }),
   ).pipe(Layer.provideMerge(TestHost.layer()));
 
 it.effect("renders projects, threads, routes to thread URL, and sends a prompt", () =>
   Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
 
     yield* play.expect(Locator.text("codething-mvp")).toExist();
     yield* play.expect(Locator.text("Try Effect UI")).toExist();
@@ -73,7 +73,7 @@ it.effect("renders projects, threads, routes to thread URL, and sends a prompt",
 
 it.effect("shows pairing screen when unauthenticated and connects after pairing", () =>
   Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
 
     yield* play.expect(Locator.text("Pair with this environment")).toExist();
     yield* play.type(HtmlLocator.label("Pairing token"), "test-token-123");
@@ -86,7 +86,7 @@ it.effect("shows pairing screen when unauthenticated and connects after pairing"
 
 it.effect("handles interactive approvals, agent questions, and changes diff panel", () =>
   Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
 
     yield* play.expect(Locator.text("File change approval")).toExist();
     yield* play.click(HtmlLocator.role("button", { name: "Approve" }));
@@ -174,7 +174,7 @@ it.effect("handles interactive approvals, agent questions, and changes diff pane
 
 it.effect("switching the language translates the sidebar and command palette", () =>
   Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     yield* play.expect(HtmlLocator.role("button", { name: "Settings" })).toExist();
 
     // The catalog is a lazy chunk; load it here so the switch does not race the import.
@@ -194,7 +194,7 @@ it.effect("switching the language translates the sidebar and command palette", (
 
 it.effect("lists installed themes in Change theme and picks a one-appearance theme's half", () =>
   Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     const settings = yield* SettingsCoreApi.SettingsCoreApi;
     yield* settings.updateThemeState({
       customThemes: [{ id: "paper-mint", label: "Paper Mint", appearance: "light", colors: {} }],
@@ -213,7 +213,7 @@ it.effect("lists installed themes in Change theme and picks a one-appearance the
 
 it.effect("navigates to Settings via Command Palette and toggles theme", () =>
   Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
 
     yield* play.press("k", { meta: true });
     const search = HtmlLocator.label("Command palette search");
@@ -237,7 +237,7 @@ it.effect(
   "navigates across Pull Requests, Issues, Workflows, Usage, New Thread, and Terminal",
   () =>
     Effect.gen(function* () {
-      const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       const router = yield* Router.Router;
 
       // Pull Requests route (master-detail: checks + comments + diff stats + launch review thread)
@@ -325,7 +325,7 @@ it.effect(
 
 it.effect("supports thread snooze/unsnooze, creating issues, settings, and PR review", () =>
   Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
 
     // Snooze & unsnooze thread
     yield* play.click(
@@ -389,9 +389,9 @@ it.effect("supports thread snooze/unsnooze, creating issues, settings, and PR re
 /** The primary environment's "Try Effect UI" and a second environment's "Remote work", at `url`. */
 const twoEnvironmentLayer = (url: string) =>
   Layer.mergeAll(
-    Layers.makeMemory(
+    LayersFixtures.makeMemory(
       [
-        Layers.PRIMARY_MEMORY_ENVIRONMENT,
+        LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT,
         {
           environmentId: EnvironmentId.make("remote-env"),
           label: "Build box",
@@ -454,7 +454,7 @@ const twoEnvironmentLayer = (url: string) =>
           },
         },
       },
-    ).pipe(Layer.provideMerge(T3Server.makeMemory())),
+    ).pipe(Layer.provideMerge(T3ServerFixtures.makeMemory())),
     Router.memory({ routes: AppRoute, url }),
   ).pipe(Layer.provideMerge(TestHost.layer()));
 
@@ -462,7 +462,7 @@ it.effect(
   "keeps two environments' threads apart, even with equal ids, and starts threads in either",
   () =>
     Effect.gen(function* () {
-      const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       const router = yield* Router.Router;
 
       // Both environments have a thread-1 and a proj-1; the route names the other environment's.
@@ -509,7 +509,7 @@ it("toasts a newly completed run on another thread, not a thread marked unread",
 
 it.effect("Mod+Shift+O starts a thread in the only project without asking which", () =>
   Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     yield* play.expect(HtmlLocator.role("button", { name: /Try Effect UI/ })).toExist();
     yield* play.press("o", { meta: true, shift: true });
     yield* play.expect(Locator.text("What should we build in")).toExist();
@@ -521,7 +521,7 @@ it.effect(
   "a find or Go to file asked for with no thread open does not fire in the next thread",
   () =>
     Effect.gen(function* () {
-      const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       const thread = HtmlLocator.role("button", { name: /Try Effect UI/ });
       const findBox = HtmlLocator.role("searchbox", { name: "Find in thread" });
       const panelOpen = () =>
@@ -548,7 +548,7 @@ it.effect(
 
 it.effect("a thread shown again keeps its state and does not repeat a handled ask", () =>
   Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     const local = HtmlLocator.role("button", { name: /^Try Effect UI/ });
     const remote = HtmlLocator.role("button", { name: /^Remote work/ });
     const findBox = HtmlLocator.role("searchbox", { name: "Find in thread" });
@@ -576,7 +576,7 @@ it.effect("a thread shown again keeps its state and does not repeat a handled as
 
 it.effect("a right panel opened again does not reopen a file tab its ask opened before", () =>
   Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     const readme = HtmlLocator.role("tab", { name: /README\.md/ });
     const togglePanel = HtmlLocator.role("button", { name: "Toggle right panel" });
 

@@ -6,7 +6,7 @@ import * as Effect from "effect/Effect";
 import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
 import { ComposerEvents, ComposerMessage, ComposerNoDeps } from "./Composer.ts";
 import { DismissedProviderStatuses } from "./composer/composerState.ts";
-import type { ProviderStatusNotice } from "./composer/composerSchemas.ts";
+import type { ProviderStatusNotice } from "../domain/composer/composerSchemas.ts";
 
 const props = {
   threadId: ThreadId.make("thread-1"),

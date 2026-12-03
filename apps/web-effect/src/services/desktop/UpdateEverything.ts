@@ -15,8 +15,8 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-import { storedJson } from "../../../lib/storage.ts";
-import * as DesktopHost from "../../../services/DesktopHost.ts";
+import { storedJson } from "../../lib/storage.ts";
+import * as DesktopHost from "../DesktopHost.ts";
 import { type FleetMachine, UpdateFleet } from "./UpdateFleet.ts";
 import {
   closeFinishedUpdateRun,
@@ -32,7 +32,7 @@ import {
   type UpdateEverythingResult,
   type UpdateEverythingRun,
   type UpdateRunMachine,
-} from "./updateEverything.logic.ts";
+} from "../../domain/updates/updateEverything.logic.ts";
 
 // Port of apps/web's useUpdateEverything run and updateEverythingRun.tsx: the run lives in this
 // service, not in a component, so it survives the dialog and the sidebar re-rendering.
@@ -108,7 +108,7 @@ export class UpdateEverything extends Context.Service<
     /** Once per launch: reports the run that restarted this app and follows its servers. */
     readonly restoreAfterLaunch: (m: M) => Effect.Effect<void>;
   }
->()("@t3tools/web-effect/components/desktop/updates/UpdateEverything") {}
+>()("@t3tools/web-effect/services/desktop/UpdateEverything") {}
 
 const make = Effect.gen(function* () {
   const fleet = yield* UpdateFleet;

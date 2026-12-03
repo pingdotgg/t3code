@@ -19,11 +19,12 @@ import { ProvidersSettings } from "./components/settings/ProvidersSettings.ts";
 import { TERMINAL_OPERATE_SCOPE } from "./components/settings/AgentsScopes.ts";
 import { SettingsSectionProps } from "./components/settings/SettingsSectionProps.ts";
 import { I18n } from "./i18n/I18n.ts";
-import * as Layers from "./services/layers.ts";
 import * as SettingsAgentsApi from "./services/SettingsAgentsApi.ts";
-import * as ServerConfig from "./services/ServerConfig.ts";
-import * as T3Server from "./services/T3Server.ts";
 import * as Toast from "./ui/Toast.ts";
+import * as ServerConfigFixtures from "./services/ServerConfig.test-fixtures.ts";
+import * as SettingsAgentsApiFixtures from "./services/SettingsAgentsApi.test-fixtures.ts";
+import * as T3ServerFixtures from "./services/T3Server.test-fixtures.ts";
+import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 
 const props: SettingsSectionProps = { serverSummary: null, projects: [], environmentId: null };
 
@@ -77,13 +78,14 @@ const HostedSection = Html.component({
 const mount = (section: SectionName, sectionProps: SettingsSectionProps = props) =>
   HtmlPlay.make(HostedSection, { section, ...sectionProps });
 
-const makeTestLayer = (agents = SettingsAgentsApi.makeMemory()) =>
-  Layer.mergeAll(T3Server.makeMemory(), Layer.provideMerge(agents, Layers.layerMemory)).pipe(
-    Layer.provideMerge(TestHost.layer()),
-  );
+const makeTestLayer = (agents = SettingsAgentsApiFixtures.makeMemory()) =>
+  Layer.mergeAll(
+    T3ServerFixtures.makeMemory(),
+    Layer.provideMerge(agents, LayersFixtures.layerMemory),
+  ).pipe(Layer.provideMerge(TestHost.layer()));
 
 /** A server that offers Linked environments, as the Environments page reads it. */
-const linksOfferedConfig = ServerConfig.makeMemory({
+const linksOfferedConfig = ServerConfigFixtures.makeMemory({
   environment: { capabilities: { peerLinks: true }, platform: { machine: "server" } },
   settings: { linkedEnvironmentsEnabled: true },
 } as unknown as ServerConfigValue);
@@ -372,9 +374,9 @@ it.effect("secrets: the remove confirm lists what reads from the provider", () =
   }).pipe(
     Effect.provide(
       makeTestLayer(
-        SettingsAgentsApi.makeMemory({
+        SettingsAgentsApiFixtures.makeMemory({
           environment: {
-            ...SettingsAgentsApi.defaultAgentsMemoryEnvironment,
+            ...SettingsAgentsApiFixtures.defaultAgentsMemoryEnvironment,
             secretProviders: [
               {
                 id: SecretProviderId.make("work-vault"),

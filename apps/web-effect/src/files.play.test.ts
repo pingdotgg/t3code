@@ -18,10 +18,11 @@ import { I18n } from "./i18n/I18n.ts";
 import { AppRoute } from "./routes.ts";
 import { Confirm, Toast } from "./ui/index.ts";
 import * as FilesApi from "./services/FilesApi.ts";
-import * as Layers from "./services/layers.ts";
-import * as ServerConfig from "./services/ServerConfig.ts";
-import * as T3Server from "./services/T3Server.ts";
 import { PanelAsk } from "./components/panel/panelRequest.ts";
+import * as ServerConfigFixtures from "./services/ServerConfig.test-fixtures.ts";
+import * as FilesApiFixtures from "./services/FilesApi.test-fixtures.ts";
+import * as T3ServerFixtures from "./services/T3Server.test-fixtures.ts";
+import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 
 const rect = { x: 0, y: 0, width: 0, height: 0, top: 0, right: 0, bottom: 0, left: 0 };
 
@@ -37,8 +38,8 @@ const FakeHtmlHost = Layer.succeed(Html.Host, {
 });
 
 const testLayer = Layer.mergeAll(
-  T3Server.makeMemory(),
-  Layers.layerMemory,
+  T3ServerFixtures.makeMemory(),
+  LayersFixtures.layerMemory,
   FakeHtmlHost,
   // Side chat tabs hold a composer, which links to the threads it starts.
   Router.memory({ routes: AppRoute, url: "/" }),
@@ -398,7 +399,7 @@ it.effect("starts a side chat after the first message and closes it", () =>
       Layer.merge(
         testLayer,
         // FileBrowser reads `availableEditors`, which every server config carries.
-        ServerConfig.makeMemory({
+        ServerConfigFixtures.makeMemory({
           availableEditors: [],
           environment: { capabilities: { sideChats: true } },
         } as unknown as ServerConfigValue),
@@ -424,7 +425,7 @@ const multiRepositoryFiles = Layer.effect(
     getTurnDiff: () =>
       Effect.succeed([patch("src/app.ts", "web"), patch("src/server.ts", "server")]),
   })),
-).pipe(Layer.provide(FilesApi.layerMemory));
+).pipe(Layer.provide(FilesApiFixtures.layerMemory));
 
 it.effect("narrows a multi-repository turn diff to one repository", () =>
   Effect.gen(function* () {

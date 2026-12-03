@@ -8,13 +8,13 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
 
-import { App } from "./components/App.ts";
+import { AppNoDeps } from "./components/App.ts";
 import type { ShellState } from "./model.ts";
 import { AppRoute } from "./routes.ts";
-import * as Layers from "./services/layers.ts";
 import * as SettingsCoreApi from "./services/SettingsCoreApi.ts";
-import * as SidebarApi from "./services/SidebarApi.ts";
-import * as T3Server from "./services/T3Server.ts";
+import * as SidebarApiFixtures from "./services/SidebarApi.test-fixtures.ts";
+import * as T3ServerFixtures from "./services/T3Server.test-fixtures.ts";
+import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 
 const rect = { x: 0, y: 0, width: 0, height: 0, top: 0, right: 0, bottom: 0, left: 0 };
 
@@ -78,11 +78,11 @@ const shellOn = (
 });
 
 it.effect("groups one repository across machines and filters pull requests by server", () => {
-  const updates: Array<Parameters<Parameters<typeof SidebarApi.makeMemory>[0]>[0]> = [];
+  const updates: Array<Parameters<Parameters<typeof SidebarApiFixtures.makeMemory>[0]>[0]> = [];
   return Effect.gen(function* () {
     const settings = yield* SettingsCoreApi.SettingsCoreApi;
     yield* settings.updateClientSettings({ boringSidebarEnabled: true });
-    const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     const router = yield* Router.Router;
 
     // Both machines' clones are one project folder, holding both threads.
@@ -128,9 +128,9 @@ it.effect("groups one repository across machines and filters pull requests by se
   }).pipe(
     Effect.provide(
       Layer.mergeAll(
-        Layers.makeMemory(
+        LayersFixtures.makeMemory(
           [
-            Layers.PRIMARY_MEMORY_ENVIRONMENT,
+            LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT,
             {
               environmentId: EnvironmentId.make("remote-env"),
               label: "Build box",
@@ -150,10 +150,10 @@ it.effect("groups one repository across machines and filters pull requests by se
               ),
             },
           },
-          SidebarApi.makeMemory((input) => updates.push(input)),
+          SidebarApiFixtures.makeMemory((input) => updates.push(input)),
         ).pipe(
           Layer.provideMerge(
-            T3Server.makeMemory({
+            T3ServerFixtures.makeMemory({
               shell: shellOn(memoryEnvironmentId, "proj-local", "t3code", "Local thread"),
             }),
           ),

@@ -23,9 +23,10 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { RpcClientError } from "effect/rpc";
 
 import * as ComposerApi from "./ComposerApi.ts";
-import * as Environments from "./Environments.ts";
 import * as T3Rpc from "./T3Rpc.ts";
 import { memoryEnvironmentId } from "./T3Server.test-fixtures.ts";
+import * as T3RpcFixtures from "./T3Rpc.test-fixtures.ts";
+import * as EnvironmentsFixtures from "./Environments.test-fixtures.ts";
 
 const sourceThreadId = ThreadId.make("thread-1");
 
@@ -104,13 +105,13 @@ const makeComposer = Effect.fn("ComposerApiTest.makeComposer")(function* (
           ),
         ),
     })),
-  ).pipe(Layer.provide(T3Rpc.layerUnavailable));
+  ).pipe(Layer.provide(T3RpcFixtures.layerUnavailable));
   const composer = yield* Effect.service(ComposerApi.ComposerApi).pipe(
     Effect.provide(
       ComposerApi.layer.pipe(
         Layer.provide([
           rpc,
-          Environments.makeMemory([]),
+          EnvironmentsFixtures.makeMemory([]),
           Layer.mock(EnvironmentShells.EnvironmentShells, {}),
           Layer.mock(EnvironmentServers.EnvironmentServers, { subscription: {} }),
           ThreadOpens.layer,

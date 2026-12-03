@@ -1,23 +1,22 @@
 import { WS_METHODS, type SshDeviceHostConfig } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
-import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 
-import * as ServerConfig from "../../services/ServerConfig.ts";
-import * as T3Rpc from "../../services/T3Rpc.ts";
-import { agentsErrorText } from "./AgentsModel.ts";
+import * as ServerConfig from "../ServerConfig.ts";
+import * as T3Rpc from "../T3Rpc.ts";
+import { agentsErrorText } from "../../domain/settings/AgentsModel.ts";
 import {
   AgentsConnectionError,
   makeAgentsServerConfig,
   type AgentsSettingsUnavailableError,
-} from "./AgentsServerConfig.ts";
+} from "../../domain/settings/AgentsServerConfig.ts";
 import type {
   AgentsDeviceHosts,
   AgentsDeviceHostsPatch,
   AgentsEasAccount,
   AgentsSimlockIdentity,
-} from "./AgentsDevicesModel.ts";
+} from "../../domain/settings/AgentsDevicesModel.ts";
 
 const DEVICES_REQUEST_LABELS = {
   saveDeviceHosts: "Device host not saved",
@@ -192,47 +191,4 @@ export const make = Effect.gen(function* () {
     copyText: copyToClipboard,
   };
   return api;
-});
-
-export const makeMemory = Effect.gen(function* () {
-  const hostsRef = yield* Ref.make<AgentsDeviceHosts>({
-    ssh: [],
-    eas: [],
-    simlock: [],
-    simlockEnabled: true,
-    supportsEas: true,
-    supportsSimlock: true,
-    supportsHostRetry: true,
-  });
-  const copiedRef = yield* Ref.make<ReadonlyArray<string>>([]);
-  const shape: AgentsDevicesApi = {
-    deviceHosts: Ref.get(hostsRef),
-    saveDeviceHosts: (patch) =>
-      Ref.update(hostsRef, (hosts) => ({
-        ...hosts,
-        ssh: patch.deviceHosts ?? hosts.ssh,
-        eas: patch.easDeviceHosts ?? hosts.eas,
-        simlock: patch.simlockDeviceHosts ?? hosts.simlock,
-      })),
-    testSshDeviceHost: (host) =>
-      host.target.includes("unreachable")
-        ? Effect.fail(
-            new AgentsDevicesRequestError({
-              operation: "testSshDeviceHost",
-              hostId: host.id,
-              cause: new Error("ssh: connect to host timed out"),
-            }),
-          )
-        : Effect.succeed({ hubInstalled: true, detail: null }),
-    checkEasAccount: () =>
-      Effect.succeed({
-        signedInAs: "expo-dev",
-        credentialSource: "settings",
-        apps: [{ id: "app-1", fullName: "@expo-dev/demo" }],
-      }),
-    checkSimlockIdentity: () => Effect.succeed({ signedInAs: "agent", tokenSource: "entered" }),
-    retryDeviceHost: () => Effect.void,
-    copyText: (text) => Ref.update(copiedRef, (copied) => [...copied, text]),
-  };
-  return shape;
 });

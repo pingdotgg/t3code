@@ -12,7 +12,7 @@ import {
 } from "@t3tools/contracts";
 
 import { Icons } from "../Icons.ts";
-import type { AgentsEnvironment, AgentsSecretProvider } from "./AgentsModel.ts";
+import type { AgentsEnvironment, AgentsSecretProvider } from "../../domain/settings/AgentsModel.ts";
 import { MountProviderAuthTerminal } from "./AgentsProviderAuthTerminal.ts";
 import {
   commandArguments,
@@ -26,7 +26,7 @@ import {
   type AgentsProviderRow,
   type AgentsRuntimeField,
 } from "./AgentsProviderLogic.ts";
-import type { AgentsProviderSettings } from "./AgentsProvidersModel.ts";
+import type { AgentsProviderSettings } from "../../domain/settings/AgentsProvidersModel.ts";
 import {
   ProvidersSettingsMessage as Msg,
   type ProvidersSettingsMessage,

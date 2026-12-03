@@ -19,7 +19,7 @@ import {
 import * as Schema from "effect/Schema";
 
 import { UploadedAttachment } from "../../model.ts";
-import { ThreadSnapshot } from "./timeline.ts";
+import { ThreadSnapshot } from "../../domain/thread/timeline.ts";
 import { PanelAsk } from "../panel/panelRequest.ts";
 
 const RuntimeMode = Schema.Literals(["full-access", "auto", "approval-required"]);

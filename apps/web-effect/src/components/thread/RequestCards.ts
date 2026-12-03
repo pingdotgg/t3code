@@ -38,7 +38,7 @@ import {
   Switch,
 } from "../../ui/index.ts";
 import { ThreadIcons } from "./threadIcons.ts";
-import { ThreadRow } from "./timeline.ts";
+import { ThreadRow } from "../../domain/thread/timeline.ts";
 
 const answerCases = {
   SucceededAnswer: {},

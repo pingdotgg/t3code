@@ -17,7 +17,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
-import { desktopBridge } from "../../../lib/desktop.ts";
+import { desktopBridge } from "../../lib/desktop.ts";
 
 export class SnapShotError extends Schema.TaggedError<SnapShotError>()("SnapShotError", {
   operation: Schema.String,
@@ -76,7 +76,7 @@ export class SnapShots extends Context.Service<
      */
     readonly setAnimationDestination: (id: string, target: HTMLElement) => Effect.Effect<void>;
   }
->()("@t3tools/web-effect/components/desktop/snapshot/SnapShots") {}
+>()("@t3tools/web-effect/services/desktop/SnapShots") {}
 
 const call = <A>(operation: string, run: () => Promise<A>) =>
   Effect.tryPromise({ try: run, catch: (cause) => new SnapShotError({ operation, cause }) });

@@ -25,7 +25,7 @@ import { Composer } from "../Composer.ts";
 import { closedTooltip, IconButton, OpenTooltip, type Tips, WithTooltip } from "../panel/chrome.ts";
 import { DeliverCitation } from "../preview/PreviewComposerInbox.ts";
 import { CiteSelectionToolbar, FollowTimeline } from "../thread/mounts.ts";
-import { snapshotFromDetail, ThreadSnapshot } from "../thread/timeline.ts";
+import { snapshotFromDetail, ThreadSnapshot } from "../../domain/thread/timeline.ts";
 import { ScrollRequest, ThreadTimeline } from "../thread/ThreadTimeline.ts";
 
 // apps/web's SideThreadPane for a side chat: a header that names, adds and deletes it, then the

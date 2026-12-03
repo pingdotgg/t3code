@@ -60,7 +60,7 @@ import {
   isRuntimeModeValue,
   modelKey,
   RUNTIME_MODE_CONFIG,
-} from "./composer/composerLogic.ts";
+} from "../domain/composer/composerLogic.ts";
 import {
   permissionItems,
   PermissionsSection,
@@ -72,7 +72,7 @@ import {
   ModelOptionSelection,
   RuntimeModeValue,
   ThreadMention,
-} from "./composer/composerSchemas.ts";
+} from "../domain/composer/composerSchemas.ts";
 
 export const NewThreadEnvironment = Schema.Struct({
   environmentId: EnvironmentId,

@@ -17,7 +17,7 @@ import {
   inputClass,
 } from "../../ui/index.ts";
 import { ProviderIcon } from "../composer/providerIcons.ts";
-import type { AgentsEnvironment } from "./AgentsModel.ts";
+import type { AgentsEnvironment } from "../../domain/settings/AgentsModel.ts";
 import { AccountRow } from "./AgentsProviderEditor.ts";
 import {
   AcpManualStep,
@@ -33,7 +33,10 @@ import {
   managedLocks,
   runtimeFields,
 } from "./AgentsProviderLogic.ts";
-import type { AgentsAcpAgent, AgentsProviderSettings } from "./AgentsProvidersModel.ts";
+import type {
+  AgentsAcpAgent,
+  AgentsProviderSettings,
+} from "../../domain/settings/AgentsProvidersModel.ts";
 import {
   ProvidersSettingsMessage,
   type ProvidersSettingsMessage as ProvidersMessage,

@@ -41,12 +41,3 @@ const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(ServerConfig, make);
-
-/** Tests: emits `initial` (when given) and stays open, like a live subscription. */
-export const makeMemory = (initial?: ServerConfigValue) =>
-  Layer.succeed(ServerConfig, {
-    config:
-      initial === undefined ? Stream.never : Stream.concat(Stream.succeed(initial), Stream.never),
-  });
-
-export const layerMemory = makeMemory();

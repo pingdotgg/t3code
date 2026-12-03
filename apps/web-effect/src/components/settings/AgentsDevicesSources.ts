@@ -30,8 +30,8 @@ import {
   AgentsEasAccount,
   type AgentsDeviceHosts,
   type AgentsDeviceHostsPatch,
-} from "./AgentsDevicesModel.ts";
-import type { AgentsDeviceState } from "./AgentsModel.ts";
+} from "../../domain/settings/AgentsDevicesModel.ts";
+import type { AgentsDeviceState } from "../../domain/settings/AgentsModel.ts";
 import { GetAgentsDevices } from "./AgentsQueries.ts";
 import { AgentsBanner } from "./AgentsSettingsUi.ts";
 import { ChevronDown, EllipsisVertical, Plus } from "lucide";

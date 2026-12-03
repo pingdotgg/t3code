@@ -44,7 +44,10 @@ import { Check, Copy, ExternalLink, Eye, EyeOff } from "lucide";
 import appIconUrl from "../../../../../assets/prod/t3-black-web-apple-touch-180.png";
 import { Icons } from "../Icons.ts";
 import { SaveAgentsSettings } from "./AgentsCommands.ts";
-import { AgentsSourceControlTag, type AgentsSourceControlItem } from "./AgentsModel.ts";
+import {
+  AgentsSourceControlTag,
+  type AgentsSourceControlItem,
+} from "../../domain/settings/AgentsModel.ts";
 import { GetAgentsEnvironment, GetAgentsSourceControl } from "./AgentsQueries.ts";
 import { AgentsBanner } from "./AgentsSettingsUi.ts";
 import {
@@ -76,7 +79,7 @@ import {
   type AgentsModelChoice,
   type AgentsSourceControlPatch,
   type AgentsSourceControlSettings,
-} from "./AgentsSourceControlModel.ts";
+} from "../../domain/settings/AgentsSourceControlModel.ts";
 import { SettingsSelect } from "./DataSelect.ts";
 import { InheritanceBadge } from "./DataSettingInheritance.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";

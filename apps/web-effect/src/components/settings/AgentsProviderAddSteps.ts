@@ -15,14 +15,14 @@ import {
   buttonClass,
   inputClass,
 } from "../../ui/index.ts";
-import type { AgentsEnvironment } from "./AgentsModel.ts";
+import type { AgentsEnvironment } from "../../domain/settings/AgentsModel.ts";
 import {
   managedLocks,
   runtimeFields,
   type AgentsRuntimeField,
   type ProviderClientDefinition,
 } from "./AgentsProviderLogic.ts";
-import type { AgentsAcpAgent } from "./AgentsProvidersModel.ts";
+import type { AgentsAcpAgent } from "../../domain/settings/AgentsProvidersModel.ts";
 import {
   ProvidersSettingsMessage as Msg,
   type ProvidersSettingsMessage,

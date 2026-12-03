@@ -67,7 +67,12 @@ import { MountHtmlRender, MountMcpApp } from "./frames.ts";
 import { McpSignIn } from "./McpSignIn.ts";
 import { FeedbackRequestCard, LinkRequestCard, SecretRequestCard } from "./RequestCards.ts";
 import { ThreadIcons } from "./threadIcons.ts";
-import { ThreadRow, workEntryLabel, workGroupSummary, type WorkEntry } from "./timeline.ts";
+import {
+  ThreadRow,
+  workEntryLabel,
+  workGroupSummary,
+  type WorkEntry,
+} from "../../domain/thread/timeline.ts";
 import { WorkingTimer } from "./WorkingTimer.ts";
 import * as ThreadApi from "../../services/ThreadApi.ts";
 import {

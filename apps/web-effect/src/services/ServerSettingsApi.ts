@@ -13,7 +13,7 @@ import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 import { asText } from "../i18n/messages.ts";
 
-import { errorMessage, type CoreServerState } from "../components/settings/CoreSettingsDomain.ts";
+import { errorMessage, type CoreServerState } from "../domain/settings/CoreSettingsDomain.ts";
 import * as ServerConfig from "./ServerConfig.ts";
 import * as T3Rpc from "./T3Rpc.ts";
 

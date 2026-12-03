@@ -30,7 +30,7 @@ import {
   resolveUpdateAction,
   updateDisabledReason,
   updateTooltip,
-} from "./updateLogic.ts";
+} from "../../../domain/updates/updateLogic.ts";
 import {
   CountRunningThreads,
   DismissSettledUpdates,
@@ -52,8 +52,8 @@ import {
   runStatusLabel,
   type UpdateEverythingRun,
   type UpdateRunLocalState,
-} from "./updateEverything.logic.ts";
-import type { FleetMachine } from "./UpdateFleet.ts";
+} from "../../../domain/updates/updateEverything.logic.ts";
+import type { FleetMachine } from "../../../services/desktop/UpdateFleet.ts";
 import { UpdateEverythingDialog } from "./UpdateEverythingDialog.ts";
 import { FleetMachinesSchema, planUpdateEverything, UpdateRunSchema } from "./updatePlan.ts";
 

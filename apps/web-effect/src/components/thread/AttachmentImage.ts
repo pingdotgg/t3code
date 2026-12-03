@@ -10,7 +10,7 @@ import { messagesFor } from "../../i18n/messages.ts";
 
 import * as ThreadApi from "../../services/ThreadApi.ts";
 import { Skeleton } from "../../ui/index.ts";
-import { ImageRef } from "./timeline.ts";
+import { ImageRef } from "../../domain/thread/timeline.ts";
 
 const AttachmentImageMessage = UiSchema.TaggedEnum({
   SucceededResolveImage: { url: Schema.String },

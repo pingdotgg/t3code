@@ -17,10 +17,10 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { Composer, ComposerProps } from "./components/Composer.ts";
-import type { SendPromptInput } from "./components/composer/composerSchemas.ts";
-import * as DesktopPreviewHost from "./components/desktop/preview/DesktopPreviewHost.ts";
-import * as PortForwards from "./components/desktop/preview/PortForwards.ts";
-import * as SnapShots from "./components/desktop/snapshot/SnapShots.ts";
+import type { SendPromptInput } from "./domain/composer/composerSchemas.ts";
+import * as DesktopPreviewHost from "./services/desktop/DesktopPreviewHost.ts";
+import * as PortForwards from "./services/desktop/PortForwards.ts";
+import * as SnapShots from "./services/desktop/SnapShots.ts";
 import { previewAnnotationContextRecord } from "./components/preview/previewAnnotation.ts";
 import {
   PreviewComposerInbox,
@@ -29,13 +29,13 @@ import {
 import { PreviewSurface, PreviewSurfaceProps } from "./components/preview/PreviewSurface.ts";
 import { I18n } from "./i18n/I18n.ts";
 import { AppRoute } from "./routes.ts";
-import * as ComposerApi from "./services/ComposerApi.ts";
-import * as PreviewApi from "./services/PreviewApi.ts";
-import * as SettingsCoreApi from "./services/SettingsCoreApi.ts";
-import * as SourceControlApi from "./services/SourceControlApi.ts";
-import * as T3Server from "./services/T3Server.ts";
 import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
 import { Toast } from "./ui/index.ts";
+import * as PreviewApiFixtures from "./services/PreviewApi.test-fixtures.ts";
+import * as SourceControlApiFixtures from "./services/SourceControlApi.test-fixtures.ts";
+import * as ComposerApiFixtures from "./services/ComposerApi.test-fixtures.ts";
+import * as SettingsCoreApiFixtures from "./services/SettingsCoreApi.test-fixtures.ts";
+import * as T3ServerFixtures from "./services/T3Server.test-fixtures.ts";
 
 const threadId = ThreadId.make("thread-preview");
 
@@ -179,9 +179,9 @@ it.effect("annotating and capturing a desktop preview hand both to that thread's
     Effect.provide(
       Layer.mergeAll(
         fakeHost,
-        PreviewApi.layerMemory,
-        SettingsCoreApi.layerMemory,
-        ComposerApi.layerMemory,
+        PreviewApiFixtures.layerMemory,
+        SettingsCoreApiFixtures.layerMemory,
+        ComposerApiFixtures.layerMemory,
         Router.memory({ routes: AppRoute, url: "/" }),
       ).pipe(Layer.provideMerge(TestHost.layer())),
     ),
@@ -216,12 +216,12 @@ it.effect("a preview annotation's Send cites it in the draft and sends its recor
   }).pipe(
     Effect.provide(
       Layer.mergeAll(
-        T3Server.makeMemory(),
-        SettingsCoreApi.layerServerSettingsFromMemory.pipe(
-          Layer.provideMerge(SettingsCoreApi.makeMemory()),
+        T3ServerFixtures.makeMemory(),
+        SettingsCoreApiFixtures.layerServerSettingsFromMemory.pipe(
+          Layer.provideMerge(SettingsCoreApiFixtures.makeMemory()),
         ),
-        ComposerApi.makeMemory({ onSend: (input) => sent.push(input) }),
-        SourceControlApi.layerMemory,
+        ComposerApiFixtures.makeMemory({ onSend: (input) => sent.push(input) }),
+        SourceControlApiFixtures.layerMemory,
         Router.memory({ routes: AppRoute, url: "/" }),
         SnapShots.layerUnavailable,
         PortForwards.layerUnavailable,
@@ -252,9 +252,9 @@ it.effect("Mod+F opens find in a desktop-drawn preview, and Escape closes it", (
     Effect.provide(
       Layer.mergeAll(
         fakeHost,
-        PreviewApi.layerMemory,
-        SettingsCoreApi.layerMemory,
-        ComposerApi.layerMemory,
+        PreviewApiFixtures.layerMemory,
+        SettingsCoreApiFixtures.layerMemory,
+        ComposerApiFixtures.layerMemory,
         Router.memory({ routes: AppRoute, url: "/" }),
       ).pipe(Layer.provideMerge(TestHost.layer())),
     ),

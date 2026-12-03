@@ -6,7 +6,7 @@ import { ChevronDown, CircleAlert, SlidersHorizontal } from "lucide";
 
 import { LucideIcon, Menu } from "../../ui/index.ts";
 import { BreadcrumbText, INLINE_BUTTON_CLASS } from "../workflows/breadcrumb.ts";
-import { UsageMessage } from "./usageModel.ts";
+import { UsageMessage } from "../../domain/usage/usageModel.ts";
 import { ProviderMark } from "./UsageOverview.ts";
 import { PROVIDER_ORDER, PROVIDER_PRESENTATION } from "./usagePresentation.ts";
 

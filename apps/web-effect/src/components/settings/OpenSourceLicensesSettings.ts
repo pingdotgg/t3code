@@ -8,7 +8,7 @@ import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
 import { Icons } from "../Icons.ts";
-import { CoreLicenseEntry } from "./CoreSettingsDomain.ts";
+import { CoreLicenseEntry } from "../../domain/settings/CoreSettingsDomain.ts";
 import { resolveCopy } from "./CoreSettingsForm.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
 

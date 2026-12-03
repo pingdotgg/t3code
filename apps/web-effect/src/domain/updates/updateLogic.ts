@@ -4,7 +4,7 @@ import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-import { formatRelativeTimeLabel } from "../../../lib/time.ts";
+import { formatRelativeTimeLabel } from "../../lib/time.ts";
 
 // Port of apps/web/src/components/desktopUpdate.logic.ts, without the hosted-app and
 // update-everything (servers and providers) parts.

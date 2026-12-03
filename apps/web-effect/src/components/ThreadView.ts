@@ -111,7 +111,7 @@ import {
   ThreadRow,
   ThreadSnapshot,
   type ThreadMeta,
-} from "./thread/timeline.ts";
+} from "../domain/thread/timeline.ts";
 import {
   Alert,
   Button,

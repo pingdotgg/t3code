@@ -18,7 +18,7 @@ import {
   AgentsMcpCode,
   AgentsPeerLinksTag,
   AgentsSettingsPatch,
-} from "./AgentsModel.ts";
+} from "../../domain/settings/AgentsModel.ts";
 
 /**
  * Commands several Agents sections issue. Each ends in an `Outcome` (the error text, or null) so

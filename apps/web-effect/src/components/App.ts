@@ -1,6 +1,7 @@
 import { Command, Component, Router, Subscription } from "effect/ui";
 import { Html, HtmlSubscription } from "effect/ui/html";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import { AtomRegistry } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -13,6 +14,7 @@ import { findProjectByPath } from "@t3tools/client-runtime/state/projects";
 import { promptLinkAppPath } from "@t3tools/shared/promptLinks";
 
 import { I18n } from "../i18n/I18n.ts";
+import * as Layers from "../services/layers.ts";
 import { ListIssues } from "./issue/issueList.ts";
 import {
   ListPullRequestPartitions,
@@ -79,7 +81,7 @@ import {
   threadContextOf,
 } from "./app/appState.ts";
 import { redirectOf, unlistedThreadStates, windowTitle } from "./app/appRouting.ts";
-import { moveWorkspaceFocus } from "./app/workspaceFocus.ts";
+import { WorkspaceFocus } from "./app/workspaceFocus.ts";
 import { resolveHandledCommand, setActiveKeybindings } from "../lib/keybindings.ts";
 
 const WORKSPACE_FOCUS_COMMANDS: ReadonlySet<string> = new Set([
@@ -99,8 +101,8 @@ import * as DesktopShell from "../services/desktop/DesktopShell.ts";
 // The prefix of ConnectDeviceNotices' toast ids; that module stays its own chunk.
 const CONNECT_DEVICE_TOAST_PREFIX = "t3-connect-device:";
 import { Toast } from "../ui/index.ts";
-import { applyCoreAppearance } from "./settings/CoreAppearance.ts";
-import { resolveCoreTheme, STANDARD_THEME_ID } from "./settings/CoreThemes.ts";
+import { applyCoreAppearance } from "../domain/settings/CoreAppearance.ts";
+import { resolveCoreTheme, STANDARD_THEME_ID } from "../domain/settings/CoreThemes.ts";
 
 export { preloadPages } from "./app/AppView.ts";
 export { AppMessage, AppModel, AppProps };
@@ -150,15 +152,17 @@ const unlistedThread = (model: AppModel) => {
   );
 };
 
-const MoveWorkspaceFocus = Command.make(
-  "MoveWorkspaceFocus",
-  { args: { backward: Schema.Boolean } },
-  ({ backward }) =>
-    Effect.sync(() => {
-      moveWorkspaceFocus(backward ? -1 : 1);
-      return Component.noop;
+class MoveWorkspaceFocus extends Command.Service<MoveWorkspaceFocus>()("t3/MoveWorkspaceFocus", {
+  args: { backward: Schema.Boolean },
+  success: Component.Noop,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const focus = yield* WorkspaceFocus;
+      return ({ backward }) => focus.move(backward ? -1 : 1).pipe(Effect.as(Component.noop));
     }),
-);
+  );
+}
 
 /** apps/web FirstRunGate: an empty workspace whose onboarding never finished opens Welcome. */
 class OpenWelcomeOnFirstRun extends Command.Service<OpenWelcomeOnFirstRun>()(
@@ -247,7 +251,8 @@ const pageAskLeft = (request: AppRequest | null, route: AppRoute) => {
   }
 };
 
-export const App = Html.component({
+/** The app without its domain services, for whole-app tests that provide fakes. */
+export const AppNoDeps = Html.component({
   name: "App",
   props: AppProps,
   model: AppModel,
@@ -1299,6 +1304,7 @@ export const App = Html.component({
     Component.provide(AtomRegistry.layer),
     Component.provide(CheckAuth.layer),
     Component.provide(OpenWelcomeOnFirstRun.layer),
+    Component.provide(MoveWorkspaceFocus.layer.pipe(Layer.provide(WorkspaceFocus.layer))),
     Component.provide(CreateThread.layer),
     Component.provide(RunThreadAction.layer),
     Component.provide(ForkThread.layer),
@@ -1317,3 +1323,6 @@ export const App = Html.component({
     Component.provide(Router.Back.layer),
     Component.provide(Router.Forward.layer),
   );
+
+/** The app with its domain: one live instance of every service, built while the app is mounted. */
+export const App = AppNoDeps.pipe(Component.provide(Layers.layer));

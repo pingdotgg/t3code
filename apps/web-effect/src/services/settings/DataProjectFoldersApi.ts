@@ -2,15 +2,14 @@ import {
   ProjectId,
   WS_METHODS,
   type FilesystemBrowseResult,
-  type ProjectTrackedFolder,
   type WorkspaceFolder,
   type WorkspaceScannedFolder,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import type * as Environments from "../../services/Environments.ts";
-import * as T3Rpc from "../../services/T3Rpc.ts";
+import type * as Environments from "../Environments.ts";
+import * as T3Rpc from "../T3Rpc.ts";
 
 export class ProjectFoldersRequestError extends Schema.TaggedError<ProjectFoldersRequestError>()(
   "ProjectFoldersRequestError",
@@ -75,15 +74,3 @@ export const make = Effect.map(T3Rpc.T3Rpc, (rpc): DataProjectFoldersApi => ({
     );
   }),
 }));
-
-/** Memory mode: every tracked folder is a repository on disk, and there is nothing to browse. */
-export const makeMemory = (
-  trackedFolders: (projectId: ProjectId) => Effect.Effect<ReadonlyArray<ProjectTrackedFolder>>,
-): DataProjectFoldersApi => ({
-  listFolders: (projectId) =>
-    trackedFolders(projectId).pipe(
-      Effect.map((folders) => folders.map((folder) => ({ ...folder, state: "git" as const }))),
-    ),
-  scanFolders: () => Effect.succeed([]),
-  browseFolders: ({ partialPath }) => Effect.succeed({ parentPath: partialPath, entries: [] }),
-});

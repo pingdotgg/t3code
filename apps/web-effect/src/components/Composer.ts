@@ -68,7 +68,7 @@ import * as ComposerApi from "../services/ComposerApi.ts";
 import * as SettingsCoreApi from "../services/SettingsCoreApi.ts";
 import * as SourceControlApi from "../services/SourceControlApi.ts";
 import * as T3Server from "../services/T3Server.ts";
-import * as SnapShots from "./desktop/snapshot/SnapShots.ts";
+import * as SnapShots from "../services/desktop/SnapShots.ts";
 import { PreviewComposerInbox } from "./preview/PreviewComposerInbox.ts";
 import {
   cleansUp,
@@ -130,7 +130,7 @@ import {
   withCitationComment,
   withoutCitation,
   type ComposerMenuItem,
-} from "./composer/composerLogic.ts";
+} from "../domain/composer/composerLogic.ts";
 import { CitationCommentPopover } from "./composer/ComposerCitations.ts";
 import { MountPromptEditor, promptEditorOf } from "./composer/promptEditor/PromptEditor.ts";
 import { OpenCitationSource } from "../lib/markdown/citations.ts";
@@ -143,7 +143,7 @@ import {
   SendPromptInput,
   StoredDraft,
   type ThreadMention,
-} from "./composer/composerSchemas.ts";
+} from "../domain/composer/composerSchemas.ts";
 import { composerImageFile } from "./composer/attachmentFiles.ts";
 import {
   ComposerAsk,
@@ -155,7 +155,7 @@ import {
   type VoiceSetupModel,
 } from "./composer/composerState.ts";
 import { LiveTranscript, VoicePill, VoiceSetupDialog } from "./composer/ComposerVoice.ts";
-import { microphoneOrder, preferMicrophone } from "./composer/microphones.ts";
+import { microphoneOrder, preferMicrophone } from "../domain/composer/microphones.ts";
 import {
   adjacentPickerTab,
   currentDescriptors,

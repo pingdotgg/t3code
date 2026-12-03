@@ -15,7 +15,7 @@ import {
   AgentsPeerLinksTag,
   AgentsSourceControl,
   AgentsSourceControlTag,
-} from "./AgentsModel.ts";
+} from "../../domain/settings/AgentsModel.ts";
 
 export class GetAgentsEnvironment extends Query.Service<GetAgentsEnvironment>()(
   "settings-agents/GetAgentsEnvironment",

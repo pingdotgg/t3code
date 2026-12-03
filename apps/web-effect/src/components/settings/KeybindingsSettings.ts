@@ -43,7 +43,7 @@ import {
   type KeybindingRow,
   type WhenOperator,
 } from "./CoreKeybindingsLogic.ts";
-import { CoreServerState } from "./CoreSettingsDomain.ts";
+import { CoreServerState } from "../../domain/settings/CoreSettingsDomain.ts";
 import { CoreIcon } from "./CoreSettingsIcons.ts";
 import { keybindingSearchAnchorId } from "./CoreSettingsSearch.ts";
 import { resolveCopy } from "./CoreSettingsForm.ts";

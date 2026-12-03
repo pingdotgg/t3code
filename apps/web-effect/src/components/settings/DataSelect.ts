@@ -8,7 +8,7 @@ import { Mic, MicOff, Monitor } from "lucide";
 import { inputClass, LucideIcon, Select } from "../../ui/index.ts";
 import { RuntimeModeIcon } from "../composer/ComposerControls.ts";
 import { ProviderIcon } from "../composer/providerIcons.ts";
-import { isRuntimeModeValue } from "../composer/composerLogic.ts";
+import { isRuntimeModeValue } from "../../domain/composer/composerLogic.ts";
 import { Icons } from "../Icons.ts";
 
 // apps/web's settings selects: a Base UI Select whose popup aligns to the trigger's end and

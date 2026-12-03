@@ -12,10 +12,10 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { ConnectOnboardingDialog } from "./components/cloud/ConnectOnboardingDialog.ts";
 import { I18n } from "./i18n/I18n.ts";
 import * as CloudAuth from "./services/CloudAuth.ts";
-import * as layers from "./services/layers.ts";
-import * as ServerConfig from "./services/ServerConfig.ts";
 import * as T3Connect from "./services/T3Connect.ts";
 import { Toast } from "./ui/index.ts";
+import * as ServerConfigFixtures from "./services/ServerConfig.test-fixtures.ts";
+import * as layersFixtures from "./services/layers.test-fixtures.ts";
 
 const rect = { x: 0, y: 0, width: 0, height: 0, top: 0, right: 0, bottom: 0, left: 0 };
 
@@ -89,7 +89,7 @@ const RelayManager = Layer.effect(
   ),
 ).pipe(Layer.provide(T3Connect.layerUnavailable));
 
-const approvalOff = ServerConfig.makeMemory({
+const approvalOff = ServerConfigFixtures.makeMemory({
   settings: { requireConnectDeviceApproval: false },
 } as unknown as ServerConfigValue);
 
@@ -144,7 +144,9 @@ it.effect("opens after a fresh sign-in and stays closed once dismissed for good"
     }).pipe(Effect.provide(Layer.mergeAll(cloudAuthFrom(auth), RelayManager, approvalOff)));
   }).pipe(
     Effect.provide(
-      Layer.mergeAll(layers.layerMemory, FakeHtmlHost).pipe(Layer.provideMerge(TestHost.layer())),
+      Layer.mergeAll(layersFixtures.layerMemory, FakeHtmlHost).pipe(
+        Layer.provideMerge(TestHost.layer()),
+      ),
     ),
   ),
 );

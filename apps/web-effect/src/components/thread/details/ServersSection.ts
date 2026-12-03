@@ -19,7 +19,7 @@ import * as PreviewApi from "../../../services/PreviewApi.ts";
 import * as ServerConfig from "../../../services/ServerConfig.ts";
 import { LucideIcon, PlainButton, Spinner, Tooltip } from "../../../ui/index.ts";
 import { OpenExternal } from "../../pullRequest/listShared.ts";
-import * as PortForwards from "../../desktop/preview/PortForwards.ts";
+import * as PortForwards from "../../../services/desktop/PortForwards.ts";
 import {
   HOVER_REVEAL,
   ICON_ACTION,

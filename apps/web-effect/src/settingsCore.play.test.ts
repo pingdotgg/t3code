@@ -11,8 +11,8 @@ import { Html } from "effect/ui/html";
 import * as Schema from "effect/Schema";
 
 import { SettingsEvents, SettingsProps, SettingsView } from "./components/SettingsView.ts";
-import { App } from "./components/App.ts";
-import { resolveCoreTheme } from "./components/settings/CoreThemes.ts";
+import { AppNoDeps } from "./components/App.ts";
+import { resolveCoreTheme } from "./domain/settings/CoreThemes.ts";
 import { EnvironmentId } from "@t3tools/contracts";
 
 import * as EnvironmentServices from "./services/EnvironmentServices.ts";
@@ -21,14 +21,14 @@ import * as SettingsCoreApi from "./services/SettingsCoreApi.ts";
 import { I18n } from "./i18n/I18n.ts";
 import { loadLocale } from "./i18n/messages.ts";
 import { AppRoute } from "./routes.ts";
-import * as Layers from "./services/layers.ts";
-import * as T3Server from "./services/T3Server.ts";
 import * as Toast from "./ui/Toast.ts";
+import * as T3ServerFixtures from "./services/T3Server.test-fixtures.ts";
+import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 
 // The kit Dialog keeps its popup inert on TestHost, so controls are found by label or text.
 const testLayer = Layer.mergeAll(
-  T3Server.makeMemory(),
-  Layers.layerMemory,
+  T3ServerFixtures.makeMemory(),
+  LayersFixtures.layerMemory,
   Router.memory({ routes: AppRoute, url: "/settings" }),
 ).pipe(Layer.provideMerge(TestHost.layer()));
 
@@ -211,7 +211,7 @@ it.effect("General's Language row switches the app's language live", () =>
   Effect.gen(function* () {
     // The catalog is a lazy chunk; load it first so the switch settles inside the step.
     assert.isTrue(yield* loadLocale("de"));
-    const play = yield* HtmlPlay.make(App, Router.props(AppRoute));
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
 
     yield* play.expect(Locator.text("Notifications")).toExist();
     yield* play.click(HtmlLocator.label("Language"));
@@ -224,8 +224,8 @@ it.effect("General's Language row switches the app's language live", () =>
   }).pipe(
     Effect.provide(
       Layer.mergeAll(
-        T3Server.makeMemory(),
-        Layers.layerMemory,
+        T3ServerFixtures.makeMemory(),
+        LayersFixtures.layerMemory,
         Router.memory({ routes: AppRoute, url: "/settings/general" }),
       ).pipe(Layer.provideMerge(TestHost.layer())),
     ),
@@ -235,8 +235,13 @@ it.effect("General's Language row switches the app's language live", () =>
 it.effect("a server setting saves on the machine the scope picker chose", () => {
   const other = EnvironmentId.make("env-other");
   const environments = [
-    Layers.PRIMARY_MEMORY_ENVIRONMENT,
-    { ...Layers.PRIMARY_MEMORY_ENVIRONMENT, environmentId: other, label: "Other", primary: false },
+    LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT,
+    {
+      ...LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT,
+      environmentId: other,
+      label: "Other",
+      primary: false,
+    },
   ];
   const workflowsOn = (
     state: Option.Option<{ readonly settings: { readonly workflowsEnabled: boolean } }>,
@@ -265,8 +270,8 @@ it.effect("a server setting saves on the machine the scope picker chose", () => 
   }).pipe(
     Effect.provide(
       Layer.mergeAll(
-        T3Server.makeMemory(),
-        Layers.makeMemory(environments),
+        T3ServerFixtures.makeMemory(),
+        LayersFixtures.makeMemory(environments),
         Router.memory({ routes: AppRoute, url: "/settings" }),
       ).pipe(Layer.provideMerge(TestHost.layer())),
     ),

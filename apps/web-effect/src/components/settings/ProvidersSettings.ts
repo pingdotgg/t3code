@@ -32,7 +32,7 @@ import {
   SaveAgentsSettings,
   UpdateProvider,
 } from "./AgentsCommands.ts";
-import type { AgentsAuthState, AgentsEnvironment } from "./AgentsModel.ts";
+import type { AgentsAuthState, AgentsEnvironment } from "../../domain/settings/AgentsModel.ts";
 import {
   AccountRow,
   CodexSetupRow,
@@ -93,7 +93,7 @@ import {
   SearchAcpRegistry,
   UninstallAcpManagedBinary,
 } from "./AgentsProvidersCommands.ts";
-import type { AgentsProviderSettings } from "./AgentsProvidersModel.ts";
+import type { AgentsProviderSettings } from "../../domain/settings/AgentsProvidersModel.ts";
 import {
   ProvidersSettingsMessage,
   ProvidersSettingsModel,

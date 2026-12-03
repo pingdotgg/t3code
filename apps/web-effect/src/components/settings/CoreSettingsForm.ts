@@ -31,7 +31,7 @@ import {
   CoreSpeechCatalog,
   errorMessage,
   NotificationPermission,
-} from "./CoreSettingsDomain.ts";
+} from "../../domain/settings/CoreSettingsDomain.ts";
 import { parseThemeFiles } from "./CoreThemeImport.ts";
 import { formatBytes } from "./DataFormat.ts";
 import {
@@ -45,7 +45,7 @@ import {
   findTheme,
   CoreThemeDefinition,
   CoreThemeSyntax,
-} from "./CoreThemes.ts";
+} from "../../domain/settings/CoreThemes.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
 import { Alert, Settings, Skeleton } from "../../ui/index.ts";
 

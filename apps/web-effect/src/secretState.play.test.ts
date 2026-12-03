@@ -16,8 +16,8 @@ import {
 import { ProvidersSettingsModel } from "./components/settings/AgentsProvidersState.ts";
 import { restoreProvidersSettings } from "./components/settings/ProvidersSettings.ts";
 import { SecretRequestCard } from "./components/thread/RequestCards.ts";
-import * as Layers from "./services/layers.ts";
-import * as T3Server from "./services/T3Server.ts";
+import * as T3ServerFixtures from "./services/T3Server.test-fixtures.ts";
+import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 
 // Fake values only: the assertions look for them in what the Router writes to history.state.
 const FAKE_TOKEN = "fake-pairing-token-0000";
@@ -97,7 +97,7 @@ it.effect(
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
-          Layers.layerMemory.pipe(Layer.provideMerge(T3Server.makeMemory())),
+          LayersFixtures.layerMemory.pipe(Layer.provideMerge(T3ServerFixtures.makeMemory())),
           Router.memory({ routes: TestRoute, history }),
         ).pipe(Layer.provideMerge(TestHost.layer())),
       ),

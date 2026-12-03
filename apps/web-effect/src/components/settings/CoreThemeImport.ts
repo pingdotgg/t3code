@@ -8,7 +8,7 @@ import {
   parseVsCodeThemeFile,
 } from "@t3tools/shared/vscodeThemeImport";
 
-import { CoreThemeDefinition, parseThemeFile } from "./CoreThemes.ts";
+import { CoreThemeDefinition, parseThemeFile } from "../../domain/settings/CoreThemes.ts";
 
 // Kept apart from CoreThemes so the import parsers (jsonc-parser) load with Settings, not the app.
 // The shared importers resolve their errors as they throw; this keeps them marked so the dialog
