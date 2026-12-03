@@ -87,6 +87,19 @@ describe("ThreadTimeline", () => {
     }),
   );
 
+  it.effect("reports the reader moving away once, until the list reaches the end again", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(ThreadTimeline, props);
+      s.send(ThreadTimelineMessage.NavigatedUp()).emitted(ThreadTimelineEvents.NavigatedAway());
+      // Further wheel ticks of the same gesture say nothing new.
+      s.send(ThreadTimelineMessage.NavigatedUp());
+      s.send(scrolled(true, false)).emitted(
+        ThreadTimelineEvents.Scrolled({ firstRowId: "m-1", atEnd: true }),
+      );
+      s.send(ThreadTimelineMessage.NavigatedUp()).emitted(ThreadTimelineEvents.NavigatedAway());
+    }),
+  );
+
   it.effect("has nothing to hide when it mounts without rows", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(ThreadTimeline, { ...props, rows: [] });

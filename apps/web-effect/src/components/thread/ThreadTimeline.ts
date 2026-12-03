@@ -1,5 +1,5 @@
 import { EnvironmentId, GuestShareId, ThreadId, TurnItemId } from "@t3tools/contracts";
-import { UiSchema } from "effect/ui";
+import { Mount, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { TimestampFormat } from "@t3tools/contracts/settings";
@@ -12,6 +12,7 @@ import { messagesFor } from "../../i18n/messages.ts";
 
 import { PlainButton, Skeleton, VirtualList } from "../../ui/index.ts";
 import { Icons } from "../Icons.ts";
+import { AnchorEndSpace, TrackTimelineNavigation } from "./mounts.ts";
 import { findInRows } from "./threadFind.ts";
 import { ThreadRow } from "../../domain/thread/timeline.ts";
 import {
@@ -52,6 +53,11 @@ export const ThreadTimelineProps = Schema.Struct({
    * followed. A newer request takes over.
    */
   resume: Schema.optional(Schema.NullOr(Schema.String)),
+  /**
+   * The message just sent, held near the top while its reply comes in, as apps/web's anchored
+   * turn: the list stops following the end and leaves room below so the message can reach the top.
+   */
+  anchorRowId: Schema.optional(Schema.NullOr(Schema.String)),
   /** False while the thread stays mounted but hidden; its MCP apps close until it shows. */
   onScreen: Schema.optional(Schema.Boolean),
   /** The row a citation jumped to; its plan shows until the reader collapses it, per nonce. */
@@ -80,6 +86,8 @@ export const ThreadTimelineEvents = UiSchema.TaggedEnum({
   RequestedFoldWork: { anchorIds: Schema.Array(TurnItemId) },
   /** The first item on screen, a row id or a turn fold's, or whether the end is in view changed. */
   Scrolled: { firstRowId: Schema.NullOr(Schema.String), atEnd: Schema.Boolean },
+  /** The reader moved the timeline up, letting go of the live end, since it last reached it. */
+  NavigatedAway: {},
 });
 export type ThreadTimelineEvents = typeof ThreadTimelineEvents.Type;
 
@@ -90,6 +98,7 @@ export const ThreadTimelineMessage = UiSchema.TaggedEnum({
   PressedLoadEarlier: {},
   PressedLoadGap: { seamItemId: Schema.String },
   ScrolledList: { first: Schema.Number, atEnd: Schema.Boolean, scrolling: Schema.Boolean },
+  NavigatedUp: {},
 });
 
 /** How near the end counts as at it: the list follows new content from there. */
@@ -405,6 +414,8 @@ export const ThreadTimeline = Html.component({
      * view to the end. Following resumes at the next scroll report.
      */
     followHeld: Schema.Boolean,
+    /** `NavigatedAway` was reported and the list hasn't reached the end since. */
+    released: Schema.Boolean,
     /** The reader's place the list opened on; see `resume`. */
     opening: Schema.NullOr(Opening),
     /**
@@ -441,6 +452,7 @@ export const ThreadTimeline = Html.component({
         : { nonce: $.props.scrollRequest.nonce, rowId: $.props.resume },
     placement: $.props.rows.length === 0 ? "placed" : "waiting",
     reopened: 0,
+    released: false,
   }),
   update: {
     ToggledFold: ($, { foldId, open }) => {
@@ -464,6 +476,10 @@ export const ThreadTimeline = Html.component({
         : event._tag === "ToggledDisclosure"
           ? $.evolve({ followHeld: true })
           : $.emit(event),
+    NavigatedUp: ($) =>
+      $.model.released
+        ? $
+        : $.evolve({ released: true }).emit(ThreadTimelineEvents.NavigatedAway()),
     PressedLoadEarlier: ($) => $.emit(ThreadTimelineEvents.RequestedLoadEarlier()),
     PressedLoadGap: ($, { seamItemId }) =>
       $.emit(ThreadTimelineEvents.RequestedLoadGap({ seamItemId })),
@@ -481,9 +497,13 @@ export const ThreadTimeline = Html.component({
             : $.model.placement;
       // Held before the report moves `resume`, which follows the reader from here.
       const opening = openingOf($.props, $.model);
+      const released = $.model.released && !atEnd;
       return (
-        $.model.followHeld || placement !== $.model.placement || opening !== $.model.opening
-          ? $.evolve({ followHeld: false, placement, opening })
+        $.model.followHeld ||
+        placement !== $.model.placement ||
+        opening !== $.model.opening ||
+        released !== $.model.released
+          ? $.evolve({ followHeld: false, placement, opening, released })
           : $
       ).emit(ThreadTimelineEvents.Scrolled({ firstRowId: layout.keys[first] ?? null, atEnd }));
     },
@@ -494,6 +514,8 @@ export const ThreadTimeline = Html.component({
     const { items, keys, itemKeyOfRow } = timelineLayout(props.rows);
     const hits = findInRows(props.rows, props.findQuery).rowIds;
     const target = scrollTarget(props, model, itemKeyOfRow);
+    const anchorKey = props.anchorRowId == null ? undefined : itemKeyOfRow.get(props.anchorRowId);
+    const scrollContainer = props.scrollContainer ?? null;
     const gapsByKey = new Map<string | null, Array<string>>();
     for (const gap of props.historyGaps ?? []) {
       const key = gap.rowId === null ? null : (itemKeyOfRow.get(gap.rowId) ?? null);
@@ -513,7 +535,14 @@ export const ThreadTimeline = Html.component({
         }).class("mb-4"),
       );
     const placed = model.placement === "placed";
-    return h.div.class(placed ? "flex flex-col gap-4" : "invisible flex flex-col gap-4").children(
+    const root = h.div
+      .class(placed ? "flex flex-col gap-4" : "invisible flex flex-col gap-4")
+      .onMount(
+        TrackTimelineNavigation({ scrollContainer }).pipe(
+          Mount.map(() => ThreadTimelineMessage.NavigatedUp()),
+        ),
+      );
+    return root.children(
       // apps/web TimelineHistoryControl: a ruled "Load earlier turns" row.
       (props.hasEarlier || props.earlierError !== null) &&
         h.div.class("flex flex-col gap-1.5 pb-2").children(
@@ -542,7 +571,11 @@ export const ThreadTimeline = Html.component({
           dataset: props.threadId,
           scrollContainer:
             props.scrollContainer === undefined ? "nearest" : { selector: props.scrollContainer },
-          followEnd: model.followHeld ? false : { threshold: FOLLOW_THRESHOLD_PX },
+          // An anchored turn stays where it was placed; the reply grows below it.
+          followEnd:
+            model.followHeld || anchorKey !== undefined
+              ? false
+              : { threshold: FOLLOW_THRESHOLD_PX },
           scrollTo: {
             target:
               target.key === undefined
@@ -576,7 +609,15 @@ export const ThreadTimeline = Html.component({
                     h.div
                       .key("timeline-footer")
                       .class("flex flex-col gap-4 pt-4 pb-6")
-                      .children(gapControls(null), h.slots.footer),
+                      .children(
+                        gapControls(null),
+                        h.slots.footer,
+                        anchorKey !== undefined &&
+                          h.div
+                            .key("anchor-end-space")
+                            .attr("aria-hidden", "true")
+                            .onMount(AnchorEndSpace({ anchorKey, scrollContainer })),
+                      ),
                 );
             }),
           ),

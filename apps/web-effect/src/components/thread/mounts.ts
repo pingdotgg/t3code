@@ -743,6 +743,82 @@ export const TrackChatCanvas = Mount.makeStream(
     ),
 );
 
+const UP_KEYS = new Set(["PageUp", "Home", "ArrowUp"]);
+// Wide enough for an overlay scrollbar, which takes no layout space.
+const SCROLLBAR_HIT_PX = 16;
+
+/** The element that scrolls `node`: the closest match of `selector`, else the nearest scroller. */
+const scrollerOf = (node: HTMLElement, selector: string | null): HTMLElement | null => {
+  if (selector !== null) return node.closest<HTMLElement>(selector);
+  for (let parent = node.parentElement; parent !== null; parent = parent.parentElement) {
+    if (/(auto|scroll)/.test(getComputedStyle(parent).overflowY)) return parent;
+  }
+  return null;
+};
+
+/**
+ * apps/web's timeline navigation: the reader moving the timeline up, by wheel, touch, the
+ * scrollbar or a scroll key, which lets go of the live end. Growth below and the list's own
+ * scrolling are not the reader's, so they never let go.
+ */
+export const TrackTimelineNavigation = Mount.makeStream(
+  "TrackTimelineNavigation",
+  { args: { scrollContainer: Schema.NullOr(Schema.String) } },
+  (node: HTMLElement, initial) =>
+    Stream.callback<void>((queue) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const scroller =
+            typeof window === "undefined" || !("closest" in node)
+              ? null
+              : scrollerOf(node, initial.scrollContainer);
+          if (scroller === null) return () => {};
+          const navigated = () => {
+            if (scroller.scrollHeight > scroller.clientHeight + 1)
+              Queue.offerUnsafe(queue, undefined);
+          };
+          const wheel = (event: WheelEvent) => {
+            if (!event.ctrlKey && event.deltaY < 0) navigated();
+          };
+          const touch = () => navigated();
+          const pointer = (event: PointerEvent) => {
+            const onScrollbar =
+              event.target === scroller &&
+              scroller.getBoundingClientRect().right - event.clientX <=
+                Math.max(SCROLLBAR_HIT_PX, scroller.offsetWidth - scroller.clientWidth);
+            if (onScrollbar) navigated();
+          };
+          // Clicking message text can leave focus on body, so scroll keys count from there too.
+          const key = (event: KeyboardEvent) => {
+            if (!UP_KEYS.has(event.key) || event.defaultPrevented) return;
+            if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+            const target = event.target;
+            if (
+              target !== scroller.ownerDocument.body &&
+              !(target instanceof Node && scroller.contains(target))
+            ) {
+              return;
+            }
+            if (target instanceof Element && target.closest("input, textarea, [contenteditable]"))
+              return;
+            navigated();
+          };
+          scroller.addEventListener("wheel", wheel, { passive: true });
+          scroller.addEventListener("touchmove", touch, { passive: true });
+          scroller.addEventListener("pointerdown", pointer, { passive: true });
+          scroller.ownerDocument.addEventListener("keydown", key);
+          return () => {
+            scroller.removeEventListener("wheel", wheel);
+            scroller.removeEventListener("touchmove", touch);
+            scroller.removeEventListener("pointerdown", pointer);
+            scroller.ownerDocument.removeEventListener("keydown", key);
+          };
+        }),
+        (release) => Effect.sync(release),
+      ),
+    ),
+);
+
 /**
  * Closes the details card's popover on a press outside it or Escape, as apps/web's Base UI
  * popover does. Its own menus portal out, and the toggle handles itself.
@@ -779,4 +855,56 @@ export const DismissDetailsPopover = Mount.makeStream(
           }),
       ).pipe(Effect.andThen(Effect.never)),
     ),
+);
+
+/**
+ * The room below the end that lets the anchored message reach the top of the timeline, as
+ * apps/web's anchored end space: the viewport's height less what already follows the message,
+ * so it shrinks to nothing as the reply fills the view. A timeline that fits its view gets none,
+ * as apps/web's moves nothing there.
+ */
+export const AnchorEndSpace = Mount.make(
+  "AnchorEndSpace",
+  { args: { anchorKey: Schema.String, scrollContainer: Schema.NullOr(Schema.String) } },
+  (node: HTMLElement, initial, changes) =>
+    Effect.gen(function* () {
+      if (typeof window === "undefined" || !("closest" in node)) return Component.noop;
+      let args = initial;
+      const list = node.closest<HTMLElement>('[data-slot="virtual-list"]');
+      const scroller = scrollerOf(node, args.scrollContainer);
+      if (list === null || scroller === null) return Component.noop;
+      let overflowed: boolean | null = null;
+      const fit = () => {
+        const anchor = list.querySelector<HTMLElement>(
+          `[data-key="${CSS.escape(args.anchorKey)}"]`,
+        );
+        if (anchor === null) return;
+        const current = node.offsetHeight;
+        overflowed ??= scroller.scrollHeight - current > scroller.clientHeight + 1;
+        if (!overflowed) return;
+        const box = scroller.getBoundingClientRect();
+        const anchorTop = anchor.getBoundingClientRect().top - box.top + scroller.scrollTop;
+        const reach = scroller.scrollHeight - current - scroller.clientHeight;
+        const next = Math.max(0, Math.ceil(anchorTop - reach));
+        if (Math.abs(next - current) >= 1) node.style.height = `${next}px`;
+      };
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const observer = new ResizeObserver(fit);
+          observer.observe(list);
+          observer.observe(scroller);
+          fit();
+          return observer;
+        }),
+        (observer) => Effect.sync(() => observer.disconnect()),
+      );
+      yield* Stream.runForEach(changes, (next) =>
+        Effect.sync(() => {
+          if (next.anchorKey !== args.anchorKey) overflowed = null;
+          args = next;
+          fit();
+        }),
+      );
+      return Component.noop;
+    }),
 );

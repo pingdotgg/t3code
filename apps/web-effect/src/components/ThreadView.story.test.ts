@@ -323,3 +323,77 @@ describe("ThreadView", () => {
     }),
   );
 });
+
+const turn = (status: string, ids: ReadonlyArray<string>) => {
+  const built = snapshot(ids.map((id) => [id, `message ${id}`] as const));
+  return { ...built, detail: { ...built.detail, status } };
+};
+
+// apps/web's scrolling: a turn's message is held near the top while its reply comes in, and
+// "Scroll to end" shows only once the reader moved away, not whenever content runs past the view.
+describe("ThreadView timeline follow", () => {
+  it.effect("holds a new turn's message near the top until the turn ends", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(ThreadView, props);
+      s.keepPending("config")
+        .keepPending("settings")
+        .keepPending("worktreeSetup")
+        .loaded("thread", turn("idle", ["m-1"]));
+      assert.isNull(s.model.anchor);
+
+      const started = turn("running", ["m-1", "m-2"]);
+      s.loaded("thread", started);
+      const sent = started.rows.findLast((row) => row._tag === "UserMessage")!.id;
+      assert.deepStrictEqual(s.model.anchor, { rowId: sent, sawRunning: true });
+      assert.deepStrictEqual(
+        { rowId: s.model.scrollRequest.rowId, align: s.model.scrollRequest.align },
+        { rowId: sent, align: "start" },
+      );
+
+      // Ended, it lets go where the reader is: no scroll to the end.
+      const nonce = s.model.scrollRequest.nonce;
+      s.loaded("thread", turn("idle", ["m-1", "m-2"]));
+      assert.isNull(s.model.anchor);
+      assert.strictEqual(s.model.scrollRequest.nonce, nonce);
+    }),
+  );
+
+  it.effect("leaves a reader who moved away where they are when a turn starts", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(ThreadView, props);
+      s.keepPending("config")
+        .keepPending("settings")
+        .keepPending("worktreeSetup")
+        .loaded("thread", turn("idle", ["m-1"]));
+      s.send(ThreadViewMessage.NavigatedTimelineAway());
+      s.loaded("thread", turn("running", ["m-1", "m-2"]));
+      assert.isNull(s.model.anchor);
+    }),
+  );
+
+  it.effect("shows Scroll to end only once the reader moved away from the end", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(ThreadView, props);
+      s.keepPending("config")
+        .keepPending("settings")
+        .keepPending("worktreeSetup")
+        .loaded("thread", turn("idle", ["m-1"]));
+
+      // Content running past the view is not the reader moving away.
+      s.send(ThreadViewMessage.ScrolledTimeline({ firstRowId: "m-1", atEnd: false }));
+      assert.strictEqual(s.model.followRelease, "following");
+
+      s.send(ThreadViewMessage.ScrolledTimeline({ firstRowId: "m-1", atEnd: true }))
+        .send(ThreadViewMessage.NavigatedTimelineAway())
+        // The list's report from before the gesture's scroll can't re-arm following.
+        .send(ThreadViewMessage.ScrolledTimeline({ firstRowId: "m-1", atEnd: true }));
+      assert.strictEqual(s.model.followRelease, "navigated");
+      s.send(ThreadViewMessage.ScrolledTimeline({ firstRowId: "m-1", atEnd: false }));
+      assert.strictEqual(s.model.followRelease, "away");
+
+      // Back at the end, it follows again.
+      s.send(ThreadViewMessage.ScrolledTimeline({ firstRowId: "m-1", atEnd: true }));
+      assert.strictEqual(s.model.followRelease, "following");
+    }),
+  );
+});

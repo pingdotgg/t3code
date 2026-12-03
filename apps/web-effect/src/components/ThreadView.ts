@@ -201,6 +201,13 @@ export const ThreadViewProps = Schema.Struct({
 });
 export type ThreadViewProps = typeof ThreadViewProps.Type;
 
+const TimelineAnchor = Schema.Struct({
+  /** The message that started the turn. */
+  rowId: Schema.String,
+  /** Its turn was seen running, so an idle thread now means the turn ended. */
+  sawRunning: Schema.Boolean,
+});
+
 export const ThreadViewModel = Schema.Struct({
   actionError: Schema.NullOr(Schema.String),
   /** A minute clock while the thread is idle, for the idle-compaction offer. */
@@ -268,6 +275,17 @@ export const ThreadViewModel = Schema.Struct({
   /** Files are dragged over the chat, which shows apps/web's "Drop files to attach". */
   fileDragActive: Schema.Boolean,
   atBottom: Schema.Boolean,
+  /**
+   * apps/web's follow release: "navigated" once the reader moves the timeline up, "away" once the
+   * list then reports leaving the end, and following again when it reaches the end from there; a
+   * stale at-end report right after the gesture can't re-arm it. "Scroll to end" shows only when
+   * "away", not whenever content runs past the view.
+   */
+  followRelease: Schema.Literals(["following", "navigated", "away"]),
+  /** A sent message held near the top while its reply comes in; see `anchorStep`. */
+  anchor: Schema.NullOr(TimelineAnchor),
+  /** The newest user message the snapshot had, once one arrived; a newer one starts a turn. */
+  seenUserRow: Schema.NullOr(Schema.Struct({ rowId: Schema.NullOr(Schema.String) })),
   scrollRequest: ScrollRequest,
   /**
    * The `scrollRequest` nonce the timeline has reported scrolling after. Once it has, a timeline
@@ -833,6 +851,45 @@ const scrollToEnd = ({ nonce }: ScrollRequest): ScrollRequest => ({
   nonce: nonce + 1,
 });
 
+/** The newest user message in the timeline, which the next send's message follows. */
+const lastUserRowId = (rows: ReadonlyArray<ThreadRow>) =>
+  rows.findLast((row) => row._tag === "UserMessage")?.id ?? null;
+
+/**
+ * apps/web's anchored turn: a turn that starts with a new user message while the reader follows
+ * the end scrolls that message near the top, whoever sent it. The turn doing tool work lets go to
+ * follow the end, unless the reader moved away; the turn ending lets go where the reader is.
+ */
+function anchorStep<R, L>(step: ThreadViewStep<R, L>, snapshot: ThreadSnapshot) {
+  const rows = snapshot.rows;
+  const running = isThreadActiveStatus(snapshot.detail.status);
+  const newest = lastUserRowId(rows);
+  const seen = step.model.seenUserRow;
+  if (seen === null || seen.rowId !== newest) {
+    const observed = step.evolve({ seenUserRow: { rowId: newest } });
+    // The first snapshot only says what was there; a message that lands later starts a turn.
+    if (seen === null || newest === null || step.model.followRelease !== "following") {
+      return observed;
+    }
+    return observed.evolve({
+      anchor: { rowId: newest, sawRunning: running },
+      scrollRequest: ({ nonce }) => ({ rowId: newest, nonce: nonce + 1, align: "start" as const }),
+    });
+  }
+  const anchor = step.model.anchor;
+  if (anchor === null) return step;
+  const index = rows.findIndex((row) => row.id === anchor.rowId);
+  if (index < 0) return step.evolve({ anchor: null });
+  const following = step.model.followRelease === "following";
+  if (following && rows.slice(index + 1).some((row) => row._tag === "WorkGroup")) {
+    return step.evolve({ anchor: null, scrollRequest: scrollToEnd });
+  }
+  if (anchor.sawRunning && !running) return step.evolve({ anchor: null });
+  return running && !anchor.sawRunning
+    ? step.evolve({ anchor: { ...anchor, sawRunning: true } })
+    : step;
+}
+
 function onTimelineEvent(event: ThreadTimelineEvents): ThreadViewMessage {
   switch (event._tag) {
     case "RequestedFork":
@@ -867,6 +924,8 @@ function onTimelineEvent(event: ThreadTimelineEvents): ThreadViewMessage {
       return ThreadViewMessage.PressedLoadGap({ seamItemId: event.seamItemId });
     case "RequestedFoldWork":
       return ThreadViewMessage.OpenedDeferredFold({ anchorIds: event.anchorIds });
+    case "NavigatedAway":
+      return ThreadViewMessage.NavigatedTimelineAway();
     case "Scrolled":
       return ThreadViewMessage.ScrolledTimeline({
         firstRowId: event.firstRowId,
@@ -1019,6 +1078,9 @@ const ThreadViewBase = Html.component({
         showAllQueued: false,
         fileDragActive: false,
         atBottom: true,
+        followRelease: "following",
+        anchor: null,
+        seenUserRow: null,
         scrollRequest: { rowId: null, nonce: 0 },
         settledNonce: -1,
         citationReveal: null,
@@ -1042,9 +1104,12 @@ const ThreadViewBase = Html.component({
         // The server's match lands with its loaded turns; reveal it then.
         const pending = step.model.findRevealEntryId;
         const landed = pending === null ? null : rowOfEntry(snapshot.rows, pending);
-        return landed === null
-          ? step
-          : step.evolve({ findRevealEntryId: null, ...revealFindRow(step.model, landed) });
+        return anchorStep(
+          landed === null
+            ? step
+            : step.evolve({ findRevealEntryId: null, ...revealFindRow(step.model, landed) }),
+          snapshot,
+        );
       },
       PressedRetryStream: ($) =>
         $.run(
@@ -1335,19 +1400,35 @@ const ThreadViewBase = Html.component({
           -1,
           messagesFor($.reads.i18n.locale),
         ),
-      ScrolledTimeline: ($, { firstRowId, atEnd }) =>
-        firstRowId === $.model.firstVisibleRowId &&
-        atEnd === $.model.atBottom &&
-        $.model.settledNonce === $.model.scrollRequest.nonce
+      ScrolledTimeline: ($, { firstRowId, atEnd }) => {
+        const release = $.model.followRelease;
+        const followRelease =
+          release === "navigated" && !atEnd
+            ? "away"
+            : release === "away" && atEnd
+              ? "following"
+              : release;
+        return firstRowId === $.model.firstVisibleRowId &&
+          atEnd === $.model.atBottom &&
+          $.model.settledNonce === $.model.scrollRequest.nonce &&
+          followRelease === release
           ? $
           : $.evolve({
               firstVisibleRowId: firstRowId,
               atBottom: atEnd,
               settledNonce: $.model.scrollRequest.nonce,
-            }),
+              followRelease,
+            });
+      },
+      NavigatedTimelineAway: ($) =>
+        $.model.followRelease === "following" ? $.evolve({ followRelease: "navigated" }) : $,
       DismissedErrors: ($) => $.evolve({ actionError: null }),
       SubmittedComposerPrompt: ($, { text, attachments }) =>
-        $.evolve({ actionError: null, scrollRequest: scrollToEnd }).run(
+        $.evolve({
+          actionError: null,
+          scrollRequest: scrollToEnd,
+          followRelease: "following",
+        }).run(
           SendMessage.make({
             threadId: $.props.threadId,
             text,
@@ -1605,7 +1686,8 @@ const ThreadViewBase = Html.component({
       CheckedWorkspace: ($, { key, state }) => $.evolve({ workspaceCheck: { key, state } }),
       ReceivedWorkspaceAccess: ($, { canMove, scratchRoot }) =>
         $.evolve({ workspaceAccess: { canMove, scratchRoot } }),
-      PressedScrollToBottom: ($) => $.evolve({ scrollRequest: scrollToEnd }),
+      PressedScrollToBottom: ($) =>
+        $.evolve({ scrollRequest: scrollToEnd, followRelease: "following", anchor: null }),
       ReceivedOperateAccess: ($, { granted }) => {
         const step = $.evolve({ operateGranted: granted });
         // apps/web ChatHeader: losing the scope ends a rename.
@@ -2200,6 +2282,7 @@ const ThreadViewBase = Html.component({
                                       earlierError: snapshot.meta.earlierError,
                                       historyGaps: snapshot.meta.historyGaps,
                                       scrollRequest: model.scrollRequest,
+                                      anchorRowId: model.anchor?.rowId ?? null,
                                       // Read when the timeline mounts: shown again, it opens here.
                                       ...(model.settledNonce === model.scrollRequest.nonce
                                         ? {
@@ -2225,7 +2308,8 @@ const ThreadViewBase = Html.component({
                             !hasRows && footer,
                           ),
                       ),
-                    !model.atBottom &&
+                    model.followRelease === "away" &&
+                      !model.atBottom &&
                       !model.findOpen &&
                       snapshot !== null &&
                       snapshot.rows.length > 0 &&
@@ -2244,6 +2328,20 @@ const ThreadViewBase = Html.component({
                             .children(
                               LucideIcon(h, ChevronDown, { size: 14 }),
                               m(msg("Scroll to end")),
+                              // What waits at the end, out of view while this shows.
+                              (meta?.queued.length ?? 0) > 0 &&
+                                h.span.class("text-muted-foreground").children(
+                                  h.span.attr("aria-hidden", "true").children("· "),
+                                  m(
+                                    msg`${plural(
+                                      { count: meta?.queued.length ?? 0 },
+                                      {
+                                        one: part`${{ count: meta?.queued.length ?? 0 }} queued`,
+                                        other: part`${{ count: meta?.queued.length ?? 0 }} queued`,
+                                      },
+                                    )}`,
+                                  ),
+                                ),
                             ),
                         ),
                   ),

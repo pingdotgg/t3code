@@ -71,6 +71,8 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   PressedFindNext: {},
   PressedFindPrevious: {},
   ScrolledTimeline: { firstRowId: Schema.NullOr(Schema.String), atEnd: Schema.Boolean },
+  /** The reader moved the timeline up, letting go of the live end. */
+  NavigatedTimelineAway: {},
   DismissedErrors: {},
   SubmittedComposerPrompt: {
     text: Schema.String,
