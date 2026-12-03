@@ -168,19 +168,27 @@ const findViewportHeight = (source: string, pattern: RegExp) => {
 const rejectViewportHeight = (html: string) => {
   const pattern = new RegExp(HTML_CSS_SOURCE.source, HTML_CSS_SOURCE.flags);
   const foreign: Array<string> = [];
+  // HTML content nested in SVG ends a `<![CDATA[` at the first `>`, so its body is still checked;
+  // it only stops tags from changing the scanner's state.
+  let cdataEnd = -1;
   for (let match = pattern.exec(html); match !== null; match = pattern.exec(html)) {
     const [, cdata, scriptTag, script, sheet, closeTag, tagName, tagAttributes, selfClosing] =
       match;
+    const inCdata = match.index < cdataEnd;
     if (cdata !== undefined) {
-      const end = cdata === "CDATA" && foreign.length > 0 ? "]]>" : ">";
-      const endIndex = html.indexOf(end, pattern.lastIndex);
+      if (cdata === "CDATA" && foreign.length > 0) {
+        const endIndex = html.indexOf("]]>", pattern.lastIndex);
+        cdataEnd = endIndex === -1 ? html.length : endIndex;
+        continue;
+      }
+      const endIndex = html.indexOf(">", pattern.lastIndex);
       if (endIndex === -1) break;
-      pattern.lastIndex = endIndex + end.length;
+      pattern.lastIndex = endIndex + 1;
       continue;
     }
     if (closeTag !== undefined) {
       const index = foreign.lastIndexOf(closeTag.toLowerCase());
-      if (index !== -1) foreign.length = index;
+      if (index !== -1 && !inCdata) foreign.length = index;
       continue;
     }
     const found =
@@ -192,7 +200,7 @@ const rejectViewportHeight = (html: string) => {
           : findInCss(sheet ?? "");
     if (found !== undefined) return Effect.fail(new HtmlRenderViewportHeightError({ found }));
     const tag = tagName?.toLowerCase();
-    if (tag === undefined) continue;
+    if (tag === undefined || inCdata) continue;
     if (tag === "svg" || tag === "math") {
       if (!selfClosing) foreign.push(tag);
       continue;

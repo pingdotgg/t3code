@@ -162,6 +162,7 @@ describe("HtmlRender", () => {
         '<svg><title/></svg><div style="height: 100vh">Content</div>',
         '<math><mtext></svg><textarea><div style="height:100vh">',
         '<svg><![CDATA[</svg><textarea>]]></svg><main style="height:100vh">Content</main>',
+        '<svg><p><![CDATA[><div style="height:100vh">x</div>]]>',
         "<!example <textarea>><style>main{height:100vh}</style>",
         '<div></div data-example="<textarea>"><main style="height:100vh">Content</main>',
       ]) {
