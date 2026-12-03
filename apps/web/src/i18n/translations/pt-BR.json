@@ -23322,5 +23322,22 @@
         "v": "v"
       }
     }
-  ]
+  ],
+  "06a8cac168bb5f7d": [
+    "Nenhuma thread ativa em ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Threads de outros ambientes não podem ser vinculadas aqui."
+  ],
+  "250b26e22ab65d29": [
+    "Nenhuma thread ativa corresponde à busca em ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Threads de outros ambientes não podem ser vinculadas aqui."
+  ],
+  "a50be788ea7f39dd": "Esta planilha tem valores além das colunas mostradas na visualização."
 }
