@@ -11,9 +11,9 @@ const script = NodePath.resolve(import.meta.dirname, "ominax-copy-chats.sh");
 describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
   "ominax-copy-chats idle gate",
   () => {
-    it("counts a live agent in the unit's cgroup but not the launcher, server or monitor", async () => {
+    it("counts a live agent in the unit's cgroup but not the launchers, server or monitor", async () => {
       const dir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "ominax-gate-"));
-      for (const name of ["__service-launcher", "serve", "monitor"]) {
+      for (const name of ["__service-launcher", "serve", "__process-launcher", "monitor"]) {
         await NodeFSP.writeFile(NodePath.join(dir, name), "echo ready; read -r _\n");
       }
       const children: NodeChildProcess.ChildProcess[] = [];
@@ -39,6 +39,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
         const server = [
           await spawn("exec -a /opt/t3 bash __service-launcher"),
           await spawn("exec -a /opt/t3 bash serve"),
+          await spawn("exec -a /opt/t3 bash __process-launcher"),
           await spawn("exec -a /opt/resource-monitor/linux-x64/t3-resource-monitor bash monitor"),
         ];
         const agent = await spawn("exec sh -c 'echo ready; read -r _'");
