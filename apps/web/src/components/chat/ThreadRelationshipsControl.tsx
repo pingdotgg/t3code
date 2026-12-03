@@ -8,6 +8,10 @@ import { SubagentTooltipContent } from "./SubagentTooltipContent";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import {
   deriveWorkflowGroups,
   projectedSubagentsToRuntime,
   type RuntimeSubagent,
@@ -21,6 +25,7 @@ import {
   threadRelationshipRowStatus,
   orderWebThreadLineageRows,
   resolveMergeBackTargetThreadId,
+  threadPopOutAvailability,
   selectLatestSubagentsByChildThread,
   type ThreadRelationshipEdge,
   type ThreadRelationshipWalkRow,
@@ -55,6 +60,7 @@ import {
   MessagesSquareIcon,
   MoreHorizontalIcon,
   PlusIcon,
+  SquareArrowOutUpRightIcon,
   SquareIcon,
   UnplugIcon,
 } from "lucide-react";
@@ -91,6 +97,7 @@ import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadR
 import { ThreadLineageWorkflowRow } from "./ThreadLineageWorkflowRow";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { openSideThread, resolveThreadOpenRoute } from "../../lib/sideChatPane";
+import { usePopOutThread } from "../../hooks/useThreadActions";
 
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
@@ -248,6 +255,11 @@ function relationshipHint(
     return edge.sourceThreadId === currentThreadId
       ? resolve(msg("Open subagent"))
       : resolve(msg("Open parent agent in this chat"));
+  }
+  if (edge.kind === "popped_out") {
+    return edge.sourceThreadId === currentThreadId
+      ? resolve(msg("Popped out"))
+      : resolve(msg("Former parent"));
   }
   return edge.sourceThreadId === currentThreadId
     ? resolve(msg("Open fork in this chat"))
@@ -586,6 +598,8 @@ export function ThreadRelationshipsPanel(props: {
   const mergeErrorToastId = useRef<string | null>(null);
   const detachErrorToastId = useRef<string | null>(null);
   const [stoppingId, setStoppingId] = useState<string | null>(null);
+  const popOutThread = usePopOutThread();
+  const [poppingOutId, setPoppingOutId] = useState<ThreadId | null>(null);
   const [expandedPreviousKey, setExpandedPreviousKey] = useState<string | null>(null);
   const threadScopeKey = scopedThreadKey(ref);
   const previousExpanded = expandedPreviousKey === threadScopeKey;
@@ -869,6 +883,21 @@ export function ThreadRelationshipsPanel(props: {
     }
   };
 
+  const popOut = async (childThreadId: ThreadId) => {
+    if (poppingOutId !== null) return;
+    setPoppingOutId(childThreadId);
+    const result = await popOutThread(scopeThreadRef(props.environmentId, childThreadId));
+    setPoppingOutId(null);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      toastManager.add({
+        type: "error",
+        title: gt`Could not pop out thread`,
+        description: error instanceof Error ? error.message : undefined,
+      });
+    }
+  };
+
   const stopWorkflow = async (subagentId: string) => {
     if (stoppingId !== null) return;
     setStoppingId(subagentId);
@@ -907,10 +936,11 @@ export function ThreadRelationshipsPanel(props: {
       ? CornerLeftUpIcon
       : isSubagent
         ? BotIcon
-        : node?.thread?.lineage.sideChat === true
-          ? MessagesSquareIcon
-          : GitForkIcon;
-
+        : edge.kind === "popped_out"
+          ? SquareArrowOutUpRightIcon
+          : node?.thread?.lineage.sideChat === true
+            ? MessagesSquareIcon
+            : GitForkIcon;
     const projectedAgent = isSubagent && !isParent ? subagentsByThreadId.get(threadId) : undefined;
     const workflowGroup =
       projectedAgent === undefined ? undefined : workflowGroupsById.get(projectedAgent.id);
@@ -927,6 +957,17 @@ export function ThreadRelationshipsPanel(props: {
           ["pending", "running", "waiting"].includes(agent.nativeStatus))) &&
       agent.startedAt &&
       ["pending", "running", "waiting"].includes(agent.status);
+    const popOutAvailability =
+      agent?.origin === "app_owned" && node?.thread != null
+        ? threadPopOutAvailability(
+            node.thread,
+            projected.filter(
+              (task) => task.origin === "app_owned" && task.childThreadId === threadId,
+            ),
+            projection?.runs,
+          )
+        : "unsupported";
+    const canPopOut = popOutAvailability !== "unsupported";
     const threadTitle = relationshipThreadTitle({
       title:
         workflowGroup?.workflow.workflowName ??
@@ -949,7 +990,7 @@ export function ThreadRelationshipsPanel(props: {
       workflowGroup?.workflow.status === "running" &&
       agent?.origin === "provider_native" &&
       providerDriver === "claudeAgent";
-    const trailingVisibilityClass = (workflowGroup ? canStopWorkflow : canStop)
+    const trailingVisibilityClass = (workflowGroup ? canStopWorkflow : canStop || canPopOut)
       ? "group-hover:opacity-0 group-focus-within:opacity-0 pointer-coarse:opacity-0 [@media(hover:none)]:opacity-0"
       : "";
     const project = projects.find((project) => project.id === childThread?.projectId);
@@ -1115,33 +1156,65 @@ export function ThreadRelationshipsPanel(props: {
         ) : (
           relationshipLink
         )}
-        {canStop && agent ? (
-          <div className="pointer-events-none absolute right-1 top-1/2 -translate-y-1/2 opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
-            <SharedTooltipTrigger
-              render={
-                <ThreadDetailsControl
-                  size="icon-xs"
-                  variant="ghost"
-                  part="icon"
-                  tone="destructive"
-                  aria-label={gt`Stop subagent ${{ threadTitle }}`}
-                  disabled={stoppingId !== null}
-                  onClick={() => void stopSubagent(threadId, agent)}
-                />
-              }
-              label={
-                <>
-                  <T>Stop subagent</T>
-                </>
-              }
-              side="left"
-            >
-              {stoppingId === threadId ? (
-                <Spinner aria-hidden size="xs" />
-              ) : (
-                <SquareIcon aria-hidden className="size-3 fill-current" />
-              )}
-            </SharedTooltipTrigger>
+        {(canStop && agent) || canPopOut ? (
+          <div className="pointer-events-none absolute right-1 top-1/2 flex -translate-y-1/2 items-center opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
+            {canPopOut ? (
+              <SharedTooltipTrigger
+                render={
+                  <ThreadDetailsControl
+                    size="icon-xs"
+                    variant="ghost"
+                    part="icon"
+                    aria-label={gt`Pop out ${{ threadTitle }} to top level`}
+                    disabled={poppingOutId !== null}
+                    // Still focusable and hoverable, so the blocked hint can show.
+                    aria-disabled={popOutAvailability === "blocked" || undefined}
+                    onClick={() => {
+                      if (popOutAvailability !== "blocked") void popOut(threadId);
+                    }}
+                  />
+                }
+                label={
+                  popOutAvailability === "blocked"
+                    ? gt`Pop out to top level. Wait for it to finish or stop it first.`
+                    : gt`Pop out to top level`
+                }
+                side="left"
+              >
+                {poppingOutId === threadId ? (
+                  <Spinner aria-hidden size="xs" />
+                ) : (
+                  <SquareArrowOutUpRightIcon aria-hidden className="size-3" />
+                )}
+              </SharedTooltipTrigger>
+            ) : null}
+            {canStop && agent ? (
+              <SharedTooltipTrigger
+                render={
+                  <ThreadDetailsControl
+                    size="icon-xs"
+                    variant="ghost"
+                    part="icon"
+                    tone="destructive"
+                    aria-label={gt`Stop subagent ${{ threadTitle }}`}
+                    disabled={stoppingId !== null}
+                    onClick={() => void stopSubagent(threadId, agent)}
+                  />
+                }
+                label={
+                  <>
+                    <T>Stop subagent</T>
+                  </>
+                }
+                side="left"
+              >
+                {stoppingId === threadId ? (
+                  <Spinner aria-hidden size="xs" />
+                ) : (
+                  <SquareIcon aria-hidden className="size-3 fill-current" />
+                )}
+              </SharedTooltipTrigger>
+            ) : null}
           </div>
         ) : null}
       </li>
