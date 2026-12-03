@@ -182,6 +182,11 @@ describe("Chat assistant rows", () => {
     await expect.element(page.getByText("Edited", { exact: true })).toBeVisible();
     expect(page.getByText("(empty response)").query()).toBeNull();
     expect(screen.container.querySelector("hr")).not.toBeNull();
+    const hiddenEmptyBody = screen.container.querySelector<HTMLElement>(
+      '[data-thread-find-text="true"][hidden]',
+    );
+    expect(hiddenEmptyBody).not.toBeNull();
+    expect(hiddenEmptyBody?.getBoundingClientRect().height).toBe(0);
 
     await userEvent.click(page.getByRole("button", { name: "Preview chart.png" }));
     expect(expanded).toHaveLength(1);
@@ -241,6 +246,7 @@ describe("Chat assistant rows", () => {
           supportsConversationRollback={false}
           onRevertToTurnCount={() => {}}
           isRevertingCheckpoint={false}
+          onImageExpand={() => {}}
         />
       </div>
     );

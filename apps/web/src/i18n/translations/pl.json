@@ -23846,5 +23846,7 @@
   "dbdefddd97dbdbac": "Przenieś wątek",
   "4f2eea92d1368cf3": "Edytowano",
   "558519899337eba9": "Klasyczny wątek",
-  "83cbb60cf92de992": "Klasyczny"
+  "83cbb60cf92de992": "Klasyczny",
+  "db44555e00604086": ["Działa od ", ["duration"]],
+  "4ded69266072369e": "Działanie…"
 }

@@ -22347,5 +22347,7 @@
   "dbdefddd97dbdbac": "Déplacer le fil",
   "4f2eea92d1368cf3": "Modifié",
   "558519899337eba9": "Fil classique",
-  "83cbb60cf92de992": "Classique"
+  "83cbb60cf92de992": "Classique",
+  "db44555e00604086": ["Travaille depuis ", ["duration"]],
+  "4ded69266072369e": "En cours…"
 }

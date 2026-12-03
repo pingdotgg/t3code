@@ -14,6 +14,11 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { deriveMessagesTimelineRows } from "../../components/chat/MessagesTimeline.logic";
 import {
+  type ChatPresentationPolicy,
+  hideEmptyAssistantBody,
+  resolveChatPresentationPolicy,
+} from "./chatPresentation";
+import {
   deriveTimelineEntriesFromVisibleTurnItems,
   type TimelineAttempt,
   type TimelineEntry,
@@ -206,10 +211,71 @@ describe("Chat timeline presentation", () => {
       (row) => row.kind === "message" && row.message.role === "assistant",
     );
     expect(chatReply?.kind === "message" && chatReply.showAssistantMeta).toBe(true);
+    expect(chatReply?.kind === "message" && chatReply.showAssistantForkButton).toBe(false);
     expect(chatReply?.kind === "message" && chatReply.assistantCopyStreaming).toBe(false);
 
     const classicRows = deriveMessagesTimelineRows({ ...common, chatPresentation: false });
     expect(classicRows.some((row) => row.kind === "thinking")).toBe(true);
+  });
+
+  it("centralizes visibility, fold, working-row, and assistant-meta rules in resolveChatPresentationPolicy (#516, #522)", () => {
+    const classic: ChatPresentationPolicy = resolveChatPresentationPolicy(false);
+    const chat: ChatPresentationPolicy = resolveChatPresentationPolicy(true);
+
+    expect(classic.active).toBe(false);
+    expect(classic.hidesWorkingRow).toBe(false);
+    expect(classic.disableFolds).toBe(false);
+    expect(classic.effectiveVisibility("zen")).toBe("zen");
+    expect(classic.effectiveVisibility(undefined)).toBe("showAll");
+
+    expect(chat.active).toBe(true);
+    expect(chat.hidesWorkingRow).toBe(true);
+    expect(chat.disableFolds).toBe(true);
+    expect(chat.effectiveVisibility("zen")).toBe("showAll");
+
+    expect(
+      chat.assistantMeta({
+        isAssistant: true,
+        isTerminal: false,
+        streaming: false,
+        responseInProgress: true,
+      }),
+    ).toEqual({
+      showMeta: true,
+      showCopy: true,
+      copyStreaming: false,
+      showFork: false,
+    });
+
+    expect(
+      chat.assistantMeta({
+        isAssistant: true,
+        isTerminal: false,
+        streaming: false,
+        responseInProgress: false,
+      }),
+    ).toEqual({
+      showMeta: true,
+      showCopy: true,
+      copyStreaming: false,
+      showFork: true,
+    });
+
+    expect(
+      hideEmptyAssistantBody("", {
+        attachments: [
+          {
+            type: "image",
+            id: "img-1",
+            name: "a.png",
+            mimeType: "image/png",
+            sizeBytes: 12,
+          },
+        ],
+      }),
+    ).toBe(true);
+    expect(hideEmptyAssistantBody("Caption", { attachments: [] })).toBe(false);
+    expect(hideEmptyAssistantBody("", { attachments: [] })).toBe(false);
   });
 
   it("keeps the standalone worktree setup card visible in Chat mode while background setup runs after agent start (#513)", () => {
@@ -218,15 +284,19 @@ describe("Chat timeline presentation", () => {
       optimisticMessages: [],
     });
     const worktreeSetup: WorktreeSetupSnapshot = {
+      threadId,
       phase: "running",
       startedAt: "2026-11-21T00:00:00.000Z",
       endedAt: null,
+      branch: "feat/chat-setup",
+      baseRef: "main",
+      worktreePath: "/tmp/worktree-setup",
       error: null,
+      sequence: 1,
       setupScript: {
         name: "install",
+        command: "pnpm install",
         terminalId: "term-setup",
-        exited: false,
-        exitCode: null,
       },
       stages: [
         {

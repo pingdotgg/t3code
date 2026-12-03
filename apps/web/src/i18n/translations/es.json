@@ -22238,5 +22238,7 @@
   "dbdefddd97dbdbac": "Mover hilo",
   "4f2eea92d1368cf3": "Editado",
   "558519899337eba9": "Hilo clásico",
-  "83cbb60cf92de992": "Clásico"
+  "83cbb60cf92de992": "Clásico",
+  "db44555e00604086": ["Trabajando durante ", ["duration"]],
+  "4ded69266072369e": "Trabajando…"
 }

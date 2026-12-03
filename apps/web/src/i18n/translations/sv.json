@@ -22102,5 +22102,7 @@
   "dbdefddd97dbdbac": "Flytta tråd",
   "4f2eea92d1368cf3": "Redigerad",
   "558519899337eba9": "Klassisk tråd",
-  "83cbb60cf92de992": "Klassisk"
+  "83cbb60cf92de992": "Klassisk",
+  "db44555e00604086": ["Har arbetat i ", ["duration"]],
+  "4ded69266072369e": "Arbetar…"
 }

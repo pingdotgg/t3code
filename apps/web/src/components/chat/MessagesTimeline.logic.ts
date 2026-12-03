@@ -1,6 +1,9 @@
 import * as DateTime from "effect/DateTime";
 import { msg, plural, part } from "gt-react";
-import { applyChatPresentationRows } from "../../fork/chatMode/chatPresentation";
+import {
+  applyChatPresentationRows,
+  resolveChatPresentationPolicy,
+} from "../../fork/chatMode/chatPresentation";
 import {
   worktreeSetupAgentStarted,
   worktreeSetupSettledTurn,
@@ -661,6 +664,7 @@ type MessagesTimelineRowContent =
       showAssistantMeta: boolean;
       suppressEmptyResponse?: boolean;
       showAssistantCopyButton: boolean;
+      showAssistantForkButton?: boolean | undefined;
       assistantCopyStreaming: boolean;
       revertTurnCount?: number | undefined;
       /** Another of your messages follows directly, so the two sit closer together. */
@@ -678,6 +682,7 @@ type MessagesTimelineRowContent =
       createdAt: string;
       message: ChatMessage;
       showAssistantCopyButton: boolean;
+      showAssistantForkButton?: boolean | undefined;
       assistantCopyStreaming: boolean;
     }
   | {
@@ -1411,6 +1416,7 @@ function attachTrailingToolGroupsToAssistant(
       createdAt: rows[lastTrailingWorkIndex]?.createdAt ?? row.message.updatedAt,
       message: row.message,
       showAssistantCopyButton: row.showAssistantCopyButton,
+      showAssistantForkButton: row.showAssistantForkButton,
       assistantCopyStreaming: row.assistantCopyStreaming,
     });
   }
@@ -1573,8 +1579,9 @@ function timelineRowEntries(
     | "chatPresentation"
   >,
 ) {
-  const visibility =
-    input.chatPresentation === true ? "showAll" : (input.toolCallVisibility ?? "showAll");
+  const visibility = resolveChatPresentationPolicy(input.chatPresentation).effectiveVisibility(
+    input.toolCallVisibility,
+  );
   const entries = input.timelineEntries;
   let shown = entries;
   if (visibility === "zen") {
@@ -1623,7 +1630,10 @@ function deriveTimelineTurnFolds(
     | "chatPresentation"
   >,
 ) {
-  if (input.toolCallVisibility === "zen" || input.chatPresentation === true)
+  if (
+    input.toolCallVisibility === "zen" ||
+    resolveChatPresentationPolicy(input.chatPresentation).disableFolds
+  )
     return new Map<string, TurnFold>();
   const timelineEntries = timelineRowEntries(input);
   const unsettledRunId = deriveUnsettledRunId(input.latestRun ?? null, input.runningRunId ?? null);
@@ -1672,6 +1682,7 @@ export function deriveMessagesTimelineRows(
   },
   resolve: MessageResolver = m,
 ): MessagesTimelineRow[] {
+  const chatPolicy = resolveChatPresentationPolicy(input.chatPresentation);
   const timelineEntries = timelineRowEntries(input);
   const embeddedResultRunIds = new Set<RunId>();
   for (const entry of timelineEntries) {
@@ -1707,15 +1718,12 @@ export function deriveMessagesTimelineRows(
   );
   const liveSubagentEntryIds = liveSubagentCardEntryIds(timelineEntries);
   const retainedAssistantReplyIds = retainedAssistantReplyEntryIds(timelineEntries);
-  const supersededFoldsByAnchorEntryId =
-    input.chatPresentation === true
-      ? new Map<string, SupersededAttemptFold>()
-      : deriveSupersededAttemptFolds(
-          timelineEntries,
-          failedRunIds,
-          liveSubagentEntryIds,
-          retainedAssistantReplyIds,
-        );
+  const supersededFoldsByAnchorEntryId = deriveSupersededAttemptFolds(
+    chatPolicy.disableFolds ? [] : timelineEntries,
+    failedRunIds,
+    liveSubagentEntryIds,
+    retainedAssistantReplyIds,
+  );
   const supersededWorkItemIds = new Set(
     [...supersededFoldsByAnchorEntryId.values()].flatMap((fold) => fold.deferredWorkItemIds),
   );
@@ -1726,7 +1734,7 @@ export function deriveMessagesTimelineRows(
   });
   const runlessWorkActive = input.isWorking && input.runlessWorkActive === true;
   const foldsByAnchorEntryId =
-    input.toolCallVisibility === "zen" || input.chatPresentation === true
+    input.toolCallVisibility === "zen" || chatPolicy.disableFolds
       ? new Map<string, TurnFold>()
       : deriveTurnFolds({
           timelineEntries: timelineEntries,
@@ -2369,12 +2377,12 @@ export function deriveMessagesTimelineRows(
       timelineEntry.message.role === "assistant" &&
       runIdIsActiveResponse(timelineEntry.message.runId);
 
-    const showAssistantMeta =
-      timelineEntry.message.role === "assistant" &&
-      (input.chatPresentation === true
-        ? !timelineEntry.message.streaming
-        : terminalAssistantMessageIds.has(timelineEntry.message.id) &&
-          !assistantResponseStillInProgress);
+    const assistantMeta = chatPolicy.assistantMeta({
+      isAssistant: timelineEntry.message.role === "assistant",
+      isTerminal: terminalAssistantMessageIds.has(timelineEntry.message.id),
+      streaming: timelineEntry.message.streaming,
+      responseInProgress: assistantResponseStillInProgress,
+    });
 
     nextRows.push({
       kind: "message",
@@ -2384,15 +2392,14 @@ export function deriveMessagesTimelineRows(
       ...(timelineEntry.projectedItem === undefined
         ? {}
         : { projectedItem: timelineEntry.projectedItem }),
-      showAssistantMeta,
+      showAssistantMeta: assistantMeta.showMeta,
       suppressEmptyResponse:
         timelineEntry.message.role === "assistant" &&
         timelineEntry.message.runId != null &&
         embeddedResultRunIds.has(timelineEntry.message.runId),
-      showAssistantCopyButton: showAssistantMeta,
-      assistantCopyStreaming:
-        timelineEntry.message.streaming ||
-        (input.chatPresentation !== true && assistantResponseStillInProgress),
+      showAssistantCopyButton: assistantMeta.showCopy,
+      showAssistantForkButton: assistantMeta.showFork,
+      assistantCopyStreaming: assistantMeta.copyStreaming,
       revertTurnCount:
         timelineEntry.message.role === "user"
           ? revertTurnCountByUserMessageId.get(timelineEntry.message.id)
@@ -2410,8 +2417,11 @@ export function deriveMessagesTimelineRows(
     (input.worktreeSetup?.phase === "running" || input.worktreeSetup?.phase === "done");
   // A working row carries running background setup as a chip, so the card shows only without one.
   const workingRowCarriesSetup =
-    nextRows.some((row) => row.kind === "working") ||
-    (input.isWorking && !workingRowSuppressed && activeTurnHeaderIndex === timelineEntries.length);
+    !chatPolicy.hidesWorkingRow &&
+    (nextRows.some((row) => row.kind === "working") ||
+      (input.isWorking &&
+        !workingRowSuppressed &&
+        activeTurnHeaderIndex === timelineEntries.length));
   if (
     input.worktreeSetup &&
     (!setupHandedOff || input.worktreeSetup.phase !== "running" || !workingRowCarriesSetup)
@@ -2514,7 +2524,7 @@ export function deriveMessagesTimelineRows(
     attachTrailingToolGroupsToAssistant(
       attachCreatedThreadSummaries(nextRows, timelineEntries, collapsedFoldMemberIds),
     ),
-    input.chatPresentation === true,
+    chatPolicy.active,
   );
   return result.map((row, index) => {
     if (timelineRowIsWorkLog(row) && timelineRowIsWorkLog(result[index + 1])) {
@@ -2889,6 +2899,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.projectedItem === bm.projectedItem &&
         a.message === bm.message &&
         a.showAssistantCopyButton === bm.showAssistantCopyButton &&
+        a.showAssistantForkButton === bm.showAssistantForkButton &&
         a.assistantCopyStreaming === bm.assistantCopyStreaming
       );
     }
@@ -3006,6 +3017,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.showAssistantMeta === bm.showAssistantMeta &&
         a.suppressEmptyResponse === bm.suppressEmptyResponse &&
         a.showAssistantCopyButton === bm.showAssistantCopyButton &&
+        a.showAssistantForkButton === bm.showAssistantForkButton &&
         a.assistantCopyStreaming === bm.assistantCopyStreaming &&
         a.revertTurnCount === bm.revertTurnCount &&
         a.groupedWithNext === bm.groupedWithNext &&

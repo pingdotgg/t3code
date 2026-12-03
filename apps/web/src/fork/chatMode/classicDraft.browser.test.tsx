@@ -29,7 +29,12 @@ import {
   type FakeDriver,
 } from "../../../test/fakeEnvironment";
 import { act, render } from "../../../test/render";
-import { isClassicDraft, useClassicThreadToggle } from "./classicDraft";
+import {
+  CLASSIC_DRAFTS_STORAGE_KEY,
+  hydrateClassicDraftsFromStorage,
+  isClassicDraft,
+  useClassicThreadToggle,
+} from "./classicDraft";
 
 class LaunchRefused extends Schema.TaggedError<LaunchRefused>()("LaunchRefused", {}) {}
 
@@ -269,14 +274,14 @@ describe("Classic thread toggle", () => {
   });
 
   it("persists per-draft Classic selection in localStorage and prunes it when discarded or promoted (#512)", async () => {
-    const STORAGE_KEY = "t3code:chat-mode-classic-drafts:v1";
-    localStorage.removeItem(STORAGE_KEY);
+    localStorage.removeItem(CLASSIC_DRAFTS_STORAGE_KEY);
     const persistedDraftId = DraftId.make("draft-persisted-classic");
     const promotedDraftId = DraftId.make("draft-promoted-classic");
     const projectRef = scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID);
     useComposerDraftStore.getState().setProjectDraftThreadId(projectRef, persistedDraftId, {
       threadId: ThreadId.make("thread-persisted-classic"),
     });
+    useComposerDraftStore.getState().setPrompt(persistedDraftId, "Unsent classic prompt");
     useComposerDraftStore.getState().setProjectDraftThreadId(projectRef, promotedDraftId, {
       threadId: ThreadId.make("thread-promoted-classic"),
     });
@@ -294,8 +299,26 @@ describe("Classic thread toggle", () => {
     await act(() => toggleA.current!.select(classicValue));
     await act(() => toggleB.current!.select(classicValue));
 
-    const storedAfterToggle = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "[]") as string[];
+    const storedAfterToggle = JSON.parse(
+      localStorage.getItem(CLASSIC_DRAFTS_STORAGE_KEY) ?? "[]",
+    ) as string[];
     expect(storedAfterToggle).toEqual(expect.arrayContaining([persistedDraftId, promotedDraftId]));
+
+    // Simulate reload with an extra stale draft ID in storage: live drafts survive and stale IDs prune.
+    localStorage.setItem(
+      CLASSIC_DRAFTS_STORAGE_KEY,
+      JSON.stringify([persistedDraftId, promotedDraftId, "draft-already-gone"]),
+    );
+    await act(() => {
+      hydrateClassicDraftsFromStorage();
+    });
+    expect(isClassicDraft(persistedDraftId)).toBe(true);
+    expect(isClassicDraft(promotedDraftId)).toBe(true);
+    expect(isClassicDraft("draft-already-gone")).toBe(false);
+    expect(JSON.parse(localStorage.getItem(CLASSIC_DRAFTS_STORAGE_KEY) ?? "[]")).toEqual([
+      persistedDraftId,
+      promotedDraftId,
+    ]);
 
     // Discarding a draft prunes its Classic flag from memory and localStorage.
     await act(() => {
@@ -303,7 +326,9 @@ describe("Classic thread toggle", () => {
     });
     expect(isClassicDraft(persistedDraftId)).toBe(false);
     expect(isClassicDraft(promotedDraftId)).toBe(true);
-    const storedAfterDiscard = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "[]") as string[];
+    const storedAfterDiscard = JSON.parse(
+      localStorage.getItem(CLASSIC_DRAFTS_STORAGE_KEY) ?? "[]",
+    ) as string[];
     expect(storedAfterDiscard).toEqual([promotedDraftId]);
 
     // Promoting (sending) a draft prunes its Classic flag too.
@@ -312,6 +337,6 @@ describe("Classic thread toggle", () => {
       useComposerDraftStore.getState().finalizePromotedDraftThread(promotedDraftId);
     });
     expect(isClassicDraft(promotedDraftId)).toBe(false);
-    expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+    expect(localStorage.getItem(CLASSIC_DRAFTS_STORAGE_KEY)).toBeNull();
   });
 });

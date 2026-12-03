@@ -7,6 +7,7 @@ import {
   scrollToEndBottom,
   showsWorkingIndicator,
   WORKING_INDICATOR_RESERVE_PX,
+  workingDurationText,
   workingForText,
 } from "./chatWorkingIndicator.logic";
 
@@ -92,5 +93,16 @@ describe("workingForText", () => {
     expect(at(59_900)).toBe("Working for 59s");
     expect(at(65_400)).toBe("Working for 1m 5s");
     expect(workingForText("not a time", environmentId, start)).toBe("Working for 0s");
+    expect(workingDurationText(new Date(start).toISOString(), environmentId, start + 12_000)).toBe(
+      "12s",
+    );
+    expect(
+      workingForText(
+        new Date(start).toISOString(),
+        environmentId,
+        start + 12_000,
+        (duration) => `已工作 ${duration}`,
+      ),
+    ).toBe("已工作 12s");
   });
 });

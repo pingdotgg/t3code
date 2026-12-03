@@ -26,6 +26,7 @@ import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "./TimelineRowParts"
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { AgentMessageDivider } from "../../fork/chatMode/AgentMessageDivider";
 import { AssistantMessageAttachments } from "../../fork/chatMode/AssistantMessageAttachments";
+import { hideEmptyAssistantBody } from "../../fork/chatMode/chatPresentation";
 import { EditedMark } from "../../fork/chatMode/EditedMark";
 
 export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
@@ -37,12 +38,9 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
     row.projectedItem?.item.id,
   );
   const text = liveText ?? row.message.text;
-  const hasAttachments = (row.message.attachments?.length ?? 0) > 0;
+  const hideBody = hideEmptyAssistantBody(text, row.message);
   const messageText =
-    !row.message.streaming &&
-    !row.suppressEmptyResponse &&
-    !hasAttachments &&
-    text.trim().length === 0
+    !row.message.streaming && !row.suppressEmptyResponse && !hideBody && text.trim().length === 0
       ? gt`(empty response)`
       : text;
 
@@ -51,39 +49,37 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
       <div className="relative min-w-0 px-1 py-0.5">
         <AgentMessageDivider show={row.followsAgentMessage === true} />
         <MessageAuthorHeading>T3 Code</MessageAuthorHeading>
-        {messageText.length > 0 || !hasAttachments ? (
-          <div data-thread-find-text="true">
-            <AssistantCitationSource
-              messageId={row.message.id}
-              {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
-              itemKey={row.id}
-              request={ctx.citationRequest}
-              listRef={ctx.listRef}
-            >
-              <ChatMarkdown
-                text={messageText}
-                assistantReply
-                renderInsights
-                previewMarkdownFences
-                cwd={ctx.markdownCwd}
-                agentDirectories={() =>
-                  ctx.threadRef && row.projectedItem
-                    ? agentWorkingDirectories(readThreadTurnItems(ctx.threadRef), row.projectedItem)
-                    : []
-                }
-                threadRef={ctx.threadRef ?? undefined}
-                isStreaming={Boolean(row.message.streaming)}
-                streamingId={row.message.id}
-                lineBreaks={shouldPreserveAssistantLineBreaks(messageText)}
-                skills={ctx.skills}
-                headingLevelOffset={MESSAGE_HEADING_LEVEL}
-                onUseArtifactTemplate={ctx.onUseArtifactTemplate}
-                onRunShellCommand={ctx.onRunShellCommand}
-                onImageExpand={ctx.onImageExpand}
-              />
-            </AssistantCitationSource>
-          </div>
-        ) : null}
+        <div data-thread-find-text="true" hidden={hideBody}>
+          <AssistantCitationSource
+            messageId={row.message.id}
+            {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
+            itemKey={row.id}
+            request={ctx.citationRequest}
+            listRef={ctx.listRef}
+          >
+            <ChatMarkdown
+              text={messageText}
+              assistantReply
+              renderInsights
+              previewMarkdownFences
+              cwd={ctx.markdownCwd}
+              agentDirectories={() =>
+                ctx.threadRef && row.projectedItem
+                  ? agentWorkingDirectories(readThreadTurnItems(ctx.threadRef), row.projectedItem)
+                  : []
+              }
+              threadRef={ctx.threadRef ?? undefined}
+              isStreaming={Boolean(row.message.streaming)}
+              streamingId={row.message.id}
+              lineBreaks={shouldPreserveAssistantLineBreaks(messageText)}
+              skills={ctx.skills}
+              headingLevelOffset={MESSAGE_HEADING_LEVEL}
+              onUseArtifactTemplate={ctx.onUseArtifactTemplate}
+              onRunShellCommand={ctx.onRunShellCommand}
+              onImageExpand={ctx.onImageExpand}
+            />
+          </AssistantCitationSource>
+        </div>
         <AssistantMessageAttachments message={row.message} />
         <EditedMark editedAt={row.message.editedAt} />
         {!row.showAssistantMeta && row.projectedItem?.item.status === "interrupted" ? (
@@ -97,6 +93,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             projectedItem={row.projectedItem}
             message={row.message}
             showCopyButton={row.showAssistantCopyButton}
+            showForkButton={row.showAssistantForkButton}
             copyStreaming={row.assistantCopyStreaming}
           />
         ) : null}
@@ -204,6 +201,7 @@ export function AssistantMetaTimelineRow({
         projectedItem={row.projectedItem}
         message={row.message}
         showCopyButton={row.showAssistantCopyButton}
+        showForkButton={row.showAssistantForkButton}
         copyStreaming={row.assistantCopyStreaming}
         alwaysVisible
       />
@@ -216,6 +214,7 @@ function AssistantMessageMeta({
   projectedItem,
   message,
   showCopyButton,
+  showForkButton = true,
   copyStreaming,
   alwaysVisible = false,
 }: {
@@ -223,11 +222,13 @@ function AssistantMessageMeta({
   projectedItem?: Extract<TimelineRow, { kind: "message" }>["projectedItem"];
   message: ChatMessage;
   showCopyButton: boolean;
+  showForkButton?: boolean | undefined;
   copyStreaming: boolean;
   alwaysVisible?: boolean;
 }) {
   const ctx = use(TimelineRowCtx);
   const m = useMessages();
+  const displayAt = message.editedAt ?? message.updatedAt;
 
   return (
     <div
@@ -247,7 +248,7 @@ function AssistantMessageMeta({
         showCopyButton={showCopyButton}
         streaming={copyStreaming}
       />
-      {projectedItem?.item.type === "assistant_message" ? (
+      {showForkButton && projectedItem?.item.type === "assistant_message" ? (
         <AssistantForkButton projectedItem={projectedItem} />
       ) : null}
       {!message.streaming && projectedItem ? (
@@ -256,19 +257,9 @@ function AssistantMessageMeta({
       {!message.streaming && (
         <SharedTooltipTrigger
           render={<p className="text-muted-foreground text-xs tabular-nums" />}
-          label={formatChatTimestampTooltip(
-            message.editedAt ?? message.updatedAt,
-            ctx.timestampFormat,
-            m,
-          )}
+          label={formatChatTimestampTooltip(displayAt, ctx.timestampFormat, m)}
         >
-          {formatDayAwareTimestamp(
-            message.editedAt ?? message.updatedAt,
-            ctx.timestampFormat,
-            undefined,
-            undefined,
-            m,
-          )}
+          {formatDayAwareTimestamp(displayAt, ctx.timestampFormat, undefined, undefined, m)}
         </SharedTooltipTrigger>
       )}
     </div>
