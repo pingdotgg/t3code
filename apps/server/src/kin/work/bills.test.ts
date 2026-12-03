@@ -76,6 +76,7 @@ import * as KinChatHub from "../chat/KinChatHub.ts";
 import * as KinChatRepository from "../chat/KinChatRepository.ts";
 import * as KinRefreshHub from "../chat/KinRefreshHub.ts";
 import { KinIdentity } from "../chat/KinIdentity.ts";
+import { withFixtureClock } from "../fixtureClock.testkit.ts";
 import * as KinFloor from "../floor/KinFloor.ts";
 import { billToolAllowed } from "../lead/billsOnly.ts";
 import * as KinEventQueue from "../lead/KinEventQueue.ts";
@@ -153,6 +154,7 @@ const services = Layer.mergeAll(
     ),
   ),
   Layer.provideMerge(ConfigProvider.layer(ConfigProvider.fromUnknown({ KIN_ENABLED: true }))),
+  withFixtureClock(NOW),
 );
 
 const layer = Bills.previewLayer.pipe(Layer.provideMerge(services));
@@ -187,7 +189,6 @@ const upload = (name: string, input: string | Uint8Array, mimeType = "image/png"
 
 const seedCompany = Effect.fn("BillsTest.seed")(function* (currency: "INR" | "EUR") {
   const sql = yield* SqlClient.SqlClient;
-  yield* TestClock.setTime(NOW);
   yield* sql`INSERT OR IGNORE INTO kin_orgs VALUES (${orgId}, 'Ambermill', ${at})`;
   yield* sql`INSERT INTO kin_trigger_settings (org_id, time_zone, morning_brief, evening_summary,
       dream, full_rebuild_weekday, owner_check_weekday, owner_check, quiet_hours_json)

@@ -15,6 +15,7 @@ import { ServerConfig } from "../../config.ts";
 import * as Sqlite from "../../persistence/Sqlite.ts";
 import { KinIdentity } from "../chat/KinIdentity.ts";
 import { KinRefreshObserver } from "../chat/KinRefreshHub.ts";
+import { withFixtureClock } from "../fixtureClock.testkit.ts";
 import * as KinPersistence from "../persistence/KinPersistence.ts";
 import * as Setup from "./appSetup.ts";
 import { HOOK_EVENTS, KIN_GITHUB_HOOK_ROUTE, KinGitHubHook, make as makeHook } from "./appHook.ts";
@@ -45,7 +46,6 @@ const seed = Effect.gen(function* () {
 const setup = (options: { readonly hostAppId?: string } = {}) =>
   Effect.gen(function* () {
     yield* seed;
-    yield* TestClock.setTime(T0);
     const github = new FakeGitHub(emptyWorld("invented-owner", T0));
     github.world.manifestCodes = {
       "code-1": { name: "Kin for Invented Studio", slug: "kin-for-invented-studio" },
@@ -95,6 +95,7 @@ const layer = KinPersistence.layer.pipe(
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "kin-github-app-setup-" })),
   Layer.provideMerge(NodeServices.layer),
   Layer.provideMerge(NodeCrypto.layer),
+  withFixtureClock(T0),
 );
 
 describe("making Kin's GitHub App from Settings", () => {

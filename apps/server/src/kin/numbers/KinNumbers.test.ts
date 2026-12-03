@@ -12,6 +12,7 @@ import * as KinEventQueue from "../lead/KinEventQueue.ts";
 import { KinLevelGate } from "../lead/LevelGate.ts";
 import * as KinRecords from "../work/KinRecords.ts";
 import * as Sqlite from "../../persistence/Sqlite.ts";
+import { withFixtureClock } from "../fixtureClock.testkit.ts";
 import * as Refresh from "../chat/KinRefreshHub.ts";
 import { SHARED_REFUSAL } from "../lead/Audience.ts";
 import { followsOutsideRead, inheritOutside, stampEvent } from "../lead/OutsideContent.ts";
@@ -22,6 +23,7 @@ import { personSees } from "../work/teamView.ts";
 import * as Numbers from "./KinNumbers.ts";
 import * as Definitions from "./numberDefinitions.ts";
 
+const now = Date.UTC(2026, 10, 20, 12);
 const layer = Layer.mergeAll(
   KinPersistence.layer,
   Refresh.layer,
@@ -36,7 +38,7 @@ const layer = Layer.mergeAll(
     isAgentThread: () => false,
     isLeadThread: () => false,
   }),
-).pipe(Layer.provideMerge(Sqlite.layerMemory));
+).pipe(Layer.provideMerge(Sqlite.layerMemory), withFixtureClock(now));
 const orgId = KinOrgId.make("invented");
 const owner = { _tag: "person" as const, orgId, personId: KinPersonId.make("rhea") };
 const member = { ...owner, personId: KinPersonId.make("meera") };
@@ -46,7 +48,6 @@ const agent = {
   agentId: KinAgentId.make("finance"),
   wakeupId: "turn",
 };
-const now = Date.UTC(2026, 10, 20, 12);
 const day = "2026-11-20";
 const value = (number: string, value: string) => ({ number, value, asOf: day });
 const goal = (number: string, fields: object) =>
@@ -59,7 +60,6 @@ const goal = (number: string, fields: object) =>
   });
 const setup = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  yield* TestClock.setTime(now);
   yield* sql`INSERT INTO kin_orgs VALUES (${orgId}, 'Ambermill', '2026-11-01')`;
   yield* sql`INSERT INTO kin_people (org_id, person_id, handle, display_name, access, created_at)
     VALUES (${orgId}, ${owner.personId}, 'rhea', 'Rhea', 'owner', '2026-11-01'),
