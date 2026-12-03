@@ -1560,9 +1560,10 @@ export function rankSearchGroups<
           wholeWord(right.match) - wholeWord(left.match) ||
           right.match.score - left.match.score,
       );
-      const best = Math.max(
-        ...items.map(({ match }) => matchClass(match.groupQuality ?? match.quality)),
-      );
+      let best = 0;
+      for (const { match } of items) {
+        best = Math.max(best, matchClass(match.groupQuality ?? match.quality));
+      }
       return [{ group, ranked: sorted, best, order }];
     })
     .sort((left, right) => right.best - left.best || left.order - right.order)
