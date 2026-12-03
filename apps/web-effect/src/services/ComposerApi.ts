@@ -48,6 +48,13 @@ import { withDeviceHubQuery } from "@t3tools/client-runtime/device/hub-access";
 import { openSpeechStream } from "@t3tools/client-runtime/voice-input";
 import { isLostTransportCause } from "@t3tools/client-runtime/rpc";
 import * as Operations from "@t3tools/client-runtime/operations";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  makeUnconfirmedSideChatForks,
+  sideChatHasStarted,
+  type UnconfirmedSideChatFork,
+} from "@t3tools/client-runtime/unconfirmed-side-chat-fork";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import { msg } from "gt-i18n";
 import { nextCommandId, nextId, nextMessageId, nextThreadId } from "../lib/clientIds.ts";
@@ -1147,25 +1154,44 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  // A fork whose reply was lost may exist; the next attempt resends it instead of making another.
-  const unconfirmedFork = yield* Ref.make<{
-    readonly sourceThreadId: ThreadId;
-    readonly targetThreadId: ThreadId;
-    readonly commandId: CommandId;
-  } | null>(null);
+  // A fork whose reply was lost may exist; the next attempt, also after a reload, resends it.
+  const unconfirmedForks = makeUnconfirmedSideChatForks(() => window.sessionStorage);
 
   const discardSideChat = (threadId: ThreadId) =>
     discardUnusedSideChat(threadId).pipe(Effect.provideService(T3Rpc.T3Rpc, rpc), Effect.ignore);
 
-  const forkSideChat = Effect.fn("ComposerApi.forkSideChat")(function* (
+  const startSideChat: (
     sourceThreadId: ThreadId,
     runtimeMode: RuntimeModeValue | null,
+    reuseUnconfirmed: boolean,
+  ) => Effect.Effect<ThreadId, ComposerError> = Effect.fn("ComposerApi.forkSideChat")(function* (
+    sourceThreadId: ThreadId,
+    runtimeMode: RuntimeModeValue | null,
+    reuseUnconfirmed: boolean,
   ) {
-    const unconfirmed = yield* Ref.get(unconfirmedFork);
-    const fork =
-      unconfirmed?.sourceThreadId === sourceThreadId
-        ? unconfirmed
-        : { sourceThreadId, targetThreadId: yield* nextThreadId, commandId: yield* nextCommandId };
+    const environmentId = yield* rpc.environmentId;
+    const parent = scopeThreadRef(environmentId, sourceThreadId);
+    const shellOf = (snapshot: OrchestrationV2ShellSnapshot, threadId: ThreadId) =>
+      Option.fromUndefinedOr(snapshot.threads.find((thread) => thread.id === threadId)).pipe(
+        Option.map((thread) => ({
+          runtimeMode: thread.runtimeMode,
+          latestRun: thread.latestRunId,
+          latestUserMessageAt: thread.latestUserMessageAt,
+        })),
+      );
+    let reused: UnconfirmedSideChatFork | null = null;
+    if (reuseUnconfirmed) {
+      const snapshot = Option.flatMap(
+        yield* Stream.runHead(shells.changes(environmentId)),
+        (state) => state.snapshot,
+      );
+      reused = unconfirmedForks.readReusable(parent, (targetThreadId) =>
+        Option.getOrNull(Option.flatMap(snapshot, (value) => shellOf(value, targetThreadId))),
+      );
+    }
+    const fork = reused ?? { targetThreadId: yield* nextThreadId, commandId: yield* nextCommandId };
+    // Stored before sending, so a reload while the fork is in flight still resends it.
+    unconfirmedForks.write(parent, fork);
     yield* rpc
       .run(
         Operations.forkSideChat({
@@ -1179,25 +1205,21 @@ const make = Effect.gen(function* () {
       )
       .pipe(
         Effect.onExit((exit) =>
-          Ref.set(
-            unconfirmedFork,
-            Exit.isFailure(exit) && isLostTransportCause(exit.cause) ? fork : null,
-          ),
+          Effect.sync(() => {
+            const outcomeUnknown =
+              Exit.isFailure(exit) &&
+              (isLostTransportCause(exit.cause) || Cause.hasInterrupts(exit.cause));
+            if (!outcomeUnknown) unconfirmedForks.write(parent, null);
+          }),
         ),
         Effect.mapError((cause) => new ComposerRequestError({ operation: "forkSideChat", cause })),
       );
     // apps/web's useSideChat: a start that fails after the fork drops the empty side chat.
     const discard = discardSideChat(fork.targetThreadId);
-    const environmentId = yield* rpc.environmentId;
     const arrived = yield* shells.changes(environmentId).pipe(
       Stream.filterMap((state) => Result.fromOption(state.snapshot, () => undefined)),
       Stream.filterMap((snapshot) =>
-        Result.fromOption(
-          Option.fromUndefinedOr(
-            snapshot.threads.find((thread) => thread.id === fork.targetThreadId),
-          ),
-          () => undefined,
-        ),
+        Result.fromOption(shellOf(snapshot, fork.targetThreadId), () => undefined),
       ),
       Stream.runHead,
       Effect.timeoutOption(SIDE_CHAT_ARRIVAL),
@@ -1205,10 +1227,16 @@ const make = Effect.gen(function* () {
     );
     if (Option.isNone(arrived)) {
       yield* discard;
+      // The resent fork's side chat was deleted since; start a new one instead.
+      if (reused !== null) return yield* startSideChat(sourceThreadId, runtimeMode, false);
       return yield* new ComposerRequestError({
         operation: "forkSideChat",
         cause: msg("The side chat was created, but it did not reach this client."),
       });
+    }
+    // A reused side chat not yet loaded at the retry may turn out to have its own run.
+    if (reused !== null && sideChatHasStarted(arrived.value)) {
+      return yield* startSideChat(sourceThreadId, runtimeMode, false);
     }
     if (runtimeMode !== null && runtimeMode !== arrived.value.runtimeMode) {
       yield* setRuntimeMode({ threadId: fork.targetThreadId, runtimeMode }).pipe(
@@ -1217,6 +1245,8 @@ const make = Effect.gen(function* () {
     }
     return fork.targetThreadId;
   });
+  const forkSideChat = (sourceThreadId: ThreadId, runtimeMode: RuntimeModeValue | null) =>
+    startSideChat(sourceThreadId, runtimeMode, true);
 
   const captureRef = yield* Ref.make<VoiceCapture | null>(null);
   // The audio callback publishes many times a second, so listeners take activity directly.

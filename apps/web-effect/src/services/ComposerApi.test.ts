@@ -16,7 +16,7 @@ import {
   type OrchestrationV2Command,
   type OrchestrationV2ShellSnapshot,
 } from "@t3tools/contracts";
-import { assert, expect, it } from "@effect/vitest";
+import { assert, expect, it, vi } from "@effect/vitest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -125,6 +125,8 @@ const makeComposer = Effect.fn("ComposerApiTest.makeComposer")(function* (
                   threads: forks.map((fork) => ({
                     id: fork.targetThreadId,
                     runtimeMode: "full-access",
+                    latestRunId: null,
+                    latestUserMessageAt: null,
                   })),
                 } as unknown as OrchestrationV2ShellSnapshot),
               })),
@@ -162,6 +164,31 @@ it.effect("starting a side chat again after its fork was lost reuses that fork's
 
     expect(new Set(forks.map((fork) => fork.commandId)).size).toBe(1);
     expect(new Set(forks.map((fork) => fork.targetThreadId))).toEqual(new Set([sideChatId]));
+  }),
+);
+
+it.effect("a side chat started again after a reload reuses the fork it lost (#47803)", () =>
+  Effect.gen(function* () {
+    const stored = new Map<string, string>();
+    vi.stubGlobal("window", {
+      sessionStorage: {
+        getItem: (key: string) => stored.get(key) ?? null,
+        setItem: (key: string, value: string) => void stored.set(key, value),
+        removeItem: (key: string) => void stored.delete(key),
+      },
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllGlobals()));
+
+    const lost = yield* makeComposer(() => true);
+    yield* Effect.flip(lost.composer.forkSideChat(sourceThreadId, null));
+    // A reload builds the composer again; only session storage remembers the lost fork.
+    const reloaded = yield* makeComposer(() => false);
+    const sideChatId = yield* reloaded.composer.forkSideChat(sourceThreadId, null);
+
+    expect(reloaded.forks).toHaveLength(1);
+    assert.deepStrictEqual(reloaded.forks[0], lost.forks[0]);
+    expect(sideChatId).toBe(lost.forks[0]!.targetThreadId);
+    expect(stored.size).toBe(0);
   }),
 );
 
