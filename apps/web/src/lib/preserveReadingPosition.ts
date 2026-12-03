@@ -1,5 +1,7 @@
 import { observeResize } from "./observeResize";
 
+const CAPTURE_SETTLE_MS = 150;
+
 /** Native anchoring keeps a paragraph's start fixed, losing the visible line in a long paragraph. */
 export function preserveReadingPosition(
   scroller: HTMLElement,
@@ -9,13 +11,25 @@ export function preserveReadingPosition(
   // a layout mid-commit. A resize before either is not corrected.
   let width: number | null = null;
   let anchor: { range: Range; top: number } | null = null;
+  let capturedScrollTop: number | null = null;
   let frame: number | null = null;
+  let settleTimer: number | null = null;
+  let pendingCapture = false;
+  let gestureActive = false;
 
+  const clearSettle = () => {
+    if (settleTimer !== null) {
+      window.clearTimeout(settleTimer);
+      settleTimer = null;
+    }
+  };
   const capture = () => {
     width ??= scroller.clientWidth;
     if (frame !== null || scroller.clientWidth !== width) return;
     anchor = null;
-    if (!enabled() || scroller.scrollTop === 0) return;
+    capturedScrollTop = null;
+    const scrollTop = scroller.scrollTop;
+    if (!enabled() || scrollTop === 0) return;
     const box = scroller.getBoundingClientRect();
     const selection =
       scroller.isContentEditable && document.activeElement === scroller
@@ -30,6 +44,7 @@ export function preserveReadingPosition(
         rect.bottom <= box.bottom
       ) {
         anchor = { range, top: rect.top - box.top };
+        capturedScrollTop = scrollTop;
         return;
       }
     }
@@ -49,9 +64,24 @@ export function preserveReadingPosition(
       const top = range.getBoundingClientRect().top - box.top;
       if (top >= 0 && top < scroller.clientHeight) {
         anchor = { range, top };
+        capturedScrollTop = scrollTop;
         break;
       }
     }
+  };
+  const finishSettle = () => {
+    settleTimer = null;
+    gestureActive = false;
+    if (!pendingCapture) return;
+    pendingCapture = false;
+    capture();
+  };
+  // Continuous wheel, scroll and typing bursts never need caret probes per frame;
+  // capture once motion or edits settle so a subsequent resize still has a fresh anchor.
+  const deferCapture = (needsCapture: boolean) => {
+    if (needsCapture) pendingCapture = true;
+    clearSettle();
+    settleTimer = window.setTimeout(finishSettle, CAPTURE_SETTLE_MS);
   };
   const restore = () => {
     if (
@@ -69,9 +99,12 @@ export function preserveReadingPosition(
     const nextWidth = scroller.clientWidth;
     if (width === null) width = nextWidth;
     if (nextWidth === width) {
-      capture();
+      if (settleTimer === null) capture();
       return;
     }
+    clearSettle();
+    pendingCapture = false;
+    gestureActive = false;
     width = nextWidth;
     restore();
     if (frame !== null) cancelAnimationFrame(frame);
@@ -82,29 +115,46 @@ export function preserveReadingPosition(
       capture();
     });
   });
-  scroller.addEventListener("scroll", capture, { passive: true });
-  scroller.addEventListener("input", capture);
-  const captureSelection = () => {
-    if (document.activeElement === scroller) capture();
-  };
-  if (scroller.isContentEditable) document.addEventListener("selectionchange", captureSelection);
-  const interrupt = () => {
-    if (frame !== null) cancelAnimationFrame(frame);
-    anchor = null;
-    // Scrolling wins over a pending resize correction; the next frame captures the reader's new place.
-    frame = requestAnimationFrame(() => {
-      frame = null;
-      width = scroller.clientWidth;
+  const onScroll = (event: Event) => {
+    if (settleTimer === null || (!event.isTrusted && !gestureActive)) {
       capture();
-    });
+      deferCapture(false);
+      return;
+    }
+    // Programmatic scrollTop writes queue a native scroll at the same offset; keep the anchor just captured.
+    if (anchor !== null && scroller.scrollTop === capturedScrollTop) return;
+    anchor = null;
+    capturedScrollTop = null;
+    deferCapture(true);
   };
+  const onEdit = () => {
+    deferCapture(true);
+  };
+  const captureSelection = () => {
+    if (document.activeElement === scroller) deferCapture(true);
+  };
+  const interrupt = () => {
+    if (frame !== null) {
+      cancelAnimationFrame(frame);
+      frame = null;
+      width = null;
+    }
+    gestureActive = true;
+    anchor = null;
+    capturedScrollTop = null;
+    deferCapture(true);
+  };
+  scroller.addEventListener("scroll", onScroll, { passive: true });
+  scroller.addEventListener("input", onEdit);
+  if (scroller.isContentEditable) document.addEventListener("selectionchange", captureSelection);
   scroller.addEventListener("wheel", interrupt, { passive: true });
   scroller.addEventListener("touchmove", interrupt, { passive: true });
   return () => {
     stop();
+    clearSettle();
     if (frame !== null) cancelAnimationFrame(frame);
-    scroller.removeEventListener("scroll", capture);
-    scroller.removeEventListener("input", capture);
+    scroller.removeEventListener("scroll", onScroll);
+    scroller.removeEventListener("input", onEdit);
     document.removeEventListener("selectionchange", captureSelection);
     scroller.removeEventListener("wheel", interrupt);
     scroller.removeEventListener("touchmove", interrupt);
