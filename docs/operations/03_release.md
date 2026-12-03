@@ -46,7 +46,7 @@ Windows packages the bundled server and its unpacked native modules in `resource
 ### Apple signing and notarization (macOS)
 
 - **Secrets:** `CSC_LINK` (base64 `.p12`), `CSC_KEY_PASSWORD`, `APPLE_API_KEY` (raw `.p8`), `APPLE_API_KEY_ID`, `APPLE_API_ISSUER`, `MACOS_PROVISIONING_PROFILE` (base64 profile for `net.nokiy.cove` with Associated Domains).
-- **Variables:** `APPLE_TEAM_ID`, plus the passkey RP-domain list the workflow passes to the packager as `T3CODE_PASSKEY_RP_DOMAINS`. Upstream derives that list from Clerk; Cove has no Clerk, so a signed build must set it.
+- **Variables:** `APPLE_TEAM_ID` and, for passkeys in the desktop app's built-in browser, an optional comma-separated list of RP domains in `T3CODE_PASSKEY_RP_DOMAINS`.
 - The packager only enables passkey entitlements (`keychain-access-groups`, `com.apple.developer.web-browser.public-key-credential`) present in the provisioning profile; regenerate and re-upload `MACOS_PROVISIONING_PROFILE` after Apple approves managed capabilities. RP domains belong to the OIDC provider; see [Connect setup](./02_connect-setup.md#desktop-passkeys).
 
 ### Azure Trusted Signing (Windows)

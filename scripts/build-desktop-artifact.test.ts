@@ -32,7 +32,6 @@ import {
   createBuildConfig,
   DESKTOP_FILE_EXCLUSIONS,
   InvalidMacPasskeyRpDomainError,
-  MissingMacPasskeyRpDomainsError,
   UnsupportedDesktopBuildArchitectureError,
   MacPasskeySigningConfigurationResolutionError,
   MissingMacPasskeyProvisioningProfileError,
@@ -1673,6 +1672,23 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     assert.notInclude(entitlements, "com.apple.developer.web-browser.public-key-credential");
   });
 
+  it("preserves macOS signing entitlements without in-app passkey domains", () => {
+    const configuration = resolveMacPasskeySigningConfiguration({
+      T3CODE_APPLE_TEAM_ID: "ABC1234567",
+      T3CODE_MACOS_PROVISIONING_PROFILE: "/tmp/t3code.provisionprofile",
+      T3CODE_PASSKEY_RP_DOMAINS: "",
+    });
+    const entitlements = renderMacPasskeyEntitlements(configuration, undefined);
+
+    assert.deepStrictEqual(configuration.rpDomains, []);
+    assert.include(entitlements, "<string>ABC1234567.net.nokiy.cove</string>");
+    assert.include(entitlements, "<key>com.apple.security.cs.allow-jit</key>");
+    assert.include(entitlements, "<key>com.apple.security.device.camera</key>");
+    assert.notInclude(entitlements, "com.apple.developer.associated-domains");
+    assert.notInclude(entitlements, "keychain-access-groups");
+    assert.notInclude(entitlements, "com.apple.developer.web-browser.public-key-credential");
+  });
+
   it("grants in-app browser passkey entitlements only when the provisioning profile does", () => {
     const configuration = { appId: "net.nokiy.cove", teamId: "ABC1234567" };
     const profile = (entitlements: string, outside = "") =>
@@ -1787,11 +1803,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         }),
       /Invalid passkey RP domain/u,
     );
-    const missingDomainsError = captureError({
-      T3CODE_APPLE_TEAM_ID: "ABC1234567",
-      T3CODE_MACOS_PROVISIONING_PROFILE: "/tmp/t3code.provisionprofile",
-    });
-    assert.instanceOf(missingDomainsError, MissingMacPasskeyRpDomainsError);
   });
 
   it("wraps unknown passkey signing configuration defects without copying cause text", () => {
