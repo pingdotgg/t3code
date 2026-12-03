@@ -1802,7 +1802,7 @@ effectIt.layer(NodeServices.layer)("resolveWindowsEnvironment", (it) => {
         const pathEntries = Object.entries(probedEnvironments[0] ?? {}).filter(
           ([key]) => key.toUpperCase() === "PATH",
         );
-        expect(pathEntries).toEqual([["PATH", "C:\\Shell\\Bin;C:\\Windows\\System32"]]);
+        expect(pathEntries).toEqual([["Path", "C:\\Shell\\Bin;C:\\Windows\\System32"]]);
       }),
   );
 
@@ -1919,8 +1919,9 @@ describe("desktop shell environment updates", () => {
       };
       applyShellEnvironment(env, message.environment, platform);
       expect(env).toEqual({
-        PATH: "C:\\fresh",
-        ...(platform === "win32" ? {} : { Path: "C:\\stale" }),
+        ...(platform === "win32"
+          ? { Path: "C:\\fresh" }
+          : { PATH: "C:\\fresh", Path: "C:\\stale" }),
         SSH_AUTH_SOCK: "/current.sock",
         UNRELATED: "keep",
       });

@@ -303,7 +303,7 @@ effectIt.effect("re-reading an fnm login shell does not pile up its multishell f
   }),
 );
 
-effectIt.effect("replaces a Path-spelled Windows PATH instead of adding a second key", () =>
+effectIt.effect("keeps the inherited Path spelling when hydrating the Windows PATH", () =>
   Effect.gen(function* () {
     const env: NodeJS.ProcessEnv = { Path: "C:\\Windows" };
 
@@ -315,7 +315,24 @@ effectIt.effect("replaces a Path-spelled Windows PATH instead of adding a second
       Effect.provide(NodeServices.layer),
     );
 
-    assert.deepEqual(env, { PATH: "C:\\Tools;C:\\Windows" });
+    // MSBuild's ToolTask breaks on a child env whose PATH key is not spelled `Path`.
+    assert.deepEqual(env, { Path: "C:\\Tools;C:\\Windows" });
+  }),
+);
+
+effectIt.effect("keeps the inherited Path spelling when refreshing the Windows PATH", () =>
+  Effect.gen(function* () {
+    const env: NodeJS.ProcessEnv = { Path: "C:\\Windows" };
+
+    yield* refreshWindowsPath().pipe(
+      Effect.provideService(HostProcess.Platform, "win32"),
+      Effect.provideService(HostProcess.Environment, env),
+      Effect.provideService(WindowsShellEnvironment, () =>
+        Effect.succeed({ PATH: "C:\\Windows;C:\\Tools" }),
+      ),
+    );
+
+    assert.deepEqual(env, { Path: "C:\\Windows;C:\\Tools" });
   }),
 );
 
@@ -332,6 +349,6 @@ effectIt.effect("adds a directory an installer wrote to the registry after launc
       ),
     );
 
-    assert.deepEqual(env, { PATH: `C:\\Tools;C:\\Windows;${installed}` });
+    assert.deepEqual(env, { Path: `C:\\Tools;C:\\Windows;${installed}` });
   }),
 );
