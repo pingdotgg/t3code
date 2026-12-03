@@ -1,12 +1,14 @@
+import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { CheckIcon, MessageSquareIcon } from "lucide-react";
-import { T, useGT } from "gt-react";
+import { T, useGT, Var } from "gt-react";
 import { useState } from "react";
 
 import { useProjects, useVisibleThreadShells } from "~/state/entities";
+import { useConnectedEnvironmentIds, useEnvironment } from "~/state/environments";
 import { useThreadSearch } from "~/state/queries";
 
-import { threadLinkMatcher } from "./ThreadLinkPicker.logic";
+import { threadLinkCandidates, threadLinkMatcher } from "./ThreadLinkPicker.logic";
 import { Command, CommandInput, CommandItem, CommandList } from "./ui/command";
 import { PickerRowContent } from "./ui/picker-row-content";
 
@@ -27,35 +29,56 @@ export function ThreadLinkPicker({
   const gt = useGT();
   const threads = useVisibleThreadShells();
   const projects = useProjects();
+  const otherEnvironmentIds = useConnectedEnvironmentIds().filter((id) => id !== environmentId);
+  const environmentLabel = useEnvironment(environmentId)?.label ?? gt`this environment`;
   const [query, setQuery] = useState("");
   // Mounts older settled threads matching the query, which shells may leave out.
-  useThreadSearch([environmentId], query, { titlesOnly: true });
+  const localSearch = useThreadSearch([environmentId], query, { titlesOnly: true });
+  useThreadSearch(otherEnvironmentIds, query, { titlesOnly: true });
   const projectNames = new Map(
-    projects
-      .filter((project) => project.environmentId === environmentId)
-      .map((project) => [project.id, project.title]),
+    projects.map((project) => [
+      scopedProjectKey(scopeProjectRef(project.environmentId, project.id)),
+      project.title,
+    ]),
   );
+  const projectNameFor = (thread: ThreadShell) =>
+    projectNames.get(scopedProjectKey(scopeProjectRef(thread.environmentId, thread.projectId)));
   const matches = threadLinkMatcher(query);
-  const candidates = threads
-    .filter(
-      (thread) =>
-        thread.environmentId === environmentId &&
-        thread.archivedAt === null &&
-        matches(`${thread.title} ${projectNames.get(thread.projectId) ?? ""}`),
-    )
-    .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const { candidates, matchesElsewhere } = threadLinkCandidates(threads, environmentId, (thread) =>
+    matches(`${thread.title} ${projectNameFor(thread) ?? ""}`),
+  );
+  const searchStatus = localSearch.isPending
+    ? gt`Searching…`
+    : localSearch.failed
+      ? gt`Search failed`
+      : null;
   return (
     <Command mode="none" value={query} onValueChange={setQuery} aria-label={gt`Choose a thread`}>
       <CommandInput placeholder={gt`Search threads or projects...`} disabled={pending} />
       <CommandList className="max-h-80 overflow-y-auto">
         {candidates.length === 0 ? (
-          <div className="px-3 py-6 text-center text-sm text-muted-foreground">
-            <T>No active threads found.</T>
+          <div role="status" className="px-3 py-6 text-center text-sm text-muted-foreground">
+            {searchStatus ??
+              (matchesElsewhere ? (
+                query.trim() === "" ? (
+                  <T>
+                    No active threads on <Var>{environmentLabel}</Var>. Threads on other
+                    environments can't be linked here.
+                  </T>
+                ) : (
+                  <T>
+                    No matching active threads on <Var>{environmentLabel}</Var>. Threads on other
+                    environments can't be linked here.
+                  </T>
+                )
+              ) : (
+                <T>No active threads found.</T>
+              ))}
           </div>
         ) : (
           candidates.map((thread) => {
             const linked = isLinked(thread);
-            const projectName = projectNames.get(thread.projectId);
+            const projectName = projectNameFor(thread);
             return (
               <CommandItem
                 key={thread.id}
