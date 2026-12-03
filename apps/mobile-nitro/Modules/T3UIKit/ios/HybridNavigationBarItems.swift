@@ -450,16 +450,27 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
     let posture = ComposeTab.currentPosture()
     let duoSidebarBottomSearch =
       posture == "duo-unfolded-landscape" && columnInfo?.column == .primary && !inInspector
+    // Matches apps/mobile's AppBar (`duoBottomSearch`): on iPhone Duo, searchable inspector panes
+    // (e.g. Thread Files in unfolded portrait, unfolded landscape, and compact sheet poses) host
+    // search in the inspector's bottom Liquid Glass toolbar, whereas iPad keeps inspector search
+    // in the top bar (`.automatic`).
+    let duoInspectorBottomSearch = inInspector && ComposeTab.isDuoDevice
     // Matches apps/mobile's AppBar + useNativeMailSearchToolbar + V5StackHeader:
     // on standard iPhone (no vertical rail), pushed & modal screens hide the tab bar and host
     // search (plus their filter menu) in the native iOS 26 bottom Liquid Glass toolbar, while
     // workspace tab roots keep search as a top-right button because the tab bar occupies the bottom.
     // On folded iPhone Duo, UIKit keeps the vertical rail's workspace tabs visible on pushed
-    // screens and draws them over toolbarItems, so Duo folded keeps search & filter in the bar.
-    let compactBottomSearch = !inInspector && !isWorkspaceTabRoot && posture == "phone"
+    // screens and draws them over toolbarItems, so Duo folded keeps pushed search in the bar while
+    // modal sheets (no vertical rail) still get the bottom toolbar.
+    let compactBottomSearch =
+      !inInspector && !isWorkspaceTabRoot
+      && (posture == "phone" || (isPresentedModal && ComposeTab.isDuoDevice))
     let usesBottomSearchToolbar =
-      searchPlaceholder != nil && (duoSidebarBottomSearch || compactBottomSearch)
-    let filterInBottomToolbar = compactBottomSearch && searchPlaceholder != nil && !filters.isEmpty
+      searchPlaceholder != nil
+      && (duoSidebarBottomSearch || duoInspectorBottomSearch || compactBottomSearch)
+    let filterInBottomToolbar =
+      (compactBottomSearch || duoInspectorBottomSearch) && searchPlaceholder != nil
+      && !filters.isEmpty
 
     if !filters.isEmpty, filterButton == nil {
       let button = UIBarButtonItem(
@@ -488,14 +499,14 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
           || posture == "duo-folded"
           || ((posture == "duo-unfolded-landscape" || posture == "duo-unfolded-portrait")
             && columnInfo?.column == .secondary)
-        if inInspector {
-          item.searchBarPlacementAllowsToolbarIntegration = true
-          // Matches apps/mobile's FilesBrowserHeader: inspector search uses automatic placement
-          // so the top-right inspector-close button stays cleanly separated at the trailing edge.
-          item.preferredSearchBarPlacement = .automatic
-        } else if usesBottomSearchToolbar {
+        if usesBottomSearchToolbar {
           item.searchBarPlacementAllowsToolbarIntegration = true
           item.preferredSearchBarPlacement = .integrated
+        } else if inInspector {
+          item.searchBarPlacementAllowsToolbarIntegration = true
+          // Matches apps/mobile's ThreadFileNavigatorPane on iPad: inspector search uses automatic
+          // placement below the header so the top-right inspector-close button stays separated.
+          item.preferredSearchBarPlacement = .automatic
         } else if duoTopSearchButton || (posture == "phone" && isWorkspaceTabRoot) {
           // Matches apps/mobile's WorkspaceToolbar on iPhone, Duo unfolded portrait & Duo folded:
           // disable toolbar integration so the magnifying glass stays in the top bar.
@@ -525,7 +536,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
         if filterInBottomToolbar, let filterButton {
           // Vertical rails keep fixed spaces at full length; only add 8 pt spacing on horizontal bars.
           desiredItems =
-            ComposeTab.hasVerticalRail()
+            !inInspector && ComposeTab.hasVerticalRail()
             ? [filterButton, searchSlot]
             : [filterButton, UIBarButtonItem.fixedSpace(8), searchSlot]
         } else {
