@@ -9,6 +9,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 
+import { resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -466,6 +467,48 @@ describe("ViewedImageSnapshot", () => {
         ).pipe(Effect.provideContext(readerCtx));
         expect(result).not.toBeNull();
       }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect(
+    "keeps prefetched bytes available for retry when snapshot persistence fails transiently",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const config = yield* ServerConfig.ServerConfig;
+        const snapshotter = yield* ViewedImageSnapshot.ViewedImageSnapshot;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-viewed-snapshot-retry-" });
+        const imagePath = path.join(root, "scratch.png");
+        const bytes = makePngBytes(144, 96);
+        yield* fs.writeFile(imagePath, bytes);
+
+        const threadId = ThreadId.make("thread-retry");
+        const itemId = TurnItemId.make("turn-item:retry");
+        yield* snapshotter.prefetch({ threadId, itemId, viewedImagePath: imagePath });
+        yield* fs.remove(imagePath);
+
+        // Block attachmentsDir creation with a regular file so the first persist fails cleanly.
+        yield* fs.remove(config.attachmentsDir, { recursive: true, force: true });
+        yield* fs.writeFileString(config.attachmentsDir, "blocked");
+        expect(
+          yield* snapshotter.snapshot({ threadId, itemId, viewedImagePath: imagePath }),
+        ).toBeNull();
+
+        // Once storage recovers, a duplicate completion still persists the retained prefetch bytes.
+        yield* fs.remove(config.attachmentsDir, { force: true });
+        const attachmentId = yield* snapshotter.snapshot({
+          threadId,
+          itemId,
+          viewedImagePath: imagePath,
+        });
+        expect(attachmentId).not.toBeNull();
+        const storedPath = resolveAttachmentPathById({
+          attachmentsDir: config.attachmentsDir,
+          attachmentId: attachmentId!,
+        });
+        expect(storedPath).not.toBeNull();
+        expect(Buffer.from(yield* fs.readFile(storedPath!))).toEqual(Buffer.from(bytes));
+      }).pipe(Effect.provide(makeSnapshotLayer(process.cwd())), Effect.scoped),
   );
 
   it.effect("enforces the disk snapshot byte limit", () =>

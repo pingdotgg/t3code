@@ -395,11 +395,14 @@ export const layer = Layer.effect(
               return existing.viewedImageAttachmentId;
             }
           }
-          const prefetchedEntry = key === undefined ? null : yield* removePrefetch(key);
+          const prefetchedEntry = key === undefined ? null : (prefetched.get(key) ?? null);
           const prefetchedPayload =
             prefetchedEntry !== null && prefetchedEntry.viewedImagePath === normalizedPath
               ? prefetchedEntry
               : null;
+          if (key !== undefined && prefetchedEntry !== null && prefetchedPayload === null) {
+            yield* removePrefetch(key);
+          }
           // Prefer inline output (skipping rasterized output for .svg paths so mobile's SVG renderer
           // receives actual SVG bytes), then bytes prefetched while the tool was running (preserving
           // the viewed screenshot if the scratch path was overwritten or deleted), then live disk.
@@ -413,6 +416,9 @@ export const layer = Layer.effect(
           if (payload === null) return null;
           const attachmentId = yield* persistSnapshotBounded(input.threadId, payload);
           if (key !== undefined && attachmentId !== null) {
+            if (prefetched.get(key)?.viewedImagePath === normalizedPath) {
+              yield* removePrefetch(key);
+            }
             recordCaptured(key, attachmentId, normalizedPath);
           }
           return attachmentId;

@@ -6861,8 +6861,32 @@ it.effect(
       const layerProjects = Layer.mock(ProjectStore.ProjectStoreV2)({
         get: () => Effect.succeedSome({ workspaceRoot: workspace } as never),
       });
-      const layerViewedSnapshot = ViewedImageSnapshot.layer.pipe(
-        Layer.provide(Layer.mergeAll(layerBase, layerConfig, layerProjects)),
+      const detachedItemId = TurnItemId.make("turn-item:psm-viewed-snapshot-detached");
+      const detachedDropProcessed = yield* Deferred.make<void>();
+      const layerViewedSnapshot = Layer.effect(
+        ViewedImageSnapshot.ViewedImageSnapshot,
+        Effect.gen(function* () {
+          const base = yield* ViewedImageSnapshot.ViewedImageSnapshot;
+          return {
+            ...base,
+            dropPrefetch: (input) =>
+              base
+                .dropPrefetch(input)
+                .pipe(
+                  Effect.tap(() =>
+                    input.itemId === detachedItemId
+                      ? Deferred.succeed(detachedDropProcessed, undefined).pipe(Effect.asVoid)
+                      : Effect.void,
+                  ),
+                ),
+          };
+        }),
+      ).pipe(
+        Layer.provide(
+          ViewedImageSnapshot.layer.pipe(
+            Layer.provide(Layer.mergeAll(layerBase, layerConfig, layerProjects)),
+          ),
+        ),
       );
 
       const effect = Effect.gen(function* () {
@@ -7001,7 +7025,6 @@ it.effect(
         yield* siblingSub.close;
         const detachedImage = path.join(workspace, "detached.png");
         yield* fs.writeFile(detachedImage, pngBytes);
-        const detachedItemId = TurnItemId.make("turn-item:psm-viewed-snapshot-detached");
         const detachedBase = {
           ...baseItem,
           id: detachedItemId,
@@ -7031,13 +7054,14 @@ it.effect(
         yield* Fiber.join(dropSubFiber);
         yield* dropSub.close;
         yield* fs.remove(detachedImage);
-        // Emit failed with 0 subscribers, then a completed event on a fresh subscriber to verify
-        // the pump processed the failure and dropped the prefetched bytes.
+        // Emit failed with 0 subscribers and wait until the pump finishes dropPrefetch before
+        // adding a verification subscriber.
         yield* Queue.offer(adapterQueue, {
           type: "turn_item.updated",
           driver: CODEX_DRIVER,
           turnItem: { ...detachedBase, status: "failed", completedAt: now },
         });
+        yield* Deferred.await(detachedDropProcessed);
         const verifySub = yield* runtime.subscribeEvents!;
         const verifyFiber = yield* verifySub.events.pipe(
           Stream.filter(
