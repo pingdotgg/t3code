@@ -235,19 +235,34 @@ for (const [why, env] of [
 // GitHub Actions job sets it. A build checked by fork/check-dist.mjs clears it first, or a CI build carries a feed that a
 // hand build doesn't, and the check fails it (Ultra's first gate on main, 3 Dec).
 NodeTest.test("every build that runs check-dist clears the update feed first", () => {
-  const scripts = NodeChildProcess.execFileSync("git", ["ls-files", "*.sh"], { cwd: FORK, encoding: "utf8" })
+  const scripts = NodeChildProcess.execFileSync("git", ["ls-files", "*.sh"], {
+    cwd: FORK,
+    encoding: "utf8",
+  })
     .split("\n")
     .filter(Boolean);
   const builds = scripts.filter((file) =>
-    /^\s*node fork\/check-dist\.mjs\b/m.test(NodeFS.readFileSync(NodePath.join(FORK, file), "utf8")),
+    /^\s*node fork\/check-dist\.mjs\b/m.test(
+      NodeFS.readFileSync(NodePath.join(FORK, file), "utf8"),
+    ),
   );
-  NodeAssert.ok(builds.length >= 3, `expected the Ultra and Mac builds, found ${builds.join(", ")}`);
+  NodeAssert.ok(
+    builds.length >= 3,
+    `expected the Ultra and Mac builds, found ${builds.join(", ")}`,
+  );
   for (const file of builds) {
     const lines = NodeFS.readFileSync(NodePath.join(FORK, file), "utf8").split("\n");
     const check = lines.findIndex((line) => /^\s*node fork\/check-dist\.mjs\b/.test(line));
     const unset = lines.findIndex((line) => /^\s*unset\b/.test(line));
-    NodeAssert.ok(unset !== -1 && unset < check, `${file} must unset the update feed before it builds`);
-    for (const name of ["GITHUB_REPOSITORY", "INVAPP_DESKTOP_UPDATE_REPOSITORY", "T3CODE_DESKTOP_UPDATE_REPOSITORY"])
+    NodeAssert.ok(
+      unset !== -1 && unset < check,
+      `${file} must unset the update feed before it builds`,
+    );
+    for (const name of [
+      "GITHUB_REPOSITORY",
+      "INVAPP_DESKTOP_UPDATE_REPOSITORY",
+      "T3CODE_DESKTOP_UPDATE_REPOSITORY",
+    ])
       NodeAssert.match(lines[unset], new RegExp(`\\b${name}\\b`), `${file} must unset ${name}`);
   }
 });
