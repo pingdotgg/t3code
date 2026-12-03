@@ -891,9 +891,10 @@ const TEX_CHARACTERS: Record<string, string> = {
   pm: "±",
   exp: "exp",
 };
-// What the learner reads in rendered TeX: $V_{IH}$ as V_IH, \approx as ≈.
+// What the learner reads in rendered TeX: $V_{IH}$ as V_IH, \approx as ≈, $T<1$ as T < 1.
 const asRead = (text: string) =>
   text
+    .replace(MATH, (math) => math.replace(/\s*([<>])\s*/gu, " $1 "))
     .replace(/\^(?:\\circ(?![A-Za-z])|\{\\circ\})/gu, "°")
     .replace(
       /\\([A-Za-z]+)(?![A-Za-z])/gu,

@@ -1133,6 +1133,17 @@ The full recipe for a block sliding down a ramp:
   });
 
   // The old tag pattern took 212 s on 10,000 spaces; a linear one takes about 5 ms.
+  it("reads < and > inside TeX as comparisons without spaces", () => {
+    expect(
+      withTermMeanings({
+        reply: String.raw`At $T<1$ the leader gains.`,
+        terms: [],
+        around: "",
+        answers: [],
+      }),
+    ).toBe(String.raw`At $T<1$ the leader gains.` + "\n\n<: less than.");
+  });
+
   it("explains distribution with its sense in the sentence before", () => {
     expect(
       withTermMeanings({
