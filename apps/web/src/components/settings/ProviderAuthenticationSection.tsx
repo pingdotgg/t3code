@@ -60,6 +60,7 @@ export function ProviderAuthenticationSection({
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
+  const pendingCommandRef = useRef<Promise<boolean> | null>(null);
   const terminalQueue = useRef<ProviderAuthRespondInput[]>([]);
   const terminalSending = useRef(false);
   const auth = query.data;
@@ -133,29 +134,47 @@ export function ProviderAuthenticationSection({
     };
   }, [callbackKey]);
 
-  async function run(command: () => Promise<AtomCommandResult<unknown, unknown>>) {
+  async function run(
+    command: () => Promise<AtomCommandResult<unknown, unknown>>,
+    options?: { clearsCallback?: boolean },
+  ) {
     if (pendingRef.current) return false;
     pendingRef.current = true;
     setPending(true);
     setError(null);
-    let succeeded = false;
-    try {
-      const result = await command();
-      if (result._tag === "Success") succeeded = true;
-      else if (!isAtomCommandInterrupted(result)) {
-        const failure = squashAtomCommandFailure(result);
-        setError(
-          failure instanceof Error
-            ? (thrownErrorMessage(failure, m) ?? failure.message)
-            : gt`Provider sign-in failed. Try again.`,
-        );
+    const execution = (async () => {
+      let succeeded = false;
+      try {
+        const result = await command();
+        if (result._tag === "Success") {
+          succeeded = true;
+          if (options?.clearsCallback) {
+            const receiving = receivingCallback.current;
+            if (receiving) {
+              receivingCallback.current = null;
+              void window.desktopBridge
+                ?.cancelProviderAuthCallback(receiving.url)
+                .catch(() => undefined);
+            }
+          }
+        } else if (!isAtomCommandInterrupted(result)) {
+          const failure = squashAtomCommandFailure(result);
+          setError(
+            failure instanceof Error
+              ? (thrownErrorMessage(failure, m) ?? failure.message)
+              : gt`Provider sign-in failed. Try again.`,
+          );
+        }
+      } catch {
+        setError(gt`Provider sign-in failed. Try again.`);
       }
-    } catch {
-      setError(gt`Provider sign-in failed. Try again.`);
-    }
-    pendingRef.current = false;
-    setPending(false);
-    return succeeded;
+      pendingRef.current = false;
+      pendingCommandRef.current = null;
+      setPending(false);
+      return succeeded;
+    })();
+    pendingCommandRef.current = execution;
+    return execution;
   }
 
   async function send(response: ProviderAuthResponse) {
@@ -207,6 +226,9 @@ export function ProviderAuthenticationSection({
             setError(gt`Could not finish sign-in on this computer. Try again.`);
           }
           return;
+        }
+        while (pendingCommandRef.current) {
+          await pendingCommandRef.current;
         }
         if (receivingCallback.current !== receiving) return;
         receivingCallback.current = null;
@@ -348,8 +370,9 @@ export function ProviderAuthenticationSection({
                 aria-label={gt`Cancel sign-in`}
                 disabled={disabled}
                 onClick={() =>
-                  void run(() =>
-                    cancel({ environmentId, input: { instanceId, flowId: auth.flowId! } }),
+                  void run(
+                    () => cancel({ environmentId, input: { instanceId, flowId: auth.flowId! } }),
+                    { clearsCallback: true },
                   )
                 }
               >
@@ -522,11 +545,13 @@ export function ProviderAuthenticationSection({
               onSubmit={(event) => {
                 event.preventDefault();
                 if (!auth?.flowId || !values.callback?.trim()) return;
-                void run(() =>
-                  complete({
-                    environmentId,
-                    input: { instanceId, flowId: auth.flowId!, callbackUrl: values.callback! },
-                  }),
+                void run(
+                  () =>
+                    complete({
+                      environmentId,
+                      input: { instanceId, flowId: auth.flowId!, callbackUrl: values.callback! },
+                    }),
+                  { clearsCallback: true },
                 ).then((sent) => {
                   if (sent) setDraft({ id: "", values: {} });
                 });

@@ -313,6 +313,56 @@ describe("Antigravity setup", () => {
     expect(screen.occurrences("Signed in.")).toBe(0);
   });
 
+  it("retains a desktop callback while an in-flight manual callback fails and skips it when manual succeeds", async () => {
+    resetSetup();
+    const desktopCallback = Promise.withResolvers<string>();
+    const manualAttempt = Promise.withResolvers<void>();
+    const manualUrl = "http://127.0.0.1:5555/?state=wrong&code=bad";
+    const validUrl = "http://127.0.0.1:5555/?state=test-only&code=good";
+    const receiveProviderAuthCallback = vi.fn(() => desktopCallback.promise);
+    const cancelProviderAuthCallback = vi.fn(async () => undefined);
+    setup.completeAuth.mockImplementationOnce(async () => {
+      await manualAttempt.promise;
+      throw new Error("invalid callback");
+    });
+    using _bridge = stubGlobal("desktopBridge", {
+      receiveProviderAuthCallback,
+      cancelProviderAuthCallback,
+      getLocalEnvironmentBootstraps: () => [],
+    });
+    await using screen = await renderSetup();
+
+    await screen.click("Open browser");
+    await userEvent.fill(screen.callbackInput(), manualUrl);
+    await screen.click("Continue");
+    await act(async () => desktopCallback.resolve(validUrl));
+    expect(setup.completeAuth).toHaveBeenCalledTimes(1);
+
+    await act(async () => manualAttempt.resolve());
+    await expect.poll(() => setup.completeAuth.mock.calls.length).toBe(2);
+    expect(setup.completeAuth).toHaveBeenNthCalledWith(2, {
+      environmentId,
+      input: { instanceId, flowId: "flow-1", callbackUrl: validUrl },
+    });
+
+    // When a manual submission succeeds while the desktop listener is waiting, do not resubmit.
+    const secondDesktopCallback = Promise.withResolvers<string>();
+    const secondManualAttempt = Promise.withResolvers<void>();
+    receiveProviderAuthCallback.mockReturnValueOnce(secondDesktopCallback.promise);
+    setup.completeAuth.mockImplementationOnce(async () => {
+      await secondManualAttempt.promise;
+      return { _tag: "Success", value: undefined };
+    });
+
+    await screen.click("Open browser");
+    await userEvent.fill(screen.callbackInput(), validUrl);
+    await screen.click("Continue");
+    await act(async () => secondDesktopCallback.resolve(validUrl));
+    await act(async () => secondManualAttempt.resolve());
+    expect(setup.completeAuth).toHaveBeenCalledTimes(3);
+    expect(cancelProviderAuthCallback).toHaveBeenCalledWith(setup.auth!.authorizationUrl);
+  });
+
   it("uses the desktop callback listener for SSH environments with a loopback tunnel URL", async () => {
     resetSetup();
     setup.connection = {
