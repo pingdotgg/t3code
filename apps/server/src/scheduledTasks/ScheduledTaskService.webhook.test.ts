@@ -9,6 +9,7 @@ import {
   ScheduledTaskWebhookDeliveryId,
   SecretRequestError,
 } from "@t3tools/contracts";
+import { RelayClientTracer, withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import * as DateTime from "effect/DateTime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -16,10 +17,12 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as EffectScheduler from "effect/Scheduler";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Statement from "effect/sql/Statement";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 
@@ -164,6 +167,7 @@ const withService = <A, E>(
   }) => Effect.Effect<A, E, never>,
   options: {
     readonly onFrame?: () => void;
+    readonly beforeLaunch?: Effect.Effect<void>;
     readonly frameGate?: {
       readonly started: Deferred.Deferred<void>;
       readonly release: Deferred.Deferred<void>;
@@ -220,7 +224,8 @@ const withService = <A, E>(
             if (options.completedLaunches?.has(input.commandId))
               return Effect.succeed({ threadId: "thread-1", resumed: false } as never);
             options.completedLaunches?.add(input.commandId);
-            return Queue.offer(launches, input).pipe(
+            return (options.beforeLaunch ?? Effect.void).pipe(
+              Effect.andThen(Queue.offer(launches, input)),
               Effect.andThen(
                 (options.gateForTask?.(input) ?? options.gate)
                   ? Deferred.await((options.gateForTask?.(input) ?? options.gate)!)
@@ -314,6 +319,104 @@ it.effect("dispatches exactly the rendered prompt and logs the delivery", () =>
     }),
   ),
 );
+
+it.effect("keeps relay webhook receipt spans on the relay tracer and job spans local", () => {
+  const repository = "/home/synthetic-user/private-repository";
+  const worktree = "/home/synthetic-user/worktrees/private-repository";
+  const gitSpan = "GitVcsDriver.repositoryRoot";
+  const worktreeSpan = "GitVcsDriver.createWorktree";
+  const jobSpan = "ScheduledTaskService.runWebhookDelivery";
+  const isRunDatabaseSpan = (span: Tracer.Span) =>
+    String(span.attributes.get("db.query.text")).includes("SET state = 'running'");
+  const record = (spans: Array<Tracer.Span>) =>
+    Tracer.make({
+      span(options) {
+        const span = new Tracer.NativeSpan(options);
+        spans.push(span);
+        return span;
+      },
+    });
+  return withService(
+    ({ service, launches }) =>
+      Effect.gen(function* () {
+        const secret = "synthetic-webhook-secret";
+        const { task } = yield* service.upsert(
+          yield* webhookTaskInput({
+            schedule: {
+              type: "webhook",
+              signature: {
+                header: "x-hub-signature-256",
+                encoding: "hex",
+                prefix: "sha256=",
+                secret,
+              },
+            },
+          }),
+        );
+        const signature = NodeCrypto.createHmac("sha256", secret)
+          .update(pullRequestBody)
+          .digest("hex");
+        const localSpans: Array<Tracer.Span> = [];
+        const relaySpans: Array<Tracer.Span> = [];
+        const parent = Tracer.externalSpan({
+          traceId: "0123456789abcdef0123456789abcdef",
+          spanId: "0123456789abcdef",
+          sampled: true,
+        });
+        const result = yield* service
+          .triggerWebhook(
+            requestFor(task, {
+              relayDeliveryId: "trace-delivery",
+              headers: {
+                "content-type": "application/json",
+                "x-hub-signature-256": `sha256=${signature}`,
+              },
+            }),
+          )
+          .pipe(
+            Effect.withParentSpan(parent),
+            withRelayClientTracing,
+            Effect.provideService(RelayClientTracer, Option.some(record(relaySpans))),
+            Effect.provideService(Statement.SpanPropagationEnabled, true),
+            Effect.withTracer(record(localSpans)),
+          );
+        assert.equal(result._tag === "accepted" && result.outcome, "accepted");
+        yield* Queue.take(launches);
+
+        const receipt = relaySpans.find(
+          (span) => span.name === "ScheduledTaskService.triggerWebhook",
+        );
+        assert.deepEqual(receipt?.parent, Option.some(parent));
+        assert.equal(receipt?.attributes.get("scheduled_task.webhook.outcome"), "accepted");
+        const relaySpanNames = relaySpans.map((span) => span.name);
+        assert.includeMembers(relaySpanNames, [
+          "webhookVerification.verifyWebhookSignature",
+          "ScheduledTaskService.acceptImmediateWebhookDedupe",
+        ]);
+        assert.notInclude(relaySpanNames, jobSpan);
+        assert.notInclude(relaySpanNames, gitSpan);
+        assert.notInclude(relaySpanNames, worktreeSpan);
+        assert.isFalse(relaySpans.some(isRunDatabaseSpan));
+
+        assert.isTrue(localSpans.some((span) => span.name === jobSpan));
+        assert.equal(
+          localSpans.find((span) => span.name === gitSpan)?.attributes.get("git.cwd"),
+          repository,
+        );
+        assert.equal(
+          localSpans.find((span) => span.name === worktreeSpan)?.attributes.get("git.cwd"),
+          worktree,
+        );
+        assert.isTrue(localSpans.some(isRunDatabaseSpan));
+      }),
+    {
+      beforeLaunch: Effect.void.pipe(
+        Effect.withSpan(gitSpan, { attributes: { "git.cwd": repository } }),
+        Effect.withSpan(worktreeSpan, { attributes: { "git.cwd": worktree } }),
+      ),
+    },
+  );
+});
 
 it("builds the relay hook URL from the managed tunnel's key, never the environment id", () => {
   const relayUrl = "https://relay.example.com/";
