@@ -91,6 +91,14 @@ describe("preview stream control", () => {
     client.stop();
   });
 
+  it("acks an empty message, which times the link, without painting it", () => {
+    const { client, socket, onFrame } = connect();
+    socket.message(new ArrayBuffer(0));
+    expect(onFrame).not.toHaveBeenCalled();
+    expect(socket.sent).toEqual(['{"type":"ack"}']);
+    client.stop();
+  });
+
   it("revokes input immediately on release and exposes pending dialog state", () => {
     const { client, socket, onControl } = connect();
     const owned = {
@@ -131,6 +139,38 @@ describe("preview stream control", () => {
     );
     restarted.stop();
     expect(onFileChooser).toHaveBeenLastCalledWith(null);
+  });
+
+  it("withdraws an offered select menu when the page closes it or the stream drops", () => {
+    const onSelectMenu = vi.fn();
+    const client = createPreviewStreamClient(target, {
+      onFrame: vi.fn(),
+      onSelectMenu,
+      onViewport: vi.fn(),
+      onConnectedChange: vi.fn(),
+      onUnauthorized: vi.fn(),
+    });
+    const socket = FakeSocket.current;
+    socket.dispatchEvent(new Event("open"));
+    const menu = {
+      id: "m1",
+      options: [{ label: "One", disabled: false }],
+      selectedIndex: 0,
+      x: 1,
+      y: 2,
+      width: 3,
+      height: 4,
+    };
+    socket.message(JSON.stringify({ type: "selectMenu", ...menu }));
+    expect(onSelectMenu).toHaveBeenLastCalledWith(menu);
+    socket.message(JSON.stringify({ type: "selectMenuClosed", id: "older" }));
+    expect(onSelectMenu).toHaveBeenLastCalledWith(menu);
+    socket.message(JSON.stringify({ type: "selectMenuClosed", id: "m1" }));
+    expect(onSelectMenu).toHaveBeenLastCalledWith(null);
+    socket.message(JSON.stringify({ type: "selectMenu", ...menu, id: "m2" }));
+    socket.dispatchEvent(Object.assign(new Event("close"), { code: 1012 }));
+    expect(onSelectMenu).toHaveBeenLastCalledWith(null);
+    client.stop();
   });
 });
 
@@ -189,5 +229,30 @@ describe("preview stream agent pointer", () => {
       y: 50,
       sequence: 2,
     });
+  });
+});
+
+describe("preview stream host setup", () => {
+  beforeEach(() => vi.stubGlobal("WebSocket", FakeSocket));
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("shows the full setup command sent ahead of the bounded close reason", () => {
+    const onHostSetup = vi.fn();
+    createPreviewStreamClient(target, {
+      onFrame: vi.fn(),
+      onHostSetup,
+      onViewport: vi.fn(),
+      onConnectedChange: vi.fn(),
+      onUnauthorized: vi.fn(),
+    });
+    const command = "sudo /opt/t3code/bin/t3 browser setup --base-dir /srv/a-long-server-home/.t3";
+    FakeSocket.current.message(JSON.stringify({ type: "hostSetup", need: "libraries", command }));
+    FakeSocket.current.dispatchEvent(
+      Object.assign(new Event("close"), {
+        code: 4503,
+        reason: JSON.stringify({ need: "libraries", command: "sudo npx t3 browser setup" }),
+      }),
+    );
+    expect(onHostSetup).toHaveBeenCalledExactlyOnceWith({ need: "libraries", command });
   });
 });

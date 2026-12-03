@@ -6,7 +6,9 @@ import {
 } from "@t3tools/contracts";
 import { UNKNOWN_SOURCE_CONTROL_CLIENT } from "@t3tools/client-runtime/source-control-clients";
 import * as Schema from "effect/Schema";
-import { decodeMsg } from "gt-react";
+import { mFallback, type Msg } from "gt-react";
+
+import ja from "../../i18n/translations/ja.json";
 
 import {
   filterAvailableSettingsSearchItems,
@@ -16,6 +18,8 @@ import {
   movedSettingsPath,
   searchSettings,
   settingsNavGroups,
+  SETTINGS_NAV_LABELS,
+  SETTINGS_SECTION_LABELS,
   SETTINGS_SEARCH_ITEMS,
   sourceControlHostSearchItems,
   sourceControlHostSettingsSearchId,
@@ -60,8 +64,29 @@ describe("searchSettings", () => {
     expect(searchSettings("sharing", ITEMS).map((item) => item.id)).toEqual(["network-access"]);
     expect(searchSettings("claude", ITEMS).map((item) => item.id)).toEqual(["providers"]);
     expect(searchSettings("long lines", ITEMS).map((item) => item.id)).toEqual(["word-wrap"]);
-    const spanish = (message: string) => (message === "Word wrap" ? "Ajuste de línea" : message);
+    const spanish = (message: string | Msg) =>
+      message === "Word wrap" ? "Ajuste de línea" : mFallback(message);
     expect(searchSettings("ajuste", ITEMS, spanish).map((item) => item.id)).toEqual(["word-wrap"]);
+    const sourceControlItems: ReadonlyArray<SettingsSearchItem> = [
+      { id: "commit-style", title: "Commit style", to: "/settings/source-control" },
+    ];
+    for (const [section, nav] of [
+      ["Versionshantering och ärenden", "Versioner och ärenden"],
+      ["Page title", "Navigation: localized suffix"],
+    ] as const) {
+      const translate = (message: string | Msg) =>
+        message === SETTINGS_NAV_LABELS["/settings/source-control"]
+          ? nav
+          : message === SETTINGS_SECTION_LABELS["/settings/source-control"]
+            ? section
+            : mFallback(message);
+      for (const query of [section, nav]) {
+        expect(
+          searchSettings(query, sourceControlItems, translate).map((item) => item.id),
+          query,
+        ).toEqual(["commit-style"]);
+      }
+    }
     for (const query of ["fallback", "fallback agent", "fallback model"]) {
       expect(searchSettings(query)[0]).toMatchObject({
         id: "fallback-model",
@@ -69,6 +94,33 @@ describe("searchSettings", () => {
         scope: "environment-defaults",
       });
     }
+  });
+
+  it("ranks a setting by its displayed title in the active language", () => {
+    const items: ReadonlyArray<SettingsSearchItem> = [
+      { id: "dictation", title: "Dictation", to: "/settings/general", searchTerms: ["language"] },
+      {
+        id: "speech-language",
+        title: "Speech language",
+        to: "/settings/general",
+        searchTerms: ["dictation"],
+      },
+      { id: "language", title: "Language", to: "/settings/general" },
+    ];
+    const german: Record<string, string> = {
+      "Speech language": "Diktiersprache",
+      language: "Sprache",
+      Language: "Sprache",
+    };
+    const ids = (query: string) =>
+      searchSettings(
+        query,
+        items,
+        (message) => german[mFallback(message)] ?? mFallback(message),
+      ).map((item) => item.id);
+
+    expect(ids("Sprache")).toEqual(["language", "speech-language", "dictation"]);
+    expect(ids("Language")).toEqual(["language", "speech-language", "dictation"]);
   });
 
   it("shows the Secrets page in nav and search only when an environment enables secret providers", () => {
@@ -120,6 +172,13 @@ describe("searchSettings", () => {
       localeLowerCase.mockRestore();
     }
     expect(searchSettings("xyzzy")).toEqual([]);
+    const contextualItems: ReadonlyArray<SettingsSearchItem> = [
+      { id: "source", title: "Example", to: "/settings/source-control" },
+      { id: "access", title: "Example", to: "/settings/access" },
+    ];
+    for (const query of ["ci", "md", "min", "io", "eyik"]) {
+      expect(searchSettings(query, contextualItems), query).toEqual([]);
+    }
   });
 
   it("matches query words across fields and ranks the strongest result first", () => {
@@ -239,14 +298,48 @@ describe("searchSettings", () => {
     for (const [title, id] of [
       ["Automatic worktree cleanup", "storage-worktrees"],
       ["Delete settled worktrees", "storage-worktrees"],
+      ["Delete worktrees with deleted threads", "storage-worktrees"],
+      ["Delete merged worktrees", "storage-worktrees"],
       ["Delete old browser artifacts", "storage-artifacts"],
       ["Delete old rotated logs", "storage-artifacts"],
       ["Custom search URL", "browser-search-engine"],
       ["Native sessions", "providers"],
       ["CODEX_HOME path", "providers"],
       ["Shadow home path", "providers"],
+      ["ChatGPT account", "providers"],
+      ["Live Processes", "diagnostics"],
+      ["Most Common Failures", "diagnostics"],
+      ["Top Span Names", "diagnostics"],
+      ["Slowest Spans", "diagnostics"],
+      ["Third-party notices", "open-source-licenses"],
+      ["Your dictionary", "speech-dictionary"],
     ] as const) {
       expect(searchSettings(title)[0]?.id, title).toBe(id);
+    }
+  });
+
+  it("finds the shared dictionary by its displayed Japanese heading", () => {
+    const japanese: Record<string, string> = {
+      "Shared dictionary": ja["4cc78a4b83d91915"],
+      "speech voice transcription vocabulary shared dictionary team environment glossary":
+        ja["85ee6e84044167f7"],
+    };
+
+    expect(
+      searchSettings(
+        "共有辞書",
+        SETTINGS_SEARCH_ITEMS,
+        (message) => japanese[mFallback(message)] ?? mFallback(message),
+      ).map((item) => item.id),
+    ).toContain("speech-project-dictionary");
+  });
+
+  it("finds the project page for its Pin switch", () => {
+    for (const query of ["pin", "pin project", "pinned projects"]) {
+      expect(
+        searchSettings(query).map((item) => item.id),
+        query,
+      ).toContain("project-overview");
     }
   });
 
@@ -278,7 +371,7 @@ describe("settings search targets", () => {
     expect(isSettingsSearchScopeAvailable(fallback.scope, "environment")).toBe(true);
     expect(isSettingsSearchScopeAvailable(fallback.scope, "all")).toBe(true);
     expect(isSettingsSearchScopeAvailable(fallback.scope, "project")).toBe(false);
-    for (const id of ["response-streaming", "speech-project-dictionary"]) {
+    for (const id of ["response-streaming", "speech-project-dictionary", "project-actions"]) {
       expect(getSettingsSearchTargetScope(id)?.scope).toBe("project-defaults");
     }
     for (const scope of ["all", "environment", "project"] as const) {
@@ -357,7 +450,7 @@ describe("source control host search items", () => {
 
   it("lists a host by its label, its keywords, and its settings fields", () => {
     const items = sourceControlHostSearchItems([UNKNOWN_SOURCE_CONTROL_CLIENT, definition]);
-    expect(items.map((item) => decodeMsg(item.title))).toEqual(["Example credentials"]);
+    expect(items.map((item) => mFallback(item.title))).toEqual(["Example credentials"]);
     expect(searchSettings("sample apitoken", items).map((item) => item.id)).toEqual([
       sourceControlHostSettingsSearchId("example"),
     ]);
@@ -377,7 +470,7 @@ describe("source control host search items", () => {
         },
       },
     ]);
-    expect(items.map((item) => decodeMsg(item.title))).toEqual(["Example accounts and token"]);
+    expect(items.map((item) => mFallback(item.title))).toEqual(["Example accounts and token"]);
     expect(searchSettings("ex switch accounts", items)).toHaveLength(1);
   });
 
@@ -406,10 +499,14 @@ describe("movedSettingsPath", () => {
     expect(movedSettingsPath("/settings/storage", "")).toBe("/settings/maintenance");
     expect(movedSettingsPath("/settings/integrations", "devices")).toBe("/settings/devices");
     expect(movedSettingsPath("/settings/beta", "")).toBe("/settings/labs");
+    expect(movedSettingsPath("/settings/beta", "toString")).toBe("/settings/labs");
   });
 
   it("leaves current pages alone", () => {
     expect(movedSettingsPath("/settings/general", "time-format")).toBeNull();
+    expect(movedSettingsPath("/settings/general", "toString")).toBeNull();
+    expect(movedSettingsPath("/settings/general", "constructor")).toBeNull();
+    expect(movedSettingsPath("/settings/general", "__proto__")).toBeNull();
     expect(movedSettingsPath("/settings/projects", "project-defaults")).toBeNull();
     expect(movedSettingsPath("/settings/connections", "remote-environments")).toBeNull();
     expect(movedSettingsPath("/settings/appearance", "theme")).toBeNull();

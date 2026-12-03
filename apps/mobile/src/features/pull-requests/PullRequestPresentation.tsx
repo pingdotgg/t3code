@@ -3,7 +3,7 @@ import type { ChangeRequestTerminology } from "@t3tools/client-runtime/source-co
 import type { PullRequestActor } from "@t3tools/contracts";
 import IconAlertTriangle from "@tabler/icons-react-native/IconAlertTriangle";
 import { Image } from "expo-image";
-import { useGT } from "gt-react-native";
+import { useGT, select } from "gt-react-native";
 import { View } from "react-native";
 import { useResolveClassNames } from "uniwind";
 
@@ -22,12 +22,14 @@ export function PullRequestReadStatus(props: {
     <AppActivityIndicator className="my-12" colorClassName="accent-icon" />
   ) : props.error ? (
     <EmptyState
-      title={gt(
-        "Couldn't load this {term, select, mr {merge request} cr {change request} other {pull request}}",
+      title={gt`Couldn't load this ${select(
+        { term: changeRequestTermKind(props.terminology) },
         {
-          term: changeRequestTermKind(props.terminology),
+          mr: "merge request",
+          cr: "change request",
+          other: "pull request",
         },
-      )}
+      )}`}
       detail={props.error}
       variant="plain"
     />
@@ -66,7 +68,7 @@ export function PullRequestAvatar(props: {
       style={{ width: size, height: size }}
     >
       <Text className="font-t3-medium text-foreground-muted" style={{ fontSize: size * 0.45 }}>
-        {props.actor?.login.slice(0, 1).toUpperCase() ?? "?"}
+        {props.actor ? [...props.actor.login][0]?.toUpperCase() : "?"}
       </Text>
     </View>
   );
