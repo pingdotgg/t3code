@@ -1393,6 +1393,26 @@ function OpenCommandPaletteDialog(props: {
     setOpen(false);
     void navigate({ to: "/settings/connections" });
   };
+  const connectEnvironmentGroups: ReadonlyArray<CommandPaletteGroup> = [
+    {
+      value: ADD_PROJECT_ENTRY_GROUP,
+      label: "",
+      items: [
+        {
+          kind: "action",
+          value: "action:add-project:connect-environment",
+          searchTerms: ["connect", "environment", "connection", "settings"],
+          title: gt`Connect an environment`,
+          description: gt`No connected environment can add a project`,
+          icon: <SettingsIcon className={ITEM_ICON_CLASS} />,
+          keepOpen: true,
+          run: async () => {
+            openConnectionSettings();
+          },
+        },
+      ],
+    },
+  ];
   const addProjectEntry = resolveAddProjectEntry(
     addProjectEnvironmentOptions,
     defaultAddProjectEnvironmentId,
@@ -1420,26 +1440,7 @@ function OpenCommandPaletteDialog(props: {
   const addProjectEntryGroups = (): ReadonlyArray<CommandPaletteGroup> => {
     switch (addProjectEntry.kind) {
       case "connect-environment":
-        return [
-          {
-            value: ADD_PROJECT_ENTRY_GROUP,
-            label: "",
-            items: [
-              {
-                kind: "action",
-                value: "action:add-project:connect-environment",
-                searchTerms: ["connect", "environment", "connection", "settings"],
-                title: gt`Connect an environment`,
-                description: gt`No connected environment can add a project`,
-                icon: <SettingsIcon className={ITEM_ICON_CLASS} />,
-                keepOpen: true,
-                run: async () => {
-                  openConnectionSettings();
-                },
-              },
-            ],
-          },
-        ];
+        return connectEnvironmentGroups;
       case "choose-environment":
         return addProjectEnvironmentGroups;
       case "choose-source":
@@ -1998,7 +1999,9 @@ function OpenCommandPaletteDialog(props: {
       : currentView?.groups[0]?.value === ADD_PROJECT_ENTRY_GROUP
         ? addProjectEntryGroups()
         : currentView?.groups[0]?.value === ADD_PROJECT_ENVIRONMENTS_GROUP
-          ? addProjectEnvironmentGroups
+          ? addProjectEnvironmentItems.length > 0
+            ? addProjectEnvironmentGroups
+            : connectEnvironmentGroups
           : currentView?.groups[0]?.value === NEW_THREAD_IN_GROUP
             ? [
                 {
