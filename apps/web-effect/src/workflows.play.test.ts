@@ -134,6 +134,14 @@ it.effect("opens workflow definitions and edits a file", () =>
     yield* play.expect(Locator.text("Unsaved changes")).toExist();
     yield* play.click(HtmlLocator.role("button", { name: "Save" }));
     yield* play.expect(Locator.text("Saved and running")).toExist();
+    // apps/web saves on Cmd+S, Ctrl+S off a Mac; both are held, as the host OS picks one.
+    yield* play.type(HtmlLocator.label("Source of nightly-review.ts"), "// again\n");
+    yield* play.expect(Locator.text("Unsaved changes")).toExist();
+    yield* play.keydown(HtmlLocator.label("Source of nightly-review.ts"), "s", {
+      ctrl: true,
+      meta: true,
+    });
+    yield* play.expect(Locator.text("Saved and running")).toExist();
   }).pipe(Effect.provide(makeTestLayer("/workflows"))),
 );
 

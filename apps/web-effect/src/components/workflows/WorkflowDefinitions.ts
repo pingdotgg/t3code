@@ -1,20 +1,31 @@
-import { Command, Component, UiSchema } from "effect/ui";
+import { Command, Component, Mount, Query, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { Plus, X } from "lucide";
 
 import { Alert, Button, Input, LucideIcon, PlainButton } from "../../ui/index.ts";
-import { WorkflowDefinitionFiles, WorkflowDefinitionProblem } from "@t3tools/contracts";
+import {
+  clientRpcRequiredScopes,
+  EnvironmentId,
+  WorkflowDefinitionFiles,
+  WorkflowDefinitionProblem,
+  WS_METHODS,
+} from "@t3tools/contracts";
+import { isMacPlatform } from "@t3tools/shared/keybindingMatching";
+import { AsyncResult } from "effect/reactivity";
 import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
+import * as Environments from "../../services/Environments.ts";
 import * as WorkflowsApi from "../../services/WorkflowsApi.ts";
 import { Icons } from "../Icons.ts";
 import { interleave, part } from "./workflowUi.ts";
 
 const normalizeLineBreaks = (text: string) => text.replace(/\r\n?/g, "\n");
+const MAC = typeof navigator !== "undefined" && isMacPlatform(navigator.platform);
 
 const NEW_FILE = `const { workflow, step, agent, ask, stop } = T3;
 
@@ -35,7 +46,38 @@ const Refusal = Schema.Struct({
 export const WorkflowDefinitionsProps = Schema.Struct({
   /** The open file, or null for the list. */
   file: Schema.NullOr(Schema.String),
+  /** The environment whose files these are, to ask whether this session may save them. */
+  environmentId: Schema.optional(EnvironmentId),
 });
+
+/** apps/web's saveWorkflowDefinition permission: saving and deleting need terminal operate. */
+export class GetWorkflowWriteAccess extends Query.Service<GetWorkflowWriteAccess>()(
+  "workflows/GetWorkflowWriteAccess",
+  {
+    args: { environmentId: EnvironmentId },
+    success: Schema.Boolean,
+    error: Environments.SessionGrantsError,
+    staleTime: "1 minute",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const environments = yield* Environments.Environments;
+      return ({ environmentId }) =>
+        environments
+          .sessionGrants(environmentId)
+          .pipe(
+            Effect.map(
+              (grants) =>
+                grants.authenticated &&
+                clientRpcRequiredScopes(WS_METHODS.workflowsSaveDefinition, undefined).every(
+                  (scope) => grants.scopes.includes(scope),
+                ),
+            ),
+          );
+    }),
+  );
+}
 
 export const WorkflowDefinitionsModel = Schema.Struct({
   files: Schema.NullOr(WorkflowDefinitionFiles),
@@ -148,6 +190,24 @@ class DeleteDefinition extends Command.Service<DeleteDefinition>()("workflows/De
   );
 }
 
+/** Saving is allowed unless the session is known to lack the scope; a draft is never stranded. */
+const canSaveOf = (access: AsyncResult.AsyncResult<boolean, unknown> | undefined) =>
+  access === undefined || !AsyncResult.isSuccess(access) || access.value;
+
+/** apps/web asks before the tab closes with an unsaved draft; held while the draft is. */
+const HoldUnload = Mount.makeStream("HoldUnload", { args: {} }, () =>
+  Stream.callback<never>(() =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        const ask = (event: BeforeUnloadEvent) => event.preventDefault();
+        globalThis.addEventListener?.("beforeunload", ask);
+        return ask;
+      }),
+      (ask) => Effect.sync(() => globalThis.removeEventListener?.("beforeunload", ask)),
+    ),
+  ),
+);
+
 const withoutKey = (record: Readonly<Record<string, string>>, key: string) =>
   Object.fromEntries(Object.entries(record).filter(([name]) => name !== key));
 
@@ -158,6 +218,13 @@ export const WorkflowDefinitions = Html.component({
   message: WorkflowDefinitionsMessage,
   events: WorkflowDefinitionsEvents,
   reads: { i18n: I18n },
+  queries: {
+    access: {
+      query: GetWorkflowWriteAccess,
+      args: ({ props }) =>
+        props.environmentId === undefined ? undefined : { environmentId: props.environmentId },
+    },
+  },
 })
   .make({
     init: ($) =>
@@ -192,7 +259,7 @@ export const WorkflowDefinitions = Html.component({
         $.evolve({ drafts: (drafts) => ({ ...drafts, [name]: value }), saved: null }),
       PressedSave: ($) => {
         const name = $.props.file;
-        if (name === null) return $.model;
+        if (name === null || !canSaveOf($.queries.access)) return $.model;
         const onDisk = $.model.files?.files.find((file) => file.name === name)?.source;
         const source = $.model.drafts[name] ?? onDisk ?? NEW_FILE;
         return $.evolve({ refusal: null, saved: null }).run(SaveDefinition.make({ name, source }));
@@ -319,14 +386,17 @@ export const WorkflowDefinitions = Html.component({
           shown === null ||
           (draft !== undefined && normalizeLineBreaks(draft) !== normalizeLineBreaks(onDisk));
         const saving = h.isRunning(SaveDefinition);
+        const canSave = canSaveOf(h.queries.access);
         const status = m(
-          saving
-            ? msg("Checking…")
-            : dirty
-              ? msg("Unsaved changes")
-              : shown !== null && shown.problems.length > 0
-                ? msg("Does not load")
-                : msg("Saved and running"),
+          !canSave
+            ? msg("Read-only")
+            : saving
+              ? msg("Checking…")
+              : dirty
+                ? msg("Unsaved changes")
+                : shown !== null && shown.problems.length > 0
+                  ? msg("Does not load")
+                  : msg("Saved and running"),
         );
         return h.div.class("flex min-h-0 flex-1 flex-col").children(
           h.div
@@ -345,19 +415,21 @@ export const WorkflowDefinitions = Html.component({
                     m(msg({ context: "verb, drop unsaved changes to the workflow file" })`Discard`),
                   )
                 : null,
-              files.single || shown === null
+              files.single || shown === null || !canSave
                 ? null
                 : Button(h, {
                     variant: "destructive-outline",
                     size: "compact",
                     onPress: WorkflowDefinitionsMessage.PressedDelete(),
                   }).children(m(msg({ context: "verb, delete the workflow file" })`Delete`)),
-              Button(h, {
-                variant: "default",
-                size: "compact",
-                onPress: WorkflowDefinitionsMessage.PressedSave(),
-                disabled: saving || !dirty,
-              }).children(m(msg({ context: "verb, save the workflow file" })`Save`)),
+              canSave
+                ? Button(h, {
+                    variant: "default",
+                    size: "compact",
+                    onPress: WorkflowDefinitionsMessage.PressedSave(),
+                    disabled: saving || !dirty,
+                  }).children(m(msg({ context: "verb, save the workflow file" })`Save`))
+                : null,
             ),
           model.confirmingDelete
             ? Alert(h, { variant: "error", size: "sm", plainText: true })
@@ -391,14 +463,28 @@ export const WorkflowDefinitions = Html.component({
               )
             : null,
           between,
+          dirty
+            ? h.div.attr("hidden", "").onMount(HoldUnload({}).pipe(Mount.map(() => Component.noop)))
+            : null,
           h.textarea
             .attr("aria-label", m(msg`Source of ${{ file: name }}`))
             .attr("spellcheck", "false")
+            // A draft stays editable while saving isn't allowed, so it is not lost.
+            .attr("readonly", canSave || dirty ? undefined : "true")
             .class(
               "min-h-0 flex-1 resize-none bg-code p-4 font-mono text-[13px] leading-5 text-code-foreground outline-none",
             )
             .value(source)
-            .on("input", ({ value }) => WorkflowDefinitionsMessage.UpdatedSource({ name, value })),
+            .on("input", ({ value }) => WorkflowDefinitionsMessage.UpdatedSource({ name, value }))
+            // apps/web saves on Cmd+S (Ctrl+S off a Mac).
+            .on(
+              "keydown",
+              ({ key, meta, ctrl }) =>
+                key.toLowerCase() === "s" && (MAC ? meta : ctrl)
+                  ? WorkflowDefinitionsMessage.PressedSave()
+                  : undefined,
+              { preventDefault: true },
+            ),
         );
       }
 
@@ -504,6 +590,7 @@ export const WorkflowDefinitions = Html.component({
   })
   .pipe(
     Component.provide(LoadDefinitions.layer),
+    Component.provide(GetWorkflowWriteAccess.layer),
     Component.provide(SaveDefinition.layer),
     Component.provide(DeleteDefinition.layer),
   );
