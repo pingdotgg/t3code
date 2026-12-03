@@ -879,10 +879,10 @@ export const FileBrowserNoDeps = Html.component({
           )
           .ref(TreeRow.at(entry.path))
           .attr("role", "treeitem")
-          .attr("aria-label", entry.path)
           .attr("aria-selected", selected ? "true" : "false")
           .attr("aria-expanded", isDirectory ? (expanded ? "true" : "false") : undefined)
           .attr("aria-level", String(depth + 1))
+          .attr("aria-busy", loading ? "true" : undefined)
           .attr("tabindex", entry.path === tabStop ? "0" : "-1")
           .attr("data-tree-path", entry.path)
           .attr("title", entry.path)
@@ -903,8 +903,10 @@ export const FileBrowserNoDeps = Html.component({
           )
           .children(
             // Folders show only their chevron; files their type icon, in the same 16px slot.
+            // The row is named by its label alone, as Pierre's; the spinner shows through aria-busy.
             isDirectory
               ? h.span
+                  .attr("aria-hidden", "true")
                   .class(
                     "inline-flex size-4 shrink-0 items-center justify-center text-muted-foreground",
                   )

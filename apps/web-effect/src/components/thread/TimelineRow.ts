@@ -2666,6 +2666,9 @@ export const TimelineRow = Html.component({
             return $.emit(TimelineRowEvents.RequestedFileDrag(event));
           case "RequestedOpenChangeRequest":
             return $.emit(TimelineRowEvents.RequestedOpenChangeRequest(event));
+          // Chat markdown doesn't turn on editable task lists.
+          case "ToggledTask":
+            return $;
         }
       },
       PressedCopy: ($, { id, text, kind }) => $.run(CopyText.make({ id, text, kind })),

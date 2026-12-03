@@ -36,6 +36,7 @@ import type { M } from "gt-i18n";
 
 import { FileManagerRevealKind, ThreadId } from "@t3tools/contracts";
 import { parseAssistantCitationHref } from "@t3tools/shared/assistantCitations";
+import { taskListMarkerOffset } from "@t3tools/shared/markdownTaskEdits";
 import { parseThreadLinkHref, type ThreadLink } from "@t3tools/shared/threadLinks";
 
 import { LINK_HERE } from "../model.ts";
@@ -148,23 +149,25 @@ export function markdownMathRanges(text: string): Array<{ start: number; end: nu
 const renderedHtmlCache = new Map<string, string>();
 const MAX_RENDERED_CACHE = 300;
 
-export function renderWordsHtml(markdown: string): string {
-  const cached = renderedHtmlCache.get(markdown);
+/** `sourcePositions` adds Words' `data-sourcepos`, which editable task lists read. */
+export function renderWordsHtml(markdown: string, sourcePositions = false): string {
+  const key = sourcePositions ? `\u0000${markdown}` : markdown;
+  const cached = renderedHtmlCache.get(key);
   if (cached !== undefined) {
-    renderedHtmlCache.delete(markdown);
-    renderedHtmlCache.set(markdown, cached);
+    renderedHtmlCache.delete(key);
+    renderedHtmlCache.set(key, cached);
     return cached;
   }
-  const html = renderUncachedWordsHtml(markdown);
+  const html = renderUncachedWordsHtml(markdown, sourcePositions);
   if (renderedHtmlCache.size >= MAX_RENDERED_CACHE) {
     const oldest = renderedHtmlCache.keys().next().value;
     if (oldest !== undefined) renderedHtmlCache.delete(oldest);
   }
-  renderedHtmlCache.set(markdown, html);
+  renderedHtmlCache.set(key, html);
   return html;
 }
 
-function renderUncachedWordsHtml(markdown: string): string {
+function renderUncachedWordsHtml(markdown: string, sourcePositions: boolean): string {
   if (!ensureWordsInitialized()) {
     return `<p>${markdown
       .replaceAll("&", "&amp;")
@@ -176,6 +179,7 @@ function renderUncachedWordsHtml(markdown: string): string {
     const bytes = wordsRenderToHtml(markdown, {
       math: true,
       incomplete: true,
+      ...(sourcePositions ? { sourcePositions: true } : {}),
     });
     const rawHtml = decoder.decode(bytes);
     return DOMPurify.sanitize(rawHtml, {
@@ -985,6 +989,8 @@ interface MarkdownInput {
   readonly changeRequest?: { readonly provider: string; readonly url: string } | null | undefined;
   readonly cwd?: string | undefined;
   readonly environmentLabels?: Readonly<Record<string, string>> | undefined;
+  /** apps/web's onTaskListChange: task checkboxes stay enabled and report their marker. */
+  readonly editableTasks?: boolean | undefined;
 }
 
 function openThreadLink(event: Event, threadPath: string) {
@@ -1094,9 +1100,11 @@ function fileChips(node: HTMLElement, cwd: string | undefined, mode: ChipMode, r
 
 /**
  * apps/web wordsHast's task lists: an item opening with a checkbox (tight items hold it in the
- * `<li>`, loose ones in its first `<p>`) drops its bullet for the checkbox, which stays read-only.
+ * `<li>`, loose ones in its first `<p>`) drops its bullet for the checkbox, which stays read-only
+ * unless `editable` names the source: then it records its `[ ]` marker's offset for a toggle.
  */
-function taskLists(node: HTMLElement) {
+function taskLists(node: HTMLElement, editable: { markdown: string; resolve: M } | null) {
+  const offsetOf = editable === null ? null : utf16Offsets(editable.markdown);
   for (const input of node.querySelectorAll<HTMLInputElement>(
     "li > input, li > p:first-child > input",
   )) {
@@ -1108,7 +1116,19 @@ function taskLists(node: HTMLElement) {
     if (item === null || item.tagName !== "LI") continue;
     item.classList.add("task-list-item");
     item.parentElement?.classList.add("contains-task-list");
-    input.disabled = true;
+    const start = Number(item.getAttribute("data-sourcepos")?.split("-")[0]);
+    const marker =
+      editable === null || offsetOf === null || !Number.isSafeInteger(start)
+        ? null
+        : taskListMarkerOffset(editable.markdown, offsetOf(start));
+    if (editable === null || marker === null) {
+      input.disabled = true;
+      continue;
+    }
+    input.disabled = false;
+    input.name = "markdown-task";
+    input.setAttribute("aria-label", editable.resolve(msg("Toggle task")));
+    input.dataset.taskMarker = String(marker);
   }
 }
 
@@ -1135,7 +1155,7 @@ function renderMarkdown(
   const blocks = (() => {
     // Parsed inert first, so a host path in an image never loads from the app's origin.
     const template = document.createElement("template");
-    template.innerHTML = renderWordsHtml(input.markdown);
+    template.innerHTML = renderWordsHtml(input.markdown, input.editableTasks === true);
     prepareImages(template.content, input.cwd, handlers.images !== null, resolve);
     node.replaceChildren(template.content);
     const find = changeRequestReferenceAutolinker(input.changeRequest);
@@ -1147,7 +1167,7 @@ function renderMarkdown(
     }
     fileChips(node, input.cwd, handlers.chips, resolve);
     decorateLinks(node, input, resolve);
-    taskLists(node);
+    taskLists(node, input.editableTasks === true ? { markdown: input.markdown, resolve } : null);
     for (const table of node.querySelectorAll("table")) {
       tableFrame(table, resolve, handlers.onTableCopy);
     }
@@ -1192,6 +1212,7 @@ const sameInput = (a: MarkdownInput, b: MarkdownInput) =>
   a.changeRequest?.provider === b.changeRequest?.provider &&
   a.changeRequest?.url === b.changeRequest?.url &&
   a.cwd === b.cwd &&
+  a.editableTasks === b.editableTasks &&
   sameLabels(a.environmentLabels, b.environmentLabels);
 
 /** `changes`, plus `null` when the syntax colors change under drawn code blocks. */
@@ -1293,7 +1314,8 @@ type DrawEvent =
   | { readonly _tag: "drag"; readonly path: string }
   | { readonly _tag: "images"; readonly requests: ReadonlyArray<ImageRequest> }
   | { readonly _tag: "gallery"; readonly gallery: LightboxGallery }
-  | { readonly _tag: "changeRequest"; readonly url: string };
+  | { readonly _tag: "changeRequest"; readonly url: string }
+  | { readonly _tag: "task"; readonly markerOffset: number; readonly checked: boolean };
 
 /** `MountWordsMarkdown` that reports presses to `ChatMarkdown`, and shows which table copied. */
 const DrawChatMarkdown = Mount.makeStream(
@@ -1305,6 +1327,7 @@ const DrawChatMarkdown = Mount.makeStream(
       actions: Schema.Boolean,
       /** Null when nothing can mint asset URLs: host images show as unavailable. */
       images: Schema.NullOr(ImageUrls),
+      editableTasks: Schema.Boolean,
     },
   },
   (node: HTMLDivElement, initial, changes) => {
@@ -1425,6 +1448,14 @@ const DrawChatMarkdown = Mount.makeStream(
             ...pointOf(event),
           });
         });
+        node.addEventListener("change", (event) => {
+          const input = event.target;
+          if (!(input instanceof HTMLInputElement) || input.dataset.taskMarker === undefined)
+            return;
+          const markerOffset = Number(input.dataset.taskMarker);
+          if (!Number.isSafeInteger(markerOffset)) return;
+          offer({ _tag: "task", markerOffset, checked: input.checked });
+        });
         node.addEventListener("auxclick", (event) => {
           // Middle-clicking an <a> skips click and would open href as a broken app route.
           if (event.button === 1 && chipFor(event) !== undefined) event.preventDefault();
@@ -1482,10 +1513,13 @@ export const ChatMarkdownEvents = UiSchema.TaggedEnum({
   RequestedFileDrag: { path: Schema.String },
   /** A plain click on a pull request or issue link, which the owner may open beside the thread. */
   RequestedOpenChangeRequest: { url: Schema.String },
+  /** With `editableTasks`: a task checkbox toggled; `markerOffset` is its `[ ]` in the markdown. */
+  ToggledTask: { markerOffset: Schema.Number, checked: Schema.Boolean },
 });
 export type ChatMarkdownEvents = typeof ChatMarkdownEvents.Type;
 
 const ChatMarkdownMessage = UiSchema.TaggedEnum({
+  ToggledTaskCheckbox: { markerOffset: Schema.Number, checked: Schema.Boolean },
   PressedTableCopy: { copy: TableCopy },
   ClosedTableMenu: {},
   PickedTableFormat: { format: TableFormat },
@@ -1664,6 +1698,8 @@ export const ChatMarkdown = Html.component({
     /** The host's file manager, which names the Reveal item; the browser's platform otherwise. */
     revealKind: Schema.optional(FileManagerRevealKind),
     environmentLabels: Schema.optional(EnvironmentLabels),
+    /** apps/web's onTaskListChange: task checkboxes toggle as `ToggledTask` events. */
+    editableTasks: Schema.optional(Schema.Boolean),
   }),
   model: Schema.Struct({
     menu: Schema.NullOr(TableCopy),
@@ -1678,6 +1714,8 @@ export const ChatMarkdown = Html.component({
   .make({
     init: () => ({ menu: null, copied: null, fileMenu: null, images: {} }),
     update: {
+      ToggledTaskCheckbox: ($, task) =>
+        $.props.editableTasks === true ? $.emit(ChatMarkdownEvents.ToggledTask(task)) : $,
       PressedTableCopy: ($, { copy }) => $.evolve({ menu: () => copy }),
       ClosedTableMenu: ($) => $.evolve({ menu: () => null }),
       PickedTableFormat: ($, { format }) => {
@@ -1796,6 +1834,7 @@ export const ChatMarkdown = Html.component({
             copiedTable: model.copied,
             actions,
             images: props.threadId === undefined ? null : model.images,
+            editableTasks: props.editableTasks === true,
             ...(locale ? { locale } : {}),
             ...(props.changeRequest ? { changeRequest: props.changeRequest } : {}),
             ...(props.cwd ? { cwd: props.cwd } : {}),
@@ -1822,6 +1861,11 @@ export const ChatMarkdown = Html.component({
                   return ChatMarkdownMessage.PressedImage({ gallery: event.gallery });
                 case "changeRequest":
                   return ChatMarkdownMessage.PressedChangeRequestLink({ url: event.url });
+                case "task":
+                  return ChatMarkdownMessage.ToggledTaskCheckbox({
+                    markerOffset: event.markerOffset,
+                    checked: event.checked,
+                  });
               }
             }),
           ),

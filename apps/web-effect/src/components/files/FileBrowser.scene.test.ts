@@ -103,7 +103,7 @@ it.effect("search asks only for a typed query, and the tree shows until it answe
         entries: [{ path: "src/math.ts", kind: "file", ignored: false }],
         truncated: false,
       })
-      .expect(HtmlLocator.role("treeitem", { name: "src/math.ts" }))
+      .expect(HtmlLocator.role("treeitem", { name: "math.ts" }))
       .toExist()
       .expect(HtmlLocator.role("treeitem", { name: "README.md" }))
       .toBeAbsent();
