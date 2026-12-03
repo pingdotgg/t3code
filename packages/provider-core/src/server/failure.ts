@@ -174,17 +174,19 @@ function curatedCauseMessages(cause: unknown): {
           break;
         }
         case "CommandExecutionError": {
-          // Only OpenCode's fixed-shape goal length text is shown; other command output stays hidden.
+          // Only OpenCode's fixed-shape goal text is shown; other command output stays hidden.
           const rejection = stringField(cause, "message");
-          if (
-            (cause as Record<string, unknown>).command === "goal" &&
-            rejection !== undefined &&
-            OPENCODE_GOAL_LENGTH_REJECTION.test(rejection)
-          ) {
+          if ((cause as Record<string, unknown>).command !== "goal" || rejection === undefined) {
+            break;
+          }
+          if (OPENCODE_GOAL_LENGTH_REJECTION.test(rejection)) {
             return {
               known: `OpenCode rejected the goal: ${rejection} Shorten it and send /goal again.`,
               category: categoryMessage(),
             };
+          }
+          if (rejection === "No paused goal to resume.") {
+            return { known: "OpenCode has no paused goal to resume.", category: categoryMessage() };
           }
           break;
         }
@@ -402,9 +404,9 @@ export function makeProviderFailureTurnItem(input: {
 }
 
 /**
- * Longest a turn may stay in provider retries before the adapter stops it as
- * failed. Codex waits for the network without limit and a hung Claude request
- * can take many minutes per attempt, so counting attempts alone never ends them.
+ * Longest a provider retry may run before the adapter fails the turn. Codex counts
+ * the whole retry window; Claude counts silence since the latest attempt, since a
+ * hung request can take minutes per attempt and its CLI bounds quick failures.
  */
 export const PROVIDER_RETRY_BUDGET_MS = 10 * 60 * 1000;
 

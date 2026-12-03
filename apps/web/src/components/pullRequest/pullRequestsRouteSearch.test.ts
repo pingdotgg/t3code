@@ -42,13 +42,79 @@ describe("pull requests route search", () => {
     expect(matchedSearch("/pull-requests?labels=4089")?.labels).toBeUndefined();
   });
 
-  it("cuts a long author and label before an emoji the limit would split", () => {
-    const author = "a".repeat(199);
-    const label = "b".repeat(199);
+  it("drops a repository, host or selectedHost the URL parser turned into a non-string", () => {
+    expect(matchedSearch("/pull-requests?repository=123")?.repository).toBeUndefined();
+    expect(matchedSearch("/pull-requests?repository=null")?.repository).toBeUndefined();
+    expect(matchedSearch("/pull-requests?repository=a%2Fb&host=8080&selectedHost=1")).toMatchObject(
+      {
+        repository: "a/b",
+        host: undefined,
+        selectedHost: undefined,
+      },
+    );
+  });
+
+  it.each([
+    ["surrogate pair", 199, "😀"],
+    ["flag", 198, "🇺🇸"],
+    ["joined emoji", 198, "👨‍👩‍👧‍👦"],
+  ])(
+    "cuts a long search, host, author, and label before a %s crossing the limit",
+    (_, prefixLength, cluster) => {
+      const q = "a".repeat(prefixLength);
+      const host = "h".repeat(prefixLength);
+      const author = "b".repeat(prefixLength);
+      const label = "c".repeat(prefixLength);
+      expect(
+        matchedSearch(
+          `/pull-requests?${new URLSearchParams({
+            q: `${q}${cluster} rest`,
+            host: `${host}${cluster}`,
+            author: `${author}${cluster}`,
+            labels: `${label}${cluster}`,
+          })}`,
+        ),
+      ).toMatchObject({ q, host, author, labels: [label] });
+    },
+  );
+
+  it("drops invalid filter, sort, number, selectedUrl, and id params instead of leaking raw search values", () => {
+    const matched = matchedSearch(
+      "/pull-requests?draft=bogus&review=bogus&checks=bogus&sort=bogus&number=abc&selectedUrl=123&host=%20&projectId=123&environmentId=true&selectedProjectId=%20&selectedEnvironmentId=456",
+    );
+    expect(matched).toMatchObject({
+      involvement: "all",
+      state: "open",
+      draft: undefined,
+      review: undefined,
+      checks: undefined,
+      sort: undefined,
+      number: undefined,
+      selectedUrl: undefined,
+      host: undefined,
+      projectId: undefined,
+      environmentId: undefined,
+      selectedProjectId: undefined,
+      selectedEnvironmentId: undefined,
+    });
+  });
+
+  it("keeps valid filters, sort, number, and ids", () => {
     expect(
       matchedSearch(
-        `/pull-requests?${new URLSearchParams({ author: `${author}😀`, labels: `${label}🐛` })}`,
+        "/pull-requests?draft=only&review=approved&checks=passing&sort=newest&number=42&selectedUrl=https%3A%2F%2Fgithub.com%2Fo%2Fr%2Fpull%2F42&projectId=proj-1&environmentId=env-1&selectedProjectId=proj-2&selectedEnvironmentId=env-2",
       ),
-    ).toMatchObject({ author, labels: [label] });
+    ).toMatchObject({
+      draft: "only",
+      review: "approved",
+      checks: "passing",
+      sort: "newest",
+      number: 42,
+      selectedUrl: "https://github.com/o/r/pull/42",
+      projectId: "proj-1",
+      environmentId: "env-1",
+      selectedProjectId: "proj-2",
+      selectedEnvironmentId: "env-2",
+    });
   });
 });

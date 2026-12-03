@@ -22,12 +22,15 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Statement from "effect/sql/Statement";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import { vi } from "vite-plus/test";
 
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import { ClaudeProviderCapabilitiesV2 } from "./Adapters/ClaudeAdapterV2.ts";
+import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -60,7 +63,7 @@ const forkCases = (
     { runEffectWorker: false },
   );
 
-  return { driver, status, instanceId, modelSelection, layer };
+  return { driver, status, instanceId, modelSelection, adapter, layer };
 });
 
 it.effect("a persisted fork leaves PR watching with its parent until explicitly opted in", () =>
@@ -562,7 +565,7 @@ it.effect.each([
               contextHandoffId: null,
             },
           },
-          // Each message alone exceeds the default 16k handoff budget, so a
+          // Each message alone exceeds the default 64k-byte handoff budget, so a
           // portable handoff omits both whole items.
           {
             id: EventId.make("fork-compact-user-item"),
@@ -579,7 +582,7 @@ it.effect.each([
               creationSource: "web",
               inputIntent: "turn_start",
               messageId: userMessageId,
-              text: "u".repeat(17_000),
+              text: "u".repeat(65_000),
               attachments: [],
             },
           },
@@ -595,7 +598,7 @@ it.effect.each([
               ordinal: 2,
               type: "assistant_message",
               messageId: MessageId.make("fork-compact-assistant-message"),
-              text: "a".repeat(17_000),
+              text: "a".repeat(65_000),
               streaming: false,
             },
           },
@@ -935,6 +938,127 @@ it.effect("resolves an explicit checkpoint fork to its source run", () =>
     const child = yield* orchestrator.getThreadShell(childId);
     assert.deepEqual(child?.forkedFrom, { type: "run", threadId: parentId, runId });
   }).pipe(Effect.provide(forkCases[0]!.layer)),
+);
+
+it.effect("waits for the latest checkpoint after cancelling a queued follow-up", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const parentId = ThreadId.make("fork-capture-parent");
+    const forkId = ThreadId.make("fork-capture-child");
+    const olderRunId = RunId.make("fork-capture-older-run");
+    yield* createParent(parentId);
+    yield* writeParentRun({
+      threadId: parentId,
+      runId: olderRunId,
+      ordinal: 1,
+      status: "completed",
+      text: "Earlier work",
+      stable: true,
+    });
+    const send = (id: string, type: "start_immediately" | "queue_after_active") =>
+      orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(id),
+        threadId: parentId,
+        messageId: MessageId.make(id),
+        text: id,
+        attachments: [],
+        dispatchMode: { type },
+        createdBy: "user",
+        creationSource: "web",
+      });
+    yield* send("fork-capture-latest", "start_immediately");
+    yield* send("fork-capture-follow-up", "queue_after_active");
+    const { runs, nodes } = yield* orchestrator.getThreadProjection(parentId);
+    const latest = runs.find((run) => run.userMessageId === "fork-capture-latest")!;
+    const queued = runs.find((run) => run.userMessageId === "fork-capture-follow-up")!;
+    const captureEffectId = `effect:checkpoint.capture:${latest.id}`;
+    const now = yield* DateTime.now;
+    const completed = { ...latest, status: "completed" as const, startedAt: now, completedAt: now };
+    yield* eventSink.writeWithEffects({
+      events: [
+        {
+          id: EventId.make("fork-capture-completed"),
+          type: "run.updated",
+          threadId: parentId,
+          runId: latest.id,
+          occurredAt: now,
+          payload: completed,
+        },
+      ],
+      effects: [
+        {
+          id: captureEffectId,
+          commandId: CommandId.make("fork-capture-checkpoint"),
+          threadId: parentId,
+          request: {
+            type: "checkpoint.capture",
+            runId: latest.id,
+            scopeId: nodes.find((node) => node.id === latest.rootNodeId)!.checkpointScopeId!,
+          },
+        },
+      ],
+    });
+    yield* orchestrator.dispatch({
+      type: "queued-run.cancel",
+      commandId: CommandId.make("fork-capture-cancel"),
+      threadId: parentId,
+      runId: queued.id,
+    });
+
+    const waiting = yield* Deferred.make<string>();
+    const awaitSettled = outbox.awaitSettled;
+    const waitSpy = vi
+      .spyOn(outbox, "awaitSettled")
+      .mockImplementation((effectId) =>
+        Deferred.succeed(waiting, effectId).pipe(Effect.andThen(awaitSettled(effectId))),
+      );
+    yield* Effect.addFinalizer(() => Effect.sync(() => waitSpy.mockRestore()));
+    const readForkSource = orchestrator
+      .getThreadProjection(forkId)
+      .pipe(Effect.map((fork) => fork.contextTransfers[0]?.sourcePoint.runId));
+    const fork = yield* orchestrator
+      .dispatch({
+        type: "thread.fork",
+        commandId: CommandId.make("fork-capture-fork"),
+        sourceThreadId: parentId,
+        targetThreadId: forkId,
+        sourcePoint: { type: "latest_stable" },
+        createdBy: "user",
+        creationSource: "web",
+      })
+      .pipe(Effect.forkChild({ startImmediately: true }));
+    assert.equal(
+      yield* Effect.raceFirst(
+        Deferred.await(waiting),
+        Fiber.join(fork).pipe(Effect.andThen(readForkSource)),
+      ),
+      captureEffectId,
+      "Fork chose a source run before the latest checkpoint settled",
+    );
+    yield* eventSink.write({
+      events: [
+        {
+          id: EventId.make("fork-capture-settled"),
+          type: "run.updated",
+          threadId: parentId,
+          runId: latest.id,
+          occurredAt: now,
+          payload: { ...completed, checkpointId: CheckpointId.make("fork-capture-checkpoint") },
+        },
+      ],
+    });
+    const settled = yield* outbox.cancelUnsettled({
+      threadId: parentId,
+      effectTypes: ["checkpoint.capture"],
+      reason: "Checkpoint committed by fixture",
+    });
+    yield* outbox.signalCancellations(settled);
+    yield* Fiber.join(fork);
+    assert.equal(yield* readForkSource, latest.id);
+  }).pipe(Effect.scoped, Effect.provide(forkCases[0]!.layer)),
 );
 
 it.effect("a fresh send in a fork that has not run yet starts without the fork's context", () =>
@@ -1753,6 +1877,89 @@ it.effect("merge-back rejects a second fork's context until the first is consume
     const intoDeleted = yield* mergeNestedInto("merge-back-guard-into-deleted");
     assert.equal(intoDeleted._tag, "OrchestratorDispatchError");
   }).pipe(Effect.provide(forkCases[0]!.layer)),
+);
+
+it.effect("prefers the provider-switch handoff item when a dispatch also consumes merge-back", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const parentId = ThreadId.make("merge-back-switch-parent");
+    const parentRunId = RunId.make("merge-back-switch-parent-run");
+    const forkId = ThreadId.make("merge-back-switch-fork");
+    const forkRunId = RunId.make("merge-back-switch-fork-run");
+    yield* createParent(parentId);
+    yield* writeParentRun({
+      threadId: parentId,
+      runId: parentRunId,
+      ordinal: 1,
+      status: "completed",
+      text: "Parent work",
+      stable: true,
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.fork",
+      commandId: CommandId.make("merge-back-switch-fork"),
+      sourceThreadId: parentId,
+      targetThreadId: forkId,
+      sourcePoint: { type: "run", runId: parentRunId },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* writeParentRun({
+      threadId: forkId,
+      runId: forkRunId,
+      ordinal: 1,
+      status: "completed",
+      text: "Fork work",
+      stable: true,
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.merge_back",
+      commandId: CommandId.make("merge-back-switch-merge"),
+      sourceThreadId: forkId,
+      targetThreadId: parentId,
+      sourcePoint: { type: "run", runId: forkRunId },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("merge-back-switch-dispatch"),
+      threadId: parentId,
+      messageId: MessageId.make("merge-back-switch-dispatch"),
+      text: "Continue on Claude",
+      attachments: [],
+      modelSelection: forkCases[1]!.modelSelection,
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+
+    const parent = yield* orchestrator.getThreadProjection(parentId);
+    const switchedRun = parent.runs.find((run) => run.ordinal === 2);
+    assert.isDefined(switchedRun);
+    assert.isNotNull(switchedRun.contextHandoffId);
+    assert.sameMembers(
+      parent.contextHandoffs
+        .filter((handoff) => handoff.targetRunId === switchedRun.id)
+        .map((handoff) => handoff.strategy),
+      ["full_thread_summary", "fork_delta_summary"],
+    );
+    const handoffItem = parent.turnItems
+      .filter((item) => item.type === "handoff")
+      .find((item) => item.runId === switchedRun.id);
+    assert.isDefined(handoffItem);
+    assert.equal(handoffItem.contextHandoffId, switchedRun.contextHandoffId);
+    assert.equal(handoffItem.strategy, "full_thread_summary");
+    assert.equal(handoffItem.title, "Provider handoff");
+  }).pipe(
+    Effect.provide(
+      ProviderReplayHarness.layerWithRegistry(
+        { name: "merge-back-switch" },
+        ProviderAdapterRegistry.layerFromAdapters(forkCases.map((entry) => entry.adapter)),
+        { runEffectWorker: false },
+      ),
+    ),
+  ),
 );
 
 const runForkWithFailingNativeSource = (forkFailures: number) => {

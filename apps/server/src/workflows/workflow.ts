@@ -39,6 +39,7 @@ import {
 } from "./WorkflowForge.ts";
 import { subjectSet } from "./runReferences.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
+import { withoutRoutineSpans } from "@t3tools/shared/observability";
 
 /** A step that could not be completed. Its run is paused until someone resumes it. */
 export class StepFailed extends Schema.TaggedError<StepFailed>()("StepFailed", {
@@ -338,12 +339,15 @@ const stepAs = <A, I, X, E>(
       `step/${name}`,
       options.returns,
       settle(
-        retry.times === 0
-          ? execute
-          : Effect.retry(execute, {
-              times: retry.times,
-              ...(retry.schedule === undefined ? {} : { schedule: retry.schedule }),
-            }),
+        // A step and its retry schedule are the workflow author's own work, never sampled.
+        withoutRoutineSpans(
+          retry.times === 0
+            ? execute
+            : Effect.retry(execute, {
+                times: retry.times,
+                ...(retry.schedule === undefined ? {} : { schedule: retry.schedule }),
+              }),
+        ),
       ).pipe(
         // A value that does not encode fails the step, so it is never marked done first.
         Effect.tap((value) =>
@@ -589,12 +593,12 @@ const waitClaimed = Effect.fnUntraced(function* <A, I>(
   yield* Activity.make({
     name: `wait/${name}/open`,
     execute: Effect.gen(function* () {
+      const timeout =
+        options.timeout === undefined ? undefined : Duration.fromInputUnsafe(options.timeout);
       const deadline =
-        options.timeout === undefined
+        timeout === undefined || !Duration.isFinite(timeout)
           ? null
-          : DateTime.formatIso(
-              DateTime.addDuration(yield* DateTime.now, Duration.fromInputUnsafe(options.timeout)),
-            );
+          : DateTime.formatIso(DateTime.addDuration(yield* DateTime.now, timeout));
       yield* run.store.stepStarted(run.runId, name, kind);
       yield* run.store.waitOpened({
         runId: run.runId,

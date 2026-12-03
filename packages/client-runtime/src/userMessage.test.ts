@@ -8,7 +8,7 @@ import {
 } from "@t3tools/contracts";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import { mFallback } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import {
   resolveUserMessageFileCards,
@@ -219,12 +219,12 @@ describe("resolveUserMessagePresentation", () => {
       attribution: "t3code",
       scheduledTaskId: undefined,
     });
-    const german: MFunctionType = (encodedMsg, options) => {
-      const english = mFallback(encodedMsg, options);
-      return (
-        english === USAGE_LIMIT_RESUME_TEXT ? "Mach da weiter, wo du aufgehört hast." : english
-      ) as typeof english;
-    };
+    const german = ((message, options) => {
+      const english = mFallback(message, options);
+      return english === USAGE_LIMIT_RESUME_TEXT
+        ? "Mach da weiter, wo du aufgehört hast."
+        : english;
+    }) as M;
     expect(resolveUserMessagePresentation(resume, german)).toMatchObject({
       text: "Mach da weiter, wo du aufgehört hast.",
       attribution: "t3code",
