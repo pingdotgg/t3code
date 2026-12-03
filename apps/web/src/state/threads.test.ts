@@ -14,7 +14,10 @@ import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
-import { createRunningThreadKeepAliveAtom } from "./threads";
+import {
+  createRestartInterruptedThreadCountAtom,
+  createRunningThreadKeepAliveAtom,
+} from "./threads";
 
 const LOCAL = EnvironmentId.make("local");
 const REMOTE = EnvironmentId.make("remote");
@@ -165,5 +168,50 @@ describe("createRunningThreadKeepAliveAtom", () => {
     expect(h.openStreams()).toEqual(["remote:d"]);
     h.registry.set(h.environmentIds, [LOCAL]);
     expect(h.openStreams()).toEqual([]);
+  });
+});
+
+describe("createRestartInterruptedThreadCountAtom", () => {
+  function setup() {
+    const registry = AtomRegistry.make();
+    const primary = Atom.make<EnvironmentId | null>(null).pipe(Atom.keepAlive);
+    const status = Atom.family((_environmentId: EnvironmentId) =>
+      Atom.make("synchronizing").pipe(Atom.keepAlive),
+    );
+    const threads = Atom.family((_environmentId: EnvironmentId) =>
+      Atom.make<ReadonlyArray<ReturnType<typeof shell>>>([]).pipe(Atom.keepAlive),
+    );
+    const count = createRestartInterruptedThreadCountAtom({
+      primaryEnvironmentIdAtom: primary,
+      shellStatusAtom: status,
+      threadsAtom: threads,
+    });
+    return { registry, primary, status, threads, count };
+  }
+
+  it("is unknown until the primary backend's thread list is live", () => {
+    const { registry, primary, status, count } = setup();
+    expect(registry.get(count)).toBeNull();
+    registry.set(primary, LOCAL);
+    expect(registry.get(count)).toBeNull();
+    registry.set(status(LOCAL), "live");
+    expect(registry.get(count)).toBe(0);
+  });
+
+  it("counts the primary backend's open runs, and no other backend's", () => {
+    const { registry, primary, status, threads, count } = setup();
+    registry.set(primary, LOCAL);
+    registry.set(status(LOCAL), "live");
+    registry.set(status(REMOTE), "live");
+    registry.set(threads(REMOTE), [shell("remote-1", "running")]);
+    registry.set(threads(LOCAL), [
+      shell("a", "running"),
+      shell("b", "queued"),
+      shell("c", "waiting"),
+      shell("d", "idle"),
+    ]);
+    expect(registry.get(count)).toBe(3);
+    registry.set(threads(LOCAL), [shell("a", "idle")]);
+    expect(registry.get(count)).toBe(0);
   });
 });

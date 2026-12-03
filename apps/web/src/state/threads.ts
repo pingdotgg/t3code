@@ -18,6 +18,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
+import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
 import { serverEnvironment } from "./server";
 import { environmentShell } from "./shell";
 
@@ -125,6 +126,34 @@ export function createRunningThreadKeepAliveAtom<E>(input: {
     return kept;
   }).pipe(Atom.withLabel("web-running-thread-keep-alive"));
 }
+
+/**
+ * How many of the primary backend's threads a restart of it would interrupt. A thread that waits
+ * for an answer counts: its run is still open. Null while the thread list is not live, where
+ * the count cannot be trusted.
+ */
+export function createRestartInterruptedThreadCountAtom(input: {
+  readonly primaryEnvironmentIdAtom: Atom.Atom<EnvironmentId | null>;
+  readonly shellStatusAtom: (environmentId: EnvironmentId) => Atom.Atom<string>;
+  readonly threadsAtom: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<ReadonlyArray<Pick<OrchestrationV2ThreadShell, "status">>>;
+}) {
+  return Atom.make((get): number | null => {
+    const environmentId = get(input.primaryEnvironmentIdAtom);
+    if (environmentId === null) return null;
+    if (get(input.shellStatusAtom(environmentId)) !== "live") return null;
+    return get(input.threadsAtom(environmentId)).filter(
+      (thread) => isRunning(thread.status) || thread.status === "waiting",
+    ).length;
+  }).pipe(Atom.withLabel("web-restart-interrupted-thread-count"));
+}
+
+export const restartInterruptedThreadCountAtom = createRestartInterruptedThreadCountAtom({
+  primaryEnvironmentIdAtom,
+  shellStatusAtom: environmentShell.statusAtom,
+  threadsAtom: environmentThreadShells.environmentThreadsAtom,
+});
 
 export const runningThreadKeepAliveAtom = createRunningThreadKeepAliveAtom({
   environmentIdsAtom: Atom.map(environmentCatalog.catalogValueAtom, (catalog) => [

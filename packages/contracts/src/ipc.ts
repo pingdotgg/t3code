@@ -373,7 +373,14 @@ export const DesktopLiveBuildStateSchema = Schema.Struct({
   /** False unless this is a packaged app that recorded its source checkout. */
   available: Schema.Boolean,
   sourceRoot: Schema.NullOr(Schema.String),
-  status: Schema.Literals(["idle", "building", "restart-required", "restarting"]),
+  status: Schema.Literals([
+    "idle",
+    "pulling",
+    "installing",
+    "building",
+    "restart-required",
+    "restarting",
+  ]),
   /** The build the app runs now; null is the copy bundled in the app. */
   active: Schema.NullOr(DesktopLiveBuildInfoSchema),
   /** A finished build whose server code differs; it applies with a backend restart. */
@@ -382,6 +389,12 @@ export const DesktopLiveBuildStateSchema = Schema.Struct({
   shellOutdated: Schema.Boolean,
   /** Why the last build, restart or start failed. */
   message: Schema.NullOr(Schema.String),
+  /** The remote branch the checkout follows, as `remote/branch`; null when it follows none. */
+  upstream: Schema.NullOr(Schema.String),
+  /** Commits that branch has and the checkout lacks, as of the last fetch; null when unknown. */
+  behind: Schema.NullOr(Schema.Number),
+  /** Why an upgrade builds the checkout as it is and does not pull those commits first. */
+  pullSkipped: Schema.NullOr(Schema.String),
 });
 export type DesktopLiveBuildState = typeof DesktopLiveBuildStateSchema.Type;
 
@@ -1279,7 +1292,10 @@ export interface DesktopBridge {
   };
   liveBuild: {
     getState: () => Promise<DesktopLiveBuildState>;
-    /** Builds the source checkout and applies it; a server change waits for `restart`. */
+    /**
+     * Pulls the branch the source checkout follows, installs changed dependencies, builds and
+     * applies the result; a server change waits for `restart`.
+     */
     upgrade: () => Promise<DesktopLiveBuildResult>;
     /** Restarts the backend onto the pending build. */
     restart: () => Promise<DesktopLiveBuildResult>;
