@@ -386,7 +386,7 @@ function ExtendedOfficeViewer(props: {
           {sheet.rowCount === 0 ? (
             <p className="p-6 text-xs text-muted-foreground">
               {sheet.truncated ? (
-                <T>This sheet has values only in columns beyond the preview limit.</T>
+                <T>This sheet has values beyond the previewed columns.</T>
               ) : (
                 <T>This sheet is empty.</T>
               )}
