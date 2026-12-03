@@ -6,6 +6,7 @@ import {
   PullRequestCommit,
   PullRequestReviewCommentDraft,
   PullRequestReviewThread,
+  SourceControlProviderKind,
 } from "@t3tools/contracts";
 import { orderDiffFilesForReview } from "@t3tools/client-runtime/diff-file-order";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
@@ -64,7 +65,7 @@ import {
   treeRowKey,
   type TreeRow,
 } from "./codeTree.ts";
-import { DiffStat, MUTED } from "./presentation.ts";
+import { changeRequestTerm, DiffStat, MUTED } from "./presentation.ts";
 import { PendingReviewComment } from "./pullRequestDetailSchema.ts";
 import {
   findReviewPosition,
@@ -78,6 +79,8 @@ import {
 export const PullRequestCodeTabProps = Schema.Struct({
   reference: PullRequestRefArgs,
   theme: Schema.Literals(["dark", "light"]),
+  /** The host, for its word ("merge request" on GitLab). */
+  provider: Schema.optional(SourceControlProviderKind),
   headSha: Schema.NullOr(Schema.String),
   commits: Schema.Array(PullRequestCommit),
   /** The commit the tab opens on, as the Timeline's commit rows pick it; null is all commits. */
@@ -706,6 +709,7 @@ export const PullRequestCodeTab = Html.component({
     ],
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
+      const term = changeRequestTerm(h.props.provider);
       const wrap = model.wrapOverride ?? model.settings.wordWrap;
       const ignoreWhitespace = model.ignoreWhitespace ?? model.settings.ignoreWhitespace;
       const layout = model.settings.layout;
@@ -1072,7 +1076,7 @@ export const PullRequestCodeTab = Html.component({
             .children(
               Spinner(h, { size: 12 }),
               m(
-                msg`Loading ${select({ term: "pr" }, { mr: "merge request", cr: "change request", other: "pull request" })} diff...`,
+                msg`Loading ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })} diff...`,
               ),
             ),
         );
@@ -1111,7 +1115,7 @@ export const PullRequestCodeTab = Html.component({
                 .children(
                   model.commit === null
                     ? m(
-                        msg`This ${select({ term: "pr" }, { mr: "merge request", cr: "change request", other: "pull request" })} has no file changes.`,
+                        msg`This ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })} has no file changes.`,
                       )
                     : m(msg("This commit has no file changes.")),
                 ),
@@ -1496,7 +1500,7 @@ export const PullRequestCodeTab = Html.component({
         .attr(
           "aria-label",
           m(
-            msg`${select({ term: "pr" }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} #${{ number: h.props.reference.number }} files`,
+            msg`${select({ term }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} #${{ number: h.props.reference.number }} files`,
           ),
         )
         .class("relative flex min-h-0 shrink-0 flex-col border-l border-border/60")

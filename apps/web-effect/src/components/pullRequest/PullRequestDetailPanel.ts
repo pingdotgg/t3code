@@ -1,6 +1,6 @@
 import { Command, Component, Subscription } from "effect/ui";
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
-import type { ProjectId, ScopedProjectRef } from "@t3tools/contracts";
+import type { ProjectId, ScopedProjectRef, SourceControlProviderKind } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
@@ -41,7 +41,13 @@ import {
 } from "./pullRequestThreadLink.ts";
 import { PullRequestDetailGhost } from "./PullRequestDetailGhost.ts";
 import { PullRequestGuideTab } from "./PullRequestGuideTab.ts";
-import { ChecksStateGlyph, checksSummary, CopyToClipboard, TEXT_2XS } from "./presentation.ts";
+import {
+  changeRequestTerm,
+  ChecksStateGlyph,
+  checksSummary,
+  CopyToClipboard,
+  TEXT_2XS,
+} from "./presentation.ts";
 import {
   BODY_REACTION_SUBJECT,
   PullRequestDetailPanelEvents,
@@ -151,6 +157,13 @@ const noAction = {
   expectedHeadSha: null,
   stack: null,
 } as const;
+
+const termOfDetail = (
+  result: AsyncResult.AsyncResult<
+    { readonly detail: { readonly provider: SourceControlProviderKind } },
+    unknown
+  >,
+) => changeRequestTerm(AsyncResult.isSuccess(result) ? result.value.detail.provider : undefined);
 
 export const PullRequestDetailPanel = Html.component({
   name: "PullRequestDetailPanel",
@@ -298,7 +311,11 @@ export const PullRequestDetailPanel = Html.component({
         const step = $.evolve({
           pending: null,
           armed: null,
-          notice: writeNotice(write, messagesFor($.reads.i18n.locale)),
+          notice: writeNotice(
+            write,
+            termOfDetail($.queries.detail),
+            messagesFor($.reads.i18n.locale),
+          ),
           writeError: null,
           reactionPickerFor: null,
           ...(write._tag === "Comment" ||
@@ -341,7 +358,12 @@ export const PullRequestDetailPanel = Html.component({
           ...(write._tag === "Update" && write.title !== null
             ? { editingTitle: write.title, savingTitle: null }
             : {}),
-          writeError: writeFailure(write, message, messagesFor($.reads.i18n.locale)),
+          writeError: writeFailure(
+            write,
+            message,
+            termOfDetail($.queries.detail),
+            messagesFor($.reads.i18n.locale),
+          ),
           notice: null,
         }),
       SucceededLoadLabelCandidates: ($, { candidates }) =>
@@ -406,8 +428,9 @@ export const PullRequestDetailPanel = Html.component({
           pending: null,
           writeError: (() => {
             const m = messagesFor($.reads.i18n.locale);
+            const term = termOfDetail($.queries.detail);
             const title = m(
-              msg`Could not prepare the ${select({ term: "pr" }, { mr: "merge request", cr: "change request", other: "pull request" })} checkout`,
+              msg`Could not prepare the ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })} checkout`,
             );
             return m(msg`${{ title }}. ${{ detail: message }}`);
           })(),
@@ -1041,6 +1064,7 @@ export const PullRequestDetailPanel = Html.component({
               props: {
                 reference: h.props.reference,
                 theme: h.props.theme,
+                provider: detail.provider,
                 headSha: detail.headSha ?? null,
                 commits: activity?.commits ?? [],
                 initialCommit: model.codeCommit,

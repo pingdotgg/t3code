@@ -71,6 +71,7 @@ import {
   pullRequestStateLabel,
   providerPresentation,
   StateBadge,
+  changeRequestTerm,
 } from "./presentation.ts";
 import type { PullRequestLoaded } from "./pullRequestWrites.ts";
 import {
@@ -405,6 +406,7 @@ function StackPrimary(
   m: M,
 ) {
   const { detail } = loaded;
+  const term = changeRequestTerm(detail.provider);
   const controls = stackControls(detail, loaded);
   const plan = stackMergePlan(stack, detail.number);
   const checks = checksSummary(detail.checks).state;
@@ -422,7 +424,7 @@ function StackPrimary(
   const label = stale
     ? m(msg("Checking the stack with the host…"))
     : m(
-        msg`${plural({ count }, { one: part`Merge stack through #${{ number: detail.number }} into ${{ base: stack.base }} (${{ count }} ${select({ term: "pr" }, { mr: "merge request", cr: "change request", other: "pull request" })})`, other: part`Merge stack through #${{ number: detail.number }} into ${{ base: stack.base }} (${{ count }} ${select({ term: "pr" }, { mr: "merge requests", cr: "change requests", other: "pull requests" })})` })}`,
+        msg`${plural({ count }, { one: part`Merge stack through #${{ number: detail.number }} into ${{ base: stack.base }} (${{ count }} ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })})`, other: part`Merge stack through #${{ number: detail.number }} into ${{ base: stack.base }} (${{ count }} ${select({ term }, { mr: "merge requests", cr: "change requests", other: "pull requests" })})` })}`,
       );
   return Tooltip.Trigger(h, {
     key: "stack-primary",
@@ -454,6 +456,7 @@ export function StackConfirmDialog(
   const stack = loaded?.stack ?? null;
   if (action === null || loaded === null || stack === null) return null;
   const { detail } = loaded;
+  const term = changeRequestTerm(detail.provider);
   const position = stack.layers.findIndex((layer) => layer.number === detail.number) + 1;
   const layers =
     action === "update-branch"
@@ -465,10 +468,10 @@ export function StackConfirmDialog(
   const host = providerPresentation(detail.provider).name;
   const title =
     action === "merge"
-      ? msg`${plural({ count }, { one: part`Merge ${{ count }} ${select({ term: "pr" }, { mr: "merge request", cr: "change request", other: "pull request" })}?`, other: part`Merge ${{ count }} ${select({ term: "pr" }, { mr: "merge requests", cr: "change requests", other: "pull requests" })}?` })}`
+      ? msg`${plural({ count }, { one: part`Merge ${{ count }} ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })}?`, other: part`Merge ${{ count }} ${select({ term }, { mr: "merge requests", cr: "change requests", other: "pull requests" })}?` })}`
       : action === "enable-auto-merge"
-        ? msg`${plural({ count }, { one: part`Auto-merge ${{ count }} ${select({ term: "pr" }, { mr: "merge request", cr: "change request", other: "pull request" })}?`, other: part`Auto-merge ${{ count }} ${select({ term: "pr" }, { mr: "merge requests", cr: "change requests", other: "pull requests" })}?` })}`
-        : msg`${plural({ count }, { one: part`Rebase ${{ count }} ${select({ term: "pr" }, { mr: "merge request", cr: "change request", other: "pull request" })}?`, other: part`Rebase ${{ count }} ${select({ term: "pr" }, { mr: "merge requests", cr: "change requests", other: "pull requests" })}?` })}`;
+        ? msg`${plural({ count }, { one: part`Auto-merge ${{ count }} ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })}?`, other: part`Auto-merge ${{ count }} ${select({ term }, { mr: "merge requests", cr: "change requests", other: "pull requests" })}?` })}`
+        : msg`${plural({ count }, { one: part`Rebase ${{ count }} ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })}?`, other: part`Rebase ${{ count }} ${select({ term }, { mr: "merge requests", cr: "change requests", other: "pull requests" })}?` })}`;
   const description =
     action === "merge"
       ? msg`Merge #${{ number: detail.number }} and its unmerged layers below into ${{ base: stack.base }} using ${{ method }}. ${{ host }} checks their rules before merging or queueing them and rebases the remaining stack after merging.`
@@ -549,6 +552,7 @@ function headerActions(
   primary: PrimaryControl,
   canMergeSingle: boolean,
 ): ReadonlyArray<HeaderAction> {
+  const term = changeRequestTerm(detail.provider);
   const actions = allowedActions(detail);
   const isOpen = detail.state === "open";
   // apps/web's menu leaves out what the primary button already does.
@@ -597,13 +601,13 @@ function headerActions(
       label: m(msg("Ask a question")),
       icon: MessageCircleQuestion,
       description: m(
-        msg`Opens a thread that knows which ${select({ term: "pr" }, { mr: "merge request", cr: "change request", other: "pull request" })} you mean.`,
+        msg`Opens a thread that knows which ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })} you mean.`,
       ),
     },
     {
       value: "explain",
       label: m(
-        msg`Explain this ${select({ term: "pr" }, { mr: "MR", cr: "change request", other: "PR" })}`,
+        msg`Explain this ${select({ term }, { mr: "MR", cr: "change request", other: "PR" })}`,
       ),
       icon: BookOpen,
       description: m(msg("A walk through the diff and what to read closely.")),
@@ -676,7 +680,7 @@ function headerActions(
     {
       value: "copy-number",
       label: m(
-        msg`Copy ${select({ term: "pr" }, { mr: "MR", cr: "change request", other: "PR" })} number`,
+        msg`Copy ${select({ term }, { mr: "MR", cr: "change request", other: "PR" })} number`,
       ),
       icon: Hash,
       shortcut: shortcutLabelForCommand("pullRequest.copyNumber", { keybindings }),
@@ -694,7 +698,7 @@ function headerActions(
           label: armed(
             "close",
             m(
-              msg`Close ${select({ term: "pr" }, { mr: "merge request", cr: "change request", other: "pull request" })}`,
+              msg`Close ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })}`,
             ),
           ),
           icon: GitPullRequestClosed,
@@ -961,6 +965,7 @@ export function PullRequestDetailHeader(
   const loaded = model.loaded;
   if (loaded === null) return null;
   const { detail, stack } = loaded;
+  const term = changeRequestTerm(detail.provider);
   const actions = allowedActions(detail);
   const methods = allowedMergeMethods(detail);
   const mergeMethod = mergeMethodOf(model.mergeMethod, methods);
@@ -1142,7 +1147,7 @@ export function PullRequestDetailHeader(
           .attr(
             "aria-label",
             m(
-              msg`More ${select({ term: "pr" }, { mr: "merge request", cr: "change request", other: "pull request" })} actions`,
+              msg`More ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })} actions`,
             ),
           )
           .children(LucideIcon(h, Ellipsis, { size: 16 })),
@@ -1232,7 +1237,7 @@ export function PullRequestDetailHeader(
             .attr(
               "aria-label",
               m(
-                msg`Open ${select({ term: "pr" }, { mr: "merge request", cr: "change request", other: "pull request" })} #${{ number: detail.number }} on host`,
+                msg`Open ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })} #${{ number: detail.number }} on host`,
               ),
             )
             .class(
@@ -1303,7 +1308,7 @@ export function PullRequestDetailHeader(
                   .attr(
                     "aria-label",
                     m(
-                      msg`${select({ term: "pr" }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} title`,
+                      msg`${select({ term }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} title`,
                     ),
                   )
                   .ref(EditTitleInput)
@@ -1401,7 +1406,7 @@ export function PullRequestDetailHeader(
                   key: "copy-head",
                   value: detail.headBranch,
                   copyLabel: m(
-                    msg`Copy ${select({ term: "pr" }, { mr: "merge request", cr: "change request", other: "pull request" })} branch`,
+                    msg`Copy ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })} branch`,
                   ),
                   onCopy: Msg.PressedCopy({
                     text: detail.headBranch,

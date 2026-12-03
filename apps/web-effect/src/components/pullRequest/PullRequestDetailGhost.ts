@@ -29,6 +29,7 @@ import {
   LabelChip,
   pullRequestCheckoutCommand,
   pullRequestStateKey,
+  changeRequestTerm,
 } from "./presentation.ts";
 
 const bar = <M>(h: Html.H<M>, size: string, shape: SkeletonShape = "tag") =>
@@ -60,6 +61,7 @@ export function PullRequestDetailGhost<M>(
   },
 ) {
   const { seed, m } = options;
+  const term = changeRequestTerm(seed?.provider);
   const nowMs = Date.now();
   const checkout = seed === null ? null : pullRequestCheckoutCommand(seed);
   // Passing list rollups can omit workflows awaiting approval; only failing or pending show early.
@@ -70,7 +72,7 @@ export function PullRequestDetailGhost<M>(
     .attr(
       "aria-label",
       m(
-        msg`Loading ${select({ term: "pr" }, { mr: "merge request", cr: "change request", other: "pull request" })}`,
+        msg`Loading ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })}`,
       ),
     )
     .class("flex h-full min-h-0 flex-col overflow-hidden bg-background")
@@ -108,7 +110,7 @@ export function PullRequestDetailGhost<M>(
               .attr(
                 "aria-label",
                 m(
-                  msg`${select({ term: "pr" }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} actions loading`,
+                  msg`${select({ term }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} actions loading`,
                 ),
               )
               .children(LucideIcon(h, Ellipsis, { size: 16 })),

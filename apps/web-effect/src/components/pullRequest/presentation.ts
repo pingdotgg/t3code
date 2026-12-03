@@ -11,6 +11,7 @@ import type {
   PullRequestReactionContent,
   PullRequestReviewDecision,
   PullRequestState,
+  SourceControlProviderKind,
 } from "@t3tools/contracts";
 import {
   PULL_REQUEST_REACTION_ORDER,
@@ -422,36 +423,69 @@ export class CopyToClipboard extends Command.Service<CopyToClipboard>()(
   );
 }
 
-// The web app words these per host ("merge request" on GitLab); this app reads one host kind.
-const TERM: { readonly term: string } = { term: "pr" };
+/** apps/web's changeRequestTermKind: the noun translated sentences pick for the host. */
+export type ChangeRequestTerm = "mr" | "cr" | "pr";
 
-export const ACTION_SUCCESS: Record<PullRequestAction, Marked> = {
-  merge: msg("Merge requested"),
-  ready: msg("Marked ready for review"),
-  draft: msg("Converted to draft"),
-  close: msg`${select({ term: TERM.term }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} closed`,
-  reopen: msg`${select({ term: TERM.term }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} reopened`,
-  "update-branch": msg("Branch updated with the base branch"),
-  "enable-auto-merge": msg("Auto-merge enabled"),
-  "disable-auto-merge": msg("Auto-merge disabled"),
-  revert: msg`Revert ${select({ term: TERM.term }, { mr: "merge request", cr: "change request", other: "pull request" })} opened`,
-  "delete-branch": msg("Branch deleted"),
-  "approve-workflows": msg("Workflows approved"),
-};
+export function changeRequestTerm(
+  provider: SourceControlProviderKind | null | undefined,
+): ChangeRequestTerm {
+  const singular = sourceControlClients.get(provider ?? undefined).changeRequest.singular;
+  return singular === "merge request" ? "mr" : singular === "change request" ? "cr" : "pr";
+}
 
-export const ACTION_FAILURE: Record<PullRequestAction, Marked> = {
-  merge: msg`Could not merge this ${select({ term: TERM.term }, { mr: "merge request", cr: "change request", other: "pull request" })}`,
-  ready: msg("Could not mark this ready for review"),
-  draft: msg("Could not convert this to a draft"),
-  close: msg`Could not close this ${select({ term: TERM.term }, { mr: "merge request", cr: "change request", other: "pull request" })}`,
-  reopen: msg`Could not reopen this ${select({ term: TERM.term }, { mr: "merge request", cr: "change request", other: "pull request" })}`,
-  "update-branch": msg("Could not update this branch"),
-  "enable-auto-merge": msg("Could not enable auto-merge"),
-  "disable-auto-merge": msg("Could not disable auto-merge"),
-  revert: msg`Could not open a revert ${select({ term: TERM.term }, { mr: "merge request", cr: "change request", other: "pull request" })}`,
-  "delete-branch": msg("Could not delete this branch"),
-  "approve-workflows": msg("Could not approve workflows"),
-};
+export function actionSuccess(action: PullRequestAction, term: ChangeRequestTerm): Marked {
+  switch (action) {
+    case "merge":
+      return msg("Merge requested");
+    case "ready":
+      return msg("Marked ready for review");
+    case "draft":
+      return msg("Converted to draft");
+    case "close":
+      return msg`${select({ term }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} closed`;
+    case "reopen":
+      return msg`${select({ term }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} reopened`;
+    case "update-branch":
+      return msg("Branch updated with the base branch");
+    case "enable-auto-merge":
+      return msg("Auto-merge enabled");
+    case "disable-auto-merge":
+      return msg("Auto-merge disabled");
+    case "revert":
+      return msg`Revert ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })} opened`;
+    case "delete-branch":
+      return msg("Branch deleted");
+    case "approve-workflows":
+      return msg("Workflows approved");
+  }
+}
+
+export function actionFailure(action: PullRequestAction, term: ChangeRequestTerm): Marked {
+  switch (action) {
+    case "merge":
+      return msg`Could not merge this ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })}`;
+    case "ready":
+      return msg("Could not mark this ready for review");
+    case "draft":
+      return msg("Could not convert this to a draft");
+    case "close":
+      return msg`Could not close this ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })}`;
+    case "reopen":
+      return msg`Could not reopen this ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })}`;
+    case "update-branch":
+      return msg("Could not update this branch");
+    case "enable-auto-merge":
+      return msg("Could not enable auto-merge");
+    case "disable-auto-merge":
+      return msg("Could not disable auto-merge");
+    case "revert":
+      return msg`Could not open a revert ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })}`;
+    case "delete-branch":
+      return msg("Could not delete this branch");
+    case "approve-workflows":
+      return msg("Could not approve workflows");
+  }
+}
 
 /** The actions the host offers for this pull request and the viewer may run. */
 export function allowedActions(detail: {

@@ -59,6 +59,7 @@ import {
   MUTED,
   PICKER_ROW_CLASS,
   ReactionBar,
+  changeRequestTerm,
 } from "./presentation.ts";
 import {
   BODY_REACTION_SUBJECT,
@@ -583,6 +584,7 @@ export function SummaryTab(
   m: M,
 ) {
   const { detail, activity, activityError, linkedThreads } = loaded;
+  const term = changeRequestTerm(detail.provider);
   const threads = activity ? pullRequestConversationThreads(activity) : [];
   const canEditPr =
     detail.capabilities.edit?.changeRequest === true &&
@@ -744,7 +746,7 @@ export function SummaryTab(
                 .attr(
                   "aria-label",
                   m(
-                    msg`${select({ term: "pr" }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} description`,
+                    msg`${select({ term }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} description`,
                   ),
                 )
                 .value(model.editingBody)
@@ -975,7 +977,7 @@ export function Composer(h: DetailH, model: DetailState, loaded: PullRequestLoad
       ? summaryRequired
       : model.reviewVerdict !== "approve" && model.pendingComments.length === 0;
 
-  const term: { readonly term: string } = { term: "pr" };
+  const term = changeRequestTerm(loaded.detail.provider);
   const form = h.div.class("flex flex-col").children(
     h.div.class("mb-3 flex items-center justify-between gap-2").children(
       canReview
@@ -1001,7 +1003,7 @@ export function Composer(h: DetailH, model: DetailState, loaded: PullRequestLoad
             .class("text-sm font-semibold")
             .children(
               m(
-                msg`Comment on ${select({ term: term.term }, { mr: "merge request", cr: "change request", other: "pull request" })}`,
+                msg`Comment on ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })}`,
               ),
             ),
       h.div.class("flex items-center gap-1").children(
@@ -1137,14 +1139,14 @@ export function Composer(h: DetailH, model: DetailState, loaded: PullRequestLoad
   const label =
     model.pendingComments.length > 0
       ? m(
-          msg`${plural({ count: model.pendingComments.length }, { one: part`Review ${select({ term: "pr" }, { mr: "merge request", cr: "change request", other: "pull request" })}, ${{ count: model.pendingComments.length }} comment pending`, other: part`Review ${select({ term: "pr" }, { mr: "merge request", cr: "change request", other: "pull request" })}, ${{ count: model.pendingComments.length }} comments pending` })}`,
+          msg`${plural({ count: model.pendingComments.length }, { one: part`Review ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })}, ${{ count: model.pendingComments.length }} comment pending`, other: part`Review ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })}, ${{ count: model.pendingComments.length }} comments pending` })}`,
         )
       : mode === "review" || !canComment
         ? m(
-            msg`Review ${select({ term: term.term }, { mr: "merge request", cr: "change request", other: "pull request" })}`,
+            msg`Review ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })}`,
           )
         : m(
-            msg`Comment on ${select({ term: term.term }, { mr: "merge request", cr: "change request", other: "pull request" })}`,
+            msg`Comment on ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })}`,
           );
   return Popover.Root(h, {
     key: "composer",

@@ -24,7 +24,7 @@ import type { M } from "gt-i18n";
 import * as Schema from "effect/Schema";
 
 import * as SourceControlApi from "../../services/SourceControlApi.ts";
-import { ACTION_FAILURE, ACTION_SUCCESS } from "./presentation.ts";
+import { actionFailure, actionSuccess, type ChangeRequestTerm } from "./presentation.ts";
 import { PullRequestRefArgs, toPullRequestRef } from "./pullRequestRef.ts";
 
 /** A review thread's id on the forge; not a T3 `ThreadId`. */
@@ -349,11 +349,11 @@ export class CheckPullRequestHead extends Command.Service<CheckPullRequestHead>(
   );
 }
 
-export function writeNotice(write: PullRequestWrite, m: M): string {
+export function writeNotice(write: PullRequestWrite, term: ChangeRequestTerm, m: M): string {
   switch (write._tag) {
     case "Action":
       return write.stack === null
-        ? m(ACTION_SUCCESS[write.action])
+        ? m(actionSuccess(write.action, term))
         : write.action === "merge"
           ? m(msg("Stack merge request completed"))
           : write.action === "enable-auto-merge"
@@ -366,11 +366,11 @@ export function writeNotice(write: PullRequestWrite, m: M): string {
     case "Comment":
       return m(msg("Comment posted"));
     case "CommentThenAction":
-      return m(ACTION_SUCCESS[write.action]);
+      return m(actionSuccess(write.action, term));
     case "Review":
       return write.verdict === "approve"
         ? m(
-            msg`${select({ term: "pr" }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} approved`,
+            msg`${select({ term }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} approved`,
           )
         : write.verdict === "request-changes"
           ? m(msg("Changes requested"))
@@ -390,12 +390,17 @@ export function writeNotice(write: PullRequestWrite, m: M): string {
   }
 }
 
-export function writeFailure(write: PullRequestWrite, detail: string, m: M): string {
+export function writeFailure(
+  write: PullRequestWrite,
+  detail: string,
+  term: ChangeRequestTerm,
+  m: M,
+): string {
   const title = (() => {
     switch (write._tag) {
       case "Action":
         return write.stack === null
-          ? m(ACTION_FAILURE[write.action])
+          ? m(actionFailure(write.action, term))
           : write.action === "merge"
             ? m(msg("Could not merge the stack"))
             : write.action === "enable-auto-merge"
@@ -408,7 +413,7 @@ export function writeFailure(write: PullRequestWrite, detail: string, m: M): str
       case "Comment":
         return m(msg("Could not post the comment"));
       case "CommentThenAction":
-        return m(ACTION_FAILURE[write.action]);
+        return m(actionFailure(write.action, term));
       case "Review":
         return m(msg("The review could not be submitted"));
       case "Update":

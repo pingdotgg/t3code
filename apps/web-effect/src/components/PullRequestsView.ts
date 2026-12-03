@@ -7,6 +7,7 @@ import {
   ScopedThreadRef,
   EnvironmentId,
   ResolvedKeybindingsConfig,
+  SourceControlProviderKind,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -95,8 +96,9 @@ import {
   ReviewDecisionGlyph,
   RowLabels,
   TEXT_2XS,
-  ACTION_FAILURE,
-  ACTION_SUCCESS,
+  actionFailure,
+  actionSuccess,
+  changeRequestTerm,
 } from "./pullRequest/presentation.ts";
 import {
   activeFilterCount,
@@ -225,6 +227,8 @@ export const PullRequestsModel = Schema.Struct({
 });
 export type PullRequestsModel = typeof PullRequestsModel.Type;
 
+const Provider = Schema.optional(SourceControlProviderKind);
+
 export const PullRequestsMessage = UiSchema.TaggedEnum({
   PickedFilter: { group: Schema.String, value: Schema.String },
   RequestedOpenMenu: { menu: Schema.Literals(["filters", "views", "sort", "host"]) },
@@ -268,12 +272,21 @@ export const PullRequestsMessage = UiSchema.TaggedEnum({
   RequestedOpenThreadFromDetail: { thread: ScopedThreadRef },
   RequestedStackLayerFromDetail: { number: Schema.Number },
   ChangedSpeedMode: { on: Schema.Boolean },
-  PressedQuickAction: { reference: PullRequestRefArgs, action: QuickActionSchema },
-  SucceededQuickAction: { reference: PullRequestRefArgs, action: QuickActionSchema },
+  PressedQuickAction: {
+    reference: PullRequestRefArgs,
+    action: QuickActionSchema,
+    provider: Provider,
+  },
+  SucceededQuickAction: {
+    reference: PullRequestRefArgs,
+    action: QuickActionSchema,
+    provider: Provider,
+  },
   /** `reason`: what the host said, or null to show the action's hint. */
   FailedQuickAction: {
     reference: PullRequestRefArgs,
     action: QuickActionSchema,
+    provider: Provider,
     reason: Schema.NullOr(Schema.String),
   },
   StartedCloseSweep: { key: Schema.String },
@@ -323,14 +336,14 @@ const QUICK_STATE = {
 
 /** One quick action on a list row; a merge uses the first method the repository allows. */
 class RunQuickAction extends Command.Service<RunQuickAction>()("pullRequests/RunQuickAction", {
-  args: { reference: PullRequestRefArgs, action: QuickActionSchema },
+  args: { reference: PullRequestRefArgs, action: QuickActionSchema, provider: Provider },
   success: PullRequestsMessage,
   invalidates: () => [PullRequestDetailTag],
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SourceControlApi.SourceControlApi;
-      return ({ reference, action }) => {
+      return ({ reference, action, provider }) => {
         const ref = toPullRequestRef(reference);
         return Effect.gen(function* () {
           const method =
@@ -344,11 +357,13 @@ class RunQuickAction extends Command.Service<RunQuickAction>()("pullRequests/Run
           });
         }).pipe(
           Effect.match({
-            onSuccess: () => PullRequestsMessage.SucceededQuickAction({ reference, action }),
+            onSuccess: () =>
+              PullRequestsMessage.SucceededQuickAction({ reference, action, provider }),
             onFailure: (error) =>
               PullRequestsMessage.FailedQuickAction({
                 reference,
                 action,
+                provider,
                 reason: readableFailure(error),
               }),
           }),
@@ -936,14 +951,14 @@ export const PullRequestsView = Html.component({
       RequestedOpenThreadFromDetail: ($, { thread }) =>
         $.emit(PullRequestsEvents.RequestedOpenThread({ thread })),
       ChangedSpeedMode: ($, { on }) => ($.model.speedMode === on ? $ : $.evolve({ speedMode: on })),
-      PressedQuickAction: ($, { reference, action }) => {
+      PressedQuickAction: ($, { reference, action, provider }) => {
         const key = pullRequestRefKey(reference);
         if ($.model.rowActions[key] !== undefined) return $;
         return $.evolve({ rowActions: (rows) => ({ ...rows, [key]: action }) }).run(
-          RunQuickAction.make({ reference, action }),
+          RunQuickAction.make({ reference, action, provider }),
         );
       },
-      SucceededQuickAction: ($, { reference, action }) => {
+      SucceededQuickAction: ($, { reference, action, provider }) => {
         const m = messagesFor($.reads.i18n.locale);
         return $.evolve({
           rowActions: (rows) => withoutKeys(rows, [pullRequestRefKey(reference)]),
@@ -953,11 +968,11 @@ export const PullRequestsView = Html.component({
           Toast.add({
             id: `pr-quick:${pullRequestRefKey(reference)}`,
             variant: "success",
-            title: m(ACTION_SUCCESS[action]),
+            title: m(actionSuccess(action, changeRequestTerm(provider))),
           }),
         );
       },
-      FailedQuickAction: ($, { reference, action, reason }) => {
+      FailedQuickAction: ($, { reference, action, provider, reason }) => {
         const m = messagesFor($.reads.i18n.locale);
         const key = pullRequestRefKey(reference);
         return $.evolve({ rowActions: (rows) => withoutKeys(rows, [key]) }).send(
@@ -965,7 +980,7 @@ export const PullRequestsView = Html.component({
           Toast.add({
             id: `pr-quick:${key}`,
             variant: "error",
-            title: m(ACTION_FAILURE[action]),
+            title: m(actionFailure(action, changeRequestTerm(provider))),
             description: reason ?? m(QUICK_ACTION_HINT[action]),
           }),
         );
@@ -1372,13 +1387,14 @@ export const PullRequestsView = Html.component({
         const sweeping = swept.has(key);
         if (actions.length === 0 || !(model.speedMode || running || sweeping)) return null;
         const busy = running || sweeping;
+        const term = changeRequestTerm(entry.provider);
         return h.div
           .class("flex shrink-0 items-center gap-1 pr-3")
           .attr("role", "group")
           .attr(
             "aria-label",
             m(
-              msg`Quick actions for ${select({ term: "pr" }, { mr: "merge request", cr: "change request", other: "pull request" })} #${{ number: entry.number }}`,
+              msg`Quick actions for ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })} #${{ number: entry.number }}`,
             ),
           )
           .children(
@@ -1388,7 +1404,7 @@ export const PullRequestsView = Html.component({
                 key: `quick:${key}:${action}`,
                 label: stacked
                   ? m(
-                      msg`Open this ${select({ term: "pr" }, { mr: "merge request", cr: "change request", other: "pull request" })} to merge its stack`,
+                      msg`Open this ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })} to merge its stack`,
                     )
                   : action === "close"
                     ? m(msg("Close immediately, or drag across rows to close several"))
@@ -1402,6 +1418,7 @@ export const PullRequestsView = Html.component({
                       onPress: PullRequestsMessage.PressedQuickAction({
                         reference: entryRef(entry),
                         action,
+                        provider: entry.provider,
                       }),
                     }),
                   )

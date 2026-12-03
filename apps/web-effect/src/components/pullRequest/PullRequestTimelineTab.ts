@@ -22,7 +22,15 @@ import {
   ThreadCard,
   type ReviewOutcomeOrDismissed,
 } from "./PullRequestConversation.ts";
-import { AvatarMark, DiffStat, MUTED, PullRequestStateGlyph, ReactionBar } from "./presentation.ts";
+import {
+  AvatarMark,
+  DiffStat,
+  MUTED,
+  PullRequestStateGlyph,
+  ReactionBar,
+  changeRequestTerm,
+  type ChangeRequestTerm,
+} from "./presentation.ts";
 import {
   PullRequestDetailPanelMessage as Msg,
   type PullRequestDetailPanelMessage,
@@ -361,8 +369,12 @@ function CommitRow(h: DetailH, commit: PullRequestCommit, m: M) {
     );
 }
 
-function LifecycleRow(h: DetailH, event: Extract<TimelineEvent, { kind: "lifecycle" }>, m: M) {
-  const term = "pr";
+function LifecycleRow(
+  h: DetailH,
+  event: Extract<TimelineEvent, { kind: "lifecycle" }>,
+  term: ChangeRequestTerm,
+  m: M,
+) {
   const label =
     event.state === "open"
       ? msg`${select({ term }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} opened`
@@ -433,7 +445,7 @@ export function TimelineTab(
               const event = row.event;
               switch (event.kind) {
                 case "lifecycle":
-                  return LifecycleRow(h, event, m);
+                  return LifecycleRow(h, event, changeRequestTerm(loaded.detail.provider), m);
                 case "commit":
                   return CommitRow(h, event.commit, m);
                 case "thread":
