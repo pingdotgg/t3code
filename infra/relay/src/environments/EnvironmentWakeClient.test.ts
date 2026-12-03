@@ -1,8 +1,10 @@
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentWakeRpcError } from "@t3tools/contracts/sandbox";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Result from "effect/Result";
 import * as RpcClientError from "effect/rpc/RpcClientError";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as EnvironmentWakeClient from "./EnvironmentWakeClient.ts";
 
@@ -89,4 +91,22 @@ describe("EnvironmentWakeClient.layerRpc", () => {
       ).toBe(true);
     }).pipe(Effect.provide(EnvironmentWakeClient.layerRpc(rpcClient)));
   });
+
+  it.effect("retains the tunnel when the retention lookup stalls", () =>
+    Effect.gen(function* () {
+      const wakeClient = yield* EnvironmentWakeClient.EnvironmentWakeClient;
+      const retained = yield* Effect.forkChild(
+        wakeClient.retainIdleTunnel({ userId: "user-1", environmentId: "env-stalled" }),
+      );
+      yield* TestClock.adjust("2 seconds");
+      expect(yield* Fiber.join(retained)).toBe(true);
+    }).pipe(
+      Effect.provide(
+        EnvironmentWakeClient.layerRpc({
+          wake: () => Effect.never,
+          retainIdleTunnel: () => Effect.never,
+        }),
+      ),
+    ),
+  );
 });

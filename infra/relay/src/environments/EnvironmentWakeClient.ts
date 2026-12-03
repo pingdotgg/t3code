@@ -7,6 +7,7 @@ import {
   type EnvironmentWakeTarget,
 } from "@t3tools/contracts/sandbox";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as RpcClient from "effect/rpc/RpcClient";
@@ -105,9 +106,11 @@ export const layerRpc = (client: EnvironmentWakeRpcInvoker) =>
           ),
         );
       }),
-      // Fail safe: skip tunnel reclamation on transient RPC errors rather than deleting a live sandbox tunnel.
+      // Fail safe: skip tunnel reclamation on transient RPC errors or a stalled lookup rather than
+      // deleting a live sandbox tunnel. The timeout keeps one stall from eating the reaper's budget.
       retainIdleTunnel: Effect.fn("EnvironmentWakeClient.retainIdleTunnel")(function* (target) {
         return yield* client.retainIdleTunnel(target).pipe(
+          Effect.timeout(Duration.seconds(2)),
           Effect.catch((error) =>
             Effect.logWarning("Environment wake RPC failed during idle-tunnel retention check", {
               environmentId: target.environmentId,
