@@ -52,6 +52,7 @@ const state = vi.hoisted(() => ({
   toasts: [] as string[],
   afterRequest: undefined as ((action: string) => void) | undefined,
   sessionLookupFails: false,
+  worktreeManaged: true as boolean | undefined,
 }));
 
 vi.mock("react", () => ({
@@ -89,20 +90,28 @@ vi.mock("../state/use-atom-command", () => ({
 }));
 vi.mock("../state/use-atom-query-runner", () => ({
   useAtomQueryRunner: (family: unknown) => async (environmentId: string) =>
-    family === "threadFamily"
-      ? state.familyLookupFails
-        ? AsyncResult.failure(Cause.fail(new Error("Family lookup failed")))
-        : AsyncResult.success({ threads: state.familyThreads })
-      : state.sessionLookupFails
-        ? AsyncResult.failure(Cause.fail(new Error("Session lookup failed")))
-        : AsyncResult.success({
-            authenticated: true,
-            scopes: [...(state.scopes.get(environmentId) ?? [])],
-            auth: { serverUpdateScope: "environment:maintain" },
-          }),
+    family === "worktreeThreadIds"
+      ? AsyncResult.success({
+          threadIds: [],
+          ...(state.worktreeManaged === undefined ? {} : { managed: state.worktreeManaged }),
+        })
+      : family === "threadFamily"
+        ? state.familyLookupFails
+          ? AsyncResult.failure(Cause.fail(new Error("Family lookup failed")))
+          : AsyncResult.success({ threads: state.familyThreads })
+        : state.sessionLookupFails
+          ? AsyncResult.failure(Cause.fail(new Error("Session lookup failed")))
+          : AsyncResult.success({
+              authenticated: true,
+              scopes: [...(state.scopes.get(environmentId) ?? [])],
+              auth: { serverUpdateScope: "environment:maintain" },
+            }),
 }));
 vi.mock("../state/orchestration", () => ({
-  orchestrationEnvironment: { threadFamily: "threadFamily" },
+  orchestrationEnvironment: {
+    threadFamily: "threadFamily",
+    worktreeThreadIds: "worktreeThreadIds",
+  },
 }));
 vi.mock("../state/server", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../state/server")>();
@@ -264,6 +273,7 @@ const operations = [
 
 beforeEach(() => {
   state.serverConfig.shellThreadFamilies = false;
+  state.worktreeManaged = true;
   state.familyLookupFails = false;
   state.familyThreads = [];
   state.scopes = new Map([
@@ -457,6 +467,24 @@ describe("thread action permissions", () => {
       "refreshStatus",
     ]);
   });
+
+  it.each([false, undefined])(
+    "never offers to delete a worktree unless the server says T3 Code made it (managed: %s)",
+    async (managed) => {
+      state.scopes
+        .get(secondary)!
+        .add(AuthOrchestrationOperateScope)
+        .add(AuthSourceControlWriteScope);
+      state.threads[0]!.worktreePath = "/repo-feature";
+      state.worktreeManaged = managed;
+      expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
+      expect(state.confirm).not.toHaveBeenCalledWith(
+        expect.stringContaining("Delete the worktree too?"),
+        expect.anything(),
+      );
+      expect(state.requests.map((request) => request.action)).toEqual(["stopSession", "delete"]);
+    },
+  );
 
   it("clears the drafts of the side chats deleted with it", async () => {
     state.scopes.get(secondary)!.add(AuthOrchestrationOperateScope);
