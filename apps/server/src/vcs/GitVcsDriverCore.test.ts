@@ -1889,6 +1889,51 @@ describe("pullCurrentBranch", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("leaves a branch switched in before the pull starts alone", () =>
+    Effect.gen(function* () {
+      const { cwd, updater, initialBranch } = yield* cloneBehindRemote;
+      const originalHead = yield* git(cwd, ["rev-parse", "HEAD"]);
+      yield* git(cwd, ["switch", "--quiet", "-c", "feature"]);
+      yield* git(cwd, ["push", "--quiet", "-u", "origin", "feature"]);
+      yield* git(cwd, ["switch", "--quiet", initialBranch]);
+      yield* git(updater, ["fetch", "--quiet", "origin"]);
+      yield* git(updater, ["switch", "--quiet", "-c", "feature", "origin/feature"]);
+      yield* writeTextFile(updater, "feature.txt", "upstream feature\n");
+      yield* git(updater, ["add", "feature.txt"]);
+      yield* git(updater, ["commit", "--quiet", "-m", "feature commit"]);
+      yield* git(updater, ["push", "--quiet", "origin", "feature"]);
+      yield* git(cwd, ["fetch", "--quiet", "origin"]);
+
+      // Someone switches the checkout after Pull read its branch and HEAD.
+      const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+      let switched = false;
+      const driver = yield* makeGitVcsDriverCore().pipe(
+        Effect.provideService(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make((command) => {
+            if (
+              !switched &&
+              ChildProcess.isStandardCommand(command) &&
+              command.args.includes("pull") &&
+              command.args.includes("--ff-only")
+            ) {
+              switched = true;
+              NodeChildProcess.execFileSync("git", ["switch", "--quiet", "feature"], { cwd });
+            }
+            return delegate.spawn(command);
+          }),
+        ),
+      );
+
+      const result = yield* Effect.result(driver.pullCurrentBranch(cwd));
+
+      assert.isTrue(switched);
+      assert.equal(yield* git(cwd, ["rev-parse", "feature"]), originalHead);
+      assert.equal(yield* git(cwd, ["rev-parse", initialBranch]), originalHead);
+      assert.isFalse(Result.isSuccess(result) && result.success.status === "pulled");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("does not scan the working tree to pull", () =>
     Effect.gen(function* () {
       const { cwd, initialBranch, remoteHead } = yield* cloneBehindRemote;
