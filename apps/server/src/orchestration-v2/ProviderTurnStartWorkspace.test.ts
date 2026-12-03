@@ -377,9 +377,9 @@ it.effect(
     }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect(
-  "runs setup after a failed post-checkout hook and restart without a submodule marker",
-  () =>
+it.effect.each(["restart", "setup marker write failure"] as const)(
+  "runs setup after a failed post-checkout hook without a submodule marker (%s)",
+  (scenario) =>
     Effect.gen(function* () {
       const { fs, path, git, workspaceRoot, worktreePath, restore, thread } = yield* fixture;
       const hooks = path.join(workspaceRoot, ".git", "hooks");
@@ -388,8 +388,15 @@ it.effect(
       yield* fs.makeDirectory(hooks, { recursive: true });
       yield* fs.writeFileString(hook, "#!/bin/sh\nexit 1\n");
       yield* fs.chmod(hook, 0o755);
+      const { stateDir } = yield* ServerConfig.ServerConfig;
+      const setupDir = path.join(stateDir, "pending-worktree-setup");
+      if (scenario === "setup marker write failure") {
+        yield* fs.makeDirectory(stateDir, { recursive: true });
+        yield* fs.writeFileString(setupDir, "block marker creation");
+      }
       const failed = yield* Effect.flip(restore.restore(thread));
       assert.equal(failed._tag, "WorktreeRecreateError");
+      if (scenario === "setup marker write failure") yield* fs.remove(setupDir);
       assert.equal(yield* git(worktreePath, ["branch", "--show-current"]), thread.branch);
       const admin = yield* git(worktreePath, ["rev-parse", "--absolute-git-dir"]);
       // Simulate a failed Git admin directory write without relying on Unix permissions.
@@ -397,22 +404,21 @@ it.effect(
 
       const notes = path.join(worktreePath, "notes.md");
       yield* fs.writeFileString(notes, "kept in the original checkout");
-      yield* Effect.gen(function* () {
-        const restarted = yield* WorktreeRestore.ThreadWorktreeRestore;
-        yield* restarted.restore(thread);
+      const retry = Effect.gen(function* () {
+        const service = yield* WorktreeRestore.ThreadWorktreeRestore;
+        yield* service.restore(thread);
         assert.equal(yield* fs.readFileString(notes), "kept in the original checkout");
-        assert.equal((yield* restarted.pendingSetup(thread))?.worktreePath, worktreePath);
+        assert.equal((yield* service.pendingSetup(thread))?.worktreePath, worktreePath);
         const setupFile = path.join(worktreePath, "setup-ready");
-        yield* restarted.runSetupOnce(
+        yield* service.runSetupOnce(
           worktreePath,
-          fs.writeFileString(setupFile, "ready").pipe(
-            Effect.andThen(restarted.setupDone(worktreePath)),
-          ),
+          fs.writeFileString(setupFile, "ready").pipe(Effect.andThen(service.setupDone(worktreePath))),
           { recreated: false },
         );
         assert.equal(yield* fs.readFileString(setupFile), "ready");
-        yield* restarted.restore(thread);
-        assert.isUndefined(yield* restarted.pendingSetup(thread));
-      }).pipe(Effect.provide(Layer.fresh(layerRestore)));
+        yield* service.restore(thread);
+        assert.isUndefined(yield* service.pendingSetup(thread));
+      });
+      yield* scenario === "restart" ? retry.pipe(Effect.provide(Layer.fresh(layerRestore))) : retry;
     }).pipe(Effect.provide(layerTest)),
 );

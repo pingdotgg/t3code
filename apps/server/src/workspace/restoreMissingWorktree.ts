@@ -425,20 +425,27 @@ export const layerThreadWorktreeRestore = Layer.effect(
     // The marker stays until setup succeeds, so this keeps a second thread sharing the checkout
     // from starting the same setup while the first one runs.
     const setupRunning = new Set<string>();
-    const setupMarkerExists = (worktreePath: string) =>
-      pendingSetupMarker(worktreePath).pipe(
-        Effect.flatMap((marker) => fileSystem.exists(marker)),
-        Effect.orElseSucceed(() => false),
-      );
+    const setupPendingInMemory = new Set<string>();
+    const hasPendingSetup = (worktreePath: string) =>
+      setupPendingInMemory.has(path.resolve(worktreePath))
+        ? Effect.succeed(true)
+        : pendingSetupMarker(worktreePath).pipe(
+            Effect.flatMap((marker) => fileSystem.exists(marker)),
+            Effect.orElseSucceed(() => false),
+          );
     const markSetupPending = Effect.fn("ThreadWorktreeRestore.markSetupPending")(function* (
       worktreePath: string,
     ) {
       yield* fileSystem.makeDirectory(pendingSetupDir, { recursive: true }).pipe(
         Effect.andThen(pendingSetupMarker(worktreePath)),
         Effect.flatMap((marker) => fileSystem.writeFileString(marker, "")),
-        Effect.catch((cause) =>
-          Effect.logWarning("failed to record pending worktree setup", { worktreePath, cause }),
-        ),
+        Effect.catch((cause) => {
+          setupPendingInMemory.add(path.resolve(worktreePath));
+          return Effect.logWarning("failed to record pending worktree setup", {
+            worktreePath,
+            cause,
+          });
+        }),
       );
     });
     const restore = yield* makeRestoreMissingWorktree(markSetupPending);
@@ -463,7 +470,7 @@ export const layerThreadWorktreeRestore = Layer.effect(
         worktreePath,
       }: Pick<WorktreeThread, "projectId" | "worktreePath">) {
         if (worktreePath === null || setupRunning.has(path.resolve(worktreePath))) return undefined;
-        if (!(yield* setupMarkerExists(worktreePath))) return undefined;
+        if (!(yield* hasPendingSetup(worktreePath))) return undefined;
         // A failed lookup leaves the marker, so setup runs on the next turn.
         const project = yield* projects.getById(projectId).pipe(
           Effect.map(Option.getOrUndefined),
@@ -474,6 +481,7 @@ export const layerThreadWorktreeRestore = Layer.effect(
       // A marker left behind would rerun setup on the retried start, so this fails instead.
       setupDone: Effect.fn("ThreadWorktreeRestore.setupDone")(function* (worktreePath: string) {
         yield* fileSystem.remove(yield* pendingSetupMarker(worktreePath), { force: true });
+        setupPendingInMemory.delete(path.resolve(worktreePath));
       }),
       runSetupOnce: Effect.fn("ThreadWorktreeRestore.runSetupOnce")(function* <A, E, R>(
         worktreePath: string,
@@ -489,7 +497,7 @@ export const layerThreadWorktreeRestore = Layer.effect(
               ? Effect.undefined
               : recreated
                 ? setup
-                : Effect.flatMap(setupMarkerExists(worktreePath), (pending) =>
+                : Effect.flatMap(hasPendingSetup(worktreePath), (pending) =>
                     pending ? setup : Effect.undefined,
                   ),
           (claimed) => Effect.sync(() => claimed && setupRunning.delete(key)),
