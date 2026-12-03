@@ -152,6 +152,7 @@ type FakeProviderCall =
       readonly title: string;
       readonly draft: unknown;
       readonly private?: boolean;
+      readonly body?: string;
     }
   | { readonly operation: "getChangeRequest"; readonly reference: string }
   | {
@@ -603,6 +604,7 @@ function createFakeSourceControlProvider(scenario: FakeProviderScenario = {}): {
           title: input.title,
           draft: "draft" in input ? input.draft : undefined,
           ...(input.private === undefined ? {} : { private: input.private }),
+          body: input.body ?? NodeFS.readFileSync(input.bodyFile, "utf8"),
         }).pipe(Effect.andThen(scenario.onPrCreate ?? Effect.void)),
       retargetChangeRequest: (input) =>
         record(input.cwd, {
@@ -6964,6 +6966,102 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         { baseRefName: "main", headSelector: "octocat:topic" },
       ]);
     }),
+  it.effect(
+    "applies native creation rules to each layer without replaying them on existing MRs",
+    () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTempDir("t3code-mr-creation-rules-");
+        yield* initRepo(cwd);
+        const remote = yield* createBareRemote();
+        yield* runGit(cwd, ["remote", "add", "origin", remote]);
+        yield* runGit(cwd, ["push", "-u", "origin", "main"]);
+        const branches = ["feature/first", "feature/second", "feature/third"];
+        for (const [index, branch] of branches.entries()) {
+          yield* runGit(cwd, ["checkout", "-b", branch]);
+          NodeFS.writeFileSync(NodePath.join(cwd, `layer-${index}.txt`), `${branch}\n`);
+          yield* runGit(cwd, ["add", "."]);
+          yield* runGit(cwd, [
+            "commit",
+            "-m",
+            ["feat: Add behavior", "fix: Correct behavior", "docs: Explain behavior"][index]!,
+          ]);
+          yield* runGit(cwd, ["push", "-u", "origin", branch]);
+        }
+        NodeFS.mkdirSync(NodePath.join(cwd, ".t3code"));
+        NodeFS.appendFileSync(NodePath.join(cwd, ".git/info/exclude"), "\n.t3code/\n");
+        NodeFS.writeFileSync(
+          NodePath.join(cwd, ".t3code/vcs.json"),
+          JSON.stringify({
+            mergeRequestCreation: {
+              always: {
+                labels: ["priority::normal"],
+                commands: ["/assign @maintainer", "/request_review @review-bot"],
+              },
+              feature: { labels: ["dev::Feature"] },
+              bugfix: { labels: ["dev::Bug"] },
+            },
+          }),
+        );
+        const reviews: Record<string, ReadonlyArray<FakeChangeRequest>> = {};
+        const fake = createFakeSourceControlProvider({
+          kind: "gitlab",
+          prListByHeadSelector: reviews,
+        });
+        const { manager } = yield* makeManager({
+          sourceControlProvider: {
+            ...fake.service,
+            createChangeRequest: (input) =>
+              fake.service.createChangeRequest(input).pipe(
+                Effect.tap(() =>
+                  Effect.sync(() => {
+                    const number = Object.keys(reviews).length + 1;
+                    reviews[input.headSelector] = [
+                      {
+                        number,
+                        title: input.title,
+                        url: `https://gitlab.example/acme/app/-/merge_requests/${number}`,
+                        headRefName: input.headSelector,
+                        baseRefName: input.baseRefName,
+                        isCrossRepository: false,
+                      },
+                    ];
+                  }),
+                ),
+              ),
+          },
+          textGeneration: {
+            generatePrContent: () =>
+              Effect.succeed({
+                title: "Layer change",
+                body: "## Summary\nLayer change\n\n/assign @ai-choice\n/label ~ai-choice",
+              }),
+          },
+        });
+        yield* manager.manageStack({ cwd, action: "adopt", base: "main", branches });
+        yield* runStackedAction(manager, { cwd, action: "create_pr" });
+        const requests = fake.calls.filter((call) => call.operation === "createChangeRequest");
+        expect(requests.map((call) => call.headSelector)).toEqual(branches);
+        for (const [index, request] of requests.entries()) {
+          expect(request.body).toContain("/assign @maintainer\n/request_review @review-bot");
+          expect(request.body).toContain('/label ~"priority::normal"');
+          expect(request.body).not.toContain("ai-choice");
+          if (index === 0) expect(request.body).toContain('~"dev::Feature"');
+          else if (index === 1) {
+            expect(request.body).toContain('~"dev::Bug"');
+            expect(request.body).not.toContain('~"dev::Feature"');
+          } else expect(request.body).not.toContain("dev::");
+        }
+        yield* runStackedAction(manager, { cwd, action: "push" });
+        yield* runStackedAction(manager, { cwd, action: "create_pr" });
+        expect(created(fake.calls)).toHaveLength(3);
+        const regenerated = yield* manager.generatePullRequestDescription({
+          cwd,
+          projectId: ProjectId.make("project"),
+        });
+        expect(regenerated.body).toBe("## Summary\nLayer change");
+      }),
+  );
+
   it.effect.each([undefined, "42"])(
     "regenerates from local branch commits against the existing PR target (reference: %s)",
     (reference) =>

@@ -31,6 +31,25 @@ const HooksConfig = Schema.Struct({
   ),
 });
 
+const CreationActions = Schema.Struct({
+  labels: Schema.optional(
+    Schema.Array(TrimmedNonEmptyString.check(Schema.isPattern(/^[^\r\n]+$/))),
+  ),
+  commands: Schema.optional(
+    Schema.Array(
+      TrimmedNonEmptyString.check(Schema.isPattern(/^\/[a-z][a-z0-9_-]*(?:[ \t][^\r\n]*)?$/i)),
+    ),
+  ),
+});
+const MergeRequestCreation = Schema.Struct({
+  always: Schema.optional(CreationActions),
+  feature: Schema.optional(CreationActions),
+  bugfix: Schema.optional(CreationActions),
+  copyIssueMetadata: Schema.optional(Schema.Boolean),
+  closeIssueFromBranch: Schema.optional(Schema.Boolean),
+});
+export type MergeRequestCreationRules = typeof MergeRequestCreation.Type;
+
 const ProjectVcsConfig = Schema.Struct({
   vcs: Schema.optional(
     Schema.Struct({
@@ -40,6 +59,7 @@ const ProjectVcsConfig = Schema.Struct({
   vcsKind: Schema.optional(VcsDriverKind),
   branchNaming: Schema.optional(BranchNamingConfig),
   hooks: Schema.optional(HooksConfig),
+  mergeRequestCreation: Schema.optional(MergeRequestCreation),
 });
 const ProjectVcsConfigJson = fromLenientJson(ProjectVcsConfig);
 const decodeProjectVcsConfigJson = Schema.decodeUnknownEffect(ProjectVcsConfigJson);
@@ -100,6 +120,9 @@ export class VcsProjectConfig extends Context.Service<
     readonly resolveChangeRequestContext: (input: {
       readonly cwd: string;
     }) => Effect.Effect<string | readonly [string, ...string[]] | null, VcsProjectConfigError>;
+    readonly resolveMergeRequestCreation: (input: {
+      readonly cwd: string;
+    }) => Effect.Effect<MergeRequestCreationRules | null, VcsProjectConfigError>;
   }
 >()("t3/vcs/VcsProjectConfig") {}
 
@@ -264,11 +287,20 @@ export const make = Effect.gen(function* () {
       return config.hooks?.changeRequestContext ?? null;
     });
 
+  const resolveMergeRequestCreation = Effect.fn("VcsProjectConfig.resolveMergeRequestCreation")(
+    function* (input: { readonly cwd: string }) {
+      const configPath = yield* findConfigPath(input.cwd);
+      if (Option.isNone(configPath)) return null;
+      return (yield* readConfig(input.cwd, configPath.value)).mergeRequestCreation ?? null;
+    },
+  );
+
   return VcsProjectConfig.of({
     resolveKind,
     resolveBranchNaming,
     resolveHooks,
     resolveChangeRequestContext,
+    resolveMergeRequestCreation,
   });
 });
 

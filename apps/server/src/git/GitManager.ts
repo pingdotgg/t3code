@@ -125,6 +125,10 @@ import type { WithLocalChanges } from "../workspace/workspaceLease.ts";
 import type { ChangeRequest } from "@t3tools/contracts";
 import { runLogicalCommitWorkflow } from "./LogicalCommitWorkflow.ts";
 import { readChangeRequestContext } from "./ChangeRequestContext.ts";
+import {
+  buildMergeRequestCreationBody,
+  stripMergeRequestCreationActions,
+} from "./MergeRequestCreation.ts";
 
 export interface GitActionProgressReporter {
   readonly publish: (event: GitActionProgressEvent) => Effect.Effect<void, never>;
@@ -3689,6 +3693,20 @@ export const make = Effect.gen(function* () {
     localBranch = headBranch,
   ) {
     const provider = yield* sourceControlProvider(cwd);
+    const creationRules =
+      provider.kind === "gitlab"
+        ? yield* vcsProjectConfig.resolveMergeRequestCreation({ cwd }).pipe(
+            Effect.mapError(
+              (cause) =>
+                new GitManagerError({
+                  operation: "generatePrContent",
+                  cwd,
+                  detail: cause.message,
+                  cause,
+                }),
+            ),
+          )
+        : null;
     const baseRangeRef = refs?.base ?? (yield* resolveBaseRangeRef(cwd, baseRef ?? baseBranch));
     const rangeContext = yield* gitCore.readRangeContext(cwd, baseRangeRef, refs?.head);
     const stylePolicy = yield* resolveStylePolicy(cwd, settings);
@@ -3721,7 +3739,7 @@ export const make = Effect.gen(function* () {
       Effect.provideService(VcsProcess.VcsProcess, vcsProcess),
       Effect.provideService(VcsProjectConfig.VcsProjectConfig, vcsProjectConfig),
     );
-    return yield* textGeneration.generatePrContent({
+    const generated = yield* textGeneration.generatePrContent({
       cwd,
       baseBranch,
       headBranch,
@@ -3736,6 +3754,11 @@ export const make = Effect.gen(function* () {
       modelSelection: settings.modelSelection,
       projectId: settings.projectId,
     });
+    return {
+      ...generated,
+      body: creationRules ? stripMergeRequestCreationActions(generated.body) : generated.body,
+      creationRules,
+    };
   });
 
   const verifyPublishedPrHead = Effect.fn("GitManager.verifyPublishedPrHead")(function* (
@@ -3803,7 +3826,7 @@ export const make = Effect.gen(function* () {
       readonly baseRef: string;
       readonly headBranch: string;
       readonly branch: string;
-    }) => Effect.Effect<{ readonly title: string; readonly body: string }, E>,
+    }) => Effect.Effect<{ readonly title: string; readonly body: string; readonly creationRules?: VcsProjectConfig.MergeRequestCreationRules | null }, E>,
     expectedBranch?: string,
     stackParent?: string,
     onCreate?: () => Effect.Effect<void>,
@@ -3881,11 +3904,37 @@ export const make = Effect.gen(function* () {
       baseRef: requestedBase ?? resolved.baseRef,
       headBranch: headContext.headBranch,
     });
+    let body = generated.body;
+    if (generated.creationRules) {
+      let subjects: string[] = [];
+      if (generated.creationRules.feature || generated.creationRules.bugfix) {
+        const baseRangeRef = yield* resolveBaseRangeRef(cwd, requestedBase ?? resolved.baseRef);
+        const commits = yield* gitCore.execute({
+          operation: "GitManager.mergeRequestCreation.commits",
+          cwd,
+          args: ["log", "--no-merges", "--format=%s", "--end-of-options", `${baseRangeRef}..HEAD`],
+        });
+        if (commits.stdoutTruncated)
+          return yield* new GitManagerError({
+            operation: "runPrStep",
+            cwd,
+            detail: "The commit range is too large to classify MR creation rules.",
+          });
+        subjects = commits.stdout.split(/\r?\n/).filter(Boolean);
+      }
+      body = buildMergeRequestCreationBody({
+        body,
+        branch: headContext.headBranch,
+        subjects,
+        rules: generated.creationRules,
+      });
+    }
+
     const bodyFile = path.join(
       tempDir,
       `t3code-pr-body-${process.pid}-${yield* randomUUIDv4(cwd)}.md`,
     );
-    yield* fileSystem.writeFileString(bodyFile, generated.body).pipe(
+    yield* fileSystem.writeFileString(bodyFile, body).pipe(
       Effect.mapError(
         (cause) =>
           new GitManagerError({
@@ -3920,7 +3969,7 @@ export const make = Effect.gen(function* () {
         title: generated.title,
         bodyFile,
         ...(draft ? { draft: true } : {}),
-        body: generated.body,
+        body,
       })
       .pipe(Effect.ensuring(fileSystem.remove(bodyFile).pipe(Effect.ignore)));
 

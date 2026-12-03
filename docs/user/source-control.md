@@ -162,6 +162,41 @@ instead of silently dropping content. Selected files are read from the current c
 regenerating a description for another branch. The configured command must be available on the environment; this example requires Node.js on PATH. An external
 script is also possible, for example `["python3", ".t3code/mr-context.py"]`.
 
+### GitLab MR creation rules
+
+Configure `mergeRequestCreation` in `.t3code/vcs.json` to apply labels and GitLab quick actions
+without asking the AI writer to generate them:
+
+```json
+{
+  "mergeRequestCreation": {
+    "always": {
+      "labels": ["priority::normal"],
+      "commands": ["/assign @maintainer", "/request_review @review-bot"]
+    },
+    "feature": { "labels": ["dev::Feature"] },
+    "bugfix": { "labels": ["dev::Bug"] },
+    "copyIssueMetadata": true,
+    "closeIssueFromBranch": true
+  }
+}
+```
+
+`always` runs for every new MR. A range containing any `feat:` commit also runs `feature`;
+a nonempty range containing only `fix:` commits runs `bugfix`. Scopes and breaking-change markers
+are supported, such as `feat(api)!:`. Other ranges receive only the always rules. Merge commits are
+ignored. Each stacked MR is classified from its own commits above its target branch.
+
+`commands` contains single-line GitLab quick actions, not shell commands. For branches such as
+`codex/issue-123`, `copyIssueMetadata` adds `/copy_metadata #123` and `closeIssueFromBranch` adds
+`Fixes #123`. Issue metadata is copied before configured commands and labels are applied.
+
+These rules run only when T3 creates a new MR. They are not replayed for existing MRs, pushes,
+or regenerated descriptions. When configured, T3 removes quick actions from AI-generated descriptions
+and appends the configured creation actions itself; literal examples in fenced code are preserved.
+The rules are GitLab-specific and are ignored by other source-control hosts.
+Set `mergeRequestCreation` to `{}` to suppress all creation actions while still excluding AI-generated commands.
+
 ### Run Git actions from an agent
 
 Agents in a full-access thread outside plan mode can use the same workflows as the sidebar.
