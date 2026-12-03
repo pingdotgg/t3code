@@ -28,12 +28,24 @@ describe("DaytonaV2SandboxBootstrap", () => {
         readonly env?: Record<string, string>;
       }> = [];
 
+      const writtenFiles = new Map<string, string>();
+
       const fakeSandbox = {
         sandboxId: "sbx_acme_1",
         files: {
           makeDir: (path: string) =>
             Effect.sync(() => {
               seenDirs.push(path);
+            }),
+          readText: (path: string) => {
+            const text = writtenFiles.get(path);
+            return text === undefined
+              ? Effect.fail({ _tag: "FileNotFound" })
+              : Effect.succeed(text);
+          },
+          write: (path: string, data: string) =>
+            Effect.sync(() => {
+              writtenFiles.set(path, data);
             }),
         },
         exec: (
@@ -143,6 +155,9 @@ describe("DaytonaV2SandboxBootstrap", () => {
           "/var/lib/t3/env-acme-1/userdata",
           "/mnt/plana",
         ]);
+        expect(writtenFiles).toEqual(
+          new Map([["/var/lib/t3/env-acme-1/userdata/environment-id", "env-acme-1\n"]]),
+        );
         expect(seenExecs).toEqual([
           {
             command: [
@@ -188,6 +203,8 @@ describe("DaytonaV2SandboxBootstrap", () => {
       sandboxId: "sbx_acme_1",
       files: {
         makeDir: () => Effect.undefined,
+        readText: () => Effect.fail({ _tag: "FileNotFound" }),
+        write: () => Effect.undefined,
       },
       exec: () => Effect.succeed({ exitCode: 1, stdout: "", stderr: "mount failed", result: "" }),
     } as unknown as DaytonaV2.ScopedDaytonaV2Sandbox;
@@ -220,6 +237,49 @@ describe("DaytonaV2SandboxBootstrap", () => {
           step: "mount_archil",
         });
       }
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("fails before linking when the state dir holds a different environment id", () => {
+    let started = false;
+    const fakeSandbox = {
+      sandboxId: "sbx_acme_1",
+      files: {
+        makeDir: () => Effect.undefined,
+        readText: () => Effect.succeed("env-other\n"),
+        write: () => Effect.die("must not overwrite an existing environment id"),
+      },
+      start: () =>
+        Effect.sync(() => {
+          started = true;
+        }),
+    } as unknown as DaytonaV2.ScopedDaytonaV2Sandbox;
+    const fakeClient = {
+      get: () => Effect.succeed(fakeSandbox),
+    } as unknown as DaytonaV2.CreateSandboxClient;
+
+    const layer = DaytonaV2SandboxBootstrap.layer.pipe(
+      Layer.provide(DaytonaV2SandboxPool.layerCreateSandbox(fakeClient, FAKE_RUNTIME_CONTEXT)),
+    );
+
+    return Effect.gen(function* () {
+      const bootstrapper = yield* DaytonaV2SandboxBootstrap.DaytonaV2SandboxBootstrap;
+      const result = yield* Effect.result(
+        bootstrapper.bootstrapAndStartLink({
+          target: { providerInstanceId: "plana-prod-acme", externalId: "sbx_acme_1" },
+          environmentId: EnvironmentId.make("env-acme-1"),
+          orgId: "org_acme",
+          relayUrl: "https://relay.planasolutions.ai",
+        }),
+      );
+      expect(Result.isFailure(result)).toBe(true);
+      if (Result.isFailure(result)) {
+        expect(result.failure).toMatchObject({
+          _tag: "DaytonaV2BootstrapError",
+          step: "write_environment_id",
+        });
+      }
+      expect(started).toBe(false);
     }).pipe(Effect.provide(layer));
   });
 });

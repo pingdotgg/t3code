@@ -27,6 +27,7 @@ import * as DaytonaV2SandboxPool from "./DaytonaV2SandboxPool.ts";
 export const DaytonaV2BootstrapStep = Schema.Literals([
   "resolve_sandbox",
   "create_dirs",
+  "write_environment_id",
   "mount_archil",
   "connect_link",
   "start_t3",
@@ -174,6 +175,29 @@ const makeBootstrap = Effect.gen(function* () {
       "create_dirs",
       Effect.all([input.sandbox.files.makeDir(stateDir), input.sandbox.files.makeDir(mountPath)]),
     );
+
+    // `t3` adopts this id instead of generating one, so it links under the provisioned id.
+    const environmentIdPath = `${stateDir}/environment-id`;
+    const persistedEnvironmentId = yield* run(
+      "write_environment_id",
+      input.sandbox.files.readText(environmentIdPath).pipe(
+        Effect.map((text) => text.trim()),
+        Effect.catchTags({ FileNotFound: () => Effect.succeed("") }),
+      ),
+    );
+    if (persistedEnvironmentId === "") {
+      yield* run(
+        "write_environment_id",
+        input.sandbox.files.write(environmentIdPath, `${input.environmentId}\n`),
+      );
+    } else if (persistedEnvironmentId !== input.environmentId) {
+      return yield* new DaytonaV2BootstrapError({
+        step: "write_environment_id",
+        providerInstanceId,
+        externalId,
+        detail: `${environmentIdPath} holds environment id '${persistedEnvironmentId}', expected '${input.environmentId}'`,
+      });
+    }
 
     if (input.archil === undefined) {
       return { mountPath, archilMounted: false };
