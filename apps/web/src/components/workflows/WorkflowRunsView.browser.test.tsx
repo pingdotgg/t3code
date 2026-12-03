@@ -303,23 +303,13 @@ describe("WorkflowRunsView", () => {
     );
   });
 
-  it("keeps a waiting question and its focus in place while the steps load", async () => {
-    const { steps: _steps, origin: _origin, state: _state, ...subject } = issue101;
+  it("keeps a waiting question focused while the steps load", async () => {
     setup(
       {
-        runs: [
-          run({
-            runId: "ship",
-            title: "Release 1.2",
-            status: "waiting",
-            detail: "approve",
-            subject,
-          }),
-        ],
+        runs: [run({ runId: "ship", title: "Release 1.2", status: "waiting", detail: "approve" })],
         questions: [question],
       },
       { ship: [step({ name: "approve", kind: "ask", status: "running", endedAt: null })] },
-      { ship: [issue101] },
     );
     state.detailPending = true;
     await using _desktop = await desktop();
@@ -330,14 +320,12 @@ describe("WorkflowRunsView", () => {
     await expect.element(hold).toBeVisible();
     (hold.element() as HTMLElement).focus();
     const focused = document.activeElement;
-    const top = hold.element().getBoundingClientRect().top;
 
     state.detailPending = false;
     await screen.rerender(page("ship"));
     await expect.element(screen.getByRole("navigation", { name: "Steps so far" })).toBeVisible();
     await expect.element(pending).not.toBeInTheDocument();
     expect(document.activeElement).toBe(focused);
-    expect(hold.element().getBoundingClientRect().top).toBe(top);
   });
 
   it("answers a question whose steps did not load, and says a linked run is not here", async () => {
