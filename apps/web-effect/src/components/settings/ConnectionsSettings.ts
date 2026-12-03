@@ -1,6 +1,6 @@
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { PullRequestRoutingPermission } from "@t3tools/client-runtime/connection";
-import { Html } from "effect/ui/html";
+import { Html, HtmlSubscription } from "effect/ui/html";
 import {
   ANOTHER_ADDRESS,
   linkDestination,
@@ -21,6 +21,7 @@ import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { ChevronsLeftRightEllipsis, Plus, Terminal } from "lucide";
 import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
@@ -35,6 +36,14 @@ import { hasCloudPublicConfig } from "../../cloud/publicConfig.ts";
 import * as Environments from "../../services/Environments.ts";
 import { parsePairingUrlFields } from "./connections/pairingFields.ts";
 import { confirmQuestion } from "./connections/confirmQuestion.ts";
+import { LinkSeveralDialog } from "./connections/LinkSeveralDialog.ts";
+import {
+  DEFAULT_RESOLVED_KEYBINDINGS,
+  resolveShortcutCommand,
+  shortcutLabelForCommand,
+  threadJumpCommandForIndex,
+  threadJumpIndexFromCommand,
+} from "../../lib/keybindings.ts";
 import { RemoveT3ConnectEnvironmentDialog } from "../clerk/RemoveT3ConnectEnvironmentDialog.ts";
 import { CloudEnvironmentConnectRows } from "../cloud/CloudEnvironmentConnectList.ts";
 import {
@@ -52,7 +61,7 @@ import {
 } from "../cloud/cloudConnectionCommands.ts";
 import { RefreshRelayDiscovery } from "../cloud/t3ConnectCommands.ts";
 import * as ServerConfig from "../../services/ServerConfig.ts";
-import { ConnectionsMap, type PeerLinkSummary } from "./AgentsConnectionsMap.ts";
+import { ConnectionsMap } from "./AgentsConnectionsMap.ts";
 import { MachineIcon } from "./AgentsMachineIcon.ts";
 import type { AgentsPeerLink } from "../../domain/settings/AgentsModel.ts";
 import { GetAgentsPeerLinks } from "../../queries/settings/GetAgentsPeerLinks.ts";
@@ -96,6 +105,7 @@ import {
   Dialog,
   Empty,
   Input,
+  Label,
   LucideIcon,
   NativeSelect,
   SegmentedControl,
@@ -105,6 +115,19 @@ import {
 } from "../../ui/index.ts";
 import { agentsResult } from "./agentsResult.ts";
 import * as SettingsAgentsApi from "../../services/SettingsAgentsApi.ts";
+import * as EnvironmentServices from "../../services/EnvironmentServices.ts";
+import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
+import { GetHostPeerLinks } from "../../queries/settings/GetHostPeerLinks.ts";
+import { GetSessionGrants } from "../../queries/settings/GetSessionGrants.ts";
+import { fleetGraphOf, GetFleetMachines, linkHosts } from "./connections/fleetGraph.ts";
+import type { PeerLinkSummary, ServerConfig as ServerConfigContract } from "@t3tools/contracts";
+import type { ConnectDiscovery as ConnectDiscoveryType } from "../cloud/cloudConnectionCommands.ts";
+import {
+  fleetLinkAction,
+  fleetLinkOffer,
+  fleetStacks,
+  type FleetLinkOffer,
+} from "@t3tools/client-runtime/environments-map";
 import { AgentsPeerLinksTag } from "../../domain/settings/AgentsModel.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
 
@@ -117,6 +140,13 @@ const LinkDraft = Schema.Struct({
   selectOpen: Schema.Boolean,
   /** Machines whose minting failed, so the dialog asks for a code instead. */
   mintFailed: Schema.Array(Schema.String),
+  /** The environment the link is made on; this page's own when null. */
+  source: Schema.optionalKey(Schema.NullOr(EnvironmentId)),
+});
+
+const FleetFocusSchema = Schema.Struct({
+  kind: Schema.Literals(["node", "edge", "stack"]),
+  id: Schema.String,
 });
 
 const AddMode = Schema.Literals(["remote", "ssh"]);
@@ -193,6 +223,44 @@ class RemoveEnvironmentRoute extends Command.Service<RemoveEnvironmentRoute>()(
       return ({ environmentId, routeId }) =>
         environments
           .removeRoute(environmentId, routeId)
+          .pipe(Effect.asVoid, Effect.mapError(actionError));
+    }),
+  );
+}
+
+class ReorderEnvironmentRoutes extends Command.Service<ReorderEnvironmentRoutes>()(
+  "settings/ConnectionsSettings/ReorderEnvironmentRoutes",
+  {
+    args: { environmentId: EnvironmentId, routeIds: Schema.Array(Schema.String) },
+    success: Schema.Void,
+    error: ConnectionActionError,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const environments = yield* Environments.Environments;
+      return ({ environmentId, routeIds }) =>
+        environments
+          .reorderRoutes(environmentId, routeIds)
+          .pipe(Effect.asVoid, Effect.mapError(actionError));
+    }),
+  );
+}
+
+class RenameEnvironment extends Command.Service<RenameEnvironment>()(
+  "settings/ConnectionsSettings/RenameEnvironment",
+  {
+    args: { environmentId: EnvironmentId, label: Schema.String },
+    success: Schema.Void,
+    error: ConnectionActionError,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const environments = yield* Environments.Environments;
+      return ({ environmentId, label }) =>
+        environments
+          .setLabel(environmentId, label)
           .pipe(Effect.asVoid, Effect.mapError(actionError));
     }),
   );
@@ -309,7 +377,8 @@ class UpdateLoadBalancing extends Command.Service<UpdateLoadBalancing>()(
 }
 
 class UnlinkPeer extends Command.Service<UnlinkPeer>()("settings/ConnectionsSettings/UnlinkPeer", {
-  args: { environmentId: EnvironmentId },
+  /** `source` holds the link; this page's own environment when absent. */
+  args: { environmentId: EnvironmentId, source: Schema.optionalKey(EnvironmentId) },
   success: Schema.Void,
   error: SettingsAgentsApi.SettingsAgentsError,
   invalidates: () => [AgentsPeerLinksTag],
@@ -317,7 +386,19 @@ class UnlinkPeer extends Command.Service<UnlinkPeer>()("settings/ConnectionsSett
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SettingsAgentsApi.SettingsAgentsApi;
-      return ({ environmentId }) => api.unlinkPeer(environmentId).pipe(Effect.asVoid);
+      const services = yield* EnvironmentServices.EnvironmentServices;
+      return ({ environmentId, source }) =>
+        source === undefined
+          ? api.unlinkPeer(environmentId).pipe(Effect.asVoid)
+          : EnvironmentServices.inEnvironment(source)(
+              Effect.flatMap(SettingsAgentsApi.SettingsAgentsApi, (routed) =>
+                routed.unlinkPeer(environmentId),
+              ),
+            ).pipe(
+              Effect.asVoid,
+              Effect.provideService(SettingsAgentsApi.SettingsAgentsApi, api),
+              Effect.provideService(EnvironmentServices.EnvironmentServices, services),
+            );
     }),
   );
 }
@@ -330,12 +411,40 @@ const ConfirmSubject = Schema.Union([
 
 const ConnectionsSettingsMessage = UiSchema.TaggedEnum({
   ChangedEnvironments: { environments: Schema.Array(Environments.EnvironmentEntry) },
+  ChangedRenameLabel: { value: Schema.String },
+  ChangedRoomForMap: { roomForMap: Schema.Boolean },
+  PressedLinkSeveral: {},
+  ToggledLoadPreferenceMenu: { environmentId: Schema.NullOr(EnvironmentId) },
+  ClosedLinkSeveral: {},
+  PressedSaveRename: {},
+  RequestedCloseRename: {},
+  CompletedRename: { error: Schema.NullOr(Schema.String) },
+  PressedReorderRoutes: { environmentId: EnvironmentId, routeIds: Schema.Array(Schema.String) },
+  CompletedCopyTraceId: { error: Schema.NullOr(Schema.String) },
   ReceivedPrimaryMachine: {
     machine: EnvironmentMachineKind,
     version: Schema.String,
     linksOffered: Schema.Boolean,
   },
-  PressedMapNode: { id: Schema.String },
+  SelectedMapFocus: { focus: Schema.NullOr(FleetFocusSchema) },
+  TickedMapNodes: { ids: Schema.Array(Schema.String) },
+  PressedMapLink: { sourceId: Schema.String, targetId: Schema.NullOr(Schema.String) },
+  PressedMapLinkSeveral: { sourceId: Schema.String },
+  PressedMapLinkOne: { sourceId: Schema.String, targetId: Schema.String },
+  StartedLinkDrag: { sourceId: Schema.String },
+  DraggedLinkOver: { targetId: Schema.NullOr(Schema.String) },
+  EndedLinkDrag: {},
+  DismissedDropped: {},
+  ToggledDroppedMenu: { open: Schema.Boolean },
+  ToggledStack: { stackId: Schema.String },
+  ChangedStackQuery: { value: Schema.String },
+  PressedForgetEdge: {
+    edgeId: Schema.String,
+    source: EnvironmentId,
+    environmentId: EnvironmentId,
+  },
+  CompletedForgetEdge: { error: Schema.NullOr(Schema.String) },
+  PressedMapAddEnvironment: { host: Schema.NullOr(Schema.String) },
   PickedView: { view: EnvironmentsView },
   ChangedMapQuery: { value: Schema.String },
   PressedZoomIn: {},
@@ -373,7 +482,13 @@ const ConnectionsSettingsMessage = UiSchema.TaggedEnum({
   CompletedAction: { error: Schema.NullOr(Schema.String) },
   PressedRetry: { environmentId: EnvironmentId },
   PressedCopyDiagnostics: { text: Schema.String },
-  CompletedCopy: { error: Schema.NullOr(Schema.String), title: Schema.String },
+  CompletedCopy: {
+    error: Schema.NullOr(Schema.String),
+    /** The success toast, or null for none. */
+    title: Schema.NullOr(Schema.String),
+    description: Schema.optionalKey(Schema.String),
+    failureTitle: Schema.String,
+  },
   PressedAddRoute: { environmentId: EnvironmentId, label: Schema.String },
   PressedRemoveRoute: {
     environmentId: EnvironmentId,
@@ -520,6 +635,56 @@ const isAccess = (value: string): value is AuthMcpClientAccess =>
   AGENTS_ACCESS_LEVELS.some((level) => level.access === value);
 
 /** apps/web's AddEnvironmentDialog: a remote link, or (in the desktop app) an SSH host. */
+/** apps/web's RenameEnvironmentDialog. */
+const RenameDialog = (h: H, renaming: { readonly label: string; readonly saving: boolean }, m: M) =>
+  Dialog.Root(h, {
+    key: "rename-environment",
+    props: { open: true },
+    onEmit: Dialog.events(h, {
+      onClose: () => ConnectionsSettingsMessage.RequestedCloseRename(),
+    }),
+    view: (dialog) =>
+      Dialog.Content(h, dialog, {
+        size: "md",
+        resolve: m,
+        children: [
+          h.form
+            .class("flex min-h-0 flex-col")
+            .on("submit", () => ConnectionsSettingsMessage.PressedSaveRename())
+            .children(
+              Dialog.Header(h).children(
+                Dialog.Title(h, dialog).children(m(msg("Rename environment"))),
+              ),
+              Dialog.Panel(h).children(
+                h.div.class("grid gap-1.5").children(
+                  Label(h)
+                    .attr("for", "environment-label")
+                    .children(m(msg("Label"))),
+                  Input(h, {
+                    value: renaming.label,
+                    disabled: renaming.saving,
+                    onUpdate: (value) => ConnectionsSettingsMessage.ChangedRenameLabel({ value }),
+                  })
+                    .attr("id", "environment-label")
+                    .attr("required", "")
+                    .attr("autofocus", ""),
+                ),
+              ),
+              Dialog.Footer(h).children(
+                Button(h, {
+                  variant: "outline",
+                  onPress: ConnectionsSettingsMessage.RequestedCloseRename(),
+                }).children(m(msg("Cancel"))),
+                Button(h, {
+                  type: "submit",
+                  disabled: renaming.saving || renaming.label.trim() === "",
+                }).children(renaming.saving ? m(msg("Saving…")) : m(msg("Save"))),
+              ),
+            ),
+        ],
+      }),
+  });
+
 const AddEnvironmentDialog = (
   h: H,
   draft: typeof SavedDraft.Type,
@@ -532,6 +697,8 @@ const AddEnvironmentDialog = (
     readonly hosts: ReadonlyArray<DesktopDiscoveredSshHost> | null;
     readonly error: string | null;
   },
+  /** The primary's keybindings, whose thread-jump shortcuts pick a listed host. */
+  keybindings: typeof DEFAULT_RESOLVED_KEYBINDINGS,
   m: M,
 ) => {
   const modeCard = (
@@ -679,32 +846,68 @@ const AddEnvironmentDialog = (
               label: m(msg("SSH host or alias")),
               placeholder: m(msg("Search hosts or type devbox")),
               resolve: m,
+            }).on("keydown", (press) => {
+              if (press.composing) return undefined;
+              // apps/web: the thread-jump shortcuts pick the nth listed host.
+              const command = resolveShortcutCommand(press, {
+                keybindings,
+                context: { modelPickerOpen: false },
+              });
+              const index = threadJumpIndexFromCommand(command ?? "");
+              const picked = index === null ? undefined : hosts[index];
+              if (draft.sshHostsOpen && picked !== undefined) {
+                return ConnectionsSettingsMessage.PickedSshHost({
+                  value: sshHostSuggestionValue(picked),
+                });
+              }
+              // Enter with no host list open adds the typed host, as apps/web does.
+              return press.key === "Enter" &&
+                !(draft.sshHostsOpen && hosts.length > 0) &&
+                draft.sshHost.trim().length > 0
+                ? ConnectionsSettingsMessage.PressedSubmitAdd()
+                : undefined;
             }),
             Autocomplete.Content(h, autocomplete, {
               empty:
                 ssh.hosts === null
                   ? m(msg("Loading hosts…"))
                   : m(msg`No hosts match "${{ query: draft.sshHost.trim() }}".`),
-              children: hosts.map((host) => {
-                const value = sshHostSuggestionValue(host);
-                const address = formatSshTarget(host);
-                return autocomplete
-                  .item({
-                    element: h.div.class(
-                      "flex h-8 min-h-8 cursor-pointer select-none items-center gap-2 whitespace-nowrap rounded-sm px-2 text-sm text-foreground outline-none data-highlighted:bg-accent data-highlighted:text-accent-foreground",
-                    ),
-                    value,
-                  })
-                  .key(`${host.alias}:${host.hostname}:${host.port ?? ""}`)
-                  .children(
-                    h.span.class("min-w-0 truncate font-medium").children(host.alias),
-                    address === host.alias
-                      ? h.span.class("flex-1")
-                      : h.span
-                          .class("min-w-0 flex-1 truncate text-xs text-muted-foreground")
-                          .children(address),
-                  );
-              }),
+              // apps/web caps the host list at max-h-72; the popup scrolls beyond it.
+              children: [
+                h.div.class("max-h-72 overflow-y-auto").children(
+                  hosts.map((host, index) => {
+                    const value = sshHostSuggestionValue(host);
+                    const address = formatSshTarget(host);
+                    const jump = index < 9 ? threadJumpCommandForIndex(index) : null;
+                    const shortcut =
+                      jump === null ? null : shortcutLabelForCommand(jump, { keybindings });
+                    return autocomplete
+                      .item({
+                        element: h.div.class(
+                          "flex h-8 min-h-8 cursor-pointer select-none items-center gap-2 whitespace-nowrap rounded-sm px-2 text-sm text-foreground outline-none data-highlighted:bg-accent data-highlighted:text-accent-foreground",
+                        ),
+                        value,
+                      })
+                      .key(`${host.alias}:${host.hostname}:${host.port ?? ""}`)
+                      .children(
+                        h.span.class("min-w-0 truncate font-medium").children(host.alias),
+                        address === host.alias
+                          ? h.span.class("flex-1")
+                          : h.span
+                              .class("min-w-0 flex-1 truncate text-xs text-muted-foreground")
+                              .children(address),
+                        shortcut === null
+                          ? null
+                          : h.kbd
+                              .attr("data-slot", "command-shortcut")
+                              .class(
+                                "ms-auto shrink-0 font-sans text-xs font-medium tracking-widest text-secondary-label",
+                              )
+                              .children(shortcut),
+                      );
+                  }),
+                ),
+              ],
             }),
           ),
       }),
@@ -719,6 +922,11 @@ const AddEnvironmentDialog = (
           disabled: adding,
           onUpdate: (value) => ConnectionsSettingsMessage.ChangedSshUsername({ value }),
         })
+          .on("keydown", ({ key, composing }) =>
+            key === "Enter" && !composing && draft.sshHost.trim().length > 0
+              ? ConnectionsSettingsMessage.PressedSubmitAdd()
+              : undefined,
+          )
           .attr("placeholder", "root")
           .attr("spellcheck", "false"),
       ),
@@ -729,6 +937,11 @@ const AddEnvironmentDialog = (
           disabled: adding,
           onUpdate: (value) => ConnectionsSettingsMessage.ChangedSshPort({ value }),
         })
+          .on("keydown", ({ key, composing }) =>
+            key === "Enter" && !composing && draft.sshHost.trim().length > 0
+              ? ConnectionsSettingsMessage.PressedSubmitAdd()
+              : undefined,
+          )
           .attr("placeholder", "22")
           .attr("inputmode", "numeric")
           .attr("spellcheck", "false"),
@@ -1082,7 +1295,13 @@ const LinkDialog = (
   });
 };
 
-const LinkedRow = (h: H, link: AgentsPeerLink, forgetting: boolean, m: M) => {
+const LinkedRow = (
+  h: H,
+  link: AgentsPeerLink,
+  forgetting: boolean,
+  m: M,
+  onForget: Msg = ConnectionsSettingsMessage.PressedForget({ environmentId: link.environmentId }),
+) => {
   const status =
     link.status === "expired"
       ? m(msg("Expired. Link it again with a new pairing code."))
@@ -1122,9 +1341,7 @@ const LinkedRow = (h: H, link: AgentsPeerLink, forgetting: boolean, m: M) => {
             size: "xs",
             variant: "destructive-outline",
             disabled: forgetting,
-            onPress: ConnectionsSettingsMessage.PressedForget({
-              environmentId: link.environmentId,
-            }),
+            onPress: onForget,
           })
             .attr("aria-label", m(msg`Forget ${{ name: link.label }}`))
             .children(forgetting ? m(msg("Forgetting…")) : m(msg("Forget"))),
@@ -1147,25 +1364,6 @@ const ViewSwitch = (h: H, view: typeof EnvironmentsView.Type, m: M) =>
     ],
     onChange: (picked) => ConnectionsSettingsMessage.PickedView({ view: picked }),
   });
-
-const peerLinkSummary = (
-  offered: boolean,
-  result: AsyncResult.AsyncResult<
-    ReadonlyArray<AgentsPeerLink>,
-    SettingsAgentsApi.SettingsAgentsError
-  >,
-): PeerLinkSummary =>
-  !offered
-    ? { _tag: "off" }
-    : AsyncResult.isSuccess(result)
-      ? {
-          _tag: "loaded",
-          count: result.value.length,
-          targets: result.value.map((link) => link.environmentId),
-        }
-      : AsyncResult.isFailure(result)
-        ? { _tag: "error" }
-        : { _tag: "loading" };
 
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 2;
@@ -1225,6 +1423,137 @@ function unsavedSshHosts(
 const toggled = (list: ReadonlyArray<string>, id: string) =>
   list.includes(id) ? list.filter((value) => value !== id) : [...list, id];
 
+type Keyed<A, E> = {
+  readonly get: (args: {
+    readonly environmentId: EnvironmentId;
+  }) => Option.Option<{ readonly result: AsyncResult.AsyncResult<A, E> }>;
+};
+
+/** The environments map's graph, from the catalog and what each environment reports. */
+const mapGraphOf = (
+  model: {
+    readonly environments: ReadonlyArray<Environments.EnvironmentEntry>;
+    readonly connectDiscovery: ConnectDiscoveryType | null;
+    readonly primaryMachine: EnvironmentMachineKind;
+    readonly machines: Readonly<Record<string, { readonly machine: EnvironmentMachineKind }>>;
+  },
+  queries: {
+    readonly fleetConfigs: Keyed<ServerConfigContract, unknown>;
+    readonly fleetGrants: Keyed<SessionGrantsResult, unknown>;
+    readonly hostLinks: Keyed<
+      ReadonlyArray<PeerLinkSummary>,
+      SettingsAgentsApi.SettingsAgentsError
+    >;
+    readonly fleetMachines: AsyncResult.AsyncResult<ReadonlyArray<LinkMachine>, unknown>;
+  },
+  m: M,
+) => {
+  const value = <A, E>(keyed: Keyed<A, E>, environmentId: EnvironmentId) =>
+    Option.getOrNull(
+      Option.flatMap(keyed.get({ environmentId }), (entry) => AsyncResult.value(entry.result)),
+    );
+  const machines = Option.getOrElse(
+    AsyncResult.value(queries.fleetMachines),
+    (): ReadonlyArray<LinkMachine> => [],
+  );
+  const saved = new Set(model.environments.map((entry) => entry.environmentId));
+  const availability = new Map(
+    (model.connectDiscovery?.machines ?? []).map((machine) => [
+      machine.environmentId,
+      machine.availability,
+    ]),
+  );
+  return fleetGraphOf({
+    clientLabel: isElectron ? m(msg("This device")) : m(msg("This browser")),
+    environments: model.environments,
+    machines,
+    machineOf: (environmentId) =>
+      model.environments.some((entry) => entry.environmentId === environmentId && entry.primary)
+        ? model.primaryMachine
+        : (model.machines[environmentId]?.machine ?? null),
+    factsOf: (environmentId) => {
+      const links = Option.getOrUndefined(queries.hostLinks.get({ environmentId }))?.result;
+      return {
+        config: value(queries.fleetConfigs, environmentId),
+        grants: value(queries.fleetGrants, environmentId),
+        links:
+          links === undefined
+            ? undefined
+            : AsyncResult.isSuccess(links)
+              ? { _tag: "loaded", links: links.value }
+              : AsyncResult.isFailure(links)
+                ? {
+                    _tag: "error",
+                    message: Option.getOrElse(
+                      Option.map(
+                        AsyncResult.error(links),
+                        SettingsAgentsApi.settingsAgentsErrorText,
+                      ),
+                      () => "",
+                    ),
+                  }
+                : { _tag: "loading" },
+      };
+    },
+    connectMachines: hasCloudPublicConfig()
+      ? machines
+          .filter((machine) => machine.connectOnly && !saved.has(machine.environmentId))
+          .map((machine) => ({
+            environmentId: machine.environmentId,
+            label: machine.label,
+            machine: machine.machine,
+            availability: availability.get(machine.environmentId) ?? "checking",
+          }))
+      : [],
+    // Health counts days until a link expires; the minute is enough.
+    now: Math.floor(Date.now() / 60_000) * 60_000,
+    m,
+  });
+};
+
+/** A link as the server reports it, in the shape the list's rows read. */
+const agentsPeerLinkOf = (link: PeerLinkSummary): AgentsPeerLink => ({
+  environmentId: link.environmentId,
+  label: link.label,
+  urls: link.urls,
+  access: link.access,
+  status: link.status,
+  linkedAt: DateTime.formatIso(link.linkedAt),
+  expiresAt: DateTime.formatIso(link.expiresAt),
+  lastError: link.lastError,
+});
+
+const loadLinkMachines = LoadLinkMachines.make().pipe(
+  Command.map((machines) =>
+    ConnectionsSettingsMessage.ReceivedLinkMachines({ machines: [...machines] }),
+  ),
+);
+
+/**
+ * apps/web's openLinkDialog: the link dialog from `source`, with the machine or address an offer
+ * names already picked. The primary links from this page's own services.
+ */
+const linkDraftFor = (
+  model: { readonly environments: ReadonlyArray<Environments.EnvironmentEntry> },
+  source: EnvironmentId,
+  offer: Extract<FleetLinkOffer, { kind: "link" }> | null,
+): typeof LinkDraft.Type => ({
+  url: offer?.target.kind === "address" ? (offer.target.address ?? "") : "",
+  pairingCode: "",
+  access: "approval-required",
+  choice:
+    offer === null
+      ? null
+      : offer.target.kind === "machine"
+        ? offer.target.environmentId
+        : ANOTHER_ADDRESS,
+  selectOpen: false,
+  mintFailed: [],
+  source: model.environments.some((entry) => entry.environmentId === source && entry.primary)
+    ? null
+    : source,
+});
+
 export const ConnectionsSettings = Html.component({
   name: "ConnectionsSettings",
   props: SettingsSectionProps,
@@ -1233,9 +1562,42 @@ export const ConnectionsSettings = Html.component({
     primaryMachine: EnvironmentMachineKind,
     primaryVersion: Schema.NullOr(Schema.String),
     /** The map node whose details show: "client" for this browser, or an environment id. */
-    mapSelection: Schema.NullOr(Schema.String),
+    mapFocus: Schema.NullOr(FleetFocusSchema),
+    /** Stacks of machines opened on the map. */
+    expandedStacks: Schema.Array(Schema.String),
+    /** A link handle being dragged, and the machine it is over. */
+    linkDrag: Schema.NullOr(
+      Schema.Struct({ sourceId: Schema.String, overId: Schema.NullOr(Schema.String) }),
+    ),
+    /** A drop none of whose machines can be linked in one go: each needs a pairing code. */
+    dropped: Schema.NullOr(
+      Schema.Struct({
+        kind: Schema.Literal("code-only"),
+        sourceId: Schema.String,
+        sourceEnvironmentId: EnvironmentId,
+        machineIds: Schema.Array(Schema.String),
+      }),
+    ),
+    droppedMenuOpen: Schema.Boolean,
+    stackQuery: Schema.String,
+    /** The map link being forgotten. */
+    forgettingEdge: Schema.NullOr(Schema.String),
     linksOffered: Schema.Boolean,
     view: EnvironmentsView,
+    /** Whether the viewport is md or wider; narrower ones only get the list, as apps/web. */
+    roomForMap: Schema.Boolean,
+    /** apps/web's "Link several…" dialog. */
+    /** apps/web's "Link several…" dialog: the environment it links from and what it starts with. */
+    linkSeveral: Schema.NullOr(
+      Schema.Struct({
+        source: Schema.NullOr(EnvironmentId),
+        preset: Schema.Array(EnvironmentId),
+        presetOnly: Schema.Boolean,
+      }),
+    ),
+    loadPreferenceOpen: Schema.NullOr(EnvironmentId),
+    /** Whether the load balancing settings arrived; their controls wait for them. */
+    loadBalancingLoaded: Schema.Boolean,
     mapQuery: Schema.String,
     zoom: Schema.Number,
     addDraft: Schema.NullOr(SavedDraft),
@@ -1286,6 +1648,10 @@ export const ConnectionsSettings = Html.component({
     ),
     /** A route removal or local-environment relaunch waiting on the confirm dialog. */
     confirming: ConfirmDialog.State(ConfirmSubject),
+    /** apps/web's RenameEnvironmentDialog, open with its draft label. */
+    renaming: Schema.NullOr(
+      Schema.Struct({ environmentId: EnvironmentId, label: Schema.String, saving: Schema.Boolean }),
+    ),
   }),
   message: ConnectionsSettingsMessage,
   reads: { i18n: I18n },
@@ -1293,6 +1659,31 @@ export const ConnectionsSettings = Html.component({
     peerLinks: {
       query: GetAgentsPeerLinks,
       args: ({ props }) => ({ environmentId: props.environmentId }),
+    },
+    // apps/web's useFleetGraph reads each environment's config, session and links.
+    fleetConfigs: {
+      queryMany: LiveServerConfig,
+      args: ({ model }) =>
+        model.environments.map((entry) => ({ environmentId: entry.environmentId })),
+    },
+    fleetGrants: {
+      queryMany: GetSessionGrants,
+      args: ({ model }) =>
+        model.environments
+          .filter((entry) => entry.connectionPhase === "connected")
+          .map((entry) => ({ environmentId: entry.environmentId })),
+    },
+    fleetMachines: { query: GetFleetMachines, args: () => ({}) },
+    hostLinks: {
+      queryMany: GetHostPeerLinks,
+      args: ({ model, queries }) =>
+        linkHosts(model.environments, (environmentId) =>
+          Option.getOrNull(
+            Option.flatMap(queries.fleetConfigs.get({ environmentId }), (entry) =>
+              AsyncResult.value(entry.result),
+            ),
+          ),
+        ).map((entry) => ({ environmentId: entry.environmentId })),
     },
   },
   restore: (model) => ({
@@ -1302,6 +1693,7 @@ export const ConnectionsSettings = Html.component({
     linking: false,
     forgetting: null,
     pendingT3ConnectRemoval: null,
+    renaming: null,
     rowMenu: null,
     iconMenu: null,
     busy: null,
@@ -1315,9 +1707,19 @@ export const ConnectionsSettings = Html.component({
       environments: [],
       primaryMachine: "server",
       primaryVersion: null,
-      mapSelection: null,
+      mapFocus: null,
+      expandedStacks: [],
+      linkDrag: null,
+      dropped: null,
+      droppedMenuOpen: false,
+      stackQuery: "",
+      forgettingEdge: null,
       linksOffered: false,
       view: "map",
+      roomForMap: true,
+      linkSeveral: null,
+      loadPreferenceOpen: null,
+      loadBalancingLoaded: false,
       mapQuery: "",
       zoom: 1,
       addDraft: null,
@@ -1356,8 +1758,12 @@ export const ConnectionsSettings = Html.component({
       relayManaged: [],
       pendingT3ConnectRemoval: null,
       confirming: null,
+      renaming: null,
     }),
     subscriptions: ({ model }) => [
+      HtmlSubscription.onMediaQuery("(min-width: 48rem)", (roomForMap) =>
+        ConnectionsSettingsMessage.ChangedRoomForMap({ roomForMap }),
+      ),
       ...(hasCloudPublicConfig()
         ? [
             connectDiscoverySubscription("connect-discovery", (discovery) =>
@@ -1367,7 +1773,9 @@ export const ConnectionsSettings = Html.component({
               ConnectionsSettingsMessage.ReceivedRelayManaged({ ids: [...ids] }),
             ),
             // The list's own rows ask on mount; the map asks once as apps/web's map does.
-            model.view === "map" ? refreshDiscoveryOnMount("connect-map-discovery") : null,
+            model.view === "map" && model.roomForMap
+              ? refreshDiscoveryOnMount("connect-map-discovery")
+              : null,
           ]
         : []),
       ...model.environments
@@ -1453,8 +1861,104 @@ export const ConnectionsSettings = Html.component({
         $.evolve({ environments, desktopLocalAddresses: readDesktopLocalAddresses() }),
       ReceivedPrimaryMachine: ($, { machine, version, linksOffered }) =>
         $.evolve({ primaryMachine: machine, primaryVersion: version, linksOffered }),
-      PressedMapNode: ($, { id }) =>
-        $.evolve({ mapSelection: (selected) => (selected === id ? null : id), ticked: [] }),
+      SelectedMapFocus: ($, { focus }) => $.evolve({ mapFocus: focus, stackQuery: "" }),
+      TickedMapNodes: ($, { ids }) =>
+        $.evolve({
+          ticked: (ticked) => {
+            const next = new Set(ticked);
+            for (const id of ids) if (!next.delete(id)) next.add(id);
+            return [...next];
+          },
+        }),
+      PressedMapLink: ($, { sourceId, targetId }) => {
+        const graph = mapGraphOf($.model, $.queries, messagesFor($.reads.i18n.locale));
+        const stacks = fleetStacks(graph, new Set($.model.expandedStacks));
+        const action = fleetLinkAction(graph, stacks, new Set($.model.ticked), sourceId, targetId);
+        const done = $.evolve({ linkDrag: null });
+        if (action === null) return done;
+        if (action.kind === "code-only") {
+          return done.evolve({
+            dropped: {
+              kind: "code-only",
+              sourceId: action.sourceId,
+              sourceEnvironmentId: action.sourceEnvironmentId,
+              machineIds: [...action.machineIds],
+            },
+          });
+        }
+        if (action.kind === "batch") {
+          return done.evolve({
+            dropped: null,
+            linkSeveral: {
+              source: action.sourceEnvironmentId,
+              preset: [...action.environmentIds],
+              presetOnly: true,
+            },
+          });
+        }
+        return done
+          .evolve({
+            dropped: null,
+            linkDraft: linkDraftFor($.model, action.sourceEnvironmentId, action.offer),
+            linkMachines: [],
+            linkMintable: {},
+          })
+          .run(loadLinkMachines);
+      },
+      PressedMapLinkSeveral: ($, { sourceId }) => {
+        const graph = mapGraphOf($.model, $.queries, messagesFor($.reads.i18n.locale));
+        const source = graph.nodes.find((node) => node.id === sourceId);
+        if (source?.kind !== "environment" || source.linking !== "ready") return $.model;
+        const stacks = fleetStacks(graph, new Set($.model.expandedStacks));
+        const action = fleetLinkAction(graph, stacks, new Set($.model.ticked), sourceId, null);
+        return $.evolve({
+          dropped: null,
+          linkSeveral: {
+            source: source.environmentId,
+            preset: action?.kind === "batch" ? [...action.environmentIds] : [],
+            presetOnly: false,
+          },
+        });
+      },
+      PressedMapLinkOne: ($, { sourceId, targetId }) => {
+        const graph = mapGraphOf($.model, $.queries, messagesFor($.reads.i18n.locale));
+        const offer = fleetLinkOffer(graph, sourceId, targetId);
+        return offer.kind === "link"
+          ? $.evolve({
+              dropped: null,
+              droppedMenuOpen: false,
+              linkDraft: linkDraftFor($.model, offer.sourceEnvironmentId, offer),
+              linkMachines: [],
+              linkMintable: {},
+            }).run(loadLinkMachines)
+          : $.model;
+      },
+      StartedLinkDrag: ($, { sourceId }) => $.evolve({ linkDrag: { sourceId, overId: null } }),
+      DraggedLinkOver: ($, { targetId }) =>
+        $.evolve({ linkDrag: (drag) => (drag === null ? null : { ...drag, overId: targetId }) }),
+      EndedLinkDrag: ($) => $.evolve({ linkDrag: null }),
+      DismissedDropped: ($) => $.evolve({ dropped: null, droppedMenuOpen: false }),
+      ToggledDroppedMenu: ($, { open }) => $.evolve({ droppedMenuOpen: open }),
+      ToggledStack: ($, { stackId }) =>
+        $.evolve({
+          expandedStacks: (stacks) =>
+            stacks.includes(stackId) ? stacks.filter((id) => id !== stackId) : [...stacks, stackId],
+        }),
+      ChangedStackQuery: ($, { value }) => $.evolve({ stackQuery: value }),
+      PressedForgetEdge: ($, { edgeId, source, environmentId }) =>
+        $.model.forgettingEdge !== null
+          ? $.model
+          : $.evolve({ forgettingEdge: edgeId }).run(
+              UnlinkPeer.make({ environmentId, source }).pipe(
+                agentsResult((error) => ConnectionsSettingsMessage.CompletedForgetEdge({ error })),
+              ),
+            ),
+      CompletedForgetEdge: ($, { error }) =>
+        error === null
+          ? $.evolve({ forgettingEdge: null, mapFocus: null })
+          : $.evolve({ forgettingEdge: null, error }),
+      PressedMapAddEnvironment: ($, { host }) =>
+        $.evolve({ addDraft: { ...emptyAddDraft(null), host: host ?? "" }, addError: null }),
       PickedView: ($, { view }) => $.evolve({ view }),
       ChangedMapQuery: ($, { value }) => $.evolve({ mapQuery: value }),
       PressedZoomIn: ($) => $.evolve({ zoom: (zoom) => Math.min(MAX_ZOOM, zoom * 1.25) }),
@@ -1522,7 +2026,18 @@ export const ConnectionsSettings = Html.component({
         );
       },
       CompletedAdd: ($, { error }) => {
-        if (error !== null) return $.evolve({ adding: false, addError: error });
+        if (error !== null) {
+          const m = messagesFor($.reads.i18n.locale);
+          return $.evolve({ adding: false, addError: error }).send(
+            Toast.Owner,
+            Toast.add({
+              id: "environment-added",
+              variant: "error",
+              title: m(msg("Could not add backend")),
+              description: error,
+            }),
+          );
+        }
         const m = messagesFor($.reads.i18n.locale);
         const target = $.model.addDraft?.routeTarget ?? null;
         return $.evolve({ adding: false, addDraft: null }).send(
@@ -1711,8 +2226,19 @@ export const ConnectionsSettings = Html.component({
         const closed = $.evolve({ rowMenu: null, iconMenu: null });
         const env = $.model.environments.find((entry) => entry.environmentId === environmentId);
         switch (value) {
-          case "retry":
-            return closed.run(RetrySavedEnvironment.make({ environmentId }));
+          case "rename":
+            return closed.evolve({
+              renaming: { environmentId, label: env?.label ?? "", saving: false },
+            });
+          case "trace": {
+            const traceId = env?.traceId ?? null;
+            if (traceId === null) return closed;
+            return closed.run(
+              CopyConnectionText.make({ text: traceId }).pipe(
+                actionResult((error) => ConnectionsSettingsMessage.CompletedCopyTraceId({ error })),
+              ),
+            );
+          }
           case "routes":
             return closed.evolve({ routesOpen: (open) => toggled(open, environmentId) });
           case "mcp": {
@@ -1725,6 +2251,10 @@ export const ConnectionsSettings = Html.component({
                   ConnectionsSettingsMessage.CompletedCopy({
                     error,
                     title: m(msg("MCP URL copied")),
+                    description: m(
+                      msg`Add it to an agent, e.g. claude mcp add --transport http t3 ${{ url }}`,
+                    ),
+                    failureTitle: m(msg("Could not copy MCP URL")),
                   }),
                 ),
               ),
@@ -1798,21 +2328,84 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             actionResult((error) =>
               ConnectionsSettingsMessage.CompletedCopy({
                 error,
-                title: m(msg("Diagnostics copied")),
+                title: null,
+                failureTitle: m(msg("Could not copy diagnostics")),
               }),
             ),
           ),
         );
       },
-      CompletedCopy: ($, { error, title }) =>
-        $.send(
+      CompletedCopy: ($, { error, title, description, failureTitle }) =>
+        error === null && title === null
+          ? $.model
+          : $.send(
+              Toast.Owner,
+              Toast.add(
+                error === null
+                  ? { id: "connections-copy", variant: "success", title: title ?? "", description }
+                  : {
+                      id: "connections-copy",
+                      variant: "error",
+                      title: failureTitle,
+                      description: error,
+                    },
+              ),
+            ),
+      ChangedRoomForMap: ($, { roomForMap }) => $.evolve({ roomForMap }),
+      PressedLinkSeveral: ($) =>
+        $.evolve({ linkSeveral: { source: null, preset: [], presetOnly: false } }),
+      ToggledLoadPreferenceMenu: ($, { environmentId }) =>
+        $.evolve({ loadPreferenceOpen: environmentId }),
+      ClosedLinkSeveral: ($) => $.evolve({ linkSeveral: null }),
+      ChangedRenameLabel: ($, { value }) =>
+        $.evolve({
+          renaming: (renaming) => (renaming === null ? null : { ...renaming, label: value }),
+        }),
+      RequestedCloseRename: ($) => $.evolve({ renaming: null }),
+      PressedSaveRename: ($) => {
+        const renaming = $.model.renaming;
+        if (renaming === null || renaming.saving || renaming.label.trim() === "") return $.model;
+        return $.evolve({ renaming: { ...renaming, saving: true } }).run(
+          RenameEnvironment.make({
+            environmentId: renaming.environmentId,
+            label: renaming.label,
+          }).pipe(actionResult((error) => ConnectionsSettingsMessage.CompletedRename({ error }))),
+        );
+      },
+      CompletedRename: ($, { error }) => {
+        if (error === null) return $.evolve({ renaming: null });
+        const m = messagesFor($.reads.i18n.locale);
+        return $.evolve({
+          renaming: (renaming) => (renaming === null ? null : { ...renaming, saving: false }),
+        }).send(
+          Toast.Owner,
+          Toast.add({
+            id: "connections-rename",
+            variant: "error",
+            title: m(msg("Could not rename environment")),
+            description: error,
+          }),
+        );
+      },
+      PressedReorderRoutes: ($, { environmentId, routeIds }) =>
+        $.run(
+          ReorderEnvironmentRoutes.make({ environmentId, routeIds }).pipe(
+            actionResult((error) => ConnectionsSettingsMessage.CompletedAction({ error })),
+          ),
+        ),
+      CompletedCopyTraceId: ($, { error }) => {
+        if (error === null) return $.model;
+        const m = messagesFor($.reads.i18n.locale);
+        return $.send(
           Toast.Owner,
           Toast.add({
             id: "connections-copy",
-            variant: error === null ? "success" : "error",
-            title: error === null ? title : error,
+            variant: "error",
+            title: m(msg("Could not copy trace ID")),
+            description: error,
           }),
-        ),
+        );
+      },
       PressedAddRoute: ($, { environmentId, label }) =>
         $.evolve({ addDraft: emptyAddDraft({ environmentId, label }), addError: null }),
       PressedRemoveRoute: ($, { environmentId, routeId, question }) =>
@@ -1846,7 +2439,11 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
       },
       Ticked: ($, { now }) => $.evolve({ now }),
       ReceivedLoadBalancing: ($, { enabled, weights }) =>
-        $.evolve({ loadBalancingEnabled: enabled, loadBalancingWeights: weights }),
+        $.evolve({
+          loadBalancingEnabled: enabled,
+          loadBalancingWeights: weights,
+          loadBalancingLoaded: true,
+        }),
       ToggledLoadBalancing: ($, { enabled }) =>
         $.evolve({ loadBalancingEnabled: enabled }).run(UpdateLoadBalancing.make({ enabled })),
       PickedLoadPreference: ($, { environmentId, weight }) => {
@@ -1891,16 +2488,14 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
         return $.evolve({ zoom, panX: $.model.panX * applied, panY: $.model.panY * applied });
       },
       BoxedMap: ($, { ids }) => {
-        const machines = ids.filter((id) => id !== "client");
+        // Machines only: the box also meets link badges, handles and stack toggles.
+        const machines = ids.filter((id) => id.startsWith("env:") && !id.includes(":link"));
         return machines.length === 0
           ? $.model
-          : $.evolve({
-              mapSelection: null,
-              ticked: (ticked) => [...new Set([...ticked, ...machines])],
-            });
+          : $.evolve({ ticked: (ticked) => [...new Set([...ticked, ...machines])] });
       },
-      PressedMapEmpty: ($) => $.evolve({ mapSelection: null }),
-      PressedMapDeselect: ($) => $.evolve({ mapSelection: null, ticked: [] }),
+      PressedMapEmpty: ($) => $.evolve({ mapFocus: null }),
+      PressedMapDeselect: ($) => $.evolve({ mapFocus: null, ticked: [] }),
       PressedClearTicked: ($) => $.evolve({ ticked: [] }),
       ToggledMapHelp: ($, { open }) => $.evolve({ helpOpen: open }),
       PressedLinkEnvironment: ($) =>
@@ -1990,6 +2585,9 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                 ? null
                 : { environmentId: machine.environmentId, label: machine.label },
             mint: plan.canMint,
+            ...(draft.source === null || draft.source === undefined
+              ? {}
+              : { source: draft.source }),
           }).pipe(
             Command.map((outcome) =>
               ConnectionsSettingsMessage.CompletedLinkToMachine({
@@ -2087,7 +2685,9 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
       },
       PressedRetryConnectDiscovery: ($) => $.run(RefreshRelayDiscovery.make()),
     },
-    view: (h, model) => {
+    view: (h, rawModel) => {
+      // The map is the page's main view where there is room; the list is its equivalent everywhere.
+      const model = rawModel.roomForMap ? rawModel : { ...rawModel, view: "list" as const };
       const m = messagesFor(h.reads.i18n.locale);
       // apps/web's listedEnvironments: the desktop's own WSL backends are not saved machines.
       const saved = model.environments.filter(
@@ -2100,6 +2700,150 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
       );
       const peerLinks = h.queries.peerLinks;
       const cloud = hasCloudPublicConfig();
+      const otherMachines = model.environments.filter((entry) => !entry.primary).length;
+      const mapGraph = mapGraphOf(model, h.queries, m);
+      const primaryEnvironmentId = model.environments.find((entry) => entry.primary)?.environmentId;
+      const primaryKeybindings =
+        primaryEnvironmentId === undefined
+          ? DEFAULT_RESOLVED_KEYBINDINGS
+          : Option.getOrElse(
+              Option.flatMap(
+                h.queries.fleetConfigs.get({ environmentId: primaryEnvironmentId }),
+                (entry) =>
+                  Option.map(AsyncResult.value(entry.result), (config) => config.keybindings),
+              ),
+              () => DEFAULT_RESOLVED_KEYBINDINGS,
+            );
+      // apps/web's LinkedEnvironmentsSettings: one section per environment whose links this app reads.
+      const otherHosts = linkHosts(model.environments, (environmentId) =>
+        Option.getOrNull(
+          Option.flatMap(h.queries.fleetConfigs.get({ environmentId }), (entry) =>
+            AsyncResult.value(entry.result),
+          ),
+        ),
+      ).filter((entry) => !entry.primary);
+      const primaryEntry = model.environments.find((entry) => entry.primary);
+      const severalHosts = (model.linksOffered ? 1 : 0) + otherHosts.length > 1;
+      const linkedSection = (options: {
+        readonly key: string;
+        readonly label: string | null;
+        readonly source: EnvironmentId | null;
+        readonly result: AsyncResult.AsyncResult<
+          ReadonlyArray<AgentsPeerLink>,
+          SettingsAgentsApi.SettingsAgentsError
+        >;
+      }) =>
+        Settings.Section(h, {
+          id:
+            options.source === null ? "linked-environments" : `linked-environments-${options.key}`,
+          title:
+            severalHosts && options.label !== null
+              ? `${m(msg("Linked environments"))} · ${options.label}`
+              : m(msg("Linked environments")),
+          headerAction: h.div.class("flex items-center gap-2").children(
+            otherMachines > 1
+              ? Button(h, {
+                  size: "xs",
+                  variant: "outline",
+                  onPress:
+                    options.source === null
+                      ? ConnectionsSettingsMessage.PressedLinkSeveral()
+                      : ConnectionsSettingsMessage.PressedMapLinkSeveral({
+                          sourceId: `env:${options.source}`,
+                        }),
+                }).children(m(msg("Link several…")))
+              : null,
+            Button(h, {
+              size: "xs",
+              variant: "default",
+              onPress:
+                options.source === null
+                  ? ConnectionsSettingsMessage.PressedLinkEnvironment()
+                  : ConnectionsSettingsMessage.PressedMapLink({
+                      sourceId: `env:${options.source}`,
+                      targetId: null,
+                    }),
+            })
+              .attr("aria-label", m(msg("Link an environment")))
+              .children(
+                LucideIcon(h, Plus, { size: 12 }),
+                m(msg({ context: "verb, links an environment" })`Link`),
+              ),
+          ),
+          children: AsyncResult.match(options.result, {
+            onInitial: () => [
+              Settings.SkeletonRows(h, {
+                label: m(msg("Loading linked environments…")),
+                controls: ["button"],
+              }),
+            ],
+            onFailure: () => [
+              Settings.Row(h, {
+                title: m(msg("Could not load linked environments")),
+                description: Option.getOrUndefined(
+                  Option.map(
+                    AsyncResult.error(options.result),
+                    SettingsAgentsApi.settingsAgentsErrorText,
+                  ),
+                ),
+              }),
+            ],
+            onSuccess: ({ value: links }) =>
+              links.length === 0
+                ? [
+                    Settings.Row(h, {
+                      title: m(msg("No linked environments")),
+                      description: m(
+                        msg(
+                          "Link another machine running T3 Code, such as a VPS, so agents here can launch and drive threads there.",
+                        ),
+                      ),
+                    }),
+                  ]
+                : links.map((link) =>
+                    options.source === null
+                      ? LinkedRow(h, link, model.forgetting === link.environmentId, m)
+                      : LinkedRow(
+                          h,
+                          link,
+                          model.forgettingEdge === `${options.source}>${link.environmentId}`,
+                          m,
+                          ConnectionsSettingsMessage.PressedForgetEdge({
+                            edgeId: `${options.source}>${link.environmentId}`,
+                            source: options.source,
+                            environmentId: link.environmentId,
+                          }),
+                        ),
+                  ),
+          }),
+        });
+      const linkedSections = [
+        model.linksOffered
+          ? linkedSection({
+              key: "primary",
+              label: primaryEntry?.label ?? null,
+              source: null,
+              result: peerLinks,
+            })
+          : null,
+        ...otherHosts.map((entry) =>
+          linkedSection({
+            key: entry.environmentId,
+            label: entry.label,
+            source: entry.environmentId,
+            result: AsyncResult.map(
+              Option.getOrElse(
+                Option.map(
+                  h.queries.hostLinks.get({ environmentId: entry.environmentId }),
+                  (keyed) => keyed.result,
+                ),
+                () => AsyncResult.initial(),
+              ),
+              (links) => links.map(agentsPeerLinkOf),
+            ),
+          }),
+        ),
+      ];
       const savedRow = (env: Environments.EnvironmentEntry) => {
         const environmentId = env.environmentId;
         return SavedRow(
@@ -2115,6 +2859,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             grants: model.grants[environmentId],
             busy: model.busy === environmentId,
             now: model.now,
+            relayManaged: model.relayManaged.includes(environmentId),
           },
           {
             onOpenMenu: ConnectionsSettingsMessage.RequestedOpenRowMenu({
@@ -2146,6 +2891,8 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               environmentId,
               label: env.label,
             }),
+            onReorderRoutes: (routeIds) =>
+              ConnectionsSettingsMessage.PressedReorderRoutes({ environmentId, routeIds }),
             onRemoveRoute: (routeId, question) =>
               ConnectionsSettingsMessage.PressedRemoveRoute({
                 environmentId,
@@ -2156,7 +2903,6 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
           m,
         );
       };
-      const savedIds = new Set<string>(model.environments.map((env) => env.environmentId));
       const connectDiscovery = model.connectDiscovery;
       // A failed listing is not an account with no machines: say so, with a way to ask again.
       const connectProblem =
@@ -2205,7 +2951,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
         Settings.Section(h, {
           id: "remote-environments",
           title: m(msg("Environments")),
-          titleAction: ViewSwitch(h, model.view, m),
+          titleAction: model.roomForMap ? ViewSwitch(h, model.view, m) : null,
           headerAction: Button(h, {
             size: "xs",
             variant: "ghost-muted",
@@ -2219,19 +2965,45 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
           children:
             model.view === "map"
               ? ConnectionsMap(h, {
+                  graph: mapGraph,
+                  stacks: fleetStacks(mapGraph, new Set(model.expandedStacks)),
                   environments: model.environments,
-                  links: peerLinkSummary(model.linksOffered, peerLinks),
+                  selection: model.mapFocus,
+                  ticked: new Set(model.ticked),
                   query: model.mapQuery,
                   zoom: model.zoom,
-                  primaryMachine: model.primaryMachine,
-                  primaryVersion: model.primaryVersion,
-                  machines: model.machines,
-                  selection: model.mapSelection,
                   panX: model.panX,
                   panY: model.panY,
-                  ticked: model.ticked,
                   helpOpen: model.helpOpen,
-                  onSelect: (id) => ConnectionsSettingsMessage.PressedMapNode({ id }),
+                  drag: model.linkDrag,
+                  dropped: model.dropped,
+                  droppedMenuOpen: model.droppedMenuOpen,
+                  forgetting: model.forgettingEdge,
+                  stackQuery: model.stackQuery,
+                  connectProblem:
+                    cloud && connectProblem !== null
+                      ? {
+                          message: connectProblem,
+                          onRetry: ConnectionsSettingsMessage.PressedRetryConnectDiscovery(),
+                        }
+                      : null,
+                  onSelect: (focus) => ConnectionsSettingsMessage.SelectedMapFocus({ focus }),
+                  onTick: (ids) => ConnectionsSettingsMessage.TickedMapNodes({ ids: [...ids] }),
+                  onLink: (sourceId, targetId) =>
+                    ConnectionsSettingsMessage.PressedMapLink({ sourceId, targetId }),
+                  onLinkSeveral: (sourceId) =>
+                    ConnectionsSettingsMessage.PressedMapLinkSeveral({ sourceId }),
+                  onLinkOne: (sourceId, targetId) =>
+                    ConnectionsSettingsMessage.PressedMapLinkOne({ sourceId, targetId }),
+                  onDragStart: (sourceId) =>
+                    ConnectionsSettingsMessage.StartedLinkDrag({ sourceId }),
+                  onDragOver: (targetId) =>
+                    ConnectionsSettingsMessage.DraggedLinkOver({ targetId }),
+                  onDragEnd: ConnectionsSettingsMessage.EndedLinkDrag(),
+                  onDismissDropped: ConnectionsSettingsMessage.DismissedDropped(),
+                  onDroppedMenu: (open) => ConnectionsSettingsMessage.ToggledDroppedMenu({ open }),
+                  onToggleStack: (stackId) => ConnectionsSettingsMessage.ToggledStack({ stackId }),
+                  onStackQuery: (value) => ConnectionsSettingsMessage.ChangedStackQuery({ value }),
                   onQuery: (value) => ConnectionsSettingsMessage.ChangedMapQuery({ value }),
                   onZoomIn: ConnectionsSettingsMessage.PressedZoomIn(),
                   onZoomOut: ConnectionsSettingsMessage.PressedZoomOut(),
@@ -2251,24 +3023,40 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                   onDeselect: ConnectionsSettingsMessage.PressedMapDeselect(),
                   onClearTicked: ConnectionsSettingsMessage.PressedClearTicked(),
                   onHelp: (open) => ConnectionsSettingsMessage.ToggledMapHelp({ open }),
-                  connect: cloud
-                    ? {
-                        machines: (connectDiscovery?.machines ?? [])
-                          .filter((machine) => !savedIds.has(machine.environmentId))
-                          .map((machine) => ({
-                            environmentId: machine.environmentId,
-                            label: machine.label,
-                            availability: machine.availability,
-                          })),
-                        problem: connectProblem,
-                        onRetry: ConnectionsSettingsMessage.PressedRetryConnectDiscovery(),
-                        renderMachine: (environmentId) =>
-                          CloudEnvironmentConnectRows(h, {
-                            key: `connect-machine:${environmentId}`,
-                            props: { only: EnvironmentId.make(environmentId) },
-                          }),
-                      }
-                    : undefined,
+                  onForget: (edge) =>
+                    ConnectionsSettingsMessage.PressedForgetEdge({
+                      edgeId: edge.id,
+                      source: edge.sourceEnvironmentId,
+                      environmentId: edge.link.environmentId,
+                    }),
+                  onLinkBack: (edge) =>
+                    ConnectionsSettingsMessage.PressedMapLinkOne({
+                      sourceId: edge.to,
+                      targetId: edge.from,
+                    }),
+                  onAddEnvironment: (host) =>
+                    ConnectionsSettingsMessage.PressedMapAddEnvironment({ host }),
+                  onReconnect: (environmentId) =>
+                    ConnectionsSettingsMessage.PressedRetry({ environmentId }),
+                  versionOf: (environmentId) =>
+                    model.environments.some(
+                      (entry) => entry.environmentId === environmentId && entry.primary,
+                    )
+                      ? model.primaryVersion
+                      : (model.machines[environmentId]?.version ?? null),
+                  renderSaved: (environmentId) => {
+                    const env = model.environments.find(
+                      (entry) => entry.environmentId === environmentId && !entry.primary,
+                    );
+                    return env === undefined ? null : savedRow(env);
+                  },
+                  renderConnect: (environmentId) =>
+                    cloud
+                      ? CloudEnvironmentConnectRows(h, {
+                          key: `connect-machine:${environmentId}`,
+                          props: { only: environmentId },
+                        })
+                      : null,
                   m,
                 })
               : cloud
@@ -2287,56 +3075,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                     ]
                   : saved.map((env) => savedRow(env)),
         }),
-        model.view === "list" && model.linksOffered
-          ? Settings.Section(h, {
-              id: "linked-environments",
-              title: m(msg("Linked environments")),
-              headerAction: Button(h, {
-                size: "xs",
-                variant: "default",
-                onPress: ConnectionsSettingsMessage.PressedLinkEnvironment(),
-              })
-                .attr("aria-label", m(msg("Link an environment")))
-                .children(
-                  LucideIcon(h, Plus, { size: 12 }),
-                  m(msg({ context: "verb, links an environment" })`Link`),
-                ),
-              children: AsyncResult.match(peerLinks, {
-                onInitial: () => [
-                  Settings.SkeletonRows(h, {
-                    label: m(msg("Loading linked environments…")),
-                    controls: ["button"],
-                  }),
-                ],
-                onFailure: () => [
-                  Settings.Row(h, {
-                    title: m(msg("Could not load linked environments")),
-                    description: Option.getOrUndefined(
-                      Option.map(
-                        AsyncResult.error(peerLinks),
-                        SettingsAgentsApi.settingsAgentsErrorText,
-                      ),
-                    ),
-                  }),
-                ],
-                onSuccess: ({ value: links }) =>
-                  links.length === 0
-                    ? [
-                        Settings.Row(h, {
-                          title: m(msg("No linked environments")),
-                          description: m(
-                            msg(
-                              "Link another machine running T3 Code, such as a VPS, so agents here can launch and drive threads there.",
-                            ),
-                          ),
-                        }),
-                      ]
-                    : links.map((link) =>
-                        LinkedRow(h, link, model.forgetting === link.environmentId, m),
-                      ),
-              }),
-            })
-          : null,
+        ...(model.view === "list" ? linkedSections : []),
         LoadBalancingSection(h, {
           machines: balanced,
           enabled: model.loadBalancingEnabled,
@@ -2346,6 +3085,10 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
           onSetEnabled: (enabled) => ConnectionsSettingsMessage.ToggledLoadBalancing({ enabled }),
           onPick: (environmentId, weight) =>
             ConnectionsSettingsMessage.PickedLoadPreference({ environmentId, weight }),
+          openPreference: model.loadPreferenceOpen,
+          onOpenPreference: (environmentId) =>
+            ConnectionsSettingsMessage.ToggledLoadPreferenceMenu({ environmentId }),
+          loaded: model.loadBalancingLoaded,
           m,
         }),
         PullRequestSharingSection(h, {
@@ -2358,6 +3101,36 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             ConnectionsSettingsMessage.PickedPullRequestRouting({ environmentId, permission }),
           m,
         }),
+        model.renaming ? RenameDialog(h, model.renaming, m) : null,
+        model.linkSeveral === null
+          ? null
+          : ((request) => {
+              const source = request.source;
+              const sourceEntry = model.environments.find((entry) =>
+                source === null ? entry.primary : entry.environmentId === source,
+              );
+              const links =
+                source === null
+                  ? AsyncResult.isSuccess(peerLinks)
+                    ? peerLinks.value.map((link) => link.environmentId)
+                    : null
+                  : (Option.getOrNull(
+                      Option.flatMap(h.queries.hostLinks.get({ environmentId: source }), (entry) =>
+                        AsyncResult.value(entry.result),
+                      ),
+                    )?.map((link) => link.environmentId) ?? null);
+              return LinkSeveralDialog(h, {
+                key: `link-several:${source ?? "primary"}`,
+                props: {
+                  sourceLabel: sourceEntry?.label ?? null,
+                  sourceEnvironmentId: sourceEntry?.primary === true ? null : source,
+                  linked: links,
+                  preset: request.preset,
+                  presetOnly: request.presetOnly,
+                },
+                onEmit: () => ConnectionsSettingsMessage.ClosedLinkSeveral(),
+              });
+            })(model.linkSeveral),
         model.addDraft
           ? AddEnvironmentDialog(
               h,
@@ -2377,6 +3150,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                     : unsavedSshHosts(model.sshHosts, model.environments),
                 error: model.sshHostsError,
               },
+              primaryKeybindings,
               m,
             )
           : null,
@@ -2433,6 +3207,9 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
   .pipe(
     Component.provide([
       GetAgentsPeerLinks.layer,
+      GetHostPeerLinks.layer,
+      GetSessionGrants.layer,
+      GetFleetMachines.layer,
       LinkToMachine.layer,
       LoadLinkMachines.layer,
       CheckLinkMint.layer,
@@ -2448,6 +3225,8 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
       CopyConnectionText.layer,
       SetEnvironmentEnabled.layer,
       RemoveEnvironmentRoute.layer,
+      ReorderEnvironmentRoutes.layer,
+      RenameEnvironment.layer,
       LoadSessionGrants.layer,
       SetEnvironmentIcon.layer,
       SetPullRequestRouting.layer,

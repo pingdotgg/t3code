@@ -18,6 +18,7 @@ import * as Stream from "effect/Stream";
 import { isHostedStaticApp } from "../../cloud/hostedApp.ts";
 import { failureReason } from "../../lib/failureReason.ts";
 import { storedJson } from "../../lib/storage.ts";
+import * as EnvironmentServices from "../../services/EnvironmentServices.ts";
 import * as SettingsAgentsApi from "../../services/SettingsAgentsApi.ts";
 import * as Environments from "../../services/Environments.ts";
 import * as ServerConfig from "../../services/ServerConfig.ts";
@@ -346,6 +347,8 @@ export class LinkToMachine extends Command.Service<LinkToMachine>()("t3-connect/
     expected: Schema.NullOr(Schema.Struct({ environmentId: EnvironmentId, label: Schema.String })),
     /** Mint the code on `expected` instead of using `pairingCode`. */
     mint: Schema.Boolean,
+    /** The environment the link is made on; this page's own when absent. */
+    source: Schema.optionalKey(EnvironmentId),
   },
   success: LinkMachineOutcome,
   invalidates: () => [AgentsPeerLinksTag],
@@ -354,7 +357,8 @@ export class LinkToMachine extends Command.Service<LinkToMachine>()("t3-connect/
     Effect.gen(function* () {
       const connect = yield* T3Connect.T3Connect;
       const api = yield* SettingsAgentsApi.SettingsAgentsApi;
-      return ({ urls, pairingCode, access, expected, mint }) =>
+      const services = yield* EnvironmentServices.EnvironmentServices;
+      return ({ urls, pairingCode, access, expected, mint, source }) =>
         Effect.gen(function* () {
           const [url, ...alternateUrls] = urls;
           if (url === undefined) return { error: null, mintFailed: false };
@@ -367,25 +371,35 @@ export class LinkToMachine extends Command.Service<LinkToMachine>()("t3-connect/
           if (code !== null && code._tag === "Failure") {
             return { error: code.failure.i18nMessage, mintFailed: true };
           }
-          return yield* api
-            .linkPeer({
-              url,
-              ...(alternateUrls.length > 0 ? { alternateUrls } : {}),
-              ...(expected === null
-                ? {}
-                : { expectedEnvironmentId: expected.environmentId, expectedLabel: expected.label }),
-              pairingCode: code === null ? pairingCode.trim() : code.success,
-              access,
-            })
-            .pipe(
-              Effect.as<LinkMachineOutcome>({ error: null, mintFailed: false }),
-              Effect.catch((error) =>
-                Effect.succeed<LinkMachineOutcome>({
-                  error: [failureReason(error.cause)],
-                  mintFailed: false,
-                }),
-              ),
-            );
+          const linkOn = (input: Parameters<typeof api.linkPeer>[0]) =>
+            source === undefined
+              ? api.linkPeer(input)
+              : EnvironmentServices.inEnvironment(source)(
+                  Effect.flatMap(SettingsAgentsApi.SettingsAgentsApi, (routed) =>
+                    routed.linkPeer(input),
+                  ),
+                ).pipe(
+                  // The primary runs on this page's own service; another on its routed copy.
+                  Effect.provideService(SettingsAgentsApi.SettingsAgentsApi, api),
+                  Effect.provideService(EnvironmentServices.EnvironmentServices, services),
+                );
+          return yield* linkOn({
+            url,
+            ...(alternateUrls.length > 0 ? { alternateUrls } : {}),
+            ...(expected === null
+              ? {}
+              : { expectedEnvironmentId: expected.environmentId, expectedLabel: expected.label }),
+            pairingCode: code === null ? pairingCode.trim() : code.success,
+            access,
+          }).pipe(
+            Effect.as<LinkMachineOutcome>({ error: null, mintFailed: false }),
+            Effect.catch((error) =>
+              Effect.succeed<LinkMachineOutcome>({
+                error: [failureReason(error.cause)],
+                mintFailed: false,
+              }),
+            ),
+          );
         });
     }),
   );

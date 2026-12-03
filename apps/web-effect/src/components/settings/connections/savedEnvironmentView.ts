@@ -9,11 +9,21 @@ import {
 import { AUTH_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
 import { msg, part, plural } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
-import { ChevronRight, Ellipsis, Plus, Route, X } from "lucide";
+import { ChevronRight, Ellipsis, GripVertical, Pencil, Plus, Route, X } from "lucide";
 
 import type { ConnectionDiagnosisView, EnvironmentEntry } from "../../../services/Environments.ts";
-import { Button, LucideIcon, Menu, NativeSelect, Switch } from "../../../ui/index.ts";
+import {
+  Button,
+  LucideIcon,
+  Menu,
+  NativeSelect,
+  Select,
+  Switch,
+  Tooltip,
+} from "../../../ui/index.ts";
 import { MACHINE_KIND_LABELS, MachineIcon } from "../AgentsMachineIcon.ts";
+import { serverIsBehind } from "../../../domain/updates/updateEverything.logic.ts";
+import { CLIENT_VERSION, ServerUpdateAction } from "./ServerUpdate.ts";
 import type { SessionGrantsResult } from "./connectionsData.ts";
 
 // apps/web/src/components/settings/itemRows.ts.
@@ -34,10 +44,14 @@ export function savedStatus(
   env: EnvironmentEntry,
   m: Messages,
 ): { readonly text: string; readonly tone: "muted" | "error" } {
-  if (env.enabled === false) {
+  if (env.enabled === false && env.unsupported !== true) {
     return { text: m(msg({ context: "environment switched off" })`Off`), tone: "muted" };
   }
   const error = env.error === null ? null : m(env.error);
+  if (env.unsupported === true) return { text: m(msg("Client not supported")), tone: "muted" };
+  if (env.awaitingApproval === true) {
+    return { text: error ?? m(msg("Waiting for approval")), tone: "muted" };
+  }
   switch (env.phase) {
     case "connected":
       return { text: m(msg("Connected")), tone: "muted" };
@@ -100,6 +114,8 @@ export interface SavedRowState {
   readonly grants: SessionGrantsResult | null | undefined;
   readonly busy: boolean;
   readonly now: number;
+  /** A T3 Connect machine takes its name from the account, so it has no Rename. */
+  readonly relayManaged: boolean;
 }
 
 export interface SavedRowActions<M> {
@@ -116,7 +132,19 @@ export interface SavedRowActions<M> {
   readonly onCopyDiagnostics: (text: string) => M;
   readonly onAddRoute: M;
   readonly onRemoveRoute: (routeId: string, question: string) => M;
+  /** The routes' new preference order, preferred first. */
+  readonly onReorderRoutes: (routeIds: ReadonlyArray<string>) => M;
 }
+
+const ROUTE_DRAG_TYPE = "application/x-t3-environment-route";
+
+/** `order` with the route at `from` moved to `to`. */
+export const movedRoute = (order: ReadonlyArray<string>, from: number, to: number) => {
+  const next = [...order];
+  const [moved] = next.splice(from, 1);
+  if (moved !== undefined) next.splice(to, 0, moved);
+  return next;
+};
 
 /** apps/web's SavedBackendListRow: status, routes, permissions, diagnosis, switch and actions. */
 export const SavedRow = <M>(
@@ -126,18 +154,34 @@ export const SavedRow = <M>(
   m: Messages,
 ) => {
   const { env } = state;
-  const enabled = env.enabled !== false;
+  const enabled = env.enabled !== false && env.unsupported !== true;
   const status = savedStatus(env, m);
   const diagnosis = enabled ? (env.diagnosis ?? null) : null;
   const routes = env.routes ?? [];
-  const subtitle = [env.address, diagnosis === null ? status.text : null]
+  const serverVersion = state.machine?.version ?? null;
+  const behind = enabled && serverVersion !== null && serverIsBehind(serverVersion, CLIENT_VERSION);
+  // apps/web: transport · status (the diagnosis headline names a failure) · version when behind.
+  const transport = transportText(env, m);
+  const subtitle = [
+    transport,
+    diagnosis === null ? status.text : null,
+    behind ? serverVersion : null,
+  ]
     .filter((part): part is string => part !== null && part !== "")
     .join(" · ");
+  const statusTooltip = `${
+    env.unsupported === true || enabled ? status.text : m(msg("Switched off"))
+  }${
+    behind
+      ? `\n${m(msg`Update available: ${{ serverVersion }} → ${{ clientVersion: CLIENT_VERSION }}`)}`
+      : ""
+  }`;
   const menuItems = [
     { value: "icon", label: m(msg("Icon")) },
+    ...(state.relayManaged ? [] : [{ value: "rename", label: m(msg("Rename…")) }]),
     { value: "routes", label: state.routesOpen ? m(msg("Hide routes")) : m(msg("Routes")) },
     ...(env.mcpUrl ? [{ value: "mcp", label: m(msg("Copy MCP URL")) }] : []),
-    ...(env.phase === "connected" ? [] : [{ value: "retry", label: m(msg("Retry connection")) }]),
+    ...(env.traceId ? [{ value: "trace", label: m(msg("Copy trace ID")) }] : []),
     {
       value: "remove",
       label: state.busy ? m(msg("Removing…")) : m(msg("Remove from this device…")),
@@ -166,7 +210,7 @@ export const SavedRow = <M>(
             .children(env.label),
           h.p.class("flex min-w-0 items-center gap-1 text-xs text-muted-foreground").children(
             h.span
-              .attr("title", status.text)
+              .attr("title", statusTooltip)
               .class(
                 "min-w-0 truncate",
                 enabled && status.tone === "error" && diagnosis === null ? "text-destructive" : "",
@@ -215,16 +259,46 @@ export const SavedRow = <M>(
                     .children(m(msg("Details")), Chevron(h, state.diagnosisOpen)),
                 ),
               ),
+          h.div.class("max-w-md").children(
+            ServerUpdateAction(h, {
+              key: `server-update-progress:${env.environmentId}`,
+              props: {
+                environmentId: env.environmentId,
+                label: env.label,
+                appearance: "icon",
+                part: "progress",
+              },
+            }),
+          ),
         ),
-        Switch(h, {
-          size: "sm",
-          checked: enabled,
-          disabled: state.busy,
-          label: enabled
-            ? m(msg`Switch off ${{ label: env.label }}`)
-            : m(msg`Switch on ${{ label: env.label }}`),
-          onCheckedChange: actions.onSetEnabled,
-        }),
+        enabled
+          ? ServerUpdateAction(h, {
+              key: `server-update:${env.environmentId}`,
+              props: { environmentId: env.environmentId, label: env.label, appearance: "icon" },
+            })
+          : null,
+        // apps/web's switch tooltip: what toggling does, or why it cannot.
+        h.span
+          .class("inline-flex")
+          .attr(
+            "title",
+            env.blocked === true
+              ? m(msg("Client not supported"))
+              : enabled
+                ? m(msg("Switch off"))
+                : m(msg("Switch on")),
+          )
+          .children(
+            Switch(h, {
+              size: "sm",
+              checked: enabled,
+              disabled: state.busy || env.blocked === true,
+              label: enabled
+                ? m(msg`Switch off ${{ label: env.label }}`)
+                : m(msg`Switch on ${{ label: env.label }}`),
+              onCheckedChange: actions.onSetEnabled,
+            }),
+          ),
         Menu.Root(h, {
           key: `environment-menu-${env.environmentId}`,
           props: { open: state.menuOpen, items: menuItems, side: "bottom", align: "end" },
@@ -245,25 +319,32 @@ export const SavedRow = <M>(
                 .children(LucideIcon(h, Ellipsis, { size: 14 })),
               Menu.Popup(h, menu).children(
                 IconSubmenu(h, menu, state, actions, m),
-                menuItems
-                  .filter((item) => item.value !== "icon")
-                  .map((item) =>
-                    Menu.Item(h, menu, {
-                      value: item.value,
-                      variant: item.value === "remove" ? "destructive" : "default",
-                    })
-                      .key(item.value)
-                      .children(
-                        item.value === "routes" ? LucideIcon(h, Route, { size: 16 }) : null,
-                        item.label,
-                      ),
-                  ),
+                menuItems.flatMap((item) =>
+                  item.value === "icon"
+                    ? []
+                    : [
+                        item.value === "remove" ? Menu.Separator(h, menu).key("separator") : null,
+                        Menu.Item(h, menu, {
+                          value: item.value,
+                          variant: item.value === "remove" ? "destructive" : "default",
+                        })
+                          .key(item.value)
+                          .children(
+                            item.value === "routes"
+                              ? LucideIcon(h, Route, { size: 16 })
+                              : item.value === "rename"
+                                ? LucideIcon(h, Pencil, { size: 16 })
+                                : null,
+                            item.label,
+                          ),
+                      ],
+                ),
               ),
             ),
         }),
       ),
       diagnosis !== null && state.diagnosisOpen
-        ? DiagnosisPanel(h, env.label, diagnosis, actions, m)
+        ? DiagnosisPanel(h, env.label, diagnosis, env.relayOnly === true, actions, m)
         : null,
       state.routesOpen ? RoutesPanel(h, env, actions, m) : null,
       state.permissionsOpen ? PermissionsPanel(h, env, state.grants, m) : null,
@@ -340,6 +421,7 @@ const DiagnosisPanel = <M>(
   h: Html.H<M>,
   label: string,
   diagnosis: ConnectionDiagnosisView,
+  relayOnly: boolean,
   actions: SavedRowActions<M>,
   m: Messages,
 ) =>
@@ -404,10 +486,15 @@ const DiagnosisPanel = <M>(
         variant: "outline",
         onPress: actions.onCopyDiagnostics(diagnosisText(label, diagnosis, m)),
       }).children(m(msg("Copy diagnostics"))),
+      relayOnly
+        ? Button(h, { size: "xs", variant: "outline", onPress: actions.onAddRoute }).children(
+            m(msg("Add direct route")),
+          )
+        : null,
     ),
   );
 
-/** apps/web's EnvironmentRoutesList, preferred first; reordering by drag is not ported. */
+/** apps/web's EnvironmentRoutesList, preferred first: drag a grip, or press its arrow keys. */
 const RoutesPanel = <M>(
   h: Html.H<M>,
   env: EnvironmentEntry,
@@ -418,11 +505,23 @@ const RoutesPanel = <M>(
     h.ol
       .attr("aria-label", m(msg`Routes to ${{ environment: env.label }}, preferred first`))
       .children(
-        (env.routes ?? []).map((route) => {
+        (env.routes ?? []).map((route, index, routes) => {
           const routeLabel = m(route.label);
+          const order = routes.map((entry) => entry.routeId);
+          const move = (to: number) =>
+            to < 0 || to >= order.length || to === index
+              ? undefined
+              : actions.onReorderRoutes(movedRoute(order, index, to));
           return h.li
             .key(route.routeId)
             .class("flex items-center gap-2 py-2")
+            .dropTarget({ accepts: [ROUTE_DRAG_TYPE], dropEffect: "move" })
+            .on("drop", ({ data }) => {
+              const from = order.indexOf(data[ROUTE_DRAG_TYPE] ?? "");
+              return from === -1 || from === index
+                ? undefined
+                : actions.onReorderRoutes(movedRoute(order, from, index));
+            })
             .children(
               h.div
                 .class("min-w-0 flex-1")
@@ -467,22 +566,46 @@ const RoutesPanel = <M>(
                         )
                     : null,
                 ),
+              h.button
+                .attr("type", "button")
+                .attr(
+                  "aria-label",
+                  m(msg`Reorder ${{ route: routeLabel }}, position ${{ position: index + 1 }}`),
+                )
+                .class(
+                  "flex size-6 shrink-0 cursor-grab touch-none items-center justify-center rounded text-muted-foreground/70 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:cursor-grabbing",
+                )
+                .draggable({ [ROUTE_DRAG_TYPE]: route.routeId }, { effectAllowed: "move" })
+                .on("keydown", ({ key }) =>
+                  key === "ArrowUp"
+                    ? move(index - 1)
+                    : key === "ArrowDown"
+                      ? move(index + 1)
+                      : undefined,
+                )
+                .children(LucideIcon(h, GripVertical, { size: 14 })),
               route.removable
-                ? Button(h, {
-                    size: "icon-xs",
-                    variant: "ghost-muted",
-                    onPress: actions.onRemoveRoute(
-                      route.routeId,
-                      route.address === null
-                        ? m(msg`Remove ${{ route: routeLabel }} route?`)
-                        : m(
-                            msg`Remove ${{ route: routeLabel }} route?
+                ? Tooltip.Trigger(h, {
+                    key: `remove-route:${route.routeId}`,
+                    label: m(msg("Remove route")),
+                    render: (trigger) =>
+                      Button(h, {
+                        size: "icon-xs",
+                        variant: "ghost-muted",
+                        element: trigger(h.button),
+                        onPress: actions.onRemoveRoute(
+                          route.routeId,
+                          route.address === null
+                            ? m(msg`Remove ${{ route: routeLabel }} route?`)
+                            : m(
+                                msg`Remove ${{ route: routeLabel }} route?
 ${{ address: route.address }}`,
-                          ),
-                    ),
+                              ),
+                        ),
+                      })
+                        .attr("aria-label", m(msg`Remove ${{ route: routeLabel }} route`))
+                        .children(LucideIcon(h, X, { size: 12 })),
                   })
-                    .attr("aria-label", m(msg`Remove ${{ route: routeLabel }} route`))
-                    .children(LucideIcon(h, X, { size: 12 }))
                 : null,
             );
         }),
@@ -649,8 +772,13 @@ export interface BalancedMachine {
   readonly kind: EnvironmentMachineKind;
 }
 
-const machineSubtitle = (env: EnvironmentEntry, m: Messages) =>
-  env.primary ? m(msg("This machine")) : (env.address ?? "");
+/** apps/web's environmentTransportLabel, resolved. */
+export const transportText = (env: EnvironmentEntry, m: Messages) =>
+  env.transport === undefined
+    ? (env.address ?? "")
+    : env.transport.via
+      ? m(msg`via ${{ route: m(env.transport.label) }}`)
+      : m(env.transport.label);
 
 /** apps/web's LoadBalancingSettings; it shows from two machines on. */
 export const LoadBalancingSection = <M>(
@@ -663,6 +791,11 @@ export const LoadBalancingSection = <M>(
     readonly onToggleOpen: M;
     readonly onSetEnabled: (enabled: boolean) => M;
     readonly onPick: (environmentId: EnvironmentId, weight: number) => M;
+    /** The machine whose preference menu is open. */
+    readonly openPreference: string | null;
+    readonly onOpenPreference: (environmentId: EnvironmentId | null) => M;
+    /** False until the settings arrive; apps/web keeps the controls disabled meanwhile. */
+    readonly loaded: boolean;
     readonly m: Messages;
   },
 ) => {
@@ -682,6 +815,7 @@ export const LoadBalancingSection = <M>(
     onToggle: options.onToggleOpen,
     control: Switch(h, {
       checked: options.enabled,
+      disabled: !options.loaded,
       label: m(msg("Automatically balance load")),
       onCheckedChange: options.onSetEnabled,
     }),
@@ -700,17 +834,39 @@ export const LoadBalancingSection = <M>(
           key: env.environmentId,
           kind,
           label: env.label,
-          subtitle: machineSubtitle(env, m),
-          control: NativeSelect(h, {
-            label: m(msg`${{ environment: env.label }} load preference`),
-            value: loadPreferenceForWeight(options.weights[env.environmentId]),
-            disabled: !options.enabled,
-            options: LOAD_PREFERENCES.map((preference) => ({
-              value: preference.value,
-              label: m(preference.label),
-            })),
-            width: "w-32",
-            onChange: (value) => options.onPick(env.environmentId, Number(value)),
+          subtitle: transportText(env, m),
+          control: Select.Root(h, {
+            key: `load-preference:${env.environmentId}`,
+            props: {
+              open: options.openPreference === env.environmentId,
+              items: LOAD_PREFERENCES.map((preference) => ({
+                value: preference.value,
+                label: m(preference.label),
+              })),
+              value: loadPreferenceForWeight(options.weights[env.environmentId]),
+              disabled: !options.enabled || !options.loaded,
+              alignItemWithTrigger: false,
+            },
+            onEmit: Select.events(h, {
+              onOpen: () => options.onOpenPreference(env.environmentId),
+              onClose: () => options.onOpenPreference(null),
+              onPick: (value) => options.onPick(env.environmentId, Number(value)),
+            }),
+            view: (select) =>
+              h.div.class("contents").children(
+                Select.Trigger(h, select, { size: "sm", width: "w-32" }).attr(
+                  "aria-label",
+                  m(msg`${{ environment: env.label }} load preference`),
+                ),
+                Select.Content(h, select, {
+                  children: LOAD_PREFERENCES.map((preference) =>
+                    Select.Item(h, select, {
+                      value: preference.value,
+                      label: m(preference.label),
+                    }).key(preference.value),
+                  ),
+                }),
+              ),
           }),
         }),
       ),
@@ -780,7 +936,7 @@ export const PullRequestSharingSection = <M>(
           key: env.environmentId,
           kind,
           label: env.label,
-          subtitle: machineSubtitle(env, m),
+          subtitle: transportText(env, m),
           control: NativeSelect(h, {
             label: m(msg`${{ environment: env.label }} pull request routing`),
             value: permissionOf(env),

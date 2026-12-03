@@ -75,6 +75,8 @@ export const makeMemory = (list: ReadonlyArray<EnvironmentEntry>) =>
           );
         }),
         removeRoute: Effect.fn("Environments.removeRoute")(function* () {}),
+        reorderRoutes: Effect.fn("Environments.reorderRoutes")(function* () {}),
+        setLabel: Effect.fn("Environments.setLabel")(function* () {}),
         pullRequestRouting: Stream.succeed(new Map()),
         setPullRequestRouting: Effect.fn("Environments.setPullRequestRouting")(function* () {}),
         sessionGrants: Effect.fn("Environments.sessionGrants")(() =>

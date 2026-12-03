@@ -88,6 +88,8 @@ export const defaultAgentsMemoryEnvironment: AgentsEnvironment = {
   hiddenModels: {},
   secretProviderSettings: true,
   secretProviders: [],
+  secretSources: [],
+  secretSourceCheck: false,
   enableAgentBrowserAccess: true,
   enableDeviceSupport: false,
   enableAgentDeviceAccess: false,
@@ -303,14 +305,14 @@ export const makeMemory = (options: SettingsAgentsMemoryOptions = {}) =>
             };
           }),
         refreshProviders: () => Effect.void,
-        updateProvider: ({ instanceId }) =>
+        updateProvider: ({ instanceId, targetVersion }) =>
           Ref.update(environmentRef, (environment) => ({
             ...environment,
             providers: environment.providers.map((provider) =>
               provider.instanceId === instanceId && provider.versionAdvisory
                 ? {
                     ...provider,
-                    version: provider.versionAdvisory.latestVersion,
+                    version: targetVersion ?? provider.versionAdvisory.latestVersion,
                     versionAdvisory: { ...provider.versionAdvisory, status: "current" },
                     updateStatus: "succeeded",
                   }
@@ -432,6 +434,13 @@ export const makeMemory = (options: SettingsAgentsMemoryOptions = {}) =>
         updateDeviceTool: () => Effect.void,
         sourceControl: Effect.succeed(options.sourceControl ?? defaultMemorySourceControl),
         // Live for five minutes from now, as the server's codes are, so the countdown runs.
+        peerLinkSummaries: Effect.succeed([]),
+        checkSecretSource: (source) =>
+          Effect.succeed(
+            source.reference.endsWith("/missing")
+              ? { _tag: "Failed" as const, detail: "Item not found" }
+              : { _tag: "Resolved" as const },
+          ),
         mintMcpCode: () =>
           nextId("mcp").pipe(
             Effect.map((id) => ({

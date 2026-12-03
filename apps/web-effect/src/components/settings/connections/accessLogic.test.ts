@@ -1,9 +1,11 @@
 import { AuthTerminalOperateScope, AuthTerminalReadScope } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
+import { mFallback } from "gt-i18n";
 
 import { accessMcpUrl, togglePairingScope } from "./accessLogic.ts";
 import { confirmQuestion } from "./confirmQuestion.ts";
 import { parsePairingUrlFields } from "./pairingFields.ts";
+import { pairingShare } from "./pairingShare.ts";
 
 describe("Sharing & access parity with apps/web", () => {
   it("offers this machine's MCP URL only over loopback or https", () => {
@@ -12,6 +14,25 @@ describe("Sharing & access parity with apps/web", () => {
       tunnel: false,
     });
     assert.isNull(accessMcpUrl("http://192.168.1.20:3773", null));
+  });
+
+  it("shares a pairing link only from an address another device can open", () => {
+    const share = (href: string, servedByEnvironment: boolean) =>
+      pairingShare({
+        credential: "fake-token-123",
+        endpoints: [],
+        endpointUrl: null,
+        servedByEnvironment,
+        href,
+        m: mFallback,
+      }).url;
+    // A loopback page would make the other device dial itself; the code is shared instead.
+    assert.isNull(share("http://localhost:6788/settings/access", true));
+    assert.isNull(share("http://192.168.1.20:3773/settings/access", false));
+    assert.strictEqual(
+      share("http://192.168.1.20:3773/settings/access", true),
+      "http://192.168.1.20:3773/pair#token=fake-token-123",
+    );
   });
 
   it("keeps terminal:read with terminal:operate", () => {

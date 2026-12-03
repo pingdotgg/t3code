@@ -29,6 +29,11 @@ import {
   hasRelayRoute,
   isLearned,
   presentConnectionDiagnosis,
+  presentConnectionState,
+  connectionCatalogDisplayUrl,
+  hasSavedBearerRoute,
+  connectionRouteKind,
+  routeHttpBaseUrl,
   PullRequestRoutingPermissions,
   pullRequestRoutingConnectionKey,
   pullRequestRoutingPermissionFor,
@@ -39,7 +44,7 @@ import {
   type SupervisorConnectionPhase,
   type SupervisorConnectionState,
 } from "@t3tools/client-runtime/connection";
-import type { M } from "gt-i18n";
+import { msg, type M } from "gt-i18n";
 import {
   isRpcClientError,
   type RpcSession,
@@ -93,6 +98,12 @@ export const EnvironmentRoute = Schema.Struct({
   inUse: Schema.Boolean,
   refused: Schema.Boolean,
   removable: Schema.Boolean,
+  /** client-runtime's connectionRouteKind: relay, loopback, lan, tailnet, vpn, ssh or public. */
+  kind: Schema.optional(
+    Schema.Literals(["relay", "loopback", "lan", "tailnet", "vpn", "ssh", "public"]),
+  ),
+  /** A Tailscale route over https, which the map names by its own label. */
+  tailnetHttps: Schema.optional(Schema.Boolean),
 });
 export type EnvironmentRoute = typeof EnvironmentRoute.Type;
 
@@ -115,6 +126,32 @@ export const EnvironmentEntry = Schema.Struct({
   diagnosis: Schema.optional(Schema.NullOr(ConnectionDiagnosisView)),
   routes: Schema.optional(Schema.Array(EnvironmentRoute)),
   mcpUrl: Schema.optional(Schema.NullOr(Schema.String)),
+  /**
+   * apps/web's environmentTransportLabel: how this device reaches the machine. `label` may be a
+   * marked message (resolve it in the view); `via` wraps it as "via {route}".
+   */
+  transport: Schema.optional(Schema.Struct({ label: Schema.String, via: Schema.Boolean })),
+  /** client-runtime's presented phase: available, offline, connecting, reconnecting, connected, unsupported or error. */
+  connectionPhase: Schema.optional(
+    Schema.Literals([
+      "available",
+      "offline",
+      "connecting",
+      "reconnecting",
+      "connected",
+      "error",
+      "unsupported",
+    ]),
+  ),
+  /** Reached only through T3 Connect, so its diagnosis offers "Add direct route". */
+  relayOnly: Schema.optional(Schema.Boolean),
+  /** The host waits for this device to be approved (apps/web's awaitingApproval). */
+  awaitingApproval: Schema.optional(Schema.Boolean),
+  /** The host refuses this client version; `blocked` when no saved bearer route can still reach it. */
+  unsupported: Schema.optional(Schema.Boolean),
+  blocked: Schema.optional(Schema.Boolean),
+  /** The last failure's trace id, offered as "Copy trace ID" while it is failing. */
+  traceId: Schema.optional(Schema.NullOr(Schema.String)),
   /** Whether a saved endpoint exists that pull request sharing can be granted for. */
   pullRequestRoutable: Schema.optional(Schema.Boolean),
 });
@@ -171,9 +208,9 @@ export type MediaAccessError =
   | ClientError
   | Effect.Error<ReturnType<typeof resolveDeviceHubAccess>>;
 
-type RegistryError<K extends "setEnabled" | "remove" | "removeRoute"> = Effect.Error<
-  ReturnType<EnvironmentRegistry.EnvironmentRegistry["Service"][K]>
->;
+type RegistryError<
+  K extends "setEnabled" | "remove" | "removeRoute" | "reorderRoutes" | "setLabel",
+> = Effect.Error<ReturnType<EnvironmentRegistry.EnvironmentRegistry["Service"][K]>>;
 
 export class Environments extends Context.Service<
   Environments,
@@ -225,6 +262,15 @@ export class Environments extends Context.Service<
       environmentId: EnvironmentId,
       routeId: string,
     ) => Effect.Effect<void, RegistryError<"removeRoute">>;
+    /** Saves the routes' preference order, preferred first. */
+    readonly reorderRoutes: (
+      environmentId: EnvironmentId,
+      routeIds: ReadonlyArray<string>,
+    ) => Effect.Effect<void, RegistryError<"reorderRoutes">>;
+    readonly setLabel: (
+      environmentId: EnvironmentId,
+      label: string,
+    ) => Effect.Effect<void, RegistryError<"setLabel">>;
   }
 >()("@t3tools/web-effect/services/Environments") {}
 
@@ -285,6 +331,51 @@ export function environmentDisplayLabel(
 // Diagnosis, route and failure wording stays marked: the view resolves it in its locale.
 const keepMarked = ((message: string | null | undefined) => message) as M;
 
+const sshTargetText = (target: {
+  readonly hostname: string;
+  readonly username?: string | null | undefined;
+  readonly port?: number | null | undefined;
+}) => {
+  const host =
+    target.port && target.hostname.includes(":") ? `[${target.hostname}]` : target.hostname;
+  const authority = target.username ? `${target.username}@${host}` : host;
+  return target.port ? `${authority}:${target.port}` : authority;
+};
+
+function transportOf(
+  entry: ConnectionCatalogEntry,
+  routes: ReturnType<typeof connectionRoutes>,
+  activeRouteId: string | null,
+): { readonly label: string; readonly via: boolean } {
+  if (entry.target._tag === "PrimaryConnectionTarget") {
+    return { label: keepMarked(msg("This machine")), via: false };
+  }
+  if (routes.length > 1) {
+    const active = routes.find((route) => connectionRouteId(route.target) === activeRouteId);
+    return active === undefined
+      ? { label: connectionRouteLabelText(routes[0]!, keepMarked), via: false }
+      : { label: connectionRouteLabelText(active, keepMarked), via: true };
+  }
+  if (hasRelayRoute(entry)) return { label: "T3 Connect", via: false };
+  if (
+    entry.target._tag === "BearerConnectionTarget" &&
+    entry.target.connectionId.startsWith("local:")
+  ) {
+    return { label: "WSL", via: false };
+  }
+  if (
+    entry.target._tag === "SshConnectionTarget" &&
+    Option.isSome(entry.profile) &&
+    entry.profile.value._tag === "SshConnectionProfile"
+  ) {
+    return { label: `SSH ${sshTargetText(entry.profile.value.target)}`, via: false };
+  }
+  return {
+    label: connectionCatalogDisplayUrl(entry) ?? keepMarked(msg("Remote link")),
+    via: false,
+  };
+}
+
 /** One catalog entry and its supervisor state, as the UI shows them; pure. */
 export function presentEntry(
   environmentId: EnvironmentId,
@@ -318,6 +409,15 @@ export function presentEntry(
     phase: state.phase as SupervisorConnectionPhase,
     error: diagnosis?.headline ?? (state.lastFailure === null ? null : state.lastFailure.detail),
     address: entryAddress(entry),
+    transport: transportOf(entry, routes, activeRouteId),
+    relayOnly: routes.length === 1 && hasRelayRoute(entry),
+    ...((presentation) => ({
+      connectionPhase: presentation.phase,
+      traceId: presentation.traceId,
+      awaitingApproval: presentation.awaitingApproval === true,
+      unsupported: presentation.phase === "unsupported",
+      blocked: presentation.phase === "unsupported" && !hasSavedBearerRoute(entry),
+    }))(presentConnectionState(state)),
     enabled: primary || entry.enabled,
     attempt: state.attempt,
     retryAt: state.phase === "backoff" ? state.retryAt : null,
@@ -331,20 +431,23 @@ export function presentEntry(
             facts: diagnosis.facts.map(([factLabel, value]) => [factLabel, value] as const),
             moreInfoUrl: diagnosis.moreInfoUrl,
           },
-    routes: primary
-      ? []
-      : routes.map((route) => {
-          const routeId = connectionRouteId(route.target);
-          return {
-            routeId,
-            label: connectionRouteLabelText(route, keepMarked),
-            address: connectionRouteAddress(route),
-            learned: isLearned(route),
-            inUse: routeId === activeRouteId,
-            refused: state.refusedRouteIds.includes(routeId),
-            removable: canRemoveRoute(routes, route),
-          };
-        }),
+    // The primary's own route draws its wire on the environments map.
+    routes: routes.map((route) => {
+      const routeId = connectionRouteId(route.target);
+      return {
+        routeId,
+        label: connectionRouteLabelText(route, keepMarked),
+        address: connectionRouteAddress(route),
+        learned: isLearned(route),
+        inUse: routeId === activeRouteId,
+        refused: state.refusedRouteIds.includes(routeId),
+        removable: canRemoveRoute(routes, route),
+        kind: connectionRouteKind(route),
+        tailnetHttps:
+          connectionRouteKind(route) === "tailnet" &&
+          routeHttpBaseUrl(route)?.startsWith("https:") === true,
+      };
+    }),
     pullRequestRoutable: pullRequestRoutingConnectionKey(entry) !== null,
     mcpUrl: primary
       ? null
@@ -650,6 +753,18 @@ const make = Effect.gen(function* () {
       routeId: string,
     ) {
       yield* registry.removeRoute(environmentId, routeId);
+    }),
+    reorderRoutes: Effect.fn("Environments.reorderRoutes")(function* (
+      environmentId: EnvironmentId,
+      routeIds: ReadonlyArray<string>,
+    ) {
+      yield* registry.reorderRoutes(environmentId, routeIds);
+    }),
+    setLabel: Effect.fn("Environments.setLabel")(function* (
+      environmentId: EnvironmentId,
+      label: string,
+    ) {
+      yield* registry.setLabel(environmentId, label);
     }),
     pullRequestRouting: Stream.zipLatest(catalog, pullRequestRoutingPermissions.changes).pipe(
       Stream.map(

@@ -2,7 +2,7 @@ import { Command, Component, UiSchema, Validation } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
-import { SecretProviderId } from "@t3tools/contracts";
+import { AuthProvidersManageScope, SecretProviderId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
@@ -15,6 +15,7 @@ import { redactedPlaceholder } from "./AgentsSourceControlLogic.ts";
 import { ENVIRONMENT_WIDE_NOTE, projectScopeMembers } from "./DataProjectScope.ts";
 import type { AgentsEnvironment, AgentsSecretProvider } from "../../domain/settings/AgentsModel.ts";
 import { GetAgentsEnvironment } from "../../queries/settings/GetAgentsEnvironment.ts";
+import { GetSessionGrants, grantsScope } from "../../queries/settings/GetSessionGrants.ts";
 import { AgentsBanner } from "./AgentsSettingsUi.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
 import { Button, Dialog, Input, Label, Settings, Tooltip } from "../../ui/index.ts";
@@ -344,6 +345,10 @@ export const SecretsSettings = Html.component({
       query: GetAgentsEnvironment,
       args: ({ props }) => ({ environmentId: props.environmentId }),
     },
+    grants: {
+      query: GetSessionGrants,
+      args: ({ props }) => ({ environmentId: props.environmentId }),
+    },
   },
   reads: { i18n: I18n },
 })
@@ -425,9 +430,17 @@ export const SecretsSettings = Html.component({
     },
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
+      // apps/web: secret providers need the same grant as provider settings; while it is being
+      // read, or for a session without it, the list shows without its edit controls.
       const projectScoped = projectScopeMembers(h.props).length > 0;
+      const readOnly =
+        projectScoped ||
+        !grantsScope(
+          Option.getOrNull(AsyncResult.value(h.queries.grants)),
+          AuthProvidersManageScope,
+        );
       const removingIn = (environment: AgentsEnvironment) =>
-        projectScoped
+        readOnly
           ? undefined
           : environment.secretProviders.find((provider) => provider.id === model.removing);
       return Settings.Page(h).children(
@@ -474,7 +487,7 @@ export const SecretsSettings = Html.component({
                   Settings.Section(h, {
                     id: "secret-providers",
                     title: m(msg("Secret providers")),
-                    headerAction: projectScoped
+                    headerAction: readOnly
                       ? null
                       : Button(h, {
                           onPress: SecretsSettingsMessage.PressedAdd(),
@@ -524,7 +537,7 @@ export const SecretsSettings = Html.component({
                                     ),
                                   )
                                 : m(msg`Unsupported provider (${{ kind: provider.kind }})`),
-                            control: projectScoped
+                            control: readOnly
                               ? null
                               : h.div.class("flex items-center gap-1").children(
                                   account !== null
@@ -556,7 +569,7 @@ export const SecretsSettings = Html.component({
                       }),
                     ],
                   }),
-                  model.draft === null || projectScoped
+                  model.draft === null || readOnly
                     ? null
                     : DraftDialog(h, model.draft, environment, m),
                   RemoveDialog(h, removingIn(environment), m),
@@ -576,4 +589,10 @@ export const SecretsSettings = Html.component({
       );
     },
   })
-  .pipe(Component.provide([GetAgentsEnvironment.layer, SaveAgentsSettings.layer]));
+  .pipe(
+    Component.provide([
+      GetAgentsEnvironment.layer,
+      GetSessionGrants.layer,
+      SaveAgentsSettings.layer,
+    ]),
+  );

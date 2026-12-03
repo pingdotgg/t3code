@@ -3,6 +3,7 @@ import {
   AuthSessionId,
   ProviderInstanceConfig,
   ProviderInstanceId,
+  SecretProviderConfig,
   SecretProviderId,
   ServerSettings,
   EnvironmentId,
@@ -68,6 +69,8 @@ export const AgentsLiveProvider = Schema.Struct({
   models: Schema.Array(AgentsProviderModel),
   skills: Schema.Array(AgentsProviderSkill),
   slashCommandCount: Schema.Number,
+  /** False when the provider cannot write titles and other short text (apps/web filters these out). */
+  supportsTextGeneration: Schema.optionalKey(Schema.Boolean),
   versionAdvisory: Schema.NullOr(AgentsVersionAdvisory),
   compatibilityStatus: Schema.NullOr(Schema.String),
   compatibilityMessage: Schema.NullOr(Schema.String),
@@ -86,6 +89,10 @@ export const AgentsSecretProvider = Schema.Struct({
 });
 export type AgentsSecretProvider = typeof AgentsSecretProvider.Type;
 
+/** A secret provider as settings store it, with its id: what a secret field can read from. */
+export const SecretSource = Schema.Struct({ id: SecretProviderId, ...SecretProviderConfig.fields });
+export type SecretSource = typeof SecretSource.Type;
+
 export const AgentsEnvironment = Schema.Struct({
   environmentId: EnvironmentId,
   environmentLabel: Schema.String,
@@ -97,6 +104,10 @@ export const AgentsEnvironment = Schema.Struct({
   hiddenModels: Schema.Record(ProviderInstanceId, Schema.Array(Schema.String)),
   secretProviderSettings: Schema.Boolean,
   secretProviders: Schema.Array(AgentsSecretProvider),
+  /** Providers a secret setting can read from; empty where the server cannot read references. */
+  secretSources: Schema.Array(SecretSource),
+  /** Whether the server can check that a secret reference resolves. */
+  secretSourceCheck: Schema.Boolean,
   enableAgentBrowserAccess: Schema.Boolean,
   enableDeviceSupport: Schema.Boolean,
   enableAgentDeviceAccess: Schema.Boolean,

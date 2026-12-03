@@ -13,6 +13,9 @@ import {
   type AuthMcpClientAccess,
   type DeviceServiceState,
   type ProviderInstanceMutation,
+  type PeerLinkSummary,
+  type SecretReference,
+  type SecretSourceCheckResult,
   type ServerConfig as ServerConfigValue,
   type ServerProvider,
   type SourceControlDiscoveryResult,
@@ -45,6 +48,7 @@ import * as AgentsDevicesApi from "./settings/AgentsDevicesApi.ts";
 import * as AgentsProvidersApi from "./settings/AgentsProvidersApi.ts";
 import * as AgentsSourceControlApi from "./settings/AgentsSourceControlApi.ts";
 import { secretProviderUses } from "../domain/settings/AgentsSecretUses.ts";
+import { configuredSecretSources } from "@t3tools/client-runtime/secret-request";
 import {
   AgentsConnectionError,
   agentsConnectionErrorText,
@@ -83,6 +87,7 @@ const AGENTS_REQUEST_LABELS = {
   listDevices: "Could not load devices",
   configureDevices: "Device settings not saved",
   sourceControl: "Could not scan the server environment",
+  checkSecretSource: "Could not reach the server",
 } as const;
 
 export class SettingsAgentsRequestError extends Schema.TaggedError<SettingsAgentsRequestError>()(
@@ -112,6 +117,7 @@ export class SettingsAgentsRequestError extends Schema.TaggedError<SettingsAgent
       "listDevices",
       "configureDevices",
       "sourceControl",
+      "checkSecretSource",
     ]),
     instanceId: Schema.optional(ProviderInstanceId),
     cause: Schema.Defect(),
@@ -175,6 +181,8 @@ export class SettingsAgentsApi extends Context.Service<
       readonly updateProvider: (input: {
         readonly driver: string;
         readonly instanceId: ProviderInstanceId;
+        /** A compatibility advisory's recommended version, installed instead of the latest. */
+        readonly targetVersion?: string | undefined;
       }) => Effect.Effect<void, RequestError>;
       readonly providerAuthState: (
         instanceId: ProviderInstanceId,
@@ -207,6 +215,8 @@ export class SettingsAgentsApi extends Context.Service<
         proofKeyThumbprint: string,
       ) => Effect.Effect<void, RequestError>;
       readonly peerLinks: Effect.Effect<ReadonlyArray<AgentsPeerLink>, RequestError>;
+      /** The same links as the server reports them, for the environments map. */
+      readonly peerLinkSummaries: Effect.Effect<ReadonlyArray<PeerLinkSummary>, RequestError>;
       readonly unlinkPeer: (environmentId: EnvironmentId) => Effect.Effect<void, RequestError>;
       readonly linkPeer: (input: {
         readonly url: string;
@@ -228,6 +238,10 @@ export class SettingsAgentsApi extends Context.Service<
       readonly mintMcpCode: (
         access: AuthMcpClientAccess,
       ) => Effect.Effect<AgentsMcpCode, RequestError>;
+      /** Resolves a secret reference on the server, so a typo shows before a provider starts. */
+      readonly checkSecretSource: (
+        source: SecretReference,
+      ) => Effect.Effect<SecretSourceCheckResult, RequestError>;
     }
 >()("@t3tools/web-effect/services/SettingsAgentsApi") {}
 
@@ -270,6 +284,9 @@ function projectLiveProvider(provider: ServerProvider): AgentsLiveProvider {
       enabled: skill.enabled,
     })),
     slashCommandCount: provider.slashCommands.length,
+    ...(provider.supportsTextGeneration === undefined
+      ? {}
+      : { supportsTextGeneration: provider.supportsTextGeneration }),
     versionAdvisory: provider.versionAdvisory
       ? {
           status: provider.versionAdvisory.status,
@@ -308,6 +325,14 @@ export function projectAgentsEnvironment(config: ServerConfigValue): AgentsEnvir
       (preferences) => preferences.hiddenModels,
     ),
     secretProviderSettings: config.secretProviderSettings === true,
+    // apps/web's useSecretSources: none where the server cannot read references.
+    secretSources:
+      config.featureFlags?.secretProviders === true && config.secretReferences === true
+        ? Record.collect(settings.secretProviders, (id, provider) => ({ id, ...provider })).filter(
+            (source) => configuredSecretSources({ [source.id]: source }).length > 0,
+          )
+        : [],
+    secretSourceCheck: config.environment.capabilities.secretSourceCheck === true,
     secretProviders: Record.collect(settings.secretProviders, (id, provider) => ({
       id,
       kind: provider.kind,
@@ -543,11 +568,14 @@ const make = Effect.gen(function* () {
   const updateProvider = Effect.fn("SettingsAgentsApi.updateProvider")(function* (input: {
     readonly driver: string;
     readonly instanceId: ProviderInstanceId;
+    readonly targetVersion?: string | undefined;
   }) {
     const client = yield* getClient;
+    const targetVersion = input.targetVersion?.trim();
     yield* client[WS_METHODS.serverUpdateProvider]({
       provider: ProviderDriverKind.make(input.driver),
       instanceId: input.instanceId,
+      ...(targetVersion ? { targetVersion } : {}),
     }).pipe(
       Effect.mapError(
         (cause) =>
@@ -703,6 +731,17 @@ const make = Effect.gen(function* () {
       Effect.asVoid,
     );
 
+  const checkSecretSource = Effect.fn("SettingsAgentsApi.checkSecretSource")(function* (
+    source: SecretReference,
+  ) {
+    const client = yield* getClient;
+    return yield* client[WS_METHODS.serverCheckSecretSource]({ source }).pipe(
+      Effect.mapError(
+        (cause) => new SettingsAgentsRequestError({ operation: "checkSecretSource", cause }),
+      ),
+    );
+  });
+
   const mintMcpCode = Effect.fn("SettingsAgentsApi.mintMcpCode")(function* (
     access: AuthMcpClientAccess,
   ) {
@@ -718,12 +757,17 @@ const make = Effect.gen(function* () {
     return { credential: created.credential, expiresAt: iso(created.expiresAt) };
   });
 
-  const peerLinks = Effect.gen(function* () {
+  const peerLinkSummaries = Effect.gen(function* () {
     const client = yield* getClient;
     const result = yield* client[WS_METHODS.peerLinksList]({}).pipe(
       Effect.mapError((cause) => new SettingsAgentsRequestError({ operation: "peerLinks", cause })),
     );
-    return result.links.map((link): AgentsPeerLink => ({
+    return result.links;
+  });
+
+  const peerLinks = Effect.gen(function* () {
+    const links = yield* peerLinkSummaries;
+    return links.map((link): AgentsPeerLink => ({
       environmentId: link.environmentId,
       label: link.label,
       urls: link.urls,
@@ -828,6 +872,7 @@ const make = Effect.gen(function* () {
     revokeConnectDevice: (proofKeyThumbprint) =>
       revoke("/api/auth/connect-devices/revoke", { proofKeyThumbprint }, "revokeConnectDevice"),
     peerLinks,
+    peerLinkSummaries,
     unlinkPeer,
     linkPeer,
     devices: Effect.map(listDevices({}), projectDevices),
@@ -836,6 +881,7 @@ const make = Effect.gen(function* () {
     updateDeviceTool: (tool) => Effect.asVoid(listDevices({ updateTool: tool })),
     sourceControl,
     mintMcpCode,
+    checkSecretSource,
     ...(yield* AgentsDevicesApi.make),
     ...(yield* AgentsSourceControlApi.make),
     ...(yield* AgentsProvidersApi.make),
