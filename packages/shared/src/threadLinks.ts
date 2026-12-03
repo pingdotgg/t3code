@@ -51,11 +51,20 @@ const SETEXT_UNDERLINE = /^(?:-+|=+)[ \t]*\r?$/;
 const ESCAPED_CHARACTER = String.raw`\\[!-/:-@[-\`{-~]`;
 const LABEL_MARKER = new RegExp(String.raw`${ESCAPED_CHARACTER}|[[\]\n<\`]`, "g");
 // A labeled link's destination may be angle-bracketed, as CommonMark allows: [label](<href>).
-const THREAD_DESTINATION = String.raw`(?:<(?<angleHref>${THREAD_HREF}[^\s<>]+|${HOSTED_LINK})>\)|(?<href>${HOSTED_LINK})\)|(?<customHref>${THREAD_HREF}))`;
+const DESTINATION_PADDING = String.raw`[ \t]*(?:(?:\r\n?|\n)[ \t]*)?`;
+const DESTINATION_END = String.raw`${DESTINATION_PADDING}\)`;
+const PADDED_DESTINATION_END = new RegExp(`^${DESTINATION_END}`);
+const THREAD_DESTINATION = String.raw`(?:(?:<(?<angleHref>${THREAD_HREF}[^\s<>]+|${HOSTED_LINK})>|(?<href>${HOSTED_LINK}))${DESTINATION_END}|(?<customHref>${THREAD_HREF}))`;
 const PARSED_THREAD_DESTINATION = new RegExp(`^${THREAD_DESTINATION}`);
+const TITLE_BREAK = String.raw`(?:\r\n?|\n)(?![ \t]*(?:\r|\n))`;
+const titleChars = (forbidden: string) =>
+  String.raw`(?:\\(?:[^\r\n]|(?=\r|\n))|[^${forbidden}\\\r\n]|${TITLE_BREAK})*`;
+const LINK_TITLE = String.raw`(?:"${titleChars('"')}"|'${titleChars("'")}'|\(${titleChars("()")}\))`;
+const TITLE_SEPARATOR = String.raw`(?=[ \t\r\n])${DESTINATION_PADDING}`;
+const LINK_TITLE_END = new RegExp(`^${TITLE_SEPARATOR}${LINK_TITLE}${DESTINATION_END}`);
 const LINK_PATTERNS = [
-  String.raw`\[(?<label>${LABEL})\]\(${THREAD_DESTINATION}`,
-  String.raw`\[${LABEL}\]\((?:<[^<>\n]*>|[^\s()]*(?:\([^\s()]*\)[^\s()]*)*)(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'))?\)`,
+  String.raw`\[(?<label>${LABEL})\]\(${DESTINATION_PADDING}${THREAD_DESTINATION}`,
+  String.raw`\[${LABEL}\]\((?:<[^<>\r\n]*>|[^\s()]*(?:\([^\s()]*\)[^\s()]*)*)(?:${TITLE_SEPARATOR}${LINK_TITLE})?${DESTINATION_END}`,
   String.raw`<(?<autolink>${THREAD_HREF}[^\s<>]+|${HOSTED_LINK})>`,
   // After a URL character the hosted link is part of a longer URL, such as a redirect target.
   String.raw`(?<![A-Za-z0-9%/?#=&@+-])(?<bare>${HOSTED_LINK})(?!\.*[\w%/?#-])`,
@@ -382,17 +391,19 @@ function parseMarkdown(markdown: string) {
   return undefined;
 }
 
-// An HTML tag's quoted attribute may hold a backtick, which must not open a code span. As in
-// CommonMark, escapes and code are read left to right first, so only real tags are masked.
-const BACKTICK_TAG_SCAN = new RegExp(
+// An HTML tag's attribute may hold a backtick, which must not open a code span, or a thread URL,
+// which must stay literal. As in CommonMark, escapes and code are read left to right first, so
+// only real tags are masked.
+const HTML_TAG_SCAN = new RegExp(
   String.raw`${ESCAPED_CHARACTER}|${fencedCode("`", "bt")}|${fencedCode("~", "tl")}|(?<ticks>\`+)|<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][\w.:-]*(?:\s*=\s*(?:[^\s"'=<>\`]+|'[^']*'|"[^"]*"))?)*\s*\/?>`,
   "gm",
 );
 
-// Masks whole tags, attribute links included, keeping offsets and line breaks.
-function maskBacktickTags(markdown: string) {
-  if (!markdown.includes("<") || !markdown.includes("`")) return markdown;
-  const pattern = new RegExp(BACKTICK_TAG_SCAN);
+// Masks whole tags, keeping offsets and line breaks. `;` is not a URL character to `bare`, so a
+// bare URL touching a masked tag still matches.
+function maskHtmlTags(markdown: string) {
+  if (!/<[A-Za-z][A-Za-z0-9-]*\s/.test(markdown)) return markdown;
+  const pattern = new RegExp(HTML_TAG_SCAN);
   let lines: ReturnType<typeof codeSpanLines> | undefined;
   let lineIndex = 0;
   let masked = "";
@@ -405,8 +416,8 @@ function maskBacktickTags(markdown: string) {
         lineIndex++;
       const spanEnd = findCodeSpanEnd(markdown, match.index, ticks.length, lines, lineIndex);
       if (spanEnd !== -1) pattern.lastIndex = spanEnd;
-    } else if (match[0].startsWith("<") && match[0].includes("`")) {
-      masked += markdown.slice(cursor, match.index) + match[0].replace(/[^\r\n]/g, "x");
+    } else if (match[0].startsWith("<") && (match[0].includes("`") || hasThreadLinks(match[0]))) {
+      masked += markdown.slice(cursor, match.index) + match[0].replace(/[^\r\n]/g, ";");
       cursor = pattern.lastIndex;
     }
   }
@@ -414,7 +425,7 @@ function maskBacktickTags(markdown: string) {
 }
 
 function parsedLinkSource(markdown: string) {
-  const text = maskBacktickTags(markdown);
+  const text = maskHtmlTags(markdown);
   // Parse only when an indented line could be code, when a list could end an unclosed fence,
   // when a footnote or link reference definition may appear, or when a label may exceed the flat scanner.
   const scanCode =
@@ -480,7 +491,13 @@ function readDestination(markdown: string, match: RegExpExecArray) {
     else if (ch === ")" && depth-- === 0)
       return { href: markdown.slice(start, i).replace(/\\([!-/:-@[-`{-~])/g, "$1"), end: i + 1 };
     else if (/[\s\p{Cc}]/u.test(ch)) {
-      const skip = depth === 0 ? /^[ \t]+(?:"[^"\n]*"|'[^'\n]*')\)/.exec(markdown.slice(i)) : null;
+      const padding = depth === 0 ? PADDED_DESTINATION_END.exec(markdown.slice(i)) : null;
+      if (padding)
+        return {
+          href: markdown.slice(start, i).replace(/\\([!-/:-@[-`{-~])/g, "$1"),
+          end: i + padding[0].length,
+        };
+      const skip = depth === 0 ? LINK_TITLE_END.exec(markdown.slice(i)) : null;
       return { href: undefined, end: skip ? i + skip[0].length : match.index + 1 };
     }
   }
