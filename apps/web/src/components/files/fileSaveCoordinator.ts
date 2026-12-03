@@ -110,6 +110,7 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
 
   private settle(): void {
     this.flushing = false;
+    this.retryFailedWrite = false;
     this.options.onSettled?.();
   }
 }
