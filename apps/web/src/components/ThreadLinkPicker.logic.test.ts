@@ -1,12 +1,38 @@
+import { EnvironmentId } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
 
-import { threadLinkMatcher } from "./ThreadLinkPicker.logic";
+import { threadLinkCandidates, threadLinkMatcher } from "./ThreadLinkPicker.logic";
 
 it.each([
   ["cafe", "Café planning", undefined],
-  ["café", "Café planning", undefined],
+  ["café", "Cafe\u0301 planning", undefined],
   ["ışık", "Işık planı", "tr-TR"],
   ["ΒΑΣ", "ΒΑΣΗ", undefined],
 ])("matches %s against %s", (query, text, locale) => {
   expect(threadLinkMatcher(query, locale)(text)).toBe(true);
+});
+
+it("tells when the only matching active threads are on other environments", () => {
+  const here = EnvironmentId.make("environment-here");
+  const remote = EnvironmentId.make("environment-remote");
+  const thread = (environmentId: EnvironmentId, title: string, archivedAt: string | null) => ({
+    environmentId,
+    title,
+    archivedAt,
+    updatedAt: "2026-12-01T00:00:00.000Z",
+  });
+  const threads = [
+    thread(here, "Release notes", null),
+    thread(here, "Deploy fix", "2026-12-01T00:00:00.000Z"),
+    thread(remote, "Deploy fix", null),
+    thread(remote, "Old plan", "2026-12-01T00:00:00.000Z"),
+  ];
+  const search = (query: string) => {
+    const matches = threadLinkMatcher(query);
+    return threadLinkCandidates(threads, here, (candidate) => matches(candidate.title));
+  };
+
+  expect(search("deploy")).toEqual({ candidates: [], matchesElsewhere: true });
+  expect(search("old plan")).toEqual({ candidates: [], matchesElsewhere: false });
+  expect(search("release")).toEqual({ candidates: [threads[0]], matchesElsewhere: false });
 });
