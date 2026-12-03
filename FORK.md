@@ -174,7 +174,8 @@ feed), signs it with the Developer ID in `~/Library/Keychains/invincible-signing
 locked after; neither the identity, the team nor the password is printed), notarizes it with that keychain's profile
 `invincible-notary`, staples it, and keeps the zip as the run's artifact. The runner's job-started hook
 (`fork/mac/runner-job-started.sh`, `node --test fork/mac/runner.test.ts`) refuses every job but a `v*` tag of this repository
-running that workflow, before its first step, so no pull request or branch reaches the keychain.
+running that workflow, of a commit on main (it reads main's history, without files, from GitHub), before its first step, so
+no pull request, branch or commit that didn't land reaches the keychain.
 
 ## Left out of inv2, for now
 

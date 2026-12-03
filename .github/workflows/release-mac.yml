@@ -3,7 +3,8 @@ name: Release Mac
 # A v* tag builds the Mac app on the release runner (the Mac mini; its one label is invincible-release), signs it with the
 # Developer ID in the runner user's signing keychain, notarizes it with that keychain's profile invincible-notary, staples
 # it, and keeps it as this run's artifact (fork/mac/release.sh). The runner refuses any other job before its first step
-# (fork/mac/runner-job-started.sh, its job-started hook), so no pull request or branch reaches the keychain.
+# (fork/mac/runner-job-started.sh, its job-started hook), and a tag of a commit that isn't on main too, so no pull request,
+# branch or commit that didn't land reaches the keychain.
 
 on:
   push:
