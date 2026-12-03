@@ -83,6 +83,7 @@ import { DEFAULT_RESOLVED_KEYBINDINGS, keybindingsOf } from "../lib/keybindings.
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
 import { LiveClientSettings } from "../queries/LiveClientSettings.ts";
 import { AsyncResult } from "effect/reactivity";
+import { storedListSearch } from "./pullRequest/pullRequestListPreferences.ts";
 import { shortcutOf } from "./app/appShortcuts.ts";
 
 import * as Option from "effect/Option";
@@ -988,7 +989,7 @@ export const AppNoDeps = Html.component({
         }
         const route =
           target === "pull-requests"
-            ? AppRoute.PullRequests()
+            ? AppRoute.PullRequests({ search: storedListSearch() })
             : target === "issues"
               ? AppRoute.Issues()
               : target === "workflows"

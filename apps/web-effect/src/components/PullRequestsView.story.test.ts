@@ -1,8 +1,10 @@
+import { Component } from "effect/ui";
 import { HtmlCommand } from "effect/ui/html";
 import { Story } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
+import { PersistStoredValue } from "../lib/storage.ts";
 import * as SourceControlApi from "../services/SourceControlApi.ts";
 import * as SourceControlApiFixtures from "../services/SourceControlApi.test-fixtures.ts";
 import { selectedOf } from "./pullRequest/pullRequestList.ts";
@@ -63,3 +65,15 @@ it.effect("each arrow-key move asks the list to scroll to the new pick", () =>
     assert.deepStrictEqual(picked(), { number: 138, scroll: 3 });
   }).pipe(Effect.provide(SourceControlApiFixtures.layerMemory)),
 );
+
+it("a changed filter is saved for the next visit in apps/web's shape", () => {
+  const s = Story.start(PullRequestsView, { theme: "dark" });
+  s.resolve(HtmlCommand.Focus, { found: true }).keepPending("restored").keepPending("list");
+  s.send(PullRequestsMessage.PickedSort({ sort: "newest" }));
+  const saved = s.pending.find((entry) => entry.command.name === "PersistStoredValue");
+  assert.deepStrictEqual(saved?.command.args, {
+    key: "t3.pullRequests.preferences",
+    value: JSON.stringify({ involvement: "all", state: "open", sort: "newest" }),
+  });
+  s.resolve(PersistStoredValue, Component.noop);
+});

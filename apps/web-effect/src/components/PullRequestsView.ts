@@ -69,6 +69,10 @@ import {
   type FilterGroup,
   listPanelShortcuts,
 } from "./pullRequest/listShared.ts";
+import {
+  preferencesOfSearch,
+  pullRequestListPreferencesStore,
+} from "./pullRequest/pullRequestListPreferences.ts";
 import { SORT_OPTIONS } from "./pullRequest/listSort.ts";
 import { PullRequestDetailPanel } from "./pullRequest/PullRequestDetailPanel.ts";
 import {
@@ -323,21 +327,28 @@ const routeOf = ($: Current): PullRequestsRoute => $.props.route ?? $.model.loca
  */
 function navigate($: Current, patch: SearchPatch) {
   const route = $.props.route;
-  if (route !== undefined) {
-    return {
-      localRoute: $.model.localRoute,
-      commands: [Router.patchSearch(PullRequestsRoutes, route, patch).pipe(Command.asNoop)],
-    };
-  }
-  const search: Record<string, unknown> = { ...$.model.localRoute.search };
+  const search: Record<string, unknown> = { ...(route ?? $.model.localRoute).search };
   for (const [key, value] of Object.entries(patch)) {
     if (value === undefined) delete search[key];
     else search[key] = value;
   }
-  return {
-    localRoute: PullRequestsRoutes.make({ _tag: "PullRequests", params: {}, search }),
-    commands: [],
-  };
+  const next = PullRequestsRoutes.make({ _tag: "PullRequests", params: {}, search });
+  // As apps/web, the list's filters (not the picked row) are remembered for the next visit.
+  const preferences = preferencesOfSearch(next.search);
+  const remember =
+    JSON.stringify(preferences) === JSON.stringify(preferencesOfSearch(routeOf($).search))
+      ? []
+      : [pullRequestListPreferencesStore.save(preferences)];
+  if (route !== undefined) {
+    return {
+      localRoute: $.model.localRoute,
+      commands: [
+        Router.patchSearch(PullRequestsRoutes, route, patch).pipe(Command.asNoop),
+        ...remember,
+      ],
+    };
+  }
+  return { localRoute: next, commands: remember };
 }
 
 interface HeldList {
