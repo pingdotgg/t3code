@@ -453,7 +453,7 @@ export const McpToolUseCase = Schema.Struct({
       Schema.Struct({ parentThreadId: Schema.String, digest: Schema.Array(Schema.String) }),
     ),
   }),
-  /** Empty to resume after the last tool result, unless lessonNudge supplies the prompt. */
+  /** Empty to resume after the last tool result, unless setup supplies the prompt. */
   prompt: Schema.String,
   /** Records for the context chips `prompt` links, projected as T3 sends them. */
   promptContext: Schema.optional(Schema.Struct({ records: Schema.Array(ComposerContextRecord) })),
@@ -1440,8 +1440,7 @@ export const buildMessages = (sample: Sample) => {
   const casePrompt = testCase.setup.lessonNudge
     ? lessonCardNudgeCommand(ThreadId.make("eval"), RunId.make("eval")).text
     : lessonCreate !== undefined
-      ? // lesson_create's first message, as an agent's through T3's tools.
-        Contracts.withMessageSenderNote(
+      ? Contracts.withMessageSenderNote(
           { createdBy: "agent", creationSource: "mcp" },
           buildLessonOpening(lessonCreate),
         )
