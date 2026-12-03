@@ -978,6 +978,8 @@ const fakeForge = () => {
   const open: Array<Issue> = [];
   const openPullRequests: Array<PullRequest> = [];
   const asked: Array<Parameters<WorkflowForge["Service"]["issues"]["list"]>[0]> = [];
+  const pullRequestReads: Array<Parameters<WorkflowForge["Service"]["pullRequests"]["read"]>[0]> =
+    [];
   const comments: Array<string> = [];
   const pullRequest = {
     state: "open",
@@ -989,6 +991,7 @@ const fakeForge = () => {
     open,
     openPullRequests,
     asked,
+    pullRequestReads,
     comments,
     pullRequest,
     service: WorkflowForge.of({
@@ -1009,8 +1012,11 @@ const fakeForge = () => {
             };
           }),
         // Only what a wait looks at; the rest of a pull request is the host's business.
-        read: () =>
-          asTheServerReads(() => structuredClone(pullRequest)).pipe(
+        read: (address) =>
+          asTheServerReads(() => {
+            pullRequestReads.push(address);
+            return structuredClone(pullRequest);
+          }).pipe(
             Effect.tap((read) =>
               noteReference(
                 pullRequestReferenceOf(
@@ -2613,6 +2619,185 @@ it.effect("a wait on a pull request ends when its checks have, and says how", ()
           [{ kind: "pullRequest", steps: ["checks"], state: "open" }],
         );
       }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a pull request wait that times out or is cancelled drops its polling entries", () =>
+  Effect.gen(function* () {
+    const waitPr = workflow(
+      "wait-pr",
+      {
+        version: 1,
+        payload: Schema.Struct({
+          url: Schema.String,
+          timeout: Schema.Literals(["20 seconds", "1 hour"]),
+          raceStop: Schema.optional(Schema.Boolean),
+        }),
+        returns: Schema.String,
+      },
+      Effect.fn(function* (payload) {
+        const prWait = pullRequests.wait(
+          "checks",
+          { project: PROJECT, url: payload.url },
+          { until: "checks", timeout: payload.timeout },
+        );
+        if (payload.raceStop === true) {
+          yield* Effect.all(
+            [prWait, Effect.andThen(wait("abort", { returns: Schema.Null }), stop("aborted"))],
+            { concurrency: 2 },
+          );
+          return "done";
+        }
+        const standing = yield* prWait;
+        return Option.match(standing, { onNone: () => "gave up", onSome: (at) => at.checks });
+      }),
+    );
+    const captured = new Map<string, WorkflowStore.WaitRow>();
+    let replay: WorkflowStore.WaitRow | undefined;
+    const signalled: Array<{ readonly runId: string; readonly name: string }> = [];
+    const store = Layer.effect(
+      WorkflowStore.WorkflowStore,
+      Effect.map(WorkflowStore.make, (real) =>
+        WorkflowStore.WorkflowStore.of({
+          ...real,
+          watches: Effect.map(real.watches, (rows) => {
+            for (const row of rows) captured.set(row.run_id, row);
+            if (replay === undefined) return rows;
+            const injected = replay;
+            replay = undefined;
+            return [...rows, injected];
+          }),
+          waitSignalled: (runId, name, woke, signalId) => {
+            signalled.push({ runId, name });
+            return real.waitSignalled(runId, name, woke, signalId);
+          },
+        }),
+      ),
+    );
+    const { boot, forge, clock } = yield* harness(store);
+    forge.pullRequest.checks = [];
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const pollWait = (key: string, timeout: "20 seconds" | "1 hour", raceStop?: boolean) =>
+          Effect.gen(function* () {
+            const readsAtStart = forge.pullRequestReads.length;
+            yield* clock.open;
+            const { runId } = yield* workflows.start(
+              "wait-pr",
+              {
+                url: forge.pullRequest.url,
+                timeout,
+                ...(raceStop === true ? { raceStop: true } : {}),
+              },
+              { idempotencyKey: key },
+            );
+            yield* workflows.waitFor(runId, status("waiting"));
+            yield* clock.close;
+            yield* TestClock.adjust(0);
+            yield* workflows.sweep;
+            assert.equal(forge.pullRequestReads.length, readsAtStart + 1);
+            const row = captured.get(runId);
+            assert.isDefined(row);
+            return { runId, row: row! };
+          });
+        const probeLookedAt = (row: WorkflowStore.WaitRow) =>
+          Effect.gen(function* () {
+            const readsBefore = forge.pullRequestReads.length;
+            replay = row;
+            yield* workflows.sweep;
+            assert.isUndefined(replay);
+            return forge.pullRequestReads.length > readsBefore;
+          });
+        const probeNoChecks = (row: WorkflowStore.WaitRow) =>
+          Effect.gen(function* () {
+            yield* TestClock.adjust("3 minutes");
+            const readsBefore = forge.pullRequestReads.length;
+            const signalledBefore = signalled.length;
+            replay = row;
+            yield* workflows.sweep;
+            assert.isUndefined(replay);
+            assert.equal(forge.pullRequestReads.length, readsBefore + 1);
+            return signalled.slice(signalledBefore).length === 0;
+          });
+
+        // Timeout: both the poll throttle and no-checks start time must be dropped.
+        const timedOutLookedAt = yield* pollWait("timeout-looked-at", "20 seconds");
+        yield* TestClock.adjust("21 seconds");
+        yield* workflows.sweep;
+        yield* clock.open;
+        assert.equal(
+          (yield* workflows.waitFor(timedOutLookedAt.runId, status("completed"))).result,
+          "gave up",
+        );
+        yield* clock.close;
+        yield* TestClock.adjust(0);
+        const timeoutLookedAtCleared = yield* probeLookedAt(timedOutLookedAt.row);
+
+        const timedOutNoChecks = yield* pollWait("timeout-no-checks", "20 seconds");
+        yield* TestClock.adjust("21 seconds");
+        yield* workflows.sweep;
+        yield* clock.open;
+        assert.equal(
+          (yield* workflows.waitFor(timedOutNoChecks.runId, status("completed"))).result,
+          "gave up",
+        );
+        yield* clock.close;
+        const timeoutNoChecksCleared = yield* probeNoChecks(timedOutNoChecks.row);
+
+        // Cancellation: cleared immediately on cancel without waiting for another sweep.
+        const cancelledLookedAt = yield* pollWait("cancel-looked-at", "1 hour");
+        yield* workflows.cancel(cancelledLookedAt.runId, "not needed");
+        const cancelLookedAtCleared = yield* probeLookedAt(cancelledLookedAt.row);
+
+        const cancelledNoChecks = yield* pollWait("cancel-no-checks", "1 hour");
+        yield* workflows.cancel(cancelledNoChecks.runId, "not needed");
+        const cancelNoChecksCleared = yield* probeNoChecks(cancelledNoChecks.row);
+
+        // Stopped from a parallel branch: pruned once the next sweep sees the wait is gone.
+        const stoppedLookedAt = yield* pollWait("stop-looked-at", "1 hour", true);
+        yield* workflows.signal({ runId: stoppedLookedAt.runId, wait: "abort" }, null, {
+          id: "abort-1",
+        });
+        yield* clock.open;
+        yield* workflows.waitFor(stoppedLookedAt.runId, status("stopped"));
+        yield* clock.close;
+        yield* TestClock.adjust(0);
+        yield* workflows.sweep;
+        const stopLookedAtCleared = yield* probeLookedAt(stoppedLookedAt.row);
+
+        const stoppedNoChecks = yield* pollWait("stop-no-checks", "1 hour", true);
+        yield* workflows.signal({ runId: stoppedNoChecks.runId, wait: "abort" }, null, {
+          id: "abort-2",
+        });
+        yield* clock.open;
+        yield* workflows.waitFor(stoppedNoChecks.runId, status("stopped"));
+        yield* clock.close;
+        yield* TestClock.adjust(0);
+        yield* workflows.sweep;
+        const stopNoChecksCleared = yield* probeNoChecks(stoppedNoChecks.row);
+
+        assert.deepStrictEqual(
+          {
+            timeoutLookedAtCleared,
+            timeoutNoChecksCleared,
+            cancelLookedAtCleared,
+            cancelNoChecksCleared,
+            stopLookedAtCleared,
+            stopNoChecksCleared,
+          },
+          {
+            timeoutLookedAtCleared: true,
+            timeoutNoChecksCleared: true,
+            cancelLookedAtCleared: true,
+            cancelNoChecksCleared: true,
+            stopLookedAtCleared: true,
+            stopNoChecksCleared: true,
+          },
+        );
+      }).pipe(Effect.ensuring(clock.open)),
+      [waitPr],
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
