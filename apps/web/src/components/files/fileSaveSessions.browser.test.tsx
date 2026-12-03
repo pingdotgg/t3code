@@ -143,6 +143,7 @@ describe("file save sessions in React", () => {
       expect(add).toHaveBeenCalledTimes(notices);
     },
   );
+
   it("shows no notice for a write that Reload discarded, even when the same text is retyped", async () => {
     setup();
     const conflict = AsyncResult.success({ relativePath: target.relativePath, conflict: true });

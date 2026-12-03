@@ -494,7 +494,7 @@ export const ProjectReadFileResult = Schema.Struct({
   exists: Schema.optional(Schema.Boolean),
   // True when a link takes a workspace path outside the root, where writes are refused.
   readOnly: Schema.optional(Schema.Boolean),
-  /** Older servers omit this and cannot safely retry closed-editor saves. */
+  // Older servers omit this and ignore `expectedContents`, so editors save to them unconditionally.
   supportsConditionalWrite: Schema.optionalKey(Schema.Boolean),
 });
 export type ProjectReadFileResult = typeof ProjectReadFileResult.Type;
