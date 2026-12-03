@@ -466,9 +466,12 @@ it.effect("supports thread snooze/unsnooze, creating issues, settings, and PR re
     yield* play.change(Locator.attr("aria-label", "Review verdict"), "approve");
     yield* play.click(Locator.text("Submit review"));
     yield* play.expect(Locator.text("Pull request approved")).toExist();
-    yield* play.click(HtmlLocator.role("button", { name: "Squash and merge" }));
-    yield* play.click(HtmlLocator.role("button", { name: "Confirm merge?" }));
-    yield* play.expect(Locator.text("Merge requested")).toExist();
+    // The pull request is a stack's bottom layer, so the stack owns its merge, as in apps/web.
+    yield* play.click(HtmlLocator.role("button", { name: "Merge stack" }));
+    yield* play.click(
+      Locator.inside(Locator.attr("data-slot", "dialog-popup"), Locator.text("Merge stack")),
+    );
+    yield* play.expect(Locator.text("Stack merge request completed")).toExist();
   }).pipe(Effect.provide(makeTestLayer())),
 );
 
