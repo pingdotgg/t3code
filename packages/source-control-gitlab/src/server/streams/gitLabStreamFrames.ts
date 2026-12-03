@@ -13,7 +13,7 @@ export type GitLabStreamFrame =
   | { readonly _tag: "Id"; readonly id: string }
   | { readonly _tag: "Retry"; readonly millis: number };
 
-export class GitLabStreamFrameError extends Schema.TaggedError<
+class GitLabStreamFrameError extends Schema.TaggedError<
   GitLabStreamFrameError,
   { readonly brand: unique symbol }
 >()("GitLabStreamFrameError", {}) {
