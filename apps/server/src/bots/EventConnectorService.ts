@@ -70,6 +70,20 @@ export class EventConnectorService extends Context.Service<
 
 const decodeConnector = Schema.decodeUnknownEffect(GitHubEventConnector);
 
+// A non-JSON body carries no action; the event name still identifies it.
+const githubActionOf = (body: string): string => {
+  try {
+    const parsed: unknown = JSON.parse(body);
+    if (typeof parsed === "object" && parsed !== null && "action" in parsed) {
+      const value = (parsed as { readonly action?: unknown }).action;
+      if (typeof value === "string") return value;
+    }
+  } catch {
+    // fall through
+  }
+  return "";
+};
+
 export const layer = Layer.effect(
   EventConnectorService,
   Effect.gen(function* () {
@@ -101,6 +115,78 @@ export const layer = Layer.effect(
     const sortedList = (items: ReadonlyArray<GitHubEventConnector>) =>
       [...items].toSorted((a, b) => b.createdAt.localeCompare(a.createdAt));
 
+    const outcomeFor = (
+      outcome: string,
+    ): { readonly outcome: EventConnectorDeliveryOutcome; readonly summary: string } => {
+      switch (outcome) {
+        case "accepted":
+          return { outcome: "delivered", summary: "Delivered to the bot." };
+        case "filtered":
+          return { outcome: "filtered", summary: "Filtered out before reaching the bot." };
+        case "rejected_signature":
+          return { outcome: "rejected", summary: "Rejected: the signature did not verify." };
+        case "rate_limited":
+          return { outcome: "rejected", summary: "Rejected: rate limited." };
+        case "duplicate":
+          return { outcome: "rejected", summary: "Duplicate delivery, already seen." };
+        case "disabled":
+          return { outcome: "idle", summary: "The backing task is disabled." };
+        case "expired":
+          return { outcome: "rejected", summary: "Rejected: the delivery was too old." };
+        case "coalesced":
+          return { outcome: "idle", summary: "Coalesced into a pending delivery." };
+        case "dispatch_failed":
+          return { outcome: "error", summary: "The dispatch to the bot failed." };
+        default:
+          return { outcome: "idle", summary: `Delivery outcome: ${outcome}.` };
+      }
+    };
+
+    // The event carries everything needed: the receipt can be logged inside
+    // the admission transaction, whose rows are not visible to readers yet.
+    const mirrorDelivery = Effect.fnUntraced(function* (recorded: {
+      readonly taskId: string;
+      readonly deliveryId: string;
+      readonly outcome: string;
+      readonly receivedAt: string;
+      readonly headers: Readonly<Record<string, string>>;
+      readonly body: string;
+    }) {
+      const items = yield* store.items().pipe(Effect.orElseSucceed(() => []));
+      const hint = items.find((candidate) => candidate.scheduledTaskId === recorded.taskId);
+      if (hint === undefined) return;
+      const mapped = outcomeFor(recorded.outcome);
+      const now = DateTime.formatIso(yield* DateTime.now);
+      // The list read above is only a hint: update re-validates inside the
+      // store's mutation lock, so a connector edited or deleted while this
+      // receipt was in flight is never overwritten or resurrected.
+      yield* store
+        .update(hint.id, (current) =>
+          current.scheduledTaskId !== recorded.taskId
+            ? undefined
+            : {
+                ...current,
+                lastDelivery: {
+                  deliveryId: recorded.deliveryId as never,
+                  event: recorded.headers["x-github-event"] ?? current.events[0] ?? "issues",
+                  action: githubActionOf(recorded.body),
+                  receivedAt: recorded.receivedAt as never,
+                  outcome: mapped.outcome,
+                  summary: mapped.summary,
+                  isTestEvent: false,
+                },
+                updatedAt: now,
+              },
+        )
+        .pipe(Effect.ignore);
+    });
+
+    // Live mirroring only: receipts predate the subscription are visible in
+    // the backing task's own delivery log.
+    yield* Stream.runForEach(scheduledTasks.subscribeWebhookDeliveries(), (recorded) =>
+      mirrorDelivery(recorded),
+    ).pipe(Effect.forkScoped);
+
     return EventConnectorService.of({
       list: Effect.fn("EventConnectorService.list")(function* () {
         const items = yield* store.items();
@@ -120,6 +206,13 @@ export const layer = Layer.effect(
         }
         const existing = input.id === undefined ? undefined : yield* store.find(input.id);
         const now = DateTime.formatIso(yield* DateTime.now);
+        // The backing task refuses a signature check with no secret, so a
+        // connector being created generates one here. Updates omit it and the
+        // stored secret is kept; rotation is a deliberate separate act.
+        const creatingBackingTask = existing?.scheduledTaskId === undefined;
+        const secret = creatingBackingTask
+          ? Buffer.from(yield* random.randomBytes(32)).toString("hex")
+          : undefined;
         const mutation = yield* scheduledTasks
           .upsert({
             ...(existing?.scheduledTaskId === undefined ? {} : { id: existing.scheduledTaskId }),
@@ -128,7 +221,12 @@ export const layer = Layer.effect(
             enabled: input.enabled,
             schedule: {
               type: "webhook",
-              signature: { header: "x-hub-signature-256", encoding: "hex", prefix: "sha256=" },
+              signature: {
+                header: "x-hub-signature-256",
+                encoding: "hex",
+                prefix: "sha256=",
+                ...(secret === undefined ? {} : { secret }),
+              },
               dedupe: { replayKey: "{{headers.x-github-delivery}}" },
               filters: buildGitHubTriageFilters(input.repository, input.events),
             },
@@ -211,24 +309,30 @@ export const layer = Layer.effect(
           ? describeFailedWebhookFilter(failedFilter)
           : `Test ${event} delivery would reach the bot.`;
         const now = DateTime.formatIso(yield* DateTime.now);
-        const connector: GitHubEventConnector = {
-          ...existing,
-          lastDelivery: {
-            deliveryId: deliveryId as GitHubEventConnector["id"],
-            event,
-            action: sample.action,
-            receivedAt: now,
-            outcome,
-            summary,
-            isTestEvent: true,
-          },
-          updatedAt: now,
-        };
-        yield* store
-          .write(connector)
+        let written: GitHubEventConnector | undefined;
+        const applied = yield* store
+          .update(input.id, (current) => {
+            written = {
+              ...current,
+              lastDelivery: {
+                deliveryId: deliveryId as GitHubEventConnector["id"],
+                event,
+                action: sample.action,
+                receivedAt: now,
+                outcome,
+                summary,
+                isTestEvent: true,
+              },
+              updatedAt: now,
+            };
+            return written;
+          })
           .pipe(Effect.mapError((error) => connectorError(error.message)));
+        if (!applied || written === undefined) {
+          return yield* connectorError("Event connector not found.", input.id);
+        }
         return {
-          connector,
+          connector: written,
           outcome,
           renderedPromptPreview: rendered.prompt,
           filteredReason: failedFilter ? describeFailedWebhookFilter(failedFilter) : null,

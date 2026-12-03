@@ -314,8 +314,21 @@ export class ScheduledTaskService extends Context.Service<
     readonly triggerWebhook: (
       request: WebhookTriggerRequest,
     ) => Effect.Effect<WebhookTriggerResult, ScheduledTaskError>;
+    /** Process-local feed of every recorded delivery, self-sufficient because admission-transaction rows are not visible yet. */
+    readonly subscribeWebhookDeliveries: () => Stream.Stream<WebhookDeliveryRecorded>;
   }
 >()("simplycode/scheduledTasks/ScheduledTaskService") {}
+
+export interface WebhookDeliveryRecorded {
+  readonly taskId: ScheduledTaskId;
+  readonly deliveryId: string;
+  readonly outcome: ScheduledTaskWebhookDeliveryOutcome;
+  readonly receivedAt: string;
+  /** Same credential redaction the delivery log stores. */
+  readonly headers: Readonly<Record<string, string>>;
+  /** Same truncation the delivery log stores. */
+  readonly body: string;
+}
 
 /**
  * The fork's bots plug into task runs through this reference. The default is a
@@ -673,6 +686,8 @@ export const layer = Layer.effect(
     const activeRuns = yield* Ref.make<ReadonlySet<ScheduledTaskId>>(new Set());
     // Notifications re-emit the full list; slow subscribers need only the newest dirty signal.
     const changesPubSub = yield* PubSub.sliding<void>(1);
+    // Events carry the truncated body; the bounded buffer outlives a burst.
+    const deliveryPubSub = yield* PubSub.bounded<WebhookDeliveryRecorded>(64);
     const dueTasks = DueHint.make();
     const pendingWebhooks = DueHint.make();
     // Every scheduled_tasks write that can change next_run_at, enabled or run state notifies.
@@ -2314,6 +2329,18 @@ export const layer = Layer.effect(
           Effect.mapError((cause) =>
             taskError("Could not record webhook delivery.", { taskId: input.taskId, cause }),
           ),
+          Effect.tap(() =>
+            PubSub.publish(deliveryPubSub, {
+              taskId: input.taskId,
+              deliveryId: input.id,
+              outcome: input.outcome,
+              receivedAt: input.receivedAt,
+              // Self-sufficient: this insert can sit inside the admission
+              // transaction, whose rows other connections cannot see yet.
+              headers: redactHeaders(input.request.headers),
+              body: loggedBody,
+            }),
+          ),
         );
     };
 
@@ -3037,6 +3064,12 @@ export const layer = Layer.effect(
       listWebhookDeliveries,
       getWebhookDelivery,
       triggerWebhook,
+      subscribeWebhookDeliveries: () =>
+        Stream.unwrap(
+          Effect.map(PubSub.subscribe(deliveryPubSub), (subscription) =>
+            Stream.fromSubscription(subscription),
+          ),
+        ),
     });
   }),
 );

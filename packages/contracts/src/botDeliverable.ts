@@ -81,6 +81,7 @@ export type BotDeliverablePublishInput = typeof BotDeliverablePublishInput.Type;
 
 export const BotDeliverablePublishResult = Schema.Struct({
   deliverable: BotDeliverable,
+  signedUrl: Schema.String,
 });
 export type BotDeliverablePublishResult = typeof BotDeliverablePublishResult.Type;
 

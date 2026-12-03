@@ -38,6 +38,8 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import { OtlpTracer, OtlpSerialization } from "effect/observability";
 
 import * as ServerConfig from "./config.ts";
+import { DELIVERABLE_ROUTE_PREFIX, DeliverableService } from "./bots/DeliverableService.ts";
+import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import { ASSET_ROUTE_PREFIX, readMcpAppHtml, resolveAsset } from "./assets/AssetAccess.ts";
 import { sourceControlMediaResponse } from "./assets/sourceControlMediaResponse.ts";
 import { statMediaFile, streamMediaFile, type OpenMediaFile } from "./assets/MediaFile.ts";
@@ -588,6 +590,98 @@ export const layerAttachmentUploadRoute = HttpRouter.add(
     return stored.ok
       ? HttpServerResponse.empty({ status: 204 })
       : HttpServerResponse.text(stored.detail, { status: stored.status });
+  }),
+  SIGNED_URL_ROUTE_OPTIONS,
+);
+
+const deliverableNotFound = () =>
+  HttpServerResponse.text("Not Found", {
+    status: 404,
+    headers: { "cache-control": "private, no-store", "x-content-type-options": "nosniff" },
+  });
+
+// Signed deliverable links serve file items out of the project workspace.
+// Every failure is the same 404: validity, expiry, revocation and item shape
+// are indistinguishable to the bearer of a bad link.
+export const layerBotDeliverableRoute = HttpRouter.add(
+  "GET",
+  `${DELIVERABLE_ROUTE_PREFIX}/*`,
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const url = requestUrl(request);
+    if (Option.isNone(url)) {
+      return HttpServerResponse.text("Bad Request", { status: 400 });
+    }
+    const token = decodeURIComponent(
+      url.value.pathname.slice(`${DELIVERABLE_ROUTE_PREFIX}/`.length),
+    );
+    if (!token) {
+      return yield* Effect.succeed(deliverableNotFound());
+    }
+    const deliverables = yield* DeliverableService;
+    const projects = yield* ProjectStore.ProjectStoreV2;
+    const resolved = yield* deliverables.resolveSignedDeliverable(token).pipe(
+      Effect.catchTags({
+        BotDeliverableError: () => Effect.succeed(null),
+      }),
+    );
+    if (resolved === null) {
+      return yield* Effect.succeed(deliverableNotFound());
+    }
+    const { deliverable } = resolved;
+    const requestedItem = url.value.searchParams.get("item");
+    const fileItems = deliverable.items.filter((item) => item.kind === "file");
+    const item =
+      requestedItem === null
+        ? fileItems[0]
+        : deliverable.items.find((candidate) => candidate.id === requestedItem);
+    if (item === undefined || item.kind !== "file") {
+      return yield* Effect.succeed(deliverableNotFound());
+    }
+    const project = yield* projects
+      .get(deliverable.projectId)
+      .pipe(
+        Effect.map(Option.getOrNull),
+        Effect.catchTags({ ProjectStoreV2Error: () => Effect.succeed(null) }),
+      );
+    if (project === null) {
+      return yield* Effect.succeed(deliverableNotFound());
+    }
+    const path = yield* Path.Path;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const root = path.resolve(project.workspaceRoot);
+    const candidate = path.resolve(root, item.reference);
+    // Canonicalize both ends so a symlink inside the project cannot escape it.
+    const realRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
+    const realCandidate = yield* fileSystem
+      .realPath(candidate)
+      .pipe(Effect.orElseSucceed(() => null));
+    const inside =
+      realCandidate !== null &&
+      (realCandidate === realRoot ||
+        realCandidate.startsWith(realRoot.endsWith(path.sep) ? realRoot : realRoot + path.sep)) &&
+      realCandidate !== realRoot;
+    if (!inside) {
+      return yield* Effect.succeed(deliverableNotFound());
+    }
+    return yield* assetFileResponse(
+      {
+        path: realCandidate,
+        download: true,
+        fileName: item.label,
+      },
+      undefined,
+      undefined,
+      "GET",
+    ).pipe(
+      Effect.map((response) =>
+        response.pipe(
+          HttpServerResponse.setHeader("Cache-Control", "private, no-store"),
+          HttpServerResponse.setHeader("X-Content-Type-Options", "nosniff"),
+        ),
+      ),
+      Effect.orElseSucceed(() => deliverableNotFound()),
+    );
   }),
   SIGNED_URL_ROUTE_OPTIONS,
 );

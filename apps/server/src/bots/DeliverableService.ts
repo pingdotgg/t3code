@@ -29,7 +29,16 @@ import * as AssetSigner from "../assets/AssetSigner.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { resolveLocalOrigin } from "../startupAccess.ts";
 import * as CollectionStore from "./collectionStore.ts";
+
+/** The bearer token never leaves the server in list or mutation results. */
+const stripSignedToken = (deliverable: BotDeliverable): BotDeliverable => {
+  const { signedToken: _dropped, ...rest } = deliverable;
+  return rest as BotDeliverable;
+};
+
+export const DELIVERABLE_ROUTE_PREFIX = "/api/bot-deliverables";
 
 const MIN_TTL_SECONDS = 60;
 const MAX_TTL_SECONDS = 7 * 24 * 60 * 60;
@@ -60,6 +69,14 @@ export class DeliverableService extends Context.Service<
       input: BotDeliverableRevokePublishInput,
     ) => Effect.Effect<BotDeliverableRevokePublishResult, BotDeliverableError>;
     readonly verifySignedToken: (token: string) => Effect.Effect<boolean, BotDeliverableError>;
+    /**
+     * Route-facing resolution: a valid, unexpired, unrevoked token yields the
+     * deliverable and the item to serve. Anything else is null, so the route
+     * can answer one uniform 404 without leaking which part failed.
+     */
+    readonly resolveSignedDeliverable: (
+      token: string,
+    ) => Effect.Effect<{ readonly deliverable: BotDeliverable } | null, BotDeliverableError>;
   }
 >()("simplycode/bots/DeliverableService") {}
 
@@ -134,17 +151,55 @@ export const layer = Layer.effect(
         )
         .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 
+    /** Shared token verification: valid signature, well-formed payload, unexpired, unrevoked. */
+    const verifyPayload = Effect.fnUntraced(function* (token: string) {
+      const [encodedPayload, signature] = token.split(".");
+      if (
+        encodedPayload === undefined ||
+        encodedPayload === "" ||
+        signature === undefined ||
+        signature === ""
+      ) {
+        return null;
+      }
+      const verified = yield* signer
+        .verify(encodedPayload, signature)
+        .pipe(Effect.orElseSucceed(() => false));
+      if (!verified) return null;
+      const decodedBytes = Base64Url.decode(encodedPayload);
+      if (Result.isFailure(decodedBytes)) return null;
+      const payload = parseSignedPayload(new TextDecoder().decode(decodedBytes.success));
+      if (payload === null) return null;
+      const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+      if (payload.expiresAtMs <= nowMs) return null;
+      // A revoked deliverable fails immediately even while the signature is valid.
+      const persisted = yield* store.find(payload.id as BotDeliverable["id"]);
+      if (persisted === undefined) return null;
+      if (persisted.visibility !== "signed_link") return null;
+      if (persisted.signedToken !== token) return null;
+      return { payload, persisted };
+    });
+
     return DeliverableService.of({
       list: Effect.fn("DeliverableService.list")(function* (input) {
         const items = yield* store.items();
-        return { deliverables: applyFilters(items, input) } satisfies BotDeliverableListResult;
+        return {
+          deliverables: applyFilters(items, input).map(stripSignedToken),
+        } satisfies BotDeliverableListResult;
       }),
       subscribeList: (input) =>
         store.changes.pipe(
           Stream.map((current) => ({
-            deliverables: applyFilters([...current.items.values()], input),
+            deliverables: applyFilters([...current.items.values()], input).map(stripSignedToken),
           })),
         ),
+      resolveSignedDeliverable: Effect.fn("DeliverableService.resolveSignedDeliverable")(
+        function* (token) {
+          const verified = yield* verifyPayload(token);
+          if (verified === null) return null;
+          return { deliverable: verified.persisted };
+        },
+      ),
       index: Effect.fn("DeliverableService.index")(function* (input) {
         yield* requireEnabled();
         const project = yield* projects
@@ -186,7 +241,7 @@ export const layer = Layer.effect(
         yield* store
           .write(deliverable)
           .pipe(Effect.mapError((error) => deliverableError(error.message)));
-        return { deliverable } satisfies BotDeliverableIndexResult;
+        return { deliverable: stripSignedToken(deliverable) } satisfies BotDeliverableIndexResult;
       }),
       publish: Effect.fn("DeliverableService.publish")(function* (input) {
         yield* requireEnabled();
@@ -223,7 +278,18 @@ export const layer = Layer.effect(
         yield* store
           .write(deliverable)
           .pipe(Effect.mapError((error) => deliverableError(error.message)));
-        return { deliverable } satisfies BotDeliverablePublishResult;
+        // The bearer link is surfaced exactly once, here; it is never in the
+        // read model. A configured port of 0 means the server has no stable
+        // origin yet, so the path alone is the honest answer.
+        const token = `${encodedPayload}.${signature}`;
+        const signedUrl =
+          config.port === 0
+            ? `${DELIVERABLE_ROUTE_PREFIX}/${token}`
+            : `${resolveLocalOrigin(config.host, config.port)}${DELIVERABLE_ROUTE_PREFIX}/${token}`;
+        return {
+          deliverable: stripSignedToken(deliverable),
+          signedUrl,
+        } satisfies BotDeliverablePublishResult;
       }),
       revokePublish: Effect.fn("DeliverableService.revokePublish")(function* (input) {
         const existing = yield* store.find(input.id);
@@ -244,33 +310,12 @@ export const layer = Layer.effect(
         yield* store
           .write(deliverable)
           .pipe(Effect.mapError((error) => deliverableError(error.message)));
-        return { deliverable } satisfies BotDeliverableRevokePublishResult;
+        return {
+          deliverable: stripSignedToken(deliverable),
+        } satisfies BotDeliverableRevokePublishResult;
       }),
       verifySignedToken: Effect.fn("DeliverableService.verifySignedToken")(function* (token) {
-        const [encodedPayload, signature] = token.split(".");
-        if (
-          encodedPayload === undefined ||
-          encodedPayload === "" ||
-          signature === undefined ||
-          signature === ""
-        ) {
-          return false;
-        }
-        const verified = yield* signer
-          .verify(encodedPayload, signature)
-          .pipe(Effect.orElseSucceed(() => false));
-        if (!verified) return false;
-        const decodedBytes = Base64Url.decode(encodedPayload);
-        if (Result.isFailure(decodedBytes)) return false;
-        const payload = parseSignedPayload(new TextDecoder().decode(decodedBytes.success));
-        if (payload === null) return false;
-        const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-        if (payload.expiresAtMs <= nowMs) return false;
-        // A revoked deliverable fails immediately even while the signature is valid.
-        const persisted = yield* store.find(payload.id as BotDeliverable["id"]);
-        if (persisted === undefined) return false;
-        if (persisted.visibility !== "signed_link") return false;
-        return persisted.signedToken === token;
+        return (yield* verifyPayload(token)) !== null;
       }),
     });
   }),

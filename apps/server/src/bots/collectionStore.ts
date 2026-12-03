@@ -52,6 +52,8 @@ export interface CollectionStore<Id extends string, A extends { readonly id: Id 
   readonly changes: Stream.Stream<CollectionState<Id, A>>;
   readonly find: (id: Id) => Effect.Effect<A | undefined>;
   readonly write: (item: A) => Effect.Effect<void, BotError>;
+  /** Read-modify-write inside the mutation lock: `f` sees the current record, returning undefined skips the write. */
+  readonly update: (id: Id, f: (current: A) => A | undefined) => Effect.Effect<boolean, BotError>;
   readonly remove: (id: Id) => Effect.Effect<void, BotError>;
   /**
    * Reserves and returns a free id derived from `name`. The reservation is
@@ -217,6 +219,25 @@ export const makeCollectionStore = <Id extends string, A extends { readonly id: 
       );
     });
 
+    const update = Effect.fn("CollectionStore.update")(function* (
+      id: Id,
+      f: (current: A) => A | undefined,
+    ) {
+      return yield* mutationLock.withPermits(1)(
+        Effect.gen(function* () {
+          const current = (yield* SubscriptionRef.get(state)).items.get(id);
+          if (current === undefined) return false;
+          const next = f(current);
+          if (next === undefined || next.id !== id) return false;
+          yield* writeFileAtomic(filePath(id), itemJson(next)).pipe(
+            Effect.mapError((cause) => entityError(`Could not write the ${input.kind}.`, cause)),
+          );
+          yield* reloadUnlocked;
+          return true;
+        }),
+      );
+    });
+
     const remove = Effect.fn("CollectionStore.remove")(function* (id: Id) {
       yield* mutationLock.withPermits(1)(
         Effect.gen(function* () {
@@ -260,6 +281,7 @@ export const makeCollectionStore = <Id extends string, A extends { readonly id: 
         return (yield* SubscriptionRef.get(state)).items.get(id);
       }),
       write,
+      update,
       remove,
       allocateId,
       watchReady: Deferred.await(watcherReady),
