@@ -12,6 +12,9 @@ const POINTS_BACK =
 
 export function cardReplyProblem(input: {
   readonly reply: string;
+  readonly source?: string;
+  /** The just-answered quiz card's revealed explanation and wrong ideas: checked for copies only. */
+  readonly answeredFeedback?: string;
   readonly purpose?: CardPurpose | undefined;
   readonly shownBefore: number;
   readonly shownText?: string;
@@ -55,24 +58,29 @@ export function cardReplyProblem(input: {
   if (input.checksExplainBack && input.purpose === undefined && answers.length === 0)
     return "Their last answer was an explain-back you didn't save, so this card checks your correction, which is printed right above it. Make the check one the app can verify isn't copied: a quiz_card, or a question_card with number or blanks, on a new case whose answer isn't in your verdict, reply or text above.";
   const lead = `${input.verdict ?? ""}\n${input.reply}`;
-  const shown = `${lead}\n${input.shownText ?? ""}`;
+  const shown = `${lead}\n${input.source ?? ""}\n${input.answeredFeedback ?? ""}\n${input.shownText ?? ""}`;
   // A number may come from the message before the learner's answer; a named idea only from this turn.
-  const answerAppears = answers.some((answer) => {
-    const number = answer.trim().replace(/[−–]/gu, "-");
-    if (/^-?\d{1,2}$/u.test(number))
-      return new RegExp(
-        // A result: "= 2" after a computation, or "exactly 0"; not a given ($m = 2$) or 2t.
-        `(?:[\\d)}][\\s*_$]*(?:=|≈|\\\\approx\\b)|\\b(?:exactly|equals|equal to)\\b)[\\s*_$]*${number}(?![\\d\\p{L}]|[.,]\\d)`,
-        "iu",
-      ).test(shown.replace(/[−–]/gu, "-"));
-    return /\d/u.test(answer)
-      ? statesAnswer(`${shown}\n${input.previousText ?? ""}`, answer)
+  const answerAppears = answers.some((answer) =>
+    /\d/u.test(answer)
+      ? numericAnswerAppears(shown, input.previousText, answer)
       : (answer.trim().split(/\s+/u).length >= 3 || input.blankAnswers?.includes(answer)) &&
-          statesAnswer(shown, answer);
-  });
+        statesAnswer(shown, answer),
+  );
   if (answerAppears || answers.some((answer) => answerIsRestated(shown, answer)))
     return "The answer is stated just above; pose a new case that needs one more step.";
   if (input.quiz !== undefined && answers[0] !== undefined) {
+    const pair = (option: string) => {
+      const parts = option.split(/;|, (?=\p{L})/u);
+      return parts.length === 2 && parts.every((part) => /\d/u.test(part));
+    };
+    if (
+      pair(answers[0]) &&
+      input.quiz.wrongOptions.some(pair) &&
+      [...answers[0].matchAll(/-?(?:\d+(?:\.\d*)?|\.\d+)/gu)].every(([number]) =>
+        numericAnswerAppears(shown, input.previousText, number),
+      )
+    )
+      return "This quiz only asks which case gets which outcome, and the text above states each outcome. Ask about one case whose outcome needs a step the text doesn't do.";
     if (leadPicksOption(shown, input.quiz.question, answers[0], input.quiz.wrongOptions))
       return "The text right above this card points to its right option and to none of the others, so it can be picked by matching words. Teach the idea without pointing at one option, or ask a case that needs a step the text doesn't do.";
   }
@@ -83,9 +91,31 @@ export function cardReplyProblem(input: {
     );
     if (generalEquations(input.reply).some((equation) => shownEquations.has(equation)))
       return "This number card's reply restates a formula the learner has already seen, so the card is plug-in arithmetic. Leave the formula where you taught it, ask a case that needs a step it doesn't give (combine it with an earlier idea, or run it backwards), and give only the new case's facts in reply.";
+    const earlierEquations = new Set(generalEquations(input.earlierText ?? ""));
+    if (
+      generalEquations(`${input.verdict ?? ""}\n${input.shownText ?? ""}`).some((equation) =>
+        earlierEquations.has(equation),
+      )
+    )
+      return "The learner has the formula restated right above, so a number card now is plug-in arithmetic. This turn, check the idea with a quiz_card on when or why it applies (or a question_card with blanks), without restating it. Next time, don't restate formulas already taught.";
   }
   if (input.shownBefore + input.reply.trim().length >= MIN_CARD_REPLY_CHARS) return undefined;
-  return `The learner sees only real message text and this reply; thinking, plans, and anything you wrote while thinking are summarized away and never shown. ${input.visibleSinceAnswer ? "If your text above already gave your verdict on their answer, don't repeat it; if not, give it as visible text before the card." : input.cardGraded ? "The card already shows right or wrong; explain why without repeating that judgement." : "Give any verdict as visible text before the card."} Then teach the idea this card tests, why it holds and the facts it needs, in visible text or in reply, and call the card again on a case that needs a step your teaching doesn't do. If this card is the opening check or an explain-back request, set purpose instead.`;
+  return `The learner sees only real message text and this reply; thinking, plans, and anything you wrote while thinking are summarized away and never shown. ${input.visibleSinceAnswer ? "If your text above already gave your verdict on their answer, don't repeat it; if not, give it as visible text before the card." : input.cardGraded ? "The card already shows right or wrong; explain why without repeating that judgement." : "Give any verdict as visible text before the card."} This card was refused because too little visible text since their last answer teaches or sets it up (the verdict doesn't count). If this lesson already taught the idea, don't restate it: in reply, set up the new case in at least ${MIN_CARD_REPLY_CHARS - input.shownBefore} characters (the situation, what is given, how it differs from the last one), with no formula or solving steps. If it wasn't taught, teach it and why it holds without working this case. Then call the card again. If this card is the opening check or an explain-back request, set purpose instead.`;
+}
+
+function numericAnswerAppears(
+  shown: string,
+  previousText: string | undefined,
+  answer: string,
+): boolean {
+  const number = answer.trim().replace(/[−–]/gu, "-");
+  if (/^-?\d{1,2}$/u.test(number))
+    return new RegExp(
+      // A result: "= 2" after a computation, or "exactly 0"; not a given ($m = 2$) or 2t.
+      `(?:[\\d)}][\\s*_$]*(?:=|≈|\\\\approx\\b)|\\b(?:exactly|equals|equal to)\\b)[\\s*_$]*${number}(?![\\d\\p{L}]|[.,]\\d)`,
+      "iu",
+    ).test(shown.replace(/[−–]/gu, "-"));
+  return statesAnswer(`${shown}\n${previousText ?? ""}`, answer);
 }
 
 // Subscripts and commands dropped, to tell a rule ($f = \mu F_N$) from a value ($R_1 = 10$).
@@ -206,11 +236,15 @@ export function hasUnrenderedPictureMath(html: string): boolean {
   );
 }
 
+// Markdown emphasis marks at word edges; `v_0`, `F_N` and `2*15` keep theirs.
+const withoutEmphasis = (text: string) =>
+  text.replace(/(?<![\p{L}\p{N}])[*_]+|[*_]+(?![\p{L}\p{N}])/gu, "");
+
 /** Whether `text` (HTML markup, scripts and styles ignored) states `answer` as a whole word or number. */
 export function statesAnswer(text: string, answer: string): boolean {
-  const wanted = collapse(answer).replace(/[−–]/gu, "-");
+  const wanted = collapse(withoutEmphasis(answer)).replace(/[−–]/gu, "-");
   if (wanted.length < 3) return false;
-  const plain = text
+  const plain = withoutEmphasis(text)
     .replace(/[−–]/gu, "-")
     .replace(/<(script|style)\b[\s\S]*?<\/\1\s*>/giu, " ")
     .replace(/<[^>]*>/gu, " ")
