@@ -9,7 +9,6 @@ import * as Stream from "effect/Stream";
 import { ServerSettingsService } from "../../../serverSettings.ts";
 import type { PluginCardSource, PluginCardSourceFactory } from "../../core/PluginCardSource.ts";
 import { commandSegments, invokes, positionals } from "../shared/commandText.ts";
-import { makeUpdatedAtStamper } from "../shared/updatedAtStamper.ts";
 import { readQueueMine } from "./queueMine.ts";
 
 const KIND = "reviewdesk.queue";
@@ -38,7 +37,6 @@ export const reviewdeskSource: PluginCardSourceFactory = Effect.gen(function* ()
   });
   const refreshes = yield* PubSub.unbounded<void>();
   const refreshSubscription = yield* PubSub.subscribe(refreshes);
-  const stamp = yield* makeUpdatedAtStamper;
   // The settings stream starts with future updates, so register before reading the baseline.
   const flagUpdates = yield* Queue.unbounded<boolean>();
   yield* settings.streamChanges.pipe(
@@ -69,7 +67,7 @@ export const reviewdeskSource: PluginCardSourceFactory = Effect.gen(function* ()
           : { status: "failed" as const, rows: [], total: 0 };
       return {
         kind: KIND,
-        updatedAt: yield* stamp(`${KIND}:${KEY}`, content),
+        updatedAt: read.readAt,
         data: { ...content, readAt: read.readAt },
         actions: [REFRESH],
       };

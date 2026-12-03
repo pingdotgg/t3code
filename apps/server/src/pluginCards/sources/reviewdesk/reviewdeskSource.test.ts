@@ -340,7 +340,7 @@ it.effect.each([
 );
 
 it.effect(
-  "shares one cache across threads, expires at 30 seconds, and keeps the stamp on an unchanged read",
+  "shares one cache across threads, expires at 30 seconds, and restamps every new read",
   () =>
     Effect.gen(function* () {
       const { calls, resolve, replaceReply } = yield* setup();
@@ -355,7 +355,7 @@ it.effect(
 
       yield* TestClock.adjust("1 millis");
       expect(yield* resolve()).toMatchObject({
-        updatedAt: NOW,
+        updatedAt: "2026-11-21T10:00:30.000Z",
         data: { readAt: "2026-11-21T10:00:30.000Z" },
       });
       expect(calls).toHaveLength(2);
@@ -367,10 +367,18 @@ it.effect(
         data: { status: "failed", rows: [], total: 0, readAt: "2026-11-21T10:01:01.000Z" },
       });
       expect(calls).toHaveLength(3);
+
+      yield* TestClock.adjust("31 seconds");
+      expect(yield* resolve()).toMatchObject({
+        updatedAt: "2026-11-21T10:01:32.000Z",
+        data: { status: "failed", readAt: "2026-11-21T10:01:32.000Z" },
+      });
+      expect(calls).toHaveLength(4);
     }),
 );
 
 it.effect.each([
+  ["an unchanged queue", queue(CLI_ROW), { status: "ok", rows: [ROW], total: 1 }],
   ["updated rows", queue(CLI_OTHER_ROW), { status: "ok", rows: [OTHER_ROW], total: 1 }],
   ["empty queue", queue(), { status: "ok", rows: [], total: 0 }],
   ["failed card", failed, { status: "failed", rows: [], total: 0 }],
