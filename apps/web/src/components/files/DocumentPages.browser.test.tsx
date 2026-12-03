@@ -8,6 +8,12 @@ import DocumentPages from "./DocumentPages";
 describe("document reading size", () => {
   it.each([
     { setup: ["Increase"], press: "Reset", size: "100%", focused: "Increase" },
+    {
+      setup: ["Increase", "Increase", "Increase", "Increase"],
+      press: "Reset",
+      size: "100%",
+      focused: "Decrease",
+    },
     { setup: ["Decrease"], press: "Decrease", size: "50%", focused: "Increase" },
     {
       setup: ["Increase", "Increase", "Increase"],

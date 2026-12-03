@@ -145,7 +145,7 @@ export default function DocumentPages(props: {
           <FileSurfaceAction
             label={gt`Reset reading size`}
             disabled={zoom === 1}
-            onPress={() => changeZoom(1, 1)}
+            onPress={() => changeZoom(1, zoom >= 2 ? 0 : 1)}
           >
             <RotateCcwIcon className="size-3.5" />
           </FileSurfaceAction>
