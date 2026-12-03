@@ -88,7 +88,7 @@ const REVIEW = (
 
 const CALL_ISSUE = (repo: string, trigger: KinGithubTrigger) => [
   trigger.kind === "label"
-    ? `${ref(repo, trigger)} was labelled kin: work it.`
+    ? `${ref(repo, trigger)} was marked for Avalon Flow: work it.`
     : `${trigger.author} asked you on ${ref(repo, trigger)}: do what they asked.`,
   `First comment on the issue in one or two lines saying what you will do (gh issue comment ${trigger.number} --repo ${repo}). For a code change, hand it to a delegated task (delegate_task, isolation worktree, the repo's project; clone it first if Avalon Flow has no project for it) that works on a branch and opens a PR whose body says "Closes #${trigger.number}". Link the issue to its Avalon Flow task with kin_github_link when there is one.`,
   "If they asked a question, answer it in a comment instead.",
@@ -110,7 +110,7 @@ const CHECKS = (repo: string, trigger: KinGithubTrigger) => [
 
 const CALL_WITHOUT_SHELL = (repo: string, trigger: KinGithubTrigger) => [
   trigger.kind === "label"
-    ? `${ref(repo, trigger)} was labelled kin.`
+    ? `${ref(repo, trigger)} was marked for Avalon Flow.`
     : `${trigger.author} asked for help on ${ref(repo, trigger)}.`,
   ...(trigger.inside
     ? [
@@ -196,7 +196,7 @@ const TRIAGE_INSIDE = (repo: string, trigger: KinGithubTrigger, hasShell: boolea
   hasShell
     ? `Read with your shell (gh issue view ${trigger.number} --repo ${repo} --comments, and the repo's code) or kin_github_read.${RELATED(trigger)}`
     : `${NO_SHELL} Read the code with kin_github_read.${RELATED(trigger)}`,
-  "This comment starts no work: don't change code, open a pull request, or label, assign or close the issue. When a fix is clear, say what it is and end with one plain line: Label it kin, or write /kin, and I'll start on it.",
+  "This comment starts no work: don't change code, open a pull request, or label, assign or close the issue. When a fix is clear, say what it is and end with one plain line: Add the avalon label, or comment /avalon, and I'll start on it.",
   "Avalon Flow posts at most 2,000 characters.",
   OWNER_FLAG,
   SECURITY,
@@ -210,7 +210,7 @@ const TRIAGE_REPLY = (repo: string, trigger: KinGithubTrigger, hasShell: boolean
     hasShell
       ? "Read with your shell or kin_github_read when the answer needs the code."
       : `${NO_SHELL} Read with kin_github_read when the answer needs the code.`
-  } This answer starts no work either: for that, someone labels it kin or writes /kin.`,
+  } This answer starts no work either: for that, someone adds the avalon label or comments with /avalon.`,
   "Post with kin_github_comment, at most 2,000 characters; it posts once, on this issue.",
   OWNER_FLAG,
   SECURITY,

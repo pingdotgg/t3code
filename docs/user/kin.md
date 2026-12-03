@@ -4,8 +4,8 @@ Avalon Flow is where your company works together: the owner, co-owners, teammate
 chat list. Agents are contacts like anyone else. You ask them for things in plain words, and they
 keep Tasks, Money, Clients and Docs current for you.
 
-Avalon Flow was called Kin before, and a few names you type or see keep that name: the `/kin` call on
-GitHub, the `t3 kin` commands and the `Kin-Agent:` line on agents' commits. Use them as shown here.
+Avalon Flow was called Kin before, and a few names you type or see keep that name: the
+`t3 kin` commands and the `Kin-Agent:` line on agents' commits. Use them as shown here.
 A coding agent you set up earlier has Avalon Flow under the name `kin` in its settings; that keeps
 working, so there is no need to add it again under the new name.
 
@@ -640,17 +640,21 @@ the page. On your repos and your organizations' repos, these start an agent on t
   On your own pull requests the review is a comment, since GitHub doesn't let you approve your own.
 - **New commits on a pull request Avalon Flow reviewed**: one more review of what changed, five minutes
   after the last push.
-- **A call in a comment, an issue or a line comment**: a line that starts with `/kin`, or with an
+- **A call in a comment, an issue or a line comment**: a line that starts with `/avalon`, or with an
   agent's name and a comma ("Tech lead, rename this"), which goes to that agent. On an issue the
   agent says what it will do, works on a branch and opens a pull request that closes the issue. On a
   pull request it pushes a commit to that pull request's branch and replies in the thread, or says it
   can't push there and offers a pull request instead.
-- **The `kin` label** on an issue, which works the issue the same way.
+- **The `avalon` label** on an issue or pull request, which starts work the same way.
+  If the repo doesn't have that label, add it in GitHub or use `/avalon` instead.
 - **A review requested from you**, and **failing checks on an agent's own pull request**, which it
   fixes or explains.
 
-Only people GitHub lets write to the repo can call an agent or start one with the `kin` label.
-Anyone else's `/kin` starts nothing, and their pull request gets one comment review from its diff
+The old `/kin` command and `kin` label still work. Using both labels on the same issue or pull
+request won't start the agent twice.
+
+Only people GitHub lets write to the repo can start an agent with a call or a label.
+Anyone else's call starts nothing, and their pull request gets one comment review from its diff
 and nothing else: their code never runs, and that review is written knowing nothing private. An agent never reacts
 to its own posts, and a mention of you doesn't call it unless you tell it in chat to let mentions
 of you call it in a repo. Everything an agent posts on GitHub ends with its name ("_Tech lead, via

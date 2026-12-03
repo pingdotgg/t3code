@@ -2,10 +2,10 @@
   "mcpToolListJsonBytes": 69656,
   "kinToolListJsonBytes": 3127,
   "kinInstructionsBytes": {
-    "owner": 33925,
-    "confined": 33865
+    "owner": 34084,
+    "confined": 34024
   },
-  "kinSharedInstructionsHash": "cd59dce2b65d61e9501b3feed280e61eea6df53beda4de5a652fb60fb2fe8502",
+  "kinSharedInstructionsHash": "0dfcc8c34672ff01e626f1b2127dd876ac6f10f21210d5bdfc4f90a95850bc22",
   "kinLeadToolListJsonBytes": {
     "engineering": 146811,
     "engineeringBesideFinanceAndSales": 126625,
