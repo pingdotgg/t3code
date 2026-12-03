@@ -127,14 +127,15 @@ vi.mock("../state/preferences", async () => {
   return { mobilePreferencesAtom: Atom.make({ _tag: "Initial" }) };
 });
 vi.mock("../lib/composerContextClipboard", () => ({ importComposerContextClipboard: vi.fn() }));
-vi.mock("../lib/useUniwindTheme", async () => {
-  const { getMobileThemeVariables } = await import("../lib/mobileTheme");
-  const theme = getMobileThemeVariables("t3-code", "dark");
-  return { useUniwindTheme: () => theme };
-});
-vi.mock("../lib/nativeComposerTheme", () => ({
-  createNativeComposerTheme: () => ({ text: "#ffffff" }),
+vi.mock("../lib/useUniwindTheme", () => ({
+  useUniwindTheme: () => ({
+    "--color-screen": "#ffffff",
+    "--color-user-bubble": "#ffffff",
+    "--color-thread-canvas": "#ffffff",
+    "--color-composer-surface": "#ffffff",
+  }),
 }));
+vi.mock("../lib/nativeComposerTheme", () => ({ createNativeComposerTheme: () => ({}) }));
 vi.mock("../lib/contextChipIconSource", () => ({ contextChipIconUri: () => "" }));
 vi.mock("../features/settings/appearance/AppearancePreferencesProvider", () => ({
   useAppearancePreferences: () => ({ fontFamilies: { regular: "System" } }),
