@@ -11,7 +11,7 @@ import * as DateTime from "effect/DateTime";
 
 import {
   backgroundWorkHoldsCompletion,
-  monitorHoldsWakeCompletion,
+  completionAlertHeld,
 } from "./orchestrationV2PendingBackgroundWork.ts";
 
 export type AgentAwarenessPhase =
@@ -180,10 +180,7 @@ function resolveThreadAwarenessPhaseV2(
     case "waiting":
       return "running";
     case "completed":
-      return backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []) ||
-        monitorHoldsWakeCompletion(thread)
-        ? "running"
-        : "completed";
+      return completionAlertHeld(thread) ? "running" : "completed";
     case "failed":
       return "failed";
     case "idle":

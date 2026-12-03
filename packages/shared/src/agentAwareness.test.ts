@@ -88,6 +88,18 @@ describe("projectThreadAwarenessV2", () => {
       [{ taskId: "watch", kind: "monitor" as const }],
       "completed",
     ],
+    [
+      "completes a wake run while an awaited pull request watch holds the thread",
+      true,
+      [
+        {
+          taskId: "pull-request-watch:github.com/acme/app#1",
+          kind: "monitor" as const,
+          awaited: true,
+        },
+      ],
+      "completed",
+    ],
   ] as const)("%s while a monitor wakes the thread", (_, latestRunBackgroundWake, tasks, phase) => {
     expect(
       projectThreadAwarenessV2({

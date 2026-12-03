@@ -140,6 +140,20 @@ export function monitorHoldsWakeCompletion(
   );
 }
 
+/**
+ * Whether a completed run's alert waits for its background work. A pull request watch can hold
+ * the thread until the PR merges, so it never holds the alert for a run that ended under it.
+ */
+export function completionAlertHeld(
+  thread: Pick<OrchestrationV2ThreadShell, "latestRunBackgroundWake" | "pendingBackgroundTasks">,
+): boolean {
+  return (
+    backgroundWorkHoldsCompletion(
+      (thread.pendingBackgroundTasks ?? []).filter((task) => !isPullRequestWatchTask(task)),
+    ) || monitorHoldsWakeCompletion(thread)
+  );
+}
+
 type PendingBackgroundWorkRun = Pick<OrchestrationV2Run, "id" | "ordinal" | "status">;
 
 type PendingBackgroundWorkPullRequest = Pick<

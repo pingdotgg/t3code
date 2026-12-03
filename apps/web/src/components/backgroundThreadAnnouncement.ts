@@ -1,8 +1,5 @@
 import type { OrchestrationV2RunStatus, RunId } from "@t3tools/contracts";
-import {
-  backgroundWorkHoldsCompletion,
-  monitorHoldsWakeCompletion,
-} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { completionAlertHeld } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 
 import { msg } from "gt-react";
 
@@ -56,9 +53,7 @@ export function resolveBackgroundThreadRunStatus(thread: {
   const status = thread.latestRun?.status ?? null;
   if (
     status === "completed" &&
-    (thread.source.latestRunStopRequested === true ||
-      backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks) ||
-      monitorHoldsWakeCompletion(thread.source))
+    (thread.source.latestRunStopRequested === true || completionAlertHeld(thread.source))
   ) {
     return null;
   }
