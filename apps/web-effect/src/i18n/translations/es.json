@@ -6101,6 +6101,7 @@
   "9271f6464e102e5a": "Iniciar hilo",
   "3e8600bbd366d3b6": "Copiar enlace",
   "1dba85ab5c18ecc0": "Copiar clave de la issue",
+  "15166c1be00d83be": "No disponible",
   "5e187b57c02408b8": "Issues asignadas a mí",
   "f0f10661820bdfea": "Copiado",
   "b0f0eb1ac68d5dc8": "La API del portapapeles no está disponible.",
@@ -6144,6 +6145,8 @@
   "66f919cd9fe92841": "Ahora mismo no se puede leer este gestor de issues.",
   "08764e8161a057bb": "Nada coincide con eso.",
   "1dfe5338e86cb4bc": "No hay issues con estos filtros.",
+  "9d4dd7d1d3c2c1bf": "Issues no disponibles",
+  "c9036646186708d6": "Actualiza el servidor de T3 Code de este entorno para explorar issues.",
   "9e3dc1ceb802ad3d": "Cargando pull requests",
   "8101d1c902969bf7": "No se pudieron cargar las pull requests",
   "6958c12e7c5bf16f": "Reintentar",
@@ -6550,7 +6553,6 @@
   "51193c00b6c7443c": "Este entorno",
   "1d276746d73a51bd": "Usando el crédito de restablecimiento…",
   "1f8486f9b5a75976": "No se pudo guardar el acceso al uso",
-  "15166c1be00d83be": "No disponible",
   "4a5322248e3eb6a1": "Actualización necesaria",
   "d66fb5526257009b": "Escaneando…",
   "56d3f4a265db57b9": "Actualizando…",
@@ -9230,6 +9232,42 @@
   "7b3d7ebcc289c3e4": "Abrir la actividad en el host",
   "0458289e876625d8": ["Ver el commit ", ["sha"]],
   "7c6198fdd5ff505a": "Commit sin título",
+  "2f2a5fc737681b69": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Solicitud de cambios",
+        "mr": "Merge request",
+        "other": "Pull request"
+      }
+    ],
+    " abierta"
+  ],
+  "d58665902099b8e3": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Solicitud de cambios",
+        "mr": "Merge request",
+        "other": "Pull request"
+      }
+    ],
+    " fusionada"
+  ],
+  "753a8edf1dfd394e": [
+    [
+      "term",
+      "select",
+      {
+        "mr": "Merge request",
+        "cr": "Solicitud de cambios",
+        "other": "Pull request"
+      }
+    ],
+    " cerrada"
+  ],
   "a3435d5c197c7985": "Aún no hay actividad.",
   "7bfe6d72241ff293": "Filtros",
   "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
@@ -9328,18 +9366,6 @@
   "708c65c108a697e9": "Fusión solicitada",
   "f41625bd9dbab266": "Marcada como lista para revisión",
   "86f4e5be2bc437db": "Convertida en borrador",
-  "753a8edf1dfd394e": [
-    [
-      "term",
-      "select",
-      {
-        "mr": "Merge request",
-        "cr": "Solicitud de cambios",
-        "other": "Pull request"
-      }
-    ],
-    " cerrada"
-  ],
   "a65b3d08581f3b91": [
     [
       "term",

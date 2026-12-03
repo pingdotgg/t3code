@@ -6146,6 +6146,7 @@
   "9271f6464e102e5a": "Démarrer un fil",
   "3e8600bbd366d3b6": "Copier le lien",
   "1dba85ab5c18ecc0": "Copier la clé du ticket",
+  "15166c1be00d83be": "Indisponible",
   "5e187b57c02408b8": "Tickets qui me sont assignés",
   "f0f10661820bdfea": "Copié",
   "b0f0eb1ac68d5dc8": "API Presse-papiers indisponible.",
@@ -6189,6 +6190,8 @@
   "66f919cd9fe92841": "Ce gestionnaire de tickets ne peut pas être lu pour le moment.",
   "08764e8161a057bb": "Rien ne correspond.",
   "1dfe5338e86cb4bc": "Aucun ticket avec ces filtres.",
+  "9d4dd7d1d3c2c1bf": "Tickets indisponibles",
+  "c9036646186708d6": "Mettez à jour le serveur T3 Code de cet environnement pour parcourir les tickets.",
   "9e3dc1ceb802ad3d": "Chargement des pull requests",
   "8101d1c902969bf7": "Impossible de charger les pull requests",
   "6958c12e7c5bf16f": "Réessayer",
@@ -6595,7 +6598,6 @@
   "51193c00b6c7443c": "Cet environnement",
   "1d276746d73a51bd": "Utilisation du crédit de réinitialisation…",
   "1f8486f9b5a75976": "Impossible d'enregistrer l'accès à l'utilisation",
-  "15166c1be00d83be": "Indisponible",
   "4a5322248e3eb6a1": "Mise à jour requise",
   "d66fb5526257009b": "Analyse…",
   "56d3f4a265db57b9": "Actualisation…",
@@ -9292,6 +9294,39 @@
   "7b3d7ebcc289c3e4": "Ouvrir l’activité sur l’hôte",
   "0458289e876625d8": ["Voir le commit ", ["sha"]],
   "7c6198fdd5ff505a": "Commit sans titre",
+  "2f2a5fc737681b69": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Demande de modification ouverte",
+        "mr": "Merge request ouverte",
+        "other": "Pull request ouverte"
+      }
+    ]
+  ],
+  "d58665902099b8e3": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Demande de modification fusionnée",
+        "mr": "Merge request fusionnée",
+        "other": "Pull request fusionnée"
+      }
+    ]
+  ],
+  "753a8edf1dfd394e": [
+    [
+      "term",
+      "select",
+      {
+        "mr": "Merge request fermée",
+        "cr": "Demande de modification fermée",
+        "other": "Pull request fermée"
+      }
+    ]
+  ],
   "a3435d5c197c7985": "Pas encore d’activité.",
   "7bfe6d72241ff293": "Filtres",
   "fb9a968239b0bfc2": [["label"], " : ", ["value"]],
@@ -9390,17 +9425,6 @@
   "708c65c108a697e9": "Fusion demandée",
   "f41625bd9dbab266": "Marquée comme prête pour la revue",
   "86f4e5be2bc437db": "Convertie en brouillon",
-  "753a8edf1dfd394e": [
-    [
-      "term",
-      "select",
-      {
-        "mr": "Merge request fermée",
-        "cr": "Demande de modification fermée",
-        "other": "Pull request fermée"
-      }
-    ]
-  ],
   "a65b3d08581f3b91": [
     [
       "term",

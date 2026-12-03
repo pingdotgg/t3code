@@ -41,6 +41,7 @@ import { ShowNativeMenu } from "./desktop/menus/nativeMenu.ts";
 import { formatRelativeTimeLabel } from "../lib/time.ts";
 import { storedJson } from "../lib/storage.ts";
 import { ProjectItem, projectRefOf } from "../model.ts";
+import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
 import * as SourceControlApi from "../services/SourceControlApi.ts";
 import {
   Alert,
@@ -382,6 +383,15 @@ export const IssuesView = Html.component({
     list: {
       query: ListIssues,
       args: ($) => ({ filters: listArgsOf({ ...routeOf($).search, q: $.model.sentQuery }) }),
+    },
+    // apps/web's issuesSupportedAtom reads each environment's server config.
+    configs: {
+      queryMany: LiveServerConfig,
+      args: ($) =>
+        [...new Set(($.props.projects ?? []).map((project) => project.environmentId))].map(
+          (environmentId) => ({ environmentId }),
+        ),
+      restore: false,
     },
   },
 })
@@ -899,8 +909,19 @@ export const IssuesView = Html.component({
       });
 
       const loadingMore = more?._tag === "Loading";
-      const listBody =
-        Option.isNone(held) && loading
+      const configs = h.queries.configs.flatMap((entry) =>
+        AsyncResult.isSuccess(entry.result) ? [entry.result.value] : [],
+      );
+      const issuesUnsupported =
+        configs.length > 0 &&
+        !configs.some((config) => config.environment.capabilities.issues === true);
+      const listBody = issuesUnsupported
+        ? Empty(h, {
+            icon: LucideIcon(h, CircleDot, { size: 18 }),
+            title: m(msg("Issues unavailable")),
+            description: m(msg("Update this environment's T3 Code server to browse issues.")),
+          })
+        : Option.isNone(held) && loading
           ? ListGhost(h, { label: m(msg("Loading pull requests")) })
           : Option.isNone(held) && listError !== null
             ? Empty(h, {
@@ -1260,6 +1281,7 @@ export const IssuesView = Html.component({
   })
   .pipe(
     Component.provide(RefreshIssues.layer),
+    Component.provide(LiveServerConfig.layer),
     Component.provide(CopyToClipboard.layer),
     Component.provide(ShowNativeMenu.layer),
   );

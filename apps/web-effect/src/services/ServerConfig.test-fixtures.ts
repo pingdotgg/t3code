@@ -50,7 +50,7 @@ export const serverConfig = (overrides: ServerConfigOverrides = {}): ServerConfi
       serverVersion: "0.0.0-test",
       ...environment,
       platform: { os: "darwin", arch: "arm64", ...environment?.platform },
-      capabilities: { repositoryIdentity: true, ...environment?.capabilities },
+      capabilities: { repositoryIdentity: true, issues: true, ...environment?.capabilities },
     },
     settings: settings ?? {},
   });

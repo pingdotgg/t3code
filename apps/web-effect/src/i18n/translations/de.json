@@ -6163,6 +6163,7 @@
   "9271f6464e102e5a": "Thread starten",
   "3e8600bbd366d3b6": "Link kopieren",
   "1dba85ab5c18ecc0": "Issue-Schlüssel kopieren",
+  "15166c1be00d83be": "Nicht verfügbar",
   "5e187b57c02408b8": "Mir zugewiesene Issues",
   "f0f10661820bdfea": "Kopiert",
   "b0f0eb1ac68d5dc8": "Zwischenablage-API nicht verfügbar.",
@@ -6206,6 +6207,8 @@
   "66f919cd9fe92841": "Dieser Tracker kann gerade nicht gelesen werden.",
   "08764e8161a057bb": "Nichts passt dazu.",
   "1dfe5338e86cb4bc": "Keine Issues mit diesen Filtern.",
+  "9d4dd7d1d3c2c1bf": "Issues nicht verfügbar",
+  "c9036646186708d6": "Aktualisiere den T3-Code-Server dieser Umgebung, um Issues zu durchsuchen.",
   "9e3dc1ceb802ad3d": "Pull Requests werden geladen",
   "8101d1c902969bf7": "Pull Requests konnten nicht geladen werden",
   "6958c12e7c5bf16f": "Wiederholen",
@@ -6607,7 +6610,6 @@
   "51193c00b6c7443c": "Diese Umgebung",
   "1d276746d73a51bd": "Reset-Guthaben wird verwendet…",
   "1f8486f9b5a75976": "Nutzungszugriff konnte nicht gespeichert werden",
-  "15166c1be00d83be": "Nicht verfügbar",
   "4a5322248e3eb6a1": "Update erforderlich",
   "d66fb5526257009b": "Wird gescannt…",
   "56d3f4a265db57b9": "Wird aktualisiert…",
@@ -9277,6 +9279,39 @@
   "7b3d7ebcc289c3e4": "Aktivität auf dem Host öffnen",
   "0458289e876625d8": ["Commit ", ["sha"], " anzeigen"],
   "7c6198fdd5ff505a": "Unbenannter Commit",
+  "2f2a5fc737681b69": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Änderungsanfrage geöffnet",
+        "mr": "Merge Request geöffnet",
+        "other": "Pull Request geöffnet"
+      }
+    ]
+  ],
+  "d58665902099b8e3": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Änderungsanfrage gemergt",
+        "mr": "Merge Request gemergt",
+        "other": "Pull Request gemergt"
+      }
+    ]
+  ],
+  "753a8edf1dfd394e": [
+    [
+      "term",
+      "select",
+      {
+        "mr": "Merge Request geschlossen",
+        "cr": "Änderungsanfrage geschlossen",
+        "other": "Pull Request geschlossen"
+      }
+    ]
+  ],
   "a3435d5c197c7985": "Noch keine Aktivität.",
   "7bfe6d72241ff293": "Filter",
   "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
@@ -9375,17 +9410,6 @@
   "708c65c108a697e9": "Merge angefordert",
   "f41625bd9dbab266": "Als bereit für Review markiert",
   "86f4e5be2bc437db": "In Entwurf umgewandelt",
-  "753a8edf1dfd394e": [
-    [
-      "term",
-      "select",
-      {
-        "mr": "Merge Request geschlossen",
-        "cr": "Änderungsanfrage geschlossen",
-        "other": "Pull Request geschlossen"
-      }
-    ]
-  ],
   "a65b3d08581f3b91": [
     [
       "term",

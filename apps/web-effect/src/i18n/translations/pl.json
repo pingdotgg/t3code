@@ -6774,6 +6774,7 @@
   "9271f6464e102e5a": "Rozpocznij wątek",
   "3e8600bbd366d3b6": "Kopiuj link",
   "1dba85ab5c18ecc0": "Kopiuj klucz zgłoszenia",
+  "15166c1be00d83be": "Niedostępne",
   "5e187b57c02408b8": "Zgłoszenia przypisane do mnie",
   "f0f10661820bdfea": "Skopiowano",
   "b0f0eb1ac68d5dc8": "Clipboard API jest niedostępne.",
@@ -6821,6 +6822,8 @@
   "66f919cd9fe92841": "Tego trackera nie można teraz odczytać.",
   "08764e8161a057bb": "Nic nie pasuje.",
   "1dfe5338e86cb4bc": "Brak zgłoszeń przy tych filtrach.",
+  "9d4dd7d1d3c2c1bf": "Zgłoszenia niedostępne",
+  "c9036646186708d6": "Zaktualizuj serwer T3 Code tego środowiska, aby przeglądać zgłoszenia.",
   "9e3dc1ceb802ad3d": "Wczytywanie pull requestów",
   "8101d1c902969bf7": "Nie udało się wczytać pull requestów",
   "6958c12e7c5bf16f": "Ponów",
@@ -7239,7 +7242,6 @@
   "51193c00b6c7443c": "To środowisko",
   "1d276746d73a51bd": "Wykorzystywanie kredytu resetu…",
   "1f8486f9b5a75976": "Nie udało się zapisać dostępu do użycia",
-  "15166c1be00d83be": "Niedostępne",
   "4a5322248e3eb6a1": "Wymagana aktualizacja",
   "d66fb5526257009b": "Skanowanie…",
   "56d3f4a265db57b9": "Odświeżanie…",
@@ -10133,6 +10135,42 @@
   "7b3d7ebcc289c3e4": "Otwórz aktywność na hoście",
   "0458289e876625d8": ["Pokaż commit ", ["sha"]],
   "7c6198fdd5ff505a": "Commit bez tytułu",
+  "2f2a5fc737681b69": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Change request",
+        "mr": "Merge request",
+        "other": "Pull request"
+      }
+    ],
+    " otwarty"
+  ],
+  "d58665902099b8e3": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Change request",
+        "mr": "Merge request",
+        "other": "Pull request"
+      }
+    ],
+    " scalony"
+  ],
+  "753a8edf1dfd394e": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Change request",
+        "mr": "Merge request",
+        "other": "Pull request"
+      }
+    ],
+    " zamknięty"
+  ],
   "a3435d5c197c7985": "Brak aktywności.",
   "7bfe6d72241ff293": "Filtry",
   "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
@@ -10214,18 +10252,6 @@
   "708c65c108a697e9": "Zażądano scalenia",
   "f41625bd9dbab266": "Oznaczono jako gotowy do przeglądu",
   "86f4e5be2bc437db": "Przekształcono w wersję roboczą",
-  "753a8edf1dfd394e": [
-    [
-      "term",
-      "select",
-      {
-        "cr": "Change request",
-        "mr": "Merge request",
-        "other": "Pull request"
-      }
-    ],
-    " zamknięty"
-  ],
   "a65b3d08581f3b91": [
     [
       "term",

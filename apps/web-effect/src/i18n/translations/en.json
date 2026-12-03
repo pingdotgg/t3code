@@ -5943,6 +5943,7 @@
   "9271f6464e102e5a": "Start thread",
   "3e8600bbd366d3b6": "Copy link",
   "1dba85ab5c18ecc0": "Copy issue key",
+  "15166c1be00d83be": "Unavailable",
   "5e187b57c02408b8": "Issues Assigned to Me",
   "f0f10661820bdfea": "Copied",
   "b0f0eb1ac68d5dc8": "Clipboard API unavailable.",
@@ -5986,6 +5987,8 @@
   "66f919cd9fe92841": "This tracker cannot be read right now.",
   "08764e8161a057bb": "Nothing matches that.",
   "1dfe5338e86cb4bc": "No issues under these filters.",
+  "9d4dd7d1d3c2c1bf": "Issues unavailable",
+  "c9036646186708d6": "Update this environment's T3 Code server to browse issues.",
   "9e3dc1ceb802ad3d": "Loading pull requests",
   "8101d1c902969bf7": "Could not load pull requests",
   "6958c12e7c5bf16f": "Retry",
@@ -6392,7 +6395,6 @@
   "51193c00b6c7443c": "This environment",
   "1d276746d73a51bd": "Using reset credit…",
   "1f8486f9b5a75976": "Could not save usage access",
-  "15166c1be00d83be": "Unavailable",
   "4a5322248e3eb6a1": "Update required",
   "d66fb5526257009b": "Scanning…",
   "56d3f4a265db57b9": "Refreshing…",
@@ -9046,6 +9048,42 @@
   "7b3d7ebcc289c3e4": "Open activity on host",
   "0458289e876625d8": ["View commit ", ["sha"]],
   "7c6198fdd5ff505a": "Untitled commit",
+  "2f2a5fc737681b69": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Change request",
+        "mr": "Merge request",
+        "other": "Pull request"
+      }
+    ],
+    " opened"
+  ],
+  "d58665902099b8e3": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Change request",
+        "mr": "Merge request",
+        "other": "Pull request"
+      }
+    ],
+    " merged"
+  ],
+  "753a8edf1dfd394e": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Change request",
+        "mr": "Merge request",
+        "other": "Pull request"
+      }
+    ],
+    " closed"
+  ],
   "a3435d5c197c7985": "No activity yet.",
   "7bfe6d72241ff293": "Filters",
   "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
@@ -9125,18 +9163,6 @@
   "708c65c108a697e9": "Merge requested",
   "f41625bd9dbab266": "Marked ready for review",
   "86f4e5be2bc437db": "Converted to draft",
-  "753a8edf1dfd394e": [
-    [
-      "term",
-      "select",
-      {
-        "cr": "Change request",
-        "mr": "Merge request",
-        "other": "Pull request"
-      }
-    ],
-    " closed"
-  ],
   "a65b3d08581f3b91": [
     [
       "term",

@@ -6052,6 +6052,7 @@
   "9271f6464e102e5a": "Starta tråd",
   "3e8600bbd366d3b6": "Kopiera länk",
   "1dba85ab5c18ecc0": "Kopiera ärendenyckel",
+  "15166c1be00d83be": "Inte tillgänglig",
   "5e187b57c02408b8": "Ärenden tilldelade till mig",
   "f0f10661820bdfea": "Kopierat",
   "b0f0eb1ac68d5dc8": "Urklipps-API:t är inte tillgängligt.",
@@ -6095,6 +6096,8 @@
   "66f919cd9fe92841": "Den här ärendehanteraren kan inte läsas just nu.",
   "08764e8161a057bb": "Inget matchar det.",
   "1dfe5338e86cb4bc": "Inga ärenden med de här filtren.",
+  "9d4dd7d1d3c2c1bf": "Ärenden är inte tillgängliga",
+  "c9036646186708d6": "Uppdatera T3 Code-servern i den här miljön för att bläddra bland ärenden.",
   "9e3dc1ceb802ad3d": "Läser in pull requests",
   "8101d1c902969bf7": "Kunde inte läsa in pull requests",
   "6958c12e7c5bf16f": "Försök igen",
@@ -6501,7 +6504,6 @@
   "51193c00b6c7443c": "Den här miljön",
   "1d276746d73a51bd": "Använder återställningskredit…",
   "1f8486f9b5a75976": "Det gick inte att spara användningsåtkomsten",
-  "15166c1be00d83be": "Inte tillgänglig",
   "4a5322248e3eb6a1": "Uppdatering krävs",
   "d66fb5526257009b": "Genomsöker…",
   "56d3f4a265db57b9": "Uppdaterar…",
@@ -9169,6 +9171,42 @@
   "7b3d7ebcc289c3e4": "Öppna aktiviteten på värden",
   "0458289e876625d8": ["Visa commit ", ["sha"]],
   "7c6198fdd5ff505a": "Namnlös commit",
+  "2f2a5fc737681b69": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Ändringsbegäran",
+        "mr": "Merge request",
+        "other": "Pull request"
+      }
+    ],
+    " öppnad"
+  ],
+  "d58665902099b8e3": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Ändringsbegäran",
+        "mr": "Merge request",
+        "other": "Pull request"
+      }
+    ],
+    " mergad"
+  ],
+  "753a8edf1dfd394e": [
+    [
+      "term",
+      "select",
+      {
+        "mr": "Merge request",
+        "cr": "Ändringsbegäran",
+        "other": "Pull request"
+      }
+    ],
+    " stängd"
+  ],
   "a3435d5c197c7985": "Ingen aktivitet än.",
   "7bfe6d72241ff293": "Filter",
   "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
@@ -9267,18 +9305,6 @@
   "708c65c108a697e9": "Merge begärd",
   "f41625bd9dbab266": "Markerad som redo för granskning",
   "86f4e5be2bc437db": "Konverterad till utkast",
-  "753a8edf1dfd394e": [
-    [
-      "term",
-      "select",
-      {
-        "mr": "Merge request",
-        "cr": "Ändringsbegäran",
-        "other": "Pull request"
-      }
-    ],
-    " stängd"
-  ],
   "a65b3d08581f3b91": [
     [
       "term",
