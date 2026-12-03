@@ -10947,7 +10947,6 @@
   "a3edb5a4f8bb2dce": "Ignorer l’erreur de saisie vocale",
   "991e292dfcee7568": ["Ignorer (", ["shortcut"], ")"],
   "670c758e070f7814": "Impossible de lister les micros. Le micro par défaut du système fonctionne toujours.",
-  "f6d97f9b7f3d8ace": "Micro sélectionné (indisponible)",
   "2d305326dda2e5da": "Par défaut du système",
   "0dc5834118cf4447": "Configurer la saisie vocale",
   "578735bb1c0efe74": "La saisie vocale est prête",
@@ -10980,8 +10979,6 @@
   "98ed8f506364a87f": "Chargement des modèles de transcription…",
   "a4e595301b3341ed": "Micro",
   "81c5624fe6591187": "Par défaut du système",
-  "c0324e108c6974ad": "Micro sélectionné (indisponible)",
-  "0b52e7b44f85c726": "Ce micro est débranché. Choisissez-en un autre.",
   "afe1cc07ca4f38b9": "Réessayer de charger les modèles",
   "877cb42d60a049ac": "Annuler le téléchargement",
   "664e063ad59d3538": "Paramètres vocaux",
@@ -12284,6 +12281,7 @@
   "15c077af28a80771": "Valeurs des cellules uniquement. Les graphiques, les images et la mise en forme ne sont pas affichés. Aperçu limité à 250 000 lignes, 1 024 colonnes et un texte de cellule borné.",
   "05222a2449fdb67e": "Valeurs des cellules uniquement. Les graphiques, les images et la mise en forme ne sont pas affichés.",
   "9fd5e1a67eef8abb": "Texte et images. La mise en page et les objets incorporés peuvent différer de l’original.",
+  "a50be788ea7f39dd": "Cette feuille contient des valeurs au-delà des colonnes affichées dans l’aperçu.",
   "4e847c438e6e8535": "Cette feuille est vide.",
   "1b663256ff527feb": "Impossible d’afficher ce document Office.",
   "5cf1904d8d2547e8": "Impossible de charger la visionneuse Office.",
@@ -18018,7 +18016,7 @@
       "count",
       "plural",
       {
-        "one": ["Échantillonnage toutes les ", ["seconds"], " seconde"],
+        "one": ["Échantillonnage à intervalles de ", ["seconds"], " seconde"],
         "other": ["Échantillonnage toutes les ", ["seconds"], " secondes"]
       }
     ]
@@ -21159,7 +21157,6 @@
       }
     ]
   ],
-  "05c953d942199bee": "Mise à jour prête à être téléchargée",
   "bf9b64067962d8fa": "Nouveautés",
   "bfb881c6040ecffa": [
     "Modifications dans ",
@@ -21877,6 +21874,7 @@
   "e9fa2a9e07bc739a": "Ouvrir sur sa propre page",
   "8d190462c2dd9550": "Fermer le panneau",
   "c39d3d15fe08b066": "Cette exécution ne le mentionne plus.",
+  "cfb5a6c51e948b3f": "Ce lien n’indique pas de quelle exécution cela provient.",
   "115c69de3202f664": "Ouvrir",
   "a7cada74ffde72c4": [
     [
@@ -22345,5 +22343,19 @@
   "9ed416604a3e6a5f": "L’historique de la conversation est conservé. Les fichiers restent dans leur dossier actuel.",
   "6837963e9a802a65": "Dossier actuel",
   "cf13d3cec58613fb": "Aucun projet",
-  "dbdefddd97dbdbac": "Déplacer le fil"
+  "dbdefddd97dbdbac": "Déplacer le fil",
+  "1d45e88138b4a837": "Mise à jour prête à être téléchargée",
+  "f44a122983fb1952": "Mise à jour prête à être installée",
+  "c8bac68c57d8335f": [
+    "Serveurs vers",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ]
 }

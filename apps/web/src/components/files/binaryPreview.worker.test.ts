@@ -532,3 +532,63 @@ it("opens TAR members whose header uses a signed-byte checksum", async () => {
     vi.unstubAllGlobals();
   }
 });
+
+it("shows no date for a ZIP member whose stored date was never set", async () => {
+  // Written by Go's archive/zip with no Modified time, which leaves the DOS date and time at 0.
+  const goZip =
+    "UEsDBBQACAAIAAAAAAAAAAAAAAAAAAAAAAAFAAAAYS50eHQAAgD9/2hpAwBQSwcIrCqT2AkAAAACAAAAUEsBAhQAFAAIAAgAAAAAAKwqk9gJAAAAAgAAAAUAAAAAAAAAAAAAAAAAAAAAAGEudHh0UEsFBgAAAAABAAEAMwAAADwAAAAAAA==";
+  try {
+    const request = await startWorker();
+    expect(
+      await request({
+        type: "open",
+        kind: "archive",
+        name: "go.zip",
+        bytes: Uint8Array.from(atob(goZip), (char) => char.charCodeAt(0)).buffer,
+      }),
+    ).toEqual({
+      type: "archive",
+      entries: [{ path: "a.txt", size: 2, directory: false, modified: null }],
+    });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([
+  { name: "backup.gz", magic: "ustar\x0000", tar: true },
+  { name: "legacy.gz", magic: "", tar: true },
+  { name: "notes.gz", magic: "ustar\x0000", tar: false },
+])("opens $name as a TAR only when its first header holds: $tar", async ({ name, magic, tar }) => {
+  const encode = (value: string) => new TextEncoder().encode(value);
+  const bytes = new Uint8Array(2048).fill(tar ? 0 : 97);
+  if (tar) {
+    bytes.set(encode("notes.txt"), 0);
+    bytes.set(encode("00000000003\0"), 124);
+    bytes.set(encode("00000000000\0"), 136);
+    bytes.fill(32, 148, 156);
+    bytes.set(encode("0"), 156);
+    bytes.set(encode(magic), 257);
+    const sum = bytes.subarray(0, 512).reduce((acc, byte) => acc + byte, 0);
+    bytes.set(encode(sum.toString(8).padStart(6, "0") + "\0 "), 148);
+    bytes.set(encode("hi\n"), 512);
+  } else bytes.set(encode(magic), 257);
+  const gzipped = NodeZlib.gzipSync(bytes);
+
+  try {
+    const request = await startWorker();
+    expect(
+      await request({
+        type: "open",
+        kind: "archive",
+        name,
+        bytes: gzipped.buffer.slice(gzipped.byteOffset, gzipped.byteOffset + gzipped.byteLength),
+      }),
+    ).toMatchObject({
+      type: "archive",
+      entries: [tar ? { path: "notes.txt", size: 3 } : { path: "notes", size: 2048 }],
+    });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

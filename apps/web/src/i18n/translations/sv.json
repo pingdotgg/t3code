@@ -10835,7 +10835,6 @@
   "a3edb5a4f8bb2dce": "Stäng felet för röstinmatning",
   "991e292dfcee7568": ["Stäng (", ["shortcut"], ")"],
   "670c758e070f7814": "Kunde inte lista mikrofoner. Systemets standard fungerar fortfarande.",
-  "f6d97f9b7f3d8ace": "Vald mikrofon (inte tillgänglig)",
   "2d305326dda2e5da": "Systemstandard",
   "0dc5834118cf4447": "Konfigurera röstinmatning",
   "578735bb1c0efe74": "Röstinmatning är redo",
@@ -10868,8 +10867,6 @@
   "98ed8f506364a87f": "Läser in transkriberingsmodeller…",
   "a4e595301b3341ed": "Mikrofon",
   "81c5624fe6591187": "Systemstandard",
-  "c0324e108c6974ad": "Vald mikrofon (inte tillgänglig)",
-  "0b52e7b44f85c726": "Den mikrofonen är urkopplad. Välj en annan.",
   "afe1cc07ca4f38b9": "Försök läsa in modellerna igen",
   "877cb42d60a049ac": "Avbryt nedladdning",
   "664e063ad59d3538": "Röstinställningar",
@@ -12158,6 +12155,7 @@
   "15c077af28a80771": "Endast cellvärden. Diagram, bilder och formatering visas inte. Förhandsvisningen är begränsad till 250 000 rader, 1 024 kolumner och begränsad celltext.",
   "05222a2449fdb67e": "Endast cellvärden. Diagram, bilder och formatering visas inte.",
   "9fd5e1a67eef8abb": "Text och bilder. Layout och inbäddade objekt kan skilja sig från originalet.",
+  "a50be788ea7f39dd": "Det här bladet har värden utanför kolumnerna i förhandsvisningen.",
   "4e847c438e6e8535": "Det här bladet är tomt.",
   "1b663256ff527feb": "Kunde inte rendera det här Office-dokumentet.",
   "5cf1904d8d2547e8": "Kunde inte läsa in Office-visaren.",
@@ -20950,7 +20948,6 @@
       }
     ]
   ],
-  "05c953d942199bee": "Uppdatering redo att laddas ned",
   "bf9b64067962d8fa": "Vad har ändrats",
   "bfb881c6040ecffa": [
     "Ändringar i ",
@@ -21633,6 +21630,7 @@
   "e9fa2a9e07bc739a": "Öppna på en egen sida",
   "8d190462c2dd9550": "Stäng panelen",
   "c39d3d15fe08b066": "Körningen listar det inte längre.",
+  "cfb5a6c51e948b3f": "Länken säger inte vilken körning det kommer från.",
   "115c69de3202f664": "Öppna",
   "a7cada74ffde72c4": [
     [
@@ -22100,5 +22098,19 @@
   "9ed416604a3e6a5f": "Konversationen följer med tråden. Filerna ligger kvar i den nuvarande mappen.",
   "6837963e9a802a65": "Nuvarande mapp",
   "cf13d3cec58613fb": "Inget projekt",
-  "dbdefddd97dbdbac": "Flytta tråd"
+  "dbdefddd97dbdbac": "Flytta tråd",
+  "1d45e88138b4a837": "Uppdatering redo att laddas ned",
+  "f44a122983fb1952": "Uppdatering redo att installeras",
+  "c8bac68c57d8335f": [
+    "Servrar till",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ]
 }
