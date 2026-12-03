@@ -70,6 +70,10 @@ vi.mock(
     }) as never,
 );
 vi.mock(import("../localApi"), () => ({ readLocalApi: () => null }) as never);
+vi.mock(
+  import("../state/threadFolderLaunch"),
+  () => ({ findThreadFolderProject: () => null }) as never,
+);
 
 import { render } from "../../test/render";
 import { openProjectOrigin, ProjectOriginDialogHost } from "./ProjectOriginDialog";

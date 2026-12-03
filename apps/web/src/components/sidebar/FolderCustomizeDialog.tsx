@@ -30,6 +30,7 @@ import {
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { buildFolderUpdate } from "./folderCustomize.logic";
+import { FolderOriginField, useFolderOrigin } from "./FolderOriginField";
 import { threadFolderTintClassName } from "./SidebarThreadFolderHeader";
 
 const MAX_NAME_LENGTH = 80;
@@ -154,8 +155,10 @@ function FolderCustomizeBody({
     if (picked) setWorkspaceRoot(picked);
   };
   const nameInvalid = name.trim() === "";
+  const folderOrigin = useFolderOrigin(folder, workspaceRoot);
 
   const save = async () => {
+    if (!(await folderOrigin.saveFirst())) return;
     if (update === null) {
       onClose();
       return;
@@ -225,6 +228,7 @@ function FolderCustomizeBody({
             )}
           </p>
         </Field>
+        <FolderOriginField origin={folderOrigin} />
         <ProjectIconPicker
           draft={iconDraft}
           onDraftChange={(draft) => {
@@ -252,7 +256,10 @@ function FolderCustomizeBody({
         <Button variant="outline" onClick={onClose} disabled={saving}>
           <T>Cancel</T>
         </Button>
-        <Button onClick={() => void save()} disabled={saving || nameInvalid || iconInvalid}>
+        <Button
+          onClick={() => void save()}
+          disabled={saving || nameInvalid || iconInvalid || folderOrigin.blocksSave}
+        >
           {saving ? <T>Saving…</T> : <T>Save</T>}
         </Button>
       </DialogFooter>

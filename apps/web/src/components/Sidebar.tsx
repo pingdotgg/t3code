@@ -222,7 +222,11 @@ import { useSplitThreadStore } from "../splitThreadStore";
 import type { SidebarThreadSummary } from "../types";
 import { cn } from "~/lib/utils";
 import { ProjectEnvironmentBadge } from "./ProjectEnvironmentBadge";
-import { openProjectOrigin, projectOriginTarget } from "./ProjectOriginDialog";
+import {
+  openProjectOrigin,
+  projectOriginTarget,
+  threadFolderOriginTarget,
+} from "./ProjectOriginDialog";
 import { ProjectRowActions } from "./ProjectComboboxRow";
 import {
   buildDraftActionMenuItems,
@@ -3154,6 +3158,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               icon: "folder",
               disabled: !canOperate,
             },
+            ...(threadFolderOriginTarget(folder) === null
+              ? []
+              : [{ id: "origin", label: gt("GitHub repository…"), icon: "git-branch" }]),
             ...nestItems,
             {
               id: "collect",
@@ -3361,6 +3368,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         case "customize":
           setFolderCustomizeTarget(folder);
           return;
+        case "origin": {
+          const target = threadFolderOriginTarget(folder);
+          if (target !== null) openProjectOrigin(target);
+          return;
+        }
         case "apply-rule":
           void addRelatedThreads(folder);
           return;
