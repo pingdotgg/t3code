@@ -288,6 +288,8 @@ selecting a range cannot include commits from lower layers.
 It leaves the first branch unchanged unless **Include latest base** is enabled, which fetches the
 base and rebases the first branch onto it. An aligned stack needs no changes; a single layer without
 a base update is a no-op. Updating does not push, run post-push hooks, or create reviews.
+Deleting a local layer branch removes it from tracking on the next update or push. Commits already
+included in surviving descendants are retained and can be split into new layers through **Edit layers**.
 Use the publishing actions when you are ready to update remote branches and reviews.
 A conflict pauses the operation in the checkout shown in the sidebar;
 resolve and stage its files, then choose **Continue**, or **Abort** to restore local branches.

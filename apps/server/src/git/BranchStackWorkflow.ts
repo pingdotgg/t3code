@@ -1071,6 +1071,47 @@ export const make = Effect.gen(function* () {
           "Every layer has merged. Untrack this completed stack from the sidebar.",
         );
       let layers = saved.layers.slice(first);
+      const localHeads = new Map(
+        (yield* text(cwd, [
+          "for-each-ref",
+          "--format=%(refname:strip=2) %(objectname)",
+          ...layers.map((layer) => `refs/heads/${layer.branch}`),
+        ]))
+          .split("\n")
+          .filter(Boolean)
+          .map((line) => {
+            const [name, sha] = line.split(" ");
+            return [name!, sha!] as const;
+          }),
+      );
+      let boundary: string | undefined;
+      const surviving = layers.flatMap((layer) => {
+        boundary ??= layer.parentHead;
+        if (!localHeads.has(layer.branch)) return [];
+        const kept = { ...layer, parentHead: boundary };
+        boundary = undefined;
+        return [kept];
+      });
+      if (surviving.length !== layers.length) {
+        if (surviving.length === 0)
+          return yield* failure(
+            cwd,
+            "No stack branches remain. Refresh the stack before retrying.",
+          );
+        yield* saveStack(
+          cwd,
+          { ...saved, layers: [...saved.layers.slice(0, first), ...surviving] },
+          saved.layers.map((layer) => layer.branch),
+        );
+        for (const [index, layer] of surviving.entries()) {
+          const previous = layers.findIndex((item) => item.branch === layer.branch);
+          const oldParent = layers[previous - 1]?.branch ?? saved.base;
+          const parent = surviving[index - 1]?.branch ?? saved.base;
+          if (oldParent !== parent)
+            yield* git(cwd, ["config", `branch.${layer.branch}.t3-merge-base`, parent]);
+        }
+        layers = surviving;
+      }
       const root = yield* text(cwd, ["rev-parse", "--show-toplevel"]);
       const publishIndex =
         options.publishThrough === undefined
@@ -1134,7 +1175,7 @@ export const make = Effect.gen(function* () {
           ? yield* text(cwd, ["rev-parse", "--verify", `${saved.baseRef}^{commit}`])
           : layers[0]!.parentHead;
       const originalHeads: Record<string, string> = {};
-      for (const layer of layers) originalHeads[layer.branch] = yield* head(cwd, layer.branch);
+      for (const layer of layers) originalHeads[layer.branch] = localHeads.get(layer.branch)!;
       layers = yield* Effect.forEach(layers, (layer, index) => {
         const parent = index === 0 ? baseHead : originalHeads[layers[index - 1]!.branch]!;
         if (index === 0 && !options.includeLatestBase && first === 0) return Effect.succeed(layer);
@@ -1160,7 +1201,7 @@ export const make = Effect.gen(function* () {
           yield* options.onProgress({
             label: "Stack is up to date",
             steps: stackProgress({
-              stack: saved,
+              stack: { ...saved, layers },
               index: layers.length,
               phase: "rebase",
               rebasedBranches: [],
