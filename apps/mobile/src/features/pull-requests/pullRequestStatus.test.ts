@@ -102,6 +102,13 @@ describe("mobile overview review status", () => {
         .title,
     ).toBe("Reviews");
   });
+  it("counts only reviewers still awaiting review", () => {
+    const done = { ...author, login: "ada", state: "reviewed" as const };
+    const waiting = { ...author, login: "grace", state: "requested" as const };
+    expect(
+      pullRequestReviewSummary({ reviewers: [done, waiting] }, { ...activity([]) }).count,
+    ).toBe("1 requested");
+  });
   it("falls back to the same reviewer list the expanded row shows", () => {
     const other = { ...author, login: "ada" };
     const some = pullRequestReviewSummary(

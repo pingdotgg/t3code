@@ -2146,7 +2146,12 @@ export function mergeReviewerStates(
       const match = byLogin.get(reviewer.login.toLowerCase());
       return match === undefined
         ? reviewer
-        : { ...reviewer, ...match, avatarUrl: match.avatarUrl ?? reviewer.avatarUrl };
+        : {
+            ...reviewer,
+            ...match,
+            isRequested: reviewer.isRequested,
+            avatarUrl: match.avatarUrl ?? reviewer.avatarUrl,
+          };
     }),
     ...enriched.filter((reviewer) => !known.has(reviewer.login.toLowerCase())),
   ];

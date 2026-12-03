@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   decodeAwardEmojiJson,
   decodeLabelPermissionJson,
+  mergeReviewerStates,
   decodeRepositoryBlobsJson,
   decodeCommitsJson,
   decodeDiscussionsJson,
@@ -57,6 +58,17 @@ function expectSuccess<A>(result: Result.Result<A, unknown>): A {
   if (!Result.isSuccess(result)) throw new Error("expected a successful decode");
   return result.success;
 }
+
+describe("mergeReviewerStates", () => {
+  it("keeps REST assignment when GraphQL only knows the reviewer as an approver", () => {
+    const ada = { login: "ada", name: null, avatarUrl: null };
+    const merged = mergeReviewerStates(
+      [{ ...ada, isRequested: true }],
+      [{ ...ada, isRequested: false, state: "approved" }],
+    );
+    expect(merged).toEqual([{ ...ada, isRequested: true, state: "approved" }]);
+  });
+});
 
 describe("decodeMergeRequestListJson", () => {
   it("reads a merge request as a change request", () => {

@@ -364,15 +364,18 @@ export function pullRequestReviewSummary(
       tint: "accent-icon-muted",
       reviews,
     } as const;
+  const awaiting = reviewers.filter(
+    (reviewer) => reviewer.state === undefined || reviewer.state === "requested",
+  ).length;
   return {
     title: reviewers.length ? resolve(msg("Awaiting review")) : resolve(msg("Request a review")),
     count: reviewers.length
       ? resolve(
           msg`${plural(
-            { count: reviewers.length },
+            { count: awaiting },
             {
-              one: part`${{ count: reviewers.length }} requested`,
-              other: part`${{ count: reviewers.length }} requested`,
+              one: part`${{ count: awaiting }} requested`,
+              other: part`${{ count: awaiting }} requested`,
             },
           )}`,
         )
