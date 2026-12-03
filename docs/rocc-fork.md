@@ -9,7 +9,7 @@ private belongs in this repository.
 `git log --oneline upstream/main..main` lists it, oldest first:
 
 1. Telemetry stubs: product analytics, OTEL export, `expo-observe`, the auto-update feed.
-2. The telemetry guard: `scripts/rocc-telemetry-guard.sh` and the egress check scripts.
+2. The telemetry guard: `scripts/rocc-telemetry-guard.sh`, the client check and the egress check scripts.
 3. The README fork notice and this document.
 4. Refusal of the commands that would install an upstream `t3` runtime (`apps/server/src/binCli.ts`).
 5. Desktop: when another rocc server (such as a background agent) already owns the data folder, the
@@ -23,6 +23,52 @@ private belongs in this repository.
 
 The queue is rebuilt on a fresh branch from `upstream/main` on every sync, so a conflict shows up as
 a failed cherry-pick of one hand patch, never as a conflict inside the rebrand.
+
+## The telemetry guard
+
+`bash scripts/rocc-telemetry-guard.sh` runs the static checks. CI and the daily sync run it, so a
+rebase that brings back a phone-home fails there.
+
+- Forbidden hosts and packages (`ingest.t3.codes`, Axiom ingest, `expo-observe`), the analytics stub
+  marker, analytics and crash-reporting SDK dependencies, and telemetry code that reads provider
+  sign-in files.
+- The rebrand `--check` described below.
+- Client host allowlist (`scripts/rocc-client-check.mjs`). Every `http(s)://` and `ws(s)://` host
+  literal in shipped client code (`apps/web/src`, `apps/mobile/src`, `apps/mobile/app.config.ts`,
+  `apps/desktop/src`, `packages/client-runtime/src`, `packages/shared/src`, minus tests and
+  translations) must be listed in `scripts/rocc-client-hosts.txt`, grouped by why it is not telemetry
+  (docs links, search engines, provider APIs, placeholders, upstream hosted-service defaults used
+  only after the user opts into Connect, XML namespaces). An unlisted host fails with file and line.
+  When upstream adds one, read what it is for: list it with a reason only if it is not analytics,
+  ingest or crash reporting.
+- Mobile config. The same script evaluates `apps/mobile/app.config.ts` with an empty environment and
+  fails if OTA updates are enabled or `updates.url` is set, or if the relay URL, the OTLP traces URL,
+  the Clerk key or the EAS `projectId` default to a value. It also fails if a committed `.env*` file
+  (other than `*.example`) sets `EXPO_PUBLIC_OTLP_TRACES_URL`, `T3CODE_RELAY_URL` or a Clerk key.
+
+`--runtime` adds an idle-launch egress check (`scripts/rocc-egress-check.mjs`; needs Node 26 and a
+build). It starts the app in a throwaway home, idles 40 seconds and fails on any outbound contact
+that is not on the allowlists at the top of that script.
+
+```sh
+bash scripts/rocc-telemetry-guard.sh --runtime            # the built server (node scripts/cli.ts build in apps/server)
+bash scripts/rocc-telemetry-guard.sh --runtime --desktop  # the unpackaged desktop app (pnpm run build:desktop)
+```
+
+The desktop run launches the repo's own Electron binary on `apps/desktop/dist-electron/main.cjs`,
+unpackaged. A throwaway `HOME` (plus `CFFIXED_USER_HOME` and `--user-data-dir`) keeps `~/.rocc`,
+`~/.t3` and `~/Library/Application Support` untouched, and the desktop only installs its `t3` command
+launcher when packaged, so `~/.local/bin` is left alone too. The Electron main process and the backend
+it spawns inherit `NODE_OPTIONS=--import scripts/rocc-egress-hook.mjs`, which logs sockets, DNS and
+`fetch`. Chromium's traffic (renderer, network service) comes from `--log-net-log`: URL requests,
+host resolutions and TCP connects, plus UDP connects (Chromium's IPv6 reachability probe is
+allowlisted). macOS still writes one preferences file for the generic Electron bundle id
+(`~/Library/Preferences/com.github.Electron.plist`); nothing else lands outside the temporary
+directory.
+
+Out of scope: the mobile app at runtime (a simulator run is not automated; only its config is
+checked statically), provider CLIs such as claude and codex, and packaged-app behavior such as the
+auto-update feed (disabled unless `ROCC_UPDATE_FEED_URL` is set).
 
 ## The generated rebrand
 

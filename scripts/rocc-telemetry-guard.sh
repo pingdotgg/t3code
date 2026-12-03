@@ -2,12 +2,16 @@
 # rocc telemetry guard: fails (exit 1) if a phone-home endpoint or the expo-observe package
 # reappears after a rebase onto upstream, if the analytics stub marker is gone, if a third-party
 # analytics SDK becomes a dependency, if telemetry code starts reading provider sign-in files, or if
-# an upstream brand string survives the generated rebrand (`node scripts/rocc-rebrand.ts --check`).
+# an upstream brand string survives the generated rebrand (`node scripts/rocc-rebrand.ts --check`), if
+# a URL host in shipped client code is not in scripts/rocc-client-hosts.txt, or if the mobile Expo
+# config defaults to OTA updates, a relay, OTLP, a Clerk key or an EAS project (rocc-client-check.mjs).
 #
-#   bash scripts/rocc-telemetry-guard.sh              static checks (CI and fork-rebase.sh run these)
-#   bash scripts/rocc-telemetry-guard.sh --runtime    also the idle-launch egress check
-#                                                     (scripts/rocc-egress-check.mjs; needs a built dist
-#                                                     and Node 26 on PATH; extra args are passed through)
+#   bash scripts/rocc-telemetry-guard.sh                      static checks (CI and fork-rebase.sh run these)
+#   bash scripts/rocc-telemetry-guard.sh --runtime            also the idle-launch egress check of the server
+#                                                             (scripts/rocc-egress-check.mjs; needs a built dist
+#                                                             and Node 26 on PATH; extra args are passed through)
+#   bash scripts/rocc-telemetry-guard.sh --runtime --desktop  the same for the unpackaged desktop app
+#                                                             (build first: pnpm run build:desktop)
 set -u
 
 runtime=0
@@ -95,6 +99,11 @@ if [ -f scripts/rocc-rebrand.ts ]; then
   if ! node scripts/rocc-rebrand.ts --check; then
     fail=1
   fi
+fi
+
+# Client host allowlist and mobile config defaults. Needs Node 26 (imports apps/mobile/app.config.ts).
+if ! node scripts/rocc-client-check.mjs; then
+  fail=1
 fi
 
 if [ "$fail" -ne 0 ]; then

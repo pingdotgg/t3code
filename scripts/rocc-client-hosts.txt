@@ -1,0 +1,116 @@
+# Hosts that may appear as http(s):// or ws(s):// literals in shipped client code (apps/web/src,
+# apps/mobile/src, apps/mobile/app.config.ts, apps/desktop/src, packages/client-runtime/src,
+# packages/shared/src; tests and translations excluded). Checked by scripts/rocc-client-check.mjs.
+# One host per line, exact match. Each group says why it is not telemetry. Nothing here is an
+# analytics, ingest or crash-reporting endpoint; if a new host is one, remove it from the code
+# instead of listing it.
+
+# Loopback and private-network examples (defaults and UI placeholders for the user's own server).
+localhost
+127.0.0.1
+100.82.16.5
+192.168.1.24
+
+# Placeholders and fixtures that cannot resolve (.invalid, example.*, test doubles, Tailscale samples).
+a
+b
+c
+a.dev
+api.example.com
+app.invalid
+example.com
+media.invalid
+relay.invalid
+frontend-picker.invalid
+startup-recovery.invalid
+box.example.ts.net
+gateway.example.ts.net
+hub.example.ts.net
+machine.tailnet.ts.net
+moonbase.tail9f3a.ts.net
+
+# Upstream hosted service (T3 Connect and Clerk sign-in). Used only after the user opts into Connect;
+# the host is a default for that flow, nothing is contacted on an idle launch. The marketing and
+# install-command links (t3.codes, t3.chat) are plain links the user clicks.
+app.t3.codes
+t3.codes
+t3.chat
+# Showcase fixture rows in the mobile app (fake environments for screenshots, never dialled).
+studio-gpu.t3.sh
+pocket-pi.t3.sh
+suspense-vps.hel1.t3.sh
+
+# AI provider API roots offered as presets for the user's own text-generation key, and provider
+# sign-in / docs pages the user is sent to. Contacted only when the user configures that provider.
+api.anthropic.com
+api.openai.com
+openrouter.ai
+auth.openai.com
+chatgpt.com
+claude.ai
+claude.com
+gemini.google.com
+developers.openai.com
+docs.x.ai
+x.ai
+docs.openclaw.ai
+hermes-agent.nousresearch.com
+downloads.cursor.com
+cli.github.com
+antigravity.google
+elevenlabs.io
+
+# Source hosts and release lookups: GitHub (links, avatar/favicon CDN, release listing for the CLI
+# version check) and other git forges recognised for repository links.
+github.com
+api.github.com
+github.githubassets.com
+gitlab.com
+codeberg.org
+dev.azure.com
+gitea.com
+git.cafe
+git-scm.com
+
+# Extension marketplace queried when the user searches for editor themes (Open VSX, no identifiers).
+open-vsx.org
+
+# Search engines offered as the in-app browser's search provider; contacted only on a user search.
+duckduckgo.com
+kagi.com
+search.brave.com
+www.bing.com
+www.ecosia.org
+www.google.com
+support.google.com
+
+# Documentation, vendor and integration links shown in the UI (opened on click, not fetched).
+poke.com
+muse.ai
+www.meta.com
+app.instinct.com
+incubator.callstack.com
+source.tanstack.com
+tailwindcss.com
+www.apple.com
+www.nayuki.io
+webkit.org
+
+# Cloudflare Turnstile origin, listed only as a script source in the desktop Content-Security-Policy
+# for Clerk's captcha. A CSP allowance, never fetched unless Clerk sign-in runs.
+challenges.cloudflare.com
+
+# Commented-out reference: the removed upstream EAS Update URL in apps/mobile/app.config.ts. The
+# mobile config check fails if updates are enabled or updates.url is set.
+u.expo.dev
+
+# XML, schema and standards namespaces (identifiers inside parsers and file formats, never requested).
+json-schema.org
+ns.adobe.com
+openoffice.org
+purl.org
+schemas.microsoft.com
+schemas.openxmlformats.org
+www.daisy.org
+www.idpf.org
+www.w3.org
