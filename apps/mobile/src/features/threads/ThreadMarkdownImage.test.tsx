@@ -314,6 +314,11 @@ it.each([
   ["a base64 URL fragment", `data:image/svg+xml;base64,${btoa(inlineSvgXml)}#demo`, inlineSvgXml],
   ["an uppercase base64 marker", `data:image/svg+xml;BASE64,${btoa(inlineSvgXml)}`, inlineSvgXml],
   [
+    "an uppercase scheme and MIME type",
+    `DATA:IMAGE/SVG+XML;base64,${btoa(inlineSvgXml)}`,
+    inlineSvgXml,
+  ],
+  [
     "a literal # in percent-encoded XML",
     `data:image/svg+xml,${encodeURI(inlineSvgXml)}`,
     inlineSvgXml,
@@ -338,6 +343,7 @@ it.each([
   });
   const container = document.createElement("div");
   const root = createRoot(container);
+  vi.mocked(fetch).mockClear();
   const parseSvg = vi.mocked(parse);
   parseSvg.mockReset();
   parseSvg.mockReturnValue({ props: {} } as ReturnType<typeof parse>);
@@ -358,6 +364,7 @@ it.each([
     );
     await act(async () => {});
     expect(parseSvg.mock.calls).toEqual([[expectedXml]]);
+    expect(fetch).not.toHaveBeenCalled();
     expect(container.textContent).not.toContain("Image unavailable");
   } finally {
     await act(async () => root.unmount());
