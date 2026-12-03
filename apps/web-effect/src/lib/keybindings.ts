@@ -5,6 +5,8 @@ import {
   type ResolvedKeybindingsConfig,
   THREAD_JUMP_KEYBINDING_COMMANDS,
 } from "@t3tools/contracts";
+import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
 import {
   DEFAULT_RESOLVED_KEYBINDINGS,
   isMacPlatform,
@@ -17,16 +19,14 @@ import { isElectron } from "./desktop.ts";
 export { DEFAULT_KEYBINDINGS, DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 export type { KeybindingCommand } from "@t3tools/contracts";
 
-// apps/web resolves every shortcut against the primary server's keymap, the user's overrides
-// included. The app installs it once the server config arrives; until then the defaults apply.
-let activeKeybindings: ResolvedKeybindingsConfig = DEFAULT_RESOLVED_KEYBINDINGS;
-
-/** Makes `keybindings` the keymap shortcuts and their labels resolve against by default. */
-export function setActiveKeybindings(keybindings: ResolvedKeybindingsConfig): void {
-  activeKeybindings = keybindings;
-}
-
-export const activeKeybindingsConfig = (): ResolvedKeybindingsConfig => activeKeybindings;
+/** The keymap a server config query holds, the user's overrides included; the defaults while it loads. */
+export const keybindingsOf = (
+  config: AsyncResult.AsyncResult<{ readonly keybindings: ResolvedKeybindingsConfig }, unknown>,
+): ResolvedKeybindingsConfig =>
+  Option.match(AsyncResult.value(config), {
+    onNone: () => DEFAULT_RESOLVED_KEYBINDINGS,
+    onSome: (value) => value.keybindings,
+  });
 
 /** The key fields of an Effect UI `keydown` payload. */
 export interface KeyPressLike {
@@ -58,7 +58,7 @@ export interface ShortcutContext {
 export interface ShortcutOptions {
   readonly platform?: string;
   readonly context?: ShortcutContext;
-  readonly keybindings?: ResolvedKeybindingsConfig;
+  readonly keybindings: ResolvedKeybindingsConfig;
 }
 
 export function currentPlatform(): string {
@@ -75,14 +75,14 @@ function focusContext(): Pick<ShortcutContext, "terminalFocus" | "previewFocus">
   };
 }
 
-function resolveContext(options: ShortcutOptions | undefined): ShortcutContext {
-  const platform = options?.platform ?? currentPlatform();
+function resolveContext(options: ShortcutOptions): ShortcutContext {
+  const platform = options.platform ?? currentPlatform();
   return {
     isWeb: !isElectron,
     isDesktop: isElectron,
     isMac: isMacPlatform(platform),
     ...focusContext(),
-    ...options?.context,
+    ...options.context,
   };
 }
 
@@ -138,10 +138,10 @@ function matchesPress(
 /** The command a key press runs: the last matching rule wins, as on the server. */
 export function resolveShortcutCommand(
   press: KeyPressLike,
-  options?: ShortcutOptions,
+  options: ShortcutOptions,
 ): KeybindingCommand | null {
-  const keybindings = options?.keybindings ?? activeKeybindings;
-  const platform = options?.platform ?? currentPlatform();
+  const keybindings = options.keybindings;
+  const platform = options.platform ?? currentPlatform();
   const base = resolveContext(options);
   const context: ShortcutContext =
     base.editableFocus === undefined ? { ...base, editableFocus: press.editable === true } : base;
@@ -163,7 +163,7 @@ export function resolveShortcutCommand(
 export function resolveHandledCommand(
   press: KeyPressLike,
   handled: ReadonlySet<string>,
-  options?: ShortcutOptions,
+  options: ShortcutOptions,
 ): KeybindingCommand | null {
   const command = resolveShortcutCommand(press, options);
   return command !== null && handled.has(command) ? command : null;
@@ -183,10 +183,10 @@ function conflictKey(shortcut: KeybindingShortcut, platform: string): string {
 /** The shortcut that runs `command` now, skipping ones a later rule took over. */
 export function shortcutForCommand(
   command: KeybindingCommand,
-  options?: ShortcutOptions,
+  options: ShortcutOptions,
 ): KeybindingShortcut | null {
-  const keybindings = options?.keybindings ?? activeKeybindings;
-  const platform = options?.platform ?? currentPlatform();
+  const keybindings = options.keybindings;
+  const platform = options.platform ?? currentPlatform();
   const context = resolveContext(options);
   const claimed = new Set<string>();
   for (let index = keybindings.length - 1; index >= 0; index -= 1) {
@@ -234,10 +234,10 @@ export function formatShortcutLabel(shortcut: KeybindingShortcut, platform = cur
 
 export function shortcutLabelForCommand(
   command: KeybindingCommand,
-  options?: ShortcutOptions,
+  options: ShortcutOptions,
 ): string | null {
   const shortcut = shortcutForCommand(command, options);
-  return shortcut ? formatShortcutLabel(shortcut, options?.platform) : null;
+  return shortcut ? formatShortcutLabel(shortcut, options.platform) : null;
 }
 
 export function threadJumpIndexFromCommand(command: string): number | null {
@@ -252,11 +252,11 @@ export function threadJumpCommandForIndex(index: number): KeybindingCommand | nu
 /** Whether holding these modifiers alone should reveal the thread jump hints. */
 export function isThreadJumpModifierHeld(
   press: Pick<KeyPressLike, "meta" | "ctrl" | "shift" | "alt">,
-  options?: ShortcutOptions,
+  options: ShortcutOptions,
 ): boolean {
   const shortcut = shortcutForCommand("thread.jump.1" as KeybindingCommand, options);
   if (!shortcut) return false;
-  const mac = isMacPlatform(options?.platform ?? currentPlatform());
+  const mac = isMacPlatform(options.platform ?? currentPlatform());
   return (
     press.meta === (shortcut.metaKey || (shortcut.modKey && mac)) &&
     press.ctrl === (shortcut.ctrlKey || (shortcut.modKey && !mac)) &&

@@ -30,6 +30,7 @@ import {
 import {
   isKeybindingCaptureFocused,
   isThreadJumpModifierHeld,
+  keybindingsOf,
   resolveHandledCommand,
   SIDEBAR_SHORTCUT_COMMANDS,
   shortcutLabelForCommand,
@@ -111,6 +112,7 @@ import {
 } from "./sidebar/sidebarSchema.ts";
 import { SidebarDef } from "./sidebar/sidebarDef.ts";
 import { clampWidth, StoredSidebarWidth } from "./sidebar/sidebarStored.ts";
+import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
 import { SearchThreadMessages } from "../queries/SearchThreadMessages.ts";
 import {
   archiveThread,
@@ -800,7 +802,8 @@ export const SidebarNoDeps = SidebarDef.make({
     FailedLoadOlderSettled: ($) =>
       $.evolve({ olderSettled: (older) => ({ ...older, loading: false, failed: true }) }),
   },
-  subscriptions: ({ model, props }) => {
+  subscriptions: ({ model, props, queries }) => {
+    const keybindings = keybindingsOf(queries.config);
     const overlayOpen =
       model.menu !== null ||
       model.confirm !== null ||
@@ -886,7 +889,9 @@ export const SidebarNoDeps = SidebarDef.make({
             if (press.composing || press.defaultPrevented || press.repeat) return undefined;
             if (overlayOpen && model.selection.length === 0) return undefined;
             if (isKeybindingCaptureFocused()) return undefined;
-            const command = resolveHandledCommand(press, THREAD_TRAVERSAL_COMMANDS);
+            const command = resolveHandledCommand(press, THREAD_TRAVERSAL_COMMANDS, {
+              keybindings,
+            });
             return command === null ? undefined : SidebarMessage.PressedShortcut({ command });
           },
           { preventDefault: true, capture: true },
@@ -899,7 +904,9 @@ export const SidebarNoDeps = SidebarDef.make({
             if (press.key === "Escape" && overlayOpen) return SidebarMessage.PressedEscape();
             if (press.defaultPrevented || press.repeat) return undefined;
             if (overlayOpen && model.selection.length === 0) return undefined;
-            const command = resolveHandledCommand(press, SIDEBAR_SHORTCUT_COMMANDS);
+            const command = resolveHandledCommand(press, SIDEBAR_SHORTCUT_COMMANDS, {
+              keybindings,
+            });
             if (command !== null && THREAD_TRAVERSAL_COMMANDS.has(command)) return undefined;
             if (
               (command === "thread.settle" || command === "thread.pin") &&
@@ -910,7 +917,7 @@ export const SidebarNoDeps = SidebarDef.make({
             if (command !== null) return SidebarMessage.PressedShortcut({ command });
             return (press.key === "Meta" || press.key === "Control") &&
               !model.jumpHints &&
-              isThreadJumpModifierHeld(press)
+              isThreadJumpModifierHeld(press, { keybindings })
               ? SidebarMessage.HeldJumpModifier()
               : undefined;
           },
@@ -950,7 +957,8 @@ export const SidebarNoDeps = SidebarDef.make({
         partition.working.length +
         partition.snoozed.length ===
       0;
-    const undoShortcut = shortcutLabelForCommand("thread.undo");
+    const keybindings = keybindingsOf(h.queries.config);
+    const undoShortcut = shortcutLabelForCommand("thread.undo", { keybindings });
     const stageLabel = resolveStageLabel(model.environment.serverVersion);
     const stage = resolveStageVariant(stageLabel, model.settings.identificationMode);
     const pill =
@@ -1191,7 +1199,7 @@ export const SidebarNoDeps = SidebarDef.make({
               .children(
                 sidebarTip(h, {
                   id: "toggle",
-                  label: sidebarToggleTitle(m),
+                  label: sidebarToggleTitle(m, keybindings),
                   side: "bottom",
                   element: SidebarToggle(h, {
                     label: m(msg("Toggle main sidebar")),
@@ -1349,8 +1357,10 @@ export const SidebarNoDeps = SidebarDef.make({
                 }),
               sidebarTip(h, {
                 id: "new-thread",
-                label: shortcutLabelForCommand("chat.new")
-                  ? m(msg`New thread (${{ shortcut: shortcutLabelForCommand("chat.new") }})`)
+                label: shortcutLabelForCommand("chat.new", { keybindings })
+                  ? m(
+                      msg`New thread (${{ shortcut: shortcutLabelForCommand("chat.new", { keybindings }) }})`,
+                    )
                   : m(msg("New thread")),
                 element: SidebarIconButton(h, {
                   label: m(msg("New thread")),
@@ -1531,6 +1541,7 @@ export const Sidebar = SidebarNoDeps.pipe(
   Component.provide(RunSidebarOperations.layer),
   // The message search, from the root's services: the sidebar is under no environment provide.
   Component.provide(SearchThreadMessages.layer),
+  Component.provide(LiveServerConfig.layer),
   Component.provide(CreateGuestShare.layer),
   Component.provide(LoadOlderSettled.layer),
   Component.provide(AttachDroppedFiles.layer),

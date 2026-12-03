@@ -26,7 +26,8 @@ import {
   stackMergePlan,
 } from "./PullRequestDetailHeader.ts";
 import { OpenExternal } from "./listShared.ts";
-import { resolveHandledCommand } from "../../lib/keybindings.ts";
+import { keybindingsOf, resolveHandledCommand } from "../../lib/keybindings.ts";
+import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
 import {
   LinkPullRequestThread,
   LoadPullRequestThreadCandidates,
@@ -166,6 +167,11 @@ export const PullRequestDetailPanel = Html.component({
       query: GetReviewGuidesEnabled,
       args: ({ props }) => projectOf(props.reference, props.reference),
     },
+    config: {
+      query: LiveServerConfig,
+      args: ({ props }) => ({ environmentId: props.reference.environmentId }),
+      restore: false,
+    },
   },
 })
   .make({
@@ -210,13 +216,15 @@ export const PullRequestDetailPanel = Html.component({
         labelCandidates: null,
         reviewerCandidates: null,
       }),
-    subscriptions: ({ props }) => [
+    subscriptions: ({ props, queries }) => [
       // apps/web's copy-number shortcut works anywhere the pull request shows.
       HtmlSubscription.onDocument(
         "keydown",
         (press) => {
           if (press.defaultPrevented || press.composing || press.repeat) return undefined;
-          return resolveHandledCommand(press, COPY_NUMBER_SHORTCUT) === null
+          return resolveHandledCommand(press, COPY_NUMBER_SHORTCUT, {
+            keybindings: keybindingsOf(queries.config),
+          }) === null
             ? undefined
             : Msg.PressedCopyNumberShortcut();
         },
@@ -1017,7 +1025,7 @@ export const PullRequestDetailPanel = Html.component({
           h.div
             .class("shrink-0 border-b border-border/60")
             .children(
-              PullRequestDetailHeader(h, state, m),
+              PullRequestDetailHeader(h, state, m, keybindingsOf(h.queries.config)),
               h.div
                 .class("flex flex-col gap-2 px-4 empty:hidden [&:not(:empty)]:pb-2")
                 .children(...PullRequestDetailBanners(h, state, m)),
@@ -1035,6 +1043,7 @@ export const PullRequestDetailPanel = Html.component({
   })
   .pipe(
     Component.provide(pullRequestDetailQueries),
+    Component.provide(LiveServerConfig.layer),
     Component.provide(ReloadPullRequest.layer),
     Component.provide(CheckPullRequestHead.layer),
     Component.provide(WritePullRequest.layer),

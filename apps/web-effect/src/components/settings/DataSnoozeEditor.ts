@@ -16,7 +16,7 @@ import { msg, plural } from "gt-i18n";
 import type { Marked } from "@t3tools/client-runtime/errors";
 import type { M as Messages } from "gt-i18n";
 
-import { Button, inputClass, NumberField } from "../../ui/index.ts";
+import { Button, Input, NumberField } from "../../ui/index.ts";
 import { Icons } from "../Icons.ts";
 import { SettingsSelect } from "./DataSelect.ts";
 
@@ -313,14 +313,15 @@ export const SnoozePresetList = <M>(
                       .children(
                         m(msg({ context: "before a time of day, as in: Monday at 09:00" })`at`),
                       ),
-                    h.input
-                      .attr("type", "time")
-                      .attr("aria-label", m(msg({ context: "time of day" })`Time`))
-                      .class(inputClass({ size: "sm", width: "w-32" }))
-                      .value(preset.time)
-                      .on("input", ({ value }) =>
+                    Input(h, {
+                      value: preset.time,
+                      onUpdate: (value) =>
                         /^\d{2}:\d{2}$/.test(value) ? handlers.onTime(key, value) : undefined,
-                      ),
+                      size: "sm",
+                      width: "w-32",
+                    })
+                      .attr("type", "time")
+                      .attr("aria-label", m(msg({ context: "time of day" })`Time`)),
                   ),
             ),
             h.div

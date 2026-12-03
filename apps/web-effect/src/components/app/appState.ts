@@ -93,9 +93,89 @@ export const rightPanelKey = (model: AppModel): string | null => {
   return ref === null ? null : scopedThreadKey(ref);
 };
 
-export const rightPanelOpen = (model: AppModel): boolean => {
+/** apps/web's persisted right-panel and terminal UI stores, as JSON records. */
+export interface PanelStores {
+  readonly rightPanel: Readonly<Record<string, unknown>>;
+  readonly terminal: Readonly<Record<string, unknown>>;
+}
+
+const RIGHT_PANEL_STORE_VERSION = 16;
+const TERMINAL_STORE_VERSION = 4;
+
+/** An empty store apps/web reads as nothing saved yet. */
+export const emptyStore = (store: keyof PanelStores): Readonly<Record<string, unknown>> =>
+  store === "rightPanel"
+    ? {
+        state: { byThreadKey: {}, threadPanelVisibilityByThreadKey: {} },
+        version: RIGHT_PANEL_STORE_VERSION,
+      }
+    : { state: { terminalUiStateByThreadKey: {} }, version: TERMINAL_STORE_VERSION };
+
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const fieldOf = (value: unknown, name: string): unknown =>
+  isRecord(value) && Object.hasOwn(value, name) ? value[name] : undefined;
+const recordOf = (value: unknown): Readonly<Record<string, unknown>> =>
+  isRecord(value) ? value : {};
+
+/** Whether `threadKey`'s right panel is open, as apps/web's store saves it. */
+export const rightPanelOpenIn = (stores: PanelStores, threadKey: string): boolean =>
+  fieldOf(fieldOf(fieldOf(stores.rightPanel.state, "byThreadKey"), threadKey), "isOpen") === true;
+
+/** Whether `threadKey`'s terminal drawer is open, as apps/web's store saves it. */
+export const terminalOpenIn = (stores: PanelStores, threadKey: string): boolean =>
+  fieldOf(
+    fieldOf(fieldOf(stores.terminal.state, "terminalUiStateByThreadKey"), threadKey),
+    "terminalOpen",
+  ) === true;
+
+/** The right-panel store with `threadKey`'s panel open or closed and every other field kept. */
+export function withRightPanelOpen(
+  store: Readonly<Record<string, unknown>>,
+  threadKey: string,
+  open: boolean,
+): Readonly<Record<string, unknown>> {
+  const state = recordOf(store.state);
+  const byThreadKey = recordOf(state.byThreadKey);
+  return {
+    ...store,
+    state: {
+      threadPanelVisibilityByThreadKey: {},
+      ...state,
+      byThreadKey: {
+        ...byThreadKey,
+        [threadKey]: { ...recordOf(byThreadKey[threadKey]), isOpen: open },
+      },
+    },
+    version: store.version ?? RIGHT_PANEL_STORE_VERSION,
+  };
+}
+
+/** The terminal UI store with `threadKey`'s drawer open or closed and every other field kept. */
+export function withTerminalOpen(
+  store: Readonly<Record<string, unknown>>,
+  threadKey: string,
+  open: boolean,
+): Readonly<Record<string, unknown>> {
+  const state = recordOf(store.state);
+  const byThreadKey = recordOf(state.terminalUiStateByThreadKey);
+  return {
+    ...store,
+    state: {
+      ...state,
+      terminalUiStateByThreadKey: {
+        ...byThreadKey,
+        [threadKey]: { ...recordOf(byThreadKey[threadKey]), terminalOpen: open },
+      },
+    },
+    version: store.version ?? TERMINAL_STORE_VERSION,
+  };
+}
+
+/** Whether the open thread's right panel is open. */
+export const rightPanelOpen = (model: AppModel, stores: PanelStores): boolean => {
   const key = rightPanelKey(model);
-  return key !== null && model.rightPanelOpenByThread[key] === true;
+  return key !== null && rightPanelOpenIn(stores, key);
 };
 
 /** apps/web's expectedHosts: each project's change-request host, once per host. */
@@ -114,9 +194,9 @@ export function expectedPullRequestHosts(
 }
 
 /** Whether the open thread's terminal drawer is open. */
-export const terminalOpenOf = (model: AppModel): boolean => {
+export const terminalOpenOf = (model: AppModel, stores: PanelStores): boolean => {
   const key = rightPanelKey(model);
-  return key !== null && model.terminalOpenByThread[key] === true;
+  return key !== null && terminalOpenIn(stores, key);
 };
 
 /**

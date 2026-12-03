@@ -18,6 +18,7 @@ import * as Stream from "effect/Stream";
 
 import { Composer, ComposerProps } from "./components/Composer.ts";
 import type { SendPromptInput } from "./domain/composer/composerSchemas.ts";
+import { DEFAULT_RESOLVED_KEYBINDINGS } from "./lib/keybindings.ts";
 import * as DesktopPreviewHost from "./services/desktop/DesktopPreviewHost.ts";
 import * as PortForwards from "./services/desktop/PortForwards.ts";
 import * as SnapShots from "./services/desktop/SnapShots.ts";
@@ -161,7 +162,11 @@ it.effect("annotating and capturing a desktop preview hand both to that thread's
       runtime: "server",
       updatedAt: "2026-11-30T00:00:00.000Z",
     };
-    const play = yield* HtmlPlay.make(HostedPreview, { threadId, snapshot });
+    const play = yield* HtmlPlay.make(HostedPreview, {
+      threadId,
+      snapshot,
+      keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
+    });
 
     yield* play.click(HtmlLocator.role("button", { name: "Annotate preview" }));
     yield* play
@@ -255,7 +260,11 @@ it.effect("Mod+F opens find in a desktop-drawn preview, and Escape closes it", (
       runtime: "server",
       updatedAt: "2026-11-30T00:00:00.000Z",
     };
-    const play = yield* HtmlPlay.make(HostedPreview, { threadId, snapshot });
+    const play = yield* HtmlPlay.make(HostedPreview, {
+      threadId,
+      snapshot,
+      keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
+    });
     yield* play.keydown(HtmlLocator.role("button", { name: "Refresh" }), "f", { meta: true });
     const find = HtmlLocator.role("searchbox", { name: "Find in page" });
     yield* play.expect(HtmlLocator.role("search", { name: "Find in page" })).toExist();

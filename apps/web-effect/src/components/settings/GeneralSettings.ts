@@ -17,7 +17,8 @@ import {
   type CoreFormH,
 } from "./CoreSettingsForm.ts";
 import { SUPPORTED_LOCALES } from "../../i18n/messages.ts";
-import { SettingsRow, CoreSelect } from "./CoreSettingsUi.ts";
+import { settingTitle } from "./CoreSettingsSearch.ts";
+import { SettingsSelect } from "./DataSelect.ts";
 import { Settings, Switch } from "../../ui/index.ts";
 
 // Port of GeneralSettingsPanel in apps/web/src/components/settings/SettingsPanels.tsx.
@@ -72,13 +73,16 @@ function confirmationRow(
     readonly defaultValue: boolean;
   },
 ) {
-  return SettingsRow(h, {
-    m,
+  return Settings.Row(h, {
     id: options.id,
+    title: settingTitle(options.id, m),
     description: options.description,
     reset: options.isDefault
       ? null
-      : { label: options.resetLabel, onPress: options.patch(options.defaultValue) },
+      : Settings.ResetButton(h, {
+          label: options.resetLabel,
+          onPress: options.patch(options.defaultValue),
+        }),
     control: Switch(h, {
       checked: options.checked,
       label: options.label,
@@ -98,15 +102,16 @@ function GeneralSettingsView(h: CoreFormH, { m, client }: CoreFormContext) {
       id: "notifications",
       title: m(msg("Notifications")),
       children: [
-        SettingsRow(h, {
-          m,
+        Settings.Row(h, {
           id: "thread-notifications",
+          title: settingTitle("thread-notifications", m),
           description: m(
             msg(
               "System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while T3 Code is open.",
             ),
           ),
-          control: CoreSelect(h, {
+          control: SettingsSelect(h, {
+            key: "thread-notifications",
             value: client.notificationMode,
             label: m(msg("Thread notifications")),
             options: NotificationMode.literals.map((mode) => ({
@@ -120,9 +125,9 @@ function GeneralSettingsView(h: CoreFormH, { m, client }: CoreFormContext) {
             width: "w-full sm:w-56",
           }),
         }),
-        SettingsRow(h, {
-          m,
+        Settings.Row(h, {
           id: "in-app-notifications",
+          title: settingTitle("in-app-notifications", m),
           description: m(
             msg(
               "Show a toast when another thread finishes, fails, or needs input or approval while this app has focus.",
@@ -140,18 +145,18 @@ function GeneralSettingsView(h: CoreFormH, { m, client }: CoreFormContext) {
       id: "sidebar",
       title: m(msg("Sidebar")),
       children: [
-        SettingsRow(h, {
-          m,
+        Settings.Row(h, {
           id: "project-grouping",
+          title: settingTitle("project-grouping", m),
           description: m(msg("Combine matching repositories across environments.")),
           reset:
             client.sidebarProjectGroupingMode !== DEFAULTS.sidebarProjectGroupingMode
-              ? {
+              ? Settings.ResetButton(h, {
                   label: m(msg("Reset project grouping to default")),
                   onPress: setClient({
                     sidebarProjectGroupingMode: DEFAULTS.sidebarProjectGroupingMode,
                   }),
-                }
+                })
               : null,
           control: Switch(h, {
             checked: grouping,
@@ -161,22 +166,23 @@ function GeneralSettingsView(h: CoreFormH, { m, client }: CoreFormContext) {
             }),
           }),
         }),
-        SettingsRow(h, {
-          m,
+        Settings.Row(h, {
           id: "project-order",
+          title: settingTitle("project-order", m),
           description: m(
             msg("Order of projects in the sidebar project picker and command palette."),
           ),
           reset:
             client.sidebarProjectSortOrder !== DEFAULTS.sidebarProjectSortOrder
-              ? {
+              ? Settings.ResetButton(h, {
                   label: m(msg("Reset project order to default")),
                   onPress: setClient({
                     sidebarProjectSortOrder: DEFAULTS.sidebarProjectSortOrder,
                   }),
-                }
+                })
               : null,
-          control: CoreSelect(h, {
+          control: SettingsSelect(h, {
+            key: "project-order",
             value: client.sidebarProjectSortOrder,
             label: m(msg("Project order")),
             options: SidebarProjectSortOrder.literals.map((order) => ({
@@ -190,9 +196,9 @@ function GeneralSettingsView(h: CoreFormH, { m, client }: CoreFormContext) {
             width: "sm:w-44",
           }),
         }),
-        SettingsRow(h, {
-          m,
+        Settings.Row(h, {
           id: "working-shelf",
+          title: settingTitle("working-shelf", m),
           description: m(
             msg(
               "Fold working and monitoring threads into a Working section. They return to the top of the inbox when they need you. The boring sidebar in Labs has no Working section.",
@@ -200,12 +206,12 @@ function GeneralSettingsView(h: CoreFormH, { m, client }: CoreFormContext) {
           ),
           reset:
             client.sidebarWorkingShelfEnabled !== DEFAULTS.sidebarWorkingShelfEnabled
-              ? {
+              ? Settings.ResetButton(h, {
                   label: m(msg("Reset working section to default")),
                   onPress: setClient({
                     sidebarWorkingShelfEnabled: DEFAULTS.sidebarWorkingShelfEnabled,
                   }),
-                }
+                })
               : null,
           control: Switch(h, {
             checked: client.sidebarWorkingShelfEnabled,
@@ -267,18 +273,19 @@ function GeneralSettingsView(h: CoreFormH, { m, client }: CoreFormContext) {
       id: "display",
       title: m(msg("Display")),
       children: [
-        SettingsRow(h, {
-          m,
+        Settings.Row(h, {
           id: "language",
+          title: settingTitle("language", m),
           description: m(msg("System default follows your browser or OS language.")),
           reset:
             client.language !== DEFAULTS.language
-              ? {
+              ? Settings.ResetButton(h, {
                   label: m(msg("Reset language to default")),
                   onPress: setClient({ language: DEFAULTS.language }),
-                }
+                })
               : null,
-          control: CoreSelect(h, {
+          control: SettingsSelect(h, {
+            key: "language",
             value: languageValue,
             label: m(msg("Language")),
             options: [
@@ -292,18 +299,19 @@ function GeneralSettingsView(h: CoreFormH, { m, client }: CoreFormContext) {
             width: "w-full sm:w-40",
           }),
         }),
-        SettingsRow(h, {
-          m,
+        Settings.Row(h, {
           id: "time-format",
+          title: settingTitle("time-format", m),
           description: m(msg("System default follows your browser or OS clock preference.")),
           reset:
             client.timestampFormat !== DEFAULTS.timestampFormat
-              ? {
+              ? Settings.ResetButton(h, {
                   label: m(msg("Reset time format to default")),
                   onPress: setClient({ timestampFormat: DEFAULTS.timestampFormat }),
-                }
+                })
               : null,
-          control: CoreSelect(h, {
+          control: SettingsSelect(h, {
+            key: "time-format",
             value: client.timestampFormat,
             label: m(msg("Timestamp format")),
             options: TimestampFormat.literals.map((format) => ({

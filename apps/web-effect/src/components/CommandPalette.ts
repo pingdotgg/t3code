@@ -20,6 +20,7 @@ import {
   ProviderInstanceId,
   ScopedProjectRef,
   ScopedThreadRef,
+  type ServerConfig,
   ThreadId,
 } from "@t3tools/contracts";
 import { OlderSettledCut, sameProjectRef, sameThreadRef } from "../model.ts";
@@ -77,7 +78,9 @@ import {
   themeDefinitions,
   themeModes,
 } from "../domain/settings/CoreThemes.ts";
+import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
 import { LiveTheme } from "../queries/LiveTheme.ts";
+import { keybindingsOf } from "../lib/keybindings.ts";
 import { SearchThreadMessages } from "../queries/SearchThreadMessages.ts";
 import {
   EnvironmentFeatures,
@@ -621,6 +624,7 @@ interface PaletteResults {
     SidebarApi.SidebarError
   >;
   readonly theme: AsyncResult.AsyncResult<CoreThemeState, never>;
+  readonly config: AsyncResult.AsyncResult<ServerConfig, never>;
 }
 
 const NO_MATCHES = { matches: [], threads: [] } as const;
@@ -668,7 +672,8 @@ function groupsFor(
     built.props === props &&
     built.m === m &&
     built.results.messages === results.messages &&
-    built.results.theme === results.theme
+    built.results.theme === results.theme &&
+    built.results.config === results.config
   ) {
     return built.groups;
   }
@@ -719,6 +724,7 @@ function buildGroups(
             currentThemeId: currentThemeIdOf(results.theme.value, props.theme),
           }
         : {}),
+      keybindings: keybindingsOf(results.config),
     },
     m,
   );
@@ -1111,6 +1117,15 @@ const CommandPaletteDef = Html.component({
       },
     },
     theme: { query: LiveTheme, args: () => ({}) },
+    // The primary server's keymap, which the rows' shortcut labels follow.
+    config: {
+      query: LiveServerConfig,
+      args: ({ props }) =>
+        props.primaryEnvironmentId == null
+          ? undefined
+          : { environmentId: props.primaryEnvironmentId },
+      restore: false,
+    },
   },
 });
 
@@ -1744,6 +1759,7 @@ export const CommandPalette = CommandPaletteNoDeps.pipe(
   Component.provide(RestartAgentSession.layer),
   Component.provide(SearchThreadMessages.layer),
   Component.provide(LiveTheme.layer),
+  Component.provide(LiveServerConfig.layer),
   Component.provide(SearchProjectFiles.layer),
   Component.provide(StartTriage.layer),
   Component.provide(SelectInstalledTheme.layer),

@@ -2,7 +2,11 @@ import type { Html } from "effect/ui/html";
 import { msg } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
-import { isProviderDriverKind, ProjectIconColor } from "@t3tools/contracts";
+import {
+  isProviderDriverKind,
+  ProjectIconColor,
+  type ResolvedKeybindingsConfig,
+} from "@t3tools/contracts";
 import { projectMonogram } from "@t3tools/shared/projectMonogram";
 import {
   findSearchTokenRanges,
@@ -53,8 +57,8 @@ import { SidebarMessage } from "./sidebarSchema.ts";
 
 type H = Html.H<SidebarMessage>;
 
-export function sidebarToggleTitle(m: Messages): string {
-  const shortcut = shortcutLabelForCommand("sidebar.toggle");
+export function sidebarToggleTitle(m: Messages, keybindings: ResolvedKeybindingsConfig): string {
+  const shortcut = shortcutLabelForCommand("sidebar.toggle", { keybindings });
   return shortcut ? m(msg`Toggle main sidebar (${{ shortcut }})`) : m(msg("Toggle main sidebar"));
 }
 

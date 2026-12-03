@@ -23,7 +23,7 @@ import {
   getCloneDirectoryPath,
   normalizePastedCloneUrl,
 } from "@t3tools/client-runtime/operations/projects";
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import { type ResolvedKeybindingsConfig, SourceControlProviderKind } from "@t3tools/contracts";
 import type {
   EnvironmentId,
   ProviderInstanceId,
@@ -201,15 +201,15 @@ export interface PaletteInput {
   readonly themes?: ReadonlyArray<PaletteTheme> | undefined;
   /** The theme in use for `theme`'s appearance, null for T3 Code; absent until known. */
   readonly currentThemeId?: string | null | undefined;
+  /** The keymap the rows' shortcut labels follow. */
+  readonly keybindings: ResolvedKeybindingsConfig;
 }
 
-/** The input plus the resolver every label goes through, so search matches the shown text. */
+/** The input plus the resolvers every label goes through, so search matches the shown text. */
 interface PaletteContext extends PaletteInput {
   readonly m: M;
+  readonly shortcut: (command: string) => string | undefined;
 }
-
-const shortcut = (command: string) =>
-  shortcutLabelForCommand(command as KeybindingCommand) ?? undefined;
 
 const SETTINGS_LABELS: Readonly<Record<string, string>> = {
   appearance: msg("Appearance"),
@@ -390,6 +390,7 @@ function appearanceItems(input: PaletteContext): ReadonlyArray<PaletteItem> {
 }
 
 function menuItemToPalette(
+  input: PaletteContext,
   thread: ScopedThreadRef,
   item: SidebarMenuItem,
   parentDisabled: boolean,
@@ -401,9 +402,9 @@ function menuItemToPalette(
     ...(item.icon ? { menuIcon: item.icon } : {}),
     ...(item.detail ? { description: item.detail } : {}),
     ...(item.id === "settle" || item.id === "unsettle"
-      ? { shortcut: shortcut("thread.settle") }
+      ? { shortcut: input.shortcut("thread.settle") }
       : item.id === "pin" || item.id === "unpin"
-        ? { shortcut: shortcut("thread.pin") }
+        ? { shortcut: input.shortcut("thread.pin") }
         : {}),
     keywords: ["current thread"],
     disabled,
@@ -439,18 +440,19 @@ function currentThreadMenu(input: PaletteContext): ReadonlyArray<SidebarMenuItem
 function currentThreadItems(input: PaletteContext): ReadonlyArray<PaletteItem> {
   const thread = input.activeThread;
   if (thread === null) return [];
-  return currentThreadMenu(input).map((item) => menuItemToPalette(thread, item, false));
+  return currentThreadMenu(input).map((item) => menuItemToPalette(input, thread, item, false));
 }
 
 /** apps/web's copy-reference row: the thread's PR link when it has one, else the thread. */
-function copyReferenceItem(thread: SidebarThread, m: M): PaletteItem {
+function copyReferenceItem(thread: SidebarThread, input: PaletteContext): PaletteItem {
+  const { m } = input;
   const url = currentPullRequestUrl(thread);
   return url
     ? {
         id: "action:copy-thread-reference",
         label: m(msg("Copy PR link")),
         description: url,
-        shortcut: shortcut("thread.copyReference"),
+        shortcut: input.shortcut("thread.copyReference"),
         keywords: ["copy", "pull request", "link", "reference"],
         action: { _tag: "Operation", operation: SidebarOperation.CopyText({ text: url }) },
       }
@@ -458,7 +460,7 @@ function copyReferenceItem(thread: SidebarThread, m: M): PaletteItem {
         id: "action:copy-thread-reference",
         label: m(msg("Copy thread")),
         description: thread.title,
-        shortcut: shortcut("thread.copyReference"),
+        shortcut: input.shortcut("thread.copyReference"),
         keywords: ["copy", "thread", "thread id", "reference"],
         action: {
           _tag: "Operation",
@@ -475,7 +477,7 @@ function currentThreadLeadItems(input: PaletteContext): ReadonlyArray<PaletteIte
   // Restarting reaches the primary's server; another machine's threads leave it out.
   const primary = thread.environmentId === input.primaryEnvironmentId;
   return [
-    copyReferenceItem(thread, input.m),
+    copyReferenceItem(thread, input),
     input.linkPullRequestAvailable === true && {
       id: "action:link-pull-request",
       label: input.m(msg("Link pull request to thread")),
@@ -513,7 +515,7 @@ function actionItems(input: PaletteContext): ReadonlyArray<PaletteItem> {
             id: "action:new-thread",
             label: m(msg`New thread in ${{ project: project.title }}`),
             strong: project.title,
-            shortcut: shortcut("chat.newLocal"),
+            shortcut: input.shortcut("chat.newLocal"),
             keywords: ["new thread", "chat", "create", "draft"],
             action: { _tag: "CreateThread", project: project.ref } as const,
           },
@@ -528,7 +530,7 @@ function actionItems(input: PaletteContext): ReadonlyArray<PaletteItem> {
     {
       id: "action:new-thread-without-project",
       label: m(msg("New thread without a project")),
-      shortcut: shortcut("chat.newWithoutProject"),
+      shortcut: input.shortcut("chat.newWithoutProject"),
       keywords: ["new thread", "no project", "without project", "none", "chat"],
       action: { _tag: "StartWithoutProject" } as const,
     },
@@ -548,7 +550,7 @@ function actionItems(input: PaletteContext): ReadonlyArray<PaletteItem> {
           {
             id: "action:find-current-thread",
             label: m(msg("Find in current thread")),
-            shortcut: shortcut("chat.find"),
+            shortcut: input.shortcut("chat.find"),
             keywords: ["find", "search", "messages", "plans"],
             action: { _tag: "FindInThread" } as const,
           },
@@ -557,14 +559,14 @@ function actionItems(input: PaletteContext): ReadonlyArray<PaletteItem> {
     {
       id: "action:open-file-picker",
       label: m(msg("Go to file")),
-      shortcut: shortcut("filePicker.toggle"),
+      shortcut: input.shortcut("filePicker.toggle"),
       keywords: ["open", "file", "picker"],
       action: { _tag: "Submenu", submenu: "files" },
     },
     {
       id: "action:search-project-contents",
       label: m(msg("Search project contents")),
-      shortcut: shortcut("projectSearch.toggle"),
+      shortcut: input.shortcut("projectSearch.toggle"),
       keywords: ["grep", "find", "text"],
       action: { _tag: "Submenu", submenu: "contents" },
     },
@@ -586,21 +588,21 @@ function actionItems(input: PaletteContext): ReadonlyArray<PaletteItem> {
     {
       id: "action:theme",
       label: m(msg("Change theme")),
-      shortcut: shortcut("theme.select"),
+      shortcut: input.shortcut("theme.select"),
       keywords: ["change theme", "appearance", "colors", "palette"],
       action: { _tag: "Submenu", submenu: "theme" },
     },
     {
       id: "action:appearance",
       label: m(msg("Change appearance")),
-      shortcut: shortcut("appearance.cycle"),
+      shortcut: input.shortcut("appearance.cycle"),
       keywords: ["change appearance", "light", "dark", "system", "mode", "toggle"],
       action: { _tag: "Submenu", submenu: "appearance" },
     },
     {
       id: "action:theme-editor",
       label: m(msg("Toggle theme editor")),
-      shortcut: shortcut("themeEditor.toggle"),
+      shortcut: input.shortcut("themeEditor.toggle"),
       keywords: ["theme", "appearance", "colors", "palette", "customize"],
       action: { _tag: "OpenSettingsSection", section: "appearance", targetId: "theme-editor" },
     },
@@ -643,7 +645,7 @@ function actionItems(input: PaletteContext): ReadonlyArray<PaletteItem> {
     {
       id: "action:usage",
       label: m(msg("Open usage")),
-      shortcut: shortcut("usage.open"),
+      shortcut: input.shortcut("usage.open"),
       keywords: ["spend", "tokens", "cost"],
       action: { _tag: "Navigate", target: "usage" },
     },
@@ -853,7 +855,7 @@ function submenuGroups(input: PaletteContext, submenu: string): ReadonlyArray<Pa
           id: submenu,
           label: parent.label,
           items: parent.children.map((child) =>
-            menuItemToPalette(thread, child, parent.disabled === true),
+            menuItemToPalette(input, thread, child, parent.disabled === true),
           ),
         },
       ];
@@ -924,7 +926,14 @@ export function buildPaletteGroups(
   palette: PaletteInput,
   resolve: M = mFallback,
 ): ReadonlyArray<PaletteGroup> {
-  const input: PaletteContext = { ...palette, m: resolve };
+  const input: PaletteContext = {
+    ...palette,
+    m: resolve,
+    shortcut: (command) =>
+      shortcutLabelForCommand(command as KeybindingCommand, {
+        keybindings: palette.keybindings,
+      }) ?? undefined,
+  };
   const { m } = input;
   const actionsOnly = input.query.startsWith(">");
   const query = foldSearchQuery((actionsOnly ? input.query.slice(1) : input.query).trim());

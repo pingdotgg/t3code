@@ -9,7 +9,6 @@ import {
 import * as Schema from "effect/Schema";
 
 import { ThemeMode, ThemePaletteId } from "../../lib/theme.ts";
-import { ProviderModelOption, ServerSummary } from "../../model.ts";
 import { AppRoute } from "../../routes.ts";
 import { EnvironmentEntry } from "../../services/Environments.ts";
 import { PaletteLinkedThreads } from "../sidebar/sidebarSchema.ts";
@@ -53,23 +52,15 @@ export const AppModel = Schema.Struct({
   settingsEnvironmentId: Schema.NullOr(EnvironmentId),
   /** The environments the Usage page adds up; `null` is all of them. */
   usageEnvironmentIds: Schema.NullOr(Schema.Array(EnvironmentId)),
-  /** Every environment's model options; the primary's are `modelOptions`. */
-  environmentModels: Schema.Record(EnvironmentId, Schema.Array(ProviderModelOption)),
   lastActiveThread: Schema.NullOr(ScopedThreadRef),
   /** The ThreadView keys (`threadKey`) kept mounted off-screen, newest first. */
   keptThreadViews: Schema.Array(ScopedThreadRef),
-  modelOptions: Schema.Array(ProviderModelOption),
-  serverSummary: Schema.NullOr(ServerSummary),
   theme: Schema.Literals(["dark", "light"]),
   palette: ThemePaletteId,
   /** Whether the sidebar overlay is open on a narrow window; wider ones show the saved preference. */
   overlayOpen: Schema.Boolean,
   /** Whether the window is below md, where the sidebar overlays the page; null until known. */
   narrow: Schema.NullOr(Schema.Boolean),
-  /** Whether each thread's right panel is open, keyed as apps/web's right-panel store keys it. */
-  rightPanelOpenByThread: Schema.Record(Schema.String, Schema.Boolean),
-  /** Whether each thread's terminal drawer is open, keyed as apps/web's terminal store keys it. */
-  terminalOpenByThread: Schema.Record(Schema.String, Schema.Boolean),
   /** The open thread's own load while the shells do not list it. */
   unlistedThread: Schema.NullOr(UnlistedThread),
   commandPaletteOpen: Schema.Boolean,
@@ -123,14 +114,6 @@ export const AppMessage = UiSchema.TaggedEnum({
   /** The `shells` query has a new result for an environment. */
   ReceivedShells: {},
   ChangedEnvironments: { environments: Schema.Array(EnvironmentEntry) },
-  ReceivedEnvironmentModels: {
-    environmentId: EnvironmentId,
-    models: Schema.Array(ProviderModelOption),
-  },
-  ReceivedConfig: {
-    models: Schema.Array(ProviderModelOption),
-    summary: ServerSummary,
-  },
   ReceivedUnlistedThread: { thread: UnlistedThread },
   SelectedThread: { thread: ScopedThreadRef },
   /** A response fork of `source` finished; it opens only while `source` is still on screen. */

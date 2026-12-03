@@ -31,6 +31,7 @@ import {
   Badge,
   Button,
   Checkbox,
+  Collapsible,
   Input,
   LinkButton,
   inlineButtonClass,
@@ -514,78 +515,93 @@ const ItemRow = (
   const { item, offered } = options;
   const comingSoon = !item.isProvider && !item.implemented;
   const key = `${item.isProvider ? "provider" : "vcs"}:${item.kind}`;
-  return h.div
-    .key(key)
-    .class("transition-colors hover:bg-muted/20", comingSoon && "opacity-80")
-    .children(
-      h.div
-        .class(
-          "flex flex-col gap-3 px-3 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-4",
-        )
+  return Collapsible.Root(h, {
+    key,
+    props: { open: options.expanded && options.details !== null },
+    onEmit: Collapsible.events(h, {
+      onToggle: () => SourceControlSettingsMessage.ToggledDetails({ key }),
+    }),
+    view: (fold) =>
+      fold
+        .root(h.div.class("transition-colors hover:bg-muted/20", comingSoon && "opacity-80"))
         .children(
           h.div
-            .class("min-w-0 flex-1 space-y-1")
+            .class(
+              "flex flex-col gap-3 px-3 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-4",
+            )
             .children(
               h.div
-                .class("flex min-w-0 flex-wrap items-center gap-2")
+                .class("min-w-0 flex-1 space-y-1")
                 .children(
-                  SourceControlMark(h, item),
-                  h.span.class("truncate text-sm font-medium text-foreground").children(item.label),
-                  item.version
-                    ? h.code.class("text-xs text-muted-foreground").children(item.version)
-                    : null,
-                  comingSoon
-                    ? Badge(h, { variant: "warning", size: "sm" }).children(m(msg("Coming Soon")))
-                    : null,
-                  item.isProvider && item.authStatus === "unauthenticated"
-                    ? Badge(h, { variant: "secondary", size: "sm" }).children(
-                        m(msg("Not authenticated")),
-                      )
-                    : null,
+                  h.div
+                    .class("flex min-w-0 flex-wrap items-center gap-2")
+                    .children(
+                      SourceControlMark(h, item),
+                      h.span
+                        .class("truncate text-sm font-medium text-foreground")
+                        .children(item.label),
+                      item.version
+                        ? h.code.class("text-xs text-muted-foreground").children(item.version)
+                        : null,
+                      comingSoon
+                        ? Badge(h, { variant: "warning", size: "sm" }).children(
+                            m(msg("Coming Soon")),
+                          )
+                        : null,
+                      item.isProvider && item.authStatus === "unauthenticated"
+                        ? Badge(h, { variant: "secondary", size: "sm" }).children(
+                            m(msg("Not authenticated")),
+                          )
+                        : null,
+                    ),
+                  h.p
+                    .class(
+                      "flex min-w-0 flex-wrap items-center gap-x-1 text-xs leading-normal text-muted-foreground/80 [overflow-wrap:anywhere]",
+                    )
+                    .children(itemSummary(h, item, m, options.revealed)),
                 ),
-              h.p
-                .class(
-                  "flex min-w-0 flex-wrap items-center gap-x-1 text-xs leading-normal text-muted-foreground/80 [overflow-wrap:anywhere]",
-                )
-                .children(itemSummary(h, item, m, options.revealed)),
+              h.div
+                .class("flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end")
+                .children(
+                  options.details === null
+                    ? null
+                    : Button(h, {
+                        variant: "ghost-muted",
+                        size: "icon-xs",
+                        element: fold.trigger(h.button),
+                      })
+                        .attr("aria-label", m(msg`Toggle ${{ label: item.label }} details`))
+                        .children(
+                          h.span
+                            .class(
+                              "inline-flex transition-transform",
+                              options.expanded && "rotate-180",
+                            )
+                            .children(Icons.chevronDown(h, 14)),
+                        ),
+                  offered !== null
+                    ? Switch(h, {
+                        checked: isOffered(offered, item.kind),
+                        label: m(
+                          msg`Offer ${{ label: item.label }} when adding or publishing a project`,
+                        ),
+                        onToggle: SourceControlSettingsMessage.ToggledOffered({
+                          kind: item.kind,
+                          offered: !isOffered(offered, item.kind),
+                        }),
+                      })
+                    : comingSoon
+                      ? null
+                      : Switch(h, {
+                          checked: item.status === "available",
+                          disabled: true,
+                          label: m(msg`${{ label: item.label }} availability`),
+                        }),
+                ),
             ),
-          h.div.class("flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end").children(
-            options.details === null
-              ? null
-              : Button(h, {
-                  variant: "ghost-muted",
-                  size: "icon-xs",
-                  onPress: SourceControlSettingsMessage.ToggledDetails({ key }),
-                })
-                  .attr("aria-expanded", options.expanded ? "true" : "false")
-                  .attr("aria-label", m(msg`Toggle ${{ label: item.label }} details`))
-                  .children(
-                    h.span
-                      .class("inline-flex transition-transform", options.expanded && "rotate-180")
-                      .children(Icons.chevronDown(h, 14)),
-                  ),
-            offered !== null
-              ? Switch(h, {
-                  checked: isOffered(offered, item.kind),
-                  label: m(msg`Offer ${{ label: item.label }} when adding or publishing a project`),
-                  onToggle: SourceControlSettingsMessage.ToggledOffered({
-                    kind: item.kind,
-                    offered: !isOffered(offered, item.kind),
-                  }),
-                })
-              : comingSoon
-                ? null
-                : Switch(h, {
-                    checked: item.status === "available",
-                    disabled: true,
-                    label: m(msg`${{ label: item.label }} availability`),
-                  }),
-          ),
+          fold.panel(h.div.class("px-3 pb-4 pt-1 sm:px-4"))?.children(options.details) ?? null,
         ),
-      options.expanded && options.details !== null
-        ? h.div.class("px-3 pb-4 pt-1 sm:px-4").children(options.details)
-        : null,
-    );
+  });
 };
 
 const AppSignInCard = (
@@ -1149,204 +1165,209 @@ const TrackerRow = (
   const draft = model.trackerDrafts[key] ?? "";
   const addKey = `add:${tracker.tracker}`;
   const addDraft = model.trackerDrafts[addKey] ?? "";
-  return h.div
-    .key(key)
-    .class("transition-colors hover:bg-muted/20")
-    .children(
-      h.div.class("flex items-center justify-between gap-3 px-3 py-3 sm:px-4").children(
-        h.div
-          .class("min-w-0 flex-1 space-y-1")
-          .children(
-            h.div
-              .class("flex min-w-0 flex-wrap items-center gap-2")
-              .children(
-                h.span
-                  .class("relative inline-flex size-5 shrink-0 items-center justify-center")
-                  .children(
-                    IssueTrackerIconImage(h, tracker.tracker),
-                    h.span
-                      .attr("aria-hidden", "true")
-                      .class(
-                        "pointer-events-none absolute -left-0.5 -top-0.5 size-2 rounded-full ring-2 ring-background",
-                        usable ? "bg-success" : "bg-muted-foreground/35",
-                      ),
-                  ),
-                h.span
-                  .class("truncate text-sm font-medium text-foreground")
-                  .children(tracker.displayName),
-                tracker.workspace
-                  ? h.span
-                      .class("truncate text-xs text-muted-foreground")
-                      .children(tracker.workspace)
-                  : null,
-                tracker.connected && tracker.account === null
-                  ? Badge(h, { variant: "error", size: "sm" }).children(
-                      m(msg("Credential rejected")),
-                    )
-                  : null,
-              ),
-            h.p
-              .class("text-xs leading-normal text-muted-foreground/80")
-              .children(issueTrackerSummary(tracker, bindings, m)),
-          ),
-        Button(h, {
-          variant: "ghost-muted",
-          size: "icon-xs",
-          onPress: SourceControlSettingsMessage.ToggledDetails({ key: `tracker:${key}` }),
-        })
-          .attr("aria-expanded", expanded ? "true" : "false")
-          .attr("aria-label", m(msg`Toggle ${{ tracker: tracker.displayName }} details`))
-          .children(
-            h.span
-              .class("inline-flex transition-transform", expanded && "rotate-180")
-              .children(Icons.chevronDown(h, 14)),
-          ),
-      ),
-      expanded
-        ? h.div
-            .attr("aria-label", m(msg`${{ tracker: tracker.displayName }} settings`))
-            .class("px-3 pb-4 pt-1 sm:px-4")
+  return Collapsible.Root(h, {
+    key,
+    props: { open: expanded },
+    onEmit: Collapsible.events(h, {
+      onToggle: () => SourceControlSettingsMessage.ToggledDetails({ key: `tracker:${key}` }),
+    }),
+    view: (fold) =>
+      fold.root(h.div.class("transition-colors hover:bg-muted/20")).children(
+        h.div.class("flex items-center justify-between gap-3 px-3 py-3 sm:px-4").children(
+          h.div
+            .class("min-w-0 flex-1 space-y-1")
             .children(
-              Settings.Row(h, {
-                title: tracker.credential.label,
-                description: [
-                  m(msg("Stored on the server.")),
-                  " ",
-                  tracker.credential.helpUrl
-                    ? LinkButton(h, {
-                        href: tracker.credential.helpUrl,
-                        variant: "link",
-                        size: "micro",
-                      }).children(m(msg("Create one")), Icons.externalLink(h, 11))
+              h.div
+                .class("flex min-w-0 flex-wrap items-center gap-2")
+                .children(
+                  h.span
+                    .class("relative inline-flex size-5 shrink-0 items-center justify-center")
+                    .children(
+                      IssueTrackerIconImage(h, tracker.tracker),
+                      h.span
+                        .attr("aria-hidden", "true")
+                        .class(
+                          "pointer-events-none absolute -left-0.5 -top-0.5 size-2 rounded-full ring-2 ring-background",
+                          usable ? "bg-success" : "bg-muted-foreground/35",
+                        ),
+                    ),
+                  h.span
+                    .class("truncate text-sm font-medium text-foreground")
+                    .children(tracker.displayName),
+                  tracker.workspace
+                    ? h.span
+                        .class("truncate text-xs text-muted-foreground")
+                        .children(tracker.workspace)
                     : null,
-                ],
-                control: [
-                  Input(h, {
-                    size: "sm",
-                    value: draft,
-                    onUpdate: (value) =>
-                      SourceControlSettingsMessage.ChangedTrackerCredential({ key, value }),
-                  })
-                    .attr("type", "password")
-                    .attr("aria-label", tracker.credential.label)
-                    .attr(
-                      "placeholder",
-                      tracker.connected
-                        ? m(msg("Stored secret, enter a new value to replace"))
-                        : m(msg("Not set")),
-                    )
-                    .class("sm:w-48"),
-                  Button(h, {
-                    size: "xs",
-                    disabled: draft.trim().length === 0,
-                    onPress: SourceControlSettingsMessage.PressedConnectTracker({ key }),
-                  }).children(m(msg({ context: "verb" })`Save`)),
-                  tracker.connected
-                    ? Button(h, {
-                        variant: "ghost-destructive",
-                        size: "icon-sm",
-                        onPress: SourceControlSettingsMessage.PressedDisconnectTracker({ key }),
-                      })
-                        .attr("aria-label", m(msg`Disconnect ${{ tracker: tracker.displayName }}`))
-                        .children(Icons.x(h, 13))
+                  tracker.connected && tracker.account === null
+                    ? Badge(h, { variant: "error", size: "sm" }).children(
+                        m(msg("Credential rejected")),
+                      )
                     : null,
-                ],
-              }),
-              usable && options.projects.length > 0 && hasIssueTrackerTeams(tracker, bindings)
-                ? [
-                    Settings.Row(h, {
-                      title: m(msg("Projects")),
-                      description: m(
-                        msg`Pick one or more ${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }}s for each project. Their issues list beside the repository's own, and agents file new issues in the first one unless asked for another.`,
-                      ),
-                    }),
-                    ...options.projects.map((project) => {
-                      const bound = boundIssueTrackerScopes(tracker, bindings[project.id]);
-                      return h.div.key(project.id).children(
-                        Settings.Row(h, {
-                          title: project.title,
-                          description: bound.length === 0 ? m(msg("Not bound")) : bound.join(", "),
-                          control: h.div
-                            .attr("role", "group")
-                            .attr(
-                              "aria-label",
-                              m(
-                                msg`${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }} for ${{ project: project.title }}`,
-                              ),
-                            )
-                            .class("flex flex-wrap justify-end gap-3")
-                            .children(
-                              issueTrackerScopeOptions(tracker, bound).map((scope) =>
-                                h.label
-                                  .key(scope.key)
-                                  .class("flex items-center gap-1.5 text-xs text-foreground")
-                                  .children(
-                                    Checkbox(h, {
-                                      key: `${project.id}:${scope.key}`,
-                                      checked: bound.includes(scope.key),
-                                      label: `${scope.name} (${scope.key})`,
-                                      disabled: !scope.addable,
-                                      onCheckedChange: (checked) =>
-                                        SourceControlSettingsMessage.ToggledTrackerScope({
-                                          key,
-                                          projectId: project.id,
-                                          scope: scope.key,
-                                          checked,
-                                        }),
-                                    }),
-                                    `${scope.name} (${scope.key})`,
-                                  ),
-                              ),
+                ),
+              h.p
+                .class("text-xs leading-normal text-muted-foreground/80")
+                .children(issueTrackerSummary(tracker, bindings, m)),
+            ),
+          Button(h, {
+            variant: "ghost-muted",
+            size: "icon-xs",
+            element: fold.trigger(h.button),
+          })
+            .attr("aria-label", m(msg`Toggle ${{ tracker: tracker.displayName }} details`))
+            .children(
+              h.span
+                .class("inline-flex transition-transform", expanded && "rotate-180")
+                .children(Icons.chevronDown(h, 14)),
+            ),
+        ),
+        fold
+          .panel(
+            h.div
+              .attr("aria-label", m(msg`${{ tracker: tracker.displayName }} settings`))
+              .class("px-3 pb-4 pt-1 sm:px-4"),
+          )
+          ?.children(
+            Settings.Row(h, {
+              title: tracker.credential.label,
+              description: [
+                m(msg("Stored on the server.")),
+                " ",
+                tracker.credential.helpUrl
+                  ? LinkButton(h, {
+                      href: tracker.credential.helpUrl,
+                      variant: "link",
+                      size: "micro",
+                    }).children(m(msg("Create one")), Icons.externalLink(h, 11))
+                  : null,
+              ],
+              control: [
+                Input(h, {
+                  size: "sm",
+                  value: draft,
+                  onUpdate: (value) =>
+                    SourceControlSettingsMessage.ChangedTrackerCredential({ key, value }),
+                })
+                  .attr("type", "password")
+                  .attr("aria-label", tracker.credential.label)
+                  .attr(
+                    "placeholder",
+                    tracker.connected
+                      ? m(msg("Stored secret, enter a new value to replace"))
+                      : m(msg("Not set")),
+                  )
+                  .class("sm:w-48"),
+                Button(h, {
+                  size: "xs",
+                  disabled: draft.trim().length === 0,
+                  onPress: SourceControlSettingsMessage.PressedConnectTracker({ key }),
+                }).children(m(msg({ context: "verb" })`Save`)),
+                tracker.connected
+                  ? Button(h, {
+                      variant: "ghost-destructive",
+                      size: "icon-sm",
+                      onPress: SourceControlSettingsMessage.PressedDisconnectTracker({ key }),
+                    })
+                      .attr("aria-label", m(msg`Disconnect ${{ tracker: tracker.displayName }}`))
+                      .children(Icons.x(h, 13))
+                  : null,
+              ],
+            }),
+            usable && options.projects.length > 0 && hasIssueTrackerTeams(tracker, bindings)
+              ? [
+                  Settings.Row(h, {
+                    title: m(msg("Projects")),
+                    description: m(
+                      msg`Pick one or more ${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }}s for each project. Their issues list beside the repository's own, and agents file new issues in the first one unless asked for another.`,
+                    ),
+                  }),
+                  ...options.projects.map((project) => {
+                    const bound = boundIssueTrackerScopes(tracker, bindings[project.id]);
+                    return h.div.key(project.id).children(
+                      Settings.Row(h, {
+                        title: project.title,
+                        description: bound.length === 0 ? m(msg("Not bound")) : bound.join(", "),
+                        control: h.div
+                          .attr("role", "group")
+                          .attr(
+                            "aria-label",
+                            m(
+                              msg`${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }} for ${{ project: project.title }}`,
                             ),
-                        }),
-                      );
-                    }),
-                  ]
-                : null,
-              options.canAddAccount
-                ? model.addingTrackerAccount === tracker.tracker
-                  ? Settings.Row(h, {
-                      title: tracker.credential.label,
-                      description: m(msg`For the new ${{ tracker: tracker.displayName }} account.`),
-                      control: [
-                        Input(h, {
-                          size: "sm",
-                          value: addDraft,
-                          onUpdate: (value) =>
-                            SourceControlSettingsMessage.ChangedTrackerCredential({
-                              key: addKey,
-                              value,
-                            }),
-                        })
-                          .attr("type", "password")
-                          .attr("aria-label", tracker.credential.label)
-                          .class("sm:w-48"),
-                        Button(h, {
-                          size: "xs",
-                          disabled: addDraft.trim().length === 0,
-                          onPress: SourceControlSettingsMessage.PressedConnectTracker({
+                          )
+                          .class("flex flex-wrap justify-end gap-3")
+                          .children(
+                            issueTrackerScopeOptions(tracker, bound).map((scope) =>
+                              h.label
+                                .key(scope.key)
+                                .class("flex items-center gap-1.5 text-xs text-foreground")
+                                .children(
+                                  Checkbox(h, {
+                                    key: `${project.id}:${scope.key}`,
+                                    checked: bound.includes(scope.key),
+                                    label: `${scope.name} (${scope.key})`,
+                                    disabled: !scope.addable,
+                                    onCheckedChange: (checked) =>
+                                      SourceControlSettingsMessage.ToggledTrackerScope({
+                                        key,
+                                        projectId: project.id,
+                                        scope: scope.key,
+                                        checked,
+                                      }),
+                                  }),
+                                  `${scope.name} (${scope.key})`,
+                                ),
+                            ),
+                          ),
+                      }),
+                    );
+                  }),
+                ]
+              : null,
+            options.canAddAccount
+              ? model.addingTrackerAccount === tracker.tracker
+                ? Settings.Row(h, {
+                    title: tracker.credential.label,
+                    description: m(msg`For the new ${{ tracker: tracker.displayName }} account.`),
+                    control: [
+                      Input(h, {
+                        size: "sm",
+                        value: addDraft,
+                        onUpdate: (value) =>
+                          SourceControlSettingsMessage.ChangedTrackerCredential({
                             key: addKey,
+                            value,
                           }),
-                        }).children(m(msg("Add"))),
-                      ],
-                    })
-                  : Settings.Row(h, {
-                      title: m(msg("Another account")),
-                      description: m(
-                        msg`Connect a second ${{ tracker: tracker.displayName }} workspace or user.`,
-                      ),
-                      control: Button(h, {
-                        variant: "outline",
+                      })
+                        .attr("type", "password")
+                        .attr("aria-label", tracker.credential.label)
+                        .class("sm:w-48"),
+                      Button(h, {
                         size: "xs",
-                        onPress: SourceControlSettingsMessage.PressedAddTrackerAccount({
-                          key: tracker.tracker,
+                        disabled: addDraft.trim().length === 0,
+                        onPress: SourceControlSettingsMessage.PressedConnectTracker({
+                          key: addKey,
                         }),
-                      }).children(Icons.plus(h, 12), m(msg("Add account"))),
-                    })
-                : null,
-            )
-        : null,
-    );
+                      }).children(m(msg("Add"))),
+                    ],
+                  })
+                : Settings.Row(h, {
+                    title: m(msg("Another account")),
+                    description: m(
+                      msg`Connect a second ${{ tracker: tracker.displayName }} workspace or user.`,
+                    ),
+                    control: Button(h, {
+                      variant: "outline",
+                      size: "xs",
+                      onPress: SourceControlSettingsMessage.PressedAddTrackerAccount({
+                        key: tracker.tracker,
+                      }),
+                    }).children(Icons.plus(h, 12), m(msg("Add account"))),
+                  })
+              : null,
+          ) ?? null,
+      ),
+  });
 };
 
 const ModelPicker = (

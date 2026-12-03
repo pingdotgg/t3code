@@ -1,6 +1,7 @@
-import { Command, Component, Mount, Query, Subscription, UiSchema } from "effect/ui";
+import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -72,6 +73,7 @@ import { FileTypeIcon } from "./panelIcons.ts";
 import * as DiffQueries from "./diffQueries.ts";
 import { PatchFile } from "../../domain/patch.ts";
 import { ResizeHandle } from "./resize.ts";
+import { failureReason } from "../../lib/failureReason.ts";
 import { storedJson } from "../../lib/storage.ts";
 import { storedDiffSelection } from "./diffSelection.ts";
 import {
@@ -151,7 +153,7 @@ const CommentDraft = Schema.Struct({
   text: Schema.String,
 });
 
-const FilePatchStatus = Schema.Literals(["loading", "loaded", "partial", "failed"]);
+type FilePatchStatus = "loading" | "loaded" | "partial" | "failed";
 
 export const DiffPanelModel = Schema.Struct({
   /** "branch", "unstaged", "tool-calls", "turn:<count>" or "commit:<sha>". */
@@ -167,11 +169,7 @@ export const DiffPanelModel = Schema.Struct({
   collapsed: Schema.Record(Schema.String, Schema.Boolean),
   collapsedFolders: Schema.Record(Schema.String, Schema.Boolean),
   copiedPath: Schema.NullOr(Schema.String),
-  files: Schema.Array(PatchFile),
-  truncated: Schema.Boolean,
-  baseRef: Schema.NullOr(Schema.String),
-  headRef: Schema.NullOr(Schema.String),
-  loading: Schema.Boolean,
+  /** An action's failure, such as opening a file; it replaces the diff until a refresh. */
   error: Schema.NullOr(Schema.String),
   commentDraft: Schema.NullOr(CommentDraft),
   /** The file header's context menu, at the pointer. */
@@ -183,17 +181,10 @@ export const DiffPanelModel = Schema.Struct({
   revealKind: Schema.NullOr(FileManagerRevealKind),
   /** Comments sent to the composer, kept on their file as apps/web keeps its annotations. */
   comments: Schema.Array(Schema.Struct({ ...CommentDraft.fields, id: Schema.Number })),
-  /** A git diff too big to send whole: each file's patch is read when it is needed. */
-  lazy: Schema.Boolean,
-  /** The file list carries the full stats, so totals count every change. */
-  fileStats: Schema.Boolean,
-  mergeBase: Schema.NullOr(Schema.String),
-  /** The shown read's revision, which its lazy file patches are cached under. */
-  revision: Schema.String,
-  /** Bumped per loaded diff so a patch read for an earlier one is dropped. */
-  patchGeneration: Schema.Number,
-  /** Lazy patch reads by file path; a path that is absent has not been asked for. */
-  filePatches: Schema.Record(Schema.String, FilePatchStatus),
+  /** How many of a lazy diff's files from the top have their patches read; opened ones always do. */
+  patchLimit: Schema.Number,
+  /** The selection whose diff last loaded; a kept diff of another one is not shown. */
+  shownSelection: Schema.String,
   /** The loading boundary below the file list is near the viewport. */
   boundaryNear: Schema.Boolean,
   /** The client's word-wrap setting, and this panel's unsaved toggle of it. */
@@ -201,17 +192,12 @@ export const DiffPanelModel = Schema.Struct({
   wrapOverride: Schema.NullOr(Schema.Boolean),
   whitespaceSetting: Schema.Boolean,
   whitespaceOverride: Schema.NullOr(Schema.Boolean),
-  /** The folder the diff was read from; the thread's folder can arrive after the panel opens. */
-  loadedCwd: Schema.String,
   /** The comparison base the user picked for Changes; empty uses the server's default. */
   baseOverride: Schema.String,
   basePickerOpen: Schema.Boolean,
   refQuery: Schema.String,
   /** A repository name, or empty for all of a multi-repository thread's changes. */
   repository: Schema.String,
-  /** Tracked changes are shown while the untracked files are still being read. */
-  incomplete: Schema.Boolean,
-  untrackedFailed: Schema.Boolean,
   repositoryMenuOpen: Schema.Boolean,
   /** The file each scope was last scrolled to, kept for this tab like apps/web's. */
   anchors: Schema.Record(Schema.String, Schema.String),
@@ -235,25 +221,8 @@ export const DiffPanelMessage = UiSchema.TaggedEnum({
   ObservedTurns: { turns: Schema.Array(CheckpointTurn) },
   PickedScope: { scope: Schema.String },
   PressedRefresh: {},
-  SucceededLoadDiff: {
-    files: Schema.Array(PatchFile),
-    truncated: Schema.Boolean,
-    patchesDeferred: Schema.Boolean,
-    fileStats: Schema.Boolean,
-    baseRef: Schema.NullOr(Schema.String),
-    headRef: Schema.NullOr(Schema.String),
-    mergeBase: Schema.NullOr(Schema.String),
-    completionToken: Schema.NullOr(Schema.String),
-    revision: Schema.String,
-  },
-  FailedLoadDiff: { message: Schema.String },
-  SucceededLoadFilePatch: {
-    generation: Schema.Number,
-    path: Schema.String,
-    diffStr: Schema.String,
-    truncated: Schema.Boolean,
-  },
-  FailedLoadFilePatch: { generation: Schema.Number, path: Schema.String },
+  LoadedDiff: {},
+  SettledFilePatch: {},
   PressedRetryFilePatch: { path: Schema.String },
   ChangedBoundaryNear: { near: Schema.Boolean },
   ChangedDiffSettings: {
@@ -261,7 +230,6 @@ export const DiffPanelMessage = UiSchema.TaggedEnum({
     ignoreWhitespace: Schema.Boolean,
     timestampFormat: Schema.String,
   },
-  ObservedCwd: { cwd: Schema.String },
   OpenedBasePicker: {},
   DismissedBasePicker: {},
   UpdatedRefQuery: { value: Schema.String },
@@ -319,201 +287,175 @@ export const DiffPanelEvents = UiSchema.TaggedEnum({
 });
 export type DiffPanelEvents = typeof DiffPanelEvents.Type;
 
-// apps/web lists a diff's files by path, numbers in natural order.
-const pathCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
-const orderFiles = (files: ReadonlyArray<PatchFile>) =>
-  files.toSorted((left, right) => pathCollator.compare(left.path, right.path));
+/** Reads the shown diff again, past its cached reads; the files shown stay until it answers. */
+class RefreshDiff extends Command.Service<RefreshDiff>()("t3/panel/RefreshDiff", {
+  args: {
+    git: Schema.NullOr(DiffQueries.GitComparison),
+    turn: Schema.NullOr(DiffQueries.TurnDiffQuery.args),
+  },
+  success: Component.Noop,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.succeed(({ git, turn }) =>
+      Effect.gen(function* () {
+        if (git !== null) yield* DiffQueries.refreshGitDiff(git);
+        if (turn !== null) yield* DiffQueries.TurnDiffQuery.invalidate(turn);
+        return Component.noop;
+      }),
+    ),
+  );
+}
+
+/** Reads a failed file patch again. */
+class RetryFilePatch extends Command.Service<RetryFilePatch>()("t3/panel/RetryFilePatch", {
+  args: DiffQueries.FilePatchQuery.args,
+  success: Component.Noop,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.succeed((args) =>
+      DiffQueries.FilePatchQuery.invalidate(args).pipe(Effect.as(Component.noop)),
+    ),
+  );
+}
+
+/** The diff the panel shows: a git comparison's preview, or a checkpoint diff as one. */
+interface ShownDiff {
+  readonly files: ReadonlyArray<PatchFile>;
+  readonly truncated: boolean;
+  readonly patchesDeferred: boolean;
+  readonly fileStats: boolean;
+  readonly baseRef: string | null;
+  readonly headRef: string | null;
+  readonly mergeBase: string | null;
+  /** Tracked changes are shown while the untracked files are still being read. */
+  readonly incomplete: boolean;
+  readonly untrackedFailed: boolean;
+  /** A git diff too big to send whole: each file's patch is read when it is needed. */
+  readonly lazy: boolean;
+}
+
+interface DiffResults {
+  readonly gitDiff: AsyncResult.AsyncResult<DiffQueries.GitDiffPreview, FilesRequestError>;
+  readonly turnDiff: AsyncResult.AsyncResult<ReadonlyArray<PatchFile>, FilesRequestError>;
+}
+
+/** The read the panel shows a selection by; null where nothing is read. */
+const gitComparisonOf = (
+  props: DiffPanelProps,
+  model: DiffPanelModel,
+): DiffQueries.GitComparison | null => {
+  const source = gitSourceOf(model.scope);
+  if (props.cwd.length === 0 || source === null) return null;
+  return {
+    environmentId: props.environmentId,
+    cwd: props.cwd,
+    source,
+    ignoreWhitespace: ignoreWhitespaceOf(model),
+    baseRef: model.scope === "branch" ? model.baseOverride : "",
+    commitSha: source === "commit" ? model.scope.slice(7) : "",
+  };
+};
+
+// Tool-call items reach the client without their patches, so the thread's own edits are its
+// checkpoint diff from the start, as React's full-thread diff.
+const turnRangeOf = (props: DiffPanelProps, model: DiffPanelModel) => {
+  if (props.cwd.length === 0 || gitSourceOf(model.scope) !== null) return null;
+  const turnCount = latestTurnOf(props, model);
+  const range = model.scope.startsWith("turn:")
+    ? { from: Math.max(0, Number(model.scope.slice(5)) - 1), to: Number(model.scope.slice(5)) }
+    : { from: 0, to: turnCount };
+  return {
+    environmentId: props.environmentId,
+    threadId: props.threadId,
+    fromTurnCount: range.from,
+    toTurnCount: range.to,
+    ignoreWhitespace: ignoreWhitespaceOf(model),
+  };
+};
+
+/** Which selection a diff belongs to; a kept diff of another one is not shown while it loads. */
+const selectionOf = (props: DiffPanelProps, model: DiffPanelModel) =>
+  JSON.stringify([props.cwd, model.scope, model.baseOverride]);
+
+/** The selection's main read, as the panel shows it. */
+const mainRead = (
+  model: DiffPanelModel,
+  queries: DiffResults,
+): AsyncResult.AsyncResult<unknown, FilesRequestError> =>
+  gitSourceOf(model.scope) === null ? queries.turnDiff : queries.gitDiff;
+
+/** A read settled for the panel's current args. */
+const settled = (result: AsyncResult.AsyncResult<unknown, unknown>) =>
+  !result.waiting && !AsyncResult.isInitial(result);
 
 /**
- * A read as the cache's watch of it goes: a kept value while it refetches, then the fresh one.
- * It ends once the entry settles. A failure after a value is dropped; that value stays shown.
+ * The diff the panel shows, or null while its selection loads. A kept read of the same selection
+ * shows while it is read again; one of another selection doesn't.
  */
-const settledValues = <A, E, R>(
-  changes: Stream.Stream<AsyncResult.AsyncResult<A, E>, never, R>,
-): Stream.Stream<A, E, R> =>
-  Stream.suspend(() => {
-    let shown = false;
-    return changes.pipe(
-      Stream.takeUntil((result) => !result.waiting && !AsyncResult.isInitial(result)),
-      Stream.flatMap((result) => {
-        if (AsyncResult.isSuccess(result)) {
-          shown = true;
-          return Stream.succeed(result.value);
-        }
-        return AsyncResult.isFailure(result) && !result.waiting && !shown
-          ? Stream.failCause(result.cause)
-          : Stream.empty;
-      }),
-      Stream.changes,
-    );
-  });
-
-class LoadDiff extends Command.Service<LoadDiff>()("t3/panel/LoadDiff", {
-  args: {
-    environmentId: EnvironmentId,
-    cwd: Schema.String,
-    threadId: ThreadId,
-    scope: Schema.String,
-    turnCount: Schema.Number,
-    ignoreWhitespace: Schema.Boolean,
-    baseRef: Schema.String,
-    /** A new comparison reads tracked changes first; a refresh of a complete one doesn't. */
-    trackedOnly: Schema.Boolean,
-    /** Skips the cached read: the refresh button. */
-    refresh: Schema.Boolean,
-  },
-  success: DiffPanelMessage,
-  stream: true,
-  mode: "switch",
-}) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const context = yield* Effect.context<DiffQueries.DiffQueries | Query.Cache>();
-      return ({
-        environmentId,
-        cwd,
-        threadId,
-        scope,
-        turnCount,
-        ignoreWhitespace,
-        baseRef,
-        trackedOnly,
-        refresh,
-      }) => {
-        const succeeded = (read: DiffQueries.DiffRead) =>
-          DiffPanelMessage.SucceededLoadDiff({ ...read, files: [...orderFiles(read.files)] });
-        // Tool-call items reach the client without their patches, so the thread's own edits
-        // are its checkpoint diff from the start, as React's full-thread diff.
-        const range = scope.startsWith("turn:")
-          ? { from: Math.max(0, Number(scope.slice(5)) - 1), to: Number(scope.slice(5)) }
-          : scope === "tool-calls"
-            ? { from: 0, to: turnCount }
-            : null;
-        const source = gitSourceOf(scope);
-        const reads: Stream.Stream<
-          DiffPanelMessage,
-          FilesRequestError,
-          DiffQueries.DiffQueries | Query.Cache
-        > =
-          range !== null || source === null
-            ? Stream.unwrap(
-                Effect.gen(function* () {
-                  const args = {
-                    environmentId,
-                    threadId,
-                    fromTurnCount: range?.from ?? 0,
-                    toTurnCount: range?.to ?? turnCount,
-                    ignoreWhitespace,
-                  };
-                  if (refresh) yield* DiffQueries.TurnDiffQuery.invalidate(args);
-                  return settledValues(DiffQueries.TurnDiffQuery.changes(args)).pipe(
-                    Stream.map((files) =>
-                      succeeded({
-                        files,
-                        truncated: false,
-                        patchesDeferred: false,
-                        fileStats: false,
-                        baseRef: null,
-                        headRef: null,
-                        mergeBase: null,
-                        completionToken: null,
-                        revision: "",
-                      }),
-                    ),
-                  );
-                }),
-              )
-            : Stream.unwrap(
-                Effect.gen(function* () {
-                  const compared = {
-                    environmentId,
-                    cwd,
-                    source,
-                    ignoreWhitespace,
-                    baseRef: scope === "branch" ? baseRef : "",
-                    commitSha: source === "commit" ? scope.slice(7) : "",
-                  };
-                  const whole = { ...compared, trackedOnly: false };
-                  // A whole read someone already made, such as the details card's, skips the
-                  // tracked-first pass.
-                  const wholeCached =
-                    !refresh && AsyncResult.isSuccess(yield* DiffQueries.GitDiffQuery.peek(whole));
-                  const first =
-                    wholeCached || source === "commit" ? whole : { ...compared, trackedOnly };
-                  if (refresh) yield* DiffQueries.GitDiffQuery.invalidate(first);
-                  // Once a whole comparison shows, a newer tracked-only read stays hidden until
-                  // its untracked files join it, as apps/web keeps its last complete preview.
-                  let shownComplete = false;
-                  const shown = (read: DiffQueries.DiffRead) => {
-                    shownComplete ||= read.completionToken === null;
-                    return succeeded(read);
-                  };
-                  return settledValues(DiffQueries.GitDiffQuery.changes(first)).pipe(
-                    Stream.flatMap((read) => {
-                      if (read.completionToken === null) return Stream.succeed(shown(read));
-                      const completion = {
-                        ...compared,
-                        completionToken: read.completionToken,
-                        revision: read.revision,
-                      };
-                      const rest = settledValues(
-                        DiffQueries.GitDiffCompletion.changes(completion),
-                      ).pipe(Stream.map(shown));
-                      return shownComplete
-                        ? rest.pipe(Stream.catch(() => Stream.empty))
-                        : Stream.concat(Stream.succeed(shown(read)), rest);
-                    }),
-                  );
-                }),
-              );
-        return reads.pipe(
-          Stream.catch((error) =>
-            Stream.succeed(DiffPanelMessage.FailedLoadDiff({ message: filesErrorText(error) })),
-          ),
-          Stream.provideContext(context),
-        );
+const shownDiff = (
+  props: DiffPanelProps,
+  model: DiffPanelModel,
+  queries: DiffResults,
+): ShownDiff | null => {
+  if (props.cwd.length === 0) return null;
+  const git = gitSourceOf(model.scope) !== null;
+  const result = mainRead(model, queries);
+  if (AsyncResult.isFailure(result) && !result.waiting) return null;
+  if (result.waiting && model.shownSelection !== selectionOf(props, model)) return null;
+  if (git) {
+    const value = Option.getOrNull(AsyncResult.value(queries.gitDiff));
+    if (value === null) return null;
+    return {
+      ...value,
+      incomplete: value.completionToken !== null,
+      lazy: (value.truncated || value.patchesDeferred) && value.files.length > 0,
+    };
+  }
+  const files = Option.getOrNull(AsyncResult.value(queries.turnDiff));
+  return files === null
+    ? null
+    : {
+        files,
+        truncated: false,
+        patchesDeferred: false,
+        fileStats: false,
+        baseRef: null,
+        headRef: null,
+        mergeBase: null,
+        incomplete: false,
+        untrackedFailed: false,
+        lazy: false,
       };
-    }),
-  );
-}
+};
 
-class LoadFilePatch extends Command.Service<LoadFilePatch>()("t3/panel/LoadFilePatch", {
-  args: {
-    generation: Schema.Number,
-    environmentId: EnvironmentId,
-    cwd: Schema.String,
-    source: Schema.Literals(["working-tree", "branch-range", "commit"]),
-    ignoreWhitespace: Schema.Boolean,
-    baseRef: Schema.String,
-    commitSha: Schema.String,
-    mergeBase: Schema.String,
-    path: Schema.String,
-    previousPath: Schema.NullOr(Schema.String),
-    reviewChangeType: Schema.String,
-    revision: Schema.String,
-  },
-  success: DiffPanelMessage,
-}) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const context = yield* Effect.context<DiffQueries.DiffQueries | Query.Cache>();
-      return ({ generation, ...args }) =>
-        DiffQueries.FilePatchQuery.get(args).pipe(
-          Effect.match({
-            onSuccess: ({ diffStr, truncated }) =>
-              DiffPanelMessage.SucceededLoadFilePatch({
-                generation,
-                path: args.path,
-                diffStr,
-                truncated,
-              }),
-            onFailure: () => DiffPanelMessage.FailedLoadFilePatch({ generation, path: args.path }),
-          }),
-          Effect.provideContext(context),
-        );
-    }),
-  );
-}
+/** The main read's failure, as the panel shows it. */
+const diffError = (props: DiffPanelProps, model: DiffPanelModel, queries: DiffResults) => {
+  const result = mainRead(model, queries);
+  return AsyncResult.isFailure(result) && !result.waiting
+    ? Option.match(AsyncResult.error(result), {
+        onNone: () => failureReason(Cause.squash(result.cause)),
+        onSome: filesErrorText,
+      })
+    : null;
+};
+
+/** The shown diff, as `update` reads it. */
+const diffOf = ($: {
+  readonly props: DiffPanelProps;
+  readonly model: DiffPanelModel;
+  readonly queries: DiffResults;
+}) => shownDiff($.props, $.model, $.queries);
+
+/** The panel is reading: a selection loads, a refresh runs, or untracked files are pending. */
+const diffLoading = (
+  props: DiffPanelProps,
+  model: DiffPanelModel,
+  queries: DiffResults,
+  diff: ShownDiff | null,
+) =>
+  props.cwd.length > 0 &&
+  (!settled(mainRead(model, queries)) ||
+    (diff !== null && diff.incomplete && !diff.untrackedFailed));
 
 /** Reports whether the node is within 600px of the viewport, as apps/web's lazy diff loading. */
 const ObserveNear = Mount.makeStream("ObserveNear", { args: {} }, (node: HTMLElement) =>
@@ -535,29 +477,6 @@ const ObserveNear = Mount.makeStream("ObserveNear", { args: {} }, (node: HTMLEle
     ),
   ),
 );
-
-const loadDiff = (
-  props: DiffPanelProps,
-  model: DiffPanelModel,
-  overrides: Partial<{
-    scope: string;
-    ignoreWhitespace: boolean;
-    baseRef: string;
-    trackedOnly: boolean;
-    refresh: boolean;
-  }> = {},
-) =>
-  LoadDiff.make({
-    environmentId: props.environmentId,
-    cwd: props.cwd,
-    threadId: props.threadId,
-    scope: overrides.scope ?? model.scope,
-    turnCount: latestTurnOf(props, model),
-    ignoreWhitespace: overrides.ignoreWhitespace ?? ignoreWhitespaceOf(model),
-    baseRef: overrides.baseRef ?? model.baseOverride,
-    trackedOnly: overrides.trackedOnly ?? true,
-    refresh: overrides.refresh ?? false,
-  });
 
 /** The newest checkpointed turn; the loaded timeline's count until the thread state answers. */
 const latestTurnOf = (
@@ -607,90 +526,83 @@ const revealKindForOs = (os: string): FileManagerRevealKind =>
 
 const INITIAL_PATCH_COUNT = 4;
 
-/** Patches differ with whitespace ignored, so the diff and its read files are read again. */
-const whitespaceReload = (model: DiffPanelModel) => ({
-  loading: true,
-  filePatches: {},
-  patchGeneration: model.patchGeneration + 1,
-  incomplete: false,
-  untrackedFailed: false,
-});
-
 const ignoreWhitespaceOf = (
   model: Pick<DiffPanelModel, "whitespaceOverride" | "whitespaceSetting">,
 ) => model.whitespaceOverride ?? model.whitespaceSetting;
 
-const hasPatch = (status: DiffPanelModel["filePatches"][string] | undefined) =>
+type FilePatches = Component.KeyedResults<typeof DiffQueries.FilePatchQuery>;
+
+const hasPatch = (status: FilePatchStatus | undefined) =>
   status === "loaded" || status === "partial";
 
+/** Each asked-for lazy file's patch read, by path. A refreshed file keeps its patch meanwhile. */
+const patchesByPath = (patches: FilePatches) =>
+  new Map(
+    patches.map(({ args, result }) => {
+      const read: { readonly status: FilePatchStatus; readonly diffStr: string } =
+        AsyncResult.isSuccess(result)
+          ? { status: result.value.truncated ? "partial" : "loaded", diffStr: result.value.diffStr }
+          : AsyncResult.isFailure(result) && !result.waiting
+            ? { status: "failed", diffStr: "" }
+            : { status: "loading", diffStr: "" };
+      return [args.path, read] as const;
+    }),
+  );
+
 /** The lazy diff's files in the order they show; hidden test files load once shown. */
-const lazyPaths = (model: DiffPanelModel) =>
-  model.files.flatMap((file) =>
+const lazyPaths = (model: DiffPanelModel, diff: ShownDiff) =>
+  diff.files.flatMap((file) =>
     model.preferences.hideTestFiles && isTestChangedFile(file.path) ? [] : [file.path],
   );
 
+/**
+ * The lazy diff's patch reads: the first files down to the loading boundary, and every file
+ * the user opened, as apps/web's lazy review patches.
+ */
+const patchArgs = (props: DiffPanelProps, model: DiffPanelModel, diff: ShownDiff | null) => {
+  const source = gitSourceOf(model.scope);
+  if (diff === null || !diff.lazy || source === null) return [];
+  const asked = new Set(lazyPaths(model, diff).slice(0, model.patchLimit));
+  return diff.files.flatMap((file) =>
+    asked.has(file.path) || model.collapsed[`${model.scope}:${file.path}`] === false
+      ? [
+          {
+            environmentId: props.environmentId,
+            cwd: props.cwd,
+            source,
+            ignoreWhitespace: ignoreWhitespaceOf(model),
+            baseRef:
+              source === "commit" ? model.baseOverride : (diff.baseRef ?? model.baseOverride),
+            commitSha: source === "commit" ? model.scope.slice(7) : "",
+            mergeBase: diff.mergeBase ?? "",
+            path: file.path,
+            previousPath: file.previousPath,
+            reviewChangeType: file.reviewChangeType ?? "",
+          },
+        ]
+      : [],
+  );
+};
+
 /** How many files from the top have settled, as apps/web's lazy review patches count them. */
-const settledPatchCount = (model: DiffPanelModel) => {
-  const paths = lazyPaths(model);
+const settledPatchCount = (model: DiffPanelModel, diff: ShownDiff, patches: FilePatches) => {
+  const paths = lazyPaths(model, diff);
+  const reads = patchesByPath(patches);
   const pending = paths.findIndex((path) => {
-    const status = model.filePatches[path];
+    const status = reads.get(path)?.status;
     return status === undefined || status === "loading";
   });
   return { paths, settled: pending < 0 ? paths.length : pending };
 };
 
-/** Starts patch reads for the paths not read yet; a retry also reads failed ones again. */
-const requestPatches = (
-  props: DiffPanelProps,
-  model: DiffPanelModel,
-  paths: ReadonlyArray<string>,
-  retry = false,
-) => {
-  const source = gitSourceOf(model.scope);
-  const filePatches = { ...model.filePatches };
-  const commands: Array<ReturnType<typeof LoadFilePatch.make>> = [];
-  if (!model.lazy || source === null) return { filePatches, commands };
-  const byPath = new Map(model.files.map((file) => [file.path, file]));
-  for (const path of paths) {
-    const status = filePatches[path];
-    if (status !== undefined && !(retry && status === "failed")) continue;
-    const file = byPath.get(path);
-    if (!file) continue;
-    filePatches[path] = "loading";
-    commands.push(
-      LoadFilePatch.make({
-        generation: model.patchGeneration,
-        environmentId: props.environmentId,
-        cwd: props.cwd,
-        source,
-        ignoreWhitespace: ignoreWhitespaceOf(model),
-        baseRef: source === "commit" ? model.baseOverride : (model.baseRef ?? model.baseOverride),
-        commitSha: source === "commit" ? model.scope.slice(7) : "",
-        mergeBase: model.mergeBase ?? "",
-        path,
-        previousPath: file.previousPath,
-        reviewChangeType: file.reviewChangeType ?? "",
-        revision: model.revision,
-      }),
-    );
-  }
-  return { filePatches, commands };
+/** Asks for the next batch below the settled files, unless that batch is still loading. */
+const nextPatchLimit = (model: DiffPanelModel, diff: ShownDiff | null, patches: FilePatches) => {
+  if (diff === null || !diff.lazy) return model.patchLimit;
+  const { paths, settled } = settledPatchCount(model, diff, patches);
+  return settled >= paths.length || settled < model.patchLimit
+    ? model.patchLimit
+    : settled + INITIAL_PATCH_COUNT;
 };
-
-/** The next batch below the settled files, unless that batch is still loading. */
-const requestNextPatches = (props: DiffPanelProps, model: DiffPanelModel) => {
-  const { paths, settled } = settledPatchCount(model);
-  if (settled >= paths.length || model.filePatches[paths[settled]!] === "loading") {
-    return { filePatches: model.filePatches, commands: [] };
-  }
-  return requestPatches(props, model, paths.slice(settled, settled + INITIAL_PATCH_COUNT));
-};
-
-/** A settled patch read: while the boundary is near, the next batch follows. */
-const settlePatch = (props: DiffPanelProps, next: DiffPanelModel) =>
-  next.boundaryNear
-    ? requestNextPatches(props, next)
-    : { filePatches: next.filePatches, commands: [] };
 
 const scopeLabel = (
   scope: string,
@@ -906,8 +818,8 @@ const restorableScope = (props: DiffPanelProps, scope: string) => {
 };
 
 /** The files the list shows: the picked repository's, without hidden test files. */
-const shownFiles = (model: DiffPanelModel) => {
-  const all = activeFiles(model);
+const shownFiles = (model: DiffPanelModel, diff: ShownDiff | null) => {
+  const all = activeFiles(model, diff);
   const inRepository =
     model.repository.length === 0
       ? all
@@ -921,22 +833,20 @@ const shownFiles = (model: DiffPanelModel) => {
 };
 
 /** Opens and scrolls to the requested file once the loaded diff holds it. */
-const revealRequested = (props: DiffPanelProps, model: DiffPanelModel) => {
+const revealRequested = (props: DiffPanelProps, model: DiffPanelModel, diff: ShownDiff | null) => {
   const file = model.revealPending
-    ? activeFiles(model).find((entry) => entry.patch.path === model.requestedPath)
+    ? activeFiles(model, diff).find((entry) => entry.patch.path === model.requestedPath)
     : undefined;
   if (file === undefined) return { model, commands: [] };
-  const requests = requestPatches(props, model, [file.patch.path]);
   const collapsed = { ...model.collapsed, [file.id]: false };
   return {
     model: {
       ...model,
       collapsed,
       revealPending: false,
-      filePatches: requests.filePatches,
       jump: { key: file.id, id: (model.jump?.id ?? 0) + 1 },
     },
-    commands: [...requests.commands, persistView(props, { ...model, collapsed })],
+    commands: [persistView(props, { ...model, collapsed })],
   };
 };
 
@@ -970,6 +880,26 @@ export const DiffPanelNoDeps = Html.component({
           : undefined,
       dropPrevious: true,
     },
+    // The selection's diff. A changed whitespace setting keeps the files shown while it reads.
+    gitDiff: {
+      query: DiffQueries.GitDiffStream,
+      args: ({ model, props }) => gitComparisonOf(props, model) ?? undefined,
+      onChange: (result) => (settled(result) ? DiffPanelMessage.LoadedDiff() : undefined),
+    },
+    turnDiff: {
+      query: DiffQueries.TurnDiffQuery,
+      args: ({ model, props }) => turnRangeOf(props, model) ?? undefined,
+      onChange: (result) => (settled(result) ? DiffPanelMessage.LoadedDiff() : undefined),
+    },
+    patches: {
+      queryMany: DiffQueries.FilePatchQuery,
+      args: ({ model, props, queries }) =>
+        patchArgs(props, model, shownDiff(props, model, queries)),
+      onChange: (_, changes) =>
+        changes.some(({ result }) => settled(result))
+          ? DiffPanelMessage.SettledFilePatch()
+          : undefined,
+    },
   },
   restore: false,
 }).make({
@@ -979,7 +909,7 @@ export const DiffPanelNoDeps = Html.component({
       selection && restorableScope($.props, selection.scope) ? selection.scope : "branch";
     const view = viewStates.get(threadKey($.props));
     const anchors = view?.anchors ?? {};
-    const step = $.set({
+    return $.set({
       scope,
       scopeMenuOpen: false,
       turnMenuOpen: false,
@@ -990,11 +920,6 @@ export const DiffPanelNoDeps = Html.component({
       collapsed: view?.collapsed ?? {},
       collapsedFolders: {},
       copiedPath: null,
-      files: [],
-      truncated: false,
-      baseRef: null,
-      headRef: null,
-      loading: $.props.cwd.length > 0,
       error: null,
       commentDraft: null,
       headerMenu: null,
@@ -1002,24 +927,17 @@ export const DiffPanelNoDeps = Html.component({
       editors: [],
       revealKind: null,
       comments: [],
-      lazy: false,
-      fileStats: false,
-      mergeBase: null,
-      revision: "",
-      patchGeneration: 0,
-      filePatches: {},
+      patchLimit: INITIAL_PATCH_COUNT,
+      shownSelection: "",
       boundaryNear: false,
       wordWrap: DEFAULT_CLIENT_SETTINGS.wordWrap,
       wrapOverride: null,
       whitespaceSetting: DEFAULT_CLIENT_SETTINGS.diffIgnoreWhitespace,
       whitespaceOverride: null,
-      loadedCwd: $.props.cwd,
       baseOverride: selection?.baseRef ?? "",
       basePickerOpen: false,
       refQuery: "",
       repository: "",
-      incomplete: false,
-      untrackedFailed: false,
       repositoryMenuOpen: false,
       anchors,
       jump: anchorJump({ anchors, jump: null }, scope),
@@ -1027,7 +945,6 @@ export const DiffPanelNoDeps = Html.component({
       requestedPath: null,
       revealPending: false,
     });
-    return $.props.cwd.length > 0 ? step.run(loadDiff($.props, step.model)) : step;
   },
   update: {
     RequestedOpenTooltip: ($, { id }) => $.evolve({ tooltip: id }),
@@ -1045,7 +962,7 @@ export const DiffPanelNoDeps = Html.component({
     RequestedRevealFile: ($, { path, scope }) => {
       const requested = { ...$.model, requestedPath: path, revealPending: true };
       if (scope === $.model.scope) {
-        const { model, commands } = revealRequested($.props, requested);
+        const { model, commands } = revealRequested($.props, requested, diffOf($));
         return $.evolve(model).run(...commands);
       }
       return $.evolve({
@@ -1054,17 +971,11 @@ export const DiffPanelNoDeps = Html.component({
         scopeMenuOpen: false,
         turnMenuOpen: false,
         commitMenuOpen: false,
-        files: [],
         error: null,
-        loading: true,
         commentDraft: null,
         repository: "",
-        lazy: false,
-        filePatches: {},
-        patchGeneration: $.model.patchGeneration + 1,
-        incomplete: false,
-        untrackedFailed: false,
-      }).run(loadDiff($.props, $.model, { scope }));
+        patchLimit: INITIAL_PATCH_COUNT,
+      });
     },
     PickedScope: ($, { scope }) =>
       $.evolve({
@@ -1074,124 +985,41 @@ export const DiffPanelNoDeps = Html.component({
         scopeMenuOpen: false,
         turnMenuOpen: false,
         commitMenuOpen: false,
-        files: [],
         error: null,
-        loading: true,
         commentDraft: null,
         repository: "",
-        lazy: false,
-        filePatches: {},
-        patchGeneration: $.model.patchGeneration + 1,
-        incomplete: false,
-        untrackedFailed: false,
+        patchLimit: INITIAL_PATCH_COUNT,
         jump: anchorJump($.model, scope),
-      }).run(
-        loadDiff($.props, $.model, { scope }),
-        persistSelection($.props, scope, $.model.baseOverride),
-      ),
+      }).run(persistSelection($.props, scope, $.model.baseOverride)),
     PressedRefresh: ($) =>
       $.props.cwd.length > 0
-        ? $.evolve({ loading: true, error: null, incomplete: false, untrackedFailed: false }).run(
-            loadDiff($.props, $.model, {
-              trackedOnly: $.model.incomplete || $.model.files.length === 0,
-              refresh: true,
+        ? $.evolve({ error: null }).run(
+            RefreshDiff.make({
+              git: gitComparisonOf($.props, $.model),
+              turn: turnRangeOf($.props, $.model),
             }),
           )
         : $,
-    SucceededLoadDiff: (
-      $,
-      { files, truncated, patchesDeferred, fileStats, completionToken, ...refs },
-    ) => {
-      const lazy =
-        gitSourceOf($.model.scope) !== null && (truncated || patchesDeferred) && files.length > 0;
-      // The untracked files joining a tracked-only read: patches read so far stay valid.
-      const completing = $.model.incomplete && $.model.lazy === lazy;
-      // A lazy diff's own patch text is cut off or absent, so every file reads its own patch.
-      // Files read before a refresh keep their patch until the new read replaces it.
-      const previousByPath = new Map($.model.files.map((file) => [file.path, file]));
-      const kept = lazy
-        ? files.map((file) => {
-            const previous = previousByPath.get(file.path);
-            return {
-              ...file,
-              diffStr: previous && hasPatch($.model.filePatches[file.path]) ? previous.diffStr : "",
-            };
-          })
-        : files;
-      const incomplete = completionToken !== null;
-      const next: DiffPanelModel = {
-        ...$.model,
-        ...refs,
-        files: kept,
-        truncated,
-        fileStats,
-        lazy,
-        incomplete,
-        loading: incomplete,
-        error: null,
-        patchGeneration: completing ? $.model.patchGeneration : $.model.patchGeneration + 1,
-        filePatches: completing
-          ? Object.fromEntries(
-              files.flatMap((file) => {
-                const status = $.model.filePatches[file.path];
-                return status === undefined ? [] : [[file.path, status] as const];
-              }),
-            )
-          : {},
-      };
-      // Files read before, and files the user opened, are read again for this diff.
-      const reread =
-        lazy && !completing
-          ? [
-              ...Object.keys($.model.filePatches),
-              ...files.flatMap((file) =>
-                $.model.collapsed[`${$.model.scope}:${file.path}`] === false ? [file.path] : [],
-              ),
-            ]
-          : [];
-      const requests = requestPatches($.props, next, [
-        ...new Set([...lazyPaths(next).slice(0, INITIAL_PATCH_COUNT), ...reread]),
-      ]);
-      // A refreshed file keeps showing its patch while it is read again.
-      const filePatches = Object.fromEntries(
-        Object.entries(requests.filePatches).map(([path, status]) => {
-          const previous = $.model.filePatches[path];
-          return [path, hasPatch(previous) ? previous! : status];
-        }),
-      );
-      const revealed = revealRequested($.props, { ...next, filePatches });
-      return $.evolve(revealed.model).run(...requests.commands, ...revealed.commands);
+    LoadedDiff: ($) => {
+      const shown = { ...$.model, shownSelection: selectionOf($.props, $.model) };
+      const revealed = revealRequested($.props, shown, diffOf({ ...$, model: shown }));
+      return $.evolve(revealed.model).run(...revealed.commands);
     },
-    SucceededLoadFilePatch: ($, { generation, path, diffStr, truncated }) => {
-      if (generation !== $.model.patchGeneration || !$.model.lazy) return $;
-      const next: DiffPanelModel = {
-        ...$.model,
-        files: $.model.files.map((file) => (file.path === path ? { ...file, diffStr } : file)),
-        filePatches: { ...$.model.filePatches, [path]: truncated ? "partial" : "loaded" },
-      };
-      const more = settlePatch($.props, next);
-      return $.evolve({ files: next.files, filePatches: more.filePatches }).run(...more.commands);
-    },
-    FailedLoadFilePatch: ($, { generation, path }) => {
-      if (generation !== $.model.patchGeneration || !$.model.lazy) return $;
-      const next: DiffPanelModel = {
-        ...$.model,
-        filePatches: { ...$.model.filePatches, [path]: "failed" },
-      };
-      const more = settlePatch($.props, next);
-      return $.evolve({ filePatches: more.filePatches }).run(...more.commands);
-    },
+    SettledFilePatch: ($) =>
+      $.model.boundaryNear
+        ? $.evolve({ patchLimit: nextPatchLimit($.model, diffOf($), $.queries.patches) })
+        : $,
     PressedRetryFilePatch: ($, { path }) => {
-      const requests = requestPatches($.props, $.model, [path], true);
-      return $.evolve({ filePatches: requests.filePatches }).run(...requests.commands);
+      const read = $.queries.patches.find(({ args }) => args.path === path);
+      return read === undefined ? $ : $.run(RetryFilePatch.make(read.args));
     },
-    ChangedBoundaryNear: ($, { near }) => {
-      if (!near) return $.evolve({ boundaryNear: false });
-      const requests = requestNextPatches($.props, $.model);
-      return $.evolve({ boundaryNear: true, filePatches: requests.filePatches }).run(
-        ...requests.commands,
-      );
-    },
+    ChangedBoundaryNear: ($, { near }) =>
+      near
+        ? $.evolve({
+            boundaryNear: true,
+            patchLimit: nextPatchLimit($.model, diffOf($), $.queries.patches),
+          })
+        : $.evolve({ boundaryNear: false }),
     ChangedDiffSettings: ($, { wordWrap, ignoreWhitespace, timestampFormat }) => {
       const next = { ...$.model, whitespaceSetting: ignoreWhitespace };
       // The first settings can differ from the defaults the first read used.
@@ -1202,28 +1030,9 @@ export const DiffPanelNoDeps = Html.component({
         wordWrap,
         whitespaceSetting: ignoreWhitespace,
         timestampFormat,
-        ...whitespaceReload($.model),
-      }).run(loadDiff($.props, next));
+        patchLimit: INITIAL_PATCH_COUNT,
+      });
     },
-    ObservedCwd: ($, { cwd }) =>
-      cwd === $.model.loadedCwd
-        ? $
-        : $.evolve({
-            loadedCwd: cwd,
-            files: [],
-            error: null,
-            loading: cwd.length > 0,
-            lazy: false,
-            filePatches: {},
-            patchGeneration: $.model.patchGeneration + 1,
-            incomplete: false,
-            untrackedFailed: false,
-          }).run(...(cwd.length > 0 ? [loadDiff({ ...$.props, cwd }, $.model)] : [])),
-    FailedLoadDiff: ($, { message }) =>
-      // Tracked changes already shown stay; only the untracked files are missing.
-      $.model.incomplete && $.model.files.length > 0
-        ? $.evolve({ loading: false, untrackedFailed: true })
-        : $.evolve({ loading: false, error: message }),
     OpenedBasePicker: ($) => $.evolve({ basePickerOpen: true, refQuery: "" }),
     DismissedBasePicker: ($) => $.evolve({ basePickerOpen: false }),
     UpdatedRefQuery: ($, { value }) => $.evolve({ refQuery: value }),
@@ -1232,38 +1041,19 @@ export const DiffPanelNoDeps = Html.component({
         baseOverride: ref,
         basePickerOpen: false,
         scope: "branch",
-        loading: true,
-        files: [],
-        lazy: false,
-        filePatches: {},
-        patchGeneration: $.model.patchGeneration + 1,
-        incomplete: false,
-        untrackedFailed: false,
-      }).run(
-        loadDiff($.props, $.model, { scope: "branch", baseRef: ref }),
-        persistSelection($.props, "branch", ref),
-      ),
+        patchLimit: INITIAL_PATCH_COUNT,
+      }).run(persistSelection($.props, "branch", ref)),
     OpenedRepositoryMenu: ($) => $.evolve({ repositoryMenuOpen: true }),
     DismissedRepositoryMenu: ($) => $.evolve({ repositoryMenuOpen: false }),
     PickedRepository: ($, { repository }) => $.evolve({ repository, repositoryMenuOpen: false }),
-    ScrolledFiles: ($, { first, last, scrolling }) => {
-      const { visible } = shownFiles($.model);
-      // apps/web reads an opened file's pending patch once it comes within 600px of the view.
-      const near = visible
-        .slice(Math.max(0, first - 4), last + 8)
-        .flatMap((file) => ($.model.collapsed[file.id] === false ? [file.patch.path] : []));
-      const requests = requestPatches($.props, $.model, near);
+    ScrolledFiles: ($, { first, scrolling }) => {
+      const { visible } = shownFiles($.model, diffOf($));
       const anchor = visible[first]?.id;
-      const anchors =
-        scrolling || anchor === undefined || $.model.anchors[$.model.scope] === anchor
-          ? $.model.anchors
-          : { ...$.model.anchors, [$.model.scope]: anchor };
-      const step = $.evolve({ filePatches: requests.filePatches, anchors }).run(
-        ...requests.commands,
+      if (scrolling || anchor === undefined || $.model.anchors[$.model.scope] === anchor) return $;
+      const anchors = { ...$.model.anchors, [$.model.scope]: anchor };
+      return $.evolve({ anchors }).run(
+        persistView($.props, { collapsed: $.model.collapsed, anchors }),
       );
-      return anchors === $.model.anchors
-        ? step
-        : step.run(persistView($.props, { collapsed: $.model.collapsed, anchors }));
     },
     PickedLayout: ($, { diffStyle }) => {
       const preferences = { ...$.model.preferences, diffStyle };
@@ -1274,8 +1064,8 @@ export const DiffPanelNoDeps = Html.component({
       const next = { ...$.model, whitespaceOverride: !ignoreWhitespaceOf($.model) };
       return $.evolve({
         whitespaceOverride: next.whitespaceOverride,
-        ...whitespaceReload($.model),
-      }).run(loadDiff($.props, next));
+        patchLimit: INITIAL_PATCH_COUNT,
+      });
     },
     ToggledHideTests: ($) => {
       const preferences = {
@@ -1296,7 +1086,7 @@ export const DiffPanelNoDeps = Html.component({
       return $.evolve({ preferences }).run(persistPreferences(preferences));
     },
     ToggledCollapseAll: ($) => {
-      const ids = activeFiles($.model).map((file) => file.id);
+      const ids = activeFiles($.model, diffOf($)).map((file) => file.id);
       const allCollapsed = ids.every((id) => isCollapsed($.model, id));
       const collapsed = {
         ...$.model.collapsed,
@@ -1305,21 +1095,21 @@ export const DiffPanelNoDeps = Html.component({
       return $.evolve({ collapsed }).run(persistView($.props, { ...$.model, collapsed }));
     },
     ToggledFile: ($, { id }) => {
-      const path = activeFiles($.model).find((file) => file.id === id)?.patch.path;
+      const diff = diffOf($);
+      const path = activeFiles($.model, diff).find((file) => file.id === id)?.patch.path;
       // A file whose patch is still pending shows collapsed; pressing it opens it once read.
-      const pending = $.model.lazy && path !== undefined && !hasPatch($.model.filePatches[path]);
+      const pending =
+        diff?.lazy === true &&
+        path !== undefined &&
+        !hasPatch(patchesByPath($.queries.patches).get(path)?.status);
       const collapsed = { ...$.model.collapsed, [id]: pending ? false : !isCollapsed($.model, id) };
-      const requests = pending ? requestPatches($.props, $.model, [path]) : null;
-      return $.evolve({
-        collapsed,
-        ...(requests ? { filePatches: requests.filePatches } : {}),
-      }).run(...(requests?.commands ?? []), persistView($.props, { ...$.model, collapsed }));
+      return $.evolve({ collapsed }).run(persistView($.props, { ...$.model, collapsed }));
     },
     ToggledAllFolders: ($, { folded }) =>
       $.evolve({
         collapsedFolders: folded
           ? Object.fromEntries(
-              buildTreeRows(shownFiles($.model).visible, {}).flatMap((row) =>
+              buildTreeRows(shownFiles($.model, diffOf($)).visible, {}).flatMap((row) =>
                 row.kind === "folder" ? [[row.path, true] as const] : [],
               ),
             )
@@ -1328,14 +1118,11 @@ export const DiffPanelNoDeps = Html.component({
     ToggledFolder: ($, { path }) =>
       $.evolve({ collapsedFolders: (prev) => ({ ...prev, [path]: !prev[path] }) }),
     PressedTreeFile: ($, { id }) => {
-      const path = activeFiles($.model).find((file) => file.id === id)?.patch.path;
-      const requests = requestPatches($.props, $.model, path === undefined ? [] : [path]);
       const collapsed = { ...$.model.collapsed, [id]: false };
       return $.evolve({
         collapsed,
-        filePatches: requests.filePatches,
         jump: { key: id, id: ($.model.jump?.id ?? 0) + 1 },
-      }).run(...requests.commands, persistView($.props, { ...$.model, collapsed }));
+      }).run(persistView($.props, { ...$.model, collapsed }));
     },
     PressedCopyPath: ($, { path }) =>
       $.evolve({ copiedPath: path }).run(CopyText.make({ text: path })),
@@ -1409,9 +1196,6 @@ export const DiffPanelNoDeps = Html.component({
     },
   },
   subscriptions: ({ props }) => [
-    Subscription.make("cwd", props.cwd, (cwd) =>
-      Stream.make(DiffPanelMessage.ObservedCwd({ cwd })),
-    ),
     props.revealRequest != null &&
       Subscription.make(
         `reveal:${props.revealRequest.seq}`,
@@ -1480,7 +1264,15 @@ export const DiffPanelNoDeps = Html.component({
     const props = h.props;
     const wrap = model.wrapOverride ?? model.wordWrap;
     const m = messagesFor(h.reads.i18n.locale);
-    const { all, inRepository, visible } = shownFiles(model);
+    const diff = shownDiff(props, model, h.queries);
+    const lazy = diff?.lazy === true;
+    const patchReads = patchesByPath(h.queries.patches);
+    const error = model.error ?? diffError(props, model, h.queries);
+    const loading = diffLoading(props, model, h.queries, diff);
+    // The compared refs stay labelled while another git selection loads.
+    const compared = Option.getOrNull(AsyncResult.value(h.queries.gitDiff));
+    const headRef = compared?.headRef ?? null;
+    const { all, inRepository, visible } = shownFiles(model, diff);
     const repositories = [
       ...new Set(all.flatMap((file) => (file.patch.repository ? [file.patch.repository] : []))),
     ];
@@ -1679,7 +1471,7 @@ export const DiffPanelNoDeps = Html.component({
     // apps/web leaves the compared head out of its own targets.
     const refs = Option.getOrElse(AsyncResult.value(h.queries.refs), () => []).filter(
       (choice) =>
-        choice.local !== model.headRef &&
+        choice.local !== headRef &&
         (refQuery.length === 0 ||
           [choice.label, choice.local ?? "", choice.remote ?? ""].some((name) =>
             name.toLocaleLowerCase().includes(refQuery),
@@ -1691,8 +1483,8 @@ export const DiffPanelNoDeps = Html.component({
         ? choice.remote
         : (choice.local ?? choice.remote ?? choice.id);
     const automatic = m(msg({ context: "compare against the default base ref" })`Automatic`);
-    const baseLabel = model.baseOverride || model.baseRef || automatic;
-    const headLabel = model.headRef ?? "HEAD";
+    const baseLabel = model.baseOverride || compared?.baseRef || automatic;
+    const headLabel = headRef ?? "HEAD";
     const refItem = (ref: string, text: string, choice: DiffQueries.BaseRefChoice | null = null) =>
       h.div
         .key(choice?.id ?? (ref || "automatic"))
@@ -1971,7 +1763,7 @@ export const DiffPanelNoDeps = Html.component({
                         .children(`-${compactCount(deletions)}`),
                     )
                 : null,
-              model.loading
+              loading
                 ? IconButton(h, tips, {
                     id: "refresh",
                     label: m(msg("Refreshing diff")),
@@ -2058,9 +1850,12 @@ export const DiffPanelNoDeps = Html.component({
 
     const fileSection = (file: { readonly id: string; readonly patch: PatchFile }) => {
       const path = file.patch.path;
-      const patchStatus = model.lazy ? model.filePatches[path] : undefined;
+      const patchRead = lazy ? patchReads.get(path) : undefined;
+      const patchStatus = patchRead?.status;
+      // A lazy diff's own patch text is cut off or absent, so every file reads its own patch.
+      const diffStr = lazy ? (patchRead?.diffStr ?? "") : file.patch.diffStr;
       // A lazy file without its patch yet shows collapsed, as apps/web's pending placeholder.
-      const pending = model.lazy && !hasPatch(patchStatus);
+      const pending = lazy && !hasPatch(patchStatus);
       const collapsed = pending || isCollapsed(model, file.id);
       const draft = model.commentDraft?.fileId === file.id ? model.commentDraft : null;
       const kept = model.comments.filter((comment) => comment.path === path);
@@ -2292,11 +2087,11 @@ export const DiffPanelNoDeps = Html.component({
                 .class("t3-pierre-diff bg-background")
                 .children(
                   // Plain-text stand-in until the highlighted diff renders; capped to keep the DOM small.
-                  h.pre.class("sr-only").children(file.patch.diffStr.slice(0, 4000)),
+                  h.pre.class("sr-only").children(diffStr.slice(0, 4000)),
                   h.div.onMount(
                     RenderExpandableReviewDiff({
                       fileName: path,
-                      diffStr: file.patch.diffStr,
+                      diffStr,
                       theme: props.theme,
                       diffStyle: model.preferences.diffStyle,
                       wrap: wrap,
@@ -2308,8 +2103,8 @@ export const DiffPanelNoDeps = Html.component({
                               cwd: props.cwd,
                               source: gitSource,
                               changeType: file.patch.reviewChangeType,
-                              baseRef: model.baseRef,
-                              headRef: model.headRef,
+                              baseRef: diff?.baseRef ?? null,
+                              headRef: diff?.headRef ?? null,
                               oldPath: file.patch.previousPath ?? contentsPath,
                               newPath: contentsPath,
                             }
@@ -2331,7 +2126,8 @@ export const DiffPanelNoDeps = Html.component({
     };
 
     // apps/web's DiffFileLoadingBoundary: header skeletons that read the next files when near.
-    const remaining = model.lazy ? settledPatchCount(model) : null;
+    const remaining =
+      diff !== null && lazy ? settledPatchCount(model, diff, h.queries.patches) : null;
     const remainingCount = remaining ? remaining.paths.length - remaining.settled : 0;
     const loadingBoundary =
       remainingCount > 0
@@ -2480,19 +2276,19 @@ export const DiffPanelNoDeps = Html.component({
       );
 
     const body =
-      model.error !== null
+      error !== null
         ? h.button
             .attr("type", "button")
             .class("p-4 text-left text-xs leading-relaxed text-destructive")
             .on("click", () => DiffPanelMessage.PressedRefresh())
-            .children(m(msg`${{ error: model.error }} Click to retry.`))
+            .children(m(msg`${{ error }} Click to retry.`))
         : props.cwd.length === 0
           ? Empty(h, {
               size: "compact",
               title: m(msg("Diff unavailable")),
               description: m(msg("Diff is only available for server threads in Git repositories.")),
             })
-          : model.loading && all.length === 0
+          : loading && all.length === 0
             ? h.div
                 .attr("role", "status")
                 .class(
@@ -2516,13 +2312,13 @@ export const DiffPanelNoDeps = Html.component({
                 )
               : h.div.class("flex min-h-0 flex-1").children(
                   h.div.class("flex min-h-0 min-w-0 flex-1 flex-col").children(
-                    model.incomplete || model.untrackedFailed
+                    diff?.incomplete === true
                       ? h.p
                           .class(
                             "shrink-0 border-b border-border/70 bg-muted/40 px-3 py-1.5 text-2xs text-muted-foreground",
                           )
                           .children(
-                            model.untrackedFailed
+                            diff.untrackedFailed
                               ? m(
                                   msg(
                                     "Showing tracked changes. Untracked changes could not be loaded. Refresh to retry.",
@@ -2532,13 +2328,13 @@ export const DiffPanelNoDeps = Html.component({
                           )
                       : null,
                     // A lazy diff reads every file's patch itself, so nothing is left out.
-                    model.truncated && !model.lazy && !model.incomplete
+                    diff?.truncated === true && !lazy && !diff.incomplete
                       ? h.div
                           .class(
                             "shrink-0 border-b border-border/70 bg-muted/40 px-3 py-1.5 text-[11px] text-muted-foreground",
                           )
                           .children(
-                            gitSource !== null && model.fileStats
+                            gitSource !== null && diff.fileStats
                               ? m(
                                   msg(
                                     "This preview exceeds the size limit. Changes shown are incomplete. Totals include all changes.",
@@ -2673,13 +2469,16 @@ export const DiffPanelNoDeps = Html.component({
 
 function activeFiles(
   model: DiffPanelModel,
+  diff: ShownDiff | null,
 ): ReadonlyArray<{ readonly id: string; readonly patch: PatchFile }> {
-  return model.files.map((patch) => ({ id: `${model.scope}:${patch.path}`, patch }));
+  return (diff?.files ?? []).map((patch) => ({ id: `${model.scope}:${patch.path}`, patch }));
 }
 
 export const DiffPanel = DiffPanelNoDeps.pipe(
   Component.provide([OpenFileInEditor.layer, ShowNativeMenu.layer]),
   Component.provide(
-    Layer.mergeAll(LoadDiff.layer, LoadFilePatch.layer).pipe(Layer.provideMerge(DiffQueries.layer)),
+    Layer.mergeAll(RefreshDiff.layer, RetryFilePatch.layer).pipe(
+      Layer.provideMerge(DiffQueries.layer),
+    ),
   ),
 );

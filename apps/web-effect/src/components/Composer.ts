@@ -57,6 +57,7 @@ import { ResolveComposerDrop } from "./desktop/drag/composerFolderDrop.ts";
 import { I18n } from "../i18n/I18n.ts";
 import { workspaceAreaAttrs } from "./app/workspaceFocus.ts";
 import {
+  DEFAULT_RESOLVED_KEYBINDINGS,
   type KeyPressLike,
   resolveShortcutCommand,
   shortcutLabelForCommand,
@@ -1121,7 +1122,7 @@ const resolveComposerCommand = (
   composerFocus: boolean,
 ) =>
   resolveShortcutCommand(press, {
-    ...(model.catalog?.keybindings === undefined ? {} : { keybindings: model.catalog.keybindings }),
+    keybindings: model.catalog?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
     context: {
       composerFocus,
       turnRunning: props.isRunning,
@@ -2117,7 +2118,9 @@ const formatContextWindowTokens = (value: number) =>
 // The default keybindings and platform are fixed for the page's life; resolve them once.
 const MOD_LABEL =
   typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl";
-const DICTATION_SHORTCUT = shortcutLabelForCommand("composer.dictation");
+const DICTATION_SHORTCUT = shortcutLabelForCommand("composer.dictation", {
+  keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
+});
 
 /** apps/web's DISCONNECT_DELAY_MS: a brief outage does not offer to switch the server off. */
 const DISCONNECT_DELAY = "20 seconds";

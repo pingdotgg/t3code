@@ -23,7 +23,11 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
-import { EnvironmentId, RuntimeRequestId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  type ResolvedKeybindingsConfig,
+  RuntimeRequestId,
+} from "@t3tools/contracts";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -120,7 +124,11 @@ import {
   Toggle,
   Tooltip,
 } from "../ui/index.ts";
-import { resolveShortcutCommand, shortcutLabelForCommand } from "../lib/keybindings.ts";
+import {
+  keybindingsOf,
+  resolveShortcutCommand,
+  shortcutLabelForCommand,
+} from "../lib/keybindings.ts";
 import { FLOATING_LAYER } from "./composer/promptEditor/typeToFocus.ts";
 
 export { ThreadViewMessage };
@@ -1451,9 +1459,7 @@ const ThreadViewBase = Html.component({
     },
     subscriptions: ({ props, model, queries }) => {
       const snapshot = snapshotOf(queries.thread);
-      const keybindings = Option.getOrUndefined(
-        Option.map(AsyncResult.value(queries.config), (config) => config.keybindings),
-      );
+      const keybindings = keybindingsOf(queries.config);
       return [
         Subscription.make("workspace-access", props.environmentId, (environmentId) =>
           workspaceMoveAccess(environmentId).pipe(
@@ -1470,10 +1476,7 @@ const ThreadViewBase = Html.component({
         props.onScreen !== false &&
           HtmlSubscription.onDocument("keydown", (press) => {
             if (press.defaultPrevented || press.repeat || press.composing) return undefined;
-            const command = resolveShortcutCommand(
-              press,
-              keybindings === undefined ? undefined : { keybindings },
-            );
+            const command = resolveShortcutCommand(press, { keybindings });
             switch (command) {
               case "threadPanel.toggle":
                 return ThreadViewMessage.ToggledDetailsCard();
@@ -1632,6 +1635,7 @@ const ThreadViewBase = Html.component({
               rightPanelOpen: h.props.diffPanelOpen,
               guestShare: meta?.guestShare ?? null,
               nowMs: model.nowMs ?? Date.now(),
+              keybindings: keybindingsOf(h.queries.config),
             }),
             model.customSnooze !== null && renderCustomSnooze(h, m, model.customSnooze),
             ConfirmDialog.Root(h, {
@@ -1663,9 +1667,6 @@ const ThreadViewBase = Html.component({
                   belowFind: model.findOpen,
                   branch: h.props.fallbackThread?.branch ?? null,
                   worktreePath: workspaceCwd === h.props.cwd ? null : workspaceCwd,
-                  keybindings: Option.getOrNull(
-                    Option.map(AsyncResult.value(h.queries.config), (config) => config.keybindings),
-                  ),
                 },
                 onEmit: (event) => {
                   switch (event._tag) {
@@ -2037,6 +2038,7 @@ const ThreadViewBase = Html.component({
                   threadId: h.props.threadId,
                   cwd: workspaceCwd || ".",
                   theme: h.props.theme,
+                  keybindings: keybindingsOf(h.queries.config),
                 },
                 onEmit: (event) =>
                   event._tag === "RequestedClose"
@@ -2756,6 +2758,7 @@ function renderHeader(
     readonly rightPanelOpen: boolean;
     readonly guestShare: ThreadMeta["guestShare"];
     readonly nowMs: number;
+    readonly keybindings: ResolvedKeybindingsConfig;
   },
 ) {
   // apps/web's PanelLayoutControls: each toggle's tooltip below it, with its shortcut.
@@ -2786,7 +2789,7 @@ function renderHeader(
     plain: string,
     shortcut: (shortcut: string) => string,
   ) => {
-    const label = shortcutLabelForCommand(command);
+    const label = shortcutLabelForCommand(command, { keybindings: options.keybindings });
     return label === null ? plain : shortcut(label);
   };
   return h.header

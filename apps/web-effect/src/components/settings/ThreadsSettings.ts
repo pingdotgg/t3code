@@ -43,7 +43,7 @@ import {
   type DurationUnit,
 } from "./DataSnoozeEditor.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
-import { Alert, Input, Settings, Switch, Textarea, inputClass } from "../../ui/index.ts";
+import { Alert, Input, Settings, Switch, Textarea } from "../../ui/index.ts";
 import { msg } from "gt-i18n";
 import type { Marked } from "@t3tools/client-runtime/errors";
 import { I18n } from "../../i18n/I18n.ts";
@@ -870,24 +870,23 @@ export const ThreadsSettings = ThreadsSettingsDef.make({
                 title: m(msg("Days of inactivity before auto-settle")),
                 badge: layers("sidebarAutoSettleAfterDays", ":days"),
                 description: m(msg("Any new activity un-settles a thread automatically.")),
-                control: h.input
-                  .attr("type", "number")
-                  .attr("min", String(MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS))
-                  .attr("max", String(MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS))
-                  .attr("aria-label", m(msg("Days of inactivity before auto-settle")))
-                  .class(`${inputClass({ size: "sm" })} sm:w-24`)
-                  .value(
-                    draft(
-                      "sidebarAutoSettleAfterDays",
-                      String(settings.sidebarAutoSettleAfterDays),
-                    ),
-                  )
-                  .on("input", ({ value }) =>
+                control: Input(h, {
+                  value: draft(
+                    "sidebarAutoSettleAfterDays",
+                    String(settings.sidebarAutoSettleAfterDays),
+                  ),
+                  onUpdate: (value) =>
                     ThreadsSettingsMessage.UpdatedDraft({
                       key: "sidebarAutoSettleAfterDays",
                       value,
                     }),
-                  )
+                  size: "sm",
+                  width: "w-full sm:w-24",
+                })
+                  .attr("type", "number")
+                  .attr("min", String(MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS))
+                  .attr("max", String(MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS))
+                  .attr("aria-label", m(msg("Days of inactivity before auto-settle")))
                   .on("change", ({ value }) =>
                     ThreadsSettingsMessage.CommittedDraft({
                       key: "sidebarAutoSettleAfterDays",

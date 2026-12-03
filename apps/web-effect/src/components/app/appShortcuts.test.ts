@@ -10,6 +10,7 @@ import { AppNoDeps } from "../App.ts";
 import { CheckAuth } from "./appCommands.ts";
 import { AppMessage, type AppModel } from "./appSchema.ts";
 import { stateOf } from "./appShells.ts";
+import { emptyStore } from "./appState.ts";
 import { shortcutOf } from "./appShortcuts.ts";
 
 const noShells = Object.assign([], { get: () => Option.none() });
@@ -54,10 +55,16 @@ const onMac = <A>(run: () => A): A => {
 const shortcut = (model: AppModel, key: ReturnType<typeof press>, phase: "capture" | "bubble") =>
   onMac(() =>
     shortcutOf(
-      stateOf(model, { shells: noShells, clientSettings: AsyncResult.initial() }),
+      stateOf(model, {
+        shells: noShells,
+        clientSettings: AsyncResult.initial(),
+        config: AsyncResult.initial(),
+        environmentConfigs: noShells,
+      }),
       DEFAULT_RESOLVED_KEYBINDINGS,
       key,
       phase,
+      { rightPanel: emptyStore("rightPanel"), terminal: emptyStore("terminal") },
     ),
   );
 

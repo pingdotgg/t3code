@@ -17,6 +17,7 @@ import {
   PreviewSessionSnapshot,
   type PreviewViewportSetting,
   type PreviewZoomFactor,
+  ResolvedKeybindingsConfig,
   ThreadId,
 } from "@t3tools/contracts";
 import { PREVIEW_VIEWPORT_PRESETS } from "@t3tools/shared/previewViewport";
@@ -86,6 +87,8 @@ const command = (model: { readonly commandSeq: number }, action: BrowserAction) 
 export const PreviewSurfaceProps = Schema.Struct({
   threadId: ThreadId,
   snapshot: PreviewSessionSnapshot,
+  /** The user's keymap, which the preview's own shortcuts follow. */
+  keybindings: ResolvedKeybindingsConfig,
 });
 export type PreviewSurfaceProps = typeof PreviewSurfaceProps.Type;
 
@@ -1055,6 +1058,7 @@ export const PreviewSurfaceNoDeps = Html.component({
           (press) => {
             if (press.composing || press.repeat) return undefined;
             const command = resolveHandledCommand(press, PREVIEW_SHORTCUTS, {
+              keybindings: h.props.keybindings,
               context: { previewFocus: true },
             });
             return command === null ? undefined : previewCommandMessage(command);

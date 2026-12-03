@@ -38,7 +38,8 @@ import type { M as Messages } from "gt-i18n";
 
 import { I18n } from "../i18n/I18n.ts";
 import { messagesFor } from "../i18n/messages.ts";
-import { resolveHandledCommand } from "../lib/keybindings.ts";
+import { keybindingsOf, resolveHandledCommand } from "../lib/keybindings.ts";
+import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
 import { storedJson } from "../lib/storage.ts";
 import { GetWorkflowRun } from "../queries/GetWorkflowRun.ts";
 import { LiveWorkflowRuns } from "../queries/LiveWorkflowRuns.ts";
@@ -391,6 +392,11 @@ const WorkflowsViewBase = Html.component({
       args: ({ props, model }) =>
         model.enabled === true ? { environmentId: props.environmentId } : undefined,
     },
+    config: {
+      query: LiveServerConfig,
+      args: ({ props }) => ({ environmentId: props.environmentId }),
+      restore: false,
+    },
   },
 }).make({
   init: () => ({
@@ -546,7 +552,7 @@ const WorkflowsViewBase = Html.component({
       $.evolve({ runPanelWidth: width }).run(runPanelWidthStore.save(width)),
     ResizedPane: ($, { width }) => $.evolve({ paneWidth: width }).run(paneWidthStore.save(width)),
   },
-  subscriptions: ({ model: stored, props }) => {
+  subscriptions: ({ model: stored, props, queries }) => {
     const model = opened(stored, props);
     // App leaves `rightPanel.toggle` to this page, whose right panel holds the run.
     const shortcuts: ReadonlySet<string> = new Set(
@@ -562,6 +568,7 @@ const WorkflowsViewBase = Html.component({
         (press) => {
           if (press.defaultPrevented || press.composing || press.repeat) return undefined;
           const command = resolveHandledCommand(press, shortcuts, {
+            keybindings: keybindingsOf(queries.config),
             context: { rightPanelOpen: runPanelShows(model) },
           });
           return command === null ? undefined : WorkflowsMessage.PressedShortcut({ command });
@@ -1145,4 +1152,8 @@ function SidePanel<M, C extends View.Children<M>>(
 export const WorkflowsView = Component.provide(WorkflowsViewBase, {
   key: (props) => props.environmentId,
   layer: EnvironmentServices.environmentLayer,
-}).pipe(Component.provide(Layer.mergeAll(LiveWorkflowRuns.layer, GetWorkflowRun.layer)));
+}).pipe(
+  Component.provide(
+    Layer.mergeAll(LiveWorkflowRuns.layer, GetWorkflowRun.layer, LiveServerConfig.layer),
+  ),
+);

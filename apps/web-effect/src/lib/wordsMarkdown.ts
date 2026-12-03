@@ -65,7 +65,7 @@ import {
   themeSyntaxChanges,
 } from "./syntaxTheme.ts";
 import { applyImages, imageGallery, prepareImages, type ImageRequest } from "./markdown/images.ts";
-import type { LightboxItem } from "./markdown/lightbox.ts";
+import { ImageLightbox, LightboxGallery, ShowLightbox } from "../ui/ImageLightbox.ts";
 import "./chatMarkdown.css";
 import { nativeFileDragSupported } from "../components/desktop/drag/nativeFileDrag.ts";
 
@@ -1192,25 +1192,18 @@ const withCodeRedraws = <A>(node: HTMLElement, changes: Stream.Stream<A>) =>
     ),
   );
 
-const loadLightbox = () => import("./markdown/lightbox.ts");
-
-function openLightboxItems(items: ReadonlyArray<LightboxItem>, index: number, locale?: string) {
-  void loadLightbox().then(({ openLightbox }) => openLightbox(items, index, messagesFor(locale)));
-}
-
 /** A press on a previewable image opens the message's gallery at it. */
-function listenForImagePreview(node: HTMLElement, locale: () => string | undefined) {
-  const open = (event: Event) => {
+function listenForImagePreview(node: HTMLElement, open: (gallery: LightboxGallery) => void) {
+  const press = (event: Event) => {
     const target = event.target;
     if (!(target instanceof HTMLImageElement) || target.dataset.t3Image === undefined) return;
     if (event instanceof KeyboardEvent && event.key !== "Enter" && event.key !== " ") return;
     event.preventDefault();
     event.stopPropagation();
-    const gallery = imageGallery(node, target);
-    openLightboxItems(gallery.items, gallery.index, locale());
+    open(imageGallery(node, target));
   };
-  node.addEventListener("click", open);
-  node.addEventListener("keydown", open);
+  node.addEventListener("click", press);
+  node.addEventListener("keydown", press);
 }
 
 /** apps/web ChatMarkdown's copy: a selection copies as the Markdown it renders, beside its HTML. */
@@ -1233,29 +1226,30 @@ function listenForMarkdownCopy(node: HTMLElement) {
 export const MountWordsMarkdown = Mount.make(
   "WordsMarkdown",
   { args: MarkdownArgs },
-  (node: HTMLDivElement, initial, changes) => {
-    let generation = 0;
-    let locale = initial.locale;
-    if (typeof window !== "undefined" && "addEventListener" in node) {
-      listenForImagePreview(node, () => locale);
-      listenForMarkdownCopy(node);
-    }
-    let latest = initial;
-    return Stream.runForEach(withCodeRedraws(node, changes), (next) => {
-      if (typeof window === "undefined" || !("innerHTML" in node)) return Effect.void;
-      const input = next ?? latest;
-      latest = input;
-      locale = input.locale;
-      const current = ++generation;
-      return renderMarkdown(node, input, () => generation !== current || !node.isConnected, {
-        onTableCopy: null,
-        onRun: null,
-        chips: "inert",
-        images: null,
-        onImages: null,
-      });
-    }).pipe(Effect.as(Component.noop));
-  },
+  (node: HTMLDivElement, initial, changes) =>
+    Effect.gen(function* () {
+      const lightbox = yield* ImageLightbox;
+      const runFork = Effect.runForkWith(yield* Effect.context<never>());
+      let generation = 0;
+      if (typeof window !== "undefined" && "addEventListener" in node) {
+        listenForImagePreview(node, (gallery) => runFork(lightbox.show(gallery)));
+        listenForMarkdownCopy(node);
+      }
+      let latest = initial;
+      return yield* Stream.runForEach(withCodeRedraws(node, changes), (next) => {
+        if (typeof window === "undefined" || !("innerHTML" in node)) return Effect.void;
+        const input = next ?? latest;
+        latest = input;
+        const current = ++generation;
+        return renderMarkdown(node, input, () => generation !== current || !node.isConnected, {
+          onTableCopy: null,
+          onRun: null,
+          chips: "inert",
+          images: null,
+          onImages: null,
+        });
+      }).pipe(Effect.as(Component.noop));
+    }),
 );
 
 const ImageRequestSchema = Schema.Struct({ path: Schema.String, hostOnly: Schema.Boolean });
@@ -1273,7 +1267,8 @@ type DrawEvent =
     }
   | { readonly _tag: "run"; readonly command: string }
   | { readonly _tag: "drag"; readonly path: string }
-  | { readonly _tag: "images"; readonly requests: ReadonlyArray<ImageRequest> };
+  | { readonly _tag: "images"; readonly requests: ReadonlyArray<ImageRequest> }
+  | { readonly _tag: "gallery"; readonly gallery: LightboxGallery };
 
 /** `MountWordsMarkdown` that reports presses to `ChatMarkdown`, and shows which table copied. */
 const DrawChatMarkdown = Mount.makeStream(
@@ -1293,7 +1288,6 @@ const DrawChatMarkdown = Mount.makeStream(
       let drawn: MarkdownInput | null = null;
       let drawnActions: boolean | null = null;
       let drawnResolves = false;
-      let locale = initial.locale;
       let actions = initial.actions;
       const requested = new Set<string>();
       const offer = (event: DrawEvent) => Queue.offerUnsafe(queue, event);
@@ -1303,7 +1297,7 @@ const DrawChatMarkdown = Mount.makeStream(
         if (fresh.length > 0) offer({ _tag: "images", requests: fresh });
       };
       if (typeof window !== "undefined" && "addEventListener" in node) {
-        listenForImagePreview(node, () => locale);
+        listenForImagePreview(node, (gallery) => offer({ _tag: "gallery", gallery }));
         listenForMarkdownCopy(node);
         // A keyboard-opened menu has no pointer, so it opens below the chip, as apps/web's.
         const pointOf = (event: MouseEvent) => {
@@ -1359,7 +1353,6 @@ const DrawChatMarkdown = Mount.makeStream(
         const input = next ?? latest;
         latest = input;
         if (next === null) drawn = null;
-        locale = input.locale;
         actions = input.actions;
         const resolve = messagesFor(input.locale);
         const showCopied = Effect.sync(() => {
@@ -1434,6 +1427,7 @@ const ChatMarkdownMessage = UiSchema.TaggedEnum({
   StartedFileChipDrag: { path: Schema.String },
   RequestedImages: { requests: Schema.Array(ImageRequestSchema) },
   ResolvedImages: { images: ImageUrls },
+  PressedImage: { gallery: LightboxGallery },
 });
 
 const CopyTable = Command.make(
@@ -1526,22 +1520,19 @@ class PreviewMedia extends Command.Service<PreviewMedia>()("t3/markdown/PreviewM
     threadId: ThreadId,
     path: Schema.String,
     kind: Schema.Literals(["image", "video"]),
-    locale: Schema.NullOr(Schema.String),
   },
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* ThreadApi.ThreadApi;
-      return ({ threadId, path, kind, locale }) =>
+      const lightbox = yield* ImageLightbox;
+      return ({ threadId, path, kind }) =>
         mediaFileUrl(api, threadId, path, false).pipe(
-          Effect.tap((src) =>
-            Effect.sync(() =>
-              openLightboxItems(
-                [{ src, name: path.split(/[\\/]/).at(-1) ?? path, kind, remote: false }],
-                0,
-                locale ?? undefined,
-              ),
-            ),
+          Effect.flatMap((src) =>
+            lightbox.show({
+              items: [{ src, name: path.split(/[\\/]/).at(-1) ?? path, kind, remote: false }],
+              index: 0,
+            }),
           ),
           Effect.as(Component.noop),
         );
@@ -1673,7 +1664,6 @@ export const ChatMarkdown = Html.component({
                     threadId,
                     path: target.path,
                     kind: target.media,
-                    locale: $.reads.i18n.locale ?? null,
                   }),
                 );
           }
@@ -1699,6 +1689,7 @@ export const ChatMarkdown = Html.component({
           : $.run(ResolveMarkdownImages.make({ threadId, requests }));
       },
       ResolvedImages: ($, { images }) => $.evolve({ images: (prev) => ({ ...prev, ...images }) }),
+      PressedImage: ($, { gallery }) => $.run(ShowLightbox.make(gallery)),
     },
     view: (h, model) => {
       const props = h.props;
@@ -1739,6 +1730,8 @@ export const ChatMarkdown = Html.component({
                   return ChatMarkdownMessage.StartedFileChipDrag({ path: event.path });
                 case "images":
                   return ChatMarkdownMessage.RequestedImages({ requests: event.requests });
+                case "gallery":
+                  return ChatMarkdownMessage.PressedImage({ gallery: event.gallery });
               }
             }),
           ),
@@ -1813,4 +1806,11 @@ export const ChatMarkdown = Html.component({
       );
     },
   })
-  .pipe(Component.provide([ResolveMarkdownImages.layer, PreviewMedia.layer, ShowNativeMenu.layer]));
+  .pipe(
+    Component.provide([
+      ResolveMarkdownImages.layer,
+      PreviewMedia.layer,
+      ShowNativeMenu.layer,
+      ShowLightbox.layer,
+    ]),
+  );

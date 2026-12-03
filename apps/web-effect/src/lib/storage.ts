@@ -162,3 +162,25 @@ function memoryStorage(): Storage {
  */
 export const storedAtom = <S extends Pure>(key: string, schema: S, defaultValue: () => S["Type"]) =>
   Atom.kvs({ runtime: storageRuntime, key, schema, defaultValue }).pipe(Atom.keepAlive);
+
+/**
+ * A synchronous read of what `storedAtom(key, schema, …)` saved, for a listener that runs outside
+ * the component tree and its `reads`. It decodes again only when the stored text changed.
+ */
+export const storedAtomSnapshot = <S extends Pure>(
+  key: string,
+  schema: S,
+  defaultValue: () => S["Type"],
+) => {
+  const decode = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.toCodecJson(schema)));
+  let raw: string | null = null;
+  let value: S["Type"] = defaultValue();
+  return (): S["Type"] => {
+    const next = readRaw(key);
+    if (next !== raw) {
+      raw = next;
+      value = next === null ? defaultValue() : Option.getOrElse(decode(next), defaultValue);
+    }
+    return value;
+  };
+};

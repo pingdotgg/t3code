@@ -17,7 +17,8 @@ import {
   type CoreFormContext,
   type CoreFormH,
 } from "./CoreSettingsForm.ts";
-import { SettingsRow, CoreSelect } from "./CoreSettingsUi.ts";
+import { settingTitle } from "./CoreSettingsSearch.ts";
+import { SettingsSelect } from "./DataSelect.ts";
 import { Settings, Switch } from "../../ui/index.ts";
 
 // Port of ChatSettingsPanel in apps/web/src/components/settings/SettingsPanels.tsx.
@@ -73,18 +74,18 @@ function ChatSettingsView(h: CoreFormH, { m, client, model }: CoreFormContext) {
       id: "composer",
       title: m(msg("Composer")),
       children: [
-        SettingsRow(h, {
-          m,
+        Settings.Row(h, {
           id: "composer-rich-text",
+          title: settingTitle("composer-rich-text", m),
           description: m(msg("Show formatted Markdown as you type.")),
           reset:
             client.composerRichTextEnabled !== DEFAULTS.composerRichTextEnabled
-              ? {
+              ? Settings.ResetButton(h, {
                   label: m(msg("Reset rich text composer to default")),
                   onPress: setClient({
                     composerRichTextEnabled: DEFAULTS.composerRichTextEnabled,
                   }),
-                }
+                })
               : null,
           control: Switch(h, {
             checked: client.composerRichTextEnabled,
@@ -92,18 +93,19 @@ function ChatSettingsView(h: CoreFormH, { m, client, model }: CoreFormContext) {
             onToggle: setClient({ composerRichTextEnabled: !client.composerRichTextEnabled }),
           }),
         }),
-        SettingsRow(h, {
-          m,
+        Settings.Row(h, {
           id: "send-shortcut",
+          title: settingTitle("send-shortcut", m),
           description: m(msg("Choose when Enter sends a prompt or inserts a new line")),
           reset:
             client.sendShortcut !== DEFAULTS.sendShortcut
-              ? {
+              ? Settings.ResetButton(h, {
                   label: m(msg("Reset send shortcut to default")),
                   onPress: setClient({ sendShortcut: DEFAULTS.sendShortcut }),
-                }
+                })
               : null,
-          control: CoreSelect(h, {
+          control: SettingsSelect(h, {
+            key: "send-shortcut",
             value: client.sendShortcut,
             label: m(msg("Send shortcut")),
             options: sendShortcutOptions,
@@ -118,9 +120,9 @@ function ChatSettingsView(h: CoreFormH, { m, client, model }: CoreFormContext) {
           open: model.open["chat-advanced"] === true,
           onToggle: toggleFold("chat-advanced"),
           children: [
-            SettingsRow(h, {
-              m,
+            Settings.Row(h, {
               id: "skills-in-slash-menu",
+              title: settingTitle("skills-in-slash-menu", m),
               description: m(
                 msg(
                   "Also include skills in the / command menu. Skills always appear when you type $.",
@@ -128,12 +130,12 @@ function ChatSettingsView(h: CoreFormH, { m, client, model }: CoreFormContext) {
               ),
               reset:
                 client.showSkillsInSlashMenu !== DEFAULTS.showSkillsInSlashMenu
-                  ? {
+                  ? Settings.ResetButton(h, {
                       label: m(msg("Reset skills in slash menu to default")),
                       onPress: setClient({
                         showSkillsInSlashMenu: DEFAULTS.showSkillsInSlashMenu,
                       }),
-                    }
+                    })
                   : null,
               control: Switch(h, {
                 checked: client.showSkillsInSlashMenu,
@@ -149,18 +151,19 @@ function ChatSettingsView(h: CoreFormH, { m, client, model }: CoreFormContext) {
       id: "follow-ups",
       title: m(msg("Follow-ups")),
       children: [
-        SettingsRow(h, {
-          m,
+        Settings.Row(h, {
           id: "follow-up-behavior",
+          title: settingTitle("follow-up-behavior", m),
           description: followUpDescription(m, client.sendShortcut, modifier),
           reset:
             client.followUpBehavior !== DEFAULTS.followUpBehavior
-              ? {
+              ? Settings.ResetButton(h, {
                   label: m(msg("Reset follow-up behavior to default")),
                   onPress: setClient({ followUpBehavior: DEFAULTS.followUpBehavior }),
-                }
+                })
               : null,
-          control: CoreSelect(h, {
+          control: SettingsSelect(h, {
+            key: "follow-up-behavior",
             value: client.followUpBehavior,
             label: m(msg("Follow-up behavior")),
             options: [
@@ -180,9 +183,9 @@ function ChatSettingsView(h: CoreFormH, { m, client, model }: CoreFormContext) {
       id: "side-threads",
       title: m(msg("Subagents and side chats")),
       children: [
-        SettingsRow(h, {
-          m,
+        Settings.Row(h, {
           id: "side-thread-open-target",
+          title: settingTitle("side-thread-open-target", m),
           description:
             client.sideThreadOpenTarget === "panel"
               ? m(
@@ -193,12 +196,13 @@ function ChatSettingsView(h: CoreFormH, { m, client, model }: CoreFormContext) {
                 ),
           reset:
             client.sideThreadOpenTarget !== DEFAULTS.sideThreadOpenTarget
-              ? {
+              ? Settings.ResetButton(h, {
                   label: m(msg("Reset where subagents and side chats open to default")),
                   onPress: setClient({ sideThreadOpenTarget: DEFAULTS.sideThreadOpenTarget }),
-                }
+                })
               : null,
-          control: CoreSelect(h, {
+          control: SettingsSelect(h, {
+            key: "side-thread-open-target",
             value: client.sideThreadOpenTarget,
             label: m(msg("Open subagents and side chats in")),
             options: [
@@ -218,9 +222,9 @@ function ChatSettingsView(h: CoreFormH, { m, client, model }: CoreFormContext) {
       id: "activity",
       title: m(msg("Activity")),
       children: [
-        SettingsRow(h, {
-          m,
+        Settings.Row(h, {
           id: "tool-call-visibility",
+          title: settingTitle("tool-call-visibility", m),
           description: m(
             msg(
               "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
@@ -228,12 +232,13 @@ function ChatSettingsView(h: CoreFormH, { m, client, model }: CoreFormContext) {
           ),
           reset:
             client.toolCallVisibility !== DEFAULTS.toolCallVisibility
-              ? {
+              ? Settings.ResetButton(h, {
                   label: m(msg("Reset tool calls in chat to default")),
                   onPress: setClient({ toolCallVisibility: DEFAULTS.toolCallVisibility }),
-                }
+                })
               : null,
-          control: CoreSelect(h, {
+          control: SettingsSelect(h, {
+            key: "tool-call-visibility",
             value: client.toolCallVisibility,
             label: m(msg("Tool calls in chat")),
             options: ToolCallVisibility.literals.map((value) => ({
@@ -251,9 +256,9 @@ function ChatSettingsView(h: CoreFormH, { m, client, model }: CoreFormContext) {
       id: "screen-reader",
       title: m(msg("Screen reader")),
       children: [
-        SettingsRow(h, {
-          m,
+        Settings.Row(h, {
           id: "screen-reader-announcements",
+          title: settingTitle("screen-reader-announcements", m),
           description: m(
             msg(
               "What a screen reader hears from the open thread: a turn starting, needing you, and ending. Status and messages adds what the agent writes before its last message. Everything adds each step.",
@@ -261,14 +266,15 @@ function ChatSettingsView(h: CoreFormH, { m, client, model }: CoreFormContext) {
           ),
           reset:
             client.screenReaderAnnouncements !== DEFAULTS.screenReaderAnnouncements
-              ? {
+              ? Settings.ResetButton(h, {
                   label: m(msg("Reset screen reader announcements to default")),
                   onPress: setClient({
                     screenReaderAnnouncements: DEFAULTS.screenReaderAnnouncements,
                   }),
-                }
+                })
               : null,
-          control: CoreSelect(h, {
+          control: SettingsSelect(h, {
+            key: "screen-reader-announcements",
             value: client.screenReaderAnnouncements,
             label: m(msg("Screen reader announcements")),
             options: ScreenReaderAnnouncements.literals.map((value) => ({
@@ -282,9 +288,9 @@ function ChatSettingsView(h: CoreFormH, { m, client, model }: CoreFormContext) {
             width: "w-full sm:w-48",
           }),
         }),
-        SettingsRow(h, {
-          m,
+        Settings.Row(h, {
           id: "screen-reader-window-title",
+          title: settingTitle("screen-reader-window-title", m),
           description: m(
             msg(
               "Start the window title with the thread's status, like Needs approval, and its name, so screen readers read them first when you switch apps. Taskbars, shared screens, and time trackers see it too.",
@@ -292,12 +298,12 @@ function ChatSettingsView(h: CoreFormH, { m, client, model }: CoreFormContext) {
           ),
           reset:
             client.screenReaderWindowTitle !== DEFAULTS.screenReaderWindowTitle
-              ? {
+              ? Settings.ResetButton(h, {
                   label: m(msg("Reset screen reader window title to default")),
                   onPress: setClient({
                     screenReaderWindowTitle: DEFAULTS.screenReaderWindowTitle,
                   }),
-                }
+                })
               : null,
           control: Switch(h, {
             checked: client.screenReaderWindowTitle,

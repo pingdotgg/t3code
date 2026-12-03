@@ -3,6 +3,7 @@ import type {
   PullRequestDetail,
   PullRequestMergeMethod,
   PullRequestStack,
+  ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
 import { Html } from "effect/ui/html";
 import { msg, select, plural, part } from "gt-i18n";
@@ -315,6 +316,7 @@ function headerActions(
   model: DetailState,
   detail: PullRequestDetail,
   m: M,
+  keybindings: ResolvedKeybindingsConfig,
 ): ReadonlyArray<HeaderAction> {
   const actions = allowedActions(detail);
   const isOpen = detail.state === "open";
@@ -408,7 +410,7 @@ function headerActions(
       value: "copy-link",
       label: m(msg("Copy link")),
       icon: Link,
-      shortcut: shortcutLabelForCommand("thread.copyReference"),
+      shortcut: shortcutLabelForCommand("thread.copyReference", { keybindings }),
     },
     {
       value: "copy-number",
@@ -416,7 +418,7 @@ function headerActions(
         msg`Copy ${select({ term: "pr" }, { mr: "MR", cr: "change request", other: "PR" })} number`,
       ),
       icon: Hash,
-      shortcut: shortcutLabelForCommand("pullRequest.copyNumber"),
+      shortcut: shortcutLabelForCommand("pullRequest.copyNumber", { keybindings }),
     },
     pullRequestCheckoutCommand(detail) === null
       ? null
@@ -689,7 +691,12 @@ export function CheckoutMenu(h: DetailH, model: Pick<DetailState, "headerMenu" |
   });
 }
 
-export function PullRequestDetailHeader(h: DetailH, model: DetailState, m: M) {
+export function PullRequestDetailHeader(
+  h: DetailH,
+  model: DetailState,
+  m: M,
+  keybindings: ResolvedKeybindingsConfig,
+) {
   const loaded = model.loaded;
   if (loaded === null) return null;
   const { detail, stack } = loaded;
@@ -703,7 +710,7 @@ export function PullRequestDetailHeader(h: DetailH, model: DetailState, m: M) {
     detail.viewerPermissions.editChangeRequest !== false;
   const stateKey = pullRequestStateKey(detail.state, detail.isDraft);
   const checkoutCommand = pullRequestCheckoutCommand(detail);
-  const menuActions = headerActions(model, detail, m);
+  const menuActions = headerActions(model, detail, m, keybindings);
   const nowMs = Date.now();
 
   const primaryKind = resolvePrimaryControl(detail, actions, methods.length > 0);

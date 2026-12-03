@@ -19,11 +19,13 @@ import { I18n } from "./i18n/I18n.ts";
 import { AppRoute } from "./routes.ts";
 import { Toast } from "./ui/index.ts";
 import { Confirmations } from "./ui/Confirmations.ts";
+import { ImageLightbox } from "./ui/ImageLightbox.ts";
 import * as FilesApi from "./services/FilesApi.ts";
 import { PanelAsk } from "./components/panel/panelRequest.ts";
 import * as ServerConfigFixtures from "./services/ServerConfig.test-fixtures.ts";
 import * as FilesApiFixtures from "./services/FilesApi.test-fixtures.ts";
 import * as T3ServerFixtures from "./services/T3Server.test-fixtures.ts";
+import { DEFAULT_RESOLVED_KEYBINDINGS } from "./lib/keybindings.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 
 const rect = { x: 0, y: 0, width: 0, height: 0, top: 0, right: 0, bottom: 0, left: 0 };
@@ -64,7 +66,7 @@ const HostedDiffView = Html.component({
         view: () => Toast.Provider(h, { children: [DiffView(h, { props: h.props })] }),
       }),
   })
-  .pipe(Component.provide(Confirmations.layer));
+  .pipe(Component.provide([Confirmations.layer, ImageLightbox.layer]));
 
 const HostedTerminalDrawer = Html.component({
   name: "HostedTerminalDrawer",
@@ -235,6 +237,70 @@ it.effect("loads a deferred branch file's patch when it is expanded", () =>
   }).pipe(Effect.provide(DeferredDiffFiles.pipe(Layer.provideMerge(testLayer)))),
 );
 
+const untrackedFile = (path: string) => ({
+  path,
+  previousPath: null,
+  changeType: "added",
+  additions: 1,
+  deletions: 0,
+  diffStr: `diff --git a/${path} b/${path}\n--- /dev/null\n+++ b/${path}\n@@ -0,0 +1 @@\n+new\n`,
+});
+// Tracked changes answer first; the untracked files' read fails once, then answers.
+const TrackedFirstDiffFiles = Layer.effect(
+  FilesApi.FilesApi,
+  Effect.gen(function* () {
+    const api = yield* FilesApi.FilesApi;
+    let completions = 0;
+    return {
+      ...api,
+      getGitDiff: (input: Parameters<typeof api.getGitDiff>[0]) => {
+        const read = {
+          truncated: false,
+          patchesDeferred: false,
+          fileStats: true,
+          baseRef: "main",
+          headRef: "feat/effect-ui",
+          mergeBase: null,
+        };
+        if (input.completionToken !== undefined) {
+          completions += 1;
+          return completions === 1
+            ? Effect.fail(
+                new FilesApi.FilesRequestError({
+                  operation: "getGitDiff",
+                  target: input.cwd,
+                  cause: new Error("untracked scan failed"),
+                }),
+              )
+            : Effect.succeed({
+                ...read,
+                files: [untrackedFile("src/tracked.ts"), untrackedFile("src/untracked.ts")],
+                completionToken: null,
+              });
+        }
+        return Effect.succeed({
+          ...read,
+          files: [untrackedFile("src/tracked.ts")],
+          completionToken: input.trackedOnly === true ? "token" : null,
+        });
+      },
+    };
+  }),
+);
+
+it.effect("keeps tracked changes when untracked files fail, and a refresh reads them again", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedDiffView, panelProps);
+
+    yield* play.click(HtmlLocator.role("button", { name: /^Diff/ }));
+    yield* play.expect(HtmlLocator.role("region", { name: "src/tracked.ts" })).toExist();
+    yield* play.expect(Locator.text("Untracked changes could not be loaded")).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Refresh diff" }));
+    yield* play.expect(HtmlLocator.role("region", { name: "src/untracked.ts" })).toExist();
+    yield* play.expect(Locator.text("Showing tracked changes")).toBeAbsent();
+  }).pipe(Effect.provide(TrackedFirstDiffFiles.pipe(Layer.provideMerge(testLayer)))),
+);
+
 it.effect("shows the thread's tool-call edits as one patch per workspace file", () =>
   Effect.gen(function* () {
     // Thread snapshots carry tool-call edits without their patches, as two Replay turns do.
@@ -271,6 +337,7 @@ it.effect("opens, switches and closes terminal tabs", () =>
     const play = yield* HtmlPlay.make(HostedTerminalDrawer, {
       threadId: ThreadId.make("thread-term"),
       cwd: "/repo",
+      keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
     });
 
     yield* play.expect(HtmlLocator.role("group", { name: "Terminal 1 output" })).toExist();
@@ -314,6 +381,7 @@ it.effect("splits the terminal into two panes and closes one", () =>
     const play = yield* HtmlPlay.make(HostedTerminalDrawer, {
       threadId: ThreadId.make("thread-split"),
       cwd: "/repo",
+      keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
     });
 
     yield* play.click(
@@ -418,9 +486,10 @@ it.effect("starts a side chat after the first message and closes it", () =>
     Effect.provide(
       Layer.merge(
         testLayer,
-        // FileBrowser reads `availableEditors`, which every server config carries.
+        // FileBrowser reads `availableEditors` and the panel its keymap, which every config carries.
         ServerConfigFixtures.makeMemory({
           availableEditors: [],
+          keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
           environment: { capabilities: { sideChats: true } },
         } as unknown as ServerConfigValue),
       ),

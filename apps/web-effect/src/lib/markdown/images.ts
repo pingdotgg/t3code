@@ -4,7 +4,7 @@ import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { createElement, TriangleAlert } from "lucide";
 
-import type { LightboxItem } from "./lightbox.ts";
+import type { LightboxItem } from "../../ui/ImageLightbox.ts";
 
 // apps/web ChatMarkdownMedia: web images load as written; a host path loads only through an asset
 // URL the environment mints, never from the app's own origin.

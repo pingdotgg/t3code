@@ -46,7 +46,7 @@ import {
   type CoreSpeechModel,
 } from "../../domain/settings/CoreSettingsDomain.ts";
 import { DataModelPicker, DataModelOptionValue } from "./DataModelPicker.ts";
-import { DataSelectComponent } from "./DataSelect.ts";
+import { DataSelectComponent, SettingsSelect } from "./DataSelect.ts";
 import { InheritanceBadge } from "./DataSettingInheritance.ts";
 import { scopeProjectLabel } from "./CoreScopeSentence.ts";
 import { projectScopeMembers } from "./DataProjectScope.ts";
@@ -60,7 +60,7 @@ import {
   type CoreFormContext,
   type CoreFormH,
 } from "./CoreSettingsForm.ts";
-import { SettingsRow, CoreSelect } from "./CoreSettingsUi.ts";
+import { settingTitle } from "./CoreSettingsSearch.ts";
 import {
   Alert,
   Badge,
@@ -74,7 +74,6 @@ import {
   Skeleton,
   Switch,
   Textarea,
-  inputClass,
   Tooltip,
 } from "../../ui/index.ts";
 import { MicrophoneTest } from "./CoreMicrophoneTest.ts";
@@ -992,8 +991,7 @@ function ProjectDictionaryRow(h: CoreFormH, context: CoreFormContext, server: Co
           },
   });
   const projectScoped = members.length > 0;
-  return SettingsRow(h, {
-    m,
+  return Settings.Row(h, {
     id: "speech-project-dictionary",
     title: projectScoped ? m(msg("Project dictionary")) : m(msg("Shared dictionary")),
     badge: InheritanceBadge(h, m, props, server.settings, "speechProjectCustomWords"),
@@ -1126,17 +1124,18 @@ function DictionaryEditor(
                     ? h.span.class("text-muted-foreground").children(`← ${aliases.join(", ")}`)
                     : null,
                   aliasTerm === term
-                    ? h.input
+                    ? Input(h, {
+                        value: aliasValue,
+                        onUpdate: (value) =>
+                          CoreFormMessage.UpdatedDraft({ id: aliasValueId, value }),
+                        width: "w-32",
+                      })
                         .attr("type", "text")
                         .attr("autofocus", "")
                         .attr("maxlength", "50")
                         .attr("aria-label", m(msg`Alias for ${{ term }}`))
                         .attr("placeholder", m(msg("Misspelling")))
-                        .class(inputClass(), "ms-auto w-32")
-                        .value(aliasValue)
-                        .on("input", ({ value }) =>
-                          CoreFormMessage.UpdatedDraft({ id: aliasValueId, value }),
-                        )
+                        .class("ms-auto")
                         .on("blur", () => closeAlias)
                         .on(
                           "keydown",
@@ -1321,12 +1320,12 @@ function LanguageRow(
   const languageValue = preference;
   return languageOptions.length === 0
     ? null
-    : SettingsRow(h, {
-        m,
+    : Settings.Row(h, {
         id: "speech-language",
         title: m(msg("Language")),
         description: options.description,
-        control: CoreSelect(h, {
+        control: SettingsSelect(h, {
+          key: "speech-language",
           label: m(msg("Transcription language")),
           value: languageValue,
           options: languageOptions,
@@ -1342,9 +1341,9 @@ function SpeechRows(h: CoreFormH, context: CoreFormContext, catalog: CoreSpeechC
   const status = catalog.status;
   if (!status.supported) {
     return [
-      SettingsRow(h, {
-        m,
+      Settings.Row(h, {
         id: "speech-models",
+        title: settingTitle("speech-models", m),
         description: m(msg`This environment can’t transcribe audio: ${{ reason: status.reason }}.`),
       }),
     ];
@@ -1363,8 +1362,7 @@ function SpeechRows(h: CoreFormH, context: CoreFormContext, catalog: CoreSpeechC
         : m(msg`${{ model: status.model }} uses one fixed language.`),
     }),
     status.supportsTranslation
-      ? SettingsRow(h, {
-          m,
+      ? Settings.Row(h, {
           title: m(msg("Translate to English")),
           description: m(msg("Speak any language and get English text.")),
           control: Switch(h, {
@@ -1374,9 +1372,9 @@ function SpeechRows(h: CoreFormH, context: CoreFormContext, catalog: CoreSpeechC
           }),
         })
       : null,
-    SettingsRow(h, {
-      m,
+    Settings.Row(h, {
       id: "speech-models",
+      title: settingTitle("speech-models", m),
       description: m(msg("Models run on this environment. Download one, then choose it.")),
       control: Tooltip.Trigger(h, {
         key: "refresh-speech",
@@ -1404,9 +1402,9 @@ function SpeechRows(h: CoreFormH, context: CoreFormContext, catalog: CoreSpeechC
       onToggle: toggleFold("speech-advanced"),
       children: [
         status.supportsStreaming
-          ? SettingsRow(h, {
-              m,
+          ? Settings.Row(h, {
               id: "speech-streaming",
+              title: settingTitle("speech-streaming", m),
               description: m(
                 msg(
                   "Transcribe while recording. Turn off to transcribe after stopping, which may help when live transcription falls behind.",
@@ -1419,12 +1417,12 @@ function SpeechRows(h: CoreFormH, context: CoreFormContext, catalog: CoreSpeechC
               }),
             })
           : null,
-        SettingsRow(h, {
-          m,
+        Settings.Row(h, {
           id: "speech-hardware",
           title: m(msg("Hardware")),
           description: m(msg("Auto uses the environment’s GPU when it has one.")),
-          control: CoreSelect(h, {
+          control: SettingsSelect(h, {
+            key: "speech-hardware",
             label: m(msg("Transcription hardware")),
             value: accelerationOptions.some((option) => option.value === status.acceleration)
               ? status.acceleration
@@ -1438,11 +1436,11 @@ function SpeechRows(h: CoreFormH, context: CoreFormContext, catalog: CoreSpeechC
             width: "w-full sm:w-36",
           }),
         }),
-        SettingsRow(h, {
-          m,
+        Settings.Row(h, {
           title: m(msg("Unload model")),
           description: m(msg("Release the model’s memory on the environment after it sits idle.")),
-          control: CoreSelect(h, {
+          control: SettingsSelect(h, {
+            key: "unload-model",
             label: m(msg("Unload model")),
             value: status.modelUnloadTimeout,
             options: SpeechModelUnloadTimeout.literals.map((timeout) => ({
@@ -1533,8 +1531,7 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
       id: "voice-input",
       title: m(msg("Input")),
       children: [
-        SettingsRow(h, {
-          m,
+        Settings.Row(h, {
           id: "voice-microphone",
           title: m(msg("Microphone")),
           description: m(msg("Voice input uses the first connected microphone in this list.")),
@@ -1565,12 +1562,12 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
             onEmit: { GrantedMicrophone: () => CoreFormMessage.PressedRefreshMicrophones() },
           });
         })(),
-        SettingsRow(h, {
-          m,
+        Settings.Row(h, {
           id: "dictation-shortcut-mode",
           title: m(msg("Dictation shortcut")),
           description: `${m(SHORTCUT_MODES[client.voiceShortcutMode].hint)}.`,
-          control: CoreSelect(h, {
+          control: SettingsSelect(h, {
+            key: "dictation-shortcut-mode",
             value: client.voiceShortcutMode,
             label: m(msg("Dictation shortcut mode")),
             options: VoiceShortcutMode.literals.map((mode) => ({
@@ -1588,8 +1585,7 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
       id: "voice-transcription",
       title: m(msg("Transcription")),
       children: [
-        SettingsRow(h, {
-          m,
+        Settings.Row(h, {
           id: "voice-transcription-destination",
           title: m(msg("Transcribe with")),
           description: unsupported
@@ -1678,8 +1674,7 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
               description: m(msg("The provider detects your language automatically.")),
             })
           : null,
-        SettingsRow(h, {
-          m,
+        Settings.Row(h, {
           id: "speech-silence-filtering",
           title: m(msg("Silence filtering")),
           description:
@@ -1695,8 +1690,7 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
             onToggle: setClient({ speechSilenceFiltering: !client.speechSilenceFiltering }),
           }),
         }),
-        SettingsRow(h, {
-          m,
+        Settings.Row(h, {
           id: "remove-filler-words",
           title: m(msg("Remove filler words")),
           description:
@@ -1715,9 +1709,9 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
             ? SpeechRows(h, context, context.speech)
             : context.speechError
               ? [
-                  SettingsRow(h, {
-                    m,
+                  Settings.Row(h, {
                     id: "speech-models",
+                    title: settingTitle("speech-models", m),
                     description: Alert(h, { variant: "error", size: "sm" }).children(
                       context.speechError,
                     ),
@@ -1729,15 +1723,14 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
                   }),
                 ]
               : [
-                  SettingsRow(h, {
-                    m,
+                  Settings.Row(h, {
                     title: m(msg("Language")),
                     description: m(msg("Checking which languages the model supports…")),
                     control: Skeleton(h, { shape: "card" }).class("h-8 w-40 sm:h-7"),
                   }),
-                  SettingsRow(h, {
-                    m,
+                  Settings.Row(h, {
                     id: "speech-models",
+                    title: settingTitle("speech-models", m),
                     description: m(msg("Checking which models this environment has…")),
                   }),
                 ]
@@ -1753,8 +1746,7 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
       id: "voice-dictionary",
       title: m(msg("Dictionary")),
       children: [
-        SettingsRow(h, {
-          m,
+        Settings.Row(h, {
           id: "speech-dictionary",
           title: m(msg("Your dictionary")),
           description: m(msg("Names and terms to spell your way, saved on this device.")),
@@ -1776,8 +1768,7 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
       id: "speech-post-processing",
       title: m(msg("Cleanup")),
       children: [
-        SettingsRow(h, {
-          m,
+        Settings.Row(h, {
           title: m(msg("Clean up transcripts")),
           description: m(
             msg(
@@ -1791,14 +1782,14 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
           }),
         }),
         cleanup
-          ? SettingsRow(h, {
-              m,
+          ? Settings.Row(h, {
               title: m(msg("Instructions")),
               description:
                 prompt.mode === "custom"
                   ? m(msg("Your own instructions for cleanup."))
                   : m(msg("Fix punctuation, numbers, lists, and spoken corrections.")),
-              control: CoreSelect(h, {
+              control: SettingsSelect(h, {
+                key: "cleanup-instructions",
                 value: prompt.mode,
                 label: m(msg("Cleanup instructions")),
                 options: [
@@ -1842,8 +1833,7 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
             })
           : null,
         cleanup
-          ? SettingsRow(h, {
-              m,
+          ? Settings.Row(h, {
               id: "speech-post-processing-model",
               title: m(msg("Cleanup model")),
               badge:
@@ -1880,21 +1870,21 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
             })
           : null,
         cleanup
-          ? SettingsRow(h, {
-              m,
+          ? Settings.Row(h, {
               id: "speech-correction-word",
               title: m(msg("Correction cue")),
               description: m(msg("The phrase you say to fix a mistake, like “scratch that”.")),
-              control: h.input
+              control: Input(h, {
+                value: model.drafts["speech-correction-word"] ?? client.speechCorrectionWord,
+                onUpdate: (value) =>
+                  CoreFormMessage.UpdatedDraft({ id: "speech-correction-word", value }),
+                size: "sm",
+                width: "w-full sm:w-40",
+              })
                 .attr("type", "text")
                 .attr("maxlength", "50")
                 .attr("placeholder", "sorry")
                 .attr("aria-label", m(msg("Correction cue")))
-                .class(inputClass({ size: "sm" }), "w-full sm:w-40")
-                .value(model.drafts["speech-correction-word"] ?? client.speechCorrectionWord)
-                .on("input", ({ value }) =>
-                  CoreFormMessage.UpdatedDraft({ id: "speech-correction-word", value }),
-                )
                 .on("change", ({ value }) =>
                   value.trim() !== client.speechCorrectionWord
                     ? setClient({ speechCorrectionWord: value.trim() })

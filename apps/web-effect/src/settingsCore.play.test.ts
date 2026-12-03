@@ -132,6 +132,35 @@ it.effect("labs writes server settings; the rail and search follow server capabi
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect("labs' skipped-runs field saves the count once the edit is committed", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(SettingsHarness, props("beta"));
+    yield* play.click(HtmlLocator.label("Workflows"));
+    const kept = HtmlLocator.label("Skipped runs kept");
+    yield* play.type(kept, "7");
+    const saved = () =>
+      Effect.flatMap(SettingsCoreApi.SettingsCoreApi, (api) =>
+        Stream.runHead(api.serverState),
+      ).pipe(Effect.map((state) => Option.getOrThrow(state).settings.workflowSkippedRunsKept));
+    assert.notStrictEqual(yield* saved(), 7);
+    yield* play.change(kept, "7");
+    assert.strictEqual(yield* saved(), 7);
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("appearance's thread details button opens and closes its item list", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(SettingsHarness, props("appearance"));
+    const button = HtmlLocator.label("Thread details:", { exact: false });
+    const items = HtmlLocator.label("Thread details items");
+    yield* play.expect(items).toBeAbsent();
+    yield* play.click(button);
+    yield* play.expect(items).toExist();
+    yield* play.click(button);
+    yield* play.expect(items).toBeAbsent();
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("appearance follows the system, imports a theme file and uses it for one mode", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(SettingsHarness, props("appearance"));

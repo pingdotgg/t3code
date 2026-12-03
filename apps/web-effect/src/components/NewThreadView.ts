@@ -16,7 +16,6 @@ import {
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
-import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -32,11 +31,13 @@ import {
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
 
 import { I18n } from "../i18n/I18n.ts";
 import { messagesFor } from "../i18n/messages.ts";
 import {
   DEV_REPLAY_PROVIDER,
+  extractModelOptions,
   ProjectItem,
   projectRefOf,
   ProviderModelOption,
@@ -50,11 +51,13 @@ import * as Environments from "../services/Environments.ts";
 import { ThreadDetailsCard } from "./thread/ThreadDetailsCard.ts";
 import * as EnvironmentServices from "../services/EnvironmentServices.ts";
 import * as ProjectFavicons from "../services/ProjectFavicons.ts";
-import * as ServerConfig from "../services/ServerConfig.ts";
 import * as T3Server from "../services/T3Server.ts";
+import { LiveComposerCatalog } from "../queries/LiveComposerCatalog.ts";
+import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
 import { Alert, Button, InlineButton, Input, LucideIcon, Menu, Popover } from "../ui/index.ts";
 import { Composer } from "./Composer.ts";
 import { ProjectAvatar } from "./sidebar/sidebarVisuals.ts";
+import { SidebarClock } from "./sidebar/sidebarClock.ts";
 import {
   compatibleRuntimeModes,
   isRuntimeModeValue,
@@ -67,6 +70,7 @@ import {
   RuntimeModeIcon,
 } from "./composer/ComposerControls.ts";
 import {
+  type ComposerCatalog,
   LaunchThreadInput,
   ModelChoice,
   ModelOptionSelection,
@@ -153,13 +157,9 @@ const Picker = Schema.Literals([
 export const NewThreadModel = Schema.Struct({
   /** The environment the thread starts in. */
   selectedEnvironmentId: EnvironmentId,
-  /** The selected environment's models, once its config arrives. */
-  environmentModelOptions: Schema.NullOr(Schema.Array(ProviderModelOption)),
   selectedProjectId: Schema.NullOr(ProjectId),
   /** The model the user picked, or null to follow the project's default. */
   pickedModel: Schema.NullOr(ModelChoice),
-  /** apps/web's default for a new thread in the selected project, from the server's settings. */
-  serverDefault: Schema.NullOr(Schema.Struct({ projectId: ProjectId, model: ModelChoice })),
   /** More models to start the same prompt on, each in its own worktree. */
   extraModels: Schema.Array(ModelChoice),
   interactionMode: InteractionMode,
@@ -171,8 +171,6 @@ export const NewThreadModel = Schema.Struct({
   draftId: Schema.NullOr(DraftId),
   /** Waiting for the scratch project ("start without a project"). */
   scratch: Schema.Boolean,
-  /** The environment's scratch folder, from its server config; null when it offers none. */
-  scratchRoot: Schema.NullOr(Schema.String),
   previousWorktree: Schema.NullOr(ComposerApi.PreviousWorktree),
   projectQuery: Schema.String,
   favicons: Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
@@ -180,15 +178,11 @@ export const NewThreadModel = Schema.Struct({
   branchQuery: Schema.String,
   picker: Picker,
   error: Schema.NullOr(Schema.String),
-  multipleModelsSupported: Schema.Boolean,
 });
 export type NewThreadModel = typeof NewThreadModel.Type;
 
 export const NewThreadMessage = UiSchema.TaggedEnum({
   SelectedEnvironment: { environmentId: EnvironmentId },
-  ReceivedEnvironmentModels: { models: Schema.Array(ProviderModelOption) },
-  ReceivedMultipleModelsSupport: { supported: Schema.Boolean },
-  ReceivedServerDefaultModel: { projectId: ProjectId, model: Schema.NullOr(ModelChoice) },
   SelectedProject: { projectId: ProjectId },
   SelectedComposerModel: ModelChoice.fields,
   SelectedComposerInteractionMode: { interactionMode: InteractionMode },
@@ -210,7 +204,6 @@ export const NewThreadMessage = UiSchema.TaggedEnum({
   SucceededLaunchThread: { threadId: ThreadId, background: Schema.Boolean },
   FailedLaunchThread: { message: Schema.String },
   MintedDraft: { draftId: DraftId },
-  ReceivedScratchRoot: { root: Schema.NullOr(Schema.String) },
   PressedStartWithoutProject: {},
   SucceededEnsureScratch: { projectId: ProjectId },
   ReceivedPreviousWorktree: {
@@ -232,7 +225,7 @@ export const NewThreadEvents = UiSchema.TaggedEnum({
 export type NewThreadEvents = typeof NewThreadEvents.Type;
 
 /** Starts one thread per model; the first one opens unless started in the background. */
-class LaunchThreads extends Command.Service<LaunchThreads>()("t3/NewThreadLaunch", {
+export class LaunchThreads extends Command.Service<LaunchThreads>()("t3/NewThreadLaunch", {
   args: { inputs: Schema.Array(LaunchThreadInput), background: Schema.Boolean },
   success: NewThreadMessage,
 }) {
@@ -296,13 +289,43 @@ class EnsureScratch extends Command.Service<EnsureScratch>()("t3/NewThreadEnsure
 const projectsIn = (props: NewThreadProps, environmentId: EnvironmentId) =>
   props.projects.filter((p) => p.environmentId === environmentId);
 
-const projectOf = (model: NewThreadModel, props: NewThreadProps) => {
+interface EnvironmentResults {
+  readonly config: AsyncResult.AsyncResult<ServerConfigValue, unknown>;
+  readonly catalog: AsyncResult.AsyncResult<ComposerCatalog, unknown>;
+}
+
+/** What the draft reads from the selected environment's config and catalog. */
+interface EnvironmentFacts {
+  /** null until the config arrives. */
+  readonly config: ServerConfigValue | null;
+  /** The environment's scratch folder; null when it offers none or its config hasn't arrived. */
+  readonly scratchRoot: string | null;
+  readonly multipleModelsSupported: boolean;
+}
+
+const environmentFactsOf = (queries: EnvironmentResults): EnvironmentFacts => {
+  const config = Option.getOrNull(AsyncResult.value(queries.config));
+  return {
+    config,
+    scratchRoot: config?.scratchWorkspaceRoot ?? null,
+    multipleModelsSupported: Option.match(AsyncResult.value(queries.catalog), {
+      onNone: () => false,
+      onSome: (catalog) => catalog.multipleModelsSupported,
+    }),
+  };
+};
+
+const projectOf = (model: NewThreadModel, props: NewThreadProps, facts: EnvironmentFacts) => {
   const projects = projectsIn(props, model.selectedEnvironmentId);
   const picked = projects.find((p) => p.id === model.selectedProjectId);
   // Waiting for the scratch project: no other project stands in for it.
   if (model.scratch && picked === undefined) return undefined;
-  return picked ?? pickableProjects(projects, model.scratchRoot)[0]?.project;
+  return picked ?? pickableProjects(projects, facts.scratchRoot)[0]?.project;
 };
+
+/** Extra models apply only where the environment can start several in worktrees. */
+const extraModelsOf = (model: NewThreadModel, facts: EnvironmentFacts) =>
+  facts.multipleModelsSupported ? model.extraModels : [];
 
 const isScratch = (project: ProjectItem, scratchRoot: string | null) =>
   isScratchProject(project, scratchRoot);
@@ -365,7 +388,6 @@ const environmentSwitch = (
   environmentId: EnvironmentId,
 ) => ({
   selectedEnvironmentId: environmentId,
-  environmentModelOptions: null,
   selectedProjectId:
     pickableProjects(projectsIn(props, environmentId), null)[0]?.project.id ?? null,
   pickedModel: null,
@@ -376,7 +398,6 @@ const environmentSwitch = (
   picker: "none" as const,
   error: null,
   scratch: false,
-  scratchRoot: null,
   previousWorktree: null,
   envMode: model.envMode === "previous" ? ("local" as const) : model.envMode,
 });
@@ -393,10 +414,12 @@ const sessionOf = (model: NewThreadModel): DraftSession => ({
   selectedBranch: model.selectedBranch,
 });
 
-const modelOptionsOf = (model: NewThreadModel, props: NewThreadProps) =>
+const modelOptionsOf = (model: NewThreadModel, props: NewThreadProps, facts: EnvironmentFacts) =>
   model.selectedEnvironmentId === props.primaryEnvironmentId
     ? props.modelOptions
-    : (model.environmentModelOptions ?? []);
+    : facts.config === null
+      ? []
+      : extractModelOptions(facts.config);
 
 /**
  * apps/web's resolveProjectDefaultProviderModelSelection (providerInstances.ts, not shared): the
@@ -478,15 +501,21 @@ const serverDefaultModel = (
 
 const choiceKey = (choice: ModelChoice) => modelKey(choice.provider, choice.model);
 
-function resolveModel(model: NewThreadModel, props: NewThreadProps): ModelChoice | null {
-  const project = projectOf(model, props);
-  const options = modelOptionsOf(model, props);
+/** The model a send starts on; `now` is the shared clock's ISO time, for usage-limit fallbacks. */
+function resolveModel(
+  model: NewThreadModel,
+  props: NewThreadProps,
+  facts: EnvironmentFacts,
+  now: string,
+): ModelChoice | null {
+  const project = projectOf(model, props, facts);
+  const options = modelOptionsOf(model, props, facts);
   const keys = new Set(options.map(choiceKey));
   const offered = (choice: ModelChoice | null) =>
     choice !== null && keys.has(choiceKey(choice)) ? choice : null;
   const serverChoice =
-    model.serverDefault !== null && model.serverDefault.projectId === project?.id
-      ? model.serverDefault.model
+    facts.config !== null && project !== undefined
+      ? serverDefaultModel(facts.config, project, Date.parse(now))
       : null;
   const projectChoice =
     project?.defaultProvider && project.defaultModel
@@ -521,7 +550,22 @@ export const NewThreadViewNoDeps = Html.component({
   model: NewThreadModel,
   message: NewThreadMessage,
   events: NewThreadEvents,
-  reads: { i18n: I18n },
+  reads: { i18n: I18n, now: SidebarClock },
+  // The selected environment's; another environment's values never stand in while it loads.
+  queries: {
+    config: {
+      query: LiveServerConfig,
+      args: ({ model }) => ({ environmentId: model.selectedEnvironmentId }),
+      restore: false,
+      dropPrevious: true,
+    },
+    catalog: {
+      query: LiveComposerCatalog,
+      args: ({ model }) => ({ environmentId: model.selectedEnvironmentId }),
+      restore: false,
+      dropPrevious: true,
+    },
+  },
 }).make({
   init: ($) => {
     const draftId = $.props.draftId ?? null;
@@ -547,10 +591,8 @@ export const NewThreadViewNoDeps = Html.component({
     }));
     const step = $.set({
       selectedEnvironmentId: session.environmentId,
-      environmentModelOptions: null,
       selectedProjectId: session.projectId,
       pickedModel: session.pickedModel,
-      serverDefault: null,
       extraModels: session.extraModels,
       interactionMode: session.interactionMode,
       runtimeMode: session.runtimeMode,
@@ -561,10 +603,8 @@ export const NewThreadViewNoDeps = Html.component({
       branchQuery: "",
       picker: "none",
       error: null,
-      multipleModelsSupported: false,
       draftId,
       scratch: session.scratch,
-      scratchRoot: null,
       previousWorktree: null,
       projectQuery: "",
       favicons: {},
@@ -579,19 +619,6 @@ export const NewThreadViewNoDeps = Html.component({
       if (environmentId === $.model.selectedEnvironmentId) return $.evolve({ picker: "none" });
       return $.evolve(environmentSwitch($.props, $.model, environmentId));
     },
-    ReceivedEnvironmentModels: ($, { models }) =>
-      $.model.selectedEnvironmentId === $.props.primaryEnvironmentId
-        ? $.model
-        : $.evolve({ environmentModelOptions: models }),
-    ReceivedServerDefaultModel: ($, { projectId, model }) =>
-      $.evolve({ serverDefault: model === null ? null : { projectId, model } }),
-    ReceivedMultipleModelsSupport: ($, { supported }) =>
-      supported === $.model.multipleModelsSupported
-        ? $.model
-        : $.evolve({
-            multipleModelsSupported: supported,
-            extraModels: (extras) => (supported ? extras : []),
-          }),
     SelectedProject: ($, { projectId }) => {
       return $.evolve({
         selectedProjectId: projectId,
@@ -614,8 +641,9 @@ export const NewThreadViewNoDeps = Html.component({
     // apps/web's ComposerModelPicker toggleModel: the first remaining model stays the primary.
     ToggledComposerModel: ($, { provider, model }) => {
       const key = modelKey(provider, model);
-      const primary = resolveModel($.model, $.props);
-      const choices = [...(primary ? [primary] : []), ...$.model.extraModels];
+      const facts = environmentFactsOf($.queries);
+      const primary = resolveModel($.model, $.props, facts, $.reads.now);
+      const choices = [...(primary ? [primary] : []), ...extraModelsOf($.model, facts)];
       const next = choices.some((choice) => choiceKey(choice) === key)
         ? choices.filter((choice) => choiceKey(choice) !== key)
         : [...choices, { provider, model }];
@@ -628,19 +656,20 @@ export const NewThreadViewNoDeps = Html.component({
     PickedBranch: ($, { branch }) =>
       $.evolve({ selectedBranch: branch, picker: "none", branchQuery: "" }),
     LoadedRefs: ($, { cwd, refs }) =>
-      cwd === projectOf($.model, $.props)?.workspaceRoot
+      cwd === projectOf($.model, $.props, environmentFactsOf($.queries))?.workspaceRoot
         ? $.evolve({ refs, refsCwd: cwd })
         : $.model,
     SubmittedComposerPrompt: (
       $,
       { text, attachments, modelOptions, threadMentions, background },
     ) => {
-      const project = projectOf($.model, $.props);
+      const facts = environmentFactsOf($.queries);
+      const project = projectOf($.model, $.props, facts);
       if (!project) return $.evolve({ error: msg("Choose a project above to start a thread") });
-      const primary = resolveModel($.model, $.props);
+      const primary = resolveModel($.model, $.props, facts, $.reads.now);
       if (!primary) return $.evolve({ error: msg("No model to start.") });
       const branch = $.model.selectedBranch ?? currentRef($.model);
-      const extras = $.model.extraModels;
+      const extras = extraModelsOf($.model, facts);
       const previous = $.model.previousWorktree;
       // Several models each need their own checkout of the same base.
       const worktree = ($.model.envMode === "worktree" || extras.length > 0) && branch !== null;
@@ -693,8 +722,6 @@ export const NewThreadViewNoDeps = Html.component({
     FailedLaunchThread: ($, { message }) => $.evolve({ error: message }),
     MintedDraft: ($, { draftId }) =>
       $.run(Router.replace(AppRoute, AppRoute.Draft({ params: { draftId } })).pipe(Command.asNoop)),
-    ReceivedScratchRoot: ($, { root }) =>
-      root === $.model.scratchRoot ? $.model : $.evolve({ scratchRoot: root }),
     PressedStartWithoutProject: ($) =>
       $.evolve({
         scratch: true,
@@ -710,7 +737,7 @@ export const NewThreadViewNoDeps = Html.component({
     SucceededEnsureScratch: ($, { projectId }) =>
       $.model.scratch ? $.evolve({ selectedProjectId: projectId }) : $.model,
     ReceivedPreviousWorktree: ($, { projectId, seed }) =>
-      projectId !== projectOf($.model, $.props)?.id
+      projectId !== projectOf($.model, $.props, environmentFactsOf($.queries))?.id
         ? $.model
         : $.evolve({
             previousWorktree: seed,
@@ -725,11 +752,13 @@ export const NewThreadViewNoDeps = Html.component({
       const environments = $.props.environments ?? [];
       switch (command) {
         case "composer.workspace":
-          return $.model.refs.length > 0 && projectOf($.model, $.props) !== undefined
+          return $.model.refs.length > 0 &&
+            projectOf($.model, $.props, environmentFactsOf($.queries)) !== undefined
             ? $.evolve({ picker: "workspace" })
             : $.model;
         case "composer.branch":
-          return $.model.refs.length > 0 && projectOf($.model, $.props) !== undefined
+          return $.model.refs.length > 0 &&
+            projectOf($.model, $.props, environmentFactsOf($.queries)) !== undefined
             ? $.evolve({ picker: "branch", branchQuery: "" })
             : $.model;
         case "composer.previousWorktree":
@@ -753,163 +782,94 @@ export const NewThreadViewNoDeps = Html.component({
       }
     },
   },
-  subscriptions: ({ model, props }) => [
-    // Refs follow the selected project's checkout; projects can arrive after the view mounts.
-    projectOf(model, props) !== undefined &&
-      Subscription.make("refs", projectOf(model, props)?.workspaceRoot ?? "", (cwd) =>
-        Stream.fromEffect(
-          Effect.gen(function* () {
-            const refs = yield* Effect.flatMap(ComposerApi.ComposerApi, (api) =>
-              api.listDraftRefs(cwd),
-            );
-            if (refs.length > 0) return NewThreadMessage.LoadedRefs({ cwd, refs: [...refs] });
-            // Not a repository, or a host whose ComposerApi lists none (play tests): plain refs.
-            const plain = yield* Effect.flatMap(Effect.service(T3Server.T3Server), (server) =>
-              server.listVcsRefs(cwd),
-            ).pipe(Effect.orElseSucceed(() => []));
-            return NewThreadMessage.LoadedRefs({
-              cwd,
-              refs: plain.map((ref) => ({ ...ref, worktreePath: null })),
-            });
-          }),
-        ),
-      ),
-    projectOf(model, props) !== undefined &&
-      Subscription.make(
-        "previous-worktree",
-        [model.selectedEnvironmentId, projectOf(model, props)?.id ?? ""],
-        () => {
-          const projectId = projectOf(model, props)?.id;
-          return projectId === undefined
-            ? Stream.empty
-            : Stream.unwrap(
-                Effect.map(ComposerApi.ComposerApi, (api) =>
-                  api
-                    .previousWorktree(projectId)
-                    .pipe(
-                      Stream.map((seed) =>
-                        NewThreadMessage.ReceivedPreviousWorktree({ projectId, seed }),
-                      ),
-                    ),
-                ),
+  subscriptions: ({ model, props, queries }) => {
+    const project = projectOf(model, props, environmentFactsOf(queries));
+    return [
+      // Refs follow the selected project's checkout; projects can arrive after the view mounts.
+      project !== undefined &&
+        Subscription.make("refs", project.workspaceRoot, (cwd) =>
+          Stream.fromEffect(
+            Effect.gen(function* () {
+              const refs = yield* Effect.flatMap(ComposerApi.ComposerApi, (api) =>
+                api.listDraftRefs(cwd),
               );
-        },
-      ),
-    Subscription.make(
-      `scratch-root:${model.selectedEnvironmentId}`,
-      Stream.unwrap(
-        Effect.map(ServerConfig.ServerConfig, (server) =>
-          server.config.pipe(
-            ServerConfig.selectConfig(["scratchWorkspaceRoot"], (config) =>
-              NewThreadMessage.ReceivedScratchRoot({ root: config.scratchWorkspaceRoot ?? null }),
-            ),
-            Stream.catch(() => Stream.empty),
-          ),
-        ),
-      ),
-    ),
-    // Project icons for the picker rows and the heading.
-    Subscription.make(
-      "favicons",
-      projectsIn(props, model.selectedEnvironmentId).map((p) => `${p.id}:${p.workspaceRoot}`),
-      () =>
-        Stream.unwrap(
-          // Optional: hosts without the favicon service (play tests) show monograms.
-          Effect.map(Effect.serviceOption(ProjectFavicons.ProjectFavicons), (service) =>
-            Option.match(service, {
-              onNone: () => Stream.empty,
-              onSome: (favicons) =>
-                favicons
-                  .stream(
-                    projectsIn(props, model.selectedEnvironmentId).map((p) => ({
-                      id: p.id,
-                      environmentId: p.environmentId,
-                      cwd: p.workspaceRoot,
-                      faviconPath: p.faviconPath ?? null,
-                    })),
-                  )
-                  .pipe(
-                    Stream.map((found) => NewThreadMessage.ReceivedFavicons({ favicons: found })),
-                  ),
+              if (refs.length > 0) return NewThreadMessage.LoadedRefs({ cwd, refs: [...refs] });
+              // Not a repository, or a host whose ComposerApi lists none (play tests): plain refs.
+              const plain = yield* Effect.flatMap(Effect.service(T3Server.T3Server), (server) =>
+                server.listVcsRefs(cwd),
+              ).pipe(Effect.orElseSucceed(() => []));
+              return NewThreadMessage.LoadedRefs({
+                cwd,
+                refs: plain.map((ref) => ({ ...ref, worktreePath: null })),
+              });
             }),
           ),
         ),
-    ),
-    // A draft session keeps its pickers: each change is written under its id.
-    model.draftId !== null &&
-      Subscription.make(`session:${model.draftId}`, JSON.stringify(sessionOf(model)), () => {
-        const draftId = model.draftId;
-        const session = sessionOf(model);
-        return draftId === null
-          ? Stream.empty
-          : Stream.fromEffect(draftSessionStore(draftId).set(session)).pipe(Stream.drain);
-      }),
-    projectOf(model, props) !== undefined &&
-      Subscription.make(
-        "server-default-model",
-        [model.selectedEnvironmentId, projectOf(model, props)?.id ?? ""],
-        () => {
-          const project = projectOf(model, props);
-          return project === undefined
-            ? Stream.empty
-            : Stream.unwrap(
-                Effect.map(ServerConfig.ServerConfig, (server) =>
-                  server.config.pipe(
-                    Stream.mapEffect((config) =>
-                      Effect.map(Clock.currentTimeMillis, (now) =>
-                        NewThreadMessage.ReceivedServerDefaultModel({
-                          projectId: project.id,
-                          model: serverDefaultModel(config, project, now),
-                        }),
-                      ),
-                    ),
-                    Stream.catch(() => Stream.empty),
+      project !== undefined &&
+        Subscription.make("previous-worktree", [model.selectedEnvironmentId, project.id], () => {
+          const projectId = project.id;
+          return Stream.unwrap(
+            Effect.map(ComposerApi.ComposerApi, (api) =>
+              api
+                .previousWorktree(projectId)
+                .pipe(
+                  Stream.map((seed) =>
+                    NewThreadMessage.ReceivedPreviousWorktree({ projectId, seed }),
                   ),
                 ),
-              );
-        },
-      ),
-    Subscription.make(
-      `catalog:${model.selectedEnvironmentId}`,
-      Stream.unwrap(
-        Effect.map(ComposerApi.ComposerApi, (api) =>
-          api.catalog.pipe(
-            Stream.map(({ multipleModelsSupported }) =>
-              NewThreadMessage.ReceivedMultipleModelsSupport({
-                supported: multipleModelsSupported,
+            ),
+          );
+        }),
+      // Project icons for the picker rows and the heading.
+      Subscription.make(
+        "favicons",
+        projectsIn(props, model.selectedEnvironmentId).map((p) => `${p.id}:${p.workspaceRoot}`),
+        () =>
+          Stream.unwrap(
+            // Optional: hosts without the favicon service (play tests) show monograms.
+            Effect.map(Effect.serviceOption(ProjectFavicons.ProjectFavicons), (service) =>
+              Option.match(service, {
+                onNone: () => Stream.empty,
+                onSome: (favicons) =>
+                  favicons
+                    .stream(
+                      projectsIn(props, model.selectedEnvironmentId).map((p) => ({
+                        id: p.id,
+                        environmentId: p.environmentId,
+                        cwd: p.workspaceRoot,
+                        faviconPath: p.faviconPath ?? null,
+                      })),
+                    )
+                    .pipe(
+                      Stream.map((found) => NewThreadMessage.ReceivedFavicons({ favicons: found })),
+                    ),
               }),
             ),
-            Stream.catch(() => Stream.empty),
           ),
-        ),
       ),
-    ),
-    // Runs against the selected environment's services (see the keyed provide below).
-    model.selectedEnvironmentId !== props.primaryEnvironmentId &&
-      Subscription.make(
-        `models:${model.selectedEnvironmentId}`,
-        Stream.unwrap(
-          Effect.map(Effect.service(T3Server.T3Server), (server) =>
-            server.configStream.pipe(
-              Stream.map(({ models }) =>
-                NewThreadMessage.ReceivedEnvironmentModels({ models: [...models] }),
-              ),
-              Stream.catch(() => Stream.empty),
-            ),
-          ),
-        ),
-      ),
-  ],
+      // A draft session keeps its pickers: each change is written under its id.
+      model.draftId !== null &&
+        Subscription.make(`session:${model.draftId}`, JSON.stringify(sessionOf(model)), () => {
+          const draftId = model.draftId;
+          const session = sessionOf(model);
+          return draftId === null
+            ? Stream.empty
+            : Stream.fromEffect(draftSessionStore(draftId).set(session)).pipe(Stream.drain);
+        }),
+    ];
+  },
   view: (h, model) => {
     const m = messagesFor(h.reads.i18n.locale);
-    const project = projectOf(model, h.props);
-    const modelOptions = modelOptionsOf(model, h.props);
+    const facts = environmentFactsOf(h.queries);
+    const project = projectOf(model, h.props, facts);
+    const modelOptions = modelOptionsOf(model, h.props, facts);
+    const extraModels = extraModelsOf(model, facts);
     const projects = projectsIn(h.props, model.selectedEnvironmentId);
     const environments = labelledEnvironments(h.props.environments ?? []);
     const environment =
       environments.find((env) => env.environmentId === model.selectedEnvironmentId) ??
       environments[0];
-    const resolved = resolveModel(model, h.props);
+    const resolved = resolveModel(model, h.props, facts, h.reads.now);
     // With no model to offer, the composer still needs a provider; nothing can be sent.
     const provider = resolved?.provider ?? DEV_REPLAY_PROVIDER;
     const modelSlug = resolved?.model ?? "";
@@ -920,15 +880,15 @@ export const NewThreadViewNoDeps = Html.component({
     const branchMatches = model.refs
       .filter((ref) => !ref.isRemote)
       .filter((ref) => ref.name.toLowerCase().includes(model.branchQuery.trim().toLowerCase()));
-    const envMode = model.extraModels.length > 0 ? "worktree" : model.envMode;
+    const envMode = extraModels.length > 0 ? "worktree" : model.envMode;
     const pickerEvents = (picker: typeof model.picker) => ({
       onOpen: () => NewThreadMessage.RequestedOpenPicker({ picker }),
       onClose: () => NewThreadMessage.RequestedClosePicker(),
     });
 
-    const rows = pickableProjects(projects, model.scratchRoot);
+    const rows = pickableProjects(projects, facts.scratchRoot);
     const scratchDraft =
-      model.scratch || (project !== undefined && isScratch(project, model.scratchRoot));
+      model.scratch || (project !== undefined && isScratch(project, facts.scratchRoot));
     const projectLabel = (target: ProjectItem) =>
       rows.find((row) => row.members.some((member) => member.id === target.id))?.label ??
       target.title;
@@ -1133,12 +1093,12 @@ export const NewThreadViewNoDeps = Html.component({
         h.span.class("inline-flex").children(
           menu
             .trigger({ element: h.button.attr("type", "button") })
-            .attr("disabled", model.extraModels.length > 0 ? "" : undefined)
+            .attr("disabled", extraModels.length > 0 ? "" : undefined)
             .class(STRIP_CONTROL, "min-w-0 shrink")
             .attr("aria-label", m(msg("Workspace")))
             .attr(
               "title",
-              model.extraModels.length > 0
+              extraModels.length > 0
                 ? m(msg("Each model starts in its own worktree."))
                 : m(msg("Workspace")),
             )
@@ -1358,7 +1318,7 @@ export const NewThreadViewNoDeps = Html.component({
                 ),
               // apps/web's DraftHeroHeadline: the scratch draft names its picker below the
               // heading; a project draft offers to start without one.
-              model.scratchRoot !== null &&
+              facts.scratchRoot !== null &&
                 h.p.class("mt-2 flex h-6 w-full items-center justify-center text-sm").children(
                   scratchDraft
                     ? projectPicker
@@ -1387,8 +1347,8 @@ export const NewThreadViewNoDeps = Html.component({
               runtimeMode: model.runtimeMode,
               permissionsInStrip: true,
               modelOptions,
-              ...(model.multipleModelsSupported && isRepo
-                ? { selectedModels: [primaryKey, ...model.extraModels.map(choiceKey)] }
+              ...(facts.multipleModelsSupported && isRepo
+                ? { selectedModels: [primaryKey, ...extraModels.map(choiceKey)] }
                 : {}),
               environmentId: model.selectedEnvironmentId,
               draftKey:
@@ -1468,11 +1428,14 @@ export const NewThreadViewNoDeps = Html.component({
   },
 });
 
-/** Commands, the composer and its pickers run against the selected environment. */
+/**
+ * Commands, the composer and its pickers run against the selected environment. The queries name
+ * their environment in their args, so their Layers are built where the root's services are.
+ */
 export const NewThreadView = Component.provide(NewThreadViewNoDeps, {
   key: (_props, model) => model.selectedEnvironmentId,
   layer: (environmentId: EnvironmentId) =>
     Layer.mergeAll(LaunchThreads.layer, EnsureScratch.layer, MintDraft.layer).pipe(
       Layer.provideMerge(EnvironmentServices.environmentLayer(environmentId)),
     ),
-});
+}).pipe(Component.provide(Layer.mergeAll(LiveServerConfig.layer, LiveComposerCatalog.layer)));

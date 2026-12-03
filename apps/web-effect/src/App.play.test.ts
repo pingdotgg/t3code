@@ -527,7 +527,8 @@ it.effect(
       const thread = HtmlLocator.role("button", { name: /Try Effect UI/ });
       const findBox = HtmlLocator.role("searchbox", { name: "Find in thread" });
       const panelOpen = () =>
-        Object.values(play.root.model()?.rightPanelOpenByThread ?? {}).some((open) => open);
+        play.root.query(HtmlLocator.role("complementary", { name: "Workspace panel" })) !==
+        undefined;
       yield* play.expect(thread).toExist();
 
       // The command palette's "Find in thread" and "Go to file", picked off a thread.
@@ -590,7 +591,7 @@ it.effect("a right panel opened again does not reopen a file tab its ask opened 
 
     // Closing and reopening the panel mounts it anew; the handled ask is not run again.
     const panelOpen = () =>
-      Object.values(play.root.model()?.rightPanelOpenByThread ?? {}).some((open) => open);
+      play.root.query(HtmlLocator.role("complementary", { name: "Workspace panel" })) !== undefined;
     if (panelOpen()) yield* play.click(togglePanel);
     assert.isFalse(panelOpen());
     yield* play.click(togglePanel);

@@ -1,0 +1,68 @@
+import { Component, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
+import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "effect/ui/html/testing";
+import { Locator, TestHost } from "effect/ui/testing";
+import { it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+
+import { I18n } from "../i18n/I18n.ts";
+import { Button } from "./Button.ts";
+import { ImageLightbox, ImageLightboxRelay, ShowLightbox } from "./ImageLightbox.ts";
+
+const Msg = UiSchema.TaggedEnum({ PressedPreview: {} });
+
+// The gallery's media avoid the zoomable image, whose mount draws with the real DOM.
+const Preview = Html.component({ name: "Preview", model: Schema.Null, message: Msg })
+  .make({
+    init: () => null,
+    update: {
+      PressedPreview: ($) =>
+        $.run(
+          ShowLightbox.make({
+            items: [
+              { src: null, name: "missing.png", kind: "image", remote: false },
+              { src: "/clip.mp4", name: "clip.mp4", kind: "video", remote: false },
+            ],
+            index: 0,
+          }),
+        ),
+    },
+    view: (h) =>
+      I18n(h, {
+        props: {},
+        view: () =>
+          h.div(
+            Button(h, { onPress: Msg.PressedPreview() }).children("Preview"),
+            ImageLightboxRelay(h, {}),
+          ),
+      }),
+  })
+  .pipe(Component.provide(ShowLightbox.layer.pipe(Layer.provideMerge(ImageLightbox.layer))));
+
+const testLayer = Layer.mergeAll(TestGlobalEvents.layer).pipe(Layer.provideMerge(TestHost.layer()));
+
+it.effect("opens a gallery, turns it with buttons and arrows, and closes", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(Preview, {});
+    const dialog = HtmlLocator.role("dialog", { name: "Expanded image preview" });
+
+    yield* play.expect(dialog).toBeAbsent();
+    yield* play.click(HtmlLocator.role("button", { name: "Preview" }));
+    yield* play.expect(dialog).toExist();
+    yield* play.expect(Locator.text("missing.png (1/2)")).toExist();
+    yield* play
+      .expect(Locator.text("Image unavailable. The file may have been moved or deleted."))
+      .toExist();
+
+    yield* play.click(HtmlLocator.role("button", { name: "Next media" }));
+    yield* play.expect(Locator.text("clip.mp4 (2/2)")).toExist();
+    yield* play.expect(HtmlLocator.role("dialog", { name: "Expanded video preview" })).toExist();
+
+    yield* play.keydown(HtmlLocator.role("dialog"), "ArrowLeft");
+    yield* play.expect(Locator.text("missing.png (1/2)")).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Close image preview" }));
+    yield* play.expect(HtmlLocator.role("dialog")).toBeAbsent();
+  }).pipe(Effect.provide(testLayer)),
+);

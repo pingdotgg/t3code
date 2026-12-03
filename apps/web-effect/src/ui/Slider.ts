@@ -22,11 +22,13 @@ export const Slider = <M>(
     readonly onChange: (value: number) => M | undefined;
     /** The value the user let go at; for writes that shouldn't run on every step. */
     readonly onCommit?: ((value: number) => M | undefined) | undefined;
+    /** Shows the value and `unit` in a badge before the track, at a settings control's width. */
+    readonly readout?: { readonly unit: string } | undefined;
   },
 ) => {
   const first = (value: number | ReadonlyArray<number>) =>
     typeof value === "number" ? value : (value[0] ?? options.value);
-  return KitSlider(h, {
+  const slider = KitSlider(h, {
     key: options.key,
     props: {
       value: options.value,
@@ -80,4 +82,15 @@ export const Slider = <M>(
           ),
         ),
   });
+  if (options.readout === undefined) return slider;
+  return h.div
+    .class("flex w-full items-center gap-3 sm:w-52")
+    .children(
+      h.output
+        .class(
+          "min-w-12 rounded-md bg-muted px-2 py-1 text-center font-mono text-xs font-medium tabular-nums text-foreground",
+        )
+        .children(`${options.value}${options.readout.unit}`),
+      h.div.class("min-w-0 flex-1").children(slider),
+    );
 };

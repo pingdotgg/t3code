@@ -8,6 +8,7 @@ import {
   StoredSnoozedShelf,
   StoredWorkingShelf,
 } from "./sidebarStored.ts";
+import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
 import { SearchThreadMessages } from "../../queries/SearchThreadMessages.ts";
 import { SidebarEvents, SidebarMessage, SidebarModel, SidebarProps } from "./sidebarSchema.ts";
 
@@ -50,6 +51,15 @@ export const SidebarDef = Html.component({
               projectIds: model.projectScope.map((ref) => ref.projectId),
             };
       },
+    },
+    // The primary server's keymap, which the sidebar's shortcuts and their labels follow.
+    config: {
+      query: LiveServerConfig,
+      args: ({ props }) =>
+        props.primaryEnvironmentId === null
+          ? undefined
+          : { environmentId: props.primaryEnvironmentId },
+      restore: false,
     },
   },
   restore: (model) => ({

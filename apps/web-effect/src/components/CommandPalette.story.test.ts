@@ -24,7 +24,7 @@ describe("CommandPalette", () => {
   it.effect("arrow keys scroll the row they move to into view", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(CommandPaletteNoDeps, props);
-      s.keepPending("theme");
+      s.keepPending("theme").keepPending("config");
       s.send(CommandPaletteMessage.Ticked({ now: NOW }))
         .send(CommandPaletteMessage.MovedSelection({ delta: 1 }))
         .expectExact(HtmlCommand.ScrollIntoView);
@@ -40,7 +40,7 @@ describe("CommandPalette", () => {
   it.effect("searches messages only for a typed query of two letters or more", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(CommandPaletteNoDeps, props);
-      s.keepPending("theme");
+      s.keepPending("theme").keepPending("config");
       s.send(CommandPaletteMessage.Ticked({ now: NOW })).send(
         CommandPaletteMessage.UpdatedQuery({ value: "a" }),
       );

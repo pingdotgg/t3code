@@ -8,7 +8,7 @@ import {
   AlertDescription,
   AlertLayout,
   Button,
-  inputClass,
+  Input,
   LucideIcon,
   Settings,
   Switch,
@@ -82,12 +82,14 @@ export function ProjectDetail(
         description: m(
           msg("The shared name for this project group in the sidebar and thread lists."),
         ),
-        control: h.input
+        control: Input(h, {
+          value: model.nameDraft ?? group.displayName,
+          onUpdate: (value) => ProjectsSettingsMessage.UpdatedNameDraft({ value }),
+          size: "sm",
+          width: "w-full sm:w-64",
+        })
           .attr("type", "text")
           .attr("aria-label", m(msg("Project name")))
-          .class(inputClass({ size: "sm" }), "w-full sm:w-64")
-          .value(model.nameDraft ?? group.displayName)
-          .on("input", ({ value }) => ProjectsSettingsMessage.UpdatedNameDraft({ value }))
           .on("change", ({ value }) => ProjectsSettingsMessage.CommittedName({ value })),
       }),
       Settings.Row(h, {

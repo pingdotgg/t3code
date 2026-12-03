@@ -9,7 +9,11 @@ import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 
 import { messagesFor } from "../../../i18n/messages.ts";
-import { formatShortcutLabel, shortcutForCommand } from "../../../lib/keybindings.ts";
+import {
+  DEFAULT_RESOLVED_KEYBINDINGS,
+  formatShortcutLabel,
+  shortcutForCommand,
+} from "../../../lib/keybindings.ts";
 import { AppRoute } from "../../../routes.ts";
 import * as ComposerApi from "../../../services/ComposerApi.ts";
 import * as SettingsCoreApi from "../../../services/SettingsCoreApi.ts";
@@ -45,7 +49,7 @@ export const makeAnnotationVoice = Effect.gen(function* () {
       Effect.orElseSucceed(() => Option.none()),
     );
     const shortcut = shortcutForCommand("composer.dictation", {
-      ...(Option.isSome(keybindings) ? { keybindings: keybindings.value } : {}),
+      keybindings: Option.getOrElse(keybindings, () => DEFAULT_RESOLVED_KEYBINDINGS),
       context: { previewFocus: true, previewOpen: true, editableFocus: true },
     });
     const sessionId = SecureRandom.uuidV4Unsafe();

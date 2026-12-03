@@ -7,6 +7,7 @@ import {
   ContextMenuSource,
   DEFAULT_CODE_FONT_SIZE,
   DEFAULT_TERMINAL_ID,
+  ResolvedKeybindingsConfig,
   ThreadId,
 } from "@t3tools/contracts";
 import { nextTerminalId } from "@t3tools/shared/terminalLabels";
@@ -55,6 +56,8 @@ export const TerminalDrawerProps = Schema.Struct({
   theme: Schema.optional(Schema.Literals(["dark", "light"])),
   /** A drawer under the chat (resizable), or a right panel surface that fills its slot. */
   placement: Schema.optional(Schema.Literals(["drawer", "panel"])),
+  /** The user's keymap, which the terminal's own shortcuts and their labels follow. */
+  keybindings: ResolvedKeybindingsConfig,
 });
 export type TerminalDrawerProps = typeof TerminalDrawerProps.Type;
 
@@ -78,18 +81,16 @@ const TERMINAL_SHORTCUTS: ReadonlySet<string> = new Set([
   "terminal.next",
 ]);
 
-const TERMINAL_CONTEXT = { context: { terminalFocus: true, terminalOpen: true } };
-// The default keybindings and platform are fixed for the page's life; resolve the labels once.
-let shortcutLabels:
-  | Readonly<Record<"split" | "splitVertical" | "new" | "close", string | null>>
-  | undefined;
-const terminalShortcutLabels = () =>
-  (shortcutLabels ??= {
-    split: shortcutLabelForCommand("terminal.split", TERMINAL_CONTEXT),
-    splitVertical: shortcutLabelForCommand("terminal.splitVertical", TERMINAL_CONTEXT),
-    new: shortcutLabelForCommand("terminal.new", TERMINAL_CONTEXT),
-    close: shortcutLabelForCommand("terminal.close", TERMINAL_CONTEXT),
-  });
+const TERMINAL_CONTEXT = { terminalFocus: true, terminalOpen: true };
+const terminalShortcutLabels = (keybindings: ResolvedKeybindingsConfig) => {
+  const options = { keybindings, context: TERMINAL_CONTEXT };
+  return {
+    split: shortcutLabelForCommand("terminal.split", options),
+    splitVertical: shortcutLabelForCommand("terminal.splitVertical", options),
+    new: shortcutLabelForCommand("terminal.new", options),
+    close: shortcutLabelForCommand("terminal.close", options),
+  };
+};
 
 /** apps/web's cycleThreadTerminal: the next or previous terminal, groups in order, wrapping. */
 const adjacentTerminal = (
@@ -503,7 +504,7 @@ export const TerminalDrawer = Html.component({
       const icon = (node: LucideIconNode, className: string) =>
         LucideIcon(h, node, { size: 13 }).attr("class", `pointer-events-none ${className}`);
 
-      const shortcuts = terminalShortcutLabels();
+      const shortcuts = terminalShortcutLabels(props.keybindings);
       const splitLabel = atSplitLimit
         ? m(msg`Split Terminal Horizontally (max ${{ max: MAX_TERMINALS_PER_GROUP }} per group)`)
         : shortcuts.split
@@ -738,7 +739,8 @@ export const TerminalDrawer = Html.component({
               (press) => {
                 if (press.composing || press.repeat) return undefined;
                 const command = resolveHandledCommand(press, TERMINAL_SHORTCUTS, {
-                  context: { terminalFocus: true, terminalOpen: true },
+                  keybindings: props.keybindings,
+                  context: TERMINAL_CONTEXT,
                 });
                 switch (command) {
                   case "terminal.close":

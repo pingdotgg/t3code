@@ -6,6 +6,7 @@ import {
   ServerProvider,
   ProviderInstanceId,
   ProjectId,
+  ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
 import { msg, plural, part as gtPart } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
@@ -367,8 +368,14 @@ const codexNeedsSetup = (provider: ServerProvider, state: WelcomeAgentState) =>
   provider.auth.status !== "authenticated" &&
   (state === "install" || state === "signIn" || state === "attention");
 
+export const WelcomeViewProps = Schema.Struct({
+  /** The user's keymap, which the setup terminal's shortcuts follow. */
+  keybindings: ResolvedKeybindingsConfig,
+});
+
 export const WelcomeView = Html.component({
   name: "WelcomeView",
+  props: WelcomeViewProps,
   model: WelcomeModel,
   message: WelcomeMessage,
   events: WelcomeEvents,
@@ -872,6 +879,7 @@ export const WelcomeView = Html.component({
                                 props: {
                                   threadId: OnboardingApi.WELCOME_TERMINAL_THREAD_ID,
                                   cwd: model.cwd,
+                                  keybindings: h.props.keybindings,
                                 },
                                 onEmit: (event) =>
                                   event._tag === "RequestedClose"

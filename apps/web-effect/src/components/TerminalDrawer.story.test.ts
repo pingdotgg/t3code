@@ -5,6 +5,7 @@ import { Component } from "effect/ui";
 import { Story } from "effect/ui/testing";
 
 import { DEFAULT_CORE_DEVICE_PREFERENCES } from "../domain/settings/CoreSettingsDomain.ts";
+import { DEFAULT_RESOLVED_KEYBINDINGS } from "../lib/keybindings.ts";
 import { PersistStoredValue } from "../lib/storage.ts";
 import {
   ControlTerminal,
@@ -13,7 +14,11 @@ import {
   TerminalDrawerMessage,
 } from "./TerminalDrawer.ts";
 
-const props = { threadId: ThreadId.make("thread-1"), cwd: "/workspace/codething-mvp" };
+const props = {
+  threadId: ThreadId.make("thread-1"),
+  cwd: "/workspace/codething-mvp",
+  keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
+};
 
 const closeWith = (confirmTerminalClose: boolean) =>
   Effect.map(Story.make(TerminalDrawer, props), (s) =>

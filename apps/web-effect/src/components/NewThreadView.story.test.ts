@@ -1,0 +1,208 @@
+import {
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+  type ServerConfig as ServerConfigValue,
+} from "@t3tools/contracts";
+import { assert, describe, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { type Steps, Story } from "effect/ui/testing";
+
+import { type ComposerCatalog, LaunchThreadInput } from "../domain/composer/composerSchemas.ts";
+import { I18n } from "../i18n/I18n.ts";
+import type { ProjectItem } from "../model.ts";
+import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
+import { LaunchThreads, NewThreadMessage, NewThreadViewNoDeps } from "./NewThreadView.ts";
+import { SidebarClock } from "./sidebar/sidebarClock.ts";
+
+const RESETS_AT = "2026-11-26T05:00:00.000Z";
+const BEFORE_RESET = "2026-11-26T04:00:00.000Z";
+const AFTER_RESET = "2026-11-26T06:00:00.000Z";
+const remoteEnvironmentId = EnvironmentId.make("remote");
+
+const claude = ProviderInstanceId.make("claudeAgent");
+const codex = ProviderInstanceId.make("codex");
+
+const project = (id: string, workspaceRoot: string): ProjectItem => ({
+  id: ProjectId.make(id),
+  environmentId: memoryEnvironmentId,
+  title: id,
+  workspaceRoot,
+  defaultProvider: codex,
+  defaultModel: "gpt-5",
+});
+
+// Only the fields the draft reads; the rest of a server config doesn't take part.
+const config = (fields: {
+  readonly scratchWorkspaceRoot?: string;
+  readonly codexExhaustedUntil?: string;
+}): ServerConfigValue =>
+  ({
+    ...(fields.scratchWorkspaceRoot === undefined
+      ? {}
+      : { scratchWorkspaceRoot: fields.scratchWorkspaceRoot }),
+    settings: {
+      ...DEFAULT_SERVER_SETTINGS,
+      fallbackModelSelection: { instanceId: claude, model: "haiku" },
+    },
+    providers: [
+      {
+        instanceId: codex,
+        driver: "codex",
+        displayName: "Codex",
+        enabled: true,
+        installed: true,
+        status: "ready",
+        auth: { status: "authenticated" },
+        models: [{ slug: "gpt-5", name: "GPT-5", isDefault: true, isCustom: false }],
+        ...(fields.codexExhaustedUntil === undefined
+          ? {}
+          : {
+              usageLimits: {
+                windows: [
+                  { id: "primary", usedPercent: 100, resetsAt: fields.codexExhaustedUntil },
+                ],
+              },
+            }),
+      },
+      {
+        instanceId: claude,
+        driver: "claudeAgent",
+        displayName: "Claude",
+        enabled: true,
+        installed: true,
+        status: "ready",
+        auth: { status: "authenticated" },
+        models: [{ slug: "haiku", name: "Haiku", isDefault: true, isCustom: false }],
+      },
+    ],
+  }) as unknown as ServerConfigValue;
+
+const catalog = (multipleModelsSupported: boolean): ComposerCatalog => ({
+  providers: [],
+  freshContextSupported: true,
+  multipleModelsSupported,
+  environmentId: memoryEnvironmentId,
+  serverVersion: null,
+});
+
+const modelOptions = [
+  {
+    provider: claude,
+    providerLabel: "Claude",
+    model: "haiku",
+    modelLabel: "Haiku",
+  },
+  { provider: codex, providerLabel: "Codex", model: "gpt-5", modelLabel: "GPT-5" },
+];
+
+const props = {
+  projects: [project("scratch", "/scratch"), project("app", "/workspace/app")],
+  primaryEnvironmentId: memoryEnvironmentId,
+  modelOptions,
+};
+
+const submitted = NewThreadMessage.SubmittedComposerPrompt({
+  text: "Ship it",
+  attachments: [],
+  modelOptions: [],
+  threadMentions: [],
+  background: false,
+});
+
+/** The threads the pending launch starts, as `provider/model` in `project`. */
+const isLaunch = Schema.is(Schema.Struct({ inputs: Schema.Array(LaunchThreadInput) }));
+const launched = (s: { readonly pending: ReadonlyArray<Steps.Pending<NewThreadMessage>> }) => {
+  const args = s.pending[0]?.command.args;
+  assert.isTrue(isLaunch(args));
+  const inputs = isLaunch(args) ? args.inputs : [];
+  return inputs.map((input) => `${input.provider}/${input.model} in ${input.projectId}`);
+};
+
+describe("NewThreadView", () => {
+  it.effect("leaves the environment's scratch folder out of the projects it opens", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(NewThreadViewNoDeps, props);
+      s.shared(I18n, { locale: "en" })
+        .shared(SidebarClock, AFTER_RESET)
+        .loaded("catalog", catalog(false))
+        .loaded("config", config({ scratchWorkspaceRoot: "/scratch" }))
+        .send(submitted)
+        .expectExact(LaunchThreads);
+      assert.deepStrictEqual(launched(s), ["codex/gpt-5 in app"]);
+      s.resolve(LaunchThreads, NewThreadMessage.FailedLaunchThread({ message: "stop" }));
+    }),
+  );
+
+  it.effect(
+    "starts on the project's default until its usage window resets, by the shared clock",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* Story.make(NewThreadViewNoDeps, {
+          ...props,
+          projects: [project("app", "/workspace/app")],
+        });
+        s.shared(I18n, { locale: "en" })
+          .shared(SidebarClock, BEFORE_RESET)
+          .loaded("catalog", catalog(false))
+          .loaded("config", config({ codexExhaustedUntil: RESETS_AT }))
+          .send(submitted)
+          .expectExact(LaunchThreads);
+        // Codex is out of usage: the server's fallback stands in.
+        assert.deepStrictEqual(launched(s), ["claudeAgent/haiku in app"]);
+        s.resolve(LaunchThreads, NewThreadMessage.FailedLaunchThread({ message: "stop" }));
+
+        s.shared(SidebarClock, AFTER_RESET).send(submitted).expectExact(LaunchThreads);
+        assert.deepStrictEqual(launched(s), ["codex/gpt-5 in app"]);
+        s.resolve(LaunchThreads, NewThreadMessage.FailedLaunchThread({ message: "stop" }));
+      }),
+  );
+
+  it.effect("starts extra models only where the environment supports several", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(NewThreadViewNoDeps, {
+        ...props,
+        projects: [project("app", "/workspace/app")],
+      });
+      s.shared(I18n, { locale: "en" })
+        .shared(SidebarClock, AFTER_RESET)
+        .loaded("config", config({}))
+        .loaded("catalog", catalog(true))
+        .send(NewThreadMessage.ToggledComposerModel({ provider: claude, model: "haiku" }))
+        .send(submitted)
+        .expectExact(LaunchThreads);
+      assert.deepStrictEqual(launched(s), ["codex/gpt-5 in app", "claudeAgent/haiku in app"]);
+      s.resolve(LaunchThreads, NewThreadMessage.FailedLaunchThread({ message: "stop" }));
+
+      s.loaded("catalog", catalog(false)).send(submitted).expectExact(LaunchThreads);
+      assert.deepStrictEqual(launched(s), ["codex/gpt-5 in app"]);
+      s.resolve(LaunchThreads, NewThreadMessage.FailedLaunchThread({ message: "stop" }));
+    }),
+  );
+
+  it.effect("offers another environment's models from its own config", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(NewThreadViewNoDeps, {
+        ...props,
+        // The primary's models, which a remote draft doesn't offer.
+        modelOptions: [],
+        projects: [{ ...project("remote-app", "/srv/app"), environmentId: remoteEnvironmentId }],
+        initialProject: {
+          environmentId: remoteEnvironmentId,
+          projectId: ProjectId.make("remote-app"),
+        },
+      });
+      s.shared(I18n, { locale: "en" })
+        .shared(SidebarClock, AFTER_RESET)
+        .loaded("catalog", catalog(false))
+        .loaded("config", config({}))
+        .send(NewThreadMessage.SelectedComposerModel({ provider: claude, model: "haiku" }))
+        .send(submitted)
+        .expectExact(LaunchThreads);
+      assert.deepStrictEqual(launched(s), ["claudeAgent/haiku in remote-app"]);
+      s.resolve(LaunchThreads, NewThreadMessage.FailedLaunchThread({ message: "stop" }));
+    }),
+  );
+});

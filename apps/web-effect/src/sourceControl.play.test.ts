@@ -24,6 +24,7 @@ import * as SettingsCoreApiFixtures from "./services/SettingsCoreApi.test-fixtur
 import * as T3ServerFixtures from "./services/T3Server.test-fixtures.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 import { underI18n } from "./i18n/I18n.test-fixtures.ts";
+import { ImageLightbox } from "./ui/ImageLightbox.ts";
 
 // Without a route the views keep their search locally, so the Router is never asked.
 // App provides the list queries app-wide, so a slow read outlives the page.
@@ -49,8 +50,11 @@ const recordingHost = Layer.succeed(Html.Host, {
 });
 
 const testLayer = Layer.mergeAll(
+  // The detail panel reads its keymap from the environment's server config.
+  LayersFixtures.layerMemory,
   listQueries,
   recordingHost,
+  ImageLightbox.layer,
   SettingsCoreApiFixtures.layerServerSettingsFromMemory.pipe(
     Layer.provideMerge(SettingsCoreApiFixtures.layerMemory),
   ),
@@ -385,6 +389,7 @@ it.effect("issues: a failed refresh keeps the issue and says why", () =>
       Layer.mergeAll(
         ListIssues.layer.pipe(Layer.provideMerge(failingRefresh)),
         recordingHost,
+        ImageLightbox.layer,
         SettingsCoreApiFixtures.layerServerSettingsFromMemory.pipe(
           Layer.provideMerge(SettingsCoreApiFixtures.layerMemory),
         ),

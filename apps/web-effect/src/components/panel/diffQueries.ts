@@ -3,7 +3,10 @@ import { Query } from "effect/ui";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 
 import * as FilesApi from "../../services/FilesApi.ts";
 import * as T3Server from "../../services/T3Server.ts";
@@ -11,7 +14,7 @@ import { PatchFile } from "../../domain/patch.ts";
 import { environmentRouter } from "../../queries/environment.ts";
 
 // The Diff panel's reads, cached across panel reopens as apps/web's review atoms are: a preview
-// is served at once and revalidated after 5 seconds, a file patch is kept per preview revision.
+// is served at once and revalidated after 5 seconds, a file patch is kept until a new preview.
 // One cache serves every environment, so each read names its environment.
 
 const GitSource = Schema.Literals(["working-tree", "branch-range", "commit"]);
@@ -130,6 +133,122 @@ export class GitDiffCompletion extends Query.Service<GitDiffCompletion>()(
   );
 }
 
+// apps/web lists a diff's files by path, numbers in natural order.
+const pathCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+const orderFiles = (files: ReadonlyArray<PatchFile>) =>
+  files.toSorted((left, right) => pathCollator.compare(left.path, right.path));
+
+/**
+ * A read as the cache's watch of it goes: a kept value while it refetches, then the fresh one.
+ * It ends once the entry settles. A failure after a value is dropped; that value stays shown.
+ */
+const settledValues = <A, E, R>(
+  changes: Stream.Stream<AsyncResult.AsyncResult<A, E>, never, R>,
+): Stream.Stream<A, E, R> =>
+  Stream.suspend(() => {
+    let shown = false;
+    return changes.pipe(
+      Stream.takeUntil((result) => !result.waiting && !AsyncResult.isInitial(result)),
+      Stream.flatMap((result) => {
+        if (AsyncResult.isSuccess(result)) {
+          shown = true;
+          return Stream.succeed(result.value);
+        }
+        return AsyncResult.isFailure(result) && !result.waiting && !shown
+          ? Stream.failCause(result.cause)
+          : Stream.empty;
+      }),
+      Stream.changes,
+    );
+  });
+
+export const GitComparison = Schema.Struct(comparison);
+export type GitComparison = typeof GitComparison.Type;
+
+export const GitDiffPreview = Schema.Struct({
+  ...DiffRead.fields,
+  /** The untracked files could not be read, so the tracked changes are all this shows. */
+  untrackedFailed: Schema.Boolean,
+});
+export type GitDiffPreview = typeof GitDiffPreview.Type;
+
+type PreviewReads = Query.Cache | GitDiffQuery | GitDiffCompletion;
+
+/**
+ * The Diff panel's read of a git comparison, files in the panel's order. A first read shows the
+ * tracked changes, then the untracked files join them. Once a complete read showed, a reread is
+ * whole, as apps/web keeps its last complete preview rather than one missing the untracked files.
+ * The stream ends with its complete read, so a panel opened again revalidates it.
+ */
+export class GitDiffStream extends Query.StreamService<GitDiffStream>()("t3/panel/GitDiffPreview", {
+  args: comparison,
+  success: GitDiffPreview,
+  error: FilesApi.FilesRequestError,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const reads = yield* Effect.context<GitDiffQuery | GitDiffCompletion>();
+      return (compared) =>
+        Stream.unwrap(
+          Effect.gen(function* (): Effect.gen.Return<
+            Stream.Stream<GitDiffPreview, FilesApi.FilesRequestError, PreviewReads>,
+            FilesApi.FilesRequestError,
+            PreviewReads
+          > {
+            const previous = Option.getOrNull(
+              AsyncResult.value(yield* GitDiffStream.peek(compared)),
+            );
+            // A new read's file patches are read again; shown ones stay until theirs arrive.
+            let shownRevision = previous?.revision ?? null;
+            const show = (read: DiffRead, untrackedFailed = false) => {
+              const preview = { ...read, files: orderFiles(read.files), untrackedFailed };
+              if (read.revision === shownRevision) return Effect.succeed(preview);
+              shownRevision = read.revision;
+              return Effect.as(FilePatchQuery.invalidate(), preview);
+            };
+            const whole = { ...compared, trackedOnly: false };
+            // A whole read someone already made, such as the details card's, shows at once.
+            if (previous === null && AsyncResult.isSuccess(yield* GitDiffQuery.peek(whole))) {
+              return settledValues(GitDiffQuery.changes(whole)).pipe(
+                Stream.mapEffect((read) => show(read)),
+              );
+            }
+            if (
+              compared.source === "commit" ||
+              (previous !== null && previous.completionToken === null)
+            ) {
+              return Stream.fromEffect(
+                Effect.flatMap(GitDiffQuery.get(whole), (read) => show(read)),
+              );
+            }
+            const tracked = yield* GitDiffQuery.get({ ...compared, trackedOnly: true });
+            const token = tracked.completionToken;
+            if (token === null) return Stream.fromEffect(show(tracked));
+            const completed = GitDiffCompletion.get({
+              ...compared,
+              completionToken: token,
+              revision: tracked.revision,
+            }).pipe(
+              Effect.flatMap((read) => show(read)),
+              // Tracked changes already shown stay; only the untracked files are missing.
+              Effect.catch((error) =>
+                tracked.files.length > 0 ? show(tracked, true) : Effect.fail(error),
+              ),
+            );
+            return Stream.concat(Stream.fromEffect(show(tracked)), Stream.fromEffect(completed));
+          }),
+        ).pipe(Stream.provideContext(reads));
+    }),
+  );
+}
+
+/** Reads a comparison again, past every cached read it is made of. */
+export const refreshGitDiff = Effect.fn("refreshGitDiff")(function* (compared: GitComparison) {
+  yield* GitDiffQuery.invalidate({ ...compared, trackedOnly: true });
+  yield* GitDiffQuery.invalidate({ ...compared, trackedOnly: false });
+  yield* GitDiffStream.invalidate(compared);
+});
+
 export class TurnDiffQuery extends Query.Service<TurnDiffQuery>()("t3/panel/TurnDiff", {
   args: {
     environmentId: EnvironmentId,
@@ -146,7 +265,9 @@ export class TurnDiffQuery extends Query.Service<TurnDiffQuery>()("t3/panel/Turn
     Effect.gen(function* () {
       const inEnvironment = yield* filesIn;
       return ({ environmentId, ...input }) =>
-        inEnvironment(environmentId, (files) => files.getTurnDiff(input));
+        inEnvironment(environmentId, (files) => files.getTurnDiff(input)).pipe(
+          Effect.map(orderFiles),
+        );
     }),
   );
 }
@@ -158,7 +279,6 @@ export class FilePatchQuery extends Query.Service<FilePatchQuery>()("t3/panel/Fi
     path: Schema.String,
     previousPath: Schema.NullOr(Schema.String),
     reviewChangeType: Schema.String,
-    revision: Schema.String,
   },
   success: Schema.Struct({ diffStr: Schema.String, truncated: Schema.Boolean }),
   error: FilesApi.FilePatchError,
@@ -167,7 +287,7 @@ export class FilePatchQuery extends Query.Service<FilePatchQuery>()("t3/panel/Fi
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const inEnvironment = yield* filesIn;
-      return ({ environmentId, path, previousPath, reviewChangeType, revision: _, ...input }) =>
+      return ({ environmentId, path, previousPath, reviewChangeType, ...input }) =>
         inEnvironment(environmentId, (files) =>
           files.getGitDiffFilePatch({
             cwd: input.cwd,
@@ -254,18 +374,23 @@ export class VcsRefsQuery extends Query.Service<VcsRefsQuery>()("t3/panel/VcsRef
   );
 }
 
-export const layer = Layer.mergeAll(
-  GitDiffQuery.layer,
-  GitDiffCompletion.layer,
-  TurnDiffQuery.layer,
-  FilePatchQuery.layer,
-  BranchCommitsQuery.layer,
-  VcsRefsQuery.layer,
+export const layer = GitDiffStream.layer.pipe(
+  Layer.provideMerge(
+    Layer.mergeAll(
+      GitDiffQuery.layer,
+      GitDiffCompletion.layer,
+      TurnDiffQuery.layer,
+      FilePatchQuery.layer,
+      BranchCommitsQuery.layer,
+      VcsRefsQuery.layer,
+    ),
+  ),
 );
 
 export type DiffQueries =
   | GitDiffQuery
   | GitDiffCompletion
+  | GitDiffStream
   | TurnDiffQuery
   | FilePatchQuery
   | BranchCommitsQuery

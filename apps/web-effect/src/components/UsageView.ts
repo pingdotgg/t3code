@@ -31,7 +31,7 @@ import { RefreshCw, X } from "lucide";
 
 import { I18n } from "../i18n/I18n.ts";
 import { messagesFor } from "../i18n/messages.ts";
-import { resolveShortcutCommand } from "../lib/keybindings.ts";
+import { DEFAULT_RESOLVED_KEYBINDINGS, resolveShortcutCommand } from "../lib/keybindings.ts";
 import { resolveHour12 } from "../lib/time.ts";
 import { LiveClientSettings } from "../queries/LiveClientSettings.ts";
 import { GetUsageEnvironment } from "../queries/usage/GetUsageEnvironment.ts";
@@ -963,12 +963,10 @@ const UsageViewBase = Html.component({
         ),
     },
     subscriptions: ({ model, queries }) => {
-      const keybindings = Option.getOrUndefined(
-        Option.map(
-          AsyncResult.value(queries.environment),
-          (environment) => environment.keybindings,
-        ),
-      );
+      const keybindings = Option.match(AsyncResult.value(queries.environment), {
+        onNone: () => DEFAULT_RESOLVED_KEYBINDINGS,
+        onSome: (environment) => environment.keybindings,
+      });
       return [
         HtmlSubscription.onDocument("keydown", (press) => {
           if (press.defaultPrevented || press.repeat || press.composing || press.editable) {
@@ -987,7 +985,7 @@ const UsageViewBase = Html.component({
             return undefined;
           }
           const command = resolveShortcutCommand(press, {
-            ...(keybindings === undefined ? {} : { keybindings }),
+            keybindings,
             context: { usagePageOpen: true },
           });
           return command !== null && SHORTCUT_COMMANDS.has(command)

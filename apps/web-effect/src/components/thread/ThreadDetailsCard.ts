@@ -63,7 +63,11 @@ import { LiveThreadRelations } from "../../queries/LiveThreadRelations.ts";
 import { LiveVcsStatus } from "../../queries/LiveVcsStatus.ts";
 import type { ClientError, RpcUnavailableError } from "../../services/Environments.ts";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
-import { resolveShortcutCommand, shortcutLabelForCommand } from "../../lib/keybindings.ts";
+import {
+  keybindingsOf,
+  resolveShortcutCommand,
+  shortcutLabelForCommand,
+} from "../../lib/keybindings.ts";
 import { storedJson } from "../../lib/storage.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { ProjectScriptItem } from "../../model.ts";
@@ -159,8 +163,6 @@ export const ThreadDetailsCardProps = Schema.Struct({
   branch: Schema.NullOr(Schema.String),
   /** The thread's own worktree, which names the run context as apps/web does. */
   worktreePath: Schema.NullOr(Schema.String),
-  /** The user's keymap; the card takes `editor.openFavorite` itself. Defaults apply without it. */
-  keybindings: Schema.optional(Schema.NullOr(ResolvedKeybindingsConfig)),
 });
 
 export const ThreadDetailsCardMessage = UiSchema.TaggedEnum({
@@ -438,6 +440,8 @@ interface Fetched {
   /** The status stream failed; `status` is still what it showed last. */
   readonly statusFailed: boolean;
   readonly editors: ReadonlyArray<EditorId>;
+  /** The user's keymap; the defaults until the config answers. */
+  readonly keybindings: ResolvedKeybindingsConfig;
   readonly relations: ThreadRelations | null;
   readonly facts: ThreadFacts | null;
   /** apps/web's defaults until client settings answer. */
@@ -466,6 +470,7 @@ const shownOf = (model: Model, queries: CardQueries): Shown => ({
   status: valueOf(queries.vcs),
   statusFailed: AsyncResult.isFailure(queries.vcs),
   editors: valueOf(queries.config)?.availableEditors ?? [],
+  keybindings: keybindingsOf(queries.config),
   relations: valueOf(queries.relations),
   facts: valueOf(queries.facts),
   itemSettings: itemSettingsFrom(valueOf(queries.settings)),
@@ -752,14 +757,13 @@ export const ThreadDetailsCard = Html.component({
       RequestedShowPreview: ($, { tabId }) =>
         $.emit(ThreadDetailsCardEvents.RequestedShowPreview({ tabId })),
     },
-    subscriptions: ({ props }) => [
+    subscriptions: ({ queries }) => [
       // apps/web OpenInPickerShortcut: the shortcut presses this card's primary Open-in button.
       HtmlSubscription.onDocument("keydown", (press) => {
         if (press.defaultPrevented || press.repeat || press.composing) return undefined;
-        const command = resolveShortcutCommand(
-          press,
-          props.keybindings == null ? undefined : { keybindings: props.keybindings },
-        );
+        const command = resolveShortcutCommand(press, {
+          keybindings: keybindingsOf(queries.config),
+        });
         return command === "editor.openFavorite"
           ? ThreadDetailsCardMessage.PressedOpenInEditor()
           : undefined;
@@ -1209,7 +1213,9 @@ function editorRow(h: H, m: M, model: Shown) {
     preferred === null
       ? m(msg("Open in editor"))
       : m(msg`Open in ${{ editor: editorLabel(preferred, m) }}`);
-  const shortcut = shortcutLabelForCommand("editor.openFavorite");
+  const shortcut = shortcutLabelForCommand("editor.openFavorite", {
+    keybindings: model.keybindings,
+  });
   const choose = m(msg("Choose editor"));
   const empty = model.editors.length === 0;
   return Menu.Root(h, {

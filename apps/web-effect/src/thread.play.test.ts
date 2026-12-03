@@ -48,6 +48,7 @@ import * as ComposerApiFixtures from "./services/ComposerApi.test-fixtures.ts";
 import * as T3ServerFixtures from "./services/T3Server.test-fixtures.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 import { Confirmations } from "./ui/Confirmations.ts";
+import { ImageLightbox } from "./ui/ImageLightbox.ts";
 import { underI18n } from "./i18n/I18n.test-fixtures.ts";
 
 // ThreadView's panels read the UI locale from the I18n owner App puts above them.
@@ -85,6 +86,7 @@ const HostedTimeline = Html.component({
 const testLayer = Layer.mergeAll(
   LayersFixtures.layerMemory.pipe(Layer.provideMerge(T3ServerFixtures.makeMemory())),
   Confirmations.layer,
+  ImageLightbox.layer,
   Router.memory({ routes: AppRoute, url: "/" }),
 ).pipe(Layer.provideMerge(TestHost.layer()));
 

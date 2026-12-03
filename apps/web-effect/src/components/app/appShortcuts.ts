@@ -5,7 +5,7 @@ import { APP_SHORTCUT_COMMANDS, resolveHandledCommand } from "../../lib/keybindi
 import { isShortcutBlockedByOpenLayer } from "../composer/promptEditor/typeToFocus.ts";
 import { AppMessage } from "./appSchema.ts";
 import type { AppState } from "./appShells.ts";
-import { activeThreadOf, rightPanelOpen, terminalOpenOf } from "./appState.ts";
+import { activeThreadOf, type PanelStores, rightPanelOpen, terminalOpenOf } from "./appState.ts";
 
 /**
  * The page's shortcut table: the commands App handles, by the page it shows. The sidebar's
@@ -46,6 +46,7 @@ export function shortcutOf(
   keybindings: ResolvedKeybindingsConfig,
   press: Press,
   phase: "capture" | "bubble",
+  stores: PanelStores,
 ): AppMessage | undefined {
   if (press.composing) return undefined;
   const options = {
@@ -53,9 +54,9 @@ export function shortcutOf(
     context: {
       terminalFocus: model.focus.terminalFocus,
       previewFocus: model.focus.previewFocus,
-      terminalOpen: terminalOpenOf(model),
+      terminalOpen: terminalOpenOf(model, stores),
       usagePageOpen: model.route._tag === "Usage",
-      rightPanelOpen: rightPanelOpen(model),
+      rightPanelOpen: rightPanelOpen(model, stores),
     },
   };
   if (phase === "bubble") {

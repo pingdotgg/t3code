@@ -3,7 +3,12 @@ import { AsyncResult } from "effect/reactivity";
 import type { Html } from "effect/ui/html";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import type { EnvironmentId, ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  ResolvedKeybindingsConfig,
+  ScopedProjectRef,
+  ScopedThreadRef,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { msg } from "gt-i18n";
 
@@ -19,6 +24,7 @@ import {
 
 import { Button, Spinner, Tooltip } from "../../ui/index.ts";
 import { ConfirmationsRelay } from "../../ui/Confirmations.ts";
+import { ImageLightboxRelay } from "../../ui/ImageLightbox.ts";
 import { ConnectionBanner } from "../auth/ConnectionBanner.ts";
 import { PairingScreen } from "../PairingScreen.ts";
 import { Sidebar } from "../Sidebar.ts";
@@ -31,7 +37,14 @@ import { type AppState, groupedShells, shellArgs } from "./appShells.ts";
 import { ThreadNotifications } from "./ThreadNotifications.ts";
 import { ThreadViews } from "./ThreadViews.ts";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig.ts";
-import { activeThreadOf, expectedPullRequestHosts, threadContextOf } from "./appState.ts";
+import {
+  activeThreadOf,
+  expectedPullRequestHosts,
+  type PanelStores,
+  rightPanelOpenIn,
+  terminalOpenIn,
+  threadContextOf,
+} from "./appState.ts";
 import { environmentUnreachable } from "./appRouting.ts";
 import type { EnvironmentEntry } from "../../services/Environments.ts";
 import { isElectron } from "../../lib/desktop.ts";
@@ -129,7 +142,11 @@ export const preloadPages = Effect.promise(() =>
 
 export function AppView(
   h: Html.H<AppMessage>,
-  model: AppState & { readonly sidebarOpen: boolean },
+  model: AppState & {
+    readonly sidebarOpen: boolean;
+    readonly panels: PanelStores;
+    readonly keybindings: ResolvedKeybindingsConfig;
+  },
 ) {
   const m = messagesFor(model.locale);
   if (model.authState === "checking") {
@@ -167,6 +184,7 @@ export function AppView(
   if (model.route._tag === "Welcome") {
     return WelcomeView(h, {
       fallback: pageFallback(h, m),
+      props: { keybindings: model.keybindings },
       onEmit: (event) =>
         event._tag === "Finished"
           ? AppMessage.RequestedGoHome()
@@ -200,7 +218,7 @@ export function AppView(
   const modelOptionsFor = (environmentId: EnvironmentId) =>
     environmentId === primaryId
       ? model.modelOptions
-      : (model.environmentModels[environmentId] ?? []);
+      : (model.environmentModels.get(environmentId) ?? []);
   // Settings and Usage open over the last thread, as apps/web's dialogs do.
   const overlaid =
     model.route._tag === "Settings" ||
@@ -248,8 +266,8 @@ export function AppView(
       ...(project?.faviconPath ? { projectFaviconPath: project.faviconPath } : {}),
       scripts: project?.scripts,
       modelOptions: modelOptionsFor(ref.environmentId),
-      diffPanelOpen: activeThread !== null && model.rightPanelOpenByThread[key] === true,
-      terminalOpen: model.terminalOpenByThread[key] === true,
+      diffPanelOpen: activeThread !== null && rightPanelOpenIn(model.panels, key),
+      terminalOpen: terminalOpenIn(model.panels, key),
       theme: model.theme,
       request:
         request?.ask._tag === "Thread" && request.ask.threadKey === key
@@ -363,7 +381,7 @@ export function AppView(
           .children(
             Tooltip.Trigger(h, {
               key: "sidebar-toggle",
-              label: sidebarToggleTitle(m),
+              label: sidebarToggleTitle(m, model.keybindings),
               side: "bottom",
               sideOffset: 4,
               render: (trigger) =>
@@ -540,6 +558,7 @@ export function AppView(
       ConnectDeviceNotices(h, { key: "connect-device-notices" }),
 
       ConfirmationsRelay(h, {}),
+      ImageLightboxRelay(h, {}),
       threadWorkspaceDialog(h, model),
       isElectron && SshPasswordPromptDialog(h, { props: {} }),
 

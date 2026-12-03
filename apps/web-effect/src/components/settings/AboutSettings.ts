@@ -9,7 +9,7 @@ import {
   type CoreFormContext,
   type CoreFormH,
 } from "./CoreSettingsForm.ts";
-import { SettingsRow } from "./CoreSettingsUi.ts";
+import { settingTitle } from "./CoreSettingsSearch.ts";
 import { WELCOME_SECTION } from "./sections.ts";
 import { DesktopCliCommandRow } from "./DesktopCliCommandRow.ts";
 import { DesktopUpdateSettingsRows } from "../desktop/updates/DesktopUpdateSettingsRows.ts";
@@ -162,8 +162,7 @@ function AboutSettingsView(h: CoreFormH, { m, model, server }: CoreFormContext) 
       title: m(msg("App")),
       children: [
         server?.managedOrganization
-          ? SettingsRow(h, {
-              m,
+          ? Settings.Row(h, {
               title: m(msg("Organization")),
               description: m(
                 msg`This environment is managed by ${{ organization: server.managedOrganization }}. Some settings and features follow its policy.`,
@@ -193,18 +192,18 @@ function AboutSettingsView(h: CoreFormH, { m, model, server }: CoreFormContext) 
                   .children(m(msg("Current version of the application."))),
               ),
         isElectron ? DesktopCliCommandRow(h, {}) : null,
-        SettingsRow(h, {
-          m,
+        Settings.Row(h, {
           id: "mobile-app",
+          title: settingTitle("mobile-app", m),
           description: m(msg("Connect to your server from your phone or tablet.")),
           control: h.div
             .class("flex items-center gap-2")
             .children(MOBILE_STORES.map((store) => StoreButton(h, m, store, model))),
         }),
         server
-          ? SettingsRow(h, {
-              m,
+          ? Settings.Row(h, {
               id: "welcome-page",
+              title: settingTitle("welcome-page", m),
               description: m(msg("See your agents, import projects, and set up your phone.")),
               control: Button(h, {
                 variant: "outline",
@@ -219,9 +218,9 @@ function AboutSettingsView(h: CoreFormH, { m, model, server }: CoreFormContext) 
       id: "legal",
       title: m(msg("Legal")),
       children: [
-        SettingsRow(h, {
-          m,
+        Settings.Row(h, {
           id: "privacy-policy",
+          title: settingTitle("privacy-policy", m),
           description: m(
             msg(
               "How we handle your data, including the pseudonymous product usage data T3 Code collects.",
@@ -233,9 +232,9 @@ function AboutSettingsView(h: CoreFormH, { m, model, server }: CoreFormContext) 
             size: "compact",
           }).children(m(msg("View policy"))),
         }),
-        SettingsRow(h, {
-          m,
+        Settings.Row(h, {
           id: "open-source-licenses",
+          title: settingTitle("open-source-licenses", m),
           description: m(
             msg("Notices for dependencies, assets, and optional tools used by T3 Code."),
           ),

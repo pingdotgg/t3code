@@ -38,19 +38,16 @@ import { SettingsSelect } from "./DataSelect.ts";
 import {
   Button,
   Checkbox,
+  Input,
   LinkButton,
   LucideIcon,
   Settings,
   Switch,
   Textarea,
   Tooltip,
-  inputClass,
 } from "../../ui/index.ts";
 
 type H = Html.H<ProvidersSettingsMessage>;
-
-const TEXT_INPUT = inputClass({ size: "sm" });
-const textInput = (width: string) => inputClass({ size: "sm", width });
 
 /** A text field that commits when it loses focus or Enter is pressed. */
 export const CommitInput = (
@@ -67,15 +64,18 @@ export const CommitInput = (
     readonly width?: string | undefined;
   },
 ) =>
-  h.input
+  Input(h, {
+    value: options.value,
+    size: "sm",
+    width: options.width ?? "w-full sm:w-56",
+    monospace: options.mono,
+    disabled: options.disabled,
+  })
     .attr("type", options.type ?? "text")
     .attr("aria-label", options.label)
     .attr("spellcheck", "false")
     .attr("autocomplete", "off")
     .attr("placeholder", options.placeholder ?? "")
-    .disabled(options.disabled ?? false)
-    .class(textInput(options.width ?? "w-full sm:w-56"), options.mono ? "font-mono" : "")
-    .value(options.value)
     .on("change", ({ value }) => options.onCommit(value));
 
 const ClearButton = (
@@ -498,28 +498,32 @@ export const VariablesEditor = (
                   .attr("aria-label", m(msg("New variable")))
                   .class("flex min-w-0 flex-wrap items-center gap-1.5")
                   .children(
-                    h.input
+                    Input(h, {
+                      value: draft.name,
+                      onUpdate: (value) => Msg.ChangedNewVariableName({ value }),
+                      size: "sm",
+                      width: "w-40",
+                      monospace: true,
+                    })
                       .attr(
                         "aria-label",
                         m(msg`Environment variable name ${{ number: variables.length + 1 }}`),
                       )
                       .attr("placeholder", "NAME")
-                      .attr("spellcheck", "false")
-                      .class(textInput("w-40"), "font-mono")
-                      .value(draft.name)
-                      .on("input", ({ value }) => Msg.ChangedNewVariableName({ value })),
-                    h.input
+                      .attr("spellcheck", "false"),
+                    Input(h, {
+                      value: draft.value,
+                      onUpdate: (value) =>
+                        Msg.ChangedNewVariableValue({ value: Redacted.make(value) }),
+                      size: "sm",
+                      width: "w-48",
+                    })
                       .attr(
                         "aria-label",
                         m(msg`Environment variable value ${{ number: variables.length + 1 }}`),
                       )
                       .attr("type", draft.sensitive ? "password" : "text")
-                      .attr("placeholder", "value")
-                      .class(textInput("w-48"))
-                      .value(draft.value)
-                      .on("input", ({ value }) =>
-                        Msg.ChangedNewVariableValue({ value: Redacted.make(value) }),
-                      ),
+                      .attr("placeholder", "value"),
                     Checkbox(h, {
                       key: `new-variable-sensitive:${instanceId}`,
                       checked: draft.sensitive,
@@ -797,13 +801,15 @@ export const ModelsList = (
         ),
       ),
     h.div.class("flex flex-wrap items-center justify-between gap-2").children(
-      h.input
+      Input(h, {
+        value: model.modelFilter,
+        onUpdate: (value) => Msg.ChangedModelFilter({ value }),
+        size: "sm",
+        width: "w-56 max-w-full",
+      })
         .attr("aria-label", m(msg("Filter models")))
         .attr("placeholder", m(msg("Filter models")))
-        .attr("spellcheck", "false")
-        .class(textInput("w-56 max-w-full"))
-        .value(model.modelFilter)
-        .on("input", ({ value }) => Msg.ChangedModelFilter({ value })),
+        .attr("spellcheck", "false"),
       h.div.class("flex items-center gap-2").children(
         builtIn.length > 0
           ? Button(h, {
@@ -830,19 +836,24 @@ export const ModelsList = (
           .attr("aria-label", m(msg("Add custom model")))
           .class("mt-2 flex flex-wrap items-center gap-2")
           .children(
-            h.input
+            Input(h, {
+              value: draft.slug,
+              onUpdate: (value) => Msg.ChangedCustomModelSlug({ value }),
+              size: "sm",
+              width: "w-48",
+              monospace: true,
+            })
               .attr("aria-label", m(msg("Custom model slug")))
               .attr("placeholder", "model-slug")
-              .attr("spellcheck", "false")
-              .class(textInput("w-48"), "font-mono")
-              .value(draft.slug)
-              .on("input", ({ value }) => Msg.ChangedCustomModelSlug({ value })),
-            h.input
+              .attr("spellcheck", "false"),
+            Input(h, {
+              value: draft.name,
+              onUpdate: (value) => Msg.ChangedCustomModelName({ value }),
+              size: "sm",
+              width: "w-48",
+            })
               .attr("aria-label", m(msg("Custom model name")))
-              .attr("placeholder", m(msg("Display name (optional)")))
-              .class(textInput("w-48"))
-              .value(draft.name)
-              .on("input", ({ value }) => Msg.ChangedCustomModelName({ value })),
+              .attr("placeholder", m(msg("Display name (optional)"))),
             Button(h, {
               variant: "default",
               size: "xs",
@@ -918,18 +929,18 @@ const AuthFlow = (h: H, m: M, row: AgentsProviderRow, model: ProvidersSettingsMo
             .class("grid gap-1 text-xs")
             .children(
               h.span.class("font-medium text-foreground").children(field.label),
-              h.input
-                .attr("type", field.secret ? "password" : "text")
-                .attr("autocomplete", "off")
-                .class(TEXT_INPUT)
-                .value(values[field.name] ?? "")
-                .on("input", ({ value }) =>
+              Input(h, {
+                value: values[field.name] ?? "",
+                onUpdate: (value) =>
                   Msg.ChangedCredentialValue({
                     instanceId,
                     name: field.name,
                     value: Redacted.make(value),
                   }),
-                ),
+                size: "sm",
+              })
+                .attr("type", field.secret ? "password" : "text")
+                .attr("autocomplete", "off"),
             ),
         ),
         h.div.class("flex justify-end").children(
@@ -948,18 +959,18 @@ const AuthFlow = (h: H, m: M, row: AgentsProviderRow, model: ProvidersSettingsMo
         .class("text-muted-foreground")
         .children(m(msg("If the final localhost page does not load, paste its full URL here."))),
       h.div.class("flex gap-2").children(
-        h.input
+        Input(h, {
+          value: model.callbackUrl[instanceId] ?? "",
+          onUpdate: (value) => Msg.ChangedCallbackUrl({ instanceId, value: Redacted.make(value) }),
+          size: "sm",
+          width: "flex-1",
+        })
           .attr("type", "url")
           .attr(
             "aria-label",
             m(msg("If the final localhost page does not load, paste its full URL here.")),
           )
-          .attr("placeholder", "http://localhost:…")
-          .class(textInput("flex-1"))
-          .value(model.callbackUrl[instanceId] ?? "")
-          .on("input", ({ value }) =>
-            Msg.ChangedCallbackUrl({ instanceId, value: Redacted.make(value) }),
-          ),
+          .attr("placeholder", "http://localhost:…"),
         Button(h, {
           variant: "outline",
           size: "compact",

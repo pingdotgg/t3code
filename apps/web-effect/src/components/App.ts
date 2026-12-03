@@ -41,8 +41,6 @@ import {
 import { AppRoute, threadRoute } from "../routes.ts";
 import * as Environments from "../services/Environments.ts";
 import * as OnboardingApi from "../services/OnboardingApi.ts";
-import { streamInEnvironment } from "../services/EnvironmentServices.ts";
-import * as ServerConfig from "../services/ServerConfig.ts";
 import * as SettingsCoreApi from "../services/SettingsCoreApi.ts";
 import * as T3Server from "../services/T3Server.ts";
 import {
@@ -51,12 +49,11 @@ import {
   CreateThread,
   ForkThread,
   LaunchCheckoutThread,
-  loadRightPanelOpen,
-  loadTerminalOpen,
-  PersistRightPanel,
-  PersistTerminalOpen,
+  panelStoresNow,
+  RightPanelStore,
   RunThreadAction,
   SidebarOpenPreference,
+  TerminalStore,
   UpdateTheme,
 } from "./app/appCommands.ts";
 import { AppMessage, AppModel, AppProps, type AppRequest, PageAsk } from "./app/appSchema.ts";
@@ -68,20 +65,31 @@ import {
   isActive,
   KEPT_THREAD_VIEWS,
   linkedRedirect,
+  type PanelStores,
   primaryEnvironmentOf,
   rightPanelKey,
+  rightPanelOpenIn,
+  terminalOpenIn,
   threadContextOf,
+  withRightPanelOpen,
+  withTerminalOpen,
 } from "./app/appState.ts";
 import { redirectOf, unlistedThreadStates, windowTitle } from "./app/appRouting.ts";
 import { NO_FOCUS_CONTEXT, WorkspaceFocus } from "./app/workspaceFocus.ts";
-import { DEFAULT_RESOLVED_KEYBINDINGS, setActiveKeybindings } from "../lib/keybindings.ts";
+import { DEFAULT_RESOLVED_KEYBINDINGS, keybindingsOf } from "../lib/keybindings.ts";
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
 import { LiveClientSettings } from "../queries/LiveClientSettings.ts";
 import { AsyncResult } from "effect/reactivity";
 import { shortcutOf } from "./app/appShortcuts.ts";
 
 import * as Option from "effect/Option";
-import { type AppState, groupedShells, shellArgs, stateOf } from "./app/appShells.ts";
+import {
+  type AppState,
+  groupedShells,
+  otherConfigArgs,
+  shellArgs,
+  stateOf,
+} from "./app/appShells.ts";
 import { LiveShells } from "../queries/LiveShells.ts";
 import { AppView } from "./app/AppView.ts";
 import { parseThreadToastId, threadToastIcon } from "./app/ThreadNotifications.ts";
@@ -95,6 +103,7 @@ import * as DesktopShell from "../services/desktop/DesktopShell.ts";
 const CONNECT_DEVICE_TOAST_PREFIX = "t3-connect-device:";
 import { Toast } from "../ui/index.ts";
 import { Confirmations } from "../ui/Confirmations.ts";
+import { ImageLightbox } from "../ui/ImageLightbox.ts";
 import { applyCoreAppearance } from "../domain/settings/CoreAppearance.ts";
 import { resolveCoreTheme, STANDARD_THEME_ID } from "../domain/settings/CoreThemes.ts";
 
@@ -172,10 +181,30 @@ class OpenWelcomeOnFirstRun extends Command.Service<OpenWelcomeOnFirstRun>()(
   );
 }
 
-/** The open thread's terminal drawer, opened, closed or toggled. */
-const terminalToggle = (model: AppModel, open?: boolean) => {
+/** App's `reads` of apps/web's panel stores, as the helpers in appState.ts take them. */
+const panelStoresOf = (reads: {
+  readonly rightPanelStore: PanelStores["rightPanel"];
+  readonly terminalStore: PanelStores["terminal"];
+}): PanelStores => ({ rightPanel: reads.rightPanelStore, terminal: reads.terminalStore });
+
+/** The write that opens, closes or toggles the open thread's terminal drawer. */
+const terminalToggle = (
+  model: AppModel,
+  reads: Parameters<typeof panelStoresOf>[0],
+  open?: boolean,
+) => {
   const key = rightPanelKey(model);
-  return key === null ? null : { key, open: open ?? model.terminalOpenByThread[key] !== true };
+  if (key === null) return null;
+  const next = open ?? !terminalOpenIn(panelStoresOf(reads), key);
+  return TerminalStore.set(withTerminalOpen(reads.terminalStore, key, next));
+};
+
+/** The write that toggles the open thread's right panel. */
+const rightPanelToggle = (model: AppModel, reads: Parameters<typeof panelStoresOf>[0]) => {
+  const key = rightPanelKey(model);
+  if (key === null) return null;
+  const open = !rightPanelOpenIn(panelStoresOf(reads), key);
+  return RightPanelStore.set(withRightPanelOpen(reads.rightPanelStore, key, open));
 };
 
 function mostRecentProject(shell: {
@@ -246,7 +275,11 @@ export const AppNoDeps = Html.component({
   message: AppMessage,
   // An ask belongs to the moment it was made; Back must not repeat it.
   restore: (model) => ({ ...model, request: null }),
-  reads: { sidebarOpenPreference: SidebarOpenPreference },
+  reads: {
+    sidebarOpenPreference: SidebarOpenPreference,
+    rightPanelStore: RightPanelStore,
+    terminalStore: TerminalStore,
+  },
   queries: {
     // Pushed shells stay out of history: about 600 kB on real data.
     shells: {
@@ -266,6 +299,12 @@ export const AppNoDeps = Html.component({
         }),
       restore: false,
     },
+    // Each other environment's config, for its threads' model options.
+    environmentConfigs: {
+      queryMany: LiveServerConfig,
+      args: ({ model }) => otherConfigArgs(model),
+      restore: false,
+    },
   },
 })
   .make({
@@ -278,20 +317,15 @@ export const AppNoDeps = Html.component({
         authState: "checking",
         authReason: "",
         environments: [],
-        environmentModels: {},
         usageEnvironmentIds: null,
         settingsEnvironmentId: null,
         // A primary-alias `/threads/:id` route is remembered once the primary is known.
         lastActiveThread: $.props.route._tag === "EnvironmentThread" ? $.props.route.params : null,
         keptThreadViews: $.props.route._tag === "EnvironmentThread" ? [$.props.route.params] : [],
-        modelOptions: [],
-        serverSummary: null,
         theme: stored.appearance,
         palette: stored.paletteId,
         overlayOpen: false,
         narrow: null,
-        rightPanelOpenByThread: loadRightPanelOpen(),
-        terminalOpenByThread: loadTerminalOpen(),
         unlistedThread: null,
         commandPaletteOpen: false,
         paletteOpened: false,
@@ -409,8 +443,6 @@ export const AppNoDeps = Html.component({
           ? step
           : step.run(Router.replace(AppRoute, direct).pipe(Command.asNoop));
       },
-      ReceivedEnvironmentModels: ($, { environmentId, models }) =>
-        $.evolve({ environmentModels: (all) => ({ ...all, [environmentId]: models }) }),
       ReceivedShells: ($) => {
         const state = stateOf($.model, $.queries);
         const currentRoute = $.model.route;
@@ -440,8 +472,6 @@ export const AppNoDeps = Html.component({
               ).pipe(Command.asNoop),
             );
       },
-      ReceivedConfig: ($, { models, summary }) =>
-        $.evolve({ modelOptions: models, serverSummary: summary }),
       ReceivedUnlistedThread: ($, { thread }) => {
         const step = $.evolve({ unlistedThread: thread });
         const active = activeThreadOf($.model);
@@ -589,28 +619,16 @@ export const AppNoDeps = Html.component({
           : $.run(SidebarOpenPreference.set(!$.reads.sidebarOpenPreference));
       },
       RequestedToggleDiffPanel: ($) => {
-        const key = rightPanelKey($.model);
-        if (key === null) return $;
-        const open = $.model.rightPanelOpenByThread[key] !== true;
-        return $.evolve({
-          rightPanelOpenByThread: (byThread) => ({ ...byThread, [key]: open }),
-        }).run(PersistRightPanel.make({ threadKey: key, open }));
+        const write = rightPanelToggle($.model, $.reads);
+        return write === null ? $ : $.run(write);
       },
       RequestedToggleTerminal: ($) => {
-        const toggle = terminalToggle($.model);
-        return toggle === null
-          ? $
-          : $.evolve({
-              terminalOpenByThread: (byThread) => ({ ...byThread, [toggle.key]: toggle.open }),
-            }).run(PersistTerminalOpen.make({ threadKey: toggle.key, open: toggle.open }));
+        const write = terminalToggle($.model, $.reads);
+        return write === null ? $ : $.run(write);
       },
       RequestedOpenTerminal: ($) => {
-        const toggle = terminalToggle($.model, true);
-        return toggle === null
-          ? $
-          : $.evolve({
-              terminalOpenByThread: (byThread) => ({ ...byThread, [toggle.key]: toggle.open }),
-            }).run(PersistTerminalOpen.make({ threadKey: toggle.key, open: toggle.open }));
+        const write = terminalToggle($.model, $.reads, true);
+        return write === null ? $ : $.run(write);
       },
       RequestedOpenCommandPalette: ($) =>
         $.evolve({
@@ -646,7 +664,6 @@ export const AppNoDeps = Html.component({
         return $.evolve({
           commandPaletteOpen: false,
           lastActiveThread: thread,
-          rightPanelOpenByThread: (byThread) => ({ ...byThread, [key]: true }),
           ...ask(
             $.model,
             PageAsk.Thread({
@@ -655,7 +672,7 @@ export const AppNoDeps = Html.component({
             }),
           ),
         }).run(
-          PersistRightPanel.make({ threadKey: key, open: true }),
+          RightPanelStore.set(withRightPanelOpen($.reads.rightPanelStore, key, true)),
           Router.push(AppRoute, threadRoute(thread)).pipe(Command.asNoop),
         );
       },
@@ -717,7 +734,7 @@ export const AppNoDeps = Html.component({
         const project = stateOf($.model, $.queries).projects.find((p) =>
           sameProjectRef(projectRefOf(p), ref),
         );
-        const fallback = $.model.modelOptions[0];
+        const fallback = stateOf($.model, $.queries).modelOptions[0];
         return $.run(
           LaunchCheckoutThread.make({
             project: ref,
@@ -776,35 +793,19 @@ export const AppNoDeps = Html.component({
               commandPaletteMode: "contents",
             });
           case "terminal.toggle": {
-            const toggle = terminalToggle($.model);
-            return toggle === null
-              ? $
-              : $.evolve({
-                  terminalOpenByThread: (byThread) => ({ ...byThread, [toggle.key]: toggle.open }),
-                }).run(PersistTerminalOpen.make({ threadKey: toggle.key, open: toggle.open }));
+            const write = terminalToggle($.model, $.reads);
+            return write === null ? $ : $.run(write);
           }
-          case "diff.toggle": {
-            const key = rightPanelKey($.model);
-            if (key === null) return $;
-            const open = $.model.rightPanelOpenByThread[key] !== true;
-            return $.evolve({
-              rightPanelOpenByThread: (byThread) => ({ ...byThread, [key]: open }),
-            }).run(PersistRightPanel.make({ threadKey: key, open }));
-          }
+          case "diff.toggle":
           case "rightPanel.toggle": {
-            const key = rightPanelKey($.model);
-            if (key === null) return $;
-            const open = $.model.rightPanelOpenByThread[key] !== true;
-            return $.evolve({
-              rightPanelOpenByThread: (byThread) => ({ ...byThread, [key]: open }),
-            }).run(PersistRightPanel.make({ threadKey: key, open }));
+            const write = rightPanelToggle($.model, $.reads);
+            return write === null ? $ : $.run(write);
           }
           case "preview.toggle": {
             const key = rightPanelKey($.model);
             if (key === null) return $;
-            const show = $.model.rightPanelOpenByThread[key] !== true;
+            const show = !rightPanelOpenIn(panelStoresOf($.reads), key);
             return $.evolve({
-              rightPanelOpenByThread: (byThread) => ({ ...byThread, [key]: true }),
               ...ask(
                 $.model,
                 PageAsk.Thread({
@@ -812,21 +813,20 @@ export const AppNoDeps = Html.component({
                   ask: ThreadAsk.Panel({ ask: PanelAsk.TogglePreview({ show }) }),
                 }),
               ),
-            }).run(PersistRightPanel.make({ threadKey: key, open: true }));
+            }).run(RightPanelStore.set(withRightPanelOpen($.reads.rightPanelStore, key, true)));
           }
           case "view.reopenClosed": {
             const key = rightPanelKey($.model);
             if (key === null) return $;
-            return $.evolve({
-              rightPanelOpenByThread: (byThread) => ({ ...byThread, [key]: true }),
-              ...ask(
+            return $.evolve(
+              ask(
                 $.model,
                 PageAsk.Thread({
                   threadKey: key,
                   ask: ThreadAsk.Panel({ ask: PanelAsk.ReopenClosed() }),
                 }),
               ),
-            }).run(PersistRightPanel.make({ threadKey: key, open: true }));
+            ).run(RightPanelStore.set(withRightPanelOpen($.reads.rightPanelStore, key, true)));
           }
           case "chat.find": {
             const find = findAsk($.model);
@@ -993,37 +993,12 @@ export const AppNoDeps = Html.component({
             ),
           ),
         ),
-        // One config stream per other environment, keyed by its id so adding or removing an
-        // environment leaves the others' running.
-        ...(model.authState === "authenticated"
-          ? model.environments.flatMap((env) =>
-              env.primary
-                ? []
-                : [
-                    Subscription.make(
-                      `config:${env.environmentId}`,
-                      Stream.unwrap(
-                        Effect.map(Effect.service(T3Server.T3Server), (server) =>
-                          server.configStream.pipe(
-                            Stream.map(({ models }) =>
-                              AppMessage.ReceivedEnvironmentModels({
-                                environmentId: env.environmentId,
-                                models: [...models],
-                              }),
-                            ),
-                            Stream.catch(() => Stream.empty),
-                          ),
-                        ),
-                      ).pipe(streamInEnvironment(env.environmentId)),
-                    ),
-                  ],
-            )
-          : []),
         // The page's keys: one keydown listener per phase. History runs in the capture phase, before
         // a focused editor can consume its key, as in apps/web.
         HtmlSubscription.onDocument(
           "keydown",
-          (press) => shortcutOf(model, keybindings, press, "capture"),
+          // The panel stores are read at the press: subscriptions have no `reads`.
+          (press) => shortcutOf(model, keybindings, press, "capture", panelStoresNow()),
           {
             preventDefault: true,
             capture: true,
@@ -1031,7 +1006,7 @@ export const AppNoDeps = Html.component({
         ),
         HtmlSubscription.onDocument(
           "keydown",
-          (press) => shortcutOf(model, keybindings, press, "bubble"),
+          (press) => shortcutOf(model, keybindings, press, "bubble", panelStoresNow()),
           {
             preventDefault: true,
           },
@@ -1045,22 +1020,6 @@ export const AppNoDeps = Html.component({
             Effect.map(WorkspaceFocus, (focus) =>
               focus.context.pipe(
                 Stream.map((context) => AppMessage.ChangedFocus({ focus: context })),
-              ),
-            ),
-          ),
-        ),
-        // Every shortcut resolves against the primary server's keymap, the user's overrides included.
-        Subscription.make(
-          "keybindings",
-          Stream.unwrap(
-            Effect.map(ServerConfig.ServerConfig, (server) =>
-              server.config.pipe(
-                Stream.map((config) => config.keybindings),
-                Stream.changes,
-                Stream.flatMap((keybindings) => {
-                  setActiveKeybindings(keybindings);
-                  return Stream.empty;
-                }),
               ),
             ),
           ),
@@ -1168,21 +1127,6 @@ export const AppNoDeps = Html.component({
             ),
           ),
         ),
-        model.authState === "authenticated" &&
-          Subscription.make(
-            "config",
-            Stream.unwrap(
-              Effect.gen(function* () {
-                const server = yield* T3Server.T3Server;
-                return server.configStream.pipe(
-                  Stream.map(({ models, summary }) =>
-                    AppMessage.ReceivedConfig({ models: [...models], summary }),
-                  ),
-                  Stream.catch(() => Stream.empty),
-                );
-              }),
-            ),
-          ),
       ];
     },
     head: ({ model, queries }) => [
@@ -1195,6 +1139,8 @@ export const AppNoDeps = Html.component({
         ...state,
         // The overlay on a narrow window; wider ones show the saved preference.
         sidebarOpen: plain.narrow === true ? plain.overlayOpen : h.reads.sidebarOpenPreference,
+        panels: panelStoresOf(h.reads),
+        keybindings: keybindingsOf(h.queries.config),
       };
       return I18n(h, {
         key: "i18n",
@@ -1271,7 +1217,7 @@ export const AppNoDeps = Html.component({
     Component.provide(OpenLocalWorkspace.layer),
     Component.provide(Router.Back.layer),
     Component.provide(Router.Forward.layer),
-    Component.provide(Confirmations.layer),
+    Component.provide([Confirmations.layer, ImageLightbox.layer]),
     Component.provide(
       Layer.mergeAll(LiveShells.layer, LiveServerConfig.layer, LiveClientSettings.layer),
     ),

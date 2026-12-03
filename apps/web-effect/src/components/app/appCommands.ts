@@ -1,6 +1,5 @@
 import { Command, Component, Router, UiAtom } from "effect/ui";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { LiveShells } from "../../queries/LiveShells.ts";
 import {
@@ -11,7 +10,7 @@ import {
   ScopedThreadRef,
 } from "@t3tools/contracts";
 
-import { storedAtom, storedJson } from "../../lib/storage.ts";
+import { storedAtom, storedAtomSnapshot } from "../../lib/storage.ts";
 import { ThemeMode } from "../../lib/theme.ts";
 import * as ComposerApi from "../../services/ComposerApi.ts";
 import * as EnvironmentServices from "../../services/EnvironmentServices.ts";
@@ -19,6 +18,7 @@ import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
 import * as T3Server from "../../services/T3Server.ts";
 import { AppRoute } from "../../routes.ts";
 import { AppMessage } from "./appSchema.ts";
+import { emptyStore, type PanelStores } from "./appState.ts";
 
 export class CheckAuth extends Command.Service<CheckAuth>()("t3/CheckAuth", {
   args: {},
@@ -281,85 +281,33 @@ export class UpdateTheme extends Command.Service<UpdateTheme>()("t3/UpdateTheme"
   );
 }
 
-// apps/web's persisted right-panel store; this app reads and writes only each thread's `isOpen`,
-// keeping every other field the React app wrote.
-const RIGHT_PANEL_STORE_VERSION = 16;
-const AnyRecord = Schema.Record(Schema.String, Schema.Unknown);
-const rightPanelStore = storedJson("t3code:right-panel-state:v2", AnyRecord);
+// apps/web's persisted right-panel and terminal UI stores, whole: this app reads and writes only
+// each thread's `isOpen` and `terminalOpen` (see appState.ts), keeping every field apps/web wrote.
+const RIGHT_PANEL_STORE_KEY = "t3code:right-panel-state:v2";
+const TERMINAL_STORE_KEY = "t3code:terminal-state:v1";
+const StoredRecord = Schema.Record(Schema.String, Schema.Unknown);
+const emptyRightPanelStore = () => emptyStore("rightPanel");
+const emptyTerminalStore = () => emptyStore("terminal");
 
-const recordOf = (value: unknown): Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value)
-    ? Object.fromEntries(Object.entries(value))
-    : {};
-
-export function loadRightPanelOpen(): Record<string, boolean> {
-  const byThreadKey = recordOf(recordOf(rightPanelStore.readOr({}).state).byThreadKey);
-  return Object.fromEntries(
-    Object.entries(byThreadKey).flatMap(([key, entry]) =>
-      recordOf(entry).isOpen === true ? [[key, true]] : [],
-    ),
-  );
-}
-
-export const PersistRightPanel = Command.make(
-  "PersistRightPanel",
-  { args: { threadKey: Schema.String, open: Schema.Boolean } },
-  ({ threadKey, open }) =>
-    Effect.gen(function* () {
-      const store = recordOf(Option.getOrUndefined(yield* rightPanelStore.get));
-      const state = recordOf(store.state);
-      const byThreadKey = recordOf(state.byThreadKey);
-      yield* rightPanelStore.set({
-        ...store,
-        state: {
-          threadPanelVisibilityByThreadKey: {},
-          ...state,
-          byThreadKey: {
-            ...byThreadKey,
-            [threadKey]: { ...recordOf(byThreadKey[threadKey]), isOpen: open },
-          },
-        },
-        version: store.version ?? RIGHT_PANEL_STORE_VERSION,
-      });
-      return Component.noop;
-    }),
+/** apps/web's right-panel store, which holds whether each thread's right panel is open. */
+export const RightPanelStore = UiAtom.share(
+  storedAtom(RIGHT_PANEL_STORE_KEY, StoredRecord, emptyRightPanelStore),
+  { name: "RightPanelStore", schema: StoredRecord },
 );
 
-// apps/web's persisted terminal UI store; only each thread's `terminalOpen` is read and written.
-const TERMINAL_STORE_VERSION = 4;
-const terminalStore = storedJson("t3code:terminal-state:v1", AnyRecord);
-
-export function loadTerminalOpen(): Record<string, boolean> {
-  const byThreadKey = recordOf(recordOf(terminalStore.readOr({}).state).terminalUiStateByThreadKey);
-  return Object.fromEntries(
-    Object.entries(byThreadKey).flatMap(([key, entry]) =>
-      recordOf(entry).terminalOpen === true ? [[key, true]] : [],
-    ),
-  );
-}
-
-export const PersistTerminalOpen = Command.make(
-  "PersistTerminalOpen",
-  { args: { threadKey: Schema.String, open: Schema.Boolean } },
-  ({ threadKey, open }) =>
-    Effect.gen(function* () {
-      const store = recordOf(Option.getOrUndefined(yield* terminalStore.get));
-      const state = recordOf(store.state);
-      const byThreadKey = recordOf(state.terminalUiStateByThreadKey);
-      yield* terminalStore.set({
-        ...store,
-        state: {
-          ...state,
-          terminalUiStateByThreadKey: {
-            ...byThreadKey,
-            [threadKey]: { ...recordOf(byThreadKey[threadKey]), terminalOpen: open },
-          },
-        },
-        version: store.version ?? TERMINAL_STORE_VERSION,
-      });
-      return Component.noop;
-    }),
+/** apps/web's terminal UI store, which holds whether each thread's terminal drawer is open. */
+export const TerminalStore = UiAtom.share(
+  storedAtom(TERMINAL_STORE_KEY, StoredRecord, emptyTerminalStore),
+  { name: "TerminalStore", schema: StoredRecord },
 );
+
+/** Both stores as saved now, for the document key listener, which has no `reads`. */
+const rightPanelNow = storedAtomSnapshot(RIGHT_PANEL_STORE_KEY, StoredRecord, emptyRightPanelStore);
+const terminalNow = storedAtomSnapshot(TERMINAL_STORE_KEY, StoredRecord, emptyTerminalStore);
+export const panelStoresNow = (): PanelStores => ({
+  rightPanel: rightPanelNow(),
+  terminal: terminalNow(),
+});
 
 // apps/web's SidebarProvider key, so both apps open with the sidebar as it was left.
 /** Whether the sidebar is open on a wide window, as apps/web saves it. */

@@ -22,7 +22,12 @@ import type { M } from "gt-i18n";
 
 import { I18n } from "../i18n/I18n.ts";
 import { messagesFor } from "../i18n/messages.ts";
-import { resolveHandledCommand, shortcutLabelForCommand } from "../lib/keybindings.ts";
+import {
+  keybindingsOf,
+  resolveHandledCommand,
+  shortcutLabelForCommand,
+} from "../lib/keybindings.ts";
+import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
 import { isShortcutBlockedByOpenLayer } from "./composer/promptEditor/typeToFocus.ts";
 import * as PreviewApi from "../services/PreviewApi.ts";
 import * as ComposerApi from "../services/ComposerApi.ts";
@@ -819,6 +824,13 @@ export const DiffViewNoDeps = Html.component({
   message: DiffViewMessage,
   events: DiffViewEvents,
   reads: { i18n: I18n },
+  queries: {
+    config: {
+      query: LiveServerConfig,
+      args: ({ props }) => ({ environmentId: props.environmentId }),
+      restore: false,
+    },
+  },
   restore: false,
 }).make({
   init: ($) => {
@@ -1263,7 +1275,7 @@ export const DiffViewNoDeps = Html.component({
     SucceededClosePreview: ($, { lastTab }) =>
       lastTab && $.model.surfaces.length === 0 ? $.emit(DiffViewEvents.RequestedClose()) : $,
   },
-  subscriptions: ({ props, model }) => {
+  subscriptions: ({ props, model, queries }) => {
     const threadId = props.threadId;
     const launcher = launcherKinds(props, model);
     return [
@@ -1319,6 +1331,7 @@ export const DiffViewNoDeps = Html.component({
           if (launched !== null) return DiffViewMessage.PickedAddSurface({ kind: launched });
           if (press.defaultPrevented || press.composing || press.repeat) return undefined;
           const command = resolveHandledCommand(press, PANEL_SHORTCUTS, {
+            keybindings: keybindingsOf(queries.config),
             context: { rightPanelOpen: true },
           });
           return command === null || isShortcutBlockedByOpenLayer(command)
@@ -1396,6 +1409,7 @@ export const DiffViewNoDeps = Html.component({
   },
   view: (h, model) => {
     const props = h.props;
+    const keybindings = keybindingsOf(h.queries.config);
     const m = messagesFor(h.reads.i18n.locale);
     const threadId = props.threadId;
     const editor = props.editor ?? "vscode";
@@ -1659,9 +1673,9 @@ export const DiffViewNoDeps = Html.component({
             : layoutToggle({
                 id: "terminal",
                 label: m(msg("Toggle terminal drawer")),
-                tooltip: shortcutLabelForCommand("terminal.toggle")
+                tooltip: shortcutLabelForCommand("terminal.toggle", { keybindings })
                   ? m(
-                      msg`Toggle terminal drawer (${{ shortcut: shortcutLabelForCommand("terminal.toggle") ?? "" }})`,
+                      msg`Toggle terminal drawer (${{ shortcut: shortcutLabelForCommand("terminal.toggle", { keybindings }) ?? "" }})`,
                     )
                   : m(msg("Toggle terminal drawer")),
                 pressed: props.terminalOpen,
@@ -1671,9 +1685,9 @@ export const DiffViewNoDeps = Html.component({
           layoutToggle({
             id: "right-panel",
             label: m(msg("Toggle right panel")),
-            tooltip: shortcutLabelForCommand("rightPanel.toggle")
+            tooltip: shortcutLabelForCommand("rightPanel.toggle", { keybindings })
               ? m(
-                  msg`Toggle right panel (${{ shortcut: shortcutLabelForCommand("rightPanel.toggle") ?? "" }})`,
+                  msg`Toggle right panel (${{ shortcut: shortcutLabelForCommand("rightPanel.toggle", { keybindings }) ?? "" }})`,
                 )
               : m(msg("Toggle right panel")),
             pressed: true,
@@ -1771,6 +1785,7 @@ export const DiffViewNoDeps = Html.component({
               cwd: props.cwd || ".",
               theme: props.theme,
               placement: "panel",
+              keybindings,
             },
             onEmit: (event) =>
               event._tag === "RequestedClose"
@@ -1795,7 +1810,7 @@ export const DiffViewNoDeps = Html.component({
           return session
             ? PreviewSurface(h, {
                 key: surface.id,
-                props: { threadId, snapshot: session },
+                props: { threadId, snapshot: session, keybindings },
                 onEmit: (event) =>
                   event._tag === "RequestedShowTab"
                     ? DiffViewMessage.RequestedShowPreviewTab({ tabId: event.tabId })
@@ -2029,6 +2044,7 @@ export const DiffViewNoDeps = Html.component({
 });
 
 export const DiffView = DiffViewNoDeps.pipe(
+  Component.provide(LiveServerConfig.layer),
   Component.provide(ClosePreview.layer),
   Component.provide(DuplicatePreview.layer),
   Component.provide(StartSideChat.layer),

@@ -15,10 +15,12 @@ import {
   type CoreFormContext,
   type CoreFormH,
 } from "./CoreSettingsForm.ts";
-import { InlineLinks, SettingsRow, CoreSelect } from "./CoreSettingsUi.ts";
+import { InlineLinks } from "./CoreSettingsUi.ts";
+import { settingTitle } from "./CoreSettingsSearch.ts";
+import { SettingsSelect } from "./DataSelect.ts";
 import { InheritanceBadge } from "./DataSettingInheritance.ts";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig.ts";
-import { Button, Settings, Switch, inputClass } from "../../ui/index.ts";
+import { Button, Input, Settings, Switch } from "../../ui/index.ts";
 
 // Port of apps/web/src/components/settings/LabsSettingsPanel.tsx. /settings/beta redirects here.
 
@@ -90,9 +92,9 @@ function LabsSettingsView(
       id: "beta",
       title: m(msg("Beta")),
       children: [
-        SettingsRow(h, {
-          m,
+        Settings.Row(h, {
           id: "boring-sidebar",
+          title: settingTitle("boring-sidebar", m),
           description: m(
             msg(
               "Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.",
@@ -106,9 +108,9 @@ function LabsSettingsView(
           children: client.boringSidebarEnabled
             ? [
                 h.div.class("mt-2 mb-2 border-l-2 border-border ps-3").children(
-                  SettingsRow(h, {
-                    m,
+                  Settings.Row(h, {
                     id: "boring-sidebar-multiline",
+                    title: settingTitle("boring-sidebar-multiline", m),
                     description: m(
                       msg(
                         "Show folder threads on two lines: the title, then the branch, pull request, and agent.",
@@ -128,9 +130,9 @@ function LabsSettingsView(
         }),
         // Signed out of T3 Connect, the row offers to sign in instead of its switch.
         cloudAuthStatus === "signed-out"
-          ? SettingsRow(h, {
-              m,
+          ? Settings.Row(h, {
               id: "guest-links",
+              title: settingTitle("guest-links", m),
               description: m(
                 msg(
                   "Share a thread with a guest who watches it live in a browser and sends messages you approve. Sign in to T3 Connect to use guest links.",
@@ -142,9 +144,9 @@ function LabsSettingsView(
                 onPress: CoreFormMessage.PressedCloudSignIn(),
               }).children(m(msg("Sign in"))),
             })
-          : SettingsRow(h, {
-              m,
+          : Settings.Row(h, {
               id: "guest-links",
+              title: settingTitle("guest-links", m),
               badge: layers("guestSharingEnabled"),
               disabled: unavailable,
               description: InlineLinks(
@@ -161,9 +163,9 @@ function LabsSettingsView(
                 model.savingServer,
               ),
             }),
-        SettingsRow(h, {
-          m,
+        Settings.Row(h, {
           id: "linked-environments-beta",
+          title: settingTitle("linked-environments-beta", m),
           badge: layers("linkedEnvironmentsEnabled"),
           disabled: unavailable,
           description: InlineLinks(
@@ -180,9 +182,9 @@ function LabsSettingsView(
             model.savingServer,
           ),
         }),
-        SettingsRow(h, {
-          m,
+        Settings.Row(h, {
           id: "workflows-beta",
+          title: settingTitle("workflows-beta", m),
           badge: layers("workflowsEnabled"),
           disabled: unavailable,
           description: m(
@@ -199,9 +201,9 @@ function LabsSettingsView(
           ),
         }),
         settings?.workflowsEnabled
-          ? SettingsRow(h, {
-              m,
+          ? Settings.Row(h, {
               id: "workflow-skipped-runs",
+              title: settingTitle("workflow-skipped-runs", m),
               badge: layers("workflowSkippedRunsKept"),
               description: m(
                 msg(
@@ -210,23 +212,24 @@ function LabsSettingsView(
               ),
               reset:
                 kept !== DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT
-                  ? {
+                  ? Settings.ResetButton(h, {
                       label: m(msg("Reset skipped runs kept to default")),
                       onPress: setServer({
                         workflowSkippedRunsKept: DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT,
                       }),
-                    }
+                    })
                   : null,
-              control: h.input
+              control: Input(h, {
+                value: keptDraft,
+                onUpdate: (value) =>
+                  CoreFormMessage.UpdatedDraft({ id: "workflow-skipped-runs", value }),
+                size: "sm",
+                width: "w-24",
+              })
                 .attr("type", "number")
                 .attr("min", "0")
                 .attr("max", String(MAX_WORKFLOW_SKIPPED_RUNS_KEPT))
                 .attr("aria-label", m(msg("Skipped runs kept")))
-                .class(inputClass({ size: "sm" }), "w-24!")
-                .value(keptDraft)
-                .on("input", ({ value }) =>
-                  CoreFormMessage.UpdatedDraft({ id: "workflow-skipped-runs", value }),
-                )
                 .on("change", ({ value }) => {
                   const next = Number(value);
                   return Number.isInteger(next) &&
@@ -238,9 +241,9 @@ function LabsSettingsView(
                 }),
             })
           : null,
-        SettingsRow(h, {
-          m,
+        Settings.Row(h, {
           id: "prompt-suggestions-beta",
+          title: settingTitle("prompt-suggestions-beta", m),
           badge: layers("promptSuggestionsEnabled"),
           disabled: unavailable,
           description: m(
@@ -256,9 +259,9 @@ function LabsSettingsView(
             model.savingServer,
           ),
         }),
-        SettingsRow(h, {
-          m,
+        Settings.Row(h, {
           id: "simlock-hosts",
+          title: settingTitle("simlock-hosts", m),
           badge: layers("simlockDeviceHostsEnabled"),
           disabled: unavailable,
           description: InlineLinks(
@@ -284,9 +287,9 @@ function LabsSettingsView(
           ),
         }),
         server?.fastWorktreeCheckout
-          ? SettingsRow(h, {
-              m,
+          ? Settings.Row(h, {
               id: "worktree-fast-checkout",
+              title: settingTitle("worktree-fast-checkout", m),
               badge: layers("fastWorktreeCheckout"),
               description: m(
                 msg(
@@ -303,12 +306,13 @@ function LabsSettingsView(
             })
           : null,
         server?.agentFeedback && settings
-          ? SettingsRow(h, {
-              m,
+          ? Settings.Row(h, {
               id: "agent-feedback",
+              title: settingTitle("agent-feedback", m),
               badge: layers("agentFeedback"),
               description: m(AGENT_FEEDBACK_MODE_DESCRIPTIONS[settings.agentFeedback.mode]),
-              control: CoreSelect(h, {
+              control: SettingsSelect(h, {
+                key: "agent-feedback",
                 value: settings.agentFeedback.mode,
                 label: m(msg("Agent feedback")),
                 disabled: model.savingServer,

@@ -58,7 +58,7 @@ import { fontDefaultFamilies } from "../../domain/settings/CoreAppearance.ts";
 import { CodeFontPreview, PromptFontPreview, TerminalFontPreview } from "./CoreFontPreviews.ts";
 import { CoreIcon } from "./CoreSettingsIcons.ts";
 import { settingTitle } from "./CoreSettingsSearch.ts";
-import { SettingsRow, Slider, CoreSelect } from "./CoreSettingsUi.ts";
+import { SettingsSelect } from "./DataSelect.ts";
 import {
   EDITABLE_THEME_ROLES,
   findTheme,
@@ -80,12 +80,13 @@ import {
   Button,
   buttonClass,
   Checkbox,
+  Collapsible,
   Dialog,
   Input,
   Settings,
   Skeleton,
+  Slider,
   Switch,
-  inputClass,
 } from "../../ui/index.ts";
 import { ThemeJsonEditor } from "./CoreThemeJsonEditor.ts";
 import { ThemeSearch } from "./CoreThemeSearch.ts";
@@ -677,7 +678,8 @@ function ThemeEditorDialog(
                 ),
                 h.label.class("flex flex-col gap-1.5 text-xs font-medium").children(
                   m(msg("Appearance")),
-                  CoreSelect(h, {
+                  SettingsSelect(h, {
+                    key: "theme-appearance",
                     label: m(msg("Theme appearance")),
                     value: dialog.appearance,
                     options: [
@@ -934,10 +936,9 @@ function FontRow<C extends View.Children<CoreFormMessage> = []>(
   const draft = edited ? field.value : family;
   const dirty = family !== DEFAULTS[options.family] || size !== DEFAULTS[options.size];
   const problem = field._tag === "Invalid" ? field.errors[0] : null;
-  return SettingsRow(h, {
-    m,
+  return Settings.Row(h, {
     id: options.id,
-    ...(options.title ? { title: options.title } : {}),
+    title: options.title ?? settingTitle(options.id, m),
     children: options.preview ?? [],
     description: problem
       ? h.span.children(
@@ -947,16 +948,22 @@ function FontRow<C extends View.Children<CoreFormMessage> = []>(
         )
       : options.description,
     reset: dirty
-      ? {
+      ? Settings.ResetButton(h, {
           label: options.resetLabel,
           onPress: setClient({
             [options.family]: DEFAULTS[options.family],
             [options.size]: DEFAULTS[options.size],
           }),
-        }
+        })
       : null,
     control: h.div.class("flex w-full items-center gap-2 sm:w-auto").children(
-      h.input
+      Input(h, {
+        value: draft,
+        onUpdate: (value) => CoreFormMessage.UpdatedFontFamily({ key: options.family, value }),
+        size: "sm",
+        width: "w-full flex-1 sm:w-44",
+        invalid: Boolean(problem),
+      })
         .attr("type", "text")
         .attr(
           "aria-label",
@@ -964,19 +971,14 @@ function FontRow<C extends View.Children<CoreFormMessage> = []>(
         )
         .attr("placeholder", options.placeholder)
         .attr("spellcheck", "false")
-        .attr("aria-invalid", problem ? "true" : undefined)
-        .class(inputClass({ size: "sm" }), "min-w-0 flex-1 sm:w-44")
         .style({ fontFamily: draft.trim() ? draft : "inherit" })
-        .value(draft)
-        .on("input", ({ value }) =>
-          CoreFormMessage.UpdatedFontFamily({ key: options.family, value }),
-        )
         .on("change", ({ value }) =>
           value.trim() !== family.trim() || problem
             ? CoreFormMessage.CommittedFontFamily({ key: options.family })
             : undefined,
         ),
-      CoreSelect(h, {
+      SettingsSelect(h, {
+        key: `${options.id}-size`,
         value: String(size),
         label: options.sizeLabel,
         options: sizeOptions(options.min, options.max),
@@ -1091,16 +1093,16 @@ function TypographySection(h: CoreFormH, context: CoreFormContext) {
     title: m(msg("Typography")),
     children: [
       ...rows,
-      SettingsRow(h, {
-        m,
+      Settings.Row(h, {
         id: "word-wrap",
+        title: settingTitle("word-wrap", m),
         description: m(msg("Wrap long lines in code blocks, diffs, and file previews by default.")),
         reset:
           client.wordWrap !== DEFAULTS.wordWrap
-            ? {
+            ? Settings.ResetButton(h, {
                 label: m(msg("Reset word wrapping to default")),
                 onPress: setClient({ wordWrap: DEFAULTS.wordWrap }),
-              }
+              })
             : null,
         control: Switch(h, {
           checked: client.wordWrap,
@@ -1112,9 +1114,9 @@ function TypographySection(h: CoreFormH, context: CoreFormContext) {
         open: model.open["typography-advanced"] === true,
         onToggle: toggleFold("typography-advanced"),
         children: [
-          SettingsRow(h, {
-            m,
+          Settings.Row(h, {
             id: "separate-fonts",
+            title: settingTitle("separate-fonts", m),
             description: m(
               msg(
                 "Set the prompt, code, and terminal fonts separately instead of one monospace font.",
@@ -1127,8 +1129,7 @@ function TypographySection(h: CoreFormH, context: CoreFormContext) {
             }),
           }),
           isMacPlatform(navigator.platform)
-            ? SettingsRow(h, {
-                m,
+            ? Settings.Row(h, {
                 id: "font-smoothing",
                 title: m(msg("Font smoothing")),
                 description: m(
@@ -1136,10 +1137,10 @@ function TypographySection(h: CoreFormH, context: CoreFormContext) {
                 ),
                 reset:
                   client.fontSmoothing !== DEFAULTS.fontSmoothing
-                    ? {
+                    ? Settings.ResetButton(h, {
                         label: m(msg("Reset font smoothing to default")),
                         onPress: setClient({ fontSmoothing: DEFAULTS.fontSmoothing }),
-                      }
+                      })
                     : null,
                 control: Switch(h, {
                   checked: client.fontSmoothing,
@@ -1160,64 +1161,74 @@ function ThreadDetailsRow(h: CoreFormH, { m, client, model }: CoreFormContext) {
     (item) => threadDetailsVisible(item, client) === item.defaultVisible,
   );
   const open = model.open["thread-details-items"] === true;
-  return SettingsRow(h, {
-    m,
-    id: "thread-details-items",
-    description: m(
-      msg("Choose what the thread details card shows. You can also right-click the card."),
-    ),
-    reset: isDefault
-      ? null
-      : {
-          label: m(msg("Reset thread details to default")),
-          onPress: setClient({ threadDetailsItems: {}, threadDetailsUsageEnabled: false }),
-        },
-    control: Button(h, {
-      variant: "outline",
-      size: "sm",
-      align: "between",
-      onPress: toggleFold("thread-details-items"),
-    })
-      .attr("aria-expanded", open ? "true" : "false")
-      .attr(
-        "aria-label",
-        m(msg`Thread details: ${{ enabled }} of ${{ total: THREAD_DETAILS_ITEMS.length }} on`),
-      )
-      .class("w-full sm:w-40")
-      .children(
-        m(msg`${{ enabled }} of ${{ total: THREAD_DETAILS_ITEMS.length }} on`),
-        Icons.chevronDown(h, 12),
-      ),
-    children: open
-      ? [
-          h.div
-            .attr("role", "group")
-            .attr("aria-label", m(msg("Thread details items")))
-            .class("mb-2 grid gap-1 sm:grid-cols-2")
-            .children(
-              THREAD_DETAILS_ITEMS.map((item) => {
-                const visible = threadDetailsVisible(item, client);
-                return h.label
-                  .key(item.id)
-                  .class(
-                    "flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-xs text-foreground hover:bg-accent",
-                  )
-                  .children(
-                    Checkbox(h, {
-                      key: item.id,
-                      checked: visible,
-                      label: m(item.label),
-                      onCheckedChange: (checked) =>
-                        setClient({
-                          threadDetailsItems: setThreadDetailsItem(client, item, checked),
-                        }),
-                    }),
-                    m(item.label),
-                  );
+  return Collapsible.Root(h, {
+    key: "thread-details-items",
+    props: { open },
+    onEmit: Collapsible.events(h, { onToggle: () => toggleFold("thread-details-items") }),
+    view: (fold) =>
+      fold.root(
+        Settings.Row(h, {
+          id: "thread-details-items",
+          title: settingTitle("thread-details-items", m),
+          description: m(
+            msg("Choose what the thread details card shows. You can also right-click the card."),
+          ),
+          reset: isDefault
+            ? null
+            : Settings.ResetButton(h, {
+                label: m(msg("Reset thread details to default")),
+                onPress: setClient({ threadDetailsItems: {}, threadDetailsUsageEnabled: false }),
               }),
+          control: Button(h, {
+            variant: "outline",
+            size: "sm",
+            align: "between",
+            element: fold.trigger(h.button),
+          })
+            .attr(
+              "aria-label",
+              m(
+                msg`Thread details: ${{ enabled }} of ${{ total: THREAD_DETAILS_ITEMS.length }} on`,
+              ),
+            )
+            .class("w-full sm:w-40")
+            .children(
+              m(msg`${{ enabled }} of ${{ total: THREAD_DETAILS_ITEMS.length }} on`),
+              Icons.chevronDown(h, 12),
             ),
-        ]
-      : [],
+          children: [
+            fold
+              .panel(
+                h.div
+                  .attr("role", "group")
+                  .attr("aria-label", m(msg("Thread details items")))
+                  .class("mb-2 grid gap-1 sm:grid-cols-2"),
+              )
+              ?.children(
+                THREAD_DETAILS_ITEMS.map((item) => {
+                  const visible = threadDetailsVisible(item, client);
+                  return h.label
+                    .key(item.id)
+                    .class(
+                      "flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-xs text-foreground hover:bg-accent",
+                    )
+                    .children(
+                      Checkbox(h, {
+                        key: item.id,
+                        checked: visible,
+                        label: m(item.label),
+                        onCheckedChange: (checked) =>
+                          setClient({
+                            threadDetailsItems: setThreadDetailsItem(client, item, checked),
+                          }),
+                      }),
+                      m(item.label),
+                    );
+                }),
+              ) ?? null,
+          ],
+        }),
+      ),
   });
 }
 
@@ -1236,62 +1247,63 @@ function AppearanceSettingsView(h: CoreFormH, context: CoreFormContext) {
       id: "appearance-interface",
       title: m(msg("Interface")),
       children: [
-        SettingsRow(h, {
-          m,
+        Settings.Row(h, {
           id: "setting-appearance-contrast",
+          title: settingTitle("setting-appearance-contrast", m),
           description: m(msg("Adjust the contrast of colors and borders across the interface.")),
           reset:
             client.appearanceContrast !== DEFAULTS.appearanceContrast
-              ? {
+              ? Settings.ResetButton(h, {
                   label: m(msg("Reset contrast to default")),
                   onPress: setClient({ appearanceContrast: DEFAULTS.appearanceContrast }),
-                }
+                })
               : null,
           control: Slider(h, {
-            id: "appearance-contrast",
+            key: "appearance-contrast",
             label: m(msg("Contrast")),
             value: client.appearanceContrast,
             min: MIN_APPEARANCE_CONTRAST,
             max: MAX_APPEARANCE_CONTRAST,
             step: 5,
-            unit: "%",
+            readout: { unit: "%" },
             onChange: (appearanceContrast) => setClient({ appearanceContrast }),
           }),
         }),
-        SettingsRow(h, {
-          m,
+        Settings.Row(h, {
           id: "setting-glass-opacity",
+          title: settingTitle("setting-glass-opacity", m),
           description: m(msg("Higher values make menus, dialogs, and the composer more solid.")),
           reset:
             client.glassOpacity !== DEFAULTS.glassOpacity
-              ? {
+              ? Settings.ResetButton(h, {
                   label: m(msg("Reset glass opacity to default")),
                   onPress: setClient({ glassOpacity: DEFAULTS.glassOpacity }),
-                }
+                })
               : null,
           control: Slider(h, {
-            id: "glass-opacity",
+            key: "glass-opacity",
             label: m(msg("Glass opacity")),
             value: client.glassOpacity,
             min: MIN_GLASS_OPACITY,
             max: MAX_GLASS_OPACITY,
             step: 5,
-            unit: "%",
+            readout: { unit: "%" },
             onChange: (glassOpacity) => setClient({ glassOpacity }),
           }),
         }),
-        SettingsRow(h, {
-          m,
+        Settings.Row(h, {
           id: "chat-width",
+          title: settingTitle("chat-width", m),
           description: m(msg("Set how wide messages and the composer can grow on large screens.")),
           reset:
             client.chatWidth !== DEFAULTS.chatWidth
-              ? {
+              ? Settings.ResetButton(h, {
                   label: m(msg("Reset chat width to default")),
                   onPress: setClient({ chatWidth: DEFAULTS.chatWidth }),
-                }
+                })
               : null,
-          control: CoreSelect(h, {
+          control: SettingsSelect(h, {
+            key: "chat-width",
             value: client.chatWidth,
             label: m(msg("Chat width")),
             options: ChatWidth.literals.map((value) => ({
@@ -1303,20 +1315,21 @@ function AppearanceSettingsView(h: CoreFormH, context: CoreFormContext) {
             width: "w-full sm:w-40",
           }),
         }),
-        SettingsRow(h, {
-          m,
+        Settings.Row(h, {
           id: "html-preview-width",
+          title: settingTitle("html-preview-width", m),
           description: m(
             msg("Let HTML previews in a chat grow wider than its messages, which stay centered."),
           ),
           reset:
             client.htmlPreviewWidth !== DEFAULTS.htmlPreviewWidth
-              ? {
+              ? Settings.ResetButton(h, {
                   label: m(msg("Reset HTML preview width to default")),
                   onPress: setClient({ htmlPreviewWidth: DEFAULTS.htmlPreviewWidth }),
-                }
+                })
               : null,
-          control: CoreSelect(h, {
+          control: SettingsSelect(h, {
+            key: "html-preview-width",
             value: client.htmlPreviewWidth,
             label: m(msg("HTML preview width")),
             options: HtmlPreviewWidth.literals.map((value) => ({
@@ -1330,20 +1343,21 @@ function AppearanceSettingsView(h: CoreFormH, context: CoreFormContext) {
           }),
         }),
         ThreadDetailsRow(h, context),
-        SettingsRow(h, {
-          m,
+        Settings.Row(h, {
           id: "effort-display",
+          title: settingTitle("effort-display", m),
           description: m(
             msg("Show reasoning effort in the composer as its name, such as High, or as bars."),
           ),
           reset:
             client.effortDisplay !== DEFAULTS.effortDisplay
-              ? {
+              ? Settings.ResetButton(h, {
                   label: m(msg("Reset effort display to default")),
                   onPress: setClient({ effortDisplay: DEFAULTS.effortDisplay }),
-                }
+                })
               : null,
-          control: CoreSelect(h, {
+          control: SettingsSelect(h, {
+            key: "effort-display",
             value: client.effortDisplay,
             label: m(msg("Effort display")),
             options: EffortDisplay.literals.map((value) => ({
@@ -1356,9 +1370,9 @@ function AppearanceSettingsView(h: CoreFormH, context: CoreFormContext) {
             width: "w-full sm:w-40",
           }),
         }),
-        SettingsRow(h, {
-          m,
+        Settings.Row(h, {
           id: "math-rendering",
+          title: settingTitle("math-rendering", m),
           description: m(
             msg(
               "Typeset LaTeX math, such as $x^2$ or \\[x^2\\], in messages and Markdown previews. The composer keeps TeX source editable.",
@@ -1366,10 +1380,10 @@ function AppearanceSettingsView(h: CoreFormH, context: CoreFormContext) {
           ),
           reset:
             client.mathRenderingEnabled !== DEFAULTS.mathRenderingEnabled
-              ? {
+              ? Settings.ResetButton(h, {
                   label: m(msg("Reset math rendering to default")),
                   onPress: setClient({ mathRenderingEnabled: DEFAULTS.mathRenderingEnabled }),
-                }
+                })
               : null,
           control: Switch(h, {
             checked: client.mathRenderingEnabled,
@@ -1381,44 +1395,45 @@ function AppearanceSettingsView(h: CoreFormH, context: CoreFormContext) {
           open: model.open["appearance-advanced"] === true,
           onToggle: toggleFold("appearance-advanced"),
           children: [
-            SettingsRow(h, {
-              m,
+            Settings.Row(h, {
               id: "panel-animations",
+              title: settingTitle("panel-animations", m),
               description: m(msg("Set how fast panels open and close.")),
               reset:
                 client.panelAnimationDurationMs !== DEFAULTS.panelAnimationDurationMs
-                  ? {
+                  ? Settings.ResetButton(h, {
                       label: m(msg("Reset panel animations to default")),
                       onPress: setClient({
                         panelAnimationDurationMs: DEFAULTS.panelAnimationDurationMs,
                       }),
-                    }
+                    })
                   : null,
               control: Slider(h, {
-                id: "panel-animation-duration",
+                key: "panel-animation-duration",
                 label: m(msg("Panel animation duration")),
                 value: client.panelAnimationDurationMs,
                 min: MIN_PANEL_ANIMATION_DURATION_MS,
                 max: MAX_PANEL_ANIMATION_DURATION_MS,
                 step: 25,
-                unit: " ms",
+                readout: { unit: " ms" },
                 onChange: (panelAnimationDurationMs) => setClient({ panelAnimationDurationMs }),
               }),
             }),
-            SettingsRow(h, {
-              m,
+            Settings.Row(h, {
               id: "environment-identification",
+              title: settingTitle("environment-identification", m),
               description: m(msg("Show Dev or Nightly artwork in the sidebar header.")),
               reset:
                 client.environmentIdentificationMode !== DEFAULTS.environmentIdentificationMode
-                  ? {
+                  ? Settings.ResetButton(h, {
                       label: m(msg("Reset environment identification to default")),
                       onPress: setClient({
                         environmentIdentificationMode: DEFAULTS.environmentIdentificationMode,
                       }),
-                    }
+                    })
                   : null,
-              control: CoreSelect(h, {
+              control: SettingsSelect(h, {
+                key: "environment-identification",
                 value: client.environmentIdentificationMode,
                 label: m(msg("Environment identification")),
                 options: EnvironmentIdentificationMode.literals.map((value) => ({
@@ -1432,20 +1447,20 @@ function AppearanceSettingsView(h: CoreFormH, context: CoreFormContext) {
                 width: "w-full sm:w-40",
               }),
             }),
-            SettingsRow(h, {
-              m,
+            Settings.Row(h, {
               id: "composer-context",
+              title: settingTitle("composer-context", m),
               description: m(
                 msg("Keep branch and worktree controls below the composer after a thread starts."),
               ),
               reset:
                 client.persistComposerContextStrip !== DEFAULTS.persistComposerContextStrip
-                  ? {
+                  ? Settings.ResetButton(h, {
                       label: m(msg("Reset composer context to default")),
                       onPress: setClient({
                         persistComposerContextStrip: DEFAULTS.persistComposerContextStrip,
                       }),
-                    }
+                    })
                   : null,
               control: Switch(h, {
                 checked: client.persistComposerContextStrip,

@@ -130,6 +130,10 @@ it.effect("providers: toggle, update, add and remove an instance", () =>
         HtmlLocator.role("button", { name: "Add provider" }),
       ),
     );
+    yield* play.click(Locator.text("Show more"));
+    yield* play.expect(Locator.text("Or choose from ACP Registry")).toExist();
+    yield* play.click(Locator.text("Show less"));
+    yield* play.expect(Locator.text("Or choose from ACP Registry")).toBeAbsent();
     yield* play.click(Locator.text("Configure manually"));
     yield* play.type(HtmlLocator.label("Label"), "Work");
     yield* play.click(Locator.text("Next"));

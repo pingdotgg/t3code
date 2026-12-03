@@ -10,10 +10,9 @@ import * as Stream from "effect/Stream";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
-import { Button } from "../../ui/index.ts";
+import { Button, Settings } from "../../ui/index.ts";
 import { Icons } from "../Icons.ts";
 import { CoreIcon } from "./CoreSettingsIcons.ts";
-import { SettingsRow } from "./CoreSettingsUi.ts";
 import { resolveCopy } from "./CoreSettingsForm.ts";
 
 // apps/web's MicrophoneTest: records ten seconds and plays them back in the browser. The audio
@@ -479,8 +478,7 @@ export const MicrophoneTest = Html.component({
                   ),
               ]
             : null;
-    return SettingsRow(h, {
-      m,
+    return Settings.Row(h, {
       id: "microphone-test",
       title: m(msg("Test microphone")),
       description: m(msg("Record ten seconds and play it back. The audio stays on this device.")),

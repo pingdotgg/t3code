@@ -14,9 +14,9 @@ import { SettingsSectionProps } from "./SettingsSectionProps.ts";
 
 import {
   Button,
-  inputClass,
+  Collapsible,
+  Input,
   LinkButton,
-  PlainButton,
   Settings,
   Skeleton,
   Tooltip,
@@ -117,14 +117,16 @@ export const OpenSourceLicensesSettings = Html.component({
               .class("whitespace-nowrap text-xs text-muted-foreground tabular-nums")
               .children(count),
             model.searchOpen
-              ? h.input
+              ? Input(h, {
+                  value: model.query,
+                  onUpdate: (value) => OpenSourceLicensesMessage.UpdatedQuery({ value }),
+                  size: "sm",
+                  width: "w-36 sm:w-44",
+                })
                   .attr("type", "search")
                   .attr("aria-label", m(msg("Search open-source licenses")))
                   .attr("placeholder", m(msg("Search licenses")))
                   .attr("autofocus", "")
-                  .class(inputClass({ size: "sm" }), "w-36! sm:w-44")
-                  .value(model.query)
-                  .on("input", ({ value }) => OpenSourceLicensesMessage.UpdatedQuery({ value }))
                   .on("blur", OpenSourceLicensesMessage.BlurredSearch())
                   .on(
                     "keydown",
@@ -160,67 +162,73 @@ export const OpenSourceLicensesSettings = Html.component({
                 ? h.div.class("text-sm").children(
                     filtered.map((entry) => {
                       const open = model.openKey === entry.key;
-                      return h.article.key(entry.key).children(
-                        h.div.class("flex min-h-9 items-center hover:bg-accent/40").children(
-                          PlainButton(h, {
-                            onPress: OpenSourceLicensesMessage.ToggledEntry({ key: entry.key }),
-                          })
-                            .attr("aria-expanded", open ? "true" : "false")
-                            .class(
-                              "flex min-h-9 min-w-0 flex-1 items-center gap-2.5 px-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:px-4",
-                            )
-                            .children(
-                              h.span
-                                .class(
-                                  "inline-flex shrink-0 text-muted-foreground transition-transform",
-                                  open ? "rotate-90" : "",
+                      return Collapsible.Root(h, {
+                        key: entry.key,
+                        props: { open },
+                        onEmit: Collapsible.events(h, {
+                          onToggle: () =>
+                            OpenSourceLicensesMessage.ToggledEntry({ key: entry.key }),
+                        }),
+                        view: (fold) =>
+                          fold.root(h.article).children(
+                            h.div.class("flex min-h-9 items-center hover:bg-accent/40").children(
+                              fold
+                                .trigger(
+                                  h.button.class(
+                                    "flex min-h-9 min-w-0 flex-1 items-center gap-2.5 px-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:px-4",
+                                  ),
                                 )
-                                .children(Icons.chevronRight(h, 13)),
-                              h.span
-                                .class("flex min-w-0 flex-1 items-baseline gap-2")
                                 .children(
                                   h.span
-                                    .class("truncate font-medium text-foreground")
-                                    .children(entry.name),
-                                  entry.version
-                                    ? h.code
-                                        .class("shrink-0 text-xs text-muted-foreground")
-                                        .children(entry.version)
-                                    : null,
+                                    .class(
+                                      "inline-flex shrink-0 text-muted-foreground transition-transform",
+                                      open ? "rotate-90" : "",
+                                    )
+                                    .children(Icons.chevronRight(h, 13)),
+                                  h.span
+                                    .class("flex min-w-0 flex-1 items-baseline gap-2")
+                                    .children(
+                                      h.span
+                                        .class("truncate font-medium text-foreground")
+                                        .children(entry.name),
+                                      entry.version
+                                        ? h.code
+                                            .class("shrink-0 text-xs text-muted-foreground")
+                                            .children(entry.version)
+                                        : null,
+                                    ),
+                                  h.span
+                                    .class(
+                                      "max-w-[42%] shrink-0 truncate text-xs text-muted-foreground",
+                                    )
+                                    .children(`${entry.license} · ${entry.bundles}`),
                                 ),
-                              h.span
-                                .class(
-                                  "max-w-[42%] shrink-0 truncate text-xs text-muted-foreground",
-                                )
-                                .children(`${entry.license} · ${entry.bundles}`),
+                              entry.sourceUrl
+                                ? LinkButton(h, {
+                                    href: entry.sourceUrl,
+                                    variant: "ghost-muted",
+                                    size: "icon-xs",
+                                  })
+                                    .attr(
+                                      "aria-label",
+                                      m(msg`View project source for ${{ name: entry.name }}`),
+                                    )
+                                    .attr("title", m(msg("Project source")))
+                                    .class("me-3 sm:me-4")
+                                    .children(Icons.externalLink(h, 12))
+                                : null,
                             ),
-                          entry.sourceUrl
-                            ? LinkButton(h, {
-                                href: entry.sourceUrl,
-                                variant: "ghost-muted",
-                                size: "icon-xs",
-                              })
-                                .attr(
-                                  "aria-label",
-                                  m(msg`View project source for ${{ name: entry.name }}`),
-                                )
-                                .attr("title", m(msg("Project source")))
-                                .class("me-3 sm:me-4")
-                                .children(Icons.externalLink(h, 12))
-                            : null,
-                        ),
-                        open
-                          ? h.div
-                              .class("px-9 pt-1 pb-4 sm:px-10")
-                              .children(
+                            fold
+                              .panel(h.div.class("px-9 pt-1 pb-4 sm:px-10"))
+                              ?.children(
                                 h.pre
                                   .class(
                                     "max-w-[76ch] whitespace-pre-wrap break-words font-mono text-xs/5 text-foreground/80",
                                   )
                                   .children(entry.noticeText),
-                              )
-                          : null,
-                      );
+                              ) ?? null,
+                          ),
+                      });
                     }),
                   )
                 : h.p

@@ -7,13 +7,13 @@ import type { M } from "gt-i18n";
 import {
   Alert,
   Button,
+  Input,
   LinkButton,
   LucideIcon,
   Settings,
   Switch,
   Textarea,
   buttonClass,
-  inputClass,
 } from "../../ui/index.ts";
 import type { AgentsEnvironment } from "../../domain/settings/AgentsModel.ts";
 import {
@@ -132,17 +132,19 @@ const fieldControl = (
       .value(typeof value === "string" ? value : "")
       .on("input", ({ value: next }) => Msg.ChangedAddConfigField({ key, value: next }));
   }
-  return h.input
+  return Input(h, {
+    value: typeof value === "string" ? value : "",
+    onUpdate: (next) => Msg.ChangedAddConfigField({ key, value: next }),
+    size: "sm",
+    width: "w-full @min-[32rem]/settings-row:w-56",
+    invalid: fieldInvalid(field, value),
+    disabled: locked,
+  })
     .attr("type", field.control === "password" || field.secret ? "password" : "text")
     .attr("aria-label", field.label)
-    .attr("aria-invalid", fieldInvalid(field, value) ? "true" : undefined)
     .attr("placeholder", field.placeholder ?? "")
     .attr("spellcheck", "false")
-    .attr("autocomplete", "off")
-    .disabled(locked)
-    .class(inputClass({ size: "sm", width: "w-full @min-[32rem]/settings-row:w-56" }))
-    .value(typeof value === "string" ? value : "")
-    .on("input", ({ value: next }) => Msg.ChangedAddConfigField({ key, value: next }));
+    .attr("autocomplete", "off");
 };
 
 /** The driver's settings form over the wizard's draft config. */
@@ -229,16 +231,18 @@ export const AcpRegistryStep = (
   return h.section.class("grid gap-3").children(
     h.h3.class("sr-only").children(m(msg("Choose an agent"))),
     h.div.class("flex flex-wrap items-center gap-2").children(
-      h.input
+      Input(h, {
+        value: model.acpQuery,
+        onUpdate: (value) => Msg.ChangedAcpQuery({ value }),
+        size: "sm",
+        width: "min-w-40 flex-1",
+        disabled: busy,
+      })
         .attr("type", "search")
         .attr("role", "searchbox")
         .attr("aria-label", m(msg("Search ACP Registry")))
         .attr("placeholder", m(msg("Search agents…")))
-        .attr("enterkeyhint", "search")
-        .disabled(busy)
-        .class(inputClass({ size: "sm", width: "min-w-40 flex-1" }))
-        .value(model.acpQuery)
-        .on("input", ({ value }) => Msg.ChangedAcpQuery({ value })),
+        .attr("enterkeyhint", "search"),
       Button(h, {
         variant: "ghost-muted",
         size: "sm",

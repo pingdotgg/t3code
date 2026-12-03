@@ -7,7 +7,8 @@ import {
   type CoreFormContext,
   type CoreFormH,
 } from "./CoreSettingsForm.ts";
-import { SettingsRow, CoreSelect } from "./CoreSettingsUi.ts";
+import { settingTitle } from "./CoreSettingsSearch.ts";
+import { SettingsSelect } from "./DataSelect.ts";
 import { Settings, Switch } from "../../ui/index.ts";
 
 // Port of DiffsSettingsPanel in apps/web/src/components/settings/SettingsPanels.tsx.
@@ -32,9 +33,9 @@ function DiffsSettingsView(h: CoreFormH, { m, client }: CoreFormContext) {
       id: "diffs",
       title: m(msg("Diffs")),
       children: [
-        SettingsRow(h, {
-          m,
+        Settings.Row(h, {
           id: "diff-layout",
+          title: settingTitle("diff-layout", m),
           description: m(
             msg(
               "Show diffs stacked or side by side. The toggle in the diff toolbar changes this too.",
@@ -42,12 +43,13 @@ function DiffsSettingsView(h: CoreFormH, { m, client }: CoreFormContext) {
           ),
           reset:
             client.diffLayout !== DEFAULTS.diffLayout
-              ? {
+              ? Settings.ResetButton(h, {
                   label: m(msg("Reset diff layout to default")),
                   onPress: setClient({ diffLayout: DEFAULTS.diffLayout }),
-                }
+                })
               : null,
-          control: CoreSelect(h, {
+          control: SettingsSelect(h, {
+            key: "diff-layout",
             value: client.diffLayout,
             label: m(msg("Diff layout")),
             options: [
@@ -61,18 +63,18 @@ function DiffsSettingsView(h: CoreFormH, { m, client }: CoreFormContext) {
             width: "w-full sm:w-40",
           }),
         }),
-        SettingsRow(h, {
-          m,
+        Settings.Row(h, {
           id: "hide-whitespace-changes",
+          title: settingTitle("hide-whitespace-changes", m),
           description: m(
             msg("Set whether the diff panel ignores whitespace-only edits by default."),
           ),
           reset:
             client.diffIgnoreWhitespace !== DEFAULTS.diffIgnoreWhitespace
-              ? {
+              ? Settings.ResetButton(h, {
                   label: m(msg("Reset diff whitespace changes to default")),
                   onPress: setClient({ diffIgnoreWhitespace: DEFAULTS.diffIgnoreWhitespace }),
-                }
+                })
               : null,
           control: Switch(h, {
             checked: client.diffIgnoreWhitespace,
@@ -80,9 +82,9 @@ function DiffsSettingsView(h: CoreFormH, { m, client }: CoreFormContext) {
             onToggle: setClient({ diffIgnoreWhitespace: !client.diffIgnoreWhitespace }),
           }),
         }),
-        SettingsRow(h, {
-          m,
+        Settings.Row(h, {
           id: "default-diff-file-state",
+          title: settingTitle("default-diff-file-state", m),
           description: m(
             msg(
               "Start with files expanded or collapsed when opening diffs or a pull request's Code tab.",
@@ -90,12 +92,13 @@ function DiffsSettingsView(h: CoreFormH, { m, client }: CoreFormContext) {
           ),
           reset:
             client.diffFilesCollapsed !== DEFAULTS.diffFilesCollapsed
-              ? {
+              ? Settings.ResetButton(h, {
                   label: m(msg("Reset default diff file state to default")),
                   onPress: setClient({ diffFilesCollapsed: DEFAULTS.diffFilesCollapsed }),
-                }
+                })
               : null,
-          control: CoreSelect(h, {
+          control: SettingsSelect(h, {
+            key: "default-diff-file-state",
             value: client.diffFilesCollapsed ? "collapsed" : "expanded",
             label: m(msg("Default diff file state")),
             options: [
@@ -109,22 +112,23 @@ function DiffsSettingsView(h: CoreFormH, { m, client }: CoreFormContext) {
             width: "w-full sm:w-40",
           }),
         }),
-        SettingsRow(h, {
-          m,
+        Settings.Row(h, {
           id: "diff-color-scheme",
+          title: settingTitle("diff-color-scheme", m),
           description: m(
             msg("Choose colors for additions and deletions, including change counts."),
           ),
           reset:
             client.diffColorScheme !== DEFAULTS.diffColorScheme
-              ? {
+              ? Settings.ResetButton(h, {
                   label: m(msg("Reset diff colors to default")),
                   onPress: setClient({ diffColorScheme: DEFAULTS.diffColorScheme }),
-                }
+                })
               : null,
           control: h.div.class("flex w-full items-center gap-2 sm:w-auto").children(
             DiffColorSwatch(h, client.diffColorScheme),
-            CoreSelect(h, {
+            SettingsSelect(h, {
+              key: "diff-color-scheme",
               value: client.diffColorScheme,
               label: m(msg("Diff colors")),
               options: [
@@ -149,9 +153,9 @@ function DiffsSettingsView(h: CoreFormH, { m, client }: CoreFormContext) {
       id: "pull-requests",
       title: m(msg("Pull requests")),
       children: [
-        SettingsRow(h, {
-          m,
+        Settings.Row(h, {
           id: "proactive-panels",
+          title: settingTitle("proactive-panels", m),
           description: m(
             msg(
               "Open linked pull requests first. Otherwise, open Changes for edits to at least 3 files or 50 lines.",
@@ -159,10 +163,10 @@ function DiffsSettingsView(h: CoreFormH, { m, client }: CoreFormContext) {
           ),
           reset:
             client.proactivePanelsEnabled !== DEFAULTS.proactivePanelsEnabled
-              ? {
+              ? Settings.ResetButton(h, {
                   label: m(msg("Reset proactive panels to default")),
                   onPress: setClient({ proactivePanelsEnabled: DEFAULTS.proactivePanelsEnabled }),
-                }
+                })
               : null,
           control: Switch(h, {
             checked: client.proactivePanelsEnabled,
@@ -170,9 +174,9 @@ function DiffsSettingsView(h: CoreFormH, { m, client }: CoreFormContext) {
             onToggle: setClient({ proactivePanelsEnabled: !client.proactivePanelsEnabled }),
           }),
         }),
-        SettingsRow(h, {
-          m,
+        Settings.Row(h, {
           id: "pull-request-links-open-in-app",
+          title: settingTitle("pull-request-links-open-in-app", m),
           description: m(
             msg(
               "Clicking a pull request link opens it in T3 Code. Turn off to open pull request links like any other link, on your git host.",
@@ -180,10 +184,10 @@ function DiffsSettingsView(h: CoreFormH, { m, client }: CoreFormContext) {
           ),
           reset: client.pullRequestLinksOpenInApp
             ? null
-            : {
+            : Settings.ResetButton(h, {
                 label: m(msg("Reset open pull requests in T3 Code to default")),
                 onPress: setClient({ pullRequestLinksOpenInApp: true }),
-              },
+              }),
           control: Switch(h, {
             checked: client.pullRequestLinksOpenInApp,
             label: m(msg("Open pull requests in T3 Code")),

@@ -47,12 +47,13 @@ import { CoreServerState } from "../../domain/settings/CoreSettingsDomain.ts";
 import { CoreIcon } from "./CoreSettingsIcons.ts";
 import { keybindingSearchAnchorId } from "./CoreSettingsSearch.ts";
 import { resolveCopy } from "./CoreSettingsForm.ts";
-import { SettingsRow, CoreSelect } from "./CoreSettingsUi.ts";
+import { SettingsSelect } from "./DataSelect.ts";
 import {
   Alert,
   Badge,
   Button,
   Empty,
+  Input,
   Kbd,
   KbdGroup,
   LucideIcon,
@@ -60,7 +61,6 @@ import {
   Popover,
   Settings,
   Toggle,
-  inputClass,
   Tooltip,
   SearchInput,
 } from "../../ui/index.ts";
@@ -313,17 +313,20 @@ function ShortcutPill(h: H, row: KeybindingRow) {
 
 function KeyRecorder(h: H, m: M, label: string, draft: KeybindingDraft) {
   // Keyed so the Save button appearing beside it keeps this element, and its focus.
-  const input = h.input
+  const input = Input(h, {
+    value: draft.recording ? "" : draft.keyDraft,
+    onUpdate: (value) => KeybindingsSettingsMessage.UpdatedKeyDraft({ value }),
+    size: "sm",
+    width: "w-44",
+    monospace: true,
+  })
     .key("recorder")
     .attr("data-keybinding-capture", "")
     .attr("aria-label", label)
-    .attr("placeholder", draft.recording ? m(msg("Press shortcut")) : m(msg("Unassigned")))
-    .class(inputClass({ size: "sm" }), "w-44! font-mono");
+    .attr("placeholder", draft.recording ? m(msg("Press shortcut")) : m(msg("Unassigned")));
   return (draft.recording ? input.onMount(FocusRecorder({})) : input)
-    .value(draft.recording ? "" : draft.keyDraft)
     .on("focus", KeybindingsSettingsMessage.FocusedRecorder())
     .on("blur", KeybindingsSettingsMessage.BlurredRecorder())
-    .on("input", ({ value }) => KeybindingsSettingsMessage.UpdatedKeyDraft({ value }))
     .on(
       "keydown",
       (press) =>
@@ -443,7 +446,7 @@ function WhenNodeEditor(
           .attr("aria-label", m(msg`Negate ${{ condition: identifier }}`))
           .children(m(msg({ context: "logical negation toggle" })`Not`)),
         h.div.class("flex min-w-0 flex-1 items-center gap-1").children(
-          CoreSelect(h, {
+          SettingsSelect(h, {
             key: `variable-${path}`,
             label: m(msg("Condition")),
             value: identifier,
@@ -501,7 +504,7 @@ function WhenNodeEditor(
     )
     .children(
       h.div.class("flex flex-wrap items-center gap-2").children(
-        CoreSelect(h, {
+        SettingsSelect(h, {
           key: `operator-${path}`,
           label: m(msg("Join conditions")),
           value: operator,
@@ -574,21 +577,18 @@ function WhenEditor(h: H, m: M, label: string, draft: KeybindingDraft) {
       ),
     h.div.class("space-y-1.5").children(
       h.div.class("relative flex items-center").children(
-        h.input
+        Input(h, {
+          value: draft.whenDraft,
+          onUpdate: (next) => KeybindingsSettingsMessage.UpdatedWhenDraft({ value: next }),
+          size: "compact",
+          monospace: true,
+          invalid: Boolean(error),
+        })
           .attr("type", "text")
           .attr("aria-label", label)
           .attr("placeholder", m(msg("Always")))
           .attr("spellcheck", "false")
-          .attr("aria-invalid", error ? "true" : undefined)
-          .class(
-            inputClass({ size: "compact" }),
-            "w-full font-mono",
-            unknown.length > 0 ? "pe-8" : "",
-          )
-          .value(draft.whenDraft)
-          .on("input", ({ value: next }) =>
-            KeybindingsSettingsMessage.UpdatedWhenDraft({ value: next }),
-          ),
+          .class(unknown.length > 0 ? "pe-8" : ""),
         unknown.length > 0
           ? h.span.class("absolute end-2 flex").children(UnknownWhenWarning(h, m, unknown))
           : null,
@@ -778,8 +778,7 @@ function KeybindingRowView(
     .attr("title", row.command)
     .class("group/row")
     .children(
-      SettingsRow(h, {
-        m,
+      Settings.Row(h, {
         title: label,
         badge:
           row.source === "Default"
@@ -992,8 +991,7 @@ function NewKeybindingRow(
     title: m(msg("New keybinding")),
     hideTitle: true,
     children: [
-      SettingsRow(h, {
-        m,
+      Settings.Row(h, {
         title: m(msg("New keybinding")),
         description: h.span.class("flex h-6 items-center gap-1.5").children(
           h.span

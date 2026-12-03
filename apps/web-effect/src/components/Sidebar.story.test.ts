@@ -80,7 +80,8 @@ const story = () =>
     .shared(StoredSidebarWidth, 256)
     .shared(StoredSettledShelf, false)
     .shared(StoredSnoozedShelf, false)
-    .shared(StoredWorkingShelf, false);
+    .shared(StoredWorkingShelf, false)
+    .keepPending("config");
 
 describe("Sidebar", () => {
   it("settles the open thread, opens the next one and undoes it", () => {

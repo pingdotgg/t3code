@@ -11,10 +11,11 @@ import {
   AlertLayout,
   Badge,
   Button,
+  Collapsible,
   Dialog,
+  Input,
   LucideIcon,
   Settings,
-  inputClass,
   RadioGroup,
 } from "../../ui/index.ts";
 import type * as SettingsAgentsApi from "../../services/SettingsAgentsApi.ts";
@@ -221,7 +222,7 @@ const ChatGptAccountDialog = (
   name: string,
   environment: AgentsEnvironment,
   model: ProvidersSettingsModel,
-  textInput: string,
+  inputWidth: string,
 ) => {
   const row =
     model.chatGptInstanceId === null
@@ -279,13 +280,15 @@ const ChatGptAccountDialog = (
                   Settings.Row(h, {
                     title: m(msg("Account name")),
                     description: m(msg("Shown in the provider list and model picker.")),
-                    control: h.input
+                    control: Input(h, {
+                      value: name,
+                      onUpdate: (value) => Msg.ChangedChatGptAccountName({ value }),
+                      size: "sm",
+                      width: inputWidth,
+                    })
                       .attr("type", "text")
                       .attr("aria-label", m(msg("Account name")))
-                      .attr("placeholder", m(msg("e.g. Personal or Work")))
-                      .class(textInput)
-                      .value(name)
-                      .on("input", ({ value }) => Msg.ChangedChatGptAccountName({ value })),
+                      .attr("placeholder", m(msg("e.g. Personal or Work"))),
                   }),
                   MultipleAccountsNote(h, m, "codex", environment),
                 ),
@@ -337,7 +340,7 @@ export const AddProviderDialog = (
   const instanceIdError = model.addAttempted
     ? addDialogInstanceIdError(m, instanceId, environment)
     : null;
-  const textInput = inputClass({ size: "sm", width: "w-full @min-[32rem]/settings-row:w-56" });
+  const inputWidth = "w-full @min-[32rem]/settings-row:w-56";
   if (model.chatGptAccountName !== null) {
     return ChatGptAccountDialog(
       h,
@@ -345,7 +348,7 @@ export const AddProviderDialog = (
       model.chatGptAccountName,
       environment,
       model,
-      inputClass({ size: "sm", width: "w-full @min-[32rem]/settings-row:w-44" }),
+      "w-full @min-[32rem]/settings-row:w-44",
     );
   }
   const isAcp = model.addDriver === ACP_REGISTRY_DRIVER;
@@ -387,26 +390,30 @@ export const AddProviderDialog = (
                       MultipleAccountsNote(h, m, model.addDriver, environment),
                     ),
                     more.length > 0 || acpAllowed
-                      ? h.div.children(
-                          h.div.class("flex pt-2").children(
-                            Button(h, {
-                              variant: "ghost-muted",
-                              size: "xs",
-                              onPress: Msg.ToggledAddShowMore(),
-                            })
-                              .attr("aria-expanded", model.addShowMore ? "true" : "false")
-                              .children(
-                                model.addShowMore ? m(msg("Show less")) : m(msg("Show more")),
-                                h.span
-                                  .class(
-                                    "inline-flex transition-transform",
-                                    model.addShowMore ? "rotate-180" : "",
-                                  )
-                                  .children(LucideIcon(h, ChevronDown)),
+                      ? Collapsible.Root(h, {
+                          key: "add-show-more",
+                          props: { open: model.addShowMore },
+                          onEmit: Collapsible.events(h, {
+                            onToggle: () => Msg.ToggledAddShowMore(),
+                          }),
+                          view: (fold) =>
+                            fold.root(h.div).children(
+                              h.div.class("flex pt-2").children(
+                                Button(h, {
+                                  variant: "ghost-muted",
+                                  size: "xs",
+                                  element: fold.trigger(h.button),
+                                }).children(
+                                  model.addShowMore ? m(msg("Show less")) : m(msg("Show more")),
+                                  h.span
+                                    .class(
+                                      "inline-flex transition-transform",
+                                      model.addShowMore ? "rotate-180" : "",
+                                    )
+                                    .children(LucideIcon(h, ChevronDown)),
+                                ),
                               ),
-                          ),
-                          model.addShowMore
-                            ? h.div.class("space-y-4 pt-4").children(
+                              fold.panel(h.div.class("space-y-4 pt-4"))?.children(
                                 more.length > 0
                                   ? ProviderOptionGrid(h, more, model.addDriver, {
                                       label: m(msg("More providers")),
@@ -448,9 +455,9 @@ export const AddProviderDialog = (
                                           ),
                                     ]
                                   : null,
-                              )
-                            : null,
-                        )
+                              ) ?? null,
+                            ),
+                        })
                       : null,
                   ]
                 : step === 1
@@ -458,13 +465,15 @@ export const AddProviderDialog = (
                       Settings.Row(h, {
                         title: m(msg({ context: "noun, display name" })`Label`),
                         description: m(msg("Shown in the provider list.")),
-                        control: h.input
+                        control: Input(h, {
+                          value: model.addLabel,
+                          onUpdate: (value) => Msg.ChangedAddLabel({ value }),
+                          size: "sm",
+                          width: inputWidth,
+                        })
                           .attr("type", "text")
                           .attr("aria-label", m(msg({ context: "noun, display name" })`Label`))
-                          .attr("placeholder", m(msg("e.g. Work")))
-                          .class(textInput)
-                          .value(model.addLabel)
-                          .on("input", ({ value }) => Msg.ChangedAddLabel({ value })),
+                          .attr("placeholder", m(msg("e.g. Work"))),
                       }),
                       Settings.Row(h, {
                         title: m(msg("Instance ID")),
@@ -476,14 +485,16 @@ export const AddProviderDialog = (
                                 .attr("role", "alert")
                                 .class("text-destructive")
                                 .children(instanceIdError),
-                        control: h.input
+                        control: Input(h, {
+                          value: instanceId,
+                          onUpdate: (value) => Msg.ChangedAddInstanceId({ value }),
+                          size: "sm",
+                          width: inputWidth,
+                          invalid: instanceIdError !== null,
+                        })
                           .attr("type", "text")
                           .attr("aria-label", m(msg("Instance ID")))
-                          .attr("aria-invalid", instanceIdError === null ? undefined : "true")
-                          .attr("placeholder", `${model.addDriver}_work`)
-                          .class(textInput)
-                          .value(instanceId)
-                          .on("input", ({ value }) => Msg.ChangedAddInstanceId({ value })),
+                          .attr("placeholder", `${model.addDriver}_work`),
                       }),
                       Settings.Row(h, {
                         title: m(msg("Accent color")),

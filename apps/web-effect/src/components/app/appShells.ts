@@ -1,11 +1,21 @@
 import type { ProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, ServerConfig } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import type { Component } from "effect/ui";
 
 import { DEFAULT_PROJECT_GROUPING, groupProjects } from "../../lib/projectGroups.ts";
 import type { ClientSettings } from "@t3tools/contracts/settings";
-import type { OlderSettledCut, ProjectItem, ShellState, ThreadItem } from "../../model.ts";
+import {
+  extractModelOptions,
+  extractServerSummary,
+  type OlderSettledCut,
+  type ProjectItem,
+  type ProviderModelOption,
+  type ServerSummary,
+  type ShellState,
+  type ThreadItem,
+} from "../../model.ts";
+import type { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
 import type { LiveShells } from "../../queries/LiveShells.ts";
 import type { EnvironmentEntry } from "../../services/Environments.ts";
 import { sidebarProjectOf, sidebarThreadOf } from "../sidebar/sidebarLogic.ts";
@@ -59,7 +69,79 @@ export function settingsOf(result: AsyncResult.AsyncResult<ClientSettings, unkno
   return value;
 }
 
-export type AppState = AppModel & Shells & AppSettings & { readonly shells: Shells };
+/** What App reads of the servers' configs, from the `config` and `environmentConfigs` queries. */
+export interface ServerConfigs {
+  /** The primary's model options. */
+  readonly modelOptions: ReadonlyArray<ProviderModelOption>;
+  readonly serverSummary: ServerSummary | null;
+  /** Each other environment's model options. */
+  readonly environmentModels: ReadonlyMap<EnvironmentId, ReadonlyArray<ProviderModelOption>>;
+}
+
+const projected = new WeakMap<
+  ServerConfig["providers"],
+  {
+    readonly config: ServerConfig;
+    readonly models: ReadonlyArray<ProviderModelOption>;
+    readonly summary: ServerSummary;
+  }
+>();
+
+// Keyed on the providers, so a config push that changes neither them nor the summary's other
+// fields keeps the same lists for the pages that take them.
+const projectConfig = (config: ServerConfig) => {
+  const cached = projected.get(config.providers);
+  if (
+    cached !== undefined &&
+    cached.config.cwd === config.cwd &&
+    cached.config.environment.environmentId === config.environment.environmentId &&
+    cached.config.environment.label === config.environment.label
+  ) {
+    return cached;
+  }
+  const value = {
+    config,
+    models: extractModelOptions(config),
+    summary: extractServerSummary(config),
+  };
+  projected.set(config.providers, value);
+  return value;
+};
+
+const NO_MODELS: ReadonlyArray<ProviderModelOption> = [];
+
+/** The servers' configs as App reads them; empty until each loads. */
+export function serverConfigsOf(
+  primary: AsyncResult.AsyncResult<ServerConfig, unknown>,
+  others: Component.KeyedResults<typeof LiveServerConfig>,
+): ServerConfigs {
+  const own = AsyncResult.isSuccess(primary) ? projectConfig(primary.value) : null;
+  return {
+    modelOptions: own?.models ?? NO_MODELS,
+    serverSummary: own?.summary ?? null,
+    environmentModels: new Map(
+      others.flatMap(
+        (entry): ReadonlyArray<readonly [EnvironmentId, ReadonlyArray<ProviderModelOption>]> =>
+          AsyncResult.isSuccess(entry.result)
+            ? [[entry.args.environmentId, projectConfig(entry.result.value).models]]
+            : [],
+      ),
+    ),
+  };
+}
+
+/** The `environmentConfigs` query's args: every environment but the primary, once signed in. */
+export const otherConfigArgs = (model: Pick<AppModel, "authState" | "environments">) =>
+  model.authState === "authenticated"
+    ? model.environments.flatMap((env) =>
+        env.primary ? [] : [{ environmentId: env.environmentId }],
+      )
+    : [];
+
+export type AppState = AppModel &
+  Shells &
+  AppSettings &
+  ServerConfigs & { readonly shells: Shells };
 
 /** The `shells` query's args: one entry per environment, once signed in. */
 export const shellArgs = (model: Pick<AppModel, "authState" | "environments">) =>
@@ -128,10 +210,18 @@ export const stateOf = (
   queries: {
     readonly shells: Component.KeyedResults<typeof LiveShells>;
     readonly clientSettings: AsyncResult.AsyncResult<ClientSettings, unknown>;
+    readonly config: AsyncResult.AsyncResult<ServerConfig, unknown>;
+    readonly environmentConfigs: Component.KeyedResults<typeof LiveServerConfig>;
   },
 ): AppState => {
   const shells = shellsOf(queries.shells, model.environments);
-  return { ...model, ...shells, ...settingsOf(queries.clientSettings), shells };
+  return {
+    ...model,
+    ...shells,
+    ...settingsOf(queries.clientSettings),
+    ...serverConfigsOf(queries.config, queries.environmentConfigs),
+    shells,
+  };
 };
 
 const grouped = new WeakMap<
