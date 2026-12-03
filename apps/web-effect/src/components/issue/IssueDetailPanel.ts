@@ -113,7 +113,7 @@ export const IssueDetailPanelProps = Schema.Struct({
 });
 export type IssueDetailPanelProps = typeof IssueDetailPanelProps.Type;
 
-const IssueWrite = UiSchema.TaggedEnum({
+export const IssueWrite = UiSchema.TaggedEnum({
   SetState: { state: Schema.String },
   Comment: { body: Schema.String },
   Reaction: {
@@ -214,7 +214,7 @@ export const IssueDetailPanelMessage = UiSchema.TaggedEnum({
   PressedLinkedThreads: {},
   UpdatedPickerQuery: { value: Schema.String },
   PressedToggleLabel: { name: Schema.String },
-  PressedToggleAssignee: { login: Schema.String },
+  PressedToggleAssignee: { id: Schema.String, login: Schema.String },
   ToggledReactionPicker: { subject: Schema.String },
   PressedToggleReaction: {
     subject: Schema.String,
@@ -294,7 +294,7 @@ class GetIssueLinkedThreads extends Query.Service<GetIssueLinkedThreads>()(
 }
 
 /** Reads the issue again after a write or Refresh, or only its linked threads after a link. */
-class ReloadIssue extends Command.Service<ReloadIssue>()("issues/ReloadIssue", {
+export class ReloadIssue extends Command.Service<ReloadIssue>()("issues/ReloadIssue", {
   args: { reference: IssueRefArgs, detail: Schema.Boolean },
   success: Component.Noop,
   invalidates: ({ reference, detail }) =>
@@ -448,7 +448,7 @@ function writeFailure(write: IssueWrite, detail: string, m: Messages): string {
 /** A failure's title and the host's reason, read as one line. */
 const failure = (title: string, detail: string, m: Messages) => m(msg`${{ title }}. ${{ detail }}`);
 
-class WriteIssue extends Command.Service<WriteIssue>()("issues/WriteIssue", {
+export class WriteIssue extends Command.Service<WriteIssue>()("issues/WriteIssue", {
   args: { reference: IssueRefArgs, write: IssueWrite },
   success: IssueDetailPanelMessage,
   mode: "queue",
@@ -912,13 +912,17 @@ export const IssueDetailPanel = Html.component({
           }),
         );
       },
-      PressedToggleAssignee: ($, { login }) => {
+      PressedToggleAssignee: ($, { id, login }) => {
         const detail = issueOf($.queries.issue);
         if (!detail) return $;
+        // As client-runtime's issueAssigneesAfterPicks: people already assigned are written by
+        // login, a newly picked person by the tracker's own id.
+        const held = (actor: { readonly login: string }) =>
+          actor.login.toLowerCase() === login.toLowerCase();
         const logins = detail.assignees.map((assignee) => assignee.login);
-        const assignees = logins.includes(login)
-          ? logins.filter((l) => l !== login)
-          : [...logins, login];
+        const assignees = detail.assignees.some(held)
+          ? detail.assignees.filter((actor) => !held(actor)).map((actor) => actor.login)
+          : [...logins, id];
         return $.run(
           WriteIssue.make({
             reference: $.props.reference,
@@ -1008,7 +1012,7 @@ export const IssueDetailPanel = Html.component({
                     return Button(h, {
                       variant: "picker-row",
                       size: "compact",
-                      onPress: Msg.PressedToggleAssignee({ login: person.id }),
+                      onPress: Msg.PressedToggleAssignee({ id: person.id, login: person.login }),
                     })
                       .key(person.id)
                       .attr("role", "menuitemcheckbox")
