@@ -142,6 +142,22 @@ describe("Kin's GitHub App", () => {
       }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("an App renamed on GitHub keeps working under its new name after a restart", () =>
+    Effect.gen(function* () {
+      const { app, github, folder, restart } = yield* setup({ appId: "9001" });
+      yield* app.refresh();
+      github.world.app!.slug = "invented-flow";
+      const restarted = yield* restart;
+      yield* restarted.refresh();
+      const state = yield* restarted.state();
+      assert.strictEqual(
+        state._tag === "ok" ? state.app.botLogin : state._tag,
+        "invented-flow[bot]",
+      );
+      assert.match((yield* read(`${folder}/identity`)) ?? "", /^invented-flow\[bot\]\n/);
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("gives agents' shells the App's identity and a token it renews before it lapses", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

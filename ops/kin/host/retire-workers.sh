@@ -54,7 +54,7 @@ leftovers() {
   echo "  - kin environment list, then kin environment unlink <id> for the worker server at 127.0.0.1:3874" >&2
   echo "  - delete the KIN_WORKER_* lines from ~/.t3/service.env" >&2
   echo "  - then restart kin-server: $(restart_hint)" >&2
-  echo "  - keep Avalon Flow's GitHub App: until Settings → Connections → GitHub shows it, keep KIN_GITHUB_APP_ID, KIN_GITHUB_BOT_LOGIN and the kin-github-app keyring item. Avalon Flow adopts its credentials from that item." >&2
+  echo "  - keep Avalon Flow's GitHub App: until Settings → Connections → GitHub shows it, keep KIN_GITHUB_APP_ID and the kin-github-app keyring item. Avalon Flow adopts its credentials from that item." >&2
   if runuser -u "$KIN_USER" -- git -C "$REPO" merge-base --is-ancestor "$HOOKS_RETIRED_IN" "$sha" 2>/dev/null; then
     echo "  - delete the owner-merge key, which nothing reads now: secret-tool clear service kin-owner-merge" >&2
     echo "  - in Avalon Flow, Settings → Scheduled tasks: delete \"Kin · GitHub App · …\" (it already starts nothing)" >&2
