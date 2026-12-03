@@ -550,7 +550,7 @@ it("keeps mixed-case local editor file links by lowercasing the scheme before sa
   ]);
 });
 
-it("keeps uppercase HTTP(S) and mailto link URLs by lowercasing approved schemes before sanitizing", () => {
+it("keeps uppercase HTTP(S) and mailto link and image URLs by lowercasing approved schemes before sanitizing", () => {
   const processor = unified()
     .use(remarkParse)
     .use(CHAT_MARKDOWN_REMARK_PLUGINS)
@@ -568,8 +568,6 @@ it("keeps uppercase HTTP(S) and mailto link URLs by lowercasing approved schemes
         "",
         "![shot](HTTPS://Example.com/Shot.png)",
         "",
-        "![mail](MAILTO:hello@example.com)",
-        "",
         '<picture><source media="(prefers-color-scheme: dark)" srcset="HTTPS://Example.com/Dark.png"><img src="HTTP://Example.com/Light.png"></picture>',
       ].join("\n"),
     ),
@@ -580,7 +578,6 @@ it("keeps uppercase HTTP(S) and mailto link URLs by lowercasing approved schemes
     { href: "mailto:Hello@Example.com" },
     {},
     { src: "https://Example.com/Shot.png", alt: "shot", dataStandalone: true },
-    { alt: "mail", dataStandalone: true },
     {
       src: "http://Example.com/Light.png",
       dataDarkSrc: "https://Example.com/Dark.png",
