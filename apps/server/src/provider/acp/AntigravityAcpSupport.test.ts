@@ -832,20 +832,30 @@ it.layer(NodeServices.layer)("waitForAntigravityProfileMcpServers", (it) => {
   it.effect("ignores tools left by an earlier process and gives up after the cap", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
       const profile = yield* writeProfile({ hub: spawnedAt - 1_000 });
-      const checked = yield* Deferred.make<void>();
+      const staleInfo = yield* fs.stat(path.join(profile, "antigravity-acp", "mcp", "hub"));
+      const firstCheck = yield* Deferred.make<void>();
+      const secondCheck = yield* Deferred.make<void>();
+      let checks = 0;
       const fiber = yield* Effect.forkChild(
         waitForAntigravityProfileMcpServers(profile, spawnedAt).pipe(
           Effect.provideService(FileSystem.FileSystem, {
             ...fs,
-            stat: (file) =>
-              fs.stat(file).pipe(Effect.ensuring(Deferred.succeed(checked, undefined))),
+            // Synchronous, so each check is judged and the next sleep starts before the test resumes.
+            stat: () =>
+              Effect.succeed(staleInfo).pipe(
+                Effect.tap(() =>
+                  Deferred.succeed(++checks === 1 ? firstCheck : secondCheck, undefined),
+                ),
+              ),
           }),
         ),
       );
-      yield* Deferred.await(checked);
-      yield* Effect.yieldNow;
-      expect(fiber.pollUnsafe()).toBeUndefined();
+      yield* Deferred.await(firstCheck);
+      yield* TestClock.adjust("100 millis");
+      // A second check means the stale folder did not count as ready.
+      yield* Deferred.await(secondCheck);
       yield* TestClock.adjust("5 seconds");
       yield* Fiber.join(fiber);
     }),
