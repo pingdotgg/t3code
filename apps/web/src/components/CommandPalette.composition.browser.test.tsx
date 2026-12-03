@@ -6,6 +6,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   EnvironmentId,
+  FilesystemBrowseError,
   ProjectId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -32,6 +33,7 @@ const scopes = vi.hoisted(() => ({
   denied: undefined as string | undefined,
   sourceControl: undefined as unknown,
   isBrowsePending: false,
+  browseFailure: null as FilesystemBrowseError | null,
   lookupRepository: vi.fn(),
   hasRemote: false,
   browse: vi.fn().mockResolvedValue({ _tag: "Success", value: { entries: [] } }),
@@ -45,6 +47,7 @@ const setup = (deniedScope?: string, sourceControl?: unknown, isBrowsePending = 
   scopes.denied = deniedScope;
   scopes.sourceControl = sourceControl;
   scopes.hasRemote = false;
+  scopes.browseFailure = null;
   scopes.browse.mockClear();
   scopes.moveWorkspace.mockClear();
   scopes.createNewProject.mockReset().mockResolvedValue(createdProject);
@@ -192,13 +195,34 @@ vi.mock("../state/query", async (original) => ({
         environmentId: EnvironmentId.make("remote"),
         input: { partialPath },
       });
+    if (
+      scopes.browseFailure &&
+      atom ===
+        filesystemEnvironment.browse({
+          environmentId: EnvironmentId.make("local"),
+          input: { partialPath: scopes.browseFailure.partialPath! },
+        })
+    ) {
+      return {
+        data: null,
+        error: scopes.browseFailure.message,
+        failure: scopes.browseFailure,
+        isPending: false,
+      };
+    }
     const data =
       scopes.hasRemote && atom === remoteBrowse("/remote/")
         ? { parentPath: "/remote", entries: [{ name: "app", fullPath: "/remote/app" }] }
         : scopes.hasRemote && atom === remoteBrowse("/remote/app/")
           ? { parentPath: "/remote/app", entries: [] }
           : scopes.sourceControl;
-    return { data, isLoading: false, isPending: scopes.isBrowsePending };
+    return {
+      data,
+      error: null,
+      failure: null,
+      isLoading: false,
+      isPending: scopes.isBrowsePending,
+    };
   },
 }));
 vi.mock("./settings/useAvailableSettingsSearchItems", () => ({
@@ -322,6 +346,39 @@ it.each([
     await page.getByText(source, { exact: true }).click();
     if (keys) await userEvent.keyboard(keys);
     await expect.element(page.getByRole("combobox")).toHaveAccessibleDescription(description);
+  },
+);
+
+it.each([
+  { pathMissing: false, canCreate: false },
+  { pathMissing: true, canCreate: true },
+  { pathMissing: undefined, canCreate: true },
+])(
+  "offers to create a folder only when its parent may be missing: $pathMissing",
+  async ({ pathMissing, canCreate }) => {
+    setup();
+    scopes.browseFailure = new FilesystemBrowseError({
+      partialPath: "/workspace/notes.txt/",
+      failure: "read_directory_failed",
+      parentPath: "/workspace/notes.txt",
+      ...(pathMissing === undefined ? {} : { pathMissing }),
+    });
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+    await act(() => openCommandPalette({ open: "add-project" }));
+    await page.getByText("Local folder", { exact: true }).click();
+    await page.getByRole("combobox").fill("/workspace/notes.txt/new-project");
+    const createOffer = page.getByRole("button", { name: /^Create & Add/ });
+    if (canCreate) {
+      await expect.element(createOffer).toBeEnabled();
+      await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+      return;
+    }
+    await expect.element(page.getByRole("alert")).toBeVisible();
+    await expect.element(createOffer).not.toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: /^Add/ })).toBeDisabled();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByRole("combobox")).toBeInTheDocument();
+    expect(scopes.addProject).not.toHaveBeenCalled();
   },
 );
 
