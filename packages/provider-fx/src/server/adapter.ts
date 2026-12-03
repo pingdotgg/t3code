@@ -206,6 +206,7 @@ const FX_AUTH_FAILURE_MESSAGES = new Set([
   "fx needs access to Vercel AI Gateway. Run fx login to sign in, fx login vercel --api-key to use an API key, or set AI_GATEWAY_API_KEY.",
   "fx needs a Codex subscription login for this model. Run fx login codex.",
   "fx needs a Grok subscription login for this model. Run fx login grok.",
+  "fx needs a Google login or Gemini API key for this model. Run fx login google, fx login google --api-key, or set GEMINI_API_KEY.",
   "Sign in with Google again: run fx login google.",
   "Your saved Google sign-in is damaged. Run fx login google to sign in again.",
 ]);
