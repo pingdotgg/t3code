@@ -134,6 +134,40 @@ describe("GhosttyTerminalCore snapshots", () => {
   });
 
   it.each([
+    {
+      name: "CRLF lines",
+      text: "echo one\r\necho two\r\necho three",
+      unbracketed: "echo one\recho two\recho three",
+      bracketed: "\x1b[200~echo one\necho two\necho three\x1b[201~",
+    },
+    {
+      name: "a CRLF blank line",
+      text: "echo one\r\n\r\necho two",
+      unbracketed: "echo one\r\recho two",
+      bracketed: "\x1b[200~echo one\n\necho two\x1b[201~",
+    },
+    {
+      name: "LF lines",
+      text: "echo one\necho two",
+      unbracketed: "echo one\recho two",
+      bracketed: "\x1b[200~echo one\necho two\x1b[201~",
+    },
+    {
+      name: "a lone CR",
+      text: "echo one\recho two",
+      unbracketed: "echo one\recho two",
+      bracketed: "\x1b[200~echo one\recho two\x1b[201~",
+    },
+  ])("pastes $name with one line break per line", async ({ text, unbracketed, bracketed }) => {
+    const core = await createCore();
+    core.write("\x1b[?2004l");
+    expect(core.encodePaste(text)).toBe(unbracketed);
+
+    core.write("\x1b[?2004h");
+    expect(core.encodePaste(text)).toBe(bracketed);
+  });
+
+  it.each([
     { name: "Option+Left", key: "ArrowLeft", altKey: true, prompt: "\x1bb", app: "\x1b[1;3D" },
     { name: "Cmd+Right", key: "ArrowRight", metaKey: true, prompt: "\x05", app: "\x1b[1;9C" },
   ])(
