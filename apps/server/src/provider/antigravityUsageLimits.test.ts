@@ -58,6 +58,8 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   readonly script: string;
   readonly version?: string | null;
   readonly signedIn?: boolean;
+  readonly authenticated?: boolean;
+  readonly environment?: NodeJS.ProcessEnv;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -76,13 +78,15 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   const usage = yield* makeAntigravityUsageProbe({
     profileDirectory,
     authMethod: "oauth-personal",
-    environment: { PATH: "/usr/bin:/bin" },
+    environment: input.environment ?? { PATH: "/usr/bin:/bin" },
     executable: Effect.succeed({
       executablePath,
       version: input.version === undefined ? "1.5.22" : input.version,
     }),
   });
-  return yield* usage.probe;
+  return yield* input.authenticated === undefined
+    ? usage.probe
+    : usage.probeFor({ authenticated: input.authenticated });
 });
 
 // The fake agy is a POSIX shell script.
@@ -168,6 +172,43 @@ describe("Antigravity usage limits", () => {
       Effect.gen(function* () {
         if (yield* HostProcess.isWindows) return;
         const limits = yield* probeWith({ script: "exit 9", signedIn: false });
+        expect(limits.unavailable).toEqual({
+          reason: "unsupported",
+          message: "Sign in with Google to see Antigravity limits.",
+        });
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("falls back to OS keyring environment when authenticated without a token file", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const limits = yield* probeWith({
+          signedIn: false,
+          authenticated: true,
+          environment: { PATH: "/usr/bin:/bin", HOME: "/real-home" },
+          script: [
+            `[ "$1 $2" = "usage --json" ] || exit 9`,
+            `[ "$HOME" = "/real-home" ] || exit 8`,
+            `[ -z "$SSH_CONNECTION" ] || exit 7`,
+            `[ -z "$AGY_ACP_FORCE_FILE_STORAGE" ] || exit 6`,
+            `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
+          ].join("\n"),
+        });
+        expect(limits.unavailable).toBeUndefined();
+        expect(limits.windows).toHaveLength(3);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("reports sign-in required when keyring fallback CLI is signed out", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const limits = yield* probeWith({
+          signedIn: false,
+          authenticated: true,
+          environment: { PATH: "/usr/bin:/bin", HOME: "/real-home" },
+          script: "echo 'Error: Please sign in to view account usage.' >&2; exit 1",
+        });
+        expect(limits.windows).toEqual([]);
         expect(limits.unavailable).toEqual({
           reason: "unsupported",
           message: "Sign in with Google to see Antigravity limits.",

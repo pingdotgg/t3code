@@ -138,79 +138,94 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     "antigravity-oauth-token",
   );
 
-  const read = Effect.gen(function* () {
-    const checkedAt = DateTime.formatIso(yield* DateTime.now);
-    // API-key and Agent Platform sign-ins have no account quota.
-    if (input.authMethod !== "oauth-personal" && input.authMethod !== "oauth-business") {
-      return makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
-    }
-    if (!(yield* fs.exists(tokenPath))) {
-      yield* fs.remove(usageTokenPath, { force: true });
-      return makeUnavailableUsageLimits({
-        checkedAt,
-        reason: "unsupported",
-        message: SIGN_IN_MESSAGE,
-      });
-    }
-    const executable = yield* input.executable;
-    if (
-      executable.version !== null &&
-      compareSemverVersions(executable.version, ANTIGRAVITY_USAGE_MIN_VERSION) < 0
-    ) {
-      return makeUnavailableUsageLimits({
-        checkedAt,
-        reason: "unsupported",
-        message: UPDATE_MESSAGE,
-      });
-    }
-    // Copy each time so the read follows the instance's current sign-in, not an older account.
-    yield* fs.makeDirectory(path.dirname(usageTokenPath), { recursive: true, mode: 0o700 });
-    yield* fs.copyFile(tokenPath, usageTokenPath);
-    yield* fs.chmod(usageTokenPath, 0o600);
-    const child = yield* spawner.spawn(
-      ChildProcess.make(executable.executablePath, ["usage", "--json"], {
-        cwd: usageHome,
-        env: antigravityUsageEnvironment(input.environment, usageHome, caBundlePath),
-        extendEnv: false,
-        shell: false,
-        stdin: "ignore",
-      }),
-    );
-    const [stdout, stderr, exitCode] = yield* Effect.all(
-      [
-        collectUint8StreamText({ stream: child.stdout, maxBytes: 256 * 1024 }),
-        collectUint8StreamText({ stream: child.stderr, maxBytes: 16 * 1024 }),
-        child.exitCode,
-      ],
-      { concurrency: "unbounded" },
-    );
-    if (Number(exitCode) === 0) return antigravityUsageOutputToLimits(stdout.text, checkedAt);
-    if (/please sign in/i.test(stderr.text)) {
-      return makeUnavailableUsageLimits({
-        checkedAt,
-        reason: "unsupported",
-        message: SIGN_IN_MESSAGE,
-      });
-    }
-    // A PATH or custom executable has no known version until it rejects the subcommand.
-    if (/unexpected argument "usage"/.test(stderr.text)) {
-      return makeUnavailableUsageLimits({
-        checkedAt,
-        reason: "unsupported",
-        message: UPDATE_MESSAGE,
-      });
-    }
-    return yield* Effect.logWarning("Antigravity usage read failed.", {
-      exitCode: Number(exitCode),
-    }).pipe(
-      Effect.as(
-        makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed", message: FAILED_MESSAGE }),
-      ),
-    );
-  });
+  const readFor = (context?: { readonly authenticated?: boolean }) =>
+    Effect.gen(function* () {
+      const checkedAt = DateTime.formatIso(yield* DateTime.now);
+      // API-key and Agent Platform sign-ins have no account quota.
+      if (input.authMethod !== "oauth-personal" && input.authMethod !== "oauth-business") {
+        return makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
+      }
+      const hasTokenFile = yield* fs.exists(tokenPath);
+      if (!hasTokenFile) {
+        yield* fs.remove(usageTokenPath, { force: true });
+        if (context?.authenticated !== true) {
+          return makeUnavailableUsageLimits({
+            checkedAt,
+            reason: "unsupported",
+            message: SIGN_IN_MESSAGE,
+          });
+        }
+      }
+      const executable = yield* input.executable;
+      if (
+        executable.version !== null &&
+        compareSemverVersions(executable.version, ANTIGRAVITY_USAGE_MIN_VERSION) < 0
+      ) {
+        return makeUnavailableUsageLimits({
+          checkedAt,
+          reason: "unsupported",
+          message: UPDATE_MESSAGE,
+        });
+      }
+      let cwd: string;
+      let env: NodeJS.ProcessEnv;
+      if (hasTokenFile) {
+        // Copy each time so the read follows the instance's current sign-in, not an older account.
+        yield* fs.makeDirectory(path.dirname(usageTokenPath), { recursive: true, mode: 0o700 });
+        yield* fs.copyFile(tokenPath, usageTokenPath);
+        yield* fs.chmod(usageTokenPath, 0o600);
+        cwd = usageHome;
+        env = antigravityUsageEnvironment(input.environment, usageHome, caBundlePath);
+      } else {
+        // Authenticated without a file token (e.g. macOS Keychain): let `agy usage` read the OS keyring.
+        yield* fs.makeDirectory(input.profileDirectory, { recursive: true, mode: 0o700 });
+        cwd = input.profileDirectory;
+        env = antigravityUsageEnvironment(input.environment, undefined, caBundlePath);
+      }
+      const child = yield* spawner.spawn(
+        ChildProcess.make(executable.executablePath, ["usage", "--json"], {
+          cwd,
+          env,
+          extendEnv: false,
+          shell: false,
+          stdin: "ignore",
+        }),
+      );
+      const [stdout, stderr, exitCode] = yield* Effect.all(
+        [
+          collectUint8StreamText({ stream: child.stdout, maxBytes: 256 * 1024 }),
+          collectUint8StreamText({ stream: child.stderr, maxBytes: 16 * 1024 }),
+          child.exitCode,
+        ],
+        { concurrency: "unbounded" },
+      );
+      if (Number(exitCode) === 0) return antigravityUsageOutputToLimits(stdout.text, checkedAt);
+      if (/please sign in/i.test(stderr.text)) {
+        return makeUnavailableUsageLimits({
+          checkedAt,
+          reason: "unsupported",
+          message: SIGN_IN_MESSAGE,
+        });
+      }
+      // A PATH or custom executable has no known version until it rejects the subcommand.
+      if (/unexpected argument "usage"/.test(stderr.text)) {
+        return makeUnavailableUsageLimits({
+          checkedAt,
+          reason: "unsupported",
+          message: UPDATE_MESSAGE,
+        });
+      }
+      return yield* Effect.logWarning("Antigravity usage read failed.", {
+        exitCode: Number(exitCode),
+      }).pipe(
+        Effect.as(
+          makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed", message: FAILED_MESSAGE }),
+        ),
+      );
+    });
 
-  return {
-    probe: read.pipe(
+  const probeFor = (context?: { readonly authenticated?: boolean }) =>
+    readFor(context).pipe(
       Effect.scoped,
       Effect.timeout("30 seconds"),
       Effect.catch(() =>
@@ -222,7 +237,11 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
           }),
         ),
       ),
-    ),
+    );
+
+  return {
+    probe: probeFor(),
+    probeFor,
     // Sign-out removes the copied credential with the instance's own.
     clear: fs.remove(usageTokenPath, { force: true }).pipe(Effect.ignore),
   };

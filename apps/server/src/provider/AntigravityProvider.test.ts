@@ -140,7 +140,11 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     readonly auth?: { readonly type: string; readonly label: string };
     readonly enabled?: boolean;
     readonly safe?: boolean;
-    readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;
+    readonly probeUsage?:
+      | Effect.Effect<ServerProviderUsageLimits>
+      | ((context: {
+          readonly authenticated: boolean;
+        }) => Effect.Effect<ServerProviderUsageLimits>);
     readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   } = {},
 ) {
@@ -1192,6 +1196,40 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toBeUndefined();
       yield* harness.provider.onSessionStarted(started);
       expect((yield* republished)?.usageLimits).toEqual(failed);
+    }),
+  );
+
+  it.effect("passes current authentication status into functional probeUsage", () =>
+    Effect.gen(function* () {
+      const observed: boolean[] = [];
+      const limits = {
+        checkedAt: "2026-10-09T12:03:00.000Z",
+        windows: [{ id: "gemini-5h", kind: "session", label: "Gemini · 5-hour", usedPercent: 5 }],
+      } satisfies ServerProviderUsageLimits;
+      const harness = yield* makeHarness({
+        probeUsage: ({ authenticated }) =>
+          Effect.sync(() => {
+            observed.push(authenticated);
+            return authenticated
+              ? limits
+              : {
+                  checkedAt: "2026-10-09T12:03:00.000Z",
+                  windows: [],
+                  unavailable: { reason: "unsupported", message: "Sign in" },
+                };
+          }),
+      });
+      const initialPublished = yield* harness.nextPublish((snapshot) => !!snapshot.usageLimits);
+      yield* harness.initialize;
+      expect((yield* initialPublished)?.usageLimits?.unavailable?.reason).toBe("unsupported");
+      expect(observed).toEqual([false]);
+
+      const authedPublished = yield* harness.nextPublish(
+        (snapshot) => (snapshot.usageLimits?.windows.length ?? 0) > 0,
+      );
+      yield* harness.provider.onSessionStarted(started);
+      expect((yield* authedPublished)?.usageLimits).toEqual(limits);
+      expect(observed).toEqual([false, true]);
     }),
   );
 });
