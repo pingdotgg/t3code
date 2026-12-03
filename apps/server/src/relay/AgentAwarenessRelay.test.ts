@@ -812,7 +812,15 @@ describe("AgentAwarenessRelay", () => {
 
   it.effect("keeps a hidden thread quiet unless it needs approval or input", () =>
     Effect.gen(function* () {
-      const { relay, currentShell, publications } = yield* makeTestRelay();
+      const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+      const pulls = yield* Queue.unbounded<void>();
+      const { relay, currentShell, publications } = yield* makeTestRelay({
+        domainEvents: Stream.fromEffectRepeat(
+          Queue.offer(pulls, undefined).pipe(Effect.andThen(Queue.take(events))),
+        ),
+      });
+      yield* relay.start();
+      yield* Queue.take(pulls);
       yield* relay.publishThread(THREAD_ID);
       const hiddenAt = yield* DateTime.now;
       const request = (kind: "command" | "user_input") => ({
@@ -838,6 +846,25 @@ describe("AgentAwarenessRelay", () => {
         publications.map((publication) => publication.state?.phase ?? null),
         ["running", null, "waiting_for_approval", null, "waiting_for_input", null],
       );
+
+      const unhide = Effect.fnUntraced(function* (next: OrchestrationV2ThreadShell) {
+        yield* Ref.set(currentShell, next);
+        yield* Queue.offer(events, {
+          id: EventId.make(`event:unhidden:${next.status}`),
+          type: "thread.unhidden",
+          threadId: THREAD_ID,
+          occurredAt: yield* DateTime.now,
+          payload: { ...next, lastVisitedAt: null },
+        });
+        yield* Queue.take(pulls);
+        yield* relay.drain;
+        yield* TestClock.adjust("5 seconds");
+        yield* relay.drain;
+      });
+      yield* unhide(shell({ status: "completed", latestRunCompletedAt: yield* DateTime.now }));
+      assert.lengthOf(publications, 6);
+      yield* unhide(shell());
+      assert.equal(publications[6]?.state?.phase, "running");
     }),
   );
 

@@ -100,6 +100,7 @@ function shouldPublishAgentAwarenessEvent(
     case "thread.issue-synced":
     case "thread.settled":
     case "thread.hidden":
+    case "thread.unhidden":
     case "thread.model-selection-updated":
     case "thread.provider-switched":
     case "run.created":
@@ -116,7 +117,6 @@ function shouldPublishAgentAwarenessEvent(
     case "thread.auto-settle-set":
     case "thread.pinned":
     case "thread.unpinned":
-    case "thread.unhidden":
     case "thread.pin-reordered":
     case "thread.active-reordered":
     case "thread.tags-updated":
@@ -483,6 +483,7 @@ export const make = Effect.gen(function* () {
   const publishConfirmDeadlines = new Map<ThreadId, number>();
   // Threads whose confirmation holds a completion, so a thread that settles during the hold still alerts.
   const heldCompletions = new Set<ThreadId>();
+  const unhiddenThreads = new Set<ThreadId>();
   let schedulePublishConfirm: (threadId: ThreadId) => Effect.Effect<void> = () => Effect.void;
   const publishRetries = new Map<
     ThreadId,
@@ -507,6 +508,7 @@ export const make = Effect.gen(function* () {
   });
 
   const publishThreadUnsafe = Effect.fn("publishThreadUnsafe")(function* (threadId: ThreadId) {
+    const unhidden = unhiddenThreads.delete(threadId);
     const publishAgentActivity = yield* readPublishAgentActivityEnabled;
     if (!publishAgentActivity) {
       yield* cancelPublishRetries;
@@ -612,7 +614,9 @@ export const make = Effect.gen(function* () {
       (snapshot.state?.phase === "completed" || snapshot.state?.phase === "failed") &&
       !hasLivePublishedState(publishedStateByThread, threadId)
     ) {
-      if (Option.isNone(thread) || !terminalWorkSinceStart(thread.value, startedAt)) return;
+      if (unhidden || Option.isNone(thread) || !terminalWorkSinceStart(thread.value, startedAt)) {
+        return;
+      }
     }
     if (
       publishedStateByThread.get(threadId) === publishIdentity &&
@@ -988,6 +992,7 @@ export const make = Effect.gen(function* () {
           if (!shouldPublishAgentAwarenessEvent(event)) {
             return Effect.void;
           }
+          if (event.type === "thread.unhidden") unhiddenThreads.add(threadId);
           return Effect.logDebug("agent activity publishing queued thread publish", {
             eventType: event.type,
             threadId,
