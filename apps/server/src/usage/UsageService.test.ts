@@ -4420,6 +4420,79 @@ describe("UsageService", () => {
     }),
   );
 
+  it.effect(
+    "keeps Pi usage from a project-relative session folder after its worktree is deleted",
+    () =>
+      Effect.gen(function* () {
+        const { settings, home } = yield* setup;
+        const worktree = NodePath.join(home, "worktrees/removed");
+        yield* Effect.promise(async () => {
+          await NodeFSP.mkdir(NodePath.join(worktree, ".pi-history"), { recursive: true });
+          await NodeFSP.writeFile(
+            NodePath.join(worktree, ".pi-history", "session.jsonl"),
+            [
+              { type: "session", id: "removed" },
+              {
+                type: "usage",
+                id: "warm",
+                timestamp: "2026-08-01T10:00:00Z",
+                provider: "openai",
+                model: "model",
+                usage: { input: 7 },
+              },
+            ]
+              .map((line) => encodeUnknownJsonString(line))
+              .join("\n") + "\n",
+          );
+        });
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`INSERT INTO orchestration_v2_projection_threads ${sql.insert({
+            thread_id: "removed-thread",
+            project_id: "project",
+            title: "Removed",
+            default_provider: "pi",
+            runtime_mode: "full-access",
+            interaction_mode: "default",
+            created_at: "2026-08-01T00:00:00.000Z",
+            updated_at: "2026-08-01T00:00:00.000Z",
+            payload_json: encodeUnknownJsonString({ worktreePath: worktree }),
+          })}`;
+          const service = yield* UsageService.make;
+          const piTokens = (summary: UsageSummary) =>
+            summary.buckets
+              .filter((bucket) => bucket.provider === "pi")
+              .reduce((total, bucket) => total + bucket.totals.uncachedInputTokens, 0);
+          assert.strictEqual(piTokens(yield* service.readSummary(WINDOW)), 7);
+          yield* Effect.promise(() => NodeFSP.rm(worktree, { recursive: true }));
+          assert.strictEqual(piTokens(yield* service.readSummary(WINDOW)), 7);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            layerService({
+              prefix: "usage-pi-removed-worktree",
+              home,
+              settings: {
+                ...settings,
+                providerInstances: {
+                  ...settings.providerInstances,
+                  [ProviderInstanceId.make("pi")]: {
+                    driver: ProviderDriverKind.make("pi"),
+                    config: { launchArgs: "--session-dir .pi-history" },
+                  },
+                },
+              },
+              environment: {
+                PI_CODING_AGENT_DIR: undefined,
+                PI_CODING_AGENT_SESSION_DIR: undefined,
+              },
+            }),
+          ),
+          Effect.provideService(HostProcess.HomeDirectory, home),
+        );
+      }),
+  );
+
   it.effect("does not share an in-flight scan after custom prices change", () =>
     Effect.gen(function* () {
       const { transcript, settings, home } = yield* setup;

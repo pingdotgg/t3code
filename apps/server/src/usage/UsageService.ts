@@ -442,10 +442,22 @@ export const make = Effect.gen(function* () {
   const launchRelativeResolver = Effect.map(Effect.cached(launchFolders), (folders) =>
     Effect.fnUntraced(function* (relativePath: string) {
       const directories = new Set<string>();
+      let savedFolders: ReadonlySet<string> | undefined;
       for (const folder of yield* folders) {
         const directory = path.resolve(folder, relativePath);
         const info = yield* fileSystem.stat(directory).pipe(Effect.option);
-        if (Option.isSome(info) && info.value.type === "Directory") directories.add(directory);
+        if (Option.isSome(info) && info.value.type === "Directory") {
+          directories.add(directory);
+          continue;
+        }
+        // A deleted worktree's saved usage only counts while its folder stays a source.
+        savedFolders ??= new Set([...fileCache.keys()].map((file) => path.dirname(file)));
+        for (const saved of savedFolders) {
+          if (isWithinDirectory(saved, directory)) {
+            directories.add(directory);
+            break;
+          }
+        }
       }
       return [...directories];
     }),
