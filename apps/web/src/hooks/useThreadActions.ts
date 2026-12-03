@@ -932,8 +932,7 @@ export function useThreadActions() {
       );
     }
     const undoPlan = ThreadUndo.planThreadUndo("hide", readThreadShell(target));
-    ThreadUndo.invalidate("pin", scopedThreadKey(target));
-    ThreadUndo.invalidate("snooze", scopedThreadKey(target));
+    ThreadUndo.invalidatePlacement(scopedThreadKey(target));
     const action = ThreadUndo.begin("hide", scopedThreadKey(target));
     const result = await hideThreadMutation({
       environmentId: target.environmentId,

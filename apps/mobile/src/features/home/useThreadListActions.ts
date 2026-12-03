@@ -634,8 +634,7 @@ export function useThreadListActions(): {
     selectionHaptic();
     const key = scopedThreadKey(thread.environmentId, thread.id);
     const plan = ThreadUndo.planThreadUndo("hide", thread);
-    ThreadUndo.invalidate("pin", key);
-    ThreadUndo.invalidate("snooze", key);
+    ThreadUndo.invalidatePlacement(key);
     const claim = ThreadUndo.begin("hide", key);
     const result = await withThreadDismissal(
       key,
