@@ -8,12 +8,15 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { Platform } from "nitro-ui-core";
 import {
   createNavigatorFactory,
   type DefaultNavigatorOptions,
   NativeSplitHost,
+  NativeStackHost,
   NavigationProvider,
   NavigationSplit,
+  NavigationStack,
   type ParamListBase,
   shownDisplayMode,
   type SplitActionHelpers,
@@ -35,15 +38,18 @@ import {
 import { useRootContext, View } from "nitro-ui-renderer";
 
 import type { TabRoutes } from "../routes.ts";
+import { useIOSChromePosture } from "../ui/chromePosture.ts";
 import {
   GroupStack,
   isPresentedOptions,
   type Presentation,
   PresentedGroup,
+  useViewControllerSize,
 } from "./createSheetStackNavigator.tsx";
 import {
   clearTabSplitLayout,
   EMPTY_MOUNTED_INSPECTOR_STATE,
+  InspectorColumnSupportedContext,
   InspectorPaneContext,
   type MountedInspectorState,
   reconcileMountedInspectorPanes,
@@ -54,6 +60,7 @@ import {
   type SplitInspectorRegistry,
   SplitInspectorRegistryContext,
   SplitRoleContext,
+  supportsInspectorColumn,
   type TabSplitController,
   unregisterTabSplitController,
 } from "./splitView.ts";
@@ -181,9 +188,19 @@ function SheetSplitNavigator({
     {}
   >(SplitRouter, props);
   const parent = useRootContext();
+  const parentSize = useViewControllerSize(parent);
+  const posture = useIOSChromePosture();
   const [split] = useState(() => new NavigationSplit());
   const [inspectorStore] = useState(createInspectorStore);
   const splitLayout = useSplitLayout(split, collapsed);
+  const inspectorColumnSupported = supportsInspectorColumn({
+    isCollapsed: splitLayout.isCollapsed,
+    containerWidth: parentSize.width,
+    fallback:
+      Platform.OS === "ios"
+        ? posture === "pad" || posture === "duo-unfolded-landscape"
+        : !splitLayout.isCollapsed,
+  });
   const routeInspectors = useSyncExternalStore(
     inspectorStore.subscribe,
     inspectorStore.getSnapshot,
@@ -291,12 +308,12 @@ function SheetSplitNavigator({
   const hasOptionInspector = !hasRegisteredInspector && isInspector(optionInspector);
   const hasInspector = hasRegisteredInspector || hasOptionInspector;
 
-  // Auto-reveal once per (routeKey, revealKey) when expanded, pruning dropped routes as we go.
+  // Auto-reveal once per (routeKey, revealKey) when the 3rd column fits, pruning dropped routes.
   if (
     focusedKey !== undefined &&
     registeredInspector !== undefined &&
     shouldAutoRevealInspector({
-      isCollapsed: splitLayout.isCollapsed,
+      isCollapsed: !inspectorColumnSupported,
       routeKey: focusedKey,
       revealKey: registeredInspector.revealKey,
       revealedByRoute: revealedInspectors,
@@ -496,11 +513,11 @@ function SheetSplitNavigator({
   const inspectorTitle = activePane?.title ?? focusedDescriptor?.options.inspectorTitle ?? "";
   const inspectorHeaderShown = activePane?.headerShown ?? true;
 
-  let inspectorContent: ReactNode = null;
-  if (focusedDescriptor !== undefined) {
+  const renderInspectorInner = (presentedInSheet: boolean): ReactNode => {
+    if (focusedDescriptor === undefined) return null;
     if (hasRegisteredInspector && nextMountedInspector.mountedKeys.length > 0) {
       const mountedSet = new Set(nextMountedInspector.mountedKeys);
-      inspectorContent = (
+      return (
         <NavigationProvider
           key={focusedDescriptor.route.key}
           route={focusedDescriptor.route}
@@ -513,7 +530,9 @@ function SheetSplitNavigator({
                 const active = isInspectorVisible && pane.key === registeredInspector.active;
                 return (
                   <Activity key={pane.key} mode={active ? "visible" : "hidden"}>
-                    <InspectorPaneContext.Provider value={{ active, close: hideInspector }}>
+                    <InspectorPaneContext.Provider
+                      value={{ active, presentedInSheet, close: hideInspector }}
+                    >
                       <View layout={{ flex: 1 }}>{pane.render()}</View>
                     </InspectorPaneContext.Provider>
                   </Activity>
@@ -523,22 +542,29 @@ function SheetSplitNavigator({
           </SplitRoleContext.Provider>
         </NavigationProvider>
       );
-    } else if (hasOptionInspector && isInspectorVisible) {
-      inspectorContent = (
+    }
+    if (hasOptionInspector && isInspectorVisible) {
+      return (
         <NavigationProvider
           key={focusedDescriptor.route.key}
           route={focusedDescriptor.route}
           navigation={focusedDescriptor.navigation}
         >
           <SplitRoleContext.Provider value="inspector">
-            <InspectorPaneContext.Provider value={{ active: true, close: hideInspector }}>
+            <InspectorPaneContext.Provider
+              value={{ active: true, presentedInSheet, close: hideInspector }}
+            >
               {optionInspector}
             </InspectorPaneContext.Provider>
           </SplitRoleContext.Provider>
         </NavigationProvider>
       );
     }
-  }
+    return null;
+  };
+  const inspectorColumnContent = inspectorColumnSupported ? renderInspectorInner(false) : null;
+  const inspectorSheetOpen = !inspectorColumnSupported && isInspectorVisible;
+  const inspectorSheetContent = inspectorSheetOpen ? renderInspectorInner(true) : null;
 
   const sheetStackOf = (routes: Route[]) => (
     <GroupStack navigation={navigation as never} stateKey={state.key}>
@@ -573,74 +599,130 @@ function SheetSplitNavigator({
 
   return render(
     <SplitViewContext.Provider value={splitView}>
-      <SplitInspectorRegistryContext.Provider value={inspectorRegistry}>
-        <NativeSplitHost
-          split={split}
-          collapsed={collapsed}
-          displayMode={displayMode}
-          splitBehavior={splitBehavior}
-          showsSidebarToggle={showsSidebarToggle}
-          sidebarWidth={sidebarWidth}
-          minimumSidebarWidth={minimumSidebarWidth}
-          maximumSidebarWidth={maximumSidebarWidth}
-          inspectorVisible={isInspectorVisible}
-          inspectorWidth={inspectorWidth}
-          minimumDetailWidth={minimumDetailWidth}
-          layout={{ flex: 1 }}
-        >
-          <StackScreen
-            key="placeholder"
-            title=""
-            headerShown={sidebarDescriptor?.options.headerShown ?? true}
-            headerTintColor={sidebarDescriptor?.options.headerTintColor}
-            presentation="card"
-            sharedElementId={undefined}
-            sheetAllowedDetents={undefined}
-            sheetInitialDetentIndex={undefined}
-            sheetGrabberVisible={undefined}
-            sheetCornerRadius={undefined}
-            tabBarImage={undefined}
-            tabBarSFSymbol={undefined}
-            tabBarBadge={undefined}
+      <InspectorColumnSupportedContext.Provider value={inspectorColumnSupported}>
+        <SplitInspectorRegistryContext.Provider value={inspectorRegistry}>
+          <NativeSplitHost
+            split={split}
+            collapsed={collapsed}
+            displayMode={displayMode}
+            splitBehavior={splitBehavior}
+            showsSidebarToggle={showsSidebarToggle}
+            sidebarWidth={sidebarWidth}
+            minimumSidebarWidth={minimumSidebarWidth}
+            maximumSidebarWidth={maximumSidebarWidth}
+            inspectorVisible={inspectorColumnSupported && isInspectorVisible}
+            inspectorWidth={inspectorWidth}
+            minimumDetailWidth={minimumDetailWidth}
+            layout={{ flex: 1 }}
           >
-            {placeholderContent}
-          </StackScreen>
-          <StackScreen
-            key="inspector"
-            title={inspectorTitle}
-            headerShown={inspectorHeaderShown}
-            headerTintColor={focusedDescriptor?.options.headerTintColor}
-            presentation="modal"
-            sharedElementId={undefined}
-            sheetAllowedDetents={undefined}
-            sheetInitialDetentIndex={undefined}
-            sheetGrabberVisible={undefined}
-            sheetCornerRadius={undefined}
-            tabBarImage={undefined}
-            tabBarSFSymbol={undefined}
-            tabBarBadge={undefined}
-          >
-            {inspectorContent}
-          </StackScreen>
-          {baseScreens}
-        </NativeSplitHost>
-        {presented.map((routes) => {
-          const root = routes[0];
-          if (root === undefined) return null;
-          const options = descriptors[root.key]?.options ?? {};
-          return (
-            <PresentedGroup
-              key={root.key}
-              presentation={options.presentation ?? "formSheet"}
-              detents={options.sheetDetents ?? []}
-              onDismiss={() => dismissGroup(root.key)}
+            <StackScreen
+              key="placeholder"
+              title=""
+              headerShown={sidebarDescriptor?.options.headerShown ?? true}
+              headerTintColor={sidebarDescriptor?.options.headerTintColor}
+              presentation="card"
+              sharedElementId={undefined}
+              sheetAllowedDetents={undefined}
+              sheetInitialDetentIndex={undefined}
+              sheetGrabberVisible={undefined}
+              sheetCornerRadius={undefined}
+              tabBarImage={undefined}
+              tabBarSFSymbol={undefined}
+              tabBarBadge={undefined}
             >
-              {sheetStackOf(routes)}
+              {placeholderContent}
+            </StackScreen>
+            <StackScreen
+              key="inspector"
+              title={inspectorTitle}
+              headerShown={inspectorHeaderShown}
+              headerTintColor={focusedDescriptor?.options.headerTintColor}
+              presentation="modal"
+              sharedElementId={undefined}
+              sheetAllowedDetents={undefined}
+              sheetInitialDetentIndex={undefined}
+              sheetGrabberVisible={undefined}
+              sheetCornerRadius={undefined}
+              tabBarImage={undefined}
+              tabBarSFSymbol={undefined}
+              tabBarBadge={undefined}
+            >
+              {inspectorColumnContent}
+            </StackScreen>
+            {baseScreens}
+          </NativeSplitHost>
+          {inspectorSheetOpen && focusedDescriptor !== undefined ? (
+            <PresentedGroup
+              key={`inspector-sheet:${focusedDescriptor.route.key}`}
+              presentation="inspectorSheet"
+              detents={Platform.OS === "ios" ? [0.6, 1] : [0.6, 0.95]}
+              onDismiss={hideInspector}
+            >
+              <InspectorSheetStack
+                title={inspectorTitle}
+                headerShown={inspectorHeaderShown}
+                headerTintColor={focusedDescriptor.options.headerTintColor}
+              >
+                {inspectorSheetContent}
+              </InspectorSheetStack>
             </PresentedGroup>
-          );
-        })}
-      </SplitInspectorRegistryContext.Provider>
+          ) : null}
+          {presented.map((routes) => {
+            const root = routes[0];
+            if (root === undefined) return null;
+            const options = descriptors[root.key]?.options ?? {};
+            return (
+              <PresentedGroup
+                key={root.key}
+                presentation={options.presentation ?? "formSheet"}
+                detents={options.sheetDetents ?? []}
+                onDismiss={() => dismissGroup(root.key)}
+              >
+                {sheetStackOf(routes)}
+              </PresentedGroup>
+            );
+          })}
+        </SplitInspectorRegistryContext.Provider>
+      </InspectorColumnSupportedContext.Provider>
     </SplitViewContext.Provider>,
+  );
+}
+
+/** Single-screen native navigation stack inside a presented inspector bottom sheet. */
+function InspectorSheetStack(props: {
+  readonly title: string;
+  readonly headerShown: boolean;
+  readonly headerTintColor?: SheetSplitNavigationOptions["headerTintColor"];
+  readonly children: ReactNode;
+}) {
+  const parent = useRootContext();
+  const [stack] = useState(() => new NavigationStack());
+  useLayoutEffect(() => {
+    stack.attachTo(parent);
+    return () => {
+      stack.removeFromParent();
+    };
+  }, [stack, parent]);
+  return (
+    <NativeStackHost stack={stack} layout={{ flex: 1 }}>
+      <StackScreen
+        key="inspector-sheet-root"
+        title={props.title}
+        headerShown={props.headerShown}
+        headerTintColor={props.headerTintColor}
+        presentation="card"
+        sharedElementId={undefined}
+        sheetAllowedDetents={undefined}
+        sheetInitialDetentIndex={undefined}
+        sheetGrabberVisible={undefined}
+        sheetCornerRadius={undefined}
+        tabBarImage={undefined}
+        tabBarSFSymbol={undefined}
+        tabBarBadge={undefined}
+      >
+        {props.children}
+      </StackScreen>
+    </NativeStackHost>
   );
 }
 

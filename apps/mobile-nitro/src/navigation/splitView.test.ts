@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "@effect/vitest";
 import {
   clearTabSplitLayout,
   EMPTY_MOUNTED_INSPECTOR_STATE,
+  FILE_INSPECTOR_MIN_VIEWPORT_WIDTH,
   getTabSplitController,
   getTabSplitLayout,
   reconcileMountedInspectorPanes,
@@ -12,6 +13,7 @@ import {
   shouldAutoRevealInspector,
   shouldHideComposeTabBar,
   subscribeTabSplitLayout,
+  supportsInspectorColumn,
   type TabSplitController,
   unregisterTabSplitController,
 } from "./splitView.logic.ts";
@@ -265,5 +267,36 @@ describe("tab split controller registry", () => {
     } finally {
       clearTabSplitLayout("Chats");
     }
+  });
+});
+
+describe("supportsInspectorColumn", () => {
+  it("docks inspector column only when expanded and at least 820pt wide", () => {
+    // Collapsed (iPhone, Duo folded) always uses sheet presentation.
+    expect(
+      supportsInspectorColumn({ isCollapsed: true, containerWidth: 900, fallback: true }),
+    ).toBe(false);
+    // Duo unfolded portrait (~725pt) is expanded but below 820pt -> bottom sheet.
+    expect(
+      supportsInspectorColumn({ isCollapsed: false, containerWidth: 725, fallback: false }),
+    ).toBe(false);
+    // Duo unfolded landscape (~960pt) and iPad Pro portrait (834pt) -> 3rd split column.
+    expect(
+      supportsInspectorColumn({
+        isCollapsed: false,
+        containerWidth: FILE_INSPECTOR_MIN_VIEWPORT_WIDTH,
+        fallback: false,
+      }),
+    ).toBe(true);
+    expect(
+      supportsInspectorColumn({ isCollapsed: false, containerWidth: 960, fallback: false }),
+    ).toBe(true);
+    // Before first layout frame (width 0), uses posture fallback.
+    expect(
+      supportsInspectorColumn({ isCollapsed: false, containerWidth: 0, fallback: false }),
+    ).toBe(false);
+    expect(supportsInspectorColumn({ isCollapsed: false, containerWidth: 0, fallback: true })).toBe(
+      true,
+    );
   });
 });

@@ -151,9 +151,10 @@ private final class ModalScreenController: UIViewController, UIAdaptivePresentat
   }
 
   /// apps/mobile's sheets and modals close from their header; the root screen gets that button
-  /// unless it set its own leading item. The stack applies a replaced root after its running
-  /// transition, so this waits for that too.
+  /// unless it set its own leading item. Inspector sheets (`inspectorSheet`) supply their own
+  /// trailing close button via NavigationBar, matching apps/mobile's WorkspaceInspectorSheet.
   func installCloseButton() {
+    guard presentation != "inspectorSheet" else { return }
     guard let navigation = Self.firstNavigationController(in: content) else { return }
     if let coordinator = navigation.transitionCoordinator {
       coordinator.animate(alongsideTransition: nil) { [weak self] _ in

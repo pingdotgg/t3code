@@ -6,6 +6,7 @@ import type { SplitRole } from "./splitView.logic.ts";
 export {
   clearTabSplitLayout,
   EMPTY_MOUNTED_INSPECTOR_STATE,
+  FILE_INSPECTOR_MIN_VIEWPORT_WIDTH,
   getTabSplitController,
   getTabSplitLayout,
   reconcileMountedInspectorPanes,
@@ -15,6 +16,7 @@ export {
   shouldAutoRevealInspector,
   shouldHideComposeTabBar,
   subscribeTabSplitLayout,
+  supportsInspectorColumn,
   unregisterTabSplitController,
   type MountedInspectorState,
   type SplitRole,
@@ -54,12 +56,14 @@ export interface SplitInspectorRegistry {
 
 export interface InspectorPaneHandle {
   readonly active: boolean;
+  readonly presentedInSheet: boolean;
   readonly close: () => void;
 }
 
 export const SplitRoleContext = createContext<SplitRole | null>(null);
 export const SplitInspectorRegistryContext = createContext<SplitInspectorRegistry | null>(null);
 export const InspectorPaneContext = createContext<InspectorPaneHandle | null>(null);
+export const InspectorColumnSupportedContext = createContext<boolean>(false);
 
 /** Reads the enclosing split navigator's layout without throwing outside a split navigator. */
 export function useOptionalSplitView(): SplitView | null {
@@ -78,17 +82,32 @@ export function useIsSplitExpanded(): boolean {
 }
 
 /**
- * Whether this screen can open content in the split navigator's native 3rd Inspector column.
- * True on expanded tablets/iPads/foldables (and stays true while an already-opened inspector
- * transitions across a resize/fold); always false on compact phones and inside sheets/inspectors.
+ * Whether this screen can open content in the split navigator's side-by-side 3rd Inspector column.
+ * True on wide expanded viewports (>= 820pt: iPad, iPhone Duo unfolded landscape); false on compact
+ * phones, narrow unfolded poses (e.g. Duo unfolded portrait), and inside sheets/inspectors.
  */
 export function useCanUseSplitInspector(): boolean {
+  const split = useOptionalSplitView();
+  const role = useSplitRole();
+  const columnSupported = useContext(InspectorColumnSupportedContext);
+  if (split === null || role === "sheet" || role === "inspector" || role === "sidebar") {
+    return false;
+  }
+  return columnSupported;
+}
+
+/**
+ * Whether this screen can present inspector panes (either in the side-by-side 3rd column on wide
+ * viewports or in a native bottom sheet on narrow/compact viewports, matching apps/mobile's
+ * WorkspaceInspectorSheet).
+ */
+export function useCanUseInspectorSheet(): boolean {
   const split = useOptionalSplitView();
   const role = useSplitRole();
   if (split === null || role === "sheet" || role === "inspector" || role === "sidebar") {
     return false;
   }
-  return !split.isCollapsed || split.isInspectorVisible;
+  return true;
 }
 
 /** Reads the active inspector pane handle when rendered inside the native Inspector column. */

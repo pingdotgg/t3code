@@ -44,6 +44,7 @@ import {
   List,
   type ListItem,
   type ListRenderers,
+  Text,
   View,
 } from "nitro-ui-renderer";
 
@@ -51,6 +52,7 @@ import { useLocale, useMessages } from "../../i18n/messages.ts";
 import {
   SplitInspector,
   type SplitInspectorConfig,
+  useCanUseInspectorSheet,
   useCanUseSplitInspector,
   useOptionalSplitView,
 } from "../../navigation/splitView.ts";
@@ -282,7 +284,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const inspectorPreview = props?.inspectorPreview;
   const params = inspectorPreview ?? routeParams;
   const { environmentId, threadId } = params;
-  const canUseInspector = useCanUseSplitInspector() && inspectorPreview === undefined;
+  const canUseInspectorColumn = useCanUseSplitInspector() && inspectorPreview === undefined;
+  const canUseInspector = useCanUseInspectorSheet() && inspectorPreview === undefined;
   const split = useOptionalSplitView();
   const [chosenInspectorMode, setChosenInspectorMode] = useState<ThreadInspectorMode | null>(null);
   const [inspectorTerminalId, setInspectorTerminalId] = useState<string | undefined>(undefined);
@@ -415,7 +418,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   );
   const openInspectorPreview = useCallback(
     (target: ThreadInspectorPreviewTarget) => {
-      if (!canUseInspector || split === null) return;
+      if (!canUseInspectorColumn || split === null) return;
       if (
         target.type === "thread" &&
         target.environmentId === environmentId &&
@@ -428,15 +431,15 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       setChosenInspectorMode("preview");
       split.showInspector();
     },
-    [canUseInspector, environmentId, split, threadId],
+    [canUseInspectorColumn, environmentId, split, threadId],
   );
 
   const threadInspectorShortcuts = useMemo(
-    () => (canUseInspector ? (["files", "terminal", "review"] as const) : ([] as const)),
-    [canUseInspector],
+    () => (canUseInspectorColumn ? (["files", "terminal", "review"] as const) : ([] as const)),
+    [canUseInspectorColumn],
   );
   useHardwareKeyboardCommand(threadInspectorShortcuts, (command) => {
-    if (!canUseInspector) return false;
+    if (!canUseInspectorColumn) return false;
     if (command === "files") {
       if (cwd === null) return false;
       toggleInspectorMode("files");
@@ -459,7 +462,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     navigation,
     ...(canUseInspector
       ? {
-          onOpenReview: () => openInspectorMode("review"),
+          ...(canUseInspectorColumn ? { onOpenReview: () => openInspectorMode("review") } : {}),
           onOpenGitOverview: () => openInspectorMode("git"),
         }
       : {}),
@@ -467,7 +470,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const terminalMenuItems = useThreadTerminalMenu({
     threadRef,
     navigation,
-    ...(canUseInspector
+    ...(canUseInspectorColumn
       ? {
           onOpenTerminal: (terminalId?: string) => {
             setInspectorTerminalId(terminalId);
@@ -546,11 +549,11 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const devicePreviewCount = useThreadDevicePreviewCount(environmentId, threadId);
   const openBrowserPreviewScreen = useOpenBrowserPreview(environmentId, threadId);
   const openBrowserPreview = () => {
-    if (canUseInspector) toggleInspectorMode("browser");
+    if (canUseInspectorColumn) toggleInspectorMode("browser");
     else openBrowserPreviewScreen();
   };
   const openDevicePreview = () => {
-    if (canUseInspector) toggleInspectorMode("device");
+    if (canUseInspectorColumn) toggleInspectorMode("device");
     else navigation.push("ThreadDevicePreview", { environmentId, threadId });
   };
   const previewRevision =
@@ -577,9 +580,10 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                     <ThreadFilesInspectorPane
                       environmentId={environmentId}
                       threadId={threadId}
-                      onSelectFile={(path) =>
-                        navigation.push("ThreadFile", { environmentId, threadId, path })
-                      }
+                      onSelectFile={(path) => {
+                        if (!canUseInspectorColumn) split?.hideInspector();
+                        navigation.push("ThreadFile", { environmentId, threadId, path });
+                      }}
                     />
                   ),
                 },
@@ -592,7 +596,14 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                 inspector={{
                   environmentId,
                   threadId,
-                  onReviewChanges: () => openInspectorMode("review"),
+                  onReviewChanges: () => {
+                    if (canUseInspectorColumn) {
+                      openInspectorMode("review");
+                    } else {
+                      split?.hideInspector();
+                      navigation.push("ThreadReview", { environmentId, threadId });
+                    }
+                  },
                 }}
               />
             ),
@@ -834,7 +845,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               ]
             : []),
         ]),
-    ...(canUseInspector && cwd === null
+    ...(canUseInspectorColumn && cwd === null
       ? [{ id: "inspector", title: m(msg("Toggle inspector")), systemImage: "sidebar.right" }]
       : []),
   ];
@@ -1167,7 +1178,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       : null;
 
   return (
-    <ThreadInspectorPreviewContext.Provider value={canUseInspector ? openInspectorPreview : null}>
+    <ThreadInspectorPreviewContext.Provider
+      value={canUseInspectorColumn ? openInspectorPreview : null}
+    >
       <TimelineContext.Provider value={actions}>
         {canUseInspector ? <SplitInspector config={inspectorConfig} /> : null}
         {/* Native keyboard avoidance: the composer (last child) rides the keyboard, the list gains inset. */}
@@ -1224,7 +1237,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                         if (canUseInspector) toggleInspectorMode("git");
                         else navigation.push("GitOverview", { environmentId, threadId });
                       } else if (id === "terminal") {
-                        if (canUseInspector) toggleInspectorMode("terminal");
+                        if (canUseInspectorColumn) toggleInspectorMode("terminal");
                         else navigation.push("ThreadTerminal", { environmentId, threadId });
                       } else if (id === "inspector") {
                         toggleInspectorMode(activeInspectorMode);
@@ -1238,6 +1251,49 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                 })}
           />
           {timeline}
+          {items.length === 0 &&
+          !preparingWorktree &&
+          worktreeSetupProps === null &&
+          activeWorkStartedAt === null &&
+          pendingGuestMessages.length === 0 &&
+          !historyLoading &&
+          !hasMoreHistory ? (
+            <View
+              layout={{
+                position: "absolute",
+                top: 0,
+                left: insets.left + 24,
+                right: insets.right + 24,
+                bottom: insets.bottom + 84,
+                justifyContent: "center",
+                alignItems: "center",
+                gap: 6,
+              }}
+            >
+              <Text
+                fontSize={18}
+                fontWeight="bold"
+                color={theme.foreground}
+                textAlign="center"
+                numberOfLines={0}
+              >
+                {m(msg("No conversation yet"))}
+              </Text>
+              <Text
+                fontSize={14}
+                color={theme.secondary}
+                textAlign="center"
+                numberOfLines={0}
+                layout={{ maxWidth: 320 }}
+              >
+                {m(
+                  msg(
+                    "Ask the agent to inspect the repo, run a command, or continue the active thread.",
+                  ),
+                )}
+              </Text>
+            </View>
+          ) : null}
           {inspectorPreview === undefined ? (
             <ThreadBrowserFloat
               environmentId={environmentId}
@@ -1330,12 +1386,14 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                   <ThreadStatusPills
                     threadRef={threadRef}
                     queuedCount={runControls.queuedCount}
-                    onOpenAgents={canUseInspector ? () => toggleInspectorMode("agents") : undefined}
+                    onOpenAgents={
+                      canUseInspectorColumn ? () => toggleInspectorMode("agents") : undefined
+                    }
                   />
                   <PendingReviewComments
                     threadRef={threadRef}
                     onOpenReview={() =>
-                      canUseInspector
+                      canUseInspectorColumn
                         ? openInspectorMode("review")
                         : navigation.push("ThreadReview", { environmentId, threadId })
                     }

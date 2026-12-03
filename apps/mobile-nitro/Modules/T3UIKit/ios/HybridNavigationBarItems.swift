@@ -715,7 +715,9 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
       button.accessibilityLabel = action.title
       if #available(iOS 26.0, *) { button.sharesBackground = false }
       composeButton = button
-      item.rightBarButtonItems = [button] + withoutRight
+      // Matches apps/mobile's V5StackHeader: append compose after trailing actions so it sits left
+      // of More on horizontal bars (Duo unfolded portrait) and above More on vertical rails.
+      item.rightBarButtonItems = withoutRight + [button]
     } else {
       if composeButton != nil { item.rightBarButtonItems = withoutRight }
       composeButton = nil

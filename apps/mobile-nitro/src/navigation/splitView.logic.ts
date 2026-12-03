@@ -133,6 +133,25 @@ export function reconcileMountedInspectorPanes(
   return { routeKey, mountedKeys: nextKeys };
 }
 
+/** Minimum viewport width (pt) to host the side-by-side 3rd Inspector column; narrower windows present it in a bottom sheet. Matches apps/mobile's FILE_INSPECTOR_MIN_VIEWPORT_WIDTH. */
+export const FILE_INSPECTOR_MIN_VIEWPORT_WIDTH = 820;
+
+/**
+ * Whether the split navigator has enough width to dock the Inspector as a side-by-side 3rd column.
+ * Narrower expanded poses (e.g. iPhone Duo unfolded portrait) and collapsed poses present it as a sheet.
+ */
+export function supportsInspectorColumn(input: {
+  readonly isCollapsed: boolean;
+  readonly containerWidth: number;
+  readonly fallback: boolean;
+}): boolean {
+  if (input.isCollapsed) return false;
+  if (input.containerWidth > 0) {
+    return input.containerWidth >= FILE_INSPECTOR_MIN_VIEWPORT_WIDTH;
+  }
+  return input.fallback;
+}
+
 /**
  * Whether an inspector config's `revealKey` should auto-open the inspector column for `routeKey`.
  * Never auto-reveals when collapsed (compact phones), and reveals at most once per `(routeKey, revealKey)`.

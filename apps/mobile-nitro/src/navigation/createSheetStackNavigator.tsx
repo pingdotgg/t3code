@@ -201,7 +201,7 @@ export function GroupStack(props: {
 }
 
 export function PresentedGroup(props: {
-  readonly presentation: Presentation;
+  readonly presentation: Presentation | "inspectorSheet";
   readonly detents: readonly number[];
   readonly onDismiss: () => void;
   readonly children: ReactNode;
@@ -241,7 +241,7 @@ function createSizeStore(controller: ViewController) {
 }
 
 /** nitro-ui-navigation's own (unexported) hook: the controller's view size, kept current. */
-function useViewControllerSize(controller: ViewController) {
+export function useViewControllerSize(controller: ViewController) {
   const store = useMemo(() => createSizeStore(controller), [controller]);
   return useSyncExternalStore(store.subscribe, store.getSnapshot);
 }
