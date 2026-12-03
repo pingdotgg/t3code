@@ -3684,8 +3684,13 @@ const make = Effect.gen(function* () {
     let mayHaveDropped = false;
     let motion = false;
     const recentFrames: Array<number> = [];
+    let lastFrameData: Buffer | null = null;
+    const isDuplicateFrame = (data: Buffer) =>
+      data.byteLength > 0 && lastFrameData !== null && data.equals(lastFrameData);
     let screencastParams = Promise.resolve();
     let screencastScale = 1;
+    const maxWidth = Math.max(1, Math.round(input.maxWidth));
+    const maxHeight = Math.max(1, Math.round(input.maxHeight));
     const startScreencast = (scale: number) => {
       screencastScale = scale;
       screencastParams = screencastParams.then(async () => {
@@ -3695,12 +3700,24 @@ const make = Effect.gen(function* () {
           .send("Page.startScreencast", {
             format: "jpeg",
             quality: screencastScale < 1 ? Math.min(quality, SCREENCAST_MOTION_QUALITY) : quality,
-            maxWidth: Math.max(1, Math.round(input.maxWidth * screencastScale)),
-            maxHeight: Math.max(1, Math.round(input.maxHeight * screencastScale)),
+            maxWidth: Math.max(1, Math.round(maxWidth * screencastScale)),
+            maxHeight: Math.max(1, Math.round(maxHeight * screencastScale)),
           })
           .catch(constVoid);
       });
       return screencastParams;
+    };
+    const pushFrame = (data: Buffer, ack: Effect.Effect<void>) => {
+      if (isDuplicateFrame(data)) {
+        runFork(ack);
+        return false;
+      }
+      if (Queue.offerUnsafe(output, { _tag: "frame", data, ack })) {
+        if (data.byteLength > 0) lastFrameData = data;
+        return true;
+      }
+      runFork(ack);
+      return false;
     };
     const viewer: ViewerState = {
       id: NodeCrypto.randomUUID(),
@@ -3739,7 +3756,12 @@ const make = Effect.gen(function* () {
           );
           for (const item of [...rest.slice(state.length - VIEWER_OUTPUT_LIMIT), ...state])
             Queue.offerUnsafe(output, item);
-          for (const item of dropped.value) if (item._tag === "frame") runFork(item.ack);
+          for (const item of dropped.value) {
+            if (item._tag === "frame") {
+              lastFrameData = null;
+              runFork(item.ack);
+            }
+          }
         }
       },
       pause: () => {
@@ -3778,7 +3800,11 @@ const make = Effect.gen(function* () {
         let timer: ReturnType<typeof setTimeout> | undefined;
         try {
           return await Promise.race([
-            ServerBrowserPage.captureViewport(session, { format: "jpeg", quality }),
+            ServerBrowserPage.captureViewport(session, {
+              format: "jpeg",
+              quality,
+              ...(tab.dialog === null ? { maxWidth, maxHeight } : {}),
+            }),
             new Promise<null>((resolve) => {
               timer = setTimeout(() => resolve(null), VIEWER_STILL_TIMEOUT_MS);
             }),
@@ -3787,7 +3813,7 @@ const make = Effect.gen(function* () {
           clearTimeout(timer);
         }
       }).catch(() => null);
-      if (data) viewer.push({ _tag: "frame", data: Buffer.from(data, "base64"), ack: Effect.void });
+      if (data) pushFrame(Buffer.from(data, "base64"), Effect.void);
     };
     let settleTimer: ReturnType<typeof setTimeout> | null = null;
     yield* Effect.addFinalizer(() =>
@@ -3798,20 +3824,36 @@ const make = Effect.gen(function* () {
     let screencastStarted = false;
     session.on("Page.screencastFrame", (frame) => {
       screencastStarted = true;
-      if (framesInFlight > 0) mayHaveDropped = true;
+      const hadInFlight = framesInFlight > 0;
       framesInFlight += 1;
+      const data = Buffer.from(frame.data, "base64");
+      const ack = Effect.promise(() =>
+        ackTurn().then(() => {
+          framesInFlight -= 1;
+          return session
+            .send("Page.screencastFrameAck", { sessionId: frame.sessionId })
+            .catch(constVoid);
+        }),
+      );
+      if (isDuplicateFrame(data)) {
+        runFork(ack);
+        return;
+      }
+      if (hadInFlight) mayHaveDropped = true;
       const arrivedAt = Date.now();
       recentFrames.push(arrivedAt);
       while (recentFrames[0]! < arrivedAt - SCREENCAST_MOTION_WINDOW_MS) recentFrames.shift();
-      if (
-        !motion &&
-        recentFrames.length >= SCREENCAST_MOTION_FRAMES &&
-        arrivedAt - viewer.scrolledAt < SCREENCAST_MOTION_WINDOW_MS
-      ) {
+      if (!motion && recentFrames.length >= SCREENCAST_MOTION_FRAMES) {
         motion = true;
         void startScreencast(0.5);
-      } else if (motion && arrivedAt - viewer.scrolledAt > SCREENCAST_SETTLE_MS) {
+      } else if (
+        motion &&
+        recentFrames.length <= 2 &&
+        arrivedAt - viewer.scrolledAt > SCREENCAST_SETTLE_MS
+      ) {
         motion = false;
+        // The arriving frame is still downscaled; ensure settle sends a crisp still if idle.
+        mayHaveDropped = true;
         recentFrames.length = 0;
         void startScreencast(1);
       }
@@ -3827,18 +3869,7 @@ const make = Effect.gen(function* () {
         }
         void pushStill();
       }, SCREENCAST_SETTLE_MS);
-      viewer.push({
-        _tag: "frame",
-        data: Buffer.from(frame.data, "base64"),
-        ack: Effect.promise(() =>
-          ackTurn().then(() => {
-            framesInFlight -= 1;
-            return session
-              .send("Page.screencastFrameAck", { sessionId: frame.sessionId })
-              .catch(constVoid);
-          }),
-        ),
-      });
+      pushFrame(data, ack);
     });
     void broadcastViewport(tab).catch(constVoid);
     yield* Effect.promise(() => startScreencast(1));

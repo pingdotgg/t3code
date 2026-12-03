@@ -403,4 +403,81 @@ describe("terminal session reducers", () => {
       data: writes.slice(100).join(""),
     });
   });
+
+  it("appends incremental snapshots without resetting output generation or lifecycleVersion", () => {
+    let state = applyTerminalAttachStreamEvent(nextTerminalAttachSeedState(), {
+      type: "snapshot",
+      snapshot: { ...BASE_SNAPSHOT, sessionGeneration: "gen-1", sequence: 1 },
+    });
+    const outputGeneration = state.output.generation;
+    let cursor = readTerminalOutputUpdate(state.output, INITIAL_TERMINAL_OUTPUT_CURSOR).cursor;
+    expect(state.attachGeneration).toBe(1);
+    expect(state.sessionGeneration).toBe("gen-1");
+    expect(state.lastSequence).toBe(1);
+
+    // Caught-up incremental snapshot keeps output identical while advancing attachGeneration.
+    const caughtUp = applyTerminalAttachStreamEvent(state, {
+      type: "snapshot",
+      snapshot: {
+        ...BASE_SNAPSHOT,
+        history: "",
+        incremental: true,
+        sessionGeneration: "gen-1",
+        sequence: 1,
+      },
+    });
+    expect(caughtUp.output).toBe(state.output);
+    expect(readTerminalOutputUpdate(caughtUp.output, cursor).type).toBe("none");
+    expect(caughtUp.attachGeneration).toBe(2);
+    expect(caughtUp.lifecycleVersion).toBe(0);
+
+    // Delta incremental snapshot appends without resetting the terminal buffer.
+    state = applyTerminalAttachStreamEvent(caughtUp, {
+      type: "snapshot",
+      snapshot: {
+        ...BASE_SNAPSHOT,
+        history: " world",
+        incremental: true,
+        sessionGeneration: "gen-1",
+        sequence: 3,
+      },
+    });
+    const appended = readTerminalOutputUpdate(state.output, cursor);
+    expect(appended).toMatchObject({ type: "append", data: " world" });
+    expect(state.output.generation).toBe(outputGeneration);
+    expect(state.attachGeneration).toBe(3);
+    expect(state.lifecycleVersion).toBe(0);
+    expect(state.lastSequence).toBe(3);
+    cursor = appended.cursor;
+
+    // A mismatched sessionGeneration falls back to a full reset even if flagged incremental.
+    const reset = applyTerminalAttachStreamEvent(state, {
+      type: "snapshot",
+      snapshot: {
+        ...BASE_SNAPSHOT,
+        history: "fresh",
+        incremental: true,
+        sessionGeneration: "gen-2",
+        sequence: 1,
+      },
+    });
+    expect(readTerminalOutputUpdate(reset.output, cursor)).toMatchObject({
+      type: "reset",
+      data: "fresh",
+    });
+    expect(reset.output.generation).not.toBe(outputGeneration);
+    expect(reset.lifecycleVersion).toBe(1);
+    expect(reset.sessionGeneration).toBe("gen-2");
+    expect(reset.lastSequence).toBe(1);
+
+    // Clear invalidates the old generation token until the next snapshot.
+    const cleared = applyTerminalAttachStreamEvent(reset, {
+      type: "cleared",
+      threadId: TARGET.threadId,
+      terminalId: TARGET.terminalId,
+      sequence: 2,
+    });
+    expect(cleared.sessionGeneration).toBeNull();
+    expect(cleared.lastSequence).toBeNull();
+  });
 });

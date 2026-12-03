@@ -31,6 +31,8 @@ const fixture = vi.hoisted(() => ({
   pressKey: null as ((event: KeyboardEvent) => boolean) | null,
   writes: [] as Array<{ threadId: string; data: string; expectedPid?: number }>,
   messages: [] as string[],
+  resets: [] as string[],
+  sharedGrids: [] as Array<{ cols: number; rows: number } | null>,
   resetSessions: () => {},
   terminalMetadata: (
     _environmentId: EnvironmentId,
@@ -39,14 +41,26 @@ const fixture = vi.hoisted(() => ({
   setMetadataPid: (_thread: ScopedThreadRef, _pid: number) => {},
   setSession: (
     _thread: ScopedThreadRef,
-    _status: "closed" | "starting" | "running",
+    _status: "closed" | "starting" | "running" | "error",
     _version: number,
     _generation?: number,
+    _error?: string | null,
   ) => {},
+  setPendingSession: (_thread: ScopedThreadRef) => {},
   sessionEvent: (
     _thread: ScopedThreadRef,
-    _type: "snapshot" | "restarted" | "closed",
+    _type: "snapshot" | "restarted" | "closed" | "output",
     _pid = 123,
+    _options?: {
+      readonly history?: string;
+      readonly incremental?: boolean;
+      readonly sessionGeneration?: string;
+      readonly sequence?: number;
+      readonly data?: string;
+      readonly cols?: number;
+      readonly rows?: number;
+      readonly error?: string;
+    },
   ) => {},
   surfaceOptions: [] as GhosttyTerminalSurfaceOptions[],
   surfaceMounts: [] as HTMLElement[],
@@ -67,6 +81,8 @@ const fakeSurface: object = new Proxy(
   {
     input: document.createElement("textarea"),
     write: (data: string) => fixture.messages.push(data),
+    resetAndWrite: (data: string) => fixture.resets.push(data),
+    setSharedGrid: (grid: { cols: number; rows: number } | null) => fixture.sharedGrids.push(grid),
     // The real surface re-reports its measured grid.
     resendSize: () => {
       const size = fixture.reportedSize;
@@ -116,8 +132,9 @@ vi.mock("../state/terminalSessions", async () => {
       supportsConditionalWrites: fixture.supportsConditionalWrites,
       status: fixture.statusByThreadId.get(threadId) ?? "closed",
       version: 1,
-    });
+    }).pipe(Atom.keepAlive);
   let sessions = new Map<string, ReturnType<typeof makeSession>>();
+  let pendingSnapshots = new Map<string, typeof EMPTY_TERMINAL_SESSION_STATE>();
   const session = (environmentId: EnvironmentId, threadId: ThreadId) => {
     const key = JSON.stringify([environmentId, threadId]);
     const atom = sessions.get(key) ?? makeSession(threadId);
@@ -126,6 +143,7 @@ vi.mock("../state/terminalSessions", async () => {
   };
   fixture.resetSessions = () => {
     sessions = new Map();
+    pendingSnapshots = new Map();
   };
   const metadata = Atom.family((_environmentId: EnvironmentId) =>
     Atom.make<AsyncResult.AsyncResult<ReadonlyArray<TerminalSummary>>>(
@@ -138,19 +156,33 @@ vi.mock("../state/terminalSessions", async () => {
       metadata(thread.environmentId),
       AsyncResult.waiting(AsyncResult.success([summary(thread.threadId, pid)])),
     );
-  fixture.setSession = (thread, status, version, generation) => {
+  fixture.setSession = (thread, status, version, generation, error = null) => {
     appAtomRegistry.set(session(thread.environmentId, thread.threadId), {
       ...EMPTY_TERMINAL_SESSION_STATE,
       status,
       version,
+      error,
       ...(generation === undefined
         ? {}
         : { output: { ...EMPTY_TERMINAL_SESSION_STATE.output, generation } }),
     });
   };
-  fixture.sessionEvent = (thread, type, pid = 123) => {
+  fixture.setPendingSession = (thread) => {
+    const key = JSON.stringify([thread.environmentId, thread.threadId]);
     const atom = session(thread.environmentId, thread.threadId);
     const current = appAtomRegistry.get(atom);
+    if (current.version > 0) pendingSnapshots.set(key, current);
+    appAtomRegistry.set(atom, {
+      ...EMPTY_TERMINAL_SESSION_STATE,
+      status: "running",
+      version: 0,
+    });
+  };
+  fixture.sessionEvent = (thread, type, pid = 123, options = {}) => {
+    const key = JSON.stringify([thread.environmentId, thread.threadId]);
+    const atom = session(thread.environmentId, thread.threadId);
+    const current = pendingSnapshots.get(key) ?? appAtomRegistry.get(atom);
+    pendingSnapshots.delete(key);
     appAtomRegistry.set(atom, {
       ...current,
       ...applyTerminalAttachStreamEvent(current, {
@@ -158,23 +190,39 @@ vi.mock("../state/terminalSessions", async () => {
         terminalId: "term-1",
         ...(type === "closed"
           ? { type }
-          : {
-              type,
-              snapshot: {
-                threadId: thread.threadId,
-                terminalId: "term-1",
-                cwd: "/repo",
-                worktreePath: null,
-                status: "running",
-                pid,
-                supportsConditionalWrites: fixture.supportsConditionalWrites,
-                history: "",
-                exitCode: null,
-                exitSignal: null,
-                label: "Terminal 1",
-                updatedAt: "2026-11-15T00:00:00.000Z",
-              },
-            }),
+          : type === "output"
+            ? {
+                type,
+                data: options.data ?? "",
+                ...(options.sequence === undefined ? {} : { sequence: options.sequence }),
+              }
+            : {
+                type,
+                snapshot: {
+                  threadId: thread.threadId,
+                  terminalId: "term-1",
+                  cwd: "/repo",
+                  worktreePath: null,
+                  status: "running",
+                  pid,
+                  supportsConditionalWrites: fixture.supportsConditionalWrites,
+                  history: options.history ?? "",
+                  ...(options.incremental === undefined
+                    ? {}
+                    : { incremental: options.incremental }),
+                  ...(options.sessionGeneration === undefined
+                    ? {}
+                    : { sessionGeneration: options.sessionGeneration }),
+                  ...(options.sequence === undefined ? {} : { sequence: options.sequence }),
+                  ...(options.cols === undefined ? {} : { cols: options.cols }),
+                  ...(options.rows === undefined ? {} : { rows: options.rows }),
+                  ...(options.error === undefined ? {} : { error: options.error }),
+                  exitCode: null,
+                  exitSignal: null,
+                  label: "Terminal 1",
+                  updatedAt: "2026-11-15T00:00:00.000Z",
+                },
+              }),
       }),
     });
   };
@@ -259,6 +307,7 @@ vi.mock("../hooks/useSettings", async () => {
 function Drawer(props: {
   threadRef: ScopedThreadRef;
   cwd?: string;
+  visible?: boolean;
   onCloseTerminal: (terminalId: string, threadRef?: ScopedThreadRef) => void;
   keybindings?: ResolvedKeybindingsConfig;
   terminalIds?: string[];
@@ -285,6 +334,7 @@ function Drawer(props: {
       onHeightChange={() => {}}
       onAddTerminalContext={() => {}}
       keybindings={props.keybindings ?? []}
+      {...(props.visible === undefined ? {} : { visible: props.visible })}
     />
   );
 }
@@ -308,6 +358,8 @@ function setup(originalStatus: "starting" | "running" | "exited" = "exited") {
   fixture.pressKey = null;
   fixture.writes = [];
   fixture.messages = [];
+  fixture.resets = [];
+  fixture.sharedGrids = [];
   fixture.surfaceOptions = [];
   fixture.surfaceMounts = [];
   fixture.reportedSize = null;
@@ -500,4 +552,113 @@ it("stops a split paste on its original process once that process is replaced", 
     { data: "\x1b[201~", expectedPid: 123 },
     { data: "after", expectedPid: undefined },
   ]);
+});
+it("detaches the live terminal stream while hidden and appends incremental output when shown", async () => {
+  const { other: threadRef } = setup();
+  fixture.setSession(threadRef, "closed", 0);
+  await using screen = await render(
+    <Drawer threadRef={threadRef} visible onCloseTerminal={() => {}} />,
+  );
+  await act(async () => {
+    fixture.pendingSurfaces.shift()?.();
+  });
+  await act(async () => {
+    fixture.sessionEvent(threadRef, "snapshot", 123, {
+      history: "initial\r\n",
+      sessionGeneration: "gen-1",
+      sequence: 1,
+    });
+  });
+  expect(fixture.resets).toEqual(["initial\r\n"]);
+  expect(fixture.surfaceOptions).toHaveLength(1);
+
+  // Hiding keeps the Ghostty surface warm but stops subscribing to live session updates.
+  await screen.rerender(
+    <Drawer threadRef={threadRef} visible={false} onCloseTerminal={() => {}} />,
+  );
+  expect(fixture.surfaceOptions).toHaveLength(1);
+  fixture.messages.length = 0;
+  fixture.resets.length = 0;
+
+  await act(async () => {
+    fixture.sessionEvent(threadRef, "output", 123, { data: "while-hidden\r\n", sequence: 2 });
+  });
+  expect(fixture.messages).toEqual([]);
+  expect(fixture.resets).toEqual([]);
+
+  // Showing again re-subscribes and appends missed delta without resetting Ghostty.
+  await screen.rerender(<Drawer threadRef={threadRef} visible onCloseTerminal={() => {}} />);
+  await act(async () => {
+    fixture.sessionEvent(threadRef, "snapshot", 123, {
+      history: "incremental-delta\r\n",
+      incremental: true,
+      sessionGeneration: "gen-1",
+      sequence: 3,
+    });
+  });
+  expect(fixture.surfaceOptions).toHaveLength(1);
+  expect(fixture.resets).toEqual([]);
+  expect(fixture.messages).toEqual(["while-hidden\r\n", "incremental-delta\r\n"]);
+});
+
+it("keeps shared grid and avoids duplicate errors while awaiting incremental re-attach", async () => {
+  const { other: threadRef } = setup();
+  fixture.setSession(threadRef, "closed", 0);
+  await using screen = await render(
+    <Drawer threadRef={threadRef} visible onCloseTerminal={() => {}} />,
+  );
+  await act(async () => {
+    fixture.pendingSurfaces.shift()?.();
+  });
+  await act(async () => {
+    fixture.sessionEvent(threadRef, "snapshot", 123, {
+      history: "initial\r\n",
+      sessionGeneration: "gen-1",
+      sequence: 1,
+      cols: 120,
+      rows: 40,
+      error: "Previous shell warning",
+    });
+  });
+  expect(fixture.sharedGrids.at(-1)).toEqual({ cols: 120, rows: 40 });
+  expect(fixture.messages.some((line) => line.includes("Previous shell warning"))).toBe(true);
+
+  await screen.rerender(
+    <Drawer threadRef={threadRef} visible={false} onCloseTerminal={() => {}} />,
+  );
+  fixture.sharedGrids.length = 0;
+  fixture.messages.length = 0;
+  fixture.resets.length = 0;
+
+  // Re-showing while the incremental attach reply is pending exposes version: 0 / grid: null / error: null.
+  await act(async () => {
+    fixture.setPendingSession(threadRef);
+  });
+  await screen.rerender(<Drawer threadRef={threadRef} visible onCloseTerminal={() => {}} />);
+  // Metadata updates while still pending must not clear the shared grid or previous error either.
+  await act(async () => {
+    fixture.setPendingSession(threadRef);
+  });
+  expect(fixture.sharedGrids).toEqual([]);
+
+  await act(async () => {
+    fixture.sessionEvent(threadRef, "snapshot", 123, {
+      history: "delta\r\n",
+      incremental: true,
+      sessionGeneration: "gen-1",
+      sequence: 2,
+      cols: 120,
+      rows: 40,
+      error: "Previous shell warning",
+    });
+  });
+  expect(fixture.sharedGrids).toEqual([{ cols: 120, rows: 40 }]);
+  expect(fixture.resets).toEqual([]);
+  expect(fixture.messages).toEqual(["delta\r\n"]);
+
+  // A real version: 0 attach failure must still surface its error message.
+  await act(async () => {
+    fixture.setSession(threadRef, "error", 0, undefined, "Attach failed");
+  });
+  expect(fixture.messages.some((line) => line.includes("Attach failed"))).toBe(true);
 });

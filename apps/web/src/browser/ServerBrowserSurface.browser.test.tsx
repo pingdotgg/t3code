@@ -11,6 +11,7 @@ import { act, fakeTimers, render } from "../../test/render";
 
 const mocks = vi.hoisted(() => ({
   createClient: vi.fn<(target: unknown, handlers: PreviewStreamEvents) => unknown>(),
+  stopClient: vi.fn<() => void>(),
   sent: [] as PreviewStreamInput[],
   access: { url: "ws://preview.test", token: "test" },
   painted: null as (() => void) | null,
@@ -35,9 +36,10 @@ import { ServerBrowserSurface } from "./ServerBrowserSurface";
 function setup() {
   mocks.sent.length = 0;
   mocks.painted = null;
+  mocks.stopClient.mockReset();
   mocks.createClient.mockReset().mockImplementation(() => ({
     send: (input: PreviewStreamInput) => mocks.sent.push(input),
-    stop: () => undefined,
+    stop: mocks.stopClient,
   }));
 }
 
@@ -144,5 +146,92 @@ describe("ServerBrowserSurface frames", () => {
 
     await act(() => mocks.painted?.());
     expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("ignores small shrink jitter and shrinks the cap past the hysteresis band", async () => {
+    setup();
+    const container = document.createElement("div");
+    container.style.cssText = "width: 400px; height: 300px; display: flex;";
+    await using _screen = await render(
+      <ServerBrowserSurface
+        environmentId={EnvironmentId.make("environment-shrink")}
+        threadId="thread-shrink"
+        tabId="tab-shrink"
+        visible
+        followSize
+        className="flex-1"
+      />,
+      { container },
+    );
+    await vi.waitFor(() => expect(mocks.createClient).toHaveBeenCalledTimes(1));
+    const canvasParent = container.querySelector("canvas")!.parentElement!;
+    const ratio = window.devicePixelRatio || 1;
+
+    canvasParent.style.width = "600px";
+    canvasParent.style.height = "400px";
+    await vi.waitFor(() => expect(mocks.createClient).toHaveBeenCalledTimes(2));
+    expect(mocks.createClient.mock.calls[1]?.[0]).toMatchObject({
+      maxWidth: Math.round(600 * ratio),
+      maxHeight: Math.round(400 * ratio),
+    });
+
+    const waitForObservedWidth = (expectedWidth: number) =>
+      new Promise<void>((resolve) => {
+        const observer = new ResizeObserver((entries) => {
+          const width = Math.round(entries.at(-1)?.contentRect.width ?? 0);
+          if (width === expectedWidth) {
+            observer.disconnect();
+            resolve();
+          }
+        });
+        observer.observe(canvasParent);
+      });
+
+    using _timers = fakeTimers();
+
+    // A small shrink inside the 85% hysteresis band forwards resize without reconnecting WS/CDP.
+    const smallResizeObserved = waitForObservedWidth(560);
+    canvasParent.style.width = "560px";
+    canvasParent.style.height = "380px";
+    await smallResizeObserved;
+    await act(() => vi.advanceTimersByTime(150));
+    expect(mocks.sent).toContainEqual({ type: "resize", width: 560, height: 380 });
+    await act(() => vi.advanceTimersByTime(500));
+    expect(mocks.createClient).toHaveBeenCalledTimes(2);
+
+    // Shrinking past the hysteresis threshold lowers the cap cleanly.
+    const largeShrinkObserved = waitForObservedWidth(240);
+    canvasParent.style.width = "240px";
+    canvasParent.style.height = "160px";
+    await largeShrinkObserved;
+    await act(() => vi.advanceTimersByTime(150));
+    await act(() => vi.advanceTimersByTime(300));
+    expect(mocks.createClient).toHaveBeenCalledTimes(3);
+    expect(mocks.createClient.mock.calls[2]?.[0]).toMatchObject({
+      maxWidth: Math.round(240 * ratio),
+      maxHeight: Math.round(160 * ratio),
+    });
+  });
+
+  it("disconnects the screencast stream while document.hidden is true and resumes when visible", async () => {
+    setup();
+    let hidden = false;
+    using _hidden = vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
+    const { screen } = await renderSurface("you");
+    await using _screen = screen;
+    expect(mocks.createClient).toHaveBeenCalledTimes(1);
+    expect(mocks.stopClient).not.toHaveBeenCalled();
+
+    hidden = true;
+    await act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(mocks.stopClient).toHaveBeenCalledTimes(1);
+
+    hidden = false;
+    await act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(mocks.createClient).toHaveBeenCalledTimes(2);
   });
 });

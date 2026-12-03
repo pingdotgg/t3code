@@ -101,6 +101,19 @@ const PNG_HEADER = (() => {
   return header.toString("base64");
 })();
 
+const makeJpeg = (width: number, height: number) => {
+  const bytes = Buffer.alloc(17);
+  bytes.writeUInt16BE(0xffd8, 0);
+  bytes.writeUInt16BE(0xffc0, 2);
+  bytes.writeUInt16BE(11, 4);
+  bytes[6] = 8;
+  bytes.writeUInt16BE(height, 7);
+  bytes.writeUInt16BE(width, 9);
+  bytes[11] = 1;
+  bytes.writeUInt16BE(0xffd9, 15);
+  return bytes.toString("base64");
+};
+
 function makeSession(
   frame: ReturnType<typeof makeFrame> | undefined,
   viewport: { width: number; height: number },
@@ -1149,6 +1162,325 @@ it.effect("enforces provider ownership and explicit targets when a session has m
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect("drops duplicate screencast frames while still acking Chromium", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, tabId } = yield* ready;
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, false));
+      const session = contexts[0]!.sessions.at(-1)!;
+      yield* Stream.fromQueue(viewer.output).pipe(
+        Stream.filter((item) => item._tag === "frame"),
+        Stream.runHead,
+      );
+      yield* Queue.clear(viewer.output);
+      session.send.mockClear();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+
+      const frameA = Buffer.from("frame-A").toString("base64");
+      const frameB = Buffer.from("frame-B").toString("base64");
+      session.emit("Page.screencastFrame", { data: frameA, sessionId: 1, metadata: {} });
+      session.emit("Page.screencastFrame", { data: frameA, sessionId: 2, metadata: {} });
+      session.emit("Page.screencastFrame", { data: frameB, sessionId: 3, metadata: {} });
+
+      const delivered = (yield* Queue.takeAll(viewer.output)).filter(
+        (item) => item._tag === "frame",
+      );
+      expect(delivered.map((item) => item.data.toString())).toEqual(["frame-A", "frame-B"]);
+      for (const item of delivered) yield* Effect.forkScoped(item.ack);
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(100));
+      const ackedIds = session.send.mock.calls
+        .filter(([method]) => method === "Page.screencastFrameAck")
+        .map(([, payload]) => (payload as { sessionId: number }).sessionId);
+      expect(ackedIds.toSorted((a, b) => a - b)).toEqual([1, 2, 3]);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("caps oversized viewer stills to the viewer's negotiated bounds without clip scale", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, tabId } = yield* ready;
+      const oversized = makeJpeg(2560, 1600);
+      const shrunk = makeJpeg(1280, 800);
+      const context = contexts[0]!;
+      const originalNewCdp = context.newCDPSession.bind(context);
+      let viewerCdp: ReturnType<typeof makeSession> | undefined;
+      context.newCDPSession = async (target) => {
+        const cdp = await originalNewCdp(target);
+        viewerCdp = cdp;
+        const baseSend = cdp.send.getMockImplementation()!;
+        cdp.send.mockImplementation(async (method, input) => {
+          if (
+            method === "Page.captureScreenshot" &&
+            (input as { format?: string })?.format === "jpeg"
+          ) {
+            return { data: oversized };
+          }
+          if (method === "Runtime.callFunctionOn") {
+            return { result: { value: shrunk } };
+          }
+          return baseSend(method, input);
+        });
+        return cdp;
+      };
+
+      const viewer = yield* browser.attachViewer({
+        ...viewerInput(tabId, false),
+        maxWidth: 1280,
+        maxHeight: 800,
+        quality: 70,
+      });
+      const frame = yield* Stream.fromQueue(viewer.output).pipe(
+        Stream.filter((item) => item._tag === "frame"),
+        Stream.runHead,
+      );
+      expect(Option.isSome(frame)).toBe(true);
+      if (Option.isSome(frame)) {
+        expect(Buffer.from(frame.value.data).equals(Buffer.from(shrunk, "base64"))).toBe(true);
+      }
+      expect(viewerCdp).toBeDefined();
+      const captureCall = viewerCdp!.send.mock.calls.find(
+        ([method]) => method === "Page.captureScreenshot",
+      );
+      expect(captureCall?.[1]).not.toHaveProperty("clip");
+      expect(viewerCdp!.send).toHaveBeenCalledWith(
+        "Runtime.callFunctionOn",
+        expect.objectContaining({
+          arguments: [
+            { value: oversized },
+            { value: "image/jpeg" },
+            { value: 1280 },
+            { value: 800 },
+            { value: 0.7 },
+          ],
+        }),
+      );
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "downscales sustained non-scroll high-FPS motion and restores crisp quality on settle",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { browser, tabId } = yield* ready;
+        const viewer = yield* browser.attachViewer(viewerInput(tabId, false));
+        const session = contexts[0]!.sessions.at(-1)!;
+        yield* Stream.fromQueue(viewer.output).pipe(
+          Stream.filter((item) => item._tag === "frame"),
+          Stream.runHead,
+        );
+        session.send.mockClear();
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+        yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+
+        for (const sessionId of [1, 2, 3, 4]) {
+          session.emit("Page.screencastFrame", {
+            data: Buffer.from(`anim-${sessionId}`).toString("base64"),
+            sessionId,
+            metadata: {},
+          });
+          yield* Effect.promise(() => vi.advanceTimersByTimeAsync(33));
+        }
+
+        const screencastCalls = () =>
+          session.send.mock.calls
+            .filter(([method]) => method === "Page.startScreencast")
+            .map(([, params]) => params);
+        expect(screencastCalls()).toContainEqual({
+          format: "jpeg",
+          quality: 50,
+          maxWidth: 640,
+          maxHeight: 400,
+        });
+
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(205));
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(1));
+        expect(screencastCalls().at(-1)).toEqual({
+          format: "jpeg",
+          quality: 70,
+          maxWidth: 1280,
+          maxHeight: 800,
+        });
+        expect(
+          session.send.mock.calls.some(([method]) => method === "Page.captureScreenshot"),
+        ).toBe(true);
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
+it.effect("pushes a crisp still when motion exits on slowdown and the page goes idle", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, tabId } = yield* ready;
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, false));
+      const session = contexts[0]!.sessions.at(-1)!;
+      yield* Stream.fromQueue(viewer.output).pipe(
+        Stream.filter((item) => item._tag === "frame"),
+        Stream.runHead,
+      );
+      yield* Queue.clear(viewer.output);
+      session.send.mockClear();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+
+      const emitAndAck = Effect.fnUntraced(function* (sessionId: number, advanceMs: number) {
+        session.emit("Page.screencastFrame", {
+          data: Buffer.from(`slowdown-${sessionId}`).toString("base64"),
+          sessionId,
+          metadata: {},
+        });
+        const item = yield* Stream.fromQueue(viewer.output).pipe(
+          Stream.filter((entry) => entry._tag === "frame"),
+          Stream.runHead,
+        );
+        if (Option.isSome(item)) yield* Effect.forkScoped(item.value.ack);
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(advanceMs));
+      });
+
+      // Enter downscaled motion with zero frames in flight so mayHaveDropped stays false.
+      yield* emitAndAck(1, 35);
+      yield* emitAndAck(2, 35);
+      yield* emitAndAck(3, 190);
+      yield* emitAndAck(4, 190);
+      const screencastCalls = () =>
+        session.send.mock.calls
+          .filter(([method]) => method === "Page.startScreencast")
+          .map(([, params]) => params);
+      expect(screencastCalls()).toContainEqual({
+        format: "jpeg",
+        quality: 50,
+        maxWidth: 640,
+        maxHeight: 400,
+      });
+
+      // Frame 5 arrives as motion slows (<= 2 frames in window), restoring scale=1 while still delivering a 0.5x frame.
+      yield* emitAndAck(5, 1);
+      expect(screencastCalls().at(-1)).toEqual({
+        format: "jpeg",
+        quality: 70,
+        maxWidth: 1280,
+        maxHeight: 800,
+      });
+      expect(session.send.mock.calls.some(([method]) => method === "Page.captureScreenshot")).toBe(
+        false,
+      );
+
+      // Page goes idle after frame 5: settle must still capture a crisp still.
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(205));
+      expect(session.send.mock.calls.some(([method]) => method === "Page.captureScreenshot")).toBe(
+        true,
+      );
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("falls back to the unshrunk still when isolated-world shrinking stalls", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, tabId } = yield* ready;
+      const oversized = makeJpeg(2560, 1600);
+      const context = contexts[0]!;
+      const originalNewCdp = context.newCDPSession.bind(context);
+      context.newCDPSession = async (target) => {
+        const cdp = await originalNewCdp(target);
+        const baseSend = cdp.send.getMockImplementation()!;
+        cdp.send.mockImplementation(async (method, input) => {
+          if (
+            method === "Page.captureScreenshot" &&
+            (input as { format?: string })?.format === "jpeg"
+          ) {
+            return { data: oversized };
+          }
+          if (method === "Runtime.callFunctionOn") {
+            return await new Promise<never>(() => {});
+          }
+          return baseSend(method, input);
+        });
+        return cdp;
+      };
+
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+
+      const viewer = yield* browser.attachViewer({
+        ...viewerInput(tabId, false),
+        maxWidth: 1280,
+        maxHeight: 800,
+        quality: 70,
+      });
+      const frameFiber = yield* Stream.fromQueue(viewer.output).pipe(
+        Stream.filter((item) => item._tag === "frame"),
+        Stream.runHead,
+        Effect.forkScoped,
+      );
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(1));
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(505));
+      const frame = yield* Fiber.join(frameFiber);
+      expect(Option.isSome(frame)).toBe(true);
+      if (Option.isSome(frame)) {
+        expect(Buffer.from(frame.value.data).equals(Buffer.from(oversized, "base64"))).toBe(true);
+      }
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("skips isolated-world still shrinking while a JavaScript dialog is open", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, tabId } = yield* ready;
+      const oversized = makeJpeg(2560, 1600);
+      const context = contexts[0]!;
+      context.page.emit("dialog", {
+        type: () => "alert",
+        message: () => "blocked",
+        defaultValue: () => "",
+        accept: vi.fn(async () => {}),
+        dismiss: vi.fn(async () => {}),
+      });
+      const originalNewCdp = context.newCDPSession.bind(context);
+      let viewerCdp: ReturnType<typeof makeSession> | undefined;
+      context.newCDPSession = async (target) => {
+        const cdp = await originalNewCdp(target);
+        viewerCdp = cdp;
+        const baseSend = cdp.send.getMockImplementation()!;
+        cdp.send.mockImplementation(async (method, input) => {
+          if (
+            method === "Page.captureScreenshot" &&
+            (input as { format?: string })?.format === "jpeg"
+          ) {
+            return { data: oversized };
+          }
+          if (method === "Runtime.callFunctionOn") {
+            return await new Promise<never>(() => {});
+          }
+          return baseSend(method, input);
+        });
+        return cdp;
+      };
+
+      const viewer = yield* browser.attachViewer({
+        ...viewerInput(tabId, false),
+        maxWidth: 1280,
+        maxHeight: 800,
+        quality: 70,
+      });
+      const frame = yield* Stream.fromQueue(viewer.output).pipe(
+        Stream.filter((item) => item._tag === "frame"),
+        Stream.runHead,
+      );
+      expect(Option.isSome(frame)).toBe(true);
+      if (Option.isSome(frame)) {
+        expect(Buffer.from(frame.value.data).equals(Buffer.from(oversized, "base64"))).toBe(true);
+      }
+      expect(
+        viewerCdp?.send.mock.calls.some(([method]) => method === "Runtime.callFunctionOn"),
+      ).toBe(false);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
 it.effect(
   "streams to a read-only viewer without allowing takeover, input, or viewport changes",
   () =>
