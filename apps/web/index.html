@@ -16,6 +16,7 @@
         const DARK_BACKGROUND = "#000000";
         const CUSTOM_THEMES_STORAGE_KEY = "t3code:themes:v1";
         const ENVIRONMENT_THEMES_STORAGE_KEY = "t3code:environment-themes:v1";
+        const POLICY_THEME_STORAGE_KEY = "t3code:policy-theme:v1";
         const THEME_FOLLOW_SYSTEM_STORAGE_KEY = "t3code:theme-follow-system";
         const THEME_APPEARANCE_MODE_STORAGE_KEY = "t3code:theme-appearance-mode";
         const THEME_HALVES_STORAGE_KEY = "t3code:theme-halves:v1";
@@ -209,17 +210,33 @@
             return null;
           }
         };
-        // Same precedence as getThemeDefinition: saved custom themes, then published ones.
+        const policyTheme = (() => {
+          try {
+            const parsed = JSON.parse(
+              window.localStorage.getItem(POLICY_THEME_STORAGE_KEY) ?? "null",
+            );
+            return isRecord(parsed) &&
+              isStoredCustomTheme(parsed.theme) &&
+              !RESERVED_THEME_IDS.includes(parsed.theme.id)
+              ? parsed
+              : null;
+          } catch {
+            return null;
+          }
+        })();
+        const lockedPolicyThemeId = policyTheme?.locked === true ? policyTheme.theme.id : null;
+        // Same precedence as getThemeDefinition: saved custom themes, published ones, then policy.
         const findCustomTheme = (themeId) => {
           if (RESERVED_THEME_IDS.includes(themeId)) return null;
           return (
             findStoredTheme(CUSTOM_THEMES_STORAGE_KEY, themeId) ??
-            findStoredTheme(ENVIRONMENT_THEMES_STORAGE_KEY, themeId)
+            findStoredTheme(ENVIRONMENT_THEMES_STORAGE_KEY, themeId) ??
+            (policyTheme?.theme.id === themeId ? policyTheme.theme : null)
           );
         };
 
         try {
-          const storedTheme = window.localStorage.getItem("t3code:theme");
+          const storedTheme = lockedPolicyThemeId ?? window.localStorage.getItem("t3code:theme");
           const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
           const LEGACY_THEME_IDS = {
             "t3-chat-dark": "t3-chat",
@@ -272,9 +289,9 @@
           let halfThemeId = null;
           let halfCustomTheme = null;
           try {
-            const halvesRaw = JSON.parse(
-              window.localStorage.getItem(THEME_HALVES_STORAGE_KEY) ?? "null",
-            );
+            const halvesRaw = lockedPolicyThemeId
+              ? null
+              : JSON.parse(window.localStorage.getItem(THEME_HALVES_STORAGE_KEY) ?? "null");
             const candidate = isRecord(halvesRaw) ? halvesRaw[wantedMode] : null;
             if (typeof candidate === "string") {
               const halfId = LEGACY_THEME_IDS[candidate] ?? candidate;

@@ -8,7 +8,7 @@ import {
 } from "./chatAttachment.ts";
 import { ProjectFaviconPath } from "./project.ts";
 import { ToolActivityNativeAppReference } from "./providerRuntime.ts";
-import { EnvironmentThemeId } from "./server.ts";
+import { EnvironmentThemeId } from "./environmentTheme.ts";
 
 const ASSET_PATH_MAX_LENGTH = 1024;
 

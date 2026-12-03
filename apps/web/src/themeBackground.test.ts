@@ -18,6 +18,7 @@ vi.mock(import("./state/server"), async () => {
   const { Atom } = await import("effect/reactivity");
   return {
     themeServerEnvironmentThemesAtom: Atom.make([{ id: "nightfall", background: "revision-1" }]),
+    globalPolicyThemeAtom: Atom.make(undefined),
   } as never;
 });
 vi.mock(import("./state/session"), async () => {

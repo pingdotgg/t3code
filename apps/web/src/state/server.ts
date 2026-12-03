@@ -199,6 +199,12 @@ export const globalUiPolicyAtom = Atom.make((get) => get(globalManagedPolicyAtom
   Atom.withLabel("web-global-ui-policy"),
 );
 
+/** Undefined until a config arrives, so the theme falls back to its cached copy; null means none. */
+export const globalPolicyThemeAtom = Atom.make((get) => {
+  const config = get(globalConfigAtom);
+  return config === null ? undefined : (config.managedPolicy?.ui?.theme ?? null);
+}).pipe(Atom.withLabel("web-global-policy-theme"));
+
 const EMPTY_ENVIRONMENT_THEMES: ReadonlyArray<EnvironmentTheme> = [];
 
 const themeServerConfigAtom = Atom.make((get): ServerConfig | null => {

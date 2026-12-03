@@ -143,10 +143,32 @@ A top-level `ui` block hides parts of the web and desktop interface that your us
 - `hidden`: Any of `git` (branch, worktree, and pull request controls), `dev` (terminal, side panels, developer commands), `modelPicker`, `accessControls` (the permission mode picker), and `workspaceDetails` (the thread details card). Hidden surfaces also lose their keyboard shortcuts and command palette entries. In the default `plana` shell, all five surfaces are hidden unless `ui.hidden` overrides the list (pass `[]` to show all).
 - `settingsSections`: Only these Settings pages are shown; any other Settings link opens the first one.
 - `shell`: `"plana"` (the default) shows Plana's property navigation; `"default"` shows the T3 Code thread sidebar.
+- `theme`: A color theme every web and desktop client can use, in the same format as an exported theme file plus an `id`. With `"locked": false` it is applied once as a default; with `"locked": true` users cannot pick another theme until the lock is removed.
+
+```json
+{
+  "ui": {
+    "theme": {
+      "value": {
+        "id": "plana",
+        "name": "Plana",
+        "appearance": "light",
+        "canvas": "#faf8f5",
+        "accent": "#2f5d4a"
+      },
+      "locked": true
+    }
+  }
+}
+```
+
+The easiest way to make one is to build or import the theme in **Settings → Appearance**, then pick it on the Plana policy admin page, which copies its colors into the policy.
 
 ## Client settings
 
 A top-level `clientSettings` map sets defaults or locks browser/client preferences (such as `language`, `toolCallVisibility`, or `sidebarThreadSortOrder`) using the same `{ "value": ..., "locked": true | false }` shape as `settings`. Locked values override local user preferences while the policy is active; removing the policy restores the user's saved preferences.
+
+In the `plana` shell, preferences a user has not set default to Swedish, compact tool calls, and Plana's interface font (`fontFamilySans`: `"Instrument Sans Variable"`). Set any of them here to choose a different default.
 
 ## What a policy does not cover
 

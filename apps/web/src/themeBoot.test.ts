@@ -4,6 +4,7 @@ import indexHtml from "../index.html?raw";
 import {
   CUSTOM_THEMES_STORAGE_KEY,
   ENVIRONMENT_THEMES_STORAGE_KEY,
+  POLICY_THEME_STORAGE_KEY,
   getDefaultThemeColors,
   getThemeColorsForMode,
   invalidateCustomThemes,
@@ -307,6 +308,25 @@ describe("index.html boot script", () => {
     expect(boot.themeId).toBe("nightfall");
     expect(boot.bootVariables["--boot-background"]).toBe(published.colors.canvas);
     expect(boot.backgroundColor).toBe(published.colors.chrome);
+  });
+
+  it("paints a locked policy theme over the user's own choice", () => {
+    const [policyTheme] = publishedThemeDefinitions([
+      { id: "plana", name: "Plana", appearance: "light", canvas: "#faf8f5", accent: "#2f5d4a" },
+    ]);
+    if (!policyTheme) throw new Error("expected the policy theme");
+    const boot = runBootScript({
+      storage: {
+        [THEME_STORAGE_KEY]: "ember",
+        "t3code:theme-halves:v1": JSON.stringify({ dark: "grove" }),
+        [POLICY_THEME_STORAGE_KEY]: JSON.stringify({ theme: policyTheme, locked: true }),
+      },
+      prefersDark: true,
+    });
+
+    expect(boot.themeId).toBe("plana");
+    expect(boot.isDark).toBe(false);
+    expect(boot.bootVariables["--boot-background"]).toBe(policyTheme.colors.canvas);
   });
 
   it("keeps every built-in boot splash in sync with the real palettes", () => {

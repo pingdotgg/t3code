@@ -3,17 +3,27 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 const publishedThemes = vi.hoisted(() => ({
   atom: null as unknown as import("effect/reactivity").Atom.Writable<ReadonlyArray<EnvironmentTheme> | null>,
+  policy: null as unknown as import("effect/reactivity").Atom.Writable<
+    import("@t3tools/contracts").ManagedPolicyTheme | null | undefined
+  >,
 }));
 vi.mock(import("../state/server"), async () => {
   const { Atom } = await import("effect/reactivity");
   publishedThemes.atom = Atom.make<ReadonlyArray<EnvironmentTheme> | null>([]);
-  return { themeServerEnvironmentThemesAtom: publishedThemes.atom } as never;
+  publishedThemes.policy = Atom.make<
+    import("@t3tools/contracts").ManagedPolicyTheme | null | undefined
+  >(undefined);
+  return {
+    themeServerEnvironmentThemesAtom: publishedThemes.atom,
+    globalPolicyThemeAtom: publishedThemes.policy,
+  } as never;
 });
 const refreshTheme = vi.hoisted(() => vi.fn());
 vi.mock(import("./useTheme"), () => ({ refreshTheme }) as never);
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import {
+  getLockedPolicyThemeId,
   getThemeDefinition,
   installCustomTheme,
   invalidateCustomThemes,
@@ -31,6 +41,7 @@ const NIGHTFALL_THEME = {
 
 afterEach(() => {
   appAtomRegistry.set(publishedThemes.atom, []);
+  appAtomRegistry.set(publishedThemes.policy, undefined);
 });
 
 describe("environment themes", () => {
@@ -138,6 +149,33 @@ describe("environment themes", () => {
       appAtomRegistry.set(publishedThemes.atom, []);
       appAtomRegistry.set(publishedThemes.atom, null);
       expect(getThemeDefinition("nightfall")).toBeNull();
+    } finally {
+      stop();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps a locked policy theme while no server has answered, until the policy drops it", () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal("window", {
+      localStorage: {
+        getItem: (key: string) => store.get(key) ?? null,
+        setItem: (key: string, value: string) => store.set(key, value),
+        removeItem: (key: string) => store.delete(key),
+      },
+    });
+    const stop = startEnvironmentThemeRepaint();
+    try {
+      const value = { ...NIGHTFALL_THEME, id: "plana", name: "Plana" };
+      appAtomRegistry.set(publishedThemes.policy, { value, locked: true });
+      appAtomRegistry.set(publishedThemes.policy, undefined);
+      expect(getLockedPolicyThemeId()).toBe("plana");
+      expect(getThemeDefinition("plana")?.label).toBe("Plana");
+
+      appAtomRegistry.set(publishedThemes.policy, null);
+      appAtomRegistry.set(publishedThemes.policy, undefined);
+      expect(getLockedPolicyThemeId()).toBeNull();
+      expect(getThemeDefinition("plana")).toBeNull();
     } finally {
       stop();
       vi.unstubAllGlobals();

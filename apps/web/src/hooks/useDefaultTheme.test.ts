@@ -18,6 +18,7 @@ vi.mock(import("../state/server"), async () => {
   return {
     themeServerSettingsAtom: server.settings,
     themeServerEnvironmentThemesAtom: Atom.make([nightfall]),
+    globalPolicyThemeAtom: Atom.make(undefined),
   } as never;
 });
 vi.mock(import("../state/primaryEnvironment"), async () => {

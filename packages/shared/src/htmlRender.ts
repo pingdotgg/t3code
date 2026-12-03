@@ -157,17 +157,9 @@ export interface HtmlRenderTheme {
 
 const FIXED_COLORS = {
   light: {
-    success: "#10b981",
-    successForeground: "#047857",
-    info: "#3b82f6",
-    infoForeground: "#1d4ed8",
     chart: ["#0d9488", "#d97706", "#9333ea", "#e11d48", "#65a30d"],
   },
   dark: {
-    success: "#10b981",
-    successForeground: "#34d399",
-    info: "#3b82f6",
-    infoForeground: "#60a5fa",
     chart: ["#2dd4bf", "#fbbf24", "#c084fc", "#fb7185", "#a3e635"],
   },
 } as const;
@@ -243,10 +235,12 @@ export function htmlRenderTheme(
       "--warning": colors.warning,
       "--warning-foreground": colors.warningForeground,
       "--warning-surface": colors.warningSurface,
-      "--success": fixed.success,
-      "--success-foreground": fixed.successForeground,
-      "--info": fixed.info,
-      "--info-foreground": fixed.infoForeground,
+      "--success": colors.success,
+      "--success-foreground": colors.successForeground,
+      "--success-surface": colors.successSurface,
+      "--info": colors.info,
+      "--info-foreground": colors.infoForeground,
+      "--info-surface": colors.infoSurface,
       "--code-background": colors.codeBackground,
       "--code-foreground": colors.codeForeground,
       "--chart-1": accent,

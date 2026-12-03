@@ -9,6 +9,7 @@ import {
   type ClientSettingsPatch,
   type ManagedPolicySetting,
   type ManagedPolicySummary,
+  type ManagedPolicyTheme,
   type UiShell,
 } from "@t3tools/contracts";
 import * as Exit from "effect/Exit";
@@ -18,6 +19,7 @@ import {
   PLANA_DEFAULT_CLIENT_SETTINGS,
   applyManagedClientSettings,
 } from "../managedClientSettings.logic";
+import type { ThemeDefinition } from "../themePalette";
 import { effectiveHiddenSurfaces } from "../uiSurfaces.logic";
 
 export type PolicyAdminScope = "defaults" | "org" | "user";
@@ -72,6 +74,16 @@ export const MANAGED_CLIENT_SETTING_FIELDS: ReadonlyArray<ManagedClientFieldDesc
     ],
   },
   {
+    key: "fontFamilySans",
+    label: "Interface font",
+    description: "Typeface for the interface; users can still pick their own unless locked.",
+    control: "select",
+    options: [
+      { value: "Instrument Sans Variable", label: "Instrument Sans (Plana)" },
+      { value: "Inter Variable", label: "Inter (T3 Code)" },
+    ],
+  },
+  {
     key: "showSkillsInSlashMenu",
     label: "Show skills in slash menu",
     description: "Include agent skill shortcuts in the composer `/` menu.",
@@ -121,6 +133,25 @@ export interface PolicyAdminDraft {
   readonly connectAllowed: boolean;
   readonly webhookTasksAllowed: boolean;
   readonly clientSettings: Readonly<Record<string, ManagedPolicySetting>>;
+  readonly theme?: ManagedPolicyTheme | undefined;
+}
+
+/** Snapshots a theme from the admin's own library into the policy's theme-file format. */
+export function policyThemeFromCustomTheme(
+  theme: ThemeDefinition,
+  locked: boolean,
+): ManagedPolicyTheme {
+  return {
+    value: {
+      id: theme.id,
+      name: theme.label.trim().slice(0, 48),
+      appearance: theme.appearance,
+      colors: theme.colors,
+      ...(theme.variants ? { variants: theme.variants } : {}),
+      ...(theme.css ? { css: theme.css } : {}),
+    },
+    locked,
+  };
 }
 
 export function createInitialPolicyDraft(
@@ -137,6 +168,7 @@ export function createInitialPolicyDraft(
     connectAllowed: activePolicy?.limits?.connect !== false,
     webhookTasksAllowed: activePolicy?.limits?.webhookTasks !== false,
     clientSettings: { ...activePolicy?.clientSettings },
+    theme: activePolicy?.ui?.theme,
   };
 }
 
@@ -178,6 +210,7 @@ export function draftToPolicyDocument(draft: PolicyAdminDraft): ManagedPolicyDoc
         : {}),
       shell: draft.shell,
       hidden: [...draft.hidden],
+      ...(draft.theme !== undefined ? { theme: draft.theme } : {}),
     },
     ...(hasClientSettings ? { clientSettings: clientEntries } : {}),
     ...(hasLimits ? { limits: mergedLimits } : {}),
@@ -274,6 +307,7 @@ export function policyDocumentToDraft(document: ManagedPolicyDocument): PolicyAd
     connectAllowed: document.limits?.connect !== false,
     webhookTasksAllowed: document.limits?.webhookTasks !== false,
     clientSettings: { ...document.clientSettings },
+    theme: document.ui?.theme,
   };
 }
 

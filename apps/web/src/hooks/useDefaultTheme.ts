@@ -1,11 +1,17 @@
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { localEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { themeServerSettingsAtom } from "../state/server";
-import { getThemeDefinition, singleAppearanceOf, subscribeToCustomThemes } from "../themePalette";
+import {
+  getThemeDefinition,
+  policyThemeAtom,
+  singleAppearanceOf,
+  subscribeToCustomThemes,
+} from "../themePalette";
 import { getThemeSnapshot, setAppearanceMode, setTheme } from "./useTheme";
 
 const APPLIED_DEFAULT_THEME_STORAGE_PREFIX = "t3code:default-theme-applied:v2:";
 const APPLIED_DEFAULT_APPEARANCE_STORAGE_PREFIX = "t3code:default-appearance-applied:v1:";
+const APPLIED_POLICY_THEME_STORAGE_KEY = "t3code:policy-theme-applied:v1";
 
 /** Include set time so reasserting the same theme still applies. */
 export function defaultThemeGeneration(theme: string, setAt: string): string {
@@ -107,11 +113,25 @@ function adoptDefaultAppearance(): boolean {
   return setAppearanceMode(defaultAppearance) && writeAppliedGeneration(storageKey, generation);
 }
 
+/** An unlocked policy theme is a default: it applies once per theme id, then local choices win. */
+function adoptPolicyTheme(): void {
+  if (typeof window === "undefined") return;
+  const policyTheme = appAtomRegistry.get(policyThemeAtom);
+  if (policyTheme === null || policyTheme.locked) return;
+  const { id } = policyTheme.theme;
+  if (readAppliedGeneration(APPLIED_POLICY_THEME_STORAGE_KEY) === id) return;
+  if (!setTheme(id)) return;
+  const half = singleAppearanceOf(policyTheme.theme);
+  if (half !== null && !setAppearanceMode(half)) return;
+  writeAppliedGeneration(APPLIED_POLICY_THEME_STORAGE_KEY, id);
+}
+
 function adoptDefaults(): void {
   // Mode first, so a newer single-appearance theme can still set its own mode
   // and the stock theme keeps the adopted mode rather than the one before it.
   if (!adoptDefaultAppearance()) return;
   adoptDefaultTheme();
+  adoptPolicyTheme();
 }
 
 /**

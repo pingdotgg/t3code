@@ -4,6 +4,7 @@ import * as Struct from "effect/Struct";
 
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { EasDeviceHostConfig, SimlockDeviceHostConfig } from "./device.ts";
+import { EnvironmentTheme } from "./environmentTheme.ts";
 import { ProviderDriverKind, ProviderInstanceEnvironmentVariableName } from "./providerInstance.ts";
 import { isRuntimeModeAbove, RuntimeMode } from "./providerPolicy.ts";
 import {
@@ -101,11 +102,22 @@ export type UiSurface = typeof UiSurface.Type;
 export const UiShell = Schema.Literals(["default", "plana"]);
 export type UiShell = typeof UiShell.Type;
 
+/**
+ * A theme shipped with the policy. The value carries the whole palette so every client can render
+ * it without the server's themes folder; `locked` stops users choosing another theme.
+ */
+export const ManagedPolicyTheme = Schema.Struct({
+  value: EnvironmentTheme.mapFields(Struct.omit(["background"])),
+  locked: Schema.Boolean,
+});
+export type ManagedPolicyTheme = typeof ManagedPolicyTheme.Type;
+
 export const ManagedPolicyUi = Schema.Struct({
   shell: Schema.optionalKey(UiShell),
   hidden: Schema.optionalKey(Schema.Array(UiSurface)),
   /** Only these Settings paths (e.g. `"/settings/appearance"`) are shown and reachable. */
   settingsSections: Schema.optionalKey(Schema.NonEmptyArray(TrimmedNonEmptyString)),
+  theme: Schema.optionalKey(ManagedPolicyTheme),
 });
 export type ManagedPolicyUi = typeof ManagedPolicyUi.Type;
 
@@ -337,6 +349,8 @@ export function allowsPreviewTunnel(config: {
 export const PLANA_DEFAULT_CLIENT_SETTINGS: Partial<ClientSettings> = {
   toolCallVisibility: "zen",
   language: "sv",
+  // The web app bundles this face (apps/web/src/main.tsx).
+  fontFamilySans: "Instrument Sans Variable",
 };
 
 const encodeClientSettingsSync = Schema.encodeSync(ClientSettingsSchema);

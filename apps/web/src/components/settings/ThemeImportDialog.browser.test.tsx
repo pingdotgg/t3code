@@ -30,7 +30,10 @@ import { useThemeEditorStore } from "./themeEditorStore";
 const searchOpenVsxThemes = vi.hoisted(() => vi.fn());
 
 vi.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
-vi.mock("../../hooks/useEnvironmentTheme", () => ({ useEnvironmentThemeDefinitions: () => [] }));
+vi.mock("../../hooks/useEnvironmentTheme", () => ({
+  useEnvironmentThemeDefinitions: () => [],
+  usePolicyTheme: () => null,
+}));
 vi.mock("../../openVsxThemes", () => ({
   searchOpenVsxThemes,
   importOpenVsxThemeExtension: vi.fn(),

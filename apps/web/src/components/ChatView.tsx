@@ -508,6 +508,8 @@ export default function ChatView(props: ChatViewProps) {
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const draftId = routeKind === "draft" ? props.draftId : null;
   const handleNewThread = useNewThreadHandler();
+  // Keep these adjacent: a hook call between them breaks React Compiler memoization of
+  // routeThreadRef, making it a new object every render ("Too many re-renders").
   const routeThreadRef = scopeThreadRef(environmentId, threadId);
   const routeThreadKey = scopedThreadKey(routeThreadRef);
   const ui = useUiSurfaces(environmentId);

@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import { createVividThemeColors, publishedThemeDefinitions } from "../themePalette";
 import {
   createInitialPolicyDraft,
   draftToPolicyDocument,
   policyDocumentToDraft,
+  policyThemeFromCustomTheme,
   resolvePreviewRows,
   validatePolicyDraft,
 } from "./planaPolicyAdmin.logic";
@@ -26,6 +28,25 @@ describe("planaPolicyAdmin.logic", () => {
     expect(doc.ui?.shell).toBe("plana");
     expect(doc.limits).toEqual({ maxRuntimeMode: "auto-accept-edits", telemetry: false });
     expect(doc.clientSettings).toEqual(draft.clientSettings);
+  });
+
+  it("publishes a library theme that every client renders with the same colors", () => {
+    const libraryTheme = {
+      id: "plana",
+      label: "Plana",
+      appearance: "light" as const,
+      colors: createVividThemeColors("light", "#faf8f5", "#2f5d4a"),
+    };
+    const draft = {
+      ...createInitialPolicyDraft(undefined),
+      theme: policyThemeFromCustomTheme(libraryTheme, true),
+    };
+    expect(validatePolicyDraft(draft)).toBeUndefined();
+    const doc = draftToPolicyDocument(draft);
+    expect(policyDocumentToDraft(doc).theme).toEqual(draft.theme);
+
+    const [rendered] = publishedThemeDefinitions([doc.ui!.theme!.value]);
+    expect(rendered?.colors).toEqual(libraryTheme.colors);
   });
 
   it("computes effective preview origins across Plana defaults, org rules, and user overrides", () => {

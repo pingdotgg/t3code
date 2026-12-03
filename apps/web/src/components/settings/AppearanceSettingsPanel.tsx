@@ -20,7 +20,10 @@ import {
   type SidebarStageBackdropVariant,
   useEnvironmentStageLabel,
 } from "../SidebarStageBackdrop";
+import { useAtomValue } from "@effect/atom-react";
 import { useCustomThemes } from "../../hooks/useCustomThemes";
+import { usePolicyTheme } from "../../hooks/useEnvironmentTheme";
+import { globalManagedPolicyAtom } from "../../state/server";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useTheme } from "../../hooks/useTheme";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
@@ -108,6 +111,9 @@ export function AppearanceSettingsPanel() {
   const gt = useGT();
   const m = useMessages();
   const customThemes = useCustomThemes();
+  const policyTheme = usePolicyTheme();
+  const organization = useAtomValue(globalManagedPolicyAtom)?.organization;
+  const themeLockedBy = policyTheme?.locked ? organization : undefined;
   const [isImportThemeOpen, setIsImportThemeOpen] = useState(false);
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
@@ -159,6 +165,11 @@ export function AppearanceSettingsPanel() {
     <SettingsPageContainer>
       <SettingsSection id="appearance" title={gt`Colors & themes`} variant="plain" hideTitle>
         <div id={searchableSetting("theme").id}>
+          {themeLockedBy !== undefined ? (
+            <p className="mb-3 text-xs text-muted-foreground">
+              {gt`Managed by ${{ organization: themeLockedBy }}.`}
+            </p>
+          ) : null}
           <ThemeLibrary
             appearanceMode={appearanceMode}
             customThemes={customThemes}

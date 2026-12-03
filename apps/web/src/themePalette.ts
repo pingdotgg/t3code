@@ -35,7 +35,7 @@ import { m } from "./i18n/messages";
 import { appAtomRegistry, subscribeAtomChanges } from "./rpc/atomRegistry";
 import { applyThemeBackground } from "./themeBackground";
 import { applyThemeCss } from "./themeCss";
-import { themeServerEnvironmentThemesAtom } from "./state/server";
+import { globalPolicyThemeAtom, themeServerEnvironmentThemesAtom } from "./state/server";
 
 export { EMBER_THEME, GROVE_THEME, IRIS_THEME, OCEAN_THEME, T3_CHAT_THEME, THEME_COLOR_ROLES };
 export type { ThemeAppearance, ThemeColorRole, ThemeColors, ThemeDefinition, ThemeVariants };
@@ -51,6 +51,7 @@ export const THEME_FOLLOW_SYSTEM_STORAGE_KEY = "t3code:theme-follow-system";
 export const THEME_APPEARANCE_MODE_STORAGE_KEY = "t3code:theme-appearance-mode";
 export const THEME_HALVES_STORAGE_KEY = "t3code:theme-halves:v1";
 export const ENVIRONMENT_THEMES_STORAGE_KEY = "t3code:environment-themes:v1";
+export const POLICY_THEME_STORAGE_KEY = "t3code:policy-theme:v1";
 
 const LEGACY_T3_CHAT_DARK_THEME_ID = "t3-chat-dark";
 
@@ -419,6 +420,55 @@ function getEnvironmentThemes(): ReadonlyArray<ThemeDefinition> {
   return appAtomRegistry.get(environmentThemeDefinitionsAtom);
 }
 
+export type PolicyTheme = { readonly theme: ThemeDefinition; readonly locked: boolean };
+
+function readStoredPolicyTheme(): PolicyTheme | null {
+  try {
+    const parsed: unknown = JSON.parse(
+      window.localStorage.getItem(POLICY_THEME_STORAGE_KEY) ?? "null",
+    );
+    if (parsed === null || typeof parsed !== "object") return null;
+    const { theme, locked } = parsed as Record<string, unknown>;
+    const [definition] = parseStoredThemes([theme]);
+    return definition === undefined ? null : { theme: definition, locked: locked === true };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The managed policy's theme, from whichever environment the global config follows, so
+ * hosted web gets it too. Falls back to the cached copy until a config arrives.
+ */
+export const policyThemeAtom = Atom.make((get): PolicyTheme | null => {
+  const policy = get(globalPolicyThemeAtom);
+  const [theme] = policy ? publishedThemeDefinitions([policy.value]) : [];
+  const next =
+    policy === undefined
+      ? readStoredPolicyTheme()
+      : policy && theme
+        ? { theme, locked: policy.locked }
+        : null;
+  const previous = Option.getOrNull(get.self<PolicyTheme | null>());
+  return previous !== null && Equal.equals(previous, next) ? previous : next;
+}).pipe(Atom.keepAlive, Atom.withLabel("web-policy-theme"));
+
+export function storePolicyTheme(policyTheme: PolicyTheme | null) {
+  if (appAtomRegistry.get(globalPolicyThemeAtom) === undefined) return;
+  try {
+    if (policyTheme === null) window.localStorage.removeItem(POLICY_THEME_STORAGE_KEY);
+    else window.localStorage.setItem(POLICY_THEME_STORAGE_KEY, JSON.stringify(policyTheme));
+  } catch {
+    // Without the stored copy the next launch paints the user's own theme until connect.
+  }
+}
+
+/** While a policy locks its theme, that theme replaces the user's choice. */
+export function getLockedPolicyThemeId(): string | null {
+  const policyTheme = appAtomRegistry.get(policyThemeAtom);
+  return policyTheme?.locked ? policyTheme.theme.id : null;
+}
+
 export function isReservedThemeId(themeId: string): boolean {
   return RESERVED_THEME_IDS.has(themeId);
 }
@@ -436,10 +486,12 @@ export function subscribeToCustomThemes(listener: () => void): () => void {
   const unsubscribeEnvironment = subscribeAtomChanges(environmentThemeDefinitionsAtom, () =>
     listener(),
   );
+  const unsubscribePolicy = subscribeAtomChanges(policyThemeAtom, () => listener());
   if (typeof window === "undefined") {
     return () => {
       customThemeListeners.delete(listener);
       unsubscribeEnvironment();
+      unsubscribePolicy();
     };
   }
   const handleStorage = (event: StorageEvent) => {
@@ -452,6 +504,7 @@ export function subscribeToCustomThemes(listener: () => void): () => void {
   return () => {
     customThemeListeners.delete(listener);
     unsubscribeEnvironment();
+    unsubscribePolicy();
     window.removeEventListener("storage", handleStorage);
   };
 }
@@ -834,12 +887,20 @@ const STANDARD_STATUS_COLORS = {
     errorForeground: "#c10007",
     warning: "#fe9a00",
     warningForeground: "#bb4d00",
+    success: "#00bc7d",
+    successForeground: "#007a55",
+    info: "#2b7fff",
+    infoForeground: "#1447e6",
   },
   dark: {
     error: "#fb414a",
     errorForeground: "#ff6467",
     warning: "#fe9a00",
     warningForeground: "#ffb900",
+    success: "#00bc7d",
+    successForeground: "#00d492",
+    info: "#2b7fff",
+    infoForeground: "#51a2ff",
   },
 } as const;
 
@@ -850,6 +911,12 @@ function standardStatusColors(canvas: ThemeRgbColor): {
   warning: string;
   warningForeground: string;
   warningSurface: string;
+  success: string;
+  successForeground: string;
+  successSurface: string;
+  info: string;
+  infoForeground: string;
+  infoSurface: string;
 } {
   const appearance: ThemeAppearance = themeRelativeLuminance(canvas) < 0.179 ? "dark" : "light";
   const standard = STANDARD_STATUS_COLORS[appearance];
@@ -866,6 +933,8 @@ function standardStatusColors(canvas: ThemeRgbColor): {
     );
   const errorSurface = surfaceOf(standard.error);
   const warningSurface = surfaceOf(standard.warning);
+  const successSurface = surfaceOf(standard.success);
+  const infoSurface = surfaceOf(standard.info);
   return {
     error: toCanonicalThemeColor(standard.error)!,
     errorForeground: readableOn(standard.errorForeground, errorSurface),
@@ -873,6 +942,12 @@ function standardStatusColors(canvas: ThemeRgbColor): {
     warning: toCanonicalThemeColor(standard.warning)!,
     warningForeground: readableOn(standard.warningForeground, warningSurface),
     warningSurface: themeRgbToThemeColor(warningSurface),
+    success: toCanonicalThemeColor(standard.success)!,
+    successForeground: readableOn(standard.successForeground, successSurface),
+    successSurface: themeRgbToThemeColor(successSurface),
+    info: toCanonicalThemeColor(standard.info)!,
+    infoForeground: readableOn(standard.infoForeground, infoSurface),
+    infoSurface: themeRgbToThemeColor(infoSurface),
   };
 }
 
@@ -1269,6 +1344,34 @@ export function updateThemeColorFamily(
         warningSurface: status.surface,
       };
     }
+    case "guest":
+      return { ...colors, guest: normalized, guestForeground: statusColors().foreground };
+    case "scrollbar": {
+      const text = parseThemeRgbColor(colors.text, readableThemeForeground(canvas));
+      return {
+        ...colors,
+        scrollbar: normalized,
+        scrollbarHover: colorOf(mixThemeRgbColors(selectedOnCanvas, text, 0.2)),
+      };
+    }
+    case "success": {
+      const status = statusColors();
+      return {
+        ...colors,
+        success: normalized,
+        successForeground: status.foreground,
+        successSurface: status.surface,
+      };
+    }
+    case "info": {
+      const status = statusColors();
+      return {
+        ...colors,
+        info: normalized,
+        infoForeground: status.foreground,
+        infoSurface: status.surface,
+      };
+    }
     default:
       return { ...colors, [role]: normalized };
   }
@@ -1282,8 +1385,13 @@ export function getThemeDefinition(theme: ThemePreference): ThemeDefinition | nu
     BUILT_IN_THEME_DEFINITIONS.find((definition) => definition.id === themeId) ??
     getCustomThemes().find((definition) => definition.id === themeId) ??
     getEnvironmentThemes().find((definition) => definition.id === themeId) ??
-    null
+    policyThemeDefinition(themeId)
   );
+}
+
+function policyThemeDefinition(themeId: string): ThemeDefinition | null {
+  const policyTheme = appAtomRegistry.get(policyThemeAtom);
+  return policyTheme?.theme.id === themeId ? policyTheme.theme : null;
 }
 
 export function themeAllowsSidebarArtwork(theme: ThemePreference): boolean {
@@ -1719,6 +1827,19 @@ const APP_THEME_VARIABLES: Readonly<Record<ThemeColorRole, string>> = {
   update: "--app-theme-update",
   updateForeground: "--app-theme-update-foreground",
   updateSurface: "--app-theme-update-surface",
+  success: "--app-theme-success",
+  successForeground: "--app-theme-success-foreground",
+  successSurface: "--app-theme-success-surface",
+  info: "--app-theme-info",
+  infoForeground: "--app-theme-info-foreground",
+  infoSurface: "--app-theme-info-surface",
+  attention: "--app-theme-attention",
+  merged: "--app-theme-merged",
+  guest: "--app-theme-guest",
+  guestForeground: "--app-theme-guest-foreground",
+  toolErrorIcon: "--app-theme-tool-error-icon",
+  scrollbar: "--app-theme-scrollbar",
+  scrollbarHover: "--app-theme-scrollbar-hover",
   accentSurface: "--app-theme-accent-surface",
   accentSurfaceForeground: "--app-theme-accent-surface-foreground",
   messageSurface: "--app-theme-message-surface",

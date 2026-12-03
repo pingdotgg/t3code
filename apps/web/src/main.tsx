@@ -2,6 +2,8 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 
 import "@fontsource-variable/inter";
+// Plana's interface font, for policy `clientSettings.fontFamilySans`; browsers fetch it only when used.
+import "@fontsource-variable/instrument-sans";
 import "./index.css";
 
 import { trackKeyboardLayout } from "./keyboardLayout";

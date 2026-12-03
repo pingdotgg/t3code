@@ -10,6 +10,7 @@ import {
   canonicalThemePreference,
   isKnownThemePreference,
   getThemePreferenceMode,
+  getLockedPolicyThemeId,
   getThemePreviewAppearance,
   parseThemeHalves,
   resolveDesktopTheme,
@@ -60,7 +61,7 @@ export function readThemeHalvesRaw(): { light?: string; dark?: string } {
 }
 
 function readStoredThemeHalves(): ThemeHalves | null {
-  if (typeof window === "undefined") return null;
+  if (typeof window === "undefined" || getLockedPolicyThemeId() !== null) return null;
   try {
     return parseThemeHalves(window.localStorage.getItem(THEME_HALVES_STORAGE_KEY));
   } catch {
@@ -218,6 +219,8 @@ function writeThemePreference(theme: Theme): void {
 }
 
 function getStored(): Theme {
+  const lockedThemeId = getLockedPolicyThemeId();
+  if (lockedThemeId !== null) return lockedThemeId;
   if (themeStorageReadFailure !== null) {
     return DEFAULT_THEME_SNAPSHOT.theme;
   }
@@ -550,7 +553,8 @@ export function setTheme(next: Theme): boolean {
     });
     return false;
   }
-  applyTheme(next, { suppressTransitions: true });
+  // A locked policy theme keeps painting; the saved choice returns when the lock lifts.
+  applyTheme(getLockedPolicyThemeId() ?? next, { suppressTransitions: true });
   emitChange();
   return true;
 }
