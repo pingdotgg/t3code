@@ -45,14 +45,15 @@ jobs:
       upstream: ${{ steps.merge.outputs.upstream }}
       tree: ${{ steps.merge.outputs.tree }}
     steps:
-      # main, whichever branch the run was started from.
+      # main, whichever branch the run was started from. Credentials stay as upstream's jobs keep them: actions/checkout's
+      # removing them runs `git submodule foreach`, which stops at upstream's .repos/ submodules (they have no URL). The
+      # token reads alone, and the step that runs the repository's code holds it anyway, for gh.
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: main
           fetch-depth: 0
           filter: blob:none
-          persist-credentials: false
           sparse-checkout: |
             /*
             !/.repos/
@@ -142,18 +143,19 @@ jobs:
           name: upstream-sync
           path: ${{ runner.temp }}/sync
 
-      - name: Checkout main as the merge found it
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          ref: ${{ needs.merge.outputs.main }}
-          fetch-depth: 0
-          filter: blob:none
-          persist-credentials: false
-          sparse-checkout: |
-            /*
-            !/.repos/
-            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
-          sparse-checkout-cone-mode: false
+      # With git, and no token at all (the repository is public), so nothing but the App's is ever in this job's git.
+      - name: Fetch main as the merge found it
+        env:
+          MAIN: ${{ needs.merge.outputs.main }}
+        run: |
+          [[ $MAIN =~ ^[0-9a-f]{40}$ ]] || { echo "not a commit id: $MAIN" >&2; exit 1; }
+          git init -q .
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git config remote.origin.promisor true
+          git config remote.origin.partialclonefilter blob:none
+          git sparse-checkout set --no-cone '/*' '!/.repos/' '!/apps/mobile/modules/t3-terminal/Vendor/**/*.a'
+          git fetch -q --no-tags origin "$MAIN" +refs/heads/main:refs/remotes/origin/main
+          git checkout -q --detach "$MAIN"
 
       # Git and gh alone: nothing of the repository's runs here.
       - name: Merge, push and open the pull request
