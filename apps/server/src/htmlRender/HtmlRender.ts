@@ -134,7 +134,10 @@ const FOREIGN_HTML_START_TAG =
   /^(?:b|big|blockquote|body|br|center|code|dd|div|dl|dt|em|embed|h[1-6]|head|hr|i|img|li|listing|menu|meta|nobr|ol|p|pre|ruby|s|small|span|strong|strike|sub|sup|table|tt|u|ul|var)$/;
 const MATH_TEXT_INTEGRATION_POINT = /^(?:mi|mo|mn|ms|mtext)$/;
 const HTML_NON_CONTAINER_TAG =
-  /^(?:area|base|basefont|bgsound|body|br|col|embed|frame|head|hr|html|img|input|keygen|link|meta|param|source|track|wbr)$/;
+  /^(?:area|base|basefont|bgsound|body|br|caption|col|colgroup|embed|frame|frameset|head|hr|html|img|input|keygen|link|meta|param|source|tbody|td|tfoot|th|thead|tr|track|wbr)$/;
+const HTML_P_CLOSING_TAG =
+  /^(?:address|article|aside|blockquote|details|dialog|dd|div|dl|dt|fieldset|figcaption|figure|footer|form|h[1-6]|header|hgroup|hr|li|main|menu|nav|ol|p|pre|search|section|table|ul)$/;
+const HTML_P_SCOPE_BOUNDARY = /^(?:applet|caption|html|marquee|object|table|td|template|th)$/;
 // A script is not markup, so take any style block or attribute it spells out.
 const SCRIPT_STYLE =
   /<!--[\s\S]*?(?:-->|$)|<style(?=[\s/>])[^>]*(?:>|$)([\s\S]*?)(?:<\/style\s*>|$)|\sstyle\s*=\s*(?:"([^"]*)(?:"|$)|'([^']*)(?:'|$)|([^\s>]+))/gi;
@@ -186,6 +189,7 @@ const rejectViewportHeight = Effect.fn("rejectViewportHeight")(function* (html: 
     readonly tag: string;
     readonly namespace: "svg" | "math" | "html";
     readonly integrationPoint: boolean;
+    readonly openPIndex: number | undefined;
     readonly previousIndex: number | undefined;
   }> = [];
   const foreignTagIndices = new Map<string, number>();
@@ -204,20 +208,20 @@ const rejectViewportHeight = Effect.fn("rejectViewportHeight")(function* (html: 
     const [, cdata, scriptTag, script, sheet, closeTag, tagName, tagAttributes, selfClosing] =
       match;
     const tag = tagName?.toLowerCase();
-    const parent = foreignStack.at(-1);
+    let parent = foreignStack.at(-1);
     const isMathTextException = tag === "mglyph" || tag === "malignmark";
     const mathTextParent =
       parent?.namespace === "math" &&
       parent.integrationPoint &&
       MATH_TEXT_INTEGRATION_POINT.test(parent.tag);
-    const foreignNamespace =
+    let foreignNamespace =
       parent &&
       parent.namespace !== "html" &&
       (!parent.integrationPoint || (isMathTextException && mathTextParent))
         ? parent.namespace
         : undefined;
     if (cdata !== undefined) {
-      const foreignCdata = cdata === "CDATA" && foreignNamespace !== undefined;
+      const foreignCdata = cdata === "CDATA" && parent !== undefined && parent.namespace !== "html";
       const end = foreignCdata ? "]]>" : ">";
       const endIndex = html.indexOf(end, pattern.lastIndex);
       if (endIndex === -1) break;
@@ -249,7 +253,8 @@ const rejectViewportHeight = Effect.fn("rejectViewportHeight")(function* (html: 
           )))
     ) {
       exitForeignContent();
-      continue;
+      parent = foreignStack.at(-1);
+      foreignNamespace = undefined;
     }
     if (foreignNamespace === undefined) {
       if (tag === "plaintext") break;
@@ -260,6 +265,11 @@ const rejectViewportHeight = Effect.fn("rejectViewportHeight")(function* (html: 
         pattern.lastIndex = endPattern.lastIndex;
         continue;
       }
+      if (parent?.openPIndex !== undefined && HTML_P_CLOSING_TAG.test(tag)) {
+        const pIndex = parent.openPIndex;
+        while (foreignStack.length > pIndex) popForeignTag();
+        parent = foreignStack.at(-1);
+      }
     }
     const opensForeign = tag === "svg" || tag === "math";
     const opensMathAnnotation = foreignNamespace === "math" && tag === "annotation-xml";
@@ -267,7 +277,7 @@ const rejectViewportHeight = Effect.fn("rejectViewportHeight")(function* (html: 
     const opensHtmlWrapper =
       foreignNamespace === undefined &&
       !opensForeign &&
-      (mathTextParent || parent?.namespace === "html") &&
+      (parent?.integrationPoint || parent?.namespace === "html") &&
       !HTML_NON_CONTAINER_TAG.test(tag);
     const opensIntegrationPoint =
       (foreignNamespace === "svg" &&
@@ -286,8 +296,21 @@ const rejectViewportHeight = Effect.fn("rejectViewportHeight")(function* (html: 
           (opensForeign || opensIntegrationPoint || opensMathAnnotation || opensMathTextException)))
     ) {
       const previousIndex = foreignTagIndices.get(tag);
-      foreignTagIndices.set(tag, foreignStack.length);
-      foreignStack.push({ tag, namespace, integrationPoint: opensIntegrationPoint, previousIndex });
+      const nextIndex = foreignStack.length;
+      const openPIndex =
+        namespace !== "html" || HTML_P_SCOPE_BOUNDARY.test(tag)
+          ? undefined
+          : tag === "p"
+            ? nextIndex
+            : parent?.openPIndex;
+      foreignTagIndices.set(tag, nextIndex);
+      foreignStack.push({
+        tag,
+        namespace,
+        integrationPoint: opensIntegrationPoint,
+        openPIndex,
+        previousIndex,
+      });
     }
   }
 });

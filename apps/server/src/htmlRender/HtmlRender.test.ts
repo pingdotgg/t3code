@@ -173,10 +173,14 @@ describe("HtmlRender", () => {
         '<iframe><textarea>Fallback</iframe><main style="height:100vh">Content</main>',
         '<svg><![CDATA[</svg><textarea>]]></svg><main style="height:100vh">Content</main>',
         "<svg><foreignObject><div><![CDATA[text><style>main{height:100vh}</style></div></foreignObject></svg>",
+        "<svg><foreignObject><![CDATA[text><textarea>]]></foreignObject></svg><style>main{height:100vh}</style>",
         '<math><annotation-xml encoding="TEXT/HTML"><div><![CDATA[text><style>main{height:100vh}</style></div></annotation-xml></math>',
+        "<math><mtext><![CDATA[text><textarea>]]></mtext></math><style>main{height:100vh}</style>",
         '<math><annotation-xml encoding encoding="text/html"><textarea><div style="height:100vh">',
         "<svg><g><div><![CDATA[text><style>main{height:100vh}</style></div>",
         '<math><svg><title><textarea><div style="height:100vh">Content</div>',
+        '<math><mtext><tr><mglyph><textarea><div style="height:100vh">',
+        '<math><mtext><p><div></div><mglyph><textarea><div style="height:100vh">',
       ]) {
         const error = yield* htmlRender.prepare(page).pipe(Effect.flip);
         expect(error, page).toBeInstanceOf(HtmlRender.HtmlRenderViewportHeightError);
@@ -228,6 +232,8 @@ describe("HtmlRender", () => {
         expect(error, tag).toBeInstanceOf(HtmlRender.HtmlRenderViewportHeightError);
         const htmlWrapper = `<math><mtext><span><${tag}><textarea>${example}</textarea></${tag}></span></mtext></math>`;
         expect(yield* htmlRender.prepare(htmlWrapper)).toContain(htmlWrapper);
+        const breakoutWrapper = `<math><mtext><${tag}><div><${tag}><textarea>${example}</textarea></div></mtext></math>`;
+        expect(yield* htmlRender.prepare(breakoutWrapper)).toContain(breakoutWrapper);
         for (const glyph of [`<${tag}/>`, `<${tag}></${tag}>`]) {
           const literalText = `<math><mtext>${glyph}<textarea>${example}</textarea></mtext></math>`;
           expect(yield* htmlRender.prepare(literalText)).toContain(literalText);
