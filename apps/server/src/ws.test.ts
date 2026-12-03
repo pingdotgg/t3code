@@ -34,6 +34,7 @@ import {
   ProviderThreadId,
   RunId,
   SourceControlRepositoryError,
+  ORCHESTRATION_V2_WS_METHODS,
   WS_METHODS,
   WsRpcGroup,
   WsServerRefreshProvidersRpc,
@@ -43,6 +44,7 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadShell,
+  type OrchestrationV2ThreadShellSnapshot,
   type OrchestrationProjectShell,
   type ServerConfig,
   type ServerConfigStreamEvent,
@@ -3120,6 +3122,96 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
     Effect.provide(
       Layer.mergeAll(
         EventSink.layer.pipe(Layer.provideMerge(acpStores)),
+        Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
+        Layer.mock(ServerBrowser.ServerBrowser)({}),
+      ),
+    ),
+  ),
+);
+
+const worktreeThreadIdsRpcs = WsRpcGroup.omit(
+  ...[...WsRpcGroup.requests.keys()].filter(
+    (
+      tag,
+    ): tag is Exclude<
+      keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES,
+      "orchestration.getWorktreeThreadIds"
+    > => tag !== ORCHESTRATION_V2_WS_METHODS.getWorktreeThreadIds,
+  ),
+);
+
+it.effect("a worktree read reports managed only for worktrees T3 Code created", () =>
+  Effect.gen(function* () {
+    const { worktreesDir } = yield* ServerConfigModule.ServerConfig;
+    const taskFolderProjectPath = "/elsewhere/code/feature-0123456789abcdef/web";
+    const services = Layer.mergeAll(
+      layerUnusedConfigRpcServices,
+      Layer.mock(TaskFolders.TaskFolders)({
+        find: (target) =>
+          Effect.succeed(
+            target === taskFolderProjectPath
+              ? ({ projectPath: taskFolderProjectPath } as never)
+              : null,
+          ),
+      }),
+      Layer.mock(ThreadManagement.ThreadManagementService)({
+        readShellSnapshot: () =>
+          Effect.succeed(
+            Effect.succeed({
+              schemaVersion: 1,
+              snapshotSequence: 0,
+              threads: [],
+              archivedThreads: [],
+            } as unknown as OrchestrationV2ThreadShellSnapshot),
+          ),
+      }),
+      Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({
+        latestApplicationSequence: Effect.succeed(0),
+      }),
+      Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({}),
+      Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+      Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+      Layer.mock(UsageLimitSources.UsageLimitSources)({}),
+      Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+      Layer.mock(DirectEndpoints.DirectEndpoints)({}),
+      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+      Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+      Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+      Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+    );
+    const client = yield* RpcTest.makeClient(worktreeThreadIdsRpcs).pipe(
+      Effect.provide(
+        layerWsRpc(
+          {
+            sessionId: AuthSessionId.make("worktree-test"),
+            subject: "worktree-test",
+            method: "browser-session-cookie",
+            scopes: [],
+          },
+          {},
+          yield* ServerBrowser.ServerBrowser,
+          () => Effect.void,
+          { secretReferences: true },
+        ).pipe(
+          Layer.provide(services),
+          Layer.merge(RpcAuthorization.layer([AuthOrchestrationReadScope])),
+        ),
+      ),
+    );
+    const managed = (worktreePath: string) =>
+      client[ORCHESTRATION_V2_WS_METHODS.getWorktreeThreadIds]({ worktreePath }).pipe(
+        Effect.map((result) => result.managed),
+      );
+
+    assert.strictEqual(yield* managed(`${worktreesDir}/myproj/feature-0123456789abcdef`), true);
+    // A multi-repository task folder puts the project deeper than a plain worktree.
+    assert.strictEqual(yield* managed(taskFolderProjectPath), true);
+    assert.strictEqual(yield* managed("/elsewhere/myproj-feature"), false);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.mergeAll(
+        Layer.fresh(layerConfigSources),
         Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
         Layer.mock(ServerBrowser.ServerBrowser)({}),
       ),

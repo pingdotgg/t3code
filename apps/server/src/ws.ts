@@ -2272,7 +2272,17 @@ export const layerWsRpc = (
           ).pipe(
             Effect.map(({ threads }) => threads.map((thread) => thread.id)),
             Effect.bindTo("threadIds"),
-            Effect.bind("managed", () => isManagedWorktreePath(input.worktreePath)),
+            // Task folders sit deeper than plain worktrees, so the store vouches for them first.
+            Effect.bind("managed", () =>
+              taskFolders.find(input.worktreePath).pipe(
+                Effect.orElseSucceed(() => null),
+                Effect.flatMap((taskFolder) =>
+                  taskFolder !== null
+                    ? Effect.succeed(true)
+                    : isManagedWorktreePath(input.worktreePath),
+                ),
+              ),
+            ),
           ),
         [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: (input) =>
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
