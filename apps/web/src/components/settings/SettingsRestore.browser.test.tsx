@@ -30,6 +30,11 @@ vi.mock(import("./useScopedSettings"), async (original) => ({
     for (const listener of state.listeners) listener();
   }) as never,
 }));
+// OminaX's side-chat reset rows read the connected servers from the settings scope.
+vi.mock(import("./SettingsScopeContext"), async (original) => ({
+  ...(await original()),
+  useSettingsScope: (() => ({ connectedEnvironments: [] })) as never,
+}));
 vi.mock(import("../../localApi"), async (original) => ({
   ...(await original()),
   readLocalApi: (() => ({ dialogs: { confirm: async () => true } })) as never,
