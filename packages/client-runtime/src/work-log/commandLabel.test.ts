@@ -215,6 +215,10 @@ describe("commandProgramName", () => {
     ["echo ${a:- #1}", "echo"],
     ["x=${a:- #1}; git status", "git"],
     ["x=${a:-$( # '\n printf hi\n) #1} # comment; npm test\ngit status", "git"],
+    ["x=${a:-<( # '\n printf hi\n) #1}; git status", "git"],
+    ["x=${a:->( # '\n cat >/dev/null\n) #1}; git status", "git"],
+    ["x=${a:-<(printf %s }) #1}; git status", "git"],
+    ["x=${a:-$(printf %s }) #1}; git status", "git"],
   ])("keeps hashes inside unquoted parameter expansions: %j", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });

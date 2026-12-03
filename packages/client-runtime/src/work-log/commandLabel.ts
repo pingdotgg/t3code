@@ -494,7 +494,7 @@ function tokenizeShellCommand(command: string): string[] | null {
   let escaping = false;
   let inBackticks = false;
   let substitutionDepth = 0;
-  let parameterExpansionDepth = 0;
+  const parameterExpansionSubstitutionDepths: number[] = [];
   let tokenStarted = false;
   let tokenHasQuotes = false;
 
@@ -565,39 +565,43 @@ function tokenizeShellCommand(command: string): string[] | null {
       tokenStarted = true;
       continue;
     }
+    const inParameterWord = parameterExpansionSubstitutionDepths.at(-1) === substitutionDepth;
     if (character === "$" && input[index + 1] === "{") {
       current += "${";
-      parameterExpansionDepth += 1;
+      parameterExpansionSubstitutionDepths.push(substitutionDepth);
       tokenStarted = true;
       index += 1;
       continue;
     }
-    if (character === "{" && parameterExpansionDepth > 0) {
+    if (character === "{" && inParameterWord) {
       current += character;
-      parameterExpansionDepth += 1;
+      parameterExpansionSubstitutionDepths.push(substitutionDepth);
       tokenStarted = true;
       continue;
     }
-    if (character === "}" && parameterExpansionDepth > 0) {
+    if (character === "}" && inParameterWord) {
       current += character;
-      parameterExpansionDepth -= 1;
+      parameterExpansionSubstitutionDepths.pop();
       tokenStarted = true;
       continue;
     }
-    if (character === "$" && input[index + 1] === "(") {
-      current += "$(";
+    if (
+      (character === "$" || (inParameterWord && (character === "<" || character === ">"))) &&
+      input[index + 1] === "("
+    ) {
+      current += `${character}(`;
       substitutionDepth += 1;
       tokenStarted = true;
       index += 1;
       continue;
     }
-    if (character === "(") {
+    if (character === "(" && !inParameterWord) {
       current += character;
       substitutionDepth += 1;
       tokenStarted = true;
       continue;
     }
-    if (character === ")" && substitutionDepth > 0) {
+    if (character === ")" && !inParameterWord && substitutionDepth > 0) {
       current += character;
       substitutionDepth -= 1;
       tokenStarted = true;
@@ -624,7 +628,7 @@ function tokenizeShellCommand(command: string): string[] | null {
     }
     if (
       substitutionDepth === 0 &&
-      parameterExpansionDepth === 0 &&
+      parameterExpansionSubstitutionDepths.length === 0 &&
       tokenStarted &&
       (((character === "<" || character === ">") &&
         (tokenHasQuotes || !REDIRECTION_TOKEN_PREFIX.test(current))) ||
@@ -635,7 +639,7 @@ function tokenizeShellCommand(command: string): string[] | null {
       tokenHasQuotes = false;
     }
     if (hasWordSeparator(character)) {
-      if (substitutionDepth > 0 || parameterExpansionDepth > 0) {
+      if (substitutionDepth > 0 || parameterExpansionSubstitutionDepths.length > 0) {
         current += character;
         tokenStarted = true;
         continue;
@@ -657,7 +661,7 @@ function tokenizeShellCommand(command: string): string[] | null {
     escaping ||
     inBackticks ||
     substitutionDepth > 0 ||
-    parameterExpansionDepth > 0
+    parameterExpansionSubstitutionDepths.length > 0
   ) {
     return null;
   }
@@ -881,7 +885,10 @@ function splitFirstShellCommand(command: string): ShellCommandSplit {
       parameterExpansionSubstitutionDepths.pop();
       continue;
     }
-    if (character === "$" && command[index + 1] === "(") {
+    if (
+      (character === "$" || character === "<" || character === ">") &&
+      command[index + 1] === "("
+    ) {
       substitutionDepth += 1;
       index += 1;
       continue;
