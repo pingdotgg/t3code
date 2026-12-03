@@ -1,4 +1,17 @@
-# T3 Code
+# mTalk (Fork of T3 Code)
+
+> **Fork & Upstream Pointer**
+> - **This repository** is **mTalk** (`https://github.com/markwai/t3code`, remote `origin`), a personal, local-first, zero-telemetry fork of **T3 Code**.
+> - **Official upstream repository:** `https://github.com/pingdotgg/t3code` (configured as git remote `upstream`). When checking upstream behavior, cherry-picking fixes, or comparing new features, run `git fetch upstream` and inspect `upstream/main`.
+> - **Fork invariants (never regress):**
+>   - Zero telemetry/analytics (`ingest.t3.codes`, PostHog, Axiom/OTLP relay traces, `expo-observe`, Vite+ remote cache).
+>   - No Clerk (`@clerk/*`), no T3 Connect cloud relay (`infra/relay`), no auto-updaters (`electron-updater`, server self-update, Expo OTA). Remote access uses direct **LAN**, **Tailscale HTTPS**, or **SSH**.
+>   - Isolated identity: `mTalk`, bundle ID `com.markwai.mtalk`, URL scheme `mtalk://`, CLI `mtalk`, default port `4773`, state dir `~/.mtalk` (`~/.t3` belongs to the separate T3 Code install — never write to `~/.t3`).
+>   - Useful local scripts: `vp run update:mac` (rebuild/install `/Applications/mTalk.app`), `vp run update:ios` (build/sign/install on paired iPhone), `vp run migrate:t3` (read-only live-thread sync from `~/.t3`).
+
+---
+
+# T3 Code (Upstream Guide)
 
 T3 Code is a minimal GUI for coding agents. A Node WebSocket server wraps provider CLIs and agents (Codex, Claude Code, Cursor, Grok, OpenCode, Antigravity, Kiro, Pi, Muse Code, fx) and serves web, desktop, and mobile clients.
 

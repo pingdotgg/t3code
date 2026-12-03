@@ -1,6 +1,12 @@
 # mTalk
 
-A personal, local-first, zero-telemetry fork of the open-source MIT coding-agent control plane, rebranded as **mTalk**.
+A personal, local-first, zero-telemetry fork of the open-source MIT coding-agent control plane ([upstream T3 Code](https://github.com/pingdotgg/t3code)), rebranded as **mTalk**.
+
+## Upstream Reference
+
+- **Official upstream repo:** `https://github.com/pingdotgg/t3code` (git remote: `upstream`)
+- **Personal fork:** `https://github.com/markwai/t3code` (git remote: `origin`)
+- **Check upstream changes:** `git fetch upstream && git log --oneline main..upstream/main`
 
 ## What's different in mTalk
 
