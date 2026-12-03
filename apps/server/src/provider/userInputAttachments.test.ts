@@ -2195,6 +2195,20 @@ describe("question answer paths", () => {
           ext: "xlsx",
           bounded: true,
           parts: {
+            "xl/workbook.xml": '<workbook><sheet name="Dispatch" r:id="a"/></workbook>',
+            "xl/_rels/workbook.xml.rels":
+              '<Relationships><Relationship Id="a" Target="worksheets/a.xml"/></Relationships>',
+            "xl/sharedStrings.xml": `<sst><si><t>Destination</t></si><si><t>West Depot</t></si>${Array.from({ length: 8 }, (_, n) => `<si><t>Depot ${n + 2}</t></si>`).join("")}<si><t>East Depot</t></si></sst>`,
+            "xl/worksheets/a.xml":
+              '<worksheet><sheetData><row><c r="A1" t="s"><v>1</v></c><c r="B1" t="s"><v>1<![CDATA[0]]></v></c></row></sheetData></worksheet>',
+          },
+          expected: ["## Sheet: Dispatch", "West Depot\tEast Depot"],
+          absent: ["West Depot\tWest Depot"],
+        },
+        {
+          ext: "xlsx",
+          bounded: true,
+          parts: {
             "xl/workbook.xml": '<workbook><sheet name="Escapes" r:id="a"/></workbook>',
             "xl/_rels/workbook.xml.rels":
               '<Relationships><Relationship Id="a" Target="worksheets/a.xml"/></Relationships>',
