@@ -3865,8 +3865,9 @@ export default function ChatView(props: ChatViewProps) {
                   isCompacting={isCompacting}
                   canInterrupt={canInterruptRunningThread}
                   onInterrupt={onInterruptStable}
-                  // If the queue gets its own Resume at a stop divider (`queueStoppedAtDivider`),
-                  // hide this one while the queue is stopped there so the thread never shows two.
+                  // Merge note: if the queue has its own Resume at a stop divider, add
+                  // `&& !queueStoppedAtDivider` here and delete any composer `canResume` prop the other
+                  // side passes, so the thread shows one Resume.
                   canResume={canResumeOrContinue && missingWorkspace === null}
                   resumeAction={canResume ? "resume" : "continue"}
                   resumeDisabled={
