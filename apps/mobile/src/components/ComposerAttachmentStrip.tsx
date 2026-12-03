@@ -7,6 +7,7 @@ import { videoMimeType } from "@t3tools/shared/video";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { Paths } from "expo-file-system";
+import { useState } from "react";
 import { Image, Pressable, ScrollView, View } from "react-native";
 
 import { AppText as Text } from "./ui/AppText";
@@ -150,7 +151,10 @@ function ComposerImageAttachment(
   const { attachment } = props;
   const withGallery = useFilePreviewGallery();
   const style = { width: props.size, height: props.size, borderRadius: props.borderRadius };
-  const previewUri = useComposerImagePreviewUri(attachment);
+  const resolvedUri = useComposerImagePreviewUri(attachment);
+  // A picked photo's placeholder shares its id with the saved attachment; keep the loaded pixels so the swap doesn't reload.
+  const [loadedUri, setLoadedUri] = useState<string | null>(null);
+  const previewUri = loadedUri ?? resolvedUri;
   const sourceIdentifier = `draft-image:${attachment.id}`;
   return (
     <PresentationSource identifier={sourceIdentifier}>
@@ -179,11 +183,12 @@ function ComposerImageAttachment(
           className="bg-subtle"
           resizeMode="cover"
           onLoad={({ nativeEvent: { source } }) => {
-            if (previewUri !== null)
-              rememberDraftImage(attachment.id, {
-                uri: previewUri,
-                aspectRatio: source.width / source.height,
-              });
+            if (previewUri === null) return;
+            setLoadedUri(previewUri);
+            rememberDraftImage(attachment.id, {
+              uri: previewUri,
+              aspectRatio: source.width / source.height,
+            });
           }}
         />
       </Pressable>
