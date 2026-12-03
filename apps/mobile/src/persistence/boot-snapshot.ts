@@ -7,6 +7,7 @@ import {
 } from "../features/threads/thread-row-height-cache";
 import type { MobileFontId, MobileMonoFontId } from "../lib/fontFamilies";
 import type { MobileThemeId, MobileThemeMode } from "../lib/mobileTheme";
+import { resolveComposerDraftEnvironment } from "../state/new-task-draft-key";
 
 // Tied to the orchestration cache schema so nested shell shape changes discard old snapshots.
 export const BOOT_SNAPSHOT_SCHEMA_VERSION = ORCHESTRATION_CACHE_SCHEMA_VERSION * 100 + 1;
@@ -514,13 +515,16 @@ function scrubWorkspaceSelectionsForEnvironment(
           : undefined;
     const record = draftParams as {
       readonly environmentId?: unknown;
-      readonly draft?: { readonly environmentId?: unknown } | null;
+      readonly draft?: { readonly draftId?: unknown; readonly environmentId?: unknown } | null;
     };
     const draftEnvId =
-      firstString(record.environmentId) ??
-      (record.draft !== null && typeof record.draft === "object"
-        ? firstString(record.draft.environmentId)
-        : undefined);
+      record.draft !== null && typeof record.draft === "object"
+        ? ((firstString(record.draft.draftId) !== undefined
+            ? resolveComposerDraftEnvironment(firstString(record.draft.draftId)!)
+            : undefined) ??
+          firstString(record.draft.environmentId) ??
+          firstString(record.environmentId))
+        : firstString(record.environmentId);
     if (draftEnvId === environmentId) {
       delete next.threadsDraft;
       changed = true;

@@ -40,6 +40,7 @@ const mocks = vi.hoisted(() => ({
   flushBootSnapshotSync: vi.fn(),
   savePreferencesPatch: vi.fn<(patch: unknown) => Promise<void>>(async () => undefined),
   appStateListeners: new Set<(state: string) => void>(),
+  atomValues: new Map<unknown, unknown>(),
   catalogReady: false,
   presentations: new Map<string, unknown>(),
 }));
@@ -137,7 +138,18 @@ vi.mock("../../../state/presentation", () => ({
   },
 }));
 vi.mock("../../../state/atom-registry", () => ({
-  appAtomRegistry: { get: (atom: unknown) => atom },
+  appAtomRegistry: {
+    get: (atom: unknown) => {
+      if (mocks.atomValues.has(atom)) return mocks.atomValues.get(atom);
+      if (typeof atom === "object" && atom !== null && "read" in atom) {
+        return {};
+      }
+      return atom;
+    },
+    set: (atom: unknown, value: unknown) => {
+      mocks.atomValues.set(atom, value);
+    },
+  },
 }));
 vi.mock("../../../state/threads", () => ({
   environmentThreadShells: {},
@@ -145,6 +157,14 @@ vi.mock("../../../state/threads", () => ({
   threadEnvironment: { snapshotAtom: () => undefined },
 }));
 
+import { EnvironmentId } from "@t3tools/contracts";
+
+import {
+  recordRemovedComposerDraftEnvironment,
+  registerComposerDraftEnvironmentReader,
+  resetRemovedComposerDraftEnvironmentsForTests,
+} from "../../../state/new-task-draft-key";
+import { newTaskFlowKey, updateNewTaskFlowState } from "../../threads/new-task-flow-state";
 import {
   clearLiveWorkspaceSelectionsForEnvironment,
   currentWorkspaceSelections,
@@ -158,6 +178,9 @@ import {
 
 beforeEach(() => {
   resetWorkspaceSelectionStoreForTests();
+  resetRemovedComposerDraftEnvironmentsForTests();
+  registerComposerDraftEnvironmentReader(null);
+  mocks.atomValues.clear();
   mocks.isPad = true;
   mocks.window = { width: 1180, height: 820 };
   mocks.screen = { width: 1180, height: 820 };
@@ -515,6 +538,119 @@ describe("workspace-selection-store", () => {
           params: { draft: { environmentId: ENVIRONMENT_ID, projectId: "project-1" } },
         },
       ],
+      stale: false,
+      type: "stack",
+    });
+    expect(currentWorkspaceSelections().threadsDraft).toBeUndefined();
+    expect(mocks.updateBootSnapshot).not.toHaveBeenCalled();
+  });
+
+  it("clears and skips draftId-only routes (Ask about PR) after their environment is removed", () => {
+    const draftId = "new-task:ask-pr-42";
+    const liveDraftEnvironments = new Map<string, string>([[draftId, ENVIRONMENT_ID]]);
+    registerComposerDraftEnvironmentReader((key) => liveDraftEnvironments.get(key));
+
+    mocks.catalogReady = true;
+    mocks.presentations = new Map([[ENVIRONMENT_ID, {}]]);
+
+    const askPrRoute = {
+      key: "draft-pr-1",
+      name: "Thread",
+      params: { draft: { draftId, title: "Ask about #42" } },
+    };
+    recordWorkspaceSelections({
+      index: 1,
+      key: "stack",
+      routeNames: ["Home", "Thread"],
+      routes: [{ key: "home-1", name: "Home" }, askPrRoute],
+      stale: false,
+      type: "stack",
+    });
+    expect(currentWorkspaceSelections().threadsDraft?.key).toBe("draft-pr-1");
+
+    // Simulate clearComposerDraftsEnvironment running first and deleting the live draft.
+    recordRemovedComposerDraftEnvironment(draftId, ENVIRONMENT_ID);
+    liveDraftEnvironments.delete(draftId);
+    mocks.presentations = new Map();
+    clearLiveWorkspaceSelectionsForEnvironment(ENVIRONMENT_ID);
+    expect(currentWorkspaceSelections().threadsDraft).toBeUndefined();
+
+    // Closing an overlay over that draft route must not re-record it.
+    mocks.updateBootSnapshot.mockClear();
+    recordWorkspaceSelections({
+      index: 1,
+      key: "stack",
+      routeNames: ["Home", "Thread"],
+      routes: [{ key: "home-1", name: "Home" }, askPrRoute],
+      stale: false,
+      type: "stack",
+    });
+    expect(currentWorkspaceSelections().threadsDraft).toBeUndefined();
+    expect(mocks.updateBootSnapshot).not.toHaveBeenCalled();
+  });
+
+  it("uses the bound composer draft environment when a draft switches from A to B", () => {
+    const ENV_B = "environment-2";
+    const draftKey = "new-task:retargeted-1";
+    const liveDraftEnvironments = new Map<string, string>([[draftKey, ENV_B]]);
+    registerComposerDraftEnvironmentReader((key) => liveDraftEnvironments.get(key));
+
+    mocks.catalogReady = true;
+    mocks.presentations = new Map([
+      [ENVIRONMENT_ID, {}],
+      [ENV_B, {}],
+    ]);
+
+    const draftRoute = {
+      key: "draft-switched-1",
+      name: "Thread",
+      params: { draft: { environmentId: ENVIRONMENT_ID, projectId: "project-a" } },
+    };
+    const flowKey = newTaskFlowKey(draftRoute)!;
+    updateNewTaskFlowState(flowKey, {
+      draftKey,
+      environmentId: EnvironmentId.make(ENV_B),
+    });
+
+    recordWorkspaceSelections({
+      index: 1,
+      key: "stack",
+      routeNames: ["Home", "Thread"],
+      routes: [{ key: "home-1", name: "Home" }, draftRoute],
+      stale: false,
+      type: "stack",
+    });
+    expect(currentWorkspaceSelections().threadsDraft?.key).toBe("draft-switched-1");
+
+    // Removing A must keep the draft because its bound composer draft belongs to B.
+    mocks.presentations = new Map([[ENV_B, {}]]);
+    clearLiveWorkspaceSelectionsForEnvironment(ENVIRONMENT_ID);
+    expect(currentWorkspaceSelections().threadsDraft?.key).toBe("draft-switched-1");
+
+    // Recording the route again with stale A route params must still keep the B-owned draft.
+    recordWorkspaceSelections({
+      index: 1,
+      key: "stack",
+      routeNames: ["Home", "Thread"],
+      routes: [{ key: "home-1", name: "Home" }, draftRoute],
+      stale: false,
+      type: "stack",
+    });
+    expect(currentWorkspaceSelections().threadsDraft?.key).toBe("draft-switched-1");
+
+    // Removing B clears and filters the draft route.
+    recordRemovedComposerDraftEnvironment(draftKey, ENV_B);
+    liveDraftEnvironments.delete(draftKey);
+    mocks.presentations = new Map();
+    clearLiveWorkspaceSelectionsForEnvironment(ENV_B);
+    expect(currentWorkspaceSelections().threadsDraft).toBeUndefined();
+
+    mocks.updateBootSnapshot.mockClear();
+    recordWorkspaceSelections({
+      index: 1,
+      key: "stack",
+      routeNames: ["Home", "Thread"],
+      routes: [{ key: "home-1", name: "Home" }, draftRoute],
       stale: false,
       type: "stack",
     });
