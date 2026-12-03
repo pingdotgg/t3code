@@ -515,18 +515,17 @@ export function KinAttachButton(props: {
     asked?.();
     if (navigator.userActivation?.isActive === true) input.current?.click();
   }, [ask, asked]);
-  const add = (files: File[]) =>
-    props.addComposerAttachments(files).then((inserted) => {
+  const onPickFiles = (files: File[]) => {
+    const picker = input.current;
+    void props.addComposerAttachments(files).then((inserted) => {
+      if (picker === null || input.current !== picker) return;
       if (inserted) setLine(null);
-      return inserted;
+      else props.focusComposer();
     });
+  };
   return (
     <>
-      <ComposerAttachInput
-        ref={input}
-        addComposerAttachments={add}
-        focusComposer={props.focusComposer}
-      />
+      <ComposerAttachInput ref={input} onPickFiles={onPickFiles} />
       <ComposerAttachButton onOpenPicker={() => input.current?.click()} />
       {line === null ? null : <span className="text-muted-foreground text-xs">{line}</span>}
     </>

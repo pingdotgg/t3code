@@ -385,6 +385,11 @@ export function layerWithRegistry<Error>(
   const layerEventSinkProvided = EventSink.layerFromStores.pipe(
     Layer.provide(Layer.mergeAll(layerStores, layerDatabase, ThreadViewers.layer)),
   );
+  const layerWorkspaceFolders = WorkspaceFolders.layer.pipe(
+    Layer.provide(layerStores),
+    Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
+    Layer.provide(TaskFolderStore.layer.pipe(Layer.provide(layerDatabase))),
+  );
   const projectCwd = options.projectCwd;
   const layerPolicy =
     projectCwd !== undefined
@@ -403,10 +408,7 @@ export function layerWithRegistry<Error>(
               Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
                 getInstance: () => Effect.undefined,
               }),
-              WorkspaceFolders.layer.pipe(
-                Layer.provide(layerStores),
-                Layer.provide(TaskFolderStore.layer.pipe(Layer.provide(layerDatabase))),
-              ),
+              layerWorkspaceFolders,
             ),
           ),
         )
@@ -450,17 +452,7 @@ export function layerWithRegistry<Error>(
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
   const layerCheckpointServiceProvided = CheckpointService.layer.pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        layerCheckpointStore,
-        IdAllocator.layer,
-        WorkspaceFolders.layer.pipe(
-          Layer.provide(layerStores),
-          Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
-          Layer.provide(TaskFolderStore.layer.pipe(Layer.provide(layerDatabase))),
-        ),
-      ),
-    ),
+    Layer.provide(Layer.mergeAll(layerCheckpointStore, IdAllocator.layer, layerWorkspaceFolders)),
   );
   const layerContextHandoffServiceProvided = ContextHandoffService.layer.pipe(
     Layer.provide(IdAllocator.layer),

@@ -1482,7 +1482,7 @@ const withAdvertisedSchemas = Effect.fn("McpHttpServer.withAdvertisedSchemas")(f
               handle: Context.get(tool.annotations, EndsClaudeTurn)
                 ? (payload) =>
                     Effect.map(options.handle(payload), (result) =>
-                      !(result instanceof McpSchema.InputRequired) &&
+                      !isInputRequired(result) &&
                       result.isError !== true &&
                       !(
                         Predicate.hasProperty(result.structuredContent, "shown") &&

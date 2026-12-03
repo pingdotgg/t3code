@@ -1871,6 +1871,7 @@ function KinComposer(props: {
                 <div className="flex items-center">
                   {files.canAttach ? (
                     <KinAttachButton
+                      key={draftKey}
                       addComposerAttachments={(picked) => files.add(picked)}
                       focusComposer={() => textareaRef.current?.focus()}
                       pickOnArrival={{
