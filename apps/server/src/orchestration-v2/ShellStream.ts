@@ -29,6 +29,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Pull from "effect/Pull";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -622,18 +623,22 @@ export function composeShellStreamWithEnrichment<A, E, R, A2, E2, R2, A3, E3, R3
   readonly tail: Stream.Stream<A2, E2, R2>;
   readonly enrichment: Stream.Stream<A3, E3, R3>;
 }): Stream.Stream<A | A2 | A3, E | E2 | E3, R | R2 | R3> {
-  const merged = Stream.fromPull(
+  return Stream.fromPull(
     Effect.gen(function* () {
+      const scope = yield* Effect.scope;
       const output = yield* Queue.bounded<
         {
-          readonly items: Arr.NonEmptyReadonlyArray<A2 | A3>;
+          readonly items: Arr.NonEmptyReadonlyArray<A | A2 | A3>;
           readonly acknowledged?: Deferred.Deferred<void>;
         },
         E2 | E3 | Cause.Done
       >(0);
       yield* Effect.addFinalizer(() => Queue.shutdown(output));
       let remaining = 2;
-      const drain = (effect: Effect.Effect<void, E2 | E3, R2 | R3>) =>
+      const drain = (
+        effect: Effect.Effect<void, E2 | E3, R2 | R3>,
+        options?: { readonly startImmediately?: boolean },
+      ) =>
         effect.pipe(
           Effect.exit,
           Effect.flatMap((exit) =>
@@ -643,28 +648,42 @@ export function composeShellStreamWithEnrichment<A, E, R, A2, E2, R2, A3, E3, R3
                 ? Queue.end(output)
                 : Effect.void,
           ),
-          Effect.forkScoped,
+          Effect.forkIn(scope, options),
         );
-      yield* drain(
-        input.tail.pipe(
-          Stream.runForEachArray((items) =>
-            Effect.gen(function* () {
-              const acknowledged = yield* Deferred.make<void>();
-              yield* Queue.offer(output, { items, acknowledged });
-              yield* Deferred.await(acknowledged);
-            }),
-          ),
-        ),
-      );
-      // Keep draining the sliding enrichment subscription after each handoff,
-      // as Stream.merge does, while only the budgeted tail waits for an ACK.
+      // Start draining enrichment immediately so refreshes arriving right after Chunk #1
+      // (including synchronized in initial) are already grouped, while still holding
+      // enrichment items behind initial chunks.
       yield* drain(
         input.enrichment.pipe(Stream.runForEachArray((items) => Queue.offer(output, { items }))),
+        { startImmediately: true },
       );
+      const initialPull = yield* Stream.toPull(input.initial);
+      let initialDone = false;
       let previous: Deferred.Deferred<void> | undefined;
       // Stream.merge pulls ahead after handing off each batch. Wait for the next
       // downstream pull so shell delivery keeps that batch charged until its RPC ACK.
       return Effect.gen(function* () {
+        if (!initialDone) {
+          const nextInitial: Arr.NonEmptyReadonlyArray<A | A2 | A3> | undefined =
+            yield* Pull.catchDone(initialPull, () => {
+              initialDone = true;
+              return Effect.undefined;
+            });
+          if (nextInitial !== undefined) return nextInitial;
+          // Start the live tail only after initial completes so caught-up resumes emit
+          // Chunk #1 before live tail setup (such as loading subagent thread ids).
+          yield* drain(
+            input.tail.pipe(
+              Stream.runForEachArray((items) =>
+                Effect.gen(function* () {
+                  const acknowledged = yield* Deferred.make<void>();
+                  yield* Queue.offer(output, { items, acknowledged });
+                  yield* Deferred.await(acknowledged);
+                }),
+              ),
+            ),
+          );
+        }
         if (previous) yield* Deferred.succeed(previous, undefined);
         const next = yield* Queue.take(output);
         previous = next.acknowledged;
@@ -672,7 +691,6 @@ export function composeShellStreamWithEnrichment<A, E, R, A2, E2, R2, A3, E3, R3
       });
     }),
   ).pipe(Stream.scoped);
-  return Stream.concat(input.initial, merged);
 }
 
 const sameProjects = Schema.toEquivalence(Schema.Array(ProjectShellSchema));
