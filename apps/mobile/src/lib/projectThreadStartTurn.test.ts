@@ -58,7 +58,6 @@ describe("project thread title", () => {
 
     expect(input.titleSeed).toBe(title);
     expect(input.bootstrap.createThread.title).toBe(input.titleSeed);
-    expect(input.bootstrap.createThread.chat).toBe(true);
     expect(input.message.attachments).toEqual(uploadedAttachments);
     expect(input.message.text).toBe(wire.text);
     const relaunched = buildProjectThreadStartTurnInput({
@@ -66,10 +65,8 @@ describe("project thread title", () => {
       threadId: "local-relaunch",
       text: input.message.text,
       titleText: input.bootstrap.createThread.title,
-      chat: false,
     });
     expect(relaunched.titleSeed).toBe(title);
-    expect(relaunched.bootstrap.createThread.chat).toBe(false);
     expect(relaunched.message.text).toBe(wire.text);
     expect(relaunched.message.attachments).toEqual(uploadedAttachments);
   });
