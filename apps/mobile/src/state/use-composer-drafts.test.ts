@@ -99,6 +99,8 @@ const composerDraftFileMocks = vi.hoisted(() => {
 
       moveSync() {}
 
+      delete() {}
+
       async text() {
         await readBarrier;
         if (readError) throw readError;
@@ -136,7 +138,39 @@ const composerAttachmentCleanupMocks = vi.hoisted(() => ({
 }));
 
 const pickMedia = vi.hoisted(() => vi.fn());
-vi.mock("expo-image-picker", () => ({ launchImageLibraryAsync: pickMedia }));
+const launchCamera = vi.hoisted(() => vi.fn());
+const getCameraPermissions = vi.hoisted(() =>
+  vi.fn(async () => ({ granted: true, canAskAgain: true })),
+);
+const requestCameraPermissions = vi.hoisted(() =>
+  vi.fn(async () => ({ granted: true, canAskAgain: true })),
+);
+const renderCameraPhoto = vi.hoisted(() =>
+  vi.fn(async () => ({ uri: "file:///cache/ImageManipulator/camera.jpg", base64: "YWJj" })),
+);
+vi.mock("expo-image-picker", () => ({
+  launchImageLibraryAsync: pickMedia,
+  launchCameraAsync: launchCamera,
+  getCameraPermissionsAsync: getCameraPermissions,
+  requestCameraPermissionsAsync: requestCameraPermissions,
+}));
+vi.mock("expo-image-manipulator", () => ({
+  SaveFormat: { JPEG: "jpeg", PNG: "png", WEBP: "webp" },
+  ImageManipulator: {
+    manipulate: () => {
+      const context = {
+        resize: () => context,
+        renderAsync: async () => ({
+          width: 100,
+          height: 100,
+          release: () => {},
+          saveAsync: () => renderCameraPhoto(),
+        }),
+      };
+      return context;
+    },
+  },
+}));
 
 const incomingShareStorageMocks = vi.hoisted(() => ({
   load: vi.fn<typeof import("../features/sharing/incoming-share-storage").loadIncomingShareDrafts>(
@@ -308,6 +342,129 @@ it.each(["picker open", "reading image"] as const)(
     );
   },
 );
+
+it.each(["camera open", "rendering photo"] as const)(
+  "handles question camera capture and cancellation while %s",
+  async (stage) => {
+    const questionKey = questionAttachmentDraftKey(
+      EnvironmentId.make("environment"),
+      ThreadId.make("thread"),
+      RuntimeRequestId.make("input-camera"),
+      "language",
+    );
+    const threadKey = "environment:thread";
+    const captured = {
+      canceled: false,
+      assets: [
+        {
+          uri: "file:///cache/ImagePicker/camera-shot.jpg",
+          fileName: null,
+          type: "image",
+          mimeType: "image/jpeg",
+        },
+      ],
+    } as const;
+    const opened = Promise.withResolvers<void>();
+    const captureResult = Promise.withResolvers<typeof captured>();
+    const rendering = Promise.withResolvers<void>();
+    const rendered = Promise.withResolvers<{ uri: string; base64: string }>();
+
+    launchCamera.mockImplementationOnce(() => {
+      opened.resolve();
+      return captureResult.promise;
+    });
+    if (stage === "rendering photo") {
+      renderCameraPhoto.mockImplementationOnce(() => {
+        rendering.resolve();
+        return rendered.promise;
+      });
+    }
+
+    const picking = pickQuestionAttachments({
+      key: questionKey,
+      kind: "camera",
+      isActive: () => true,
+      append: (attachments) => appendComposerDraftAttachments(questionKey, attachments),
+    });
+
+    if (stage === "rendering photo") {
+      captureResult.resolve(captured);
+      await Promise.race([rendering.promise, picking]);
+    } else {
+      await Promise.race([opened.promise, picking]);
+    }
+    resolveQuestionImagePreparations(questionKey, threadKey);
+    captureResult.resolve(captured);
+    rendered.resolve({ uri: "file:///cache/ImageManipulator/camera.jpg", base64: "YWJj" });
+    await picking;
+
+    expect(getComposerDraftSnapshot(questionKey).attachments).toEqual([]);
+    expect(getComposerDraftSnapshot(threadKey).attachments).toEqual(
+      stage === "camera open"
+        ? []
+        : [
+            expect.objectContaining({
+              type: "image",
+              name: "photo.jpg",
+              mimeType: "image/jpeg",
+            }),
+          ],
+    );
+  },
+);
+
+it("enforces combined sibling attachment counts and propagates permissionDenied only while active", async () => {
+  const questionKey = questionAttachmentDraftKey(
+    EnvironmentId.make("environment"),
+    ThreadId.make("thread"),
+    RuntimeRequestId.make("input-camera-cap"),
+    "language",
+  );
+
+  getCameraPermissions.mockClear();
+  launchCamera.mockClear();
+
+  const capped = await pickQuestionAttachments({
+    key: questionKey,
+    kind: "camera",
+    existingCount: 100,
+    isActive: () => true,
+    append: (attachments) => appendComposerDraftAttachments(questionKey, attachments),
+  });
+  expect(capped).toEqual({
+    error: "You can attach up to 100 attachments per message.",
+    rejected: 0,
+  });
+  expect(getCameraPermissions).not.toHaveBeenCalled();
+  expect(launchCamera).not.toHaveBeenCalled();
+
+  getCameraPermissions.mockResolvedValueOnce({ granted: false, canAskAgain: false });
+  const deniedActive = await pickQuestionAttachments({
+    key: questionKey,
+    kind: "camera",
+    existingCount: 0,
+    isActive: () => true,
+    append: (attachments) => appendComposerDraftAttachments(questionKey, attachments),
+  });
+  expect(deniedActive).toEqual({
+    error: null,
+    rejected: 0,
+    permissionDenied: true,
+  });
+
+  getCameraPermissions.mockResolvedValueOnce({ granted: false, canAskAgain: false });
+  const deniedInactive = await pickQuestionAttachments({
+    key: questionKey,
+    kind: "camera",
+    existingCount: 0,
+    isActive: () => false,
+    append: (attachments) => appendComposerDraftAttachments(questionKey, attachments),
+  });
+  expect(deniedInactive).toEqual({
+    error: null,
+    rejected: 0,
+  });
+});
 
 afterEach(() => {
   vi.useRealTimers();
