@@ -455,29 +455,32 @@ describe("kin-brand", () => {
       const rules = yield* parseBrandRules(
         yield* fs.readFileString(path.join(checkout, "branding/rules.yaml")),
       );
-      assert.sameMembers(rules.scopes?.host?.files ?? [], [
-        "apps/server/src/cloud/CliTokenManager.ts",
-        "apps/server/src/cloud/CloudLink.ts",
-        "apps/server/src/cloud/ConnectReachability.ts",
-        "apps/server/src/cloud/relayResponse.ts",
-        "apps/server/src/cloud/selfUpdate.ts",
-        "apps/server/src/cloud/servicePreflight.ts",
-        "apps/server/src/kin/work/exportBundle.ts",
-        "apps/server/src/persistence/DatabaseMaintenance.ts",
-        "apps/server/src/serverOwnership.ts",
-        "apps/server/src/startupAccess.ts",
-        "apps/web/src/browser/ServerBrowserSurface.tsx",
-        "apps/web/src/components/HostedEmptyState.tsx",
-        "apps/web/src/components/InstallT3Commands.tsx",
-        "apps/web/src/components/ServerUpdateAction.tsx",
-        "apps/web/src/components/auth/ConnectAgentSurface.tsx",
-        "apps/web/src/components/cloud/ConnectCliAuthSurface.tsx",
-        "apps/web/src/components/settings/AddEnvironmentDialog.tsx",
-        "apps/web/src/components/settings/SavedEnvironmentRows.tsx",
-        "apps/web/src/components/sidebar/updateEverything.logic.ts",
-        "packages/client-runtime/src/connection/diagnosis.ts",
-        "packages/client-runtime/src/state/server.ts",
-      ]);
+      assert.sameMembers(
+        [...(rules.scopes?.host?.files ?? [])],
+        [
+          "apps/server/src/cloud/CliTokenManager.ts",
+          "apps/server/src/cloud/CloudLink.ts",
+          "apps/server/src/cloud/ConnectReachability.ts",
+          "apps/server/src/cloud/relayResponse.ts",
+          "apps/server/src/cloud/selfUpdate.ts",
+          "apps/server/src/cloud/servicePreflight.ts",
+          "apps/server/src/kin/work/exportBundle.ts",
+          "apps/server/src/persistence/DatabaseMaintenance.ts",
+          "apps/server/src/serverOwnership.ts",
+          "apps/server/src/startupAccess.ts",
+          "apps/web/src/browser/ServerBrowserSurface.tsx",
+          "apps/web/src/components/HostedEmptyState.tsx",
+          "apps/web/src/components/InstallT3Commands.tsx",
+          "apps/web/src/components/ServerUpdateAction.tsx",
+          "apps/web/src/components/auth/ConnectAgentSurface.tsx",
+          "apps/web/src/components/cloud/ConnectCliAuthSurface.tsx",
+          "apps/web/src/components/settings/AddEnvironmentDialog.tsx",
+          "apps/web/src/components/settings/SavedEnvironmentRows.tsx",
+          "apps/web/src/components/sidebar/updateEverything.logic.ts",
+          "packages/client-runtime/src/connection/diagnosis.ts",
+          "packages/client-runtime/src/state/server.ts",
+        ],
+      );
       const scope = ["web", "host"];
       const inScope = (file: string) =>
         scope.some((name) => matchesAny(file, rules.scopes?.[name]?.files ?? []));
