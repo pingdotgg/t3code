@@ -365,19 +365,27 @@ const analyticsDevice = {
 };
 
 const layerCapabilities = Layer.effectContext(
-  Effect.map(Effect.service(CloudAuth.CloudAuth), (cloudAuth) => {
+  Effect.gen(function* () {
+    const cloudAuth = yield* CloudAuth.CloudAuth;
+    // The page's own server authenticates by cookie; the desktop's issues the shell a bearer.
+    const primaryAuth =
+      desktopBridge === undefined
+        ? { bearerToken: Effect.succeedNone }
+        : yield* DesktopConnection.makePrimaryEnvironmentAuth(desktopBridge);
+    const sshGateway =
+      desktopBridge === undefined
+        ? {
+            provision: () => Effect.fail(unsupported(sshNeedsDesktop)),
+            prepare: () => Effect.fail(unsupported(sshNeedsDesktop)),
+            disconnect: () => Effect.void,
+          }
+        : yield* DesktopConnection.makeSshEnvironmentGateway(desktopBridge);
     let identity: { readonly accountId: string } | undefined;
     return Context.make(ClientCapabilities.ClientPresentation, {
       metadata: currentClientMetadata(),
     }).pipe(
       Context.add(ClientCapabilities.AnalyticsDevice, analyticsDevice),
-      // The page's own server authenticates by cookie; the desktop's issues the shell a bearer.
-      Context.add(
-        ClientCapabilities.PrimaryEnvironmentAuth,
-        desktopBridge === undefined
-          ? { bearerToken: Effect.succeedNone }
-          : DesktopConnection.primaryEnvironmentAuth(desktopBridge),
-      ),
+      Context.add(ClientCapabilities.PrimaryEnvironmentAuth, primaryAuth),
       Context.add(ClientCapabilities.CloudSession, {
         // client-runtime compares identities by reference to notice an account switch, so one
         // account keeps one object.
@@ -404,16 +412,7 @@ const layerCapabilities = Layer.effectContext(
         ),
       }),
       Context.add(ClientCapabilities.RelayDeviceIdentity, { deviceId: Effect.succeedNone }),
-      Context.add(
-        ClientCapabilities.SshEnvironmentGateway,
-        desktopBridge === undefined
-          ? {
-              provision: () => Effect.fail(unsupported(sshNeedsDesktop)),
-              prepare: () => Effect.fail(unsupported(sshNeedsDesktop)),
-              disconnect: () => Effect.void,
-            }
-          : DesktopConnection.sshEnvironmentGateway(desktopBridge),
-      ),
+      Context.add(ClientCapabilities.SshEnvironmentGateway, sshGateway),
     );
   }),
 );

@@ -28,10 +28,13 @@ import { msg } from "gt-i18n";
 import { asText } from "../../i18n/messages.ts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Deferred from "effect/Deferred";
 import * as Exit from "effect/Exit";
+import * as FiberSet from "effect/FiberSet";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { HttpClient } from "effect/http";
 
@@ -58,28 +61,41 @@ const bridgeError = (operation: string) => (cause: unknown) =>
 export const isLocalEnvironmentEnabled = (bridge: DesktopBridge) =>
   bridge.getLocalEnvironmentEnabled() !== false;
 
-let primaryBearerToken: Promise<string> | null = null;
-
 /** The desktop-issued bearer for its own backend, fetched once; a failed fetch is retried. */
-export const primaryEnvironmentAuth = (bridge: DesktopBridge) =>
-  ClientCapabilities.PrimaryEnvironmentAuth.of({
-    bearerToken: Effect.tryPromise({
-      try: () => {
-        primaryBearerToken ??= bridge.getLocalEnvironmentBearerToken().catch((error) => {
-          primaryBearerToken = null;
-          throw error;
-        });
-        return primaryBearerToken;
-      },
-      catch: (cause) =>
-        new ConnectionTransientError({
-          reason: "remote-unavailable",
-          detail: asText(
-            msg`Could not load the desktop primary credential: ${{ cause: String(cause) }}`,
-          ),
+export const makePrimaryEnvironmentAuth = Effect.fn("DesktopConnection.makePrimaryAuth")(function* (
+  bridge: Pick<DesktopBridge, "getLocalEnvironmentBearerToken">,
+) {
+  const token = yield* Ref.make(Option.none<string>());
+  // Concurrent first reads share one fetch.
+  const fetching = yield* Semaphore.make(1);
+  const fetchToken = Effect.tryPromise({
+    try: () => bridge.getLocalEnvironmentBearerToken(),
+    catch: (cause) =>
+      new ConnectionTransientError({
+        reason: "remote-unavailable",
+        detail: asText(
+          msg`Could not load the desktop primary credential: ${{ cause: String(cause) }}`,
+        ),
+      }),
+  }).pipe(Effect.tap((value) => Ref.set(token, Option.some(value))));
+  return ClientCapabilities.PrimaryEnvironmentAuth.of({
+    bearerToken: Ref.get(token).pipe(
+      Effect.flatMap(
+        Option.match({
+          onSome: Effect.succeed,
+          onNone: () =>
+            fetching.withPermits(1)(
+              Effect.flatMap(
+                Ref.get(token),
+                Option.match({ onSome: Effect.succeed, onNone: () => fetchToken }),
+              ),
+            ),
         }),
-    }).pipe(Effect.asSome),
+      ),
+      Effect.asSome,
+    ),
   });
+});
 
 /** The environment recorded in this app's T3 home (its own machine's background service). */
 export const hostEnvironmentId = (bridge: DesktopBridge) =>
@@ -111,58 +127,112 @@ const differentMachine = (label: string) =>
   });
 
 // IPC keeps running after its waiter is interrupted. A retry can adopt only that interrupted
-// waiter's unfinished setup.
-const pendingSshSetups = new Map<
-  string,
-  { readonly promise: Promise<DesktopSshEnvironmentBootstrap>; signal: AbortSignal }
->();
+// waiter's unfinished setup; one nobody adopts gives back its tunnel claim.
+interface PendingSshSetup {
+  readonly done: Deferred.Deferred<
+    DesktopSshEnvironmentBootstrap,
+    ReturnType<typeof sshPreparationError>
+  >;
+  waiting: boolean;
+}
+
+/** The bridge calls SSH environments make. */
+type SshBridge = Pick<
+  DesktopBridge,
+  | "ensureSshEnvironment"
+  | "releaseSshTunnelClaim"
+  | "disconnectSshEnvironment"
+  | "fetchSshEnvironmentDescriptor"
+  | "bootstrapSshBearerSession"
+  | "fetchSshSessionState"
+>;
+
+interface SshSetups {
+  readonly pending: Map<string, PendingSshSetup>;
+  readonly settling: FiberSet.FiberSet<void, never>;
+}
 
 const sshSetupKey = (target: DesktopSshEnvironmentTarget, claimTunnel: boolean) =>
   `${claimTunnel}:${sshTargetKey(target)}`;
 
-const releaseSshTunnelClaim = (bridge: DesktopBridge, claim: string) =>
+const releaseSshTunnelClaim = (bridge: SshBridge, claim: string) =>
   Effect.tryPromise({
     try: () => bridge.releaseSshTunnelClaim(claim),
     catch: sshPreparationError,
   }).pipe(Effect.ignore({ log: "Warn" }));
 
-const ensureSshEnvironment = (
-  bridge: DesktopBridge,
+const startSshSetup = Effect.fnUntraced(function* (
+  bridge: SshBridge,
+  setups: SshSetups,
+  key: string,
   target: DesktopSshEnvironmentTarget,
   claimTunnel: boolean,
-) =>
-  Effect.tryPromise({
-    try: (signal) => {
-      const key = sshSetupKey(target, claimTunnel);
-      const pending = pendingSshSetups.get(key);
-      if (pending?.signal.aborted) {
-        pending.signal = signal;
-        return pending.promise;
-      }
-      const setup = {
-        promise: bridge.ensureSshEnvironment(target, {
+) {
+  const setup: PendingSshSetup = {
+    done: yield* Deferred.make<
+      DesktopSshEnvironmentBootstrap,
+      ReturnType<typeof sshPreparationError>
+    >(),
+    waiting: true,
+  };
+  setups.pending.set(key, setup);
+  yield* FiberSet.run(
+    setups.settling,
+    Effect.tryPromise({
+      try: () =>
+        bridge.ensureSshEnvironment(target, {
           issuePairingToken: true,
           ...(claimTunnel ? { claimTunnel } : {}),
         }),
-        signal,
-      };
-      pendingSshSetups.set(key, setup);
-      const forget = () => {
-        if (pendingSshSetups.get(key) === setup) pendingSshSetups.delete(key);
-      };
-      void setup.promise.then((bootstrap) => {
-        forget();
-        if (setup.signal.aborted && bootstrap.tunnelClaim !== undefined) {
-          return Effect.runPromise(releaseSshTunnelClaim(bridge, bootstrap.tunnelClaim));
-        }
-      }, forget);
-      return setup.promise;
-    },
-    catch: sshPreparationError,
-  });
+      catch: sshPreparationError,
+    }).pipe(
+      Effect.exit,
+      Effect.flatMap((exit) =>
+        Deferred.done(setup.done, exit).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              if (setups.pending.get(key) === setup) setups.pending.delete(key);
+            }),
+          ),
+          Effect.andThen(
+            Exit.isSuccess(exit) && !setup.waiting && exit.value.tunnelClaim !== undefined
+              ? releaseSshTunnelClaim(bridge, exit.value.tunnelClaim)
+              : Effect.void,
+          ),
+        ),
+      ),
+    ),
+  );
+  return setup;
+});
+
+const ensureSshEnvironment = (
+  bridge: SshBridge,
+  setups: SshSetups,
+  target: DesktopSshEnvironmentTarget,
+  claimTunnel: boolean,
+) =>
+  Effect.uninterruptibleMask((restore) =>
+    Effect.gen(function* () {
+      const key = sshSetupKey(target, claimTunnel);
+      const pending = setups.pending.get(key);
+      const setup =
+        pending !== undefined && !pending.waiting
+          ? pending
+          : yield* startSshSetup(bridge, setups, key, target, claimTunnel);
+      setup.waiting = true;
+      return yield* restore(Deferred.await(setup.done)).pipe(
+        Effect.onInterrupt(() =>
+          Effect.sync(() => {
+            setup.waiting = false;
+          }),
+        ),
+      );
+    }),
+  );
 
 const authenticateSshEnvironment = Effect.fn("DesktopConnection.authenticateSsh")(function* (
-  bridge: DesktopBridge,
+  bridge: SshBridge,
   bootstrap: DesktopSshEnvironmentBootstrap,
   expectedEnvironmentId: EnvironmentId | undefined,
 ) {
@@ -210,14 +280,15 @@ const authenticateSshEnvironment = Effect.fn("DesktopConnection.authenticateSsh"
 });
 
 const provisionSshEnvironment = Effect.fn("DesktopConnection.provisionSsh")(function* (
-  bridge: DesktopBridge,
+  bridge: SshBridge,
+  setups: SshSetups,
   target: DesktopSshEnvironmentTarget,
   expectedEnvironmentId: EnvironmentId | undefined,
   claimTunnel: boolean,
 ) {
   return yield* Effect.uninterruptibleMask((restore) =>
     Effect.gen(function* () {
-      const bootstrap = yield* restore(ensureSshEnvironment(bridge, target, claimTunnel));
+      const bootstrap = yield* restore(ensureSshEnvironment(bridge, setups, target, claimTunnel));
       const claim = bootstrap.tunnelClaim;
       const provisioned = yield* restore(
         authenticateSshEnvironment(bridge, bootstrap, expectedEnvironmentId),
@@ -240,7 +311,8 @@ const provisionSshEnvironment = Effect.fn("DesktopConnection.provisionSsh")(func
 
 /** Reuses a saved token while it still holds every standard scope, so a reconnect adds no session. */
 const prepareSshEnvironment = Effect.fn("DesktopConnection.prepareSsh")(function* (
-  bridge: DesktopBridge,
+  bridge: SshBridge,
+  setups: SshSetups,
   input: {
     readonly target: DesktopSshEnvironmentTarget;
     readonly expectedEnvironmentId: EnvironmentId;
@@ -276,6 +348,7 @@ const prepareSshEnvironment = Effect.fn("DesktopConnection.prepareSsh")(function
   }
   const provisioned = yield* provisionSshEnvironment(
     bridge,
+    setups,
     input.target,
     input.expectedEnvironmentId,
     false,
@@ -283,19 +356,23 @@ const prepareSshEnvironment = Effect.fn("DesktopConnection.prepareSsh")(function
   return { bootstrap: provisioned.bootstrap, bearerToken: provisioned.bearerToken };
 });
 
-export const sshEnvironmentGateway = (bridge: DesktopBridge) =>
-  ClientCapabilities.SshEnvironmentGateway.of({
+/** SSH environments through the desktop; setups left behind settle in the caller's scope. */
+export const makeSshEnvironmentGateway = Effect.fn("DesktopConnection.makeSshGateway")(function* (
+  bridge: SshBridge,
+) {
+  const setups: SshSetups = { pending: new Map(), settling: yield* FiberSet.make<void, never>() };
+  return ClientCapabilities.SshEnvironmentGateway.of({
     provision: Effect.fn("SshEnvironmentGateway.provision")(
       function* (target, expectedEnvironmentId) {
-        return yield* provisionSshEnvironment(bridge, target, expectedEnvironmentId, true);
+        return yield* provisionSshEnvironment(bridge, setups, target, expectedEnvironmentId, true);
       },
     ),
     prepare: Effect.fn("SshEnvironmentGateway.prepare")(function* (input) {
-      return yield* prepareSshEnvironment(bridge, input);
+      return yield* prepareSshEnvironment(bridge, setups, input);
     }),
     disconnect: Effect.fn("DesktopConnection.disconnectSsh")(function* (target) {
-      pendingSshSetups.delete(sshSetupKey(target, false));
-      pendingSshSetups.delete(sshSetupKey(target, true));
+      setups.pending.delete(sshSetupKey(target, false));
+      setups.pending.delete(sshSetupKey(target, true));
       yield* Effect.tryPromise({
         try: () => bridge.disconnectSshEnvironment(target),
         catch: (cause) =>
@@ -308,6 +385,7 @@ export const sshEnvironmentGateway = (bridge: DesktopBridge) =>
       });
     }),
   });
+});
 
 /** Desktop operations reach a pool backend by this id; RPC uses the environment id. */
 export const desktopLocalConnectionId = (backendId: string) => `local:${backendId}`;
