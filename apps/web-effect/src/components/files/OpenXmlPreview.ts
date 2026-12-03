@@ -1,9 +1,15 @@
-import { Mount, UiSchema } from "effect/ui";
+import { Command, Component, Mount, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { FetchHttpClient, HttpClient } from "effect/http";
 import { msg } from "gt-i18n";
 import { ChevronLeft, ChevronRight } from "lucide";
 
@@ -16,18 +22,23 @@ import type { WorkbookView } from "./openXml/spreadsheet.ts";
 import {
   NoPreview,
   PasswordPrompt,
-  type PreviewFailure,
-  previewErrorText,
+  PreviewFailure,
   previewFailureText,
-  readPreviewBytes,
   SurfaceLoading,
   SurfaceNotice,
 } from "./previewShared.ts";
+import {
+  makePreviewWorkerHost,
+  PreviewError,
+  type PreviewWorkerHost,
+  readPreviewBytes,
+} from "./previewWorker.ts";
 
 // apps/web's OpenXmlOfficeViewer: apps/web's office worker prepares (and decrypts) the file, then
 // its document, presentation or workbook worker renders it.
 
 const OFFICE_PREVIEW_MAX_BYTES = 50 * 1024 * 1024;
+const TOO_LARGE_CODE = "office-file-too-large";
 
 const OpenXmlKind = Schema.Literals(["docx", "xlsx", "pptx"]);
 type OpenXmlKind = typeof OpenXmlKind.Type;
@@ -39,13 +50,13 @@ export const OpenXmlPreviewProps = Schema.Struct({
   theme: Schema.Literals(["dark", "light"]),
 });
 
-const Request = Schema.Struct({ value: Schema.String, id: Schema.Number });
 const ScrollRequest = Schema.Struct({ index: Schema.Number, id: Schema.Number });
 
 const OpenXmlPreviewModel = Schema.Struct({
   error: Schema.NullOr(Schema.String),
   incorrectPassword: Schema.NullOr(Schema.Boolean),
-  unlock: Schema.NullOr(Request),
+  /** The file is ready for its renderer. */
+  prepared: Schema.Boolean,
   truncated: Schema.Boolean,
   opened: Schema.Boolean,
   details: Schema.String,
@@ -62,7 +73,7 @@ const OpenXmlPreviewMessage = UiSchema.TaggedEnum({
   ChangedDetails: { details: Schema.String },
   ChangedSlide: { index: Schema.Number, count: Schema.Number },
   PressedSlide: { index: Schema.Number },
-  Failed: { message: Schema.String },
+  Failed: { failure: PreviewFailure },
 });
 type OpenXmlPreviewMessage = typeof OpenXmlPreviewMessage.Type;
 
@@ -78,148 +89,186 @@ type PrepareResult =
   | ({ readonly type: "error" } & PreviewFailure)
   | Prepared;
 
-/** Downloads the file, prepares it in apps/web's office worker, then mounts its renderer. */
-function openEngine(
-  node: HTMLElement,
-  args: { readonly url: string; readonly kind: OpenXmlKind; readonly locale: string },
-  emit: (message: OpenXmlPreviewMessage) => void,
-) {
-  const m = messagesFor(args.locale);
-  const controller = new AbortController();
-  const worker = new Worker(
-    new URL("../../../../web/src/components/files/officePreview.worker.ts", import.meta.url),
-    { type: "module" },
+type PrepareRequest =
+  | { readonly type: "open"; readonly kind: OpenXmlKind; readonly bytes: ArrayBuffer }
+  | { readonly type: "unlock"; readonly password: string };
+
+const VIEWER_CODE = "openxml-viewer";
+
+/**
+ * One preview's file on its way to the renderer: apps/web's office worker prepares (and
+ * decrypts) it, and the prepared file waits here for the renderer's mount.
+ */
+class OpenXmlSession extends Context.Service<
+  OpenXmlSession,
+  {
+    readonly worker: PreviewWorkerHost<PrepareRequest, PrepareResult>;
+    readonly prepared: Ref.Ref<Option.Option<Prepared>>;
+  }
+>()("@t3tools/web-effect/components/files/OpenXmlPreview/OpenXmlSession") {
+  static readonly layer = Layer.effect(
+    OpenXmlSession,
+    Effect.gen(function* () {
+      return {
+        worker: yield* makePreviewWorkerHost<PrepareRequest, PrepareResult>({
+          url: new URL(
+            "../../../../web/src/components/files/officePreview.worker.ts",
+            import.meta.url,
+          ),
+          viewerCode: VIEWER_CODE,
+          timeoutCode: "office-timeout",
+        }),
+        prepared: yield* Ref.make(Option.none<Prepared>()),
+      };
+    }),
   );
-  let renderer: Renderer | null = null;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const stop = () => {
-    controller.abort();
-    worker.terminate();
-    clearTimeout(timer);
-    renderer?.close();
-    renderer = null;
-  };
-  const failure = (cause: unknown) => {
-    if (controller.signal.aborted) return;
-    stop();
-    emit(
-      OpenXmlPreviewMessage.Failed({
-        message: previewErrorText(m, cause, m(msg("Could not render this Office document."))),
-      }),
-    );
-  };
-  const startTimeout = () => {
-    clearTimeout(timer);
-    timer = setTimeout(
-      () =>
-        failure(
-          new Error(m(msg("This document took too long to preview. Open it in another app."))),
-        ),
-      30_000,
-    );
-  };
-  startTimeout();
-  worker.addEventListener("error", () =>
-    failure(new Error(m(msg("Could not load the Office viewer.")))),
-  );
-  worker.addEventListener("messageerror", () =>
-    failure(new Error(m(msg("Could not read the Office viewer response.")))),
-  );
-  worker.addEventListener("message", (event: MessageEvent<PrepareResult>) => {
-    if (controller.signal.aborted) return;
-    clearTimeout(timer);
-    const result = event.data;
-    if (result.type === "password") {
-      emit(OpenXmlPreviewMessage.RequestedPassword({ incorrect: result.incorrect }));
-      return;
-    }
-    if (result.type === "error") {
-      failure(new Error(previewFailureText(m, result)));
-      return;
-    }
-    worker.terminate();
-    emit(OpenXmlPreviewMessage.Prepared({ truncated: result.truncated }));
-    const callbacks = {
-      opened: (details: string) => emit(OpenXmlPreviewMessage.Opened({ details })),
-      details: (details: string) => emit(OpenXmlPreviewMessage.ChangedDetails({ details })),
-      page: (index: number, count: number) =>
-        emit(OpenXmlPreviewMessage.ChangedSlide({ index, count })),
-      error: failure,
-    };
-    const view = result.view;
-    if (view) {
-      // The selection model ships with the spreadsheet, so Word and PowerPoint never load it.
-      void import("./openXml/spreadsheet.ts")
-        .then(({ mountSpreadsheet }) => {
-          if (!controller.signal.aborted)
-            renderer = mountSpreadsheet(node, result.bytes, view, m, callbacks);
-        })
-        .catch(failure);
-      return;
-    }
-    renderer =
-      args.kind === "docx"
-        ? mountWord(node, result.bytes, m, callbacks)
-        : mountSlides(node, result.bytes, m, callbacks);
-  });
-  const tooLarge = m(msg("Preview limited to files under 50 MB."));
-  void readPreviewBytes(args.url, OFFICE_PREVIEW_MAX_BYTES, tooLarge, m, controller.signal)
-    .then((bytes) => {
-      if (!controller.signal.aborted) {
-        worker.postMessage({ type: "open", kind: args.kind, bytes }, [bytes]);
-      }
-    })
-    .catch(failure);
-  return {
-    unlock: (password: string) => {
-      if (controller.signal.aborted) return;
-      startTimeout();
-      worker.postMessage({ type: "unlock", password }, []);
-    },
-    scrollTo: (index: number) => renderer?.scrollTo(index),
-    close: stop,
-  };
 }
 
-const MountOpenXmlEngine = Mount.makeStream(
-  "OpenXmlEngine",
+/** A renderer's or reader's failure: a code translated in `update`, else its own text. */
+const failureOf = (cause: unknown): PreviewFailure =>
+  Predicate.hasProperty(cause, "code") && typeof cause.code === "string"
+    ? { code: cause.code, message: cause.code }
+    : { message: cause instanceof Error ? cause.message : "" };
+
+const failed = (error: PreviewError) =>
+  OpenXmlPreviewMessage.Failed({
+    failure:
+      error.code === undefined
+        ? { message: error.message }
+        : { code: error.code, message: error.message },
+  });
+
+/** The worker's answer: a password ask, a failure, or the file ready for its renderer. */
+const settle = (
+  session: OpenXmlSession["Service"],
+  result: PrepareResult,
+): Effect.Effect<OpenXmlPreviewMessage> => {
+  if (result.type === "password") {
+    return Effect.succeed(OpenXmlPreviewMessage.RequestedPassword({ incorrect: result.incorrect }));
+  }
+  if (result.type === "error") {
+    const { type: _type, ...failure } = result;
+    return Effect.succeed(OpenXmlPreviewMessage.Failed({ failure }));
+  }
+  return Ref.set(session.prepared, Option.some(result)).pipe(
+    Effect.andThen(session.worker.stop),
+    Effect.as(OpenXmlPreviewMessage.Prepared({ truncated: result.truncated })),
+  );
+};
+
+/** Downloads the file and prepares it in a fresh worker; 30 s, as apps/web's. */
+class PrepareOpenXml extends Command.Service<PrepareOpenXml>()("t3/files/PrepareOpenXml", {
+  args: { url: Schema.String, kind: OpenXmlKind },
+  success: OpenXmlPreviewMessage,
+  mode: "switch",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const session = yield* OpenXmlSession;
+      const http = yield* HttpClient.HttpClient;
+      return ({ url, kind }) =>
+        Effect.gen(function* () {
+          yield* session.worker.start;
+          const bytes = yield* readPreviewBytes(url, OFFICE_PREVIEW_MAX_BYTES, TOO_LARGE_CODE).pipe(
+            Effect.provideService(HttpClient.HttpClient, http),
+          );
+          const result = yield* session.worker.ask(
+            { type: "open", kind, bytes },
+            { answers: () => true, timeout: "30 seconds", transfer: [bytes] },
+          );
+          return yield* settle(session, result);
+        }).pipe(Effect.catch((error) => Effect.succeed(failed(error))));
+    }),
+  );
+}
+
+class UnlockOpenXml extends Command.Service<UnlockOpenXml>()("t3/files/UnlockOpenXml", {
+  args: { password: Schema.String },
+  success: OpenXmlPreviewMessage,
+  mode: "switch",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const session = yield* OpenXmlSession;
+      return ({ password }) =>
+        session.worker
+          .ask({ type: "unlock", password }, { answers: () => true, timeout: "30 seconds" })
+          .pipe(
+            Effect.flatMap((result) => settle(session, result)),
+            Effect.catch((error) => Effect.succeed(failed(error))),
+          );
+    }),
+  );
+}
+
+/** Mounts the prepared file's renderer: its document, presentation or workbook. */
+const MountOpenXmlRenderer = Mount.makeStream(
+  "OpenXmlRenderer",
   {
     args: {
-      url: Schema.String,
       kind: OpenXmlKind,
       locale: Schema.String,
-      unlock: Schema.NullOr(Request),
       scroll: Schema.NullOr(ScrollRequest),
     },
   },
   (node: HTMLDivElement, initial, changes) =>
-    Stream.callback<OpenXmlPreviewMessage>((queue) =>
-      Effect.gen(function* () {
-        const engine = yield* Effect.acquireRelease(
-          Effect.sync(() =>
-            openEngine(node, initial, (message) => Queue.offerUnsafe(queue, message)),
-          ),
-          (opened) => Effect.sync(opened.close),
-        );
-        let unlockId = initial.unlock?.id ?? 0;
-        let scrollId = initial.scroll?.id ?? 0;
-        yield* Stream.runForEach(changes, (args) =>
-          Effect.sync(() => {
-            if (args.unlock !== null && args.unlock.id !== unlockId) {
-              unlockId = args.unlock.id;
-              engine.unlock(args.unlock.value);
-            }
-            if (args.scroll !== null && args.scroll.id !== scrollId) {
-              scrollId = args.scroll.id;
-              engine.scrollTo(args.scroll.index);
-            }
+    Stream.unwrap(
+      Effect.map(OpenXmlSession, (session) =>
+        Stream.callback<OpenXmlPreviewMessage>((queue) =>
+          Effect.gen(function* () {
+            const prepared = yield* Ref.get(session.prepared);
+            if (Option.isNone(prepared)) return;
+            const { bytes, view } = prepared.value;
+            const m = messagesFor(initial.locale);
+            const fail = (cause: unknown) =>
+              Queue.offerUnsafe(queue, OpenXmlPreviewMessage.Failed({ failure: failureOf(cause) }));
+            const callbacks = {
+              opened: (details: string) =>
+                Queue.offerUnsafe(queue, OpenXmlPreviewMessage.Opened({ details })),
+              details: (details: string) =>
+                Queue.offerUnsafe(queue, OpenXmlPreviewMessage.ChangedDetails({ details })),
+              page: (index: number, count: number) =>
+                Queue.offerUnsafe(queue, OpenXmlPreviewMessage.ChangedSlide({ index, count })),
+              error: fail,
+            };
+            const mounted: Effect.Effect<Renderer, PreviewError> =
+              view === undefined
+                ? Effect.sync(() =>
+                    initial.kind === "docx"
+                      ? mountWord(node, bytes, m, callbacks)
+                      : mountSlides(node, bytes, m, callbacks),
+                  )
+                : // The selection model ships with the spreadsheet, so Word and PowerPoint never load it.
+                  Effect.tryPromise({
+                    try: () => import("./openXml/spreadsheet.ts"),
+                    catch: (cause) => new PreviewError(failureOf(cause)),
+                  }).pipe(
+                    Effect.map(({ mountSpreadsheet }) =>
+                      mountSpreadsheet(node, bytes, view, m, callbacks),
+                    ),
+                  );
+            const renderer = yield* Effect.acquireRelease(mounted, (opened) =>
+              Effect.sync(opened.close),
+            ).pipe(
+              Effect.tapError((cause) => Effect.sync(() => fail(cause))),
+              Effect.option,
+            );
+            if (Option.isNone(renderer)) return;
+            let scrollId = initial.scroll?.id ?? 0;
+            yield* Stream.runForEach(changes, ({ scroll }) =>
+              Effect.sync(() => {
+                if (scroll === null || scroll.id === scrollId) return;
+                scrollId = scroll.id;
+                renderer.value.scrollTo(scroll.index);
+              }),
+            ).pipe(Effect.forkScoped);
           }),
-        ).pipe(Effect.forkScoped);
-      }),
+        ),
+      ),
     ),
 );
 
-export const OpenXmlPreview = Html.component({
+export const OpenXmlPreviewNoDeps = Html.component({
   name: "OpenXmlPreview",
   props: OpenXmlPreviewProps,
   model: OpenXmlPreviewModel,
@@ -231,22 +280,19 @@ export const OpenXmlPreview = Html.component({
     $.set({
       error: null,
       incorrectPassword: null,
-      unlock: null,
+      prepared: false,
       truncated: false,
       opened: false,
       details: "",
       slide: 0,
       slides: 0,
       scroll: null,
-    }),
+    }).run(PrepareOpenXml.make({ url: $.props.url, kind: $.props.kind })),
   update: {
     RequestedPassword: ($, { incorrect }) => $.evolve({ incorrectPassword: incorrect }),
     SubmittedPassword: ($, { password }) =>
-      $.evolve({
-        incorrectPassword: null,
-        unlock: { value: password, id: ($.model.unlock?.id ?? 0) + 1 },
-      }),
-    Prepared: ($, { truncated }) => $.evolve({ truncated, unlock: null }),
+      $.evolve({ incorrectPassword: null }).run(UnlockOpenXml.make({ password })),
+    Prepared: ($, { truncated }) => $.evolve({ prepared: true, truncated }),
     Opened: ($, { details }) => $.evolve({ opened: true, details }),
     ChangedDetails: ($, { details }) => $.evolve({ details }),
     ChangedSlide: ($, { index, count }) => $.evolve({ slide: index, slides: count }),
@@ -254,7 +300,15 @@ export const OpenXmlPreview = Html.component({
       index < 0 || index >= $.model.slides
         ? $
         : $.evolve({ slide: index, scroll: { index, id: ($.model.scroll?.id ?? 0) + 1 } }),
-    Failed: ($, { message }) => $.evolve({ error: message }),
+    Failed: ($, { failure }) => {
+      const m = messagesFor($.reads.i18n.locale);
+      return $.evolve({
+        error:
+          failure.code === undefined && failure.message === ""
+            ? m(msg("Could not render this Office document."))
+            : previewFailureText(m, failure),
+      });
+    },
   },
   view: (h, model) => {
     const props = h.props;
@@ -323,18 +377,22 @@ export const OpenXmlPreview = Html.component({
             ),
           )
         : null,
-      h.div
-        .key(`engine:${props.url}:${props.kind}`)
-        .class(ready ? "flex min-h-0 flex-1 flex-col" : "hidden")
-        .onMount(
-          MountOpenXmlEngine({
-            url: props.url,
-            kind: props.kind,
-            locale,
-            unlock: model.unlock,
-            scroll: model.scroll,
-          }),
-        ),
+      model.prepared
+        ? h.div
+            .key(`renderer:${props.url}:${props.kind}`)
+            .class(ready ? "flex min-h-0 flex-1 flex-col" : "hidden")
+            .onMount(MountOpenXmlRenderer({ kind: props.kind, locale, scroll: model.scroll }))
+        : null,
     );
   },
 });
+
+export const OpenXmlPreview = OpenXmlPreviewNoDeps.pipe(
+  Component.provide(
+    Layer.mergeAll(PrepareOpenXml.layer, UnlockOpenXml.layer).pipe(
+      Layer.provideMerge(OpenXmlSession.layer),
+      Layer.provide(FetchHttpClient.layer),
+    ),
+    { local: true },
+  ),
+);

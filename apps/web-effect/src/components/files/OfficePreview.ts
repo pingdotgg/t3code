@@ -1,10 +1,12 @@
-import { Mount, UiSchema } from "effect/ui";
+import { Command, Component, Mount, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as Queue from "effect/Queue";
+import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { FetchHttpClient, HttpClient } from "effect/http";
 import { msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { ChevronLeft, ChevronRight, Headphones, Minus, Pause, Plus, RotateCcw } from "lucide";
@@ -21,17 +23,22 @@ import {
 import {
   NoPreview,
   PasswordPrompt,
-  type PreviewFailure,
-  previewErrorText,
+  PreviewFailure,
   previewFailureText,
-  readPreviewBytes,
   SurfaceLoading,
   SurfaceNotice,
 } from "./previewShared.ts";
+import {
+  makePreviewWorkerHost,
+  PreviewError,
+  type PreviewWorkerHost,
+  readPreviewBytes,
+} from "./previewWorker.ts";
 
 // apps/web's ExtendedOfficeViewer: OpenDocument, RTF and EPUB through apps/web's own worker.
 
 const OFFICE_PREVIEW_MAX_BYTES = 50 * 1024 * 1024;
+const TOO_LARGE_CODE = "office-file-too-large";
 const PREVIEW_PAGE_ROWS = 32;
 const SHEET_PAGE_CACHE = 12;
 
@@ -181,24 +188,23 @@ const OfficePreviewModel = Schema.Struct({
     playing: Schema.Boolean,
     failed: Schema.Boolean,
   }),
-  /** A request for the worker, until its mount reports it posted. */
-  request: Schema.NullOr(Schema.Struct({ seq: Schema.Number, body: WorkerRequest })),
-  /** The last `seq` given to a request. */
-  requestSeq: Schema.Number,
 });
 type OfficePreviewModel = typeof OfficePreviewModel.Type;
 
 const OfficePreviewMessage = UiSchema.TaggedEnum({
-  PostedWorkerRequest: { seq: Schema.Number },
   LoadedFile: { sizeBytes: Schema.Number },
-  Failed: { message: Schema.String },
+  Failed: { failure: PreviewFailure },
   RequestedPassword: { incorrect: Schema.Boolean },
   SubmittedPassword: { password: Schema.String },
   ReceivedDocument: { document: DocumentResult },
   ReceivedSheets: { sheets: Schema.Array(Sheet) },
   ReceivedSheetPage: SheetPage.fields,
   ReceivedBook: { book: Book },
-  ReceivedChapter: { chapter: ChapterResult },
+  ReceivedChapter: {
+    index: Schema.Number,
+    page: Schema.NullOr(EpubPage),
+    failure: Schema.NullOr(PreviewFailure),
+  },
   PickedPage: { index: Schema.Number },
   PickedRowPage: { index: Schema.Number },
   Navigated: { location: EpubLocation },
@@ -229,200 +235,201 @@ const normalizePage = (page: RawEpubPage) => ({
   })),
 });
 
-interface WorkerArgs {
-  readonly url: string;
+type OpenRequest = {
+  readonly type: "open";
   readonly kind: typeof OfficeKind.Type;
-  readonly locale: string;
+  readonly bytes: ArrayBuffer;
+};
+
+const TIMEOUT_CODE = "office-timeout";
+const VIEWER_CODE = "office-viewer";
+
+/** apps/web's ExtendedOfficeViewer worker, for one preview instance. */
+class OfficeWorker extends Context.Service<
+  OfficeWorker,
+  PreviewWorkerHost<WorkerRequest | OpenRequest, WorkerResult>
+>()("@t3tools/web-effect/components/files/OfficePreview/OfficeWorker") {
+  static readonly layer = Layer.effect(
+    OfficeWorker,
+    makePreviewWorkerHost<WorkerRequest | OpenRequest, WorkerResult>({
+      url: new URL("../../../../web/src/components/files/officePreview.worker.ts", import.meta.url),
+      viewerCode: VIEWER_CODE,
+      timeoutCode: TIMEOUT_CODE,
+    }),
+  );
 }
 
-/** apps/web's ExtendedOfficeViewer effect: fetch, worker, 30 s timeout per open or unlock. */
-function openOfficeWorker(args: WorkerArgs, emit: (message: OfficePreviewMessage) => void) {
-  const m = messagesFor(args.locale);
-  const controller = new AbortController();
-  const worker = new Worker(
-    new URL("../../../../web/src/components/files/officePreview.worker.ts", import.meta.url),
-    { type: "module" },
-  );
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const stop = () => {
-    controller.abort();
-    worker.terminate();
-    clearTimeout(timer);
-  };
-  const fail = (message: string) => {
-    if (!controller.signal.aborted) emit(OfficePreviewMessage.Failed({ message }));
-    stop();
-  };
-  const startTimeout = () => {
-    clearTimeout(timer);
-    timer = setTimeout(
-      () => fail(m(msg("This document took too long to preview. Open it in another app."))),
-      30_000,
-    );
-  };
-  startTimeout();
-  worker.addEventListener("error", () =>
-    fail(m(msg("Could not load the Office viewer. Close the file and try again."))),
-  );
-  worker.addEventListener("message", (event: MessageEvent<WorkerResult>) => {
-    if (controller.signal.aborted) return;
-    const result = event.data;
-    if (result.type === "password") {
-      clearTimeout(timer);
-      emit(OfficePreviewMessage.RequestedPassword({ incorrect: result.incorrect }));
-    } else if (result.type === "error") {
-      fail(previewFailureText(m, result));
-    } else if (result.type === "epub") {
-      clearTimeout(timer);
-      emit(
-        OfficePreviewMessage.ReceivedBook({
-          book: {
-            first: result.first,
-            rtl: result.rtl,
-            chapters: result.chapters.map((chapter) => ({
-              title: fixedNull(chapter.title),
-              linear: chapter.linear,
-            })),
-            contents: result.contents.map((item) => ({
-              index: item.index,
-              anchor: fixedNull(item.anchor),
-              title: item.title,
-            })),
-          },
-        }),
-      );
-    } else if (result.type === "epub-page") {
-      const page = "html" in result.result ? normalizePage(result.result) : null;
-      emit(
-        OfficePreviewMessage.ReceivedChapter({
-          chapter: {
-            index: result.index,
-            page,
-            error:
-              page === null && "message" in result.result
-                ? previewFailureText(m, result.result)
-                : null,
-          },
-        }),
-      );
-    } else if (result.type === "document") {
-      clearTimeout(timer);
-      emit(
-        OfficePreviewMessage.ReceivedDocument({
-          document: {
-            navigation: result.navigation,
-            pages: result.pages.map((page) => ({ title: fixedNull(page.title), html: page.html })),
-          },
-        }),
-      );
-    } else if (result.type === "ods") {
-      clearTimeout(timer);
-      emit(
-        OfficePreviewMessage.ReceivedSheets({
-          sheets: result.sheets.map((sheet) => ({
-            name: fixedNull(sheet.name),
-            rows: sheet.rows,
-            truncated: sheet.truncated,
-            rowCount: sheet.rowCount,
-            columns: sheet.columns,
-            rowIndexes: fixedNull(sheet.rowIndexes),
-            columnIndexes: fixedNull(sheet.columnIndexes),
-          })),
-        }),
-      );
-    } else if (result.type === "sheet-page") {
-      emit(
-        OfficePreviewMessage.ReceivedSheetPage({
-          key: sheetPageKey(result.sheet, result.index),
-          rows: result.rows,
-        }),
-      );
-    }
+const failed = (error: PreviewError) =>
+  OfficePreviewMessage.Failed({
+    failure:
+      error.code === undefined
+        ? { message: error.message }
+        : { code: error.code, message: error.message },
   });
-  void readPreviewBytes(
-    args.url,
-    OFFICE_PREVIEW_MAX_BYTES,
-    m(msg("Preview limited to files under 50 MB.")),
-    m,
-    controller.signal,
-  )
-    .then((bytes) => {
-      if (controller.signal.aborted) return;
-      emit(OfficePreviewMessage.LoadedFile({ sizeBytes: bytes.byteLength }));
-      worker.postMessage({ type: "open", kind: args.kind, bytes }, [bytes]);
-    })
-    .catch((cause: unknown) =>
-      fail(previewErrorText(m, cause, m(msg("Could not read this file.")))),
-    );
-  return {
-    post: (request: WorkerRequest) => {
-      if (controller.signal.aborted) return;
-      if (request.type === "unlock") startTimeout();
-      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- A Worker takes no target origin.
-      worker.postMessage(request);
-    },
-    close: stop,
-  };
+
+/** A worker reply as the message it is; an unsolicited one says nothing. */
+const replyMessage = (result: WorkerResult): OfficePreviewMessage | Component.Noop => {
+  switch (result.type) {
+    case "password":
+      return OfficePreviewMessage.RequestedPassword({ incorrect: result.incorrect });
+    case "error": {
+      const { type: _type, ...failure } = result;
+      return OfficePreviewMessage.Failed({ failure });
+    }
+    case "epub":
+      return OfficePreviewMessage.ReceivedBook({
+        book: {
+          first: result.first,
+          rtl: result.rtl,
+          chapters: result.chapters.map((chapter) => ({
+            title: fixedNull(chapter.title),
+            linear: chapter.linear,
+          })),
+          contents: result.contents.map((item) => ({
+            index: item.index,
+            anchor: fixedNull(item.anchor),
+            title: item.title,
+          })),
+        },
+      });
+    case "epub-page": {
+      const page = "html" in result.result ? normalizePage(result.result) : null;
+      return OfficePreviewMessage.ReceivedChapter({
+        index: result.index,
+        page,
+        failure: page === null && "message" in result.result ? result.result : null,
+      });
+    }
+    case "document":
+      return OfficePreviewMessage.ReceivedDocument({
+        document: {
+          navigation: result.navigation,
+          pages: result.pages.map((page) => ({ title: fixedNull(page.title), html: page.html })),
+        },
+      });
+    case "ods":
+      return OfficePreviewMessage.ReceivedSheets({
+        sheets: result.sheets.map((sheet) => ({
+          name: fixedNull(sheet.name),
+          rows: sheet.rows,
+          truncated: sheet.truncated,
+          rowCount: sheet.rowCount,
+          columns: sheet.columns,
+          rowIndexes: fixedNull(sheet.rowIndexes),
+          columnIndexes: fixedNull(sheet.columnIndexes),
+        })),
+      });
+    case "sheet-page":
+      return OfficePreviewMessage.ReceivedSheetPage({
+        key: sheetPageKey(result.sheet, result.index),
+        rows: result.rows,
+      });
+    default:
+      return Component.noop;
+  }
+};
+
+/** The answer to opening or unlocking the file: what it holds, a password ask, or an error. */
+const opens = (result: WorkerResult) =>
+  result.type === "password" ||
+  result.type === "error" ||
+  result.type === "epub" ||
+  result.type === "document" ||
+  result.type === "ods";
+
+/** Downloads the file into a fresh worker and reports what it holds; 30 s, as apps/web's. */
+class OpenOffice extends Command.Service<OpenOffice>()("t3/files/OpenOffice", {
+  args: { url: Schema.String, kind: OfficeKind },
+  success: Schema.Union([OfficePreviewMessage, Component.Noop]),
+  stream: true,
+  mode: "switch",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const worker = yield* OfficeWorker;
+      const http = yield* HttpClient.HttpClient;
+      return ({ url, kind }) =>
+        Stream.unwrap(
+          Effect.gen(function* () {
+            yield* worker.start;
+            const bytes = yield* readPreviewBytes(
+              url,
+              OFFICE_PREVIEW_MAX_BYTES,
+              TOO_LARGE_CODE,
+            ).pipe(Effect.provideService(HttpClient.HttpClient, http));
+            const opened = worker
+              .ask(
+                { type: "open", kind, bytes },
+                { answers: opens, timeout: "30 seconds", transfer: [bytes] },
+              )
+              .pipe(Effect.map(replyMessage));
+            return Stream.concat(
+              Stream.succeed(OfficePreviewMessage.LoadedFile({ sizeBytes: bytes.byteLength })),
+              Stream.fromEffect(opened),
+            );
+          }),
+        ).pipe(Stream.catch((error) => Stream.succeed(failed(error))));
+    }),
+  );
 }
 
-/** Owns the worker for one file: posts each new request and terminates it on unmount. */
-const MountOfficeWorker = Mount.makeStream(
-  "OfficeWorker",
-  {
-    args: {
-      url: Schema.String,
-      kind: OfficeKind,
-      locale: Schema.String,
-      /** Posted once per `seq`; one pending when the worker opens belonged to an earlier one. */
-      request: Schema.NullOr(Schema.Struct({ seq: Schema.Number, body: WorkerRequest })),
-    },
-  },
-  (_node: HTMLDivElement, initial, changes) =>
-    Stream.callback<OfficePreviewMessage>((queue) =>
-      Effect.gen(function* () {
-        const worker = yield* Effect.acquireRelease(
-          Effect.sync(() =>
-            openOfficeWorker(initial, (message) => Queue.offerUnsafe(queue, message)),
-          ),
-          (opened) => Effect.sync(opened.close),
-        );
-        let postedSeq = initial.request?.seq ?? 0;
-        if (initial.request !== null) {
-          Queue.offerUnsafe(queue, OfficePreviewMessage.PostedWorkerRequest({ seq: postedSeq }));
-        }
-        yield* Stream.runForEach(changes, (args) =>
-          Effect.sync(() => {
-            if (args.request === null || args.request.seq === postedSeq) return;
-            postedSeq = args.request.seq;
-            worker.post(args.request.body);
-            Queue.offerUnsafe(queue, OfficePreviewMessage.PostedWorkerRequest({ seq: postedSeq }));
-          }),
-        ).pipe(Effect.forkScoped);
-      }),
-    ),
-);
+/**
+ * A request of the open file. The worker renders only the newest chapter it was asked for, so
+ * a newer request of the same kind replaces a waiting one.
+ */
+class AskOffice extends Command.Service<AskOffice>()("t3/files/AskOffice", {
+  args: { kind: Schema.Literals(["unlock", "epub-page", "sheet-page"]), request: WorkerRequest },
+  success: Schema.Union([OfficePreviewMessage, Component.Noop]),
+  mode: "switch",
+  group: ["kind"],
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const worker = yield* OfficeWorker;
+      return ({ request }) => {
+        const answers = (result: WorkerResult) =>
+          result.type === "error" ||
+          (request.type === "unlock"
+            ? opens(result)
+            : request.type === "epub-page"
+              ? result.type === "epub-page" && result.index === request.index
+              : result.type === "sheet-page" &&
+                result.sheet === request.sheet &&
+                result.index === request.index);
+        return worker
+          .ask(request, {
+            answers,
+            // apps/web times out an unlock as it does the open; pages wait.
+            ...(request.type === "unlock" ? { timeout: "30 seconds" } : {}),
+          })
+          .pipe(
+            Effect.map(replyMessage),
+            Effect.catch((error) => Effect.succeed(failed(error))),
+          );
+      };
+    }),
+  );
+}
 
-const send = (model: OfficePreviewModel, body: WorkerRequest) => ({
-  request: { seq: model.requestSeq + 1, body },
-  requestSeq: model.requestSeq + 1,
-});
+const ask = (request: WorkerRequest) => AskOffice.make({ kind: request.type, request });
 
 /** Requests a sheet's row page unless it is the first (sent with the sheet) or cached. */
-const withRowPage = (model: OfficePreviewModel, sheet: number, index: number) =>
-  index === 0 || model.sheetPages.some((page) => page.key === sheetPageKey(sheet, index))
-    ? { page: sheet, rowPage: index }
-    : { page: sheet, rowPage: index, ...send(model, { type: "sheet-page", sheet, index }) };
+const withRowPage = (model: OfficePreviewModel, sheet: number, index: number) => ({
+  model: { page: sheet, rowPage: index },
+  commands:
+    index === 0 || model.sheetPages.some((page) => page.key === sheetPageKey(sheet, index))
+      ? []
+      : [ask({ type: "sheet-page", sheet, index })],
+});
 
-const chapterRequest = (model: OfficePreviewModel, location: EpubLocation) => ({
-  location,
-  ...(location.index === model.location.index && model.chapter?.index === location.index
-    ? {}
+const chapterRequest = (model: OfficePreviewModel, location: EpubLocation) =>
+  location.index === model.location.index && model.chapter?.index === location.index
+    ? { model: { location }, commands: [] }
     : {
         // Leaving a chapter stops its narration with its frame.
-        narration: { ...model.narration, chapter: -1 },
-        ...send(model, { type: "epub-page", index: location.index }),
-      }),
-});
+        model: { location, narration: { ...model.narration, chapter: -1 } },
+        commands: [ask({ type: "epub-page", index: location.index })],
+      };
 
 const columnLabel = (index: number) => {
   let label = "";
@@ -431,7 +438,7 @@ const columnLabel = (index: number) => {
   return label;
 };
 
-export const OfficePreview = Html.component({
+export const OfficePreviewNoDeps = Html.component({
   name: "OfficePreview",
   props: OfficePreviewProps,
   model: OfficePreviewModel,
@@ -454,17 +461,14 @@ export const OfficePreview = Html.component({
       rowPage: 0,
       zoom: 1,
       narration: { chapter: -1, toggles: 0, playing: false, failed: false },
-      request: null,
-      requestSeq: 0,
-    }),
+    }).run(OpenOffice.make({ url: $.props.url, kind: $.props.kind })),
   update: {
-    PostedWorkerRequest: ($, { seq }) =>
-      $.model.request?.seq === seq ? $.evolve({ request: null }) : $,
     LoadedFile: ($, { sizeBytes }) => $.evolve({ sizeBytes }),
-    Failed: ($, { message }) => $.evolve({ error: message }),
+    Failed: ($, { failure }) =>
+      $.evolve({ error: previewFailureText(messagesFor($.reads.i18n.locale), failure) }),
     RequestedPassword: ($, { incorrect }) => $.evolve({ incorrectPassword: incorrect }),
     SubmittedPassword: ($, { password }) =>
-      $.evolve({ incorrectPassword: null, ...send($.model, { type: "unlock", password }) }),
+      $.evolve({ incorrectPassword: null }).run(ask({ type: "unlock", password })),
     ReceivedDocument: ($, { document }) => $.evolve({ document }),
     ReceivedSheets: ($, { sheets }) => $.evolve({ sheets }),
     ReceivedSheetPage: ($, page) =>
@@ -474,24 +478,37 @@ export const OfficePreview = Html.component({
       }),
     ReceivedBook: ($, { book }) => {
       const location = { index: book.first, anchor: null };
-      return $.evolve({
-        book,
-        location,
-        ...send($.model, { type: "epub-page", index: book.first }),
-      });
+      return $.evolve({ book, location }).run(ask({ type: "epub-page", index: book.first }));
     },
-    ReceivedChapter: ($, { chapter }) => $.evolve({ chapter }),
-    PickedPage: ($, { index }) =>
-      $.model.sheets !== null
-        ? $.evolve(withRowPage($.model, index, 0))
-        : $.evolve({ page: index }),
-    PickedRowPage: ($, { index }) => $.evolve(withRowPage($.model, $.model.page, index)),
-    Navigated: ($, { location }) => $.evolve(chapterRequest($.model, location)),
+    ReceivedChapter: ($, { index, page, failure }) =>
+      $.evolve({
+        chapter: {
+          index,
+          page,
+          error:
+            failure === null ? null : previewFailureText(messagesFor($.reads.i18n.locale), failure),
+        },
+      }),
+    PickedPage: ($, { index }) => {
+      if ($.model.sheets === null) return $.evolve({ page: index });
+      const next = withRowPage($.model, index, 0);
+      return $.evolve(next.model).run(...next.commands);
+    },
+    PickedRowPage: ($, { index }) => {
+      const next = withRowPage($.model, $.model.page, index);
+      return $.evolve(next.model).run(...next.commands);
+    },
+    Navigated: ($, { location }) => {
+      const next = chapterRequest($.model, location);
+      return $.evolve(next.model).run(...next.commands);
+    },
     PickedContents: ($, { value }) => {
       const [index, anchor] = value.split("#", 2);
-      return $.evolve(
-        chapterRequest($.model, { index: Number(index), anchor: anchor ? anchor : null }),
-      );
+      const next = chapterRequest($.model, {
+        index: Number(index),
+        anchor: anchor ? anchor : null,
+      });
+      return $.evolve(next.model).run(...next.commands);
     },
     ChangedZoom: ($, { zoom }) => $.evolve({ zoom: Math.min(2, Math.max(0.5, zoom)) }),
     ToggledNarration: ($) =>
@@ -552,18 +569,6 @@ export const OfficePreview = Html.component({
             RotateCcw,
           ),
         );
-
-    const worker = h.div
-      .key(`worker:${props.url}:${props.kind}`)
-      .class("hidden")
-      .onMount(
-        MountOfficeWorker({
-          url: props.url,
-          kind: props.kind,
-          locale,
-          request: model.request,
-        }),
-      );
 
     const content = () => {
       if (model.error !== null) return NoPreview(h, m, model.error);
@@ -934,7 +939,7 @@ export const OfficePreview = Html.component({
       );
     };
 
-    return h.div.class("flex min-h-0 flex-1 flex-col overflow-hidden").children(worker, content());
+    return h.div.class("flex min-h-0 flex-1 flex-col overflow-hidden").children(content());
   },
 });
 
@@ -952,3 +957,13 @@ const sheetNotice = (m: M, kind: typeof OfficeKind.Type, sheet: Sheet) =>
           ),
         )
     : m(msg("Cell values only. Charts, images, and formatting are not shown."));
+
+export const OfficePreview = OfficePreviewNoDeps.pipe(
+  Component.provide(
+    Layer.mergeAll(OpenOffice.layer, AskOffice.layer).pipe(
+      Layer.provideMerge(OfficeWorker.layer),
+      Layer.provide(FetchHttpClient.layer),
+    ),
+    { local: true },
+  ),
+);

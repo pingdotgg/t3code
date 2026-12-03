@@ -121,6 +121,9 @@ const PREVIEW_FAILURE_MESSAGES: Readonly<Record<string, string>> = {
   "office-too-many-entries": msg("This file contains too many archive entries to preview."),
   "office-not-open-xml": msg("This is not a valid Office Open XML file."),
   "office-timeout": msg("This document took too long to preview. Open it in another app."),
+  "office-viewer": msg("Could not load the Office viewer. Close the file and try again."),
+  "openxml-viewer": msg("Could not load the Office viewer."),
+  "office-file-too-large": msg("Preview limited to files under 50 MB."),
   "office-engine-stopped": msg("The Office engine stopped"),
   "office-engine-unreadable": msg("The Office engine sent an unreadable reply"),
   "presentation-no-worker-fonts": msg("This browser has no fonts in workers"),
@@ -186,39 +189,6 @@ export const NoPreview = <M>(h: Html.H<M>, m: Messages, error: string) =>
         .class("max-w-sm text-xs leading-relaxed text-muted-foreground")
         .children(m(msg`${{ error }} Save it or open it in another app.`)),
     );
-
-/**
- * Reads a preview's bytes, failing past `maxBytes` before or while downloading, with apps/web's
- * Office reader messages.
- */
-export async function readPreviewBytes(
-  url: string,
-  maxBytes: number,
-  tooLarge: string,
-  m: Messages,
-  signal: AbortSignal,
-): Promise<ArrayBuffer> {
-  const response = await fetch(url, { signal });
-  if (!response.ok)
-    throw new Error(m(msg("The file could not be loaded. Close it and try again.")));
-  if (Number(response.headers.get("content-length")) > maxBytes) throw new Error(tooLarge);
-  const reader = response.body?.getReader();
-  if (!reader) throw new Error(m(msg("The file is unavailable.")));
-  const chunks: Uint8Array<ArrayBuffer>[] = [];
-  let size = 0;
-  try {
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      size += value.length;
-      if (size > maxBytes) throw new Error(tooLarge);
-      chunks.push(value);
-    }
-  } finally {
-    await reader.cancel();
-  }
-  return new Blob(chunks).arrayBuffer();
-}
 
 const PasswordPromptMessage = UiSchema.TaggedEnum({
   UpdatedPassword: { value: Schema.String },

@@ -1,4 +1,4 @@
-import { Component, Mount, UiSchema } from "effect/ui";
+import { Command, Component, Mount, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { ARCHIVE_MAX_BYTES } from "@t3tools/client-runtime/zip/bounded-zip";
@@ -8,10 +8,12 @@ import {
   hostPreviewMimeTypeFromExtension,
 } from "@t3tools/shared/filePreview";
 import * as Base64 from "effect/encoding/Base64";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as Queue from "effect/Queue";
+import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { FetchHttpClient, HttpClient } from "effect/http";
 import { msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { ChevronLeft, ChevronRight, File, Folder } from "lucide";
@@ -28,6 +30,12 @@ import {
   SurfaceLoading,
   SurfaceNotice,
 } from "./previewShared.ts";
+import {
+  makePreviewWorkerHost,
+  PreviewError,
+  type PreviewWorkerHost,
+  readPreviewBytes,
+} from "./previewWorker.ts";
 
 // apps/web's archive and SQLite preview (BinaryViewer). The worker is apps/web's own.
 
@@ -80,12 +88,7 @@ export const BinaryPreviewProps = Schema.Struct({
   kind: Schema.Literals(["archive", "sqlite"]),
   theme: Schema.Literals(["dark", "light"]),
 });
-
-/** What the view asks of the worker: post a request, or drop the entry it is reading. */
-const WorkerAsk = UiSchema.TaggedEnum({
-  Post: { request: WorkerRequest },
-  DismissEntry: {},
-});
+type BinaryPreviewProps = typeof BinaryPreviewProps.Type;
 
 const BinaryPreviewModel = Schema.Struct({
   sizeBytes: Schema.NullOr(Schema.Number),
@@ -100,16 +103,10 @@ const BinaryPreviewModel = Schema.Struct({
   busy: Schema.Boolean,
   incorrectPassword: Schema.NullOr(Schema.Boolean),
   error: Schema.NullOr(PreviewFailure),
-  /** An ask of the worker, until its mount reports it handled. */
-  workerAsk: Schema.NullOr(Schema.Struct({ seq: Schema.Number, ask: WorkerAsk })),
-  /** The last `seq` given to an ask. */
-  workerSeq: Schema.Number,
-  attempt: Schema.Number,
 });
 type BinaryPreviewModel = typeof BinaryPreviewModel.Type;
 
-const BinaryPreviewMessage = UiSchema.TaggedEnum({
-  HandledWorkerAsk: { seq: Schema.Number },
+export const BinaryPreviewMessage = UiSchema.TaggedEnum({
   LoadedFile: { sizeBytes: Schema.Number },
   RequestedPassword: { incorrect: Schema.Boolean },
   FailedPreview: { failure: PreviewFailure },
@@ -128,7 +125,7 @@ const BinaryPreviewMessage = UiSchema.TaggedEnum({
 });
 type BinaryPreviewMessage = typeof BinaryPreviewMessage.Type;
 
-const initialModel = (attempt: number): BinaryPreviewModel => ({
+const initialModel: BinaryPreviewModel = {
   sizeBytes: null,
   archive: null,
   tables: null,
@@ -141,37 +138,7 @@ const initialModel = (attempt: number): BinaryPreviewModel => ({
   busy: true,
   incorrectPassword: null,
   error: null,
-  workerAsk: null,
-  workerSeq: 0,
-  attempt,
-});
-
-class PreviewReadError extends Schema.TaggedError<PreviewReadError>()("PreviewReadError", {
-  code: Schema.String,
-}) {}
-
-async function readBinaryBytes(url: string, signal: AbortSignal) {
-  const response = await fetch(url, { signal });
-  if (!response.ok) throw new PreviewReadError({ code: "file-load-failed" });
-  if (Number(response.headers.get("content-length")) > ARCHIVE_MAX_BYTES)
-    throw new PreviewReadError({ code: "file-too-large" });
-  const reader = response.body?.getReader();
-  if (!reader) throw new PreviewReadError({ code: "file-unavailable" });
-  const chunks: Uint8Array<ArrayBuffer>[] = [];
-  let size = 0;
-  try {
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      size += value.length;
-      if (size > ARCHIVE_MAX_BYTES) throw new PreviewReadError({ code: "file-too-large" });
-      chunks.push(value);
-    }
-  } finally {
-    await reader.cancel();
-  }
-  return new Blob(chunks).arrayBuffer();
-}
+};
 
 /** apps/web's `archiveImageUrl`: SVG as a data: URL (opaque origin), others as a blob: URL. */
 function archiveImageUrl(path: string, bytes: Uint8Array<ArrayBuffer>) {
@@ -211,161 +178,183 @@ function entryView(
   }
 }
 
-const isPreviewReadError = Schema.is(PreviewReadError);
+/**
+ * apps/web's BinaryViewer worker, for one preview instance: it opens the file, answers each
+ * request, and holds the image URL of the entry shown, revoked when it closes.
+ */
+export class BinaryWorker extends Context.Service<
+  BinaryWorker,
+  {
+    readonly host: PreviewWorkerHost<WorkerRequest | OpenRequest, WorkerResult>;
+    /** The entry's view; an image entry's URL replaces the last one. */
+    readonly showEntry: (path: string, bytes: Uint8Array<ArrayBuffer>) => Effect.Effect<EntryView>;
+    readonly closeEntry: Effect.Effect<void>;
+  }
+>()("@t3tools/web-effect/components/files/BinaryPreview/BinaryWorker") {
+  static readonly layer = Layer.effect(
+    BinaryWorker,
+    Effect.gen(function* () {
+      const host = yield* makePreviewWorkerHost<WorkerRequest | OpenRequest, WorkerResult>({
+        url: new URL(
+          "../../../../web/src/components/files/binaryPreview.worker.ts",
+          import.meta.url,
+        ),
+        viewerCode: VIEWER_CODE,
+        timeoutCode: TIMEOUT_CODE,
+      });
+      let revokeImage = () => {};
+      const closeEntry = Effect.sync(() => {
+        revokeImage();
+        revokeImage = () => {};
+      });
+      yield* Effect.addFinalizer(() => closeEntry);
+      return {
+        host,
+        closeEntry,
+        showEntry: Effect.fn("BinaryWorker.showEntry")(function* (path, bytes) {
+          yield* closeEntry;
+          const opened = entryView(path, bytes);
+          revokeImage = opened.revoke;
+          return opened.view;
+        }),
+      };
+    }),
+  );
+}
 
-const failureOf = (cause: unknown): PreviewFailure =>
-  isPreviewReadError(cause)
-    ? { code: cause.code, message: cause.code }
-    : cause instanceof Error && cause.message.length > 0
-      ? { message: cause.message }
-      : { code: "read-failed", message: "read-failed" };
-
-interface WorkerArgs {
-  readonly url: string;
+type OpenRequest = {
+  readonly type: "open";
   readonly name: string;
   readonly kind: "archive" | "sqlite";
-}
+  readonly bytes: ArrayBuffer;
+};
 
-/** Downloads the file into apps/web's preview worker and maps its replies to messages. */
-function openBinaryWorker(args: WorkerArgs, emit: (message: BinaryPreviewMessage) => void) {
-  const controller = new AbortController();
-  let worker: Worker | null = new Worker(
-    new URL("../../../../web/src/components/files/binaryPreview.worker.ts", import.meta.url),
-    { type: "module" },
-  );
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let revokeImage = () => {};
-  // The worker answers entry requests in order; replies to members the user left are dropped.
-  const entryReplies = { pending: 0, dismissed: 0 };
-  const stop = () => {
-    controller.abort();
-    worker?.terminate();
-    worker = null;
-    clearTimeout(timer);
-  };
-  const fail = (failure: PreviewFailure) => {
-    if (controller.signal.aborted) return;
-    stop();
-    emit(BinaryPreviewMessage.FailedPreview({ failure }));
-  };
-  const startTimer = (ms: number) => {
-    clearTimeout(timer);
-    timer = setTimeout(() => fail({ code: TIMEOUT_CODE, message: TIMEOUT_CODE }), ms);
-  };
-  startTimer(30_000);
-  worker.addEventListener("error", () => fail({ code: VIEWER_CODE, message: VIEWER_CODE }));
-  worker.addEventListener("message", (event: MessageEvent<WorkerResult>) => {
-    if (controller.signal.aborted) return;
-    const result = event.data;
-    if (entryReplies.pending > 0 && (result.type === "entry" || result.type === "error")) {
-      entryReplies.pending -= 1;
-      if (entryReplies.dismissed > 0) {
-        entryReplies.dismissed -= 1;
-        return;
-      }
-    }
-    clearTimeout(timer);
-    if (result.type === "password") {
-      emit(BinaryPreviewMessage.RequestedPassword({ incorrect: result.incorrect }));
-    } else if (result.type === "error") {
+const replyMessage = (
+  worker: BinaryWorker["Service"],
+  result: WorkerResult,
+): Effect.Effect<BinaryPreviewMessage> => {
+  switch (result.type) {
+    case "password":
+      return Effect.succeed(
+        BinaryPreviewMessage.RequestedPassword({ incorrect: result.incorrect }),
+      );
+    case "error": {
       const { type: _type, ...failure } = result;
-      emit(BinaryPreviewMessage.FailedPreview({ failure }));
-    } else if (result.type === "archive") {
-      emit(BinaryPreviewMessage.ReceivedArchive({ entries: result.entries }));
-    } else if (result.type === "sqlite") {
-      emit(BinaryPreviewMessage.ReceivedDatabase({ tables: result.tables }));
-    } else if (result.type === "rows") {
-      const { type: _type, ...rows } = result;
-      emit(BinaryPreviewMessage.ReceivedRows({ rows }));
-    } else {
-      revokeImage();
-      const opened = entryView(result.path, result.bytes);
-      revokeImage = opened.revoke;
-      emit(BinaryPreviewMessage.ReceivedEntry({ path: result.path, view: opened.view }));
+      return Effect.succeed(BinaryPreviewMessage.FailedPreview({ failure }));
     }
+    case "archive":
+      return Effect.succeed(BinaryPreviewMessage.ReceivedArchive({ entries: result.entries }));
+    case "sqlite":
+      return Effect.succeed(BinaryPreviewMessage.ReceivedDatabase({ tables: result.tables }));
+    case "rows": {
+      const { type: _type, ...rows } = result;
+      return Effect.succeed(BinaryPreviewMessage.ReceivedRows({ rows }));
+    }
+    case "entry":
+      return Effect.map(worker.showEntry(result.path, result.bytes), (view) =>
+        BinaryPreviewMessage.ReceivedEntry({ path: result.path, view }),
+      );
+  }
+};
+
+const failedPreview = (error: PreviewError) =>
+  BinaryPreviewMessage.FailedPreview({
+    failure:
+      error.code === undefined
+        ? { message: error.message }
+        : { code: error.code, message: error.message },
   });
-  void readBinaryBytes(args.url, controller.signal)
-    .then((bytes) => {
-      if (controller.signal.aborted || worker === null) return;
-      emit(BinaryPreviewMessage.LoadedFile({ sizeBytes: bytes.byteLength }));
-      worker.postMessage({ type: "open", name: args.name, kind: args.kind, bytes }, [bytes]);
-    })
-    .catch((cause: unknown) => fail(failureOf(cause)));
-  return {
-    post: (request: WorkerRequest) => {
-      if (worker === null) return;
-      startTimer(15_000);
-      if (request.type === "entry") entryReplies.pending += 1;
-      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- A Worker takes no target origin.
-      worker.postMessage(request);
-    },
-    dismissEntry: () => {
-      if (entryReplies.pending <= entryReplies.dismissed) return;
-      entryReplies.dismissed += 1;
-      clearTimeout(timer);
-    },
-    closeEntry: () => {
-      revokeImage();
-      revokeImage = () => {};
-    },
-    close: () => {
-      stop();
-      revokeImage();
-    },
-  };
+
+/** The answer to opening the file or unlocking it: its contents, a password ask, or an error. */
+const opens = (result: WorkerResult) =>
+  result.type === "password" ||
+  result.type === "error" ||
+  result.type === "archive" ||
+  result.type === "sqlite";
+
+/** Downloads the file into a fresh worker and reports what it holds; a retry opens it again. */
+export class OpenBinary extends Command.Service<OpenBinary>()("t3/files/OpenBinary", {
+  args: { url: Schema.String, name: Schema.String, kind: Schema.Literals(["archive", "sqlite"]) },
+  success: BinaryPreviewMessage,
+  stream: true,
+  mode: "switch",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const worker = yield* BinaryWorker;
+      const http = yield* HttpClient.HttpClient;
+      return ({ url, name, kind }) =>
+        Stream.unwrap(
+          Effect.gen(function* () {
+            yield* worker.host.start;
+            const bytes = yield* readPreviewBytes(url, ARCHIVE_MAX_BYTES, "file-too-large").pipe(
+              Effect.provideService(HttpClient.HttpClient, http),
+            );
+            const opened = worker.host
+              .ask(
+                { type: "open", name, kind, bytes },
+                { answers: opens, timeout: "30 seconds", transfer: [bytes] },
+              )
+              .pipe(Effect.flatMap((result) => replyMessage(worker, result)));
+            return Stream.concat(
+              Stream.succeed(BinaryPreviewMessage.LoadedFile({ sizeBytes: bytes.byteLength })),
+              Stream.fromEffect(opened),
+            );
+          }),
+        ).pipe(Stream.catch((error) => Stream.succeed(failedPreview(error))));
+    }),
+  );
 }
 
-/** apps/web's BinaryViewer worker lifecycle: posts each new request; terminates on unmount. */
-const MountBinaryWorker = Mount.makeStream(
-  "BinaryWorker",
-  {
-    args: {
-      url: Schema.String,
-      name: Schema.String,
-      kind: Schema.Literals(["archive", "sqlite"]),
-      /** Acted on once per `seq`; one pending when the worker opens belonged to an earlier one. */
-      ask: Schema.NullOr(Schema.Struct({ seq: Schema.Number, ask: WorkerAsk })),
-      entryOpen: Schema.Boolean,
-    },
-  },
-  (_node: HTMLDivElement, initial, changes) =>
-    Stream.callback<BinaryPreviewMessage>((queue) =>
-      Effect.gen(function* () {
-        const worker = yield* Effect.acquireRelease(
-          Effect.sync(() =>
-            openBinaryWorker(initial, (message) => Queue.offerUnsafe(queue, message)),
-          ),
-          (opened) => Effect.sync(opened.close),
+/** A request of the open file: an unlock, an entry or a page of rows, answered in turn. */
+export class AskBinary extends Command.Service<AskBinary>()("t3/files/AskBinary", {
+  args: { request: WorkerRequest },
+  success: BinaryPreviewMessage,
+  mode: "switch",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const worker = yield* BinaryWorker;
+      return ({ request }) => {
+        const answers = (result: WorkerResult) =>
+          result.type === "error" ||
+          (request.type === "unlock"
+            ? opens(result)
+            : request.type === "entry"
+              ? result.type === "entry" && result.path === request.path
+              : result.type === "rows" &&
+                result.table === request.table &&
+                result.page === request.page);
+        return worker.host.ask(request, { answers, timeout: "15 seconds" }).pipe(
+          Effect.flatMap((result) => replyMessage(worker, result)),
+          Effect.catch((error) => Effect.succeed(failedPreview(error))),
         );
-        let handledSeq = initial.ask?.seq ?? 0;
-        if (initial.ask !== null) {
-          Queue.offerUnsafe(queue, BinaryPreviewMessage.HandledWorkerAsk({ seq: handledSeq }));
-        }
-        yield* Stream.runForEach(changes, (args) =>
-          Effect.sync(() => {
-            if (!args.entryOpen) worker.closeEntry();
-            if (args.ask === null || args.ask.seq === handledSeq) return;
-            handledSeq = args.ask.seq;
-            WorkerAsk.match(args.ask.ask, {
-              Post: ({ request }) => worker.post(request),
-              DismissEntry: () => worker.dismissEntry(),
-            });
-            Queue.offerUnsafe(queue, BinaryPreviewMessage.HandledWorkerAsk({ seq: handledSeq }));
-          }),
-        ).pipe(Effect.forkScoped);
-      }),
-    ),
-);
+      };
+    }),
+  );
+}
 
-const askWorker = (model: BinaryPreviewModel, ask: typeof WorkerAsk.Type) => ({
-  workerAsk: { seq: model.workerSeq + 1, ask },
-  workerSeq: model.workerSeq + 1,
-});
+/** Closes the entry shown, revoking its image URL. */
+export class CloseBinaryEntry extends Command.Service<CloseBinaryEntry>()(
+  "t3/files/CloseBinaryEntry",
+  {
+    args: {},
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const worker = yield* BinaryWorker;
+      return () => worker.closeEntry;
+    }),
+  );
+}
 
-const send = (model: BinaryPreviewModel, request: WorkerRequest) => ({
-  busy: true,
-  error: null,
-  ...askWorker(model, WorkerAsk.Post({ request })),
+const openFile = (props: BinaryPreviewProps) =>
+  OpenBinary.make({ url: props.url, name: props.name, kind: props.kind });
+
+const send = (request: WorkerRequest) => ({
+  model: { busy: true, error: null },
+  command: AskBinary.make({ request }),
 });
 
 const errorText = (m: M, failure: PreviewFailure) =>
@@ -438,7 +427,7 @@ function folderRows(entries: ReadonlyArray<ArchiveEntry>, folder: string) {
   return [...children.values()].sort(compareRows);
 }
 
-export const BinaryPreview = Html.component({
+export const BinaryPreviewNoDeps = Html.component({
   name: "BinaryPreview",
   props: BinaryPreviewProps,
   model: BinaryPreviewModel,
@@ -446,10 +435,8 @@ export const BinaryPreview = Html.component({
   reads: { i18n: I18n },
   restore: false,
 }).make({
-  init: ($) => $.set(initialModel(0)),
+  init: ($) => $.set(initialModel).run(openFile($.props)),
   update: {
-    HandledWorkerAsk: ($, { seq }) =>
-      $.model.workerAsk?.seq === seq ? $.evolve({ workerAsk: null }) : $,
     LoadedFile: ($, { sizeBytes }) => $.evolve({ sizeBytes }),
     RequestedPassword: ($, { incorrect }) =>
       $.evolve({ busy: false, incorrectPassword: incorrect }),
@@ -457,70 +444,58 @@ export const BinaryPreview = Html.component({
     ReceivedArchive: ($, { entries }) => $.evolve({ busy: false, archive: entries }),
     ReceivedDatabase: ($, { tables }) => {
       const first = tables[0];
-      return first === undefined
-        ? $.evolve({ busy: false, tables })
-        : $.evolve({
-            tables,
-            selectedTable: first.name,
-            ...send($.model, { type: "rows", table: first.name, page: 0 }),
-          });
+      if (first === undefined) return $.evolve({ busy: false, tables });
+      const rows = send({ type: "rows", table: first.name, page: 0 });
+      return $.evolve({ tables, selectedTable: first.name, ...rows.model }).run(rows.command);
     },
     ReceivedRows: ($, { rows }) => $.evolve({ busy: false, rows }),
     ReceivedEntry: ($, { path, view }) => $.evolve({ busy: false, entry: { path, view } }),
-    SubmittedPassword: ($, { password }) =>
-      $.evolve({ incorrectPassword: null, ...send($.model, { type: "unlock", password }) }),
+    SubmittedPassword: ($, { password }) => {
+      const unlock = send({ type: "unlock", password });
+      return $.evolve({ incorrectPassword: null, ...unlock.model }).run(unlock.command);
+    },
     PressedBack: ($) =>
       $.model.selectedPath !== null
-        ? $.evolve({
-            error: null,
-            entry: null,
-            selectedPath: null,
-            ...($.model.busy
-              ? { busy: false, ...askWorker($.model, WorkerAsk.DismissEntry()) }
-              : {}),
-          })
+        ? $.evolve({ error: null, entry: null, selectedPath: null, busy: false }).run(
+            // An entry still being read is left: its reply is dropped.
+            ...($.model.busy ? [Command.interrupt(AskBinary)] : []),
+            CloseBinaryEntry.make(),
+          )
         : $.evolve({
             error: null,
             entry: null,
             folder: $.model.folder.replace(/(?:[^/]+)?\/$/, ""),
           }),
     OpenedFolder: ($, { path }) => $.evolve({ folder: `${path}/` }),
-    OpenedEntry: ($, { path, entryPath }) =>
-      $.evolve({
-        selectedPath: path,
-        entry: null,
-        ...send($.model, { type: "entry", path: entryPath }),
-      }),
-    PickedTable: ($, { name }) =>
-      $.model.busy
-        ? $
-        : $.evolve({
-            selectedTable: name,
-            page: 0,
-            rows: null,
-            ...send($.model, { type: "rows", table: name, page: 0 }),
-          }),
+    OpenedEntry: ($, { path, entryPath }) => {
+      const entry = send({ type: "entry", path: entryPath });
+      return $.evolve({ selectedPath: path, entry: null, ...entry.model }).run(entry.command);
+    },
+    PickedTable: ($, { name }) => {
+      if ($.model.busy) return $;
+      const rows = send({ type: "rows", table: name, page: 0 });
+      return $.evolve({ selectedTable: name, page: 0, rows: null, ...rows.model }).run(
+        rows.command,
+      );
+    },
     PressedPreviousRows: ($) => {
       const page = $.model.page - 1;
-      return $.model.busy || page < 0
-        ? $
-        : $.evolve({
-            page,
-            rows: null,
-            ...send($.model, { type: "rows", table: $.model.selectedTable, page }),
-          });
+      if ($.model.busy || page < 0) return $;
+      const rows = send({ type: "rows", table: $.model.selectedTable, page });
+      return $.evolve({ page, rows: null, ...rows.model }).run(rows.command);
     },
     PressedNextRows: ($) => {
       const page = $.model.page + 1;
-      return $.model.busy
-        ? $
-        : $.evolve({
-            page,
-            rows: null,
-            ...send($.model, { type: "rows", table: $.model.selectedTable, page }),
-          });
+      if ($.model.busy) return $;
+      const rows = send({ type: "rows", table: $.model.selectedTable, page });
+      return $.evolve({ page, rows: null, ...rows.model }).run(rows.command);
     },
-    PressedRetry: ($) => $.set(initialModel($.model.attempt + 1)),
+    PressedRetry: ($) =>
+      $.set(initialModel).run(
+        Command.interrupt(AskBinary),
+        CloseBinaryEntry.make(),
+        openFile($.props),
+      ),
   },
   view: (h, model) => {
     const props = h.props;
@@ -833,22 +808,18 @@ export const BinaryPreview = Html.component({
                       .class("p-6 text-xs text-muted-foreground")
                       .children(m(msg("This database has no readable tables.")));
 
-    return h.div.class("flex min-h-0 flex-1 flex-col overflow-hidden").children(
-      h.div
-        .key(`worker:${props.url}:${model.attempt}`)
-        .class("hidden")
-        .onMount(
-          MountBinaryWorker({
-            url: props.url,
-            name: props.name,
-            kind: props.kind,
-            ask: model.workerAsk,
-            entryOpen: model.selectedPath !== null,
-          }),
-        ),
-      archiveBar,
-      tableBar,
-      body,
-    );
+    return h.div
+      .class("flex min-h-0 flex-1 flex-col overflow-hidden")
+      .children(archiveBar, tableBar, body);
   },
 });
+
+export const BinaryPreview = BinaryPreviewNoDeps.pipe(
+  Component.provide(
+    Layer.mergeAll(OpenBinary.layer, AskBinary.layer, CloseBinaryEntry.layer).pipe(
+      Layer.provideMerge(BinaryWorker.layer),
+      Layer.provide(FetchHttpClient.layer),
+    ),
+    { local: true },
+  ),
+);
