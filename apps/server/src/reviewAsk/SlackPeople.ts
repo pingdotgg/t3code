@@ -1,4 +1,11 @@
-import { SlackError, SlackUserId, WS_METHODS, type WsRpcGroup } from "@t3tools/contracts";
+import {
+  SLACK_DEFAULT_COMMAND,
+  SlackError,
+  SlackUserId,
+  WS_METHODS,
+  type WsRpcGroup,
+} from "@t3tools/contracts";
+import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -8,8 +15,10 @@ import * as Schema from "effect/Schema";
 import type * as Rpc from "effect/rpc/Rpc";
 import type * as RpcGroup from "effect/rpc/RpcGroup";
 
+import * as ServerSettings from "../serverSettings.ts";
 import { SLACKBOT_ID } from "../slack/SlackDirectory.ts";
 import { SlackGateway } from "../slack/SlackGateway.ts";
+import * as SlackService from "../slack/SlackService.ts";
 
 type SlackPerson = Rpc.Success<
   Rpc.ExtractTag<RpcGroup.Rpcs<typeof WsRpcGroup>, typeof WS_METHODS.reviewAskSearchPeople>
@@ -38,6 +47,8 @@ interface DirectoryMember {
 
 const make = Effect.gen(function* () {
   const gateway = yield* SlackGateway;
+  const settings = yield* ServerSettings.ServerSettingsService;
+  const slack = yield* SlackService.SlackService;
 
   const fetchDirectory = Effect.fn("SlackPeople.fetchDirectory")(function* () {
     const members = new Map<SlackUserId, DirectoryMember>();
@@ -81,9 +92,20 @@ const make = Effect.gen(function* () {
     return [...members.values()];
   });
 
-  const directory = yield* Effect.cachedWithTTL(fetchDirectory(), (exit) =>
-    Exit.isSuccess(exit) ? "24 hours" : 0,
-  );
+  const directories = yield* Cache.makeWith((_identity: string) => fetchDirectory(), {
+    capacity: 1,
+    timeToLive: (exit) => (Exit.isSuccess(exit) ? "24 hours" : 0),
+  });
+  // Slack ids belong to one workspace, and writes follow the current command and login.
+  const directory = Effect.gen(function* () {
+    const command = yield* settings.getSettings.pipe(
+      Effect.map((current) => current.slack.command),
+      Effect.orElseSucceed(() => SLACK_DEFAULT_COMMAND),
+    );
+    const status = yield* slack.status;
+    const login = status._tag === "not-connected" ? [] : [status.teamId, status.userId];
+    return yield* Cache.get(directories, [command, ...login].join("\n"));
+  });
 
   const search = Effect.fn("SlackPeople.search")(function* (query: string) {
     const term = normalize(query);

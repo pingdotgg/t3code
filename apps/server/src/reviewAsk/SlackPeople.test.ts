@@ -1,11 +1,18 @@
 import { describe, expect, it } from "@effect/vitest";
-import { SlackError } from "@t3tools/contracts";
+import {
+  SlackError,
+  SlackTeamId,
+  SlackUserId,
+  type SlackConnectionStatus,
+} from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as ServerSettings from "../serverSettings.ts";
 import {
   SlackGateway,
   type SlackReadTool,
@@ -13,6 +20,7 @@ import {
   type SlackToolResponse,
   SlackToolResponses,
 } from "../slack/SlackGateway.ts";
+import * as SlackService from "../slack/SlackService.ts";
 import * as SlackPeople from "./SlackPeople.ts";
 
 type Handlers = {
@@ -49,6 +57,10 @@ const TOVE = member("U0000000011", "Tove Lindqvist", {
 });
 const SAM = member("U0000000012", "Sam Kariuki", { email: "sam.k@example.com" });
 
+const ME = SlackUserId.make("U0000000001");
+const TEAM = SlackTeamId.make("T0000000001");
+const connected: SlackConnectionStatus = { _tag: "connected", userId: ME, teamId: TEAM };
+
 const setup = Effect.fnUntraced(function* (
   respond: (args: SlackToolArgs["slack_get_users"], call: number) => unknown,
 ) {
@@ -71,10 +83,20 @@ const setup = Effect.fnUntraced(function* (
         : handler(args);
     },
   });
+  const status = yield* Ref.make(connected);
   const context = yield* Layer.build(
-    SlackPeople.layer.pipe(Layer.provide(Layer.succeed(SlackGateway, gateway))),
+    SlackPeople.layer.pipe(
+      Layer.provide(Layer.succeed(SlackGateway, gateway)),
+      Layer.provide(Layer.mock(SlackService.SlackService)({ status: Ref.get(status) })),
+      Layer.provideMerge(ServerSettings.layerTest()),
+    ),
   );
-  return { people: Context.get(context, SlackPeople.SlackPeople), calls };
+  return {
+    people: Context.get(context, SlackPeople.SlackPeople),
+    settings: Context.get(context, ServerSettings.ServerSettingsService),
+    status,
+    calls,
+  };
 });
 
 const directory = (...members: ReadonlyArray<unknown>) => setup(() => ({ members }));
@@ -122,6 +144,36 @@ describe("SlackPeople directory", () => {
       expect(yield* people.search("tove").pipe(Effect.flip)).toMatchObject({ reason: "failed" });
       expect(ids(yield* people.search("tove"))).toEqual(["U0000000011"]);
     }),
+  );
+});
+
+describe("SlackPeople directory identity", () => {
+  const elsewhere = member("U0000000091", "Tove Lindqvist", { email: "tove.l@example.com" });
+
+  it.effect.each(["command", "login", "workspace"] as const)(
+    "answers from the new directory once the Slack %s changes",
+    (change) =>
+      Effect.gen(function* () {
+        let current = TOVE;
+        const { people, settings, status } = yield* setup(() => ({ members: [current] }));
+        const reviewer = { gitlabUsername: "tove.l", name: "Tove Lindqvist" };
+        expect(yield* people.resolve(reviewer)).toBe("U0000000011");
+
+        current = elsewhere;
+        if (change === "command") {
+          yield* settings.updateSettings({ slack: { command: "other-gateway" } });
+        } else {
+          yield* Ref.set(status, {
+            ...connected,
+            ...(change === "login"
+              ? { userId: SlackUserId.make("U0000000002") }
+              : { teamId: SlackTeamId.make("T0000000002") }),
+          });
+        }
+
+        expect(ids(yield* people.search("tove"))).toEqual(["U0000000091"]);
+        expect(yield* people.resolve(reviewer)).toBe("U0000000091");
+      }),
   );
 });
 
