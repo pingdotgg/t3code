@@ -697,6 +697,17 @@
   "dda5dec2ba19575c": "{count, plural, one {{count} байт} few {{count} байта} many {{count} байт} other {{count} байта}}",
   "133aaa0f98c2ea49": "''{name}'' превышает лимит вложений {size}.",
   "e5fd422e445391fc": "Ошибка загрузки. Нажмите, чтобы повторить.",
+  "a4e5a410cd2d20f3": "The bot is asking a question.",
+  "7a623910f01bd5a9": "The bot is waiting for an approval.",
+  "d23d48ac983a986a": "The bot proposed a plan to review.",
+  "a8a53895a61953a8": "Guest messages are waiting for review.",
+  "162543b00e7db3b4": "The bot run failed.",
+  "92515340c75ee9a9": "The bot delivered a pull request.",
+  "6275e4579d909504": "The bot linked an issue.",
+  "ce93f71f49ae2b86": "The workflow is paused.",
+  "4e90fe4c84ad0ed6": "The workflow stopped with a failure.",
+  "a6d2f35ac78b49a9": "The workflow delivered a result.",
+  "30c435303151a1d8": "The scheduled run failed.",
   "a37fc08ee9b0a937": "Отправка отзыва в OpenAI...",
   "66ebdd79f5bbcacd": "Отзыв отправлен в OpenAI",
   "f60f20f2831735fb": "ID треда: {feedbackId}",
@@ -3299,6 +3310,36 @@
   "56882e52919eb27c": "Edit bot",
   "e430a19d2a330c23": "New bot",
   "0a8761f56ffa514d": "A bot is a saved profile that runs as ordinary threads: its own project, model, permissions, and standing instructions.",
+  "e930e06f5ef78ca0": "The inbox action failed.",
+  "2e2a668bfa527e23": "Could not answer the question.",
+  "8f58d6c564a56c01": "Could not resume the workflow.",
+  "e8ff1a005bf42bb0": "Could not retry the automation.",
+  "5c595b40adbebdb9": "Could not stop the workflow.",
+  "7f27e39201a05653": "Could not stop the run.",
+  "f8593e8f036ba797": "Could not send the reply.",
+  "2405f759404ac180": "Why, optionally",
+  "506ff82513428cd3": "Reply to the bot",
+  "b3c97bf0d53ab5da": "Exceptions inbox",
+  "a65ad03dda72be9a": "All",
+  "b1ce6149856a7fd3": "Waiting on you",
+  "1168d0b54232a485": "Failed",
+  "f2a687289f3b3c81": "Доставки",
+  "8dd1af28f77c440a": "Reply",
+  "3d9761e81798fcd8": "Возобновить",
+  "0be6b2546df12f66": "Стоп",
+  "48276a7bf87523d5": "Open conversation",
+  "653405e4ed498d9f": "Отправить",
+  "65851594b5ea5d53": "Exceptions inbox",
+  "2c417595e2e99881": [
+    "Restore dismissed (",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ")"
+  ],
+  "b9277e1aa5546c16": "Nothing needs you. Exceptions and important deliveries from your bots land here.",
   "66227885099fc081": "Import failed",
   "d2f6a0b209b588fd": "Imported {count} bot",
   "6b4fe4c3be742abd": "Imported {count} bots",
@@ -3900,7 +3941,6 @@
   "507265b36dfc57fd": "Для копирования снимка нужно защищённое подключение браузера.",
   "ddc0b83fb4dddbaf": "Reply with details",
   "50636d18a34472f2": "PR #{number}",
-  "653405e4ed498d9f": "Отправить",
   "9bbecec926c3b695": "Повторить",
   "774d4893e42c8bb7": "Answered:",
   "42578390396d58b8": "Declined:",
@@ -9214,6 +9254,8 @@
   "298c7150a7621c80": "Simlock device hosts",
   "67937aa49179285e": "On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
   "f9904f78d3003f58": "Быстрый checkout рабочих деревьев",
+  "8833a64aded251d2": "One inbox on the Bots page for everything your bots need: questions, failures, and important deliveries, with reply, resume, and stop in place.",
+  "c80a0e1eca1ff12e": "Bot exceptions inbox",
   "ec7623deed751c05": [
     "Share a thread with a guest who watches it live in a browser and sends messages you approve. Needs T3 Connect: sign in and link this machine in",
     " ",
@@ -9348,7 +9390,6 @@
   "74e7837237a78a93": "Приостановить запись",
   "88838a688670154d": "Воспроизвести запись",
   "9aa5deeebe227be6": "Позиция воспроизведения записи",
-  "0be6b2546df12f66": "Стоп",
   "7dbd7e8943e8931f": "Открытие микрофона…",
   "efa31f38b611e912": "Не удалось воспроизвести запись. Попробуйте записать снова.",
   "0cebac0a2a6bdc99": "iPhone и iPad",
@@ -10298,7 +10339,6 @@
       "i": 1
     }
   ],
-  "f2a687289f3b3c81": "Доставки",
   "b07d394fdeed8b92": [
     "Доставки · ",
     {
@@ -10963,6 +11003,7 @@
   "8170dab7bfd7a7b5": "бета поделиться гость приглашение ссылка коллега наблюдать simplycode connect туннель",
   "f10c06cba0cdf7fe": "бета привязать другой компьютер vps агенты работают там делегировать",
   "bc0b409d89ce086e": "бета воркфлоу workflow надёжные запуски автоматизация шаги расписание webhook папка",
+  "5f75ca5669dcf823": "beta bots inbox exceptions questions failures deliveries approve resume",
   "b0d07f685196ec04": "beta bot unattended guardrails read only least privilege budget run limits concurrency",
   "8107e39c01abc669": "beta downtime recovery missed scheduled tasks server offline restart resume catch up",
   "8362a599b368fd13": "beta verification evidence checker deterministic tests verified unconfirmed pipeline",
@@ -12891,7 +12932,6 @@
       "v": "v"
     }
   ],
-  "3d9761e81798fcd8": "Возобновить",
   "8cebd63fc4c967d5": "Заново выполняется только упавший шаг; всё, что завершилось до него, сохраняется.",
   "bc1e0a2a0f1e9552": "Ждут вас",
   "a812f51e970740f1": [

@@ -75,6 +75,7 @@ import { BotAvatar } from "./BotAvatar";
 import { BotEditorDialog } from "./BotEditorDialog";
 import { exportBotsToFile } from "./BotImportDialog";
 import { BotProfileForm } from "./BotProfileForm";
+import { BotExceptionsInboxGate } from "./BotExceptionsInboxPanel";
 import {
   APPROVAL_MODE_RUNTIME_LABELS,
   botActivity,
@@ -849,6 +850,16 @@ export function BotsPage() {
                   ))}
                 </ul>
               </div>
+            ) : null}
+
+            {selected === null && environmentId !== null ? (
+              <BotExceptionsInboxGate
+                environmentId={environmentId}
+                bots={bots}
+                tasks={tasks}
+                shells={shells}
+                canOperate={canOperate}
+              />
             ) : null}
 
             {selected !== null && environmentId !== null ? (

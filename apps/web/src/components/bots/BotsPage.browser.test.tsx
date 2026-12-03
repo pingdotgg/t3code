@@ -34,6 +34,14 @@ describe("BotsPage", () => {
     });
   });
 
+  it("does not render the exceptions inbox while the lab is off", async () => {
+    await using _screen = await render(<BotsPage />);
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain("No bots yet");
+    });
+    expect(document.body.textContent).not.toContain("Exceptions inbox");
+  });
+
   it("does not render run reports when botRunReportsEnabled is off", async () => {
     await using _screen = await render(<BotsPage />);
     await vi.waitFor(() => {

@@ -31,6 +31,7 @@ import { mobilePreferencesAtom } from "../../state/preferences";
 import { InFlightSection } from "./InFlightSection";
 import { formatEnvironmentQueryError } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
+import { BotExceptionsInboxSection } from "./BotExceptionsInboxSection";
 
 const TABS = [
   {
@@ -171,6 +172,7 @@ const TAB_ORDER: ReadonlyArray<WorkflowListTab> = ["needs-you", "running", "all"
 
 /** The Workflows tab: what waits on you first, in every environment this device is connected to. */
 export function WorkflowsScreen() {
+  const navigation = useNavigation();
   const { environments, isReady } = useEnvironments();
   const [tab, setTab] = useState<WorkflowListTab | null>(null);
   const insets = useSafeAreaInsets();
@@ -221,6 +223,15 @@ export function WorkflowsScreen() {
       contentInsetAdjustmentBehavior="automatic"
       contentContainerStyle={{ paddingBottom: insets.bottom + 96 }}
     >
+      <BotExceptionsInboxSection
+        sections={sections.map(({ environment, snapshot }) => ({
+          environmentId: environment.environmentId,
+          snapshot,
+        }))}
+        onOpenRun={(environmentId, runId) =>
+          navigation.navigate("WorkflowRun", { environmentId, runId })
+        }
+      />
       {inFlightPanelEnabled ? (
         <InFlightSection
           sections={sections.map(({ environment, snapshot }) => ({

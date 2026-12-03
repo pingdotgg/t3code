@@ -34,6 +34,7 @@ export function LabsSettingsPanel() {
         <PromptSuggestionsRow />
         <SimlockHostsRow />
         <FastWorktreeCheckoutRow />
+        <BotExceptionsInboxRow />
         <DecisionCardsRow />
         <BotMemoryMarkdownEditorRow />
       </SettingsSection>
@@ -524,6 +525,30 @@ function FastWorktreeCheckoutRow() {
           checked={settings.fastWorktreeCheckout}
           onCheckedChange={(checked) => updateSettings({ fastWorktreeCheckout: Boolean(checked) })}
           aria-label={gt("Fast worktree checkout")}
+        />
+      }
+    />
+  );
+}
+
+function BotExceptionsInboxRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...searchableSetting("bot-exceptions-inbox")}
+      description={gt(
+        "One inbox on the Bots page for everything your bots need: questions, failures, and important deliveries, with reply, resume, and stop in place.",
+      )}
+      control={
+        <Switch
+          checked={settings.botExceptionsInboxEnabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ botExceptionsInboxEnabled: Boolean(checked) })
+          }
+          aria-label={gt("Bot exceptions inbox")}
         />
       }
     />

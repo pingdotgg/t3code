@@ -598,6 +598,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta workflow durable runs automation steps schedule webhook folder")],
   },
   {
+    id: "bot-exceptions-inbox",
+    title: msg("Bot exceptions inbox"),
+    to: "/settings/labs",
+    searchTerms: [msg("beta bots inbox exceptions questions failures deliveries approve resume")],
+  },
+  {
     id: "bot-unattended-profile",
     title: msg("Unattended work profile"),
     to: "/settings/labs",
