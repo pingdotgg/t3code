@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { toHtml } from "hast-util-to-html";
 import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
 import remarkParse from "remark-parse";
 import remarkRehype from "remark-rehype";
 import { unified } from "unified";
@@ -1046,6 +1047,144 @@ describe("chunked Markdown footnotes", () => {
     expect(footnotes?.chunkRefs.flat()).toEqual(["a", "b"]);
     const section = buildMarkdownFootnotesSection(definitions, footnotes)!.text;
     expect(section.startsWith("[^a] [^b]\n\n")).toBe(true);
+  });
+
+  it.each([
+    ["across rows", "| a | b |\n| --- | --- |\n| `unclosed | x |\n| [^1] | ` |"],
+    ["across header cells", "| ` | [^1] | ` |\n| --- | --- | --- |"],
+    ["with an escaped pipe inside code", "| a | b |\n| --- | --- |\n| `a\\|[^2]` | [^1] |"],
+  ])("matches GFM table footnotes %s", (_name, table) => {
+    const filler = "filler paragraph text.\n\n".repeat(10);
+    const text = `${filler}${table}\n\n${filler}[^1]: note\n[^2]: hidden\n`;
+    const parser = unified().use(remarkParse).use(remarkGfm).use(remarkRehype);
+    const render = (source: string) => toHtml(parser.runSync(parser.parse(source)));
+    const reference = 'href="#user-content-fn-1"';
+    expect(render(text)).toContain(reference);
+    expect(render(text)).not.toContain('href="#user-content-fn-2"');
+
+    const { chunks, definitions, footnotes } = splitMarkdown(text, 100);
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(footnotes?.chunkRefs.flat()).toEqual(["1"]);
+    const tableIndex = chunks.findIndex((chunk) => chunk.text.includes(table));
+    const prepared = prepareMarkdownChunk(
+      chunks[tableIndex]!.text,
+      tableIndex,
+      definitions,
+      footnotes,
+    );
+    expect(render(prepared.text)).toContain(reference);
+    expect(render(buildMarkdownFootnotesSection(definitions, footnotes)!.text)).toContain(
+      "<p>note ",
+    );
+  });
+
+  it.each([
+    ["ordered list starting at two", "| a |\n| --- |\n| x |\n2. item | [^1]", ["1"]],
+    ["list item with code", "| a | b |\n| --- | --- |\n| x | y |\n- `unclosed | [^1] | `", []],
+    ["lazy quote continuation", "> quote\n`unclosed\n| --- |\n[^1] | `", []],
+    ["nonbreaking space in the header", "\u00a0| a |\n| --- |\nx | [^1]", ["1"]],
+    ["indented code after a table", "| a |\n| --- |\n    code\nprose | [^1]", ["1"]],
+    ["delimiter outside a list item", "- intro\n  | a |\n| --- |\nx | [^1]", ["1"]],
+    ["delimiter inside a list item", "- intro\n  | a |\n  | --- |\n  x | [^1]", []],
+    ["lazy header inside a list item", "- intro\n| a |\n  | --- |\n  x | [^1]", []],
+    ["prose outside a list table", "- intro\n  | a |\n    | --- |\nx | [^1]", ["1"]],
+    ["overindented list table header", "- intro\n      | a |\n    | --- |\n  x | [^1]", ["1"]],
+  ])("matches GFM footnotes around a table boundary: %s", (_name, block, refs) => {
+    const filler = "filler paragraph text.\n\n".repeat(10);
+    const text = `${filler}${block}\n\n${filler}[^1]: note\n`;
+    const parser = unified().use(remarkParse).use(remarkGfm).use(remarkRehype);
+    const html = toHtml(parser.runSync(parser.parse(text)));
+    expect(html.includes('href="#user-content-fn-1"')).toBe(refs.length > 0);
+    expect(splitMarkdown(text, 100).footnotes?.chunkRefs.flat() ?? []).toEqual(refs);
+  });
+
+  it.each([
+    ["inline math pipes in body", "| a | b |\n| --- | --- |\n| $|x|$ | [^1] |", ["1"]],
+    [
+      "math after a short HTML comment",
+      "| a | b |\n| --- | --- |\n| <!--> $x|y$ --> | [^1] |",
+      ["1"],
+    ],
+    [
+      "footnote text inside TeX parens",
+      "| a | b |\n| --- | --- |\n| `open | \\(x[^1]\\) | ` |",
+      [],
+    ],
+    [
+      "footnote after TeX brackets",
+      "| a | b |\n| --- | --- |\n| `open | \\[x[^1]\\] [^1] | ` |",
+      ["1"],
+    ],
+    ["double-dollar math pipes in body", "| a | b |\n| --- | --- |\n| $$|x|$$ | [^1] |", ["1"]],
+    ["unclosed dollar before pipes", "| a | b |\n| --- | --- |\n| $|x | [^1] |", []],
+    ["math pipes inside code span", "| `$|$` | b |\n| --- | --- |\n| y | z | [^1] |", ["1"]],
+    [
+      "math pipes inside link destination",
+      "| [a](https://example.com/$|$) | b |\n| --- | --- |\n| y | z | [^1] |",
+      ["1"],
+    ],
+    [
+      "math pipes inside autolink",
+      "| <https://example.com/$|$> | b |\n| --- | --- |\n| y | z | [^1] |",
+      ["1"],
+    ],
+    [
+      "math pipes inside HTML text",
+      '| <span data-x="$|$">a</span> | b |\n| --- | --- |\n| y | z | [^1] |',
+      ["1"],
+    ],
+    [
+      "numeric closer after single dollar",
+      "| $x|y$2 | b |\n| --- | --- |\n| y | z | [^1] |",
+      ["1"],
+    ],
+    ["URL in single-dollar math", "| $https://x|y$ | b |\n| --- | --- |\n| y | z | [^1] |", ["1"]],
+    [
+      "comma before single-dollar closer followed by text",
+      "| $x|y,$z | b |\n| --- | --- |\n| y | z | [^1] |",
+      ["1"],
+    ],
+    [
+      "comma before closer followed by allowed punctuation",
+      "| a | b |\n| --- | --- |\n| $x|y,$. | [^1] |",
+      ["1"],
+    ],
+    [
+      "math consuming HTML tag start before second math span",
+      '| a | b |\n| --- | --- |\n| $<span title="$ $x|y$"> | [^1] |',
+      ["1"],
+    ],
+    ["triple-dollar math pipes in body", "| a | b |\n| --- | --- |\n| $$$x|y$$$ | [^1] |", ["1"]],
+    [
+      "triple-dollar math with matching spaces",
+      "| a | b |\n| --- | --- |\n| $$$ x|y $$$ | [^1] |",
+      ["1"],
+    ],
+    [
+      "triple-dollar math with mismatched spaces",
+      "| a | b |\n| --- | --- |\n| $$$ x|y$$$ | [^1] |",
+      [],
+    ],
+  ])("matches table-math footnote boundaries: %s", (_name, table, refs) => {
+    const filler = "filler paragraph text.\n\n".repeat(10);
+    const text = `${filler}${table}\n\n${filler}[^1]: note\n`;
+    const parser = unified()
+      .use(remarkParse)
+      .use(remarkGfm)
+      .use(remarkMath, { singleDollarTextMath: true })
+      .use(remarkRehype);
+    const html = toHtml(parser.runSync(parser.parse(text)));
+    expect(html.includes('href="#user-content-fn-1"')).toBe(refs.length > 0);
+    expect(splitMarkdown(text, 100).footnotes?.chunkRefs.flat() ?? []).toEqual(refs);
+  });
+
+  it.each([
+    ["TeX paren math pipes", "| a | b |\n| --- | --- |\n| \\(|x|\\) | [^1] |"],
+    ["TeX bracket math pipes", "| a | b |\n| --- | --- |\n| \\[|x|\\] | [^1] |"],
+  ])("keeps table footnotes after %s", (_name, table) => {
+    const filler = "filler paragraph text.\n\n".repeat(10);
+    const text = `${filler}${table}\n\n${filler}[^1]: note\n`;
+    expect(splitMarkdown(text, 100).footnotes?.chunkRefs.flat()).toEqual(["1"]);
   });
 
   it.each([
