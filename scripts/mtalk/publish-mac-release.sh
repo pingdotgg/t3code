@@ -71,6 +71,8 @@ node -e '
   fs.writeFileSync(process.argv[1], JSON.stringify(info, null, 2) + "\n", "utf8");
 ' "$BUILT_APP/Contents/Resources/mtalk-build-info.json" "$TAG" "$SHORT_SHA" "$RELEASE_REPO" "$ARCH"
 
+bash "$REPO_ROOT/scripts/mtalk/sign-mac-app.sh" "$BUILT_APP"
+
 STAGE_DIR="$(mktemp -d)"
 trap 'rm -rf "$STAGE_DIR"' EXIT
 

@@ -51,6 +51,8 @@ node -e '
   fs.writeFileSync(process.argv[1], JSON.stringify(info, null, 2) + "\n", "utf8");
 ' "$BUILT_APP/Contents/Resources/mtalk-build-info.json" "$BUILD_TAG" "$SHORT_SHA" "$RELEASE_REPO" "$ARCH"
 
+bash "$REPO_ROOT/scripts/mtalk/sign-mac-app.sh" "$BUILT_APP"
+
 WAS_RUNNING=0
 if pgrep -f "/Applications/mTalk.app" >/dev/null 2>&1; then
   WAS_RUNNING=1
