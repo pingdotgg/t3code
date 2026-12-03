@@ -604,6 +604,64 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
+/* Command run cards: a call, a service logo or a header fact arrives once and settles. */
+@keyframes command-run-row-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes command-run-tile-in {
+  from {
+    opacity: 0;
+    transform: scale(0.5);
+    width: 0;
+    margin-inline-start: 0;
+  }
+}
+
+@keyframes command-run-text-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+@keyframes command-run-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@utility animate-command-run-row-in {
+  animation: command-run-row-in 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  @media (prefers-reduced-motion: reduce) {
+    animation: command-run-fade-in 120ms ease-out both;
+  }
+}
+
+@utility animate-command-run-tile-in {
+  animation: command-run-tile-in 240ms var(--ease-drawer) both;
+  @media (prefers-reduced-motion: reduce) {
+    animation: command-run-fade-in 120ms ease-out both;
+  }
+}
+
+@utility animate-command-run-text-in {
+  animation: command-run-text-in 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  @media (prefers-reduced-motion: reduce) {
+    animation: command-run-fade-in 120ms ease-out both;
+  }
+}
+
+@utility animate-command-run-fade-in {
+  animation: command-run-fade-in 200ms ease-out both;
+  @media (prefers-reduced-motion: reduce) {
+    animation-duration: 120ms;
+  }
+}
+
 @utility visible-animate-spin {
   animation: var(--animate-spin);
   animation-play-state: var(--visible-animation-state, paused);

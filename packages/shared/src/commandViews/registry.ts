@@ -14,7 +14,14 @@ import type {
   CommandViewDefinition,
 } from "./types.ts";
 
-export type { CommandView } from "./types.ts";
+export type { CommandInvocation, CommandView } from "./types.ts";
+export { analyzeCommandLine, optionValue } from "./commandLine.ts";
+export {
+  gatewayCallArguments,
+  gatewayService,
+  gatewaySubjectArgument,
+  gatewayTool,
+} from "./mcpGateway.ts";
 
 /** The most a summary may add to each command item on the wire, as UTF-8 bytes of its JSON. */
 export const MAX_COMMAND_SUMMARY_BYTES = 300;

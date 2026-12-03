@@ -562,6 +562,19 @@ type MessagesTimelineRowContent =
       thought?: WorkLogEntry;
     }
   | {
+      /** Consecutive calls to one summarised CLI (mcp-gateway, recall, glab, dp), drawn as one card. */
+      kind: "command-run";
+      id: string;
+      createdAt: string;
+      runId: RunId | null;
+      program: string;
+      groupId: string;
+      entries: WorkLogEntry[];
+      /** The run is the newest work of a running turn, so more calls may still join it. */
+      live: boolean;
+      expanded: boolean;
+    }
+  | {
       kind: "working";
       id: string;
       createdAt: string | null;
@@ -715,6 +728,15 @@ type MessagesTimelineRowContent =
 export interface StableMessagesTimelineRowsState {
   byId: Map<string, MessagesTimelineRow>;
   result: MessagesTimelineRow[];
+}
+
+/** The CLI of a summarised command, such as `mcp-gateway`; null for every other entry. */
+function commandRunKey(entry: WorkLogEntry): string | null {
+  const summary =
+    entry.structuredPayload?.type === "command_execution"
+      ? entry.structuredPayload.summary
+      : undefined;
+  return summary === undefined ? null : summary.view.slice(0, summary.view.indexOf("."));
 }
 
 function workGroupId(timelineEntryId: string): string {
@@ -1362,7 +1384,10 @@ function attachTrailingToolGroupsToAssistant(
       if (!candidate || candidate.kind === "message") {
         break;
       }
-      if (candidate.kind === "work-toggle" && candidate.runId === runId) {
+      if (
+        (candidate.kind === "work-toggle" || candidate.kind === "command-run") &&
+        candidate.runId === runId
+      ) {
         hasTrailingToolGroup = true;
         lastTrailingWorkIndex = index;
         continue;
@@ -1796,7 +1821,9 @@ export function deriveMessagesTimelineRows(
         collapsedEntryIds.has(entry.id) ||
         collapsedSupersededEntryIds.has(entry.id) ||
         foldsByAnchorEntryId.has(entry.id) ||
-        supersededFoldsByAnchorEntryId.has(entry.id)
+        supersededFoldsByAnchorEntryId.has(entry.id) ||
+        // A command run is drawn by its own card, live or not, so it keeps one row id throughout.
+        commandRunKey(entry.entry) !== null
       ) {
         break;
       }
@@ -2139,30 +2166,43 @@ export function deriveMessagesTimelineRows(
         continue;
       }
       const groupedEntries = [timelineEntry.entry];
+      const runKey = commandRunKey(timelineEntry.entry);
+      const endsGroup = (nextEntry: TimelineEntry | undefined) =>
+        !nextEntry ||
+        nextEntry.kind !== "work" ||
+        nextEntry.entry.sourceActivityKind === "context-compaction" ||
+        (nextEntry.entry.itemType === "error" &&
+          nextEntry.entry.toolLifecycleStatus === "failed") ||
+        nextEntry.entry.tone === "error" ||
+        nextEntry.entry.sourceActivityKind === "runtime.error" ||
+        nextEntry.entry.itemType === "system_notice" ||
+        nextEntry.entry.itemType === "notification" ||
+        nextEntry.entry.itemType === "todo_list" ||
+        nextEntry.entry.questionAnswer !== undefined ||
+        isPendingApproval(nextEntry.entry) ||
+        activeWorkEntryIds.has(nextEntry.id) ||
+        collapsedEntryIds.has(nextEntry.id) ||
+        collapsedSupersededEntryIds.has(nextEntry.id) ||
+        foldsByAnchorEntryId.has(nextEntry.id) ||
+        supersededFoldsByAnchorEntryId.has(nextEntry.id) ||
+        (nextEntry.entry.runId ?? null) !== (timelineEntry.entry.runId ?? null) ||
+        nextEntry.attempt?.id !== timelineEntry.attempt?.id;
+      // A run takes in thoughts between its calls, but not after its last one.
+      const continuesRun = (from: number) => {
+        for (let ahead = from; ahead < timelineEntries.length; ahead += 1) {
+          const candidate = timelineEntries[ahead];
+          if (endsGroup(candidate) || candidate?.kind !== "work") return false;
+          const key = commandRunKey(candidate.entry);
+          if (key !== null) return key === runKey;
+          if (candidate.entry.itemType !== "reasoning") return false;
+        }
+        return false;
+      };
       let cursor = index + 1;
       while (cursor < timelineEntries.length) {
         const nextEntry = timelineEntries[cursor];
-        if (
-          !nextEntry ||
-          nextEntry.kind !== "work" ||
-          nextEntry.entry.sourceActivityKind === "context-compaction" ||
-          (nextEntry.entry.itemType === "error" &&
-            nextEntry.entry.toolLifecycleStatus === "failed") ||
-          nextEntry.entry.tone === "error" ||
-          nextEntry.entry.sourceActivityKind === "runtime.error" ||
-          nextEntry.entry.itemType === "system_notice" ||
-          nextEntry.entry.itemType === "notification" ||
-          nextEntry.entry.itemType === "todo_list" ||
-          nextEntry.entry.questionAnswer !== undefined ||
-          isPendingApproval(nextEntry.entry) ||
-          activeWorkEntryIds.has(nextEntry.id) ||
-          collapsedEntryIds.has(nextEntry.id) ||
-          collapsedSupersededEntryIds.has(nextEntry.id) ||
-          foldsByAnchorEntryId.has(nextEntry.id) ||
-          supersededFoldsByAnchorEntryId.has(nextEntry.id) ||
-          (nextEntry.entry.runId ?? null) !== (timelineEntry.entry.runId ?? null) ||
-          nextEntry.attempt?.id !== timelineEntry.attempt?.id
-        ) {
+        if (endsGroup(nextEntry) || nextEntry?.kind !== "work") break;
+        if (runKey === null ? commandRunKey(nextEntry.entry) !== null : !continuesRun(cursor)) {
           break;
         }
         groupedEntries.push(nextEntry.entry);
@@ -2171,6 +2211,32 @@ export function deriveMessagesTimelineRows(
       const visibleGroupedEntries = groupedEntries.filter((entry) =>
         workEntryIsVisibleInGroup(entry, workEntryIsInActiveRun(entry)),
       );
+      if (runKey !== null && visibleGroupedEntries.length > 0) {
+        const groupId = workGroupId(timelineEntry.id);
+        const live =
+          input.isWorking &&
+          timelineEntries
+            .slice(cursor)
+            .every(
+              (entry) =>
+                activeWorkEntryIds.has(entry.id) ||
+                (entry.kind === "work" && entry.entry.itemType === "reasoning"),
+            );
+        nextRows.push({
+          kind: "command-run",
+          id: `command-run:${timelineEntry.id}`,
+          createdAt: timelineEntry.createdAt,
+          runId: timelineEntry.entry.runId ?? null,
+          program: runKey,
+          groupId,
+          entries: visibleGroupedEntries,
+          live,
+          expanded: input.expandedWorkGroupIds?.has(groupId) ?? false,
+        });
+        hasActivityRow ||= visibleGroupedEntries.some(workEntryIsInActiveRun);
+        index = cursor - 1;
+        continue;
+      }
       if (visibleGroupedEntries.length > 0) {
         const activeInProgressToolEntries = visibleGroupedEntries.filter(workEntryIsInActiveRun);
         if (activeInProgressToolEntries.length > 0) {
@@ -2654,6 +2720,7 @@ function timelineRowIsWorkLog(row: MessagesTimelineRow | undefined): boolean {
     row !== undefined &&
     (row.kind === "work" ||
       row.kind === "work-toggle" ||
+      row.kind === "command-run" ||
       row.kind === "work-live" ||
       row.kind === "thinking")
   );
@@ -3151,6 +3218,19 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.active === bw.active &&
         Equal.equals(a.entry, bw.entry) &&
         Equal.equals(a.groupedEntries, bw.groupedEntries)
+      );
+    }
+
+    case "command-run": {
+      const bw = b as typeof a;
+      return (
+        a.createdAt === bw.createdAt &&
+        a.runId === bw.runId &&
+        a.program === bw.program &&
+        a.groupId === bw.groupId &&
+        a.live === bw.live &&
+        a.expanded === bw.expanded &&
+        Equal.equals(a.entries, bw.entries)
       );
     }
 
