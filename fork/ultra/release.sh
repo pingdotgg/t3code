@@ -7,6 +7,10 @@
 set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "as root" >&2; exit 1; }
 [ -n "${ZONE_BASE:-}" ] || { echo "fork/ultra/zone.sh first" >&2; exit 1; }
+# One release into a zone at a time, by hand or by Ultra's runner (fork/ultra/runner/deploy.sh holds this lock and passes it
+# on as fd 9).
+{ true >&9; } 2> /dev/null || exec 9> "/run/invz-$INVAPP_ZONE.lock"
+flock 9
 NAME=${1:?build name} SHA=${2:?commit} BASE=$ZONE_BASE
 case "$NAME" in *[!a-z0-9-]*) echo "bad name" >&2; exit 1;; esac
 case "$SHA" in *[!0-9a-f]*) echo "bad sha" >&2; exit 1;; esac

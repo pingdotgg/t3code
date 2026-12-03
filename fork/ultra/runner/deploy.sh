@@ -4,7 +4,8 @@
 # Root's own copy in /usr/local/sbin, of fork/ultra/runner/deploy.sh as setup.sh installed it. Nothing of the commit runs as
 # root, and of the runner's files root reads none: the gate's record is read as the runner's user, by root's copy of gate.sh.
 #   1. the commit is on main (main's history from GitHub, its commits alone), and isn't older than the zone's live one: a
-#      re-run of an older run never moves a zone back (fork/release-ultra.sh, by hand, can);
+#      re-run of an older run never moves a zone back (fork/release-ultra.sh, by hand, can); all under the zone's release
+#      lock, which release.sh takes too;
 #   2. its gate passed (/home/invci/gates/inv2-<sha12>, fork/ultra/gate.sh);
 #   3. the release builder builds it from the commit fetched anew (fork/ultra/build.sh, as invrelease);
 #   4. root's copies of the zone's unit and release script put it in place (fork/ultra/release.sh: it goes back to the
@@ -21,11 +22,26 @@ SHORT=${SHA:0:12}
 GATE=/home/invci/gates/inv2-$SHORT NAME=rel-$SHORT
 as() {
   local user=$1; shift
-  (cd / && runuser -u "$user" -- env -i HOME="/home/$user" USER="$user" LOGNAME="$user" SHELL=/bin/bash LANG=C.UTF-8 PATH=/usr/bin:/bin "$@")
+  # Without the zone's lock (fd 9): it's root's, and nothing another user runs holds it.
+  (cd / && runuser -u "$user" -- env -i HOME="/home/$user" USER="$user" LOGNAME="$user" SHELL=/bin/bash LANG=C.UTF-8 PATH=/usr/bin:/bin "$@" 9>&-)
 }
 
-LIVE=$(readlink "/opt/invz-$ZONE/current" 2> /dev/null | sed -n 's#^releases/\([0-9a-f]\{40\}\)$#\1#p')
-[ "$LIVE" != "$SHA" ] || { echo "$SHORT is live in $ZONE already"; exit 0; }
+# One release into a zone at a time: this lock is release.sh's too (passed on as fd 9), so a release by hand waits for it,
+# and what's live can't change between the check below and the release.
+exec 9> "/run/invz-$ZONE.lock"
+flock 9
+CURRENT=$(readlink "/opt/invz-$ZONE/current" 2> /dev/null || true) LIVE=
+if [ -n "$CURRENT" ]; then
+  LIVE=$(printf '%s\n' "$CURRENT" | sed -n 's#^releases/\([0-9a-f]\{40\}\)$#\1#p')
+  [ -n "$LIVE" ] || { echo "$ZONE's current release isn't one this can read ($CURRENT): a person looks first" >&2; exit 1; }
+fi
+# Live only if it runs and answers too: a release cut short after current moved is put in place again.
+if [ "$LIVE" = "$SHA" ] && systemctl is-active --quiet "invz-$ZONE.service" &&
+  curl -fs -m 5 -o /dev/null "http://127.0.0.1:$PORT/.well-known/t3/environment"; then
+  echo "$SHORT is live in $ZONE already, and answers"
+  exit 0
+fi
+[ "$LIVE" != "$SHA" ] || LIVE=
 code=0
 as invrelease bash -c 'set -e; t=$(mktemp -d); trap "rm -rf \"$t\"" EXIT
   git clone -q --bare --filter=tree:0 --single-branch --branch main --no-tags "$1" "$t"

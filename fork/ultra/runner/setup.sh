@@ -36,17 +36,19 @@ chmod 440 /etc/sudoers.d/.invci
 visudo -cqf /etc/sudoers.d/.invci
 mv /etc/sudoers.d/.invci /etc/sudoers.d/invci
 
-if [ ! -x "$R/config.sh" ]; then
+if [ ! -e "$R/.runner" ]; then
+  IFS= read -r TOKEN || true
+  [ -n "${TOKEN:-}" ] || { echo "no registration token on stdin" >&2; exit 1; }
+  # A token goes only to a runner unpacked anew from the release checked by its sum, never to one already there (its user
+  # could have changed it).
+  systemctl stop "$UNIT" 2> /dev/null || true
+  rm -rf "$R"
   T=$(mktemp -d)
   trap 'rm -rf "$T"' EXIT
   curl -fsSL -o "$T/runner.tgz" "https://github.com/actions/runner/releases/download/v$VERSION/actions-runner-linux-x64-$VERSION.tar.gz"
   echo "$SUM  $T/runner.tgz" | sha256sum --check --quiet
   install -d -o "$U" -g "$U" -m 700 "$R"
   runuser -u "$U" -- tar -xzf - -C "$R" < "$T/runner.tgz"
-fi
-if [ ! -e "$R/.runner" ]; then
-  IFS= read -r TOKEN || true
-  [ -n "${TOKEN:-}" ] || { echo "no registration token on stdin" >&2; exit 1; }
   # In the environment (runuser keeps it, and sets HOME), so no process's arguments ever hold it.
   (cd "$R" && ACTIONS_RUNNER_INPUT_TOKEN="$TOKEN" runuser -u "$U" -- ./config.sh --unattended --url https://github.com/amiriteorg \
     --runnergroup invincible --name "$NAME" --labels invincible-ultra --work _work --replace > /dev/null)
