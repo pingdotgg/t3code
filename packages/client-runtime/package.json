@@ -395,6 +395,10 @@
       "types": "./src/state/usageProgress.ts",
       "default": "./src/state/usageProgress.ts"
     },
+    "./state/referee": {
+      "types": "./src/state/referee.ts",
+      "default": "./src/state/referee.ts"
+    },
     "./state/server": {
       "types": "./src/state/server.ts",
       "default": "./src/state/server.ts"

@@ -273,6 +273,7 @@ import * as ProcessDiagnostics from "./diagnostics/ProcessDiagnostics.ts";
 import * as ProcessResourceMonitor from "./diagnostics/ProcessResourceMonitor.ts";
 import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
+import * as RefereeReader from "./referee/RefereeReader.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import { commandFeatureUsage, featureUsage } from "./telemetry/FeatureUsage.ts";
 import type { TelemetryOwner } from "./telemetry/Identify.ts";
@@ -1547,6 +1548,10 @@ export const layerWsRpc = (
       const jarvisToday = Option.getOrElse(
         yield* Effect.serviceOption(JarvisToday.JarvisToday),
         () => JarvisToday.unavailable,
+      );
+      const refereeReader = Option.getOrElse(
+        yield* Effect.serviceOption(RefereeReader.RefereeReader),
+        () => RefereeReader.unavailable,
       );
       const cliSessionHandOff = Option.getOrElse(
         yield* Effect.serviceOption(CliSessionHandOff.CliSessionHandOff),
@@ -3066,6 +3071,7 @@ export const layerWsRpc = (
           }),
         [WS_METHODS.serverGetProcessDiagnostics]: (_input) => processDiagnostics.read,
         [WS_METHODS.serverGetHostResources]: (_input) => hostResources.read,
+        [WS_METHODS.refereeSubscribe]: () => refereeReader.changes,
         [WS_METHODS.serverGetProcessResourceHistory]: (input) =>
           processResourceMonitor.readHistory(input),
         [WS_METHODS.serverGetResourceTelemetryHistory]: (input) =>
