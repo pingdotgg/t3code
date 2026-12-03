@@ -15,8 +15,15 @@ import {
   AssistantCitation,
   ProviderApprovalDecision,
   ScheduledTaskId,
+  isOrchestrationV2WorkActive,
+  type OrchestrationV2TurnItemStatus,
   type WorktreeSetupSnapshot,
 } from "@t3tools/contracts";
+import {
+  subagentCardDetail,
+  summarizeSubagentStatuses,
+} from "@t3tools/client-runtime/state/subagent-display";
+import { resolveViewedImageAsset } from "@t3tools/client-runtime/work-log/presentation";
 import { turnItemOutputText } from "@t3tools/client-runtime/work-log/item-detail";
 import { TimestampFormat } from "@t3tools/contracts/settings";
 import {
@@ -39,7 +46,7 @@ import * as Stream from "effect/Stream";
 import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 
-import { msg, plural, part as gtPart } from "gt-i18n";
+import { msg, plural, part as gtPart, select } from "gt-i18n";
 import type { Marked } from "@t3tools/client-runtime/errors";
 import {
   AlarmClock,
@@ -54,6 +61,8 @@ import {
   GitPullRequest,
   Hammer,
   Link,
+  Lock,
+  Minus,
   Smartphone,
   CalendarClock,
   Check,
@@ -137,17 +146,26 @@ import { McpSignIn } from "./McpSignIn.ts";
 import { FeedbackRequestCard, LinkRequestCard, SecretRequestCard } from "./RequestCards.ts";
 import { ThreadIcons } from "./threadIcons.ts";
 import {
+  dividerModelText,
   ThreadRow,
   type ContextChip,
   type FileRef,
   liveThoughtPreview,
   liveWorkEntryLabel,
   ResponseSubagent,
+  type SubagentMember,
+  type ThreadRead,
   workEntryLabel,
   workEntryReadOutput,
+  workEntryThreadRead,
   workGroupSummary,
   type WorkEntry,
 } from "../../domain/thread/timeline.ts";
+import { AgentElapsed } from "./AgentElapsed.ts";
+import { ProviderIcon } from "../composer/providerIcons.ts";
+import { LightboxGallery, ShowLightbox } from "../../ui/ImageLightbox.ts";
+import { GetViewedImageUrl } from "../../queries/GetViewedImageUrl.ts";
+import { LiveThreadTitle } from "../../queries/LiveThreadTitle.ts";
 import { WorkingTimer } from "./WorkingTimer.ts";
 import { collapsedPlanPreview, planExportMarkdown, planFileName } from "./proposedPlan.ts";
 import { WorktreeSetupCard } from "./WorktreeSetupCard.ts";
@@ -194,6 +212,8 @@ export const TimelineRowProps = Schema.Struct({
   awaitingUser: Schema.optional(Schema.Boolean),
   /** The owner can show HTML and PDF files in the thread's integrated browser. */
   canOpenInBrowser: Schema.optional(Schema.Boolean),
+  /** Model display names by slug, which a model divider names its models by. */
+  modelNames: Schema.optional(Schema.Record(Schema.String, Schema.String)),
 });
 type TimelineRowProps = typeof TimelineRowProps.Type;
 
@@ -234,6 +254,7 @@ export const TimelineRowMessage = UiSchema.TaggedEnum({
   PressedOpenAutomation: { taskId: ScheduledTaskId },
   ClosedChipPopover: {},
   ChangedAppFullscreen: { fullscreen: Schema.Boolean },
+  PressedViewedImage: LightboxGallery.fields,
 });
 type TimelineRowMessage = typeof TimelineRowMessage.Type;
 
@@ -350,6 +371,10 @@ type Model = typeof TimelineRowModel.Type & {
   readonly taskTitle: string | null;
   /** While rewinding: whether the task folder keeps the project as a worktree, once read. */
   readonly taskFolderIsProject: boolean | null;
+  /** Titles of threads the row's entries read, by thread id, once looked up. */
+  readonly threadTitles: Readonly<Record<string, string>>;
+  /** Minted URLs of the images the row's reads opened, by path; null when unavailable. */
+  readonly viewedImageUrls: Readonly<Record<string, string | null>>;
 };
 
 const TimelineRowModel = Schema.Struct({
@@ -925,8 +950,11 @@ function renderUserMessage(
     if (chip.kind === "image" && attachmentId !== null) {
       const image = images.find((candidate) => candidate.attachmentId === attachmentId);
       const size = formatAttachmentSize(image?.sizeBytes ?? 0, m);
+      // apps/web ImageChipButton: the image's thumbnail once its tile has minted a URL.
+      const thumbnail = model.imageUrls[attachmentId];
       return {
         ...plain,
+        ...(thumbnail === undefined ? {} : { thumbnail }),
         extra: size,
         ariaLabel: m(msg`Image attachment, ${{ name: label }}, ${{ size }}`),
         pressable: true,
@@ -1645,11 +1673,15 @@ function renderEntry(
     (entry.action === "read" && workEntryReadOutput(entry, props.cwd) !== null);
   const state = toggle(model, `entry:${entry.id}`, false);
   const open = state.open;
-  const name = workEntryLabel(entry, m, props.cwd);
+  const read = threadReadOf(entry, props, model, false);
+  const name = read === null ? workEntryLabel(entry, m, props.cwd) : threadReadText(m, read);
   const label = h.span
     .class("min-w-0 flex-1 truncate text-left text-secondary-label")
     .attr("title", name)
-    .children(name);
+    .children(
+      // A row that opens on press cannot hold another control, so its title stays text.
+      read !== null && !hasDetail ? threadReadLabel(h, m, read, props) : name,
+    );
   const additions =
     entry.itemType === "file_change" &&
     (entry.additions > 0 || entry.deletions > 0) &&
@@ -1731,6 +1763,144 @@ function renderEntry(
 }
 
 function renderWorkGroup(
+  h: H,
+  m: M,
+  row: Extract<ThreadRow, { _tag: "WorkGroup" }>,
+  props: TimelineRowProps,
+  model: Model,
+  locale: string | undefined,
+) {
+  const group = renderWorkGroupBody(h, m, row, props, model, locale);
+  const strip = viewedImageStrip(h, m, row, props, model);
+  return strip === null ? group : h.div.children(group, strip);
+}
+
+/** apps/web threadReadLabel's text. */
+function threadReadText(m: M, read: ThreadRead & { readonly title: string }) {
+  const { status, title } = read;
+  return m(
+    msg`${select(
+      { status },
+      {
+        inProgress: gtPart`Reading thread “${{ title }}”`,
+        completed: gtPart`Read thread “${{ title }}”`,
+        failed: gtPart`Failed to read thread “${{ title }}”`,
+        declined: gtPart`Declined to read thread “${{ title }}”`,
+        stopped: gtPart`Stopped reading thread “${{ title }}”`,
+        other: gtPart`Reading thread “${{ title }}”`,
+      },
+    )}`,
+  );
+}
+
+/**
+ * apps/web ThreadReadLabel: the read thread's title links to it. Only a thread in this
+ * environment opens from here.
+ */
+function threadReadLabel(
+  h: H,
+  m: M,
+  read: ThreadRead & { readonly title: string },
+  props: TimelineRowProps,
+) {
+  const text = threadReadText(m, read);
+  const at = text.indexOf(read.title);
+  if (props.readOnly || read.environmentId !== props.environmentId || at < 0) return text;
+  return h.span.class("flex min-w-0").children(
+    h.span.class("shrink-0").children(text.slice(0, at)),
+    PlainButton(h, { onPress: TimelineRowMessage.PressedOpenThread({ threadId: read.threadId }) })
+      .class(
+        "min-w-0 cursor-pointer truncate rounded-sm text-foreground underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-ring",
+      )
+      .children(read.title),
+    h.span.class("shrink-0").children(text.slice(at + read.title.length)),
+  );
+}
+
+/** apps/web useThreadReadTarget: the thread an entry read, titled, or null. */
+function threadReadOf(entry: WorkEntry, props: TimelineRowProps, model: Model, live: boolean) {
+  const read = workEntryThreadRead(entry, props.environmentId ?? GUEST_ENVIRONMENT_ID, live);
+  if (read === null) return null;
+  const title = model.threadTitles[read.threadId]?.trim() || read.title?.trim() || "";
+  return title === "" ? null : { ...read, title };
+}
+
+/** apps/web viewedImageAssets: each opened image's asset, in this thread's workspace. */
+function viewedImageAssets(row: ThreadRow, props: TimelineRowProps) {
+  if (row._tag !== "WorkGroup" || props.environmentId === undefined) return [];
+  return (row.viewedImages ?? []).flatMap(({ path, pending }) => {
+    const asset = resolveViewedImageAsset(path, {
+      threadId: props.threadId,
+      workspaceRoot: props.cwd || null,
+    });
+    return asset === null ? [] : [{ path, pending, asset }];
+  });
+}
+
+/** apps/web ViewedImagesTimelineRow: the images a group's reads opened, under it. */
+function viewedImageStrip(
+  h: H,
+  m: M,
+  row: Extract<ThreadRow, { _tag: "WorkGroup" }>,
+  props: TimelineRowProps,
+  model: Model,
+) {
+  const images = viewedImageAssets(row, props);
+  if (images.length === 0) return null;
+  const shown = images.flatMap(({ path, asset }) => {
+    const url = model.viewedImageUrls[path];
+    return typeof url === "string" ? [{ src: `${url}${asset.srcFragment}`, name: asset.alt }] : [];
+  });
+  return h.div
+    .attr("data-image-gallery", "")
+    .class("flex flex-wrap items-start gap-2 px-0.5 pt-2")
+    .children(
+      images.map(({ path, pending, asset }) => {
+        const url = pending ? undefined : model.viewedImageUrls[path];
+        if (url === null) {
+          return h.span
+            .key(path)
+            .class(
+              "inline-flex items-center gap-1.5 rounded-md border border-border/40 bg-muted/40 px-2 py-1 text-xs text-muted-foreground",
+            )
+            .children(
+              LucideIcon(h, TriangleAlert, { size: 14 }),
+              [m(msg("Image unavailable")), asset.alt].filter(Boolean).join(" · "),
+            );
+        }
+        if (url === undefined) {
+          return h.span
+            .key(path)
+            .attr("aria-hidden", "true")
+            .class("inline-block h-24 w-32 rounded-lg border border-border/40 bg-muted/60");
+        }
+        const src = `${url}${asset.srcFragment}`;
+        return PlainButton(h, {
+          onPress: TimelineRowMessage.PressedViewedImage({
+            items: shown.map((item) => ({ ...item, kind: "image" as const, remote: false })),
+            index: Math.max(
+              0,
+              shown.findIndex((item) => item.src === src),
+            ),
+          }),
+        })
+          .key(path)
+          .attr("aria-label", m(msg`Preview ${{ name: asset.alt }}`))
+          .class("cursor-zoom-in rounded-lg")
+          .children(
+            h.img
+              .attr("src", src)
+              .attr("alt", asset.alt)
+              .attr("loading", "lazy")
+              .class(
+                "block h-auto max-h-40 w-auto max-w-full rounded-lg border border-border/40 object-contain",
+              ),
+          );
+      }),
+    );
+}
+
+function renderWorkGroupBody(
   h: H,
   m: M,
   row: Extract<ThreadRow, { _tag: "WorkGroup" }>,
@@ -1826,16 +1996,28 @@ function liveActivityRow(
   return (options.active ? box.onMount(ObserveVisibleAnimation({})) : box).children(line(false));
 }
 
-/** apps/web ThinkingTimelineRow. */
-function renderThinking(h: H, m: M) {
-  return h.div.attr("data-timeline-row", "thinking").children(
-    liveActivityRow(h, {
-      icon: () => ThreadIcons.brain(h, 16),
-      label: m(msg("Thinking")),
-      active: true,
-      shimmer: true,
-    }),
-  );
+/** apps/web ThinkingTimelineRow; while the provider starts, its logo and the step it reports. */
+function renderThinking(h: H, m: M, row: Extract<ThreadRow, { _tag: "Thinking" }>) {
+  const starting = row.starting;
+  return h.div
+    .attr("data-timeline-row", "thinking")
+    .children(
+      liveActivityRow(h, {
+        icon: () =>
+          starting !== undefined && starting.driver !== ""
+            ? h.span.class("flex opacity-70").children(
+                ProviderIcon(h, {
+                  driver: starting.driver,
+                  displayName: starting.driver,
+                  size: 16,
+                }),
+              )
+            : ThreadIcons.brain(h, 16),
+        label: starting === undefined ? m(msg("Thinking")) : m(starting.label),
+        active: true,
+        shimmer: true,
+      }),
+    );
 }
 
 /**
@@ -1851,6 +2033,8 @@ function renderLiveWorkGroup(
   locale: string | undefined,
 ) {
   const state = toggle(model, "group", false);
+  // apps/web's work-live `active`: false once the last step stopped or was declined.
+  const active = row.idle !== true;
   const latest =
     row.entries.findLast((entry) => isThreadActiveStatus(entry.status)) ?? row.entries.at(-1);
   if (latest === undefined) return h.div;
@@ -1859,11 +2043,15 @@ function renderLiveWorkGroup(
   );
   const thoughtLine = thought !== undefined && !state.open ? liveThoughtPreview(thought) : "";
   const thoughtIsStatus = thoughtLine !== "" && latest === thought;
+  const thinking = active ? m(msg("Thinking")) : m(msg("Thought"));
+  const read = latest.itemType === "reasoning" ? null : threadReadOf(latest, props, model, active);
   const label = thoughtIsStatus
-    ? m(msg("Thinking"))
+    ? thinking
     : latest.itemType === "reasoning"
-      ? liveThoughtPreview(latest) || m(msg("Thinking"))
-      : liveWorkEntryLabel(latest, m, props.cwd, true);
+      ? liveThoughtPreview(latest) || thinking
+      : read !== null
+        ? threadReadText(m, read)
+        : liveWorkEntryLabel(latest, m, props.cwd, active);
   return h.section
     .attr("aria-label", m(msg("Activity")))
     .attr("data-timeline-row", "work")
@@ -1895,7 +2083,7 @@ function renderLiveWorkGroup(
           liveActivityRow(h, {
             icon: () => entryIcon(h, latest),
             label,
-            active: true,
+            active,
             shimmer: false,
           }),
         ),
@@ -2272,6 +2460,161 @@ function renderApproval(
     );
 }
 
+// apps/web V2LifecycleRow STATUS_VISUALS.
+function subagentStatusDot(status: OrchestrationV2TurnItemStatus) {
+  switch (status) {
+    case "pending":
+    case "running":
+    case "waiting":
+      return "bg-info";
+    case "idle":
+      return "bg-muted-foreground/50";
+    case "completed":
+      return "bg-success";
+    case "failed":
+      return "bg-destructive";
+    default:
+      return "bg-muted-foreground/60";
+  }
+}
+
+function subagentStatusLabel(m: M, status: OrchestrationV2TurnItemStatus) {
+  switch (status) {
+    case "pending":
+      return m(msg({ context: "subagent status" })`Queued`);
+    case "running":
+      return m(msg({ context: "subagent status" })`Running`);
+    case "waiting":
+      return m(msg({ context: "subagent status" })`Waiting`);
+    case "idle":
+      return m(msg({ context: "subagent status" })`Idle · resumable`);
+    case "completed":
+      return m(msg({ context: "subagent status" })`Completed`);
+    case "failed":
+      return m(msg({ context: "subagent status" })`Failed`);
+    default:
+      return m(msg({ context: "subagent status" })`Stopped`);
+  }
+}
+
+/** apps/web SubagentAvatar: the provider's mark in a ring, with a status dot when given. */
+function subagentAvatar(h: H, member: SubagentMember, withStatus: boolean) {
+  return h.span
+    .key(member.id)
+    .attr("aria-hidden", "true")
+    .class(
+      "relative inline-flex size-6 shrink-0 items-center justify-center rounded-full border border-border/70 bg-muted ring-2 ring-background",
+    )
+    .children(
+      // A task on a linked environment runs a provider there; its driver here is only a label.
+      member.driver && member.remoteLabel === null
+        ? ProviderIcon(h, { driver: member.driver, displayName: member.driver, size: 14 })
+        : h.span.class("flex text-muted-foreground").children(ThreadIcons.bot(h, 14)),
+      withStatus &&
+        h.span.class(
+          "absolute -right-px -bottom-px size-2 rounded-full ring-2 ring-background",
+          subagentStatusDot(member.status),
+        ),
+    );
+}
+
+const SETTLED_SUBAGENT = new Set<OrchestrationV2TurnItemStatus>([
+  "completed",
+  "failed",
+  "cancelled",
+  "interrupted",
+]);
+
+/** apps/web SubagentTimelineLink: one agent, which opens its thread. */
+function subagentLink(h: H, m: M, member: SubagentMember, props: TimelineRowProps) {
+  const settled = SETTLED_SUBAGENT.has(member.status);
+  const detail = subagentCardDetail(
+    settled ? member.result || member.progress : member.progress || member.result,
+  );
+  const failed = member.status === "failed";
+  const statusLabel = subagentStatusLabel(m, member.status);
+  const threadId = props.readOnly ? null : member.childThreadId;
+  const content = [
+    subagentAvatar(h, member, true),
+    h.span
+      .class("min-w-0 flex-1")
+      .children(
+        h.span
+          .class("flex items-baseline gap-2")
+          .children(
+            h.span
+              .class("min-w-0 truncate text-xs font-medium text-foreground")
+              .children(member.title),
+            member.remoteLabel !== null &&
+              h.span
+                .class("shrink-0 text-xs text-muted-foreground")
+                .children(m(msg`on ${{ environment: member.remoteLabel }}`)),
+          ),
+        h.span
+          .class(
+            "block truncate text-2xs leading-relaxed",
+            failed ? "text-destructive" : "text-muted-foreground",
+          )
+          .children(detail ?? statusLabel),
+      ),
+    detail !== null &&
+      member.status !== "completed" &&
+      h.span
+        .class("shrink-0 text-xs", failed ? "text-destructive" : "text-muted-foreground")
+        .children(statusLabel),
+    h.span.class("shrink-0 text-xs text-muted-foreground tabular-nums").children(
+      AgentElapsed(h, {
+        key: `elapsed:${member.id}`,
+        props: {
+          status: member.status,
+          startedAt: member.startedAt,
+          completedAt: member.completedAt,
+        },
+      }),
+    ),
+    threadId !== null &&
+      h.span
+        .attr("aria-hidden", "true")
+        .class(
+          "flex shrink-0 text-muted-foreground/60 transition-colors group-hover/subagent:text-foreground",
+        )
+        .children(LucideIcon(h, ChevronRight, { size: 14 })),
+  ];
+  const className =
+    "group/subagent flex w-full min-w-0 items-center gap-2.5 rounded-md px-2 py-1.5 text-left";
+  return threadId === null
+    ? h.div
+        .key(member.id)
+        .attr("data-v2-item-type", "subagent")
+        .attr("aria-description", statusLabel)
+        .class(className)
+        .children(...content)
+    : PlainButton(h, { onPress: TimelineRowMessage.PressedOpenThread({ threadId }) })
+        .key(member.id)
+        .attr("data-v2-item-type", "subagent")
+        .attr("aria-label", m(msg`Open ${{ title: member.title }}`))
+        .attr("aria-description", statusLabel)
+        .class(
+          className,
+          "cursor-pointer transition-colors hover:bg-accent/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+        )
+        .children(...content);
+}
+
+/** apps/web subagentGroupTiming: from the first start to the last finish, live while any runs. */
+function subagentGroupTiming(members: ReadonlyArray<SubagentMember>) {
+  const starts = members.flatMap((member) => (member.startedAt ? [member.startedAt] : []));
+  const ends = members.flatMap((member) => (member.completedAt ? [member.completedAt] : []));
+  const live = members.some((member) => isOrchestrationV2WorkActive(member.status));
+  return {
+    status: live ? ("running" as const) : ("completed" as const),
+    startedAt: starts.length === 0 ? null : starts.toSorted()[0]!,
+    completedAt:
+      live || ends.length < members.length || ends.length === 0 ? null : ends.toSorted().at(-1)!,
+  };
+}
+
+/** apps/web V2EventTimelineRow for subagents: one agent's row, or several as a group. */
 function renderSubagent(
   h: H,
   m: M,
@@ -2279,50 +2622,95 @@ function renderSubagent(
   props: TimelineRowProps,
   model: Model,
 ) {
-  const state = toggle(model, "subagent", false);
-  const open = state.open;
-  const active = isThreadActiveStatus(row.status) || row.status === "pending";
-  return Card.Root(h)
+  const [first] = row.members;
+  if (first === undefined) return null;
+  if (row.members.length === 1) {
+    return h.div.attr("data-timeline-row", "subagent").children(subagentLink(h, m, first, props));
+  }
+  // apps/web V2SubagentGroup.
+  const state = toggle(model, "subagents", false);
+  const count = row.members.length;
+  const statuses = row.members.map((member) => member.status);
+  const active = statuses.some(isOrchestrationV2WorkActive);
+  const failed = statuses.some((status) => status === "failed");
+  const label = m(
+    msg`${plural({ count }, { one: gtPart`${{ count }} subagent`, other: gtPart`${{ count }} subagents` })}`,
+  );
+  const statusSummary = summarizeSubagentStatuses(statuses, m);
+  return h.div
     .attr("data-timeline-row", "subagent")
-    .class("text-xs")
+    .attr("data-subagent-group", "")
     .children(
-      h.div.class("flex items-center gap-2 px-3 py-2").children(
-        h.span.class("text-muted-foreground").children(ThreadIcons.bot(h, 13)),
-        PlainButton(h, { onPress: state.onPress })
-          .attr("aria-expanded", open ? "true" : "false")
-          .class("min-w-0 flex-1 truncate text-left text-[13px] text-foreground")
-          .children(m(row.title)),
-        Badge(h, {
-          variant: row.status === "failed" ? "error" : active ? "info" : "secondary",
-          size: "sm",
-        })
-          .class("font-mono")
-          .children(active ? m(msg({ context: "subagent status" })`Running`) : row.status),
-        row.childThreadId !== null &&
-          !props.readOnly &&
-          Button(h, {
-            variant: "ghost-muted",
-            size: "icon-micro",
-            onPress: TimelineRowMessage.PressedOpenThread({ threadId: row.childThreadId }),
-          })
-            .attr("aria-label", m(msg("Open subagent thread")))
-            .attr("title", m(msg("Open subagent thread")))
-            .children(ThreadIcons.externalLink(h, 11)),
-      ),
-      open &&
+      PlainButton(h, { onPress: state.onPress })
+        .attr("aria-expanded", state.open ? "true" : "false")
+        .attr("aria-label", label)
+        .attr("aria-description", statusSummary)
+        .class(
+          "flex w-full min-w-0 cursor-pointer items-center gap-2.5 py-2 pr-3.25 text-left transition-opacity hover:opacity-100",
+          state.open || active ? "text-foreground opacity-100" : "text-muted-foreground opacity-55",
+        )
+        .children(
+          h.span
+            .attr("aria-hidden", "true")
+            .class("flex shrink-0 items-center -space-x-1.5")
+            .children(
+              row.members.slice(0, 3).map((member) => subagentAvatar(h, member, false)),
+              count > 3 &&
+                h.span
+                  .class(
+                    "relative inline-flex size-6 items-center justify-center rounded-full bg-muted text-3xs font-medium text-muted-foreground ring-2 ring-background",
+                  )
+                  .children(`+${count - 3}`),
+            ),
+          h.span
+            .class("min-w-0 flex-1")
+            .children(
+              h.span.class("block text-xs font-semibold").children(label),
+              h.span
+                .class(
+                  "block truncate text-3xs text-muted-foreground",
+                  active ? "text-info" : failed ? "text-destructive" : "",
+                )
+                .children(statusSummary),
+            ),
+          h.span
+            .class("shrink-0 text-xs text-muted-foreground tabular-nums")
+            .children(
+              AgentElapsed(h, { key: "group-elapsed", props: subagentGroupTiming(row.members) }),
+            ),
+          h.span
+            .attr("aria-hidden", "true")
+            .class(
+              "flex shrink-0 text-muted-foreground transition-transform",
+              state.open ? "rotate-180" : "",
+            )
+            .children(LucideIcon(h, ChevronDown, { size: 14 })),
+        ),
+      state.open &&
         h.div
-          .class("flex flex-col gap-2 border-t border-border px-3 py-2")
-          .children(
-            h.div
-              .class("text-[11px] uppercase tracking-wide text-muted-foreground")
-              .children(row.driver),
-            h.pre
-              .class(
-                "max-h-40 overflow-auto whitespace-pre-wrap font-mono text-[11px] text-muted-foreground",
-              )
-              .children(row.prompt),
-            row.result.length > 0 && markdown(h, row.result, props, { className: "text-[13px]" }),
-          ),
+          .class("mt-1 mb-1 rounded-lg border border-border/60 bg-card/30 p-1")
+          .children(row.members.map((member) => subagentLink(h, m, member, props))),
+    );
+}
+
+/** apps/web HandoffRequestCard once answered, or while it waits in another thread. */
+function renderHandoffRequest(h: H, m: M, row: Extract<ThreadRow, { _tag: "HandoffRequest" }>) {
+  const icon = row.icon === "lock" ? Lock : row.icon === "check" ? Check : Minus;
+  return h.div
+    .attr("data-timeline-row", "handoff-request")
+    .attr("data-v2-item-type", "handoff_request")
+    .class(WORK_ROW)
+    .children(
+      h.span
+        .class(WORK_LINE)
+        .children(
+          h.span
+            .class("flex size-6 shrink-0 items-center justify-center text-icon-muted")
+            .children(LucideIcon(h, icon, { size: 14 })),
+          h.span
+            .class("min-w-0 flex-1 truncate text-secondary-label")
+            .children(`${m(msg("Move this thread"))} · ${m(row.label)}`),
+        ),
     );
 }
 
@@ -2637,6 +3025,11 @@ function renderDivider(
   row: Extract<ThreadRow, { _tag: "Divider" }>,
   props: TimelineRowProps,
 ) {
+  // apps/web names a divider's models from the provider catalog, by slug when it has none.
+  const modelText =
+    row.models === undefined ? null : dividerModelText(row.models, props.modelNames ?? {});
+  const label = row.models?.kind === "switch" && modelText !== null ? modelText : m(row.label);
+  const detail = row.models?.kind === "handoff" && modelText !== null ? modelText : row.detail;
   const content = [
     h.span
       .class(
@@ -2647,12 +3040,12 @@ function renderDivider(
           h.span
             .class("flex size-3 shrink-0 self-center")
             .children(LucideIcon(h, DIVIDER_ICONS[row.icon], { size: 12 })),
-        m(row.label),
+        label,
       ),
-    row.detail.length > 0 &&
+    detail.length > 0 &&
       h.span
         .class("ml-1.5 min-w-0 whitespace-pre-wrap opacity-70 wrap-anywhere")
-        .children(row.detailSeparator === false ? m(row.detail) : `·\u00a0${row.detail}`),
+        .children(row.detailSeparator === false ? m(detail) : `·\u00a0${detail}`),
   ];
   const rule = () => h.span.attr("aria-hidden", "true").class("h-px flex-1 bg-border/70");
   return h.div
@@ -2811,6 +3204,8 @@ function renderRow(h: H, m: M, props: TimelineRowProps, model: Model, locale: st
       return renderProviderError(h, m, row, props, locale);
     case "Subagent":
       return renderSubagent(h, m, row, props, model);
+    case "HandoffRequest":
+      return renderHandoffRequest(h, m, row);
     case "Notice":
       return renderNotice(h, m, row, props);
     case "Notification":
@@ -2922,8 +3317,9 @@ function renderRow(h: H, m: M, props: TimelineRowProps, model: Model, locale: st
     case "Status":
       return renderStatus(h, m, row, props);
     case "Thinking":
-      return renderThinking(h, m);
+      return renderThinking(h, m, row);
     case "TurnFold":
+    case "AttemptFold":
       return null;
   }
 }
@@ -2963,6 +3359,50 @@ export const TimelineRow = Html.component({
           row.rewind?.repositoriesFrom !== undefined
           ? { environmentId: props.environmentId, worktreePath: row.rewind.repositoriesFrom }
           : undefined;
+      },
+      restore: false,
+    },
+    // apps/web useThreadReadTarget: a read thread's own title.
+    threadTitles: {
+      queryMany: LiveThreadTitle,
+      args: ({ props }) => {
+        const environmentId = props.environmentId;
+        if (environmentId === undefined || props.row._tag !== "WorkGroup") return [];
+        const reads = new Map(
+          props.row.entries.flatMap((entry) => {
+            const read = workEntryThreadRead(entry, environmentId, false);
+            return read === null
+              ? []
+              : [
+                  [
+                    `${read.environmentId}:${read.threadId}`,
+                    { environmentId: read.environmentId, threadId: read.threadId },
+                  ] as const,
+                ];
+          }),
+        );
+        return [...reads.values()];
+      },
+      restore: false,
+    },
+    // apps/web ChatMarkdownAssetImage: each opened image through a short-lived asset URL.
+    viewedImages: {
+      queryMany: GetViewedImageUrl,
+      args: ({ props }) => {
+        const environmentId = props.environmentId;
+        if (environmentId === undefined) return [];
+        return viewedImageAssets(props.row, props).flatMap(({ pending, asset }) =>
+          pending
+            ? []
+            : [
+                {
+                  environmentId,
+                  threadId: asset.resource.threadId,
+                  path: asset.resource.path,
+                  hostOnly: asset.resource.hostOnly === true,
+                },
+              ],
+        );
       },
       restore: false,
     },
@@ -3092,6 +3532,7 @@ export const TimelineRow = Html.component({
                 fullscreen: event.fullscreen,
               }),
             ),
+      PressedViewedImage: ($, gallery) => $.run(ShowLightbox.make(gallery)),
       ChangedAppFullscreen: ($, { fullscreen }) =>
         $.emit(TimelineRowEvents.ChangedAppFullscreen({ rowId: $.props.row.id, fullscreen })),
       PressedCopy: ($, { id, text, kind }) => $.run(CopyText.make({ id, text, kind })),
@@ -3260,6 +3701,8 @@ export const TimelineRow = Html.component({
           taskFolderIsProject: AsyncResult.isSuccess(h.queries.taskFolder)
             ? h.queries.taskFolder.value
             : null,
+          threadTitles: threadTitlesOf(h.props, h.queries.threadTitles),
+          viewedImageUrls: viewedImageUrlsOf(h.props, h.queries.viewedImages),
         },
         h.reads.i18n.locale,
       ) ?? h.div,
@@ -3269,10 +3712,53 @@ export const TimelineRow = Html.component({
       GetEntryDetail.layer,
       LiveScheduledTaskTitles.layer,
       GetTaskFolderProjectIsWorktree.layer,
+      LiveThreadTitle.layer,
+      GetViewedImageUrl.layer,
+      ShowLightbox.layer,
       ExpandImages.layer,
       OpenAttachment.layer,
     ]),
   );
+
+function threadTitlesOf(
+  props: TimelineRowProps,
+  results: Component.KeyedResults<typeof LiveThreadTitle>,
+): Readonly<Record<string, string>> {
+  const titles: Record<string, string> = {};
+  const environmentId = props.environmentId;
+  if (environmentId === undefined || props.row._tag !== "WorkGroup") return titles;
+  for (const entry of props.row.entries) {
+    const read = workEntryThreadRead(entry, environmentId, false);
+    if (read === null) continue;
+    const found = results.get({ environmentId: read.environmentId, threadId: read.threadId });
+    if (Option.isSome(found) && AsyncResult.isSuccess(found.value.result)) {
+      titles[read.threadId] = found.value.result.value;
+    }
+  }
+  return titles;
+}
+
+function viewedImageUrlsOf(
+  props: TimelineRowProps,
+  results: Component.KeyedResults<typeof GetViewedImageUrl>,
+): Readonly<Record<string, string | null>> {
+  const urls: Record<string, string | null> = {};
+  const environmentId = props.environmentId;
+  if (environmentId === undefined) return urls;
+  for (const { path, pending, asset } of viewedImageAssets(props.row, props)) {
+    if (pending) continue;
+    const found = results.get({
+      environmentId,
+      threadId: asset.resource.threadId,
+      path: asset.resource.path,
+      hostOnly: asset.resource.hostOnly === true,
+    });
+    if (Option.isSome(found) && AsyncResult.isSuccess(found.value.result)) {
+      urls[path] = found.value.result.value;
+    }
+  }
+  return urls;
+}
 
 function taskTitleOf(
   row: ThreadRow,

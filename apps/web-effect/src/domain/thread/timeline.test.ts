@@ -1,28 +1,67 @@
 import { assert, it } from "@effect/vitest";
 import {
   ContextHandoffId,
+  EnvironmentId,
+  OrchestrationV2RunAttempt,
   OrchestrationV2RuntimeRequest,
   ProviderInstanceId,
   ProviderThreadId,
   RuntimeRequestId,
+  ThreadId,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 import { findInRows, findMatchAt } from "../../components/thread/threadFind.ts";
 import * as Projection from "../../services/ThreadProjection.test-fixtures.ts";
 import { mFallback } from "gt-i18n";
+import { messagesFor } from "../../i18n/messages.ts";
 
 import {
+  dividerModelText,
   liveWorkEntryLabel,
   projectThreadSnapshot,
   ThreadRow,
   workEntryLabel,
+  workEntryThreadRead,
 } from "./timeline.ts";
 import { at, attachmentMessage, item, message, projection, run } from "./timeline.test-fixtures.ts";
 
 const decodeRuntimeRequest = Schema.decodeUnknownSync(
   Schema.toCodecJson(OrchestrationV2RuntimeRequest),
 );
+const decodeAttempt = Schema.decodeUnknownSync(Schema.toCodecJson(OrchestrationV2RunAttempt));
+
+const attempt = (id: string, attemptOrdinal: number, status: "superseded" | "running") =>
+  decodeAttempt({
+    id,
+    runId: "run-1",
+    attemptOrdinal,
+    rootNodeId: `node-${id}`,
+    providerInstanceId: "devReplay",
+    providerThreadId: "provider-thread-1",
+    providerTurnId: null,
+    reason: attemptOrdinal === 1 ? "initial" : "steering_restart",
+    status,
+    startedAt: null,
+    completedAt: null,
+  });
+
+const userItem = (
+  ordinal: number,
+  id: string,
+  text: string,
+  inputIntent: "turn_start" | "steer" = "turn_start",
+) =>
+  item(ordinal, {
+    id,
+    type: "user_message",
+    messageId: `msg-${id}`,
+    inputIntent,
+    text,
+    attachments: [],
+    createdBy: "user",
+    creationSource: "web",
+  });
 
 it("leaves a turn of workspace setup, a system notice and its answer unfolded", () => {
   // A Codex turn as the server records it: setup, an MCP notice, the answer and a checkpoint.
@@ -291,8 +330,8 @@ it("asks an open question in the composer and notes it in the timeline", () => {
   assert.include(labels, "Input requested");
 });
 
-it("a running turn shows its running tool live, and thinking once nothing runs", () => {
-  const running = (status: "running" | "completed") => ({
+it("a running turn's last group stays live after its step succeeds, as apps/web", () => {
+  const running = (status: "running" | "completed" | "interrupted" | "failed") => ({
     ...projection,
     runs: [run("run-1", 1, "running", "msg-user")],
     messages: [message("msg-user", "run-1", "List the files")],
@@ -320,7 +359,17 @@ it("a running turn shows its running tool live, and thinking once nothing runs",
   );
   assert.isFalse(live.some((row) => row._tag === "Thinking"));
 
-  assert.strictEqual(projectThreadSnapshot(running("completed")).rows.at(-1)?._tag, "Thinking");
+  // apps/web latestToolKeepsActivityLive: a step that succeeded keeps the row live, no Thinking.
+  const done = projectThreadSnapshot(running("completed")).rows.at(-1);
+  assert.isTrue(done?._tag === "WorkGroup" && done.live && done.idle !== true);
+
+  // A stopped step idles the live row and Thinking follows it; a failed one ends it.
+  const stopped = projectThreadSnapshot(running("interrupted")).rows;
+  assert.isTrue(stopped.some((row) => row._tag === "WorkGroup" && row.idle === true));
+  assert.strictEqual(stopped.at(-1)?._tag, "Thinking");
+  const failed = projectThreadSnapshot(running("failed")).rows;
+  assert.isFalse(failed.some((row) => row._tag === "WorkGroup" && row.live));
+  assert.strictEqual(failed.at(-1)?._tag, "Thinking");
 });
 
 it("a message that starts a fresh session is headed by a New session divider", () => {
@@ -409,4 +458,159 @@ it("gives the meta row only to a run's last reply, and none while the run still 
     ["Looking at the module.", false],
     ["Done.", false],
   ]);
+});
+
+it("folds a steered-away attempt's output under one Superseded attempt row", () => {
+  // apps/web deriveSupersededAttemptFolds: a steer restarted the run in a new attempt.
+  const steered = (phase?: "final_answer") => ({
+    ...projection,
+    runs: [run("run-1", 1, "running", "msg-user-1", { completedAt: null })],
+    attempts: [attempt("attempt-1", 1, "superseded"), attempt("attempt-2", 2, "running")],
+    visibleTurnItems: [
+      userItem(0, "user-1", "Build it"),
+      item(1, {
+        id: "old-reply",
+        type: "assistant_message",
+        messageId: "msg-old",
+        text: "Starting on it",
+        streaming: false,
+        nodeId: "node-attempt-1",
+        ...(phase === undefined ? {} : { phase }),
+      }),
+      item(2, {
+        id: "old-cmd",
+        type: "command_execution",
+        input: "ls",
+        output: "",
+        exitCode: 0,
+        nodeId: "node-attempt-1",
+      }),
+      { ...userItem(3, "steer-1", "Change direction", "steer") },
+      item(4, {
+        id: "new-reply",
+        type: "assistant_message",
+        messageId: "msg-new",
+        text: "On it",
+        streaming: true,
+        nodeId: "node-attempt-2",
+      }),
+    ],
+  });
+  const rows = projectThreadSnapshot(steered()).rows;
+  const fold = rows.find((row) => row._tag === "AttemptFold");
+  assert.strictEqual(fold?.id, "attempt-fold:attempt-1");
+  const folded = rows.flatMap((row) =>
+    "foldId" in row && row.foldId === "attempt-fold:attempt-1" ? [row.id] : [],
+  );
+  assert.deepStrictEqual(folded, ["old-reply", "group:old-cmd"]);
+  // The fold row comes before what it folds; the steer and the new reply stay in view.
+  assert.isBelow(
+    rows.findIndex((row) => row._tag === "AttemptFold"),
+    rows.findIndex((row) => row.id === "old-reply"),
+  );
+  const newReply = rows.find((row) => row.id === "new-reply");
+  assert.strictEqual(newReply?._tag === "AssistantMessage" ? newReply.foldId : "missing", null);
+
+  // An attempt whose reply was a final answer still answered: nothing folds.
+  const retained = projectThreadSnapshot(steered("final_answer")).rows;
+  assert.isFalse(retained.some((row) => row._tag === "AttemptFold"));
+});
+
+it("draws subagents one provider turn launched together as one group row", () => {
+  const subagent = (ordinal: number, id: string, title: string) =>
+    item(ordinal, {
+      id,
+      type: "subagent",
+      subagentId: `node-${id}`,
+      driver: "codex",
+      providerInstanceId: "codex",
+      origin: "provider_native",
+      title,
+      prompt: title,
+      result: null,
+      childThreadId: null,
+      status: "running",
+      providerTurnId: "turn-1",
+    });
+  const rows = projectThreadSnapshot({
+    ...projection,
+    runs: [run("run-1", 1, "running", "msg-user-1", { completedAt: null })],
+    visibleTurnItems: [
+      userItem(0, "user-1", "Review it"),
+      subagent(1, "sub-1", "Check the tests"),
+      subagent(2, "sub-2", "Check the docs"),
+    ],
+  }).rows;
+  const groups = rows.filter((row) => row._tag === "Subagent");
+  assert.strictEqual(groups.length, 1);
+  assert.deepStrictEqual(
+    groups[0]?._tag === "Subagent" ? groups[0].members.map((member) => member.title) : [],
+    ["Check the tests", "Check the docs"],
+  );
+});
+
+it("names a model divider's models from the catalog, by slug without one", () => {
+  const models = {
+    kind: "switch" as const,
+    from: [{ model: "gpt-5", instanceId: "", effort: "high" }],
+    to: { model: "gpt-5-mini", instanceId: "", effort: "" },
+  };
+  assert.strictEqual(
+    dividerModelText(models, { "gpt-5": "GPT-5", "gpt-5-mini": "GPT-5 mini" }),
+    "GPT-5 high → GPT-5 mini",
+  );
+  assert.strictEqual(dividerModelText(models, {}), "gpt-5 high → gpt-5-mini");
+});
+
+it("names the provider a run is starting in its Thinking row", () => {
+  const rows = projectThreadSnapshot({
+    ...projection,
+    runs: [run("run-1", 1, "running", "msg-user-1", { completedAt: null })],
+    providerSessions: [
+      Projection.providerSession({
+        driver: "codex",
+        providerInstanceId: "devReplay",
+        startupPhase: "mcp",
+      }),
+    ],
+    visibleTurnItems: [userItem(0, "user-1", "Hello")],
+  }).rows;
+  const thinking = rows.at(-1);
+  assert.deepStrictEqual(
+    thinking?._tag === "Thinking" && thinking.starting !== undefined
+      ? [messagesFor(undefined)(thinking.starting.label), thinking.starting.driver]
+      : [],
+    ["Starting Codex MCP servers", "codex"],
+  );
+});
+
+it("finds the thread a t3_thread_read call read, and how it went", () => {
+  const rows = projectThreadSnapshot({
+    ...projection,
+    visibleTurnItems: [
+      userItem(0, "user-1", "Read the other thread"),
+      item(1, {
+        id: "read-1",
+        type: "dynamic_tool",
+        toolName: "t3_thread_read",
+        input: { threadId: "thread-other" },
+        output: null,
+      }),
+      item(2, {
+        id: "answer-1",
+        type: "assistant_message",
+        messageId: "msg-answer",
+        text: "Done",
+        streaming: false,
+      }),
+    ],
+  }).rows;
+  const entry = rows.flatMap((row) => (row._tag === "WorkGroup" ? row.entries : []))[0];
+  const environmentId = EnvironmentId.make("env-1");
+  assert.deepStrictEqual(entry && workEntryThreadRead(entry, environmentId, false), {
+    environmentId,
+    threadId: ThreadId.make("thread-other"),
+    title: null,
+    status: "completed",
+  });
 });

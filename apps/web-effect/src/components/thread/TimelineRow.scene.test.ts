@@ -130,4 +130,117 @@ describe("TimelineRow", () => {
         .toBeAbsent();
     }),
   );
+
+  it.effect("shows a subagent as apps/web's lifecycle row, which opens its thread", () =>
+    Effect.gen(function* () {
+      const childThreadId = ThreadId.make("child-1");
+      const s = yield* HtmlScene.make(TimelineRow, {
+        ...base,
+        row: ThreadRow.Subagent({
+          id: "sub-1",
+          foldId: null,
+          members: [member("sub-1", "Check the tests", childThreadId)],
+        }),
+      });
+      s.expect(Locator.text("Running"))
+        .toExist()
+        .click(HtmlLocator.role("button", { name: "Open Check the tests" }))
+        .emitted(TimelineRowEvents.RequestedOpenThread({ threadId: childThreadId }));
+    }),
+  );
+
+  it.effect("groups subagents launched together and lists them when opened", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(TimelineRow, {
+        ...base,
+        row: ThreadRow.Subagent({
+          id: "sub-1",
+          foldId: null,
+          members: [
+            member("sub-1", "Check the tests", null),
+            member("sub-2", "Check the docs", null),
+          ],
+        }),
+      });
+      s.expect(Locator.text("2 working"))
+        .toExist()
+        .expect(Locator.text("Check the docs"))
+        .toBeAbsent()
+        .click(HtmlLocator.role("button", { name: "2 subagents" }))
+        .emitted(TimelineRowEvents.ToggledDisclosure())
+        .expect(Locator.text("Check the docs"))
+        .toExist();
+    }),
+  );
+
+  it.effect("shows the starting provider's logo and step in the Thinking row", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(TimelineRow, {
+        ...base,
+        row: ThreadRow.Thinking({
+          id: "thinking-1",
+          starting: { label: "Starting Codex", driver: "codex" },
+        }),
+      });
+      s.expect(Locator.attr("data-provider-icon", "codex"))
+        .toExist()
+        .expect(Locator.text("Thinking"))
+        .toBeAbsent();
+      s.expectMount(ObserveVisibleAnimation({}));
+    }),
+  );
+
+  it.effect("names a model switch's models from the catalog", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(TimelineRow, {
+        ...base,
+        modelNames: { "gpt-5": "GPT-5", "gpt-5-mini": "GPT-5 mini" },
+        row: ThreadRow.Divider({
+          id: "model-switch:u1",
+          foldId: null,
+          label: "gpt-5 → gpt-5-mini",
+          detail: "",
+          icon: "none",
+          threadId: null,
+          actionLabel: "",
+          models: {
+            kind: "switch",
+            from: [{ model: "gpt-5", instanceId: "", effort: "" }],
+            to: { model: "gpt-5-mini", instanceId: "", effort: "" },
+          },
+        }),
+      });
+      s.expect(Locator.text("GPT-5 → GPT-5 mini")).toExist();
+    }),
+  );
+
+  it.effect("says how an agent's request to move the thread ended", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(TimelineRow, {
+        ...base,
+        row: ThreadRow.HandoffRequest({
+          id: "handoff-request-1",
+          foldId: null,
+          label: "Declined",
+          icon: "minus",
+        }),
+      });
+      s.expect(Locator.text("Move this thread · Declined")).toExist();
+    }),
+  );
 });
+
+function member(id: string, title: string, childThreadId: ThreadId | null) {
+  return {
+    id,
+    title,
+    driver: "codex",
+    status: "running" as const,
+    result: "",
+    progress: "",
+    startedAt: null,
+    completedAt: null,
+    childThreadId,
+    remoteLabel: null,
+  };
+}

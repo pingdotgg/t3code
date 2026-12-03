@@ -56,7 +56,8 @@ export function prepareImages(
   resolve: M,
 ): void {
   for (const img of root.querySelectorAll<HTMLImageElement>("img")) {
-    if (img.closest("pre") !== null) continue;
+    // A context chip's thumbnail is a minted URL its owner drew, not markdown.
+    if (img.closest("pre") !== null || img.dataset.contextChipThumbnail !== undefined) continue;
     const raw = img.getAttribute("src");
     const alt = img.getAttribute("alt") ?? "";
     const source = classifyMarkdownImageSource(raw, cwd);

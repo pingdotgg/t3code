@@ -3,7 +3,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { Story } from "effect/ui/testing";
 
-import { snapshotFromDetail } from "../../domain/thread/timeline.ts";
+import { snapshotFromDetail, ThreadRow } from "../../domain/thread/timeline.ts";
 import { ThreadTimeline, ThreadTimelineEvents, ThreadTimelineMessage } from "./ThreadTimeline.ts";
 import { TimelineRowEvents } from "./TimelineRow.ts";
 
@@ -122,6 +122,29 @@ describe("ThreadTimeline", () => {
         ThreadTimelineEvents.ChangedAppFullscreen({ rowId: "m-2", fullscreen: false }),
       );
       assert.isNull(s.model.fullscreenRowId);
+    }),
+  );
+
+  it.effect("loads a superseded attempt's deferred work when its fold opens", () =>
+    Effect.gen(function* () {
+      const anchor = TurnItemId.make("old-cmd");
+      const s = yield* Story.make(ThreadTimeline, {
+        ...props,
+        rows: [
+          ...rows,
+          ThreadRow.AttemptFold({
+            id: "attempt-fold:attempt-1",
+            foldId: null,
+            createdAt: "",
+            deferredWork: [anchor],
+            workFailed: false,
+          }),
+        ],
+      });
+      s.send(
+        ThreadTimelineMessage.ToggledFold({ foldId: "attempt-fold:attempt-1", open: true }),
+      ).emitted(ThreadTimelineEvents.RequestedFoldWork({ anchorIds: [anchor] }));
+      assert.isTrue(s.model.expanded["attempt-fold:attempt-1"]);
     }),
   );
 });

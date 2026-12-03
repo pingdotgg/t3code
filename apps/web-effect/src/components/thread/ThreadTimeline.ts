@@ -76,6 +76,8 @@ export const ThreadTimelineProps = Schema.Struct({
    * scrolling ancestor, reading each ancestor's computed style on every sync.
    */
   scrollContainer: Schema.optional(Schema.String),
+  /** Model display names by slug, from the environment's catalog, for model dividers. */
+  modelNames: Schema.optional(Schema.Record(Schema.String, Schema.String)),
 });
 export type ThreadTimelineProps = typeof ThreadTimelineProps.Type;
 
@@ -125,6 +127,8 @@ function foldLabel(header: TurnFoldRow, m: M) {
 }
 
 type TurnFoldRow = Extract<ThreadRow, { _tag: "TurnFold" }>;
+type AttemptFoldRow = Extract<ThreadRow, { _tag: "AttemptFold" }>;
+type FoldRow = TurnFoldRow | AttemptFoldRow;
 
 const Opening = Schema.Struct({ nonce: Schema.Number, rowId: Schema.NullOr(Schema.String) });
 
@@ -162,7 +166,7 @@ type TimelineItem =
   | { readonly _tag: "Row"; readonly row: ThreadRow }
   | {
       readonly _tag: "Fold";
-      readonly header: TurnFoldRow;
+      readonly header: FoldRow;
       readonly folded: ReadonlyArray<ThreadRow>;
     };
 
@@ -178,6 +182,8 @@ interface TimelineLayout {
   readonly groupedWithPrevious: ReadonlySet<string>;
   /** An approval or an answer is pending, which an MCP app leaves full screen for. */
   readonly awaitingUser: boolean;
+  /** Superseded attempts' folds by id; their rows name one as their `foldId`. */
+  readonly attemptFolds: ReadonlyMap<string, AttemptFoldRow>;
 }
 
 const isOwnMessage = (row: ThreadRow | undefined) =>
@@ -189,6 +195,10 @@ const isOwnSteer = (row: ThreadRow | undefined) =>
   (row.intent === "steer" || row.intent === "promoted_queued_to_steer");
 
 const inFold = (row: ThreadRow, foldId: string) => "foldId" in row && row.foldId === foldId;
+
+/** The superseded attempt fold a row is folded under, if any. */
+const attemptFoldOf = (row: ThreadRow, layout: TimelineLayout) =>
+  "foldId" in row && row.foldId !== null ? layout.attemptFolds.get(row.foldId) : undefined;
 
 /** Rows a shut fold still shows, as the projection marks them: in place, with no fold of their own. */
 function staysInView(row: ThreadRow) {
@@ -226,23 +236,29 @@ function timelineLayout(rows: ReadonlyArray<ThreadRow>): TimelineLayout {
     if (isOwnMessage(rows[at + 1])) groupedWithNext.add(row.id);
     if (isOwnMessage(rows[at - 1])) groupedWithPrevious.add(row.id);
   });
+  const attemptFolds = new Map<string, AttemptFoldRow>();
+  for (const row of rows) if (row._tag === "AttemptFold") attemptFolds.set(row.id, row);
   let index = 0;
   while (index < rows.length) {
     const current = rows[index]!;
     index += 1;
     keys.push(current.id);
     itemKeyOfRow.set(current.id, current.id);
-    if (current._tag !== "TurnFold") {
+    if (current._tag !== "TurnFold" && current._tag !== "AttemptFold") {
       items.push({ _tag: "Row", row: current });
       continue;
     }
     const folded: Array<ThreadRow> = [];
-    // The fold holds its rows, and between them the few that stay in view while it is shut.
+    // The fold holds its rows, and between them the few that stay in view while it is shut. A
+    // turn fold holds the attempt folds inside it with their rows.
+    const nested = new Set<string>();
     let end = index;
     for (let at = index; at < rows.length; at += 1) {
       const next = rows[at]!;
-      if (inFold(next, current.id)) end = at + 1;
-      else if (!staysInView(next)) break;
+      if (next._tag === "AttemptFold" && next.foldId === current.id) nested.add(next.id);
+      if (inFold(next, current.id) || ("foldId" in next && nested.has(next.foldId ?? ""))) {
+        end = at + 1;
+      } else if (!staysInView(next)) break;
     }
     for (; index < end; index += 1) {
       const next = rows[index]!;
@@ -259,6 +275,7 @@ function timelineLayout(rows: ReadonlyArray<ThreadRow>): TimelineLayout {
     groupedWithNext,
     groupedWithPrevious,
     awaitingUser: rowsAwaitUser(rows),
+    attemptFolds,
   };
   layoutCache.set(rows, layout);
   return layout;
@@ -283,6 +300,8 @@ function rowSpacing(row: ThreadRow, next: ThreadRow | undefined): string {
     case "TurnFold":
     case "Working":
       return "pb-1.5";
+    case "AttemptFold":
+      return "pb-2";
     case "Status":
       return "";
     case "Thinking":
@@ -341,6 +360,10 @@ function row(
       // Only an app row reads it, so a switch re-renders no other row.
       ...(value._tag === "McpApp" && props.onScreen === false ? { onScreen: false } : {}),
       ...(value._tag === "McpApp" && layout.awaitingUser ? { awaitingUser: true } : {}),
+      // Only a model divider reads them, so a catalog change re-renders no other row.
+      ...(value._tag === "Divider" && value.models !== undefined && props.modelNames !== undefined
+        ? { modelNames: props.modelNames }
+        : {}),
       ...(continuesSteer ? { continuesSteer: true } : {}),
       ...(layout.groupedWithNext.has(value.id) ? { groupedWithNext: true } : {}),
       ...(layout.groupedWithPrevious.has(value.id) ? { groupedWithPrevious: true } : {}),
@@ -352,19 +375,119 @@ function row(
   });
 }
 
+/** apps/web useDeferredWorkLoading's skeleton, while a fold's deferred work loads. */
+function workHistorySkeleton(h: H, m: M) {
+  return h.div
+    .attr("role", "status")
+    .attr("aria-label", m(msg("Loading work history")))
+    .class("space-y-2 px-1 pb-1 pt-3")
+    .children(
+      ["w-2/5", "w-3/5", "w-1/3"].map((width) =>
+        h.div
+          .key(width)
+          .attr("aria-hidden", "true")
+          .class("flex items-center gap-2")
+          .children(
+            Skeleton(h).class("size-3 shrink-0"),
+            Skeleton(h, { shape: "pill" }).class("h-2.5", width),
+          ),
+      ),
+    );
+}
+
+/** Whether a fold shows its rows: the reader opened it, or a find hit is inside it. */
+function foldOpen(
+  header: FoldRow,
+  rows: ReadonlyArray<ThreadRow>,
+  expanded: Readonly<Record<string, boolean>>,
+  hits: ReadonlySet<string>,
+) {
+  return (
+    (expanded[header.id] ?? false) ||
+    (hits.size > 0 && rows.some((row) => hits.has(row.id) && inFold(row, header.id)))
+  );
+}
+
+/** The press on a fold row: toggles it, or retries its failed work while open. */
+function foldPress(header: FoldRow, open: boolean, stored: boolean) {
+  return header.workFailed && open
+    ? ThreadTimelineMessage.PressedFailedFold({ anchorIds: header.deferredWork })
+    : ThreadTimelineMessage.ToggledFold({ foldId: header.id, open: !stored });
+}
+
+/** apps/web AttemptFoldTimelineRow: "Superseded attempt", cut off by a steer. */
+function attemptFold(h: H, m: M, header: AttemptFoldRow, open: boolean, stored: boolean) {
+  const loading = open && header.deferredWork.length > 0 && !header.workFailed;
+  return h.div
+    .key(header.id)
+    .attr("data-timeline-row", "attempt-fold")
+    .children(
+      PlainButton(h, { onPress: foldPress(header, open, stored) })
+        .attr("aria-expanded", open ? "true" : "false")
+        .attr("aria-busy", loading ? "true" : "false")
+        .attr("data-superseded-attempt-id", header.id.replace(/^attempt-fold:/, ""))
+        .class(
+          "flex w-full cursor-pointer select-none items-center gap-2 rounded-md border border-border/60 bg-muted/20 px-2.5 py-2 text-left transition-colors hover:bg-muted/35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+        )
+        .children(
+          h.span
+            .class("flex shrink-0 text-muted-foreground")
+            .children(open ? Icons.chevronDown(h, 14) : Icons.chevronRight(h, 14)),
+          h.span
+            .class("text-xs font-medium text-foreground/80")
+            .children(
+              m(msg("Superseded attempt")),
+              header.workFailed ? ` · ${m(msg("Couldn't load work. Click to retry."))}` : "",
+            ),
+          h.span.class("text-2xs text-muted-foreground").children(m(msg("Cut off by a steer"))),
+        ),
+      loading && workHistorySkeleton(h, m),
+    );
+}
+
 function fold(
   h: H,
   m: M,
-  header: TurnFoldRow,
+  header: FoldRow,
   folded: ReadonlyArray<ThreadRow>,
   props: ThreadTimelineProps,
   expanded: Readonly<Record<string, boolean>>,
   hits: ReadonlySet<string>,
   collapsedCitation: number | null,
 ) {
-  const findOpen = hits.size > 0 && folded.some((next) => hits.has(next.id));
+  const layout = timelineLayout(props.rows);
   const stored = expanded[header.id] ?? false;
-  const open = stored || findOpen;
+  const open = stored || (hits.size > 0 && folded.some((next) => hits.has(next.id)));
+  // A row folded under an attempt inside this fold belongs to this fold too.
+  const inThisFold = (row: ThreadRow) =>
+    inFold(row, header.id) || attemptFoldOf(row, layout)?.foldId === header.id;
+  const attemptShut = (row: ThreadRow) => {
+    const attempt = attemptFoldOf(row, layout);
+    return (
+      attempt !== undefined &&
+      attempt.id !== header.id &&
+      !foldOpen(attempt, folded, expanded, hits)
+    );
+  };
+  const rows = folded.map((value, index) => {
+    if ((!open && inThisFold(value)) || attemptShut(value)) return false;
+    const spaced = h.div.key(value.id).class(rowSpacing(value, folded[index + 1]));
+    if (value._tag === "AttemptFold") {
+      return spaced.children(
+        attemptFold(
+          h,
+          m,
+          value,
+          foldOpen(value, folded, expanded, hits),
+          expanded[value.id] ?? false,
+        ),
+      );
+    }
+    return spaced.children(row(h, value, props, hits, collapsedCitation));
+  });
+  if (header._tag === "AttemptFold") {
+    return h.div.key(header.id).children(attemptFold(h, m, header, open, stored), rows);
+  }
   // apps/web useDeferredWorkLoading: loading until the anchors' work lands or a load fails.
   const loading = open && header.deferredWork.length > 0 && !header.workFailed;
   const time =
@@ -378,12 +501,7 @@ function fold(
       // apps/web TurnFoldTimelineRow: a ruled row whose timestamp shows on hover.
       h.div.class("group/timeline-row mb-1.5 border-b border-border/60 pb-2 pe-0.5 pt-1").children(
         h.div.class("relative flex items-center gap-1").children(
-          PlainButton(h, {
-            onPress:
-              header.workFailed && open
-                ? ThreadTimelineMessage.PressedFailedFold({ anchorIds: header.deferredWork })
-                : ThreadTimelineMessage.ToggledFold({ foldId: header.id, open: !stored }),
-          })
+          PlainButton(h, { onPress: foldPress(header, open, stored) })
             .attr("aria-expanded", open ? "true" : "false")
             .attr("aria-busy", loading ? "true" : "false")
             .class(
@@ -403,32 +521,9 @@ function fold(
               )
               .children(time),
         ),
-        loading &&
-          h.div
-            .attr("role", "status")
-            .attr("aria-label", m(msg("Loading work history")))
-            .class("space-y-2 px-1 pb-1 pt-3")
-            .children(
-              ["w-2/5", "w-3/5", "w-1/3"].map((width) =>
-                h.div
-                  .key(width)
-                  .attr("aria-hidden", "true")
-                  .class("flex items-center gap-2")
-                  .children(
-                    Skeleton(h).class("size-3 shrink-0"),
-                    Skeleton(h, { shape: "pill" }).class("h-2.5", width),
-                  ),
-              ),
-            ),
+        loading && workHistorySkeleton(h, m),
       ),
-      folded.map(
-        (value, index) =>
-          (open || !inFold(value, header.id)) &&
-          h.div
-            .key(value.id)
-            .class(rowSpacing(value, folded[index + 1]))
-            .children(row(h, value, props, hits, collapsedCitation)),
-      ),
+      rows,
     );
 }
 
@@ -441,9 +536,13 @@ function item(
   hits: ReadonlySet<string>,
   collapsedCitation: number | null,
 ) {
-  return value._tag === "Row"
-    ? row(h, value.row, props, hits, collapsedCitation)
-    : fold(h, m, value.header, value.folded, props, expanded, hits, collapsedCitation);
+  if (value._tag === "Fold") {
+    return fold(h, m, value.header, value.folded, props, expanded, hits, collapsedCitation);
+  }
+  // A superseded attempt's row away from its fold row still hides while that fold is shut.
+  const attempt = attemptFoldOf(value.row, timelineLayout(props.rows));
+  if (attempt !== undefined && !foldOpen(attempt, props.rows, expanded, hits)) return null;
+  return row(h, value.row, props, hits, collapsedCitation);
 }
 
 /**
@@ -512,7 +611,8 @@ export const ThreadTimeline = Html.component({
       const step = $.evolve({ expanded: (map) => ({ ...map, [foldId]: open }), followHeld: true });
       const header = open
         ? $.props.rows.find(
-            (row): row is TurnFoldRow => row._tag === "TurnFold" && row.id === foldId,
+            (row): row is FoldRow =>
+              (row._tag === "TurnFold" || row._tag === "AttemptFold") && row.id === foldId,
           )
         : undefined;
       return header !== undefined && header.deferredWork.length > 0

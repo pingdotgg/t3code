@@ -52,7 +52,9 @@ import {
   summarizeToolGroup,
   toolGroupAction,
   toolGroupSummaryKind,
+  workEntriesViewedImages,
   workEntryDisplayIndicatesToolFailure,
+  workEntryIndicatesToolFailure,
   type WorkLogPresentationEntry,
 } from "@t3tools/client-runtime/work-log/presentation";
 import { extractToolActivityPresentation } from "@t3tools/client-runtime/work-log/tool-presentation";
@@ -81,8 +83,10 @@ import {
   ProviderThreadId,
   ThreadGuestShare,
   ImageContextRecord,
+  OrchestrationV2TurnItemStatus,
   SnapShotSource,
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
+  isOrchestrationV2WorkActive,
   WorktreeSetupSnapshot,
   ProviderApprovalFullAccessOverride,
   ProviderApprovalPushHooks,
@@ -99,6 +103,8 @@ import {
   feedbackTraceSummary,
 } from "@t3tools/client-runtime/feedback-request";
 import { linkRequestDisplay } from "@t3tools/client-runtime/link-request";
+import { handoffRequestDisplay } from "@t3tools/client-runtime/handoff-request";
+import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
 import {
   secretRequestDisplay,
   secretRequestInputs,
@@ -106,9 +112,11 @@ import {
   secretRequestPrivacyNote,
 } from "@t3tools/client-runtime/secret-request";
 import {
+  threadReadTarget,
   turnItemDetailRevision,
   turnItemNeedsDetailFetch,
 } from "@t3tools/client-runtime/work-log/item-detail";
+import { t3ToolResultIndicatesFailure } from "@t3tools/client-runtime/t3ToolSummary";
 import { HTML_RENDER_COLUMN_WIDTH, htmlRenderFrameHeight } from "@t3tools/shared/htmlRender";
 import {
   htmlRenderFromToolItem,
@@ -251,6 +259,34 @@ export const ContextChip = Schema.Struct({
 });
 export type ContextChip = typeof ContextChip.Type;
 
+/**
+ * A model named in a divider: its slug, which the view names from the environment's catalog, or
+ * else the provider instance; `effort` follows it.
+ */
+export const DividerModel = Schema.Struct({
+  model: Schema.String,
+  instanceId: Schema.String,
+  effort: Schema.String,
+});
+export type DividerModel = typeof DividerModel.Type;
+
+/** One agent of a subagent row: apps/web's V2LifecycleRow, its live state merged in. */
+export const SubagentMember = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  driver: Schema.String,
+  status: OrchestrationV2TurnItemStatus,
+  /** The result once settled, else the progress, as apps/web's card detail picks it. */
+  result: Schema.String,
+  progress: Schema.String,
+  startedAt: Schema.NullOr(Schema.String),
+  completedAt: Schema.NullOr(Schema.String),
+  childThreadId: Schema.NullOr(ThreadId),
+  /** The linked environment a remote task runs on. */
+  remoteLabel: Schema.NullOr(Schema.String),
+});
+export type SubagentMember = typeof SubagentMember.Type;
+
 /** A request card's answer state: `pending` cards can be answered here. */
 const RequestState = {
   pending: Schema.Boolean,
@@ -269,6 +305,18 @@ export const ThreadRow = UiSchema.TaggedEnum({
     /** Items the server left out of the fold, one anchor per run of work; opening loads them. */
     deferredWork: Schema.Array(TurnItemId),
     /** Loading the deferred work failed; pressing the fold row retries. */
+    workFailed: Schema.Boolean,
+  },
+  /**
+   * apps/web AttemptFoldTimelineRow: output of an attempt a steer cut off, folded under this row.
+   * Its rows carry its id as their `foldId`.
+   */
+  AttemptFold: {
+    id: Schema.String,
+    /** The turn fold it sits in, which hides it while shut. */
+    foldId: FoldId,
+    createdAt: Schema.String,
+    deferredWork: Schema.Array(TurnItemId),
     workFailed: Schema.Boolean,
   },
   UserMessage: {
@@ -328,6 +376,15 @@ export const ThreadRow = UiSchema.TaggedEnum({
     /** What the entries have in common, for the header's icon: a `ToolGroupSummaryKind`. */
     kind: Schema.String,
     entries: Schema.Array(WorkEntry),
+    /**
+     * apps/web's live row with `active` false: the turn runs on but its last step stopped or was
+     * declined, so the row reads in the past tense and a Thinking row follows it.
+     */
+    idle: Schema.optional(Schema.Boolean),
+    /** apps/web viewedImagesRows: the images the group's reads opened, shown under it. */
+    viewedImages: Schema.optional(
+      Schema.Array(Schema.Struct({ path: Schema.String, pending: Schema.Boolean })),
+    ),
   },
   ProposedPlan: {
     id: Schema.String,
@@ -359,15 +416,19 @@ export const ThreadRow = UiSchema.TaggedEnum({
     fullAccessOverride: Schema.NullOr(ProviderApprovalFullAccessOverride),
     pushHooks: Schema.NullOr(ProviderApprovalPushHooks),
   },
+  /** apps/web's subagent lifecycle row; several launched together draw as one group. */
   Subagent: {
     id: Schema.String,
     foldId: FoldId,
-    title: Schema.String,
-    driver: Schema.String,
-    status: Schema.String,
-    prompt: Schema.String,
-    result: Schema.String,
-    childThreadId: Schema.NullOr(ThreadId),
+    members: Schema.Array(SubagentMember),
+  },
+  /** apps/web HandoffRequestCard once answered, or while it waits in another thread. */
+  HandoffRequest: {
+    id: Schema.String,
+    foldId: FoldId,
+    /** Stored copy: how the request ended. */
+    label: Schema.String,
+    icon: Schema.Literals(["lock", "check", "minus"]),
   },
   /** apps/web notification work rows: a monitor, subagent or task reporting back. */
   Notification: {
@@ -415,6 +476,17 @@ export const ThreadRow = UiSchema.TaggedEnum({
     detailSeparator: Schema.optional(Schema.Boolean),
     /** apps/web's danger tone, for a handoff that failed. */
     failed: Schema.optional(Schema.Boolean),
+    /**
+     * A model switch's or context handoff's models, which the view names from the catalog; the
+     * label (a switch) or detail (a handoff) holds them by slug meanwhile.
+     */
+    models: Schema.optional(
+      Schema.Struct({
+        kind: Schema.Literals(["switch", "handoff"]),
+        from: Schema.Array(DividerModel),
+        to: DividerModel,
+      }),
+    ),
   },
   Notice: {
     id: Schema.String,
@@ -524,7 +596,14 @@ export const ThreadRow = UiSchema.TaggedEnum({
     retryRunId: Schema.optional(RunId),
   },
   /** apps/web ThinkingTimelineRow: the running turn has nothing else live to show. */
-  Thinking: { id: Schema.String },
+  Thinking: {
+    id: Schema.String,
+    /**
+     * apps/web's provider-starting state: the provider has not answered yet, so the row names
+     * the step it reports (stored copy) under the provider's logo.
+     */
+    starting: Schema.optional(Schema.Struct({ label: Schema.String, driver: Schema.String })),
+  },
   /** apps/web ThreadStatusLine: a settled or snoozed thread says so at its end. */
   Status: {
     id: Schema.String,
@@ -1151,6 +1230,34 @@ export function liveWorkEntryLabel(
   );
 }
 
+/** A thread a `t3_thread_read` call read, and how the call went (apps/web threadReadLabel). */
+export interface ThreadRead {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  /** The title the call returned; the view looks the thread's own up. */
+  readonly title: string | null;
+  readonly status: "inProgress" | "completed" | "failed" | "declined" | "stopped";
+}
+
+/**
+ * apps/web useThreadReadTarget + threadReadStatus: the thread an entry read, from
+ * `sourceEnvironmentId`; `presentTense` is a live row's, which reads a finished call as running.
+ */
+export function workEntryThreadRead(
+  entry: WorkEntry,
+  sourceEnvironmentId: EnvironmentId,
+  presentTense: boolean,
+): ThreadRead | null {
+  const item = itemByEntry.get(entry);
+  const target = threadReadTarget(item, sourceEnvironmentId);
+  if (item?.type !== "dynamic_tool" || target === null) return null;
+  const status = t3ToolResultIndicatesFailure(item.output)
+    ? "failed"
+    : liveActivityToolStatus(lifecycleStatus(item.status), presentTense);
+  // apps/web names no idle read.
+  return status === "idle" ? null : { ...target.ref, title: target.title, status };
+}
+
 /** apps/web's live thought preview: the reasoning's first sentence or bold heading, as text. */
 export function liveThoughtPreview(entry: WorkEntry): string {
   // apps/web THOUGHT_PREVIEW_SOURCE_MAX_LENGTH bounds what is read.
@@ -1273,8 +1380,17 @@ function workEntryFor(
   }
 }
 
+type Attempt = OrchestrationV2ThreadProjection["attempts"][number];
+
 /** `at` and `end` bound the item in time, for turn durations. */
-type Entry = { readonly runId: RunId | null; readonly at: string; readonly end: string } & (
+type Entry = {
+  readonly runId: RunId | null;
+  readonly at: string;
+  readonly end: string;
+  readonly item: OrchestrationV2TurnItem;
+  /** The run attempt that produced it (apps/web resolveAttempt), which a steer can supersede. */
+  readonly attempt: Attempt | null;
+} & (
   | { readonly kind: "user"; readonly row: ThreadRow; readonly steer: boolean }
   | { readonly kind: "notification"; readonly row: ThreadRow }
   | { readonly kind: "assistant"; readonly row: ThreadRow }
@@ -1313,7 +1429,7 @@ const groupCache = new WeakMap<
   {
     readonly entries: ReadonlyArray<WorkEntry>;
     readonly foldId: string | null;
-    readonly live: boolean;
+    readonly liveness: Liveness;
     readonly row: ThreadRow;
   }
 >();
@@ -1340,10 +1456,13 @@ function withFold(row: ThreadRow, foldId: string | null): ThreadRow {
   return folded;
 }
 
+/** How a running group's live row reads, as apps/web's work-live row and its `active`. */
+type Liveness = "none" | "active" | "idle";
+
 function workGroupRow(
   pending: ReadonlyArray<Extract<Entry, { kind: "work" }>>,
   foldId: string | null,
-  live: boolean,
+  liveness: Liveness,
 ): ThreadRow {
   const entries = pending.map((p) => p.entry);
   const first = entries[0]!;
@@ -1351,7 +1470,7 @@ function workGroupRow(
   if (
     hit !== undefined &&
     hit.foldId === foldId &&
-    hit.live === live &&
+    hit.liveness === liveness &&
     hit.entries.length === entries.length &&
     hit.entries.every((entry, index) => entry === entries[index])
   ) {
@@ -1359,17 +1478,206 @@ function workGroupRow(
   }
   const presentations = pending.map((p) => p.presentation);
   const { summary, hasFailure } = summarizeToolGroup(presentations);
+  const viewedImages = workEntriesViewedImages(presentations);
   const row = ThreadRow.WorkGroup({
     id: `group:${first.id}`,
     foldId,
     summary,
     hasFailure,
-    live,
+    live: liveness !== "none",
     kind: toolGroupSummaryKind(presentations),
     entries,
+    ...(liveness === "idle" ? { idle: true } : {}),
+    ...(viewedImages.length > 0 ? { viewedImages } : {}),
   });
-  groupCache.set(first, { entries, foldId, live, row });
+  groupCache.set(first, { entries, foldId, liveness, row });
   return row;
+}
+
+/** apps/web workEntryIndicatesToolSuccess: a tool call that finished well. */
+function indicatesToolSuccess(entry: WorkLogPresentationEntry): boolean {
+  const toolLike =
+    entry.tone === "tool" ||
+    entry.tone === "thinking" ||
+    entry.tone === "error" ||
+    entry.command !== undefined ||
+    entry.requestKind !== undefined;
+  if (
+    !toolLike ||
+    workEntryIndicatesToolFailure(entry) ||
+    (entry.tone === "thinking" && entry.itemType !== "reasoning")
+  ) {
+    return false;
+  }
+  const status = entry.toolLifecycleStatus;
+  return (
+    status !== "failed" &&
+    status !== "declined" &&
+    status !== "inProgress" &&
+    status !== "stopped" &&
+    status !== "idle"
+  );
+}
+
+/**
+ * apps/web latestToolKeepsActivityLive: the running turn's last group stays live while a step
+ * runs, or after its last step succeeded; a failed last step ends it, anything else idles it.
+ */
+function groupLiveness(
+  pending: ReadonlyArray<Extract<Entry, { kind: "work" }>>,
+  awaitingApproval: boolean,
+): Liveness {
+  if (pending.some(({ entry }) => isThreadActiveStatus(entry.status))) return "active";
+  const latest = pending.at(-1)?.presentation;
+  if (latest === undefined) return "none";
+  if (indicatesToolSuccess(latest)) return awaitingApproval ? "idle" : "active";
+  if (latest.toolLifecycleStatus !== "declined" && workEntryDisplayIndicatesToolFailure(latest)) {
+    return "none";
+  }
+  return "idle";
+}
+
+/** Rows a superseded attempt folds, by entry, and the fold row each anchor draws first. */
+interface AttemptFolds {
+  readonly idOf: ReadonlyMap<Entry, string>;
+  readonly anchors: ReadonlyMap<
+    Entry,
+    { readonly id: string; readonly createdAt: string; readonly entries: ReadonlyArray<Entry> }
+  >;
+  readonly failedWork: ReadonlySet<string> | undefined;
+  /** A pending approval keeps the running turn's last group from reading as live. */
+  readonly awaitingApproval: boolean;
+}
+
+const NO_ATTEMPT_FOLDS: AttemptFolds = {
+  idOf: new Map(),
+  anchors: new Map(),
+  failedWork: undefined,
+  awaitingApproval: false,
+};
+
+/** apps/web session-logic resolveAttempt: an item's attempt, from its execution node's root. */
+function attemptResolver(projection: OrchestrationV2ThreadProjection) {
+  const byRoot = new Map(projection.attempts.map((attempt) => [attempt.rootNodeId, attempt]));
+  const nodes = new Map(projection.nodes.map((node) => [node.id, node]));
+  return (item: OrchestrationV2TurnItem): Attempt | null => {
+    if (item.nodeId === null || item.runId === null || byRoot.size === 0) return null;
+    let nodeId: OrchestrationV2TurnItem["nodeId"] = item.nodeId;
+    const visited = new Set<string>();
+    while (nodeId !== null && !visited.has(nodeId)) {
+      visited.add(nodeId);
+      const direct = byRoot.get(nodeId);
+      if (direct?.runId === item.runId) return direct;
+      const node = nodes.get(nodeId);
+      if (node === undefined) return null;
+      const root = byRoot.get(node.rootNodeId);
+      if (root?.runId === item.runId) return root;
+      nodeId = node.parentNodeId;
+    }
+    return null;
+  };
+}
+
+/**
+ * apps/web retainedAssistantReplyEntryIds: replies a steer cut short that still answered, which
+ * stay in view. Only an explicit final phase, or a plain reply finished before the steer, counts.
+ */
+function retainedReplies(entries: ReadonlyArray<Entry>): ReadonlySet<Entry> {
+  const retained = new Set<Entry>();
+  const lastOutput = new Map<string, Entry>();
+  for (const entry of entries) {
+    const item = entry.item;
+    if (item.type === "assistant_message" && item.phase === "final_answer") retained.add(entry);
+    if (
+      entry.attempt?.status !== "superseded" ||
+      (entry.kind !== "assistant" && entry.kind !== "work") ||
+      (entry.kind === "work" && entry.entry.itemType === "system_notice")
+    ) {
+      continue;
+    }
+    const previous = lastOutput.get(entry.attempt.id);
+    const deferredEnd =
+      previous?.kind === "work" ? previous.item.deferredWork?.lastOrdinal : undefined;
+    if (deferredEnd !== undefined && deferredEnd > item.ordinal) continue;
+    lastOutput.set(entry.attempt.id, entry);
+  }
+  for (const entry of lastOutput.values()) {
+    const item = entry.item;
+    const supersededAt = entry.attempt?.completedAt ?? null;
+    if (
+      entry.kind === "assistant" &&
+      item.type === "assistant_message" &&
+      !item.streaming &&
+      item.phase === undefined &&
+      item.status === "completed" &&
+      item.completedAt !== null &&
+      supersededAt !== null &&
+      DateTime.isLessThan(item.completedAt, supersededAt)
+    ) {
+      retained.add(entry);
+    }
+  }
+  return retained;
+}
+
+/** What a superseded attempt never folds: answers, results, open requests and live agents. */
+function staysOutOfAttemptFold(entry: Entry): boolean {
+  if (entry.kind === "user" || entry.kind === "notification" || isSystemNotice(entry)) return true;
+  if (entry.kind === "work") return entry.entry.itemType === "thread_created";
+  switch (entry.row._tag) {
+    case "Divider":
+    case "HtmlRender":
+    case "McpApp":
+    case "SentMessage":
+    case "SecretRequest":
+    case "FeedbackRequest":
+    case "LinkRequest":
+    case "HandoffRequest":
+    case "ApprovalRequest":
+      return true;
+    case "Subagent":
+      return entry.row.members.some((member) => isOrchestrationV2WorkActive(member.status));
+    default:
+      return false;
+  }
+}
+
+/** apps/web deriveSupersededAttemptFolds: each superseded attempt's output under one fold row. */
+function supersededAttemptFolds(
+  entries: ReadonlyArray<Entry>,
+  unfoldedRuns: ReadonlySet<string>,
+  retained: ReadonlySet<Entry>,
+): Pick<AttemptFolds, "idOf" | "anchors"> {
+  const retainedAttempts = new Set(
+    entries.flatMap((entry) =>
+      entry.attempt !== null && retained.has(entry) ? [entry.attempt.id] : [],
+    ),
+  );
+  const byAttempt = new Map<string, Array<Entry>>();
+  for (const entry of entries) {
+    const attempt = entry.attempt;
+    if (
+      attempt === null ||
+      attempt.status !== "superseded" ||
+      retainedAttempts.has(attempt.id) ||
+      unfoldedRuns.has(attempt.runId) ||
+      staysOutOfAttemptFold(entry)
+    ) {
+      continue;
+    }
+    byAttempt.set(attempt.id, [...(byAttempt.get(attempt.id) ?? []), entry]);
+  }
+  const idOf = new Map<Entry, string>();
+  const anchors = new Map<
+    Entry,
+    { readonly id: string; readonly createdAt: string; readonly entries: ReadonlyArray<Entry> }
+  >();
+  for (const [attemptId, members] of byAttempt) {
+    const id = `attempt-fold:${attemptId}`;
+    for (const entry of members) idOf.set(entry, id);
+    anchors.set(members[0]!, { id, createdAt: members[0]!.at, entries: members });
+  }
+  return { idOf, anchors };
 }
 
 function standsAlone({ entry, presentation }: Extract<Entry, { kind: "work" }>): boolean {
@@ -1403,11 +1711,16 @@ function staysInFold(entry: Entry): boolean {
 }
 
 /** Appends a fold's rows in order: the ones a fold hides under `foldId`, the rest in view. */
-function appendFolded(out: Array<ThreadRow>, entries: ReadonlyArray<Entry>, foldId: string | null) {
+function appendFolded(
+  out: Array<ThreadRow>,
+  entries: ReadonlyArray<Entry>,
+  foldId: string | null,
+  folds: AttemptFolds,
+) {
   let run: Array<Entry> = [];
   let kept = false;
   const flush = () => {
-    if (run.length > 0) appendSegment(out, run, kept ? null : foldId, false);
+    if (run.length > 0) appendSegment(out, run, kept ? null : foldId, false, folds);
     run = [];
   };
   for (const entry of entries) {
@@ -1419,33 +1732,68 @@ function appendFolded(out: Array<ThreadRow>, entries: ReadonlyArray<Entry>, fold
   flush();
 }
 
-/** Folds consecutive work into groups; `foldId` marks rows a turn fold hides. */
+/**
+ * Folds consecutive work into groups; `foldId` marks rows a turn fold hides. A superseded
+ * attempt's rows carry its fold's id instead, after the fold row its first one draws.
+ */
 function appendSegment(
   out: Array<ThreadRow>,
   entries: ReadonlyArray<Entry>,
   foldId: string | null,
   liveRun: boolean,
+  folds: AttemptFolds,
 ) {
   let pending: Array<Extract<Entry, { kind: "work" }>> = [];
   const flush = (isLast: boolean) => {
     if (pending.length === 0) return;
-    const last = pending.at(-1)!;
+    const attemptFold = folds.idOf.get(pending[0]!);
     out.push(
-      workGroupRow(pending, foldId, liveRun && isLast && isThreadActiveStatus(last.entry.status)),
+      workGroupRow(
+        pending,
+        attemptFold ?? foldId,
+        liveRun && isLast && attemptFold === undefined
+          ? groupLiveness(pending, folds.awaitingApproval)
+          : "none",
+      ),
     );
     pending = [];
   };
   entries.forEach((entry, index) => {
+    const anchor = folds.anchors.get(entry);
+    if (anchor !== undefined) {
+      flush(false);
+      const deferredWork = deferredAnchors(anchor.entries);
+      out.push(
+        ThreadRow.AttemptFold({
+          id: anchor.id,
+          foldId,
+          createdAt: anchor.createdAt,
+          deferredWork,
+          workFailed: deferredWork.some((id) => folds.failedWork?.has(id) === true),
+        }),
+      );
+    }
+    const attemptFold = folds.idOf.get(entry);
     if (entry.kind === "work") {
-      // As apps/web: notices, task lists and errors stand alone, and a group stays in one run.
+      // As apps/web: notices, task lists and errors stand alone, and a group stays in one run
+      // and one attempt.
       const alone = standsAlone(entry);
-      if (alone || (pending.length > 0 && pending[0]!.runId !== entry.runId)) flush(false);
+      const first = pending[0];
+      if (
+        alone ||
+        (first !== undefined &&
+          (first.runId !== entry.runId ||
+            first.attempt?.id !== entry.attempt?.id ||
+            folds.idOf.get(first) !== attemptFold))
+      ) {
+        flush(false);
+      }
       pending.push(entry);
       if (alone || index === entries.length - 1) flush(index === entries.length - 1);
       return;
     }
     flush(false);
-    out.push(withFold(entry.row, foldId));
+    out.push(withFold(entry.row, attemptFold ?? foldId));
   });
 }
 
@@ -1626,6 +1974,82 @@ const foldsWork = (entry: Entry) =>
 
 const isSubagentCard = (entry: Entry) => "row" in entry && entry.row._tag === "Subagent";
 
+const subagentGroupCache = new WeakMap<
+  ThreadRow,
+  { readonly members: ReadonlyArray<ThreadRow>; readonly row: ThreadRow }
+>();
+
+/**
+ * apps/web's subagent group: agents one provider turn launched together share one row, drawn
+ * as a group when there are several.
+ */
+function groupSubagents(entries: ReadonlyArray<Entry>): Array<Entry> {
+  const out: Array<Entry> = [];
+  let batch: Array<Extract<Entry, { kind: "card" }>> = [];
+  const flush = () => {
+    const first = batch[0];
+    if (first === undefined) return;
+    if (batch.length === 1) {
+      out.push(first);
+    } else {
+      const rows = batch.map((entry) => entry.row);
+      const hit = subagentGroupCache.get(first.row);
+      const row =
+        hit !== undefined &&
+        hit.members.length === rows.length &&
+        hit.members.every((member, index) => member === rows[index])
+          ? hit.row
+          : ThreadRow.Subagent({
+              id: first.row.id,
+              foldId: null,
+              members: rows.flatMap((member) => (member._tag === "Subagent" ? member.members : [])),
+            });
+      subagentGroupCache.set(first.row, { members: rows, row });
+      out.push({ ...first, end: latestIso(batch.map((entry) => entry.end)) ?? first.end, row });
+    }
+    batch = [];
+  };
+  for (const entry of entries) {
+    const previous = batch.at(-1);
+    if (entry.kind !== "card" || entry.row._tag !== "Subagent") {
+      flush();
+      out.push(entry);
+      continue;
+    }
+    if (
+      previous !== undefined &&
+      (previous.item.runId !== entry.item.runId ||
+        previous.item.providerTurnId !== entry.item.providerTurnId)
+    ) {
+      flush();
+    }
+    batch.push(entry);
+  }
+  flush();
+  return out;
+}
+
+/**
+ * The words a model divider shows: each model by its catalog name in `names`, or its slug, or
+ * else its provider instance; a handoff's sources, then where it went.
+ */
+export function dividerModelText(
+  models: NonNullable<Extract<ThreadRow, { _tag: "Divider" }>["models"]>,
+  names: Readonly<Record<string, string>>,
+): string {
+  const describe = (endpoint: DividerModel) =>
+    [
+      endpoint.model ? (names[endpoint.model] ?? endpoint.model) : endpoint.instanceId,
+      endpoint.effort,
+    ]
+      .filter(Boolean)
+      .join(" ");
+  const to = describe(models.to);
+  if (models.kind === "switch") return `${models.from.map(describe).join(", ")} → ${to}`;
+  const sources = models.from.map(describe).join(", ");
+  return sources.length > 0 ? `${sources} → ${to}` : to;
+}
+
 function latestIso(values: ReadonlyArray<string>): string | null {
   let latest: string | null = null;
   for (const value of values) if (value && (latest === null || value > latest)) latest = value;
@@ -1700,8 +2124,10 @@ export function projectThreadSnapshot(
   projection: OrchestrationV2ThreadProjection,
   { failedWork, gaps = [], ...history }: ThreadHistoryState = NO_HISTORY,
 ): ThreadSnapshot {
+  let attemptFolds = NO_ATTEMPT_FOLDS;
   const foldWork = (hidden: ReadonlyArray<Entry>) => {
-    const deferredWork = deferredAnchors(hidden);
+    // A superseded attempt's own fold loads its work, not the turn's.
+    const deferredWork = deferredAnchors(hidden.filter((entry) => !attemptFolds.idOf.has(entry)));
     return {
       deferredWork,
       workFailed: deferredWork.some((anchor) => failedWork?.has(anchor) === true),
@@ -1738,6 +2164,8 @@ export function projectThreadSnapshot(
   const activeRun = projection.runs.find(
     (run) => isThreadActiveStatus(run.status) && run.status !== "queued",
   );
+  const attemptOf = attemptResolver(projection);
+  const liveSubagents = new Map(projection.subagents.map((agent) => [agent.id as string, agent]));
 
   const entries: Array<Entry> = [];
   const interruptedRuns = new Set<string | null>();
@@ -1759,7 +2187,7 @@ export function projectThreadSnapshot(
     )
       continue;
     const createdAt = iso(item.startedAt ?? item.updatedAt);
-    const time = { runId, at: createdAt, end: createdAt };
+    const time = { runId, at: createdAt, end: createdAt, item, attempt: attemptOf(item) };
     const local = visible.visibility === "local";
     // Turns across a gap are not adjacent, so a rewind there has no known previous turn.
     if (local && nextGap < gaps.length && item.ordinal >= gaps[nextGap]!.ordinal) {
@@ -1866,13 +2294,19 @@ export function projectThreadSnapshot(
         const modelChange =
           item.modelSwitch === undefined ? null : resolveModelSwitchChange(item.modelSwitch, []);
         if (item.modelSwitch !== undefined && modelChange !== null) {
-          // The catalog names models; the timeline has none, so the slug stands in.
-          const describe = (selection: ModelSelection, effort: string | undefined) =>
-            [modelChange.modelChanged ? selection.model : null, effort].filter(Boolean).join(" ");
-          const { from, to } = item.modelSwitch;
-          divider("model-switch", {
-            label: `${describe(from, modelChange.effort?.from)} → ${describe(to, modelChange.effort?.to)}`,
+          // The view names each model from the environment's catalog; the label holds slugs.
+          const endpoint = (selection: ModelSelection, effort: string | undefined) => ({
+            model: modelChange.modelChanged ? selection.model : "",
+            instanceId: "",
+            effort: effort ?? "",
           });
+          const { from, to } = item.modelSwitch;
+          const models = {
+            kind: "switch" as const,
+            from: [endpoint(from, modelChange.effort?.from)],
+            to: endpoint(to, modelChange.effort?.to),
+          };
+          divider("model-switch", { label: dividerModelText(models, {}), models });
         }
         // apps/web ThreadMovedRow: a moved thread's first message is where it picks up.
         if (isThreadMoveMessage({ id: item.messageId, linkedSender: item.linkedSender })) {
@@ -2001,21 +2435,42 @@ export function projectThreadSnapshot(
         }
         break;
       }
-      case "subagent":
-        card("card", "", () =>
-          ThreadRow.Subagent({
+      case "subagent": {
+        // apps/web reads the agent's live state from the projection's subagents.
+        const live = liveSubagents.get(item.subagentId);
+        const member: SubagentMember = {
+          id: item.id,
+          title: formatSubagentDisplayTitle(item.title ?? msg("Subagent")),
+          driver: item.driver,
+          status: live?.status ?? item.status,
+          result: (live?.result ?? item.result)?.trim() ?? "",
+          progress: (live?.progress ?? item.progress)?.trim() ?? "",
+          startedAt: iso(live?.startedAt ?? item.startedAt) || null,
+          completedAt: iso(live?.completedAt ?? item.completedAt) || null,
+          childThreadId: item.childThreadId,
+          remoteLabel: (item.remoteChild ?? live?.remoteChild)?.label ?? null,
+        };
+        card("card", JSON.stringify(member), () =>
+          ThreadRow.Subagent({ id: item.id, foldId: null, members: [member] }),
+        );
+        continue;
+      }
+      case "handoff_request": {
+        const display = handoffRequestDisplay(item, visible.visibility, encode);
+        // apps/web's pending card moves the thread, which needs the handoff service this
+        // client lacks; it stays a plain work entry until then.
+        if (display.kind === "pending") break;
+        card("standalone", display.kind === "answered" ? display.label : "elsewhere", () =>
+          ThreadRow.HandoffRequest({
             id: item.id,
             foldId: null,
-            title:
-              item.title?.trim() || item.prompt.split("\n")[0]?.slice(0, 120) || msg("Subagent"),
-            driver: item.driver,
-            status: item.status,
-            prompt: item.prompt,
-            result: item.result ?? item.progress ?? "",
-            childThreadId: item.childThreadId,
+            label: display.label,
+            icon:
+              display.kind === "pending-elsewhere" ? "lock" : display.accepted ? "check" : "minus",
           }),
         );
         continue;
+      }
       case "error": {
         if (runId !== null && item.status === "failed" && item.parentItemId === null) {
           (item.failure.class === "usage_limit" ? usageLimitedRuns : failedRuns).add(runId);
@@ -2077,21 +2532,22 @@ export function projectThreadSnapshot(
         continue;
       }
       case "handoff": {
-        // apps/web HandoffRow: the models it left, then the one it went to. The timeline has no
-        // provider catalog, so a model's slug, or else its provider instance, names it.
+        // apps/web HandoffRow: the models it left, then the one it went to, each named by the
+        // view from the catalog, or else by its provider instance.
         const { from, to } = resolveHandoffEndpoints(item, projection.runs);
-        const name = (endpoint: {
+        const endpoint = (value: {
           readonly instanceId: string;
           readonly model?: string | undefined;
-        }) => endpoint.model?.trim() || endpoint.instanceId;
-        const sources = from.map(name).join(", ");
+        }) => ({ model: value.model?.trim() ?? "", instanceId: value.instanceId, effort: "" });
+        const models = { kind: "handoff" as const, from: from.map(endpoint), to: endpoint(to) };
         card("standalone", "", () =>
           ThreadRow.Divider({
             id: item.id,
             foldId: null,
             label: msg("Context handoff"),
-            detail: sources.length > 0 ? `${sources} → ${name(to)}` : name(to),
+            detail: dividerModelText(models, {}),
             detailSeparator: false,
+            models,
             icon: "handoff",
             threadId: null,
             actionLabel: "",
@@ -2303,7 +2759,7 @@ export function projectThreadSnapshot(
       ),
   );
   entries.length = 0;
-  entries.push(...shown);
+  entries.push(...groupSubagents(shown));
 
   // Split into run segments and fold settled turns behind "Worked for", as apps/web
   // MessagesTimeline.logic deriveTurnFolds.
@@ -2313,6 +2769,12 @@ export function projectThreadSnapshot(
   if (latestRun?.status === "failed" && !usageLimitedRuns.has(latestRun.runId)) {
     itemized.add(latestRun.runId);
   }
+  const retained = retainedReplies(entries);
+  attemptFolds = {
+    ...supersededAttemptFolds(entries, itemized, retained),
+    failedWork,
+    awaitingApproval: pendingRequests.size > 0,
+  };
   const rows: Array<ThreadRow> = [];
   let index = 0;
   while (index < entries.length) {
@@ -2334,7 +2796,7 @@ export function projectThreadSnapshot(
     const hides = body.slice(0, hiddenEnd).some(foldsWork);
     // Paged-in history has no run records; its turns fold all the same, as apps/web's do.
     if (runId === null || active || interruptedRuns.has(runId) || itemized.has(runId) || !hides) {
-      appendSegment(rows, body, null, active);
+      appendSegment(rows, body, null, active, attemptFolds);
       continue;
     }
     // A subagent card after the answer was spawned once the turn settled; it adds no turn time.
@@ -2372,8 +2834,13 @@ export function projectThreadSnapshot(
     });
     parts.forEach((part, partIndex) => {
       for (const entry of part.breaks) rows.push(entry.row);
-      const hidden = part.entries.filter(([, at]) => at < hiddenEnd).map(([entry]) => entry);
-      const shown = part.entries.filter(([, at]) => at >= hiddenEnd).map(([entry]) => entry);
+      // apps/web: a reply a steer cut short but that still answered stays in view.
+      const hidden = part.entries
+        .filter(([entry, at]) => at < hiddenEnd && !retained.has(entry))
+        .map(([entry]) => entry);
+      const shown = part.entries
+        .filter(([entry, at]) => at >= hiddenEnd || retained.has(entry))
+        .map(([entry]) => entry);
       const lead = part.breaks.at(-1);
       let foldId: string | null = null;
       if (partIndex === 0) {
@@ -2404,8 +2871,8 @@ export function projectThreadSnapshot(
           }),
         );
       }
-      appendFolded(rows, hidden, foldId);
-      appendSegment(rows, shown, null, false);
+      appendFolded(rows, hidden, foldId, attemptFolds);
+      appendSegment(rows, shown, null, false, attemptFolds);
     });
   }
 
@@ -2437,11 +2904,26 @@ export function projectThreadSnapshot(
     const last = rows.at(-1);
     const live =
       last !== undefined &&
-      ((last._tag === "WorkGroup" && last.live) ||
+      ((last._tag === "WorkGroup" && last.live && last.idle !== true) ||
         (last._tag === "AssistantMessage" && last.streaming));
     const awaiting =
       pendingRequests.size > 0 || rows.some((row) => row._tag === "SecretRequest" && row.pending);
-    if (!live && !awaiting) rows.push(ThreadRow.Thinking({ id: `thinking:${activeRun.id}` }));
+    // apps/web ChatView providerStartingRun: until the provider answers, the row names it.
+    const starting =
+      latestRun?.runId === activeRun.id && latestRun.providerStartingLabelMsg !== undefined
+        ? {
+            label: asText(latestRun.providerStartingLabelMsg),
+            driver: latestRun.providerStarting?.driver ?? "",
+          }
+        : null;
+    if (!live && !awaiting) {
+      rows.push(
+        ThreadRow.Thinking({
+          id: `thinking:${activeRun.id}`,
+          ...(starting === null ? {} : { starting }),
+        }),
+      );
+    }
   }
 
   const settledAt =
@@ -2880,7 +3362,7 @@ export function rowSearchText(row: ThreadRow): string {
     case "Notification":
       return row.summary;
     case "Subagent":
-      return `${row.title}\n${row.result}`;
+      return row.members.map((member) => `${member.title}\n${member.result}`).join("\n");
     case "ApprovalRequest":
       return `${row.prompt}\n${row.reason}`;
     case "SentMessage":

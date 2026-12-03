@@ -37,6 +37,8 @@ export const MarkdownContextChip = Schema.Struct({
   pressable: Schema.Boolean,
   /** Drawn elsewhere, such as an audio file's player: the reference leaves the text. */
   hidden: Schema.Boolean,
+  /** An image's minted URL, drawn as a thumbnail in place of the icon (apps/web ImageChipButton). */
+  thumbnail: Schema.optional(Schema.String),
 });
 export type MarkdownContextChip = typeof MarkdownContextChip.Type;
 
@@ -69,6 +71,17 @@ function chipIcon(chip: MarkdownContextChip): Element {
   }
   const node = ICONS[chip.fileIcon === null ? chip.icon : "file"] ?? FileIcon;
   return createElement(node, { width: "14", height: "14", "aria-hidden": "true" });
+}
+
+/** apps/web ImageChipButton's preview: the image at the text's size, its icon if it fails. */
+function chipThumbnail(src: string, fallback: Element): HTMLImageElement {
+  const img = document.createElement("img");
+  img.src = src;
+  img.alt = "";
+  img.className = "size-[1em] shrink-0 self-center rounded-sm object-cover";
+  img.dataset.contextChipThumbnail = "";
+  img.addEventListener("error", () => img.replaceWith(fallback), { once: true });
+  return img;
 }
 
 /** Each `t3-context:` link in `node` becomes its chip; a link with no chip stays a link. */
@@ -111,7 +124,7 @@ export function drawContextChips(node: ParentNode, chips: ReadonlyArray<Markdown
       text.append(extra);
     }
     const icon = chipIcon(chip);
-    element.append(icon, text);
+    element.append(chip.thumbnail === undefined ? icon : chipThumbnail(chip.thumbnail, icon), text);
     anchor.replaceWith(element);
   }
 }
