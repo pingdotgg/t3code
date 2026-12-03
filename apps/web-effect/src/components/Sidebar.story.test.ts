@@ -286,6 +286,22 @@ describe("Sidebar", () => {
     assert.isNull(s.model.undo);
   });
 
+  it("settles a row dropped among the settled ones, as apps/web", () => {
+    const s = story()
+      .props((current) => ({ ...current, threads: settled(current.threads, [first!]) }))
+      .send(SidebarMessage.StartedThreadDrag({ thread: second!.ref, section: "active" }))
+      .send(
+        SidebarMessage.DroppedOnThread({
+          thread: first!.ref,
+          dragged: second!.ref,
+          y: 30,
+          height: 40,
+        }),
+      );
+    assert.isNull(s.model.dragging);
+    assert.strictEqual(s.model.undo?.action, "Settled");
+  });
+
   it("moves focus with a row that changes shelves, or to the row in its place", () => {
     const key = threadKey(second!.ref);
     const focusedRef = (cursor: ReturnType<typeof story>) =>

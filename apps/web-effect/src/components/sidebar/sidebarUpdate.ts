@@ -1462,6 +1462,14 @@ export const droppedOnThread = (input: {
     const position = input.y < input.height / 2 ? "before" : "after";
     const targetSection = sectionOfThread(ctx.derived, target.ref);
     const fromSection = sectionOfThread(ctx.derived, dragged.ref);
+    // apps/web's planSidebarThreadDrop: a Working row stays put, and a row dropped among the
+    // settled ones settles.
+    if (fromSection === "working") return $.combine(endDrag);
+    if (targetSection === "settled") {
+      return fromSection === "settled"
+        ? $.combine(endDrag)
+        : $.combine(settleThreads([dragged.ref]), endDrag);
+    }
     if (targetSection === "pinned") {
       const writes = planReorder(
         ctx.derived.partition.pinned,
@@ -1528,7 +1536,9 @@ export const droppedOnSection = (section: string, dragged: ScopedThreadRef) =>
   SidebarDef.update(($) => {
     const ctx = ctxFor($);
     const from = sectionOfThread(ctx.derived, dragged);
-    if (from === section || !threadOf(ctx.derived, dragged)) return $.combine(endDrag);
+    if (from === section || from === "working" || !threadOf(ctx.derived, dragged)) {
+      return $.combine(endDrag);
+    }
     switch (section) {
       case "settled":
         return $.combine(settleThreads([dragged]), endDrag);
