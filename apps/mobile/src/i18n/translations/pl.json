@@ -3599,8 +3599,8 @@
   "e64a058cde21bcdc": "Zaktualizuj klienta i serwer do zgodnych wersji.",
   "2682ac8c9cb59733": "Nie udało się wysłać. Dotknij, aby spróbować ponownie.",
   "e8e07f50232cd188": "0 bajtów",
-  "afdd4f7405c2b82b": [["size"], " MB"],
   "355422b3b11276a5": [["size"], " KB"],
+  "afdd4f7405c2b82b": [["size"], " MB"],
   "de748d475a22455f": [["count"], " MB"],
   "6cb5e268412dbce5": [["count"], " KB"],
   "8393d630bdc22274": [
@@ -4950,87 +4950,87 @@
       }
     ]
   ],
-  "f07ed192005ff2e7": [
+  "d887ddb62862767b": [
     [
       "status",
       "select",
       {
-        "completed": "Utworzono wątki T3",
-        "declined": "Odmówiono utworzenia wątków T3",
-        "failed": "Nie udało się utworzyć wątków T3",
-        "inProgress": "Tworzenie wątków T3",
-        "other": "Tworzenie wątków T3",
-        "stopped": "Zatrzymano tworzenie wątków T3"
+        "completed": "Utworzono wątki",
+        "declined": "Odmówiono utworzenia wątków",
+        "failed": "Nie udało się utworzyć wątków",
+        "inProgress": "Tworzenie wątków",
+        "other": "Tworzenie wątków",
+        "stopped": "Zatrzymano tworzenie wątków"
       }
     ]
   ],
-  "8cba2374c6af2325": [
+  "5f13da8eda542ea7": [
     [
       "status",
       "select",
       {
-        "completed": "Uruchomiono wątek T3",
-        "declined": "Odmówiono uruchomienia wątku T3",
-        "failed": "Nie udało się uruchomić wątku T3",
-        "inProgress": "Uruchamianie wątku T3",
-        "other": "Uruchamianie wątku T3",
-        "stopped": "Zatrzymano uruchamianie wątku T3"
+        "completed": "Uruchomiono wątek",
+        "declined": "Odmówiono uruchomienia wątku",
+        "failed": "Nie udało się uruchomić wątku",
+        "inProgress": "Uruchamianie wątku",
+        "other": "Uruchamianie wątku",
+        "stopped": "Zatrzymano uruchamianie wątku"
       }
     ]
   ],
-  "7143e444132a8d5a": [
+  "9f9fa34752e49eff": [
     [
       "status",
       "select",
       {
-        "completed": "Wyświetlono listę wątków T3",
-        "declined": "Odmówiono wyświetlenia listy wątków T3",
-        "failed": "Nie udało się wyświetlić listy wątków T3",
-        "inProgress": "Wyświetlanie listy wątków T3",
-        "other": "Wyświetlanie listy wątków T3",
-        "stopped": "Zatrzymano wyświetlanie listy wątków T3"
+        "completed": "Wyświetlono listę wątków",
+        "declined": "Odmówiono wyświetlenia listy wątków",
+        "failed": "Nie udało się wyświetlić listy wątków",
+        "inProgress": "Wyświetlanie listy wątków",
+        "other": "Wyświetlanie listy wątków",
+        "stopped": "Zatrzymano wyświetlanie listy wątków"
       }
     ]
   ],
-  "9361a5a94ab1a281": [
+  "fec60f2fc696f742": [
     [
       "status",
       "select",
       {
-        "completed": "Przeczytano wątek T3",
-        "declined": "Odmówiono przeczytania wątku T3",
-        "failed": "Nie udało się przeczytać wątku T3",
-        "inProgress": "Czytanie wątku T3",
-        "other": "Czytanie wątku T3",
-        "stopped": "Zatrzymano czytanie wątku T3"
+        "completed": "Przeczytano wątek",
+        "declined": "Odmówiono przeczytania wątku",
+        "failed": "Nie udało się przeczytać wątku",
+        "inProgress": "Czytanie wątku",
+        "other": "Czytanie wątku",
+        "stopped": "Zatrzymano czytanie wątku"
       }
     ]
   ],
-  "6a0a61799496d235": [
+  "87d8ec21ec5fccac": [
     [
       "status",
       "select",
       {
-        "completed": "Wysłano do wątku T3",
-        "declined": "Odmówiono wysłania do wątku T3",
-        "failed": "Nie udało się wysłać do wątku T3",
-        "inProgress": "Wysyłanie do wątku T3",
-        "other": "Wysyłanie do wątku T3",
-        "stopped": "Zatrzymano wysyłanie do wątku T3"
+        "completed": "Wysłano do wątku",
+        "declined": "Odmówiono wysłania do wątku",
+        "failed": "Nie udało się wysłać do wątku",
+        "inProgress": "Wysyłanie do wątku",
+        "other": "Wysyłanie do wątku",
+        "stopped": "Zatrzymano wysyłanie do wątku"
       }
     ]
   ],
-  "3632732db1ce1416": [
+  "9b6391627c3c0751": [
     [
       "status",
       "select",
       {
-        "completed": "Oczekiwano na wątek T3",
-        "declined": "Odmówiono oczekiwania na wątek T3",
-        "failed": "Nie udało się doczekać na wątek T3",
-        "inProgress": "Oczekiwanie na wątek T3",
-        "other": "Oczekiwanie na wątek T3",
-        "stopped": "Zatrzymano oczekiwanie na wątek T3"
+        "completed": "Oczekiwano na wątek",
+        "declined": "Odmówiono oczekiwania na wątek",
+        "failed": "Nie udało się doczekać na wątek",
+        "inProgress": "Oczekiwanie na wątek",
+        "other": "Oczekiwanie na wątek",
+        "stopped": "Zatrzymano oczekiwanie na wątek"
       }
     ]
   ],
@@ -5062,17 +5062,17 @@
       }
     ]
   ],
-  "0f51af35ebc9e0b0": [
+  "d08b92814779d800": [
     [
       "status",
       "select",
       {
-        "completed": "Zażądano przerwania wątku T3",
-        "declined": "Odmówiono przerwania wątku T3",
-        "failed": "Nie udało się przerwać wątku T3",
-        "inProgress": "Przerywanie wątku T3",
-        "other": "Przerywanie wątku T3",
-        "stopped": "Zatrzymano przerywanie wątku T3"
+        "completed": "Zażądano przerwania wątku",
+        "declined": "Odmówiono przerwania wątku",
+        "failed": "Nie udało się przerwać wątku",
+        "inProgress": "Przerywanie wątku",
+        "other": "Przerywanie wątku",
+        "stopped": "Zatrzymano przerywanie wątku"
       }
     ]
   ],
@@ -5720,17 +5720,17 @@
       }
     ]
   ],
-  "8b317df13b514c87": [
+  "6e239e81959ef187": [
     [
       "status",
       "select",
       {
-        "completed": "Zaktualizowano metadane wątku T3",
-        "declined": "Odmówiono zaktualizowania metadanych wątku T3",
-        "failed": "Nie udało się zaktualizować metadanych wątku T3",
-        "inProgress": "Aktualizowanie metadanych wątku T3",
-        "other": "Aktualizowanie metadanych wątku T3",
-        "stopped": "Zatrzymano aktualizowanie metadanych wątku T3"
+        "completed": "Zaktualizowano metadane wątku",
+        "declined": "Odmówiono zaktualizowania metadanych wątku",
+        "failed": "Nie udało się zaktualizować metadanych wątku",
+        "inProgress": "Aktualizowanie metadanych wątku",
+        "other": "Aktualizowanie metadanych wątku",
+        "stopped": "Zatrzymano aktualizowanie metadanych wątku"
       }
     ]
   ],
@@ -6183,15 +6183,15 @@
   "40c8e225eed10ca7": "Zaktualizuj zaplanowane zadanie",
   "0e50139ae52e8574": "Usuń zaplanowane zadanie",
   "426e688beafeafb5": "Poproś o sekret",
-  "65c6ae1b8c479bd9": "Utwórz wątki T3",
-  "0bf893cf81f4d690": "Uruchom wątek T3",
-  "991645bf3b64de7e": "Wyświetl listę wątków T3",
-  "fd3ad10da61be23e": "Przeczytaj wątek T3",
-  "a4ec28193a956093": "Wyślij do wątku T3",
-  "aff5dac41c1f2c66": "Czekaj na wątek T3",
+  "23335ef221ff6421": "Utwórz wątki",
+  "263ab8779a823d5a": "Uruchom wątek",
+  "c86921c6af96297a": "Wyświetl listę wątków",
+  "847dd314b32bb1d8": "Przeczytaj wątek",
+  "5593e14419312e8a": "Wyślij do wątku",
+  "d8d7655113d294a6": "Czekaj na wątek",
   "6c0f36e93d8e8707": "Zatrzymaj workflowa",
   "ad9eee7524568002": "Zaktualizuj oczekiwania w tle",
-  "19b48fcc52328f1a": "Przerwij wątek T3",
+  "df75fea5b068f22c": "Przerwij wątek",
   "c2df5bdda884d8bc": "Przekaż wątek do worktree gita",
   "d27ed5407327d529": "Pobierz status worktree wątku",
   "fc504215ae399b8d": "Pobierz status przeglądarki podglądu",
@@ -6238,7 +6238,7 @@
   "b8f026420851a65e": "Przeszukaj treść wątku",
   "5f92fd5ae0997594": "Przeczytaj transfery wątku",
   "51dba0dc3fafe4af": "Zorganizuj wątek",
-  "aabc7679b1936396": "Zaktualizuj metadane wątku T3",
+  "0d29eee742c92c36": "Zaktualizuj metadane wątku",
   "bfe15d7f26aa7012": "Wyświetl listę gałęzi obszaru roboczego",
   "509b376752a0aaac": "Wyświetl listę kart podglądu",
   "289a225a6b746ff3": "Zamknij kartę podglądu",
@@ -8173,11 +8173,6 @@
   "4999654db9f660b2": "Wróć do dokumentu",
   "5957c075ecbc3906": "Podgląd nie powiódł się",
   "c93f1b3dfbe58a92": "Za duży, aby przeglądać tutaj",
-  "c1d2d725cc63205d": [
-    "Przeglądanie działa do ",
-    ["size"],
-    ". Zapisz ZIP, aby otworzyć go w innej aplikacji."
-  ],
   "ea130b171ebcb8cd": "Pobieranie anulowane",
   "bde787813659d239": "ZIP nie został pobrany. Spróbuj ponownie, aby wyświetlić listę jego plików.",
   "b401dc3c2f7e61bb": "Nie udało się pobrać tego ZIP-a",
@@ -8197,6 +8192,11 @@
     " na tym połączeniu."
   ],
   "38c6c6f018794713": "Pobieranie ZIP-a, aby można było wyświetlić listę jego plików.",
+  "c1d2d725cc63205d": [
+    "Przeglądanie działa do ",
+    ["size"],
+    ". Zapisz ZIP, aby otworzyć go w innej aplikacji."
+  ],
   "d54c1e5dcbd19298": "Filtruj pliki w ZIP-ie",
   "1b3dad9b33723237": [
     [
@@ -8650,6 +8650,7 @@
   "e5303c69b96c06dc": "Przejrzyj zmiany",
   "d06b4f34bb41ab30": "Skopiuj link PR lub wątek",
   "ee6c5844f9bfa854": "Udostępnij gościowi",
+  "37217296b2d03faf": "Przenieś do projektu…",
   "338147cdb95ab166": "Kontynuuj na innym komputerze",
   "4e5476e3ca5fb3ab": ["Nowy wątek · ", ["environment"]],
   "f101ed3586e8039c": "Zamknij paletę poleceń",
@@ -8692,6 +8693,7 @@
   "b7dc7d87177ab427": "Projekt został utworzony, ale jeszcze nie dotarł na to urządzenie. Pojawi się na liście projektów, gdy połączenie nadgoni.",
   "f547f83be0bbe900": "Utworzono bez pierwszego commita",
   "9311d191093f2b50": ["Nie udało się utworzyć repozytorium ", ["provider"]],
+  "3b89afbe41e33667": "Ścieżka folderu",
   "ea5758af01cd62b9": "Uruchom albo połącz ponownie środowisko przed dodaniem projektu.",
   "e0d8f72e5eb2c0a9": ["Repozytorium ", ["provider"]],
   "50202720d8a9c7b6": "Klonuj ze zdalnego adresu URL",
@@ -8715,6 +8717,9 @@
   "47d6ff1f1ce9259b": "Utwórz projekt",
   "773b27e0db18f18e": "Dodaj istniejący projekt",
   "ba013365eeb16a3c": "Otwórz folder albo sklonuj repozytorium",
+  "a2b6a9bf7a33afb7": "Zmień folder projektu",
+  "e7bd97e7e42f893c": "Wybierz folder roboczy",
+  "39db243430e8a76e": "Użyj folderu",
   "a0f6a0dbc5d114e1": "Wiadomość z tego urządzenia nadal czeka na wysłanie. Najpierw ją wyślij lub odrzuć.",
   "36ece9a6a959f73c": "Nie udało się rozpocząć klonowania.",
   "314c0ce228e82d6e": "Miejsce docelowe klonowania",
@@ -12093,6 +12098,7 @@
   "2d70e3b344c65591": "Nie udało się wyświetlić rozmowy",
   "84f4cf2931251360": "Wyślij feedback, aby odrzucić to żądanie",
   "071b8c1c6ac06f60": "Wyślij wiadomość, aby odrzucić i przekierować agenta",
+  "4cf9f622f256004d": "Brak folderu roboczego",
   "3931dd33281646aa": "Uruchamianie zadania…",
   "1e4799a24780496c": "Kopiuj link do promptu",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " tokenów"],
@@ -12457,6 +12463,16 @@
   ],
   "ad759f5617a56aad": "Jego wątek nie jest jeszcze dostępny",
   "2a61b633ec5035a5": "Brak agentów",
+  "16b4c53c12aac779": "Wybierz folder",
+  "73ec94623d406aa9": "Kontynuuj bez projektu",
+  "82bae19370780d87": "Sprawdź ponownie",
+  "498701a5b08b60f0": "Przenieś wątek do projektu",
+  "fcd156036dc2d6e9": "Nie udało się zmienić obszaru roboczego.",
+  "6984eaf8ef935d1e": "Przenieś wątek",
+  "0ee67c40e79362f8": "Brak folderu roboczego",
+  "2df76011417604dd": "Ten wątek będzie kontynuowany w pustym folderze. Historia rozmowy zostanie tutaj.",
+  "9ed416604a3e6a5f": "Historia rozmowy zostanie w wątku. Pliki pozostaną w bieżącym folderze.",
+  "6837963e9a802a65": "Bieżący folder",
   "d78f456d2f703d4b": ["Wznawia ", ["date"], "."],
   "d9bd02973d2041d5": ["Resetuj ", ["date"], "."],
   "08dda9f2f412fd4b": ["Resetuje ", ["date"], "."],
@@ -13838,21 +13854,5 @@
   "729aee320c60dae6": "Ukryj wszystko",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Wywołania narzędzi na czacie",
-  "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne.",
-  "37217296b2d03faf": "Przenieś do projektu…",
-  "3b89afbe41e33667": "Ścieżka folderu",
-  "a2b6a9bf7a33afb7": "Zmień folder projektu",
-  "e7bd97e7e42f893c": "Wybierz folder roboczy",
-  "39db243430e8a76e": "Użyj folderu",
-  "4cf9f622f256004d": "Brak folderu roboczego",
-  "16b4c53c12aac779": "Wybierz folder",
-  "73ec94623d406aa9": "Kontynuuj bez projektu",
-  "82bae19370780d87": "Sprawdź ponownie",
-  "498701a5b08b60f0": "Przenieś wątek do projektu",
-  "fcd156036dc2d6e9": "Nie udało się zmienić obszaru roboczego.",
-  "6984eaf8ef935d1e": "Przenieś wątek",
-  "0ee67c40e79362f8": "Brak folderu roboczego",
-  "2df76011417604dd": "Ten wątek będzie kontynuowany w pustym folderze. Historia rozmowy zostanie tutaj.",
-  "9ed416604a3e6a5f": "Historia rozmowy zostanie w wątku. Pliki pozostaną w bieżącym folderze.",
-  "6837963e9a802a65": "Bieżący folder"
+  "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne."
 }

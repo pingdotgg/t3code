@@ -3008,8 +3008,8 @@
   "e64a058cde21bcdc": "Atualize o cliente e o servidor para versões compatíveis.",
   "2682ac8c9cb59733": "Falha no envio. Toque para tentar novamente.",
   "e8e07f50232cd188": "0 bytes",
-  "afdd4f7405c2b82b": [["size"], " MB"],
   "355422b3b11276a5": [["size"], " KB"],
+  "afdd4f7405c2b82b": [["size"], " MB"],
   "de748d475a22455f": [["count"], " MB"],
   "6cb5e268412dbce5": [["count"], " KB"],
   "8393d630bdc22274": [
@@ -4318,87 +4318,87 @@
       }
     ]
   ],
-  "f07ed192005ff2e7": [
+  "d887ddb62862767b": [
     [
       "status",
       "select",
       {
-        "completed": "Criou threads do T3",
-        "declined": "Recusou-se a criar threads do T3",
-        "failed": "Falha ao criar threads do T3",
-        "inProgress": "Criando threads do T3",
-        "other": "Criando threads do T3",
-        "stopped": "Parou de criar threads do T3"
+        "completed": "Criou threads",
+        "declined": "Recusou-se a criar threads",
+        "failed": "Falha ao criar threads",
+        "inProgress": "Criando threads",
+        "other": "Criando threads",
+        "stopped": "Parou de criar threads"
       }
     ]
   ],
-  "8cba2374c6af2325": [
+  "5f13da8eda542ea7": [
     [
       "status",
       "select",
       {
-        "completed": "Iniciou uma thread do T3",
-        "declined": "Recusou-se a iniciar uma thread do T3",
-        "failed": "Falha ao iniciar uma thread do T3",
-        "inProgress": "Iniciando uma thread do T3",
-        "other": "Iniciando uma thread do T3",
-        "stopped": "Parou de iniciar uma thread do T3"
+        "completed": "Iniciou uma thread",
+        "declined": "Recusou-se a iniciar uma thread",
+        "failed": "Falha ao iniciar uma thread",
+        "inProgress": "Iniciando uma thread",
+        "other": "Iniciando uma thread",
+        "stopped": "Parou de iniciar uma thread"
       }
     ]
   ],
-  "7143e444132a8d5a": [
+  "9f9fa34752e49eff": [
     [
       "status",
       "select",
       {
-        "completed": "Listou threads do T3",
-        "declined": "Recusou-se a listar threads do T3",
-        "failed": "Falha ao listar threads do T3",
-        "inProgress": "Listando threads do T3",
-        "other": "Listando threads do T3",
-        "stopped": "Parou de listar threads do T3"
+        "completed": "Listou threads",
+        "declined": "Recusou-se a listar threads",
+        "failed": "Falha ao listar threads",
+        "inProgress": "Listando threads",
+        "other": "Listando threads",
+        "stopped": "Parou de listar threads"
       }
     ]
   ],
-  "9361a5a94ab1a281": [
+  "fec60f2fc696f742": [
     [
       "status",
       "select",
       {
-        "completed": "Leu uma thread do T3",
-        "declined": "Recusou-se a ler uma thread do T3",
-        "failed": "Falha ao ler uma thread do T3",
-        "inProgress": "Lendo uma thread do T3",
-        "other": "Lendo uma thread do T3",
-        "stopped": "Parou de ler uma thread do T3"
+        "completed": "Leu uma thread",
+        "declined": "Recusou-se a ler uma thread",
+        "failed": "Falha ao ler uma thread",
+        "inProgress": "Lendo uma thread",
+        "other": "Lendo uma thread",
+        "stopped": "Parou de ler uma thread"
       }
     ]
   ],
-  "6a0a61799496d235": [
+  "87d8ec21ec5fccac": [
     [
       "status",
       "select",
       {
-        "completed": "Enviou para uma thread do T3",
-        "declined": "Recusou-se a enviar para uma thread do T3",
-        "failed": "Falha ao enviar para uma thread do T3",
-        "inProgress": "Enviando para uma thread do T3",
-        "other": "Enviando para uma thread do T3",
-        "stopped": "Parou de enviar para uma thread do T3"
+        "completed": "Enviou para uma thread",
+        "declined": "Recusou-se a enviar para uma thread",
+        "failed": "Falha ao enviar para uma thread",
+        "inProgress": "Enviando para uma thread",
+        "other": "Enviando para uma thread",
+        "stopped": "Parou de enviar para uma thread"
       }
     ]
   ],
-  "3632732db1ce1416": [
+  "9b6391627c3c0751": [
     [
       "status",
       "select",
       {
-        "completed": "Aguardou uma thread do T3",
-        "declined": "Recusou-se a aguardar uma thread do T3",
-        "failed": "Falha ao aguardar uma thread do T3",
-        "inProgress": "Aguardando uma thread do T3",
-        "other": "Aguardando uma thread do T3",
-        "stopped": "Parou de aguardar uma thread do T3"
+        "completed": "Aguardou uma thread",
+        "declined": "Recusou-se a aguardar uma thread",
+        "failed": "Falha ao aguardar uma thread",
+        "inProgress": "Aguardando uma thread",
+        "other": "Aguardando uma thread",
+        "stopped": "Parou de aguardar uma thread"
       }
     ]
   ],
@@ -4430,17 +4430,17 @@
       }
     ]
   ],
-  "0f51af35ebc9e0b0": [
+  "d08b92814779d800": [
     [
       "status",
       "select",
       {
-        "completed": "Pediu a interrupção de uma thread do T3",
-        "declined": "Recusou-se a interromper uma thread do T3",
-        "failed": "Falha ao interromper uma thread do T3",
-        "inProgress": "Interrompendo uma thread do T3",
-        "other": "Interrompendo uma thread do T3",
-        "stopped": "Parou de interromper uma thread do T3"
+        "completed": "Pediu a interrupção de uma thread",
+        "declined": "Recusou-se a interromper uma thread",
+        "failed": "Falha ao interromper uma thread",
+        "inProgress": "Interrompendo uma thread",
+        "other": "Interrompendo uma thread",
+        "stopped": "Parou de interromper uma thread"
       }
     ]
   ],
@@ -5088,17 +5088,17 @@
       }
     ]
   ],
-  "8b317df13b514c87": [
+  "6e239e81959ef187": [
     [
       "status",
       "select",
       {
-        "completed": "Atualizou os metadados da thread do T3",
-        "declined": "Recusou-se a atualizar os metadados da thread do T3",
-        "failed": "Falha ao atualizar os metadados da thread do T3",
-        "inProgress": "Atualizando os metadados da thread do T3",
-        "other": "Atualizando os metadados da thread do T3",
-        "stopped": "Parou de atualizar os metadados da thread do T3"
+        "completed": "Atualizou os metadados da thread",
+        "declined": "Recusou-se a atualizar os metadados da thread",
+        "failed": "Falha ao atualizar os metadados da thread",
+        "inProgress": "Atualizando os metadados da thread",
+        "other": "Atualizando os metadados da thread",
+        "stopped": "Parou de atualizar os metadados da thread"
       }
     ]
   ],
@@ -5551,15 +5551,15 @@
   "40c8e225eed10ca7": "Atualizar uma tarefa agendada",
   "0e50139ae52e8574": "Excluir uma tarefa agendada",
   "426e688beafeafb5": "Pedir um segredo",
-  "65c6ae1b8c479bd9": "Criar threads do T3",
-  "0bf893cf81f4d690": "Iniciar uma thread do T3",
-  "991645bf3b64de7e": "Listar threads do T3",
-  "fd3ad10da61be23e": "Ler uma thread do T3",
-  "a4ec28193a956093": "Enviar para uma thread do T3",
-  "aff5dac41c1f2c66": "Aguardar uma thread do T3",
+  "23335ef221ff6421": "Criar threads",
+  "263ab8779a823d5a": "Iniciar uma thread",
+  "c86921c6af96297a": "Listar threads",
+  "847dd314b32bb1d8": "Ler uma thread",
+  "5593e14419312e8a": "Enviar para uma thread",
+  "d8d7655113d294a6": "Aguardar uma thread",
   "6c0f36e93d8e8707": "Parar um workflow",
   "ad9eee7524568002": "Atualizar esperas em segundo plano",
-  "19b48fcc52328f1a": "Interromper uma thread do T3",
+  "df75fea5b068f22c": "Interromper uma thread",
   "c2df5bdda884d8bc": "Transferir a thread para um worktree do git",
   "d27ed5407327d529": "Obter o status do worktree da thread",
   "fc504215ae399b8d": "Obter o status do navegador de pré-visualização",
@@ -5606,7 +5606,7 @@
   "b8f026420851a65e": "Pesquisar o conteúdo das threads",
   "5f92fd5ae0997594": "Ler transferências de threads",
   "51dba0dc3fafe4af": "Organizar uma thread",
-  "aabc7679b1936396": "Atualizar os metadados da thread do T3",
+  "0d29eee742c92c36": "Atualizar os metadados da thread",
   "bfe15d7f26aa7012": "Listar os branches do workspace",
   "509b376752a0aaac": "Listar as abas de pré-visualização",
   "289a225a6b746ff3": "Fechar uma aba de pré-visualização",
@@ -7312,11 +7312,6 @@
   "4999654db9f660b2": "Voltar ao documento",
   "5957c075ecbc3906": "A pré-visualização falhou",
   "c93f1b3dfbe58a92": "Grande demais para navegar aqui",
-  "c1d2d725cc63205d": [
-    "A navegação funciona até ",
-    ["size"],
-    ". Salve o ZIP para abri-lo em outro app."
-  ],
   "ea130b171ebcb8cd": "Download cancelado",
   "bde787813659d239": "O ZIP não foi baixado. Tente novamente para listar os arquivos dele.",
   "b401dc3c2f7e61bb": "Não foi possível baixar este ZIP",
@@ -7336,6 +7331,11 @@
     " nesta conexão."
   ],
   "38c6c6f018794713": "Baixando o ZIP para listar os arquivos dele.",
+  "c1d2d725cc63205d": [
+    "A navegação funciona até ",
+    ["size"],
+    ". Salve o ZIP para abri-lo em outro app."
+  ],
   "d54c1e5dcbd19298": "Filtrar arquivos no ZIP",
   "1b3dad9b33723237": [
     [
@@ -7731,6 +7731,7 @@
   "e5303c69b96c06dc": "Revisar alterações",
   "d06b4f34bb41ab30": "Copiar link do PR ou thread",
   "ee6c5844f9bfa854": "Compartilhar com convidado",
+  "37217296b2d03faf": "Mover para projeto…",
   "338147cdb95ab166": "Continuar em outra máquina",
   "4e5476e3ca5fb3ab": ["Nova thread · ", ["environment"]],
   "f101ed3586e8039c": "Fechar paleta de comandos",
@@ -7773,6 +7774,7 @@
   "b7dc7d87177ab427": "O projeto foi criado, mas ainda não chegou a este dispositivo. Ele aparecerá na lista de projetos quando a conexão se atualizar.",
   "f547f83be0bbe900": "Criado sem um primeiro commit",
   "9311d191093f2b50": ["Não foi possível criar o repositório no ", ["provider"]],
+  "3b89afbe41e33667": "Caminho da pasta",
   "ea5758af01cd62b9": "Inicie ou reconecte um ambiente antes de adicionar um projeto.",
   "e0d8f72e5eb2c0a9": ["Repositório do ", ["provider"]],
   "50202720d8a9c7b6": "Clonar a partir de uma URL remota",
@@ -7796,6 +7798,9 @@
   "47d6ff1f1ce9259b": "Criar projeto",
   "773b27e0db18f18e": "Adicionar projeto existente",
   "ba013365eeb16a3c": "Abra uma pasta ou clone um repositório",
+  "a2b6a9bf7a33afb7": "Alterar pasta do projeto",
+  "e7bd97e7e42f893c": "Escolher uma pasta de trabalho",
+  "39db243430e8a76e": "Usar pasta",
   "a0f6a0dbc5d114e1": "Ainda há uma mensagem aguardando envio neste dispositivo. Envie ou descarte-a primeiro.",
   "36ece9a6a959f73c": "Não foi possível iniciar a clonagem.",
   "314c0ce228e82d6e": "Destino do clone",
@@ -11091,6 +11096,7 @@
   "2d70e3b344c65591": "Não foi possível exibir a conversa",
   "84f4cf2931251360": "Envie um feedback para recusar esta solicitação",
   "071b8c1c6ac06f60": "Envie uma mensagem para recusar e redirecionar o agente",
+  "4cf9f622f256004d": "Pasta de trabalho ausente",
   "3931dd33281646aa": "Iniciando a tarefa…",
   "1e4799a24780496c": "Copiar link do prompt",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " tokens"],
@@ -11451,6 +11457,16 @@
   ],
   "ad759f5617a56aad": "A thread dele ainda não está disponível",
   "2a61b633ec5035a5": "Nenhum agente ainda",
+  "16b4c53c12aac779": "Escolher pasta",
+  "73ec94623d406aa9": "Continuar sem projeto",
+  "82bae19370780d87": "Verificar novamente",
+  "498701a5b08b60f0": "Mover conversa para projeto",
+  "fcd156036dc2d6e9": "Não foi possível alterar o espaço de trabalho.",
+  "6984eaf8ef935d1e": "Mover conversa",
+  "0ee67c40e79362f8": "Pasta de trabalho ausente",
+  "2df76011417604dd": "Esta conversa continuará em uma pasta vazia. O histórico permanece aqui.",
+  "9ed416604a3e6a5f": "O histórico da conversa é mantido. Os arquivos ficam na pasta atual.",
+  "6837963e9a802a65": "Pasta atual",
   "d78f456d2f703d4b": ["Retoma ", ["date"], "."],
   "d9bd02973d2041d5": ["Redefinido em ", ["date"], "."],
   "08dda9f2f412fd4b": ["Redefine ", ["date"], "."],
@@ -12794,21 +12810,5 @@
   "729aee320c60dae6": "Ocultar todas",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Chamadas de ferramentas no chat",
-  "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem.",
-  "37217296b2d03faf": "Mover para projeto…",
-  "3b89afbe41e33667": "Caminho da pasta",
-  "a2b6a9bf7a33afb7": "Alterar pasta do projeto",
-  "e7bd97e7e42f893c": "Escolher uma pasta de trabalho",
-  "39db243430e8a76e": "Usar pasta",
-  "4cf9f622f256004d": "Pasta de trabalho ausente",
-  "16b4c53c12aac779": "Escolher pasta",
-  "73ec94623d406aa9": "Continuar sem projeto",
-  "82bae19370780d87": "Verificar novamente",
-  "498701a5b08b60f0": "Mover conversa para projeto",
-  "fcd156036dc2d6e9": "Não foi possível alterar o espaço de trabalho.",
-  "6984eaf8ef935d1e": "Mover conversa",
-  "0ee67c40e79362f8": "Pasta de trabalho ausente",
-  "2df76011417604dd": "Esta conversa continuará em uma pasta vazia. O histórico permanece aqui.",
-  "9ed416604a3e6a5f": "O histórico da conversa é mantido. Os arquivos ficam na pasta atual.",
-  "6837963e9a802a65": "Pasta atual"
+  "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem."
 }
