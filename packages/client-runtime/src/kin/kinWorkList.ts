@@ -108,12 +108,9 @@ export const kinPagedListInitial = emptyState;
 export const KIN_WORK_LIST_INITIAL: KinWorkListState = emptyState(KIN_WORK_DEFAULT_FILTER);
 
 /** One page as any of Work's lists answers with it. */
-export interface KinPage<Row> {
+export type KinPage<Row> = Pick<KinWorkListResult, "total" | "nextCursor" | "seq"> & {
   readonly rows: ReadonlyArray<Row>;
-  readonly total: number;
-  readonly nextCursor: string | null;
-  readonly seq: number;
-}
+};
 
 /** Reads from the top one owner's action may make on its own when the list moves under it. */
 const KIN_LIST_RESTARTS = 2;

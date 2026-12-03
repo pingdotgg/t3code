@@ -3,7 +3,7 @@ import * as Schema from "effect/Schema";
 
 import { EnvironmentAuthorizationError, AuthKinChatScope } from "./auth.ts";
 import { IsoDateTime, NonNegativeInt, PositiveInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
-import { KinRequestId } from "./kinSchemas.ts";
+import { KinNextPageCursor, KinPageInputFields, KinRequestId } from "./kinSchemas.ts";
 import { KinEmbed } from "./kinEmbed.ts";
 import { KinMemoryItemId, KinWorkerId } from "./kinLead.ts";
 import { KinSocialPlatform } from "./kinSocial.ts";
@@ -265,12 +265,6 @@ export const KinDocDetail = Schema.Struct({
 });
 export type KinDocDetail = typeof KinDocDetail.Type;
 
-const PageCursor = Schema.String.check(Schema.isMaxLength(200));
-const PageLimit = Schema.Int.check(
-  Schema.isGreaterThanOrEqualTo(1),
-  Schema.isLessThanOrEqualTo(100),
-);
-
 /** Most recently changed first. Archived docs only with `archived: true`. */
 export const KinDocsListInput = Schema.Struct({
   orgId: KinOrgId,
@@ -292,14 +286,13 @@ export const KinDocsListInput = Schema.Struct({
   whatWeSell: Schema.optional(Schema.Boolean),
   /** Rows carry `KinDocLatestSlim`; the full version stays on `kin.docs.get`. */
   acceptSlimLatest: Schema.optional(Schema.Boolean),
-  cursor: Schema.optional(PageCursor),
-  limit: Schema.optional(PageLimit),
+  ...KinPageInputFields,
 });
 export type KinDocsListInput = typeof KinDocsListInput.Type;
 export const KinDocsListResult = Schema.Struct({
   docs: Schema.Array(KinDocListRow),
   total: NonNegativeInt,
-  nextCursor: Schema.NullOr(Schema.String),
+  nextCursor: KinNextPageCursor,
   seq: NonNegativeInt,
   asOf: IsoDateTime,
 });
@@ -327,14 +320,13 @@ export type KinDocGetInput = typeof KinDocGetInput.Type;
 export const KinDocHistoryInput = Schema.Struct({
   orgId: KinOrgId,
   key: KinRecordKey,
-  cursor: Schema.optional(PageCursor),
-  limit: Schema.optional(PageLimit),
+  ...KinPageInputFields,
 });
 export type KinDocHistoryInput = typeof KinDocHistoryInput.Type;
 /** Newest first. */
 export const KinDocHistory = Schema.Struct({
   versions: Schema.Array(KinDocVersion),
-  nextCursor: Schema.NullOr(Schema.String),
+  nextCursor: KinNextPageCursor,
   seq: NonNegativeInt,
 });
 export type KinDocHistory = typeof KinDocHistory.Type;

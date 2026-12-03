@@ -10,7 +10,14 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
-import { kinEntityId, KinRequestId } from "./kinSchemas.ts";
+import {
+  kinEntityId,
+  KIN_PAGE_CAP,
+  KinNextPageCursor,
+  KinPageInputFields,
+  KinRequestId,
+  KinWorkPageFields,
+} from "./kinSchemas.ts";
 import {
   KinAgentId,
   KinAttachment,
@@ -531,7 +538,7 @@ export const KinRecordDetail = Schema.Struct({
 });
 export type KinRecordDetail = typeof KinRecordDetail.Type;
 export const KIN_RECORD_CHANGES_CAP = 50;
-export const KIN_RECORDS_PAGE_CAP = 100;
+export const KIN_RECORDS_PAGE_CAP = KIN_PAGE_CAP;
 
 /** How a defined list's totals split: none, its categories, or its entries' dates. */
 export const KinListGroupBy = Schema.Literals(["none", "category", "month", "financialYear"]);
@@ -615,10 +622,7 @@ export const KinWorkListInput = Schema.Struct({
   /** Also answer `totals` for everything the filter matches, split this way. First page only. */
   totalsBy: Schema.optional(KinListGroupBy),
   /** From the previous page's `nextCursor`. */
-  cursor: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
-  limit: Schema.optional(
-    Schema.Int.check(Schema.isGreaterThanOrEqualTo(1), Schema.isLessThanOrEqualTo(100)),
-  ),
+  ...KinPageInputFields,
   /** Answer `rows` and `can` in place of `records`; `kinWorkListRecords` restores them. */
   acceptCompactRows: Schema.optional(Schema.Boolean),
   /**
@@ -744,10 +748,7 @@ export type KinWorkMoveCounts = typeof KinWorkMoveCounts.Type;
 /** Ordered open first, then soonest due, then key. `seq` is the change number the page is as of. */
 export const KinWorkListResult = Schema.Struct({
   records: Schema.Array(KinRecord),
-  total: NonNegativeInt,
-  nextCursor: Schema.NullOr(Schema.String),
-  seq: NonNegativeInt,
-  asOf: IsoDateTime,
+  ...KinWorkPageFields,
   /** Asked for with `totalsBy`: exact sums per currency of every match, not of this page. */
   totals: Schema.optional(KinListTotals),
   /** With `acceptCompactRows`, `records` is empty and the page is here. */
@@ -1238,11 +1239,6 @@ const ContactDetailsRead = Schema.Array(KinTrimmedText).pipe(
 );
 const Address = KinTrimmedText.check(Schema.isMaxLength(500));
 const PlaceOfSupply = KinTrimmedText.check(Schema.isMaxLength(60));
-const PageLimit = Schema.Int.check(
-  Schema.isGreaterThanOrEqualTo(1),
-  Schema.isLessThanOrEqualTo(KIN_RECORDS_PAGE_CAP),
-);
-const PageCursor = Schema.String.check(Schema.isMaxLength(200));
 /** Where a client or prospect came from, in the company's own words. */
 const Source = KinTrimmedText.check(Schema.isMaxLength(120));
 /** A client's own words for it, the company's to choose. */
@@ -1631,13 +1627,12 @@ export type KinProjectPage = typeof KinProjectPage.Type;
 export const KinWorkHistoryInput = Schema.Struct({
   orgId: KinOrgId,
   key: KinRecordKey,
-  cursor: Schema.optional(PageCursor),
-  limit: Schema.optional(PageLimit),
+  ...KinPageInputFields,
 });
 export type KinWorkHistoryInput = typeof KinWorkHistoryInput.Type;
 export const KinWorkHistory = Schema.Struct({
   items: Schema.Array(KinWorkHistoryItem),
-  nextCursor: Schema.NullOr(Schema.String),
+  nextCursor: KinNextPageCursor,
   seq: NonNegativeInt,
 });
 export type KinWorkHistory = typeof KinWorkHistory.Type;
@@ -1658,16 +1653,12 @@ export const KinPartiesInput = Schema.Struct({
   source: Schema.optional(Source),
   /** Only those carrying this tag, themselves or on one of their contacts. */
   tag: Schema.optional(KinPartyTag),
-  cursor: Schema.optional(PageCursor),
-  limit: Schema.optional(PageLimit),
+  ...KinPageInputFields,
 });
 export type KinPartiesInput = typeof KinPartiesInput.Type;
 export const KinPartiesResult = Schema.Struct({
   parties: Schema.Array(KinPartyRow),
-  total: NonNegativeInt,
-  nextCursor: Schema.NullOr(Schema.String),
-  seq: NonNegativeInt,
-  asOf: IsoDateTime,
+  ...KinWorkPageFields,
 });
 export type KinPartiesResult = typeof KinPartiesResult.Type;
 
@@ -1681,16 +1672,12 @@ export const KinProjectsInput = Schema.Struct({
   person: Schema.optional(KinPersonId),
   /** Only campaigns. */
   campaign: Schema.optional(Schema.Literal(true)),
-  cursor: Schema.optional(PageCursor),
-  limit: Schema.optional(PageLimit),
+  ...KinPageInputFields,
 });
 export type KinProjectsInput = typeof KinProjectsInput.Type;
 export const KinProjectsResult = Schema.Struct({
   projects: Schema.Array(KinProjectRow),
-  total: NonNegativeInt,
-  nextCursor: Schema.NullOr(Schema.String),
-  seq: NonNegativeInt,
-  asOf: IsoDateTime,
+  ...KinWorkPageFields,
 });
 export type KinProjectsResult = typeof KinProjectsResult.Type;
 
