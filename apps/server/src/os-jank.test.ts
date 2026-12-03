@@ -319,6 +319,39 @@ effectIt.effect("replaces a Path-spelled Windows PATH instead of adding a second
   }),
 );
 
+effectIt.effect("keeps the inherited Path spelling when hydrating the Windows PATH", () =>
+  Effect.gen(function* () {
+    const env: NodeJS.ProcessEnv = { Path: "C:\\Windows" };
+
+    yield* fixPath().pipe(
+      Effect.provideService(HostProcess.Platform, "win32"),
+      Effect.provideService(HostProcess.Environment, env),
+      Effect.provideService(WindowsShellEnvironment, () => Effect.succeed({ PATH: "C:\\Tools" })),
+      Effect.provideService(CommandAvailability, () => Effect.succeed(true)),
+      Effect.provide(NodeServices.layer),
+    );
+
+    // MSBuild's ToolTask breaks on a child env whose PATH key is not spelled `Path`.
+    assert.deepEqual(env, { Path: "C:\\Tools;C:\\Windows" });
+  }),
+);
+
+effectIt.effect("keeps the inherited Path spelling when refreshing the Windows PATH", () =>
+  Effect.gen(function* () {
+    const env: NodeJS.ProcessEnv = { Path: "C:\\Windows" };
+
+    yield* refreshWindowsPath().pipe(
+      Effect.provideService(HostProcess.Platform, "win32"),
+      Effect.provideService(HostProcess.Environment, env),
+      Effect.provideService(WindowsShellEnvironment, () =>
+        Effect.succeed({ PATH: "C:\\Windows;C:\\Tools" }),
+      ),
+    );
+
+    assert.deepEqual(env, { Path: "C:\\Windows;C:\\Tools" });
+  }),
+);
+
 effectIt.effect("adds a directory an installer wrote to the registry after launch", () =>
   Effect.gen(function* () {
     const env: NodeJS.ProcessEnv = { Path: "C:\\Tools;C:\\Windows" };
