@@ -87,7 +87,13 @@ CLI on any skipped environment before it can connect over SSH.
 With **Keep agents running across restarts** on (Settings → Maintenance, per host, off by
 default), Claude and Codex sessions run in a separate holder process, so a restart no longer
 interrupts their turns. Threads on a live holder don't count as busy, so plain `fleet` and
-`fleet-activate` switch without waiting for them, and a drain doesn't wait for them. Other providers still need one of the options above.
+`fleet-activate` switch without waiting for them, and a drain doesn't wait for them.
+
+With **Continue threads after restarts** (`continueThreadsAfterServerUpdate`) on, running turns
+on any provider with a strong native thread reference (such as Antigravity, Claude, or Codex)
+are recorded during graceful shutdown and resumed automatically on startup, so they also do not
+count as busy during a switch. Turns still starting, turns without a strong native reference,
+and turns waiting on a human reply still block or drain as before.
 
 Holders are registered under `<state dir>/agent-holders/`. A holder from an older version
 finishes the turn it has and exits; the next turn opens on the new version. A held agent can
