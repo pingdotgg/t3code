@@ -21067,7 +21067,6 @@
       }
     ]
   ],
-  "05c953d942199bee": "Atualização pronta para baixar",
   "bf9b64067962d8fa": "O que mudou",
   "bfb881c6040ecffa": [
     "Alterações em ",
@@ -21782,6 +21781,7 @@
   "e9fa2a9e07bc739a": "Abrir na própria página",
   "8d190462c2dd9550": "Fechar o painel",
   "c39d3d15fe08b066": "Esta execução não o lista mais.",
+  "cfb5a6c51e948b3f": "Este link não diz de qual execução isto vem.",
   "115c69de3202f664": "Abrir",
   "a7cada74ffde72c4": [
     [
@@ -22250,5 +22250,19 @@
   "9ed416604a3e6a5f": "O histórico da conversa é mantido. Os arquivos ficam na pasta atual.",
   "6837963e9a802a65": "Pasta atual",
   "cf13d3cec58613fb": "Nenhum projeto",
-  "dbdefddd97dbdbac": "Mover thread"
+  "dbdefddd97dbdbac": "Mover thread",
+  "1d45e88138b4a837": "Atualização pronta para baixar",
+  "f44a122983fb1952": "Atualização pronta para instalar",
+  "c8bac68c57d8335f": [
+    "Servidores para",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ]
 }
