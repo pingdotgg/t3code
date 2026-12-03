@@ -61,8 +61,10 @@ jobs:
 
       - name: Mint Depot OIDC token for Infisical
         run: |
+          SEP="?"
+          [[ "$ACTIONS_ID_TOKEN_REQUEST_URL" == *"?"* ]] && SEP="&"
           OIDC_TOKEN=$(curl -fsSL -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=infisical" | node -e 'const d = JSON.parse(require("fs").readFileSync(0,"utf8")); if (!d.value) process.exit(1); process.stdout.write(d.value);')
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}${SEP}audience=infisical" | node -e 'const d = JSON.parse(require("fs").readFileSync(0,"utf8")); if (!d.value) process.exit(1); process.stdout.write(d.value);')
           echo "::add-mask::${OIDC_TOKEN}"
           echo "INFISICAL_OIDC_TOKEN=${OIDC_TOKEN}" >> "$GITHUB_ENV"
 
