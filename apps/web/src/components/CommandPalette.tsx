@@ -2519,15 +2519,16 @@ function OpenCommandPaletteDialog(props: {
     const flowGeneration = cloneLookupGeneration.current;
     using projectOpen = captureProjectOpen();
     setIsRemoteProjectCloning(true);
+    const cloneInput = {
+      projectId: newProjectId(),
+      title: inferProjectTitleFromPath(destinationPath),
+      createdAt: new Date().toISOString(),
+      remoteUrl: addProjectCloneFlow.remoteUrl,
+      destinationPath,
+    };
     const startResult = await startProjectClone({
       environmentId: addProjectCloneFlow.environmentId,
-      input: {
-        projectId: newProjectId(),
-        title: inferProjectTitleFromPath(destinationPath),
-        createdAt: new Date().toISOString(),
-        remoteUrl: addProjectCloneFlow.remoteUrl,
-        destinationPath,
-      },
+      input: cloneInput,
     });
     setIsRemoteProjectCloning(false);
     if (startResult._tag === "Failure") {
@@ -2562,7 +2563,21 @@ function OpenCommandPaletteDialog(props: {
     const project = await waitForProject(
       projectRef,
       addProjectDraftId === null ? 3_000 : 6_000,
-    ).catch(() => null);
+    ).catch(() =>
+      // A lagging shell must not strand the draft; project defaults arrive with the synced record.
+      addProjectDraftId === null
+        ? null
+        : {
+            id: startResult.value.projectId,
+            environmentId: projectRef.environmentId,
+            title: cloneInput.title,
+            workspaceRoot: startResult.value.cwd,
+            defaultModelSelection: null,
+            scripts: [],
+            createdAt: cloneInput.createdAt,
+            updatedAt: cloneInput.createdAt,
+          },
+    );
     const paletteAfterSync = useCommandPaletteStore.getState();
     if (paletteAfterSync.open || paletteAfterSync.session !== paletteAtStart.session) return;
     const navigationResult = await settlePromise(() =>
