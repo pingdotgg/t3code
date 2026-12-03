@@ -169,6 +169,10 @@ export const make = Effect.gen(function* () {
       Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
       Effect.provideService(FetchHttpClient.RequestInit, NO_REDIRECT),
       Effect.mapError(() => ending("failure", "stream request failed")),
+      Effect.timeoutOrElse({
+        duration: SILENCE_LIMIT,
+        orElse: () => Effect.fail(ending("failure", "no stream response for 60 seconds")),
+      }),
     );
     const status = response.status;
     if (status !== 200) {

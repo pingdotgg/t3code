@@ -65,21 +65,27 @@ function fixture(
     readonly hostSettings?: typeof DEFAULT_SERVER_SETTINGS;
     readonly project?: Execute;
     readonly token?: Execute;
-    readonly answer?: (request: Request, attempt: number) => Response | "transport-error";
+    readonly answer?: (
+      request: Request,
+      attempt: number,
+    ) => Response | "transport-error" | "no-response";
   } = {},
 ) {
   const commands: Array<Parameters<Execute>[0]> = [];
   const requests: Array<Request> = [];
   const requestOptions: Array<{ redirect: RequestRedirect | undefined; tracingDisabled: boolean }> =
     [];
-  const client = HttpClient.make((request, _url, _signal, fiber) => {
+  const signals: Array<AbortSignal> = [];
+  const client = HttpClient.make((request, _url, signal, fiber) => {
     requests.push(request);
+    signals.push(signal);
     requestOptions.push({
       redirect: Context.getOrUndefined(fiber.context, FetchHttpClient.RequestInit)?.redirect,
       tracingDisabled: fiber.getRef(HttpClient.TracerDisabledWhen)(request),
     });
     const answer =
       options.answer?.(request, requests.length) ?? new Response(null, { status: 404 });
+    if (answer === "no-response") return Effect.never;
     return answer === "transport-error"
       ? Effect.fail(
           new HttpClientError.HttpClientError({
@@ -114,6 +120,7 @@ function fixture(
   return {
     commands,
     requests,
+    signals,
     requestOptions,
     host,
     client,
@@ -689,6 +696,32 @@ it.effect("does not let retry 0 remove the delay or stop failure backoff from gr
       assert.strictEqual(mock.requests.length, index + 2);
     }
     assert.deepStrictEqual(yield* Fiber.join(fiber), [undefined, undefined]);
+  }).pipe(Effect.provideService(Random.Random, fixedRandom)),
+);
+
+it.effect("aborts a request with no response headers after 60 seconds and backs off", () =>
+  Effect.gen(function* () {
+    const mock = fixture({
+      answer: (_request, attempt) => (attempt < 3 ? "no-response" : sse(close("terminal"))),
+    });
+    const events = yield* mock.events;
+    const reconnect = yield* reconnects;
+    const fiber = yield* Stream.runCollect(events(target)).pipe(
+      Effect.provide(reconnect.layer),
+      Effect.forkChild,
+    );
+    for (const [index, delay] of [4500, 9000].entries()) {
+      yield* TestClock.adjust(59_999);
+      assert.strictEqual(mock.signals[index]?.aborted, false);
+      yield* TestClock.adjust(1);
+      assert.strictEqual(mock.signals[index]?.aborted, true);
+      yield* reconnect.next;
+      yield* TestClock.adjust(delay - 1);
+      assert.strictEqual(mock.requests.length, index + 1);
+      yield* TestClock.adjust(1);
+      assert.strictEqual(mock.requests.length, index + 2);
+    }
+    assert.deepStrictEqual(yield* Fiber.join(fiber), [undefined]);
   }).pipe(Effect.provideService(Random.Random, fixedRandom)),
 );
 
