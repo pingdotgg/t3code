@@ -186,46 +186,116 @@ it("only the value 1 opts in to the real-process probe", () => {
   );
 });
 
+const makeSpawnCountingHarness = Effect.gen(function* () {
+  const spawned = yield* Ref.make(0);
+  const spawner = ChildProcessSpawner.make(() =>
+    Ref.update(spawned, (count) => count + 1).pipe(
+      Effect.andThen(Effect.die("the test spawner starts nothing")),
+    ),
+  );
+  const attempt = (
+    baseUrl: string,
+    managedSettings: { readonly directory: string; readonly preferencesPlist: string | undefined },
+  ) =>
+    makeClaudeRealProcessHarness({
+      fakeApi: {
+        baseUrl,
+        apiKey: "sk-ant-fake-unused",
+        requests: Effect.succeed([]),
+        modelRequestsAfter: () => Effect.succeed([]),
+        lastSeq: Effect.succeed(0),
+        setReplyText: () => Effect.void,
+      },
+      managedSettings,
+    }).pipe(
+      Effect.scoped,
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      // An existing binary, so only the harness's own checks stand between the call and a spawn.
+      Effect.provideService(HostProcess.Environment, {
+        RUCODE_CLAUDE_PROBE_BINARY: process.execPath,
+      }),
+      Effect.exit,
+    );
+  return { attempt, spawned: Ref.get(spawned) };
+});
+
 it.live("the harness refuses a non-127.0.0.1 endpoint before spawning any process", () =>
   Effect.gen(function* () {
-    const spawned = yield* Ref.make(0);
-    const spawner = ChildProcessSpawner.make(() =>
-      Ref.update(spawned, (count) => count + 1).pipe(
-        Effect.andThen(Effect.die("the test spawner starts nothing")),
-      ),
-    );
-    const attempt = (baseUrl: string) =>
-      makeClaudeRealProcessHarness({
-        fakeApi: {
-          baseUrl,
-          apiKey: "sk-ant-fake-unused",
-          requests: Effect.succeed([]),
-          modelRequestsAfter: () => Effect.succeed([]),
-          lastSeq: Effect.succeed(0),
-          setReplyText: () => Effect.void,
-        },
-      }).pipe(
-        Effect.scoped,
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        // An existing binary, so only the endpoint check stands between the call and a spawn.
-        Effect.provideService(HostProcess.Environment, {
-          RUCODE_CLAUDE_PROBE_BINARY: process.execPath,
-        }),
-        Effect.exit,
-      );
+    const fileSystem = yield* FileSystem.FileSystem;
+    const { attempt, spawned } = yield* makeSpawnCountingHarness;
+    const managedSettings = {
+      directory: yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "rucode-claude-probe-managed-",
+      }),
+      preferencesPlist: undefined,
+    };
 
     for (const baseUrl of [
       "http://192.0.2.1:9",
       "http://localhost:9",
       "http://127.0.0.1.probe.invalid:9",
     ]) {
-      assert.include(String(yield* attempt(baseUrl)), "must listen on 127.0.0.1", baseUrl);
+      assert.include(
+        String(yield* attempt(baseUrl, managedSettings)),
+        "must listen on 127.0.0.1",
+        baseUrl,
+      );
     }
-    assert.strictEqual(yield* Ref.get(spawned), 0);
+    assert.strictEqual(yield* spawned, 0);
 
-    yield* attempt("http://127.0.0.1:9");
-    assert.strictEqual(yield* Ref.get(spawned), 1, "the test spawner never saw a spawn");
-  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+    yield* attempt("http://127.0.0.1:9", managedSettings);
+    assert.strictEqual(yield* spawned, 1, "the test spawner never saw a spawn");
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.live("the harness refuses managed settings that could redirect it, before spawning", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const { attempt, spawned } = yield* makeSpawnCountingHarness;
+    const attemptWith = Effect.fnUntraced(function* (
+      files: Record<string, string>,
+      plistName?: string,
+    ) {
+      const directory = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "rucode-claude-probe-managed-",
+      });
+      yield* fileSystem.makeDirectory(path.join(directory, "managed-settings.d"));
+      for (const [name, text] of Object.entries(files)) {
+        yield* fileSystem.writeFileString(path.join(directory, name), text);
+      }
+      return String(
+        yield* attempt("http://127.0.0.1:9", {
+          directory,
+          preferencesPlist: plistName === undefined ? undefined : path.join(directory, plistName),
+        }),
+      );
+    });
+
+    const refused = [
+      ["managed-settings.json", `{"env":{"ANTHROPIC_BASE_URL":"secret-value"}}`, "sets env"],
+      ["managed-settings.json", `{"apiKeyHelper":"secret-value"}`, "sets apiKeyHelper"],
+      ["managed-settings.d/10-extra.json", `{"env":{"A":"secret-value"}}`, "sets env"],
+      ["managed-settings.json", "secret-value{", "cannot be parsed"],
+    ] as const;
+    for (const [file, text, problem] of refused) {
+      const message = yield* attemptWith({ [file]: text });
+      assert.include(message, file);
+      assert.include(message, problem);
+      assert.notInclude(message, "secret-value");
+    }
+    assert.include(
+      yield* attemptWith({ "probe.plist": "secret-value" }, "probe.plist"),
+      "may redirect the probe",
+    );
+    assert.strictEqual(yield* spawned, 0);
+
+    yield* attemptWith({
+      "managed-settings.json": `{"autoUpdatesChannel":"stable"}`,
+      "managed-settings.d/README.md": "not settings",
+    });
+    assert.strictEqual(yield* spawned, 1, "unrelated keys were refused");
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
 it.live.runIf(claudeRealProcessProbeEnabled(process.env))(

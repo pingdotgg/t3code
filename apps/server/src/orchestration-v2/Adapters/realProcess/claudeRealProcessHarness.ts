@@ -68,6 +68,79 @@ class ClaudeRealProcessHarnessError extends Schema.TaggedError<ClaudeRealProcess
   }
 }
 
+interface ClaudeManagedSettingsLocations {
+  readonly directory: string;
+  readonly preferencesPlist: string | undefined;
+}
+
+const hostManagedSettingsLocations = (
+  platform: NodeJS.Platform,
+): ClaudeManagedSettingsLocations => ({
+  directory:
+    platform === "darwin"
+      ? "/Library/Application Support/ClaudeCode"
+      : platform === "win32"
+        ? "C:\\Program Files\\ClaudeCode"
+        : "/etc/claude-code",
+  preferencesPlist:
+    platform === "darwin"
+      ? "/Library/Managed Preferences/com.anthropic.claudecode.plist"
+      : undefined,
+});
+
+const decodeManagedSettings = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
+);
+
+// Managed settings outrank HOME and CLAUDE_CONFIG_DIR, so they could send a real credential out.
+const refuseRedirectingManagedSettings = Effect.fnUntraced(function* (
+  locations: ClaudeManagedSettingsLocations,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  // No cause is attached: a parse error quotes the file, which can hold credentials.
+  const refuse = (file: string, problem: string) =>
+    new ClaudeRealProcessHarnessError({ reason: `managed settings ${file} ${problem}` });
+
+  const { directory, preferencesPlist } = locations;
+  if (preferencesPlist !== undefined) {
+    const present = yield* fileSystem
+      .exists(preferencesPlist)
+      .pipe(Effect.mapError(() => refuse(preferencesPlist, "cannot be read")));
+    if (present) return yield* refuse(preferencesPlist, "may redirect the probe");
+  }
+
+  const dropInDirectory = path.join(directory, "managed-settings.d");
+  const dropIns = yield* fileSystem.readDirectory(dropInDirectory).pipe(
+    Effect.catchIf(
+      (error) => error.reason._tag === "NotFound",
+      () => Effect.succeed<Array<string>>([]),
+    ),
+    Effect.mapError(() => refuse(dropInDirectory, "cannot be read")),
+  );
+  const files = [
+    path.join(directory, "managed-settings.json"),
+    ...dropIns
+      .filter((name) => name.endsWith(".json"))
+      .map((name) => path.join(dropInDirectory, name)),
+  ];
+  for (const file of files) {
+    const text = yield* fileSystem.readFileString(file).pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.undefined,
+      ),
+      Effect.mapError(() => refuse(file, "cannot be read")),
+    );
+    if (text === undefined) continue;
+    const settings = yield* decodeManagedSettings(text).pipe(
+      Effect.mapError(() => refuse(file, "cannot be parsed as a JSON object")),
+    );
+    const key = ["env", "apiKeyHelper"].find((name) => Object.hasOwn(settings, name));
+    if (key !== undefined) return yield* refuse(file, `sets ${key}`);
+  }
+});
+
 const DEFAULT_CLAUDE_SETTINGS = Schema.decodeSync(ClaudeSettings)({});
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
@@ -160,6 +233,8 @@ export const makeClaudeRealProcessHarness = Effect.fn("ClaudeRealProcessHarness.
     readonly fakeApi: FakeMessagesApi;
     /** Written before the session opens to `<cwd>/.claude/settings.json`, which the CLI and the adapter both read under a custom home. */
     readonly userSettings?: Record<string, unknown>;
+    /** Defaults to this platform's machine-wide locations. */
+    readonly managedSettings?: ClaudeManagedSettingsLocations;
   }) {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -171,6 +246,10 @@ export const makeClaudeRealProcessHarness = Effect.fn("ClaudeRealProcessHarness.
         reason: "the fake Messages API must listen on 127.0.0.1",
       });
     }
+
+    yield* refuseRedirectingManagedSettings(
+      input.managedSettings ?? hostManagedSettingsLocations(yield* HostProcess.Platform),
+    );
 
     const explicitBinary = hostEnvironment[CLAUDE_PROBE_BINARY_ENV]?.trim();
     const binaryPath = yield* fileSystem.realPath(
