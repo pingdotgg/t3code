@@ -114,6 +114,8 @@ const command = (model: { readonly commandSeq: number }, action: BrowserAction) 
 
 export const PreviewSurfaceProps = Schema.Struct({
   threadId: ThreadId,
+  /** The app's `preview.find` (shortcut or palette) for this tab; answered by HandledFindRequest. */
+  findRequest: Schema.optional(Schema.NullOr(Schema.Number)),
   snapshot: PreviewSessionSnapshot,
   /** The user's keymap, which the preview's own shortcuts follow. */
   keybindings: ResolvedKeybindingsConfig,
@@ -309,6 +311,7 @@ export const PreviewSurfaceMessage = UiSchema.TaggedEnum({
   PressedReload: {},
   PressedFocusUrl: {},
   PressedFind: {},
+  ReceivedFindRequest: { seq: Schema.Number },
   ChangedFindQuery: { value: Schema.String },
   PressedFindStep: { forward: Schema.Boolean },
   ClosedFind: {},
@@ -361,6 +364,7 @@ export const PreviewSurfaceEvents = UiSchema.TaggedEnum({
   RequestedShowTab: { tabId: Schema.String },
   /** Floats this tab over the chat; the thread view hosts the mini player. */
   RequestedFloat: { tabId: Schema.String },
+  HandledFindRequest: { seq: Schema.Number },
 });
 export type PreviewSurfaceEvents = typeof PreviewSurfaceEvents.Type;
 
@@ -633,6 +637,7 @@ export const PreviewSurfaceNoDeps = Html.component({
         },
       });
     },
+    ReceivedFindRequest: ($, { seq }) => $.emit(PreviewSurfaceEvents.HandledFindRequest({ seq })),
     ChangedFindQuery: ($, { value }) => {
       const find = $.model.find;
       if (find === null) return $;
@@ -852,6 +857,13 @@ export const PreviewSurfaceNoDeps = Html.component({
         ),
       ),
     ),
+    props.findRequest != null &&
+      Subscription.make("preview-find-request", props.findRequest, (seq) =>
+        Stream.make(
+          PreviewSurfaceMessage.PressedFind(),
+          PreviewSurfaceMessage.ReceivedFindRequest({ seq }),
+        ),
+      ),
     model.find !== null &&
       Subscription.make("preview-find-results", props.snapshot.tabId, (tabId) =>
         Stream.callback<PreviewSurfaceMessage>((queue) =>

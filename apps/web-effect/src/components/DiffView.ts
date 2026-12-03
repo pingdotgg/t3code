@@ -62,6 +62,7 @@ import { FilePreview } from "./files/FilePreview.ts";
 import { type ThreadDiffContext, ThreadDiffContextQuery } from "./panel/diffQueries.ts";
 import { devicePanelAvailable, LazyDevicePanel } from "./panel/deviceSlot.ts";
 import { DiffPanel, DiffRevealRequest, TimelineDiffFile } from "./panel/DiffPanel.ts";
+import { rightPanelStorageKey } from "./panel/panelFront.ts";
 import { AttachmentTarget, PanelAsk, PanelRequest } from "./panel/panelRequest.ts";
 import { AttachmentPreview } from "./files/AttachmentPreview.ts";
 import { LinkPullRequestDialog } from "./palette/LinkPullRequestDialog.ts";
@@ -193,7 +194,7 @@ type Surface = typeof Surface.Type;
 
 const storedPanel = (props: DiffViewProps) =>
   storedJson(
-    `t3code.effect.rightPanel.${props.threadId ?? (props.cwd || "default")}`,
+    rightPanelStorageKey(props.threadId ?? (props.cwd || "default")),
     Schema.Struct({
       surfaces: Schema.Array(Surface),
       activeId: Schema.String,
@@ -207,6 +208,8 @@ export const DiffViewModel = Schema.Struct({
   surfaces: Schema.Array(Surface),
   /** A chat diff link's file, handed to the Diff tab until it reports that it showed it. */
   diffReveal: Schema.NullOr(DiffRevealRequest),
+  /** The app's Find on page for the preview in front, until that preview takes it. */
+  previewFind: Schema.NullOr(Schema.Number),
   activeId: Schema.String,
   width: Schema.Number,
   explorerOpen: Schema.Boolean,
@@ -290,6 +293,9 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
   ResizedPanel: { width: Schema.Number },
   PressedClose: {},
   ReceivedPreviewToggle: { show: Schema.Boolean },
+  ReceivedDiffToggle: { show: Schema.Boolean },
+  ReceivedPreviewFind: {},
+  HandledPreviewFind: { seq: Schema.Number },
   PressedToggleTerminal: {},
   RequestedOpenFileFromPanel: { path: Schema.String, line: Schema.Number },
   RequestedOpenAttachment: { attachment: AttachmentTarget },
@@ -928,6 +934,8 @@ const requestMessage = (ask: PanelAsk): DiffViewMessage =>
     OpenChanges: () => DiffViewMessage.ReceivedOpenChanges(),
     OpenSurface: ({ kind }) => DiffViewMessage.PickedAddSurface({ kind }),
     TogglePreview: ({ show }) => DiffViewMessage.ReceivedPreviewToggle({ show }),
+    ToggleDiff: ({ show }) => DiffViewMessage.ReceivedDiffToggle({ show }),
+    FindInPreview: () => DiffViewMessage.ReceivedPreviewFind(),
     ShowPreviewTab: ({ tabId }) => DiffViewMessage.RequestedShowPreviewTab({ tabId }),
     ReopenClosed: () => DiffViewMessage.ReceivedReopenClosed(),
     OpenPullRequest: ({ host, repository, number, projectId }) =>
@@ -996,6 +1004,7 @@ export const DiffViewNoDeps = Html.component({
       relations: null,
       linkDialogOpen: false,
       diffReveal: null,
+      previewFind: null,
       filesReveal: "",
       pendingSaves: [],
       gitRepository: true,
@@ -1318,6 +1327,19 @@ export const DiffViewNoDeps = Html.component({
       const preview = $.model.surfaces.find((surface) => surface.kind === "preview");
       return openSurface($, preview ?? browserNewSurface(""));
     },
+    ReceivedDiffToggle: ($, { show }) => {
+      const active = $.model.surfaces.find((surface) => surface.id === $.model.activeId);
+      if (!show && active?.kind === "diff") return $.emit(DiffViewEvents.RequestedClose());
+      return openSurface($, DIFF_SURFACE);
+    },
+    ReceivedPreviewFind: ($) => {
+      const active = $.model.surfaces.find((surface) => surface.id === $.model.activeId);
+      return active?.kind === "preview"
+        ? $.evolve({ previewFind: ($.model.previewFind ?? 0) + 1 })
+        : $;
+    },
+    HandledPreviewFind: ($, { seq }) =>
+      $.model.previewFind === seq ? $.evolve({ previewFind: null }) : $,
     PressedToggleTerminal: ($) => $.emit(DiffViewEvents.RequestedToggleTerminal()),
     RequestedOpenFileFromPanel: ($, { path, line }) => {
       const id = `file:${path}`;
@@ -2065,11 +2087,19 @@ export const DiffViewNoDeps = Html.component({
           return session && props.onScreen !== false
             ? PreviewSurface(h, {
                 key: surface.id,
-                props: { threadId, snapshot: session, keybindings, ...previewContext },
+                props: {
+                  threadId,
+                  snapshot: session,
+                  keybindings,
+                  ...previewContext,
+                  findRequest: surface.id === model.activeId ? model.previewFind : null,
+                },
                 onEmit: (event) =>
                   event._tag === "RequestedShowTab"
                     ? DiffViewMessage.RequestedShowPreviewTab({ tabId: event.tabId })
-                    : DiffViewMessage.RequestedFloatPreviewTab({ tabId: event.tabId }),
+                    : event._tag === "RequestedFloat"
+                      ? DiffViewMessage.RequestedFloatPreviewTab({ tabId: event.tabId })
+                      : DiffViewMessage.HandledPreviewFind({ seq: event.seq }),
               })
             : Empty(h, {
                 size: "compact",

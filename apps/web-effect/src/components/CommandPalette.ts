@@ -57,6 +57,7 @@ import * as SidebarApi from "../services/SidebarApi.ts";
 import * as DesktopHost from "../services/DesktopHost.ts";
 import * as T3Rpc from "../services/T3Rpc.ts";
 import { isElectron } from "../lib/desktop.ts";
+import { rightPanelFrontKind } from "./panel/panelFront.ts";
 import { localFileManagerName } from "../lib/fileManagerName.ts";
 import {
   ArrowDown,
@@ -273,6 +274,8 @@ const themeLibraryOf = (state: CoreThemeState) => {
 
 export const CommandPaletteModel = Schema.Struct({
   query: Schema.String,
+  /** The open thread's right panel has its preview in front, as read when the palette opened. */
+  previewInFront: Schema.Boolean,
   activeIndex: Schema.Number,
   submenu: Schema.NullOr(Schema.String),
   /** The root query a submenu was opened from; Backspace on its empty query brings it back. */
@@ -322,6 +325,7 @@ export type CommandPaletteModel = typeof CommandPaletteModel.Type;
 
 export const CommandPaletteMessage = UiSchema.TaggedEnum({
   UpdatedQuery: { value: Schema.String },
+  ReadPanelFront: { preview: Schema.Boolean },
   MovedSelection: { delta: Schema.Number },
   /** `primaryModifier` (Mod+Enter) submits a typed path over the highlighted folder row. */
   PressedEnter: { primaryModifier: Schema.optional(Schema.Boolean) },
@@ -404,6 +408,7 @@ export const CommandPaletteEvents = UiSchema.TaggedEnum({
   },
   RequestedSelectTheme: { theme: Schema.Literals(["system", "dark", "light"]) },
   RequestedFindInThread: {},
+  RequestedFindInPreview: {},
   RequestedSelectPalette: { palette: ThemePaletteId },
   RequestedForkThread: { thread: ScopedThreadRef },
   RequestedSnoozeThread: { thread: ScopedThreadRef },
@@ -904,6 +909,7 @@ function featuresOnScreen(props: CommandPaletteProps, model: CommandPaletteModel
     model.features?.environmentId === screenEnvironmentId(props) ? model.features : null;
   return {
     triageAvailable: features?.triage === true,
+    previewInFront: isElectron && model.previewInFront,
     linkPullRequestAvailable: features?.loaded === true,
   };
 }
@@ -1498,6 +1504,8 @@ function resolveAction(props: CommandPaletteProps, action: PaletteAction, now: s
       return { kind: "theme", themeId: action.themeId, half: action.half };
     case "FindInThread":
       return events(CommandPaletteEvents.RequestedFindInThread());
+    case "FindInPreview":
+      return events(CommandPaletteEvents.RequestedFindInPreview());
     case "FocusWorkspaceArea":
       return { kind: "focus-area", backward: action.backward };
     case "OpenProjectSettings": {
@@ -1598,6 +1606,7 @@ const ACTION_ICONS: Record<string, LucideIconNode> = {
   "action:project-settings": Folder,
   "action:triage": Bug,
   "action:find-current-thread": TextSearch,
+  "action:find-in-browser-page": TextSearch,
   "action:copy-thread-reference": Link,
   "action:restart-agent-session": RotateCcw,
   "action:link-pull-request": Link2,
@@ -2287,6 +2296,7 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
   init: () => ({
     ...reset,
     features: null,
+    previewInFront: false,
     linkPullRequestThread: null,
     guestShareThread: null,
     environments: [],
@@ -2592,6 +2602,8 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
       $.evolve({ ...reset, submenu: "theme", activeIndex: -1 }).run(
         HtmlCommand.focus(PaletteInput, () => Component.noop),
       ),
+    ReadPanelFront: ($, { preview }) =>
+      $.model.previewInFront === preview ? $ : $.evolve({ previewInFront: preview }),
     OpenedWithQuery: ($, { query }) =>
       $.evolve({ ...reset, query }).run(HtmlCommand.focus(PaletteInput, () => Component.noop)),
     FoundProjectMatches: ($, { query, results }) =>
@@ -2762,6 +2774,16 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
         );
       },
     ),
+    // apps/web offers Find on page only while the desktop's preview is the panel's tab in front.
+    props.open &&
+      props.activeThread != null &&
+      Subscription.make("preview-in-front", props.activeThread.threadId, (threadId) =>
+        Stream.fromEffect(
+          Effect.map(rightPanelFrontKind(threadId), (kind) =>
+            CommandPaletteMessage.ReadPanelFront({ preview: kind === "preview" }),
+          ),
+        ),
+      ),
     Subscription.make("initialQuery", [props.open, props.initialQuery ?? ""], ([open, query]) =>
       open && query !== ""
         ? Stream.make(CommandPaletteMessage.OpenedWithQuery({ query }))

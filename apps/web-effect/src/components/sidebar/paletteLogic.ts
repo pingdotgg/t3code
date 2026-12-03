@@ -124,6 +124,7 @@ export type PaletteAction =
       readonly half: "light" | "dark" | null;
     }
   | { readonly _tag: "FindInThread" }
+  | { readonly _tag: "FindInPreview" }
   | { readonly _tag: "FocusWorkspaceArea"; readonly backward: boolean }
   | { readonly _tag: "OpenProjectSettings"; readonly project: ScopedProjectRef }
   | { readonly _tag: "ShareWithGuest"; readonly thread: ScopedThreadRef }
@@ -405,6 +406,8 @@ export interface PaletteInput {
   readonly now: string;
   /** The machine on screen can run in-app triage. */
   readonly triageAvailable?: boolean | undefined;
+  /** The desktop draws the open thread's preview, and it is the right panel's tab in front. */
+  readonly previewInFront?: boolean | undefined;
   /** The open thread's machine has loaded its config, so it can link pull requests. */
   readonly linkPullRequestAvailable?: boolean | undefined;
   /** The open thread's machine moves thread workspaces for this session. */
@@ -849,6 +852,14 @@ function actionItems(input: PaletteContext): ReadonlyArray<PaletteItem> {
         ...input.keyed("chat.find"),
         keywords: ["find", "search", "messages", "plans"],
         action: { _tag: "FindInThread" },
+      },
+    input.activeThread !== null &&
+      input.previewInFront === true && {
+        id: "action:find-in-browser-page",
+        label: m(msg("Find on page in browser")),
+        ...input.keyed("preview.find"),
+        keywords: ["find", "search", "browser", "preview", "page"],
+        action: { _tag: "FindInPreview" },
       },
     portForwardsShown(input) && {
       id: "action:port-forwards",

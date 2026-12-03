@@ -6,7 +6,7 @@ import { assert, it } from "@effect/vitest";
 
 import { PersistStoredValue } from "../lib/storage.ts";
 import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
-import { DiffViewMessage, DiffViewNoDeps, FocusSurface } from "./DiffView.ts";
+import { DiffViewEvents, DiffViewMessage, DiffViewNoDeps, FocusSurface } from "./DiffView.ts";
 
 const props = {
   cwd: "/repo/codething-mvp",
@@ -74,4 +74,20 @@ it("a new browser tab whose session arrived first is drawn once", () => {
     s.current.model.surfaces.map((surface) => surface.id),
     [`browser:${tabId}`],
   );
+});
+
+it("diff.toggle shows the Diff tab, and closes the panel when the Diff tab is in front", () => {
+  const s = Story.start(DiffViewNoDeps, props)
+    .keepPending("config")
+    .keepPending("diffContext")
+    .resolve(FocusSurface, true)
+    .send(DiffViewMessage.ReceivedDiffToggle({ show: true }));
+  assert.strictEqual(s.current.model.activeId, "diff");
+  s.resolve(PersistStoredValue, Component.noop)
+    .resolve(FocusSurface, true)
+    .send(DiffViewMessage.ReceivedDiffToggle({ show: false }))
+    .emitted(DiffViewEvents.RequestedClose());
+  // Find on page waits for a preview in front; the Diff tab takes none.
+  s.send(DiffViewMessage.ReceivedPreviewFind());
+  assert.isNull(s.current.model.previewFind);
 });

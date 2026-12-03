@@ -120,6 +120,18 @@ describe("command palette rows", () => {
     });
   });
 
+  it("offer Find on page in browser only while the thread's preview is in front", () => {
+    const activeThread = {
+      environmentId: memoryEnvironmentId,
+      threadId: ThreadId.make("thread-a"),
+    };
+    assert.notInclude(ids(input({ activeThread })), "action:find-in-browser-page");
+    assert.include(
+      ids(input({ activeThread, previewInFront: true })),
+      "action:find-in-browser-page",
+    );
+  });
+
   it("list forwarded ports with their actions, and forward a thread's server or a typed port", () => {
     assert.notInclude(ids(input()), "action:port-forwards");
     const remote = EnvironmentId.make("devbox");

@@ -730,6 +730,8 @@ export function AppView(
                 });
               case "RequestedFindInThread":
                 return AppMessage.RequestedFindInThread();
+              case "RequestedFindInPreview":
+                return AppMessage.PressedShortcut({ command: "preview.find" });
               case "RequestedOpenFile":
                 return AppMessage.RequestedOpenFile({ path: event.path, line: event.line });
               case "RequestedNavigate":

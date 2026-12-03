@@ -983,7 +983,36 @@ export const AppNoDeps = Html.component({
             const write = terminalToggle($.model, $.reads);
             return write === null ? $ : $.run(write);
           }
-          case "diff.toggle":
+          // apps/web's onToggleDiff: the Diff tab, or close the panel when it is in front.
+          case "diff.toggle": {
+            const key = rightPanelKey($.model);
+            if (key === null) return $;
+            const show = !rightPanelOpenIn(panelStoresOf($.reads), key);
+            return $.evolve(
+              ask(
+                $.model,
+                PageAsk.Thread({
+                  threadKey: key,
+                  ask: ThreadAsk.Panel({ ask: PanelAsk.ToggleDiff({ show }) }),
+                }),
+              ),
+            ).run(RightPanelStore.set(withRightPanelOpen($.reads.rightPanelStore, key, true)));
+          }
+          // apps/web's chat-route preview.find: Find on page in the desktop's preview in front.
+          case "preview.find": {
+            const key = rightPanelKey($.model);
+            if (key === null || !isElectron) return $;
+            return $.evolve({
+              commandPaletteOpen: false,
+              ...ask(
+                $.model,
+                PageAsk.Thread({
+                  threadKey: key,
+                  ask: ThreadAsk.Panel({ ask: PanelAsk.FindInPreview() }),
+                }),
+              ),
+            }).run(RightPanelStore.set(withRightPanelOpen($.reads.rightPanelStore, key, true)));
+          }
           case "rightPanel.toggle": {
             const write = rightPanelToggle($.model, $.reads);
             return write === null ? $ : $.run(write);

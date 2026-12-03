@@ -284,6 +284,7 @@ export const APP_SHORTCUT_COMMANDS: ReadonlySet<string> = new Set<string>([
   "view.reopenClosed",
   "themeEditor.toggle",
   "preview.toggle",
+  "preview.find",
 ]);
 
 export const SIDEBAR_SHORTCUT_COMMANDS: ReadonlySet<string> = new Set<string>([
