@@ -1,4 +1,5 @@
 import type { Html } from "effect/ui/html";
+import { redactedPlaceholder } from "../settings/AgentsSourceControlLogic.ts";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import { EnvironmentId, type ServerProvider } from "@t3tools/contracts";
@@ -71,6 +72,8 @@ export interface LimitsContext {
   readonly primaryEnvironmentId: EnvironmentId | null;
   readonly redeeming: boolean;
   readonly creditStatus: { readonly account: string; readonly text: string } | null;
+  /** Accounts whose email the reader revealed; apps/web blurs it until clicked. */
+  readonly revealedEmails: ReadonlyArray<string>;
 }
 
 /** The selected environments' providers as apps/web's limit helpers read them, hidden drivers left out. */
@@ -197,9 +200,9 @@ const SegmentDetails = (h: H, context: LimitsContext, segment: Segment) => {
     account.environments.length > 0
       ? account.environments.map((environment) => environment.label).join(", ")
       : account.sourceLabel;
+  const redeemEnvironment = account.redeem === null ? null : account.redeem.environmentId;
   const redeemable =
     account.redeem !== null &&
-    account.redeem.environmentId === context.primaryEnvironmentId &&
     (account.limits.resetCredits?.availableCount ?? 0) > 0 &&
     account.limits.resetCredits !== undefined;
   const choices =
@@ -220,7 +223,29 @@ const SegmentDetails = (h: H, context: LimitsContext, segment: Segment) => {
             : null,
         h.span.class("truncate").children(account.displayName ?? providerLabel(account.driver)),
       ),
-      account.email ? h.span.class("w-fit text-muted-foreground").children(account.email) : null,
+      account.email
+        ? h.button
+            .attr("type", "button")
+            .attr("aria-label", m(msg("Toggle account email visibility")))
+            .attr(
+              "title",
+              context.revealedEmails.includes(account.key)
+                ? m(msg("Click to hide email"))
+                : m(msg("Click to reveal email")),
+            )
+            .class(
+              "w-fit min-w-0 cursor-pointer rounded-sm font-mono text-2xs leading-normal transition hover:text-foreground",
+              context.revealedEmails.includes(account.key)
+                ? "text-muted-foreground"
+                : "select-none text-muted-foreground blur-xs",
+            )
+            .on("click", UsageMessage.ToggledRevealEmail({ account: account.key }))
+            .children(
+              context.revealedEmails.includes(account.key)
+                ? account.email
+                : redactedPlaceholder(account.email),
+            )
+        : null,
     ),
     h.div
       .class("flex flex-col gap-1 border-t border-border/60 pt-2.5")
@@ -268,13 +293,14 @@ const SegmentDetails = (h: H, context: LimitsContext, segment: Segment) => {
                 .class("flex items-center gap-3")
                 .children(
                   h.span.class("tabular-nums").children(choice.summary),
-                  choice.availableCount > 0
+                  choice.availableCount > 0 && redeemEnvironment !== null
                     ? Button(h, {
                         variant: "outline",
                         size: "xs",
                         disabled: context.redeeming,
                         onPress: UsageMessage.PressedUseCredit({
                           account: account.key,
+                          environmentId: redeemEnvironment,
                           choice: { ...choice } satisfies ResetCreditChoiceView,
                         }),
                       })

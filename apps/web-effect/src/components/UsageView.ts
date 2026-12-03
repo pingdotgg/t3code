@@ -35,6 +35,7 @@ import { DEFAULT_RESOLVED_KEYBINDINGS, resolveShortcutCommand } from "../lib/key
 import { resolveHour12 } from "../lib/time.ts";
 import { LiveClientSettings } from "../queries/LiveClientSettings.ts";
 import { GetUsageEnvironment } from "../queries/usage/GetUsageEnvironment.ts";
+import { GetUsageDiagnosticsAccess } from "../queries/usage/GetUsageDiagnosticsAccess.ts";
 import { LiveUsageAccess } from "../queries/usage/LiveUsageAccess.ts";
 import { LiveUsageLimits, type UsageLimitsAnswer } from "../queries/usage/LiveUsageLimits.ts";
 import { LiveUsageSummary, type UsageSummaryAnswer } from "../queries/usage/LiveUsageSummary.ts";
@@ -199,30 +200,41 @@ class LoadPriceTarget extends Command.Service<LoadPriceTarget>()("usage/LoadPric
 class RedeemResetCredit extends Command.Service<RedeemResetCredit>()("usage/RedeemResetCredit", {
   args: {
     account: Schema.String,
+    environmentId: EnvironmentId,
     input: ProviderConsumeResetCreditInput,
     locale: Schema.optional(Schema.String),
   },
   success: UsageMessage,
 }) {
   static readonly layer = this.toLayer(
-    Effect.map(WorkflowsApi.WorkflowsApi, (api) => ({ account, input, locale }) => {
-      const m = messagesFor(locale);
-      return api.usage.consumeResetCredit(input).pipe(
-        Effect.match({
-          onSuccess: (result) => {
-            const outcome = OUTCOME_TEXT[result.outcome];
-            return UsageMessage.CompletedRedeemCredit({
-              account,
-              status: result.warning ?? (outcome === undefined ? result.outcome : m(outcome)),
-            });
-          },
-          onFailure: (error) =>
-            UsageMessage.CompletedRedeemCredit({
-              account,
-              status: usageErrorText(error) || m(msg("Could not use the reset credit.")),
-            }),
-        }),
-      );
+    Effect.gen(function* () {
+      const services = yield* EnvironmentServices.EnvironmentServices;
+      // The primary's own API; another environment's comes from its services.
+      const primary = yield* WorkflowsApi.WorkflowsApi;
+      return ({ account, environmentId, input, locale }) => {
+        const m = messagesFor(locale);
+        // apps/web uses the credit on the environment whose agent holds the account.
+        return EnvironmentServices.inEnvironment(environmentId)(
+          Effect.flatMap(WorkflowsApi.WorkflowsApi, (api) => api.usage.consumeResetCredit(input)),
+        ).pipe(
+          Effect.provideService(EnvironmentServices.EnvironmentServices, services),
+          Effect.provideService(WorkflowsApi.WorkflowsApi, primary),
+          Effect.match({
+            onSuccess: (result) => {
+              const outcome = OUTCOME_TEXT[result.outcome];
+              return UsageMessage.CompletedRedeemCredit({
+                account,
+                status: result.warning ?? (outcome === undefined ? result.outcome : m(outcome)),
+              });
+            },
+            onFailure: (error) =>
+              UsageMessage.CompletedRedeemCredit({
+                account,
+                status: usageErrorText(error) || m(msg("Could not use the reset credit.")),
+              }),
+          }),
+        );
+      };
     }),
   );
 }
@@ -473,6 +485,22 @@ const decodeMetric = Schema.decodeUnknownOption(UsageMetric);
 const periodOfCommand = (command: string) =>
   WINDOW_OPTIONS.find((option) => option.command === command)?.days;
 
+/** The environments whose usage this session may read, once their grants have answered. */
+const readableKeys = (
+  keys: ReadonlyArray<EnvironmentId>,
+  grants: ReadonlyArray<{
+    readonly args: { readonly environmentId: EnvironmentId };
+    readonly result: AsyncResult.AsyncResult<boolean, unknown>;
+  }>,
+) => {
+  const readable = new Set(
+    grants.flatMap(({ args, result }) =>
+      Option.getOrElse(AsyncResult.value(result), () => false) ? [args.environmentId] : [],
+    ),
+  );
+  return keys.filter((key) => readable.has(key));
+};
+
 const UsageViewBase = Html.component({
   name: "UsageView",
   props: UsageProps,
@@ -487,10 +515,15 @@ const UsageViewBase = Html.component({
     },
     clientSettings: { query: LiveClientSettings, args: () => ({}) },
     // apps/web reads the summary on every tab, so Cost and Tokens are ready when picked.
+    // client-runtime's resolveUsageAccess: only sessions with diagnostics access read usage.
+    diagnostics: {
+      queryMany: GetUsageDiagnosticsAccess,
+      args: ({ props }) => selectedKeys(props).map((environmentId) => ({ environmentId })),
+    },
     summaries: {
       queryMany: LiveUsageSummary,
-      args: ({ props, model }) =>
-        selectedKeys(props).map((environmentId) => ({
+      args: ({ props, model, queries }) =>
+        readableKeys(selectedKeys(props), queries.diagnostics).map((environmentId) => ({
           environmentId,
           days: model.days,
           fresh: model.refreshed,
@@ -539,6 +572,7 @@ const UsageViewBase = Html.component({
         priceDialog: null,
         confirmingCredit: null,
         creditStatus: null,
+        revealedEmails: [],
         accessDeclined: [],
       });
     },
@@ -882,9 +916,14 @@ const UsageViewBase = Html.component({
                   ),
                 },
         }),
-      PressedUseCredit: ($, { account, choice }) =>
-        $.evolve({ openSegment: null, confirmingCredit: { account, choice } }),
+      PressedUseCredit: ($, { account, environmentId, choice }) =>
+        $.evolve({ openSegment: null, confirmingCredit: { account, environmentId, choice } }),
       RequestedCloseCreditDialog: ($) => $.evolve({ confirmingCredit: null }),
+      ToggledRevealEmail: ($, { account }) =>
+        $.evolve({
+          revealedEmails: (shown) =>
+            shown.includes(account) ? shown.filter((key) => key !== account) : [...shown, account],
+        }),
       PressedConfirmCredit: ($) => {
         const confirming = $.model.confirmingCredit;
         return confirming === null
@@ -898,6 +937,7 @@ const UsageViewBase = Html.component({
             }).run(
               RedeemResetCredit.make({
                 account: confirming.account,
+                environmentId: confirming.environmentId,
                 input: confirming.choice.input,
                 locale: $.reads.i18n.locale,
               }),
@@ -1007,8 +1047,31 @@ const UsageViewBase = Html.component({
       const primaryLabel = data.environment?.label ?? m(msg("This environment"));
       const labelOf = environmentLabelOf(h.props, data.environment, primaryLabel);
       const accessPrompts = accessPromptsOf(model, data, keys, labelOf);
+      const access = new Map(
+        h.queries.diagnostics.map(({ args, result }) => [args.environmentId, result] as const),
+      );
       const statusOf = (key: EnvironmentId): EnvironmentUsageStatus => {
         const answer = data.answers[key] ?? { summary: null, loading: true, error: null };
+        const grant = access.get(key);
+        const canRead =
+          grant !== undefined && Option.getOrElse(AsyncResult.value(grant), () => false);
+        if (!canRead) {
+          const checking = grant === undefined || AsyncResult.isInitial(grant);
+          return {
+            environmentId: key,
+            label: labelOf(key),
+            isPending: checking,
+            canReadDiagnostics: false,
+            accessRequests: [],
+            isConnected: true,
+            error: checking
+              ? null
+              : grant !== undefined && AsyncResult.isFailure(grant)
+                ? m(msg("Could not check this connection's access to diagnostics and usage."))
+                : m(msg("This connection does not have access to diagnostics and usage.")),
+            summary: null,
+          };
+        }
         return {
           environmentId: key,
           label: labelOf(key),
@@ -1113,7 +1176,9 @@ const UsageViewBase = Html.component({
           variant: "ghost",
           size: "icon-sm",
           onPress: UsageMessage.PressedRefresh(),
-          disabled: busy,
+          // apps/web: usage refreshes only where this session may read it.
+          disabled:
+            busy || (!showingLimits && !statuses.some((status) => status.canReadDiagnostics)),
         })
           .attr("aria-label", showingLimits ? m(msg("Refresh limits")) : m(msg("Refresh usage")))
           .attr("aria-busy", busy ? "true" : "false")
@@ -1321,6 +1386,7 @@ const UsageViewBase = Html.component({
                       primaryEnvironmentId: data.environment?.environmentId ?? null,
                       redeeming: h.isRunning(RedeemResetCredit),
                       creditStatus: model.creditStatus,
+                      revealedEmails: model.revealedEmails,
                     },
                     limitPresentations(limitSources, hiddenDrivers),
                     limitsError,
@@ -1395,7 +1461,9 @@ const UsageViewBase = Html.component({
                 .children(
                   dialog
                     .popup(
-                      h.div
+                      // apps/web opens Usage with no control focused, so none draws a ring.
+                      dialog
+                        .initialFocus(h.div)
                         .attr("aria-label", m(msg("Usage")))
                         .attr("data-slot", "dialog-popup")
                         .attr("data-app-modal", "")
@@ -1483,6 +1551,7 @@ export const UsageView = UsageViewBase.pipe(
       LiveUsageSummary.layer,
       LiveUsageLimits.layer,
       LiveUsageAccess.layer,
+      GetUsageDiagnosticsAccess.layer,
     ),
   ),
 );

@@ -246,7 +246,8 @@ export const make = Effect.fn("UsageApi.make")(function* () {
       return refresh
         ? Stream.unwrap(
             client.pipe(
-              Effect.flatMap((c) => c[WS_METHODS.serverRefreshProviders]({})),
+              // apps/web asks for limits only; a full provider refresh re-probes every agent.
+              Effect.flatMap((c) => c[WS_METHODS.serverRefreshProviders]({ limitsOnly: true })),
               Effect.mapError(
                 (cause) => new UsageRequestError({ operation: "refreshProviders", cause }),
               ),

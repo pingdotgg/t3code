@@ -147,9 +147,15 @@ export const UsageModel = Schema.Struct({
   openSegment: Schema.NullOr(Schema.String),
   priceDialog: Schema.NullOr(PriceDialog),
   confirmingCredit: Schema.NullOr(
-    Schema.Struct({ account: Schema.String, choice: ResetCreditChoiceView }),
+    Schema.Struct({
+      account: Schema.String,
+      /** The environment the account's agent runs in, which takes the credit. */
+      environmentId: EnvironmentId,
+      choice: ResetCreditChoiceView,
+    }),
   ),
   creditStatus: Schema.NullOr(Schema.Struct({ account: Schema.String, text: Schema.String })),
+  revealedEmails: Schema.Array(Schema.String),
   /** Agents switched off in the usage access question, by prompt key. */
   accessDeclined: Schema.Array(Schema.String),
 });
@@ -187,7 +193,12 @@ export const UsageMessage = UiSchema.TaggedEnum({
   RequestedOpenApplyMenu: {},
   RequestedCloseApplyMenu: {},
   PickedApplyTo: { value: Schema.String },
-  PressedUseCredit: { account: Schema.String, choice: ResetCreditChoiceView },
+  ToggledRevealEmail: { account: Schema.String },
+  PressedUseCredit: {
+    account: Schema.String,
+    environmentId: EnvironmentId,
+    choice: ResetCreditChoiceView,
+  },
   RequestedCloseCreditDialog: {},
   PressedConfirmCredit: {},
   CompletedRedeemCredit: { account: Schema.String, status: Schema.String },
