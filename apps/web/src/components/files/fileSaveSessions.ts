@@ -228,7 +228,10 @@ const fileSaveSessions = createFileSaveSessions({
       },
     });
     if (result._tag !== "Success" || result.value.conflict !== true) return result;
-    showSaveConflict(target);
+    // A write that Reload already discarded must not offer a Reload that drops a newer draft.
+    if (getUnsavedProjectFileQueryData(environmentId, cwd, relativePath)?.contents === contents) {
+      showSaveConflict(target);
+    }
     return AsyncResult.failure(Cause.fail(new Error(`${relativePath} changed on disk.`)));
   },
   readBase: ({ environmentId, cwd, relativePath }) =>

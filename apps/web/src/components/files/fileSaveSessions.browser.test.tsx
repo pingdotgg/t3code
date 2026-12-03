@@ -34,6 +34,8 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
   setProjectFileQueryData: setDraft,
 }));
 
+import { toastManager } from "~/components/ui/toast";
+
 import { changeFileSaveSession, useFileSaveSession } from "./fileSaveSessions";
 
 const target = {
@@ -119,4 +121,25 @@ describe("file save sessions in React", () => {
       runAtomCommand.mock.calls.map(([, , request]) => request.input.expectedContents),
     ).toEqual(["saved"]);
   });
+  it.each([
+    { draft: "stale", notices: 1 },
+    { draft: null, notices: 0 },
+    { draft: "typed after reload", notices: 0 },
+  ])(
+    "shows a conflict notice only while its write is the unsaved draft (draft: $draft)",
+    async ({ draft, notices }) => {
+      setup();
+      runAtomCommand.mockResolvedValue(
+        AsyncResult.success({ relativePath: target.relativePath, conflict: true }),
+      );
+      await using _screen = await render(<EditorSurface />, { router: false }); // no routes involved; the surface is a bare effect host
+      using _timers = fakeTimers();
+      using add = vi.spyOn(toastManager, "add");
+      getUnsavedFile.mockReturnValue(draft === null ? null : { contents: draft });
+      changeFileSaveSession(target, "stale");
+      await vi.runAllTimersAsync();
+
+      expect(add).toHaveBeenCalledTimes(notices);
+    },
+  );
 });
