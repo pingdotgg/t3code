@@ -72,3 +72,40 @@ it.each([
     expect(pill.left).toBe(query("[data-composer-stack]").getBoundingClientRect().left);
   },
 );
+
+it("localizes Working… and Working for text in non-English locales (#523)", async () => {
+  await using screen = await render(
+    <div className="relative h-dvh w-full">
+      <ChatWorkingIndicator
+        chatMode
+        environmentId={environmentId}
+        working
+        localSendPending={false}
+        activityRun={null}
+        runtime={null}
+        startedAt={null}
+        composerInset={COMPOSER_INSET}
+      />
+    </div>,
+    { locale: "zh" },
+  );
+
+  await expect.element(page.getByText("处理中…", { exact: true })).toBeVisible();
+
+  await screen.rerender(
+    <div className="relative h-dvh w-full">
+      <ChatWorkingIndicator
+        chatMode
+        environmentId={environmentId}
+        working
+        localSendPending={false}
+        activityRun={null}
+        runtime={null}
+        startedAt="2026-11-21T00:00:00.000Z"
+        composerInset={COMPOSER_INSET}
+      />
+    </div>,
+  );
+
+  await expect.element(page.getByText(/^已工作 /)).toBeVisible();
+});

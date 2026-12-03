@@ -267,4 +267,51 @@ describe("Classic thread toggle", () => {
     await act(() => toggleRef.current!.select(classicValue));
     expect((await runMultiSend("multi-classic")).chat).toBe(false);
   });
+
+  it("persists per-draft Classic selection in localStorage and prunes it when discarded or promoted (#512)", async () => {
+    const STORAGE_KEY = "t3code:chat-mode-classic-drafts:v1";
+    localStorage.removeItem(STORAGE_KEY);
+    const persistedDraftId = DraftId.make("draft-persisted-classic");
+    const promotedDraftId = DraftId.make("draft-promoted-classic");
+    const projectRef = scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID);
+    useComposerDraftStore.getState().setProjectDraftThreadId(projectRef, persistedDraftId, {
+      threadId: ThreadId.make("thread-persisted-classic"),
+    });
+    useComposerDraftStore.getState().setProjectDraftThreadId(projectRef, promotedDraftId, {
+      threadId: ThreadId.make("thread-promoted-classic"),
+    });
+
+    const toggleA = createRef<Toggle>();
+    const toggleB = createRef<Toggle>();
+    await using _screen = await render(
+      <AppAtomRegistryProvider>
+        <Picker draftId={persistedDraftId} ref={toggleA} />
+        <Picker draftId={promotedDraftId} ref={toggleB} />
+      </AppAtomRegistryProvider>,
+    );
+
+    const classicValue = toggleA.current!.items[0]!.value;
+    await act(() => toggleA.current!.select(classicValue));
+    await act(() => toggleB.current!.select(classicValue));
+
+    const storedAfterToggle = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "[]") as string[];
+    expect(storedAfterToggle).toEqual(expect.arrayContaining([persistedDraftId, promotedDraftId]));
+
+    // Discarding a draft prunes its Classic flag from memory and localStorage.
+    await act(() => {
+      useComposerDraftStore.getState().clearDraftThread(persistedDraftId);
+    });
+    expect(isClassicDraft(persistedDraftId)).toBe(false);
+    expect(isClassicDraft(promotedDraftId)).toBe(true);
+    const storedAfterDiscard = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "[]") as string[];
+    expect(storedAfterDiscard).toEqual([promotedDraftId]);
+
+    // Promoting (sending) a draft prunes its Classic flag too.
+    await act(() => {
+      useComposerDraftStore.getState().markDraftThreadPromoting(promotedDraftId);
+      useComposerDraftStore.getState().finalizePromotedDraftThread(promotedDraftId);
+    });
+    expect(isClassicDraft(promotedDraftId)).toBe(false);
+    expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+  });
 });

@@ -7,6 +7,7 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
+  type WorktreeSetupSnapshot,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
@@ -209,5 +210,72 @@ describe("Chat timeline presentation", () => {
 
     const classicRows = deriveMessagesTimelineRows({ ...common, chatPresentation: false });
     expect(classicRows.some((row) => row.kind === "thinking")).toBe(true);
+  });
+
+  it("keeps the standalone worktree setup card visible in Chat mode while background setup runs after agent start (#513)", () => {
+    const entries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [projected(0, userItem(0, "u1", "Start in worktree"))],
+      optimisticMessages: [],
+    });
+    const worktreeSetup: WorktreeSetupSnapshot = {
+      phase: "running",
+      startedAt: "2026-11-21T00:00:00.000Z",
+      endedAt: null,
+      error: null,
+      setupScript: {
+        name: "install",
+        terminalId: "term-setup",
+        exited: false,
+        exitCode: null,
+      },
+      stages: [
+        {
+          id: "setup-script",
+          status: "running",
+          startedAt: "2026-11-21T00:00:00.000Z",
+          endedAt: null,
+          percent: null,
+          detail: null,
+          tail: [],
+        },
+        {
+          id: "agent",
+          status: "done",
+          startedAt: "2026-11-21T00:00:00.000Z",
+          endedAt: "2026-11-21T00:00:01.000Z",
+          percent: null,
+          detail: null,
+          tail: [],
+        },
+      ],
+    };
+
+    const common = {
+      timelineEntries: entries,
+      isWorking: true,
+      activeTurnStartedAt: "2026-11-21T00:00:01.000Z",
+      runningRunId: run1,
+      latestRun: {
+        runId: run1,
+        status: "running" as const,
+        startedAt: "2026-11-21T00:00:01.000Z",
+        completedAt: null,
+      },
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      worktreeSetup,
+    };
+
+    const chatRows = deriveMessagesTimelineRows({ ...common, chatPresentation: true });
+    expect(chatRows.some((row) => row.kind === "working")).toBe(false);
+    expect(chatRows.find((row) => row.kind === "worktree-setup")).toMatchObject({
+      kind: "worktree-setup",
+      snapshot: worktreeSetup,
+      embedded: true,
+    });
+
+    const classicRows = deriveMessagesTimelineRows({ ...common, chatPresentation: false });
+    expect(classicRows.some((row) => row.kind === "working")).toBe(true);
+    expect(classicRows.some((row) => row.kind === "worktree-setup")).toBe(false);
   });
 });

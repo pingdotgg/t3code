@@ -194,4 +194,65 @@ describe("Chat assistant rows", () => {
     await userEvent.click(page.getByRole("button", { name: "Download report.pdf" }));
     expect(downloadedFiles.map((file) => file.name)).toEqual(["report.pdf"]);
   });
+
+  it("hides the Fork button on published Chat replies while their run is active and reveals it once settled (#522)", async () => {
+    const entries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [
+        makeProjectedAssistant({
+          position: 0,
+          key: "r-live",
+          text: "Published progress update",
+        }),
+      ],
+      optimisticMessages: [],
+    });
+
+    const renderTimeline = (running: boolean) => (
+      <div className="h-[600px] w-[720px]">
+        <MessagesTimeline
+          listRef={createRef()}
+          timelineEntries={entries}
+          isWorking={running}
+          chatPresentation
+          runningRunId={running ? runId : null}
+          latestRun={{
+            runId,
+            status: running ? "running" : "completed",
+            startedAt: "2026-11-21T00:00:00.000Z",
+            completedAt: running ? null : "2026-11-21T00:00:05.000Z",
+          }}
+          turnDiffSummaries={[]}
+          runs={[]}
+          routeThreadKey={`${environmentId}:${threadId}`}
+          activeThreadEnvironmentId={environmentId}
+          markdownCwd={undefined}
+          resolvedTheme="light"
+          timestampFormat="24-hour"
+          workspaceRoot={undefined}
+          anchorMessageId={null}
+          onAnchorReady={() => {}}
+          onAnchorSizeChanged={() => {}}
+          contentInsetEndAdjustment={0}
+          emptyPlaceholderInset={0}
+          liveFollowEnabled={false}
+          onIsAtEndChange={() => {}}
+          onOpenThread={() => {}}
+          onForkFromRun={async () => {}}
+          supportsConversationRollback={false}
+          onRevertToTurnCount={() => {}}
+          isRevertingCheckpoint={false}
+        />
+      </div>
+    );
+
+    await using screen = await render(renderTimeline(true));
+    await expect.element(page.getByText("Published progress update")).toBeVisible();
+    expect(screen.container.querySelector('button[aria-label="Copy message"]')).not.toBeNull();
+    expect(page.getByRole("button", { name: "Fork from this response" }).query()).toBeNull();
+
+    await screen.rerender(renderTimeline(false));
+    expect(
+      screen.container.querySelector('button[aria-label="Fork from this response"]'),
+    ).not.toBeNull();
+  });
 });
