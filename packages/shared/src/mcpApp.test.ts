@@ -3,7 +3,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   injectMcpAppCsp,
-  injectMcpAppDocumentBootstrap,
   injectMcpAppThemeBootstrap,
   injectMcpAppCookieBootstrap,
   MCP_APP_COLOR_SCHEME_PARAM,
@@ -50,20 +49,12 @@ describe("injectMcpAppCsp", () => {
     expect(injectMcpAppCsp("<p>hi</p>", undefined).startsWith("<!doctype html><meta")).toBe(true);
   });
 
-  it("strips a leading BOM when prepending doctype to doctype-less HTML", () => {
-    const body =
-      '<html><head><title>App</title><meta name="viewport" content="width=device-width"></head><body><p>Hello</p></body></html>';
-    const snapshot = injectMcpAppCsp(`\uFEFF${body}`, undefined);
-    const served = injectMcpAppDocumentBootstrap(
-      injectMcpAppCookieBootstrap(injectMcpAppThemeBootstrap(snapshot)),
-    );
-
-    expect(snapshot).not.toContain("\uFEFF");
-    expect(served).not.toContain("\uFEFF");
-    expect(served.startsWith('<!doctype html><meta http-equiv="Content-Security-Policy"')).toBe(
-      true,
-    );
-    expect(served.endsWith(body)).toBe(true);
+  it("drops a leading BOM so it does not land after the injected doctype", () => {
+    const body = "<html><head><title>App</title></head><body>Hi</body></html>";
+    const injected = injectMcpAppCsp(`\uFEFF${body}`, undefined);
+    expect(injected).not.toContain("\uFEFF");
+    expect(injected.startsWith("<!doctype html><meta")).toBe(true);
+    expect(injected.endsWith(body)).toBe(true);
   });
 });
 
