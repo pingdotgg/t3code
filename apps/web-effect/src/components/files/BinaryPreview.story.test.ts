@@ -1,4 +1,5 @@
 import { Component } from "effect/ui";
+import { HtmlCommand } from "effect/ui/html";
 import { Story } from "effect/ui/testing";
 import { assert, it, layer } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -31,15 +32,39 @@ it("leaving an entry still being read drops its reply and closes the entry", () 
     )
     .end(OpenBinary)
     .send(BinaryPreviewMessage.OpenedEntry({ path: "a.txt", entryPath: "a.txt" }))
-    .expectExact(AskBinary.make({ request: { type: "entry", path: "a.txt" } }))
+    .expectExact(AskBinary.make({ request: { type: "entry", path: "a.txt" } }), HtmlCommand.Focus)
+    .resolve(HtmlCommand.Focus, { found: true })
     .send(BinaryPreviewMessage.PressedBack())
-    .expectExact(CloseBinaryEntry)
+    .expectExact(CloseBinaryEntry, HtmlCommand.Focus)
     .resolve(CloseBinaryEntry, Component.noop);
   assert.deepStrictEqual(
     s.current.interrupted.map((command) => command.name),
     ["t3/files/AskBinary"],
   );
   assert.strictEqual(s.current.model.busy, false);
+});
+
+it("keeps keyboard focus inside an archive preview when navigating", () => {
+  const s = Story.start(BinaryPreviewNoDeps, { ...props, kind: "archive", name: "a.zip" });
+  const focused = () => s.current.pending.at(-1)?.command.args;
+  s.next(OpenBinary, BinaryPreviewMessage.LoadedFile({ sizeBytes: 12 }))
+    .next(
+      OpenBinary,
+      BinaryPreviewMessage.ReceivedArchive({
+        entries: [{ path: "docs/notes.txt", size: 5, modified: null, directory: false }],
+      }),
+    )
+    .end(OpenBinary)
+    // The pressed row leaves the list, so Parent folder takes focus.
+    .send(BinaryPreviewMessage.OpenedFolder({ path: "docs" }))
+    .expectExact(HtmlCommand.Focus);
+  assert.nestedPropertyVal(focused(), "ref.key", "BinaryPreview.archiveBack");
+  assert.nestedPropertyVal(focused(), "options.preventScroll", true);
+  // At the root Parent folder is disabled, so the list takes focus.
+  s.resolve(HtmlCommand.Focus, { found: true })
+    .send(BinaryPreviewMessage.PressedBack())
+    .expectExact(HtmlCommand.Focus);
+  assert.nestedPropertyVal(focused(), "ref.key", "BinaryPreview.archiveList");
 });
 
 /** A worker that has every reply ready, and answers a request with the first it accepts. */

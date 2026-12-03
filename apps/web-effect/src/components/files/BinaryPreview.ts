@@ -1,5 +1,5 @@
-import { Command, Component, Mount, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import { Command, Component, Mount, type Renderer, UiSchema } from "effect/ui";
+import { Html, HtmlCommand } from "effect/ui/html";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { ARCHIVE_MAX_BYTES } from "@t3tools/client-runtime/zip/bounded-zip";
 import {
@@ -105,6 +105,12 @@ const BinaryPreviewModel = Schema.Struct({
   error: Schema.NullOr(PreviewFailure),
 });
 type BinaryPreviewModel = typeof BinaryPreviewModel.Type;
+
+const ArchiveBackRef = Html.ref("BinaryPreview.archiveBack", "button");
+const ArchiveListRef = Html.ref("BinaryPreview.archiveList", "div");
+// Navigating swaps the pressed row out or disables Back, so focus moves to what stays.
+const focusArchive = <N extends HTMLElement>(ref: Renderer.Ref<N>) =>
+  HtmlCommand.focus(ref, () => Component.noop, { preventScroll: true });
 
 export const BinaryPreviewMessage = UiSchema.TaggedEnum({
   LoadedFile: { sizeBytes: Schema.Number },
@@ -454,22 +460,29 @@ export const BinaryPreviewNoDeps = Html.component({
       const unlock = send({ type: "unlock", password });
       return $.evolve({ incorrectPassword: null, ...unlock.model }).run(unlock.command);
     },
-    PressedBack: ($) =>
-      $.model.selectedPath !== null
+    PressedBack: ($) => {
+      const folder =
+        $.model.selectedPath !== null
+          ? $.model.folder
+          : $.model.folder.replace(/(?:[^/]+)?\/$/, "");
+      const reachesRoot = folder === "" ? [focusArchive(ArchiveListRef)] : [];
+      return $.model.selectedPath !== null
         ? $.evolve({ error: null, entry: null, selectedPath: null, busy: false }).run(
             // An entry still being read is left: its reply is dropped.
             ...($.model.busy ? [Command.interrupt(AskBinary)] : []),
             CloseBinaryEntry.make(),
+            ...reachesRoot,
           )
-        : $.evolve({
-            error: null,
-            entry: null,
-            folder: $.model.folder.replace(/(?:[^/]+)?\/$/, ""),
-          }),
-    OpenedFolder: ($, { path }) => $.evolve({ folder: `${path}/` }),
+        : $.evolve({ error: null, entry: null, folder }).run(...reachesRoot);
+    },
+    OpenedFolder: ($, { path }) =>
+      $.evolve({ folder: `${path}/` }).run(focusArchive(ArchiveBackRef)),
     OpenedEntry: ($, { path, entryPath }) => {
       const entry = send({ type: "entry", path: entryPath });
-      return $.evolve({ selectedPath: path, entry: null, ...entry.model }).run(entry.command);
+      return $.evolve({ selectedPath: path, entry: null, ...entry.model }).run(
+        entry.command,
+        focusArchive(ArchiveBackRef),
+      );
     },
     PickedTable: ($, { name }) => {
       if ($.model.busy) return $;
@@ -534,7 +547,7 @@ export const BinaryPreviewNoDeps = Html.component({
                 model.selectedPath === null && model.folder === "",
                 BinaryPreviewMessage.PressedBack(),
                 ChevronLeft,
-              ),
+              ).ref(ArchiveBackRef),
               h.span
                 .class("min-w-0 flex-1 truncate")
                 .children(model.selectedPath ?? (model.folder || m(msg("Archive contents")))),
@@ -668,73 +681,79 @@ export const BinaryPreviewNoDeps = Html.component({
             ];
 
     const archiveTable = (entries: ReadonlyArray<FolderRow>) =>
-      h.div.class("scrollbar-gutter-both min-h-0 flex-1 overflow-auto outline-none").children(
-        h.table
-          .attr("aria-label", m(msg("Archive entries")))
-          .class("w-full border-separate border-spacing-0 text-xs")
-          .children(
-            h.thead.class("sticky top-0 bg-background text-muted-foreground").children(
-              h.tr.children(
-                h.th
-                  .attr("scope", "col")
-                  .class("px-3 py-2 text-left font-normal")
-                  .children(m(msg({ context: "column header, file name" })`Name`)),
-                h.th
-                  .attr("scope", "col")
-                  .class("px-3 py-2 text-right font-normal")
-                  .children(m(msg({ context: "column header, file size" })`Size`)),
-                h.th
-                  .attr("scope", "col")
-                  .class("px-3 py-2 text-right font-normal")
-                  .children(m(msg({ context: "column header, last modified date" })`Modified`)),
+      h.div
+        .ref(ArchiveListRef)
+        .attr("tabindex", "-1")
+        .class("scrollbar-gutter-both min-h-0 flex-1 overflow-auto outline-none")
+        .children(
+          h.table
+            .attr("aria-label", m(msg("Archive entries")))
+            .class("w-full border-separate border-spacing-0 text-xs")
+            .children(
+              h.thead.class("sticky top-0 bg-background text-muted-foreground").children(
+                h.tr.children(
+                  h.th
+                    .attr("scope", "col")
+                    .class("px-3 py-2 text-left font-normal")
+                    .children(m(msg({ context: "column header, file name" })`Name`)),
+                  h.th
+                    .attr("scope", "col")
+                    .class("px-3 py-2 text-right font-normal")
+                    .children(m(msg({ context: "column header, file size" })`Size`)),
+                  h.th
+                    .attr("scope", "col")
+                    .class("px-3 py-2 text-right font-normal")
+                    .children(m(msg({ context: "column header, last modified date" })`Modified`)),
+                ),
               ),
-            ),
-            h.tbody.children(
-              entries.map((item) =>
-                h.tr
-                  .key(item.directory ? `d:${item.path}` : `f:${item.entryPath}`)
-                  .class("hover:bg-muted/40")
-                  .children(
-                    h.td.class("max-w-0 border-b border-border/60").children(
-                      h.button
-                        .attr("type", "button")
-                        .class(
-                          "flex w-full items-center gap-2 px-3 py-2 text-left hover:text-primary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                        )
-                        .on("click", () =>
-                          item.directory
-                            ? BinaryPreviewMessage.OpenedFolder({ path: item.path })
-                            : BinaryPreviewMessage.OpenedEntry({
-                                path: item.path,
-                                entryPath: item.entryPath,
-                              }),
-                        )
-                        .children(
-                          icon(
-                            item.directory ? Folder : File,
-                            "size-4 shrink-0 text-muted-foreground",
+              h.tbody.children(
+                entries.map((item) =>
+                  h.tr
+                    .key(item.directory ? `d:${item.path}` : `f:${item.entryPath}`)
+                    .class("hover:bg-muted/40")
+                    .children(
+                      h.td.class("max-w-0 border-b border-border/60").children(
+                        h.button
+                          .attr("type", "button")
+                          .class(
+                            "flex w-full items-center gap-2 px-3 py-2 text-left hover:text-primary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                          )
+                          .on("click", () =>
+                            item.directory
+                              ? BinaryPreviewMessage.OpenedFolder({ path: item.path })
+                              : BinaryPreviewMessage.OpenedEntry({
+                                  path: item.path,
+                                  entryPath: item.entryPath,
+                                }),
+                          )
+                          .children(
+                            icon(
+                              item.directory ? Folder : File,
+                              "size-4 shrink-0 text-muted-foreground",
+                            ),
+                            h.span.class("truncate").children(item.path.slice(model.folder.length)),
                           ),
-                          h.span.class("truncate").children(item.path.slice(model.folder.length)),
-                        ),
+                      ),
+                      h.td
+                        .class(
+                          "w-20 border-b border-border/60 px-3 py-2 text-right whitespace-nowrap text-muted-foreground tabular-nums",
+                        )
+                        .children(formatAttachmentSize(item.size, m)),
+                      h.td
+                        .class(
+                          "w-28 border-b border-border/60 px-3 py-2 text-right whitespace-nowrap text-muted-foreground",
+                        )
+                        .children(formatModified(item.modified, locale)),
                     ),
-                    h.td
-                      .class(
-                        "w-20 border-b border-border/60 px-3 py-2 text-right whitespace-nowrap text-muted-foreground tabular-nums",
-                      )
-                      .children(formatAttachmentSize(item.size, m)),
-                    h.td
-                      .class(
-                        "w-28 border-b border-border/60 px-3 py-2 text-right whitespace-nowrap text-muted-foreground",
-                      )
-                      .children(formatModified(item.modified, locale)),
-                  ),
+                ),
               ),
             ),
-          ),
-        entries.length === 0
-          ? h.p.class("p-6 text-xs text-muted-foreground").children(m(msg("This folder is empty.")))
-          : null,
-      );
+          entries.length === 0
+            ? h.p
+                .class("p-6 text-xs text-muted-foreground")
+                .children(m(msg("This folder is empty.")))
+            : null,
+        );
 
     const rowsTable = (data: typeof Rows.Type) =>
       h.div
