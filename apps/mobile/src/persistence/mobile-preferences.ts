@@ -128,6 +128,34 @@ const WorkspaceSelections = Schema.Struct({
 });
 export type WorkspaceSelections = typeof WorkspaceSelections.Type;
 
+export function stripWorkspaceSelectionsForEnvironment(
+  selections: WorkspaceSelections,
+  environmentId: string,
+): { readonly changed: boolean; readonly next: WorkspaceSelections } {
+  const next: {
+    threads?: WorkspaceSelections["threads"];
+    pullRequests?: WorkspaceSelections["pullRequests"];
+    issues?: WorkspaceSelections["issues"];
+    settings?: WorkspaceSelections["settings"];
+    settingsKey?: WorkspaceSelections["settingsKey"];
+    threadsDraft?: WorkspaceSelections["threadsDraft"];
+  } = { ...selections };
+  let changed = false;
+  if (next.threads?.environmentId === environmentId) {
+    delete next.threads;
+    changed = true;
+  }
+  if (next.pullRequests?.environmentId === environmentId) {
+    delete next.pullRequests;
+    changed = true;
+  }
+  if (next.issues?.environmentId === environmentId) {
+    delete next.issues;
+    changed = true;
+  }
+  return { changed, next };
+}
+
 const PullRequestActivityVisibility = Schema.Struct({
   bots: Schema.Boolean,
   resolved: Schema.Boolean,

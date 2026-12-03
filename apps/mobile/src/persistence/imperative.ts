@@ -31,6 +31,40 @@ export const updatePreferences = (
   transform: (current: MobilePreferences.Preferences) => Partial<MobilePreferences.Preferences>,
 ) => runPreferences((store) => store.update(transform));
 
+const workspaceSelectionEnvironmentClearedListeners = new Set<(environmentId: string) => void>();
+
+export function registerWorkspaceSelectionEnvironmentClearedListener(
+  listener: (environmentId: string) => void,
+): () => void {
+  workspaceSelectionEnvironmentClearedListeners.add(listener);
+  return () => {
+    workspaceSelectionEnvironmentClearedListeners.delete(listener);
+  };
+}
+
+export async function clearWorkspaceSelectionsPreferencesForEnvironment(
+  environmentId: string,
+): Promise<void> {
+  for (const listener of workspaceSelectionEnvironmentClearedListeners) {
+    listener(environmentId);
+  }
+  const current = await loadPreferences();
+  if (current.workspaceSelections === undefined) return;
+  const initial = MobilePreferences.stripWorkspaceSelectionsForEnvironment(
+    current.workspaceSelections,
+    environmentId,
+  );
+  if (!initial.changed) return;
+  await updatePreferences((latest) => {
+    if (latest.workspaceSelections === undefined) return {};
+    const stripped = MobilePreferences.stripWorkspaceSelectionsForEnvironment(
+      latest.workspaceSelections,
+      environmentId,
+    );
+    return stripped.changed ? { workspaceSelections: stripped.next } : {};
+  });
+}
+
 export const loadOrCreateAgentAwarenessDeviceId = () =>
   runStorage((storage) => storage.loadOrCreateAgentAwarenessDeviceId);
 export const loadAgentAwarenessDeviceId = () =>
