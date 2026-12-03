@@ -2631,6 +2631,7 @@ export const NewThreadViewNoDeps = Html.component({
                 ...(detailsPopover ? { popover: true } : {}),
                 branch: model.selectedBranch,
                 worktreePath: model.worktreePath,
+                projectId: project.id,
               },
             }),
           ),

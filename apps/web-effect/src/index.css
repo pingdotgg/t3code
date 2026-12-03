@@ -899,28 +899,6 @@ html[data-theme-id="iris"] {
   margin-inline-start: var(--live-activity-focus-width);
 }
 
-/*
- * apps/web resolveChatCanvasLayout beside the details card: the lane ends 32px before the card
- * (right-3 + its width), and stays centred on the whole timeline while that leaves it room.
- * Percentages are of the timeline's content box, inside its 48px padding.
- */
-@utility thread-lane-beside-details {
-  @media (min-width: 80rem) {
-    --thread-lane-card-space: calc(var(--thread-details-panel-width) + 12px + 32px);
-    --thread-lane-width: min(46rem, 100%, calc(100% + 48px - var(--thread-lane-card-space)));
-    width: var(--thread-lane-width);
-    max-width: none;
-    margin-inline-end: 0;
-    margin-inline-start: max(
-      0px,
-      min(
-        calc((100% - var(--thread-lane-width)) / 2),
-        calc(100% + 48px - var(--thread-lane-card-space) - var(--thread-lane-width))
-      )
-    );
-  }
-}
-
 @utility sidebar-stage-backdrop {
   --stage-fade: var(--sidebar-stage-fade, var(--app-chrome-background));
   mask-image: linear-gradient(to bottom, black 0%, black 55%, transparent 92%);

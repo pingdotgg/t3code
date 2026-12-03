@@ -9,6 +9,7 @@ import {
   NodeId,
   type ClientSettings,
   type ServerConfig as ServerConfigSchema,
+  ProjectId,
   ProjectScript,
   ResolvedKeybindingsConfig,
   RunId,
@@ -203,6 +204,8 @@ export const ThreadDetailsCardProps = Schema.Struct({
   branch: Schema.NullOr(Schema.String),
   /** The thread's own worktree, which names the run context as apps/web does. */
   worktreePath: Schema.NullOr(Schema.String),
+  /** A new-thread draft's project, which has no thread relations to name it. */
+  projectId: Schema.optional(ProjectId),
 });
 
 export const ThreadDetailsCardMessage = UiSchema.TaggedEnum({
@@ -697,7 +700,7 @@ function projectScripts(model: Shown, props: typeof ThreadDetailsCardProps.Type)
     icon: "play",
     runOnWorktreeCreate: false,
   }));
-  const projectId = model.relations?.projectId;
+  const projectId = model.relations?.projectId ?? props.projectId;
   if (model.scriptSettings === null || projectId === undefined) return fallback;
   return resolveProjectScripts(model.scriptSettings, {
     id: projectId,
