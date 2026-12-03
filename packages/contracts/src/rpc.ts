@@ -2439,6 +2439,8 @@ export const WsSubscribeServerConfigRpc = Rpc.make(WS_METHODS.subscribeServerCon
     providerCatalogDigests: Schema.optional(Schema.Boolean),
     /** Send provider changes as `providerStatusDeltas`; older clients reject the event type. */
     providerStatusDeltas: Schema.optional(Schema.Boolean),
+    /** Digest of the config snapshot this client already holds; matching hosts reply `snapshot-unchanged`. */
+    knownConfigDigest: Schema.optional(Schema.String),
   }),
   success: ServerConfigStreamEvent,
   error: Schema.Union([KeybindingsConfigError, ServerSettingsError, EnvironmentAuthorizationError]),

@@ -19,10 +19,13 @@ import {
   use,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
 } from "react";
+import { vcsActionLabelText } from "@t3tools/client-runtime/state/vcs";
 import { useGT, useMessages } from "gt-react-native";
 import * as Option from "effect/Option";
 import {
@@ -50,7 +53,11 @@ import { restoredNewTaskDraftKey } from "../../state/new-task-draft-key";
 import { clearPendingThreadCreationOutcome } from "../../state/pending-thread-creation";
 import { recoverFailedThreadDraft } from "../../state/recover-failed-thread-draft";
 import { useEnvironmentQuery } from "../../state/query";
-import { dismissGitActionResult, useGitActionProgress } from "../../state/use-vcs-action-state";
+import {
+  dismissGitActionResult,
+  useGitActionProgress,
+  useVcsActionState,
+} from "../../state/use-vcs-action-state";
 import { vcsEnvironment } from "../../state/vcs";
 import { LoadingScreen } from "../../components/LoadingScreen";
 import { Platform, Pressable, View } from "react-native";
@@ -98,7 +105,6 @@ import { NewTaskDraftRouteScreen, type NewTaskDraftRouteParams } from "./NewTask
 import { GitOverviewSheet } from "./git/GitOverviewSheet";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useSelectedThreadGitActions } from "../../state/use-selected-thread-git-actions";
-import { useSelectedThreadGitState } from "../../state/use-selected-thread-git-state";
 import { useSelectedThreadRequests } from "../../state/use-selected-thread-requests";
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
 import { useMissingWorkspace } from "./useThreadWorkspace";
@@ -131,6 +137,8 @@ import {
   type ThreadUnavailableReason,
 } from "./thread-route-hydration";
 import { ThreadHeader } from "./ThreadHeader";
+import type { ThreadGitControlsProps } from "./ThreadGitControls";
+import { useThreadFeedLanded } from "./thread-feed-landing";
 import { resumeThread } from "./resume-thread";
 import {
   useAndroidWorkspaceBack,
@@ -150,6 +158,40 @@ function firstRouteParam(value: string | string[] | undefined): string | null {
 
 const RECONNECT_ERROR_DELAY_MS = 5_000;
 const UNREACHABLE_WAIT_SETTLE_MS = 1_000;
+
+interface ThreadHeaderCallbackHandlers {
+  readonly onOpenFilesInspector: () => void;
+  readonly onOpenGitInspector: () => void;
+  readonly onMergeBack: () => void;
+  readonly onOpenTerminal: (nextTerminalId?: string | null) => void;
+  readonly onOpenNewTerminal: () => void;
+  readonly onRunProjectScript: ThreadGitControlsProps["onRunProjectScript"];
+  readonly onPull: ThreadGitControlsProps["onPull"];
+  readonly onRunAction: ThreadGitControlsProps["onRunAction"];
+  readonly onReturnToThread?: (() => void) | undefined;
+}
+
+function createStableThreadHeaderCallbacks() {
+  let current: ThreadHeaderCallbackHandlers | null = null;
+  return {
+    update(next: ThreadHeaderCallbackHandlers) {
+      current = next;
+    },
+    callbacks: {
+      onOpenFilesInspector: () => current?.onOpenFilesInspector(),
+      onOpenGitInspector: () => current?.onOpenGitInspector(),
+      onMergeBack: () => current?.onMergeBack(),
+      onOpenTerminal: (nextTerminalId?: string | null) => current?.onOpenTerminal(nextTerminalId),
+      onOpenNewTerminal: () => current?.onOpenNewTerminal(),
+      onRunProjectScript: (script: ProjectScript) =>
+        current ? current.onRunProjectScript(script) : Promise.resolve(),
+      onPull: () => (current ? current.onPull() : Promise.resolve()),
+      onRunAction: (action: Parameters<ThreadGitControlsProps["onRunAction"]>[0]) =>
+        current ? current.onRunAction(action) : Promise.resolve(null),
+      onReturnToThread: () => current?.onReturnToThread?.(),
+    },
+  };
+}
 
 // The inspector pane's bar belongs to ThreadInspectorHeader; the fallback must not draw its own.
 const InspectorHeaderShownContext = createContext(false);
@@ -613,13 +655,22 @@ function ThreadRouteContent(
   const selectedThreadDetailState = props.selectedThreadDetailState;
   const selectedThreadDetail = Option.getOrNull(selectedThreadDetailState.data);
   const { selectedThreadCwd, selectedThreadWorktreePath } = useSelectedThreadWorktree();
+  const selectedThreadKey =
+    selectedThread === null
+      ? null
+      : scopedThreadKey(selectedThread.environmentId, selectedThread.id);
+  const feedLanded = useThreadFeedLanded(selectedThreadKey);
   const startSideChat = useStartSideChat();
   const missingWorkspace = useMissingWorkspace(selectedThread);
   const composer = useThreadComposerState({
     startSideChat,
     workspaceMissing: missingWorkspace !== null,
   });
-  const gitState = useSelectedThreadGitState();
+  const gitActionState = useVcsActionState({
+    environmentId: feedLanded ? (selectedThread?.environmentId ?? null) : null,
+    cwd: feedLanded ? selectedThreadCwd : null,
+  });
+  const gitOperationLabel = vcsActionLabelText(gitActionState, m);
   const gitActions = useSelectedThreadGitActions();
   const requests = useSelectedThreadRequests();
   useThreadStatusAnnouncements({
@@ -792,7 +843,7 @@ function ThreadRouteContent(
     .filter(Boolean)
     .join(" · ");
   const gitStatus = useEnvironmentQuery(
-    selectedThread !== null && selectedThreadCwd !== null
+    feedLanded && selectedThread !== null && selectedThreadCwd !== null
       ? vcsEnvironment.status({
           environmentId: selectedThread.environmentId,
           input: { cwd: selectedThreadCwd },
@@ -800,15 +851,19 @@ function ThreadRouteContent(
       : null,
   );
   const { sessions: knownTerminalSessions } = useKnownTerminalSessions({
-    environmentId: selectedThread?.environmentId ?? null,
-    threadId: selectedThread?.id ?? null,
+    environmentId: feedLanded ? (selectedThread?.environmentId ?? null) : null,
+    threadId: feedLanded ? (selectedThread?.id ?? null) : null,
   });
-  const terminalMenuSessions = buildTerminalMenuSessions(
-    {
-      knownSessions: knownTerminalSessions ?? [],
-      workspaceRoot: selectedThreadProject?.workspaceRoot ?? null,
-    },
-    m,
+  const terminalMenuSessions = useMemo(
+    () =>
+      buildTerminalMenuSessions(
+        {
+          knownSessions: knownTerminalSessions ?? [],
+          workspaceRoot: selectedThreadProject?.workspaceRoot ?? null,
+        },
+        m,
+      ),
+    [knownTerminalSessions, selectedThreadProject?.workspaceRoot, m],
   );
   const selectedThreadDetailWorktreePath = selectedThreadDetail?.thread.worktreePath ?? null;
   const handleReconnectEnvironment = () => {
@@ -819,14 +874,17 @@ function ThreadRouteContent(
   };
 
   const gitActionProgressTarget = {
-    environmentId: selectedThread?.environmentId ?? null,
-    cwd: selectedThreadCwd,
+    environmentId: feedLanded ? (selectedThread?.environmentId ?? null) : null,
+    cwd: feedLanded ? selectedThreadCwd : null,
   };
   const gitActionThreadRef =
     selectedThread === null
       ? null
       : { environmentId: selectedThread.environmentId, threadId: selectedThread.id };
-  const gitActionProgress = useGitActionProgress(gitActionProgressTarget, gitActionThreadRef);
+  const gitActionProgress = useGitActionProgress(
+    gitActionProgressTarget,
+    feedLanded ? gitActionThreadRef : null,
+  );
 
   const handleOpenGitInspector = () => {
     navigation.setParams({ inspector: undefined });
@@ -910,8 +968,8 @@ function ThreadRouteContent(
                   },
                 ]
               : []),
-            { key: "files", render: renderFilesInspector, prewarm: true },
-            { key: "git", render: renderGitInspector, prewarm: true },
+            { key: "files", render: renderFilesInspector, prewarm: feedLanded },
+            { key: "git", render: renderGitInspector, prewarm: feedLanded },
             ...(props.renderInspector ? [{ key: "route", render: props.renderInspector }] : []),
           ],
         };
@@ -1060,35 +1118,57 @@ function ThreadRouteContent(
       terminalId: targetTerminalId,
     });
   };
-  const threadGitControlProps = {
+  const serverSettings = routeEnvironmentRuntime?.serverConfig?.settings;
+  const projectScripts = useMemo(
+    () =>
+      selectedThreadProject
+        ? resolveProjectScripts(serverSettings ?? DEFAULT_SERVER_SETTINGS, selectedThreadProject)
+        : [],
+    [selectedThreadProject, serverSettings],
+  );
+  const [headerCallbackBridge] = useState(createStableThreadHeaderCallbacks);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps stable ThreadHeader callback wrappers pointed at the latest route handlers
+  useLayoutEffect(() => {
+    headerCallbackBridge.update({
+      onOpenFilesInspector: handleOpenFilesInspector,
+      onOpenGitInspector: handleOpenGitInspector,
+      onMergeBack: () => void handleMergeBack(),
+      onOpenTerminal: handleOpenTerminal,
+      onOpenNewTerminal: handleOpenNewTerminal,
+      onRunProjectScript: handleRunProjectScript,
+      onPull: gitActions.onPullSelectedThreadBranch,
+      onRunAction: gitActions.onRunSelectedThreadGitAction,
+      onReturnToThread: props.onReturnToThread,
+    });
+  });
+  const stableHeaderCallbacks = headerCallbackBridge.callbacks;
+  const hasThreadCwd = selectedThreadCwd !== null;
+  const canMergeBack = mergeBackTargetThreadId !== null && mergeBackRun !== null;
+  const currentBranch = selectedThread?.branch ?? null;
+  const tracksRepositories = (selectedThreadProject?.trackedFolders?.length ?? 0) > 0;
+  const hasWorkspaceRoot = Boolean(selectedThreadProject?.workspaceRoot);
+  const canOpenTerminal = hasWorkspaceRoot && (canReadTerminal || canOperateTerminal);
+  const gitStatusData = gitStatus.data;
+  const threadGitControlProps: ThreadGitControlsProps = {
     environmentId: environmentIdRaw ?? "",
     threadId: threadId ?? "",
-    onOpenFilesInspector: selectedThreadCwd !== null ? handleOpenFilesInspector : undefined,
-    onOpenGitInspector: handleOpenGitInspector,
-    onMergeBack:
-      mergeBackTargetThreadId !== null && mergeBackRun !== null
-        ? () => void handleMergeBack()
-        : undefined,
-    currentBranch: selectedThread?.branch ?? null,
-    tracksRepositories: (selectedThreadProject?.trackedFolders?.length ?? 0) > 0,
-    gitStatus: gitStatus.data,
-    gitOperationLabel: gitState.gitOperationLabel,
-    canOpenTerminal:
-      Boolean(selectedThreadProject?.workspaceRoot) && (canReadTerminal || canOperateTerminal),
+    onOpenFilesInspector: hasThreadCwd ? stableHeaderCallbacks.onOpenFilesInspector : undefined,
+    onOpenGitInspector: stableHeaderCallbacks.onOpenGitInspector,
+    onMergeBack: canMergeBack ? stableHeaderCallbacks.onMergeBack : undefined,
+    currentBranch,
+    tracksRepositories,
+    gitStatus: gitStatusData,
+    gitOperationLabel,
+    canOpenTerminal,
     canOperateTerminal,
-    canOpenFiles: Boolean(selectedThreadProject?.workspaceRoot),
-    projectScripts: selectedThreadProject
-      ? resolveProjectScripts(
-          routeEnvironmentRuntime?.serverConfig?.settings ?? DEFAULT_SERVER_SETTINGS,
-          selectedThreadProject,
-        )
-      : [],
+    canOpenFiles: hasWorkspaceRoot,
+    projectScripts,
     terminalSessions: terminalMenuSessions,
-    onOpenTerminal: handleOpenTerminal,
-    onOpenNewTerminal: handleOpenNewTerminal,
-    onRunProjectScript: handleRunProjectScript,
-    onPull: gitActions.onPullSelectedThreadBranch,
-    onRunAction: gitActions.onRunSelectedThreadGitAction,
+    onOpenTerminal: stableHeaderCallbacks.onOpenTerminal,
+    onOpenNewTerminal: stableHeaderCallbacks.onOpenNewTerminal,
+    onRunProjectScript: stableHeaderCallbacks.onRunProjectScript,
+    onPull: stableHeaderCallbacks.onPull,
+    onRunAction: stableHeaderCallbacks.onRunAction,
   };
   const handleEditFailedCreation = async () => {
     const creation = selectedThreadCreation?.message;
@@ -1292,6 +1372,27 @@ function ThreadRouteContent(
     selectedThread === null ? "" : scopedThreadKey(selectedThread.environmentId, selectedThread.id),
     connectionStatusLabel !== null ? connectionStatusLabel : threadSyncLabel,
   );
+  const requiresWorktreePath =
+    selectedThreadDetail === null ||
+    selectedThreadCreation?.message.creation?.workspaceMode === "worktree" ||
+    selectedThreadDetail.runs.findLast((run) => run.workspacePreparation !== undefined)
+      ?.workspacePreparation?.type === "worktree";
+  const threadTitle = selectedThread?.title ?? "";
+  const resolvedHeaderSubtitle = threadStatusLabel ?? headerSubtitle;
+  const hasReturnToThread = props.onReturnToThread !== undefined;
+  const hasInspectorPresentation = props.inspectorPresentation !== undefined;
+  const threadHeaderElement = hasInspectorPresentation ? null : (
+    <ThreadHeader
+      title={threadTitle}
+      subtitle={resolvedHeaderSubtitle}
+      gitControls={threadGitControlProps}
+      hasThreadCwd={hasThreadCwd}
+      cwd={requiresWorktreePath ? selectedThreadWorktreePath : selectedThreadCwd}
+      inspectorMode={inspectorMode}
+      onOpenFilesInspector={stableHeaderCallbacks.onOpenFilesInspector}
+      onReturnToThread={hasReturnToThread ? stableHeaderCallbacks.onReturnToThread : undefined}
+    />
+  );
   const inspectorHeader = props.inspectorPresentation ? (
     <ThreadInspectorHeader
       title={selectedThread?.title ?? gt`Thread`}
@@ -1308,11 +1409,6 @@ function ThreadRouteContent(
     );
   }
 
-  const requiresWorktreePath =
-    selectedThreadDetail === null ||
-    selectedThreadCreation?.message.creation?.workspaceMode === "worktree" ||
-    selectedThreadDetail.runs.findLast((run) => run.workspacePreparation !== undefined)
-      ?.workspacePreparation?.type === "worktree";
   const serverConfig = routeEnvironmentRuntime?.serverConfig ?? null;
   return (
     <>
@@ -1334,20 +1430,7 @@ function ThreadRouteContent(
         onOpenPullRequest={openPullRequest}
       />
       <ThreadScreenBinding
-        header={
-          props.inspectorPresentation ? null : (
-            <ThreadHeader
-              title={selectedThread.title}
-              subtitle={threadStatusLabel ?? headerSubtitle}
-              gitControls={threadGitControlProps}
-              hasThreadCwd={selectedThreadCwd !== null}
-              cwd={requiresWorktreePath ? selectedThreadWorktreePath : selectedThreadCwd}
-              inspectorMode={inspectorMode}
-              onOpenFilesInspector={handleOpenFilesInspector}
-              onReturnToThread={props.onReturnToThread}
-            />
-          )
-        }
+        header={threadHeaderElement}
         canOperateThread={canOperateThread}
         selectedThread={selectedThreadWithDraftSettings ?? selectedThread}
         selectedThreadDetailRef={selectedThreadDetailRef}

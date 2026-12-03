@@ -2,12 +2,16 @@ import {
   ORCHESTRATION_CACHE_SCHEMA_VERSION,
   ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
   COMPACT_THREAD_CACHE_SCHEMA_VERSION,
+  Persistence,
   type ConnectionPersistenceError,
   StoredOrchestrationThreadSnapshot,
 } from "@t3tools/client-runtime/platform";
+import { ServerConfigDigestCache } from "@t3tools/client-runtime/rpc";
 import {
   CommandId,
+  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  ORCHESTRATION_PROTOCOL_VERSION,
   ProjectId,
   ProviderInstanceId,
   RunId,
@@ -15,20 +19,27 @@ import {
   TurnItemId,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadDetailSnapshot,
+  type ServerConfig,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
+import { vi } from "vite-plus/test";
+
+vi.mock("expo-sqlite", () => ({ openDatabaseSync: vi.fn() }));
 
 import * as MobileDatabase from "../persistence/mobile-database";
+import { resetBootSnapshotMemoryCacheForTests } from "../persistence/boot-snapshot";
 import { setListScrolling } from "../lib/list-scroll-activity";
-import { make } from "./environment-cache-store";
+import { layer, make } from "./environment-cache-store";
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
 const PROJECT_ID = ProjectId.make("project-1");
@@ -740,5 +751,148 @@ describe("mobile SQLite environment cache store", () => {
       expect(yield* store.loadVcsRefs(ENVIRONMENT_ID, "/repo")).toEqual(Option.none());
       expect(memory.removed).toEqual([id]);
     }),
+  );
+
+  it.effect("syncs boot cursors from shell/thread saves and clears them on clear()", () =>
+    Effect.gen(function* () {
+      resetBootSnapshotMemoryCacheForTests();
+      const memory = makeDatabase();
+      const store = yield* make().pipe(
+        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
+      );
+      const origin = {
+        serverVersion: "1.2.3",
+        databaseMigration: 98,
+        omitIdleSubagents: true,
+        omitOlderSettled: true,
+        snapshotAt: 1_700_000_000_000,
+        knownProjectIdentities: "identities-abc",
+      };
+      yield* store.saveShell(ENVIRONMENT_ID, SHELL_SNAPSHOT, origin);
+      yield* store.saveThread(ENVIRONMENT_ID, THREAD_SNAPSHOT);
+
+      const cursor = store.readBootSyncCursorSync?.(ENVIRONMENT_ID);
+      expect(cursor).toEqual({
+        shellSequence: SHELL_SNAPSHOT.snapshotSequence,
+        origin,
+        knownProjectIdentities: "identities-abc",
+        activeThreadId: THREAD_ID,
+        threadSequence: THREAD_SNAPSHOT.snapshotSequence,
+        threadSequences: new Map([[THREAD_ID, THREAD_SNAPSHOT.snapshotSequence]]),
+      });
+
+      yield* store.clear(ENVIRONMENT_ID);
+      expect(store.readBootSyncCursorSync?.(ENVIRONMENT_ID)).toBeUndefined();
+      resetBootSnapshotMemoryCacheForTests();
+    }),
+  );
+
+  it.effect(
+    "strips boot thread cursors on removeThread and oversized eviction, and publishes knownConfigDigest only after SQLite save succeeds",
+    () =>
+      Effect.gen(function* () {
+        resetBootSnapshotMemoryCacheForTests();
+        const memory = makeDatabase();
+        const releaseConfigSave = yield* Deferred.make<void>();
+        const configSaveStarted = yield* Deferred.make<void>();
+        const gatedDatabase = MobileDatabase.MobileDatabase.of({
+          ...memory.database,
+          saveCache: (environmentId, kind, cacheKey, schemaVersion, payload) =>
+            kind === "server-config" && cacheKey === "config-digest"
+              ? Deferred.succeed(configSaveStarted, undefined).pipe(
+                  Effect.andThen(Deferred.await(releaseConfigSave)),
+                  Effect.andThen(
+                    memory.database.saveCache(
+                      environmentId,
+                      kind,
+                      cacheKey,
+                      schemaVersion,
+                      payload,
+                    ),
+                  ),
+                )
+              : memory.database.saveCache(environmentId, kind, cacheKey, schemaVersion, payload),
+        });
+        const serviceLayer = layer.pipe(
+          Layer.provide(Layer.succeed(MobileDatabase.MobileDatabase, gatedDatabase)),
+        );
+
+        yield* Effect.gen(function* () {
+          const store = yield* Persistence.EnvironmentCacheStore;
+          const digestCache = yield* ServerConfigDigestCache;
+
+          // Oversized eviction must remove the thread from bootSnapshot.syncCursors.
+          yield* store.saveThread(ENVIRONMENT_ID, threadSnapshotWithItems());
+          expect(store.readBootSyncCursorSync?.(ENVIRONMENT_ID)?.activeThreadId).toBe(THREAD_ID);
+          yield* store.saveThread(
+            ENVIRONMENT_ID,
+            threadSnapshotWithManyItems(2, "x".repeat(200_000)),
+          );
+          expect(store.readBootSyncCursorSync?.(ENVIRONMENT_ID)?.activeThreadId).toBeUndefined();
+          expect(
+            store.readBootSyncCursorSync?.(ENVIRONMENT_ID)?.threadSequences?.has(THREAD_ID),
+          ).toBeFalsy();
+
+          // Explicit removeThread must also clear the thread cursor while keeping shell cursors intact.
+          yield* store.saveShell(ENVIRONMENT_ID, SHELL_SNAPSHOT);
+          yield* store.saveThread(ENVIRONMENT_ID, THREAD_SNAPSHOT);
+          expect(store.readBootSyncCursorSync?.(ENVIRONMENT_ID)?.activeThreadId).toBe(THREAD_ID);
+          yield* store.removeThread(ENVIRONMENT_ID, THREAD_ID);
+          expect(store.readBootSyncCursorSync?.(ENVIRONMENT_ID)?.shellSequence).toBe(
+            SHELL_SNAPSHOT.snapshotSequence,
+          );
+          expect(store.readBootSyncCursorSync?.(ENVIRONMENT_ID)?.activeThreadId).toBeUndefined();
+          expect(
+            store.readBootSyncCursorSync?.(ENVIRONMENT_ID)?.threadSequences?.has(THREAD_ID),
+          ).toBeFalsy();
+
+          // ServerConfigDigestCache.set must not advertise knownConfigDigest in bootSnapshot before SQLite finishes saving.
+          const serverConfig: ServerConfig = {
+            environment: {
+              environmentId: ENVIRONMENT_ID,
+              label: "Primary",
+              platform: { os: "darwin", arch: "arm64" },
+              serverVersion: "1.0.0",
+              capabilities: { repositoryIdentity: true, connectionProbe: true },
+              orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+            },
+            auth: {
+              policy: "loopback-browser",
+              bootstrapMethods: ["one-time-token"],
+              sessionMethods: ["browser-session-cookie", "bearer-access-token"],
+              sessionCookieName: "t3_session",
+            },
+            cwd: "/workspace",
+            keybindingsConfigPath: "/workspace/keybindings.json",
+            keybindings: [],
+            issues: [],
+            providers: [],
+            availableEditors: [],
+            observability: {
+              logsDirectoryPath: "/workspace/logs",
+              localTracingEnabled: false,
+              otlpTracesEnabled: false,
+              otlpMetricsEnabled: false,
+              otlpLogsEnabled: false,
+            },
+            settings: DEFAULT_SERVER_SETTINGS,
+          };
+          const saveFiber = yield* digestCache.set!(ENVIRONMENT_ID, {
+            digest: "digest-atomic-1",
+            config: serverConfig,
+          }).pipe(Effect.forkChild({ startImmediately: true }));
+          yield* Deferred.await(configSaveStarted);
+          expect(digestCache.getSync?.(ENVIRONMENT_ID)?.digest).toBe("digest-atomic-1");
+          expect(store.readBootSyncCursorSync?.(ENVIRONMENT_ID)?.knownConfigDigest).toBeUndefined();
+
+          yield* Deferred.succeed(releaseConfigSave, undefined);
+          yield* Fiber.join(saveFiber);
+          expect(store.readBootSyncCursorSync?.(ENVIRONMENT_ID)?.knownConfigDigest).toBe(
+            "digest-atomic-1",
+          );
+        }).pipe(Effect.provide(serviceLayer));
+
+        resetBootSnapshotMemoryCacheForTests();
+      }),
   );
 });

@@ -8,7 +8,7 @@ import {
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it, vi } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 
 import {
@@ -1070,5 +1070,43 @@ describe("threadHistoryPaging", () => {
       markdown: "",
       detailInTurnItem: true,
     });
+  });
+
+  it("skips redundant item JSON.stringify sizing for local rows when compactTurnItems is true", () => {
+    const sample = makeRow(0, { outputBytes: 4_096 });
+    const rowOnlyBytes = projectedRowEncodedBytes(sample);
+
+    using stringifySpy = vi.spyOn(JSON, "stringify");
+    const compactBytes = projectedRowBoundedSnapshotEncodedBytes(sample, THREAD, {
+      compactTurnItems: true,
+    });
+    expect(compactBytes).toBe(rowOnlyBytes);
+    expect(stringifySpy).toHaveBeenCalledTimes(1);
+
+    stringifySpy.mockClear();
+    const nonCompactBytes = projectedRowBoundedSnapshotEncodedBytes(sample, THREAD, {
+      compactTurnItems: false,
+    });
+    expect(nonCompactBytes).toBeGreaterThan(rowOnlyBytes);
+    expect(stringifySpy).toHaveBeenCalledTimes(2);
+
+    // Under a tight byte budget, compactTurnItems budgets each local row once rather than twice.
+    const rows = Array.from({ length: 12 }, (_, index) => makeRow(index, { outputBytes: 1_000 }));
+    const projection = makeProjection(rows);
+    const maxEncodedBytes = rowOnlyBytes * 2;
+    const nonCompactBounded = buildBoundedThreadProjection({
+      projection,
+      snapshotSequence: 9,
+      policy: { maxItems: 50, maxEncodedBytes },
+    });
+    const compactBounded = buildBoundedThreadProjection({
+      projection,
+      snapshotSequence: 9,
+      policy: { maxItems: 50, maxEncodedBytes },
+      compactTurnItems: true,
+    });
+    expect(compactBounded.projection.visibleTurnItems.length).toBeGreaterThan(
+      nonCompactBounded.projection.visibleTurnItems.length,
+    );
   });
 });

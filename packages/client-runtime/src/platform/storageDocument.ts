@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -29,6 +29,9 @@ export const ConnectionCatalogDocument = Schema.Struct({
   disabledEnvironmentIds: Schema.Array(EnvironmentId).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed([])),
   ),
+  // The route id that last reached a validated session, which a cold start may dial early.
+  // An id that no longer names a usable route is ignored, so route changes leave it alone.
+  lastConnectedRouteIds: Schema.optionalKey(Schema.Record(EnvironmentId, Schema.String)),
 });
 export type ConnectionCatalogDocument = typeof ConnectionCatalogDocument.Type;
 
@@ -168,6 +171,13 @@ export function removeConnectionFromCatalog(
       (value) => value,
       environmentId,
     ),
+    ...(next.lastConnectedRouteIds === undefined
+      ? {}
+      : {
+          lastConnectedRouteIds: Object.fromEntries(
+            Object.entries(next.lastConnectedRouteIds).filter(([id]) => id !== environmentId),
+          ),
+        }),
     ...(next.githubRoutingPermissions === undefined
       ? {}
       : {
@@ -175,6 +185,20 @@ export function removeConnectionFromCatalog(
             (permission) => permission.environmentId !== environmentId,
           ),
         }),
+  };
+}
+
+/** @public Returns the same document when nothing changes, so a caller can skip the write. */
+export function setLastConnectedRouteInCatalog(
+  document: ConnectionCatalogDocument,
+  environmentId: EnvironmentId,
+  routeId: string,
+): ConnectionCatalogDocument {
+  const registered = document.targets.some((target) => target.environmentId === environmentId);
+  if (!registered || document.lastConnectedRouteIds?.[environmentId] === routeId) return document;
+  return {
+    ...document,
+    lastConnectedRouteIds: { ...document.lastConnectedRouteIds, [environmentId]: routeId },
   };
 }
 

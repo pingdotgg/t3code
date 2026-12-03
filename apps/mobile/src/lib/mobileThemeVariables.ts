@@ -42,12 +42,64 @@ function withVisibleSelection(variables: MobileThemeVariables): MobileThemeVaria
   };
 }
 
+const baseVariablesCache = new Map<string, MobileThemeVariables>();
+const runtimeVariablesCache = new Map<string, MobileThemeVariables>();
+const runtimeOverridesCache = new Map<string, Readonly<Record<string, string>>>();
+
+export function getMobileThemeBaseVariables(
+  themeId: MobileThemeId,
+  appearance: MobileThemeAppearance,
+): MobileThemeVariables {
+  const usesDefaultPalette = themeId === DEFAULT_MOBILE_THEME_ID || themeId === "material-you";
+  if (usesDefaultPalette) return defaults[appearance];
+  const key = `${themeId}:${appearance}`;
+  const cached = baseVariablesCache.get(key);
+  if (cached !== undefined) return cached;
+  const computed = getMobileThemeVariables(themeId, appearance);
+  baseVariablesCache.set(key, computed);
+  return computed;
+}
+
 export function getMobileThemeRuntimeVariables(
   themeId: MobileThemeId,
   appearance: MobileThemeAppearance,
   platform: string,
 ): MobileThemeVariables {
-  return withVisibleSelection(platformThemeVariables(themeId, appearance, platform));
+  const key = `${themeId}:${appearance}:${platform}`;
+  const cached = runtimeVariablesCache.get(key);
+  if (cached !== undefined) return cached;
+  const computed = withVisibleSelection(platformThemeVariables(themeId, appearance, platform));
+  runtimeVariablesCache.set(key, computed);
+  return computed;
+}
+
+export function diffMobileThemeVariables(
+  base: MobileThemeVariables,
+  target: MobileThemeVariables,
+): Readonly<Record<string, string>> {
+  const diff: Record<string, string> = {};
+  for (const [name, value] of Object.entries(target)) {
+    if (base[name as keyof MobileThemeVariables] !== value) {
+      diff[name] = value;
+    }
+  }
+  return diff;
+}
+
+export function getMobileThemeRuntimeVariableOverrides(
+  themeId: MobileThemeId,
+  appearance: MobileThemeAppearance,
+  platform: string,
+): Readonly<Record<string, string>> {
+  const key = `${themeId}:${appearance}:${platform}`;
+  const cached = runtimeOverridesCache.get(key);
+  if (cached !== undefined) return cached;
+  const diff = diffMobileThemeVariables(
+    getMobileThemeBaseVariables(themeId, appearance),
+    getMobileThemeRuntimeVariables(themeId, appearance, platform),
+  );
+  runtimeOverridesCache.set(key, diff);
+  return diff;
 }
 
 function platformThemeVariables(
@@ -56,9 +108,7 @@ function platformThemeVariables(
   platform: string,
 ): MobileThemeVariables {
   const usesDefaultPalette = themeId === DEFAULT_MOBILE_THEME_ID || themeId === "material-you";
-  const variables = usesDefaultPalette
-    ? defaults[appearance]
-    : getMobileThemeVariables(themeId, appearance);
+  const variables = getMobileThemeBaseVariables(themeId, appearance);
   const frame = themeColorWithAlpha(
     variables[usesDefaultPalette ? "--color-row-hover" : "--color-drawer"],
     1,

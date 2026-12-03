@@ -128,13 +128,17 @@ export function projectedRowEncodedBytes(row: HistoryRow): number {
   return bytesOfJson(row);
 }
 
-/** Charge local items twice because bounded snapshots also include projection.turnItems; inherited rows appear only once. */
+/** Charge local items twice when bounded snapshots also include projection.turnItems; compact and inherited rows appear only once. */
 export function projectedRowBoundedSnapshotEncodedBytes(
   row: OrchestrationV2ProjectedTurnItem,
   threadId: ThreadId | string,
+  options?: { readonly compactTurnItems?: boolean | undefined },
 ): number {
   const rowBytes = projectedRowEncodedBytes(row);
-  if (row.visibility === "local" || String(row.sourceThreadId) === String(threadId)) {
+  if (
+    options?.compactTurnItems !== true &&
+    (row.visibility === "local" || String(row.sourceThreadId) === String(threadId))
+  ) {
     return rowBytes + bytesOfJson(row.item);
   }
   return rowBytes;
@@ -712,6 +716,7 @@ export function buildBoundedThreadProjection(input: {
   readonly projection: OrchestrationV2ThreadProjection;
   readonly snapshotSequence: number;
   readonly policy?: ThreadHistoryPagePolicy | undefined;
+  readonly compactTurnItems?: boolean | undefined;
 }): BoundedProjectionResult {
   const policy = input.policy ?? THREAD_HISTORY_PAGE_POLICY;
   const threadId = input.projection.thread.id;
@@ -764,11 +769,13 @@ export function buildBoundedThreadProjection(input: {
   );
   const windowPolicy: ThreadHistoryPagePolicy = { ...policy, maxEncodedBytes: windowBudget };
 
+  const compactTurnItems = input.compactTurnItems === true;
   const window = selectRecentTimelineWindow({
     items: controlProjection.visibleTurnItems,
     snapshotSequence: input.snapshotSequence,
     policy: windowPolicy,
-    rowEncodedBytes: (row) => projectedRowBoundedSnapshotEncodedBytes(row, threadId),
+    rowEncodedBytes: (row) =>
+      projectedRowBoundedSnapshotEncodedBytes(row, threadId, { compactTurnItems }),
   });
   const visibleTurnItems = renumberPositions(window.items);
   const windowTurnItems = localTurnItemsForVisibleWindow(controlProjection, visibleTurnItems);
