@@ -926,6 +926,60 @@ describe("ssh tunnel scripts", () => {
     }),
   );
 
+  it.effect("never sends a prompted one-time code to the host twice", () =>
+    Effect.gen(function* () {
+      const sentCodes: Array<unknown> = [];
+      let issuedCodes = 0;
+      const refused = {
+        ...makeSuccessfulProcess(""),
+        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(255)),
+        stderr: Stream.make(
+          new TextEncoder().encode("developer@devbox: Permission denied (keyboard-interactive).\n"),
+        ),
+      };
+      const spawner = ChildProcessSpawner.make((command) => {
+        const args = commandArgs(command);
+        if (args.includes("-G")) return Effect.succeed(makeSuccessfulProcess(""));
+        const code =
+          command._tag === "StandardCommand" ? command.options.env?.T3_SSH_AUTH_SECRET : undefined;
+        if (code === undefined || sentCodes.includes(code)) {
+          if (code !== undefined) sentCodes.push(code);
+          return Effect.succeed(refused);
+        }
+        sentCodes.push(code);
+        return Effect.succeed(
+          args.includes("-N")
+            ? makeRunningProcess(() => undefined)
+            : makeSuccessfulProcess('{"remotePort":3773,"credential":"pairing"}\n'),
+        );
+      });
+      const layer = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Layer.succeed(HttpClient.HttpClient, testHttpClient),
+        Layer.succeed(NetService.NetService, testNetService),
+        Layer.succeed(
+          SshAuth.SshPasswordPrompt,
+          SshAuth.SshPasswordPrompt.of({
+            isAvailable: true,
+            request: () => Effect.sync(() => `code-${++issuedCodes}`),
+          }),
+        ),
+        SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
+      );
+      yield* Effect.gen(function* () {
+        const manager = yield* SshTunnel.SshEnvironmentManager;
+        const target = { alias: "devbox", hostname: "devbox", username: null, port: null };
+        yield* manager.ensureEnvironment(target, { issuePairingToken: true });
+        yield* manager.disconnectEnvironment(target);
+        yield* manager.ensureEnvironment(target, { issuePairingToken: true });
+        assert.isNotEmpty(sentCodes);
+        assert.deepEqual(sentCodes, [...new Set(sentCodes)]);
+      }).pipe(Effect.provide(layer), Effect.scoped);
+    }),
+  );
+
   it.effect("reconnects a saved alias through the port its ssh config names now", () =>
     Effect.gen(function* () {
       let configPort = 53_791;

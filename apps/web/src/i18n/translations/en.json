@@ -11438,18 +11438,11 @@
   "be40f211fbbc30c2": "SSH verification prompt failed.",
   "525b4957642458df": "This SSH verification prompt expired. Try connecting again.",
   "f76ea65218a25f9f": "SSH verification required",
-  "cfbb06329c48922a": [
+  "d0d702c1339b92dd": [
     "Enter the password or verification code required by",
     " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    ". T3 Code passes your response to the local SSH process and keeps it in memory to reuse for this host. T3 Code does not write it to disk."
+    { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } },
+    ". T3 Code passes your response to the local SSH process for this sign-in only. T3 Code does not write it to disk."
   ],
   "1c26f62937f27d39": "SSH keys may replace a password, but your server can still require a verification code.",
   "7ac4455553fe632a": "Continue",

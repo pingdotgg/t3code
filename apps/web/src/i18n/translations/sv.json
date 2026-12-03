@@ -11576,18 +11576,11 @@
   "be40f211fbbc30c2": "SSH-verifieringsfrågan misslyckades.",
   "525b4957642458df": "Den här SSH-verifieringsfrågan har gått ut. Försök ansluta igen.",
   "f76ea65218a25f9f": "SSH-verifiering krävs",
-  "cfbb06329c48922a": [
+  "d0d702c1339b92dd": [
     "Ange lösenordet eller verifieringskoden som krävs av",
     " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    },
-    ". T3 Code skickar ditt svar till den lokala SSH-processen och behåller det i minnet för att återanvända det för den här värden. T3 Code skriver det inte till disk."
+    { "t": "code", "i": 1, "c": { "i": 2, "v": "v" } },
+    ". T3 Code skickar ditt svar till den lokala SSH-processen endast för den här inloggningen. T3 Code skriver det inte till disk."
   ],
   "1c26f62937f27d39": "SSH-nycklar kan ersätta ett lösenord, men servern kan fortfarande kräva en verifieringskod.",
   "7ac4455553fe632a": "Fortsätt",
