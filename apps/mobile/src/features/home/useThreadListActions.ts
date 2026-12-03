@@ -334,11 +334,18 @@ export function useThreadListActions(): {
                   return unhideThread(thread);
                 case "hide":
                 case "settle": {
-                  const mutation = step.action === "hide" ? hideAgainMutation : settleMutation;
-                  const result = await mutation({
-                    environmentId: thread.environmentId,
-                    input: { threadId: thread.id },
-                  });
+                  const result = await (step.action === "hide"
+                    ? hideAgainMutation({
+                        environmentId: thread.environmentId,
+                        input: { threadId: thread.id },
+                      })
+                    : settleMutation({
+                        environmentId: thread.environmentId,
+                        input: {
+                          threadId: thread.id,
+                          ...(step.settledAt === undefined ? {} : { settledAt: step.settledAt }),
+                        },
+                      }));
                   if (result._tag === "Failure") throw Cause.squash(result.cause);
                   return true;
                 }

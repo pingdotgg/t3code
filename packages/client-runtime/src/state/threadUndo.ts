@@ -45,7 +45,7 @@ export type ThreadUndoStep =
   | { readonly action: "unsnooze" }
   | { readonly action: "unhide" }
   | { readonly action: "hide" }
-  | { readonly action: "settle" }
+  | { readonly action: "settle"; readonly settledAt?: string }
   /** `orderKey: null` restores a pin saved without a manual order; omitted pins at the top. */
   | { readonly action: "pin"; readonly orderKey?: string | null }
   | { readonly action: "reorderActive"; readonly orderKey: string }
@@ -62,6 +62,7 @@ export function planThreadUndo(
     readonly unsettledAt?: string | null;
     readonly snoozedUntil?: string | null;
     readonly settledOverride?: string | null;
+    readonly settledAt?: string | null;
     readonly hiddenAt?: string | null;
   } | null,
 ): ThreadUndoPlan {
@@ -81,7 +82,14 @@ export function planThreadUndo(
     return [
       { action: "unhide" },
       ...(thread?.pinnedAt != null ? [pin] : []),
-      ...(thread?.settledOverride === "settled" ? [{ action: "settle" as const }] : []),
+      ...(thread?.settledOverride === "settled"
+        ? [
+            {
+              action: "settle" as const,
+              ...(thread.settledAt != null ? { settledAt: thread.settledAt } : {}),
+            },
+          ]
+        : []),
       ...snooze,
     ];
   }

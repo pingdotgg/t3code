@@ -1096,7 +1096,10 @@ export function useThreadActions() {
           case "settle":
             return settleThreadMutation({
               environmentId: target.environmentId,
-              input: { threadId: target.threadId },
+              input: {
+                threadId: target.threadId,
+                ...(step.settledAt === undefined ? {} : { settledAt: step.settledAt }),
+              },
             });
           case "pin":
             return sendPin(target, step.orderKey === undefined ? {} : { orderKey: step.orderKey });

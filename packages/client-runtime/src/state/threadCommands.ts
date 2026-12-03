@@ -678,7 +678,12 @@ export function createThreadEnvironmentAtoms<R, E>(
     // Queued inside the optimistic update, so it stays shown until the queued entry replaces it.
     settle: optimistic.wrap(
       triage.queueWhenOffline(commands.settle, () => ({ type: "settle" as const })),
-      (thread, _input, now, accepted) => applySettle(thread, now, accepted),
+      (thread, input, now, accepted) =>
+        applySettle(
+          thread,
+          input.settledAt === undefined ? now : DateTime.makeUnsafe(input.settledAt),
+          accepted,
+        ),
     ),
     unsettle: triage.cancelQueued(
       optimistic.wrap(commands.unsettle, (thread, input, now) => ({
