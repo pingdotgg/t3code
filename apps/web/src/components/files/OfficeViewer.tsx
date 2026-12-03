@@ -110,6 +110,7 @@ function ExtendedOfficeViewer(props: {
   const selectedSheet = useRef(0);
   const submitPassword = useRef<((password: string) => void) | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const viewer = useRef<HTMLDivElement>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Own the Office fetch, preparation worker, and timeout for this source and release them on cleanup.
   useEffect(() => {
     const controller = new AbortController();
@@ -203,6 +204,12 @@ function ExtendedOfficeViewer(props: {
     }
     setPage(index);
   };
+  const stepPage = (delta: -1 | 1) => {
+    const next = page + delta;
+    // The step button disables at either end, which would drop keyboard focus to the page.
+    if (next === 0 || next + 1 === count) viewer.current?.focus({ preventScroll: true });
+    selectPage(next);
+  };
   const loadEpubPage = useStableCallback((index: number) =>
     workerRef.current?.postMessage({ type: "epub-page", index }),
   );
@@ -288,13 +295,13 @@ function ExtendedOfficeViewer(props: {
       ? ` · ${fileSize === 0 ? gt`0 bytes` : formatAttachmentSize(fileSize, messages)}`
       : "";
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div ref={viewer} tabIndex={-1} className="flex min-h-0 flex-1 flex-col outline-none">
       {count > 0 ? (
         <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border/60 px-3 text-xs">
           <FileSurfaceAction
             label={previousLabel}
             disabled={page === 0}
-            onPress={() => selectPage(page - 1)}
+            onPress={() => stepPage(-1)}
           >
             <ChevronLeftIcon className="size-3.5" />
           </FileSurfaceAction>
@@ -331,7 +338,7 @@ function ExtendedOfficeViewer(props: {
           <FileSurfaceAction
             label={nextLabel}
             disabled={page + 1 === count}
-            onPress={() => selectPage(page + 1)}
+            onPress={() => stepPage(1)}
           >
             <ChevronRightIcon className="size-3.5" />
           </FileSurfaceAction>
