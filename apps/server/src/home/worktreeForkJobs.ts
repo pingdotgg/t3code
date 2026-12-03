@@ -37,6 +37,8 @@ export const JobRecord = Schema.Struct({
   ),
   /** Where a server that adopts the job writes its stdout.log and stderr.log. */
   logs: Schema.String,
+  /** Bytes its caller got from an earlier copy of the job, so a re-attach counts on from them. */
+  before: Schema.optional(Schema.Struct({ stdout: Schema.Number, stderr: Schema.Number })),
 });
 export type JobRecord = typeof JobRecord.Type;
 

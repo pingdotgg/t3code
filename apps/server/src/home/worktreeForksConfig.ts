@@ -55,7 +55,8 @@ const WorktreeForksFile = Schema.Struct({
       templateId: TrimmedNonEmptyString,
       /**
        * The most a copy may have once the team has resizable templates. E2B bills a copy's whole
-       * size, so each copy then gets what its command used before, and an unseen one its size.
+       * size, so a copy then starts with the least memory, or what its command needed before, and
+       * one killed for memory runs again at this.
        */
       resizable: Schema.optional(Schema.Struct({ cpu: Bounded(64), memoryGiB: Bounded(512) })),
     }),

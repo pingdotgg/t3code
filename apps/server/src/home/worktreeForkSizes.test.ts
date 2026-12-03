@@ -44,7 +44,7 @@ it("a command is sized to its peak with headroom, within the platform's range, a
   expect(fitOf(used(1, 3000), 137, floor, ceiling)).toEqual(ceiling);
 });
 
-it("a command gets the most it needed in its last runs, an unseen one what it asked, and both outlive a restart", () => {
+it("a command gets the most it needed in its last runs, an unseen one the least memory with the CPU it asked, and both outlive a restart", () => {
   const path = NodePath.join(
     NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "copy-sizes-")),
     "copy-sizes.e2b.json",
@@ -52,9 +52,10 @@ it("a command gets the most it needed in its last runs, an unseen one what it as
   let clock = 0;
   const sizes = makeCopySizes(path, { floor, ceiling }, () => clock);
   expect(sizes.sizeFor("bun test", asked)).toEqual({
-    ...ceiling,
+    cpu: 8,
+    memoryMiB: 8192,
     cpuRequest: 8,
-    memoryRequestMiB: 16384,
+    memoryRequestMiB: 8192,
   });
   sizes.observe("bun test", used(1, 3000), 0);
   // One sample may have missed the peak, so it teaches nothing.
@@ -67,12 +68,12 @@ it("a command gets the most it needed in its last runs, an unseen one what it as
     cpuRequest: 4,
     memoryRequestMiB: 13312,
   });
-  expect(sizes.sizeFor("bun run check", asked).memoryMiB).toBe(16384);
+  expect(sizes.sizeFor("bun run check", asked).memoryMiB).toBe(8192);
   sizes.observe("bun lint", used(1, 1000), 0);
   sizes.observe("bun lint", null, 124);
   expect(sizes.sizeFor("bun lint", asked)).toMatchObject(ceiling);
 
   const restarted = makeCopySizes(path, { floor, ceiling });
   expect(restarted.sizeFor("bun test", asked).memoryMiB).toBe(13312);
-  expect(restarted.sizeFor("bun run check", asked).memoryMiB).toBe(16384);
+  expect(restarted.sizeFor("bun run check", asked).memoryMiB).toBe(8192);
 });

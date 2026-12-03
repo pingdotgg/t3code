@@ -1,8 +1,9 @@
 // @effect-diagnostics nodeBuiltinImport:off - a small file of measured sizes, kept across restarts.
 // @effect-diagnostics globalDate:off - saves are spaced by wall-clock time.
 /**
- * Sizes copies on a platform that bills each copy's whole size, by what the same command used the
- * last few times. A command not seen yet gets the size it asked for.
+ * Sizes copies on a platform that bills each copy's whole size. Agents rarely repeat a command, so
+ * a command not seen yet gets the least memory, which nearly every measured run fit, and the CPU it
+ * asked for. One that needed more before gets the most it needed in its last few runs.
  *
  * @module worktreeForkSizes
  */
@@ -17,7 +18,7 @@ const KEPT_FITS = 5;
 const MAX_COMMANDS = 2000;
 const SAVE_EVERY_MS = 30_000;
 /** The kernel killed the command, which in a copy is almost always for memory. */
-const KILLED = 137;
+export const KILLED = 137;
 /** Usage within this share of what a copy had may have wanted more than it had. */
 const CRAMPED = 0.85;
 /** Samples come every 5 seconds; one may miss a short command's peak entirely. */
@@ -100,12 +101,12 @@ export const makeCopySizes = (
     }
   };
   return {
-    /** The largest size the command needed lately, or `asked` within the platform's range. */
+    /** The largest size the command needed lately, or the least memory with `asked`'s CPU. */
     sizeFor: (command: string, asked: SandboxSize): SandboxSize => {
       const fits = seen.get(commandKey(command)) ?? [];
       const fit = clamp(
         fits.length === 0
-          ? asked
+          ? { cpu: asked.cpu, memoryMiB: sizing.floor.memoryMiB }
           : {
               cpu: Math.max(...fits.map((each) => each.cpu)),
               memoryMiB: Math.max(...fits.map((each) => each.memoryMiB)),
@@ -115,7 +116,7 @@ export const makeCopySizes = (
       );
       return { ...fit, cpuRequest: fit.cpu, memoryRequestMiB: fit.memoryMiB };
     },
-    /** `usage` null is a copy that ran out of time, which may have been too small for it. */
+    /** `usage` null is a copy that ran out of time or was killed for memory: it may have been too small. */
     observe: (command: string, usage: CopyUsage | null, exitCode: number) => {
       if (usage !== null && usage.samples < MIN_SAMPLES && exitCode !== KILLED) return;
       const key = commandKey(command);
