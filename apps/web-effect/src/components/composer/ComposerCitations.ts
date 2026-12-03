@@ -101,7 +101,6 @@ export const CitationCommentPopover = (
           open: true,
           side: "top",
           align: "end",
-          initialFocus: false,
           finalFocus: false,
           anchor: citationCommentAnchorId(draftKey),
         },

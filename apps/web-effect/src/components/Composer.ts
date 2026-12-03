@@ -2434,18 +2434,14 @@ export const ComposerNoDeps = ComposerDef.make({
     AnchoredCitation: ($, { start }) => {
       const step = $.evolve({ citationAnchor: start });
       const open = $.model.citationComment;
-      // apps/web's initialFocus: the comment opens with the caret at the end of what it holds.
+      // The popover focuses the comment once it shows; a focus from here lands before that and is
+      // lost. This only puts the caret at the end of what the comment holds.
       return start === null ||
         open === null ||
         open.start !== start ||
         $.model.citationAnchor === start
         ? step
-        : step.run(
-            HtmlCommand.focus(CitationCommentRef, silent, { preventScroll: true }),
-            HtmlCommand.select(CitationCommentRef, silent, {
-              start: open.draft.length,
-            }),
-          );
+        : step.run(HtmlCommand.select(CitationCommentRef, silent, { start: open.draft.length }));
     },
     PressedSendKey: ($, { alternate, variant }) =>
       sendOrWarn($, alternate, messagesFor($.reads.i18n.locale), variant),
