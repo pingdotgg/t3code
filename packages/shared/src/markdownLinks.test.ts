@@ -97,6 +97,7 @@ describe("inlineCodeFilePathCandidate", () => {
     ["clips/<name>.mp4", null],
     // regression: #47935 a bare home prefix is prose, not a folder named after the account
     ["~/", null],
+    ["./", null],
   ])("distinguishes file paths from code and hostnames in %s", (source, candidate) => {
     expect(inlineCodeFilePathCandidate(source)).toBe(candidate);
   });

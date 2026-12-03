@@ -217,6 +217,8 @@ export function inlineCodeFilePathCandidate(codeText: string): string | null {
   if (position?.startsWith("#") && withoutPosition.includes("#")) return null;
   if (!hasPosition && !PATH_SEPARATOR_PATTERN.test(candidate)) return null;
   if (ELIDED_PATH_SEGMENT_PATTERN.test(withoutPosition)) return null;
+  // A bare `~/` or `./` names no file; in prose it is the prefix itself.
+  if (RELATIVE_PATH_PREFIX_PATTERN.exec(withoutPosition)?.[0] === withoutPosition) return null;
 
   const hasExplicitPathShape =
     RELATIVE_PATH_PREFIX_PATTERN.test(candidate) ||
