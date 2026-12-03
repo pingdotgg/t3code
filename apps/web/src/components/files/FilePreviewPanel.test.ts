@@ -240,6 +240,19 @@ describe("document preview contents", () => {
       "FirstSame",
       "Second",
     ]);
+    // The property lasts until \pard, so later paragraphs also start new pages.
+    const inherited = openRtf(
+      bytes(String.raw`{\rtf1\ansi\pard\pagebb One\par
+Two\par
+{\b Three}\par
+\pard Close\par}`),
+    );
+    if (inherited.type !== "document") throw new Error("Expected document");
+    expect(inherited.pages.map((page) => page.html.replaceAll(/<[^>]*>/g, ""))).toEqual([
+      "One",
+      "Two",
+      "ThreeClose",
+    ]);
     const footnote = openRtf(bytes(String.raw`{\rtf1 A{\footnote Note\par\pard\pagebb More}B}`));
     if (footnote.type !== "document") throw new Error("Expected document");
     expect(footnote.pages.map((page) => page.html)).toEqual([
