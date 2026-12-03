@@ -620,7 +620,6 @@ export function startThreadNotifications(
         body: thread.title,
         tag: threadNotificationTag(environmentId, thread.id),
         silent: true,
-        requireInteraction: false,
       });
       trackNotification(environmentId, thread.id, notification);
       notification.addEventListener("click", () => {

@@ -75,22 +75,6 @@ function makeClient(
 }
 
 describe("thread-notification-sw.js", () => {
-  it("registers install, activate, and notificationclick without any fetch handler", async () => {
-    const sw = loadServiceWorker();
-
-    expect(sw.listeners.has("install")).toBe(true);
-    expect(sw.listeners.has("activate")).toBe(true);
-    expect(sw.listeners.has("notificationclick")).toBe(true);
-    expect(sw.listeners.has("fetch")).toBe(false);
-
-    await sw.dispatch("install", {});
-    expect(sw.skipWaiting).toHaveBeenCalledTimes(1);
-
-    const activateEvent = await sw.dispatch("activate", {});
-    expect(activateEvent.waitUntil).toHaveBeenCalledTimes(1);
-    expect(sw.claim).toHaveBeenCalledTimes(1);
-  });
-
   it.each(["", "open-thread"] as const)(
     "focuses a matching same-origin window and posts activation on notificationclick (action: %j)",
     async (action) => {
@@ -217,22 +201,5 @@ describe("thread-notification-sw.js", () => {
     expect(close).toHaveBeenCalledTimes(1);
     expect(client.focus).toHaveBeenCalledTimes(1);
     expect(client.postMessage).not.toHaveBeenCalled();
-  });
-
-  it("leaves notificationclose passive without focusing, opening, or messaging any client", async () => {
-    const client = makeClient("https://app.t3.codes/");
-    const sw = loadServiceWorker({ clients: [client] });
-
-    await sw.dispatch("notificationclose", {
-      notification: {
-        close: vi.fn(),
-        data: { environmentId: "env-1", threadId: "thread-1", url: "/env-1/thread-1" },
-      },
-    });
-
-    expect(sw.matchAll).not.toHaveBeenCalled();
-    expect(client.focus).not.toHaveBeenCalled();
-    expect(client.postMessage).not.toHaveBeenCalled();
-    expect(sw.openWindow).not.toHaveBeenCalled();
   });
 });

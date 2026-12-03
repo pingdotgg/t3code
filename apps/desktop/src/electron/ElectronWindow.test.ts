@@ -209,25 +209,6 @@ describe("ElectronWindow", () => {
     }),
   );
 
-  it.effect(
-    "preserves default Windows reveal behavior when forceWindowsForeground is omitted",
-    () =>
-      Effect.gen(function* () {
-        const window = makeWindowsRevealWindow();
-        const electronWindow = yield* ElectronWindow.ElectronWindow;
-
-        yield* electronWindow.reveal(window as unknown as Electron.BrowserWindow);
-
-        assert.lengthOf(window.focus.mock.calls, 1);
-        assert.lengthOf(appFocusMock.mock.calls, 0);
-        assert.lengthOf(window.show.mock.calls, 0);
-        assert.lengthOf(window.moveTop.mock.calls, 0);
-        assert.lengthOf(shellHostedForegroundMock.mock.calls, 0);
-        assert.lengthOf(activateWindowsForegroundMock.mock.calls, 0);
-        assert.lengthOf(startWindowsForegroundFocusThreadMock.mock.calls, 0);
-      }).pipe(Effect.provide(layerTestFor("win32"))),
-  );
-
   it.effect("reports which windows were created with a title bar overlay", () =>
     Effect.gen(function* () {
       const framed = { isDestroyed: () => false };

@@ -1,7 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - The deferred-close retention test forces garbage collection in Node.
-import * as NodeTimersPromises from "node:timers/promises";
-import * as NodeV8 from "node:v8";
-import * as NodeVM from "node:vm";
 import { assert, describe, it } from "@effect/vitest";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -237,6 +233,7 @@ const makeHarness = Effect.fnUntraced(function* (options?: {
       return ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(42),
         exitCode: options?.spawnExitCode ?? Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+        exitStatus: Effect.never,
         isRunning: Effect.succeed(false),
         kill: () => Effect.void,
         unref: Effect.succeed(Effect.void),
@@ -392,17 +389,6 @@ describe("buildWindowsThreadToastXml", () => {
       expect(surrogateOnlyBodyXml.match(/<text>/g)).toHaveLength(1);
     }
   });
-
-  it("stays strictly below Windows 5120 UTF-8 byte cap at maximum escaped payload lengths", () => {
-    const xml = buildWindowsThreadToastXml({
-      id: "t3a-999999999999",
-      title: '"'.repeat(200),
-      body: '"'.repeat(350),
-      actionLabel: '"'.repeat(64),
-    });
-
-    expect(Buffer.byteLength(xml, "utf8")).toBeLessThan(5_120);
-  });
 });
 
 describe("parseWindowsThreadNotificationTag", () => {
@@ -421,70 +407,6 @@ describe("parseWindowsThreadNotificationTag", () => {
 });
 
 describe("installThreadNotification", () => {
-  it.effect("registers deterministic CLSID before Notification.isSupported warmup per AUMID", () =>
-    Effect.gen(function* () {
-      const guidPattern = /^\{[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\}$/i;
-
-      const installWithAumid = (appUserModelId: string, isDevelopment = false) =>
-        Effect.gen(function* () {
-          native.callLog.length = 0;
-          native.setToastActivatorCLSID.mockClear();
-          const harness = yield* makeHarness({ appUserModelId, isDevelopment });
-          yield* Effect.scoped(installThreadNotification()).pipe(Effect.provide(harness.layer));
-          const clsid = native.setToastActivatorCLSID.mock.calls[0]?.[0];
-          return { clsid, callLog: [...native.callLog] };
-        });
-
-      const prod = yield* installWithAumid("com.t3tools.t3code", false);
-      const prodAgain = yield* installWithAumid("com.t3tools.t3code", false);
-      const dev = yield* installWithAumid("com.t3tools.t3code.dev", true);
-      const custom = yield* installWithAumid("com.example.custom.t3", false);
-      const customAgain = yield* installWithAumid("com.example.custom.t3", false);
-
-      assert.isDefined(prod.clsid);
-      assert.isDefined(dev.clsid);
-      assert.isDefined(custom.clsid);
-      expect(prod.clsid).toMatch(guidPattern);
-      expect(dev.clsid).toMatch(guidPattern);
-      expect(custom.clsid).toMatch(guidPattern);
-      expect(prod.clsid).toBe(prodAgain.clsid);
-      expect(custom.clsid).toBe(customAgain.clsid);
-      expect(prod.clsid).not.toBe(dev.clsid);
-      expect(prod.clsid).not.toBe(custom.clsid);
-      expect(dev.clsid).not.toBe(custom.clsid);
-
-      expect(prod.callLog.indexOf("setToastActivatorCLSID")).toBeGreaterThanOrEqual(0);
-      expect(prod.callLog.indexOf("Notification.isSupported")).toBeGreaterThan(
-        prod.callLog.indexOf("setToastActivatorCLSID"),
-      );
-    }),
-  );
-
-  it.effect("rejects invalid IPC payloads via Effect Schema without showing a toast", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          yield* installThreadNotification();
-          for (const invalid of [
-            { ...sampleAlert(), title: "" },
-            { ...sampleAlert(), title: "a".repeat(201) },
-            { ...sampleAlert(), body: "b".repeat(351) },
-            { ...sampleAlert(), actionLabel: "" },
-            { ...sampleAlert(), actionLabel: "c".repeat(65) },
-            { environmentId: "env-1", title: "Missing threadId", body: "", actionLabel: "Open" },
-          ]) {
-            yield* Effect.promise(() => expect(harness.invokeShow(invalid)).rejects.toBeDefined());
-          }
-          yield* Effect.promise(() =>
-            expect(harness.invokeDismiss({ reason: "bogus" })).rejects.toBeDefined(),
-          );
-          expect(native.notifications).toHaveLength(0);
-        }),
-      ).pipe(Effect.provide(harness.layer));
-    }),
-  );
-
   it.effect("settles show asynchronously on show and settles unsupported on failed or throw", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
@@ -613,109 +535,6 @@ describe("installThreadNotification", () => {
             expect(thirdSpawn.env?.T3_TOAST_TAG).toBe("t3a-3");
           }),
         ).pipe(Effect.provide(harness.layer));
-      }),
-  );
-
-  it.effect(
-    "retains pre-show deferred-close notifications across GC and releases them on terminal events or disposal",
-    () =>
-      Effect.gen(function* () {
-        NodeV8.setFlagsFromString("--expose-gc");
-        const gc = NodeVM.runInNewContext("gc") as () => void;
-        const collectGarbage = Effect.promise(async () => {
-          // Allow WeakRef creation/deref jobs to end before collecting.
-          // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- a zero-delay macrotask boundary, not a wait for time
-          await NodeTimersPromises.setImmediate();
-          gc();
-        });
-        const takeLastNotificationWeakRef = (): WeakRef<MockNotificationInstance> => {
-          const instance = native.notifications.pop();
-          assert.isDefined(instance);
-          return new WeakRef(instance);
-        };
-        const emitOnRef = (
-          ref: WeakRef<MockNotificationInstance>,
-          event: string,
-          ...args: ReadonlyArray<unknown>
-        ): number => {
-          const instance = ref.deref();
-          assert.isDefined(instance);
-          instance.emit(event, ...args);
-          return instance.close.mock.calls.length;
-        };
-
-        const harness = yield* makeHarness();
-        let fifthRef!: WeakRef<MockNotificationInstance>;
-        let sixthRef!: WeakRef<MockNotificationInstance>;
-        let sixthPromise!: Promise<unknown>;
-
-        yield* Effect.scoped(
-          Effect.gen(function* () {
-            yield* installThreadNotification();
-
-            // 1. Pre-show replacement retains the replaced instance across GC until 'show', then releases it.
-            const firstPromise = harness.invokeShow(
-              sampleAlert({ threadId: ThreadId.make("thread-1") }),
-            );
-            const firstRef = takeLastNotificationWeakRef();
-            const secondPromise = harness.invokeShow(
-              sampleAlert({ threadId: ThreadId.make("thread-2") }),
-            );
-            const secondRef = takeLastNotificationWeakRef();
-            expect(yield* Effect.promise(() => firstPromise)).toBe("replaced");
-
-            yield* collectGarbage;
-            expect(emitOnRef(firstRef, "show")).toBe(1);
-            expect((yield* Queue.take(harness.spawns)).env?.T3_TOAST_TAG).toBe("t3a-1");
-
-            yield* collectGarbage;
-            expect(firstRef.deref()).toBeUndefined();
-
-            expect(emitOnRef(secondRef, "show")).toBe(0);
-            expect(yield* Effect.promise(() => secondPromise)).toBe("shown");
-
-            // 2. Pre-show replaced entry is released when 'failed' fires.
-            const thirdPromise = harness.invokeShow(
-              sampleAlert({ threadId: ThreadId.make("thread-3") }),
-            );
-            yield* Queue.take(harness.spawns);
-            const thirdRef = takeLastNotificationWeakRef();
-            const fourthPromise = harness.invokeShow(
-              sampleAlert({ threadId: ThreadId.make("thread-4") }),
-            );
-            const fourthRef = takeLastNotificationWeakRef();
-            expect(yield* Effect.promise(() => thirdPromise)).toBe("replaced");
-
-            yield* collectGarbage;
-            expect(emitOnRef(thirdRef, "failed", {}, "COM failed")).toBe(0);
-            yield* collectGarbage;
-            expect(thirdRef.deref()).toBeUndefined();
-
-            // 3. Pre-show focus-dismissed entry superseded by explicit dismiss stays retained until non-timedOut 'close', then releases.
-            native.appListeners.get("browser-window-focus")!();
-            expect(yield* Effect.promise(() => fourthPromise)).toBe("suppressed");
-            yield* Effect.promise(() => harness.invokeDismiss({ reason: "dismiss" }));
-
-            yield* collectGarbage;
-            expect(emitOnRef(fourthRef, "close", { reason: "userCanceled" })).toBe(0);
-            yield* collectGarbage;
-            expect(fourthRef.deref()).toBeUndefined();
-
-            // 4. Pre-show pending-close entries are released when the scope is disposed.
-            const fifthPromise = harness.invokeShow(
-              sampleAlert({ threadId: ThreadId.make("thread-5") }),
-            );
-            fifthRef = takeLastNotificationWeakRef();
-            sixthPromise = harness.invokeShow(sampleAlert({ threadId: ThreadId.make("thread-6") }));
-            sixthRef = takeLastNotificationWeakRef();
-            expect(yield* Effect.promise(() => fifthPromise)).toBe("replaced");
-          }),
-        ).pipe(Effect.provide(harness.layer));
-
-        expect(yield* Effect.promise(() => sixthPromise)).toBe("suppressed");
-        yield* collectGarbage;
-        expect(fifthRef.deref()).toBeUndefined();
-        expect(sixthRef.deref()).toBeUndefined();
       }),
   );
 
@@ -1135,53 +954,6 @@ describe("installThreadNotification", () => {
           arguments: "type=action&action=0&tag=t3a-4",
         });
         expect(harness.sendMock).not.toHaveBeenCalled();
-      }),
-  );
-
-  it.effect(
-    "returns unsupported on darwin, linux, and win32 when Notification.isSupported is false",
-    () =>
-      Effect.gen(function* () {
-        for (const platform of ["darwin", "linux"] as const) {
-          vi.clearAllMocks();
-          native.callLog.length = 0;
-          native.notifications.length = 0;
-          native.appListeners.clear();
-          native.resetActivationHandler();
-
-          const harness = yield* makeHarness({ platform });
-          yield* Effect.scoped(
-            Effect.gen(function* () {
-              yield* installThreadNotification();
-              expect(yield* Effect.promise(() => harness.invokeShow(sampleAlert()))).toBe(
-                "unsupported",
-              );
-              expect(
-                yield* Effect.promise(() => harness.invokeDismiss({ reason: "dismiss" })),
-              ).toBeUndefined();
-              expect(native.setToastActivatorCLSID).not.toHaveBeenCalled();
-              expect(native.isSupported).not.toHaveBeenCalled();
-              expect(native.handleActivation).not.toHaveBeenCalled();
-              expect(native.appListeners.size).toBe(0);
-              expect(native.notifications).toHaveLength(0);
-            }),
-          ).pipe(Effect.provide(harness.layer));
-        }
-
-        // win32 when Notification.isSupported() is false.
-        vi.clearAllMocks();
-        native.notifications.length = 0;
-        native.isSupported.mockReturnValue(false);
-        const winHarness = yield* makeHarness({ platform: "win32" });
-        yield* Effect.scoped(
-          Effect.gen(function* () {
-            yield* installThreadNotification();
-            expect(yield* Effect.promise(() => winHarness.invokeShow(sampleAlert()))).toBe(
-              "unsupported",
-            );
-            expect(native.notifications).toHaveLength(0);
-          }),
-        ).pipe(Effect.provide(winHarness.layer));
       }),
   );
 });

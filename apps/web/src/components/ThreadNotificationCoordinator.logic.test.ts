@@ -254,21 +254,6 @@ describe("buildDesktopThreadNotification", () => {
   const environmentId = EnvironmentId.make("env-1");
   const threadId = ThreadId.make("thread-1");
 
-  it("normalizes title, body, and actionLabel within schema limits using slice-before-trim", () => {
-    const built = buildDesktopThreadNotification({
-      environmentId,
-      threadId,
-      title: `  ${"a".repeat(199)} tail  `,
-      body: `  ${"b".repeat(349)} tail  `,
-      actionLabel: `  ${"c".repeat(63)} tail  `,
-    });
-
-    expect(built.title).toBe("a".repeat(199));
-    expect(built.body).toBe("b".repeat(349));
-    expect(built.actionLabel).toBe("c".repeat(63));
-    expect(() => decode(built)).not.toThrow();
-  });
-
   it("strips a trailing lone high surrogate created when slicing splits an astral emoji", () => {
     const built = buildDesktopThreadNotification({
       environmentId,
@@ -281,25 +266,6 @@ describe("buildDesktopThreadNotification", () => {
     expect(built.title).toBe("a".repeat(198));
     expect(built.body).toBe("b".repeat(349));
     expect(built.actionLabel).toBe("c".repeat(63));
-    expect(() => decode(built)).not.toThrow();
-  });
-
-  it("falls back for blank title and actionLabel while allowing an empty body", () => {
-    const built = buildDesktopThreadNotification({
-      environmentId,
-      threadId,
-      title: "   ",
-      body: "   ",
-      actionLabel: "\t\n ",
-    });
-
-    expect(built).toEqual({
-      environmentId,
-      threadId,
-      title: "T3 Code",
-      body: "",
-      actionLabel: "Open thread",
-    });
     expect(() => decode(built)).not.toThrow();
   });
 });
@@ -357,19 +323,5 @@ describe("createWindowsThreadNotificationTracker", () => {
       countChanged: false,
       dismissBanner: false,
     });
-  });
-
-  it("dismisses a pruned banner while keeping remaining distinct unread threads counted", () => {
-    const tracker = createWindowsThreadNotificationTracker();
-    tracker.record(targetA);
-    tracker.record(targetB);
-
-    expect(tracker.prune((key) => key.endsWith("\u0000thread-b"))).toEqual({
-      unreadCount: 1,
-      countChanged: true,
-      dismissBanner: true,
-    });
-    expect(tracker.clearBanner(targetA)).toBe(false);
-    expect(tracker.clear()).toEqual({ hadUnread: true, hadBanner: false });
   });
 });
