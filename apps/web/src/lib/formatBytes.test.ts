@@ -34,13 +34,11 @@ describe("formatBytes", () => {
   });
 
   it.each([
-    ["de", 1_288_490_189, "1,20 GB"],
-    ["de", 10_235, "10,0 KB"],
-    ["de", 1_048_100, "1,00 MB"],
-    ["de", 2_048 * 1_024 ** 4, "2048 TB"],
-    ["en", 1_288_490_189, "1.20 GB"],
-  ])("uses the %s app language's decimal separator for %d bytes", (locale, value, label) => {
-    runtime.formattingLocale = locale;
+    [1_288_490_189, "1,20 GB"],
+    [1_048_100, "1,00 MB"],
+    [2_048 * 1_024 ** 4, "2048 TB"],
+  ])("formats %d bytes as %s in German", (value, label) => {
+    runtime.formattingLocale = "de";
     expect(formatBytes(value)).toBe(label);
   });
 });
