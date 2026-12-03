@@ -1,6 +1,7 @@
 import {
   fileBasename,
   isAbsolutePath,
+  isPosixAbsolutePath,
   isWindowsAbsolutePath,
   stripSlashPrefixedWindowsDrive,
 } from "./path.ts";
@@ -39,9 +40,21 @@ export function parseFileUrlHref(
       ? `\\\\${uncHostname}${parsed.pathname.replaceAll("/", "\\")}`
       : parsed.pathname;
     if (path.length === 0) return null;
-    return { path: stripSlashPrefixedWindowsDrive(path), hash: parsed.hash };
+    return { path: stripSlashPrefixedWindowsDrive(quoteStrayPercents(path)), hash: parsed.hash };
   } catch {
     return null;
+  }
+}
+
+// URL parsing keeps a literal `%` (`100%/`), which would stop the escapes beside it decoding.
+// A path that still cannot decode (`%FF`) keeps its original spelling for callers' fallback.
+function quoteStrayPercents(path: string): string {
+  const quoted = path.replace(/%(?![0-9A-Fa-f]{2})/g, "%25");
+  try {
+    decodeURIComponent(quoted);
+    return quoted;
+  } catch {
+    return path;
   }
 }
 
@@ -121,9 +134,12 @@ export function resolvePathLinkTarget(rawPath: string, cwd: string): string {
   return formatFilePathPosition({ ...position, path: resolvedPath });
 }
 
-function pathParentSegments(path: string): string[] {
-  const normalized = path.replaceAll("\\", "/");
-  const segments = normalized.split("/").filter((segment) => segment.length > 0);
+function fileLinkPathKey(path: string): string {
+  return isPosixAbsolutePath(path) ? path : path.replaceAll("\\", "/");
+}
+
+function pathParentSegments(pathKey: string): string[] {
+  const segments = pathKey.split("/").filter((segment) => segment.length > 0);
   return segments.slice(0, -1);
 }
 
@@ -132,12 +148,12 @@ export function buildFileLinkParentSuffixByPath(
 ): Map<string, string> {
   const groups = new Map<string, Set<string>>();
   for (const filePath of filePaths) {
-    const normalizedPath = filePath.replaceAll("\\", "/");
-    const pathSegments = normalizedPath.split("/").filter((segment) => segment.length > 0);
+    const pathKey = fileLinkPathKey(filePath);
+    const pathSegments = pathKey.split("/").filter((segment) => segment.length > 0);
     const basename = pathSegments[pathSegments.length - 1];
     if (!basename) continue;
     const group = groups.get(basename) ?? new Set<string>();
-    group.add(normalizedPath);
+    group.add(pathKey);
     groups.set(basename, group);
   }
 
@@ -180,7 +196,7 @@ export function fileLinkLabel(
   file: FilePathPosition,
   parentSuffixByPath: ReadonlyMap<string, string>,
 ): string {
-  const suffix = parentSuffixByPath.get(file.path.replaceAll("\\", "/"));
+  const suffix = parentSuffixByPath.get(fileLinkPathKey(file.path));
   return (
     [
       fileBasename(file.path),

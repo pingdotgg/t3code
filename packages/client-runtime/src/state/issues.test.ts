@@ -32,14 +32,57 @@ import { EnvironmentRegistry } from "../connection/registry.ts";
 import { EnvironmentSupervisor } from "../connection/supervisor.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import {
+  beginIssueCommentPost,
+  clearIssueCommentDraftsEnvironment,
   createIssueCommentPager,
   createIssueEnvironmentAtoms,
   createMergedIssueCandidatesAtoms,
   createMergedIssueListAtoms,
+  editIssueCommentDraft,
+  finishIssueCommentPost,
+  issueCommentDraftAtom,
   issueEntryKey,
   mergeIssueListPage,
   type IssueListTarget,
 } from "./issues.ts";
+
+describe("issue comment drafts", () => {
+  it.each([true, false])(
+    "discards drafts when removing an environment (late send succeeded: %s)",
+    (sent) => {
+      const registry = AtomRegistry.make();
+      const environmentId = EnvironmentId.make("local");
+      const otherEnvironmentId = EnvironmentId.make("local:other");
+      const firstUrl = "https://example.atlassian.net/browse/SUP-12";
+      const draft = issueCommentDraftAtom(environmentId, firstUrl);
+      const otherIssue = issueCommentDraftAtom(
+        environmentId,
+        "https://example.atlassian.net/browse/SUP-13",
+      );
+      const otherEnvironment = issueCommentDraftAtom(otherEnvironmentId, firstUrl);
+      try {
+        editIssueCommentDraft(registry, draft, { body: "Original reply", audience: "public" });
+        editIssueCommentDraft(registry, otherIssue, { body: "Another issue" });
+        editIssueCommentDraft(registry, otherEnvironment, { body: "Another environment" });
+        const oldPost = beginIssueCommentPost(registry, draft)!;
+
+        clearIssueCommentDraftsEnvironment(registry, environmentId);
+
+        expect(registry.get(draft)).toEqual({ body: "", audience: "internal", posting: false });
+        expect(registry.get(otherIssue).body).toBe("");
+        expect(registry.get(otherEnvironment).body).toBe("Another environment");
+
+        editIssueCommentDraft(registry, draft, { body: "New reply after re-pairing" });
+        const newPost = beginIssueCommentPost(registry, draft);
+        finishIssueCommentPost(registry, draft, oldPost, sent);
+
+        expect(registry.get(draft)).toBe(newPost);
+      } finally {
+        registry.dispose();
+      }
+    },
+  );
+});
 
 function entry(overrides: Partial<IssueListEntry> & { key: string }): IssueListEntry {
   return {
