@@ -1,5 +1,12 @@
 import type { OrchestrationV2Run, OrchestrationV2ThreadProjection } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Queue reads and cancels need the same synchronous digest.
+import * as NodeCrypto from "node:crypto";
+
+/** Identifies a queued message's full text, which bounded queue reads cannot return. */
+export function queuedTextRevision(text: string): string {
+  return NodeCrypto.createHash("sha256").update(text).digest("hex").slice(0, 16);
+}
 
 export function isAutomaticCompletionRun(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,

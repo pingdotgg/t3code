@@ -1,4 +1,5 @@
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { queuedTextRevision } from "./QueuedRunOrder.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -12784,7 +12785,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
-  it.effect("cancels a queued run with expected text only while its text is unchanged", () =>
+  it.effect("cancels a queued run with an expected revision only while its text is unchanged", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const threadId = ThreadId.make("runtime-layer-conditional-cancel-thread");
@@ -12843,7 +12844,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           commandId: CommandId.make("runtime-layer-conditional-cancel-stale"),
           threadId,
           runId: edited.id,
-          expectedText: "Queued edited.",
+          expectedRevision: queuedTextRevision("Queued edited."),
         })
         .pipe(Effect.flip);
       assert.equal(refused._tag, "OrchestratorQueuedMessageChangedError");
@@ -12854,7 +12855,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         commandId: CommandId.make("runtime-layer-conditional-cancel-current"),
         threadId,
         runId: unchanged.id,
-        expectedText: "Queued unchanged.",
+        expectedRevision: queuedTextRevision("Queued unchanged."),
       });
       assert.equal(yield* status(unchanged.id), "cancelled");
 

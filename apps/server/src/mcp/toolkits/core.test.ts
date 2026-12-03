@@ -34,6 +34,7 @@ import * as Layer from "effect/Layer";
 import * as HandoffTestkit from "../../peer/handoff/ThreadHandoff.testkit.ts";
 import * as Schema from "effect/Schema";
 import { McpAttachmentInput } from "./attachment/input.ts";
+import { queuedTextRevision } from "../../orchestration-v2/QueuedRunOrder.ts";
 import { McpSchema, McpServer } from "effect/ai";
 import { FetchHttpClient } from "effect/http";
 
@@ -531,7 +532,11 @@ it.effect("records only failed calls of tools that hand off no work", () => {
 // A thread read whose runs or messages are bounded by nothing but the thread.
 const historyReads = (
   reads: Array<string>,
-  queued?: { readonly attachments: ReadonlyArray<unknown>; readonly dispatched: Array<unknown> },
+  queued?: {
+    readonly attachments: ReadonlyArray<unknown>;
+    readonly dispatched: Array<unknown>;
+    readonly text?: string;
+  },
 ) => {
   const record = (
     fields: ReadonlyArray<string>,
@@ -550,25 +555,28 @@ const historyReads = (
     )
       reads.push("every message");
   };
-  const projection = McpToolAccessTestkit.idleThreadProjection(
+  const idle = McpToolAccessTestkit.idleThreadProjection(
     McpToolAccessTestkit.liveThreadShell(threadId),
   );
+  const projection =
+    queued === undefined
+      ? idle
+      : {
+          ...idle,
+          runs: [{ id: "run:queued", status: "queued", userMessageId: "message:queued" }],
+        };
   return Layer.mock(ThreadManagement.ThreadManagementService)({
     getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
     getProjectThreadRecords: (_target, fields, filter) =>
       Effect.sync(() => record(fields, filter)).pipe(Effect.as(projection as never)),
     getThreadRecords: (_id, fields, filter) =>
-      Effect.sync(() => record(fields, filter)).pipe(
-        Effect.as({
-          ...projection,
-          runs:
-            queued === undefined
-              ? projection.runs
-              : [{ id: "run:queued", status: "queued", userMessageId: "message:queued" }],
-        } as never),
-      ),
+      Effect.sync(() => record(fields, filter)).pipe(Effect.as(projection as never)),
     getMessagesById: () =>
-      Effect.succeed(new Map(queued === undefined ? [] : [["message:queued", queued]]) as never),
+      Effect.succeed(
+        new Map(
+          queued === undefined ? [] : [["message:queued", { id: "message:queued", ...queued }]],
+        ) as never,
+      ),
     hasReceipt: () => Effect.succeed(false),
     dispatch: (command) =>
       Effect.sync(() => queued?.dispatched.push(command)).pipe(Effect.as({ sequence: 1 } as never)),
@@ -600,33 +608,37 @@ it.effect("t3_queue list and read load only the queued runs and their messages",
   );
 });
 
-it.effect("t3_queue cancel passes expectedText only when the caller gives it", () => {
+it.effect("t3_queue cancels with the revision read returns, even for a truncated message", () => {
   const dispatched: Array<unknown> = [];
+  const text = "x".repeat(16001);
   return Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
-    for (const extra of [{}, { expectedText: "Queued text" }]) {
-      const result = yield* server
-        .callTool({
-          name: "t3_queue",
-          arguments: { action: "cancel", queuedRunId: "run:queued", ...extra },
-        })
+    const call = (args: Record<string, unknown>) =>
+      server
+        .callTool({ name: "t3_queue", arguments: { queuedRunId: "run:queued", ...args } })
         .pipe(
           Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
           Effect.provideService(McpSchema.McpServerClient, client),
         );
-      expect(result.isError).not.toBe(true);
+    const read = (yield* call({ action: "read" })).structuredContent as {
+      truncated: boolean;
+      revision: string;
+    };
+    expect(read).toMatchObject({ truncated: true, revision: queuedTextRevision(text) });
+    for (const extra of [{}, { expectedRevision: read.revision }]) {
+      expect((yield* call({ action: "cancel", ...extra })).isError).not.toBe(true);
     }
     expect(dispatched).toMatchObject([
       { type: "queued-run.cancel", runId: "run:queued" },
-      { type: "queued-run.cancel", runId: "run:queued", expectedText: "Queued text" },
+      { type: "queued-run.cancel", runId: "run:queued", expectedRevision: read.revision },
     ]);
-    expect(dispatched[0]).not.toHaveProperty("expectedText");
+    expect(dispatched[0]).not.toHaveProperty("expectedRevision");
   }).pipe(
     Effect.provide(
       layerThreadToolkit.pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(NodeCrypto.layer),
-        Layer.provide(historyReads([], { attachments: [], dispatched })),
+        Layer.provide(historyReads([], { attachments: [], dispatched, text })),
       ),
     ),
   );

@@ -214,7 +214,11 @@ import * as RunExecutionService from "./RunExecutionService.ts";
 import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
-import { isAutomaticCompletionRun, queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
+import {
+  isAutomaticCompletionRun,
+  queuedRunsInDeliveryOrder,
+  queuedTextRevision,
+} from "./QueuedRunOrder.ts";
 import { isRuntimePolicyAboveCeilingError, RuntimePolicyV2 } from "./RuntimePolicy.ts";
 import {
   endOrphanedNativeSubagent,
@@ -13147,7 +13151,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const queuedMessage = projection.messages.find(
       (candidate) => candidate.id === queuedRun.userMessageId,
     );
-    if (command.expectedText !== undefined && queuedMessage?.text !== command.expectedText) {
+    if (
+      command.expectedRevision !== undefined &&
+      (queuedMessage === undefined ||
+        queuedTextRevision(queuedMessage.text) !== command.expectedRevision)
+    ) {
       return yield* new OrchestratorQueuedMessageChangedError({
         commandId: command.commandId,
         threadId: command.threadId,

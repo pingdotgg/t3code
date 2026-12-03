@@ -27,7 +27,10 @@ import type * as ThreadManagement from "../../../orchestration-v2/ThreadManageme
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
-import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOrder.ts";
+import {
+  queuedRunsInDeliveryOrder,
+  queuedTextRevision,
+} from "../../../orchestration-v2/QueuedRunOrder.ts";
 import { rejectionText } from "../../../orchestration-v2/runOutput.ts";
 import { ThreadToolkit } from "./tools.ts";
 
@@ -44,6 +47,7 @@ function queueEntry(
     queuedRunId: run.id,
     text: characters.slice(0, limit).join(""),
     truncated: characters.length > limit,
+    revision: queuedTextRevision(message.text),
   };
 }
 const dispatch = Effect.fn("mcp.dispatchThreadCommand")(function* (
@@ -409,7 +413,9 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               ...common,
               type: "queued-run.cancel",
               runId,
-              ...(input.expectedText === undefined ? {} : { expectedText: input.expectedText }),
+              ...(input.expectedRevision === undefined
+                ? {}
+                : { expectedRevision: input.expectedRevision }),
             }));
         }
       }),
