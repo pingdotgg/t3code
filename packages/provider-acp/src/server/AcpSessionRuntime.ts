@@ -3122,7 +3122,9 @@ const handleSessionUpdate =
         yield* SubscriptionRef.set(
           configOptionsRef,
           configOptions.map((option) =>
-            isStaleMode(option) ? { ...option, currentValue: modeId } : option,
+            option.type === "select" && isStaleMode(option)
+              ? { ...option, currentValue: modeId }
+              : option,
           ),
         );
       }
