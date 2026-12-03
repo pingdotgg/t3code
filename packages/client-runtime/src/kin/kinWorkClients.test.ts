@@ -71,6 +71,13 @@ describe("kinLastContactLine", () => {
   ] as const)("%s reads %s", (lastAt, line) => {
     expect(kinLastContactLine(lastAt, now)).toBe(line);
   });
+
+  it("counts calendar days, so last night reads yesterday", () => {
+    const lastNight = new Date(2026, 10, 14, 23, 0).toISOString();
+    expect(kinLastContactLine(lastNight, new Date(2026, 10, 15, 8, 0))).toBe(
+      "Last contact yesterday",
+    );
+  });
 });
 
 describe("kinClientContactLine", () => {

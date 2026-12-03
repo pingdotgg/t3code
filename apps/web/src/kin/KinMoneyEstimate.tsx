@@ -13,6 +13,7 @@ import {
 } from "@t3tools/client-runtime/kin/kinCurrency";
 import { kinListSend } from "@t3tools/client-runtime/kin/kinLists";
 import { kinNoOwnRatesLine, kinRatesLine } from "@t3tools/client-runtime/kin/kinMoneyHome";
+import { kinWorkDayOf } from "@t3tools/client-runtime/kin/kinWork";
 import type { KinCompanyProfile, KinRecordDetail } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -101,19 +102,13 @@ export function KinSetRateButton(
       {open ? (
         <KinRatesDialog
           {...props}
-          start={props.start ?? { currency: first, rate: "", asOf: todayDay() }}
+          start={props.start ?? { currency: first, rate: "", asOf: kinWorkDayOf(kinNow()) }}
           onClose={() => setOpen(false)}
         />
       ) : null}
     </>
   );
 }
-
-const pad = (value: number) => String(value).padStart(2, "0");
-const todayDay = () => {
-  const now = kinNow();
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-};
 
 /** The owner's exchange rates: each currency's rate and the day it is from, one set or removed at a time. */
 export function KinRatesDialog(
@@ -137,7 +132,7 @@ export function KinRatesDialog(
           <KinRatesForm
             {...props}
             profile={state.value}
-            start={props.start ?? { currency: "USD", rate: "", asOf: todayDay() }}
+            start={props.start ?? { currency: "USD", rate: "", asOf: kinWorkDayOf(kinNow()) }}
           />
         ) : (
           <DialogPanel>

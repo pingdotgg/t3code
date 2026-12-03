@@ -38,6 +38,7 @@ import { KIN_WORK_ALSO_ON_MAX, type KinRecordKey } from "@t3tools/contracts";
 import { CalendarIcon, ChevronsUpDownIcon, PlusIcon, XIcon } from "lucide-react";
 import { useId, useState } from "react";
 
+import { weekStartsOn } from "../timestampFormat";
 import { Alert, AlertDescription } from "../components/ui/alert";
 import { Button } from "../components/ui/button";
 import {
@@ -254,6 +255,7 @@ export function KinWorkNewDialog(
                     <PopoverPopup align="start">
                       <Calendar
                         mode="single"
+                        {...(weekStartsOn === undefined ? {} : { weekStartsOn })}
                         selected={
                           draft.due === null ? undefined : new Date(`${draft.due}T00:00:00`)
                         }

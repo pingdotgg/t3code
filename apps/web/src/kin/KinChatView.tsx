@@ -214,6 +214,7 @@ import { kinWaitingWatcher } from "./kinWaitingWatcher";
 import { KinSendChoiceMenu, KinWaitingRows } from "./KinWaitingRows";
 import {
   KIN_WAITING_COPY,
+  kinWaitingRefusal,
   KIN_WAITING_DEFAULT,
   kinWaitingChat,
   type KinSendChoice,
@@ -1653,9 +1654,8 @@ function KinComposer(props: {
     const body = drafted.trim();
     if (body.length > KIN_MESSAGE_MAX_LENGTH) return;
     if (choice === "wait" && props.waiting !== null) {
-      // A kept message is text only: uploads and doc links are the host's, not this device's.
-      if (files.count > 0 || appAtomRegistry.get(pendingAtom) !== null)
-        return setRefused({ text: drafted, why: KIN_WAITING_COPY.onlyText });
+      const onlyText = kinWaitingRefusal(files.count, appAtomRegistry.get(pendingAtom) !== null);
+      if (onlyText !== null) return setRefused({ text: drafted, why: onlyText });
       if (body.length === 0) return;
       // The same guard as Send: a second press while this one saves does nothing.
       setSending(true);

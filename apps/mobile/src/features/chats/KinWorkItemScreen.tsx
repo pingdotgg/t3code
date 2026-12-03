@@ -32,7 +32,8 @@ import {
   kinTaskActivity,
   kinTaskActivityFold,
   kinTaskDue,
-  kinTaskOlder,
+  kinTaskEarlier,
+  type KinTaskEarlier,
   kinTaskOrigin,
   kinTaskPeopleRows,
   kinTaskSetLine,
@@ -89,8 +90,6 @@ import {
   KinRecordKey,
   type KinAgentId,
   type KinChatId,
-  type KinRecordChange,
-  type KinRecordComment,
   type KinRecordDetail,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
@@ -321,14 +320,7 @@ function KinWorkItemBody(props: ItemTarget) {
   const insets = useSafeAreaInsets();
   const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
   // Pages of comments older than the sheet's, read on asking; a newer sheet keeps them.
-  const [older, setOlder] = useState<{
-    readonly comments: ReadonlyArray<KinRecordComment>;
-    readonly more: boolean;
-    /** Changes before the sheet's, newest first, and how many the host still holds of each. */
-    readonly changes: ReadonlyArray<KinRecordChange>;
-    readonly olderChanges: number;
-    readonly olderComments: number | null;
-  } | null>(null);
+  const [older, setOlder] = useState<KinTaskEarlier | null>(null);
   const [notesOpen, setNotesOpen] = useState(false);
   const readOlder = useAtomCommand(kinClient.workComments, { reportFailure: false });
   const removeComment = useAtomCommand(kinClient.workCommentRemove, { reportFailure: false });
@@ -730,52 +722,23 @@ function KinWorkItemBody(props: ItemTarget) {
     moreItems.length === 0 || saving
       ? []
       : [{ title: KIN_TASK_RECORD.more, icon: "ellipsis", items: moreItems }];
-  const sheetComments = item.comments ?? [];
-  const firstSeq = sheetComments[0]?.seq;
-  const earlier = (older?.comments ?? []).filter(
-    (one) => firstSeq === undefined || one.seq < firstSeq,
-  );
-  const comments = [...earlier, ...sheetComments];
-  const moreComments = older === null ? item.olderComments === true : older.more;
-  const history = [...item.changes, ...(older?.changes ?? [])];
+  const pages = kinTaskEarlier(item, older);
   const activity = kinTaskActivity(
-    { changes: history, comments },
+    { changes: pages.changes, comments: pages.comments },
     names,
     now,
     // The card on top quotes it already when it is all there is to say.
     step.words === view.reason ? null : view.reason,
   );
-  const notesFold = kinTaskActivityFold(activity, {
-    open: notesOpen,
-    older:
-      older === null
-        ? kinTaskOlder(item, null)
-        : older.olderComments === null && older.more
-          ? null
-          : kinTaskOlder(item, { changes: older.olderChanges, comments: older.olderComments ?? 0 }),
-  });
+  const notesFold = kinTaskActivityFold(activity, { open: notesOpen, older: pages.older });
   // One page back of both its notes and its changes, so neither is left out of the thread.
   const loadOlder = async () => {
-    const before = comments[0]?.seq ?? 0;
-    const changesBefore = history.at(-1)?.seq;
     const outcome = await readOlder({
       environmentId,
-      input: {
-        orgId,
-        key: itemKey,
-        beforeSeq: moreComments ? before : 0,
-        ...(changesBefore === undefined ? {} : { changesBeforeSeq: changesBefore }),
-      },
+      input: { orgId, key: itemKey, ...pages.read(pages.comments) },
     });
     if (AsyncResult.isFailure(outcome)) return;
-    const page = outcome.value;
-    setOlder({
-      comments: [...page.comments, ...earlier],
-      more: moreComments && page.older,
-      changes: [...(older?.changes ?? []), ...(page.changes ?? [])],
-      olderChanges: page.olderChanges ?? 0,
-      olderComments: moreComments ? (page.olderCount ?? null) : 0,
-    });
+    setOlder(pages.next(pages.comments, outcome.value));
   };
   const showEarlier = () => {
     if (notesFold.earlier?.loads === true) void loadOlder();

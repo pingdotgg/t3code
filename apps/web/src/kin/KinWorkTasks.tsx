@@ -26,6 +26,7 @@ import {
   kinTaskStepStatusShown,
   kinTasksByMove,
   kinTasksDealFacts,
+  kinTasksGroupBy,
   kinTasksGroupedBy,
   kinTasksTick,
   kinTasksTickedShown,
@@ -193,7 +194,7 @@ export function KinWorkTaskList(
   const now = new Date(useNowMinuteMs());
   const [savedGroupBy, saveGroupBy] = useLocalStorage<KinTaskGroupBy, KinTaskGroupBy>(
     GROUP_BY_KEY,
-    "me",
+    kinTasksGroupBy({}),
     GroupBySchema,
   );
   // All of Work groups; a project's own list stays one list.
@@ -291,7 +292,7 @@ export function KinWorkTaskList(
   const counts = list.counts();
   // The same number the nav's Tasks count shows (`useKinTasksNeedsYou`).
   const needsYou = kinNeedsYouCount({ counts, dealFacts: facts.length });
-  const groupBy = filter.groupBy ?? "me";
+  const groupBy = kinTasksGroupBy(filter);
   const searching = within === undefined && filter.text.trim() !== "";
   const notice = kinWorkListNotice(changed, props.openKey);
   const [ticked, setTicked] = useState<ReadonlyArray<KinTaskTicked<KinRecord>>>([]);

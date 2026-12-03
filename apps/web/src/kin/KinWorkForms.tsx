@@ -55,6 +55,7 @@ import type {
 import { CalendarIcon, PlusIcon, XIcon } from "lucide-react";
 import { useId, useRef, useState } from "react";
 
+import { weekStartsOn } from "../timestampFormat";
 import { Alert, AlertDescription } from "../components/ui/alert";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -210,6 +211,7 @@ function KinDayField(props: {
       <PopoverPopup align="start">
         <Calendar
           mode="single"
+          {...(weekStartsOn === undefined ? {} : { weekStartsOn })}
           selected={value === null ? undefined : new Date(`${value}T00:00:00`)}
           {...(value === null ? {} : { defaultMonth: new Date(`${value}T00:00:00`) })}
           onSelect={(date) => {

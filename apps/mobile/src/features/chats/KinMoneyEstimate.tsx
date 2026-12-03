@@ -14,6 +14,8 @@ import {
 } from "@t3tools/client-runtime/kin/kinCurrency";
 import { kinListSend } from "@t3tools/client-runtime/kin/kinLists";
 import { kinNoOwnRatesLine, kinRatesLine } from "@t3tools/client-runtime/kin/kinMoneyHome";
+import { kinNow } from "@t3tools/client-runtime/kin/kinNow";
+import { kinWorkDayOf } from "@t3tools/client-runtime/kin/kinWork";
 import {
   EnvironmentId,
   KinOrgId,
@@ -104,11 +106,6 @@ export type KinRatesParams = {
 
 const decodeEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
 const decodeOrgId = Schema.decodeUnknownOption(KinOrgId);
-const pad = (value: number) => String(value).padStart(2, "0");
-const todayDay = () => {
-  const now = new Date();
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-};
 
 function Frame(props: { readonly onClose: () => void; readonly children: React.ReactNode }) {
   return (
@@ -177,7 +174,7 @@ export function KinRatesScreen({ route }: StaticScreenProps<KinRatesParams>) {
         start={{
           currency: route.params.currency ?? "USD",
           rate: route.params.rate ?? "",
-          asOf: route.params.asOf ?? todayDay(),
+          asOf: route.params.asOf ?? kinWorkDayOf(kinNow()),
         }}
       />
     </Frame>
