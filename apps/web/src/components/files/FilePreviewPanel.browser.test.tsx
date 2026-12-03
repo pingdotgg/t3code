@@ -1366,7 +1366,16 @@ describe("table preview select all", () => {
   });
 });
 
-function stubWordDocumentWorker(pages: readonly WordPageSize[], spans: readonly WordSpan[]) {
+function stubWordDocumentWorker(
+  pages: readonly WordPageSize[],
+  spans: readonly WordSpan[] | ((index: number) => readonly WordSpan[]),
+) {
+  const pageSpans = (index: number) => (typeof spans === "function" ? spans(index) : spans);
+  // Two pages a call, so the window gathers the whole text across several replies.
+  const copyBatch = (from: number) => ({
+    pages: pages.slice(from, from + 2).map((_, offset) => pageSpans(from + offset)[0]?.text ?? ""),
+    next: from + 2 < pages.length ? from + 2 : undefined,
+  });
   const RealWorker = globalThis.Worker;
   class StubWordWorker extends EventTarget {
     private terminated = false;
@@ -1374,14 +1383,21 @@ function stubWordDocumentWorker(pages: readonly WordPageSize[], spans: readonly 
     onmessage: Worker["onmessage"] = null;
     onmessageerror: Worker["onmessageerror"] = null;
 
-    postMessage(message: { id?: number; method?: string; cancel?: number }) {
+    postMessage(message: {
+      id?: number;
+      method?: string;
+      input?: { index?: number; from?: number };
+      cancel?: number;
+    }) {
       if (this.terminated || typeof message.id !== "number") return;
       const value =
         message.method === "open"
           ? { pages, loading: false }
           : message.method === "text"
-            ? spans
-            : undefined;
+            ? pageSpans(message.input?.index ?? 0)
+            : message.method === "copy"
+              ? copyBatch(message.input?.from ?? 0)
+              : undefined;
       queueMicrotask(() => {
         if (this.terminated) return;
         this.dispatchEvent(
@@ -1404,6 +1420,21 @@ function stubWordDocumentWorker(pages: readonly WordPageSize[], spans: readonly 
       return new RealWorker(scriptURL, options);
     },
   );
+}
+
+function emptyWordDocument() {
+  const ns = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
+  return new JSZip()
+    .file(
+      "[Content_Types].xml",
+      '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+    )
+    .file(
+      "_rels/.rels",
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
+    )
+    .file("word/document.xml", `<w:document ${ns}><w:body/></w:document>`)
+    .generateAsync({ type: "arraybuffer" });
 }
 
 describe("Word document preview select all", () => {
@@ -1439,18 +1470,7 @@ describe("Word document preview select all", () => {
         },
       ],
     );
-    const ns = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
-    const bytes = await new JSZip()
-      .file(
-        "[Content_Types].xml",
-        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
-      )
-      .file(
-        "_rels/.rels",
-        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
-      )
-      .file("word/document.xml", `<w:document ${ns}><w:body/></w:document>`)
-      .generateAsync({ type: "arraybuffer" });
+    const bytes = await emptyWordDocument();
     const realFetch = globalThis.fetch;
     using _fetch = vi
       .spyOn(globalThis, "fetch")
@@ -1477,6 +1497,70 @@ describe("Word document preview select all", () => {
     expect(selection).toContain("Throughput improved after worker migration.");
     expect(selection).not.toContain("Transcript text from the chat thread.");
     expect(selection).not.toContain("Fit to width");
+  });
+  it("copies every page after Select All, including pages far from the viewport", async () => {
+    using _settings = setup();
+    using _style = withAppCss();
+    const pageText = (index: number) =>
+      index === 0 ? "Opening page" : index === 9 ? "Closing page" : `Section ${index + 1}`;
+    using _worker = stubWordDocumentWorker(
+      Array.from({ length: 10 }, () => ({ width: 612, height: 792, background: "#fff" })),
+      (index) => [
+        {
+          text: pageText(index),
+          left: 0.1,
+          top: 0.1,
+          size: 0.03,
+          transform: "scaleX(1)",
+          dir: "ltr",
+          link: undefined,
+          title: undefined,
+          after: undefined,
+        },
+      ],
+    );
+    const bytes = await emptyWordDocument();
+    const realFetch = globalThis.fetch;
+    using _fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation((input, init) =>
+        new URL(String(input), location.href).pathname === "/assets/report.docx"
+          ? Promise.resolve(new Response(bytes))
+          : realFetch(input, init),
+      );
+    await using screen = await render(
+      sized(<OpenXmlOfficeViewer src="/assets/report.docx" name="report.docx" kind="docx" />),
+    );
+    await expect.element(screen.getByText("10 pages · Fit to width")).toBeVisible();
+    await expect.element(screen.getByText("Opening page")).toBeVisible();
+
+    await userEvent.click(screen.getByText("Opening page"));
+    await userEvent.keyboard(
+      isMacPlatform(navigator.platform) ? "{Meta>}a{/Meta}" : "{Control>}a{/Control}",
+    );
+    let written: Promise<string> | undefined;
+    using write = vi.spyOn(navigator.clipboard, "write").mockImplementation(([item]) => {
+      written = item!.getType("text/plain").then((blob) => blob.text());
+      return written.then(() => undefined);
+    });
+    const copy = async () => {
+      const clipboardData = new DataTransfer();
+      const handled = !screen
+        .getByText("Opening page")
+        .element()
+        .dispatchEvent(
+          new ClipboardEvent("copy", { clipboardData, bubbles: true, cancelable: true }),
+        );
+      if (!handled) return String(window.getSelection());
+      return clipboardData.getData("text/plain") || (written ?? "");
+    };
+    const whole = Array.from({ length: 10 }, (_, index) => pageText(index)).join("\n");
+
+    // The first copy writes once the worker has every page; a later one has the text at hand.
+    expect(await copy()).toContain("Closing page");
+    expect(write).toHaveBeenCalledOnce();
+    expect(await copy()).toBe(whole);
+    expect(write).toHaveBeenCalledOnce();
   });
 });
 
