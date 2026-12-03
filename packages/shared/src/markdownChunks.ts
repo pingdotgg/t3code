@@ -363,6 +363,16 @@ function linkDestinationEnd(text: string, start: number): number {
   return -1;
 }
 
+function footnoteLabelKey(label: string): string {
+  const lower = label.toLowerCase();
+  return lower.includes("ı")
+    ? lower
+        .split("ı")
+        .map((part) => part.toUpperCase())
+        .join("ı")
+    : lower.toUpperCase();
+}
+
 /** Finds matching footnote references in body prose, skipping escapes, code spans, inline math, HTML tags and comments, and link destinations. */
 function extractFootnoteRefs(text: string, definedKeys: ReadonlySet<string>): string[] {
   if (!text.includes("[^")) return [];
@@ -478,7 +488,7 @@ function extractFootnoteRefs(text: string, definedKeys: ReadonlySet<string>): st
         const isDefAtLineStart = text[j + 1] === ":" && isAtLineStart(i);
         if (!isDefAtLineStart) {
           const label = text.slice(i + 2, j);
-          if (definedKeys.has(label.toLowerCase())) {
+          if (definedKeys.has(footnoteLabelKey(label))) {
             refs.push(label);
           }
         }
@@ -568,7 +578,7 @@ function splitMarkdownBlocks(
     if (activeFootnoteLabel !== null && activeFootnoteLines !== null) {
       const block = activeFootnoteLines.join("\n").trimEnd();
       if (footnoteChars + block.length < SHARED_FOOTNOTES_MAX_CHARS) {
-        capturedFootnoteKeys.add(activeFootnoteLabel.toLowerCase());
+        capturedFootnoteKeys.add(footnoteLabelKey(activeFootnoteLabel));
         capturedFootnoteLabels.push(activeFootnoteLabel);
         footnoteDefs.push(block);
         footnoteDefSpans.push([activeFootnoteOffset, block.length]);
@@ -729,7 +739,7 @@ function splitMarkdownBlocks(
           mayHaveFootnotes && line.includes("[^") ? FOOTNOTE_DEFINITION_START.exec(line) : null;
         if (fnMatch) {
           const label = fnMatch[1]!;
-          const key = label.toLowerCase();
+          const key = footnoteLabelKey(label);
           inFootnoteDef = true;
           if (!seenFootnoteKeys.has(key)) {
             seenFootnoteKeys.add(key);
@@ -1196,7 +1206,7 @@ export function findFootnoteRefChunkIndex(
     const refs = footnotes.chunkRefs[chunkIndex];
     if (!refs) continue;
     for (const label of refs) {
-      const key = label.toLowerCase();
+      const key = footnoteLabelKey(label);
       let num = numberByKey.get(key);
       if (num === undefined) {
         num = nextNumber++;
