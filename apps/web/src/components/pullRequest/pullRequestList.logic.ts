@@ -23,6 +23,7 @@ import type {
 
 import { isStalePullRequestReply } from "@t3tools/client-runtime/pull-request-reply";
 import { toSortableTimestamp } from "@t3tools/client-runtime/state/thread-sort";
+import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 import type { PullRequestListSort } from "./pullRequestListPreferences";
 
 export interface EnvironmentPullRequestEntry extends PullRequestListEntry {
@@ -289,12 +290,11 @@ function isAuthoredByViewer(entry: ScopedEntry, viewers: PullRequestViewers): bo
 }
 
 export function matchesPullRequestQuery(entry: PullRequestListEntry, query: string): boolean {
-  const normalizedQuery = query.normalize("NFC").trim().toLowerCase();
+  const normalizedQuery = foldPullRequestCompletionSearch(query.trim());
   if (normalizedQuery.length === 0) return true;
-  const haystack =
-    `#${entry.number} ${entry.title} ${entry.repository} ${entry.headBranch} ${entry.author?.login ?? ""}`
-      .normalize("NFC")
-      .toLowerCase();
+  const haystack = foldPullRequestCompletionSearch(
+    `#${entry.number} ${entry.title} ${entry.repository} ${entry.headBranch} ${entry.author?.login ?? ""}`,
+  );
   return normalizedQuery.split(/\s+/u).every((term) => haystack.includes(term));
 }
 
@@ -681,6 +681,25 @@ export function mergePullRequestLists(
   };
 }
 
+/** A continuation answered with the cursors it asked with read nothing new, so it is read again. */
+export function samePullRequestListCursors(
+  left: Readonly<Record<string, PullRequestListCursors>>,
+  right: Readonly<Record<string, PullRequestListCursors>> | null,
+): boolean {
+  if (right === null) return false;
+  const flatten = (cursors: Readonly<Record<string, PullRequestListCursors>>) =>
+    Object.entries(cursors)
+      .flatMap(([environmentId, byRepository]) =>
+        Object.entries(byRepository).map(([key, cursor]) => `${environmentId} ${key} ${cursor}`),
+      )
+      .toSorted();
+  const leftKeys = flatten(left);
+  const rightKeys = flatten(right);
+  return (
+    leftKeys.length === rightKeys.length && leftKeys.every((key, index) => key === rightKeys[index])
+  );
+}
+
 /** Project errors do not count: the priority reads cover the same projects and are skipped here. */
 export function pullRequestListAnsweredEmpty(view: {
   readonly data: MergedPullRequestList | null;
@@ -754,19 +773,19 @@ export function resolveSelectedEnvironmentId<Id extends string>(
 
 /** Host search also matches bodies and commits absent from visible row fields. */
 export function scorePullRequestMatch(entry: PullRequestListEntry, query: string): number {
-  const needle = query.normalize("NFC").trim().toLowerCase();
+  const needle = foldPullRequestCompletionSearch(query.trim());
   if (needle.length === 0) return 0;
   const number = needle.replace(/^#/u, "");
   if (String(entry.number) === number) return 100;
 
-  const title = entry.title.normalize("NFC").toLowerCase();
+  const title = foldPullRequestCompletionSearch(entry.title);
   const terms = needle.split(/\s+/u).filter((term) => term.length > 0);
   if (title === needle) return 90;
   if (title.includes(needle)) return 80;
   if (terms.length > 1 && terms.every((term) => title.includes(term))) return 70;
-  if (entry.headBranch.normalize("NFC").toLowerCase().includes(needle)) return 60;
-  if ((entry.author?.login ?? "").normalize("NFC").toLowerCase().includes(needle)) return 50;
-  if (entry.repository.normalize("NFC").toLowerCase().includes(needle)) return 40;
+  if (foldPullRequestCompletionSearch(entry.headBranch).includes(needle)) return 60;
+  if (foldPullRequestCompletionSearch(entry.author?.login ?? "").includes(needle)) return 50;
+  if (foldPullRequestCompletionSearch(entry.repository).includes(needle)) return 40;
   if (terms.some((term) => title.includes(term))) return 30;
   return 10;
 }
