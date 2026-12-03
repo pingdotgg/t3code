@@ -52,7 +52,7 @@ export class ReviewAskService extends Context.Service<
   {
     readonly suggest: (input: SuggestInput) => Effect.Effect<Suggestions, ReviewAskError>;
     readonly searchPeople: (input: SearchPeopleInput) => Effect.Effect<People, ReviewAskError>;
-    /** Marks the pull request ready first when asked, then posts or drafts the ask in Slack. */
+    /** Posts or drafts the ask in Slack; only a send marks the pull request ready first. */
     readonly send: (input: SendInput) => Effect.Effect<ReviewAskRecord, ReviewAskError>;
     readonly dismiss: (input: ThreadInput) => Effect.Effect<void, ReviewAskError>;
     readonly undismiss: (input: ThreadInput) => Effect.Effect<void, ReviewAskError>;
@@ -274,7 +274,8 @@ export const make = Effect.gen(function* () {
 
   const send = Effect.fn("ReviewAsk.send")(function* (input: SendInput) {
     yield* requireEnabled;
-    if (input.markReadyFirst) yield* markReady(input);
+    const markReadyFirst = input.mode === "send" && input.markReadyFirst;
+    if (markReadyFirst) yield* markReady(input);
     const ask = yield* deliver(input).pipe(
       Effect.mapError((error) => (error._tag === "ReviewAskError" ? error : slackFailure(error))),
     );
@@ -291,7 +292,7 @@ export const make = Effect.gen(function* () {
     yield* Effect.logInfo("Review ask delivered.", {
       mode: input.mode,
       where: input.where.kind,
-      markedReady: input.markReadyFirst,
+      markedReady: markReadyFirst,
     });
     return record;
   });

@@ -431,6 +431,16 @@ describe("send", () => {
     ),
   );
 
+  it.effect("saving a draft leaves a draft pull request unready", () =>
+    run({}, (harness) =>
+      Effect.gen(function* () {
+        yield* (yield* service).send(sendInput({ mode: "draft", markReadyFirst: true }));
+        expect(harness.actions).toEqual([]);
+        expect(harness.writes.map(({ method }) => method)).toEqual(["openDm", "draftMessage"]);
+      }),
+    ),
+  );
+
   it.effect("a failed ready action sends nothing and fails ready-failed", () =>
     run({ readyFails: true }, (harness) =>
       Effect.gen(function* () {
