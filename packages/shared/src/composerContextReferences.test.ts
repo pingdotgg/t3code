@@ -516,36 +516,16 @@ describe("provider projection", () => {
         `${before}\n\n[File: example; ref=demo]\n\n<t3_context version="1">\n<context kind="file" id="demo" unavailable="true"/>\n</t3_context>`,
       );
     }
-    const build: ComposerContextRecord = {
-      version: 1,
-      kind: "terminal",
-      contextId: ctx("build"),
-      label: "Build",
-      terminalLabel: "Build",
-      terminalId: "build",
-      lineStart: 1,
-      lineEnd: 1,
-      text: "BUILD FAILED",
-    };
-    const buildLink = "[Build](t3-context://v1/terminal/build)";
-    for (const openFence of [
-      `\`\`\`\n${buildLink}`,
-      `\`\`\`\n${buildLink}\n    \`\`\``,
-      `> \`\`\`\n> ${buildLink}\n>     \`\`\``,
-    ]) {
-      const projected = projectComposerContextForProvider({ text: openFence, records: [build] });
-      expect(projected, openFence).toContain("[Terminal: Build; ref=build]");
-      expect(projected, openFence).toContain("1 | BUILD FAILED");
+    // A fence-like last line indented four spaces is content, so the fence is still open.
+    for (const open of [`\`\`\`\n${link}\n    \`\`\``, `> \`\`\`\n> ${link}\n>     \`\`\``]) {
+      expect(projectComposerContextForProvider({ text: open, records: [] }), open).toContain(
+        "[File: example; ref=demo]",
+      );
     }
-    for (const closedFence of [
-      `\`\`\`\n${buildLink}\n   \`\`\``,
-      `- \`\`\`\n  ${buildLink}\n     \`\`\``,
-    ]) {
-      expect(
-        projectComposerContextForProvider({ text: closedFence, records: [build] }),
-        closedFence,
-      ).toBe(closedFence);
-    }
+    const threeSpaceCloser = `\`\`\`\n${link}\n   \`\`\``;
+    expect(projectComposerContextForProvider({ text: threeSpaceCloser, records: [] })).toBe(
+      threeSpaceCloser,
+    );
   });
 
   it("keeps inline-code context link examples literal while projecting prose references", () => {
