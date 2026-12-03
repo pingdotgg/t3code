@@ -395,6 +395,7 @@ describe("AzureDevOpsIssueTracker", () => {
           state: "open",
           involvement: "all",
           query,
+          sort: "updated",
           limit: 25,
         });
       }
