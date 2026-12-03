@@ -63,9 +63,25 @@ export const close = (id: string) => ({ _tag: "RequestedClose", id }) as const;
 const VIEWPORT =
   "fixed inset-auto top-[calc(var(--toast-inset)+var(--toast-header-offset))] right-(--toast-inset) m-0 flex w-[calc(100%-var(--toast-inset)*2)] max-w-90 overflow-visible border-0 bg-transparent p-0 outline-none [--toast-header-offset:var(--workspace-topbar-height)] [--toast-inset:--spacing(4)] sm:[--toast-inset:--spacing(8)]";
 
-// apps/web's Toast.Root classes resolved for `data-position="top-right"`; nothing swipes here.
-const ROOT =
-  "dropdown-glass absolute top-0 right-0 bottom-auto left-auto z-[calc(9999-var(--toast-index))] w-full origin-top overflow-visible select-none rounded-lg text-popover-foreground shadow-xl shadow-black/25 [transition:transform_.5s_cubic-bezier(.22,1,.36,1),opacity_.5s,height_.15s] after:absolute after:top-full after:left-0 after:h-[calc(var(--toast-gap)+1px)] after:w-full [--toast-gap:--spacing(3)] [--toast-peek:--spacing(3)] [--toast-scale:calc(max(0,1-(var(--toast-index)*.1)))] [--toast-shrink:calc(1-var(--toast-scale))] [--toast-calc-offset-y:calc(var(--toast-offset-y)+var(--toast-index)*var(--toast-gap))] transform-[translateY(calc((var(--toast-index)*var(--toast-peek))+(var(--toast-shrink)*var(--toast-calc-height))))_scale(var(--toast-scale))] data-limited:opacity-0 data-expanded:transform-[translateY(var(--toast-calc-offset-y))] data-starting-style:transform-[translateX(calc(100%+var(--toast-inset)))_translateY(var(--toast-calc-offset-y))] data-ending-style:opacity-0 data-ending-style:not-data-limited:transform-[translateX(calc(100%+var(--toast-inset)))_translateY(var(--toast-calc-offset-y))]";
+// apps/web's Toast.Root classes resolved for `data-position="top-right"`, including its swipe:
+// the kit sets `--toast-swipe-movement-*` while a drag follows the pointer, and
+// `data-swipe-direction` on a dismissing swipe so the exit continues that way. Literal strings, so
+// Tailwind sees each class.
+const ROOT = [
+  "dropdown-glass absolute top-0 right-0 bottom-auto left-auto z-[calc(9999-var(--toast-index))] w-full origin-top overflow-visible select-none rounded-lg text-popover-foreground shadow-xl shadow-black/25 [transition:transform_.5s_cubic-bezier(.22,1,.36,1),opacity_.5s,height_.15s] after:absolute after:top-full after:left-0 after:h-[calc(var(--toast-gap)+1px)] after:w-full [--toast-gap:--spacing(3)] [--toast-peek:--spacing(3)] [--toast-scale:calc(max(0,1-(var(--toast-index)*.1)))] [--toast-shrink:calc(1-var(--toast-scale))]",
+  "[--toast-calc-offset-y:calc(var(--toast-offset-y)+var(--toast-index)*var(--toast-gap)+var(--toast-swipe-movement-y,0px))]",
+  "transform-[translateX(var(--toast-swipe-movement-x,0px))_translateY(calc(var(--toast-swipe-movement-y,0px)+(var(--toast-index)*var(--toast-peek))+(var(--toast-shrink)*var(--toast-calc-height))))_scale(var(--toast-scale))]",
+  "data-limited:opacity-0",
+  "data-expanded:transform-[translateX(var(--toast-swipe-movement-x,0px))_translateY(var(--toast-calc-offset-y))]",
+  "data-starting-style:transform-[translateX(calc(100%+var(--toast-inset)))_translateY(var(--toast-calc-offset-y))]",
+  "data-ending-style:opacity-0",
+  "data-ending-style:not-data-limited:not-data-swipe-direction:transform-[translateX(calc(100%+var(--toast-inset)))_translateY(var(--toast-calc-offset-y))]",
+  "data-ending-style:data-[swipe-direction=right]:transform-[translateX(calc(var(--toast-swipe-movement-x,0px)+100%+var(--toast-inset)))_translateY(var(--toast-calc-offset-y))]",
+  "data-ending-style:data-[swipe-direction=up]:transform-[translateY(calc(var(--toast-swipe-movement-y,0px)-100%-var(--toast-inset)))]",
+].join(" ");
+
+/** apps/web's top-right toasts swipe away to the right or up. */
+const SWIPE_DIRECTIONS = ["right", "up"] as const;
 
 const FRONT =
   "h-auto [--toast-calc-height:max(var(--toast-frontmost-height,var(--toast-height)),var(--toast-height))]";
@@ -135,7 +151,7 @@ export const Provider = <M, C extends View.Children<M>>(
   const { action, leadingIcon, onDismissed } = options;
   const m = options.resolve ?? mFallback;
   return KitToastProvider(h, {
-    props: { timeout: options.timeout, limit: options.limit },
+    props: { timeout: options.timeout, limit: options.limit, swipeDirections: SWIPE_DIRECTIONS },
     onEmit: (event) => onDismissed?.(event.id),
     view: (toastProvider) =>
       h.div.class("contents").children(
