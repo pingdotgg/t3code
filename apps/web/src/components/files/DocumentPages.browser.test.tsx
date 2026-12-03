@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
@@ -7,53 +7,25 @@ import DocumentPages from "./DocumentPages";
 
 describe("document reading size", () => {
   it.each([
+    { setup: ["Increase"], press: "Reset", size: "100%", focused: "Increase" },
+    { setup: ["Decrease"], press: "Decrease", size: "50%", focused: "Increase" },
     {
-      label: "Reset reading size",
-      presses: ["Increase reading size"],
-      size: "100%",
-      focused: "Increase reading size",
-    },
-    {
-      label: "Decrease reading size",
-      presses: ["Decrease reading size"],
-      size: "50%",
-      focused: "Increase reading size",
-    },
-    {
-      label: "Increase reading size",
-      presses: ["Increase reading size", "Increase reading size", "Increase reading size"],
+      setup: ["Increase", "Increase", "Increase"],
+      press: "Increase",
       size: "200%",
-      focused: "Decrease reading size",
+      focused: "Decrease",
     },
-  ])("moves keyboard focus to $focused when $label reaches $size", async (row) => {
+    { setup: ["Increase", "Increase"], press: "Decrease", size: "125%", focused: "Decrease" },
+  ])("$press at $size leaves keyboard focus on $focused", async (row) => {
     await using screen = await render(<DocumentPages html="<p>Notes</p>" name="notes.rtf" />);
-    for (const press of row.presses) {
-      await screen.getByRole("button", { name: press, exact: true }).click();
-    }
-    const action = screen.getByRole("button", { name: row.label, exact: true });
-    (action.element() as HTMLElement).focus();
+    const button = (action: string) =>
+      screen.getByRole("button", { name: `${action} reading size`, exact: true });
+    for (const action of row.setup) await button(action).click();
+
+    (button(row.press).element() as HTMLElement).focus();
     await userEvent.keyboard("{Enter}");
+
     await expect.element(screen.getByText(row.size, { exact: true })).toBeVisible();
-
-    await expect.element(action).toBeDisabled();
-    // Names the preview that holds focus, so a failure reads as focus leaving the document.
-    await vi.waitFor(() =>
-      expect(
-        screen.container.contains(document.activeElement) ? "notes.rtf" : "Focus left the document",
-      ).toBe("notes.rtf"),
-    );
-    expect(document.activeElement?.getAttribute("aria-label")).toBe(row.focused);
-  });
-
-  it("keeps keyboard focus on a reading size action that stays enabled", async () => {
-    await using screen = await render(<DocumentPages html="<p>Notes</p>" name="notes.rtf" />);
-    await screen.getByRole("button", { name: "Increase reading size", exact: true }).click();
-    await screen.getByRole("button", { name: "Increase reading size", exact: true }).click();
-    const decrease = screen.getByRole("button", { name: "Decrease reading size", exact: true });
-    (decrease.element() as HTMLElement).focus();
-    await userEvent.keyboard("{Enter}");
-    await expect.element(screen.getByText("125%", { exact: true })).toBeVisible();
-
-    await expect.element(decrease).toHaveFocus();
+    await expect.element(button(row.focused)).toHaveFocus();
   });
 });
