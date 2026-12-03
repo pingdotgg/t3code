@@ -34,6 +34,7 @@ import { collapseExpandedComposerCursor } from "../../composer-logic";
 import { collectComposerPromptInlineTokens } from "../../composer-editor-mentions";
 import { compressImageForStash } from "../../lib/imageCompression";
 import {
+  collectInlineContextIds,
   formatInlineContextReference,
   removeInlineContextReference,
 } from "~/lib/composerContextReferences";
@@ -336,11 +337,12 @@ export function useComposerStash(input: {
       );
       const existingFileKeys = new Set(composerFilesNow.map(composerFileDedupKey));
       const reattachMarkers = composerFilesNow.filter(composerFileNeedsReattach);
+      const currentContextIds = new Set(collectInlineContextIds(currentPrompt));
       const restoredMarkerIds = new Set<string>();
       const duplicateFiles: PersistedComposerFileAttachment[] = [];
       const markerReplacements: ComposerFileAttachment[] = [];
       const appendedFiles: ComposerFileAttachment[] = [];
-      const unrestoredFileIds: string[] = [];
+      const fileChipIdsToRemove: string[] = [];
       for (const file of stashedFiles) {
         const expired = expiredAttachmentIds.has(file.attachmentId);
         const key = composerFileDedupKey(file);
@@ -371,11 +373,15 @@ export function useComposerStash(input: {
           existingFileKeys.add(key);
           if (expired) {
             expiredFileNames.push(file.name);
-            unrestoredFileIds.push(file.id);
+            fileChipIdsToRemove.push(file.id);
           } else {
             existingFileIds.add(file.id);
             retainedUploadIds.add(file.attachmentId);
             markerReplacements.push(restored);
+            // addFiles rewrites the existing marker chip to the restored file's ID.
+            if (currentContextIds.has(toKindScopedComposerContextId("file", reattachMarker.id))) {
+              fileChipIdsToRemove.push(file.id);
+            }
           }
           continue;
         }
@@ -383,7 +389,7 @@ export function useComposerStash(input: {
           if (!expired && !retainedUploadIds.has(file.attachmentId)) {
             duplicateFiles.push(file);
           }
-          unrestoredFileIds.push(file.id);
+          fileChipIdsToRemove.push(file.id);
           continue;
         }
         existingFileIds.add(file.id);
@@ -404,9 +410,8 @@ export function useComposerStash(input: {
       const filesToAppend = appendedFiles.slice(0, capacity);
       const skippedFiles = appendedFiles.slice(capacity);
       unrestoredFileNames = skippedFiles.map((file) => file.name);
-      // A chip for a file that did not come back would stay in the prompt as an unresolved chip.
       let chipFreePrompt = promptRef.current;
-      for (const id of [...unrestoredFileIds, ...skippedFiles.map((file) => file.id)]) {
+      for (const id of [...fileChipIdsToRemove, ...skippedFiles.map((file) => file.id)]) {
         chipFreePrompt = removeInlineContextReference(
           chipFreePrompt,
           toKindScopedComposerContextId("file", id),
