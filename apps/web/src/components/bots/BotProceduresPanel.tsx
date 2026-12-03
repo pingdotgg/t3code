@@ -1,14 +1,34 @@
 import { useAtomValue } from "@effect/atom-react";
-import { EnvironmentId, type BotId, type SavedProcedureRecord } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  type BotId,
+  type OrchestrationV2ThreadShell,
+  type SavedProcedureRecord,
+} from "@t3tools/contracts";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
 import { useEnvironmentSettings } from "../../hooks/useSettings";
+import { m } from "../../i18n/messages";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
+import { stackedThreadToast, toastManager } from "../ui/toast";
+
+const reportFailure = (title: string, error: unknown) => {
+  toastManager.add(
+    stackedThreadToast({
+      type: "error",
+      title,
+      description:
+        error instanceof Error ? (thrownErrorMessage(error, m) ?? error.message) : String(error),
+    }),
+  );
+};
 
 function KindBadge(props: { readonly kind: SavedProcedureRecord["kind"] }) {
   return (
@@ -33,12 +53,13 @@ export function BotProceduresPanel(props: {
   readonly environmentId: EnvironmentId;
   readonly procedures: ReadonlyArray<SavedProcedureRecord>;
   readonly bots: ReadonlyArray<{ readonly id: string; readonly name: string }>;
+  readonly shells: ReadonlyArray<OrchestrationV2ThreadShell>;
   readonly canOperate: boolean;
   readonly busyId: string | null;
   readonly onUndo: (procedureId: string) => void;
   readonly onSave: (draft: ProcedureSaveDraft) => void;
 }) {
-  const { environmentId, procedures, bots, canOperate, busyId, onUndo, onSave } = props;
+  const { environmentId, procedures, bots, shells, canOperate, busyId, onUndo, onSave } = props;
   const gt = useGT();
   const [formOpen, setFormOpen] = useState(false);
   const [botId, setBotId] = useState("");
@@ -104,7 +125,10 @@ export function BotProceduresPanel(props: {
             <select
               className="rounded-md border bg-background px-2 py-1"
               value={botId}
-              onChange={(event) => setBotId(event.target.value)}
+              onChange={(event) => {
+                setBotId(event.target.value);
+                setSourceThreadId("");
+              }}
             >
               <option value="">{gt("Pick a bot")}</option>
               {bots.map((bot) => (
@@ -150,13 +174,23 @@ export function BotProceduresPanel(props: {
           </label>
           <label className="flex flex-col gap-1 text-2xs">
             <span className="font-medium">
-              <T>Source thread id</T>
+              <T>Source thread</T>
             </span>
-            <input
+            <select
               className="rounded-md border bg-background px-2 py-1"
               value={sourceThreadId}
+              disabled={botId === ""}
               onChange={(event) => setSourceThreadId(event.target.value)}
-            />
+            >
+              <option value="">{gt("Pick the thread the run happened in")}</option>
+              {shells
+                .filter((shell) => (shell.tags ?? []).includes(`bot:${botId}`))
+                .map((shell) => (
+                  <option key={shell.id} value={shell.id}>
+                    {shell.title}
+                  </option>
+                ))}
+            </select>
           </label>
           <label className="flex flex-col gap-1 text-2xs">
             <span className="font-medium">
@@ -244,8 +278,12 @@ export function BotProceduresPanel(props: {
   );
 }
 
-function BotProceduresLoader(props: { readonly environmentId: EnvironmentId }) {
+function BotProceduresLoader(props: {
+  readonly environmentId: EnvironmentId;
+  readonly shells: ReadonlyArray<OrchestrationV2ThreadShell>;
+}) {
   const { environmentId } = props;
+  const gt = useGT();
   const messages = useMessages();
   const proceduresQuery = useEnvironmentQuery(
     serverEnvironment.botProceduresLive({ environmentId, input: {} }),
@@ -267,7 +305,10 @@ function BotProceduresLoader(props: { readonly environmentId: EnvironmentId }) {
   const runUndo = async (procedureId: string) => {
     if (busyId !== null) return;
     setBusyId(procedureId);
-    await undo({ environmentId, input: { procedureId: procedureId as never } });
+    const result = await undo({ environmentId, input: { procedureId: procedureId as never } });
+    if (result._tag === "Failure") {
+      reportFailure(gt("Could not undo the procedure."), squashAtomCommandFailure(result));
+    }
     setBusyId(null);
   };
 
@@ -284,6 +325,12 @@ function BotProceduresLoader(props: { readonly environmentId: EnvironmentId }) {
         criteria: [...draft.criteria],
         stepsMarkdown: draft.stepsMarkdown as never,
       },
+    }).then((result) => {
+      // Save can legitimately refuse now (foreign or missing source thread, an
+      // unfinished run) — silent failure would read as a lost click.
+      if (result._tag === "Failure") {
+        reportFailure(gt("Could not save the procedure."), squashAtomCommandFailure(result));
+      }
     });
   };
 
@@ -292,6 +339,7 @@ function BotProceduresLoader(props: { readonly environmentId: EnvironmentId }) {
       environmentId={environmentId}
       procedures={proceduresQuery.data?.procedures ?? []}
       bots={(botsQuery.data?.bots ?? []).map((bot) => ({ id: bot.id, name: bot.name }))}
+      shells={props.shells}
       canOperate={canOperate}
       busyId={busyId}
       onUndo={(procedureId) => void runUndo(procedureId)}
@@ -300,7 +348,10 @@ function BotProceduresLoader(props: { readonly environmentId: EnvironmentId }) {
   );
 }
 
-export function BotProceduresGate(props: { readonly environmentId: EnvironmentId }) {
+export function BotProceduresGate(props: {
+  readonly environmentId: EnvironmentId;
+  readonly shells: ReadonlyArray<OrchestrationV2ThreadShell>;
+}) {
   const enabled = useEnvironmentSettings(
     props.environmentId,
     (settings) => settings.botSaveProcedureEnabled,

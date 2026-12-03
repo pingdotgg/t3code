@@ -10,6 +10,7 @@ import {
   buildProcedureRoutinePrompt,
   normalizeBotSkillName,
   botRuntimeMode,
+  isRuntimeModeAbove,
   renderProcedureSkillMarkdown,
   SavedProcedureRecord,
   type ScheduledTaskId,
@@ -19,10 +20,12 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as BotStore from "./BotStore.ts";
@@ -63,6 +66,7 @@ export const layer = Layer.effect(
     const settings = yield* ServerSettings.ServerSettingsService;
     const botStore = yield* BotStore.BotStore;
     const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
+    const threadManagement = yield* ThreadManagementService.ThreadManagementService;
 
     const store = yield* CollectionStore.makeCollectionStore({
       directory: path.join(config.botsDir, "..", "saved-procedures"),
@@ -101,6 +105,42 @@ export const layer = Layer.effect(
         }
         const bot = yield* botStore.find(input.botId);
         if (bot === undefined) return yield* error("The bot was not found.");
+
+        // The procedure claims to capture a real run, so the source must be
+        // real too: an existing thread of this bot, and — when a run is
+        // cited — a completed run inside it.
+        const sourceShell = yield* threadManagement
+          .getThreadShell(input.sourceThreadId)
+          .pipe(Effect.mapError(() => error("Could not read the source thread.")));
+        if (sourceShell === null) {
+          return yield* error(
+            "The source thread was not found. Pick a thread from this bot's history.",
+          );
+        }
+        if (!(sourceShell.tags ?? []).includes(bot.threadTag)) {
+          return yield* error("The source thread does not belong to this bot.");
+        }
+        if (input.sourceRunId !== undefined) {
+          const { runs } = yield* threadManagement
+            .getThreadRecords(input.sourceThreadId, ["runs"])
+            .pipe(Effect.mapError(() => error("Could not read the source run.")));
+          const sourceRun = runs.find((run) => run.id === input.sourceRunId);
+          if (sourceRun === undefined) {
+            return yield* error("The cited run was not found in the source thread.");
+          }
+          if (sourceRun.status !== "completed") {
+            return yield* error(
+              "Only a completed run can be saved as a procedure. The point is to repeat what worked.",
+            );
+          }
+        }
+
+        // A routine never exceeds what the source thread itself ran with, even
+        // when the bot has since been given a wider approval mode.
+        const botMode = botRuntimeMode(bot.approvalMode);
+        const runtimeMode = isRuntimeModeAbove(botMode, sourceShell.runtimeMode)
+          ? sourceShell.runtimeMode
+          : botMode;
 
         const now = DateTime.formatIso(yield* DateTime.now);
         const id = yield* store.allocateId(input.name);
@@ -155,7 +195,7 @@ export const layer = Layer.effect(
               enabled: false,
               botId: bot.id,
               projectId: bot.projectId,
-              runtimeMode: botRuntimeMode(bot.approvalMode),
+              runtimeMode,
               interactionMode: bot.interactionMode,
               workspaceStrategy: bot.workspaceStrategy,
               modelSelection: bot.modelSelection,
@@ -200,15 +240,43 @@ export const layer = Layer.effect(
           return yield* error("The saved procedure was already undone.");
         }
 
+        // Undo is honest about partial failure: a removal that fails for any
+        // reason other than "already gone" fails the undo and leaves the
+        // record saved, so the user is never told something was removed when
+        // it was not.
         if (record.kind === "skill" && record.skillName !== undefined) {
-          yield* botStore
-            .removeSkill(record.botId, record.skillName)
-            .pipe(Effect.catch(() => Effect.void));
+          const removal = yield* botStore.removeSkill(record.botId, record.skillName).pipe(
+            Effect.result,
+            Effect.mapError(() => error("Could not undo the procedure.")),
+          );
+          if (Result.isFailure(removal)) {
+            const bot = yield* botStore.find(record.botId);
+            if (bot !== undefined && bot.skills.some((skill) => skill.name === record.skillName)) {
+              return yield* error(
+                `Could not remove the skill "${record.skillName}". Nothing was undone, try again.`,
+              );
+            }
+          }
         }
         if (record.kind === "routine" && record.scheduledTaskId !== undefined) {
-          yield* scheduledTasks
-            .delete({ id: record.scheduledTaskId })
-            .pipe(Effect.catch(() => Effect.void));
+          const removal = yield* scheduledTasks.delete({ id: record.scheduledTaskId }).pipe(
+            Effect.result,
+            Effect.mapError(() => error("Could not undo the procedure.")),
+          );
+          if (Result.isFailure(removal)) {
+            const surviving = yield* scheduledTasks.list().pipe(
+              Effect.result,
+              Effect.mapError(() => error("Could not undo the procedure.")),
+            );
+            const stillThere =
+              Result.isSuccess(surviving) &&
+              surviving.success.tasks.some((task) => task.id === record.scheduledTaskId);
+            if (stillThere) {
+              return yield* error(
+                "Could not delete the routine draft. Nothing was undone, try again.",
+              );
+            }
+          }
         }
 
         const updated: SavedProcedureRecord = {

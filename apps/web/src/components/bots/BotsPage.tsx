@@ -837,7 +837,7 @@ export function BotsPage() {
 
             {selected === null && environmentId !== null ? (
               <>
-                <BotProceduresGate environmentId={environmentId} />
+                <BotProceduresGate environmentId={environmentId} shells={shells} />
                 <BotDeliverablesGate environmentId={environmentId} />
                 <BotEventConnectorGate environmentId={environmentId} bots={bots} />
                 <BotMemoryProposalsGate environmentId={environmentId} />
