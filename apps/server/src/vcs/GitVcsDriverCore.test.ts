@@ -12,6 +12,7 @@ import { afterAll, vi } from "vite-plus/test";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -8120,6 +8121,112 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }
         assert.isFalse(yield* fs.exists(`${indexPath}.lock`));
       }),
+    );
+    it.effect.each(["shared-inode cleanup", "racy timestamp", "locked", "changed"] as const)(
+      "preserves the worktree index during background refresh (%s)",
+      (scenario) =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          const { initialBranch } = yield* initRepoWithCommit(cwd);
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const worktreePath = path.join(yield* makeTmpDir("git-worktrees-"), "refresh");
+          const refreshed = yield* Deferred.make<void>();
+          const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+          const spawner = ChildProcessSpawner.make((command) =>
+            Effect.gen(function* () {
+              const handle = yield* delegate.spawn(command);
+              const index =
+                ChildProcess.isStandardCommand(command) && command.options.env?.GIT_INDEX_FILE;
+              if (scenario !== "racy timestamp" || typeof index !== "string") return handle;
+              // Put the refreshed index before the swap's timestamp without wall-clock waits.
+              return ChildProcessSpawner.makeHandle({
+                ...handle,
+                exitCode: handle.exitCode.pipe(Effect.tap(() => fs.utimes(index, 1, 1))),
+              });
+            }),
+          );
+          const driver = yield* makeGitVcsDriverCore().pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            Effect.provideService(FileSystem.FileSystem, {
+              ...fs,
+              // Keep the checkout and initial refresh in the same second.
+              stat: (file) =>
+                fs.stat(file).pipe(
+                  Effect.map((info) =>
+                    path.basename(file) === "index"
+                      ? {
+                          ...info,
+                          mtime: Option.some(DateTime.toDateUtc(DateTime.makeUnsafe(0))),
+                        }
+                      : info,
+                  ),
+                ),
+              copyFile: (from, to) =>
+                fs.copyFile(from, to).pipe(
+                  Effect.tap(() =>
+                    Effect.gen(function* () {
+                      if (!to.endsWith(".t3-refresh")) return;
+                      if (scenario === "locked") {
+                        yield* fs.writeFileString(`${from}.lock`, "held by Git");
+                      } else if (scenario === "changed") {
+                        yield* writeTextFile(worktreePath, "README.md", "staged by user\n");
+                        yield* git(worktreePath, ["add", "README.md"]);
+                      }
+                    }),
+                  ),
+                ),
+              remove: (file, options) =>
+                Effect.gen(function* () {
+                  if (!file.endsWith(".t3-refresh")) return yield* fs.remove(file, options);
+                  const index = file.slice(0, -".t3-refresh".length);
+                  // Model virtiofs losing the remaining name when a hard link is removed.
+                  if (
+                    scenario === "shared-inode cleanup" &&
+                    (yield* fs.exists(file)) &&
+                    NodeFS.statSync(file).ino === NodeFS.statSync(index).ino
+                  ) {
+                    yield* fs.remove(index);
+                  }
+                  yield* fs.remove(file, options);
+                  yield* Deferred.succeed(refreshed, undefined);
+                }),
+            }),
+            Effect.provide(layerServerConfig),
+          );
+          yield* TestClock.setTime(0);
+          yield* driver.createWorktree({
+            cwd,
+            path: worktreePath,
+            refName: initialBranch,
+            newRefName: "feature/refresh",
+          });
+          yield* TestClock.adjust("2 seconds");
+          yield* Deferred.await(refreshed);
+
+          const indexPath = path.resolve(
+            worktreePath,
+            yield* git(worktreePath, ["rev-parse", "--git-path", "index"]),
+          );
+          assert.isTrue(yield* fs.exists(indexPath));
+          assert.isFalse(yield* fs.exists(`${indexPath}.t3-refresh`));
+          if (scenario === "racy timestamp") {
+            assert.equal(NodeFS.statSync(indexPath).mtimeMs, 1_000);
+          }
+          if (scenario === "locked") {
+            assert.equal(yield* fs.readFileString(`${indexPath}.lock`), "held by Git");
+          } else {
+            assert.isFalse(yield* fs.exists(`${indexPath}.lock`));
+          }
+          assert.equal(
+            yield* git(worktreePath, ["status", "--porcelain"]),
+            scenario === "changed" ? "M  README.md" : "",
+          );
+          assert.equal(
+            yield* git(worktreePath, ["show", ":README.md"]),
+            scenario === "changed" ? "staged by user" : "# test",
+          );
+        }),
     );
     it.effect("returns the worktree when its index refresh fails", () =>
       Effect.gen(function* () {

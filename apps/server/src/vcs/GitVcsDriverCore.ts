@@ -6723,11 +6723,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       yield* fileSystem.utimes(copyPath, checkoutTime, checkoutTime);
       yield* refresh({ GIT_INDEX_FILE: copyPath });
       // Synchronous, so a busy event loop cannot stretch the time a Git command finds the lock.
-      // link fails when the lock exists; once it is ours, release it on any failure.
+      // Hard links lose the live index when the temporary copy is removed on some virtiofs shares.
+      // Copy exclusively; once the lock is ours, release it on any failure.
       yield* Effect.try({
         try: () => {
-          NodeFS.linkSync(copyPath, lockPath);
+          NodeFS.copyFileSync(copyPath, lockPath, NodeFS.constants.COPYFILE_EXCL);
           try {
+            // Preserve Git's racy-clean cutoff on platforms where copying resets the mtime.
+            const { atimeNs, mtimeNs } = NodeFS.statSync(copyPath, { bigint: true });
+            const seconds = (ns: bigint) => Number(ns / 1000n) / 1e6;
+            NodeFS.utimesSync(lockPath, seconds(atimeNs), seconds(mtimeNs));
             if (stamp() === copied) NodeFS.renameSync(lockPath, indexPath);
             else NodeFS.rmSync(lockPath);
           } catch (cause) {
