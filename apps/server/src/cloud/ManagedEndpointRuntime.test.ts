@@ -1,13 +1,11 @@
 // @effect-diagnostics nodeBuiltinImport:off -- The connector fixture needs a Node HTTP server without a TCP listener.
-import * as NodeHttp from "node:http";
-import { EnvironmentHttpServer } from "../environment/EnvironmentHttpServer.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import type { RelayManagedEndpointRuntimeConfig } from "@t3tools/contracts/relay";
 import {
   type EnvironmentLibp2pTunnel,
-  type EnvironmentLibp2pTunnelOptions,
+  type EnvironmentRelayOptions,
   TunnelRegistrationUnauthorizedError,
 } from "@covecode/libp2p-tunnel";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -26,7 +24,7 @@ import { RELAY_URL_SECRET } from "./config.ts";
 import * as ManagedEndpointRuntime from "./ManagedEndpointRuntime.ts";
 
 interface FakeTunnelController {
-  readonly options: EnvironmentLibp2pTunnelOptions;
+  readonly options: EnvironmentRelayOptions;
   readonly stopped: () => boolean;
 }
 
@@ -54,21 +52,20 @@ const defaultSecretStoreLayer = Layer.mock(ServerSecretStore.ServerSecretStore)(
 });
 
 function buildRuntime(options: {
-  readonly createTunnel: ManagedEndpointRuntime.CreateEnvironmentLibp2pTunnelFn;
+  readonly connectRelay: ManagedEndpointRuntime.ConnectRelayTunnelFn;
   readonly httpClient?: HttpClient.HttpClient;
   readonly secretStoreLayer?: Layer.Layer<ServerSecretStore.ServerSecretStore>;
   readonly env?: Record<string, string>;
   readonly policy?: Parameters<typeof ManagedPolicy.layerTest>[0];
 }) {
   const deps = Layer.mergeAll(
-    Layer.succeed(EnvironmentHttpServer, NodeHttp.createServer()),
     ManagedPolicy.layerTest(options.policy),
     Layer.succeed(HttpClient.HttpClient, options.httpClient ?? unusedHttpClient),
     options.secretStoreLayer ?? defaultSecretStoreLayer,
     ServerConfig.layerTest(process.cwd(), { prefix: "t3-managed-endpoint-" }),
   ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
-  return ManagedEndpointRuntime.layerWithFactory(options.createTunnel).pipe(
+  return ManagedEndpointRuntime.layerWithFactory(options.connectRelay).pipe(
     Layer.provide(deps),
     (layer) =>
       Effect.gen(function* () {
@@ -89,7 +86,7 @@ describe("CloudManagedEndpointRuntime (libp2p)", () => {
       const releaseFirst = yield* Deferred.make<void>();
       const secondEntered = yield* Deferred.make<void>();
       const runtime = yield* buildRuntime({
-        createTunnel: async () => {
+        connectRelay: async () => {
           throw new Error("unused");
         },
       });
@@ -121,7 +118,7 @@ describe("CloudManagedEndpointRuntime (libp2p)", () => {
       Effect.gen(function* () {
         const created: Array<FakeTunnelController> = [];
         const runtime = yield* buildRuntime({
-          createTunnel: async (opts) => {
+          connectRelay: async (opts) => {
             let isStopped = false;
             created.push({ options: opts, stopped: () => isStopped });
             opts.onStatusChange?.({
@@ -171,7 +168,6 @@ describe("CloudManagedEndpointRuntime (libp2p)", () => {
         expect(Option.isSome(yield* Fiber.join(connectedEvent))).toBe(true);
         expect(Option.isSome(yield* Fiber.join(readinessEvent))).toBe(true);
         expect(created).toHaveLength(1);
-        expect(created[0]?.options).toHaveProperty("server");
         expect(created[0]?.options.enableP2p).toBe(true);
 
         const facts = yield* runtime.inspectConnector;
@@ -218,7 +214,7 @@ describe("CloudManagedEndpointRuntime (libp2p)", () => {
             ),
           ),
         ),
-        createTunnel: async (opts) => {
+        connectRelay: async (opts) => {
           seenMultiaddrs.push(opts.relayMultiaddrs);
           return {
             peerId: "12D3KooWEnvPeer",
@@ -242,7 +238,7 @@ describe("CloudManagedEndpointRuntime (libp2p)", () => {
   it.effect("requests recovery when tunnel registration fails authorization", () =>
     Effect.gen(function* () {
       const runtime = yield* buildRuntime({
-        createTunnel: async () => {
+        connectRelay: async () => {
           throw new TunnelRegistrationUnauthorizedError("Relay rejected tunnel registration");
         },
       });
@@ -267,7 +263,7 @@ describe("CloudManagedEndpointRuntime (libp2p)", () => {
       let stops = 0;
       let starts = 0;
       const runtime = yield* buildRuntime({
-        createTunnel: async (opts) => {
+        connectRelay: async (opts) => {
           starts += 1;
           opts.onStatusChange?.({
             state: "connected",
@@ -302,7 +298,7 @@ describe("CloudManagedEndpointRuntime (libp2p)", () => {
     Effect.gen(function* () {
       const refusedRuntime = yield* buildRuntime({
         policy: { schemaVersion: 1, organization: "Acme", limits: { connect: false } },
-        createTunnel: async () => {
+        connectRelay: async () => {
           throw new Error("should not start");
         },
       });

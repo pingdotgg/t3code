@@ -1,25 +1,14 @@
 export {
   ENVIRONMENT_PEER_KEY_FILE,
   environmentPeerIdFromKey,
-  COVE_TUNNEL_PROTOCOL,
   COVE_TUNNEL_REGISTER_PROTOCOL,
-  Libp2pStreamDuplex,
   isAllowedLoopbackHost,
   loadOrCreateLibp2pPrivateKey,
-  pipeStreamAndSocket,
   readBoundedJsonLine,
-  streamToNodeDuplex,
   writeJsonLine,
   type TunnelTransportMode,
 } from "./protocols.ts";
-
-export {
-  proxyHttpRequestOverStream,
-  proxyUpgradeOverStream,
-  rewriteRequestTargetPath,
-  writeUpgradeErrorResponse,
-  type HttpProxyOptions,
-} from "./httpBridge.ts";
+export { COVE_TUNNEL_PROTOCOL } from "./browserProtocol.ts";
 
 export {
   createRelayLibp2pNode,
@@ -31,17 +20,13 @@ export {
 
 export {
   TunnelRegistrationUnauthorizedError,
+  createEnvironmentLibp2pHost,
   createEnvironmentLibp2pTunnel,
-  createLanEnvironmentTunnel,
+  type EnvironmentLibp2pHost,
+  type EnvironmentLibp2pHostOptions,
   type EnvironmentLibp2pTunnel,
   type EnvironmentLibp2pTunnelOptions,
+  type EnvironmentRelayOptions,
   type EnvironmentTunnelState,
   type EnvironmentTunnelStatusEvent,
 } from "./environmentTunnel.ts";
-
-export {
-  createClientLibp2pProxy,
-  type ActiveProxyTransport,
-  type ClientLibp2pProxy,
-  type ClientLibp2pProxyOptions,
-} from "./p2pProxy.ts";

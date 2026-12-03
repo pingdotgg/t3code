@@ -417,6 +417,7 @@ checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
 name = "cove-p2p"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "bytes",
  "cc",
  "futures",
@@ -428,8 +429,11 @@ dependencies = [
  "ndk-context",
  "serde",
  "serde_json",
+ "sha1",
+ "soketto",
  "tokio",
  "tokio-util",
+ "unsigned-varint",
  "uuid",
 ]
 

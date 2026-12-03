@@ -1,4 +1,4 @@
-use super::{Open, TUNNEL};
+use super::Open;
 use libp2p::{
     Multiaddr, PeerId, Stream, StreamProtocol,
     core::{Endpoint, OutboundUpgrade, UpgradeInfo, transport::PortUse, upgrade::DeniedUpgrade},
@@ -23,9 +23,9 @@ pub(super) struct OpenStream {
 
 impl UpgradeInfo for OpenStream {
     type Info = StreamProtocol;
-    type InfoIter = std::array::IntoIter<StreamProtocol, 2>;
+    type InfoIter = std::array::IntoIter<StreamProtocol, 1>;
     fn protocol_info(&self) -> Self::InfoIter {
-        [StreamProtocol::new("/http/1.1"), TUNNEL].into_iter()
+        [StreamProtocol::new("/cove/tunnel/1.0.0")].into_iter()
     }
 }
 

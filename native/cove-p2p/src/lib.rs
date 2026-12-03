@@ -1,6 +1,7 @@
 #[cfg(target_os = "ios")]
 mod bonjour;
 mod bridge;
+mod frame;
 mod proxy;
 mod streams;
 #[cfg(test)]
@@ -8,7 +9,7 @@ mod tests;
 
 use futures::StreamExt;
 use libp2p::{
-    Multiaddr, PeerId, StreamProtocol, Swarm, SwarmBuilder, dcutr, identify, mdns,
+    Multiaddr, PeerId, Swarm, SwarmBuilder, dcutr, identify, mdns,
     multiaddr::Protocol,
     noise, relay,
     swarm::{NetworkBehaviour, SwarmEvent},
@@ -24,7 +25,6 @@ use tokio::{
 };
 use uuid::Uuid;
 
-const TUNNEL: StreamProtocol = StreamProtocol::new("/cove/http-tunnel/1.0.0");
 const OPEN_QUEUE_CAPACITY: usize = 64;
 const DIAL_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) type Error = Box<dyn std::error::Error + Send + Sync>;

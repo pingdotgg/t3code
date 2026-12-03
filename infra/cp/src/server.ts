@@ -1,8 +1,8 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect Crypto lacks Ed25519 key pair generation.
 import * as NodeCrypto from "node:crypto";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Raw HTTP and WebSocket upgrade hijacking for libp2p tunnels.
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Node HTTP server hosts the control plane API.
 import * as NodeHttp from "node:http";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Socket stream passed directly to libp2p proxyUpgrade.
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Socket stream type for rejecting HTTP upgrade requests.
 import type * as NodeStream from "node:stream";
 import * as NodeCryptoLayer from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
@@ -24,6 +24,7 @@ import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Etag from "effect/http/Etag";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
@@ -359,12 +360,9 @@ export async function startControlPlaneServer(
   const relayIssuer = options.publicUrl
     ? normalizeRelayIssuer(options.publicUrl)
     : `http://${connectHost}:${actualPort}`;
-  const internalGateway = NodeHttp.createServer();
   const scope = await Effect.runPromise(Scope.make());
 
   try {
-    const internalPort = await listenHttpServer(internalGateway, "127.0.0.1", 0);
-    const internalGatewayBaseUrl = `http://127.0.0.1:${internalPort}`;
     const bootEffect = Effect.gen(function* () {
       const memoMap = yield* Layer.makeMemoMap;
       const secrets = yield* loadOrGenerateSecrets(options);
@@ -388,7 +386,6 @@ export async function startControlPlaneServer(
           ...(options.libp2p?.connectionLimits !== undefined
             ? { connectionLimits: options.libp2p.connectionLimits }
             : {}),
-          internalGatewayBaseUrl,
         },
         apns: options.apns ?? null,
         ...(options.fcmServiceAccount !== undefined
@@ -438,6 +435,19 @@ export async function startControlPlaneServer(
       const tunnelRegistryLayer = (
         libp2pEnabled ? Libp2pTunnelRegistry.layerLive : Libp2pTunnelRegistry.layerDisabled
       ).pipe(Layer.provideMerge(Layer.mergeAll(baseLayer, allocationsLayer, linksLayer)));
+      const tunnelHttpClientLayer = Layer.fresh(FetchHttpClient.layer).pipe(
+        Layer.provide(
+          Layer.effect(
+            FetchHttpClient.Fetch,
+            Effect.gen(function* () {
+              const registry = yield* Libp2pTunnelRegistry.Libp2pTunnelRegistry;
+              const fallback = yield* FetchHttpClient.Fetch;
+              return Libp2pTunnelRegistry.makeInternalTunnelFetch(registry, fallback);
+            }),
+          ),
+        ),
+        Layer.provide(tunnelRegistryLayer),
+      );
       const managedEndpointProviderLayer = ManagedEndpointProvider.layer.pipe(
         Layer.provideMerge(Layer.mergeAll(baseLayer, allocationsLayer, tunnelLimitsLayer)),
       );
@@ -455,6 +465,7 @@ export async function startControlPlaneServer(
         ),
       );
       const environmentConnectorLayer = EnvironmentConnector.layer.pipe(
+        Layer.provide(tunnelHttpClientLayer),
         Layer.provideMerge(
           Layer.mergeAll(
             baseLayer,
@@ -555,9 +566,18 @@ export async function startControlPlaneServer(
       );
       const hookInboxLayer = HookInbox.layerPostgres.pipe(Layer.provideMerge(baseLayer));
       const heldHooksLayer = HeldHooks.layer.pipe(
-        Layer.provideMerge(Layer.mergeAll(baseLayer, linksLayer, allocationsLayer, hookInboxLayer)),
+        Layer.provideMerge(
+          Layer.mergeAll(
+            baseLayer,
+            linksLayer,
+            allocationsLayer,
+            hookInboxLayer,
+            tunnelRegistryLayer,
+          ),
+        ),
       );
       const hookForwarderLayer = HookForwarder.layer.pipe(
+        Layer.provide(tunnelHttpClientLayer),
         Layer.provideMerge(
           Layer.mergeAll(
             baseLayer,
@@ -620,6 +640,12 @@ export async function startControlPlaneServer(
 
       const sharedContext = yield* Layer.buildWithMemoMap(sharedServicesLayer, memoMap, scope);
       const tunnelRegistry = Context.get(sharedContext, Libp2pTunnelRegistry.Libp2pTunnelRegistry);
+      const tunnelHttpClientContext = yield* Layer.buildWithMemoMap(
+        tunnelHttpClientLayer,
+        memoMap,
+        scope,
+      );
+      const tunnelHttpClient = Context.get(tunnelHttpClientContext, HttpClient.HttpClient);
 
       const heldHooks = Context.get(sharedContext, HeldHooks.HeldHooks);
       yield* HookInbox.deliverOne((key) =>
@@ -634,6 +660,7 @@ export async function startControlPlaneServer(
         ),
         Effect.flatMap((worked) => (worked ? Effect.void : Effect.sleep("1 second"))),
         Effect.forever,
+        Effect.provideService(HttpClient.HttpClient, tunnelHttpClient),
         Effect.provideContext(sharedContext),
         Effect.forkIn(scope),
       );
@@ -779,33 +806,6 @@ export async function startControlPlaneServer(
       return null;
     };
 
-    internalGateway.on("request", (req, res) => {
-      const match = resolveEndpointKey(req);
-      const path = (req.url ?? "").split("?", 1)[0]?.slice(match?.stripPathPrefix?.length ?? 0);
-      const control =
-        req.method === "POST" &&
-        (path === "/api/cove-connect/health" || path === "/api/cove-connect/mint-credential");
-      const hook =
-        path !== undefined &&
-        ["GET", "POST", "PUT", "PATCH"].includes(req.method ?? "") &&
-        /^\/api\/hooks\/[^/?#]+\/[^/?#]+$/u.test(path);
-      if (!match || (!control && !hook)) {
-        res.writeHead(404).end();
-        return;
-      }
-      void tunnelRegistry
-        .proxyHttpRequest(
-          match.endpointKey,
-          req,
-          res,
-          match.stripPathPrefix ? { stripPathPrefix: match.stripPathPrefix } : {},
-        )
-        .catch(() => {
-          if (!res.headersSent) res.writeHead(502);
-          res.end();
-        });
-    });
-
     httpServer.on("request", (req, res) => {
       const match = resolveEndpointKey(req);
       if (match) {
@@ -853,13 +853,13 @@ export async function startControlPlaneServer(
       libp2pPeerId: tunnelRegistry.peerId,
       getLibp2pMultiaddrs: () => tunnelRegistry.getMultiaddrs(),
       stop: async () => {
-        await Promise.all([closeHttpServer(httpServer), closeHttpServer(internalGateway)]);
+        await closeHttpServer(httpServer);
         await disposeWebHandler().catch(() => {});
         await Effect.runPromise(Scope.close(scope, Exit.void)).catch(() => {});
       },
     };
   } catch (error) {
-    await Promise.allSettled([closeHttpServer(httpServer), closeHttpServer(internalGateway)]);
+    await closeHttpServer(httpServer);
     await Effect.runPromise(Scope.close(scope, Exit.void));
     throw error;
   }

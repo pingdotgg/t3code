@@ -1,8 +1,8 @@
 import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 import * as NodeStream from "node:stream";
-import type { Connection, Stream } from "@libp2p/interface";
-import { pipeStreamAndSocket, streamToNodeDuplex } from "./protocols.ts";
+import type { Connection } from "@libp2p/interface";
+import { isAllowedLoopbackHost } from "./protocols.ts";
 
 export type EnvironmentHttpTarget =
   | { readonly server: NodeHttp.Server }
@@ -10,11 +10,16 @@ export type EnvironmentHttpTarget =
 
 export function environmentHttpIngress(target: EnvironmentHttpTarget) {
   if (!("server" in target)) {
-    const connect = () => NodeNet.connect(target.localPort, target.localHost);
-    return { connect, accept: (stream: Stream) => pipeStreamAndSocket(stream, connect()) };
+    const connect = () => {
+      if (!isAllowedLoopbackHost(target.localHost)) {
+        throw new Error(`Refusing non-loopback target host: ${target.localHost}`);
+      }
+      return NodeNet.connect(target.localPort, target.localHost);
+    };
+    return { connect };
   }
 
-  // TCP admission belongs to the listening server. Both ingresses dispatch to its live HTTP handlers.
+  // TCP admission belongs to the listening server. Dispatch to its live HTTP handlers.
   const app = target.server;
   const ingress = NodeHttp.createServer((req, res) => app.emit("request", req, res));
   ingress.on("upgrade", (req, socket, head) => {
@@ -30,8 +35,6 @@ export function environmentHttpIngress(target: EnvironmentHttpTarget) {
     ingress.emit("connection", socket);
   }
   return {
-    accept: (stream: Stream, connection: Connection) =>
-      acceptSocket(streamToNodeDuplex(stream), connection),
     connect(connection: Connection) {
       const [client, server] = NodeStream.duplexPair();
       client.once("close", () => server.destroy());

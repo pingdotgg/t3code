@@ -1,7 +1,7 @@
 import type { Stream } from "@libp2p/interface";
 import { lpStream } from "@libp2p/utils";
 
-export const BROWSER_TUNNEL_PROTOCOL = "/cove/browser-tunnel/1.0.0";
+export const COVE_TUNNEL_PROTOCOL = "/cove/tunnel/1.0.0";
 const utf8 = new TextEncoder();
 const decoder = new TextDecoder();
 export const chunkSize = 64 * 1024;

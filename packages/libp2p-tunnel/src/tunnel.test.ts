@@ -12,17 +12,15 @@ import { webSockets } from "@libp2p/websockets";
 import { multiaddr } from "@multiformats/multiaddr";
 import { createLibp2p } from "libp2p";
 import { afterEach, describe, expect, it } from "vite-plus/test";
-import { WebSocket, WebSocketServer } from "ws";
-import { COVE_TUNNEL_PROTOCOL, pipeStreamAndSocket } from "./protocols.ts";
+import { WebSocketServer } from "ws";
 import { openDesktopStream, openEnvironmentPeer } from "./desktopStream.ts";
 import { browserWire, peerHttpClient } from "./peerHttpClient.ts";
 import { serveBrowserStream } from "./browserBridge.ts";
-import { BROWSER_TUNNEL_PROTOCOL } from "./browserProtocol.ts";
+import { COVE_TUNNEL_PROTOCOL } from "./browserProtocol.ts";
 
 import {
-  createClientLibp2pProxy,
+  createEnvironmentLibp2pHost,
   createEnvironmentLibp2pTunnel,
-  createLanEnvironmentTunnel,
   createRelayLibp2pNode,
   isAllowedLoopbackHost,
   TunnelRegistrationUnauthorizedError,
@@ -116,34 +114,21 @@ async function startOriginFixture(): Promise<OriginFixture> {
   };
 }
 
-async function startGatewayHttpServer(options: {
-  readonly endpointKey: string;
-  readonly stripPathPrefix: string;
-  readonly relay: Awaited<ReturnType<typeof createRelayLibp2pNode>>;
-}) {
-  const server = NodeHttp.createServer((req, res) => {
-    void options.relay.proxyHttpRequest(options.endpointKey, req, res, {
-      stripPathPrefix: options.stripPathPrefix,
+function desktopHttpClient(peer: Awaited<ReturnType<typeof openEnvironmentPeer>>) {
+  return peerHttpClient(async (signal) => {
+    const stream = openDesktopStream(peer);
+    return browserWire({
+      signal,
+      async read() {
+        const message = await stream.read();
+        if (!message) throw new Error("Desktop stream closed");
+        return message;
+      },
+      write: (type, data = new Uint8Array()) => stream.write({ type, data }),
+      close: async () => stream.dispose(),
+      abort: stream.dispose,
     });
   });
-  server.on("upgrade", (req, socket, head) => {
-    void options.relay.proxyUpgrade(options.endpointKey, req, socket, head, {
-      stripPathPrefix: options.stripPathPrefix,
-    });
-  });
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      server.removeListener("error", reject);
-      resolve();
-    });
-  });
-  const address = server.address() as NodeNet.AddressInfo;
-  return {
-    httpBaseUrl: `http://127.0.0.1:${address.port}${options.stripPathPrefix}`,
-    wsBaseUrl: `ws://127.0.0.1:${address.port}${options.stripPathPrefix}`,
-    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
-  };
 }
 
 describe("libp2p-tunnel", () => {
@@ -172,26 +157,117 @@ describe("libp2p-tunnel", () => {
     const origin = await startOriginFixture();
     cleanups.push(origin.close);
     const config = {
-      bindHost: "127.0.0.1",
+      lan: { bindHost: "127.0.0.1" },
       server: origin.server,
       keyPath: NodePath.join(home, "lan.key"),
     };
     await new Promise<void>((resolve) => origin.server.close(() => resolve()));
-    const first = await createLanEnvironmentTunnel(config);
-    const paired = first.getPeer();
+    const first = await createEnvironmentLibp2pHost(config);
+    const paired = first.getLanPeer()!;
     await first.stop();
-    const host = await createLanEnvironmentTunnel(config);
+    const host = await createEnvironmentLibp2pHost(config);
     cleanups.push(host.stop);
-    expect(host.getPeer().peerId).toBe(paired.peerId);
-    const proxy = await createClientLibp2pProxy({
+    expect(host.getLanPeer()!.peerId).toBe(paired.peerId);
+    const peer = await openEnvironmentPeer({
       targetPeerId: paired.peerId,
-      directMultiaddrs: host.getPeer().direct,
+      directMultiaddrs: host.getLanPeer()!.direct,
       relayMultiaddrs: [],
     });
-    cleanups.push(proxy.stop);
-    expect(await proxy.connect()).toBe("direct");
-    expect(await (await fetch(proxy.httpBaseUrl + "/healthz")).json()).toMatchObject({ ok: true });
+    cleanups.push(peer.stop);
+    expect(await peer.connect()).toBe("direct");
+    const http = desktopHttpClient(peer);
+    expect(
+      await (await http.fetch(new Request("https://cove.invalid/healthz"))).json(),
+    ).toMatchObject({ ok: true });
   });
+
+  it("shares one PeerId across LAN and dynamic relay attach, detach, and reattach", async () => {
+    const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "cove-unified-host-"));
+    cleanups.push(() => NodeFSP.rm(home, { recursive: true, force: true }));
+    const origin = await startOriginFixture();
+    cleanups.push(origin.close);
+    const relay = await createRelayLibp2pNode({
+      listenMultiaddrs: ["/ip4/127.0.0.1/tcp/0/ws"],
+      validateRegistration: () => true,
+    });
+    cleanups.push(relay.stop);
+
+    const host = await createEnvironmentLibp2pHost({
+      server: origin.server,
+      keyPath: NodePath.join(home, "libp2p-environment.key"),
+      lan: { bindHost: "127.0.0.1" },
+    });
+    cleanups.push(host.stop);
+    await new Promise<void>((resolve) => origin.server.close(() => resolve()));
+
+    const lanPeer = host.getLanPeer()!;
+    const lanClient = await openEnvironmentPeer({
+      targetPeerId: lanPeer.peerId,
+      directMultiaddrs: lanPeer.direct,
+      relayMultiaddrs: [],
+    });
+    cleanups.push(lanClient.stop);
+    expect(await lanClient.connect()).toBe("direct");
+
+    const session = await host.connectRelay({
+      relayMultiaddrs: relay.getMultiaddrs(),
+      endpointId: "env-unified",
+      endpointKey: "unified-key",
+      connectorToken: "token",
+      enableP2p: true,
+    });
+    expect(session.peerId).toBe(lanPeer.peerId);
+    expect(
+      await (
+        await relay.fetchEndpoint("unified-key", new Request("http://cove-tunnel.invalid/healthz"))
+      ).json(),
+    ).toMatchObject({ ok: true, path: "/healthz" });
+
+    const relayClient = await openEnvironmentPeer({
+      targetPeerId: session.peerId,
+      relayMultiaddrs: relay.getMultiaddrs(),
+      mode: "relay",
+    });
+    cleanups.push(relayClient.stop);
+    expect(await relayClient.connect()).toBe("relay");
+    expect(
+      await (
+        await desktopHttpClient(relayClient).fetch(new Request("https://cove.invalid/healthz"))
+      ).json(),
+    ).toMatchObject({ ok: true });
+
+    await session.stop();
+    await expect.poll(() => relay.isEndpointConnected("unified-key")).toBe(false);
+    const unavailable = await relay.fetchEndpoint(
+      "unified-key",
+      new Request("http://cove-tunnel.invalid/healthz"),
+    );
+    expect(unavailable.status).toBe(502);
+    expect(await unavailable.json()).toMatchObject({ error: "tunnel_unavailable" });
+
+    // Stopping the relay session keeps LAN direct access alive under the same PeerId.
+    expect(host.getLanPeer()!.peerId).toBe(lanPeer.peerId);
+    expect(
+      await (
+        await desktopHttpClient(lanClient).fetch(new Request("https://cove.invalid/healthz"))
+      ).json(),
+    ).toMatchObject({ ok: true });
+
+    const reattached = await host.connectRelay({
+      relayMultiaddrs: relay.getMultiaddrs(),
+      endpointId: "env-unified",
+      endpointKey: "unified-key",
+      connectorToken: "token",
+      enableP2p: true,
+    });
+    expect(reattached.peerId).toBe(lanPeer.peerId);
+    expect(
+      await (
+        await relay.fetchEndpoint("unified-key", new Request("http://cove-tunnel.invalid/healthz"))
+      ).json(),
+    ).toMatchObject({ ok: true, path: "/healthz" });
+  });
+
   it("rejects non-loopback localHost in createEnvironmentLibp2pTunnel", async () => {
     await expect(
       createEnvironmentLibp2pTunnel({
@@ -254,13 +330,14 @@ describe("libp2p-tunnel", () => {
     await Promise.all([firstReady.promise, secondReady.promise]);
     await first.stop();
     expect(tunnel.isConnected()).toBe(true);
-    const proxy = await createClientLibp2pProxy({
+    const peer = await openEnvironmentPeer({
       relayMultiaddrs: second.getMultiaddrs(),
       targetPeerId: tunnel.peerId,
       mode: "relay",
     });
-    cleanups.push(proxy.stop);
-    expect((await fetch(new URL("healthz", proxy.httpBaseUrl + "/"))).status).toBe(200);
+    cleanups.push(peer.stop);
+    const res = await desktopHttpClient(peer).fetch(new Request("https://cove.invalid/healthz"));
+    expect(res.status).toBe(200);
   });
 
   it("re-registers and restores its reservation when a control plane restarts", async () => {
@@ -294,7 +371,7 @@ describe("libp2p-tunnel", () => {
     expect(relay.getEndpointRegistration("reconnect-key")?.peerId).toBe(tunnel.peerId);
   });
 
-  it("proxies HTTP requests, headers, POST bodies, and WebSockets with path prefix stripping", async () => {
+  it("fetches HTTP requests, headers, and POST bodies through relay.fetchEndpoint with pathOverride", async () => {
     const origin = await startOriginFixture();
     cleanups.push(() => origin.close());
 
@@ -323,53 +400,33 @@ describe("libp2p-tunnel", () => {
       expect.arrayContaining([expect.stringContaining(`/p2p/${tunnel.peerId}`)]),
     );
 
-    const gateway = await startGatewayHttpServer({
-      endpointKey: "abc123",
-      stripPathPrefix: "/t/abc123",
-      relay,
-    });
-    cleanups.push(() => gateway.close());
-
-    const getResponse = await fetch(`${gateway.httpBaseUrl}/healthz`);
+    const getResponse = await relay.fetchEndpoint(
+      "abc123",
+      new Request("http://cove-tunnel.invalid/t/abc123/healthz"),
+      "/healthz",
+    );
     expect(getResponse.status).toBe(200);
     expect(getResponse.headers.get("x-origin-header")).toBe("from-origin");
     expect(await getResponse.json()).toEqual({ ok: true, method: "GET", path: "/healthz" });
 
-    const postResponse = await fetch(`${gateway.httpBaseUrl}/echo?foo=bar`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-cove-test": "hello-p2p",
-      },
-      body: JSON.stringify({ payload: 42 }),
-    });
+    const postResponse = await relay.fetchEndpoint(
+      "abc123",
+      new Request("http://cove-tunnel.invalid/t/abc123/echo?foo=bar", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-cove-test": "hello-p2p",
+        },
+        body: JSON.stringify({ payload: 42 }),
+      }),
+      "/echo?foo=bar",
+    );
     expect(postResponse.status).toBe(201);
     expect(await postResponse.json()).toEqual({
       url: "/echo?foo=bar",
       customHeader: "hello-p2p",
       body: { payload: 42 },
     });
-
-    const wsMessages = await new Promise<string[]>((resolve, reject) => {
-      const ws = new WebSocket(`${gateway.wsBaseUrl}/ws?token=xyz`);
-      const received: string[] = [];
-      ws.once("error", reject);
-      ws.on("message", (data) => {
-        received.push(String(data));
-        if (received.length === 1) {
-          ws.send("ping-from-client");
-        } else if (received.length === 2) {
-          ws.close();
-          resolve(received);
-        }
-      });
-    });
-
-    expect(JSON.parse(wsMessages[0] ?? "{}")).toEqual({
-      type: "welcome",
-      url: "/ws?token=xyz",
-    });
-    expect(wsMessages[1]).toBe("echo:ping-from-client");
   });
 
   it.each([
@@ -420,23 +477,7 @@ describe("libp2p-tunnel", () => {
         });
         cleanups.push(peer.stop);
         expect(await peer.connect()).toBe(expectedTransport);
-        const negotiated = await peer.openStream();
-        expect(negotiated.protocol).toBe("/http/1.1");
-        await negotiated.close();
-        return peerHttpClient(async (signal) => {
-          const stream = openDesktopStream(peer);
-          return browserWire({
-            signal,
-            async read() {
-              const message = await stream.read();
-              if (!message) throw new Error("Desktop stream closed");
-              return message;
-            },
-            write: (type, data = new Uint8Array()) => stream.write({ type, data }),
-            close: async () => stream.dispose(),
-            abort: stream.dispose,
-          });
-        });
+        return desktopHttpClient(peer);
       };
       const http = await openClient();
       await new Promise<void>((resolve) => origin.server.close(() => resolve()));
@@ -517,7 +558,7 @@ describe("libp2p-tunnel", () => {
       streamMuxers: [yamux()],
     });
     cleanups.push(async () => environment.stop());
-    await environment.handle(BROWSER_TUNNEL_PROTOCOL, (stream) =>
+    await environment.handle(COVE_TUNNEL_PROTOCOL, (stream) =>
       serveBrowserStream(stream, () => NodeNet.connect(origin.port, "127.0.0.1")),
     );
 
@@ -530,7 +571,9 @@ describe("libp2p-tunnel", () => {
     cleanups.push(() => browser.close());
     expect(browser.getActiveTransport()).toBe("direct");
     const response = await browser.fetch(new Request("https://client.invalid/healthz"));
-    expect(await response.json()).toMatchObject({ ok: true, path: "/healthz" });
+    const bodyText = await response.text();
+    expect(response.headers.get("content-length")).toBe(String(Buffer.byteLength(bodyText)));
+    expect(JSON.parse(bodyText)).toMatchObject({ ok: true, path: "/healthz" });
   });
 
   it("lets one waiter cancel while another connects to the same peer using refreshed LAN hints", async () => {
@@ -550,45 +593,15 @@ describe("libp2p-tunnel", () => {
     });
     cleanups.push(peer.stop);
     const abort = new AbortController();
-    const abandoned = peer.openStream(abort.signal);
-    const remaining = peer.openStream();
+    const abandoned = peer.openFrameStream(abort.signal);
+    const remaining = peer.openFrameStream();
     abort.abort(new Error("Stop waiting"));
     await expect(abandoned).rejects.toThrow("Stop waiting");
     peer.updateAddresses({ direct: host.getMultiaddrs().map(String), relays: [] });
     await (await remaining).close();
   });
 
-  it("negotiates HTTP with an environment advertising the previous tunnel protocol", async () => {
-    const origin = await startOriginFixture();
-    cleanups.push(origin.close);
-    const host = await createLibp2p({
-      addresses: { listen: ["/ip4/127.0.0.1/tcp/0/ws"] },
-      transports: [webSockets()],
-      connectionEncrypters: [noise()],
-      streamMuxers: [yamux()],
-    });
-    cleanups.push(async () => host.stop());
-    await host.handle(COVE_TUNNEL_PROTOCOL, (stream) =>
-      pipeStreamAndSocket(stream, NodeNet.connect(origin.port, "127.0.0.1")),
-    );
-    const peer = await openEnvironmentPeer({
-      targetPeerId: host.peerId.toString(),
-      directMultiaddrs: host.getMultiaddrs().map(String),
-      relayMultiaddrs: [],
-    });
-    cleanups.push(peer.stop);
-    const stream = await peer.openStream();
-    expect(stream.protocol).toBe(COVE_TUNNEL_PROTOCOL);
-    stream.send(
-      Buffer.from("GET /healthz HTTP/1.1\r\nHost: cove.invalid\r\nConnection: close\r\n\r\n"),
-    );
-    const received: Buffer[] = [];
-    for await (const chunk of stream) received.push(Buffer.from(chunk.subarray()));
-    expect(Buffer.concat(received).toString()).toContain("HTTP/1.1 200");
-    await stream.close();
-  });
-
-  it("proxies HTTP and WebSockets via createClientLibp2pProxy in both relay and p2p modes", async () => {
+  it("streams HTTP and WebSockets via openEnvironmentPeer in both relay and p2p modes with connection limits", async () => {
     const origin = await startOriginFixture();
     cleanups.push(() => origin.close());
 
@@ -626,37 +639,37 @@ describe("libp2p-tunnel", () => {
     expect(connection.limits?.bytes).toBeGreaterThan(0n);
     expect(connection.limits?.bytes).toBeLessThanOrEqual(1_048_576n);
 
-    const relayProxy = await createClientLibp2pProxy({
+    const relayPeer = await openEnvironmentPeer({
       relayMultiaddrs: relay.getMultiaddrs(),
       targetPeerId: tunnel.peerId,
       mode: "relay",
     });
-    cleanups.push(() => relayProxy.stop());
+    cleanups.push(relayPeer.stop);
 
-    const transportRelay = await relayProxy.connect();
-    expect(transportRelay).toBe("relay");
-
-    const relayRes = await fetch(`${relayProxy.httpBaseUrl}/healthz`);
+    expect(await relayPeer.connect()).toBe("relay");
+    const relayRes = await desktopHttpClient(relayPeer).fetch(
+      new Request("https://cove.invalid/healthz"),
+    );
     expect(relayRes.status).toBe(200);
     expect(await relayRes.json()).toEqual({ ok: true, method: "GET", path: "/healthz" });
 
-    const p2pProxy = await createClientLibp2pProxy({
+    const p2pPeer = await openEnvironmentPeer({
       relayMultiaddrs: relay.getMultiaddrs(),
       targetPeerId: tunnel.peerId,
       directMultiaddrs: relay.getEndpointRegistration("p2p-key")!.directMultiaddrs,
       mode: "p2p",
     });
-    cleanups.push(() => p2pProxy.stop());
+    cleanups.push(p2pPeer.stop);
 
-    const transportP2p = await p2pProxy.connect();
-    expect(transportP2p).toBe("direct");
-    expect((await fetch(new URL("/healthz", p2pProxy.httpBaseUrl))).status).toBe(404);
+    expect(await p2pPeer.connect()).toBe("direct");
+    const p2pHttp = desktopHttpClient(p2pPeer);
+    expect((await p2pHttp.fetch(new Request("https://cove.invalid/missing"))).status).toBe(404);
 
     const p2pWsReply = await new Promise<string>((resolve, reject) => {
-      const ws = new WebSocket(`${p2pProxy.wsBaseUrl}/ws?mode=p2p`);
+      const ws = p2pHttp.socket(new URL("wss://cove.invalid/ws?mode=p2p"));
       let count = 0;
-      ws.once("error", reject);
-      ws.on("message", (data) => {
+      ws.onerror = () => reject(new Error("p2p socket failed"));
+      ws.onmessage = ({ data }) => {
         count += 1;
         if (count === 1) {
           ws.send("hello-dcutr");
@@ -664,7 +677,7 @@ describe("libp2p-tunnel", () => {
           ws.close();
           resolve(String(data));
         }
-      });
+      };
     });
     expect(p2pWsReply).toBe("echo:hello-dcutr");
   });

@@ -1,5 +1,3 @@
-import type * as NodeHttp from "node:http";
-import type * as NodeStream from "node:stream";
 import { noise } from "@chainsafe/libp2p-noise";
 import { yamux } from "@chainsafe/libp2p-yamux";
 import {
@@ -15,15 +13,9 @@ import { tcp } from "@libp2p/tcp";
 import { webSockets } from "@libp2p/websockets";
 import { createLibp2p } from "libp2p";
 
+import { COVE_TUNNEL_PROTOCOL, framedStream } from "./browserProtocol.ts";
+import { peerHttpClient } from "./peerHttpClient.ts";
 import {
-  proxyHttpRequestOverStream,
-  proxyUpgradeOverStream,
-  writeUpgradeErrorResponse,
-  type HttpProxyOptions,
-} from "./httpBridge.ts";
-import {
-  COVE_TUNNEL_PROTOCOL,
-  HTTP_OVER_LIBP2P,
   COVE_TUNNEL_REGISTER_PROTOCOL,
   loadOrCreateLibp2pPrivateKey,
   readBoundedJsonLine,
@@ -86,20 +78,15 @@ export interface RelayLibp2pNode {
   getMultiaddrs: () => string[];
   getEndpointRegistration: (endpointKey: string) => RelayRegisteredEndpoint | null;
   isEndpointConnected: (endpointKey: string) => boolean;
-  openEndpointStream: (endpointKey: string, options?: { signal?: AbortSignal }) => Promise<Stream>;
-  proxyHttpRequest: (
+  openEndpointStream: (
     endpointKey: string,
-    req: NodeHttp.IncomingMessage,
-    res: NodeHttp.ServerResponse,
-    options?: HttpProxyOptions,
-  ) => Promise<void>;
-  proxyUpgrade: (
+    options?: { signal?: AbortSignal; protocol?: string | string[] },
+  ) => Promise<Stream>;
+  fetchEndpoint: (
     endpointKey: string,
-    req: NodeHttp.IncomingMessage,
-    socket: NodeStream.Duplex,
-    head: Buffer,
-    options?: { readonly stripPathPrefix?: string },
-  ) => Promise<void>;
+    request: Request,
+    pathOverride?: string,
+  ) => Promise<Response>;
   stop: () => Promise<void>;
 }
 
@@ -282,8 +269,9 @@ export async function createRelayLibp2pNode(
 
   const openEndpointStream = async (
     endpointKey: string,
-    openOptions?: { signal?: AbortSignal },
+    openOptions?: { signal?: AbortSignal; protocol?: string | string[] },
   ): Promise<Stream> => {
+    const protocol = openOptions?.protocol ?? COVE_TUNNEL_PROTOCOL;
     const signalForAttempt = () =>
       AbortSignal.any([
         AbortSignal.timeout(4000),
@@ -292,7 +280,7 @@ export async function createRelayLibp2pNode(
     const entry = registrations.get(endpointKey);
     if (entry?.connection.status === "open") {
       try {
-        return await entry.connection.newStream([HTTP_OVER_LIBP2P, COVE_TUNNEL_PROTOCOL], {
+        return await entry.connection.newStream(protocol, {
           runOnLimitedConnection: true,
           signal: signalForAttempt(),
         });
@@ -310,7 +298,7 @@ export async function createRelayLibp2pNode(
       const signal = signalForAttempt();
       try {
         const connection = await node.dial(candidates, { signal, force });
-        return await connection.newStream([HTTP_OVER_LIBP2P, COVE_TUNNEL_PROTOCOL], {
+        return await connection.newStream(protocol, {
           runOnLimitedConnection: true,
           signal,
         });
@@ -342,56 +330,39 @@ export async function createRelayLibp2pNode(
       return entry.connection.status === "open";
     },
     openEndpointStream,
-    proxyHttpRequest: async (endpointKey, req, res, proxyOptions) => {
+    fetchEndpoint: async (endpointKey, request, pathOverride) => {
       let stream: Stream;
       try {
-        stream = await openEndpointStream(endpointKey);
-      } catch (error) {
-        if (!res.headersSent && !res.writableEnded) {
-          res.statusCode = 502;
-          res.setHeader("content-type", "application/json");
-          res.end(
-            JSON.stringify({
-              error: "tunnel_unavailable",
-              message: error instanceof Error ? error.message : String(error),
-            }),
-          );
-        }
-        return;
-      }
-
-      await proxyHttpRequestOverStream({
-        stream,
-        req,
-        res,
-        ...(proxyOptions?.stripPathPrefix !== undefined
-          ? { stripPathPrefix: proxyOptions.stripPathPrefix }
-          : {}),
-        ...(proxyOptions?.onError !== undefined ? { onError: proxyOptions.onError } : {}),
-      });
-    },
-    proxyUpgrade: async (endpointKey, req, socket, head, proxyOptions) => {
-      let stream: Stream;
-      try {
-        stream = await openEndpointStream(endpointKey);
-      } catch {
-        writeUpgradeErrorResponse(socket, 502, "Tunnel Unavailable");
-        return;
-      }
-
-      try {
-        await proxyUpgradeOverStream({
-          stream,
-          req,
-          socket,
-          head,
-          ...(proxyOptions?.stripPathPrefix !== undefined
-            ? { stripPathPrefix: proxyOptions.stripPathPrefix }
-            : {}),
+        stream = await openEndpointStream(endpointKey, {
+          protocol: COVE_TUNNEL_PROTOCOL,
+          signal: request.signal,
         });
       } catch (error) {
-        stream.abort(error instanceof Error ? error : new Error(String(error)));
-        writeUpgradeErrorResponse(socket, 502, "Bad Gateway");
+        if (request.signal.aborted) throw error;
+        return Response.json(
+          {
+            error: "tunnel_unavailable",
+            message: error instanceof Error ? error.message : String(error),
+          },
+          { status: 502 },
+        );
+      }
+
+      try {
+        return await peerHttpClient(async () => framedStream(stream)).fetch(
+          request,
+          undefined,
+          pathOverride,
+        );
+      } catch (error) {
+        if (request.signal.aborted) throw error;
+        return Response.json(
+          {
+            error: "tunnel_upstream_failed",
+            message: error instanceof Error ? error.message : String(error),
+          },
+          { status: 502 },
+        );
       }
     },
     stop: async () => {

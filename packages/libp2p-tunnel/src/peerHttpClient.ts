@@ -7,6 +7,7 @@ export function peerHttpClient(openWire: (signal: AbortSignal) => Promise<Browse
     async fetch(
       request: Request,
       onUploadProgress?: (bytesSent: number) => void,
+      pathOverride?: string,
     ): Promise<Response> {
       const wire = await openWire(request.signal);
       let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
@@ -40,7 +41,7 @@ export function peerHttpClient(openWire: (signal: AbortSignal) => Promise<Browse
         const url = new URL(request.url);
         await wire.json({
           method: request.method,
-          path: url.pathname + url.search,
+          path: pathOverride ?? url.pathname + url.search,
           headers: [...request.headers],
         });
         const upload = async () => {

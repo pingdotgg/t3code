@@ -12,7 +12,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Option from "effect/Option";
-import { LanPeerHost } from "./LanPeerHost.ts";
+import { EnvironmentPeerHost } from "./EnvironmentPeerHost.ts";
 import * as Schema from "effect/Schema";
 
 import packageJson from "../../package.json" with { type: "json" };
@@ -188,7 +188,7 @@ const makeIdentity = Effect.gen(function* () {
 export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const serverConfig = yield* ServerConfig.ServerConfig;
-  const lan = Option.getOrUndefined(yield* Effect.serviceOption(LanPeerHost));
+  const peerHost = Option.getOrUndefined(yield* Effect.serviceOption(EnvironmentPeerHost));
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const identity = yield* ServerEnvironmentIdentity;
   const hostPlatform = yield* HostProcess.Platform;
@@ -318,7 +318,7 @@ export const make = Effect.gen(function* () {
     // Publishing opt-in and relay links change at runtime; read the capability per request.
     getDescriptor: readAgentActivityPublishingActive(secrets).pipe(
       Effect.map((agentActivityPublishing) => {
-        const lanPeer = lan?.getPeer();
+        const lanPeer = peerHost?.getLanPeer();
         return {
           ...descriptor,
           ...(lanPeer ? { lanPeer } : {}),

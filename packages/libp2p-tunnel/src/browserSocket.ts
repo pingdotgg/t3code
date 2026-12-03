@@ -14,7 +14,7 @@ export class PeerWebSocket extends EventTarget implements WebSocket {
   readonly CLOSING = 2;
   readonly CLOSED = 3;
   readyState: WebSocket["readyState"] = this.CONNECTING;
-  binaryType: BinaryType = "blob";
+  binaryType: WebSocket["binaryType"] = "blob";
   bufferedAmount = 0;
   readonly extensions = "";
   protocol = "";
@@ -140,8 +140,15 @@ export class PeerWebSocket extends EventTarget implements WebSocket {
     this.lifetime.abort();
     if (clean) void this.wire?.close().catch(() => {});
     else {
-      this.wire?.abort(new Error("Environment tunnel closed"));
-      const error = new Event("error");
+      const cause = new Error("Environment tunnel closed");
+      this.wire?.abort(cause);
+      const error = Object.assign(new Event("error"), {
+        message: cause.message,
+        filename: "",
+        lineno: 0,
+        colno: 0,
+        error: cause,
+      });
       this.dispatchEvent(error);
       this.onerror?.(error);
     }

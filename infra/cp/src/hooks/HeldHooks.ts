@@ -1,9 +1,8 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Result from "effect/Result";
-
-import { normalizeRelayIssuer } from "@t3tools/shared/relayJwt";
 
 import * as RelayConfiguration from "../Config.ts";
 import {
@@ -14,6 +13,7 @@ import {
 } from "../deploymentConfig.ts";
 import { validateManagedEndpoint } from "../environments/EnvironmentConnector.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
+import * as Libp2pTunnelRegistry from "../environments/Libp2pTunnelRegistry.ts";
 import * as ManagedEndpointAllocations from "../environments/ManagedEndpointAllocations.ts";
 import * as HookInbox from "./HookInbox.ts";
 
@@ -53,6 +53,9 @@ const make = Effect.gen(function* () {
   const allocations = yield* ManagedEndpointAllocations.ManagedEndpointAllocations;
   const settings = yield* RelayConfiguration.RelayConfiguration;
   const inbox = yield* HookInbox.HookInbox;
+  const tunnelRegistry = Option.getOrUndefined(
+    yield* Effect.serviceOption(Libp2pTunnelRegistry.Libp2pTunnelRegistry),
+  );
 
   const resolveEndpoint: HeldHooks["Service"]["resolveEndpoint"] = Effect.fn(
     "relay.hooks.resolve_endpoint",
@@ -78,9 +81,8 @@ const make = Effect.gen(function* () {
       relayIssuer: settings.relayIssuer,
     });
     if (Result.isFailure(result)) return null;
-    const internalBaseUrl = settings.libp2p?.internalGatewayBaseUrl;
-    const httpBaseUrl = internalBaseUrl
-      ? `${normalizeRelayIssuer(internalBaseUrl)}/t/${endpointKey}/`
+    const httpBaseUrl = tunnelRegistry?.enabled
+      ? Libp2pTunnelRegistry.internalTunnelBaseUrl(endpointKey)
       : result.success.httpBaseUrl;
     return {
       ...result.success,

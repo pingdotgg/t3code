@@ -45,10 +45,12 @@ when needed. The relay can observe routing metadata but cannot read that
 application stream.
 
 The public `/t/<endpointKey>/` address exposes tunnel reachability metadata,
-not application HTTP or WebSocket forwarding. The internal gateway permits
-only control requests and automation hook routes. Do not restore a public
-plaintext proxy to work around browser transport restrictions; these
-boundaries are enforced in the [server](../../infra/cp/src/server.ts).
+not application HTTP or WebSocket forwarding. Control requests and automation
+hook routes reach connected environments in-process via `makeInternalTunnelFetch`
+over the unified tunnel protocol (`/cove/tunnel/1.0.0`). Do not restore a public plaintext proxy to work
+around browser transport restrictions; these boundaries are enforced in
+[Libp2pTunnelRegistry](../../infra/cp/src/environments/Libp2pTunnelRegistry.ts)
+and the [server](../../infra/cp/src/server.ts).
 
 ## A link outlives its transport
 

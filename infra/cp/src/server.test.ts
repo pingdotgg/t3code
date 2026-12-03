@@ -9,10 +9,11 @@ import { PGlite } from "@electric-sql/pglite";
 import { describe, expect, it } from "@effect/vitest";
 import {
   createEnvironmentLibp2pTunnel,
-  createClientLibp2pProxy,
   environmentPeerIdFromKey,
   loadOrCreateLibp2pPrivateKey,
 } from "@covecode/libp2p-tunnel";
+import { openDesktopStream, openEnvironmentPeer } from "@covecode/libp2p-tunnel/desktop";
+import { browserWire, peerHttpClient } from "@covecode/libp2p-tunnel/http-client";
 import * as PgDrizzle from "drizzle-orm/effect-postgres";
 import * as Deferred from "effect/Deferred";
 import * as DateTime from "effect/DateTime";
@@ -729,9 +730,9 @@ describe("cove-cp", () => {
             },
           ],
         });
-        const proxy = yield* Effect.acquireRelease(
+        const peer = yield* Effect.acquireRelease(
           Effect.promise(() =>
-            createClientLibp2pProxy({
+            openEnvironmentPeer({
               relayMultiaddrs: [second.qualified],
               targetPeerId: redundant.peerId,
               mode: "relay",
@@ -739,10 +740,24 @@ describe("cove-cp", () => {
           ),
           (value) => Effect.promise(() => value.stop()),
         );
-        const throughCircuit = yield* Effect.promise(() =>
-          httpRequestJson({ url: proxy.httpBaseUrl + "/hello" }),
+        const client = peerHttpClient(async (signal) => {
+          const stream = openDesktopStream(peer);
+          return browserWire({
+            signal,
+            async read() {
+              const message = await stream.read();
+              if (!message) throw new Error("Desktop stream closed");
+              return message;
+            },
+            write: (type, data = new Uint8Array()) => stream.write({ type, data }),
+            close: async () => stream.dispose(),
+            abort: stream.dispose,
+          });
+        });
+        const throughCircuit = yield* Effect.promise(async () =>
+          (await client.fetch(new Request("https://cove.invalid/hello"))).json(),
         );
-        expect(throughCircuit.body).toMatchObject({ from: "dummy-env" });
+        expect(throughCircuit).toMatchObject({ from: "dummy-env" });
         const afterFailure = yield* Effect.promise(() =>
           httpRequestJson({
             url: `${other.baseUrl}/v1/hooks/${endpointKey}/demo/tok%2Fen`,

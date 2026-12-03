@@ -404,11 +404,10 @@ const make = Effect.gen(function* () {
     endpoint: RelayManagedEndpoint,
     allocation: ManagedEndpointAllocations.ManagedEndpointAllocation | null,
   ): string => {
-    const internalBaseUrl = settings.libp2p?.internalGatewayBaseUrl;
-    if (!internalBaseUrl || !allocation) return endpoint.httpBaseUrl;
+    if (!tunnelRegistry?.enabled || !allocation) return endpoint.httpBaseUrl;
     const key = endpointKeyFromTunnelName(namespace, allocation.tunnelName);
     if (!key) return endpoint.httpBaseUrl;
-    return `${normalizeRelayIssuer(internalBaseUrl)}/t/${key}/`;
+    return Libp2pTunnelRegistry.internalTunnelBaseUrl(key);
   };
   const enrichEndpointWithLibp2p = Effect.fn("cp.enrich_endpoint")(function* (
     endpoint: RelayManagedEndpoint,

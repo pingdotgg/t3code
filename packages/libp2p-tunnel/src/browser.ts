@@ -1,15 +1,14 @@
-import { raceSignal } from "race-signal";
 import { noise } from "@chainsafe/libp2p-noise";
 import { yamux } from "@chainsafe/libp2p-yamux";
 import { circuitRelayTransport } from "@libp2p/circuit-relay-v2";
 import { identify } from "@libp2p/identify";
-import type { Connection } from "@libp2p/interface";
 import { peerIdFromString } from "@libp2p/peer-id";
 import { webRTC, webRTCDirect } from "@libp2p/webrtc";
 import { webSockets } from "@libp2p/websockets";
 import { CODE_P2P, multiaddr } from "@multiformats/multiaddr";
 import { createLibp2p } from "libp2p";
-import { BROWSER_TUNNEL_PROTOCOL, framedStream } from "./browserProtocol.ts";
+import { COVE_TUNNEL_PROTOCOL, framedStream } from "./browserProtocol.ts";
+import { createPeerConnector } from "./peerConnector.ts";
 import { peerHttpClient } from "./peerHttpClient.ts";
 
 export async function openBrowserTunnel(input: {
@@ -56,89 +55,64 @@ export async function openBrowserTunnel(input: {
     streamMuxers: [yamux()],
     services: { identify: identify() },
   });
-  const lifetime = new AbortController();
-  let dialing: Promise<Connection> | undefined;
-  let upgrading: Promise<unknown> | undefined;
-  let lastAttempt = 0;
-  async function tryDirect() {
-    lastAttempt = Date.now();
+
+  let lastDirectAttempt = 0;
+  function tryDirect(signal: AbortSignal) {
+    lastDirectAttempt = Date.now();
     return node.dial(direct, {
       force: true,
-      signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(3500)]),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(3500)]),
     });
   }
-  function connect(): Promise<Connection> {
-    const connections = node.getConnections(peer).filter((c) => c.status === "open");
-    const preferred = connections.find((c) => c.direct);
-    if (preferred) return Promise.resolve(preferred);
-    if (connections[0]) {
-      if (direct.length && !upgrading && Date.now() - lastAttempt > 30_000)
-        upgrading = tryDirect()
-          .catch(() => {})
-          .finally(() => {
-            upgrading = undefined;
-          });
-      return Promise.resolve(connections[0]);
-    }
-    dialing ??= (async () => {
+
+  const connector = createPeerConnector({
+    node,
+    peer,
+    preferDirect: true,
+    canUpgrade: () => direct.length > 0 && Date.now() - lastDirectAttempt > 30_000,
+    upgradeDirect: tryDirect,
+    upgradeIntervalMs: 0,
+    dial: async (signal) => {
       if (direct.length > 0) {
         try {
-          return await tryDirect();
+          return await tryDirect(signal);
         } catch (error) {
           if (relayed.length === 0 && !input.refreshDirect) throw error;
         }
       }
       if (relayed.length === 0 && input.refreshDirect) {
-        const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(4000)]);
+        const refreshSignal = AbortSignal.any([signal, AbortSignal.timeout(4000)]);
         const previous = direct;
-        const discovered = await input.refreshDirect(signal);
+        const discovered = await input.refreshDirect(refreshSignal);
         if (direct === previous) direct = browserAddresses(discovered);
         if (!direct.length) throw new Error("No browser-accessible address for the paired peer");
-        return tryDirect();
+        return tryDirect(signal);
       }
       return node.dial(relayed, {
-        signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(10_000)]),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
       });
-    })().finally(() => {
-      dialing = undefined;
-    });
-    return dialing;
-  }
+    },
+  });
+
   try {
-    await connect();
+    await connector.ensureConnection();
   } catch (error) {
-    lifetime.abort();
-    await node.stop();
+    await connector.close();
     throw error;
   }
+
   return {
     updateAddresses(hints: { direct: readonly string[]; relays: readonly string[] }) {
       ({ direct, relayed, relayNodes } = addresses(hints));
     },
-    getActiveTransport: () => {
-      const open = node.getConnections(peer).filter((connection) => connection.status === "open");
-      return open.some((connection) => connection.direct)
-        ? "direct"
-        : open.length
-          ? "relay"
-          : "disconnected";
-    },
+    getActiveTransport: connector.getActiveTransport,
     ...peerHttpClient(async (signal) => {
-      signal.throwIfAborted();
-      const conn = await raceSignal(connect(), signal);
-      if (!conn.remotePeer.equals(peer)) throw new Error("Unexpected environment peer");
-      const stream = await conn.newStream(BROWSER_TUNNEL_PROTOCOL, {
-        runOnLimitedConnection: true,
-        signal: AbortSignal.any([signal, lifetime.signal]),
-      });
+      const { stream, transport } = await connector.openStream(COVE_TUNNEL_PROTOCOL, signal);
       return {
         ...framedStream(stream),
-        transport: conn.direct ? ("direct" as const) : ("relay" as const),
+        transport,
       };
     }),
-    async close() {
-      lifetime.abort();
-      await node.stop();
-    },
+    close: connector.close,
   };
 }

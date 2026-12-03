@@ -9,7 +9,6 @@
     },
     "./desktop": "./src/desktopStream.ts",
     "./http-client": "./src/peerHttpClient.ts",
-    "./proxy": "./src/p2pProxy.ts",
     "./browser": {
       "types": "./src/browser.ts",
       "import": "./src/browser.ts"

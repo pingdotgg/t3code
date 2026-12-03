@@ -4,7 +4,6 @@ import * as NodeEvents from "node:events";
 import { WebSocket, createWebSocketStream } from "ws";
 import type { Stream } from "@libp2p/interface";
 import {
-  type BrowserWire,
   chunkSize,
   closePayload,
   readClosePayload,
@@ -14,16 +13,14 @@ import {
   textBytes,
 } from "./browserProtocol.ts";
 
-export async function serveBrowserStream(stream: Stream, connect: () => NodeStream.Duplex) {
-  return serveBrowserWire(framedStream(stream), connect, 16 * 1024 * 1024);
-}
+const MAX_WEBSOCKET_PAYLOAD = 16 * 1024 * 1024;
 
-export async function serveBrowserWire(
-  wire: BrowserWire,
+export async function serveBrowserStream(
+  stream: Stream,
   connect: () => NodeStream.Duplex | Promise<NodeStream.Duplex>,
-  maxPayload?: number,
   selectedTransport?: () => "direct" | "relay" | undefined,
 ) {
+  const wire = framedStream(stream);
   let target: NodeStream.Duplex | undefined;
   try {
     const head = requestHead(await wire.readJson());
@@ -46,7 +43,7 @@ export async function serveBrowserWire(
       const socket = new WebSocket(`ws://cove.invalid${head.path}`, head.protocols, {
         headers,
         createConnection,
-        ...(maxPayload !== undefined ? { maxPayload } : {}),
+        maxPayload: MAX_WEBSOCKET_PAYLOAD,
       });
       // Object mode preserves text frames and lets Node pause reads on libp2p backpressure.
       const duplex = createWebSocketStream(socket, { readableObjectMode: true });
@@ -113,7 +110,7 @@ export async function serveBrowserWire(
         const pairs: string[][] = [];
         for (let i = 0; i < res.rawHeaders.length; i += 2) {
           const name = res.rawHeaders[i]!;
-          if (!/^(set-cookie|connection|transfer-encoding|content-length)$/iu.test(name))
+          if (!/^(set-cookie|connection|transfer-encoding)$/iu.test(name))
             pairs.push([name, res.rawHeaders[i + 1]!]);
         }
         await wire.json({ status: res.statusCode, headers: pairs });

@@ -37,7 +37,7 @@ import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "./background/HostPowerMonitor.ts";
 import * as KeepAwake from "./background/KeepAwake.ts";
 import { EnvironmentHttpServer } from "./environment/EnvironmentHttpServer.ts";
-import * as LanPeerHost from "./environment/LanPeerHost.ts";
+import * as EnvironmentPeerHost from "./environment/EnvironmentPeerHost.ts";
 import * as ServerConfig from "./config.ts";
 import { withRootRequestSpans, withUntracedRequests } from "./http.ts";
 import * as ServerHttp from "./http.ts";
@@ -552,8 +552,10 @@ const layerProjectFaviconResolver = ProjectFaviconResolver.layer.pipe(
   Layer.provide(T3ProjectFileLoader.layer),
 );
 
+const layerEnvironmentPeerHost = EnvironmentPeerHost.layer.pipe(Layer.provide(ManagedPolicy.layer));
+
 const layerServerEnvironment = ServerEnvironment.layer.pipe(
-  Layer.provide(Layer.merge(ServerSecretStore.layer, LanPeerHost.layer)),
+  Layer.provide(Layer.merge(ServerSecretStore.layer, layerEnvironmentPeerHost)),
 );
 
 const layerAuth = EnvironmentAuth.layer.pipe(
@@ -563,7 +565,9 @@ const layerAuth = EnvironmentAuth.layer.pipe(
 );
 
 const layerCloudManagedEndpointRuntime = Layer.mergeAll(
-  CloudManagedEndpointRuntime.layer.pipe(Layer.provide(ServerSecretStore.layer)),
+  CloudManagedEndpointRuntime.layer.pipe(
+    Layer.provide(Layer.merge(ServerSecretStore.layer, layerEnvironmentPeerHost)),
+  ),
 );
 
 const layerScheduledTaskWebhookOrigin = Layer.effect(

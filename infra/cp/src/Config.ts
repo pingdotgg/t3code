@@ -37,7 +37,6 @@ export interface Libp2pGatewayConfiguration {
   readonly keyPath?: string;
   readonly connectionLimits?: NonNullable<RelayLibp2pNodeOptions["connectionLimits"]>;
   readonly tunnelSecret: Redacted.Redacted<string>;
-  readonly internalGatewayBaseUrl?: string;
 }
 
 export class RelayConfiguration extends Context.Service<

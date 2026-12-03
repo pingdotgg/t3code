@@ -1,12 +1,7 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Node HTTP types for libp2p tunnel proxy.
-import type * as NodeHttp from "node:http";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Node stream types for libp2p tunnel proxy.
-import type * as NodeStream from "node:stream";
 import { hmac } from "@noble/hashes/hmac";
 import { sha256 } from "@noble/hashes/sha2";
 import {
   createRelayLibp2pNode,
-  type HttpProxyOptions,
   type RelayLibp2pNode,
   type RelayRegisteredEndpoint,
 } from "@covecode/libp2p-tunnel";
@@ -23,10 +18,17 @@ import * as Redacted from "effect/Redacted";
 import * as RelayConfiguration from "../Config.ts";
 import {
   DEFAULT_MANAGED_ENDPOINT_NAMESPACE,
+  extractEndpointKeyFromPath,
   managedEndpointTunnelNameForKey,
 } from "../deploymentConfig.ts";
 import * as EnvironmentLinks from "./EnvironmentLinks.ts";
 import * as ManagedEndpointAllocations from "./ManagedEndpointAllocations.ts";
+
+export const INTERNAL_TUNNEL_ORIGIN = "http://cove-tunnel.invalid";
+
+export function internalTunnelBaseUrl(endpointKey: string): string {
+  return `${INTERNAL_TUNNEL_ORIGIN}/t/${endpointKey}/`;
+}
 
 export function deriveTunnelConnectorToken(
   secret: string,
@@ -76,19 +78,11 @@ export interface Libp2pTunnelRegistryService {
   readonly getMultiaddrs: () => ReadonlyArray<string>;
   readonly getEndpointRegistration: (endpointKey: string) => RelayRegisteredEndpoint | null;
   readonly isEndpointConnected: (endpointKey: string) => boolean;
-  readonly proxyHttpRequest: (
+  readonly fetchEndpoint: (
     endpointKey: string,
-    req: NodeHttp.IncomingMessage,
-    res: NodeHttp.ServerResponse,
-    options?: HttpProxyOptions,
-  ) => Promise<void>;
-  readonly proxyUpgrade: (
-    endpointKey: string,
-    req: NodeHttp.IncomingMessage,
-    socket: NodeStream.Duplex,
-    head: Buffer,
-    options?: { readonly stripPathPrefix?: string },
-  ) => Promise<void>;
+    request: Request,
+    pathOverride?: string,
+  ) => Promise<Response>;
 }
 
 export class Libp2pTunnelRegistry extends Context.Service<
@@ -96,27 +90,39 @@ export class Libp2pTunnelRegistry extends Context.Service<
   Libp2pTunnelRegistryService
 >()("cove-cp/environments/Libp2pTunnelRegistry") {}
 
+export function makeInternalTunnelFetch(
+  registry: Libp2pTunnelRegistryService,
+  fallbackFetch: typeof globalThis.fetch,
+): typeof globalThis.fetch {
+  return (input, init) => {
+    const req = input instanceof Request ? input : new Request(input, init);
+    const url = new URL(req.url);
+    if (url.origin !== INTERNAL_TUNNEL_ORIGIN) {
+      return fallbackFetch(input, init);
+    }
+    const endpointKey = extractEndpointKeyFromPath(url.pathname);
+    const path = endpointKey !== null ? url.pathname.slice(`/t/${endpointKey}`.length) : "";
+    const control =
+      req.method === "POST" &&
+      (path === "/api/cove-connect/health" || path === "/api/cove-connect/mint-credential");
+    const hook =
+      ["GET", "POST", "PUT", "PATCH"].includes(req.method) &&
+      /^\/api\/hooks\/[^/?#]+\/[^/?#]+$/u.test(path);
+    if (endpointKey === null || (!control && !hook)) {
+      return Promise.resolve(new Response(null, { status: 404 }));
+    }
+    return registry.fetchEndpoint(endpointKey, req, `${path}${url.search}`);
+  };
+}
+
 const makeDisabledService = (): Libp2pTunnelRegistryService => ({
   enabled: false,
   peerId: null,
   getMultiaddrs: () => [],
   getEndpointRegistration: () => null,
   isEndpointConnected: () => false,
-  proxyHttpRequest: async (_endpointKey, _req, res) => {
-    if (!res.headersSent && !res.writableEnded) {
-      res.statusCode = 502;
-      res.setHeader("content-type", "application/json");
-      res.end(JSON.stringify({ error: "tunnel_unavailable", reason: "libp2p_disabled" }));
-    }
-  },
-  proxyUpgrade: async (_endpointKey, _req, socket) => {
-    if (!socket.destroyed && socket.writable) {
-      socket.write(
-        "HTTP/1.1 502 Tunnel Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
-      );
-      socket.destroy();
-    }
-  },
+  fetchEndpoint: async () =>
+    Response.json({ error: "tunnel_unavailable", reason: "libp2p_disabled" }, { status: 502 }),
 });
 
 export function advertisedRelayMultiaddrs(
@@ -269,10 +275,8 @@ export const layerLive = Layer.effect(
       getMultiaddrs: () => node.getMultiaddrs(),
       getEndpointRegistration: (endpointKey) => node.getEndpointRegistration(endpointKey),
       isEndpointConnected: (endpointKey) => node.isEndpointConnected(endpointKey),
-      proxyHttpRequest: (endpointKey, req, res, options) =>
-        node.proxyHttpRequest(endpointKey, req, res, options),
-      proxyUpgrade: (endpointKey, req, socket, head, options) =>
-        node.proxyUpgrade(endpointKey, req, socket, head, options),
+      fetchEndpoint: (endpointKey, request, pathOverride) =>
+        node.fetchEndpoint(endpointKey, request, pathOverride),
     });
   }),
 );

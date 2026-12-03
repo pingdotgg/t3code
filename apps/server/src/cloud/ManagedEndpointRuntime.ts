@@ -4,10 +4,8 @@ import {
   type RelayManagedEndpointRuntimeConfig,
 } from "@t3tools/contracts/relay";
 import {
-  ENVIRONMENT_PEER_KEY_FILE,
-  createEnvironmentLibp2pTunnel,
   type EnvironmentLibp2pTunnel,
-  type EnvironmentLibp2pTunnelOptions,
+  type EnvironmentRelayOptions,
   type EnvironmentTunnelStatusEvent,
   TunnelRegistrationUnauthorizedError,
 } from "@covecode/libp2p-tunnel";
@@ -30,7 +28,7 @@ import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import { EnvironmentHttpServer } from "../environment/EnvironmentHttpServer.ts";
+import { EnvironmentPeerHost } from "../environment/EnvironmentPeerHost.ts";
 import * as ServerConfig from "../config.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
@@ -41,8 +39,8 @@ import {
 } from "./config.ts";
 import { relayUrlConfig } from "./publicConfig.ts";
 
-export type CreateEnvironmentLibp2pTunnelFn = (
-  options: EnvironmentLibp2pTunnelOptions,
+export type ConnectRelayTunnelFn = (
+  options: EnvironmentRelayOptions,
 ) => Promise<EnvironmentLibp2pTunnel>;
 
 export type CloudManagedEndpointRuntimeStatus =
@@ -214,13 +212,11 @@ const stopConnector = (connector: ActiveConnector | null) =>
     : Effect.void;
 
 /** @public */
-export const make = Effect.fn("CloudManagedEndpointRuntime.make")(function* (factoryOptions?: {
-  readonly createTunnel?: CreateEnvironmentLibp2pTunnelFn;
-}) {
-  const createTunnel = factoryOptions?.createTunnel ?? createEnvironmentLibp2pTunnel;
+export const make = Effect.fn("CloudManagedEndpointRuntime.make")(function* (
+  connectRelay: ConnectRelayTunnelFn,
+) {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const serverConfig = yield* ServerConfig.ServerConfig;
-  const server = yield* EnvironmentHttpServer;
   const path = yield* Path.Path;
   const httpClient = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk);
   const connectAllowed = ManagedLimits.allowsConnect(yield* ManagedPolicy.ManagedPolicy);
@@ -405,7 +401,6 @@ export const make = Effect.fn("CloudManagedEndpointRuntime.make")(function* (fac
       (relayUrl !== null ? `${relayUrl.replace(/\/+$/u, "")}/t/${endpointKey}/` : null);
     const hostname = extractUrlHost(publicHttpBaseUrl);
     const originUrl = formatOriginUrl(origin);
-    const keyPath = path.join(serverConfig.stateDir, ENVIRONMENT_PEER_KEY_FILE);
 
     let stopped = false;
     let attached = false;
@@ -437,14 +432,12 @@ export const make = Effect.fn("CloudManagedEndpointRuntime.make")(function* (fac
 
     const startOutcome = yield* Effect.tryPromise({
       try: () =>
-        createTunnel({
+        connectRelay({
           relayMultiaddrs,
           endpointId,
           endpointKey,
           connectorToken: config.connectorToken,
-          server,
           enableP2p: config.transportMode !== "relay",
-          keyPath,
           onStatusChange,
         }),
       catch: (cause) =>
@@ -616,7 +609,13 @@ export const make = Effect.fn("CloudManagedEndpointRuntime.make")(function* (fac
   return runtime;
 });
 
-export const layer = Layer.effect(CloudManagedEndpointRuntime, make());
+export const layer = Layer.effect(
+  CloudManagedEndpointRuntime,
+  Effect.gen(function* () {
+    const peerHost = yield* EnvironmentPeerHost;
+    return yield* make(peerHost.connectRelay);
+  }),
+);
 
-export const layerWithFactory = (createTunnel: CreateEnvironmentLibp2pTunnelFn) =>
-  Layer.effect(CloudManagedEndpointRuntime, make({ createTunnel }));
+export const layerWithFactory = (connectRelay: ConnectRelayTunnelFn) =>
+  Layer.effect(CloudManagedEndpointRuntime, make(connectRelay));
