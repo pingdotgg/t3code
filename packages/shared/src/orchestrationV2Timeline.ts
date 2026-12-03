@@ -128,12 +128,9 @@ export function createOrchestrationV2TurnItemVisibility(input: {
   };
 }
 
-const INTERIM_NARRATION_VERBS =
-  "check|read|look|inspect|run|search|edit|update|fix|test|verify|start|open|create|write|build|investigate|fetch|pull|push|commit|wait|watch|review|compare|trace|find|grep|scan|query|continue|proceed|try|clean|kill|stop";
-const INTERIM_NARRATION_START_RE = new RegExp(
-  `^(?:now )?(?:let me (?:now |first |also |quickly )?(?:${INTERIM_NARRATION_VERBS}|see|take|get|dig|explore)|i(?:['’]ll| will| am|['’]m) (?:now |going to )?(?:${INTERIM_NARRATION_VERBS})|i(?:['’]m| am) (?:now |still |currently )?(?:checking|reading|looking|inspecting|running|searching|editing|updating|fixing|testing|verifying|starting|opening|creating|writing|building|investigating|fetching|pulling|pushing|committing|waiting|watching|reviewing|comparing|tracing|finding|grepping|scanning|querying|continuing|proceeding|trying|cleaning|killing|stopping))\\b`,
-  "i",
-);
+// "Let me" opens most progress notes, but also answers such as "Let me be clear: ...".
+const INTERIM_NARRATION_START_RE =
+  /^(?:now )?(?:let me(?!\s+(?:(?:just |briefly )?(?:take a (?:moment|second) to )?(?:know|be (?:clear|honest|direct|upfront|explicit)|summarize|explain|clarify|recap|answer|restate|reiterate)\b))|i(?:['’]ll| will| am|['’]m) (?:now |going to )?(?:check|read|look|inspect|run|search|edit|update|fix|test|verify|start|open|create|write|build|investigate|fetch|pull|push|commit|wait|watch|review|compare|trace|find|grep|scan|query|continue|proceed|try|clean|kill|stop)|i(?:['’]m| am) (?:now |still |currently )?(?:checking|reading|looking|inspecting|running|searching|editing|updating|fixing|testing|verifying|starting|opening|creating|writing|building|investigating|fetching|pulling|pushing|committing|waiting|watching|reviewing|comparing|tracing|finding|grepping|scanning|querying|continuing|proceeding|trying|cleaning|killing|stopping))\b/i;
 
 /** First-person progress notes such as "Let me check" or "I'm running". English only. */
 export function looksLikeInterimNarration(text: string): boolean {
