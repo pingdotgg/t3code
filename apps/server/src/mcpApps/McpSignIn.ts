@@ -348,7 +348,7 @@ const make = Effect.gen(function* () {
       (server) =>
         Effect.gen(function* () {
           const unavailable = unavailableReason(enabled, switchedOn, server);
-          const signIn =
+          const checked =
             Option.isNone(oauth) ||
             unavailable === "runs-locally" ||
             unavailable === "insecure-address"
@@ -359,6 +359,15 @@ const make = Effect.gen(function* () {
                     Effect.timeoutOption(GATEWAY_STATUS_WAIT),
                     Effect.map(Option.getOrUndefined),
                   );
+          // An outage or slow server can hide the status; a grant T3 still holds is still a
+          // sign-in, and it must stay possible to sign out of.
+          const signIn =
+            checked !== "signedIn" &&
+            Option.isSome(oauth) &&
+            server.transport.type === "http" &&
+            (yield* oauth.value.holdsToken(server))
+              ? ("signedIn" as const)
+              : checked;
           return {
             name: server.name,
             summary: mcpServerTransportSummary(server.transport),

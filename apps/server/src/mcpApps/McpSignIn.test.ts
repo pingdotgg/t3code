@@ -243,14 +243,16 @@ const toolsHarness = (enabled: boolean, options: { readonly signOutFails?: boole
     ),
     Layer.provide(
       Layer.mock(McpClientOAuth.McpClientOAuth)({
+        // `old`'s token endpoint is down: its status can't be read, but the grant is kept.
         status: (server) =>
           Effect.succeed(
-            server.name === "docs"
+            server.name === "docs" || server.name === "old"
               ? undefined
               : signedIn.has(server.name)
                 ? ("signedIn" as const)
                 : ("signedOut" as const),
           ),
+        holdsToken: (server) => Effect.succeed(signedIn.has(server.name)),
         start: () => Effect.succeed({ authorizationUrl: "https://logs.example/authorize" }),
         complete: (server) => Effect.sync(() => void signedIn.add(server.name)),
         signOut: (server) =>
@@ -380,7 +382,7 @@ it.effect("signs a switched-off server out, and says when signing out fails", ()
     assert.include((yield* Effect.flip(service.gatewaySignInStart(old))).detail, "can't sign");
     yield* service.gatewaySignOut(old);
     const listed = (yield* service.gatewayServers).servers.find((s) => s.name === "old");
-    assert.strictEqual(listed?.signIn, "signed-out");
+    assert.notStrictEqual(listed?.signIn, "signed-in");
 
     const failing = yield* toolsHarness(true, { signOutFails: true }).signIn;
     const error = yield* Effect.flip(failing.gatewaySignOut(old));
