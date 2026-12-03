@@ -105,6 +105,10 @@ import { FileExplorerPane } from "./FileExplorerPane";
 import { FileBreadcrumbs } from "./FileBreadcrumbs";
 import { breadcrumbPathOf, retainedBreadcrumbTrail, trailChildOf } from "./filePath";
 import { ChunkedMarkdown } from "./ChunkedMarkdown";
+import {
+  previewPositionPersistence,
+  registerScrollContainerFlushHook,
+} from "~/fork/previewPositionStorage";
 import { createPositionMemory, PreviewPositionKey, previewPositionKey } from "./previewPosition";
 import { splitMarkdown } from "@t3tools/shared/markdownChunks";
 import {
@@ -645,7 +649,7 @@ interface FileRevealState {
   revealedScrollTop: number | null;
 }
 
-const codeScrollPositions = createPositionMemory<number>();
+const codeScrollPositions = createPositionMemory<number>(100, previewPositionPersistence.code);
 
 function useFileLineReveal(
   relativePath: string | null,
@@ -654,6 +658,12 @@ function useFileLineReveal(
   revealRequestId: number,
 ): (scroller: "virtualizer" | "codeView", complete?: boolean) => FilePostRender {
   const [revealStatesByPath] = useState(() => new Map<string, FileRevealState>());
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Save active code scroll before pagehide flushes persisted positions.
+  useEffect(
+    () => registerScrollContainerFlushHook(positionKey, revealStatesByPath, codeScrollPositions),
+    [positionKey, revealStatesByPath],
+  );
 
   return (scroller, complete) => (fileContainer, instance, phase) => {
     if (relativePath === null) return;

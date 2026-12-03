@@ -24,7 +24,9 @@ import {
 } from "./fileSurfaceChrome";
 import { readBoundedDocument } from "./readBoundedDocument";
 import { previewErrorText } from "./previewFailureMessages";
+import { previewPositionPersistence } from "~/fork/previewPositionStorage";
 import { openPdf } from "./pdfDocument";
+import { createPositionMemory } from "./previewPosition";
 import {
   currentPdfPage,
   pdfFindIncludes,
@@ -48,7 +50,7 @@ const MAX_FIND_TEXT = 4 * 1024 * 1024;
 const MAX_POSITIONS = 50;
 type PdfPosition = PdfViewState & { width: number; ratios: readonly number[] };
 // Thread switches unmount the preview; retain only the most recent documents.
-const positions = new Map<string, PdfPosition>();
+const positions = createPositionMemory<PdfPosition>(MAX_POSITIONS, previewPositionPersistence.pdf);
 
 type PdfLink = { box: readonly [number, number, number, number] } & (
   | { url: string }
@@ -399,10 +401,7 @@ export default function PdfViewer(props: {
     };
     if (notify) props.onViewChange?.(view);
     if (props.positionKey !== undefined) {
-      positions.delete(props.positionKey);
       positions.set(props.positionKey, { ...view, width, ratios });
-      const oldest = positions.keys().next();
-      if (positions.size > MAX_POSITIONS && !oldest.done) positions.delete(oldest.value);
     }
   };
   const restoreView = useEffectEvent(() => {

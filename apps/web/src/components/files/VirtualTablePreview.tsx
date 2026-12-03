@@ -5,12 +5,13 @@ import { observeResize } from "~/lib/observeResize";
 import { PREVIEW_PAGE_ROWS } from "./largeTextProtocol";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { selectRenderedContentOnSelectAll } from "./fileSurfaceChrome";
+import { previewPositionPersistence } from "~/fork/previewPositionStorage";
 import { createPositionMemory, PreviewPositionKey } from "./previewPosition";
 
 const savedRowPositions = createPositionMemory<{
   position: number | "end";
   revealKey: string | null;
-}>();
+}>(100, previewPositionPersistence.table);
 
 export default function VirtualTablePreview(props: {
   readonly name: string;

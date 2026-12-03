@@ -7,6 +7,7 @@ import { Spinner } from "~/components/ui/spinner";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import { FileMarkdownPreview } from "./FileMarkdownPreview";
 import { selectRenderedContentOnSelectAll } from "./fileSurfaceChrome";
+import { previewPositionPersistence } from "~/fork/previewPositionStorage";
 import { createPositionMemory, previewPositionKey } from "./previewPosition";
 import {
   buildMarkdownFootnotesSection,
@@ -30,7 +31,7 @@ const CHUNK_FOOTNOTES_ONLY: MarkdownExtensions = { footnotes: "only" };
 const savedPositions = createPositionMemory<{
   readonly index: number;
   readonly viewOffset: number;
-}>();
+}>(100, previewPositionPersistence.markdown);
 
 type ChunkItem =
   | {
