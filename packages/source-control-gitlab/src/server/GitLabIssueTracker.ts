@@ -24,6 +24,7 @@ import {
   decodeUserIdsJson,
   decodeIssueDetailListJson,
   decodeIssueListJson,
+  decodeIssueStatesJson,
   decodeIssueNotesJson,
   withMentionReference,
   decodeLabelEventsJson,
@@ -34,6 +35,7 @@ import {
   decodeTemplateJson,
   ISSUE_AWARD_EMOJI_GRAPHQL_QUERY,
   ISSUE_STATES,
+  ISSUE_STATES_GRAPHQL_QUERY,
   PAGE_SIZE,
   type GitLabTemplateEntry,
 } from "./gitLabIssueJson.ts";
@@ -488,6 +490,23 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
           })),
         );
       }),
+
+      getIssueStates: (input) => {
+        const iids = [...new Set(input.keys.filter((key) => parseNumber(key) !== null))];
+        if (iids.length === 0) return Effect.succeed({ states: [] });
+        return read({
+          cwd: input.cwd,
+          host: input.host,
+          operation: "getIssueStates",
+          path: "graphql",
+          method: "POST",
+          body: {
+            query: ISSUE_STATES_GRAPHQL_QUERY,
+            variables: { fullPath: input.scope.trim(), iids, first: iids.length },
+          },
+          decode: decodeIssueStatesJson,
+        });
+      },
 
       getIssue: (input) =>
         issuePath(input, "getIssue").pipe(

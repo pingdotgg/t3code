@@ -168,7 +168,11 @@ describe("RPC scope middleware", () => {
 
 it.effect("allows issue reads but requires a source-control grant before commenting", () =>
   Effect.gen(function* () {
-    const tested = [WS_METHODS.issuesList, WS_METHODS.issuesComment] as const;
+    const tested = [
+      WS_METHODS.issuesList,
+      WS_METHODS.issuesStates,
+      WS_METHODS.issuesComment,
+    ] as const;
     const group = WsRpcGroup.omit(
       ...[...WsRpcGroup.requests.keys()].filter(
         (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, (typeof tested)[number]> =>
@@ -176,9 +180,20 @@ it.effect("allows issue reads but requires a source-control grant before comment
       ),
     );
     const comments: string[] = [];
+    const updatedAt = "2026-01-02T00:00:00Z";
     const handlers = Layer.mergeAll(
       group.toLayerHandler(WS_METHODS.issuesList, () =>
         Effect.succeed({ entries: [], trackers: [], errors: [], viewers: {}, nextCursors: {} }),
+      ),
+      group.toLayerHandler(WS_METHODS.issuesStates, ({ keys }) =>
+        Effect.succeed({
+          states: keys.map((key) => ({
+            key,
+            state: { category: "open", name: "Open" },
+            updatedAt,
+            closedAt: null,
+          })),
+        }),
       ),
       group.toLayerHandler(WS_METHODS.issuesComment, ({ body }) =>
         Effect.sync(() => {
@@ -198,6 +213,15 @@ it.effect("allows issue reads but requires a source-control grant before comment
     };
 
     expect((yield* reader[WS_METHODS.issuesList]({ state: "open" })).entries).toEqual([]);
+    const { states } = yield* reader[WS_METHODS.issuesStates]({
+      projectId: comment.projectId,
+      tracker: IssueTrackerKind.make("gitlab"),
+      scope: comment.scope,
+      keys: ["42"],
+    });
+    expect(states).toEqual([
+      { key: "42", state: { category: "open", name: "Open" }, updatedAt, closedAt: null },
+    ]);
     expect(yield* reader[WS_METHODS.issuesComment](comment).pipe(Effect.flip)).toMatchObject({
       _tag: "EnvironmentAuthorizationError",
       requiredPermission: AuthSourceControlWriteScope,

@@ -47,24 +47,19 @@ export function useSidebarLinkedIssueState(
   environmentId: EnvironmentId,
   links: ReadonlyArray<ThreadIssueLink> | undefined,
 ) {
-  const configs = useServerConfigs();
+  const capabilities = useServerConfigs().get(environmentId)?.environment.capabilities;
   const aggregate =
-    links?.length && configs.get(environmentId)?.environment.capabilities.issues === true
+    links?.length && capabilities?.issues === true
       ? Atom.make((get): IssueState | null => {
-          const states = links.map(
-            (link) =>
-              selectEnvironmentQueryData(
-                get(
-                  issueEnvironment.detail(
-                    { environmentId, input: linkedIssueRef(link) },
-                    "sidebar",
-                  ),
-                ),
-              )?.state,
-          );
+          const states = links.map((link) => {
+            const target = { environmentId, input: linkedIssueRef(link) };
+            return link.tracker === "gitlab" && capabilities.issueStates === true
+              ? get(issueEnvironment.sidebarState(target))
+              : selectEnvironmentQueryData(get(issueEnvironment.detail(target, "sidebar")))?.state;
+          });
           const open = states.find((state) => state?.category === "open");
           if (open !== undefined) return open;
-          if (states.includes(undefined)) return null;
+          if (states.some((state) => state == null)) return null;
           return (
             states.find((state) => state?.closeReason && state.closeReason !== "completed") ??
             states[0] ??

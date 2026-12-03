@@ -34,6 +34,8 @@ import {
   type IssueRef,
   type IssueScopeRef,
   type IssueSetStateInput,
+  type IssueStatesInput,
+  type IssueStatesResult,
   type IssueTemplateList,
   type IssueTrackerSummary,
   type IssueTrackerProjectBinding,
@@ -198,6 +200,7 @@ export class IssueService extends Context.Service<
   {
     readonly list: (input: IssueListInput) => Effect.Effect<IssueListResult, IssueError>;
     readonly detail: (input: IssueDetailInput) => Effect.Effect<IssueDetail, IssueError>;
+    readonly states: (input: IssueStatesInput) => Effect.Effect<IssueStatesResult, IssueError>;
     readonly linkMetadata: (input: IssueRef) => Effect.Effect<TrackerIssueLink, IssueError>;
     readonly comments: (
       input: IssueCommentsPageInput,
@@ -660,6 +663,18 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  const states = Effect.fn("IssueService.states")(function* (input: IssueStatesInput) {
+    const project = yield* requireProject(input);
+    const read = project.api.getIssueStates;
+    if (read === undefined) return yield* unsupported("states", "batched issue states");
+    return yield* read({
+      cwd: project.project.workspaceRoot,
+      host: project.host,
+      scope: project.scope,
+      keys: input.keys,
+    }).pipe(Effect.mapError(toIssueError("states")));
+  });
+
   const linkMetadata: IssueService["Service"]["linkMetadata"] = (input) =>
     requireProject(input).pipe(
       Effect.flatMap((project) => {
@@ -1036,6 +1051,7 @@ const make = Effect.gen(function* () {
   return IssueService.of({
     list,
     detail: traced("detail", detail),
+    states,
     linkMetadata: traced("linkMetadata", linkMetadata),
     comments: traced("comments", comments),
     templates: traced("templates", templates),

@@ -157,6 +157,48 @@ function tracker(
 }
 
 describe("GitLabIssueTracker", () => {
+  it.effect("reads linked issue states in one GraphQL operation", () =>
+    Effect.gen(function* () {
+      const requests: unknown[] = [];
+      const updatedAt = "2026-04-06T10:25:27Z";
+      const api = yield* tracker((args, input) => {
+        expect(args[1]).toBe("graphql");
+        expect(input.host).toBe("gitlab.example.com");
+        const request = JSON.parse(input.stdin!);
+        expect(request.query).toContain("nodes { iid state updatedAt closedAt }");
+        requests.push(request.variables);
+        return encode({
+          data: {
+            project: {
+              issues: {
+                nodes: [
+                  { iid: "43", state: "opened", updatedAt, closedAt: null },
+                  { iid: "42", state: "closed", updatedAt, closedAt: updatedAt },
+                ],
+              },
+            },
+          },
+        });
+      });
+      const result = yield* api.getIssueStates!({
+        cwd: "/w",
+        host: "gitlab.example.com",
+        scope: "acme/web",
+        keys: ["42", "43", "44", "42"],
+      });
+      expect(requests).toEqual([{ fullPath: "acme/web", iids: ["42", "43", "44"], first: 3 }]);
+      expect(result.states).toEqual([
+        { key: "43", state: { category: "open", name: "Open" }, updatedAt, closedAt: null },
+        {
+          key: "42",
+          state: { category: "closed", name: "Closed" },
+          updatedAt,
+          closedAt: updatedAt,
+        },
+      ]);
+    }),
+  );
+
   it.effect("joins the detail's endpoints into the neutral issue shape", () =>
     Effect.gen(function* () {
       const hosts = new Set<string | undefined>();
