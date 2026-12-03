@@ -44,6 +44,17 @@ export function latestRootProviderFailureItem(
   return latest;
 }
 
+export const PROVIDER_EVENT_STREAM_CLOSED_SUMMARY = "The provider event stream closed unexpectedly";
+
+/** A failed run Resume continues: a usage limit, or the provider stream closing mid-turn. */
+export function isResumableProviderFailure(failure: OrchestrationV2ProviderFailure | null) {
+  return (
+    failure?.class === "usage_limit" ||
+    (failure?.class === "unknown" &&
+      failure.message.startsWith(PROVIDER_EVENT_STREAM_CLOSED_SUMMARY))
+  );
+}
+
 export function threadErrorSummary(
   failure: OrchestrationV2ProviderFailure | null,
   sessionError: string | null,

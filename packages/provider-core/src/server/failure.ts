@@ -16,6 +16,8 @@ import * as DateTime from "effect/DateTime";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 
+import { PROVIDER_EVENT_STREAM_CLOSED_SUMMARY } from "@t3tools/shared/orchestrationV2ThreadError";
+
 import * as IdAllocator from "./IdAllocator.ts";
 import type { ProviderAdapterFailureReason } from "./ProviderAdapter.ts";
 import * as Schema from "effect/Schema";
@@ -57,7 +59,7 @@ const PROVIDER_FAILURE_CATEGORIES: Partial<
     guidance: "Retry the turn; if it keeps failing, check the provider setup and server logs.",
   },
   ProviderAdapterEventStreamError: {
-    summary: "The provider event stream closed unexpectedly",
+    summary: PROVIDER_EVENT_STREAM_CLOSED_SUMMARY,
     guidance: "Retry the turn; if it keeps failing, check the provider and server logs.",
   },
   ProviderAdapterOpenSessionError: {
