@@ -58,11 +58,16 @@ tar -C "$(dirname "$BUILT_APP")" -czf "$ARCHIVE_PATH" "mTalk.app"
 (cd "$STAGE_DIR" && shasum -a 256 "$ARCHIVE_NAME" "mTalk-darwin-${ARCH}.zip" > "$CHECKSUM_PATH")
 
 SHORT_SHA="$(git rev-parse --short HEAD)"
-echo "==> Publishing GitHub Release '$TAG' (commit $SHORT_SHA)..."
-if gh release view "$TAG" >/dev/null 2>&1; then
-  gh release upload "$TAG" "$ARCHIVE_PATH" "$STAGE_DIR/mTalk-darwin-${ARCH}.zip" "$CHECKSUM_PATH" --clobber
+ORIGIN_URL="$(git remote get-url origin 2>/dev/null || true)"
+DEFAULT_REPO="$(printf '%s' "$ORIGIN_URL" | sed -E 's#^https?://github\.com/##; s#^git@github\.com:##; s#\.git$##')"
+RELEASE_REPO="${MTALK_RELEASE_REPO:-${DEFAULT_REPO:-markwai/mTalk}}"
+
+echo "==> Publishing GitHub Release '$TAG' on $RELEASE_REPO (commit $SHORT_SHA)..."
+if gh release view "$TAG" --repo "$RELEASE_REPO" >/dev/null 2>&1; then
+  gh release upload "$TAG" --repo "$RELEASE_REPO" "$ARCHIVE_PATH" "$STAGE_DIR/mTalk-darwin-${ARCH}.zip" "$CHECKSUM_PATH" --clobber
 else
   gh release create "$TAG" \
+    --repo "$RELEASE_REPO" \
     "$ARCHIVE_PATH" \
     "$STAGE_DIR/mTalk-darwin-${ARCH}.zip" \
     "$CHECKSUM_PATH" \
