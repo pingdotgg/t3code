@@ -69,11 +69,12 @@ Names and ids are set in `fork/ids.ts`; `node --test fork/rebrand.test.ts` holds
 
 ## Upstream files edited
 
-36 files, one row each; `fork/upstream-merge.sh` fails where this table and the edits differ.
+37 files, one row each; `fork/upstream-merge.sh` fails where this table and the edits differ.
 
 | File                                                  | Why                                                                                                                                                                                         |
 | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `.github/README.md`                                   | Added: the repository's front page: what this is, unofficial, no T3 marks; the root README stays upstream's                                                                                 |
+| `.github/workflows/fork.yml`                          | Added: the fork's own checks on every pull request and on main: its tests, its table of upstream files, a bundle looked through by `fork/check-dist.mjs`                                    |
 | `.github/workflows/ci.yml`                            | Each job's `runs-on` is a GitHub-hosted runner (`ubuntu-24.04`, `macos-latest`), not upstream's Blacksmith ones; nothing else of it changes, and its task-cache step stays upstream's alone |
 | `apps/desktop/package.json`                           | Product name `Invincible` (Electron's app name and data folder)                                                                                                                             |
 | `apps/desktop/scripts/electron-launcher.mjs`          | A desktop run from source is `Invincible (Dev)`, id `sh.invincible.desk.dev.*`, not T3 Code's                                                                                               |

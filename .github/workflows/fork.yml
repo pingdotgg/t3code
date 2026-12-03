@@ -1,0 +1,61 @@
+name: Fork
+
+# The fork's own checks beside upstream's CI (FORK.md): its tests, the upstream files it edits against FORK.md's table, and
+# a bundle of the server, web and desktop app built and looked through for anything of T3's (fork/check-dist.mjs).
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  # A run on a branch reports on its head commit: how a pull request opened by a workflow gets its checks.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  fork:
+    name: Fork
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      # Every commit (not their files), so the merge base with upstream can be found; the rest as upstream's jobs check out
+      # (.repos/ holds a submodule with no URL, which a checkout of it fails on).
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Fetch upstream
+        run: |
+          git remote add upstream https://github.com/pingdotgg/t3code.git
+          git fetch --no-tags --filter=blob:none upstream main
+
+      - name: Setup Vite+
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: The fork's tests and its table of upstream files
+        run: fork/upstream-merge.sh --check
+
+      # fork/icons.mjs rewrites upstream's icons and public files, so it refuses a git checkout: from here this is a copy.
+      - name: Build a bundle and look through it
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+        # No update feed: upstream's builds take GITHUB_REPOSITORY as the repository releases come from.
+        run: |
+          unset GITHUB_REPOSITORY
+          rm -rf .git
+          node fork/icons.mjs
+          vp run --filter @t3tools/desktop build:bundle
+          node fork/check-dist.mjs apps/server/dist apps/desktop/dist-electron
