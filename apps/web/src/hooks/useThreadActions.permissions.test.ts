@@ -458,6 +458,22 @@ describe("thread action permissions", () => {
     ]);
   });
 
+  it("keeps the thread when the worktree prompt is cancelled", async () => {
+    state.scopes
+      .get(secondary)!
+      .add(AuthOrchestrationOperateScope)
+      .add(AuthSourceControlWriteScope);
+    state.threads[0]!.worktreePath = "/worktrees/thread";
+    state.confirm.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    await useThreadActions().confirmAndDeleteThread(target);
+    expect(state.confirm).toHaveBeenLastCalledWith(
+      expect.stringContaining("Delete the worktree too?"),
+      { variant: "destructive" },
+    );
+    expect(state.requests.map((request) => request.action)).not.toContain("delete");
+    expect(state.localEffects).toEqual([]);
+  });
+
   it("clears the drafts of the side chats deleted with it", async () => {
     state.scopes.get(secondary)!.add(AuthOrchestrationOperateScope);
     const parent = state.threads[0]!;
