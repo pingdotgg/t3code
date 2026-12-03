@@ -131,7 +131,9 @@ vi.mock(import("~/state/issues"), async (original) => {
   };
 });
 
+import "~/index.css";
 import { RightPanelSheet } from "../RightPanelSheet";
+import { IssueDetailGhost } from "./IssueDetailGhost";
 import { IssueDetailPanel } from "./IssueDetailPanel";
 
 const reference = {
@@ -147,6 +149,39 @@ function setComments(comments: IssueDetail["comments"]) {
 }
 
 describe("IssueDetailPanel", () => {
+  it("keeps the seeded header where the loaded header lands", async () => {
+    setComments([]);
+    await using screen = await render(
+      <div>
+        <div data-testid="seeded" style={{ width: 360, height: 600 }}>
+          <IssueDetailGhost seed={detail} />
+        </div>
+        <div data-testid="loaded" style={{ width: 360, height: 600 }}>
+          <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />
+        </div>
+      </div>,
+    );
+    const positions = async (testId: string) => {
+      const panel = await screen.getByTestId(testId).element();
+      const origin = panel.getBoundingClientRect();
+      const spanWithText = (text: string) =>
+        [...panel.querySelectorAll("span")].find((span) => span.textContent === text)!;
+      return [
+        panel.querySelector("h2")!,
+        panel.querySelector('a[aria-label="Open #7 on GitHub"]')!,
+        spanWithText("owner/repo"),
+        spanWithText("Labels"),
+        spanWithText("Assignees"),
+      ].map((element) => {
+        const box = element.getBoundingClientRect();
+        return [box.left - origin.left, box.top - origin.top, box.width, box.height];
+      });
+    };
+
+    await expect.element(screen.getByRole("button", { name: "Edit title" })).toBeInTheDocument();
+    expect(await positions("seeded")).toEqual(await positions("loaded"));
+  });
+
   it("opens the issue number through the link-target setting, not a popup", async () => {
     setComments([]);
     const threadRef = { environmentId: "env-1", threadId: "thread-1" } as never;
