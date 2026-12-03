@@ -359,6 +359,11 @@ it.effect("keeps a grant through a token-endpoint outage, and forgets one the is
     assert.strictEqual(yield* oauth.accessToken(server, "first"), "third");
     assert.strictEqual(yield* oauth.accessToken(server), "third");
 
+    // A refused client is a settings problem: the grant stays for when it's fixed.
+    mock.refresh = { status: 401, body: { error: "invalid_client" } };
+    assert.isUndefined(yield* oauth.accessToken(server, "third"));
+    assert.isTrue(yield* oauth.holdsToken(server));
+
     // The issuer says the grant is gone for good: it is forgotten.
     mock.refresh = { status: 400, body: { error: "invalid_grant" } };
     assert.isUndefined(yield* oauth.accessToken(server, "third"));

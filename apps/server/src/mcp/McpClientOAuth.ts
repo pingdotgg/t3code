@@ -100,12 +100,11 @@ const OAUTH_ERROR_CODES: ReadonlySet<string> = new Set([
 const DISCOVERY_TTL_MS = 10 * 60_000;
 /** Metadata and token responses are small JSON; a larger body is not one T3 will hold. */
 const MAX_RESPONSE_BYTES = 256 * 1024;
-/** Token errors that mean the grant or client is gone for good, not that the server is down. */
-const TERMINAL_OAUTH_ERRORS: ReadonlySet<string> = new Set([
-  "invalid_grant",
-  "invalid_client",
-  "unauthorized_client",
-]);
+/**
+ * Token errors that mean the grant itself is gone. A refused client (`invalid_client`,
+ * `unauthorized_client`) is a settings problem: fixing the client recovers the same grant.
+ */
+const TERMINAL_OAUTH_ERRORS: ReadonlySet<string> = new Set(["invalid_grant"]);
 const REQUEST_TIMEOUT = "15 seconds";
 
 const stringOf = (value: unknown) => (typeof value === "string" ? value : undefined);
@@ -675,8 +674,10 @@ const make = Effect.gen(function* () {
               token.basicAuth === true,
             ).pipe(Effect.result);
             if (refreshed._tag === "Failure") {
+              // The request took time: the old token must still be good now, not when it began.
+              const after = yield* Clock.currentTimeMillis;
               const usable =
-                !rejected && token.expiresAt !== undefined && token.expiresAt > now
+                !rejected && token.expiresAt !== undefined && token.expiresAt > after
                   ? token
                   : undefined;
               // Only a refused grant is forgotten; an outage keeps it for the next try.
