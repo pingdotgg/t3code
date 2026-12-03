@@ -596,7 +596,7 @@ const waitClaimed = Effect.fnUntraced(function* <A, I>(
       const timeout =
         options.timeout === undefined ? undefined : Duration.fromInputUnsafe(options.timeout);
       const deadline =
-        timeout === undefined || Duration.equals(timeout, Duration.infinity)
+        timeout === undefined || !Duration.isFinite(timeout)
           ? null
           : DateTime.formatIso(DateTime.addDuration(yield* DateTime.now, timeout));
       yield* run.store.stepStarted(run.runId, name, kind);
