@@ -3,6 +3,7 @@ import {
   CheckpointId,
   CheckpointScopeId,
   GuestMessageId,
+  type OrchestrationV2Subagent,
   ProviderInstanceId,
   RunId,
   ThreadId,
@@ -159,6 +160,8 @@ import { RuntimeModeValue } from "../domain/composer/composerSchemas.ts";
 import { LiveClientSettings } from "../queries/LiveClientSettings.ts";
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
 import { ChildThreadInput, LiveChildThreadInputs } from "../queries/LiveChildThreadInputs.ts";
+import { LiveThreadSubagents } from "../queries/LiveThreadSubagents.ts";
+import { resolveWorkflowOpening } from "../domain/thread/workflowOpening.ts";
 import { LiveThreadSnapshot } from "../queries/LiveThreadSnapshot.ts";
 import { LiveWorktreeSetup } from "../queries/LiveWorktreeSetup.ts";
 import { LiveVcsStatus } from "../queries/LiveVcsStatus.ts";
@@ -412,6 +415,8 @@ export const ThreadViewEvents = UiSchema.TaggedEnum({
   /** The right panel's pull request actions, routed as the pull request page's. */
   RequestedLaunchThread: { project: ScopedProjectRef, prompt: Schema.String },
   RequestedOpenThreadRef: { thread: ScopedThreadRef },
+  /** "Continue on another machine…" and a failed move's "Try again": App's handoff dialog. */
+  RequestedThreadHandoff: {},
   /** "Move to project…" and the missing-workspace recovery, for this thread. */
   RequestedMoveThreadWorkspace: {
     mode: Schema.Literals(["project", "scratch", "directory", "project-directory"]),
@@ -1566,6 +1571,18 @@ const ThreadViewBase = Html.component({
       args: ({ props }) => ({ environmentId: props.environmentId, threadId: props.threadId }),
       restore: false,
     },
+    // A workflow thread's opening reads the parent's coordinator row; other threads never
+    // subscribe to their parent (apps/web's quiet parent projection).
+    workflowParent: {
+      query: LiveThreadSubagents,
+      args: ({ props, queries }) => {
+        const opening = snapshotOf(queries.thread)?.meta.workflowOpening ?? null;
+        return opening === null
+          ? undefined
+          : { environmentId: props.environmentId, threadId: opening.parentThreadId };
+      },
+      restore: false,
+    },
     // apps/web reads the project folder's git status for the branch-change notice; shared with
     // every other reader of that checkout.
     checkout: {
@@ -1608,7 +1625,9 @@ const ThreadViewBase = Html.component({
         editor: "cursor",
         detailsCardOpen: true,
         detailsPopoverOpen: false,
-        detailsFits: true,
+        // apps/web's canvas starts unmeasured: the card stays shut until it is known to fit, so a
+        // phone never draws it over the conversation.
+        detailsFits: false,
         detailsTall: true,
         titleMenuOpen: false,
         titleSubmenu: null,
@@ -1728,6 +1747,7 @@ const ThreadViewBase = Html.component({
         if (action === "cancel" || action === "adopt") {
           return $.run(RunHandoffAction.make({ threadId: $.props.threadId, action }));
         }
+        if (action === "retry") return $.emit(ThreadViewEvents.RequestedThreadHandoff());
         const handoff = $.props.fallbackThread?.handoff;
         // Without a connection to that machine, App reads the thread over this one's link.
         return action === "open" && handoff?.state === "departed"
@@ -2011,6 +2031,8 @@ const ThreadViewBase = Html.component({
             return closed.emit(ThreadViewEvents.RequestedOpenProjectSettings());
           case "move-workspace":
             return closed.emit(ThreadViewEvents.RequestedMoveThreadWorkspace({ mode: "project" }));
+          case "continue-elsewhere":
+            return closed.emit(ThreadViewEvents.RequestedThreadHandoff());
           case "new-thread-on-branch":
             return closed.emit(
               ThreadViewEvents.RequestedNewThreadOnBranch({ branch: thread?.branch ?? "" }),
@@ -2755,7 +2777,9 @@ const ThreadViewBase = Html.component({
       const detailsPreferred = model.detailsFits && model.detailsCardOpen && !h.props.diffPanelOpen;
       const inlineMode = model.detailsFits && model.detailsTall;
       const detailsInline = detailsPreferred && model.detailsTall;
-      const detailsPopover = !inlineMode && model.detailsPopoverOpen && !h.props.diffPanelOpen;
+      // The popover opens over the right panel too: from the sheet's own toggle at 980px and
+      // narrower, as apps/web's popover nested in the sheet.
+      const detailsPopover = !inlineMode && model.detailsPopoverOpen;
       const detailsOpen = detailsInline || detailsPopover;
       // The popover closes on a press outside it or Escape; inline, the toggle alone closes it.
       const inPopover = <R>(card: View.Child<ThreadViewMessage, R>) =>
@@ -3095,7 +3119,15 @@ const ThreadViewBase = Html.component({
                                     props: {
                                       ...(hidden ? { onScreen: false } : {}),
                                       rows: withWorktreeSetupRows(
-                                        withParentLink(snapshot, model.parentTitle, m),
+                                        withWorkflowOpening(
+                                          withParentLink(snapshot, model.parentTitle, m),
+                                          snapshot.meta.workflowOpening,
+                                          h.props.threadId,
+                                          Option.getOrNull(
+                                            AsyncResult.value(h.queries.workflowParent),
+                                          ),
+                                          m,
+                                        ),
                                         worktreeSetup,
                                       ),
                                       threadId: h.props.threadId,
@@ -3218,6 +3250,7 @@ const ThreadViewBase = Html.component({
                               h.props.fallbackThread?.interactionMode ??
                               "default",
                             modelOptions: h.props.modelOptions,
+                            lockedProviderInstance: meta?.lockedProvider ?? null,
                             modelSelectionOptions: detail?.modelOptions ?? [],
                             sendsDirectly: true,
                             // A queued message can still be edited; sending, steering or resuming waits.
@@ -3423,6 +3456,7 @@ const ThreadViewBase = Html.component({
               projectName: h.props.projectTitle,
               request: model.panelRequest,
               terminalOpen: h.props.terminalOpen,
+              detailsOpen: detailsPopover,
               environmentId: h.props.environmentId,
               previewUrls: (h.props.scripts ?? []).flatMap((script) =>
                 script.previewUrl === undefined ? [] : [script.previewUrl],
@@ -3449,6 +3483,8 @@ const ThreadViewBase = Html.component({
                     : ThreadViewMessage.PressedToggleTerminal();
                 case "RequestedToggleTerminal":
                   return ThreadViewMessage.PressedToggleTerminal();
+                case "RequestedToggleDetails":
+                  return ThreadViewMessage.ToggledDetailsCard();
                 case "RequestedComposerMention":
                   return ThreadViewMessage.RequestedComposerInsert({
                     text: serializeComposerFileLink(event.path),
@@ -3516,6 +3552,7 @@ export const ThreadView = Component.provide(ThreadViewBase, {
       LiveClientSettings.layer,
       LiveWorktreeSetup.layer,
       LiveChildThreadInputs.layer,
+      LiveThreadSubagents.layer,
       LiveVcsStatus.layer,
       GetGitAccess.layer,
     ),
@@ -3537,6 +3574,36 @@ interface SnapshotDerived {
   readonly hasPendingApproval: boolean;
   /** A queued run alone does not block history edits; only one doing work does. */
   readonly isWorking: boolean;
+}
+
+// apps/web UserMessageContent: a workflow thread's script message draws as the workflow's opening
+// block. Cached per rows array and parent rows, so the timeline's layout cache keeps hitting.
+const workflowOpeningRows = new WeakMap<
+  ReadonlyArray<ThreadRow>,
+  {
+    readonly parent: ReadonlyArray<OrchestrationV2Subagent> | null;
+    readonly m: M;
+    readonly rows: ReadonlyArray<ThreadRow>;
+  }
+>();
+function withWorkflowOpening(
+  rows: ReadonlyArray<ThreadRow>,
+  base: ThreadSnapshot["meta"]["workflowOpening"],
+  threadId: ThreadId,
+  parentSubagents: ReadonlyArray<OrchestrationV2Subagent> | null,
+  m: M,
+): ReadonlyArray<ThreadRow> {
+  if (base === null) return rows;
+  const hit = workflowOpeningRows.get(rows);
+  if (hit !== undefined && hit.parent === parentSubagents && hit.m === m) return hit.rows;
+  const opening = resolveWorkflowOpening({ ...base, threadId, parentSubagents }, m);
+  const next = rows.map((row) =>
+    row._tag === "UserMessage" && row.messageId === base.messageId
+      ? ThreadRow.UserMessage({ ...row, workflowOpening: opening })
+      : row,
+  );
+  workflowOpeningRows.set(rows, { parent: parentSubagents, m, rows: next });
+  return next;
 }
 
 // apps/web MessagesTimeline's list header: a side chat or subagent opens on a divider naming
@@ -3943,10 +4010,7 @@ function branchMismatchBanner(
       };
 }
 
-/**
- * apps/web useThreadHandoffBannerItem's state: a thread awaiting adoption, else its move.
- * web-effect has no "Continue on another machine" dialog yet, so a failed move offers no retry.
- */
+/** apps/web useThreadHandoffBannerItem's state: a thread awaiting adoption, else its move. */
 function handoffBanner(
   thread: ThreadItem | null,
   access: {
@@ -3980,7 +4044,7 @@ function handoffBanner(
     machine: handoff.label,
     origin: thread.linkOrigin ?? "",
     error: handoff.state === "failed" ? handoff.lastError : null,
-    canMove: canMove && handoff.state !== "failed",
+    canMove,
     canAdopt: access.operate,
     busy: access.busy,
   };
@@ -4712,6 +4776,10 @@ function menuAccess(
     supportsAutoSettleOptOut: loaded?.environment.capabilities.threadAutoSettleOptOut === true,
     canOperate: model.operateGranted !== false,
     canMoveWorkspace: canMoveWorkspace(model, snapshot, props),
+    canContinueElsewhere:
+      offersLinkedEnvironments(loaded) &&
+      model.operateGranted !== false &&
+      (snapshot?.meta.handoffActive ?? props.fallbackThread?.handoffActive) !== true,
   };
 }
 

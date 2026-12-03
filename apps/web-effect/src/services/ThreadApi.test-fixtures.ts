@@ -1,6 +1,7 @@
 import {
   ThreadId,
   type OrchestrationV2SearchThreadResult,
+  type ThreadHandoffOption,
   type VcsStatusResult,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -37,6 +38,8 @@ export const makeMemory = (options?: {
   readonly userMessages?: ReadonlyArray<UserMessageSource & { readonly runId?: string }>;
   /** Asset URLs by attachment id; others are unavailable. */
   readonly assetUrls?: Readonly<Record<string, string>>;
+  /** The machines a thread could move to; without them it has none. */
+  readonly handoffOptions?: ReadonlyArray<ThreadHandoffOption>;
 }) =>
   Layer.effect(
     ThreadApi,
@@ -145,11 +148,28 @@ export const makeMemory = (options?: {
                   ),
             ),
           ),
-        cancelThreadHandoff: (threadId) => record({ _tag: "handoff", threadId, action: "cancel" }),
+        cancelThreadHandoff: (threadId, turnItemId) =>
+          record({
+            _tag: "handoff",
+            threadId,
+            action: "cancel",
+            ...(turnItemId === undefined ? {} : { turnItemId }),
+          }),
+        threadHandoffOptions: () => Effect.succeed(options?.handoffOptions ?? []),
+        startThreadHandoff: (input) =>
+          record({ _tag: "startHandoff", input }).pipe(
+            Effect.as({
+              state: "departing" as const,
+              handoffId: "handoff-1",
+              environmentId: input.environmentId,
+              label: "",
+            }),
+          ),
         adoptThreadHandoff: (threadId) => record({ _tag: "handoff", threadId, action: "adopt" }),
         writeProjectFile: () => Effect.void,
         threadFacts: () => Stream.never,
         threadTaskList: () => Stream.never,
+        threadSubagents: () => Stream.never,
         runLineageAction: () => Effect.void,
         vcsRefs: () =>
           Effect.succeed({

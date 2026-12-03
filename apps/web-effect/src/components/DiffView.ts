@@ -49,6 +49,7 @@ import {
   PanelBottom,
   PanelRight,
   Plus,
+  SquareMenu,
 } from "lucide";
 
 import { Button, Empty, LucideIcon, Menu, Spinner, TabStrip } from "../ui/index.ts";
@@ -135,6 +136,12 @@ export const DiffViewProps = Schema.Struct({
   projectName: Schema.optional(Schema.String),
   /** Given, the panel draws apps/web's terminal drawer toggle beside its own controls. */
   terminalOpen: Schema.optional(Schema.Boolean),
+  /**
+   * Given, the sheet (980px and narrower) also draws apps/web's thread details toggle, pressed
+   * while the chat's details popover is open. The sheet then stops trapping input, so that
+   * popover, drawn over it, takes presses as apps/web's nested popover does.
+   */
+  detailsOpen: Schema.optional(Schema.Boolean),
   /** The thread's environment; its side chats live there. */
   environmentId: EnvironmentId,
   /**
@@ -297,6 +304,7 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
   ReceivedPreviewFind: {},
   HandledPreviewFind: { seq: Schema.Number },
   PressedToggleTerminal: {},
+  PressedToggleDetails: {},
   RequestedOpenFileFromPanel: { path: Schema.String, line: Schema.Number },
   RequestedOpenAttachment: { attachment: AttachmentTarget },
   ReceivedOpenChanges: {},
@@ -364,6 +372,7 @@ export const DiffViewEvents = UiSchema.TaggedEnum({
   RequestedClose: {},
   RequestedOpenTerminal: {},
   RequestedToggleTerminal: {},
+  RequestedToggleDetails: {},
   /** Adds a file mention to the composer, like dropping a tree row on it. */
   RequestedComposerMention: { path: Schema.String },
   /** Floats a browser tab over the chat; the thread view hosts the mini player. */
@@ -1341,6 +1350,7 @@ export const DiffViewNoDeps = Html.component({
     HandledPreviewFind: ($, { seq }) =>
       $.model.previewFind === seq ? $.evolve({ previewFind: null }) : $,
     PressedToggleTerminal: ($) => $.emit(DiffViewEvents.RequestedToggleTerminal()),
+    PressedToggleDetails: ($) => $.emit(DiffViewEvents.RequestedToggleDetails()),
     RequestedOpenFileFromPanel: ($, { path, line }) => {
       const id = `file:${path}`;
       // A file tab carries its own explorer, so it takes the place of the Files tab, as in apps/web.
@@ -1850,6 +1860,8 @@ export const DiffViewNoDeps = Html.component({
           });
     const selectedIds = selectedSurfaceIds(model);
     const maximizeLabel = model.maximized ? m(msg("Restore panel size")) : m(msg("Maximize panel"));
+    const asSheet = model.sheet && !model.maximized;
+    const detailsShortcut = shortcutLabelForCommand("threadPanel.toggle", { keybindings });
     const tabBar = h.div
       .attr("data-right-panel-tabbar", "")
       .class("flex h-[52px] min-h-[52px] shrink-0 items-center gap-1 pr-[13px] pl-2")
@@ -1911,42 +1923,60 @@ export const DiffViewNoDeps = Html.component({
             ],
           }),
         ),
-        h.div.class("flex shrink-0 items-center gap-1").children(
-          layoutToggle({
-            id: "maximize",
-            label: maximizeLabel,
-            tooltip: maximizeLabel,
-            pressed: model.maximized,
-            onToggle: DiffViewMessage.ToggledMaximize(),
-            node: model.maximized ? Minimize2 : Maximize2,
-          }),
-          props.terminalOpen === undefined
-            ? null
-            : layoutToggle({
-                id: "terminal",
-                label: m(msg("Toggle terminal drawer")),
-                tooltip: shortcutLabelForCommand("terminal.toggle", { keybindings })
-                  ? m(
-                      msg`Toggle terminal drawer (${{ shortcut: shortcutLabelForCommand("terminal.toggle", { keybindings }) ?? "" }})`,
-                    )
-                  : m(msg("Toggle terminal drawer")),
-                pressed: props.terminalOpen,
-                onToggle: DiffViewMessage.PressedToggleTerminal(),
-                node: PanelBottom,
-              }),
-          layoutToggle({
-            id: "right-panel",
-            label: m(msg("Toggle right panel")),
-            tooltip: shortcutLabelForCommand("rightPanel.toggle", { keybindings })
-              ? m(
-                  msg`Toggle right panel (${{ shortcut: shortcutLabelForCommand("rightPanel.toggle", { keybindings }) ?? "" }})`,
-                )
-              : m(msg("Toggle right panel")),
-            pressed: true,
-            onToggle: DiffViewMessage.PressedClose(),
-            node: PanelRight,
-          }),
-        ),
+        h.div
+          // The chat's details popover stays open on a press of these, as on the chat header's.
+          .attr("data-panel-layout-controls", "true")
+          .class("flex shrink-0 items-center gap-1")
+          .children(
+            layoutToggle({
+              id: "maximize",
+              label: maximizeLabel,
+              tooltip: maximizeLabel,
+              pressed: model.maximized,
+              onToggle: DiffViewMessage.ToggledMaximize(),
+              node: model.maximized ? Minimize2 : Maximize2,
+            }),
+            // apps/web: the sheet's controls carry the thread details toggle the chat header can't.
+            asSheet && props.detailsOpen !== undefined
+              ? layoutToggle({
+                  id: "details",
+                  label: m(msg("Toggle thread details panel")),
+                  tooltip:
+                    detailsShortcut === null
+                      ? m(msg("Toggle thread details"))
+                      : m(msg`Toggle thread details (${{ shortcut: detailsShortcut }})`),
+                  pressed: props.detailsOpen,
+                  onToggle: DiffViewMessage.PressedToggleDetails(),
+                  node: SquareMenu,
+                })
+              : null,
+            props.terminalOpen === undefined
+              ? null
+              : layoutToggle({
+                  id: "terminal",
+                  label: m(msg("Toggle terminal drawer")),
+                  tooltip: shortcutLabelForCommand("terminal.toggle", { keybindings })
+                    ? m(
+                        msg`Toggle terminal drawer (${{ shortcut: shortcutLabelForCommand("terminal.toggle", { keybindings }) ?? "" }})`,
+                      )
+                    : m(msg("Toggle terminal drawer")),
+                  pressed: props.terminalOpen,
+                  onToggle: DiffViewMessage.PressedToggleTerminal(),
+                  node: PanelBottom,
+                }),
+            layoutToggle({
+              id: "right-panel",
+              label: m(msg("Toggle right panel")),
+              tooltip: shortcutLabelForCommand("rightPanel.toggle", { keybindings })
+                ? m(
+                    msg`Toggle right panel (${{ shortcut: shortcutLabelForCommand("rightPanel.toggle", { keybindings }) ?? "" }})`,
+                  )
+                : m(msg("Toggle right panel")),
+              pressed: true,
+              onToggle: DiffViewMessage.PressedClose(),
+              node: PanelRight,
+            }),
+          ),
       );
 
     const body = (surface: Surface) => {
@@ -2306,7 +2336,7 @@ export const DiffViewNoDeps = Html.component({
     // inert, focus stays in it, and Escape or a press outside closes it. Inline, the same
     // `dialog` stays open in the row as a plain element, so every open tab keeps its nodes.
     const open = props.open !== false;
-    const asSheet = model.sheet && !model.maximized;
+    const modal = asSheet && props.detailsOpen !== true;
     const sheet = model.maximized
       ? ""
       : "max-w-[70vw] max-[980px]:fixed max-[980px]:inset-y-0 max-[980px]:right-0 max-[980px]:left-auto max-[980px]:z-50 max-[980px]:h-dvh max-[980px]:max-h-none max-[980px]:w-[min(42vw,28rem)]! max-[980px]:min-w-80 max-[980px]:max-w-[28rem] max-[980px]:shadow-lg/5 max-[760px]:w-[min(88vw,24rem)]! max-[760px]:min-w-0 backdrop:bg-transparent";
@@ -2317,7 +2347,7 @@ export const DiffViewNoDeps = Html.component({
       .attr("aria-label", m(msg("Workspace panel")))
       // Inline, the open `dialog` is the page's side panel, not a dialog.
       .attr("role", asSheet ? undefined : "complementary")
-      .attr("closedby", asSheet ? "any" : undefined)
+      .attr("closedby", modal ? "any" : undefined)
       .attr("data-maximized", model.maximized ? "" : undefined)
       .attr("data-sheet", asSheet && open ? "" : undefined)
       .attr("inert", open ? undefined : "")
@@ -2325,7 +2355,7 @@ export const DiffViewNoDeps = Html.component({
       .on("cancel", () => DiffViewMessage.PressedClose());
     // `contents`: the wrapper takes no box, so the panel stays a flex item of the thread row.
     return h.div.class("contents").children(
-      (asSheet ? panel.modal(open) : panel.open(true))
+      (modal ? panel.modal(open) : panel.open(true))
         .class(
           "relative m-0 flex h-full max-h-none min-h-0 min-w-0 shrink-0 flex-col self-stretch overflow-visible border-0 border-l border-border bg-background p-0 text-foreground outline-none",
           sheet,

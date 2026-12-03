@@ -30,7 +30,10 @@ import {
   commandProgramName,
 } from "@t3tools/client-runtime/work-log/command-label";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
-import { deriveThreadQueueWorkflowState } from "@t3tools/client-runtime/state/thread-workflows";
+import {
+  deriveThreadQueueWorkflowState,
+  threadSupportsProviderHandoff,
+} from "@t3tools/client-runtime/state/thread-workflows";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import { imageMimeType } from "@t3tools/shared/image";
@@ -74,12 +77,14 @@ import {
   OrchestrationV2ExecutionNode,
   CheckpointId,
   EnvironmentId,
+  ProjectId,
   ThreadId,
   CheckpointScopeId,
   RunId,
   RuntimeRequestId,
   ScheduledTaskId,
   TurnItemId,
+  ProviderInstanceId,
   ProviderThreadId,
   ThreadGuestShare,
   ImageContextRecord,
@@ -150,6 +155,8 @@ import {
   userInputQuestionOf,
 } from "../../model.ts";
 import { countDiffLines } from "../../lib/diffStats.ts";
+import { WorkflowOpening } from "./workflowOpening.ts";
+import { workflowOpeningParentThreadId } from "@t3tools/client-runtime/state/subagentRuntime";
 
 export const WorkEntry = Schema.Struct({
   id: Schema.String,
@@ -343,6 +350,11 @@ export const ThreadRow = UiSchema.TaggedEnum({
     /** apps/web UserMessageProjectedStatus: a status other than done or waiting, as a pill. */
     projectedStatus: Schema.optional(Schema.String),
     rewind: Schema.NullOr(RewindTarget),
+    /**
+     * apps/web's WorkflowOpeningBlock in place of the bubble: a workflow thread's script message.
+     * The thread view adds it from `meta.workflowOpening` and the parent's coordinator row.
+     */
+    workflowOpening: Schema.optional(WorkflowOpening),
   },
   AssistantMessage: {
     id: Schema.String,
@@ -422,13 +434,24 @@ export const ThreadRow = UiSchema.TaggedEnum({
     foldId: FoldId,
     members: Schema.Array(SubagentMember),
   },
-  /** apps/web HandoffRequestCard once answered, or while it waits in another thread. */
+  /** apps/web HandoffRequestCard: an agent's ask to move its thread to another machine. */
   HandoffRequest: {
     id: Schema.String,
     foldId: FoldId,
     /** Stored copy: how the request ended. */
     label: Schema.String,
     icon: Schema.Literals(["lock", "check", "minus"]),
+    /** Set while this thread's request waits: the user picks the machine, or declines. */
+    pending: Schema.NullOr(
+      Schema.Struct({
+        threadId: ThreadId,
+        itemId: TurnItemId,
+        /** The agent's suggestion, which the user may change. */
+        environmentId: Schema.NullOr(EnvironmentId),
+        /** The project the agent named, which holds only for the machine it suggested. */
+        projectId: Schema.NullOr(ProjectId),
+      }),
+    ),
   },
   /** apps/web notification work rows: a monitor, subagent or task reporting back. */
   Notification: {
@@ -700,6 +723,18 @@ export const ThreadMeta = Schema.Struct({
   canResume: Schema.Boolean,
   /** A move to another machine is under way. */
   handoffActive: Schema.Boolean,
+  /**
+   * apps/web's model picker lock: a started thread that can't switch providers keeps its own
+   * (null while it can switch).
+   */
+  lockedProvider: Schema.NullOr(ProviderInstanceId),
+  /**
+   * A workflow thread opens with its script: that message, and the parent whose coordinator row
+   * describes the workflow (apps/web workflowOpeningParentThreadId).
+   */
+  workflowOpening: Schema.NullOr(
+    Schema.Struct({ parentThreadId: ThreadId, messageId: Schema.String, script: Schema.String }),
+  ),
   /** Older turns the server left out of the snapshot; "Load earlier" fetches them. */
   hasEarlier: Schema.Boolean,
   loadingEarlier: Schema.Boolean,
@@ -744,6 +779,8 @@ export const emptyThreadMeta: ThreadMeta = {
   resumableRunId: null,
   canResume: false,
   handoffActive: false,
+  lockedProvider: null,
+  workflowOpening: null,
   hasEarlier: false,
   loadingEarlier: false,
   earlierError: null,
@@ -2457,16 +2494,21 @@ export function projectThreadSnapshot(
       }
       case "handoff_request": {
         const display = handoffRequestDisplay(item, visible.visibility, encode);
-        // apps/web's pending card moves the thread, which needs the handoff service this
-        // client lacks; it stays a plain work entry until then.
-        if (display.kind === "pending") break;
-        card("standalone", display.kind === "answered" ? display.label : "elsewhere", () =>
+        card("standalone", display.kind === "answered" ? display.label : display.kind, () =>
           ThreadRow.HandoffRequest({
             id: item.id,
             foldId: null,
-            label: display.label,
-            icon:
-              display.kind === "pending-elsewhere" ? "lock" : display.accepted ? "check" : "minus",
+            label: display.kind === "pending" ? "" : display.label,
+            icon: display.kind === "answered" ? (display.accepted ? "check" : "minus") : "lock",
+            pending:
+              display.kind === "pending"
+                ? {
+                    threadId: item.threadId,
+                    itemId: item.id,
+                    environmentId: item.environmentId ?? null,
+                    projectId: item.projectId ?? null,
+                  }
+                : null,
           }),
         );
         continue;
@@ -3012,6 +3054,11 @@ export function projectThreadSnapshot(
       resumableRunId,
       canResume: canResumeThread(projection, resumableRunId, queueHeld),
       handoffActive: !threadCanStartHandoff(projection.thread.handoff),
+      lockedProvider:
+        threadHasStarted(projection, runtime) && !threadSupportsProviderHandoff(projection)
+          ? projection.thread.providerInstanceId
+          : null,
+      workflowOpening: workflowOpeningOf(projection),
       ...history,
       historyGaps: gapAnchors(projection, rows, gaps),
       pendingQuestions: pendingQuestionsOf(projection),
@@ -3023,6 +3070,24 @@ export function projectThreadSnapshot(
     },
   };
 }
+
+/** apps/web ChatView's workflowOpeningParentId, with the script message it opens on. */
+const workflowOpeningOf = (projection: OrchestrationV2ThreadProjection) => {
+  const parentThreadId = workflowOpeningParentThreadId({
+    thread: projection.thread,
+    messages: projection.messages,
+  });
+  const first = projection.messages.find((message) => message.role === "user");
+  return parentThreadId === null || first === undefined
+    ? null
+    : { parentThreadId, messageId: first.id, script: first.text };
+};
+
+/** apps/web's threadHasStarted: the thread ran, holds items, or has a runtime. */
+const threadHasStarted = (
+  projection: OrchestrationV2ThreadProjection,
+  runtime: ReturnType<typeof deriveThreadStructureRuntime>,
+) => projection.runs.length > 0 || projection.turnItems.length > 0 || runtime !== null;
 
 /**
  * apps/web deriveTerminalAssistantMessageIds + showAssistantMeta: the meta row belongs to each

@@ -8,6 +8,7 @@ import {
   ProviderThreadId,
   RuntimeRequestId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
@@ -612,5 +613,70 @@ it("finds the thread a t3_thread_read call read, and how it went", () => {
     threadId: ThreadId.make("thread-other"),
     title: null,
     status: "completed",
+  });
+});
+
+it("an agent's waiting request to move the thread carries what the card answers it with", () => {
+  const rows = projectThreadSnapshot({
+    ...projection,
+    runs: [],
+    messages: [],
+    visibleTurnItems: [
+      item(0, {
+        id: "handoff-request-1",
+        type: "handoff_request",
+        status: "completed",
+        environmentId: EnvironmentId.make("env-studio"),
+        label: "Studio",
+        handoffStatus: "pending",
+      }),
+    ],
+  }).rows;
+  const row = rows.find((candidate) => candidate._tag === "HandoffRequest");
+  assert.deepStrictEqual(row?._tag === "HandoffRequest" ? row.pending : undefined, {
+    threadId: ThreadId.make("thread-1"),
+    itemId: TurnItemId.make("handoff-request-1"),
+    environmentId: EnvironmentId.make("env-studio"),
+    projectId: null,
+  });
+});
+
+it("locks the model picker to a started thread's provider unless its session can hand off", () => {
+  const withSession = (supportsProviderSwitchingViaHandoff: boolean) => {
+    const session = Projection.providerSession();
+    return projectThreadSnapshot({
+      ...projection,
+      providerSessions: [
+        Projection.providerSession({
+          capabilities: {
+            ...session.capabilities,
+            sessions: { ...session.capabilities.sessions, supportsProviderSwitchingViaHandoff },
+          },
+        }),
+      ],
+    }).meta.lockedProvider;
+  };
+  assert.strictEqual(withSession(false), ProviderInstanceId.make("devReplay"));
+  assert.isNull(withSession(true));
+});
+
+it("marks a provider workflow thread's script message for the opening block", () => {
+  const script = "// plan\nexport const meta = { name: 'audit' }";
+  const snapshot = projectThreadSnapshot({
+    ...projection,
+    thread: Projection.appThread("thread-1", {
+      creationSource: "provider",
+      lineage: {
+        rootThreadId: "thread-parent",
+        parentThreadId: "thread-parent",
+        relationshipToParent: "subagent",
+      },
+    }),
+    messages: [message("msg-script", "run-1", script)],
+  });
+  assert.deepStrictEqual(snapshot.meta.workflowOpening, {
+    parentThreadId: ThreadId.make("thread-parent"),
+    messageId: "msg-script",
+    script,
   });
 });

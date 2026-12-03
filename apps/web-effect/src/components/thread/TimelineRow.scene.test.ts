@@ -1,12 +1,18 @@
-import { RuntimeRequestId, ThreadId } from "@t3tools/contracts";
+import { ProviderInstanceId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
 import { describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 
 import { ThreadRow } from "../../domain/thread/timeline.ts";
+import type { WorkflowMember } from "../../domain/thread/workflowOpening.ts";
 import { ObserveVisibleAnimation } from "../../lib/visibleAnimation.ts";
-import { MeasureTallEnoughToFold, TimelineRow, TimelineRowEvents } from "./TimelineRow.ts";
+import {
+  MeasureTallEnoughToFold,
+  RevealOnFindMatch,
+  TimelineRow,
+  TimelineRowEvents,
+} from "./TimelineRow.ts";
 
 const threadId = ThreadId.make("thread-1");
 
@@ -131,6 +137,89 @@ describe("TimelineRow", () => {
     }),
   );
 
+  it.effect("draws a workflow's script message as its plan, with its phases and agents", () =>
+    Effect.gen(function* () {
+      const childThreadId = ThreadId.make("child-1");
+      const agent = (id: string, title: string, overrides: Partial<WorkflowMember> = {}) => ({
+        id,
+        title,
+        status: "running" as const,
+        detail: null,
+        model: "gpt-5",
+        effort: null,
+        speed: null,
+        progress: null,
+        result: null,
+        startedAt: null,
+        completedAt: null,
+        childThreadId: null,
+        ...overrides,
+      });
+      const s = yield* HtmlScene.make(TimelineRow, {
+        ...base,
+        row: ThreadRow.UserMessage({
+          ...steer,
+          intent: "turn_start",
+          unread: false,
+          text: "await agent('Write code')",
+          workflowOpening: {
+            title: "Ship it",
+            description: "Write and review the change",
+            agents: "3 agents · 1 working",
+            script: "await agent('Write code')",
+            driver: "codex",
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            phases: [
+              {
+                index: 0,
+                title: "Build",
+                settledCount: 1,
+                members: [
+                  agent("a-1", "Write code", {
+                    childThreadId,
+                    startedAt: "2026-12-03T00:00:00.000Z",
+                    detail: "Editing files",
+                  }),
+                  agent("a-2", "Lint", { status: "failed", detail: "Lint failed" }),
+                ],
+              },
+            ],
+            unphasedMembers: [agent("a-3", "Review")],
+          },
+        }),
+      });
+      s.expect(HtmlLocator.role("region", { name: "Workflow started: Ship it" }))
+        .toExist()
+        .expect(Locator.text("Write and review the change"))
+        .toExist()
+        .expect(Locator.text("3 agents · 1 working"))
+        .toExist()
+        .expect(HtmlLocator.role("region", { name: "Build phase" }))
+        .toExist()
+        .expect(Locator.text("1/2"))
+        .toExist()
+        .expect(Locator.text("Lint failed"))
+        .toExist()
+        .expect(Locator.text("Review"))
+        .toExist()
+        .expect(Locator.text("Show full script"))
+        .toBeAbsent()
+        // A script twice the fold's height folds.
+        .mounted(MeasureTallEnoughToFold(), true)
+        // Find opens a folded script on a match in it.
+        .expectMount(RevealOnFindMatch())
+        // Only an agent with its own thread opens it.
+        .expect(HtmlLocator.role("button", { name: "Open Lint" }))
+        .toBeAbsent()
+        .click(HtmlLocator.role("button", { name: "Open Write code" }))
+        .emitted(TimelineRowEvents.RequestedOpenThread({ threadId: childThreadId }))
+        .click(HtmlLocator.role("button", { name: "Show full script" }))
+        .emitted(TimelineRowEvents.ToggledDisclosure())
+        .expect(HtmlLocator.role("button", { name: "Show less" }))
+        .toExist();
+    }),
+  );
+
   it.effect("shows a subagent as apps/web's lifecycle row, which opens its thread", () =>
     Effect.gen(function* () {
       const childThreadId = ThreadId.make("child-1");
@@ -223,6 +312,7 @@ describe("TimelineRow", () => {
           foldId: null,
           label: "Declined",
           icon: "minus",
+          pending: null,
         }),
       });
       s.expect(Locator.text("Move this thread · Declined")).toExist();

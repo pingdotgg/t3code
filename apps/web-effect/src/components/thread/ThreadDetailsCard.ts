@@ -1375,7 +1375,9 @@ export const ThreadDetailsCard = Html.component({
         .attr("data-thread-details-panel", props.popover === true ? "popover" : "inline")
         .attr("data-density", density)
         .class(
-          "absolute right-3 z-20 w-(--thread-details-panel-width)",
+          "absolute right-3 w-(--thread-details-panel-width)",
+          // A popover draws over the right panel's z-50 sheet, as apps/web's popup tier does.
+          props.popover === true ? "z-[60]" : "z-20",
           props.belowFind ? "top-[112px]" : props.popover === true ? "top-[60px]" : "top-[64px]",
         )
         .children(

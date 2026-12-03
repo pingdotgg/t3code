@@ -3982,6 +3982,8 @@ export const NewThreadViewNoDeps = Html.component({
                         ? { selectedModels: [primaryKey, ...extraModels.map(choiceKey)] }
                         : {}),
                       environmentId: model.selectedEnvironmentId,
+                      // apps/web's draft route keeps the hero composer expanded on a phone.
+                      forceExpandedOnMobile: true,
                       draftKey:
                         model.draftId === null
                           ? `new:${project ? projectKey(projectRefOf(project)) : "none"}`
@@ -4167,6 +4169,7 @@ export const NewThreadViewNoDeps = Html.component({
             turnCount: 0,
             projectName: project.title,
             terminalOpen,
+            ...(detailsAvailable ? { detailsOpen: detailsPopover } : {}),
             environmentId: model.selectedEnvironmentId,
           },
           onEmit: (event) => {
@@ -4177,6 +4180,8 @@ export const NewThreadViewNoDeps = Html.component({
                 return NewThreadMessage.RequestedOpenTerminal();
               case "RequestedToggleTerminal":
                 return NewThreadMessage.PressedToggleTerminal();
+              case "RequestedToggleDetails":
+                return NewThreadMessage.PressedToggleDetails();
               default:
                 return undefined;
             }

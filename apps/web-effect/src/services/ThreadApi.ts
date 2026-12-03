@@ -43,8 +43,12 @@ import {
   type ProviderMcpSignInStartInput,
   type ProviderMcpSignInStartResult,
   type OrchestrationV2TurnItem,
+  type OrchestrationV2Subagent,
   type PeerLinkRequestAnswerInput,
   type SecretRequestAnswerInput,
+  type ThreadHandoffOption,
+  type OrchestrationV2ThreadHandoff,
+  type EnvironmentId,
   type VcsStatusResult,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -132,7 +136,17 @@ export type ThreadApiCall =
       readonly _tag: "handoff";
       readonly threadId: ThreadId;
       readonly action: "cancel" | "adopt";
-    };
+      readonly turnItemId?: TurnItemId;
+    }
+  | { readonly _tag: "startHandoff"; readonly input: ThreadHandoffStartInput };
+
+/** apps/web threadHandoffEnvironment.start: the machine, and the project and request it answers. */
+export interface ThreadHandoffStartInput {
+  readonly threadId: ThreadId;
+  readonly environmentId: EnvironmentId;
+  readonly projectId?: ProjectId;
+  readonly turnItemId?: TurnItemId;
+}
 
 /**
  * Which older turns to load: the next page by default, the page around `throughEntryId` (a
@@ -195,6 +209,8 @@ const THREAD_API_FAILURES = {
   switchRef: "Switch checkout failed",
   cancelHandoff: "Cancel move failed",
   adoptHandoff: "Adopt thread failed",
+  handoffOptions: "Load machines failed",
+  startHandoff: "Move thread failed",
 } as const;
 
 export class ThreadApiRequestError extends Schema.TaggedError<ThreadApiRequestError>()(
@@ -228,6 +244,8 @@ export class ThreadApiRequestError extends Schema.TaggedError<ThreadApiRequestEr
       "switchRef",
       "cancelHandoff",
       "adoptHandoff",
+      "handoffOptions",
+      "startHandoff",
     ]),
     threadId: Schema.optional(ThreadId),
     cause: Schema.Defect(),
@@ -463,8 +481,22 @@ export class ThreadApi extends Context.Service<
       readonly cwd: string;
       readonly refName: string;
     }) => Effect.Effect<string | null, RequestError>;
-    /** "Keep it here": cancels a move waiting on the thread's turn. */
-    readonly cancelThreadHandoff: (threadId: ThreadId) => Effect.Effect<void, RequestError>;
+    /**
+     * "Keep it here": cancels a move waiting on the thread's turn. With `turnItemId` it declines
+     * that agent request instead.
+     */
+    readonly cancelThreadHandoff: (
+      threadId: ThreadId,
+      turnItemId?: TurnItemId,
+    ) => Effect.Effect<void, RequestError>;
+    /** The linked machines the thread could move to, each with why it can't when it can't. */
+    readonly threadHandoffOptions: (
+      threadId: ThreadId,
+    ) => Effect.Effect<ReadonlyArray<ThreadHandoffOption>, RequestError>;
+    /** Starts moving the thread; the move it started, which the thread's `handoff` then follows. */
+    readonly startThreadHandoff: (
+      input: ThreadHandoffStartInput,
+    ) => Effect.Effect<OrchestrationV2ThreadHandoff, RequestError>;
     /** Makes a thread moved here over a limited link an ordinary thread of this environment. */
     readonly adoptThreadHandoff: (threadId: ThreadId) => Effect.Effect<void, RequestError>;
     readonly writeProjectFile: (input: {
@@ -481,6 +513,10 @@ export class ThreadApi extends Context.Service<
     readonly threadTaskList: (
       threadId: ThreadId,
     ) => Stream.Stream<TaskList | null, Environments.ClientError>;
+    /** The thread's subagent rows, such as a workflow's coordinator for its opening block. */
+    readonly threadSubagents: (
+      threadId: ThreadId,
+    ) => Stream.Stream<ReadonlyArray<OrchestrationV2Subagent>, Environments.ClientError>;
     /** Merge back, disconnect or stop, run after the thread's earlier changes. */
     readonly runLineageAction: (
       action: ThreadDetailsData.LineageAction,
@@ -1104,11 +1140,25 @@ const make = Effect.gen(function* () {
         (client) => client[WS_METHODS.vcsSwitchRef]({ cwd, refName }),
         (cause) => new ThreadApiRequestError({ operation: "switchRef", cause }),
       ).pipe(Effect.map((result) => result.refName)),
-    cancelThreadHandoff: (threadId) =>
+    cancelThreadHandoff: (threadId, turnItemId) =>
       rpcCall(
-        (client) => client[WS_METHODS.threadHandoffCancel]({ threadId }),
+        (client) =>
+          client[WS_METHODS.threadHandoffCancel]({
+            threadId,
+            ...(turnItemId === undefined ? {} : { turnItemId }),
+          }),
         request("cancelHandoff", threadId),
       ).pipe(Effect.asVoid),
+    threadHandoffOptions: (threadId) =>
+      rpcCall(
+        (client) => client[WS_METHODS.threadHandoffOptions]({ threadId }),
+        request("handoffOptions", threadId),
+      ).pipe(Effect.map((result) => result.options)),
+    startThreadHandoff: (input) =>
+      rpcCall(
+        (client) => client[WS_METHODS.threadHandoffStart](input),
+        request("startHandoff", input.threadId),
+      ),
     adoptThreadHandoff: (threadId) =>
       rpcCall(
         (client) => client[WS_METHODS.threadHandoffAdopt]({ threadId }),
@@ -1175,6 +1225,16 @@ const make = Effect.gen(function* () {
             Stream.filterMap((state) => Result.fromOption(state.data, () => undefined)),
             Stream.changesWith((a, b) => a.plans === b.plans && a.runs === b.runs),
             Stream.map(findLatestTaskList),
+          ),
+        ),
+      ),
+    threadSubagents: (threadId) =>
+      Stream.unwrap(
+        Effect.map(refOf(threadId), (ref) =>
+          threads.changes(ref).pipe(
+            Stream.filterMap((state) => Result.fromOption(state.data, () => undefined)),
+            Stream.map((projection) => projection.subagents),
+            Stream.changes,
           ),
         ),
       ),

@@ -42,6 +42,7 @@ import * as ComposerApiFixtures from "./services/ComposerApi.test-fixtures.ts";
 import * as ServerConfigFixtures from "./services/ServerConfig.test-fixtures.ts";
 import * as Projection from "./services/ThreadProjection.test-fixtures.ts";
 import * as Timeline from "./domain/thread/timeline.test-fixtures.ts";
+import { TrackChatCanvas } from "./components/thread/mounts.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 import { Confirmations } from "./ui/Confirmations.ts";
 import { ImageLightbox } from "./ui/ImageLightbox.ts";
@@ -260,6 +261,8 @@ it.effect("details card shows git's branch", () =>
       terminalOpen: false,
       theme: "dark",
     });
+    // Test hosts run no mounts; the canvas reports that the inline card fits, as in a browser.
+    yield* play.mounted(TrackChatCanvas, { fits: true, tall: true });
 
     yield* play.expect(HtmlLocator.role("button", { name: "Branch: t3/feature" })).toExist();
     yield* play.expect(Locator.text("Detached HEAD")).toBeAbsent();
@@ -334,6 +337,8 @@ it.effect("details card hides and restores items from its right-click menu", () 
       terminalOpen: false,
       theme: "dark",
     });
+    // Test hosts run no mounts; the canvas reports that the inline card fits, as in a browser.
+    yield* play.mounted(TrackChatCanvas, { fits: true, tall: true });
     const branch = HtmlLocator.role("button", { name: "Branch: t3/feature" });
     const pointer = { button: 2, x: 40, y: 40, shift: false, ctrl: false, alt: false, meta: false };
 

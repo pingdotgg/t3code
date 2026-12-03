@@ -526,6 +526,21 @@ describe("ThreadView", () => {
       assert.isTrue(s.model.detailsCardOpen);
     }),
   );
+
+  it.effect("a phone never shows the details card until it is asked for", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(ThreadView, props);
+      s.keepPending("config")
+        .keepPending("settings")
+        .keepPending("thread")
+        .loaded("worktreeSetup", null)
+        .loaded("childInputs", []);
+      // Unmeasured, as apps/web's canvas starts, the card is not drawn inline.
+      assert.isFalse(s.model.detailsFits);
+      s.send(ThreadViewMessage.ChangedCanvasFit({ fits: false, tall: true }));
+      assert.isFalse(s.model.detailsPopoverOpen);
+    }),
+  );
 });
 
 const turn = (status: string, ids: ReadonlyArray<string>) => {
@@ -755,6 +770,19 @@ describe("ThreadView handoff", () => {
             description: "Too late",
           }),
         );
+    }),
+  );
+
+  it.effect("Try again on a failed move opens the handoff dialog", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(ThreadView, props);
+      s.loaded("worktreeSetup", null)
+        .loaded("childInputs", [])
+        .keepPending("config")
+        .keepPending("settings")
+        .loaded("thread", snapshot([["m-1", "hello"]]))
+        .send(ThreadViewMessage.PressedHandoffAction({ action: "retry" }))
+        .emitted(ThreadViewEvents.RequestedThreadHandoff());
     }),
   );
 

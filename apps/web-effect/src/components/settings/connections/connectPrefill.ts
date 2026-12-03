@@ -20,16 +20,18 @@ export type ConnectPrefill = typeof ConnectPrefill.Type;
  * such as a linked thread on a machine this app has not added.
  */
 export const connectEnvironmentHref = (prefill: ConnectPrefill): string =>
-  AppRoute.print(
-    AppRoute.SettingsSection({
-      params: { section: "connections" },
-      search: {
-        connect: prefill.environmentId,
-        label: prefill.label,
-        ...(prefill.host === null ? {} : { host: prefill.host }),
-      },
-    }),
-  );
+  AppRoute.print(connectEnvironmentRoute(prefill));
+
+/** The route `connectEnvironmentHref` prints, for a view that navigates there. */
+export const connectEnvironmentRoute = (prefill: ConnectPrefill) =>
+  AppRoute.SettingsSection({
+    params: { section: "connections" },
+    search: {
+      connect: prefill.environmentId,
+      label: prefill.label,
+      ...(prefill.host === null ? {} : { host: prefill.host }),
+    },
+  });
 
 /** The prefill a route carries, or null. */
 export const connectPrefillOf = (route: AppRoute): ConnectPrefill | null =>

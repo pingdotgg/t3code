@@ -20,7 +20,9 @@ import {
   type WorktreeSetupSnapshot,
 } from "@t3tools/contracts";
 import {
+  resolveSubagentMetadata,
   subagentCardDetail,
+  subagentDetailPreview,
   summarizeSubagentStatuses,
 } from "@t3tools/client-runtime/state/subagent-display";
 import { resolveViewedImageAsset } from "@t3tools/client-runtime/work-log/presentation";
@@ -54,7 +56,9 @@ import {
   Bot,
   CircleAlert,
   CircleCheck,
+  CircleDashed,
   CircleStop,
+  CircleX,
   Download,
   Eye,
   GitFork,
@@ -85,6 +89,7 @@ import {
   X,
   Zap,
   ArrowRightLeft,
+  Workflow,
 } from "lucide";
 import {
   approvalTextParts,
@@ -127,6 +132,7 @@ import {
   Popover,
   Spinner,
   Toast,
+  Tooltip,
 } from "../../ui/index.ts";
 import { FileTypeIcon } from "../panel/panelIcons.ts";
 import { AttachmentTarget } from "../panel/panelRequest.ts";
@@ -144,6 +150,7 @@ import { McpAppEvent, MountMcpApp } from "./frames.ts";
 import { HtmlRenderFrame } from "./HtmlRenderFrame.ts";
 import { McpSignIn } from "./McpSignIn.ts";
 import { FeedbackRequestCard, LinkRequestCard, SecretRequestCard } from "./RequestCards.ts";
+import { HandoffRequestCard } from "./ThreadHandoff.ts";
 import { ThreadIcons } from "./threadIcons.ts";
 import {
   dividerModelText,
@@ -161,6 +168,7 @@ import {
   workGroupSummary,
   type WorkEntry,
 } from "../../domain/thread/timeline.ts";
+import type { WorkflowMember, WorkflowOpening } from "../../domain/thread/workflowOpening.ts";
 import { AgentElapsed } from "./AgentElapsed.ts";
 import { ProviderIcon } from "../composer/providerIcons.ts";
 import { LightboxGallery, ShowLightbox } from "../../ui/ImageLightbox.ts";
@@ -748,6 +756,12 @@ function renderUserMessage(
   model: Model,
   locale: string | undefined,
 ) {
+  if (row.workflowOpening !== undefined) {
+    return h.div
+      .attr("data-timeline-row", "user")
+      .attr("data-timeline-row-id", row.id)
+      .children(renderWorkflowOpening(h, m, row.workflowOpening, props, model));
+  }
   const promptLink = props.readOnly ? null : promptLinkFor(row.text);
   const isSteer = row.intent === "steer" || row.intent === "promoted_queued_to_steer";
   // apps/web: another agent's message folds to one line so the user's own stay easy to find.
@@ -2496,7 +2510,11 @@ function subagentStatusLabel(m: M, status: OrchestrationV2TurnItemStatus) {
 }
 
 /** apps/web SubagentAvatar: the provider's mark in a ring, with a status dot when given. */
-function subagentAvatar(h: H, member: SubagentMember, withStatus: boolean) {
+function subagentAvatar(
+  h: H,
+  member: Pick<SubagentMember, "id" | "driver" | "remoteLabel" | "status">,
+  withStatus: boolean,
+) {
   return h.span
     .key(member.id)
     .attr("aria-hidden", "true")
@@ -2612,6 +2630,293 @@ function subagentGroupTiming(members: ReadonlyArray<SubagentMember>) {
   };
 }
 
+const FOLDED_SCRIPT_MASK = "linear-gradient(to bottom,black calc(100% - 1.75rem),transparent)";
+
+/** apps/web scriptMarkdown: a fence longer than any backtick run in the script. */
+function workflowScriptMarkdown(script: string) {
+  const longestRun = Math.max(2, ...(script.match(/`+/g) ?? []).map((run) => run.length));
+  const fence = "`".repeat(longestRun + 1);
+  return `${fence}javascript\n${script.trimEnd()}\n${fence}`;
+}
+
+// apps/web SubagentTooltipContent's status line.
+function workflowStatusText(m: M, status: OrchestrationV2TurnItemStatus) {
+  switch (status) {
+    case "idle":
+      return m(msg({ context: "subagent status" })`idle`);
+    case "pending":
+      return m(msg({ context: "subagent status" })`pending`);
+    case "running":
+      return m(msg({ context: "subagent status" })`running`);
+    case "waiting":
+      return m(msg({ context: "subagent status" })`waiting`);
+    case "completed":
+      return m(msg({ context: "subagent status" })`completed`);
+    case "failed":
+      return m(msg({ context: "subagent status" })`failed`);
+    case "cancelled":
+      return m(msg({ context: "subagent status" })`cancelled`);
+    case "interrupted":
+      return m(msg({ context: "subagent status" })`interrupted`);
+  }
+}
+
+/** apps/web SubagentTooltipContent for a workflow agent: its model, status and result. */
+function workflowMemberTooltip(h: H, m: M, member: WorkflowMember, driver: string | null) {
+  const { modelLabel } = resolveSubagentMetadata({ model: member.model }, m);
+  const working = isOrchestrationV2WorkActive(member.status);
+  const failed = member.status === "failed";
+  const preview = subagentDetailPreview(member);
+  const icon = (node: LucideIconNode) =>
+    LucideIcon(h, node, { size: 12 }).attr("class", "size-3 shrink-0");
+  return h.div.class("flex min-w-0 max-w-80 flex-col gap-2 px-1 py-2 text-left").children(
+    h.div
+      .class("min-w-0 truncate text-xs leading-tight font-medium text-foreground")
+      .children(member.title),
+    h.div.class("grid gap-1.5 pl-0.5 text-xs text-muted-foreground").children(
+      h.div
+        .class("flex min-w-0 items-center gap-2")
+        .children(
+          driver
+            ? h.span
+                .class("flex shrink-0 opacity-60")
+                .children(ProviderIcon(h, { driver, displayName: driver, size: 12 }))
+            : icon(Bot),
+          h.span
+            .class("min-w-0 truncate text-foreground/75")
+            .children(member.effort ? `${modelLabel} · ${member.effort}` : modelLabel),
+        ),
+      h.div.class("flex min-w-0 items-center justify-between gap-4").children(
+        h.span
+          .class(
+            "inline-flex items-center gap-1 rounded-sm font-medium capitalize",
+            working
+              ? "text-info"
+              : failed
+                ? "text-error"
+                : member.status === "completed"
+                  ? "text-success"
+                  : "text-muted-foreground",
+          )
+          .children(
+            icon(failed ? CircleX : member.status === "completed" ? Check : CircleDashed),
+            workflowStatusText(m, member.status),
+          ),
+        AgentElapsed(h, {
+          key: `tooltip-elapsed:${member.id}`,
+          props: {
+            status: member.status,
+            startedAt: member.startedAt,
+            completedAt: member.completedAt,
+          },
+        }),
+      ),
+      preview !== null &&
+        h.div
+          .class("flex min-w-0 items-center gap-2")
+          .children(icon(Terminal), h.span.class("min-w-0 truncate").children(preview)),
+    ),
+  );
+}
+
+/** apps/web WorkflowMemberRow: one agent of the workflow, which opens its thread. */
+function workflowMemberRow(
+  h: H,
+  m: M,
+  member: WorkflowMember,
+  opening: WorkflowOpening,
+  props: TimelineRowProps,
+) {
+  const threadId = props.readOnly ? null : member.childThreadId;
+  const failed = member.status === "failed";
+  const className =
+    "group/subagent flex w-full min-w-0 items-center gap-2.5 rounded-md px-2 py-1.5 text-left";
+  const content = [
+    subagentAvatar(
+      h,
+      { id: member.id, driver: opening.driver ?? "", remoteLabel: null, status: member.status },
+      true,
+    ),
+    h.span
+      .class("min-w-0 flex-1")
+      .children(
+        h.span.class("block truncate text-xs font-medium text-foreground").children(member.title),
+        member.detail !== null &&
+          h.span
+            .class(
+              "block truncate text-2xs leading-relaxed",
+              failed ? "text-destructive" : "text-muted-foreground",
+            )
+            .children(member.detail),
+      ),
+    member.startedAt !== null &&
+      h.span.class("shrink-0 text-xs text-muted-foreground tabular-nums").children(
+        AgentElapsed(h, {
+          key: `elapsed:${member.id}`,
+          props: {
+            status: member.status,
+            startedAt: member.startedAt,
+            completedAt: member.completedAt,
+          },
+        }),
+      ),
+    threadId !== null &&
+      h.span
+        .attr("aria-hidden", "true")
+        .class(
+          "flex shrink-0 text-muted-foreground/60 transition-colors group-hover/subagent:text-foreground",
+        )
+        .children(LucideIcon(h, ChevronRight, { size: 14 })),
+  ];
+  return h.li.key(member.id).children(
+    threadId === null
+      ? h.div
+          .attr("aria-description", member.status)
+          .class(className)
+          .children(...content)
+      : // Tooltip.Self, not Tooltip.Trigger: the row and its card hold AgentElapsed, which reads I18n.
+        Tooltip.Self(h, {
+          key: `member:${member.id}`,
+          props: {},
+          view: (tooltip) =>
+            h.span.class("contents").children(
+              tooltip
+                .trigger(
+                  PlainButton(h, { onPress: TimelineRowMessage.PressedOpenThread({ threadId }) }),
+                )
+                .attr("aria-label", m(msg`Open ${{ title: member.title }}`))
+                .attr("aria-description", member.status)
+                .class(
+                  className,
+                  "cursor-pointer transition-colors hover:bg-accent/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+                )
+                .children(...content),
+              Tooltip.Content(h, tooltip, {
+                variant: "glass",
+                keep: tooltip.kept,
+                children: [workflowMemberTooltip(h, m, member, opening.driver)],
+              }),
+            ),
+        }),
+  );
+}
+
+/**
+ * apps/web WorkflowOpeningBlock: a workflow thread's script message drawn as the workflow's plan,
+ * with its phases and agents above the script, which folds like a long message.
+ */
+function renderWorkflowOpening(
+  h: H,
+  m: M,
+  opening: WorkflowOpening,
+  props: TimelineRowProps,
+  model: Model,
+) {
+  // apps/web draws agent rows only once the coordinator's provider is known.
+  const members = (list: ReadonlyArray<WorkflowMember>) =>
+    opening.providerInstanceId === null
+      ? []
+      : list.map((member) => workflowMemberRow(h, m, member, opening, props));
+  const script = toggle(model, "script", false);
+  const canFold = model.bodyTall;
+  const folded = canFold && !script.open && !matches(props, opening.script);
+  return h.section
+    .attr("aria-label", m(msg`Workflow started: ${{ title: opening.title }}`))
+    .attr("data-workflow-opening", "")
+    .class("flex min-w-0 flex-col gap-3 px-1 py-0.5")
+    .children(
+      h.header.class("flex min-w-0 items-start gap-2").children(
+        h.span
+          .attr("aria-hidden", "true")
+          .class("mt-0.5 flex shrink-0 text-muted-foreground")
+          .children(LucideIcon(h, Workflow, { size: 14 })),
+        h.div
+          .class("flex min-w-0 flex-1 flex-col gap-0.5")
+          .children(
+            h.p
+              .class("text-2xs font-medium text-muted-foreground")
+              .children(m(msg("Workflow started"))),
+            h.h3
+              .attr("data-thread-find-text", "true")
+              .class("truncate text-sm font-medium text-foreground")
+              .children(opening.title),
+            opening.description &&
+              h.p
+                .attr("data-thread-find-text", "true")
+                .class("text-xs text-muted-foreground")
+                .children(opening.description),
+          ),
+        opening.agents &&
+          h.span
+            .attr("aria-live", "polite")
+            .class("shrink-0 text-2xs tabular-nums text-muted-foreground")
+            .children(opening.agents),
+      ),
+      opening.phases.map((phase) =>
+        h.section
+          .key(`phase:${phase.index}`)
+          .attr("aria-label", m(msg`${{ title: phase.title }} phase`))
+          .children(
+            h.h4
+              .class(
+                "flex items-baseline gap-2 px-2 pb-0.5 text-2xs font-medium text-muted-foreground",
+              )
+              .children(
+                h.span
+                  .attr("data-thread-find-text", "true")
+                  .class("min-w-0 truncate")
+                  .children(phase.title),
+                h.span
+                  .class("shrink-0 font-normal tabular-nums")
+                  .children(`${phase.settledCount}/${phase.members.length}`),
+              ),
+            h.ul.class("m-0 list-none p-0").children(members(phase.members)),
+          ),
+      ),
+      opening.providerInstanceId !== null &&
+        opening.unphasedMembers.length > 0 &&
+        h.ul.class("m-0 list-none p-0").children(members(opening.unphasedMembers)),
+      h.div.children(
+        (folded
+          ? h.div.onMount(
+              revealOnFindMatch(
+                TimelineRowMessage.ToggledItem({ disclosure: "script", open: true }),
+              ),
+            )
+          : h.div
+        )
+          .attr("data-thread-find-text", "true")
+          .attr("data-thread-find-fold", folded ? "" : undefined)
+          .class("relative", folded ? "max-h-44 overflow-hidden" : "")
+          .attr(
+            "style",
+            folded
+              ? `mask-image:${FOLDED_SCRIPT_MASK};-webkit-mask-image:${FOLDED_SCRIPT_MASK}`
+              : "",
+          )
+          .children(
+            h.div
+              .onMount(
+                MeasureTallEnoughToFold().pipe(
+                  Mount.map((tall) => TimelineRowMessage.MeasuredMessageBody({ tall })),
+                ),
+              )
+              .children(
+                // apps/web renders the script with no cwd: it names no files of the thread's.
+                markdown(h, workflowScriptMarkdown(opening.script), { ...props, cwd: "" }),
+              ),
+          ),
+        canFold &&
+          h.div.class("-ms-1").children(
+            Button(h, { variant: "ghost-muted", size: "xs", onPress: script.onPress })
+              .attr("aria-expanded", script.open ? "true" : "false")
+              .attr("data-scroll-anchor-ignore", "")
+              .children(script.open ? m(msg("Show less")) : m(msg("Show full script"))),
+          ),
+      ),
+    );
+}
+
 /** apps/web V2EventTimelineRow for subagents: one agent's row, or several as a group. */
 function renderSubagent(
   h: H,
@@ -2691,8 +2996,30 @@ function renderSubagent(
     );
 }
 
-/** apps/web HandoffRequestCard once answered, or while it waits in another thread. */
-function renderHandoffRequest(h: H, m: M, row: Extract<ThreadRow, { _tag: "HandoffRequest" }>) {
+/**
+ * apps/web HandoffRequestCard: the card while this thread's request waits, else one line saying
+ * how it ended or that it waits in another thread. A viewer who can't act sees it waiting.
+ */
+function renderHandoffRequest(
+  h: H,
+  m: M,
+  row: Extract<ThreadRow, { _tag: "HandoffRequest" }>,
+  props: TimelineRowProps,
+) {
+  const pending = row.pending;
+  if (pending !== null && !props.readOnly && props.environmentId !== undefined) {
+    return HandoffRequestCard(h, {
+      props: {
+        environmentId: props.environmentId,
+        threadId: pending.threadId,
+        itemId: pending.itemId,
+        suggestedEnvironmentId: pending.environmentId,
+        suggestedProjectId: pending.projectId,
+        canAnswer: true,
+      },
+    });
+  }
+  const label = pending === null ? row.label : msg("Waiting for the owner");
   const icon = row.icon === "lock" ? Lock : row.icon === "check" ? Check : Minus;
   return h.div
     .attr("data-timeline-row", "handoff-request")
@@ -2707,7 +3034,7 @@ function renderHandoffRequest(h: H, m: M, row: Extract<ThreadRow, { _tag: "Hando
             .children(LucideIcon(h, icon, { size: 14 })),
           h.span
             .class("min-w-0 flex-1 truncate text-secondary-label")
-            .children(`${m(msg("Move this thread"))} · ${m(row.label)}`),
+            .children(`${m(msg("Move this thread"))} · ${m(label)}`),
         ),
     );
 }
@@ -3203,7 +3530,7 @@ function renderRow(h: H, m: M, props: TimelineRowProps, model: Model, locale: st
     case "Subagent":
       return renderSubagent(h, m, row, props, model);
     case "HandoffRequest":
-      return renderHandoffRequest(h, m, row);
+      return renderHandoffRequest(h, m, row, props);
     case "Notice":
       return renderNotice(h, m, row, props);
     case "Notification":

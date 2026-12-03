@@ -18,6 +18,7 @@ import * as EnvironmentServices from "../services/EnvironmentServices.ts";
 import * as LinkedThreadsApi from "../services/LinkedThreadsApi.ts";
 import * as Environments from "../services/Environments.ts";
 import { AppRoute } from "../routes.ts";
+import { ConnectPrefill, connectEnvironmentRoute } from "./settings/connections/connectPrefill.ts";
 import { Alert, AlertDescription, AlertTitle, Badge, Button, Skeleton } from "../ui/index.ts";
 
 export const LinkedThreadViewProps = Schema.Struct({
@@ -37,35 +38,44 @@ export const LinkedThreadViewMessage = UiSchema.TaggedEnum({
   PressedConnect: {},
   PressedEnterCode: {},
   ToggledRow: { id: Schema.String },
-  FinishedConnect: { outcome: ConnectOutcome },
+  /** `prefill` names the machine when the user pairs by hand ("manual"). */
+  FinishedConnect: { outcome: ConnectOutcome, prefill: Schema.NullOr(ConnectPrefill) },
 });
 
 /**
  * Pairs this device with the linked environment through the one that links it, as client-runtime's
  * `connectLinkedEnvironment`: a one-time credential from the link, tried at the first address
- * this device reaches. Once the environment connects, App opens the thread directly.
+ * this device reaches. Once the environment connects, App opens the thread directly. When it
+ * can't pair in one step, the machine's label and address come back for Add environment.
  */
-class ConnectLinked extends Command.Service<ConnectLinked>()("t3/ConnectLinkedEnvironment", {
-  args: { linkedEnvironmentId: EnvironmentId },
+export class ConnectLinked extends Command.Service<ConnectLinked>()("t3/ConnectLinkedEnvironment", {
+  args: { linkedEnvironmentId: EnvironmentId, label: Schema.String },
   success: LinkedThreadViewMessage,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const linked = yield* LinkedThreadsApi.LinkedThreadsApi;
       const environments = yield* Environments.Environments;
-      const finish = (outcome: typeof ConnectOutcome.Type) =>
-        LinkedThreadViewMessage.FinishedConnect({ outcome });
-      return ({ linkedEnvironmentId }) =>
+      return ({ linkedEnvironmentId, label: knownLabel }) =>
         Effect.gen(function* () {
+          const finish = (outcome: "connected" | "unreachable") =>
+            LinkedThreadViewMessage.FinishedConnect({ outcome, prefill: null });
+          const manual = (label: string, host: string | null) =>
+            LinkedThreadViewMessage.FinishedConnect({
+              outcome: "manual",
+              prefill: { environmentId: linkedEnvironmentId, label, host },
+            });
           const pairing = yield* linked.pairClient(linkedEnvironmentId);
-          if (pairing === null) return finish("manual");
+          if (pairing === null) return manual(knownLabel, null);
           const reached = yield* Effect.forEach(
             pairing.urls,
             (host) => environments.reaches({ host, environmentId: linkedEnvironmentId }),
             { concurrency: "unbounded" },
           );
           const host = pairing.urls[reached.indexOf(true)];
-          if (pairing.type === "unsupported") return finish("manual");
+          if (pairing.type === "unsupported") {
+            return manual(pairing.label, host ?? pairing.urls[0] ?? null);
+          }
           if (host === undefined) return finish("unreachable");
           const paired = yield* environments
             .add({
@@ -77,7 +87,7 @@ class ConnectLinked extends Command.Service<ConnectLinked>()("t3/ConnectLinkedEn
               Effect.as(true),
               Effect.orElseSucceed(() => false),
             );
-          return finish(paired ? "connected" : "manual");
+          return paired ? finish("connected") : manual(pairing.label, host);
         });
     }),
   );
@@ -96,6 +106,10 @@ export class RetryLinkedThread extends Command.Service<RetryLinkedThread>()(
   );
 }
 
+/** Add environment in "Connect to {label}" mode for the linked machine. */
+const openConnect = (prefill: ConnectPrefill) =>
+  Router.push(AppRoute, connectEnvironmentRoute(prefill)).pipe(Command.asNoop);
+
 const threadArgs = (props: LinkedThreadViewProps) => ({
   environmentId: props.viaEnvironmentId,
   linkedEnvironmentId: props.linkedEnvironmentId,
@@ -111,6 +125,8 @@ const LinkedThreadViewBase = Html.component({
   props: LinkedThreadViewProps,
   model: Schema.Struct({
     connect: Schema.Literals(["idle", "connecting", "connected", "unreachable", "manual"]),
+    /** The machine Add environment opens for after a "manual" outcome. */
+    prefill: Schema.NullOr(ConnectPrefill),
     expanded: Schema.Array(Schema.String),
   }),
   message: LinkedThreadViewMessage,
@@ -124,26 +140,42 @@ const LinkedThreadViewBase = Html.component({
     },
   },
 }).make({
-  init: () => ({ connect: "idle", expanded: [] }),
+  init: () => ({ connect: "idle", prefill: null, expanded: [] }),
   update: {
     PressedRetry: ($) => $.run(RetryLinkedThread.make(threadArgs($.props))),
     PressedConnect: ($) =>
       $.model.connect === "connecting"
         ? $.model
         : $.evolve({ connect: "connecting" }).run(
-            ConnectLinked.make({ linkedEnvironmentId: $.props.linkedEnvironmentId }),
+            ConnectLinked.make({
+              linkedEnvironmentId: $.props.linkedEnvironmentId,
+              // The label the view shows, until the linking environment answers with its own.
+              label:
+                Option.getOrNull(
+                  Option.flatMap(AsyncResult.value($.queries.names), (names) =>
+                    Option.fromNullishOr(names.get($.props.linkedEnvironmentId)),
+                  ),
+                ) ?? messagesFor($.reads.i18n.locale)(msg("a linked environment")),
+            }),
           ),
-    FinishedConnect: ($, { outcome }) => $.evolve({ connect: outcome }),
+    // apps/web useConnectLinkedEnvironment: what can't pair in one step opens Add environment in
+    // "Connect to {label}" mode; the notice's Enter code opens it again.
+    FinishedConnect: ($, { outcome, prefill }) =>
+      outcome === "manual" && prefill !== null
+        ? $.evolve({ connect: outcome, prefill }).run(openConnect(prefill))
+        : $.evolve({ connect: outcome, prefill: null }),
     ToggledRow: ($, { id }) =>
       $.evolve({
         expanded: (open) => (open.includes(id) ? open.filter((row) => row !== id) : [...open, id]),
       }),
     PressedEnterCode: ($) =>
       $.run(
-        Router.push(
-          AppRoute,
-          AppRoute.SettingsSection({ params: { section: "connections" } }),
-        ).pipe(Command.asNoop),
+        $.model.prefill === null
+          ? Router.push(
+              AppRoute,
+              AppRoute.SettingsSection({ params: { section: "connections" } }),
+            ).pipe(Command.asNoop)
+          : openConnect($.model.prefill),
       ),
   },
   view: (h, state) => {
@@ -292,7 +324,7 @@ const LinkedThreadViewBase = Html.component({
                 AlertTitle(h).children(
                   model.connect === "unreachable"
                     ? m(msg`${{ label }} is not reachable from this device`)
-                    : m(msg`${{ label }} needs a pairing code`),
+                    : m(msg`${{ label: model.prefill?.label ?? label }} needs a pairing code`),
                 ),
                 AlertDescription(h).children(
                   model.connect === "unreachable"
