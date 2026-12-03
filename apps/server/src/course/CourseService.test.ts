@@ -537,7 +537,11 @@ describe("CourseService", () => {
         assert.notStrictEqual(second.id, first.id);
         assert.isUndefined((yield* service.readUnit({ courseId: second.id, unit: 1 })).plan);
         assert.isTrue(yield* service.isPrepThread(ThreadId.make("old-prep")));
-        assert.deepStrictEqual(second.prepThreadIds, replaces ? [ThreadId.make("old-prep")] : []);
+        assert.deepStrictEqual(second.prepThreadIds, []);
+        assert.deepStrictEqual(
+          second.retiredPrepThreadIds,
+          replaces ? [ThreadId.make("old-prep")] : undefined,
+        );
         if (replaces) {
           assert.strictEqual((yield* service.get({ lessonThreadId: threadId })).id, second.id);
           assert.strictEqual((yield* service.list).length, 1);
