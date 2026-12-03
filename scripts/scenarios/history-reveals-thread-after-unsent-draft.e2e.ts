@@ -1,9 +1,6 @@
 import { expect } from "e2e";
-import * as Effect from "effect/Effect";
-import * as Stream from "effect/Stream";
 
-import { T3_HOME } from "../e2e.config.ts";
-import { rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { test, WEB } from "./t3.ts";
 
 test(
   "Going back from an unsent draft reveals the reopened thread in the sidebar",
@@ -11,32 +8,16 @@ test(
   async ({ t3, app, browser, screen }) => {
     const project = await t3.project("first-project");
     await t3.project("other-project");
-    await runPromise(
-      Effect.gen(function* () {
-        const client = yield* rpcClient(T3_HOME, app.baseUrl);
-        yield* client.subscribeServerConfig({}).pipe(
-          Stream.filter((event) => {
-            const providers =
-              event.type === "snapshot"
-                ? event.config.providers
-                : event.type === "providerStatuses"
-                  ? event.payload.providers
-                  : [];
-            return providers.some(
-              (provider) =>
-                provider.instanceId === "devReplay" &&
-                provider.models.some((model) => model.slug === "multi-turn"),
-            );
-          }),
-          Stream.runHead,
-        );
-      }).pipe(Effect.scoped, Effect.timeout("30 seconds")),
-    );
     const thread = await t3.thread({
       project,
       title: "First project conversation",
       messages: ["Resume earlier work"],
     });
+    // Newer rows push the reopened thread below the fold once the scope widens.
+    for (let index = 1; index <= 12; index += 1) {
+      await t3.thread({ project, title: `Later work ${index}`, messages: ["first"] });
+    }
+    await browser.setViewport({ width: 1280, height: 520 });
     await t3.open(thread);
 
     const threadRow = screen.getByRole("button", "First project conversation, first-project", {
@@ -55,5 +36,16 @@ test(
     await screen.getByText("Resume earlier work", { exact: true }).waitFor();
     await app.screenshot("thread-reopened-from-history");
     await expect(threadRow).toBeVisible();
+    const rowInsideSidebarViewport = await browser.evaluate(() => {
+      const row = Array.from(document.querySelectorAll("[data-sidebar-row]")).find((candidate) =>
+        candidate.textContent?.includes("First project conversation"),
+      );
+      const viewport = row?.closest("[data-slot=scroll-area-viewport]");
+      if (row === undefined || viewport == null) return false;
+      const rowBox = row.getBoundingClientRect();
+      const viewportBox = viewport.getBoundingClientRect();
+      return rowBox.top >= viewportBox.top && rowBox.bottom <= viewportBox.bottom;
+    });
+    expect(rowInsideSidebarViewport).toBe(true);
   },
 );
