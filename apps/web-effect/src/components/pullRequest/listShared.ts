@@ -31,7 +31,7 @@ import {
   ContextMenu,
 } from "../../ui/index.ts";
 import { ResizeHandle } from "../panel/resize.ts";
-import { MUTED } from "./presentation.ts";
+import { AvatarMark, MUTED } from "./presentation.ts";
 import { isElectron } from "../../lib/desktop.ts";
 import { nativeMenu } from "../desktop/menus/nativeMenu.ts";
 
@@ -93,19 +93,7 @@ const OptionIcon = <M>(h: Html.H<M>, icon: LucideIconNode | undefined) =>
 /** An option's leading mark (avatar, color dot or icon), its label and its trailing detail. */
 const OptionBody = <M>(h: Html.H<M>, option: FilterOption) => [
   option.avatar !== undefined
-    ? option.avatar.url === null
-      ? h.span
-          .attr("aria-hidden", "true")
-          .class(
-            "flex size-4 shrink-0 items-center justify-center rounded-full bg-muted text-3xs font-medium text-muted-foreground",
-          )
-          .children([...option.label][0]?.toUpperCase() ?? "")
-      : h.img
-          .attr("aria-hidden", "true")
-          .attr("alt", "")
-          .attr("src", option.avatar.url)
-          .attr("loading", "lazy")
-          .class("size-4 shrink-0 rounded-full")
+    ? AvatarMark(h, { url: option.avatar.url, label: option.label, size: 16 })
     : option.dot !== undefined
       ? h.span
           .attr("aria-hidden", "true")

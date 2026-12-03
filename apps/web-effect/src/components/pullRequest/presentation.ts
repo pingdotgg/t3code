@@ -246,24 +246,35 @@ export function LabelChip<M>(
   return color === null ? chip : chip.attr("style", `--label:${color}`);
 }
 
+/**
+ * The login's initial, with the avatar over it as a background image: one that fails to load
+ * draws nothing (an `<img>` would draw a broken-image icon), so the initial shows, as apps/web's
+ * `onError` fallback does.
+ */
 export function ActorAvatar<M>(h: Html.H<M>, actor: PullRequestActor | null, size = 14) {
   const login = actor?.login ?? "ghost";
-  if (actor?.avatarUrl) {
-    return h.img
-      .attr("src", actor.avatarUrl)
-      .attr("alt", "")
-      .attr("width", String(size))
-      .attr("height", String(size))
-      .attr("loading", "lazy")
-      .class("shrink-0 rounded-full");
-  }
+  return AvatarMark(h, { url: actor?.avatarUrl ?? null, label: login, size });
+}
+
+export function AvatarMark<M>(
+  h: Html.H<M>,
+  options: { readonly url: string | null; readonly label: string; readonly size: number },
+) {
+  const { url, label, size } = options;
   return h.span
     .attr("aria-hidden", "true")
     .attr("style", `width:${size}px;height:${size}px;font-size:${Math.round(size * 0.55)}px`)
     .class(
-      "inline-flex shrink-0 items-center justify-center rounded-full bg-muted font-semibold uppercase text-muted-foreground",
+      "relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-muted font-medium uppercase text-muted-foreground",
     )
-    .children(login.slice(0, 1));
+    .children(
+      [...label][0] ?? "",
+      url
+        ? h.span
+            .class("absolute inset-0 rounded-full bg-cover bg-center")
+            .style({ backgroundImage: `url(${JSON.stringify(url)})` })
+        : null,
+    );
 }
 
 /** `emphasis` is apps/web's detail-header label: a wider gap and the login in the foreground. */
