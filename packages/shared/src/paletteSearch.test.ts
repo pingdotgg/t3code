@@ -443,6 +443,34 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     expect(
       scoreThreadSearch(lastWord, { title: "Open Cafe\u0301Tools", activityAt: null }, 0),
     ).toMatchObject({ ranges: [{ start: 0, end: 10 }] });
+    const insideWord = foldSearchQuery('"open re\u0301sume\u0301"');
+    const composedTitle = scoreThreadSearch(
+      insideWord,
+      { title: "Open résumé", activityAt: null },
+      0,
+    );
+    expect(composedTitle).toMatchObject({ ranges: [{ start: 0, end: 11 }] });
+    expect(
+      scoreThreadSearch(insideWord, { title: "Open re\u0301sume\u0301", activityAt: null }, 0),
+    ).toEqual({ ...composedTitle, ranges: [{ start: 0, end: 13 }] });
+    expect(
+      scoreThreadSearch(
+        foldSearchQuery('"re\u0301sume\u0301 open"'),
+        { title: "Re\u0301sume\u0301 open", activityAt: null },
+        0,
+      ),
+    ).toMatchObject({ ranges: [{ start: 0, end: 13 }] });
+    expect(
+      scoreThreadSearch(insideWord, { title: "Open re\u0301sume\u0301s", activityAt: null }, 0),
+    ).toBeNull();
+    // NFC folds the dot below into the query's letter; the acute it keeps must still match.
+    expect(
+      scoreThreadSearch(
+        foldSearchQuery('"open e\u0323\u0301ko"'),
+        { title: "Open e\u0323\u0301ko", activityAt: null },
+        0,
+      ),
+    ).toMatchObject({ ranges: [{ start: 0, end: 10 }] });
     const acronym = foldSearchQuery('"open api"');
     expect(
       scoreThreadSearch(acronym, { title: "Open APIE\u0301diteur", activityAt: null }, 0),
