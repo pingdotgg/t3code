@@ -540,7 +540,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         return (
           <ThreadListV2ShowMoreRow
             pane="sidebar"
-            hiddenCount={item.hiddenCount}
+            moreCount={item.moreCount}
             {...(item.state === undefined ? {} : { state: item.state })}
             onPress={() => showMoreOlderSettled(olderSettledShelf, showMoreSettled)}
           />

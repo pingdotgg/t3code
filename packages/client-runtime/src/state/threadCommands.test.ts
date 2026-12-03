@@ -954,6 +954,25 @@ describe("settle and snooze while the environment is offline", () => {
     }),
   );
 
+  it.effect(
+    "hiding again cancels a snooze queued on a hidden thread without contacting the server",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({ connected: false });
+        const hidden = { ...SNAPSHOT, threads: [{ ...SNAPSHOT.threads[0]!, hiddenAt: NOW }] };
+        h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), hidden);
+        yield* Effect.exit(h.commands.snooze.run(h.registry, snooze));
+        expect(h.registry.get(h.visibleAtom)?.threads[0]?.hiddenAt).toBeNull();
+        expect(yield* h.commands.hideAgain.run(h.registry, target)).toMatchObject({
+          cancelledOnDevice: true,
+        });
+        expect(yield* queued(h)).toEqual([]);
+        expect(h.registry.get(h.visibleAtom)).toBe(hidden);
+        yield* h.reconnect();
+        yield* expectNothingSent(h);
+      }),
+  );
+
   it.effect("waking cancels the snooze stored now, also when another tab replaced it", () =>
     Effect.gen(function* () {
       const storage = { value: null as string | null };
@@ -1021,42 +1040,26 @@ describe("settle and snooze while the environment is offline", () => {
     }),
   );
 
-  it.effect("sends an unchanged settle stored by a build that did not compare order keys", () =>
-    Effect.gen(function* () {
-      const storage = {
-        value: JSON.stringify({
-          entries: [
-            {
-              environmentId: ENVIRONMENT_ID,
-              threadId: THREAD_ID,
-              commandId: "stored-settle",
-              action: { type: "settle" },
-              queuedAt: "2026-09-12T10:00:00.000Z",
-              seen: '[null,"idle",0,null,null,null,null,null,null,1789207200000]',
-            },
-          ],
-        }),
-      };
-      const h = yield* makeHarness({ connected: false, storage });
-      h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), {
-        ...SNAPSHOT,
-        threads: [
-          { ...SNAPSHOT.threads[0]!, pinnedAt: NOW, pinOrderKey: "g", activeOrderKey: "g" },
-        ],
-      });
-      yield* waitFor(h.registry, h.pendingSyncAtom, (threads) => threads.has(THREAD_ID));
-      yield* h.reconnect();
-      const request = yield* Queue.take(h.requests);
-      expect(request.command).toMatchObject({ type: "thread.settle", commandId: "stored-settle" });
-      yield* Deferred.succeed(request.reply, { sequence: 2 });
-      yield* nothingPending(h);
-    }),
-  );
-
   it.effect.each([
-    ["sends", {}],
-    ["drops", { hiddenAt: NOW }],
-  ] as const)("%s a settle stored before hiding existed when the thread is %j", ([verb, thread]) =>
+    [
+      "sends",
+      "did not compare order keys",
+      '[null,"idle",0,null,null,null,null,null,null,1789207200000]',
+      { pinnedAt: NOW, pinOrderKey: "g", activeOrderKey: "g" },
+    ],
+    [
+      "sends",
+      "had no hidden state",
+      '[null,"idle",0,null,null,null,null,null,null,null,[null,null]]',
+      {},
+    ],
+    [
+      "drops",
+      "had no hidden state, once the thread is hidden",
+      '[null,"idle",0,null,null,null,null,null,null,null,[null,null]]',
+      { hiddenAt: NOW },
+    ],
+  ] as const)("%s a settle stored by a build that %s", ([verb, , seen, thread]) =>
     Effect.gen(function* () {
       const storage = {
         value: JSON.stringify({
@@ -1067,7 +1070,7 @@ describe("settle and snooze while the environment is offline", () => {
               commandId: "stored-settle",
               action: { type: "settle" },
               queuedAt: "2026-09-12T10:00:00.000Z",
-              seen: '[null,"idle",0,null,null,null,null,null,null,null,[null,null]]',
+              seen,
             },
           ],
         }),
@@ -1089,7 +1092,7 @@ describe("settle and snooze while the environment is offline", () => {
       }
       yield* nothingPending(h);
       expect(yield* queued(h)).toEqual([]);
-      if (verb === "drops") yield* expectNothingSent(h);
+      yield* expectNothingSent(h);
     }),
   );
 

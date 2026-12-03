@@ -562,7 +562,7 @@ export const ThreadListV2HiddenShelfHeader = memo(function ThreadListV2HiddenShe
 
 export const ThreadListV2ShowMoreRow = memo(function ThreadListV2ShowMoreRow(props: {
   readonly pane?: "screen" | "sidebar";
-  readonly hiddenCount: number;
+  readonly moreCount: number;
   /** Older settled threads are loading, or their last read failed. */
   readonly state?: "loading" | "failed";
   readonly onPress: () => void;
@@ -575,10 +575,10 @@ export const ThreadListV2ShowMoreRow = memo(function ThreadListV2ShowMoreRow(pro
       : props.state === "failed"
         ? gt`Could not load older threads. Retry`
         : gt`${plural(
-            { count: props.hiddenCount },
+            { count: props.moreCount },
             {
-              one: part`Show ${{ count: props.hiddenCount }} more`,
-              other: part`Show ${{ count: props.hiddenCount }} more`,
+              one: part`Show ${{ count: props.moreCount }} more`,
+              other: part`Show ${{ count: props.moreCount }} more`,
             },
           )}`;
   return (
@@ -586,7 +586,7 @@ export const ThreadListV2ShowMoreRow = memo(function ThreadListV2ShowMoreRow(pro
       accessibilityRole="button"
       accessibilityLabel={
         props.state === undefined
-          ? threadListV2ShowMoreAccessibilityLabel(props.hiddenCount, messages)
+          ? threadListV2ShowMoreAccessibilityLabel(props.moreCount, messages)
           : label
       }
       disabled={props.state === "loading"}

@@ -23,9 +23,8 @@ export interface BackgroundThreadSnapshot {
   readonly runStatus: OrchestrationV2RunStatus | null;
   /** The run doing work now, which can be older than a queued run cancelled while it ran. */
   readonly activeRunId: RunId | null;
-  /** A snoozed thread stays hidden until its timer, so it stays quiet too. */
+  /** A snoozed thread stays out of the list until its timer, so it stays quiet too. */
   readonly snoozed: boolean;
-  /** A hidden thread announces only requests that wait on the user. */
   readonly hidden: boolean;
 }
 

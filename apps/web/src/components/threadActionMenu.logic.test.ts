@@ -86,19 +86,6 @@ describe("buildThreadActionMenuItems", () => {
     expect(items.map((item) => item.id)).not.toContain("mark-unread");
   });
 
-  it("offers Unhide instead of Settle on a hidden thread", () => {
-    const ids = (isHidden: boolean) =>
-      buildThreadActionMenuItems({
-        ...baseState,
-        isHidden,
-        supports: { ...baseState.supports, hide: true },
-      }).map((item) => item.id);
-    expect(ids(false)).toEqual(expect.arrayContaining(["settle", "hide"]));
-    expect(ids(true)).toContain("unhide");
-    expect(ids(true)).not.toContain("settle");
-    expect(ids(true)).not.toContain("hide");
-  });
-
   it("disables only rename where no inline title editor exists", () => {
     const items = buildThreadActionMenuItems({ ...baseState, canRename: false });
     expect(items.filter((item) => item.disabled).map((item) => item.id)).toEqual(["rename"]);

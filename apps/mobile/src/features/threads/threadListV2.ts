@@ -341,15 +341,15 @@ export function resolveThreadListV2Status(
 }
 
 export function threadListV2ShowMoreAccessibilityLabel(
-  hiddenCount: number,
+  moreCount: number,
   resolve: MessageResolver = m,
 ): string {
   return resolve(
     msg`${plural(
-      { count: Math.min(hiddenCount, THREAD_LIST_V2_SETTLED_PAGE_COUNT) },
+      { count: Math.min(moreCount, THREAD_LIST_V2_SETTLED_PAGE_COUNT) },
       {
-        one: gtPart`Show ${{ count: Math.min(hiddenCount, THREAD_LIST_V2_SETTLED_PAGE_COUNT) }} more settled thread`,
-        other: gtPart`Show ${{ count: Math.min(hiddenCount, THREAD_LIST_V2_SETTLED_PAGE_COUNT) }} more settled threads`,
+        one: gtPart`Show ${{ count: Math.min(moreCount, THREAD_LIST_V2_SETTLED_PAGE_COUNT) }} more settled thread`,
+        other: gtPart`Show ${{ count: Math.min(moreCount, THREAD_LIST_V2_SETTLED_PAGE_COUNT) }} more settled threads`,
       },
     )}`,
   );
@@ -431,8 +431,8 @@ export function getThreadListV2OrderedSection(input: {
       isListedThreadLineage(thread.lineage) &&
       resolveThreadPlacement(thread, {
         now: input.now,
-        snooze: input.snoozeEnvironmentIds?.has(thread.environmentId) ?? true,
-        settlement:
+        supportsSnooze: input.snoozeEnvironmentIds?.has(thread.environmentId) ?? true,
+        supportsSettlement:
           (input.settlementEnvironmentIds?.has(thread.environmentId) ?? true) &&
           queuedThreadKeys?.has(`${thread.environmentId}:${thread.id}`) !== true,
       }) === input.section,
@@ -459,7 +459,7 @@ export interface ThreadListV2Item {
 
 export interface ThreadListV2Layout {
   readonly items: ThreadListV2Item[];
-  readonly hiddenSettledCount: number;
+  readonly moreSettledCount: number;
   /** The settled rows the shelf may list, before its visible limit. */
   readonly listedSettledThreads: ReadonlyArray<EnvironmentThreadShell>;
   readonly workingCount: number;
@@ -534,7 +534,7 @@ export interface ThreadListV2HiddenShelfListItem {
 export interface ThreadListV2ShowMoreListItem {
   readonly type: "v2-show-more";
   readonly key: "v2-show-more";
-  readonly hiddenCount: number;
+  readonly moreCount: number;
   readonly state?: "loading" | "failed";
 }
 
@@ -616,7 +616,7 @@ export function threadListV2ListItemsAreEqual(
     case "v2-show-more":
       return (
         previous.type === "v2-show-more" &&
-        previous.hiddenCount === item.hiddenCount &&
+        previous.moreCount === item.moreCount &&
         previous.state === item.state
       );
     case "v2-hidden-shelf":
@@ -893,8 +893,8 @@ export function buildThreadListV2Items(input: {
     }
     const placement = resolveThreadPlacement(thread, {
       now,
-      snooze: input.snoozeEnvironmentIds?.has(thread.environmentId) ?? true,
-      settlement:
+      supportsSnooze: input.snoozeEnvironmentIds?.has(thread.environmentId) ?? true,
+      supportsSettlement:
         (input.settlementEnvironmentIds?.has(thread.environmentId) ?? true) &&
         queuedThreadKeys?.has(`${thread.environmentId}:${thread.id}`) !== true,
     });
@@ -944,7 +944,7 @@ export function buildThreadListV2Items(input: {
         wokeAt: slim.has(thread) ? null : resolveThreadListV2WokeAt(thread, { now }),
         isLast: index === results.length - 1,
       })),
-      hiddenSettledCount: 0,
+      moreSettledCount: 0,
       listedSettledThreads: [],
       workingCount: 0,
       workingShelfHeaderIndex: null,
@@ -1087,7 +1087,7 @@ export function buildThreadListV2Items(input: {
   }
   return {
     items,
-    hiddenSettledCount: Math.max(0, settledTotal - pagedSettled.length),
+    moreSettledCount: Math.max(0, settledTotal - pagedSettled.length),
     listedSettledThreads: listedSettled,
     workingCount: orderedWorking.length,
     workingShelfHeaderIndex,

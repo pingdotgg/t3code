@@ -377,9 +377,9 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
 const blocksOnUser = (state: { readonly phase: string } | null) =>
   state?.phase === "waiting_for_approval" || state?.phase === "waiting_for_input";
 
-// Snooze is checked at completion time, so a completion processed after the wake stays silent too.
 function isSilent(thread: AgentAwarenessThread, state: { readonly phase: string } | null): boolean {
   if (thread.hiddenAt != null) return !blocksOnUser(state);
+  // Snooze is checked at completion time, so a completion processed after the wake stays silent too.
   if (state?.phase !== "completed" || thread.latestRunCompletedAt == null) return false;
   const completedAt = DateTime.toEpochMillis(thread.latestRunCompletedAt);
   if (thread.snoozedAt != null && completedAt < DateTime.toEpochMillis(thread.snoozedAt)) {

@@ -158,6 +158,7 @@ describe("createInboxReturnTracker", () => {
     { pinnedAt: "2026-06-01T00:00:01Z" },
     { settledOverride: "settled" as const },
     { snoozedUntil: "2026-06-02T00:00:00Z" },
+    { hiddenAt: "2026-06-01T00:00:01Z" },
     { activeOrderKey: "manual-order" },
   ])("ends a grace immediately for attention or manual placement: %j", (change) => {
     const tracker = createInboxReturnTracker();

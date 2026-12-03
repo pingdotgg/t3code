@@ -69,7 +69,6 @@ export function hasQueuedTurnStart(
   );
 }
 
-/** A hidden thread finishes out of sight, so it never reads as unread. */
 export function hasUnseenCompletion(thread: {
   readonly latestRun?: SettlementRunLike | null | undefined;
   readonly lastVisitedAt?: string | null | undefined;
@@ -176,18 +175,22 @@ export function canSnooze(
 
 export type ThreadPlacement = "hidden" | "snoozed" | "settled" | "pinned" | "active";
 
-/** Hidden outranks every shelf; snooze and settlement apply once the server's config is known. */
 export function resolveThreadPlacement(
   thread: ThreadSnoozeShell & {
     readonly hiddenAt?: string | null;
     readonly settledOverride?: string | null;
     readonly pinnedAt?: string | null;
   },
-  options: { readonly now: string; readonly snooze?: boolean; readonly settlement?: boolean },
+  options: {
+    readonly now: string;
+    readonly supportsSnooze?: boolean;
+    readonly supportsSettlement?: boolean;
+  },
 ): ThreadPlacement {
   if (thread.hiddenAt != null) return "hidden";
-  if (options.snooze !== false && effectiveSnoozed(thread, options)) return "snoozed";
-  if (options.settlement !== false && thread.settledOverride === "settled") return "settled";
+  if (options.supportsSnooze !== false && effectiveSnoozed(thread, options)) return "snoozed";
+  if (options.supportsSettlement !== false && thread.settledOverride === "settled")
+    return "settled";
   return thread.pinnedAt != null ? "pinned" : "active";
 }
 

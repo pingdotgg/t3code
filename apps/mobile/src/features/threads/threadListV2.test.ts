@@ -318,36 +318,25 @@ describe("resolveThreadListV2Status", () => {
     },
   );
 
-  it.each(["interrupted", "cancelled"] as const)(
-    "does not present a %s run as an unseen completion",
-    (status) => {
-      const thread = presentThreadShell(
-        environmentId,
-        makeRawThreadShell({
-          latestRunId: RunId.make("run-stopped"),
-          status,
-          latestRunCompletedAt: DateTime.makeUnsafe(NOW),
-          lastVisitedAt: DateTime.makeUnsafe("2026-06-01T23:59:00.000Z"),
-        }),
-      );
+  it.each([
+    ["an interrupted run", { status: "interrupted" }],
+    ["a cancelled run", { status: "cancelled" }],
+    [
+      "a hidden thread's completed run",
+      { status: "completed", hiddenAt: DateTime.makeUnsafe(NOW) },
+    ],
+  ] as const)("does not present %s as an unseen completion", (_name, overrides) => {
+    const thread = presentThreadShell(
+      environmentId,
+      makeRawThreadShell({
+        latestRunId: RunId.make("run-stopped"),
+        latestRunCompletedAt: DateTime.makeUnsafe(NOW),
+        lastVisitedAt: DateTime.makeUnsafe("2026-06-01T23:59:00.000Z"),
+        ...overrides,
+      }),
+    );
 
-      expect(hasUnseenCompletion(thread)).toBe(false);
-    },
-  );
-
-  it("does not present a hidden thread's completion as unseen", () => {
-    const shell = makeRawThreadShell({
-      latestRunId: RunId.make("run-hidden"),
-      status: "completed",
-      latestRunCompletedAt: DateTime.makeUnsafe(NOW),
-      lastVisitedAt: DateTime.makeUnsafe("2026-06-01T23:59:00.000Z"),
-    });
-    expect(hasUnseenCompletion(presentThreadShell(environmentId, shell))).toBe(true);
-    expect(
-      hasUnseenCompletion(
-        presentThreadShell(environmentId, { ...shell, hiddenAt: DateTime.makeUnsafe(NOW) }),
-      ),
-    ).toBe(false);
+    expect(hasUnseenCompletion(thread)).toBe(false);
   });
 });
 
@@ -356,8 +345,8 @@ describe("threadListV2ShowMoreAccessibilityLabel", () => {
     [1, "Show 1 more settled thread"],
     [2, "Show 2 more settled threads"],
     [26, "Show 25 more settled threads"],
-  ])("announces the next page for %i hidden settled threads", (hiddenCount, expected) => {
-    expect(threadListV2ShowMoreAccessibilityLabel(hiddenCount)).toBe(expected);
+  ])("announces the next page for %i more settled threads", (moreCount, expected) => {
+    expect(threadListV2ShowMoreAccessibilityLabel(moreCount)).toBe(expected);
   });
 });
 
@@ -667,7 +656,7 @@ describe("buildThreadListV2Items", () => {
       settledCount: layout.settledCount,
       settledShelfHeaderIndex: layout.settledShelfHeaderIndex,
       settledShelfExpanded: true,
-      showMoreSettled: { hiddenCount: 4 },
+      showMoreSettled: { moreCount: 4 },
       hiddenCount: layout.hiddenCount,
       hiddenShelfHeaderIndex: layout.hiddenShelfHeaderIndex,
     });
@@ -855,7 +844,7 @@ describe("buildThreadListV2Items settled paging", () => {
       now: NOW,
     });
 
-    expect(layout.hiddenSettledCount).toBe(2);
+    expect(layout.moreSettledCount).toBe(2);
     expect(layout.items.filter((item) => item.variant === "slim")).toHaveLength(2);
     expect(layout.items.map((item) => item.thread.id)).toEqual([
       "active",
@@ -890,7 +879,7 @@ describe("buildThreadListV2Items settled paging", () => {
       "settled-1",
     ]);
     expect(layout.settledCount).toBe(43);
-    expect(layout.hiddenSettledCount).toBe(40);
+    expect(layout.moreSettledCount).toBe(40);
 
     // A scope whose settled threads are all older still shows its Settled header.
     const unloadedOnly = buildThreadListV2Items({

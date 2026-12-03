@@ -775,6 +775,7 @@ describe("getFallbackThreadIdAfterDelete", () => {
     ],
     ["delegated", { id: ThreadId.make("thread-delegated") }],
     ["settled", { settledOverride: "settled", settledAt: "2026-03-09T10:06:00.000Z" }],
+    ["hidden", { hiddenAt: "2026-03-09T10:06:00.000Z" }],
     [
       "side chat",
       {
@@ -1035,6 +1036,9 @@ describe("navigation after parking a thread", () => {
     ["snooze", null, "2026-09-12T09:00:00.000Z", "thread", false],
     ["snooze", null, "2099-01-01T00:00:00.000Z", "thread", false, true],
     ["snooze", null, "2099-01-01T00:00:00.000Z", "other-thread", false],
+    ["hide", null, null, "thread", true, false, "2026-09-12T09:00:00.000Z"],
+    ["hide", null, null, "thread", false],
+    ["hide", null, null, "other-thread", false, false, "2026-09-12T09:00:00.000Z"],
   ] as const)(
     "%s with state %s / %s on %s navigates: %s",
     (
@@ -1044,6 +1048,7 @@ describe("navigation after parking a thread", () => {
       currentThreadKey,
       expected,
       hasPendingApprovals: boolean = false,
+      hiddenAt: string | null = null,
     ) => {
       expect(
         shouldNavigateAfterThreadPark({
@@ -1059,6 +1064,7 @@ describe("navigation after parking a thread", () => {
             latestTurn: null,
             hasPendingApprovals,
             hasPendingUserInput: false,
+            hiddenAt,
           },
         }),
       ).toBe(expected);
@@ -1238,31 +1244,39 @@ describe("Working shelf (beta)", () => {
       row("w1", "working"),
       marker("settled-header"),
       row("s1", "settled"),
+      marker("hidden-header"),
+      row("h1", "hidden"),
     ];
 
-    it("never drops into the Working shelf, and keeps it out of the inbox order", () => {
+    it("never drops into the Working shelf or Hidden, and keeps them out of the inbox order", () => {
       expect(resolveSidebarDropTarget(items, "a1", "w1")).toBeNull();
+      expect(resolveSidebarDropTarget(items, "a1", "h1")).toBeNull();
       expect(resolveSidebarDropTarget(items, "p1", "a2")).toEqual({
         section: "active",
         pinnedOrder: [],
         activeOrder: ["a1", "a2", "p1"],
       });
       expect(resolveSidebarDropVerb("active", "working")).toBeNull();
+      expect(resolveSidebarDropVerb("active", "hidden")).toBeNull();
+      expect(resolveSidebarDropVerb("hidden", "active")).toBeNull();
     });
 
     it.each([
-      ["pinned", "p1"],
-      ["active", "a2"],
-      ["settled", "s1"],
+      ["working", "w1", "pinned", "p1"],
+      ["working", "w1", "active", "a2"],
+      ["working", "w1", "settled", "s1"],
+      ["hidden", "h1", "pinned", "p1"],
+      ["hidden", "h1", "active", "a2"],
+      ["hidden", "h1", "settled", "s1"],
     ] as const)(
-      "does not move a Working thread into %s when its reference drag ends in the sidebar",
-      (section, overKey) => {
-        const target = resolveSidebarDropTarget(items, "w1", overKey);
+      "does not move a %s thread into %s when its reference drag ends in the sidebar",
+      (source, activeKey, section, overKey) => {
+        const target = resolveSidebarDropTarget(items, activeKey, overKey);
         expect(target?.section).toBe(section);
         expect(
           planSidebarThreadDrop({
-            activeKey: "w1",
-            activeSection: "working",
+            activeKey,
+            activeSection: source,
             target: target!,
             pinnedOrder: ["p1"],
             pinnedKeysById: new Map([["p1", "m"]]),
@@ -1276,36 +1290,6 @@ describe("Working shelf (beta)", () => {
         ).toEqual({ kind: "none" });
       },
     );
-
-    it("keeps hidden rows out of every drop, both ways", () => {
-      const withHidden: readonly SidebarListItem[] = [
-        ...items,
-        marker("hidden-header"),
-        row("h1", "hidden"),
-      ];
-      expect(resolveSidebarDropTarget(withHidden, "a1", "h1")).toBeNull();
-      expect(resolveSidebarDropVerb("active", "hidden")).toBeNull();
-      expect(resolveSidebarDropVerb("hidden", "active")).toBeNull();
-      for (const overKey of ["p1", "a2", "s1"]) {
-        const target = resolveSidebarDropTarget(withHidden, "h1", overKey);
-        expect(
-          target === null
-            ? { kind: "none" }
-            : planSidebarThreadDrop({
-                activeKey: "h1",
-                activeSection: "hidden",
-                target,
-                pinnedOrder: ["p1"],
-                pinnedKeysById: new Map([["p1", "m"]]),
-                activeOrder: ["a1", "a2"],
-                activeKeysById: new Map([
-                  ["a1", "f"],
-                  ["a2", "t"],
-                ]),
-              }),
-        ).toEqual({ kind: "none" });
-      }
-    });
 
     it("arranges the rows it can write when another row's server cannot store an order", () => {
       const plan = planSidebarThreadDrop({

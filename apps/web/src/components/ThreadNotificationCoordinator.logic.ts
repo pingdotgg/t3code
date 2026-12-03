@@ -20,7 +20,6 @@ export interface ThreadNotificationObservation {
   readonly backgroundWake: boolean;
 }
 
-/** A hidden thread stays silent unless a person must answer it. */
 export function notifiesAttention(status: SidebarThreadStatus, hidden: boolean): boolean {
   if (status === "input" || status === "request" || status === "approval") return true;
   return !hidden && (status === "failed" || status === "limited");
@@ -30,8 +29,8 @@ export function notifiesAttention(status: SidebarThreadStatus, hidden: boolean):
 export const RELEASED_COMPLETION_GRACE_MS = 5_000;
 
 /**
- * Whether completion notifications are suppressed by hide or snooze. A completion that landed
- * during the snooze stays suppressed even when its update is processed after the wake.
+ * A completion that landed during the snooze stays suppressed even when its update is processed
+ * after the wake.
  */
 export function isQuietForNotification(
   thread: ThreadSnoozeShell & { readonly hiddenAt?: string | null },

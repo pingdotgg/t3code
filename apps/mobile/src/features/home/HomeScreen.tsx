@@ -551,7 +551,7 @@ export function HomeScreen(props: HomeScreenProps) {
     if (item.type === "v2-show-more") {
       return (
         <ThreadListV2ShowMoreRow
-          hiddenCount={item.hiddenCount}
+          moreCount={item.moreCount}
           {...(item.state === undefined ? {} : { state: item.state })}
           onPress={() => showMoreOlderSettled(olderSettledShelf, showMoreSettled)}
         />

@@ -124,12 +124,14 @@ const decodePublishPayload = Schema.decodeUnknownSync(Schema.fromJsonString(Publ
 const unused = () => Effect.die("Unexpected test dependency call");
 
 describe("startup agent activity", () => {
-  it("publishes active work and only terminal runs completed after startup", () => {
+  it("publishes active work, only terminal runs completed after startup, and hidden threads only while waiting", () => {
     const startedAt = DateTime.toEpochMillis(DateTime.makeUnsafe(NOW));
     const oldCompleted = ThreadId.make("old-completed");
     const newCompleted = ThreadId.make("new-completed");
     const oldFailed = ThreadId.make("old-failed");
     const newFailed = ThreadId.make("new-failed");
+    const hiddenWaiting = ThreadId.make("hidden-waiting");
+    const hiddenAt = DateTime.makeUnsafe(NOW);
     const ids = AgentAwarenessRelay.resolveAgentAwarenessRelayActiveThreadIds({
       environmentId: EnvironmentId.make("relay-env"),
       startedAt,
@@ -158,20 +160,7 @@ describe("startup agent activity", () => {
         }),
         shell({ id: ThreadId.make("idle"), status: "idle" }),
         shell({ id: ThreadId.make("missing-project"), projectId: ProjectId.make("missing") }),
-      ],
-    });
-    assert.deepStrictEqual(ids, [THREAD_ID, newCompleted, newFailed]);
-  });
-
-  it("publishes a hidden thread only while it waits on the user", () => {
-    const hiddenAt = DateTime.makeUnsafe(NOW);
-    const waiting = ThreadId.make("hidden-waiting");
-    const ids = AgentAwarenessRelay.resolveAgentAwarenessRelayActiveThreadIds({
-      environmentId: EnvironmentId.make("relay-env"),
-      startedAt: DateTime.toEpochMillis(DateTime.makeUnsafe(NOW)),
-      projects: [{ id: PROJECT_ID, title: "Project" }],
-      threads: [
-        shell({ hiddenAt }),
+        shell({ id: ThreadId.make("hidden-running"), hiddenAt }),
         shell({
           id: ThreadId.make("hidden-failed"),
           hiddenAt,
@@ -179,17 +168,17 @@ describe("startup agent activity", () => {
           latestRunCompletedAt: DateTime.makeUnsafe("2026-09-04T12:00:01.000Z"),
         }),
         shell({
-          id: waiting,
+          id: hiddenWaiting,
           hiddenAt,
           pendingRuntimeRequest: {
             id: RuntimeRequestId.make("hidden-request"),
             kind: "command",
-            createdAt: DateTime.makeUnsafe(NOW),
+            createdAt: hiddenAt,
           },
         }),
       ],
     });
-    assert.deepStrictEqual(ids, [waiting]);
+    assert.deepStrictEqual(ids, [THREAD_ID, newCompleted, newFailed, hiddenWaiting]);
   });
 });
 

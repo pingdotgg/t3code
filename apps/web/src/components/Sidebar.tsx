@@ -730,8 +730,8 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     } else {
       const placement = resolveThreadPlacement(thread, {
         now: preciseNow,
-        snooze: configLoaded,
-        settlement: configLoaded,
+        supportsSnooze: configLoaded,
+        supportsSettlement: configLoaded,
       });
       (placement === "active"
         ? inbox(thread)

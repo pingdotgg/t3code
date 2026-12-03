@@ -206,9 +206,6 @@ export function useRetainedValue<T>(key: string | null, value: T | null): T | nu
 export const animateSidebarLayoutChanges: AnimateLayoutChanges = (args) =>
   args.isSorting ? defaultAnimateLayoutChanges(args) : false;
 
-// Snoozed rows cannot accept drops without a wake time. Working and hidden rows only drag out as
-// chat context, and hidden threads leave Hidden only by an explicit Unhide, Pin or Snooze.
-
 export type SidebarSection = "pinned" | "active" | "working" | "snoozed" | "settled" | "hidden";
 
 const SIDEBAR_MARKER_PREFIX = "sidebar-marker-";
@@ -310,6 +307,8 @@ type SidebarThreadDropPlan =
 
 export type SidebarDropVerb = "pin" | "unpin" | "settle" | "unsettle" | "wake";
 
+// Snoozed rows cannot accept drops without a wake time. Working and hidden rows only drag out as
+// chat context, and hidden threads leave Hidden only by an explicit Unhide, Pin or Snooze.
 export function resolveSidebarDropVerb(
   from: SidebarSection,
   to: SidebarSection | null,

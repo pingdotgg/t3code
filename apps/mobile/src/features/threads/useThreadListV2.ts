@@ -250,9 +250,9 @@ export function useThreadListV2(input: {
         settledShelfExpanded: input.settledShelfExpanded,
         settledShelfHeaderIndex: layout.settledShelfHeaderIndex,
         showMoreSettled:
-          input.settledShelfExpanded && layout.hiddenSettledCount > 0
+          input.settledShelfExpanded && layout.moreSettledCount > 0
             ? {
-                hiddenCount: layout.hiddenSettledCount,
+                moreCount: layout.moreSettledCount,
                 ...(olderSettledShelf.loading
                   ? { state: "loading" as const }
                   : olderSettledShelf.failed
