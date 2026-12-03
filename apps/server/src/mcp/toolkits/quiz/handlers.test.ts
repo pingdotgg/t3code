@@ -316,7 +316,7 @@ it.effect("folds source into both returned card replies", () =>
   ),
 );
 
-it.effect("refuses an answer stated since the learner's last message or just before it", () => {
+it.effect("refuses thin teaching after a verdict and picture without repeating it", () => {
   const shell = McpToolAccessTestkit.liveThreadShell(ThreadId.make("quiz-handler-test"));
   const projection = McpToolAccessTestkit.idleThreadProjection(shell);
   const messages = [
@@ -329,13 +329,13 @@ it.effect("refuses an answer stated since the learner's last message or just bef
     {
       id: "user-current",
       role: "user",
-      text: 'Quiz answer: "A", right.\n\n(card item-q1)',
+      text: 'Number answer: "20 N", right.\n\n(card item-q1)',
       createdAt: DateTime.makeUnsafe("2026-01-01T00:01:00Z"),
     },
     {
       id: "assistant-current",
       role: "assistant",
-      text: "Correct, 20 N.\n\ncurrent Right.",
+      text: "Correct, 20 N. Here is the picture for that flat case.",
       createdAt: DateTime.makeUnsafe("2026-01-01T00:02:00Z"),
     },
   ] as unknown as OrchestrationV2ThreadProjection["messages"];
@@ -383,14 +383,30 @@ it.effect("refuses an answer stated since the learner's last message or just bef
     });
 
     const commonWord = yield* toolkit
-      .handle("quiz_card", { ...card, answer: "Right" })
+      .handle("quiz_card", { ...card, answer: "Correct" })
       .pipe(Stream.unwrap, Stream.runCollect);
-    expect(commonWord.at(-1)?.result).toMatchObject({ quizCard: { answer: "Right" } });
+    expect(commonWord.at(-1)?.result).toMatchObject({ quizCard: { answer: "Correct" } });
 
     const verdictAlreadyShown = yield* toolkit
       .handle("quiz_card", { ...card, verdict: "Correct, 20 N." })
       .pipe(Stream.unwrap, Stream.runCollect);
     expect(verdictAlreadyShown.at(-1)?.result).toMatchObject({ quizCard: { reply: card.reply } });
+
+    expect(shownTutorText(messages).visibleSinceAnswer).toBe(true);
+    const thinTeaching = yield* toolkit
+      .handle("question_card", {
+        terms: [],
+        reply: "Now tilt the plank.",
+        source: "",
+        question: "What is the mass?",
+        number: { answer: 2.5, tolerance: 0.05, unit: "kg" },
+      })
+      .pipe(Stream.unwrap, Stream.runCollect, Effect.forkChild({ startImmediately: true }));
+    yield* TestClock.adjust("1 second");
+    expect((yield* Fiber.join(thinTeaching)).at(-1)?.result).toMatchObject({
+      code: "invalid_request",
+      message: expect.stringMatching(/already gave your verdict on their answer, don't repeat it/u),
+    });
 
     // The verdict "Correct, 20 N." is on screen, so a new card answered 20 N copies it.
     const verdictNumber = yield* toolkit
@@ -433,7 +449,20 @@ it.effect("refuses an answer stated since the learner's last message or just bef
         }),
         Layer.mock(ThreadManagement.ThreadManagementService)({
           getThreadShell: () => Effect.succeed(shell),
-          getProjectThreadRecords: () => Effect.succeed({ ...projection, messages }),
+          getProjectThreadRecords: () =>
+            Effect.succeed({
+              ...projection,
+              messages,
+              turnItems: [
+                {
+                  type: "dynamic_tool",
+                  toolName: "html_render",
+                  status: "completed",
+                  startedAt: DateTime.makeUnsafe("2026-01-01T00:02:01Z"),
+                  output: { htmlRender: { forCard: "item-q1" } },
+                },
+              ],
+            } as unknown as OrchestrationV2ThreadProjection),
         }),
       ),
     ),

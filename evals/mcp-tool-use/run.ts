@@ -1992,7 +1992,7 @@ export const t3Default = (
           reply: foldCardReply(
             valueText(input.reply),
             valueText(input.source),
-            valueText(input.verdict),
+            sample.visibleSinceAnswer ? undefined : valueText(input.verdict),
           ),
         },
         message: QUIZ_CARD_SHOWN,
@@ -2004,7 +2004,7 @@ export const t3Default = (
           reply: foldCardReply(
             valueText(input.reply),
             valueText(input.source),
-            valueText(input.verdict),
+            sample.visibleSinceAnswer ? undefined : valueText(input.verdict),
           ),
         },
         message: QUESTION_CARD_SHOWN,
@@ -2610,6 +2610,7 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
       if (!Array.isArray(input.terms))
         return failed(`Invalid parameters for tool '${name}': Missing key at ["terms"]`);
       const keyed = name === "quiz_card" ? readQuizCard(input) : readQuestionCard(input);
+      const verdict = sample.visibleSinceAnswer ? undefined : valueText(input.verdict);
       const withMeanings = foldCardReply(
         withTermMeanings({
           reply,
@@ -2629,11 +2630,11 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
           answers: keyed === undefined ? [] : lessonCardAnswers(keyed),
         }),
         input.source,
-        valueText(input.verdict),
+        verdict,
       );
       const shownReply =
         withMeanings.length > MAX_REPLY
-          ? foldCardReply(reply, input.source, valueText(input.verdict))
+          ? foldCardReply(reply, input.source, verdict)
           : withMeanings;
       const shown = { ...input, reply: shownReply };
       const quiz = name === "quiz_card" ? readQuizCard(shown) : undefined;
@@ -3441,7 +3442,8 @@ const runSample = Effect.fn("evaluateMcpToolUse.runSample")(function* (
       sample.heldLessonText.length = 0;
     }
     said.push(...texts);
-    if (texts.some((text) => text.trim() !== "")) sample.visibleSinceAnswer = true;
+    if (sample.verdictPending && texts.some((text) => text.trim() !== ""))
+      sample.visibleSinceAnswer = true;
     const shownTexts = [...texts];
     if (sample.verdictPending && shownTexts.length > 0) {
       shownTexts[0] = shownTexts[0]!.slice(cardAnswerVerdictLength(shownTexts[0]!));
