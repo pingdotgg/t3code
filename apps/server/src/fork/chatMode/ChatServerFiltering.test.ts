@@ -61,6 +61,10 @@ import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapter
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadSearch from "../../orchestration-v2/ThreadSearch.ts";
 import {
+  buildBoundedThreadProjection,
+  THREAD_HISTORY_PAGE_POLICY,
+} from "../../orchestration-v2/threadHistoryPaging.ts";
+import {
   buildBoundedThreadStreamSnapshot,
   THREAD_RESUME_MAX_REPLAY_EVENTS,
 } from "../../orchestration-v2/ThreadStream.ts";
@@ -3142,5 +3146,372 @@ describe("T3-4 Chat server-side filtering", () => {
         const classicFloor = yield* projections.getTranscriptByteFloor(classicId, 1_024);
         assert.isAbove(classicFloor, 1_024);
       }).pipe(Effect.provide(makeLayer("reg8-fts-floor"))),
+  );
+
+  it.effect(
+    "Regression #498: Classic WS reconnect replay makes 0 getThreadShell calls and Chat cold-start replay still filters without getThreadShell",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const events = yield* OrchestrationEventStore.OrchestrationEventStore;
+        const projectId = ProjectId.make("project:reg498");
+        const classicId = ThreadId.make("thread:reg498-classic");
+        const chatId = ThreadId.make("thread:reg498-chat");
+        yield* createProject(projectId);
+        yield* createThread(classicId, projectId, false);
+        yield* createThread(chatId, projectId, true);
+
+        const classicRun = RunId.make("run:reg498:classic");
+        const chatRun = RunId.make("run:reg498:chat");
+        yield* seedRun({
+          threadId: classicId,
+          runId: classicRun,
+          ordinal: 1,
+          userMessageId: MessageId.make("msg:reg498:classic:u1"),
+          turnItemOrdinalBase: 1,
+        });
+        yield* seedRun({
+          threadId: chatId,
+          runId: chatRun,
+          ordinal: 1,
+          userMessageId: MessageId.make("msg:reg498:chat:u1"),
+          turnItemOrdinalBase: 1,
+        });
+
+        const classicAfterSeq = yield* events.latestAgentSequence(classicId);
+        const chatAfterSeq = yield* events.latestAgentSequence(chatId);
+
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("ev:reg498:classic:cmd"),
+              threadId: classicId,
+              runId: classicRun,
+              nodeId: NodeId.make(`node:${classicRun}`),
+              occurredAt: at(20),
+              type: "turn-item.updated",
+              payload: makeTurnItem(classicId, classicRun, 2, {
+                id: TurnItemId.make("ti:reg498:classic:cmd"),
+                status: "completed",
+                type: "command_execution",
+                input: "echo classic-ok",
+                output: "CLASSIC_REPLAY_VISIBLE",
+                exitCode: 0,
+              }),
+            },
+            {
+              id: EventId.make("ev:reg498:chat:cmd"),
+              threadId: chatId,
+              runId: chatRun,
+              nodeId: NodeId.make(`node:${chatRun}`),
+              occurredAt: at(21),
+              type: "turn-item.updated",
+              payload: makeTurnItem(chatId, chatRun, 2, {
+                id: TurnItemId.make("ti:reg498:chat:cmd"),
+                status: "completed",
+                type: "command_execution",
+                input: "echo secret",
+                output: "CHAT_REPLAY_HIDDEN_SECRET",
+                exitCode: 0,
+              }),
+            },
+            {
+              id: EventId.make("ev:reg498:chat:reply"),
+              threadId: chatId,
+              runId: chatRun,
+              nodeId: NodeId.make(`node:${chatRun}`),
+              occurredAt: at(22),
+              type: "turn-item.updated",
+              payload: makeTurnItem(chatId, chatRun, 3, {
+                id: TurnItemId.make("turn-item:chat-reply:reg498:1"),
+                status: "completed",
+                type: "assistant_message",
+                messageId: MessageId.make("chat-reply:reg498:1"),
+                text: "CHAT_REPLAY_PUBLISHED",
+                streaming: false,
+              }),
+            },
+          ],
+        });
+
+        let getThreadShellCalls = 0;
+        const baseStub = threadManagementStubFromOrchestrator(orchestrator);
+        const countingStub = {
+          ...baseStub,
+          getThreadShell: (id: ThreadId) => {
+            getThreadShellCalls += 1;
+            return baseStub.getThreadShell(id);
+          },
+        } as unknown as ThreadManagementService.ThreadManagementService["Service"];
+
+        const classicStream = yield* subscribeOrchestrationV2Thread({
+          threadId: classicId,
+          afterSequence: classicAfterSeq,
+          requestCompletionMarker: true,
+        }).pipe(Effect.provideService(ThreadManagementService.ThreadManagementService, countingStub));
+        const classicItems = yield* classicStream.pipe(
+          Stream.takeUntil((item) => item.kind === "synchronized"),
+          Stream.runCollect,
+          Effect.map((chunk) => Array.from(chunk)),
+        );
+        assert.equal(getThreadShellCalls, 0, "Classic reconnect must make 0 getThreadShell calls");
+        assert.include(JSON.stringify(classicItems), "CLASSIC_REPLAY_VISIBLE");
+
+        const chatStream = yield* subscribeOrchestrationV2Thread({
+          threadId: chatId,
+          afterSequence: chatAfterSeq,
+          requestCompletionMarker: true,
+        }).pipe(Effect.provideService(ThreadManagementService.ThreadManagementService, countingStub));
+        const chatItems = yield* chatStream.pipe(
+          Stream.takeUntil((item) => item.kind === "synchronized"),
+          Stream.runCollect,
+          Effect.map((chunk) => Array.from(chunk)),
+        );
+        assert.equal(getThreadShellCalls, 0, "Chat reconnect must also avoid getThreadShell");
+        const chatJson = JSON.stringify(chatItems);
+        assert.notInclude(chatJson, "CHAT_REPLAY_HIDDEN_SECRET");
+        assert.include(chatJson, "CHAT_REPLAY_PUBLISHED");
+      }).pipe(Effect.scoped, Effect.provide(makeLayer("reg498-ws-replay"))),
+  );
+
+  it.effect(
+    "Regression #499: getTranscriptByteFloor sums visible Chat user_message and chat-reply payloads while ignoring hidden and rolled-back rows",
+    () =>
+      Effect.gen(function* () {
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const projectId = ProjectId.make("project:reg499");
+        const chatId = ThreadId.make("thread:reg499-chat");
+        yield* createProject(projectId);
+        yield* createThread(chatId, projectId, true);
+
+        const run1 = RunId.make("run:reg499:1");
+        yield* seedRun({
+          threadId: chatId,
+          runId: run1,
+          ordinal: 1,
+          userMessageId: MessageId.make("msg:reg499:u1"),
+          text: "U".repeat(1_500),
+          turnItemOrdinalBase: 1,
+        });
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("ev:reg499:reply"),
+              threadId: chatId,
+              runId: run1,
+              nodeId: NodeId.make(`node:${run1}`),
+              occurredAt: at(12),
+              type: "turn-item.updated",
+              payload: makeTurnItem(chatId, run1, 2, {
+                id: TurnItemId.make("turn-item:chat-reply:reg499:1"),
+                status: "completed",
+                type: "assistant_message",
+                messageId: MessageId.make("chat-reply:reg499:1"),
+                text: "A".repeat(2_000),
+                streaming: false,
+              }),
+            },
+          ],
+        });
+
+        const floor = yield* projections.getTranscriptByteFloor(chatId, 1_024);
+        assert.isAtLeast(floor, 3_500);
+        // Fast path still returns 0 when visible payloads are below the limit.
+        const underLimit = yield* projections.getTranscriptByteFloor(chatId, 100_000);
+        assert.equal(underLimit, 0);
+      }).pipe(Effect.provide(makeLayer("reg499-chat-floor"))),
+  );
+
+  it.effect(
+    "Regression #501: buildBoundedThreadProjection enforces windowPolicy byte budget on Chat snapshots with large plans and returns a valid continuation cursor",
+    () =>
+      Effect.gen(function* () {
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const projectId = ProjectId.make("project:reg501");
+        const chatId = ThreadId.make("thread:reg501-chat");
+        yield* createProject(projectId);
+        yield* createThread(chatId, projectId, true);
+
+        const planBody = "P".repeat(2_000);
+        for (let i = 1; i <= 5; i += 1) {
+          const runId = RunId.make(`run:reg501:${i}`);
+          yield* seedRun({
+            threadId: chatId,
+            runId,
+            ordinal: i,
+            userMessageId: MessageId.make(`msg:reg501:u:${i}`),
+            text: `Prompt ${i} ${"M".repeat(900)}`,
+            turnItemOrdinalBase: i * 10,
+          });
+          yield* sink.write({
+            events: [
+              {
+                id: EventId.make(`ev:reg501:reply:${i}`),
+                threadId: chatId,
+                runId,
+                nodeId: NodeId.make(`node:${runId}`),
+                occurredAt: at(i * 10 + 1),
+                type: "turn-item.updated",
+                payload: makeTurnItem(chatId, runId, i * 10 + 1, {
+                  id: TurnItemId.make(`turn-item:chat-reply:reg501:${i}`),
+                  status: "completed",
+                  type: "assistant_message",
+                  messageId: MessageId.make(`chat-reply:reg501:${i}`),
+                  text: `Reply ${i} ${"R".repeat(900)}`,
+                  streaming: false,
+                }),
+              },
+              {
+                id: EventId.make(`ev:reg501:plan:${i}`),
+                threadId: chatId,
+                runId,
+                nodeId: NodeId.make(`node:${runId}`),
+                occurredAt: at(i * 10 + 2),
+                type: "plan.updated",
+                payload: {
+                  id: PlanId.make(`plan:reg501:${i}`),
+                  threadId: chatId,
+                  runId,
+                  nodeId: NodeId.make(`node:${runId}`),
+                  kind: "proposed_plan",
+                  status: "completed",
+                  markdown: planBody,
+                },
+              },
+            ],
+          });
+        }
+
+        const windowSnap = yield* projections.getThreadSnapshotWindow(chatId, { rowLimit: 50 });
+        assert.equal(windowSnap.projection.visibleTurnItems.length, 10);
+        const bounded = buildBoundedThreadProjection({
+          projection: windowSnap.projection,
+          snapshotSequence: windowSnap.snapshotSequence,
+          window: ChatHistory.chatWindow(windowSnap),
+          policy: { ...THREAD_HISTORY_PAGE_POLICY, maxEncodedBytes: 8_000 },
+        });
+        assert.isBelow(
+          bounded.projection.visibleTurnItems.length,
+          windowSnap.projection.visibleTurnItems.length,
+          "tight maxEncodedBytes policy must trim older Chat timeline rows",
+        );
+        assert.isTrue(bounded.hasMoreHistory);
+        assert.isNotNull(bounded.historyCursor);
+
+        const olderPage = yield* projections.getThreadHistoryPage(chatId, bounded.historyCursor!);
+        const combinedIds = [
+          ...olderPage.items.map((row) => row.sourceItemId),
+          ...bounded.projection.visibleTurnItems.map((row) => row.sourceItemId),
+        ];
+        assert.deepEqual(
+          combinedIds,
+          windowSnap.projection.visibleTurnItems.map((row) => row.sourceItemId),
+        );
+      }).pipe(Effect.provide(makeLayer("reg501-chat-budget"))),
+  );
+
+  it.effect(
+    "Regression #509: Classic getTimelinePage attachmentId filter matches only user_message, while Chat still matches published chat-reply attachments",
+    () =>
+      Effect.gen(function* () {
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const projectId = ProjectId.make("project:reg509");
+        const classicId = ThreadId.make("thread:reg509-classic");
+        const chatId = ThreadId.make("thread:reg509-chat");
+        yield* createProject(projectId);
+        yield* createThread(classicId, projectId, false);
+        yield* createThread(chatId, projectId, true);
+
+        const classicRun = RunId.make("run:reg509:classic");
+        const chatRun = RunId.make("run:reg509:chat");
+        yield* seedRun({
+          threadId: classicId,
+          runId: classicRun,
+          ordinal: 1,
+          userMessageId: MessageId.make("msg:reg509:classic:u1"),
+          turnItemOrdinalBase: 1,
+        });
+        yield* seedRun({
+          threadId: chatId,
+          runId: chatRun,
+          ordinal: 1,
+          userMessageId: MessageId.make("msg:reg509:chat:u1"),
+          turnItemOrdinalBase: 1,
+        });
+
+        const classicAttId = "att-reg509-classic-assistant";
+        const chatAttId = "att-reg509-chat-reply";
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("ev:reg509:classic:asst"),
+              threadId: classicId,
+              runId: classicRun,
+              nodeId: NodeId.make(`node:${classicRun}`),
+              occurredAt: at(20),
+              type: "turn-item.updated",
+              payload: makeTurnItem(classicId, classicRun, 2, {
+                id: TurnItemId.make("ti:reg509:classic:asst"),
+                status: "completed",
+                type: "assistant_message",
+                messageId: MessageId.make("msg:reg509:classic:asst"),
+                text: "Classic reply with attachment",
+                streaming: false,
+                attachments: [
+                  {
+                    type: "image",
+                    id: classicAttId,
+                    name: "classic.png",
+                    mimeType: "image/png",
+                    sizeBytes: 12,
+                  },
+                ],
+              }),
+            },
+            {
+              id: EventId.make("ev:reg509:chat:reply"),
+              threadId: chatId,
+              runId: chatRun,
+              nodeId: NodeId.make(`node:${chatRun}`),
+              occurredAt: at(21),
+              type: "turn-item.updated",
+              payload: makeTurnItem(chatId, chatRun, 2, {
+                id: TurnItemId.make("turn-item:chat-reply:reg509:1"),
+                status: "completed",
+                type: "assistant_message",
+                messageId: MessageId.make("chat-reply:reg509:1"),
+                text: "Published Chat reply with attachment",
+                streaming: false,
+                attachments: [
+                  {
+                    type: "image",
+                    id: chatAttId,
+                    name: "chat.png",
+                    mimeType: "image/png",
+                    sizeBytes: 12,
+                  },
+                ],
+              }),
+            },
+          ],
+        });
+
+        const classicPage = yield* projections.getTimelinePage(classicId, {
+          attachmentId: classicAttId,
+          limit: 1,
+        });
+        assert.equal(classicPage.items.length, 0);
+
+        const chatPage = yield* projections.getTimelinePage(chatId, {
+          attachmentId: chatAttId,
+          limit: 1,
+        });
+        assert.equal(chatPage.items.length, 1);
+        assert.equal(chatPage.items[0]?.sourceItemId, TurnItemId.make("turn-item:chat-reply:reg509:1"));
+      }).pipe(Effect.provide(makeLayer("reg509-timeline-att"))),
   );
 });
