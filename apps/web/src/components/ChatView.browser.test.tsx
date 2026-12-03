@@ -1844,3 +1844,38 @@ it("a folder dropped with the caret inside the prompt keeps its path", async () 
   await expect.element(page.getByRole("button", { name: "Preview /tmp/reports" })).toBeVisible();
   expect(editor.element().textContent).toContain("fix this");
 });
+
+it("choice-only pending question keeps keyboard focus in the composer", async () => {
+  const thread = threadWithHistory("thread-choice-question-focus", 1);
+  const asking = threadWithQuestion("thread-choice-question-focus", "Pick an option?");
+  const [request] = asking.runtimeRequests ?? [];
+  const question = asking.items.at(-1);
+  if (!request || !question) throw new Error("threadWithQuestion has no question");
+  using _environment = installFakeEnvironment([thread]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using screen = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  using _focus = { [Symbol.dispose]: startWorkspaceFocus(router) };
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await expect.element(editor).toHaveFocus();
+
+  await emitThreadEvent(thread.id, { type: "turn-item.updated", payload: question });
+  await emitThreadEvent(thread.id, { type: "runtime-request.updated", payload: request });
+  await expect.element(page.getByText("Pick an option?")).toBeVisible();
+  await vi.waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.container.querySelector('[data-pending-user-input-toggle="expanded"]'),
+    ),
+  );
+});
