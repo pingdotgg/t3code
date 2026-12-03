@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { resolveModelAliases, UsageAggregator } from "./usageAggregation.ts";
+import { keyFingerprint, resolveModelAliases, UsageAggregator } from "./usageAggregation.ts";
 import type { RateTable } from "./usagePricing.ts";
 import type { UsageRecord } from "@t3tools/provider-core/server/usage";
 
@@ -139,6 +139,58 @@ describe("UsageAggregator", () => {
       expect(result.duplicatesDropped).toBe(3);
       expect(result.buckets).toEqual([{ ...expected, sourcePath: "0.jsonl" }]);
     }
+  });
+
+  it("pairs a key only with its own first copy through table growth and a shared fingerprint", () => {
+    const byFingerprint = new Map<number, string>();
+    let colliding: readonly [string, string] | undefined;
+    for (let index = 0; colliding === undefined && index < 200_000; index += 1) {
+      const key = `msg_${index}:req_${index}`;
+      const other = byFingerprint.get(keyFingerprint(key));
+      if (other === undefined) byFingerprint.set(keyFingerprint(key), key);
+      else colliding = [other, key];
+    }
+    expect(colliding).toBeDefined();
+    const [first, second] = colliding!;
+    expect(keyFingerprint(first)).toBe(keyFingerprint(second));
+
+    const withOutput = (dedupeKey: string, outputTokens: number) =>
+      record({ dedupeKey, totals: { ...record().totals, outputTokens } });
+    const filler = Array.from({ length: 5000 }, (_, index) => withOutput(`filler_${index}:`, 1));
+    const result = aggregate([
+      ...filler,
+      withOutput(first, 10),
+      withOutput(second, 20),
+      withOutput(first, 30),
+      withOutput(second, 5),
+      ...filler,
+    ]);
+
+    expect(result.duplicatesDropped).toBe(5002);
+    expect(result.buckets[0]?.records).toBe(5002);
+    expect(result.buckets[0]?.totals.outputTokens).toBe(5000 + 30 + 20);
+  });
+
+  it("settles keyed copies in slices without changing the result", () => {
+    const copies = Array.from({ length: 50 }, (_, index) =>
+      record({
+        dedupeKey: `msg_${index % 20}:`,
+        totals: { ...record().totals, outputTokens: index },
+        reportedCostUsd: index / 7,
+      }),
+    );
+    const options = { timeZone: "UTC", sinceDay: "2026-08-01", untilDay: "2026-08-31", rates };
+    const whole = new UsageAggregator(options);
+    const sliced = new UsageAggregator({ ...options, expectedRecords: copies.length });
+    for (const copy of copies) {
+      whole.add(copy);
+      sliced.add(copy);
+    }
+    let slices = 1;
+    while (!sliced.settle(3)) slices += 1;
+
+    expect(slices).toBe(7);
+    expect(sliced.finish()).toEqual(whole.finish());
   });
 
   it("keeps a live Grok turn over a saved pre-v17 maximum in either source order", () => {

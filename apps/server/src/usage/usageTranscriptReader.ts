@@ -88,11 +88,11 @@ export async function listTranscriptFiles(
   const fileName = options?.fileName;
   let failedPaths = 0;
   let reading = 0;
-  const waiting: Array<() => void> = [];
+  const waitingStack: Array<() => void> = [];
   // Sibling directories read together; each returns its own list so the result keeps readdir order.
   const walk = async (dir: string): Promise<readonly string[]> => {
     if (reading < WALK_CONCURRENCY) reading += 1;
-    else await new Promise<void>((resume) => waiting.push(resume));
+    else await new Promise<void>((resume) => waitingStack.push(resume));
     let entries;
     try {
       entries = await NodeFSP.readdir(dir, { withFileTypes: true });
@@ -101,7 +101,7 @@ export async function listTranscriptFiles(
       return [];
     } finally {
       // A waiting directory takes over this slot, so the count only drops when none waits.
-      const next = waiting.shift();
+      const next = waitingStack.pop();
       if (next === undefined) reading -= 1;
       else next();
     }

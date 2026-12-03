@@ -75,6 +75,7 @@ export interface AggregateOptions {
   readonly resolution?: UsageResolution;
   readonly sinceTimeMs?: number;
   readonly untilTimeMs?: number;
+  readonly expectedRecords?: number;
 }
 
 export function usageTimestampFilter(
@@ -232,16 +233,74 @@ function smallestGrokCopy(held: UsageRecord, copy: UsageRecord): UsageRecord {
   };
 }
 
-interface Contribution {
-  record: UsageRecord;
-  /** Null when the first copy fell outside the window. */
-  readonly bucket: MutableBucket | null;
+const FIRST_COPY_MIN_SLOTS = 1024;
+
+export function keyFingerprint(key: string): number {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < key.length; index += 1) {
+    hash = Math.imul(hash ^ key.charCodeAt(index), 0x01000193);
+  }
+  return hash;
+}
+
+class FirstCopies {
+  readonly records: UsageRecord[] = [];
+  readonly buckets: Array<MutableBucket | null> = [];
+  #slots: Int32Array;
+  #bits: number;
+
+  constructor(expectedKeys: number) {
+    let bits = Math.log2(FIRST_COPY_MIN_SLOTS);
+    while (2 ** bits < expectedKeys * 2) bits += 1;
+    this.#bits = bits;
+    this.#slots = new Int32Array(2 ** (bits + 1));
+  }
+
+  claim(key: string, record: UsageRecord): number {
+    if ((this.records.length + 1) * 2 > 2 ** this.#bits) this.#grow();
+    const fingerprint = keyFingerprint(key);
+    const slots = this.#slots;
+    const mask = 2 ** this.#bits - 1;
+    let at = Math.imul(fingerprint, 0x9e3779b1) >>> (32 - this.#bits);
+    for (;;) {
+      const owner = slots[2 * at + 1]!;
+      if (owner === 0) break;
+      if (slots[2 * at] === fingerprint && this.records[owner - 1]!.dedupeKey === key) {
+        return owner - 1;
+      }
+      at = (at + 1) & mask;
+    }
+    slots[2 * at] = fingerprint;
+    slots[2 * at + 1] = this.records.length + 1;
+    this.records.push(record);
+    this.buckets.push(null);
+    return -1;
+  }
+
+  #place(fingerprint: number, owner: number): void {
+    const slots = this.#slots;
+    const mask = 2 ** this.#bits - 1;
+    let at = Math.imul(fingerprint, 0x9e3779b1) >>> (32 - this.#bits);
+    while (slots[2 * at + 1] !== 0) at = (at + 1) & mask;
+    slots[2 * at] = fingerprint;
+    slots[2 * at + 1] = owner;
+  }
+
+  #grow(): void {
+    const previous = this.#slots;
+    this.#bits += 1;
+    this.#slots = new Int32Array(2 ** (this.#bits + 1));
+    for (let at = 0; at < previous.length; at += 2) {
+      if (previous[at + 1] !== 0) this.#place(previous[at]!, previous[at + 1]!);
+    }
+  }
 }
 
 /** Deduplicates across the whole scan; Claude copies records into resumed/forked transcripts. */
 export class UsageAggregator {
   readonly #buckets = new Map<string, MutableBucket>();
-  readonly #seen = new Map<string, Contribution>();
+  readonly #firstCopies: FirstCopies;
+  #settled = 0;
   readonly #toDay: (timestampMs: number) => string;
   readonly #hourlyWindow: { readonly sinceTimeMs: number; readonly untilTimeMs: number } | null;
   readonly #options: AggregateOptions;
@@ -258,6 +317,7 @@ export class UsageAggregator {
 
   constructor(options: AggregateOptions) {
     this.#options = options;
+    this.#firstCopies = new FirstCopies(options.expectedRecords ?? 0);
     this.#toDay = makeDayFormatter(options.timeZone);
     if (options.resolution === "hour") {
       if (options.sinceTimeMs === undefined || options.untilTimeMs === undefined) {
@@ -275,28 +335,28 @@ export class UsageAggregator {
   add(input: UsageRecord, sourcePath?: string): boolean {
     if (!keepsUsageRecord(this.#options.modelFilter, input)) return false;
     const record = this.#mapModel(input);
-    if (record.dedupeKey !== null) {
-      const held = this.#seen.get(record.dedupeKey);
-      if (held !== undefined) {
-        this.#duplicatesDropped += 1;
-        if (held.bucket !== null) {
-          held.record =
-            record.provider === "grok"
-              ? smallestGrokCopy(held.record, record)
-              : mergeUsageCopies(held.record, record);
-        }
-        return false;
+    const key = record.dedupeKey;
+    const copies = this.#firstCopies;
+    const held = key === null ? -1 : copies.claim(key, record);
+    if (held !== -1) {
+      this.#duplicatesDropped += 1;
+      if (copies.buckets[held] !== null) {
+        copies.records[held] =
+          record.provider === "grok"
+            ? smallestGrokCopy(copies.records[held]!, record)
+            : mergeUsageCopies(copies.records[held]!, record);
       }
+      return false;
     }
 
     const bucket = this.#placeInWindow(record, sourcePath ?? "");
-    if (record.dedupeKey !== null) this.#seen.set(record.dedupeKey, { record, bucket });
+    if (key !== null) copies.buckets[copies.records.length - 1] = bucket;
     if (bucket === null) {
       this.#outOfWindow += 1;
       return false;
     }
-    // Keyed usage is counted in finish(), once all its copies are merged.
-    if (record.dedupeKey === null) this.#accumulate(bucket, record);
+    // Keyed usage is counted in settle(), once all its copies are merged.
+    if (key === null) this.#accumulate(bucket, record);
     if (record.sessionId.length > 0) bucket.sessions.add(record.sessionId);
     return true;
   }
@@ -425,11 +485,22 @@ export class UsageAggregator {
     return bucket;
   }
 
-  finish(): AggregateResult {
-    for (const { record, bucket } of this.#seen.values()) {
-      if (bucket !== null) this.#accumulate(bucket, record);
+  /**
+   * Counts keyed usage in first-seen order, at most `limit` copies per call, so a scan can yield
+   * between calls. Returns true once every copy is counted.
+   */
+  settle(limit: number): boolean {
+    const { records, buckets } = this.#firstCopies;
+    const end = Math.min(records.length, this.#settled + limit);
+    for (; this.#settled < end; this.#settled += 1) {
+      const bucket = buckets[this.#settled]!;
+      if (bucket !== null) this.#accumulate(bucket, records[this.#settled]!);
     }
-    this.#seen.clear();
+    return end === records.length;
+  }
+
+  finish(): AggregateResult {
+    this.settle(Infinity);
     const buckets: UsageBucket[] = [];
     for (const [key, bucket] of this.#buckets) {
       const [day = "", hourStart = "", provider = "", model = "", sourcePath = ""] =

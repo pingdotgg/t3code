@@ -55,6 +55,7 @@ import * as UsageService from "./UsageService.ts";
 import { DESKTOP_HOST_SCOPE_ENV, physicalSourceIdOf } from "./usageTranscriptReader.ts";
 import * as MuseSdk from "../../../../packages/provider-muse/src/server/sdk.ts";
 import { MuseUsageHome } from "@t3tools/provider-muse/server";
+import { UsageAggregator } from "./usageAggregation.ts";
 import { makeScanCacheWriter, SCAN_CACHE_FILE_NAME } from "./usageScanCache.ts";
 
 vi.mock("node:fs/promises", { spy: true });
@@ -3214,6 +3215,109 @@ describe("UsageService", () => {
           Effect.provide(layerService({ prefix: "usage-service-provisional", home, settings })),
         );
       }),
+  );
+
+  it.effect("lets the event loop turn every few thousand records of a saved summary", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-08-02T12:00:00Z"));
+      const { settings, home } = yield* setup;
+      const claudeOnly = {
+        providerInstances: {
+          [ProviderInstanceId.make("claudeAgent")]:
+            settings.providerInstances[ProviderInstanceId.make("claudeAgent")],
+        },
+      };
+      const claudeDir = yield* Effect.promise(() =>
+        NodeFSP.realpath(NodePath.join(home, "claude", "projects")),
+      );
+      const files = 1500;
+      const recordsPerFile = 40;
+      const mtimeMs = Date.parse("2026-08-01T10:00:00Z");
+      const saved = new Map(
+        Array.from({ length: files }, (_, file) => [
+          NodePath.join(claudeDir, `proj-${file % 30}`, `session-${file}.jsonl`),
+          {
+            size: 1,
+            mtimeMs,
+            provider: "claude" as const,
+            records: Array.from({ length: recordsPerFile }, (_, index) => ({
+              provider: "claude" as const,
+              timestampMs: mtimeMs + index,
+              model: "claude-fable-5",
+              sessionId: `session-${file}`,
+              totals: {
+                uncachedInputTokens: 1,
+                cachedInputTokens: 0,
+                cacheCreationTokens: 0,
+                outputTokens: 1,
+                reasoningTokens: 0,
+              },
+              reportedCostUsd: null,
+              speed: "standard" as const,
+              dedupeKey: `msg_${file}_${index}:`,
+            })),
+            tailRecords: [],
+            malformedRecords: [],
+            position: { resumeOffset: 1, guardLength: 0, guardHash: 0, state: null },
+          },
+        ]),
+      );
+      const sourceKey = `claude\0${claudeDir}`;
+      const cache = makeScanCacheWriter()(saved, {
+        sources: { [sourceKey]: { dir: claudeDir, volumeId: "saved" } },
+        coveredSince: { [sourceKey]: Date.parse("2026-07-01T00:00:00Z") },
+      });
+
+      let turns = 0;
+      let seenTurn = 0;
+      let sinceTurn = 0;
+      let mostBetweenTurns = 0;
+      const add = UsageAggregator.prototype.add;
+      using _add = vi.spyOn(UsageAggregator.prototype, "add").mockImplementation(function (
+        this: UsageAggregator,
+        record,
+        sourcePath,
+      ) {
+        if (turns !== seenTurn) {
+          mostBetweenTurns = Math.max(mostBetweenTurns, sinceTurn);
+          seenTurn = turns;
+          sinceTurn = 0;
+        }
+        sinceTurn += 1;
+        return add.call(this, record, sourcePath);
+      });
+      const ticker = yield* Effect.forkChild(
+        Effect.forever(
+          Effect.sync(() => {
+            turns += 1;
+          }).pipe(Effect.andThen(Effect.yieldNow)),
+        ),
+      );
+
+      yield* Effect.gen(function* () {
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        yield* Effect.promise(async () => {
+          await NodeFSP.mkdir(stateDir, { recursive: true });
+          await NodeFSP.writeFile(NodePath.join(stateDir, SCAN_CACHE_FILE_NAME), cache);
+        });
+        const service = yield* UsageService.make;
+        const summary = yield* service.readSummary({ ...WINDOW, provisional: true });
+        yield* Fiber.interrupt(ticker);
+        mostBetweenTurns = Math.max(mostBetweenTurns, sinceTurn);
+
+        assert.isTrue(
+          summary.sources.find((source) => source.fingerprint.provider === "claude")?.refreshing,
+        );
+        assert.strictEqual(totalOutputTokens(summary), files * recordsPerFile);
+        assert.isAtMost(
+          mostBetweenTurns,
+          16_384,
+          `${mostBetweenTurns} records were aggregated between two event-loop turns`,
+        );
+      }).pipe(
+        Effect.provide(layerService({ prefix: "usage-service-turns", home, settings: claudeOnly })),
+      );
+    }),
   );
 
   it.effect("filters original model IDs before aliases, pricing, buckets and session counts", () =>
