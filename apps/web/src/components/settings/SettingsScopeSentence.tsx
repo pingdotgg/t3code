@@ -156,7 +156,9 @@ interface ScopeOption {
 function ScopeOptionLabel({ option }: { option: ScopeOption }) {
   return (
     <>
-      {option.icon}
+      {option.icon == null ? null : (
+        <span className="flex h-lh shrink-0 items-center self-start">{option.icon}</span>
+      )}
       <span className="min-w-0 flex-1">
         <span className="block truncate">{option.label}</span>
         {option.secondary ? (
