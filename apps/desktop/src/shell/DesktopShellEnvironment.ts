@@ -2,6 +2,7 @@ import { DesktopShellEnvironmentSnapshot, ShellEnvironmentPatch } from "@t3tools
 import {
   applyShellEnvironment,
   buildEnvironmentCaptureCommand,
+  listExistingPosixCliDirs,
   listLoginShellCandidates,
   mergePathValues,
   readUserLoginShell,
@@ -264,13 +265,12 @@ const extractEnvironment = (output: string, names: ReadonlyArray<string>): Envir
     if (start === -1) continue;
 
     const valueStart = start + startMarker(name).length;
-    const end = output.indexOf(endMarker(name), valueStart);
-    if (end === -1) continue;
+    const endLine = new RegExp(`\\r?\\n${endMarker(name)}(?=\\r?\\n|$)`, "g");
+    endLine.lastIndex = valueStart;
+    const endMatch = endLine.exec(output);
+    if (endMatch === null) continue;
 
-    const value = output
-      .slice(valueStart, end)
-      .replace(/^\r?\n/, "")
-      .replace(/\r?\n$/, "");
+    const value = output.slice(valueStart, endMatch.index).replace(/^\r?\n/, "");
     if (value.length > 0) {
       environment[name] = value;
     }
@@ -527,9 +527,13 @@ const installPosixEnvironment = Effect.fn("desktop.shellEnvironment.installPosix
       config.platform === "darwin" && !shellEnvironment.PATH
         ? yield* readLaunchctlPath(config.env)
         : Option.none<string>();
+    const probedPath = nonEmptyPath(shellEnvironment.PATH).pipe(Option.orElse(() => launchctlPath));
     const mergedPath = mergePaths(config.platform, [
-      nonEmptyPath(shellEnvironment.PATH).pipe(Option.orElse(() => launchctlPath)),
+      probedPath,
       readEnvPath(config.env),
+      Option.isNone(probedPath)
+        ? nonEmptyPath(listExistingPosixCliDirs(config.env, config.platform).join(":"))
+        : Option.none(),
     ]);
 
     if (Option.isSome(mergedPath)) {

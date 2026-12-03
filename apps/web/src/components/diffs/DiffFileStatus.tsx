@@ -20,7 +20,7 @@ export function DiffFileStatus({
         <Button
           size="icon-micro"
           variant="ghost-muted"
-          aria-label={error ? gt("Retry loading diff") : gt("Partial diff preview")}
+          aria-label={error ? gt`Retry loading diff` : gt`Partial diff preview`}
           onClick={(event) => {
             event.stopPropagation();
             if (error) retry();
@@ -29,8 +29,8 @@ export function DiffFileStatus({
       }
       label={
         error
-          ? gt("Retry loading diff")
-          : gt("This file is too large to show in full. Counts include all changes.")
+          ? gt`Retry loading diff`
+          : gt`This file is too large to show in full. Counts include all changes.`
       }
     >
       {error ? <RotateCwIcon className="size-3" /> : <InfoIcon className="size-3" />}
