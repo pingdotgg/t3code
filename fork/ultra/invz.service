@@ -17,6 +17,8 @@ Environment=DO_NOT_TRACK=1
 Environment=NODE_DISABLE_COMPILE_CACHE=1
 # Never without the rule of what this zone may reach (fork/ultra/invz-egress.nft). As root (+), by its whole path.
 ExecStartPre=+/usr/sbin/nft list table inet invz_@ZONE@
+# Its loopback rule names this unit's cgroup, so it is loaded here, where that cgroup is (fork/ultra/invz-loopback.nft).
+ExecStartPre=+/usr/local/sbin/invz-nft-load /etc/invz-@ZONE@/loopback.nft
 ExecStart=/opt/invz-@ZONE@/node/bin/node /opt/invz-@ZONE@/current/apps/server/dist/bin.mjs serve --host 127.0.0.1 --port @PORT@ --no-browser
 Restart=on-failure
 RestartSec=2

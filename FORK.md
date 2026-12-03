@@ -125,6 +125,7 @@ Names and ids are set in `fork/ids.ts`; `node --test fork/rebrand.test.ts` holds
 | `fork/sync-ultra.sh`, `fork/ultra/build.sh`, `fork/ultra/tests.sh`, `fork/ultra/failures.mjs`, `fork/ultra/verdict.mjs`, `fork/ultra/known-failing.txt`, `fork/ultra/left.sh`                                                                   | Building and testing on Ultra                            |
 | `fork/release-ultra.sh`, `fork/ultra/gate.sh`, `fork/ultra/gate.test.ts`, `fork/ultra/zone.sh`, `fork/ultra/release.sh`, `fork/ultra/setup.sh`, `fork/ultra/invz.service`, `fork/ultra/invz-egress.{nft,service}`, `fork/ultra/node-writes.mjs` | Releasing a gated commit to a zone                       |
 | `fork/ultra/nft-load.sh`, `fork/ultra/nft-load.test.ts`                                                                                                                                                                                         | nft rules load only if none can wall root                |
+| `fork/ultra/invz-loopback.nft`                                                                                                                                                                                                                  | A zone reaches only its own loopback listeners           |
 | `fork/mini-build.sh`, `fork/mac/`                                                                                                                                                                                                               | The Mac app: built on the mini, signed on the MacBook    |
 | `fork/mobile/`                                                                                                                                                                                                                                  | The phone app's identity and look-through                |
 | `fork/push/`                                                                                                                                                                                                                                    | A zone's Apple push sender                               |
@@ -163,7 +164,10 @@ All builds and tests run on Ultra as `invbuild` (`fork/sync-ultra.sh`), never on
   passed): a build that only compiled is never shipped. `node --test fork/ultra/gate.test.ts` holds the refusal.
 - A **zone** is one server of this fork on a machine, apart from every other: `INVAPP_ZONE` and `INVAPP_PORT` name it
   (`fork/ultra/zone.sh`), with its own Linux user `invz-<zone>`, folder `/opt/invz-<zone>`, unit, port and egress rule. The
-  scripts refuse to touch the old fork's live server (user `invapp`, unit `invincible-app`, port 7480).
+  scripts refuse to touch the old fork's live server (user `invapp`, unit `invincible-app`, port 7480). A connection the
+  zone's user opens to a loopback ephemeral port is marked, and lands only on a listener of the zone's own unit
+  (`fork/ultra/invz-loopback.nft`, loaded by that unit, whose cgroup it names); every nft rule loads through
+  `fork/ultra/nft-load.sh`, which refuses one that could match root, a system account, nothing or a whole slice.
 
 ## Left out of inv2, for now
 

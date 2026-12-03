@@ -94,3 +94,37 @@ NodeTest.test("a zone's rules load through the guard alone", () => {
   const setup = NodeFS.readFileSync(NodePath.join(import.meta.dirname, "setup.sh"), "utf8");
   NodeAssert.match(setup, /invz-nft-load --validate/);
 });
+
+NodeTest.test(
+  "a zone's loopback rule is one the guard loads, and checks the mark its egress rule sets",
+  () => {
+    const render = (name: string) =>
+      NodeFS.readFileSync(NodePath.join(import.meta.dirname, name), "utf8")
+        .replaceAll("@ZONE@", "inv2a")
+        .replaceAll("@PORT@", "7490")
+        .replaceAll("@MARK@", "0x7a0003f2");
+    const loopback = NodePath.join(dir, "loopback.nft");
+    NodeFS.writeFileSync(loopback, render("invz-loopback.nft"));
+    const run = NodeChildProcess.spawnSync("bash", [GUARD, "--validate", loopback], {
+      encoding: "utf8",
+      env: { PATH: "/usr/bin:/bin" },
+    });
+    NodeAssert.equal(run.status, 0, run.stderr);
+    NodeAssert.match(
+      render("invz-loopback.nft"),
+      /ct mark 0x7a0003f2 .*socket cgroupv2 level 2 != "system\.slice\/invz-inv2a\.service"/,
+    );
+    const marks =
+      render("invz-egress.nft").match(/tcp dport 32768-60999 ct mark set 0x7a0003f2 accept/g) ?? [];
+    NodeAssert.equal(
+      marks.length,
+      2,
+      "both of the egress rule's ephemeral loopback accepts set the zone's mark",
+    );
+    const unit = NodeFS.readFileSync(NodePath.join(import.meta.dirname, "invz.service"), "utf8");
+    NodeAssert.match(
+      unit,
+      /^ExecStartPre=\+\/usr\/local\/sbin\/invz-nft-load \/etc\/invz-@ZONE@\/loopback\.nft$/m,
+    );
+  },
+);
