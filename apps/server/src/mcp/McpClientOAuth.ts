@@ -633,7 +633,8 @@ const make = Effect.gen(function* () {
           Effect.mapError(() => fail(server, `Couldn't save the sign-in to ${server.name}.`)),
         );
         unsaved.delete(key);
-        pending.delete(key);
+        // A newer sign-in may have started while this one saved; leave its attempt alone.
+        if (pending.get(key) === attempt) pending.delete(key);
       }),
     );
   });
