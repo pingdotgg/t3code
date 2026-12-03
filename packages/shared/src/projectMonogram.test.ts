@@ -60,6 +60,20 @@ describe("projectMonogram", () => {
     expect(projectMonogram("\uA98F\uA9C0\uA9B1")).toBe("\uA98F\uA9C0\uA9B1");
   });
 
+  it("keeps a Tai Tham stacked initial intact in a multi-word name", () => {
+    expect(projectMonogram("\u1A20\u1A60\u1A20 Alpha")).toBe("\u1A20\u1A60\u1A20A");
+  });
+
+  it("does not repeat a lone Tai Tham stacked cluster", () => {
+    expect(projectMonogram("\u1A20\u1A60\u1A20")).toBe("\u1A20\u1A60\u1A20");
+  });
+
+  it("keeps Tai Tham tone marks and a joiner in the stacked initial", () => {
+    expect(projectMonogram("\u1A20\u1A65\u1A75\u1A60\u200D\u1A36 Alpha")).toBe(
+      "\u1A20\u1A65\u1A60\u1A75\u200D\u1A36A",
+    );
+  });
+
   it("keeps Khmer subscript consonants in the first cluster", () => {
     expect(projectMonogram("ខ្មែរ")).toBe("ខ្មែរ");
     expect(projectMonogram("ថ្មី")).toBe("ថ្មី");

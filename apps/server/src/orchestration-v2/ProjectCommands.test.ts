@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import { CommandId, EventId, ProjectId, type ProjectScript } from "@t3tools/contracts";
+import { projectMonogram } from "@t3tools/shared/projectMonogram";
 import * as DateTime from "effect/DateTime";
 import * as Result from "effect/Result";
 
@@ -60,6 +61,28 @@ const failureOf = (result: ReturnType<typeof plan>) => {
 };
 
 describe("planProjectCommand", () => {
+  it("saves the prefilled Tai Tham monogram but rejects a third grapheme", () => {
+    const title = "\u1A20\u1A60\u1A20 Alpha";
+    const prefilled = projectMonogram(title).normalize("NFKC").trim().toUpperCase();
+    const save = (text: string) =>
+      plan(
+        {
+          type: "project.meta.update",
+          commandId: CommandId.make("cmd-save-monogram"),
+          projectId,
+          projectIcon: { kind: "monogram", text, color: "blue" },
+        },
+        { project: row({ title }) },
+      );
+
+    assert.deepEqual(payloadOf(save(prefilled)).projectIcon, {
+      kind: "monogram",
+      text: "\u1A20\u1A60\u1A20A",
+      color: "blue",
+    });
+    assert.equal(failureOf(save(`${prefilled}B`))._tag, "ProjectCommandInvariantError");
+  });
+
   it("keeps legacy scripts editable and removable while rejecting new invalid ones", () => {
     const legacy = script("install-javascript-dependencies");
     const withLegacy = (scripts: ReadonlyArray<ProjectScript>) =>
