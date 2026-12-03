@@ -1,6 +1,7 @@
 import { ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
 import { MuseSettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Ref from "effect/Ref";
@@ -47,6 +48,17 @@ import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIden
 
 const DRIVER_KIND = ProviderDriverKind.make("muse");
 const decodeMuseSettings = Schema.decodeSync(MuseSettings);
+const textEncoder = new TextEncoder();
+
+interface MuseProbedAccount {
+  readonly auth: ServerProvider["auth"];
+  readonly identity?: string;
+  readonly credentialFingerprint?: string;
+}
+
+// Subscription usage belongs to an account login, never to an API key or a signed-out host.
+const hasNoSubscription = (account: MuseProbedAccount | undefined) =>
+  account?.auth.status === "unauthenticated" || account?.auth.type === "apiKey";
 
 export type MuseDriverEnv =
   | IdAllocator.IdAllocatorV2
@@ -55,6 +67,7 @@ export type MuseDriverEnv =
   | ChildProcessSpawner.ChildProcessSpawner
   | FileSystem.FileSystem
   | HttpClient.HttpClient
+  | Digest.Digest
   | ProviderLatestVersions.ProviderLatestVersions
   | Path.Path
   | ProviderEventLoggers.ProviderEventLoggers;
@@ -81,6 +94,7 @@ export const MuseDriver: ProviderDriver<
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const httpClient = yield* HttpClient.HttpClient;
+    const digest = yield* Digest.Digest;
     const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
     const host = yield* ProviderHost.ProviderHost;
     const eventLoggers = yield* ProviderEventLoggers.ProviderEventLoggers;
@@ -110,23 +124,59 @@ export const MuseDriver: ProviderDriver<
     });
     // Only a running CLI reports usage; status probes cannot fetch it.
     const latestUsage = yield* Ref.make<ProviderUsageLimitsReport | undefined>(undefined);
+    // The account from the last status probe that could read one; usage reports are attributed to it.
+    const probedAccount = yield* Ref.make<MuseProbedAccount | undefined>(undefined);
     const usagePermit = yield* Semaphore.make(1);
+    const readProbedAccount = Effect.fn("MuseDriver.readProbedAccount")(function* (
+      auth: ServerProvider["auth"],
+    ) {
+      const email = auth.email?.trim().toLowerCase();
+      const label = auth.type === "accountLogin" ? auth.label?.trim().toLowerCase() : undefined;
+      // Without an email, the login's label is the only account identity Muse shares across hosts.
+      const credentialFingerprint =
+        !email && label
+          ? `account:${yield* digest.digestHex(
+              Digest.sha256,
+              textEncoder.encode(`muse-account-login\0${label}`),
+            )}`
+          : undefined;
+      const identity = email ? `email:${email}` : label ? `label:${label}` : undefined;
+      return {
+        auth,
+        ...(identity ? { identity } : {}),
+        ...(credentialFingerprint ? { credentialFingerprint } : {}),
+      } satisfies MuseProbedAccount;
+    });
+    // Reads the probe's own auth, before a usage report's plan replaces its label.
     const withLatestUsage = (provider: ServerProvider) =>
-      Ref.get(latestUsage).pipe(
-        Effect.map((report): ServerProvider =>
-          report
-            ? {
-                ...provider,
-                ...(report.authLabel
-                  ? { auth: { ...provider.auth, label: report.authLabel } }
-                  : {}),
-                usageLimits: makeUsageLimits({
-                  checkedAt: report.checkedAt,
-                  windows: report.windows,
-                }),
-              }
-            : provider,
-        ),
+      usagePermit.withPermits(1)(
+        Effect.gen(function* () {
+          const previous = yield* Ref.get(probedAccount);
+          // A probe that could not read the account keeps the last one it read.
+          const account =
+            provider.auth.status === "unknown" ? previous : yield* readProbedAccount(provider.auth);
+          if (account !== previous) {
+            const switched =
+              previous?.identity !== undefined &&
+              account?.identity !== undefined &&
+              previous.identity !== account.identity;
+            if (switched || hasNoSubscription(account)) yield* Ref.set(latestUsage, undefined);
+            yield* Ref.set(probedAccount, account);
+          }
+          const report = yield* Ref.get(latestUsage);
+          if (!report) return provider;
+          return {
+            ...provider,
+            ...(report.authLabel ? { auth: { ...provider.auth, label: report.authLabel } } : {}),
+            usageLimits: makeUsageLimits({
+              checkedAt: report.checkedAt,
+              windows: report.windows,
+              ...(account?.credentialFingerprint
+                ? { credentialFingerprint: account.credentialFingerprint }
+                : {}),
+            }),
+          } satisfies ServerProvider;
+        }),
       );
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
     const resolveInstallation = yield* makeCachedProviderMaintenanceResolution(
@@ -215,10 +265,18 @@ export const MuseDriver: ProviderDriver<
       onUsageLimits: (report) =>
         usagePermit.withPermits(1)(
           Effect.gen(function* () {
+            const account = yield* Ref.get(probedAccount);
+            if (hasNoSubscription(account)) return;
             const previous = yield* Ref.get(latestUsage);
             if (previous && Date.parse(report.checkedAt) < Date.parse(previous.checkedAt)) return;
             yield* Ref.set(latestUsage, report);
-            yield* snapshot.applyUsageLimits({ ...report, complete: true });
+            yield* snapshot.applyUsageLimits({
+              ...report,
+              complete: true,
+              ...(account?.credentialFingerprint
+                ? { credentialFingerprint: account.credentialFingerprint }
+                : {}),
+            });
           }),
         ),
     });

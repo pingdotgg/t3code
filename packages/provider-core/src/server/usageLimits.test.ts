@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { applyUsageLimitsUpdate, resolveUsageLimitsAfterProbe } from "./usageLimits.ts";
+import {
+  applyUsageLimitsUpdate,
+  makeUsageLimits,
+  resolveUsageLimitsAfterProbe,
+} from "./usageLimits.ts";
 
 const checkedAt = "2026-09-03T12:00:00.000Z";
 const session = {
@@ -19,6 +23,22 @@ const weekly = {
   windowDurationMins: 10_080,
 } as const;
 const published = { checkedAt, windows: [session, weekly] };
+
+describe("makeUsageLimits", () => {
+  it("orders windows and keeps the account's credential fingerprint", () => {
+    const limits = makeUsageLimits({
+      checkedAt,
+      windows: [weekly, session],
+      credentialFingerprint: "account:abc",
+    });
+
+    expect(limits).toEqual({
+      checkedAt,
+      windows: [session, weekly],
+      credentialFingerprint: "account:abc",
+    });
+  });
+});
 
 describe("applyUsageLimitsUpdate", () => {
   it("returns the published object itself when no window moved", () => {
@@ -103,6 +123,16 @@ describe("applyUsageLimitsUpdate", () => {
       resetCredits,
       zeroSpendCap: true,
     });
+  });
+
+  it("keeps the credential fingerprint when a streamed window update changes usage", () => {
+    const next = applyUsageLimitsUpdate({
+      previous: { ...published, credentialFingerprint: "account:abc" },
+      checkedAt: "2026-09-03T12:00:05.000Z",
+      update: { windows: [{ ...session, usedPercent: 55 }] },
+    });
+
+    expect(next?.credentialFingerprint).toBe("account:abc");
   });
 });
 
