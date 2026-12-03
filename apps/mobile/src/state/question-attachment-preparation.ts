@@ -118,12 +118,12 @@ export async function pickQuestionAttachments(
               acceptSelection,
             });
     const attachments = "files" in result ? result.files : result.attachments;
-    const permissionDenied = "permissionDenied" in result ? result.permissionDenied : undefined;
+    const permissionDenied = "permissionDenied" in result && result.permissionDenied === true;
     return await preparation.complete(
       {
         attachments,
         error: result.error,
-        ...(permissionDenied ? { permissionDenied } : {}),
+        ...(permissionDenied ? { permissionDenied: true } : {}),
       },
       input,
     );
