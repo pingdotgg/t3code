@@ -9,9 +9,13 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import packageJson from "../../package.json" with { type: "json" };
 import {
+  generatedWindowsShimTarget,
+  isVersionExecutable,
   pinnedRuntimePaths,
   pinnedRuntimeVersionsDir,
   readPosixLauncherTarget,
@@ -25,6 +29,7 @@ import {
   type ServiceLauncherParentMessage,
   type SupportedLauncherProtocol,
 } from "./serviceProtocol.ts";
+import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
 
 export class ServiceLauncherClientError extends Schema.TaggedError<ServiceLauncherClientError>()(
   "ServiceLauncherClientError",
@@ -152,23 +157,94 @@ export const resolveServiceLauncherMode = Effect.fn("cloud.service_launcher_clie
   },
 );
 
+const repointWindowsShims = Effect.fn("cloud.service_launcher_client.repoint_windows_shims")(
+  function* (input: { readonly baseDir: string; readonly targetVersion: string }) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const environment = yield* HostProcess.Environment;
+    const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);
+    const target = pinnedRuntimePaths(path, input.baseDir, input.targetVersion, "win32");
+    const installBinDir =
+      environment["T3CODE_INSTALL_BIN_DIR"] ||
+      (environment["USERPROFILE"]
+        ? path.join(environment["USERPROFILE"], ".local", "bin")
+        : undefined);
+    // The service does not see the installer's bin dir or PATH; the installer records its shim.
+    const recorded = yield* fs
+      .readFileString(path.join(path.dirname(versionsDir), "launchers"))
+      .pipe(Effect.orElseSucceed(() => ""));
+    const shimNames = [`${T3_LEARN_COMMAND}.cmd`, "t3.cmd"];
+    const candidates = new Set(
+      [
+        ...(installBinDir === undefined ? [] : [installBinDir]),
+        ...(environment["PATH"] ?? environment["Path"] ?? "")
+          .split(";")
+          .filter((directory) => directory.trim().length > 0),
+      ]
+        .flatMap((directory) => shimNames.map((name) => path.join(directory, name)))
+        .concat(
+          recorded
+            .split(/\r?\n/)
+            .filter((shim) => shimNames.includes(path.basename(shim).toLowerCase())),
+        )
+        .filter((shim) => path.isAbsolute(shim))
+        .map((shim) => path.resolve(shim)),
+    );
+    for (const shim of candidates) {
+      yield* Effect.gen(function* () {
+        const contents = yield* fs.readFileString(shim).pipe(Effect.option);
+        if (Option.isNone(contents)) return;
+        const current = generatedWindowsShimTarget(contents.value);
+        if (current === undefined || !isVersionExecutable(path, versionsDir, current)) return;
+        yield* fs.writeFileString(shim, `@echo off\r\n"${target.entryPath}" %*`);
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Cause.hasInterrupts(cause)
+            ? Effect.interrupt
+            : Effect.logWarning("Could not move the t3 command to the updated version", {
+                launchedAs: shim,
+                cause,
+              }),
+        ),
+      );
+    }
+  },
+);
+
 export const repointLaunchers = Effect.fn("cloud.service_launcher_client.repoint_launchers")(
   function* (input: { readonly baseDir: string; readonly targetVersion: string }) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const environment = yield* HostProcess.Environment;
     const platform = yield* HostProcess.Platform;
+    if (platform === "win32") return yield* repointWindowsShims(input);
     if (platform !== "linux" && platform !== "darwin") return;
     const installBinDir =
       environment["T3CODE_INSTALL_BIN_DIR"] ||
       (environment["HOME"] ? path.join(environment["HOME"], ".local", "bin") : undefined);
     const candidates = new Set<string>();
+    const searchPath = environment["PATH"] ?? "";
+    const cwd = yield* HostProcess.WorkingDirectory;
     // `ominax install` links ominax; upstream's install scripts link t3.
     for (const name of [T3_LEARN_COMMAND, "t3"]) {
       if (installBinDir !== undefined) candidates.add(path.join(installBinDir, name));
-      for (const directory of (environment["PATH"] ?? "").split(":")) {
-        if (directory.length === 0) continue;
-        const candidate = path.join(directory, name);
+      for (const directory of searchPath.split(":")) {
+        // Like the shell, an empty entry of a nonempty PATH is the working directory.
+        if (directory.length === 0 && searchPath.length === 0) continue;
+        const candidate = path.join(directory || cwd, name);
+        if (directory.length === 0) {
+          // The shell passes over a working-directory entry it cannot run and keeps searching.
+          const info = yield* fs.stat(candidate).pipe(Effect.option);
+          if (
+            Option.isNone(info) ||
+            info.value.type !== "File" ||
+            (info.value.mode & 0o111) === 0
+          ) {
+            continue;
+          }
+          candidates.add(candidate);
+          break;
+        }
         if (
           yield* fs.exists(candidate).pipe(
             Effect.catch((cause) =>
@@ -256,6 +332,22 @@ export const make = Effect.fn("cloud.service_launcher_client.make")(function* (o
   const path = yield* Path.Path;
   const environment = yield* HostProcess.Environment;
   const platform = yield* HostProcess.Platform;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  // The launcher that commits a remote update is the old one; its reload after commit
+  // keeps oomd's watch only if the policy is mirrored before it.
+  const keepOomdWatch =
+    platform === "linux"
+      ? spawner
+          .exitCode(
+            ChildProcess.make("/bin/sh", ["-c", RESTORE_OOMD_WATCH_SCRIPT], {
+              env: environment,
+              stdin: "ignore",
+              stdout: "ignore",
+              stderr: "ignore",
+            }),
+          )
+          .pipe(Effect.timeout("30 seconds"), Effect.ignore)
+      : Effect.void;
 
   const exchange = (
     message: ServiceLauncherChildMessage,
@@ -335,28 +427,31 @@ export const make = Effect.fn("cloud.service_launcher_client.make")(function* (o
       : context.update;
   const prepareTrial = (input: { readonly baseDir: string }) =>
     pending !== undefined
-      ? exchange(
-          { type: "prepared", updateId: pending.id },
-          (reply) => reply.type === "committed" && reply.updateId === pending.id,
-        ).pipe(
-          Effect.flatMap((reply) =>
-            reply.type !== "committed"
-              ? Effect.die("service launcher returned an impossible prepared response")
-              : repointLaunchers({
-                  baseDir: input.baseDir,
-                  targetVersion: pending.targetVersion,
-                }).pipe(
-                  Effect.provideService(FileSystem.FileSystem, fs),
-                  Effect.provideService(Path.Path, path),
-                  Effect.provideService(HostProcess.Environment, environment),
-                  Effect.provideService(HostProcess.Platform, platform),
-                  Effect.as({
-                    id: pending.id,
-                    fromVersion: pending.fromVersion,
+      ? Effect.andThen(
+          keepOomdWatch,
+          exchange(
+            { type: "prepared", updateId: pending.id },
+            (reply) => reply.type === "committed" && reply.updateId === pending.id,
+          ).pipe(
+            Effect.flatMap((reply) =>
+              reply.type !== "committed"
+                ? Effect.die("service launcher returned an impossible prepared response")
+                : repointLaunchers({
+                    baseDir: input.baseDir,
                     targetVersion: pending.targetVersion,
-                    status: "committed" as const,
-                  }),
-                ),
+                  }).pipe(
+                    Effect.provideService(FileSystem.FileSystem, fs),
+                    Effect.provideService(Path.Path, path),
+                    Effect.provideService(HostProcess.Environment, environment),
+                    Effect.provideService(HostProcess.Platform, platform),
+                    Effect.as({
+                      id: pending.id,
+                      fromVersion: pending.fromVersion,
+                      targetVersion: pending.targetVersion,
+                      status: "committed" as const,
+                    }),
+                  ),
+            ),
           ),
         )
       : Effect.succeed(outcome);

@@ -20,10 +20,12 @@ function Reply({
   text = REPLY,
   onCite = accept,
   sentMessage = false,
+  proposedPlan = false,
   ...actions
 }: Partial<Omit<ToolbarProps, "viewport" | "threadRef">> & {
   text?: string;
   sentMessage?: boolean;
+  proposedPlan?: boolean;
 }) {
   const [viewport, setViewport] = useState<HTMLElement | null>(null);
   const source = (
@@ -37,7 +39,13 @@ function Reply({
   );
   return (
     <div ref={setViewport} data-assistant-citation-viewport="">
-      {sentMessage ? <div data-sent-message="">{source}</div> : source}
+      {sentMessage ? (
+        <div data-sent-message="">{source}</div>
+      ) : proposedPlan ? (
+        <div data-proposed-plan="">{source}</div>
+      ) : (
+        source
+      )}
       <AssistantSelectionToolbar
         viewport={viewport}
         threadRef={threadRef}
@@ -182,9 +190,12 @@ describe("AssistantSelectionToolbar", () => {
     await expect.element(askButton()).not.toBeInTheDocument();
   });
 
-  it("offers only Cite on text an agent sent with send_to_user, from the toolbar or the shortcut", async () => {
+  it.each([
+    ["an agent sent with send_to_user", { sentMessage: true }],
+    ["in a proposed plan", { proposedPlan: true }],
+  ])("offers only Cite on text %s, from the toolbar or the shortcut", async (_, where) => {
     const onAskInSideChat = vi.fn(() => true);
-    await using screen = await render(<Reply sentMessage onAskInSideChat={onAskInSideChat} />);
+    await using screen = await render(<Reply {...where} onAskInSideChat={onAskInSideChat} />);
     select(screen.container, 20, 37);
 
     await expect.element(citeButton()).toBeVisible();

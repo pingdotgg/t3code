@@ -332,7 +332,7 @@ it.effect("does not carry side-chat state into an ordinary fork", () =>
   }),
 );
 
-it("plans a side chat from its anchor without pins, title regeneration, limit recovery, history origin or delegation", () => {
+it("plans a side chat from its anchor without pins, title regeneration, limit recovery, history origin, delegation or a move", () => {
   const pullRequest = {
     host: "github.com",
     repository: "example/repo",
@@ -370,6 +370,15 @@ it("plans a side chat from its anchor without pins, title regeneration, limit re
       threadId: ThreadId.make("thread:laptop-parent"),
       title: "Laptop parent",
     },
+    // A lesson waiting to move to another machine; its side chat stays here.
+    handoff: {
+      state: "pending",
+      handoffId: "handoff:lesson",
+      environmentId: EnvironmentId.make("environment:box"),
+      label: "Box",
+      projectId: ProjectId.make("project:box"),
+      acceptedAt: "2026-07-24T09:06:00.000Z",
+    },
   };
   const sideChat = makeSideChat();
 
@@ -404,6 +413,7 @@ it("plans a side chat from its anchor without pins, title regeneration, limit re
     "rollbackFailure",
     "sideChatNoteDeliveries",
     "delegatedFrom",
+    "handoff",
   ]) {
     assert.isFalse(key in thread, `${key} must not be copied onto a side chat`);
   }

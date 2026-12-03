@@ -7,9 +7,34 @@ import {
   type LimitPoolWindow,
   type LimitPresentations,
 } from "@t3tools/shared/usageLimits";
+import { msg, plural, part } from "gt-react-native";
+
+import { m, type MessageResolver } from "../i18n/messages";
 
 import { providerColors } from "../features/usage/providerColors";
 import type { WidgetTheme } from "./widgetTheme";
+
+/**
+ * Copy for the widget, which runs without the app's catalogs. `{name}` tokens are filled in by the
+ * widget; `moreInApp` is keyed by count.
+ */
+export interface SubscriptionUsageText {
+  refresh: string;
+  noSessionLimit: string;
+  noWeeklyLimit: string;
+  subscriptionRemaining: string;
+  percentLeft: string;
+  windowPercentLeft: string;
+  left: string;
+  notApplicable: string;
+  openApp: string;
+  noLimits: string;
+  asOf: string;
+  tapToConnect: string;
+  providerAccessibility: string;
+  windowAccessibility: string;
+  moreInApp: Record<string, string>;
+}
 
 export interface WidgetLimitAccount {
   name: string;
@@ -25,6 +50,7 @@ export interface WidgetLimitAccount {
 export interface SubscriptionUsageSnapshot {
   theme?: WidgetTheme;
   url?: string;
+  text?: SubscriptionUsageText;
   checkedAt: number;
   providers: Array<{
     name: string;
@@ -67,10 +93,11 @@ export function createWidgetRefresher<Id>(refresh: (id: Id) => Promise<unknown>)
 }
 
 // Widget snapshots must not persist account emails.
-function accountName(account: LimitAccount) {
+function accountName(account: LimitAccount, resolve: MessageResolver) {
   if (account.displayName && !account.displayName.includes("@")) return account.displayName;
   const email = account.email ?? account.displayName;
-  if (!email?.includes("@")) return "Account";
+  if (!email?.includes("@"))
+    return resolve(msg({ context: "an unnamed provider account" })`Account`);
   const [local = "", domain = ""] = email.split("@");
   return `${local[0] ?? ""}${domain[0] ?? ""}`.toUpperCase();
 }
@@ -85,16 +112,24 @@ function clockLabel(at: number, from: number) {
   );
 }
 
-function widgetAccounts(window: LimitPoolWindow): WidgetLimitAccount[] {
-  const seen = new Map<string, number>();
-  return window.columns.map((column) => {
-    // Redacted initials can collide, and the widget keys segments by name.
-    const base = accountName(column.account);
-    const count = (seen.get(base) ?? 0) + 1;
-    seen.set(base, count);
+function widgetAccounts(window: LimitPoolWindow, resolve: MessageResolver): WidgetLimitAccount[] {
+  const bases = window.columns.map((column) => accountName(column.account, resolve));
+  // Redacted initials can collide, and the widget keys segments by name.
+  const taken = new Set(bases);
+  const used = new Set<string>();
+  return window.columns.map((column, index) => {
+    const base = bases[index] ?? "";
+    let name = base;
+    if (used.has(name)) {
+      let count = 2;
+      while (taken.has(`${base}${count}`)) count += 1;
+      name = `${base}${count}`;
+      taken.add(name);
+    }
+    used.add(name);
     const color = normalizeProviderAccentColor(column.account.accentColor);
     // expo-widgets cannot convert an explicit undefined into a Kotlin value.
-    const account = { name: count > 1 ? `${base}${count}` : base, ...(color && { color }) };
+    const account = { name, ...(color && { color }) };
     if (column.window === null) return account;
     const checkedAt = Date.parse(column.account.limits.checkedAt);
     const resetsAt = column.window.resetsAt ? Date.parse(column.window.resetsAt) : NaN;
@@ -119,11 +154,64 @@ function widgetAccounts(window: LimitPoolWindow): WidgetLimitAccount[] {
 const isUpcoming = (reset: LimitPoolWindow["resets"][number]) =>
   reset.at > Date.parse(reset.member.account.limits.checkedAt);
 
+const resetTime = (at: number) =>
+  new Date(at).toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+
+function subscriptionUsageText(
+  resolve: MessageResolver,
+  maxHiddenWindows: number,
+): SubscriptionUsageText {
+  return {
+    refresh: resolve(msg`Open ${{ app: "T3" }} to refresh`),
+    noSessionLimit: resolve(msg("No session limit reported")),
+    noWeeklyLimit: resolve(msg("No weekly limit reported")),
+    subscriptionRemaining: resolve(msg("Subscription remaining")),
+    percentLeft: resolve(msg`${{ remaining: "{remaining}" }}% left`),
+    windowPercentLeft: resolve(
+      msg`${{ window: "{window}" }} · ${{ remaining: "{remaining}" }}% left`,
+    ),
+    left: resolve(msg({ context: "follows a bold percentage, as in 40% left" })`left`),
+    notApplicable: resolve(msg({ context: "no usage limit for the chosen period" })`N/A`),
+    openApp: resolve(msg`Open ${{ app: "T3" }}`),
+    noLimits: resolve(msg("No subscription limits available.")),
+    asOf: resolve(msg`As of ${{ time: "{time}" }}`),
+    tapToConnect: resolve(msg`Tap to connect in ${{ app: "T3" }}`),
+    providerAccessibility: resolve(
+      // oxlint-disable-next-line t3code/no-untranslated-copy -- placeholders the widget fills in
+      msg`${{ provider: "{provider}" }}. ${{ detail: "{detail}" }}.`,
+    ),
+    windowAccessibility: resolve(
+      // oxlint-disable-next-line t3code/no-untranslated-copy -- placeholders the widget fills in
+      msg`${{ provider: "{provider}" }}, ${{ window: "{window}" }}, ${{ remaining: "{remaining}" }} percent remaining. ${{ reset: "{reset}" }}. ${{ detail: "{detail}" }}.`,
+    ),
+    moreInApp: Object.fromEntries(
+      Array.from({ length: maxHiddenWindows }, (_, index) => [
+        String(index + 1),
+        resolve(
+          msg`${plural(
+            { count: index + 1 },
+            {
+              one: part`${{ count: index + 1 }} more in ${{ app: "T3" }}`,
+              other: part`${{ count: index + 1 }} more in ${{ app: "T3" }}`,
+            },
+          )}`,
+        ),
+      ]),
+    ),
+  };
+}
+
 function subscriptionUsageProps(
   accounts: readonly LimitAccount[],
   now: number,
   configuredDrivers: ReadonlySet<string>,
   maxWindowsPerProvider: number,
+  resolve: MessageResolver,
 ): SubscriptionUsageSnapshot {
   const pools = collectLimitPools(accounts, now);
   const checked = accounts
@@ -145,7 +233,7 @@ function subscriptionUsageProps(
           return {
             name,
             colors,
-            detail: "No limits available",
+            detail: resolve(msg("No limits available")),
             windows: [],
             expiresAt: 0,
             totalWindows: 0,
@@ -175,10 +263,18 @@ function subscriptionUsageProps(
           name,
           colors,
           detail: !fresh
-            ? "Open T3 to refresh"
+            ? resolve(msg`Open ${{ app: "T3" }} to refresh`)
             : pool.accounts.length > 1
-              ? `${pool.accounts.length} accounts · pooled`
-              : "Subscription remaining",
+              ? resolve(
+                  msg`${plural(
+                    { count: pool.accounts.length },
+                    {
+                      one: part`${{ count: pool.accounts.length }} account · pooled`,
+                      other: part`${{ count: pool.accounts.length }} accounts · pooled`,
+                    },
+                  )}`,
+                )
+              : resolve(msg("Subscription remaining")),
           expiresAt: fresh ? expiresAt : 0,
           totalWindows: fresh ? pool.windows.length : 0,
           windows: fresh
@@ -187,16 +283,11 @@ function subscriptionUsageProps(
                 label: window.label,
                 remaining: Math.round(window.remainingPercent),
                 reset: window.resets[0]
-                  ? `${isUpcoming(window.resets[0]) ? "Next reset" : "Reset"} ${new Date(
-                      window.resets[0].at,
-                    ).toLocaleString(undefined, {
-                      month: "short",
-                      day: "numeric",
-                      hour: "numeric",
-                      minute: "2-digit",
-                    })}`
-                  : "Reset time unavailable",
-                accounts: widgetAccounts(window),
+                  ? isUpcoming(window.resets[0])
+                    ? resolve(msg`Next reset ${{ time: resetTime(window.resets[0].at) }}`)
+                    : resolve(msg`Reset ${{ time: resetTime(window.resets[0].at) }}`)
+                  : resolve(msg("Reset time unavailable")),
+                accounts: widgetAccounts(window, resolve),
               }))
             : [],
         };
@@ -208,6 +299,7 @@ export function buildSubscriptionUsageSnapshot(
   presentations: LimitPresentations,
   url: string,
   maxWindowsPerProvider = 6,
+  resolve: MessageResolver = m,
 ): SubscriptionUsageSnapshot {
   const configuredDrivers = new Set(
     [...presentations.values()].flatMap((presentation) =>
@@ -222,14 +314,21 @@ export function buildSubscriptionUsageSnapshot(
         .map((provider) => provider.driver),
     ),
   );
+  const props = subscriptionUsageProps(
+    collectLimitAccounts(presentations),
+    0,
+    configuredDrivers,
+    maxWindowsPerProvider,
+    resolve,
+  );
   return {
-    ...subscriptionUsageProps(
-      collectLimitAccounts(presentations),
-      0,
-      configuredDrivers,
-      maxWindowsPerProvider,
-    ),
+    ...props,
     url,
+    // The Android widget counts hidden rows across providers, a note row included.
+    text: subscriptionUsageText(
+      resolve,
+      props.providers.reduce((sum, provider) => sum + Math.max(1, provider.totalWindows), 0),
+    ),
   };
 }
 
@@ -243,7 +342,12 @@ export function subscriptionUsageTimeline(snapshot: SubscriptionUsageSnapshot, n
       ...snapshot,
       providers: snapshot.providers.map((provider) =>
         provider.windows.length > 0 && provider.expiresAt <= date
-          ? { ...provider, detail: "Open T3 to refresh", windows: [], totalWindows: 0 }
+          ? {
+              ...provider,
+              detail: snapshot.text?.refresh ?? m(msg`Open ${{ app: "T3" }} to refresh`),
+              windows: [],
+              totalWindows: 0,
+            }
           : provider,
       ),
     },

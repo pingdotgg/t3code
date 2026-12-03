@@ -4,7 +4,6 @@ import * as Context from "effect/Context";
 import * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import type { HttpClientError } from "effect/http";
 import { HttpClient, HttpClientRequest } from "effect/http";
@@ -304,21 +303,26 @@ const make = Effect.gen(function* () {
         const linked = yield* link([model], copy).pipe(Effect.orElseSucceed(() => []));
         if (linked.length > 0) return finalPath;
       }
-      const partialPath = `${finalPath}.${yield* random.uuidV4()}.part`;
+      // A fixed name lets a later download, or one after a restart, resume the bytes received.
+      const partialPath = `${finalPath}.part`;
       const url = `https://huggingface.co/${model.id}/resolve/${model.revision}/${model.filename}`;
       let attemptBytes = 0;
       const attempts: Array<{
         readonly bytes: number;
-        readonly status: number;
+        readonly status: number | null;
         readonly contentType: string | null;
         readonly hops: ReadonlyArray<DownloadAuditHop>;
       }> = [];
       let lastHops: DownloadAuditHop[] = [];
       return yield* Effect.gen(function* () {
-        for (let attempt = 1; attempt <= DOWNLOAD_ATTEMPTS; attempt += 1) {
+        // Bytes an earlier, interrupted download left in the partial file are audited once verified.
+        const held = Number((yield* statFile(partialPath))?.size ?? 0);
+        if (held > 0) attempts.push({ bytes: held, status: null, contentType: null, hops: [] });
+        // Transport and disk failures resume from the partial file; a bad response does not.
+        // Only attempts that receive nothing count against the budget.
+        for (let failures = 0; ;) {
           const offset = Number((yield* statFile(partialPath))?.size ?? 0);
           if (offset === model.size) break;
-          // Transport and disk failures resume from the partial file; a bad response does not.
           attemptBytes = 0;
           const hops: DownloadAuditHop[] = [];
           lastHops = hops;
@@ -348,19 +352,22 @@ const make = Effect.gen(function* () {
               ),
             ),
             Effect.catchIf(
-              (error) => attempt < DOWNLOAD_ATTEMPTS && error._tag !== "SpeechModelDownloadError",
-              () =>
-                Effect.succeed({
-                  downloaded: -1,
-                  bytes: attemptBytes,
-                  status: 0,
-                  contentType: null,
-                }),
+              (error) => error._tag !== "SpeechModelDownloadError",
+              (error) => Effect.succeed(error),
             ),
           );
-          attemptBytes = result.bytes;
-          if (result.downloaded >= 0) attempts.push({ ...result, hops });
-          if (result.downloaded === model.size) break;
+          if ("downloaded" in result) {
+            attemptBytes = result.bytes;
+            // A server that ignored the range rewrote the file, so earlier bytes are gone.
+            if (result.bytes === result.downloaded) attempts.length = 0;
+            attempts.push({ ...result, hops });
+            if (result.downloaded === model.size) break;
+          }
+          const received = Number((yield* statFile(partialPath))?.size ?? 0);
+          failures = received > offset ? 0 : failures + 1;
+          if (failures < DOWNLOAD_ATTEMPTS) continue;
+          if ("downloaded" in result) break;
+          return yield* result;
         }
         progress.onVerificationStart?.();
         const complete = yield* expectedFile(model, partialPath);
@@ -405,10 +412,11 @@ const make = Effect.gen(function* () {
           .pipe(Effect.ignore);
         return finalPath;
       }).pipe(
-        Effect.onExit((exit) =>
-          Exit.isSuccess(exit)
-            ? Effect.void
-            : fs.remove(partialPath, { force: true }).pipe(Effect.ignore),
+        // Bytes that do not match the catalog are discarded; an error status keeps them.
+        Effect.tapError((error) =>
+          error._tag === "SpeechModelDownloadError" && error.reason !== "status"
+            ? fs.remove(partialPath, { force: true }).pipe(Effect.ignore)
+            : Effect.void,
         ),
       );
     },
@@ -438,6 +446,7 @@ const make = Effect.gen(function* () {
       yield* fs.remove(file, { force: true });
       yield* fs.remove(`${file}.verified`, { force: true });
       yield* fs.remove(`${file}.source`, { force: true });
+      yield* fs.remove(`${file}.part`, { force: true });
     }),
   });
 });
