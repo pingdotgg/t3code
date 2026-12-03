@@ -25,6 +25,7 @@ import * as SqlSchema from "effect/sql/SqlSchema";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import {
   EXACT_PHRASE_GAP,
+  INDEX_DROPPED_ACCENTS,
   PHRASE_WORD_ACCENTS,
   messageSearchTokens,
   foldSearchQuery,
@@ -152,6 +153,10 @@ const MESSAGE_HOLDS_ACCENTED_LATIN = [
 ]
   .map((lead) => `instr(CAST(message.text AS BLOB), x'${lead}') > 0`)
   .join(" OR ");
+
+// A separate accent can sit inside any word, which neither filter reads through, so the
+// shared matcher decides for that text.
+const MESSAGE_HOLDS_SEPARATE_ACCENT = `*[${INDEX_DROPPED_ACCENTS}]*`;
 
 /** A GLOB pattern for `token` anywhere, in any case and with or without Latin accents. */
 function accentInsensitiveGlob(token: string): string {
@@ -389,6 +394,7 @@ export const messageHitsQuery = (
             (json_extract(substring.value, '$.accented') OR ${sql.literal(MESSAGE_HOLDS_ACCENTED_LATIN)})
             AND message.text GLOB json_extract(substring.value, '$.accentInsensitive')
           )
+          AND message.text NOT GLOB ${sql.literal(`'${MESSAGE_HOLDS_SEPARATE_ACCENT}'`)}
       )
       AND NOT EXISTS (
         SELECT 1 FROM json_each(${shortSpellings}) AS token
@@ -396,6 +402,7 @@ export const messageHitsQuery = (
           SELECT 1 FROM json_each(token.value) AS spelling
           WHERE instr(${foldedMessageSearchText(sql)}, spelling.value) > 0
         )
+        AND ${foldedMessageSearchText(sql)} NOT GLOB ${sql.literal(`'${MESSAGE_HOLDS_SEPARATE_ACCENT}'`)}
       )
     -- The index's own rowid, so FTS5 returns hits newest first and stops at
     -- the limit; ordering by the messages table's rowid sorts every hit.

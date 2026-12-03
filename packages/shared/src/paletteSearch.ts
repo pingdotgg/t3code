@@ -692,11 +692,20 @@ export const PHRASE_WORD_ACCENTS = 3;
 const accents = (most: string) => `(?:(?<=[\\p{L}\\p{N}])${COMBINING_ACCENT.source}{1,${most}})?`;
 const between = accents(String(PHRASE_WORD_ACCENTS));
 
-// `word` as a pattern that also reads it with decomposed accents on its letters:
-// "resume" in "résumé".
+/**
+ * The separate accents the server's index (SQLite's `remove_diacritics 1`) drops. Search
+ * reads any run of them as part of the letter before it: "resume" in "résumé".
+ * The index keeps other marks, so a word holding one inside is never a hit.
+ */
+export const INDEX_DROPPED_ACCENTS =
+  "\u0300\u0301\u0302\u0303\u0304\u0306\u0307\u0308\u0309\u030a\u030b\u030c\u030f\u0311\u031b\u0323\u0324\u0325\u0326\u0327\u0328\u032d\u032e\u0330\u0331";
+const DROPPED_ACCENT = new RegExp(`[${INDEX_DROPPED_ACCENTS}]`);
+const inside = `(?:(?<=[\\p{L}\\p{N}])${DROPPED_ACCENT.source}+)?`;
+
+// `word` as a pattern that also reads it with dropped accents on its letters.
 function accentedWordPattern(word: string): string {
   return Array.from(word, (character) => character.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(
-    between,
+    inside,
   );
 }
 
@@ -927,7 +936,7 @@ export function messageMatcher(query: string): (text: string) => MessageMatch | 
         const foldedFound = findMessageToken(
           text,
           (folded ??= foldInPlace(text)),
-          (decomposed ??= COMBINING_ACCENT.test(text)) ? accented : foldedToken,
+          (decomposed ??= DROPPED_ACCENT.test(text)) ? accented : foldedToken,
           tokens.length === 1,
         );
         if (foldedFound !== null && (found === null || foldedFound.quality >= found.quality)) {
@@ -1039,7 +1048,7 @@ export function findSearchTokenRanges(text: string, query: string): SearchRange[
   }
   if (tokens.size === 0) return [];
   const field = foldSearchField(text);
-  const decomposed = COMBINING_ACCENT.test(text);
+  const decomposed = DROPPED_ACCENT.test(text);
   const ranges: SearchRange[] = [];
   for (const [token, needsWordStart] of tokens) {
     const isInteriorHexHit = makeInteriorHexHitCheck(text);
