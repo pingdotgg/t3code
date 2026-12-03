@@ -816,6 +816,54 @@ it.layer(layerTest)("delegated completion delivery repairs", (it) => {
     }),
   );
 
+  it.effect("a delegated completion leaves a hidden parent hidden", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:delegated-delivery-hidden");
+      const runId = RunId.make("run:delegated-delivery-hidden");
+      const taskId = NodeId.make("node:delegated-delivery-hidden-task");
+      const messageId = MessageId.make(`message:delegated-delivery:${threadId}`);
+      yield* seedParentWithTerminalTask({
+        threadId,
+        projectId: ProjectId.make("project:delegated-delivery-hidden"),
+        runId,
+        rootNodeId: NodeId.make("node:delegated-delivery-hidden-root"),
+        taskId,
+        deliveryState: "claimed",
+        completionWake: "always",
+        deliveryTaskIds: [taskId],
+        now,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.hide",
+        commandId: CommandId.make("command:delegated-delivery-hidden-hide"),
+        threadId,
+      });
+      const hiddenAt = (yield* orchestrator.getThreadShell(threadId))?.hiddenAt;
+      assert.isNotNull(hiddenAt);
+
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("command:delegated-delivery-hidden"),
+        threadId,
+        messageId,
+        text: `Delegated task ${taskId} reached a terminal state.`,
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "server",
+        delegatedCompletion: { parentRunId: runId, generation: 1, taskIds: [taskId] },
+      });
+
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      assert.isDefined(
+        projection.messages.find((message) => message.id === messageId)?.delegatedCompletion,
+      );
+      assert.deepEqual(projection.thread.hiddenAt, hiddenAt);
+    }),
+  );
+
   it.effect("counts already delivered siblings in the completion notice", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;

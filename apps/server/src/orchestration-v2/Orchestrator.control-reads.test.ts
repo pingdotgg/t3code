@@ -20,6 +20,7 @@ import {
   RunAttemptId,
   RunId,
   RuntimeRequestId,
+  ScheduledTaskId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -2670,6 +2671,151 @@ it.effect("explicit settle clears snooze atomically and stays idempotent after r
         ...active,
         unsettledAt: restoreUnsettledAt === null ? null : now,
       });
+    }
+  }).pipe(Effect.provide(layerTest)),
+);
+
+const createHideThread = Effect.fn("test.createHideThread")(function* (name: string) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const threadId = ThreadId.make(`thread:${name}`);
+  yield* orchestrator.dispatch({
+    type: "thread.create",
+    commandId: CommandId.make(`create-${name}`),
+    threadId,
+    projectId: ProjectId.make(`project:${name}`),
+    title: "Hidden thread",
+    modelSelection,
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    createdBy: "user",
+    creationSource: "web",
+  });
+  return threadId;
+});
+
+it.effect("hide clears pin and snooze, keeps settle, and pin, snooze or unhide bring it back", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = yield* createHideThread("hide-lifecycle");
+    const snoozedUntil = DateTime.formatIso(DateTime.add(yield* DateTime.now, { hours: 1 }));
+    const hide = (round: string) =>
+      orchestrator.dispatch({
+        type: "thread.hide",
+        commandId: CommandId.make(`hide-${round}`),
+        threadId,
+      });
+    const expectEverywhere = Effect.fn("test.expectEverywhere")(function* (
+      expected: Record<string, unknown>,
+    ) {
+      assert.deepInclude(yield* projections.getThreadShell(threadId), expected);
+      assert.deepInclude((yield* projections.getThreadProjection(threadId)).thread, expected);
+      assert.deepInclude(
+        (yield* orchestrator.getShellSnapshot()).threads.find((thread) => thread.id === threadId),
+        expected,
+      );
+    });
+
+    yield* orchestrator.dispatch({
+      type: "thread.settle",
+      commandId: CommandId.make("settle-before-hide"),
+      threadId,
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.pin",
+      commandId: CommandId.make("pin-before-hide"),
+      threadId,
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.snooze",
+      commandId: CommandId.make("snooze-before-hide"),
+      threadId,
+      snoozedUntil,
+    });
+    const beforeHide = yield* projections.getThreadShell(threadId);
+    yield* TestClock.adjust("1 second");
+    yield* hide("first");
+    const hiddenAt = yield* DateTime.now;
+    yield* expectEverywhere({
+      hiddenAt,
+      pinnedAt: null,
+      pinOrderKey: null,
+      snoozedUntil: null,
+      snoozedAt: null,
+      settledOverride: beforeHide?.settledOverride,
+    });
+
+    yield* TestClock.adjust("1 second");
+    yield* hide("again");
+    yield* expectEverywhere({ hiddenAt });
+
+    yield* orchestrator.dispatch({
+      type: "thread.unhide",
+      commandId: CommandId.make("unhide"),
+      threadId,
+    });
+    yield* expectEverywhere({ hiddenAt: null });
+
+    yield* hide("before-pin");
+    yield* orchestrator.dispatch({
+      type: "thread.pin",
+      commandId: CommandId.make("pin-hidden"),
+      threadId,
+    });
+    const pinned = yield* projections.getThreadShell(threadId);
+    assert.isNull(pinned?.hiddenAt);
+    assert.isNotNull(pinned?.pinnedAt);
+
+    yield* hide("before-snooze");
+    yield* orchestrator.dispatch({
+      type: "thread.snooze",
+      commandId: CommandId.make("snooze-hidden"),
+      threadId,
+      snoozedUntil,
+    });
+    yield* expectEverywhere({ hiddenAt: null, snoozedUntil: DateTime.makeUnsafe(snoozedUntil) });
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("composer, agent and scheduled messages leave a hidden thread hidden", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = yield* createHideThread("hide-messages");
+    const otherThreadId = yield* createHideThread("hide-messages-sender");
+    yield* orchestrator.dispatch({
+      type: "thread.hide",
+      commandId: CommandId.make("hide-messages-hide"),
+      threadId,
+    });
+    const hiddenAt = (yield* projections.getThreadShell(threadId))?.hiddenAt;
+    assert.isNotNull(hiddenAt);
+
+    const messages = [
+      { name: "composer", createdBy: "user", creationSource: "web" },
+      { name: "agent", createdBy: "agent", creationSource: "mcp", senderThreadId: otherThreadId },
+      {
+        name: "scheduled",
+        createdBy: "user",
+        creationSource: "web",
+        scheduledTaskId: ScheduledTaskId.make("scheduled-task:hide-messages"),
+      },
+    ] as const;
+    for (const { name, ...source } of messages) {
+      yield* TestClock.adjust("1 second");
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`hide-messages-${name}`),
+        threadId,
+        messageId: MessageId.make(`message:hide-messages-${name}`),
+        text: `From ${name}`,
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        ...source,
+      });
+      assert.deepEqual((yield* projections.getThreadShell(threadId))?.hiddenAt, hiddenAt);
     }
   }).pipe(Effect.provide(layerTest)),
 );

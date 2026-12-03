@@ -162,6 +162,7 @@ const assertShellIndexCoversShells = Effect.fnUntraced(function* () {
       | "pinnedAt"
       | "pinOrderKey"
       | "snoozedUntil"
+      | "hiddenAt"
     >,
   ) => ({
     id: row.id,
@@ -172,6 +173,7 @@ const assertShellIndexCoversShells = Effect.fnUntraced(function* () {
     pinnedAt: iso(row.pinnedAt),
     pinOrderKey: row.pinOrderKey ?? null,
     snoozedUntil: iso(row.snoozedUntil),
+    hiddenAt: iso(row.hiddenAt),
   });
   assert.deepEqual(index.map(trimmed), shells.map(trimmed));
   shells.forEach((shell, position) => {
@@ -2907,7 +2909,29 @@ const backgroundThreadUpdatesKeepTimestamp = Effect.gen(function* () {
     occurredAt: DateTime.add(createdAt, { minutes: 55 }),
     payload: { ...pinned.thread, pinnedAt: null, pinOrderKey: null },
   });
-  yield* readActivity;
+  const unpinned = yield* readActivity;
+
+  const hiddenAt = DateTime.add(createdAt, { minutes: 56 });
+  yield* store.apply({
+    id: EventId.make("event:background-updates:hidden"),
+    type: "thread.hidden",
+    threadId,
+    occurredAt: hiddenAt,
+    payload: { ...unpinned.thread, hiddenAt },
+  });
+  const hidden = yield* readActivity;
+  assert.deepEqual(hidden.thread.hiddenAt, hiddenAt);
+  yield* assertShellIndexCoversShells();
+
+  yield* store.apply({
+    id: EventId.make("event:background-updates:unhidden"),
+    type: "thread.unhidden",
+    threadId,
+    occurredAt: DateTime.add(createdAt, { minutes: 57 }),
+    payload: { ...hidden.thread, hiddenAt: null },
+  });
+  assert.isNull((yield* readActivity).thread.hiddenAt);
+  yield* assertShellIndexCoversShells();
 });
 
 it.effect("SQL projection keeps background thread updates out of updatedAt", () =>

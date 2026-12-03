@@ -699,6 +699,8 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.auto-settle.set":
     case "thread.pin":
     case "thread.unpin":
+    case "thread.hide":
+    case "thread.unhide":
     case "thread.pin.reorder":
     case "thread.active.reorder":
     case "thread.tag.set":
@@ -4659,6 +4661,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           | "thread.auto-settle.set"
           | "thread.pin"
           | "thread.unpin"
+          | "thread.hide"
+          | "thread.unhide"
           | "thread.pin.reorder"
           | "thread.tag.set"
           | "thread.tool-overrides.set"
@@ -5394,6 +5398,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             snoozedUntil,
             limitRecovery: thread.limitRecovery ? { ...thread.limitRecovery, snooze: false } : null,
             snoozedAt: now,
+            hiddenAt: null,
             updatedAt: now,
           };
         }
@@ -5417,7 +5422,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         case "thread.pin": {
           const alreadyPinned = thread.pinnedAt != null;
-          const promotes = thread.settledOverride === "settled" || thread.snoozedUntil != null;
+          const promotes =
+            thread.settledOverride === "settled" ||
+            thread.snoozedUntil != null ||
+            thread.hiddenAt != null;
           return {
             ...thread,
             pinnedAt: alreadyPinned ? thread.pinnedAt : now,
@@ -5431,6 +5439,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             snoozedUntil: null,
             snoozedAt: null,
             lastSnoozeWakeAt: thread.snoozedUntil == null ? thread.lastSnoozeWakeAt : now,
+            hiddenAt: null,
             updatedAt: alreadyPinned && !promotes ? thread.updatedAt : now,
           };
         }
@@ -5441,6 +5450,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             pinnedAt: null,
             pinOrderKey: null,
             updatedAt: alreadyUnpinned ? thread.updatedAt : now,
+          };
+        }
+        case "thread.hide": {
+          const alreadyHidden =
+            thread.hiddenAt != null && thread.pinnedAt == null && thread.snoozedUntil == null;
+          return {
+            ...thread,
+            hiddenAt: thread.hiddenAt ?? now,
+            pinnedAt: null,
+            pinOrderKey: null,
+            snoozedUntil: null,
+            snoozedAt: null,
+            updatedAt: alreadyHidden ? thread.updatedAt : now,
+          };
+        }
+        case "thread.unhide": {
+          const alreadyVisible = thread.hiddenAt == null;
+          return {
+            ...thread,
+            hiddenAt: null,
+            updatedAt: alreadyVisible ? thread.updatedAt : now,
           };
         }
         case "thread.pin.reorder": {
@@ -5981,6 +6011,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return "thread.pinned" as const;
         case "thread.unpin":
           return "thread.unpinned" as const;
+        case "thread.hide":
+          return "thread.hidden" as const;
+        case "thread.unhide":
+          return "thread.unhidden" as const;
         case "thread.pin.reorder":
           return "thread.pin-reordered" as const;
         case "thread.active.reorder":
@@ -16975,6 +17009,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.auto-settle.set":
       case "thread.pin":
       case "thread.unpin":
+      case "thread.hide":
+      case "thread.unhide":
       case "thread.pin.reorder":
       case "thread.active.reorder":
       case "thread.tag.set":

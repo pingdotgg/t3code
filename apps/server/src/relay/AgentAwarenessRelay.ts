@@ -115,6 +115,8 @@ function shouldPublishAgentAwarenessEvent(
     case "thread.auto-settle-set":
     case "thread.pinned":
     case "thread.unpinned":
+    case "thread.hidden":
+    case "thread.unhidden":
     case "thread.pin-reordered":
     case "thread.active-reordered":
     case "thread.tags-updated":
@@ -366,7 +368,7 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
     state?.phase !== projectThreadAwarenessV2(awarenessInput)?.phase;
   return {
     projectId: input.thread.value.projectId,
-    state: snoozedCompletion(input.thread.value, state)
+    state: silentCompletion(input.thread.value, state)
       ? null
       : sanitizeRelayAgentActivityState(state),
     subagentWait: childDrivesWait ? input.pendingSubagentRequest : null,
@@ -374,12 +376,13 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
   };
 }
 
-// Checked at completion time, so a completion processed after the wake stays silent too.
-function snoozedCompletion(
+// Snooze is checked at completion time, so a completion processed after the wake stays silent too.
+function silentCompletion(
   thread: AgentAwarenessThread,
   state: { readonly phase: string } | null,
 ): boolean {
   if (state?.phase !== "completed" || thread.latestRunCompletedAt == null) return false;
+  if (thread.hiddenAt != null) return true;
   const completedAt = DateTime.toEpochMillis(thread.latestRunCompletedAt);
   if (thread.snoozedAt != null && completedAt < DateTime.toEpochMillis(thread.snoozedAt)) {
     return false;
