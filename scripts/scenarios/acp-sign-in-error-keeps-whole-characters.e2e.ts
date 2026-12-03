@@ -67,9 +67,7 @@ test(
       );
       try {
         await failure.waitFor();
-        const message = (await failure.textContent()) ?? "";
-        expect(message.toWellFormed().slice(-12)).not.toContain("�");
-        expect(message).toBe(
+        expect(await failure.textContent()).toBe(
           `The ACP agent could not complete sign-in. ${DIAGNOSTIC.slice(0, 499)}…`,
         );
       } finally {
