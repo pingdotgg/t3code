@@ -34,14 +34,12 @@ export function ForkEnvironmentNameSection({
 
   return (
     <SettingsSection
-      title={gt("Environment name")}
-      footer={gt(
-        "Shown for this machine in every app connected to it and in linked environments. Leave empty to use the computer's name.",
-      )}
+      title={gt`Environment name`}
+      footer={gt`Shown for this machine in every app connected to it and in linked environments. Leave empty to use the computer's name.`}
     >
       <View className="flex-row items-center gap-3 p-4">
         <AppTextInput
-          accessibilityLabel={gt("Environment name")}
+          accessibilityLabel={gt`Environment name`}
           className="min-h-11 min-w-0 flex-1 rounded-xl border-continuous bg-card px-3 text-base text-foreground"
           value={draft ?? name}
           placeholder={name === "" ? config.environment.label : undefined}
@@ -56,8 +54,8 @@ export function ForkEnvironmentNameSection({
         />
         {canWrite && name !== "" ? (
           <Button
-            label={gt("Reset", { $context: "verb, clears the environment name" })}
-            accessibilityHint={gt("Reset environment name")}
+            label={gt({ context: "verb, clears the environment name" })`Reset`}
+            accessibilityHint={gt`Reset environment name`}
             tone="secondary"
             onPress={() => save("")}
           />

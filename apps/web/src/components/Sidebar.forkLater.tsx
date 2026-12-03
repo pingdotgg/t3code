@@ -42,7 +42,7 @@ export function LaterShelfHeader(props: {
     <SidebarSectionHeader
       marker="later-header"
       className={props.className}
-      label={gt("Later", { $context: "sidebar section" })}
+      label={gt({ context: "sidebar section" })`Later`}
       count={shelf.later.length}
       toggle={{ expanded: shelf.expanded, onToggle: shelf.toggle }}
     />

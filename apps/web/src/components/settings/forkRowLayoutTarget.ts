@@ -7,6 +7,7 @@ import {
   MessageSquareTextIcon,
   RadioTowerIcon,
 } from "lucide-react";
+import type { Msg } from "gt-react";
 import { type ComponentType, createContext } from "react";
 
 import type {
@@ -24,7 +25,7 @@ export interface ForkRowLayoutTarget {
   readonly save: (layout: SidebarRowLayout) => void;
   /** Names that differ from the thread rows', such as the title as "Bot name". */
   /** An encoded `msg()` label. */
-  readonly label: (id: SidebarRowItemId) => string | undefined;
+  readonly label: (id: SidebarRowItemId) => string | Msg | undefined;
   readonly Preview: ComponentType<{ readonly layout: SidebarRowLayout }>;
 }
 

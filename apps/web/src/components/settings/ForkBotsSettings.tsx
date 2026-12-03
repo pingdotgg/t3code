@@ -51,18 +51,16 @@ function ForkBotsSettingsSection() {
   if (scope.kind !== "all" && scope.kind !== "environment") return null;
   const scopeKey = targets.map((target) => target.environmentId).join(",");
   return (
-    <SettingsSection title={gt("Bots", { $context: "settings section" })}>
+    <SettingsSection title={gt({ context: "settings section" })`Bots`}>
       <SettingsRow
         {...setting("fork-bots-directory")}
-        description={gt(
-          "Folder of bot files, one Markdown file per bot. A thread given a bot keeps that standing job. Leave empty to turn bots off.",
-        )}
+        description={gt`Folder of bot files, one Markdown file per bot. A thread given a bot keeps that standing job. Leave empty to turn bots off.`}
         serverScoped
         settingKeys={["forkBotsDirectory"]}
         resetAction={
           mixed || settings.forkBotsDirectory !== "" ? (
             <SettingResetButton
-              ariaLabel={gt("Clear the bots directory")}
+              ariaLabel={gt`Clear the bots directory`}
               onClick={() => updateSettings({ forkBotsDirectory: "" })}
             />
           ) : null
@@ -70,10 +68,10 @@ function ForkBotsSettingsSection() {
         control={
           <Input
             key={`${scopeKey}:${mixed}:${settings.forkBotsDirectory}`}
-            aria-label={gt("Bots directory")}
+            aria-label={gt`Bots directory`}
             autoCapitalize="none"
             spellCheck={false}
-            placeholder={mixed ? gt("Mixed") : gt("Off", { $context: "bots directory is unset" })}
+            placeholder={mixed ? gt`Mixed` : gt({ context: "bots directory is unset" })`Off`}
             defaultValue={mixed ? "" : settings.forkBotsDirectory}
             onFocus={(event) => {
               draft.current = event.target.value;
@@ -95,19 +93,15 @@ function ForkBotsSettingsSection() {
       <ForkBotHubRow
         settingKey="forkBotHubUrl"
         searchId="fork-bot-hub-url"
-        label={gt("Hub endpoint")}
-        description={gt(
-          "Every bot run is posted to this hub's /ingest/run as job t3.bot.<bot>: a start, then a finish with its status and what started it. Leave empty to turn it off.",
-        )}
+        label={gt`Hub endpoint`}
+        description={gt`Every bot run is posted to this hub's /ingest/run as job t3.bot.<bot>: a start, then a finish with its status and what started it. Leave empty to turn it off.`}
         placeholder="https://example.convex.site"
       />
       <ForkBotHubRow
         settingKey="forkBotHubBearer"
         searchId="fork-bot-hub-bearer"
-        label={gt("Hub bearer")}
-        description={gt(
-          "The token the hub expects, or an op:// reference this machine reads with the 1Password CLI. Prefer the reference: a token here is stored in plain text.",
-        )}
+        label={gt`Hub bearer`}
+        description={gt`The token the hub expects, or an op:// reference this machine reads with the 1Password CLI. Prefer the reference: a token here is stored in plain text.`}
         placeholder="op://Vault/Item/credential"
       />
       {scope.kind === "all" ? <ForkBotRowLayoutRow /> : null}
@@ -140,7 +134,7 @@ function ForkBotHubRow(props: {
       resetAction={
         mixed || value !== "" ? (
           <SettingResetButton
-            ariaLabel={gt("Clear {setting}", { setting: props.label })}
+            ariaLabel={gt`Clear ${{ setting: props.label }}`}
             onClick={() => updateSettings({ [props.settingKey]: "" })}
           />
         ) : null
@@ -151,7 +145,7 @@ function ForkBotHubRow(props: {
           aria-label={props.label}
           autoCapitalize="none"
           spellCheck={false}
-          placeholder={mixed ? gt("Mixed") : props.placeholder}
+          placeholder={mixed ? gt`Mixed` : props.placeholder}
           defaultValue={mixed ? "" : value}
           onBlur={(event) => {
             const next = event.target.value.trim();

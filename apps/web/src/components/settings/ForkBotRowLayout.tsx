@@ -70,10 +70,10 @@ export function ForkBotRowLayoutRow() {
   return (
     <SettingsRow
       {...setting("fork-bot-rows")}
-      description={gt("Choose what each bot row in the sidebar shows, and where.")}
+      description={gt`Choose what each bot row in the sidebar shows, and where.`}
       resetAction={
         isDefault ? null : (
-          <SettingResetButton ariaLabel={gt("Reset bot rows to default")} onClick={reset} />
+          <SettingResetButton ariaLabel={gt`Reset bot rows to default`} onClick={reset} />
         )
       }
       control={
@@ -133,17 +133,17 @@ export function ForkBotRowLayoutRow() {
 const SAMPLE_BOTS = [
   {
     sample: 1, // waiting on input
-    name: msg("Chief of staff", { $context: "sample bot name" }),
-    status: msg("Picker open: 3 invites to confirm", { $context: "sample bot status line" }),
+    name: msg({ context: "sample bot name" })`Chief of staff`,
+    status: msg({ context: "sample bot status line" })`Picker open: 3 invites to confirm`,
     asks: 3,
     due: false,
   },
   {
     sample: 2,
-    name: msg("Budget Watch", { $context: "sample bot name" }),
-    status: msg("Two invoices disagree by $212, due Wednesday", {
-      $context: "sample bot status line",
-    }),
+    name: msg({ context: "sample bot name" })`Budget Watch`,
+    status: msg({
+      context: "sample bot status line",
+    })`Two invoices disagree by $212, due Wednesday`,
     asks: 7,
     due: true,
     group: "Finance",
@@ -151,23 +151,23 @@ const SAMPLE_BOTS = [
   },
   {
     sample: 0, // running
-    name: msg("Expense Organizer", { $context: "sample bot name" }),
-    status: msg("Sorting 38 receipts", { $context: "sample bot status line" }),
+    name: msg({ context: "sample bot name" })`Expense Organizer`,
+    status: msg({ context: "sample bot status line" })`Sorting 38 receipts`,
     asks: 4,
     due: false,
     group: "Finance",
   },
   {
     sample: 6, // failed
-    name: msg("Release Watch", { $context: "sample bot name" }),
-    status: msg("Run stopped: no tool access", { $context: "sample bot status line" }),
+    name: msg({ context: "sample bot name" })`Release Watch`,
+    status: msg({ context: "sample bot status line" })`Run stopped: no tool access`,
     asks: 0,
     due: false,
   },
   {
     sample: 7,
-    name: msg("Docs Gardener", { $context: "sample bot name" }),
-    status: msg("Cleared 22 stale pages. Nothing for you", { $context: "sample bot status line" }),
+    name: msg({ context: "sample bot name" })`Docs Gardener`,
+    status: msg({ context: "sample bot status line" })`Cleared 22 stale pages. Nothing for you`,
     asks: 0,
     due: false,
     nextRunHours: 20,

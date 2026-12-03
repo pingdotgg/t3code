@@ -2,7 +2,7 @@ import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environ
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ForkBot, ScopedThreadRef } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { T, useGT } from "gt-react";
+import { T, part, plural, useGT } from "gt-react";
 import {
   BotIcon,
   CalendarClockIcon,
@@ -141,11 +141,11 @@ export function BotsHeader(props: {
 }) {
   const { section } = props;
   const gt = useGT();
-  const label = gt("Bots", { $context: "sidebar section" });
+  const label = gt({ context: "sidebar section" })`Bots`;
   const showAllLabel = section.showAll
-    ? gt("Hide quiet bots", { $context: "sidebar bots section" })
-    : gt("Show all bots", { $context: "sidebar bots section" });
-  const mapLabel = gt("Open the bots map", { $context: "sidebar bots section" });
+    ? gt({ context: "sidebar bots section" })`Hide quiet bots`
+    : gt({ context: "sidebar bots section" })`Show all bots`;
+  const mapLabel = gt({ context: "sidebar bots section" })`Open the bots map`;
   const dock = section.expanded ? [] : section.needsYou;
   return (
     <SortableSidebarMarker
@@ -302,7 +302,7 @@ function BotFailedStatus() {
   return (
     <span className="inline-flex items-center gap-1 font-medium text-error-foreground">
       <CircleAlertIcon aria-hidden className="size-3.5 shrink-0" />
-      {gt("Failed", { $context: "thread status" })}
+      {gt({ context: "thread status" })`Failed`}
     </span>
   );
 }
@@ -316,10 +316,20 @@ export function BotAsksBadge(props: { readonly count: number; readonly due: bool
       role="img"
       aria-label={
         props.due
-          ? gt("{count, plural, one {{count} ask, due soon} other {{count} asks, due soon}}", {
-              count: props.count,
-            })
-          : gt("{count, plural, one {{count} ask} other {{count} asks}}", { count: props.count })
+          ? gt`${plural(
+              { count: props.count },
+              {
+                one: part`${{ count: props.count }} ask, due soon`,
+                other: part`${{ count: props.count }} asks, due soon`,
+              },
+            )}`
+          : gt`${plural(
+              { count: props.count },
+              {
+                one: part`${{ count: props.count }} ask`,
+                other: part`${{ count: props.count }} asks`,
+              },
+            )}`
       }
       className={cn(
         "inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1.5 text-2xs font-semibold tabular-nums",
@@ -349,10 +359,7 @@ export function BotOwedCount(props: {
       )}
     >
       {props.asks > 0 ? "· " : ""}
-      {gt("{count} owed", {
-        $context: "acts only the user can do, e.g. 5 owed",
-        count: props.count,
-      })}
+      {gt({ context: "acts only the user can do, e.g. 5 owed" })`${{ count: props.count }} owed`}
     </span>
   );
 }

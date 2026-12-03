@@ -161,8 +161,8 @@ export function ForkBotsMap(props: { readonly environmentId: EnvironmentId | nul
               type="text"
               role="searchbox"
               value={query}
-              aria-label={gt("Find a bot on the map")}
-              placeholder={gt("Find a bot")}
+              aria-label={gt`Find a bot on the map`}
+              placeholder={gt`Find a bot`}
               spellCheck={false}
               autoComplete="off"
               onChange={(event) => setQuery(event.target.value)}
@@ -189,11 +189,9 @@ export function ForkBotsMap(props: { readonly environmentId: EnvironmentId | nul
             className="ml-auto"
             onClick={() => setShowHubs((value) => !value)}
           >
-            {gt("Links to {hubs} ({count})", {
-              hubs: hubNames,
-              count: hubEdgeCount,
-              $context: "toggle: draws the links most bots have to a shared bot such as Scheduler",
-            })}
+            {gt({
+              context: "toggle: draws the links most bots have to a shared bot such as Scheduler",
+            })`Links to ${{ hubs: hubNames }} (${{ count: hubEdgeCount }})`}
           </Button>
         )}
       </div>
@@ -244,7 +242,7 @@ export function ForkBotsMap(props: { readonly environmentId: EnvironmentId | nul
                   style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }}
                   className="absolute rounded-xl border border-border/70 bg-foreground/3 px-3 pt-1.5 text-2xs font-semibold tracking-wide text-muted-foreground uppercase"
                 >
-                  {cluster.name ?? gt("Ungrouped", { $context: "bots with no group" })}
+                  {cluster.name ?? gt({ context: "bots with no group" })`Ungrouped`}
                 </div>
               );
             })}
@@ -328,16 +326,16 @@ export function ForkBotsMap(props: { readonly environmentId: EnvironmentId | nul
                       {node.running ? (
                         <>
                           <Spinner size="xs" tone="muted" />
-                          {gt("Running", { $context: "a bot's run is in progress" })}
+                          {gt({ context: "a bot's run is in progress" })`Running`}
                         </>
                       ) : node.status !== null ? (
                         <span className="truncate">{node.status}</span>
                       ) : node.lastRunAt !== null ? (
                         <RelativeTimeLabel timestamp={node.lastRunAt} />
                       ) : node.thread === null ? (
-                        gt("No thread", { $context: "a bot file no thread is using" })
+                        gt({ context: "a bot file no thread is using" })`No thread`
                       ) : (
-                        gt("No runs yet")
+                        gt`No runs yet`
                       )}
                     </span>
                   </span>
@@ -352,7 +350,7 @@ export function ForkBotsMap(props: { readonly environmentId: EnvironmentId | nul
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 bg-background/50 px-3 py-1.5">
         <p className="min-w-0 flex-1 text-xs text-muted-foreground" role="status">
           {focus === undefined ? (
-            gt("Select a bot to see which bots its brief hands work to, and which hand work to it.")
+            gt`Select a bot to see which bots its brief hands work to, and which hand work to it.`
           ) : (
             <>
               <span className="font-medium text-foreground">{focus.bot.name}</span>
@@ -360,35 +358,35 @@ export function ForkBotsMap(props: { readonly environmentId: EnvironmentId | nul
                 <span className="text-foreground"> · {focus.status}</span>
               )}
               {" · "}
-              {gt("Hands work to: {targets}", {
+              {gt`Hands work to: ${{
                 targets:
                   edges
                     .filter((edge) => edge.from === focus.id)
                     .map((edge) => name(edge.to))
-                    .join(", ") || gt("nobody"),
-              })}
+                    .join(", ") || gt`nobody`,
+              }}`}
               {" · "}
-              {gt("Gets work from: {sources}", {
+              {gt`Gets work from: ${{
                 sources:
                   edges
                     .filter((edge) => edge.to === focus.id)
                     .map((edge) => name(edge.from))
-                    .join(", ") || gt("nobody"),
-              })}
+                    .join(", ") || gt`nobody`,
+              }}`}
             </>
           )}
         </p>
         <div className="flex shrink-0 items-center gap-1">
           {focus?.thread ? (
             <Button size="xs" variant="outline" onClick={() => openThread(focus)}>
-              {gt("Open thread")}
+              {gt`Open thread`}
             </Button>
           ) : null}
           <div className="flex items-center gap-1 rounded-lg border border-border/60 bg-popover/90 p-0.5 shadow-xs/5">
             <Button
               size="icon-xs"
               variant="ghost"
-              aria-label={gt("Zoom out")}
+              aria-label={gt`Zoom out`}
               onClick={() => zoom(0.8)}
             >
               <MinusIcon />
@@ -396,7 +394,7 @@ export function ForkBotsMap(props: { readonly environmentId: EnvironmentId | nul
             <Button
               size="icon-xs"
               variant="ghost"
-              aria-label={gt("Zoom in")}
+              aria-label={gt`Zoom in`}
               onClick={() => zoom(1.25)}
             >
               <PlusIcon />
@@ -404,7 +402,7 @@ export function ForkBotsMap(props: { readonly environmentId: EnvironmentId | nul
             <Button
               size="icon-xs"
               variant="ghost"
-              aria-label={gt("Fit the map to view")}
+              aria-label={gt`Fit the map to view`}
               disabled={held === null}
               onClick={() => setHeld(null)}
             >

@@ -29,7 +29,7 @@ export function forkBotMenuItems(
   return [
     {
       id: "bot",
-      label: resolve(msg("Bot", { $context: "submenu: the standing job a thread runs" })),
+      label: resolve(msg({ context: "submenu: the standing job a thread runs" })`Bot`),
       icon: "bot",
       ...(hint === undefined
         ? {

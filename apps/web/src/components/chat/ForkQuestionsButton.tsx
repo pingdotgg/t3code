@@ -21,8 +21,8 @@ export function ForkQuestionsButton(props: {
   const gt = useGT();
   const command = props.bot ? FORK_BOT_SESSION_PROMPT : FORK_QUESTIONS_PROMPT;
   const label = props.bot
-    ? gt("Start a session with this bot ({command})", { command })
-    : gt("Work through my questions ({command})", { command });
+    ? gt`Start a session with this bot (${{ command }})`
+    : gt`Work through my questions (${{ command }})`;
   return (
     <Tooltip>
       <TooltipTrigger
@@ -41,7 +41,7 @@ export function ForkQuestionsButton(props: {
         {props.bot ? <DoorOpenIcon /> : <MessageCircleQuestionIcon />}
       </TooltipTrigger>
       <TooltipPopup>
-        {props.disabled ? gt("{label}. Clear the draft first.", { label }) : label}
+        {props.disabled ? gt`${{ label }}. Clear the draft first.` : label}
       </TooltipPopup>
     </Tooltip>
   );

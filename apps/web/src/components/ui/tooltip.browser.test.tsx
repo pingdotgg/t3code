@@ -129,6 +129,8 @@ it("keeps a fading shared tooltip in place when the combobox list scrolls", asyn
   const tooltip = page.getByText("Project path");
   await expect.element(tooltip).toBeVisible();
   const popup = tooltip.element().closest<HTMLElement>('[data-slot="tooltip-popup"]')!;
+  // toBeVisible passes during the fade-in; a scroll then would fade out from near zero opacity.
+  await vi.waitFor(() => expect(getComputedStyle(popup).opacity).toBe("1"));
   const opened = popup.getBoundingClientRect().top;
 
   // A few pixels keep the pointer over the trigger, so only the scroll closes the tooltip.
@@ -217,12 +219,52 @@ it("opens a shared tooltip in place the first time", async () => {
   // Focus opens it at once, while a position transition would still be running.
   await userEvent.keyboard("{Tab}");
   await expect.element(page.getByText("Description")).toBeVisible();
-  const moving = document
+  expect(positionTransitions()).toEqual([]);
+});
+
+function positionTransitions() {
+  return document
     .getAnimations()
     .filter((animation) => animation instanceof CSSTransition)
     .map((transition) => transition.transitionProperty)
     .filter((property) => ["top", "left", "right", "bottom", "transform"].includes(property));
-  expect(moving).toEqual([]);
+}
+
+it("jumps between a row's side card and its button's tooltip instead of sliding across the row", async () => {
+  await using screen = await render(
+    <div className="p-40">
+      <SharedTooltipProvider>
+        <SharedTooltipTrigger
+          label="Thread details"
+          side="right"
+          align="start"
+          variant="glass"
+          render={<div className="flex w-60 items-center justify-between p-2" />}
+        >
+          <span>Thread title</span>
+          <SharedTooltipTrigger label="Snooze thread" render={<button type="button" />}>
+            Snooze
+          </SharedTooltipTrigger>
+        </SharedTooltipTrigger>
+      </SharedTooltipProvider>
+    </div>,
+  );
+  // The popup switches anchors while open, so a sliding positioner would cross the row.
+  const slides = () =>
+    getComputedStyle(document.querySelector("[data-slot=tooltip-positioner]")!)
+      .transitionProperty.split(", ")
+      .some((property) => ["top", "left", "transform"].includes(property));
+
+  await userEvent.hover(screen.getByText("Thread title"));
+  await expect.element(page.getByText("Thread details")).toBeVisible();
+
+  await userEvent.hover(screen.getByRole("button", { name: "Snooze" }));
+  await expect.element(page.getByText("Snooze thread")).toBeVisible();
+  expect(slides()).toBe(false);
+
+  await userEvent.hover(screen.getByText("Thread title"));
+  await expect.element(page.getByText("Thread details")).toBeVisible();
+  expect(slides()).toBe(false);
 });
 
 it("closes the shared tooltip when its open trigger is removed", async () => {

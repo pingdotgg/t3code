@@ -27,13 +27,11 @@ export function ForkEnvironmentNameRow({
   return (
     <SettingsRow
       {...setting("fork-environment-name")}
-      description={gt(
-        "Shown for this machine in every app connected to it and in linked environments. Leave empty to use the computer's name.",
-      )}
+      description={gt`Shown for this machine in every app connected to it and in linked environments. Leave empty to use the computer's name.`}
       resetAction={
         canWrite && name !== "" ? (
           <SettingResetButton
-            ariaLabel={gt("Reset environment name")}
+            ariaLabel={gt`Reset environment name`}
             onClick={() => updateSettings({ forkEnvironmentName: "" })}
           />
         ) : null
@@ -42,7 +40,7 @@ export function ForkEnvironmentNameRow({
         <Input
           key={name}
           className="w-full sm:w-44"
-          aria-label={gt("Environment name")}
+          aria-label={gt`Environment name`}
           spellCheck={false}
           disabled={!canWrite}
           placeholder={name === "" ? serverConfig.environment.label : undefined}

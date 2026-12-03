@@ -50,7 +50,7 @@ export function ForkOneShotToggle(props: { draftId: string | null; size: Compose
             size={props.size}
             type="button"
             aria-pressed={enabled}
-            aria-label={gt("One-shot", { $context: "composer toggle" })}
+            aria-label={gt({ context: "composer toggle" })`One-shot`}
             onClick={() => toggle(draftId)}
           />
         }
@@ -61,9 +61,7 @@ export function ForkOneShotToggle(props: { draftId: string | null; size: Compose
         </span>
       </TooltipTrigger>
       <TooltipPopup side="top">
-        {gt(
-          "Settle this thread when the agent finishes. The agent is told no follow-ups will come.",
-        )}
+        {gt`Settle this thread when the agent finishes. The agent is told no follow-ups will come.`}
       </TooltipPopup>
     </Tooltip>
   );

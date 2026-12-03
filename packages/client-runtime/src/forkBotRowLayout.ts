@@ -6,11 +6,11 @@ import type { StoredSidebarRowLayout } from "./threadRowLayout.ts";
 // any id upstream adds later.
 export const FORK_BOT_ROW_ITEMS = [
   { id: "botIcon", label: msg("Bot icon") },
-  { id: "botAsks", label: msg("Asks", { $context: "how many questions a bot has for the user" }) },
-  { id: "botOwed", label: msg("Owed", { $context: "how many acts only the user can do" }) },
-  { id: "botStatus", label: msg("Status line", { $context: "a bot's one-line note" }) },
-  { id: "botNextRun", label: msg("Next run", { $context: "when a bot's schedule runs next" }) },
-  { id: "botGroup", label: msg("Group", { $context: "the group a bot belongs to" }) },
+  { id: "botAsks", label: msg({ context: "how many questions a bot has for the user" })`Asks` },
+  { id: "botOwed", label: msg({ context: "how many acts only the user can do" })`Owed` },
+  { id: "botStatus", label: msg({ context: "a bot's one-line note" })`Status line` },
+  { id: "botNextRun", label: msg({ context: "when a bot's schedule runs next" })`Next run` },
+  { id: "botGroup", label: msg({ context: "the group a bot belongs to" })`Group` },
   { id: "botHubReport", label: msg("Last hub report") },
 ] as const;
 export type ForkBotRowItemId = (typeof FORK_BOT_ROW_ITEMS)[number]["id"];

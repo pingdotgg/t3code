@@ -167,7 +167,7 @@ export function useForkBotMenuHandler() {
           title:
             action.kind === "set"
               ? m(msg("Failed to change bot"))
-              : m(msg("Failed to send {command}", { command: FORK_MAKE_BOT_PROMPT })),
+              : m(msg`Failed to send ${{ command: FORK_MAKE_BOT_PROMPT }}`),
           description:
             thrownErrorMessage(squashAtomCommandFailure(result), m) ?? m(msg("An error occurred.")),
         }),
