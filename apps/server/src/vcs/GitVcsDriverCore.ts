@@ -395,12 +395,21 @@ function splitNullSeparatedPaths(input: string, truncated: boolean): string[] {
 }
 
 // Parses "git version 2.24.3 (Apple Git-128)" or "git version 2.45.1.windows.1".
-const gitSupportsPathspecFromFile = (versionOutput: string): boolean => {
+const gitVersionAtLeast = (versionOutput: string, minor: number): boolean => {
   const match = /^git version (\d+)\.(\d+)/.exec(versionOutput);
   if (match === null) return false;
   const major = Number(match[1]);
-  return major > 2 || (major === 2 && Number(match[2]) >= 25);
+  return major > 2 || (major === 2 && Number(match[2]) >= minor);
 };
+
+// `git fetch --porcelain` (Git 2.41+) prints "<flag> <old> <new> <ref>" for each ref it moves.
+const fetchPorcelainRefUpdates = (stdout: string): string[] =>
+  stdout.split("\n").flatMap((line) => {
+    const { old, next, ref } =
+      /^[ +*t-] (?<old>[0-9a-f]+) (?<next>[0-9a-f]+) (?<ref>\S+)$/.exec(line)?.groups ?? {};
+    if (old === undefined || next === undefined || ref === undefined) return [];
+    return [/^0+$/.test(next) ? `delete ${ref} ${old}` : `update ${ref} ${next} ${old}`];
+  });
 
 export function splitNullSeparatedGitStdoutPaths(
   result: Pick<GitVcsDriver.ExecuteGitResult, "stdout" | "stdoutTruncated">,
@@ -1837,6 +1846,21 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     );
   });
 
+  let gitVersionOutput: string | undefined;
+  const supportsGitVersion = Effect.fn("GitVcsDriver.supportsGitVersion")(function* (
+    cwd: string,
+    minor: number,
+  ) {
+    if (gitVersionOutput === undefined) {
+      const version = yield* executeGit("GitVcsDriver.version", cwd, ["version"]).pipe(
+        Effect.option,
+      );
+      if (Option.isNone(version)) return false;
+      gitVersionOutput = version.value.stdout;
+    }
+    return gitVersionAtLeast(gitVersionOutput, minor);
+  });
+
   // Makes Git write new objects to `privateObjects` and read the repository's. Lists every object
   // directory Git resolved (`count-objects -v` output) flat, since nesting the repository's objects
   // one level deeper can pass Git's depth limit.
@@ -1927,13 +1951,30 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ...privateObjectDirectoryEnv(writableObjects, objectsPath, objectDirectories),
           },
         });
-        const { stderr } = yield* executeGit(
+        const porcelain = yield* supportsGitVersion(fetchCwd, 41);
+        const download = fetchArgs("--dry-run");
+        if (porcelain) download.splice(download.indexOf("--dry-run") + 1, 0, "--porcelain");
+        const { stdout, stderr } = yield* executeGit(
           "GitVcsDriver.fetchRemoteForStatus.download",
           fetchCwd,
-          fetchArgs("--dry-run"),
+          download,
           options(privateObjects),
         );
         yield* adoptPrivateObjects(privateObjects, objectsPath);
+        if (porcelain) {
+          // Moves the refs to what this download holds, each only from the value the dry run read.
+          // Fetching again instead downloads everything again whenever the remote moved meanwhile,
+          // since objects no ref reaches never count as ones the repository has.
+          const updates = fetchPorcelainRefUpdates(stdout);
+          if (updates.length === 0) return;
+          yield* executeGit(
+            "GitVcsDriver.fetchRemoteForStatus",
+            fetchCwd,
+            ["--git-dir", gitCommonDir, "update-ref", "-m", `fetch ${remoteName}`, "--stdin"],
+            { ...fetchOptions, stdin: `${updates.join("\n")}\n` },
+          ).pipe(Effect.ensuring(Effect.sync(() => bumpListRefsGeneration(gitCommonDir))));
+          return;
+        }
         // A dry run names each ref it would move on stderr and is silent when none would.
         if (stderr.trim() === "") return;
         // This fetch may only move refs to objects the repository now holds. If the remote moved
@@ -3867,16 +3908,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     );
 
   // git add takes --pathspec-from-file from Git 2.25; older Git keeps the argument form.
-  let pathspecFromFileSupported: boolean | undefined;
-  const supportsPathspecFromFile = Effect.fn("GitVcsDriver.supportsPathspecFromFile")(function* (
-    cwd: string,
-  ) {
-    if (pathspecFromFileSupported !== undefined) return pathspecFromFileSupported;
-    const version = yield* executeGit("GitVcsDriver.version", cwd, ["version"]).pipe(Effect.option);
-    if (Option.isNone(version)) return false;
-    pathspecFromFileSupported = gitSupportsPathspecFromFile(version.value.stdout);
-    return pathspecFromFileSupported;
-  });
+  const supportsPathspecFromFile = (cwd: string) => supportsGitVersion(cwd, 25);
 
   const stageCommitChanges = Effect.fnUntraced(function* (
     cwd: string,
