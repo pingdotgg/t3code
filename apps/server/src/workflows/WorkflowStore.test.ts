@@ -1397,6 +1397,115 @@ it.effect("a run paused again before its places came back keeps nobody waiting",
   ),
 );
 
+it.effect(
+  "step and reference writes advance updated_at without moving a paused run's pause time",
+  () =>
+    withStore(
+      Effect.gen(function* () {
+        const store = yield* WorkflowStore.WorkflowStore;
+        yield* store.runStarted({
+          runId: "r1",
+          workflow: "ship",
+          version: 1,
+          engineTag: "ship@1",
+          idempotencyKey: "k",
+          input: {},
+        });
+        const updatedAt = Effect.map(store.run("r1"), (run) => run?.updated_at);
+        let previous = yield* updatedAt;
+        const expectAdvanced = (label: string, write: Effect.Effect<unknown>) =>
+          Effect.gen(function* () {
+            yield* TestClock.adjust("1 second");
+            yield* write;
+            const next = yield* updatedAt;
+            assert.isDefined(next, label);
+            assert.isAbove(Date.parse(next!), Date.parse(previous!), label);
+            previous = next;
+          });
+
+        yield* expectAdvanced("stepStarted", store.stepStarted("r1", "work", "agent"));
+        yield* expectAdvanced(
+          "stepThread",
+          store.stepThread("r1", "work", "thread-1", null, "turn-1"),
+        );
+        yield* expectAdvanced("stepDetail", store.stepDetail("r1", "work", "waiting on reply"));
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const told = yield* PubSub.subscribe(store.changes);
+            yield* expectAdvanced(
+              "stepResult",
+              store.stepResult("r1", "work", { ok: true }, "Done."),
+            );
+            assert.equal(yield* PubSub.remaining(told), 1, "stepResult publishes a change");
+          }),
+        );
+        yield* expectAdvanced(
+          "stepEnded completed",
+          store.stepEnded("r1", "work", "completed", null),
+        );
+        yield* expectAdvanced("stepStarted second", store.stepStarted("r1", "check", "step"));
+        yield* expectAdvanced("stepEnded failed", store.stepEnded("r1", "check", "failed", "boom"));
+        const issue = { kind: "issue", key: "i1", address: { key: "1" }, title: "Bug" };
+        yield* expectAdvanced("referenceNoted", store.referenceNoted("r1", "work", issue));
+        yield* TestClock.adjust("1 second");
+        yield* store.referenceNoted("r1", "work", { ...issue, title: "" });
+        assert.equal(
+          yield* updatedAt,
+          previous,
+          "unchanged referenceNoted leaves updated_at alone",
+        );
+        yield* expectAdvanced("runTitle", store.runTitle("r1", "Renamed"));
+        yield* expectAdvanced("runTags", store.runTags("r1", ["bug"]));
+        yield* expectAdvanced("runSubject", store.runSubject("r1", issue));
+
+        // While paused, sibling step writes must not move updated_at: resumesAt and sweep unpause depend on it.
+        yield* expectAdvanced("stepStarted beside", store.stepStarted("r1", "beside", "agent"));
+        yield* expectAdvanced("runPaused", store.runPaused("r1", "check failed"));
+        const pausedAt = previous!;
+        yield* TestClock.adjust("5 seconds");
+        yield* store.stepThread("r1", "beside", "thread-2", null, "turn-2");
+        yield* store.stepDetail("r1", "beside", "still finishing");
+        yield* store.stepResult("r1", "beside", "finished");
+        yield* store.stepEnded("r1", "beside", "completed", null);
+        yield* store.referenceNoted("r1", "beside", {
+          kind: "issue",
+          key: "i2",
+          address: { key: "2" },
+          title: "Other",
+        });
+        yield* store.runTitle("r1", "Renamed while paused");
+        yield* store.runTags("r1", ["bug", "paused"]);
+        yield* store.runSubject("r1", {
+          kind: "issue",
+          key: "i2",
+          address: { key: "2" },
+          title: "Other",
+        });
+        assert.equal(yield* updatedAt, pausedAt, "paused run keeps its pause timestamp");
+        assert.isTrue(
+          yield* store.runUnpaused("r1", { pauses: 1, updatedAt: pausedAt }),
+          "sweep unpause still matches the pause timestamp",
+        );
+        previous = yield* updatedAt;
+
+        // Cancelling a run closes running steps and may run onEnd after ended_at is set.
+        yield* expectAdvanced("stepStarted slow", store.stepStarted("r1", "slow", "step"));
+        yield* expectAdvanced(
+          "runEnded cancelled",
+          store.runEnded("r1", "cancelled", "stop", null),
+        );
+        const endedAt = (yield* store.run("r1"))?.ended_at;
+        yield* expectAdvanced("stepsCancelled", store.stepsCancelled("r1", "end", [], true));
+        yield* TestClock.adjust("1 second");
+        yield* store.stepsCancelled("r1", "end", [], true);
+        assert.equal(yield* updatedAt, previous, "no-op stepsCancelled leaves updated_at alone");
+        yield* expectAdvanced("stepStarted onEnd", store.stepStarted("r1", "end", "step"));
+        yield* expectAdvanced("stepEnded onEnd", store.stepEnded("r1", "end", "completed", null));
+        assert.equal((yield* store.run("r1"))?.ended_at, endedAt);
+      }),
+    ),
+);
+
 it.effect("store key prefixes match keys whose next character is the highest code point", () =>
   withStore(
     Effect.gen(function* () {

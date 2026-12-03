@@ -381,13 +381,68 @@ describe("applyWorkflowRunsUpdate", () => {
 });
 
 describe("workflowRunRefreshKey", () => {
-  it("reads an ended run again only when it changes, and one under way on any change", () => {
-    const snapshot = (runs: ReadonlyArray<WorkflowRun>) => ({ workflows: [], runs, questions: [] });
+  it("keys any run on its own changes instead of unrelated updates to the list", () => {
     const ended = run("old", { endedAt: at(5), updatedAt: at(5) });
-    const before = snapshot([ended, run("busy", { updatedAt: at(6) })]);
-    const after = snapshot([ended, run("busy", { updatedAt: at(7) })]);
-    expect(workflowRunRefreshKey(before, "old")).toBe(workflowRunRefreshKey(after, "old"));
-    expect(workflowRunRefreshKey(before, "busy")).not.toBe(workflowRunRefreshKey(after, "busy"));
+    const busy = run("busy", { updatedAt: at(6) });
+    const other = run("other", { updatedAt: at(6) });
+    const before = applyWorkflowRunsUpdate(undefined, {
+      workflows: [],
+      runs: [ended, busy, other],
+      questions: [],
+    });
+    const otherMoved = applyWorkflowRunsUpdate(before, {
+      _tag: "changed",
+      runs: [run("other", { updatedAt: at(7) })],
+      removed: [],
+      questions: [],
+      closed: [],
+    });
+    expect(workflowRunRefreshKey(before, "old")).toBe(workflowRunRefreshKey(otherMoved, "old"));
+    expect(workflowRunRefreshKey(before, "busy")).toBe(workflowRunRefreshKey(otherMoved, "busy"));
+    expect(workflowRunRefreshKey(before, "other")).not.toBe(
+      workflowRunRefreshKey(otherMoved, "other"),
+    );
+    expect(workflowRunRefreshKey(before, "missing")).toBe(
+      workflowRunRefreshKey(otherMoved, "missing"),
+    );
+
+    const busyStep = applyWorkflowRunsUpdate(otherMoved, {
+      _tag: "changed",
+      runs: [run("busy", { updatedAt: at(8) })],
+      removed: [],
+      questions: [],
+      closed: [],
+    });
+    expect(workflowRunRefreshKey(otherMoved, "busy")).not.toBe(
+      workflowRunRefreshKey(busyStep, "busy"),
+    );
+    expect(workflowRunRefreshKey(otherMoved, "other")).toBe(
+      workflowRunRefreshKey(busyStep, "other"),
+    );
+
+    // A transition within the same millisecond still moves the key.
+    const sameMsEnd = applyWorkflowRunsUpdate(busyStep, {
+      _tag: "changed",
+      runs: [run("busy", { status: "completed", updatedAt: at(8), endedAt: at(8) })],
+      removed: [],
+      questions: [],
+      closed: [],
+    });
+    expect(workflowRunRefreshKey(busyStep, "busy")).not.toBe(
+      workflowRunRefreshKey(sameMsEnd, "busy"),
+    );
+
+    // A run that appears in a later update moves off undefined.
+    const appeared = applyWorkflowRunsUpdate(sameMsEnd, {
+      _tag: "changed",
+      runs: [run("missing", { updatedAt: at(9) })],
+      removed: [],
+      questions: [],
+      closed: [],
+    });
+    expect(workflowRunRefreshKey(sameMsEnd, "missing")).not.toBe(
+      workflowRunRefreshKey(appeared, "missing"),
+    );
   });
 });
 
