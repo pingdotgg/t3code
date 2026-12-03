@@ -58,12 +58,14 @@ const decodeJiraIssue = Schema.decodeUnknownOption(JiraIssueJson);
 const decodeSlackSearch = Schema.decodeUnknownOption(SlackSearchJson);
 const decodeObject = Schema.decodeUnknownOption(JsonObject);
 
-function gatewayTool(invocation: CommandInvocation): string | undefined {
+/** The tool a `mcp-gateway call TOOL …` invocation names, if it is one. */
+export function gatewayTool(invocation: CommandInvocation): string | undefined {
   const [action, tool] = positionalArgs(invocation.args, VALUE_FLAGS);
   return action === "call" && tool ? tool : undefined;
 }
 
-function callArguments({ args }: CommandInvocation): ReadonlyMap<string, string> {
+/** The `-a key=value` arguments of a gateway call, in the order given. */
+export function gatewayCallArguments({ args }: CommandInvocation): ReadonlyMap<string, string> {
   const values = new Map<string, string>();
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index]!;
@@ -77,23 +79,39 @@ function callArguments({ args }: CommandInvocation): ReadonlyMap<string, string>
   return values;
 }
 
-function gatewayService(tool: string): string | undefined {
+// The gateway's GitLab tools carry no prefix, so they are named one by one.
+const GITLAB_TOOLS = new Set(["get-pipeline-jobs"]);
+
+export function gatewayService(tool: string): string | undefined {
   if (tool.startsWith("jira_")) return "Jira";
   if (tool.startsWith("slack_")) return "Slack";
   if (tool.startsWith("confluence_")) return "Confluence";
+  if (tool.startsWith("gitlab_") || GITLAB_TOOLS.has(tool)) return "GitLab";
+  return undefined;
+}
+
+const SUBJECT_KEYS = ["issueKey", "issue_key", "query"] as const;
+
+/** The argument a call is about, which the summary names as its subject. */
+export function gatewaySubjectArgument(
+  args: ReadonlyMap<string, string>,
+): readonly [key: string, value: string] | undefined {
+  for (const key of SUBJECT_KEYS) {
+    const value = args.get(key);
+    if (value) return [key, value];
+  }
   return undefined;
 }
 
 function matchCall(invocation: CommandInvocation, tool: string) {
-  const args = callArguments(invocation);
-  const subject = args.get("issueKey") || args.get("issue_key") || args.get("query") || tool;
+  const subject = gatewaySubjectArgument(gatewayCallArguments(invocation))?.[1] ?? tool;
   const service = gatewayService(tool);
   const match = { view: CALL_VIEW, subject } as const;
   return service === undefined ? match : { ...match, service };
 }
 
 function acceptsGatewayOutput(invocation: CommandInvocation): boolean {
-  return !callArguments(invocation).has("result_query");
+  return !gatewayCallArguments(invocation).has("result_query");
 }
 
 const jiraIssueView: CommandViewDefinition<JiraIssueView> = {

@@ -176,12 +176,8 @@ describe("failed commands", () => {
     ["dp pair digest example-pair", "dp.pair.digest", "example-pair"],
     [`${DIGEST_COMMAND} --jq .msg`, "dp.pair.digest", "example-pair"],
     ["recall turns q --format jsonl", "recall.turns", "q"],
-    ["mcp-gateway call get-pipeline-jobs --all", "mcp-gateway.call", "get-pipeline-jobs"],
-    [
-      "mcp-gateway call get-pipeline-jobs -a result_query=msg",
-      "mcp-gateway.call",
-      "get-pipeline-jobs",
-    ],
+    ["mcp-gateway call list-dashboards --all", "mcp-gateway.call", "list-dashboards"],
+    ["mcp-gateway call list-dashboards -a result_query=msg", "mcp-gateway.call", "list-dashboards"],
   ])("keeps only the title for errors from %s", (command, view, subject) => {
     expect(settled(command, digestErrorOutput, 6)).toEqual({ view, subject, chips: [] });
   });
@@ -190,6 +186,7 @@ describe("failed commands", () => {
     expect(settled("mcp-gateway call get-pipeline-jobs", '{"error":"Unavailable"}', 1)).toEqual({
       view: "mcp-gateway.call",
       subject: "get-pipeline-jobs",
+      service: "GitLab",
       chips: [{ fact: "error", value: "Unavailable", tone: "error" }],
     });
   });
