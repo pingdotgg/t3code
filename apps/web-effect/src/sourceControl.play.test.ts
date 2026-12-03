@@ -404,3 +404,18 @@ it.effect("pull requests: a stack rebases through a confirm that lists its layer
     yield* play.expect(Locator.text("Stack rebased")).toExist();
   }).pipe(Effect.provide(testLayer)),
 );
+
+it.effect("pull requests: the guide is a tour whose last stop finishes the review", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(underI18n(PullRequestsView), { theme: "dark" });
+    yield* play.click(HtmlLocator.role("button", { name: /^#142 / }));
+    yield* play.click(HtmlLocator.role("button", { name: "Guide" }));
+    yield* play.click(HtmlLocator.role("button", { name: "Write guide" }));
+    yield* play.expect(Locator.text("Wire the shared services layer")).toExist();
+    yield* play.expect(Locator.text("0 of 1 read")).toExist();
+    yield* play.expect(Locator.text("Stop 1 of 1")).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Finish review" }));
+    yield* play.expect(Locator.text("1 of 1 read")).toExist();
+    yield* play.expect(Locator.text("Submit review")).toExist();
+  }).pipe(Effect.provide(testLayer)),
+);

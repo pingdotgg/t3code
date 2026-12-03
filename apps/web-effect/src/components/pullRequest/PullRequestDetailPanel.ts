@@ -698,6 +698,9 @@ export const PullRequestDetailPanel = Html.component({
           }),
         ),
       RequestedOpenComposer: ($) => $.evolve({ composerOpen: true }),
+      // apps/web's Finish review: the composer opens on a review.
+      RequestedFinishReviewFromGuide: ($) =>
+        $.evolve({ composerOpen: true, composerMode: "review" }),
       RequestedCloseComposer: ($) => $.evolve({ composerOpen: false }),
       SelectedComposerMode: ($, { mode }) => $.evolve({ composerMode: mode }),
       UpdatedCommentDraft: ($, { value }) => $.evolve({ commentDraft: value }),
@@ -1073,9 +1076,16 @@ export const PullRequestDetailPanel = Html.component({
                             headSha: detail.headSha ?? null,
                             title: detail.title,
                             url: detail.url,
+                            canFinishReview: detail.capabilities.review.verdicts.some((verdict) =>
+                              detail.viewerPermissions.verdicts.includes(verdict),
+                            ),
                           },
                           onEmit: (event) =>
-                            Msg.RequestedLaunchThreadFromGuide({ prompt: event.prompt }),
+                            event._tag === "RequestedAsk"
+                              ? Msg.RequestedLaunchThreadFromGuide({ prompt: event.prompt })
+                              : event._tag === "RequestedFinishReview"
+                                ? Msg.RequestedFinishReviewFromGuide()
+                                : Msg.SelectedTab({ tab: "code" }),
                         })
                       : tab === "summary"
                         ? SummaryTab(h, state, loaded, h.props.theme, m)
@@ -1097,9 +1107,7 @@ export const PullRequestDetailPanel = Html.component({
               tabBar,
             ),
           body,
-          tab === "guide"
-            ? null
-            : h.div.class("absolute right-4 bottom-3 z-20").children(Composer(h, state, loaded, m)),
+          h.div.class("absolute right-4 bottom-3 z-20").children(Composer(h, state, loaded, m)),
           model.threadPicker === null
             ? null
             : PullRequestThreadPickerDialog(h, model.threadPicker, m),

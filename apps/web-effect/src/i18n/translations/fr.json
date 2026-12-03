@@ -6466,7 +6466,6 @@
   "a5c773ea160bd33a": "Fermer la recherche",
   "eb14f029220a1981": "Ignorer l’erreur",
   "837993cecee361ca": "Conversation",
-  "a375dcd0b23c850d": "Aperçu",
   "4963c6955bddfb92": "Chargement du fil…",
   "357c7867ce2cd6fd": "Envoyez un message pour démarrer la conversation.",
   "17b875b68b15c9d7": "Faire défiler jusqu’à la fin",
@@ -6475,6 +6474,7 @@
   "1d71de619ed453a1": "Préparation du worktree",
   "a3bf0c85c10be78d": "Les discussions annexes ne peuvent pas lancer de discussions annexes.",
   "071b8c1c6ac06f60": "Envoyez un message pour refuser et réorienter l’agent",
+  "a375dcd0b23c850d": "Aperçu",
   "b155a9a21242207e": "Contexte de",
   "fe3b3460786d3529": "Sous-agent de",
   "06eaa31e4413f4f0": "Ouvrir le fil parent",
@@ -9033,33 +9033,66 @@
   "3e2bfa1bf4ad5551": "Une décision produit",
   "639eca5ec1a73f26": "Un risque à juger",
   "391039d1a7a1a337": "Une décision d’accessibilité",
-  "af9995aeed81e353": "Rédaction du guide...",
-  "809ad4bcb44ffae0": "Réécrire le guide",
-  "da5fce0e699f036b": "Impossible de rédiger un guide de revue",
-  "8ef41b4800721c82": "Rédaction d’un guide de revue",
-  "0c73e4c861a65a24": "Pas encore de guide de revue",
-  "62130ebf52fc7259": "Un agent lit la modification. Une modification importante prend quelques minutes. Vous pouvez partir ; vous serez prévenu quand ce sera prêt.",
-  "d2b16acc2521e9f2": "Un guide est une visite de la modification : des étapes dans le code dans l’ordre de lecture, avec les décisions que seul un mainteneur peut prendre.",
-  "127d6ed49b6509fe": [
+  "ad3e6a81a1f08e84": "Check the review guide model in Settings → Source control, then try again.",
+  "21f01eabc7b5096e": "Visite de revue",
+  "16d94435a8c5fa70": [
+    [
+      "total",
+      "plural",
+      {
+        "one": [["reviewed"], " lu sur ", ["total"]],
+        "other": [["reviewed"], " lus sur ", ["total"]]
+      }
+    ]
+  ],
+  "a4d53f024fc1fa78": ["Étape ", ["number"], ", lue"],
+  "22f417411b43a1d1": "Look closely",
+  "a8d5b7e60b3d2e75": "Notes on this stop",
+  "67d8d81163c601bc": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " étape"],
-        "other": [["count"], " étapes"]
+        "one": [["count"], " note"],
+        "other": [["count"], " notes"]
       }
-    ],
-    ", rédigé le ",
-    ["date"],
-    " pour ",
-    ["sha"]
+    ]
   ],
-  "2039a182936c952f": "Rédigé avant le dernier push.",
-  "99c9fc935c19d618": "À regarder",
-  "ca5a04bf055a6129": [["location"], " (ancien)"],
+  "cbaba607fa84fe01": ["Stop ", ["number"], " of ", ["count"]],
+  "4b13408f82da728d": "Étape précédente",
+  "8c1c30d4693ca746": "Étape suivante",
+  "a30b5792c9e8f09c": ["Loading ", ["path"], "..."],
+  "91d37994424a1f3f": [
+    ["path"],
+    " lines ",
+    ["start"],
+    "-",
+    ["end"],
+    " are not in the loaded diff."
+  ],
+  "7f05d64bffb8b53a": "Open in Code",
+  "e939b82d11ab1f54": "Aussi dans cette étape",
+  "9dcb18a39ba4ef62": "Fichiers de cette étape",
+  "82e38af285845cd4": "Chargement du diff...",
+  "834913554fc51dd1": "Ce fichier n’est pas dans le diff chargé.",
   "241b98c26ee091c8": "Questions à se poser",
   "272aeef8deaa6a25": "Demander à un agent : ",
-  "f8962773eb6a6afc": "Demander",
+  "309ea7956c727ded": "Ask about this stop",
+  "46ffeaaa9ab5eb68": ["Next: ", ["title"]],
+  "8f7ea3c09713225a": "Finish review",
+  "0ca61af04ea4ec60": "Lecture de la modification...",
+  "cdc79f89cc7f2c36": "Technical details",
+  "8ef41b4800721c82": "Rédaction d’un guide de revue",
+  "0c73e4c861a65a24": "Pas encore de guide de revue",
+  "da5fce0e699f036b": "Impossible de rédiger un guide de revue",
+  "62130ebf52fc7259": "Un agent lit la modification. Une modification importante prend quelques minutes. Vous pouvez partir ; vous serez prévenu quand ce sera prêt.",
+  "d2b16acc2521e9f2": "Un guide est une visite de la modification : des étapes dans le code dans l’ordre de lecture, avec les décisions que seul un mainteneur peut prendre.",
+  "67a00ee3872d64a9": "Réécriture de ce guide. Vous serez prévenu quand le nouveau sera prêt.",
+  "2039a182936c952f": "Rédigé avant le dernier push.",
+  "89fe22755a8eca0f": "Impossible de réécrire ce guide. Vérifiez le modèle du guide de revue dans Paramètres → Gestion de versions.",
+  "d951ede18d88ab8c": "Réécrire",
+  "07e4f4797e7a2f52": ["The diff could not be loaded, so excerpts are missing: ", ["error"]],
+  "ddce383432164274": "This change has no files to tour.",
   "14ed940d36adb12d": [
     [
       "count",

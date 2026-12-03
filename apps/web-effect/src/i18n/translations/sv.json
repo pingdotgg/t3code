@@ -6372,7 +6372,6 @@
   "a5c773ea160bd33a": "Stäng sökningen",
   "eb14f029220a1981": "Stäng fel",
   "837993cecee361ca": "Konversation",
-  "a375dcd0b23c850d": "Förhandsvisning",
   "4963c6955bddfb92": "Läser in tråden…",
   "357c7867ce2cd6fd": "Skicka ett meddelande för att starta konversationen.",
   "17b875b68b15c9d7": "Rulla till slutet",
@@ -6381,6 +6380,7 @@
   "1d71de619ed453a1": "Förbereder worktree",
   "a3bf0c85c10be78d": "Sidochattar kan inte starta sidochattar.",
   "071b8c1c6ac06f60": "Skicka ett meddelande för att avböja och styra om agenten",
+  "a375dcd0b23c850d": "Förhandsvisning",
   "b155a9a21242207e": "Kontext från",
   "fe3b3460786d3529": "Subagent till",
   "06eaa31e4413f4f0": "Öppna överordnad tråd",
@@ -8920,33 +8920,66 @@
   "3e2bfa1bf4ad5551": "Ett produktbeslut",
   "639eca5ec1a73f26": "En risk att bedöma",
   "391039d1a7a1a337": "Ett tillgänglighetsbeslut",
-  "af9995aeed81e353": "Skriver guide...",
-  "809ad4bcb44ffae0": "Skriv om guide",
-  "da5fce0e699f036b": "Kunde inte skriva en granskningsguide",
-  "8ef41b4800721c82": "Skriver en granskningsguide",
-  "0c73e4c861a65a24": "Ingen granskningsguide än",
-  "62130ebf52fc7259": "En agent läser ändringen. En stor ändring tar några minuter. Du kan lämna sidan; du får veta när den är klar.",
-  "d2b16acc2521e9f2": "En guide är en rundtur genom ändringen: stopp i koden i läsordning, med de beslut som bara en underhållare kan fatta.",
-  "127d6ed49b6509fe": [
+  "ad3e6a81a1f08e84": "Check the review guide model in Settings → Source control, then try again.",
+  "21f01eabc7b5096e": "Granskningsrundtur",
+  "16d94435a8c5fa70": [
+    [
+      "total",
+      "plural",
+      {
+        "one": [["reviewed"], " av ", ["total"], " läst"],
+        "other": [["reviewed"], " av ", ["total"], " lästa"]
+      }
+    ]
+  ],
+  "a4d53f024fc1fa78": ["Stopp ", ["number"], ", läst"],
+  "22f417411b43a1d1": "Look closely",
+  "a8d5b7e60b3d2e75": "Notes on this stop",
+  "67d8d81163c601bc": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " stopp"],
-        "other": [["count"], " stopp"]
+        "one": [["count"], " anteckning"],
+        "other": [["count"], " anteckningar"]
       }
-    ],
-    ", skriven ",
-    ["date"],
-    " för ",
-    ["sha"]
+    ]
   ],
-  "2039a182936c952f": "Skriven före den senaste pushen.",
-  "99c9fc935c19d618": "Titta på",
-  "ca5a04bf055a6129": [["location"], " (gammal)"],
+  "cbaba607fa84fe01": ["Stop ", ["number"], " of ", ["count"]],
+  "4b13408f82da728d": "Föregående stopp",
+  "8c1c30d4693ca746": "Nästa stopp",
+  "a30b5792c9e8f09c": ["Loading ", ["path"], "..."],
+  "91d37994424a1f3f": [
+    ["path"],
+    " lines ",
+    ["start"],
+    "-",
+    ["end"],
+    " are not in the loaded diff."
+  ],
+  "7f05d64bffb8b53a": "Open in Code",
+  "e939b82d11ab1f54": "Även i det här stoppet",
+  "9dcb18a39ba4ef62": "Filer i det här stoppet",
+  "82e38af285845cd4": "Läser in diffen...",
+  "834913554fc51dd1": "Filen finns inte i den inlästa diffen.",
   "241b98c26ee091c8": "Frågor att fundera på",
   "272aeef8deaa6a25": "Fråga en agent: ",
-  "f8962773eb6a6afc": "Fråga",
+  "309ea7956c727ded": "Ask about this stop",
+  "46ffeaaa9ab5eb68": ["Next: ", ["title"]],
+  "8f7ea3c09713225a": "Finish review",
+  "0ca61af04ea4ec60": "Läser ändringen...",
+  "cdc79f89cc7f2c36": "Technical details",
+  "8ef41b4800721c82": "Skriver en granskningsguide",
+  "0c73e4c861a65a24": "Ingen granskningsguide än",
+  "da5fce0e699f036b": "Kunde inte skriva en granskningsguide",
+  "62130ebf52fc7259": "En agent läser ändringen. En stor ändring tar några minuter. Du kan lämna sidan; du får veta när den är klar.",
+  "d2b16acc2521e9f2": "En guide är en rundtur genom ändringen: stopp i koden i läsordning, med de beslut som bara en underhållare kan fatta.",
+  "67a00ee3872d64a9": "Skriver om guiden. Du får veta när den nya är klar.",
+  "2039a182936c952f": "Skriven före den senaste pushen.",
+  "89fe22755a8eca0f": "Kunde inte skriva om guiden. Kontrollera modellen för granskningsguider i Inställningar → Versionshantering.",
+  "d951ede18d88ab8c": "Skriv om",
+  "07e4f4797e7a2f52": ["The diff could not be loaded, so excerpts are missing: ", ["error"]],
+  "ddce383432164274": "This change has no files to tour.",
   "14ed940d36adb12d": [
     [
       "count",

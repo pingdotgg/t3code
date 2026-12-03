@@ -6478,7 +6478,6 @@
   "a5c773ea160bd33a": "Suche schließen",
   "eb14f029220a1981": "Fehler schließen",
   "837993cecee361ca": "Unterhaltung",
-  "a375dcd0b23c850d": "Vorschau",
   "4963c6955bddfb92": "Thread wird geladen…",
   "357c7867ce2cd6fd": "Sende eine Nachricht, um die Unterhaltung zu beginnen.",
   "17b875b68b15c9d7": "Zum Ende scrollen",
@@ -6487,6 +6486,7 @@
   "1d71de619ed453a1": "Worktree wird vorbereitet",
   "a3bf0c85c10be78d": "Nebenchats können keine Nebenchats starten.",
   "071b8c1c6ac06f60": "Sende eine Nachricht, um abzulehnen und den Agenten umzulenken",
+  "a375dcd0b23c850d": "Vorschau",
   "b155a9a21242207e": "Kontext aus",
   "fe3b3460786d3529": "Subagent von",
   "06eaa31e4413f4f0": "Übergeordneten Thread öffnen",
@@ -9021,33 +9021,66 @@
   "3e2bfa1bf4ad5551": "Eine Produktentscheidung",
   "639eca5ec1a73f26": "Ein Risiko zum Einschätzen",
   "391039d1a7a1a337": "Eine Barrierefreiheitsentscheidung",
-  "af9995aeed81e353": "Leitfaden wird geschrieben...",
-  "809ad4bcb44ffae0": "Leitfaden neu schreiben",
-  "da5fce0e699f036b": "Review-Leitfaden konnte nicht geschrieben werden",
-  "8ef41b4800721c82": "Review-Leitfaden wird geschrieben",
-  "0c73e4c861a65a24": "Noch kein Review-Leitfaden",
-  "62130ebf52fc7259": "Ein Agent liest die Änderung. Eine große dauert ein paar Minuten. Du kannst gehen; du wirst benachrichtigt, wenn er fertig ist.",
-  "d2b16acc2521e9f2": "Ein Leitfaden ist ein Rundgang durch die Änderung: Stationen im Code in Lesereihenfolge, mit den Entscheidungen, die nur ein Maintainer treffen kann.",
-  "127d6ed49b6509fe": [
+  "ad3e6a81a1f08e84": "Check the review guide model in Settings → Source control, then try again.",
+  "21f01eabc7b5096e": "Review-Tour",
+  "16d94435a8c5fa70": [
+    [
+      "total",
+      "plural",
+      {
+        "one": [["reviewed"], " von ", ["total"], " gelesen"],
+        "other": [["reviewed"], " von ", ["total"], " gelesen"]
+      }
+    ]
+  ],
+  "a4d53f024fc1fa78": ["Halt ", ["number"], ", gelesen"],
+  "22f417411b43a1d1": "Look closely",
+  "a8d5b7e60b3d2e75": "Notes on this stop",
+  "67d8d81163c601bc": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " Station"],
-        "other": [["count"], " Stationen"]
+        "one": [["count"], " Notiz"],
+        "other": [["count"], " Notizen"]
       }
-    ],
-    ", geschrieben am ",
-    ["date"],
-    " für ",
-    ["sha"]
+    ]
   ],
-  "2039a182936c952f": "Vor dem letzten Push geschrieben.",
-  "99c9fc935c19d618": "Ansehen",
-  "ca5a04bf055a6129": [["location"], " (alt)"],
+  "cbaba607fa84fe01": ["Stop ", ["number"], " of ", ["count"]],
+  "4b13408f82da728d": "Vorheriger Halt",
+  "8c1c30d4693ca746": "Nächster Halt",
+  "a30b5792c9e8f09c": ["Loading ", ["path"], "..."],
+  "91d37994424a1f3f": [
+    ["path"],
+    " lines ",
+    ["start"],
+    "-",
+    ["end"],
+    " are not in the loaded diff."
+  ],
+  "7f05d64bffb8b53a": "Open in Code",
+  "e939b82d11ab1f54": "Auch in diesem Halt",
+  "9dcb18a39ba4ef62": "Dateien in diesem Halt",
+  "82e38af285845cd4": "Diff wird geladen...",
+  "834913554fc51dd1": "Diese Datei ist nicht im geladenen Diff.",
   "241b98c26ee091c8": "Fragen zum Nachdenken",
   "272aeef8deaa6a25": "Agenten fragen: ",
-  "f8962773eb6a6afc": "Fragen",
+  "309ea7956c727ded": "Ask about this stop",
+  "46ffeaaa9ab5eb68": ["Next: ", ["title"]],
+  "8f7ea3c09713225a": "Finish review",
+  "0ca61af04ea4ec60": "Die Änderung wird gelesen...",
+  "cdc79f89cc7f2c36": "Technical details",
+  "8ef41b4800721c82": "Review-Leitfaden wird geschrieben",
+  "0c73e4c861a65a24": "Noch kein Review-Leitfaden",
+  "da5fce0e699f036b": "Review-Leitfaden konnte nicht geschrieben werden",
+  "62130ebf52fc7259": "Ein Agent liest die Änderung. Eine große dauert ein paar Minuten. Du kannst gehen; du wirst benachrichtigt, wenn er fertig ist.",
+  "d2b16acc2521e9f2": "Ein Leitfaden ist ein Rundgang durch die Änderung: Stationen im Code in Lesereihenfolge, mit den Entscheidungen, die nur ein Maintainer treffen kann.",
+  "67a00ee3872d64a9": "Dieser Leitfaden wird neu geschrieben. Du wirst benachrichtigt, wenn der neue fertig ist.",
+  "2039a182936c952f": "Vor dem letzten Push geschrieben.",
+  "89fe22755a8eca0f": "Dieser Leitfaden konnte nicht neu geschrieben werden. Prüfe das Modell für Review-Leitfäden unter Einstellungen → Versionskontrolle.",
+  "d951ede18d88ab8c": "Neu schreiben",
+  "07e4f4797e7a2f52": ["The diff could not be loaded, so excerpts are missing: ", ["error"]],
+  "ddce383432164274": "This change has no files to tour.",
   "14ed940d36adb12d": [
     [
       "count",

@@ -6282,7 +6282,6 @@
   "a5c773ea160bd33a": "Close find",
   "eb14f029220a1981": "Dismiss error",
   "837993cecee361ca": "Conversation",
-  "a375dcd0b23c850d": "Preview",
   "4963c6955bddfb92": "Loading the thread…",
   "357c7867ce2cd6fd": "Send a message to start the conversation.",
   "17b875b68b15c9d7": "Scroll to end",
@@ -6291,6 +6290,7 @@
   "1d71de619ed453a1": "Preparing worktree",
   "a3bf0c85c10be78d": "Side chats cannot start side chats.",
   "071b8c1c6ac06f60": "Send a message to decline and redirect the agent",
+  "a375dcd0b23c850d": "Preview",
   "b155a9a21242207e": "Context from",
   "fe3b3460786d3529": "Subagent of",
   "06eaa31e4413f4f0": "Open parent thread",
@@ -8834,33 +8834,66 @@
   "3e2bfa1bf4ad5551": "A product call",
   "639eca5ec1a73f26": "A risk to judge",
   "391039d1a7a1a337": "An accessibility call",
-  "af9995aeed81e353": "Writing guide...",
-  "809ad4bcb44ffae0": "Rewrite guide",
-  "da5fce0e699f036b": "Could not write a review guide",
-  "8ef41b4800721c82": "Writing a review guide",
-  "0c73e4c861a65a24": "No review guide yet",
-  "62130ebf52fc7259": "An agent is reading the change. A large one takes a few minutes. You can leave; you will be told when it is ready.",
-  "d2b16acc2521e9f2": "A guide is a tour of the change: stops through the code in reading order, with the calls only a maintainer can make.",
-  "127d6ed49b6509fe": [
+  "ad3e6a81a1f08e84": "Check the review guide model in Settings → Source control, then try again.",
+  "21f01eabc7b5096e": "Review tour",
+  "16d94435a8c5fa70": [
+    [
+      "total",
+      "plural",
+      {
+        "one": [["reviewed"], " of ", ["total"], " read"],
+        "other": [["reviewed"], " of ", ["total"], " read"]
+      }
+    ]
+  ],
+  "a4d53f024fc1fa78": ["Stop ", ["number"], ", read"],
+  "22f417411b43a1d1": "Look closely",
+  "a8d5b7e60b3d2e75": "Notes on this stop",
+  "67d8d81163c601bc": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " stop"],
-        "other": [["count"], " stops"]
+        "one": [["count"], " note"],
+        "other": [["count"], " notes"]
       }
-    ],
-    ", written ",
-    ["date"],
-    " for ",
-    ["sha"]
+    ]
   ],
-  "2039a182936c952f": "Written before the latest push.",
-  "99c9fc935c19d618": "Look at",
-  "ca5a04bf055a6129": [["location"], " (old)"],
+  "cbaba607fa84fe01": ["Stop ", ["number"], " of ", ["count"]],
+  "4b13408f82da728d": "Previous stop",
+  "8c1c30d4693ca746": "Next stop",
+  "a30b5792c9e8f09c": ["Loading ", ["path"], "..."],
+  "91d37994424a1f3f": [
+    ["path"],
+    " lines ",
+    ["start"],
+    "-",
+    ["end"],
+    " are not in the loaded diff."
+  ],
+  "7f05d64bffb8b53a": "Open in Code",
+  "e939b82d11ab1f54": "Also in this stop",
+  "9dcb18a39ba4ef62": "Files in this stop",
+  "82e38af285845cd4": "Loading the diff...",
+  "834913554fc51dd1": "This file is not in the loaded diff.",
   "241b98c26ee091c8": "Questions to consider",
   "272aeef8deaa6a25": "Ask an agent: ",
-  "f8962773eb6a6afc": "Ask",
+  "309ea7956c727ded": "Ask about this stop",
+  "46ffeaaa9ab5eb68": ["Next: ", ["title"]],
+  "8f7ea3c09713225a": "Finish review",
+  "0ca61af04ea4ec60": "Reading the change...",
+  "cdc79f89cc7f2c36": "Technical details",
+  "8ef41b4800721c82": "Writing a review guide",
+  "0c73e4c861a65a24": "No review guide yet",
+  "da5fce0e699f036b": "Could not write a review guide",
+  "62130ebf52fc7259": "An agent is reading the change. A large one takes a few minutes. You can leave; you will be told when it is ready.",
+  "d2b16acc2521e9f2": "A guide is a tour of the change: stops through the code in reading order, with the calls only a maintainer can make.",
+  "67a00ee3872d64a9": "Rewriting this guide. You will be told when the new one is ready.",
+  "2039a182936c952f": "Written before the latest push.",
+  "89fe22755a8eca0f": "Could not rewrite this guide. Check the review guide model in Settings → Source control.",
+  "d951ede18d88ab8c": "Rewrite",
+  "07e4f4797e7a2f52": ["The diff could not be loaded, so excerpts are missing: ", ["error"]],
+  "ddce383432164274": "This change has no files to tour.",
   "14ed940d36adb12d": [
     [
       "count",

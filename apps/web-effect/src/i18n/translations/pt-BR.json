@@ -6421,7 +6421,6 @@
   "a5c773ea160bd33a": "Fechar a localização",
   "eb14f029220a1981": "Dispensar erro",
   "837993cecee361ca": "Conversa",
-  "a375dcd0b23c850d": "Pré-visualização",
   "4963c6955bddfb92": "Carregando a thread…",
   "357c7867ce2cd6fd": "Envie uma mensagem para iniciar a conversa.",
   "17b875b68b15c9d7": "Rolar até o fim",
@@ -6430,6 +6429,7 @@
   "1d71de619ed453a1": "Preparando o worktree",
   "a3bf0c85c10be78d": "Chats paralelos não podem iniciar chats paralelos.",
   "071b8c1c6ac06f60": "Envie uma mensagem para recusar e redirecionar o agente",
+  "a375dcd0b23c850d": "Pré-visualização",
   "b155a9a21242207e": "Contexto de",
   "fe3b3460786d3529": "Subagente de",
   "06eaa31e4413f4f0": "Abrir a thread principal",
@@ -8976,33 +8976,66 @@
   "3e2bfa1bf4ad5551": "Uma decisão de produto",
   "639eca5ec1a73f26": "Um risco a avaliar",
   "391039d1a7a1a337": "Uma decisão de acessibilidade",
-  "af9995aeed81e353": "Escrevendo o guia...",
-  "809ad4bcb44ffae0": "Reescrever guia",
-  "da5fce0e699f036b": "Não foi possível escrever um guia de revisão",
-  "8ef41b4800721c82": "Escrevendo um guia de revisão",
-  "0c73e4c861a65a24": "Nenhum guia de revisão ainda",
-  "62130ebf52fc7259": "Um agente está lendo a alteração. Uma grande leva alguns minutos. Você pode sair; você será avisado quando estiver pronto.",
-  "d2b16acc2521e9f2": "Um guia é um passeio pela alteração: paradas pelo código na ordem de leitura, com as decisões que só um mantenedor pode tomar.",
-  "127d6ed49b6509fe": [
+  "ad3e6a81a1f08e84": "Check the review guide model in Settings → Source control, then try again.",
+  "21f01eabc7b5096e": "Tour de revisão",
+  "16d94435a8c5fa70": [
+    [
+      "total",
+      "plural",
+      {
+        "one": [["reviewed"], " de ", ["total"], " lido"],
+        "other": [["reviewed"], " de ", ["total"], " lidos"]
+      }
+    ]
+  ],
+  "a4d53f024fc1fa78": ["Parada ", ["number"], ", lida"],
+  "22f417411b43a1d1": "Look closely",
+  "a8d5b7e60b3d2e75": "Notes on this stop",
+  "67d8d81163c601bc": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " parada"],
-        "other": [["count"], " paradas"]
+        "one": [["count"], " nota"],
+        "other": [["count"], " notas"]
       }
-    ],
-    ", escrito em ",
-    ["date"],
-    " para ",
-    ["sha"]
+    ]
   ],
-  "2039a182936c952f": "Escrito antes do push mais recente.",
-  "99c9fc935c19d618": "Olhar",
-  "ca5a04bf055a6129": [["location"], " (antigo)"],
+  "cbaba607fa84fe01": ["Stop ", ["number"], " of ", ["count"]],
+  "4b13408f82da728d": "Parada anterior",
+  "8c1c30d4693ca746": "Próxima parada",
+  "a30b5792c9e8f09c": ["Loading ", ["path"], "..."],
+  "91d37994424a1f3f": [
+    ["path"],
+    " lines ",
+    ["start"],
+    "-",
+    ["end"],
+    " are not in the loaded diff."
+  ],
+  "7f05d64bffb8b53a": "Open in Code",
+  "e939b82d11ab1f54": "Também nesta parada",
+  "9dcb18a39ba4ef62": "Arquivos nesta parada",
+  "82e38af285845cd4": "Carregando o diff...",
+  "834913554fc51dd1": "Este arquivo não está no diff carregado.",
   "241b98c26ee091c8": "Perguntas a considerar",
   "272aeef8deaa6a25": "Pergunte a um agente: ",
-  "f8962773eb6a6afc": "Perguntar",
+  "309ea7956c727ded": "Ask about this stop",
+  "46ffeaaa9ab5eb68": ["Next: ", ["title"]],
+  "8f7ea3c09713225a": "Finish review",
+  "0ca61af04ea4ec60": "Lendo a alteração...",
+  "cdc79f89cc7f2c36": "Technical details",
+  "8ef41b4800721c82": "Escrevendo um guia de revisão",
+  "0c73e4c861a65a24": "Nenhum guia de revisão ainda",
+  "da5fce0e699f036b": "Não foi possível escrever um guia de revisão",
+  "62130ebf52fc7259": "Um agente está lendo a alteração. Uma grande leva alguns minutos. Você pode sair; você será avisado quando estiver pronto.",
+  "d2b16acc2521e9f2": "Um guia é um passeio pela alteração: paradas pelo código na ordem de leitura, com as decisões que só um mantenedor pode tomar.",
+  "67a00ee3872d64a9": "Reescrevendo este guia. Você será avisado quando o novo estiver pronto.",
+  "2039a182936c952f": "Escrito antes do push mais recente.",
+  "89fe22755a8eca0f": "Não foi possível reescrever este guia. Verifique o modelo do guia de revisão em Configurações → Controle de versão.",
+  "d951ede18d88ab8c": "Reescrever",
+  "07e4f4797e7a2f52": ["The diff could not be loaded, so excerpts are missing: ", ["error"]],
+  "ddce383432164274": "This change has no files to tour.",
   "14ed940d36adb12d": [
     [
       "count",

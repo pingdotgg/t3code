@@ -7125,7 +7125,6 @@
   "a5c773ea160bd33a": "Zamknij wyszukiwanie",
   "eb14f029220a1981": "Zamknij błąd",
   "837993cecee361ca": "Rozmowa",
-  "a375dcd0b23c850d": "Podgląd",
   "4963c6955bddfb92": "Wczytywanie wątku…",
   "357c7867ce2cd6fd": "Wyślij wiadomość, aby rozpocząć rozmowę.",
   "17b875b68b15c9d7": "Przewiń na koniec",
@@ -7134,6 +7133,7 @@
   "1d71de619ed453a1": "Przygotowywanie worktree",
   "a3bf0c85c10be78d": "Czaty boczne nie mogą uruchamiać czatów bocznych.",
   "071b8c1c6ac06f60": "Wyślij wiadomość, aby odrzucić żądanie i przekierować agenta",
+  "a375dcd0b23c850d": "Podgląd",
   "b155a9a21242207e": "Kontekst z",
   "fe3b3460786d3529": "Subagent od",
   "06eaa31e4413f4f0": "Otwórz wątek nadrzędny",
@@ -9914,35 +9914,70 @@
   "3e2bfa1bf4ad5551": "Decyzja produktowa",
   "639eca5ec1a73f26": "Ryzyko do oceny",
   "391039d1a7a1a337": "Decyzja dotycząca dostępności",
-  "af9995aeed81e353": "Pisanie przewodnika...",
-  "809ad4bcb44ffae0": "Przepisz przewodnik",
-  "da5fce0e699f036b": "Nie udało się napisać przewodnika po przeglądzie",
-  "8ef41b4800721c82": "Pisanie przewodnika po przeglądzie",
-  "0c73e4c861a65a24": "Brak przewodnika po przeglądzie",
-  "62130ebf52fc7259": "Agent czyta zmianę. Duża zajmuje kilka minut. Możesz wyjść; powiadomimy Cię, gdy będzie gotowa.",
-  "d2b16acc2521e9f2": "Przewodnik to oprowadzanie po zmianie: przystanki w kodzie w kolejności czytania, z decyzjami, które może podjąć tylko opiekun.",
-  "127d6ed49b6509fe": [
+  "ad3e6a81a1f08e84": "Check the review guide model in Settings → Source control, then try again.",
+  "21f01eabc7b5096e": "Przegląd z przewodnikiem",
+  "16d94435a8c5fa70": [
+    [
+      "total",
+      "plural",
+      {
+        "few": ["przeczytano ", ["reviewed"], " z ", ["total"]],
+        "many": ["przeczytano ", ["reviewed"], " z ", ["total"]],
+        "one": ["przeczytano ", ["reviewed"], " z ", ["total"]],
+        "other": ["przeczytano ", ["reviewed"], " z ", ["total"]]
+      }
+    ]
+  ],
+  "a4d53f024fc1fa78": ["Przystanek ", ["number"], ", przeczytane"],
+  "22f417411b43a1d1": "Look closely",
+  "a8d5b7e60b3d2e75": "Notes on this stop",
+  "67d8d81163c601bc": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " przystanek"],
-        "few": [["count"], " przystanki"],
-        "many": [["count"], " przystanków"],
-        "other": [["count"], " przystanku"]
+        "few": [["count"], " notatki"],
+        "many": [["count"], " notatek"],
+        "one": [["count"], " notatka"],
+        "other": [["count"], " notatek"]
       }
-    ],
-    ", napisano ",
-    ["date"],
-    " dla ",
-    ["sha"]
+    ]
   ],
-  "2039a182936c952f": "Napisany przed ostatnim pushem.",
-  "99c9fc935c19d618": "Na co patrzeć",
-  "ca5a04bf055a6129": [["location"], " (stara wersja)"],
+  "cbaba607fa84fe01": ["Stop ", ["number"], " of ", ["count"]],
+  "4b13408f82da728d": "Poprzedni przystanek",
+  "8c1c30d4693ca746": "Następny przystanek",
+  "a30b5792c9e8f09c": ["Loading ", ["path"], "..."],
+  "91d37994424a1f3f": [
+    ["path"],
+    " lines ",
+    ["start"],
+    "-",
+    ["end"],
+    " are not in the loaded diff."
+  ],
+  "7f05d64bffb8b53a": "Open in Code",
+  "e939b82d11ab1f54": "Także w tym przystanku",
+  "9dcb18a39ba4ef62": "Pliki w tym przystanku",
+  "82e38af285845cd4": "Wczytywanie diffa...",
+  "834913554fc51dd1": "Tego pliku nie ma we wczytanym diffie.",
   "241b98c26ee091c8": "Pytania do rozważenia",
   "272aeef8deaa6a25": "Zapytaj agenta: ",
-  "f8962773eb6a6afc": "Zapytaj",
+  "309ea7956c727ded": "Ask about this stop",
+  "46ffeaaa9ab5eb68": ["Next: ", ["title"]],
+  "8f7ea3c09713225a": "Finish review",
+  "0ca61af04ea4ec60": "Czytanie zmiany...",
+  "cdc79f89cc7f2c36": "Technical details",
+  "8ef41b4800721c82": "Pisanie przewodnika po przeglądzie",
+  "0c73e4c861a65a24": "Brak przewodnika po przeglądzie",
+  "da5fce0e699f036b": "Nie udało się napisać przewodnika po przeglądzie",
+  "62130ebf52fc7259": "Agent czyta zmianę. Duża zajmuje kilka minut. Możesz wyjść; powiadomimy Cię, gdy będzie gotowa.",
+  "d2b16acc2521e9f2": "Przewodnik to oprowadzanie po zmianie: przystanki w kodzie w kolejności czytania, z decyzjami, które może podjąć tylko opiekun.",
+  "67a00ee3872d64a9": "Przepisywanie tego przewodnika. Powiadomimy Cię, gdy nowy będzie gotowy.",
+  "2039a182936c952f": "Napisany przed ostatnim pushem.",
+  "89fe22755a8eca0f": "Nie udało się przepisać tego przewodnika. Sprawdź model przewodnika po przeglądzie w Ustawienia → Kontrola wersji.",
+  "d951ede18d88ab8c": "Przepisz",
+  "07e4f4797e7a2f52": ["The diff could not be loaded, so excerpts are missing: ", ["error"]],
+  "ddce383432164274": "This change has no files to tour.",
   "14ed940d36adb12d": [
     [
       "count",

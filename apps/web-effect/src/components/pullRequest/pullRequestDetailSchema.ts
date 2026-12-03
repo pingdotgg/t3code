@@ -138,6 +138,7 @@ export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
   ReceivedPullRequestDetail: {},
   SucceededCopy: { label: Schema.String, copied: Schema.Boolean },
   ReceivedRefreshSignal: {},
+  RequestedFinishReviewFromGuide: {},
   SelectedTab: { tab: DetailTab },
   PressedRefresh: {},
   PressedRetry: {},
