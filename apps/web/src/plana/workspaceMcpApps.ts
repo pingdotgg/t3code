@@ -120,12 +120,16 @@ function ensureEventsSubscribed() {
     return;
   }
   eventsSubscribed = true;
+  let connections = 0;
   subscribeWorkspaceMcpEvents(
     (data) => {
       try {
         const parsed = JSON.parse(data) as { type?: string };
         if (parsed.type === "connected") {
           setState((prev) => (prev.eventsConnected ? prev : { ...prev, eventsConnected: true }));
+          // Changes made while the stream was down were never announced.
+          connections += 1;
+          if (connections > 1) void fetchWorkspaceMcpApps(true);
         } else if (parsed.type === "resources_changed") {
           void fetchWorkspaceMcpApps(true);
         }
