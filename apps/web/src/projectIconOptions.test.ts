@@ -4,8 +4,19 @@ import { lucideIconByName } from "./lib/lucideIconByName";
 import { filterProjectIconNames, firstEmoji, isValidProjectMonogram } from "./projectIconOptions";
 
 describe("projectIconOptions", () => {
-  it("resolves every offered icon name, including saved legacy spellings", () => {
-    for (const name of filterProjectIconNames("")) expect(lucideIconByName(name)).toBeDefined();
+  it("offers and finds resolvable icon names, including saved legacy spellings", () => {
+    for (const [label, query] of [
+      ["initial", ""],
+      ["search", "Alarm Clock Check"],
+    ] as const) {
+      const names = filterProjectIconNames(query);
+      expect(names, label).not.toHaveLength(0);
+      for (const name of names) expect(lucideIconByName(name), name).toBeDefined();
+    }
+    expect(filterProjectIconNames("")).not.toContain("alarm-clock-check");
+    expect(filterProjectIconNames("Alarm Clock Check")).toContain("alarm-clock-check");
+    expect(lucideIconByName("alarm-clock-check")).toBe(AlarmClockCheck);
+    expect(filterProjectIconNames("no-such-icon")).toEqual([]);
     expect(lucideIconByName("layers-3")).toBe(Layers3);
     expect(lucideIconByName("arrow-down-01")).toBe(ArrowDown01);
     expect(lucideIconByName("arrow-down-0-1")).toBe(ArrowDown01);
