@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { OrchestrationV2RuntimeRequest } from "@t3tools/contracts";
+import { OrchestrationV2RuntimeRequest, RuntimeRequestId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 import { findInRows, findMatchAt } from "../../components/thread/threadFind.ts";
@@ -265,7 +265,14 @@ it("asks an open question in the composer and notes it in the timeline", () => {
       canRespond,
       options: questions[0]?.options.map((option) => option.value),
     })),
-    [{ requestId: "req-1", dismissible: true, canRespond: true, options: ["SQLite"] }],
+    [
+      {
+        requestId: RuntimeRequestId.make("req-1"),
+        dismissible: true,
+        canRespond: true,
+        options: ["SQLite"],
+      },
+    ],
   );
   const labels = snapshot.rows.flatMap((row) =>
     row._tag === "WorkGroup" ? row.entries.map((entry) => mFallback(entry.label)) : [],

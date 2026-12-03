@@ -5,6 +5,7 @@ import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 
 import { ThreadRow } from "../../domain/thread/timeline.ts";
+import { PlayWhileVisible } from "./mounts.ts";
 import { TimelineRow, TimelineRowEvents } from "./TimelineRow.ts";
 
 const threadId = ThreadId.make("thread-1");
@@ -54,6 +55,31 @@ const approval = ThreadRow.ApprovalRequest({
 });
 
 describe("TimelineRow", () => {
+  it.effect("shimmers a compaction in progress, paused while it is off screen", () =>
+    Effect.gen(function* () {
+      // apps/web's live-activity-focus: PlayWhileVisible runs the CSS shimmer only on screen.
+      const compaction = yield* HtmlScene.make(TimelineRow, {
+        ...base,
+        row: ThreadRow.Compaction({
+          id: "compaction-1",
+          foldId: null,
+          title: "",
+          label: "Compacting context…",
+          before: null,
+          after: null,
+          failure: null,
+          active: true,
+        }),
+      });
+      compaction.expectMount(PlayWhileVisible());
+      const working = yield* HtmlScene.make(TimelineRow, {
+        ...base,
+        row: ThreadRow.Working({ id: "working-1", startedAt: "", compacting: true }),
+      });
+      working.expectMount(PlayWhileVisible());
+    }),
+  );
+
   it.effect("marks a steer the agent has not read yet, and only the first of a run", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(TimelineRow, { ...base, row: steer });

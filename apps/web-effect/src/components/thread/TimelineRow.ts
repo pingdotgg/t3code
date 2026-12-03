@@ -1,4 +1,4 @@
-import { Command, Component, UiSchema } from "effect/ui";
+import { Command, Component, UiSchema, type View } from "effect/ui";
 import { Html, HtmlFiles } from "effect/ui/html";
 import {
   GUEST_RENDER_ROUTE,
@@ -87,6 +87,7 @@ import {
 } from "../../lib/time.ts";
 import { MountPierreDiff } from "../../lib/pierreDiff.ts";
 import { ChatMarkdown, ChatMarkdownEvents } from "../../lib/wordsMarkdown.ts";
+import { PlayWhileVisible } from "./mounts.ts";
 import { isThreadActiveStatus } from "../../model.ts";
 import {
   Alert,
@@ -2289,12 +2290,51 @@ function renderProviderError(
 }
 
 // apps/web ContextCompactionTimelineRow.
+/**
+ * apps/web ActivityShimmerOverlay over a live label: a copy of it in the foreground colour, masked
+ * to a band that steps across. The holder is the label's own box, which the band is clipped to.
+ */
+function withShimmer<R>(
+  h: H,
+  holderClass: string,
+  /** Draws the label; `copy` keys the shimmer's copy apart from the label itself. */
+  content: (copy: "label" | "shimmer") => View.Children<TimelineRowMessage, R>,
+) {
+  return h.span
+    .class(holderClass)
+    .onMount(PlayWhileVisible())
+    .children(
+      ...content("label"),
+      h.span
+        .key("shimmer")
+        .attr("aria-hidden", "true")
+        .class("live-activity-focus pointer-events-none absolute inset-y-0 select-none")
+        .children(
+          h.span
+            .class("live-activity-focus-counter block")
+            .children(
+              h.span
+                .class("live-activity-focus-aligned block text-foreground")
+                .children(...content("shimmer")),
+            ),
+        ),
+    );
+}
+
 function renderCompaction(h: H, m: M, row: Extract<ThreadRow, { _tag: "Compaction" }>) {
   const failed = row.failure !== null;
   const tokens =
     row.before !== null && row.after !== null ? { before: row.before, after: row.after } : null;
   const label = row.title ? m(row.title) : m(row.label);
   const rule = () => h.span.class("h-px flex-1", failed ? "bg-destructive/30" : "bg-border/70");
+  const content = () =>
+    h.span
+      .class("flex min-w-0 items-center gap-1.5")
+      .children(
+        LucideIcon(h, failed ? CircleAlert : Minimize2, { size: 12 }),
+        tokens === null ? label : withArrow(h, compactedLabel(m, row.title, tokens)),
+        failed && h.span.class("min-w-0 truncate opacity-80").children(`· ${row.failure}`),
+      );
   return h.div
     .attr("data-timeline-row", "compaction")
     .attr("data-active", row.active ? "true" : undefined)
@@ -2306,13 +2346,9 @@ function renderCompaction(h: H, m: M, row: Extract<ThreadRow, { _tag: "Compactio
     )
     .children(
       rule(),
-      h.span
-        .class("flex min-w-0 items-center gap-1.5")
-        .children(
-          LucideIcon(h, failed ? CircleAlert : Minimize2, { size: 12 }),
-          tokens === null ? label : withArrow(h, compactedLabel(m, row.title, tokens)),
-          failed && h.span.class("min-w-0 truncate opacity-80").children(`· ${row.failure}`),
-        ),
+      row.active
+        ? withShimmer(h, "relative min-w-0 overflow-hidden", () => [content()])
+        : content(),
       rule(),
     );
 }
@@ -2573,18 +2609,24 @@ function renderRow(h: H, m: M, props: TimelineRowProps, model: Model, locale: st
               "flex h-6 min-w-0 items-baseline gap-2 px-1 text-sm leading-relaxed text-muted-foreground tabular-nums",
             )
             .children(
-              h.span.class("relative shrink-0 overflow-hidden whitespace-nowrap").children(
-                row.preparing === true
-                  ? shimmerLabel(h, m(msg("Setting up worktree…")))
-                  : row.compacting
-                    ? h.span.class("inline-flex items-center gap-1.5").children(
-                        LucideIcon(h, Minimize2, { size: 12 }),
-                        WorkingTimer(h, {
-                          props: { startedAt: row.startedAt, activity: "compacting" },
-                        }),
-                      )
-                    : WorkingTimer(h, { props: { startedAt: row.startedAt, activity: "working" } }),
-              ),
+              // apps/web shimmers the label while a worktree is set up or history compacts.
+              row.preparing === true || row.compacting
+                ? withShimmer(h, "relative shrink-0 overflow-hidden whitespace-nowrap", (copy) => [
+                    row.preparing === true
+                      ? m(msg("Setting up worktree…"))
+                      : h.span.class("inline-flex items-center gap-1.5").children(
+                          LucideIcon(h, Minimize2, { size: 12 }),
+                          WorkingTimer(h, {
+                            key: copy,
+                            props: { startedAt: row.startedAt, activity: "compacting" },
+                          }),
+                        ),
+                  ])
+                : h.span.class("relative shrink-0 overflow-hidden whitespace-nowrap").children(
+                    WorkingTimer(h, {
+                      props: { startedAt: row.startedAt, activity: "working" },
+                    }),
+                  ),
               row.backgroundSetup !== undefined &&
                 !props.readOnly &&
                 backgroundSetupChip(h, m, row.backgroundSetup, props, model),
