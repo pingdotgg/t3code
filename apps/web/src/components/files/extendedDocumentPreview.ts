@@ -22,10 +22,11 @@ import {
 
 const TABLE_PREVIEW_MAX_ROWS = 500;
 const TABLE_PREVIEW_MAX_COLUMNS = 50;
-// Window-title (OSC) controls; terminalOutputPlainText strips only CSI.
-const NOTEBOOK_OSC_PATTERN = /\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/gu;
+// Window-title (OSC) controls, ended by BEL or 7- or 8-bit ST; terminalOutputPlainText strips only CSI.
+const NOTEBOOK_OSC_PATTERN =
+  /(?:\u001b\]|\u009d)[^\u0007\u001b\u009c]*(?:\u0007|\u001b\\|\u009c)/gu;
 const notebookPlainText = (text: string) =>
-  terminalOutputPlainText(text).replaceAll(NOTEBOOK_OSC_PATTERN, "");
+  terminalOutputPlainText(text.replaceAll(NOTEBOOK_OSC_PATTERN, ""));
 
 function base64ImageFits(base64: string) {
   return (
@@ -599,7 +600,7 @@ function tracebackLines(value: unknown): unknown {
   if (!Array.isArray(value)) return value;
   const frames = value
     .filter((frame): frame is string => typeof frame === "string")
-    .map(terminalOutputPlainText);
+    .map(notebookPlainText);
   return frames.map((frame, index) =>
     index && !frames[index - 1]!.endsWith("\n") ? `\n${frame}` : frame,
   );
