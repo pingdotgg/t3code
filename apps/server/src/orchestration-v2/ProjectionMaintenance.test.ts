@@ -507,6 +507,107 @@ it.effect("a deleted thread keeps only its tombstone", () =>
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("a deleted lesson and side chat keep no text in their tombstones", () =>
+  Effect.gen(function* () {
+    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* DateTime.now;
+    const lesson: OrchestrationV2AppThread = {
+      ...makeThread(ThreadId.make("thread:purge-lesson"), now),
+      lesson: {
+        topic: "secret topic",
+        depth: "overview",
+        purpose: "outcome",
+        goal: "secret goal",
+        source: { threadId: ThreadId.make("thread:purge-source"), excerpt: "secret source" },
+      },
+    };
+    const anchorMessageId = MessageId.make("message:purge-anchor");
+    const sideChat: OrchestrationV2AppThread = {
+      ...makeThread(ThreadId.make("thread:purge-side-chat"), now),
+      sideChat: {
+        lessonThreadId: lesson.id,
+        anchor: {
+          embedTitle: "secret embed",
+          threadId: lesson.id,
+          messageId: anchorMessageId,
+          start: 0,
+          end: 6,
+          prefix: "secret prefix",
+          suffix: "secret suffix",
+        },
+        section: "secret section",
+        excerpt: "secret excerpt",
+        excerptContext: "secret context",
+        label: "secret label",
+        opening: { status: "ready", text: "secret opening", requestId: "request:opening" },
+        done: {
+          at: DateTime.formatIso(now),
+          outcome: {
+            status: "failed",
+            note: "secret note",
+            requestId: "request:outcome",
+            error: "secret error",
+            nestedNotes: ["secret nested"],
+          },
+        },
+        deliveredNote: "secret delivered",
+        deliveredNestedNotes: ["secret delivered nested"],
+      },
+    };
+    yield* writeThread(lesson, now);
+    yield* writeThread(sideChat, now);
+    // A summary or note still being written for the side chat does not hold its purge back.
+    yield* sql`
+      INSERT INTO orchestration_v2_effect_outbox (
+        effect_id, command_id, thread_id, effect_type, payload_json, status,
+        available_at, created_at, updated_at
+      ) VALUES (
+        'effect:purge-opening', 'command:purge-opening', ${sideChat.id}, 'side-chat.opening',
+        '{"type":"side-chat.opening"}', 'running', '2026-11-01T00:00:00.000Z',
+        '2026-11-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z'
+      ), (
+        'effect:purge-outcome', 'command:purge-outcome', ${sideChat.id}, 'side-chat.outcome',
+        '{"type":"side-chat.outcome","requestId":"request:outcome"}', 'pending',
+        '2026-11-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z'
+      )
+    `;
+    yield* deleteThread(lesson, now);
+    yield* deleteThread(sideChat, now);
+    yield* maintenance.purgeDeletedThread(lesson.id);
+    yield* maintenance.purgeDeletedThread(sideChat.id);
+
+    const leaks = sql<{ readonly count: number }>`
+      SELECT
+        (SELECT COUNT(*) FROM orchestration_events
+          WHERE stream_id IN (${lesson.id}, ${sideChat.id}) AND payload_json LIKE '%secret%')
+        + (SELECT COUNT(*) FROM orchestration_v2_projection_threads
+          WHERE thread_id IN (${lesson.id}, ${sideChat.id}) AND payload_json LIKE '%secret%')
+        AS count
+    `;
+    assert.equal((yield* leaks)[0]?.count, 0);
+    const tombstone = yield* projections.getThread(sideChat.id);
+    assert.equal(tombstone.sideChat?.lessonThreadId, lesson.id);
+    assert.equal(tombstone.sideChat?.anchor.messageId, anchorMessageId);
+    assert.equal((yield* projections.getThread(lesson.id)).lesson?.depth, "overview");
+
+    // Tombstones an earlier build left with the text are found again by the sweep.
+    for (const [threadId, field] of [
+      [lesson.id, "$.lesson.topic"],
+      [sideChat.id, "$.sideChat.excerpt"],
+    ] as const) {
+      yield* sql`
+        UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, ${field}, 'secret again')
+        WHERE thread_id = ${threadId}
+      `;
+      yield* maintenance.pruneEventStore();
+      assert.equal((yield* leaks)[0]?.count, 0);
+    }
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("a deleted run-fork source stays until its last live fork is deleted", () =>
   Effect.gen(function* () {
     const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;

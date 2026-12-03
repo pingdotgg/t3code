@@ -9,7 +9,7 @@ import * as NodeDnsPromises from "node:dns/promises";
 
 import * as ProcessRunner from "../processRunner.ts";
 import { openZipArchive } from "../zipArchive.ts";
-import { auditDownload, type DownloadAuditContext } from "./downloadAudit.ts";
+import { auditDownload, type DownloadAuditContext } from "@t3tools/shared/downloadAudit";
 
 export class CourseIngestError extends Schema.TaggedError<CourseIngestError>()(
   "CourseIngestError",
@@ -790,6 +790,12 @@ const ingestYoutube = Effect.fn("course.ingestYoutube")(function* (
     );
   }
   const listing = yield* runYtDlp(["--flat-playlist", "-J", "--", source]);
+  if (options.audit) {
+    const audit = options.audit;
+    yield* Effect.promise(() =>
+      auditDownload(audit, { url: source, kind: "course", body: Buffer.from(listing) }),
+    );
+  }
   const metadata = asRecord(parseJson(listing));
   const description = stringValue(metadata.description) ?? "";
   const ocw = description.match(/https?:\/\/ocw\.mit\.edu\/(?:courses\/[^\s)]+|[^\s)]+)/i)?.[0];
@@ -910,6 +916,7 @@ export const ingestCourse = (
 /** Captions for one YouTube video as `[mm:ss] text` lines. */
 export const fetchYoutubeTranscript = Effect.fn("course.fetchYoutubeTranscript")(function* (
   youtubeId: string,
+  audit?: DownloadAuditContext,
 ) {
   const directory = yield* tryIo("Could not make a temp folder", () =>
     NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-course-")),
@@ -936,11 +943,18 @@ export const fetchYoutubeTranscript = Effect.fn("course.fetchYoutubeTranscript")
       .filter((file) => file.endsWith(".json3"))
       .sort((a, b) => (a.includes(".en.") ? -1 : 0) - (b.includes(".en.") ? -1 : 0))[0];
     if (!caption) return yield* fail("yt-dlp did not produce an English transcript.");
-    return json3ToText(
-      yield* tryIo("Could not read captions", () =>
-        NodeFSP.readFile(NodePath.join(directory, caption), "utf8"),
-      ),
+    const captions = yield* tryIo("Could not read captions", () =>
+      NodeFSP.readFile(NodePath.join(directory, caption)),
     );
+    if (audit)
+      yield* Effect.promise(() =>
+        auditDownload(audit, {
+          url: `https://www.youtube.com/watch?v=${youtubeId}`,
+          kind: "course",
+          body: captions,
+        }),
+      );
+    return json3ToText(captions.toString("utf8"));
   }).pipe(
     Effect.ensuring(
       Effect.promise(() =>

@@ -5,7 +5,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeNet from "node:net";
 import * as Effect from "effect/Effect";
-import { FetchHttpClient, HttpClient } from "effect/http";
+import { FetchHttpClient, HttpClient, type HttpClientResponse } from "effect/http";
 
 export interface DownloadAuditContext {
   readonly stateDir: string;
@@ -19,7 +19,8 @@ export type DownloadAuditKind =
   | "speech-model"
   | "browser"
   | "provider"
-  | "device-tool";
+  | "device-tool"
+  | "manifest";
 export interface DownloadAuditHop {
   readonly url: string;
   readonly status: number | null;
@@ -58,6 +59,20 @@ export const withAuditHops = (client: HttpClient.HttpClient, hops: Array<Downloa
       Effect.provideService(effect, FetchHttpClient.RequestInit, { redirect: "manual" }),
     ),
   );
+/** Records a response and its body; the body is cached, so the caller can still read it. */
+export const auditResponse =
+  (context: DownloadAuditContext, attempt: Pick<DownloadAuditAttempt, "url" | "kind" | "hops">) =>
+  (response: HttpClientResponse.HttpClientResponse) =>
+    Effect.flatMap(response.arrayBuffer, (body) =>
+      Effect.promise(() =>
+        auditDownload(context, {
+          ...attempt,
+          status: response.status,
+          contentType: response.headers["content-type"] ?? null,
+          body: new Uint8Array(body),
+        }),
+      ),
+    );
 const SECRET = /token|key|sig|secret|pass|pw|pwd|auth|session|code|cred|jwt|access/i;
 const redactUrl = (raw: string) => {
   try {
@@ -72,6 +87,8 @@ const redactUrl = (raw: string) => {
     return "[invalid-url]";
   }
 };
+// Lines that failed to write since the last one that did, so the log itself shows the gap.
+let missedLines = 0;
 export const auditDownload = async (
   context: DownloadAuditContext,
   attempt: DownloadAuditAttempt,
@@ -94,6 +111,7 @@ export const auditDownload = async (
         await NodeFSP.appendFile(file, '{"capped":true}\n');
       return;
     }
+    const missed = missedLines;
     const line = {
       at: now.toISOString(),
       url: redactUrl(attempt.url),
@@ -109,9 +127,13 @@ export const auditDownload = async (
       courseId: context.courseId ?? null,
       ...(attempt.blocked ? { blocked: attempt.blocked } : {}),
       ...(attempt.error ? { error: attempt.error } : {}),
+      ...(missed > 0 ? { missedLines: missed } : {}),
     };
     await NodeFSP.appendFile(file, `${JSON.stringify(line)}\n`);
+    // Only what this line carried: a write that failed meanwhile is counted on the next one.
+    missedLines -= missed;
   } catch (cause) {
+    missedLines += 1;
     console.warn(`Could not write download audit log: ${String(cause)}`);
   }
 };

@@ -336,6 +336,17 @@ describe("CourseService", () => {
       });
       yield* Deferred.succeed(gate, undefined);
       assert.strictEqual((yield* Fiber.join(fiber)).unit.youtubeId, "video21");
+      // T3 Learn: the fetched captions are in the download audit log.
+      const auditDir = NodePath.join(dir, "audit");
+      const [auditFile] = NodeFS.readdirSync(auditDir);
+      assert.deepInclude(
+        JSON.parse(NodeFS.readFileSync(NodePath.join(auditDir, auditFile!), "utf8")),
+        {
+          url: "https://www.youtube.com/watch?v=video21",
+          kind: "course",
+          courseId: course.id,
+        },
+      );
       const noFetch = {
         run: () => Effect.die("no fetch"),
       } as unknown as ProcessRunner.ProcessRunner["Service"];
