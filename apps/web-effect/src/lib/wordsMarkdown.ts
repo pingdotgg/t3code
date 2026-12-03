@@ -1225,30 +1225,42 @@ function listenForMarkdownCopy(node: HTMLElement) {
 export const MountWordsMarkdown = Mount.make(
   "WordsMarkdown",
   { args: MarkdownArgs },
-  (node: HTMLDivElement, initial, changes) =>
-    Effect.gen(function* () {
+  (node: HTMLDivElement, initial, changes) => {
+    let generation = 0;
+    let drawn: MarkdownInput | null = null;
+    // Draws into the node as it's called, and returns the code highlighting still to do.
+    const draw = (input: MarkdownInput): (() => Effect.Effect<void>) => {
+      if (typeof window === "undefined" || !("innerHTML" in node)) return () => Effect.void;
+      drawn = input;
+      const current = ++generation;
+      const highlight = renderMarkdown(
+        node,
+        input,
+        () => generation !== current || !node.isConnected,
+        { onTableCopy: null, onRun: null, chips: "inert", images: null, onImages: null },
+      );
+      return () => highlight;
+    };
+    // Drawn as the mount starts, before the browser paints, so the raw text never shows.
+    const highlighted = draw(initial);
+    return Effect.gen(function* () {
       const lightbox = yield* ImageLightbox;
       const runFork = Effect.runForkWith(yield* Effect.context<never>());
-      let generation = 0;
       if (typeof window !== "undefined" && "addEventListener" in node) {
         listenForImagePreview(node, (gallery) => runFork(lightbox.show(gallery)));
         listenForMarkdownCopy(node);
       }
-      let latest = initial;
+      yield* Effect.forkScoped(highlighted());
       return yield* Stream.runForEach(withCodeRedraws(node, changes), (next) => {
-        if (typeof window === "undefined" || !("innerHTML" in node)) return Effect.void;
-        const input = next ?? latest;
-        latest = input;
-        const current = ++generation;
-        return renderMarkdown(node, input, () => generation !== current || !node.isConnected, {
-          onTableCopy: null,
-          onRun: null,
-          chips: "inert",
-          images: null,
-          onImages: null,
-        });
+        // The stream starts with the args already drawn; a theme change (null) redraws them.
+        const input = next ?? drawn;
+        if (input === null || (next !== null && drawn !== null && sameInput(drawn, next))) {
+          return Effect.void;
+        }
+        return draw(input)();
       }).pipe(Effect.as(Component.noop));
-    }),
+    });
+  },
 );
 
 const ImageRequestSchema = Schema.Struct({ path: Schema.String, hostOnly: Schema.Boolean });
