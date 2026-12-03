@@ -19,7 +19,7 @@ import type {
   ProjectCloneNotice,
   ProviderStatusNotice,
 } from "../../domain/composer/composerSchemas.ts";
-import { ComposerMessage, type ComposerModel } from "./composerState.ts";
+import { ComposerMessage, type ComposerView } from "./composerState.ts";
 
 type H = Html.H<ComposerMessage>;
 
@@ -198,7 +198,7 @@ export const serverUpdateKey = (
 const isReconnecting = (phase: string) => phase === "connecting" || phase === "reconnecting";
 
 /** Whether a reconnect still sits in apps/web's grace period, which hides its banner. */
-export const awaitingReconnectGrace = (model: ComposerModel): EnvironmentId | null => {
+export const awaitingReconnectGrace = (model: ComposerView): EnvironmentId | null => {
   const connection = model.notices.connection;
   return connection !== null &&
     isReconnecting(connection.phase) &&
@@ -238,7 +238,7 @@ export const limitRecoveryView = (
 };
 
 /** The recovery deadlines the banner's wording changes at. */
-export const recoveryDeadlines = (model: ComposerModel): ReadonlyArray<string> => {
+export const recoveryDeadlines = (model: ComposerView): ReadonlyArray<string> => {
   const notice = model.limitRecovery;
   if (notice === null) return [];
   const { displayAt } = limitRecoveryView(notice, model.passedRecoveryDeadlines);
@@ -258,7 +258,7 @@ export const projectCloneSendBlockReason = (clone: ProjectCloneNotice | null): s
 /** apps/web's usageLimitRecoveryBannerItem. */
 const limitRecoveryItem = (
   h: H,
-  model: ComposerModel,
+  model: ComposerView,
   notice: LimitRecoveryNotice,
   m: M,
 ): ComposerBannerItem => {
@@ -324,7 +324,7 @@ const limitRecoveryItem = (
 /** apps/web's ProviderStatusBanner as a composer banner. */
 const providerStatusItem = (
   h: H,
-  model: ComposerModel,
+  model: ComposerView,
   notice: ProviderStatusNotice,
   m: M,
 ): ComposerBannerItem => {
@@ -415,7 +415,7 @@ const projectCloneItem = (h: H, clone: ProjectCloneNotice, m: M): ComposerBanner
 export const composerBannerItems = (
   h: H,
   input: {
-    readonly model: ComposerModel;
+    readonly model: ComposerView;
     /** Provider status keys dismissed this session, from `DismissedProviderStatuses`. */
     readonly dismissedProviderStatus: ReadonlyArray<string>;
     /** The server update banner only shows on a started thread, as in apps/web. */

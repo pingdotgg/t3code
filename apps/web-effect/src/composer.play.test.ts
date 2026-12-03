@@ -133,6 +133,11 @@ const modelOptions = [
   },
 ];
 
+// The composer's queries route by environment, so its tests provide the primary one.
+const primaryEnvironment = EnvironmentServicesFixtures.makeMemory().pipe(
+  Layer.provideMerge(EnvironmentsFixtures.makeMemory([LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT])),
+);
+
 it.effect("composer inserts @ and # mentions, and sends model options and thread context", () => {
   const sent: Array<SendPromptInput> = [];
   return Effect.gen(function* () {
@@ -187,6 +192,7 @@ it.effect("composer inserts @ and # mentions, and sends model options and thread
   }).pipe(
     Effect.provide(
       Layer.mergeAll(
+        primaryEnvironment,
         T3ServerFixtures.makeMemory(),
         SettingsCoreApiFixtures.layerServerSettingsFromMemory.pipe(
           Layer.provideMerge(SettingsCoreApiFixtures.makeMemory()),
@@ -204,6 +210,7 @@ it.effect("composer inserts @ and # mentions, and sends model options and thread
 
 const composerLayers = (voice: ComposerApiFixtures.ComposerApiMemoryOptions) =>
   Layer.mergeAll(
+    primaryEnvironment,
     T3ServerFixtures.makeMemory(),
     SettingsCoreApiFixtures.layerServerSettingsFromMemory.pipe(
       Layer.provideMerge(SettingsCoreApiFixtures.makeMemory()),
@@ -318,6 +325,7 @@ it.effect("composer fits images to the provider's byte limit before uploading th
   }).pipe(
     Effect.provide(
       Layer.mergeAll(
+        primaryEnvironment,
         T3ServerFixtures.makeMemory(),
         SettingsCoreApiFixtures.layerServerSettingsFromMemory.pipe(
           Layer.provideMerge(SettingsCoreApiFixtures.makeMemory()),
@@ -476,6 +484,7 @@ it.effect("composer banners follow the environment's connection and server updat
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
+          primaryEnvironment,
           T3ServerFixtures.makeMemory(),
           SettingsCoreApiFixtures.layerServerSettingsFromMemory.pipe(
             Layer.provideMerge(SettingsCoreApiFixtures.makeMemory()),

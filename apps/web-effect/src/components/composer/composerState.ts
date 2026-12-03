@@ -205,7 +205,6 @@ export const ComposerModel = Schema.Struct({
   pickerPermissionsOpen: Schema.Boolean,
   /** Providers whose older models the picker shows. */
   expandedLegacy: Schema.Array(ProviderInstanceId),
-  favorites: Schema.Array(ModelFavorite),
   defaultRuntimeMode: RuntimeModeValue,
   optionsByModel: Schema.Record(Schema.String, Schema.Array(ModelOptionSelection)),
   runtimeModeOverride: Schema.NullOr(RuntimeModeValue),
@@ -229,14 +228,11 @@ export const ComposerModel = Schema.Struct({
     }),
   ),
   voiceSetup: Schema.NullOr(VoiceSetup),
-  catalog: Schema.NullOr(ComposerCatalog),
-  settings: ComposerSettings,
   stash: Schema.Array(StashEntry),
   dragActive: Schema.Boolean,
   historyIndex: Schema.NullOr(Schema.Number),
   /** The older page recall asked for, and how many prompts it had already gone back past. */
   historyLoading: Schema.NullOr(Schema.Struct({ page: Schema.String, recalled: Schema.Number })),
-  notices: ComposerEnvironmentNotices,
   /** The environment whose reconnect outlasted apps/web's 2 s grace, so its banner shows. */
   reconnectGraceFor: Schema.NullOr(EnvironmentId),
   /** The failed server update the user dismissed, as `serverUpdateKey` names it. */
@@ -254,6 +250,17 @@ export const ComposerModel = Schema.Struct({
   replacing: Schema.NullOr(Schema.Struct({ id: Schema.String, previousDraft: Schema.String })),
 });
 export type ComposerModel = typeof ComposerModel.Type;
+
+/** What the composer reads from its queries. It is never kept in the Model. */
+export interface ComposerData {
+  readonly catalog: ComposerCatalog | null;
+  readonly settings: ComposerSettings;
+  readonly favorites: ReadonlyArray<ModelFavorite>;
+  readonly notices: ComposerEnvironmentNotices;
+}
+
+/** The Model with the query data, as the view and its helpers read them. */
+export type ComposerView = ComposerModel & ComposerData;
 
 export const ComposerMessage = UiSchema.TaggedEnum({
   UpdatedDraft: { value: Schema.String },
@@ -355,7 +362,6 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   HoveredModelRow: { index: Schema.Number },
   ToggledFavorite: { provider: ProviderInstanceId, model: Schema.String },
   ToggledPickerPermissions: { open: Schema.Boolean },
-  ReceivedClientSettings: { settings: ComposerSettings, favorites: Schema.Array(ModelFavorite) },
   ReceivedDefaultRuntimeMode: { runtimeMode: RuntimeModeValue },
   PickedModel: { provider: ProviderInstanceId, model: Schema.String },
   ToggledModelSelection: { provider: ProviderInstanceId, model: Schema.String },
@@ -390,7 +396,6 @@ export const ComposerMessage = UiSchema.TaggedEnum({
     stash: Schema.Array(StashEntry),
     voiceAvailable: Schema.Boolean,
   },
-  ReceivedCatalog: { catalog: ComposerCatalog },
   PressedVoice: {},
   PressedFinishVoice: {},
   CancelledVoice: {},
@@ -436,7 +441,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   PressedRefreshVoiceMicrophones: {},
   PickedVoiceMicrophone: { entry: VoiceMicrophoneEntry },
   PressedStartDictating: {},
-  ReceivedNotices: { notices: ComposerEnvironmentNotices },
+  /** The environment's connection or server update notice changed. */
+  ChangedNotices: {},
   ElapsedReconnectGrace: { environmentId: EnvironmentId },
   PressedRetryConnection: { environmentId: EnvironmentId },
   DismissedServerUpdate: { key: Schema.String },

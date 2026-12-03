@@ -21,6 +21,7 @@ import {
   RuntimeMode,
   SpeechBenchmarkTier,
   ThreadId,
+  type ClientSettings,
   VoiceMicrophoneEntry,
 } from "@t3tools/contracts";
 import { chooseSetupSpeechModel } from "@t3tools/shared/speech";
@@ -137,9 +138,10 @@ import { MountPromptEditor, type PromptEditorEvent } from "./composer/promptEdit
 import { shouldTypeToFocusComposer } from "./composer/promptEditor/typeToFocus.ts";
 import { OpenCitationSource } from "../lib/markdown/citations.ts";
 import {
+  type ComposerCatalog,
   type ComposerCatalogProvider,
+  type ComposerEnvironmentNotices,
   DEFAULT_COMPOSER_SETTINGS,
-  ModelFavorite,
   type PullRequestMention,
   RuntimeModeValue,
   SendPromptInput,
@@ -152,12 +154,17 @@ import {
   ComposerEvents,
   ComposerMessage,
   ComposerModel,
+  type ComposerData,
+  type ComposerView,
   ComposerProps,
   DismissedProviderStatuses,
   type VoiceSetupModel,
 } from "./composer/composerState.ts";
 import { LiveTranscript, VoicePill, VoiceSetupDialog } from "./composer/ComposerVoice.ts";
 import { microphoneOrder, preferMicrophone } from "../domain/composer/microphones.ts";
+import { LiveClientSettings } from "../queries/LiveClientSettings.ts";
+import { LiveComposerCatalog } from "../queries/LiveComposerCatalog.ts";
+import { LiveComposerNotices } from "../queries/LiveComposerNotices.ts";
 import {
   adjacentPickerTab,
   currentDescriptors,
@@ -455,20 +462,33 @@ class SetThreadRuntimeMode extends Command.Service<SetThreadRuntimeMode>()(
   );
 }
 
-class SaveFavorites extends Command.Service<SaveFavorites>()("t3/ComposerSaveFavorites", {
-  args: { favorites: Schema.Array(ModelFavorite) },
+/** The client settings as saved now, so a change made from them never undoes an earlier one. */
+const currentClientSettings = (core: SettingsCoreApi.SettingsCoreApi["Service"]) =>
+  core.clientSettings.pipe(Stream.take(1), Stream.runHead);
+
+export class ToggleFavorite extends Command.Service<ToggleFavorite>()("t3/ComposerToggleFavorite", {
+  args: { provider: ProviderInstanceId, model: Schema.String },
   success: Component.Noop,
-  mode: "switch",
+  mode: "queue",
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
-      const settings = yield* SettingsCoreApi.SettingsCoreApi;
-      return ({ favorites }) =>
-        settings
-          .updateClientSettings({
+      const core = yield* SettingsCoreApi.SettingsCoreApi;
+      return ({ provider, model }) =>
+        Effect.gen(function* () {
+          const current = Option.match(yield* currentClientSettings(core), {
+            onNone: () => [],
+            onSome: (settings) => settings.favorites,
+          });
+          const has = current.some((fav) => fav.provider === provider && fav.model === model);
+          const favorites = has
+            ? current.filter((fav) => fav.provider !== provider || fav.model !== model)
+            : [...current, { provider, model }];
+          yield* core.updateClientSettings({
             favorites: favorites.map((fav) => ({ provider: fav.provider, model: fav.model })),
-          })
-          .pipe(Effect.as(Component.noop));
+          });
+          return Component.noop;
+        });
     }),
   );
 }
@@ -675,15 +695,24 @@ class ListVoiceMicrophones extends Command.Service<ListVoiceMicrophones>()(
   );
 }
 
-class SaveMicrophoneOrder extends Command.Service<SaveMicrophoneOrder>()(
-  "t3/ComposerSaveMicrophoneOrder",
-  { args: { order: Schema.Array(VoiceMicrophoneEntry) }, success: Component.Noop, mode: "switch" },
-) {
+class PreferMicrophone extends Command.Service<PreferMicrophone>()("t3/ComposerPreferMicrophone", {
+  args: { entry: VoiceMicrophoneEntry },
+  success: Component.Noop,
+  mode: "queue",
+}) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const core = yield* SettingsCoreApi.SettingsCoreApi;
-      return ({ order }) =>
-        core.updateClientSettings({ voiceMicrophones: order }).pipe(Effect.as(Component.noop));
+      return ({ entry }) =>
+        Effect.gen(function* () {
+          const current = yield* currentClientSettings(core);
+          const order = preferMicrophone(
+            Option.match(current, { onNone: () => [], onSome: microphoneOrder }),
+            entry,
+          );
+          yield* core.updateClientSettings({ voiceMicrophones: order });
+          return Component.noop;
+        });
     }),
   );
 }
@@ -902,7 +931,7 @@ function pullRequestMatches(
 }
 
 function menuStateOf(
-  model: ComposerModel,
+  model: ComposerView,
   props: ComposerProps,
   pullRequests: MentionablePullRequests,
   resolve: Messages = mFallback,
@@ -979,7 +1008,7 @@ const sendBlockReason = (model: Pick<ComposerModel, "projectClone">, props: Comp
 
 /** The picker tab: the user's pick, else the current model's provider, else the first. */
 const pickerTabOf = (
-  model: Pick<ComposerModel, "pickerProvider" | "catalog">,
+  model: Pick<ComposerView, "pickerProvider" | "catalog">,
   props: ComposerProps,
 ) => {
   const providers = model.catalog?.providers ?? [];
@@ -1029,7 +1058,7 @@ const composerFocusKey = (props: ComposerProps) => storageKeyOf(props) ?? "compo
 
 /** What the prompt editor draws: the draft, and what its chips name. */
 const promptEditorArgs = (
-  model: ComposerModel,
+  model: ComposerView,
   props: ComposerProps,
   provider: ComposerCatalogProvider | undefined,
   locale: string | undefined,
@@ -1087,7 +1116,7 @@ const activeElementMatches = (selector: string) =>
 /** The command a key press runs under the user's keymap, with the composer's `when` context. */
 const resolveComposerCommand = (
   press: KeyPressLike,
-  model: Pick<ComposerModel, "catalog" | "panel">,
+  model: Pick<ComposerView, "catalog" | "panel">,
   props: ComposerProps,
   composerFocus: boolean,
 ) =>
@@ -1136,13 +1165,13 @@ const FOOTER_FIELDS = [
   "defaultRuntimeMode",
   "uploading",
   "projectClone",
-] as const satisfies ReadonlyArray<keyof ComposerModel>;
+] as const satisfies ReadonlyArray<keyof ComposerView>;
 
 /** Everything in the Model the footer shows: the prompt text is not in it. */
-type FooterModel = Pick<ComposerModel, (typeof FOOTER_FIELDS)[number]>;
+type FooterModel = Pick<ComposerView, (typeof FOOTER_FIELDS)[number]>;
 
 // One entry per footer field, so `h.lazy` compares each with `===`.
-const footerInputs = (model: ComposerModel) => FOOTER_FIELDS.map((field) => model[field]);
+const footerInputs = (model: ComposerView) => FOOTER_FIELDS.map((field) => model[field]);
 
 const footerModelFrom = (inputs: ReadonlyArray<unknown>) =>
   Object.fromEntries(FOOTER_FIELDS.map((field, index) => [field, inputs[index]])) as FooterModel;
@@ -1511,15 +1540,6 @@ const dictating = (model: Pick<ComposerModel, "voice">) =>
   model.voice === "recording" ||
   model.voice === "transcribing" ||
   model.voice === "cleaning";
-const catalogMessages = Stream.unwrap(
-  Effect.map(ComposerApi.ComposerApi, (api) =>
-    api.catalog.pipe(
-      Stream.map((catalog) => ComposerMessage.ReceivedCatalog({ catalog })),
-      Stream.catch(() => Stream.empty),
-    ),
-  ),
-);
-
 const snapShotMessages = Stream.unwrap(
   Effect.gen(function* () {
     const core = yield* SettingsCoreApi.SettingsCoreApi;
@@ -1565,30 +1585,56 @@ const snapShotMessages = Stream.unwrap(
   }),
 );
 
-const clientSettingsMessages = Stream.unwrap(
-  Effect.map(SettingsCoreApi.SettingsCoreApi, (api) =>
-    api.clientSettings.pipe(
-      Stream.map((settings) =>
-        ComposerMessage.ReceivedClientSettings({
-          settings: {
-            sendShortcut: settings.sendShortcut,
-            followUpBehavior: settings.followUpBehavior,
-            showSkillsInSlashMenu: settings.showSkillsInSlashMenu,
-            identificationMode: settings.environmentIdentificationMode,
-            microphones: microphoneOrder(settings),
-            timestampFormat: settings.timestampFormat,
-            voiceShortcutMode: settings.voiceShortcutMode,
-            richText: settings.composerRichTextEnabled,
-          },
-          favorites: settings.favorites.map((fav) => ({
-            provider: fav.provider,
-            model: fav.model,
-          })),
-        }),
-      ),
-    ),
-  ),
-);
+const NO_NOTICES: ComposerEnvironmentNotices = { connection: null, serverUpdate: null };
+
+/** The composer's part of the client settings, made once per settings value. */
+const settingsViews = new WeakMap<ClientSettings, Pick<ComposerData, "settings" | "favorites">>();
+const settingsViewOf = (settings: ClientSettings) => {
+  let view = settingsViews.get(settings);
+  if (view === undefined) {
+    view = {
+      settings: {
+        sendShortcut: settings.sendShortcut,
+        followUpBehavior: settings.followUpBehavior,
+        showSkillsInSlashMenu: settings.showSkillsInSlashMenu,
+        identificationMode: settings.environmentIdentificationMode,
+        microphones: microphoneOrder(settings),
+        timestampFormat: settings.timestampFormat,
+        voiceShortcutMode: settings.voiceShortcutMode,
+        richText: settings.composerRichTextEnabled,
+      },
+      favorites: settings.favorites.map((fav) => ({ provider: fav.provider, model: fav.model })),
+    };
+    settingsViews.set(settings, view);
+  }
+  return view;
+};
+const DEFAULT_SETTINGS_VIEW: Pick<ComposerData, "settings" | "favorites"> = {
+  settings: DEFAULT_COMPOSER_SETTINGS,
+  favorites: [],
+};
+
+interface ComposerDataResults {
+  readonly settings: AsyncResult.AsyncResult<ClientSettings, unknown>;
+  readonly catalog: AsyncResult.AsyncResult<ComposerCatalog, unknown>;
+  readonly notices: AsyncResult.AsyncResult<ComposerEnvironmentNotices, unknown>;
+}
+
+/**
+ * The Model with what the composer reads from its queries. Each part keeps its identity while
+ * its query's value does, so the footer's `h.lazy` still skips a keystroke.
+ */
+const withData = (model: ComposerModel, queries: ComposerDataResults): ComposerView => ({
+  ...model,
+  ...Option.match(AsyncResult.value(queries.settings), {
+    onNone: () => DEFAULT_SETTINGS_VIEW,
+    onSome: settingsViewOf,
+  }),
+  catalog: Option.getOrNull(AsyncResult.value(queries.catalog)),
+  notices: Option.getOrElse(AsyncResult.value(queries.notices), () => NO_NOTICES),
+});
+
+const viewOf = ($: ComposerStep) => withData($.model, $.queries);
 
 const defaultRuntimeModeMessages = Stream.unwrap(
   Effect.map(SettingsCoreApi.SettingsCoreApi, (api) =>
@@ -1601,7 +1647,15 @@ const defaultRuntimeModeMessages = Stream.unwrap(
   ),
 );
 
-type ComposerStep = Component.Update<ComposerModel, ComposerMessage, ComposerEvents, ComposerProps>;
+// Helpers take the update's `$` and read the query results through it.
+type ComposerStep = Component.Update<
+  ComposerModel,
+  ComposerMessage,
+  ComposerEvents,
+  ComposerProps
+> & {
+  readonly queries: ComposerDataResults;
+};
 
 const ComposerDef = Html.component({
   name: "Composer",
@@ -1614,6 +1668,19 @@ const ComposerDef = Html.component({
     dismissedProviderStatus: DismissedProviderStatuses,
   },
   queries: {
+    settings: { query: LiveClientSettings, args: () => ({}), restore: false },
+    catalog: {
+      query: LiveComposerCatalog,
+      args: ({ props }) => ({ environmentId: props.environmentId }),
+      restore: false,
+    },
+    notices: {
+      query: LiveComposerNotices,
+      args: ({ props }) => ({ environmentId: props.environmentId }),
+      restore: false,
+      onChange: (result) =>
+        AsyncResult.isSuccess(result) ? ComposerMessage.ChangedNotices() : undefined,
+    },
     pullRequests: {
       query: ListMentionablePullRequests,
       debounce: "180 millis",
@@ -1851,7 +1918,7 @@ const applyMenuItem = (
   item: ComposerMenuItem,
   pullRequests: MentionablePullRequests,
 ) => {
-  const { trigger } = menuStateOf($.model, $.props, pullRequests);
+  const { trigger } = menuStateOf(viewOf($), $.props, pullRequests);
   if (!trigger) return $.model;
   const replace = (replacement: string) => {
     const next = replaceRange($.model.draft, trigger.rangeStart, trigger.rangeEnd, replacement);
@@ -1934,17 +2001,17 @@ const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
   if ((text.length === 0 && attachments.length === 0) || $.props.isSending) return $.model;
   if ($.model.uploading > 0 || sendBlockReason($.model, $.props) !== null) return $.model;
   const textOnly = attachments.length === 0;
-  if (textOnly && /^\/clear\s*$/i.test(text) && $.model.catalog?.freshContextSupported) {
+  if (textOnly && /^\/clear\s*$/i.test(text) && viewOf($).catalog?.freshContextSupported) {
     return writeDraft($, "", 0).evolve({ freshSession: true });
   }
   if (textOnly && isUsageLimitsCommand(text)) return writeDraft($, "", 0).run(openUsage);
-  const catalogModel = findCatalogModel($.model.catalog, $.props.provider, $.props.model);
+  const catalogModel = findCatalogModel(viewOf($).catalog, $.props.provider, $.props.model);
   const modelOptions = explicitSelections(catalogModel, optionsFor($.model, $.props));
   const dispatchMode = $.props.isRunning
     ? dispatchModeFor({
         running: true,
         alternate,
-        followUpBehavior: $.model.settings.followUpBehavior,
+        followUpBehavior: viewOf($).settings.followUpBehavior,
       })
     : "auto";
   const cleared = writeDraft($, "", 0).evolve({
@@ -2066,8 +2133,8 @@ const currentModelIndex = ($: ComposerStep) => {
   const current = modelKey($.props.provider, $.props.model);
   const { rows } = visibleModelRows($.props.modelOptions, {
     query: "",
-    provider: pickerTabOf({ ...$.model, pickerProvider: null }, $.props),
-    favorites: $.model.favorites,
+    provider: pickerTabOf({ ...viewOf($), pickerProvider: null }, $.props),
+    favorites: viewOf($).favorites,
     expandedLegacy: $.model.expandedLegacy,
     current,
   });
@@ -2194,8 +2261,8 @@ const runShortcut = ($: ComposerStep, command: string) => {
         ? $.model
         : $.evolve({
             pickerProvider: adjacentPickerTab(
-              $.model.catalog?.providers ?? [],
-              pickerTabOf($.model, $.props),
+              viewOf($).catalog?.providers ?? [],
+              pickerTabOf(viewOf($), $.props),
               command === "modelPicker.nextProvider" ? 1 : -1,
             ),
             modelQuery: "",
@@ -2219,7 +2286,7 @@ const runShortcut = ($: ComposerStep, command: string) => {
       });
     case "composer.increaseEffort":
     case "composer.decreaseEffort": {
-      const catalogModel = findCatalogModel($.model.catalog, $.props.provider, $.props.model);
+      const catalogModel = findCatalogModel(viewOf($).catalog, $.props.provider, $.props.model);
       const step = stepReasoningEffort(
         currentDescriptors(catalogModel, optionsFor($.model, $.props)),
         command === "composer.increaseEffort" ? 1 : -1,
@@ -2235,8 +2302,8 @@ const runShortcut = ($: ComposerStep, command: string) => {
   if (jump >= 0) {
     const { rows } = visibleModelRows($.props.modelOptions, {
       query: $.model.modelQuery,
-      provider: pickerTabOf($.model, $.props),
-      favorites: $.model.favorites,
+      provider: pickerTabOf(viewOf($), $.props),
+      favorites: viewOf($).favorites,
       expandedLegacy: $.model.expandedLegacy,
       current: modelKey($.props.provider, $.props.model),
     });
@@ -2278,7 +2345,6 @@ export const ComposerNoDeps = ComposerDef.make({
       modelIndex: -1,
       pickerPermissionsOpen: false,
       expandedLegacy: [],
-      favorites: [],
       defaultRuntimeMode: "full-access",
       optionsByModel: {},
       runtimeModeOverride: null,
@@ -2292,13 +2358,10 @@ export const ComposerNoDeps = ComposerDef.make({
       voiceStopQueued: false,
       voicePress: null,
       voiceSetup: null,
-      catalog: null,
-      settings: DEFAULT_COMPOSER_SETTINGS,
       stash: [],
       dragActive: false,
       historyIndex: null,
       historyLoading: null,
-      notices: { connection: null, serverUpdate: null },
       reconnectGraceFor: null,
       dismissedServerUpdate: null,
       disconnectOfferedFor: null,
@@ -2345,7 +2408,6 @@ export const ComposerNoDeps = ComposerDef.make({
           ? { draft: draft.text, attachments: draft.attachments, cursor: draft.text.length }
           : {}),
       }),
-    ReceivedCatalog: ($, { catalog }) => $.evolve({ catalog }),
     MovedCaret: ($, { cursor }) => moveCaret($, cursor),
     EditedPrompt: ($, { value, cursor, textChanged }) => {
       if (!textChanged) return moveCaret($, cursor);
@@ -2390,13 +2452,13 @@ export const ComposerNoDeps = ComposerDef.make({
     PressedAttach: ($) => $.run(pickFiles()),
     MovedMenuHighlight: ($, { delta }) => $.evolve({ menuIndex: (i) => i + delta }),
     PickedMenuItem: ($, { id }) => {
-      const item = menuStateOf($.model, $.props, $.queries.pullRequests).items.find(
+      const item = menuStateOf(viewOf($), $.props, $.queries.pullRequests).items.find(
         (entry) => entry.id === id,
       );
       return item ? applyMenuItem($, item, $.queries.pullRequests) : $.model;
     },
     DismissedMenu: ($) => {
-      const { trigger } = menuStateOf($.model, $.props, $.queries.pullRequests);
+      const { trigger } = menuStateOf(viewOf($), $.props, $.queries.pullRequests);
       return trigger ? $.evolve({ dismissedTrigger: triggerKey(trigger) }) : $.model;
     },
     PressedModelSearchEscape: ($) =>
@@ -2537,13 +2599,7 @@ export const ComposerNoDeps = ComposerDef.make({
       $.evolve({ modelIndex: (index) => Math.max(0, index + delta) }),
     HoveredModelRow: ($, { index }) =>
       index === $.model.modelIndex ? $.model : $.evolve({ modelIndex: index }),
-    ToggledFavorite: ($, { provider, model }) => {
-      const has = $.model.favorites.some((fav) => fav.provider === provider && fav.model === model);
-      const favorites = has
-        ? $.model.favorites.filter((fav) => fav.provider !== provider || fav.model !== model)
-        : [...$.model.favorites, { provider, model }];
-      return $.evolve({ favorites }).run(SaveFavorites.make({ favorites }));
-    },
+    ToggledFavorite: ($, { provider, model }) => $.run(ToggleFavorite.make({ provider, model })),
     ToggledPickerPermissions: ($, { open }) => {
       const step = $.evolve({ pickerPermissionsOpen: open });
       const mode = effectiveRuntimeMode($.model, $.props);
@@ -2552,7 +2608,6 @@ export const ComposerNoDeps = ComposerDef.make({
         ? step.run(HtmlCommand.focus(PermissionModeRef.at(mode), silent, { preventScroll: true }))
         : step;
     },
-    ReceivedClientSettings: ($, { settings, favorites }) => $.evolve({ settings, favorites }),
     ReceivedDefaultRuntimeMode: ($, { runtimeMode }) =>
       $.evolve({ defaultRuntimeMode: runtimeMode }),
     ToggledLegacyModels: ($, { provider }) =>
@@ -2726,7 +2781,7 @@ export const ComposerNoDeps = ComposerDef.make({
       if (code !== null && code !== press.code && !press.modifiers.includes(key ?? "")) {
         return $.model;
       }
-      const mode = $.model.settings.voiceShortcutMode;
+      const mode = viewOf($).settings.voiceShortcutMode;
       const finishes = mode === "hold" || (mode === "auto" && at - press.at >= HOLD_THRESHOLD_MS);
       return $.combine(
         ($) => $.evolve({ voicePress: null }),
@@ -2798,12 +2853,7 @@ export const ComposerNoDeps = ComposerDef.make({
         ? $.model
         : $.evolve({ voiceSetup: { ...$.model.voiceSetup, microphones } }),
     PressedRefreshVoiceMicrophones: ($) => $.run(ListVoiceMicrophones.make({})),
-    PickedVoiceMicrophone: ($, { entry }) => {
-      const order = preferMicrophone($.model.settings.microphones, entry);
-      return $.evolve({ settings: { ...$.model.settings, microphones: order } }).run(
-        SaveMicrophoneOrder.make({ order }),
-      );
-    },
+    PickedVoiceMicrophone: ($, { entry }) => $.run(PreferMicrophone.make({ entry })),
     PressedStartDictating: ($) => $.combine(($) => $.evolve({ voiceSetup: null }), startVoice),
     ReceivedTerminalContext: ($, { record }) => {
       const next = insertContextReference(
@@ -2891,12 +2941,12 @@ export const ComposerNoDeps = ComposerDef.make({
           return $.evolve({ citationComment: null });
       }
     },
-    ReceivedNotices: ($, { notices }) => {
+    ChangedNotices: ($) => {
+      const { notices } = viewOf($);
       const phase = notices.connection?.phase;
       // Each reconnect gets its own grace period, including a later one to the same machine.
       const reconnecting = phase === "connecting" || phase === "reconnecting";
       return $.evolve({
-        notices,
         ...(reconnecting ? {} : { reconnectGraceFor: null }),
         ...(notices.connection === null ? { disconnectOfferedFor: null } : {}),
       });
@@ -3029,277 +3079,273 @@ export const ComposerNoDeps = ComposerDef.make({
       );
     },
   },
-  subscriptions: ({ props, model }) => [
-    // Typing saves once it pauses: each edit is a new key, which restarts the wait. A closing tab
-    // is hidden first, which saves what is left.
-    model.unsavedEdits > 0 &&
-      Subscription.make("draft-autosave", model.unsavedEdits, () =>
-        Stream.fromEffect(
-          Effect.as(Effect.sleep(DRAFT_SAVE_DELAY), ComposerMessage.PausedTyping()),
-        ),
-      ),
-    model.unsavedEdits > 0 &&
-      HtmlSubscription.onVisibility((visible) => (visible ? undefined : ComposerMessage.HidPage())),
-    model.notices.connection !== null &&
-      model.notices.connection.canDisconnect &&
-      model.disconnectOfferedFor !== model.notices.connection.environmentId &&
-      Subscription.make(
-        "disconnect-delay",
-        model.notices.connection.environmentId,
-        (environmentId) =>
+  subscriptions: ({ props, model: stored, queries }) => {
+    const model = withData(stored, queries);
+    return [
+      // Typing saves once it pauses: each edit is a new key, which restarts the wait. A closing tab
+      // is hidden first, which saves what is left.
+      model.unsavedEdits > 0 &&
+        Subscription.make("draft-autosave", model.unsavedEdits, () =>
           Stream.fromEffect(
-            Effect.sleep(DISCONNECT_DELAY).pipe(
-              Effect.as(ComposerMessage.ElapsedDisconnectDelay({ environmentId })),
-            ),
+            Effect.as(Effect.sleep(DRAFT_SAVE_DELAY), ComposerMessage.PausedTyping()),
           ),
-      ),
-    Subscription.make("composer-notices", props.environmentId, (environmentId) =>
-      Stream.unwrap(
-        Effect.map(ComposerApi.ComposerApi, (api) =>
-          api
-            .notices(environmentId)
-            .pipe(Stream.map((notices) => ComposerMessage.ReceivedNotices({ notices }))),
         ),
-      ),
-    ),
-    awaitingReconnectGrace(model) !== null &&
-      Subscription.make("reconnect-grace", awaitingReconnectGrace(model), (environmentId) =>
-        environmentId === null
-          ? Stream.empty
-          : Stream.fromEffect(
-              Effect.sleep(RECONNECT_WARNING_GRACE).pipe(
-                Effect.as(ComposerMessage.ElapsedReconnectGrace({ environmentId })),
-              ),
-            ),
-      ),
-    model.historyLoading !== null &&
-      model.historyLoading.page !== props.promptHistoryEarlier &&
-      Subscription.make("earlier-prompts", model.historyLoading.page, () =>
-        Stream.succeed(ComposerMessage.ReceivedEarlierPrompts()),
-      ),
-    props.request != null &&
-      Subscription.make(
-        `request:${props.request.seq}`,
-        Stream.succeed(requestMessage(props.request.seq, props.request.ask)),
-      ),
-    Subscription.make("composer-catalog", catalogMessages),
-    // The desktop drops a capture's overlay after 6 s, so its tile stops waiting then too.
-    ...model.snapShotLandings.map(
-      ({ id, previewUrl }) =>
-        previewUrl === null &&
+      model.unsavedEdits > 0 &&
+        HtmlSubscription.onVisibility((visible) =>
+          visible ? undefined : ComposerMessage.HidPage(),
+        ),
+      model.notices.connection !== null &&
+        model.notices.connection.canDisconnect &&
+        model.disconnectOfferedFor !== model.notices.connection.environmentId &&
         Subscription.make(
-          `snap-shot-landing:${id}`,
-          Stream.fromEffect(
-            Effect.sleep("6 seconds").pipe(
-              Effect.as(ComposerMessage.ExpiredSnapShotLanding({ id })),
+          "disconnect-delay",
+          model.notices.connection.environmentId,
+          (environmentId) =>
+            Stream.fromEffect(
+              Effect.sleep(DISCONNECT_DELAY).pipe(
+                Effect.as(ComposerMessage.ElapsedDisconnectDelay({ environmentId })),
+              ),
+            ),
+        ),
+      awaitingReconnectGrace(model) !== null &&
+        Subscription.make("reconnect-grace", awaitingReconnectGrace(model), (environmentId) =>
+          environmentId === null
+            ? Stream.empty
+            : Stream.fromEffect(
+                Effect.sleep(RECONNECT_WARNING_GRACE).pipe(
+                  Effect.as(ComposerMessage.ElapsedReconnectGrace({ environmentId })),
+                ),
+              ),
+        ),
+      model.historyLoading !== null &&
+        model.historyLoading.page !== props.promptHistoryEarlier &&
+        Subscription.make("earlier-prompts", model.historyLoading.page, () =>
+          Stream.succeed(ComposerMessage.ReceivedEarlierPrompts()),
+        ),
+      props.request != null &&
+        Subscription.make(
+          `request:${props.request.seq}`,
+          Stream.succeed(requestMessage(props.request.seq, props.request.ask)),
+        ),
+      // The desktop drops a capture's overlay after 6 s, so its tile stops waiting then too.
+      ...model.snapShotLandings.map(
+        ({ id, previewUrl }) =>
+          previewUrl === null &&
+          Subscription.make(
+            `snap-shot-landing:${id}`,
+            Stream.fromEffect(
+              Effect.sleep("6 seconds").pipe(
+                Effect.as(ComposerMessage.ExpiredSnapShotLanding({ id })),
+              ),
             ),
           ),
-        ),
-    ),
-    // apps/web's SnapShotCoordinator: desktop window captures land in the main draft, not a side chat's.
-    props.sideChatDisabledReason === undefined && Subscription.make("snap-shots", snapShotMessages),
-    props.threadId !== undefined &&
-      Subscription.make("preview-deliveries", props.threadId, (threadId) =>
-        Stream.unwrap(
-          Effect.map(PreviewComposerInbox, (inbox) =>
-            inbox.receive(threadId).pipe(
-              Stream.map((delivery) =>
-                ComposerMessage.ReceivedPreviewDelivery({
-                  files: [...delivery.files],
-                  annotation: delivery.annotation,
-                  send: delivery.send,
-                }),
+      ),
+      // apps/web's SnapShotCoordinator: desktop window captures land in the main draft, not a side chat's.
+      props.sideChatDisabledReason === undefined &&
+        Subscription.make("snap-shots", snapShotMessages),
+      props.threadId !== undefined &&
+        Subscription.make("preview-deliveries", props.threadId, (threadId) =>
+          Stream.unwrap(
+            Effect.map(PreviewComposerInbox, (inbox) =>
+              inbox.receive(threadId).pipe(
+                Stream.map((delivery) =>
+                  ComposerMessage.ReceivedPreviewDelivery({
+                    files: [...delivery.files],
+                    annotation: delivery.annotation,
+                    send: delivery.send,
+                  }),
+                ),
               ),
             ),
           ),
         ),
-      ),
-    props.threadId !== undefined &&
-      Subscription.make("composer-limit-recovery", props.threadId, (threadId) =>
-        Stream.unwrap(
-          Effect.map(ComposerApi.ComposerApi, (api) =>
-            api
-              .limitRecovery(threadId)
-              .pipe(Stream.map((notice) => ComposerMessage.ReceivedLimitRecovery({ notice }))),
-          ),
-        ),
-      ),
-    ...recoveryDeadlines(model).map((at) =>
-      Subscription.make("composer-recovery-deadline", at, (deadline) =>
-        Stream.fromEffect(
-          Effect.gen(function* () {
-            const now = yield* Clock.currentTimeMillis;
-            yield* Effect.sleep(Math.max(0, Date.parse(deadline) - now));
-            return ComposerMessage.PassedRecoveryDeadline({ at: deadline });
-          }),
-        ),
-      ),
-    ),
-    Subscription.make("composer-provider-status", props.provider, (instanceId) =>
-      Stream.unwrap(
-        Effect.map(ComposerApi.ComposerApi, (api) =>
-          api
-            .providerStatus(instanceId)
-            .pipe(Stream.map((notice) => ComposerMessage.ReceivedProviderStatus({ notice }))),
-        ),
-      ),
-    ),
-    props.projectId !== undefined &&
-      Subscription.make("composer-project-clone", props.projectId, (projectId) =>
-        Stream.unwrap(
-          Effect.map(ComposerApi.ComposerApi, (api) =>
-            api
-              .projectClone(projectId)
-              .pipe(Stream.map((clone) => ComposerMessage.ReceivedProjectClone({ clone }))),
-          ),
-        ),
-      ),
-    props.cwd.length > 0 &&
-      model.catalog !== null &&
-      findCatalogProvider(model.catalog, props.provider)?.workspaces?.some(
-        (entry) => entry.cwd === props.cwd,
-      ) === false &&
-      Subscription.make("composer-workspace-catalog", `${props.provider}\u0000${props.cwd}`, () =>
-        Stream.unwrap(
-          Effect.map(ComposerApi.ComposerApi, (api) =>
-            Stream.fromEffect(
-              api.refreshWorkspace({ instanceId: props.provider, cwd: props.cwd }),
-            ).pipe(Stream.drain),
-          ),
-        ),
-      ),
-    Subscription.make("composer-client-settings", clientSettingsMessages),
-    props.runtimeMode !== undefined &&
-      Subscription.make("composer-default-runtime-mode", defaultRuntimeModeMessages),
-    props.threadId !== undefined &&
-      !props.isRunning &&
-      Subscription.make("prompt-suggestion", props.threadId, (threadId) =>
-        Stream.unwrap(
-          Effect.map(ComposerApi.ComposerApi, (api) =>
-            api.promptSuggestion(threadId).pipe(
-              Stream.map((text) => ComposerMessage.ReceivedPromptSuggestion({ text })),
-              Stream.catch(() => Stream.empty),
+      props.threadId !== undefined &&
+        Subscription.make("composer-limit-recovery", props.threadId, (threadId) =>
+          Stream.unwrap(
+            Effect.map(ComposerApi.ComposerApi, (api) =>
+              api
+                .limitRecovery(threadId)
+                .pipe(Stream.map((notice) => ComposerMessage.ReceivedLimitRecovery({ notice }))),
             ),
           ),
         ),
+      ...recoveryDeadlines(model).map((at) =>
+        Subscription.make("composer-recovery-deadline", at, (deadline) =>
+          Stream.fromEffect(
+            Effect.gen(function* () {
+              const now = yield* Clock.currentTimeMillis;
+              yield* Effect.sleep(Math.max(0, Date.parse(deadline) - now));
+              return ComposerMessage.PassedRecoveryDeadline({ at: deadline });
+            }),
+          ),
+        ),
       ),
-    HtmlSubscription.onDocument(
-      "keydown",
-      (press) => {
-        if (press.defaultPrevented || press.composing) return undefined;
-        const active = typeof document === "undefined" ? null : document.activeElement;
-        // With a side chat open, only the chat the press belongs to acts on it.
-        const sideChat = props.sideChat === true ? (props.threadId ?? null) : null;
-        if (!composerOwnsPress(sideChat, active)) return undefined;
-        // apps/web: Escape cancels dictation unless a dialog over the composer takes it.
-        if (press.key === "Escape" && !press.modal && dictating(model)) {
-          return ComposerMessage.CancelledVoice();
-        }
-        if (press.repeat) return undefined;
-        // Every composer binding outside the prompt takes a modifier. apps/web's type-to-focus: a
-        // printable key with nothing editable or interactive focused goes into the prompt.
-        if (!press.meta && !press.ctrl && !press.alt) {
-          return shouldTypeToFocusComposer(press, active)
-            ? ComposerMessage.TypedAwayFromPrompt({ key: press.key })
-            : undefined;
-        }
-        const focused = active?.getAttribute("data-composer-key") === composerFocusKey(props);
-        const command = resolveComposerCommand(press, model, props, focused);
-        if (command === null || PROMPT_COMMANDS.has(command)) return undefined;
-        if (!handlesDocumentCommand(command, model, props)) return undefined;
-        // apps/web: Mod+S neither stashes nor restores behind a dialog or context menu, and the
-        // message still cancels the browser's save dialog.
-        if (command === "composer.stash" && press.modal) {
-          return ComposerMessage.PressedStashShortcutBehindModal();
-        }
-        // apps/web: Mod+S typed in a field outside the composer and its popups is not a stash.
-        if (
-          command === "composer.stash" &&
-          press.editable &&
-          !focused &&
-          model.panel === "none" &&
-          !activeElementMatches('[data-workspace-area="composer"]')
-        ) {
-          return undefined;
-        }
-        return command === "composer.dictation"
-          ? ComposerMessage.PressedDictationKey({
-              code: press.code || press.key,
-              modifiers: (
-                [
-                  ["Alt", press.alt],
-                  ["Control", press.ctrl],
-                  ["Meta", press.meta],
-                  ["Shift", press.shift],
-                ] as const
-              ).flatMap(([name, down]) => (down ? [name] : [])),
-              at: press.timeStamp,
-            })
-          : ComposerMessage.PressedShortcut({ command });
-      },
-      { preventDefault: true },
-    ),
-    // apps/web's Permissions menu: Tab closes it onto its trigger, so focus stays in the picker.
-    // The kit menu keeps focus inside while open, and takes Tab in its own capture listener to
-    // move focus past the trigger, so this listens in the document's capture phase, before it.
-    model.pickerPermissionsOpen &&
+      Subscription.make("composer-provider-status", props.provider, (instanceId) =>
+        Stream.unwrap(
+          Effect.map(ComposerApi.ComposerApi, (api) =>
+            api
+              .providerStatus(instanceId)
+              .pipe(Stream.map((notice) => ComposerMessage.ReceivedProviderStatus({ notice }))),
+          ),
+        ),
+      ),
+      props.projectId !== undefined &&
+        Subscription.make("composer-project-clone", props.projectId, (projectId) =>
+          Stream.unwrap(
+            Effect.map(ComposerApi.ComposerApi, (api) =>
+              api
+                .projectClone(projectId)
+                .pipe(Stream.map((clone) => ComposerMessage.ReceivedProjectClone({ clone }))),
+            ),
+          ),
+        ),
+      props.cwd.length > 0 &&
+        model.catalog !== null &&
+        findCatalogProvider(model.catalog, props.provider)?.workspaces?.some(
+          (entry) => entry.cwd === props.cwd,
+        ) === false &&
+        Subscription.make("composer-workspace-catalog", `${props.provider}\u0000${props.cwd}`, () =>
+          Stream.unwrap(
+            Effect.map(ComposerApi.ComposerApi, (api) =>
+              Stream.fromEffect(
+                api.refreshWorkspace({ instanceId: props.provider, cwd: props.cwd }),
+              ).pipe(Stream.drain),
+            ),
+          ),
+        ),
+      props.runtimeMode !== undefined &&
+        Subscription.make("composer-default-runtime-mode", defaultRuntimeModeMessages),
+      props.threadId !== undefined &&
+        !props.isRunning &&
+        Subscription.make("prompt-suggestion", props.threadId, (threadId) =>
+          Stream.unwrap(
+            Effect.map(ComposerApi.ComposerApi, (api) =>
+              api.promptSuggestion(threadId).pipe(
+                Stream.map((text) => ComposerMessage.ReceivedPromptSuggestion({ text })),
+                Stream.catch(() => Stream.empty),
+              ),
+            ),
+          ),
+        ),
       HtmlSubscription.onDocument(
         "keydown",
-        (press) =>
-          press.key === "Tab" && !press.shift && !press.alt && !press.ctrl && !press.meta
-            ? ComposerMessage.ToggledPickerPermissions({ open: false })
-            : undefined,
-        { capture: true, preventDefault: true },
+        (press) => {
+          if (press.defaultPrevented || press.composing) return undefined;
+          const active = typeof document === "undefined" ? null : document.activeElement;
+          // With a side chat open, only the chat the press belongs to acts on it.
+          const sideChat = props.sideChat === true ? (props.threadId ?? null) : null;
+          if (!composerOwnsPress(sideChat, active)) return undefined;
+          // apps/web: Escape cancels dictation unless a dialog over the composer takes it.
+          if (press.key === "Escape" && !press.modal && dictating(model)) {
+            return ComposerMessage.CancelledVoice();
+          }
+          if (press.repeat) return undefined;
+          // Every composer binding outside the prompt takes a modifier. apps/web's type-to-focus: a
+          // printable key with nothing editable or interactive focused goes into the prompt.
+          if (!press.meta && !press.ctrl && !press.alt) {
+            return shouldTypeToFocusComposer(press, active)
+              ? ComposerMessage.TypedAwayFromPrompt({ key: press.key })
+              : undefined;
+          }
+          const focused = active?.getAttribute("data-composer-key") === composerFocusKey(props);
+          const command = resolveComposerCommand(press, model, props, focused);
+          if (command === null || PROMPT_COMMANDS.has(command)) return undefined;
+          if (!handlesDocumentCommand(command, model, props)) return undefined;
+          // apps/web: Mod+S neither stashes nor restores behind a dialog or context menu, and the
+          // message still cancels the browser's save dialog.
+          if (command === "composer.stash" && press.modal) {
+            return ComposerMessage.PressedStashShortcutBehindModal();
+          }
+          // apps/web: Mod+S typed in a field outside the composer and its popups is not a stash.
+          if (
+            command === "composer.stash" &&
+            press.editable &&
+            !focused &&
+            model.panel === "none" &&
+            !activeElementMatches('[data-workspace-area="composer"]')
+          ) {
+            return undefined;
+          }
+          return command === "composer.dictation"
+            ? ComposerMessage.PressedDictationKey({
+                code: press.code || press.key,
+                modifiers: (
+                  [
+                    ["Alt", press.alt],
+                    ["Control", press.ctrl],
+                    ["Meta", press.meta],
+                    ["Shift", press.shift],
+                  ] as const
+                ).flatMap(([name, down]) => (down ? [name] : [])),
+                at: press.timeStamp,
+              })
+            : ComposerMessage.PressedShortcut({ command });
+        },
+        { preventDefault: true },
       ),
-    model.holdingRestoreKey &&
-      HtmlSubscription.onDocument("keyup", (release) =>
-        release.key === "Enter" ? ComposerMessage.ReleasedRestoreKey() : undefined,
-      ),
-    model.holdingRestoreKey &&
-      HtmlSubscription.onWindow("blur", () => ComposerMessage.ReleasedRestoreKey()),
-    model.voicePress !== null &&
-      HtmlSubscription.onDocument("keyup", (release) =>
-        ComposerMessage.ReleasedDictationKey({
-          code: release.code || release.key,
-          key: release.key,
-          at: release.timeStamp,
-        }),
-      ),
-    model.voicePress !== null &&
-      HtmlSubscription.onWindow("blur", (blur) =>
-        ComposerMessage.ReleasedDictationKey({ code: null, key: null, at: blur.timeStamp }),
-      ),
-    (model.voice === "recording" || model.voice === "transcribing") &&
-      Subscription.make("voice-preview", voicePreviewMessages),
-    model.voiceSetup?.downloading === true &&
-      model.voiceSetup.model !== null &&
-      Subscription.make("voice-model-progress", model.voiceSetup.model.id, (modelId) =>
-        voiceModelProgress(modelId),
-      ),
-    model.voiceSetup?.step === "microphone" &&
-      Subscription.make("voice-microphone-changes", microphoneChanges),
-    props.threadId !== undefined &&
-      Subscription.make("citation-deliveries", props.threadId, (threadId) =>
-        Stream.unwrap(
-          Effect.map(PreviewComposerInbox, (inbox) =>
-            inbox
-              .receiveCitation(threadId)
-              .pipe(Stream.map((citation) => ComposerMessage.ReceivedCitation({ citation }))),
+      // apps/web's Permissions menu: Tab closes it onto its trigger, so focus stays in the picker.
+      // The kit menu keeps focus inside while open, and takes Tab in its own capture listener to
+      // move focus past the trigger, so this listens in the document's capture phase, before it.
+      model.pickerPermissionsOpen &&
+        HtmlSubscription.onDocument(
+          "keydown",
+          (press) =>
+            press.key === "Tab" && !press.shift && !press.alt && !press.ctrl && !press.meta
+              ? ComposerMessage.ToggledPickerPermissions({ open: false })
+              : undefined,
+          { capture: true, preventDefault: true },
+        ),
+      model.holdingRestoreKey &&
+        HtmlSubscription.onDocument("keyup", (release) =>
+          release.key === "Enter" ? ComposerMessage.ReleasedRestoreKey() : undefined,
+        ),
+      model.holdingRestoreKey &&
+        HtmlSubscription.onWindow("blur", () => ComposerMessage.ReleasedRestoreKey()),
+      model.voicePress !== null &&
+        HtmlSubscription.onDocument("keyup", (release) =>
+          ComposerMessage.ReleasedDictationKey({
+            code: release.code || release.key,
+            key: release.key,
+            at: release.timeStamp,
+          }),
+        ),
+      model.voicePress !== null &&
+        HtmlSubscription.onWindow("blur", (blur) =>
+          ComposerMessage.ReleasedDictationKey({ code: null, key: null, at: blur.timeStamp }),
+        ),
+      (model.voice === "recording" || model.voice === "transcribing") &&
+        Subscription.make("voice-preview", voicePreviewMessages),
+      model.voiceSetup?.downloading === true &&
+        model.voiceSetup.model !== null &&
+        Subscription.make("voice-model-progress", model.voiceSetup.model.id, (modelId) =>
+          voiceModelProgress(modelId),
+        ),
+      model.voiceSetup?.step === "microphone" &&
+        Subscription.make("voice-microphone-changes", microphoneChanges),
+      props.threadId !== undefined &&
+        Subscription.make("citation-deliveries", props.threadId, (threadId) =>
+          Stream.unwrap(
+            Effect.map(PreviewComposerInbox, (inbox) =>
+              inbox
+                .receiveCitation(threadId)
+                .pipe(Stream.map((citation) => ComposerMessage.ReceivedCitation({ citation }))),
+            ),
           ),
         ),
-      ),
-    props.threadId !== undefined &&
-      Subscription.make("terminal-deliveries", props.threadId, (threadId) =>
-        Stream.unwrap(
-          Effect.map(PreviewComposerInbox, (inbox) =>
-            inbox
-              .receiveTerminal(threadId)
-              .pipe(Stream.map((record) => ComposerMessage.ReceivedTerminalContext({ record }))),
+      props.threadId !== undefined &&
+        Subscription.make("terminal-deliveries", props.threadId, (threadId) =>
+          Stream.unwrap(
+            Effect.map(PreviewComposerInbox, (inbox) =>
+              inbox
+                .receiveTerminal(threadId)
+                .pipe(Stream.map((record) => ComposerMessage.ReceivedTerminalContext({ record }))),
+            ),
           ),
         ),
-      ),
-  ],
-  view: (h, model) => {
+    ];
+  },
+  view: (h, stored) => {
+    const model = withData(stored, h.queries);
     const props = h.props;
     const m = messagesFor(h.reads.i18n?.locale);
     const menu = menuStateOf(model, props, h.queries.pullRequests, m);
@@ -3613,11 +3659,14 @@ export const Composer = ComposerNoDeps.pipe(
       DownloadVoiceModel.layer,
       CancelVoiceModelDownload.layer,
       ListVoiceMicrophones.layer,
-      SaveMicrophoneOrder.layer,
-      SaveFavorites.layer,
+      PreferMicrophone.layer,
+      ToggleFavorite.layer,
       RetryConnection.layer,
       DisconnectServer.layer,
       ResolveComposerDrop.layer,
+      LiveClientSettings.layer,
+      LiveComposerCatalog.layer,
+      LiveComposerNotices.layer,
     ),
   ),
 );

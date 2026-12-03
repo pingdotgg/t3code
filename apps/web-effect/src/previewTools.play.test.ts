@@ -36,6 +36,9 @@ import * as SourceControlApiFixtures from "./services/SourceControlApi.test-fixt
 import * as ComposerApiFixtures from "./services/ComposerApi.test-fixtures.ts";
 import * as SettingsCoreApiFixtures from "./services/SettingsCoreApi.test-fixtures.ts";
 import * as T3ServerFixtures from "./services/T3Server.test-fixtures.ts";
+import * as EnvironmentsFixtures from "./services/Environments.test-fixtures.ts";
+import * as EnvironmentServicesFixtures from "./services/EnvironmentServices.test-fixtures.ts";
+import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 
 const threadId = ThreadId.make("thread-preview");
 
@@ -221,6 +224,12 @@ it.effect("a preview annotation's Send cites it in the draft and sends its recor
           Layer.provideMerge(SettingsCoreApiFixtures.makeMemory()),
         ),
         ComposerApiFixtures.makeMemory({ onSend: (input) => sent.push(input) }),
+        // The composer's queries route by environment.
+        EnvironmentServicesFixtures.makeMemory().pipe(
+          Layer.provideMerge(
+            EnvironmentsFixtures.makeMemory([LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT]),
+          ),
+        ),
         SourceControlApiFixtures.layerMemory,
         Router.memory({ routes: AppRoute, url: "/" }),
         SnapShots.layerUnavailable,
