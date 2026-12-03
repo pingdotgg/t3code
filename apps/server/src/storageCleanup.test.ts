@@ -1227,7 +1227,18 @@ it.live("removes a task folder's clean checkout whose branch was renamed", () =>
   ),
 );
 
-it.live("removes a task folder whose thread's pull request was merged", () =>
+it.live.each([
+  {
+    name: "removes a task folder whose thread's pull request was merged",
+    trackedCommit: false,
+    outcome: "removed",
+  },
+  {
+    name: "keeps a merged task folder whose tracked checkout has an unpushed commit",
+    trackedCommit: true,
+    outcome: "kept",
+  },
+] as const)("$name", ({ trackedCommit, outcome }) =>
   runCleanupTest(
     Effect.gen(function* () {
       const { service, fs, repo, command, setTaskFolders, setThreads, setBranchPullRequests } =
@@ -1268,7 +1279,12 @@ it.live("removes a task folder whose thread's pull request was merged", () =>
       });
       const root = taskFolder.root;
       const projectCheckout = taskFolder.projectPath;
-      // The project's branch was pushed, reviewed and merged; the tracked folder had no changes.
+      if (trackedCommit) {
+        const trackedCheckout = taskFolder.repositories[0]!.worktreePath;
+        yield* fs.writeFileString(`${trackedCheckout}/tracked.txt`, "unpushed\n");
+        yield* command(trackedCheckout, ["commit", "-am", "unpushed"]);
+      }
+      // The project's branch was pushed, reviewed and merged.
       yield* fs.writeFileString(`${projectCheckout}/tracked.txt`, "shipped\n");
       yield* command(projectCheckout, ["commit", "-am", "ship"]);
       yield* command(projectCheckout, ["push", "origin", "task"]);
@@ -1301,10 +1317,8 @@ it.live("removes a task folder whose thread's pull request was merged", () =>
 
       const report = yield* service.runNow;
 
-      expect(report.entries.find((entry) => entry.path === root)).toMatchObject({
-        outcome: "removed",
-      });
-      expect(yield* fs.exists(root)).toBe(false);
+      expect(report.entries.find((entry) => entry.path === root)).toMatchObject({ outcome });
+      expect(yield* fs.exists(root)).toBe(outcome === "kept");
     }),
   ),
 );
