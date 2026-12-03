@@ -223,6 +223,7 @@ import {
   ComposerMessage,
   ComposerModel,
   type ComposerData,
+  type ComposerPanel,
   type ComposerView,
   ComposerProps,
   DismissedPromptSuggestions,
@@ -1566,6 +1567,13 @@ const handlesDocumentCommand = (
   return true;
 };
 
+/** Menus the resting phone composer's controls open, which leave it resting. */
+const RESTING_CONTROL_PANELS: ReadonlySet<ComposerPanel> = new Set([
+  "model",
+  "runtime",
+  "overflow",
+]);
+
 /** apps/web's message action pill, which a question's Submit and Next are drawn as. */
 const MESSAGE_ACTION_PILL =
   "inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-message-action font-medium text-base text-message-action-foreground shadow-xs shadow-message-action/24 outline-none hover:bg-message-action-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-64 disabled:shadow-none sm:text-sm";
@@ -1848,6 +1856,8 @@ function ComposerFooter(
   questionTyping: boolean,
   /** The prompt asks for Ultrathink, which the effort label then names. */
   promptUltrathink: boolean,
+  /** apps/web's showInlineRestingControls: the resting phone composer keeps only its controls. */
+  resting: boolean,
   ...inputs: ReadonlyArray<unknown>
 ) {
   const model = footerModelFrom(inputs);
@@ -1968,8 +1978,109 @@ function ComposerFooter(
   const runtimeModes = compatibleRuntimeModes(catalogProvider?.supportedRuntimeModes);
   const providers = model.catalog?.providers ?? [];
   const pickerProvider = pickerTabOf(model, props);
+  // apps/web's ComposerControlsBar: the model picker, or the way to set a provider up.
+  const leadingControl = noProvider
+    ? h.button
+        .key("provider-unavailable")
+        .attr("type", "button")
+        .attr("data-chat-provider-unavailable", "true")
+        .attr("disabled", setupAvailable ? undefined : "")
+        .class(COMPOSER_CONTROL, "shrink-0")
+        .on("click", ComposerMessage.PressedOpenProviderSetup())
+        .children(
+          LucideIcon(h, CircleAlert, { size: 16 }).attr("class", "size-4"),
+          setupAvailable ? m(msg("Open provider settings")) : m(msg("No provider available")),
+        )
+    : ModelPicker(h, {
+        m,
+        open: model.panel === "model",
+        query: model.modelQuery,
+        current: currentKey,
+        currentLabel: modelName,
+        triggerLabel: catalogModel
+          ? triggerModelName(catalogModel, catalogProvider?.driver ?? "")
+          : modelName,
+        currentDriver: catalogProvider?.driver ?? props.provider,
+        effort: describeEffort(descriptors, m, promptUltrathink, model.settings.effortDisplay),
+        modelOptions: pickerOptions.options,
+        unavailableModel: pickerOptions.unavailable,
+        providers,
+        pickerProvider,
+        favorites: model.favorites,
+        highlight: model.modelIndex,
+        descriptors,
+        runtimeMode,
+        runtimeModes,
+        permissionsOpen: model.pickerPermissionsOpen,
+        expandedLegacy: model.expandedLegacy,
+        expandedSubProviders: model.expandedSubProviders,
+        multiSelect: props.selectedModels !== undefined,
+        selectedModels: props.selectedModels ?? [],
+        keybindings: model.catalog?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
+        scanning: scanningWorkspace(model, props),
+        lockedInstance: props.lockedProviderInstance ?? null,
+      });
   // apps/web: below the footer's compact width, a dictation's recording pill takes the footer.
   const takesFooter = dictating(model) ? "@max-[620px]/composer-surface:hidden" : "";
+  // apps/web's resolveComposerControlsOwnership: permissions hide while they match the default.
+  const showPermissions =
+    runtimeMode !== null &&
+    runtimeMode !== model.defaultRuntimeMode &&
+    props.permissionsInStrip !== true;
+  if (resting) {
+    return Tooltip.Provider(h, {
+      key: "footer-tips",
+      props: {},
+      view: () =>
+        h.div.class("relative h-8").children(
+          h.div.class("absolute inset-x-4 bottom-2 min-w-0").children(
+            h.div
+              .attr("data-chat-composer-resting-controls", "true")
+              .class(
+                "relative flex w-max min-w-0 max-w-full items-center gap-1 text-muted-foreground/70 [&_button]:text-xs!",
+              )
+              // apps/web's isInsideRestingComposerControlScope: focus here, or in a menu opened
+              // from here, leaves the composer resting. The innermost handler takes the event.
+              .on("focusin", () => undefined)
+              .on("focusout", () => undefined)
+              .children(
+                leadingControl,
+                !noProvider &&
+                  showPermissions &&
+                  runtimeMode !== null && [
+                    // apps/web moves the chip into an overflow menu when the row runs out of room;
+                    // a container query stands in for its measurement, as in the footer.
+                    h.div
+                      .key("permissions-chip")
+                      .class("contents @max-[20rem]/composer-surface:hidden")
+                      .children(
+                        PermissionsChip(h, {
+                          m,
+                          open: model.panel === "runtime",
+                          mode: runtimeMode,
+                          modes: runtimeModes,
+                          iconOnly: true,
+                          emphasized: true,
+                        }),
+                      ),
+                    h.div
+                      .key("permissions-overflow")
+                      .class("hidden @max-[20rem]/composer-surface:contents")
+                      .children(
+                        PermissionsChip(h, {
+                          m,
+                          open: model.panel === "overflow",
+                          mode: runtimeMode,
+                          modes: runtimeModes,
+                          overflow: true,
+                        }),
+                      ),
+                  ],
+              ),
+          ),
+        ),
+    });
+  }
   return Tooltip.Provider(h, {
     key: "footer-tips",
     props: {},
@@ -1992,57 +2103,9 @@ function ComposerFooter(
                 .attr("data-chat-composer-controls", "footer")
                 .class("relative flex min-w-0 flex-1 items-center justify-end gap-0.5", takesFooter)
                 .children(
-                  noProvider
-                    ? h.button
-                        .key("provider-unavailable")
-                        .attr("type", "button")
-                        .attr("data-chat-provider-unavailable", "true")
-                        .attr("disabled", setupAvailable ? undefined : "")
-                        .class(COMPOSER_CONTROL, "shrink-0")
-                        .on("click", ComposerMessage.PressedOpenProviderSetup())
-                        .children(
-                          LucideIcon(h, CircleAlert, { size: 16 }).attr("class", "size-4"),
-                          setupAvailable
-                            ? m(msg("Open provider settings"))
-                            : m(msg("No provider available")),
-                        )
-                    : ModelPicker(h, {
-                        m,
-                        open: model.panel === "model",
-                        query: model.modelQuery,
-                        current: currentKey,
-                        currentLabel: modelName,
-                        triggerLabel: catalogModel
-                          ? triggerModelName(catalogModel, catalogProvider?.driver ?? "")
-                          : modelName,
-                        currentDriver: catalogProvider?.driver ?? props.provider,
-                        effort: describeEffort(
-                          descriptors,
-                          m,
-                          promptUltrathink,
-                          model.settings.effortDisplay,
-                        ),
-                        modelOptions: pickerOptions.options,
-                        unavailableModel: pickerOptions.unavailable,
-                        providers,
-                        pickerProvider,
-                        favorites: model.favorites,
-                        highlight: model.modelIndex,
-                        descriptors,
-                        runtimeMode,
-                        runtimeModes,
-                        permissionsOpen: model.pickerPermissionsOpen,
-                        expandedLegacy: model.expandedLegacy,
-                        expandedSubProviders: model.expandedSubProviders,
-                        multiSelect: props.selectedModels !== undefined,
-                        selectedModels: props.selectedModels ?? [],
-                        keybindings: model.catalog?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
-                        scanning: scanningWorkspace(model, props),
-                        lockedInstance: props.lockedProviderInstance ?? null,
-                      }),
-                  runtimeMode !== null &&
-                    runtimeMode !== model.defaultRuntimeMode &&
-                    props.permissionsInStrip !== true &&
+                  leadingControl,
+                  showPermissions &&
+                    runtimeMode !== null &&
                     // apps/web moves the chip into an overflow menu when the footer runs out of
                     // room; a container query stands in for its measurement at the 620px footer.
                     h.div
@@ -2056,9 +2119,8 @@ function ComposerFooter(
                           modes: runtimeModes,
                         }),
                       ),
-                  runtimeMode !== null &&
-                    runtimeMode !== model.defaultRuntimeMode &&
-                    props.permissionsInStrip !== true &&
+                  showPermissions &&
+                    runtimeMode !== null &&
                     h.div
                       .key("permissions-overflow")
                       .class("hidden @max-[620px]/composer-surface:contents")
@@ -4500,7 +4562,13 @@ const toggleModelPicker = ($: ComposerStep) =>
   });
 
 const pickModel = ($: ComposerStep, provider: ProviderInstanceId, model: string) => {
-  const step = $.evolve({ panel: "none", modelQuery: "", modelIndex: -1 }).run(focusPrompt());
+  // apps/web focuses the composer after a pick, which opens a resting one.
+  const step = $.evolve({
+    panel: "none",
+    modelQuery: "",
+    modelIndex: -1,
+    composerFocused: true,
+  }).run(focusPrompt());
   return provider === $.props.provider && model === $.props.model
     ? step
     : step
@@ -6642,7 +6710,7 @@ export const ComposerNoDeps = ComposerDef.make({
       !model.composerFocused &&
       !promptText.includes("\n") &&
       props.pendingQuestion == null &&
-      model.panel === "none" &&
+      (model.panel === "none" || RESTING_CONTROL_PANELS.has(model.panel)) &&
       model.citationComment === null &&
       model.previewing === null;
     const promptLabel = m(promptLabelOf(props.threadTitle));
@@ -6922,23 +6990,24 @@ export const ComposerNoDeps = ComposerDef.make({
                   (model.voice === "recording" || model.voice === "transcribing") &&
                   LiveTranscript(h, model.voicePreview, m).key("live-transcript"),
                 // One tooltip group for the footer's controls, as apps/web's shared tooltip. The
-                // resting row has its own Send; a recording keeps the footer for its pill.
-                !(resting && !dictating(model)) &&
-                  h.lazy(
-                    ComposerFooter,
-                    props,
-                    m,
-                    hasContent,
-                    lostFiles(model).length,
-                    question === null ? -1 : question.draft.index,
-                    question !== null && question.isLast,
-                    question !== null &&
-                      question.pending.canRespond &&
-                      (question.isLast ? question.answers !== null : question.canAdvance),
-                    question !== null && answerTyping(question, props),
-                    isClaudeUltrathinkPrompt(model.draft),
-                    ...footerInputs(model),
-                  ),
+                // resting row has its own Send, so the footer keeps only its controls there; a
+                // recording keeps the whole footer for its pill.
+                h.lazy(
+                  ComposerFooter,
+                  props,
+                  m,
+                  hasContent,
+                  lostFiles(model).length,
+                  question === null ? -1 : question.draft.index,
+                  question !== null && question.isLast,
+                  question !== null &&
+                    question.pending.canRespond &&
+                    (question.isLast ? question.answers !== null : question.canAdvance),
+                  question !== null && answerTyping(question, props),
+                  isClaudeUltrathinkPrompt(model.draft),
+                  resting && !dictating(model),
+                  ...footerInputs(model),
+                ),
               ),
             AttachmentPreviewDialog(h, model, props, m),
             model.voiceSetup !== null &&

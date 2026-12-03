@@ -1,6 +1,8 @@
 import { ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { describe, it } from "@effect/vitest";
 import { HtmlScene } from "effect/ui/html/testing";
+// oxlint-disable-next-line no-restricted-imports -- a scene stands in for the model picker's kit child
+import { Popover, PopoverEvents } from "effect/ui/kit";
 import { Locator } from "effect/ui/testing";
 
 import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
@@ -25,26 +27,56 @@ const props = {
 
 const surface = Locator.attr("data-chat-composer-surface", "true");
 const prompt = Locator.attr("data-composer-prompt", "true");
+const restingPicker = Locator.inside(
+  Locator.attr("data-chat-composer-resting-controls", "true"),
+  Locator.attr("data-chat-provider-model-picker", "true"),
+);
+
+const restingScene = () => {
+  const s = HtmlScene.start(ComposerNoDeps, props);
+  for (const pending of s.current.pending) s.keepPending(pending.command);
+  return s
+    .shared(DraftReviewComments, [])
+    .shared(DismissedProviderStatuses, [])
+    .shared(DismissedPromptSuggestions, [])
+    .keepPending("settings")
+    .keepPending("catalog")
+    .keepPending("notices")
+    .mounted(prompt, MountPromptEditor, { _tag: "Left" })
+    .mediaQuery("(width < 40rem)", true);
+};
 
 describe("Composer on a phone", () => {
   // Only the innermost element with a handler gets an event, so a focusout handler on the prompt
   // kept the surface from ever seeing focus leave it, and the composer never rested again.
   it("rests as one row once focus leaves the prompt", () => {
-    const s = HtmlScene.start(ComposerNoDeps, props);
-    for (const pending of s.current.pending) s.keepPending(pending.command);
-    s.shared(DraftReviewComments, [])
-      .shared(DismissedProviderStatuses, [])
-      .shared(DismissedPromptSuggestions, [])
-      .keepPending("settings")
-      .keepPending("catalog")
-      .keepPending("notices")
-      .mounted(prompt, MountPromptEditor, { _tag: "Left" })
-      .mediaQuery("(width < 40rem)", true)
+    restingScene()
       .fire(prompt, "focusin", { within: false })
       .expect(surface)
       .toHaveAttributes({ "data-chat-composer-mobile-collapsed": false })
       .fire(prompt, "focusout", { within: false, disabled: false })
       .expect(surface)
       .toHaveAttributes({ "data-chat-composer-mobile-collapsed": "true" });
+  });
+
+  // apps/web keeps the model picker in a second row of the resting card, and a menu opened from
+  // it leaves the composer resting instead of expanding it under the menu.
+  it("keeps the model picker in the resting card and stays resting while it opens", () => {
+    restingScene()
+      .expect(surface)
+      .toHaveAttributes({ "data-chat-composer-mobile-collapsed": "true" })
+      .expect(restingPicker)
+      .toExist()
+      .fire(restingPicker, "focusin", { within: false })
+      .expectIgnored()
+      .childEmit(
+        Popover,
+        "model",
+        PopoverEvents.RequestedOpen({ triggerId: null, reason: "trigger-press" }),
+      )
+      .expect(surface)
+      .toHaveAttributes({ "data-chat-composer-mobile-collapsed": "true" })
+      .expect(restingPicker)
+      .toHaveAttributes({ "aria-expanded": "true" });
   });
 });

@@ -92,6 +92,12 @@ type H = Html.H<ComposerMessage>;
 export const COMPOSER_CONTROL =
   "relative inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-(--control-radius) border border-transparent px-2 text-sm font-medium text-foreground/80 outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:bg-accent data-popup-open:text-foreground disabled:pointer-events-none disabled:opacity-64 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg]:text-muted-foreground";
 
+/**
+ * apps/web's ComposerControl at `size="xs"`: the resting phone composer's quieter controls.
+ */
+export const COMPOSER_CONTROL_XS =
+  "relative inline-flex h-7 cursor-pointer items-center gap-1 rounded-(--control-radius) border border-transparent px-1.75 text-sm font-normal text-foreground/70 outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:bg-accent data-popup-open:text-foreground disabled:pointer-events-none disabled:opacity-64 sm:h-6 sm:text-xs dark:text-muted-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0";
+
 /** apps/web's ghost icon button at the composer's `size-7`. */
 export const COMPOSER_ICON_BUTTON =
   "relative inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-(--control-radius) border border-transparent text-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-64 sm:size-7 [&_svg]:pointer-events-none [&_svg]:text-muted-foreground";
@@ -538,6 +544,13 @@ export const PermissionsChip = (
      * ellipsis menu holds the permissions instead. The view shows one or the other by width.
      */
     readonly overflow?: boolean;
+    /**
+     * apps/web's collapsed accessDisplay "icon": the resting phone composer's `xs` chip names its
+     * mode only to screen readers.
+     */
+    readonly iconOnly?: boolean;
+    /** The mode differs from the user's default, so the icon takes the label's color. */
+    readonly emphasized?: boolean;
   },
 ) =>
   Menu.Root(h, {
@@ -577,10 +590,17 @@ export const PermissionsChip = (
                     msg`Permissions: ${{ mode: options.m(RUNTIME_MODE_CONFIG[options.mode].label) }}`,
                   ),
                 )
-                .class(COMPOSER_CONTROL, "ps-1.5")
+                .class(options.iconOnly === true ? COMPOSER_CONTROL_XS : COMPOSER_CONTROL, "ps-1.5")
                 .children(
-                  RuntimeModeIcon(h, options.mode, 16),
-                  h.span.children(options.m(RUNTIME_MODE_CONFIG[options.mode].label)),
+                  options.iconOnly === true
+                    ? RuntimeModeIcon(h, options.mode, 12).attr(
+                        "class",
+                        options.emphasized === true ? "size-3 text-current" : "size-3",
+                      )
+                    : RuntimeModeIcon(h, options.mode, 16),
+                  h.span
+                    .class(options.iconOnly === true ? "sr-only" : "")
+                    .children(options.m(RUNTIME_MODE_CONFIG[options.mode].label)),
                 ),
             }),
         Menu.Popup(h, menu).children(PermissionsSection(h, menu, options)),
@@ -1069,6 +1089,8 @@ interface ModelPickerOptions {
    * instance of the same driver shows its models disabled.
    */
   readonly lockedInstance: ProviderInstanceId | null;
+  /** apps/web's resting phone composer draws the trigger at `xs`, its popup opening from the start. */
+  readonly resting?: boolean;
 }
 
 /** The trigger's label for several picked models: two names, then a count. */
@@ -1094,7 +1116,12 @@ export const ModelPicker = (h: H, options: ModelPickerOptions) => {
     options.providers.find((provider) => provider.instanceId === instanceId);
   return Popover.Root(h, {
     key: "model",
-    props: { open: options.open, side: "top", align: "end", sideOffset: 4 },
+    props: {
+      open: options.open,
+      side: "top",
+      align: options.resting === true ? "start" : "end",
+      sideOffset: 4,
+    },
     onEmit: Popover.events(h, {
       onOpen: () => ComposerMessage.RequestedOpenPanel({ panel: "model" }),
       onClose: () => ComposerMessage.DismissedPanels(),
@@ -1111,83 +1138,88 @@ export const ModelPicker = (h: H, options: ModelPickerOptions) => {
           )
           .attr("data-chat-provider-model-picker", "true")
           .class(
-            COMPOSER_CONTROL,
+            options.resting === true ? COMPOSER_CONTROL_XS : COMPOSER_CONTROL,
             "group/model-trigger min-w-13 shrink justify-between whitespace-nowrap",
           )
           .children(
-            h.span.class("flex min-w-0 flex-1 items-center gap-1.5").children(
-              multiple
-                ? h.span
-                    .attr("data-chat-provider-model-picker-icon", "true")
-                    .attr("aria-hidden", "true")
-                    .class("flex shrink-0 items-center -space-x-1")
-                    .children(
-                      options.selectedModels.slice(0, 3).map((key) => {
-                        const option = options.modelOptions.find(
-                          (entry) => modelKey(entry.provider, entry.model) === key,
-                        );
-                        const provider = option ? providerOf(option.provider) : undefined;
-                        return h.span
-                          .key(key)
-                          .class(
-                            "rounded-full bg-(--chat-composer-glass-surface,var(--background)) ring-2 ring-(--chat-composer-glass-surface,var(--background))",
-                          )
-                          .children(
-                            ProviderIcon(h, {
-                              driver: provider?.driver ?? option?.provider ?? "",
-                              displayName: option?.providerLabel ?? "",
-                              size: 16,
-                            }),
+            h.span
+              .class(
+                "flex min-w-0 flex-1 items-center",
+                options.resting === true ? "gap-1" : "gap-1.5",
+              )
+              .children(
+                multiple
+                  ? h.span
+                      .attr("data-chat-provider-model-picker-icon", "true")
+                      .attr("aria-hidden", "true")
+                      .class("flex shrink-0 items-center -space-x-1")
+                      .children(
+                        options.selectedModels.slice(0, 3).map((key) => {
+                          const option = options.modelOptions.find(
+                            (entry) => modelKey(entry.provider, entry.model) === key,
                           );
-                      }),
-                      options.selectedModels.length > 3 &&
-                        h.span
-                          .class(
-                            "relative z-30 flex size-4 items-center justify-center rounded-full bg-(--chat-composer-glass-surface,var(--background)) text-3xs ring-2 ring-(--chat-composer-glass-surface,var(--background))",
-                          )
-                          .children(`+${options.selectedModels.length - 3}`),
-                    )
-                : ProviderIcon(h, {
-                    driver: options.currentDriver,
-                    displayName: options.currentLabel,
-                    size: 16,
-                  }),
-              h.span
-                .attr("data-chat-provider-model-picker-label", "true")
-                .class("min-w-0 max-w-56 flex-1 overflow-hidden truncate")
-                .children(
-                  multiple
-                    ? multipleLabel(options.m, options.modelOptions, options.selectedModels)
-                    : options.triggerLabel,
-                ),
-              !multiple &&
-                options.effort !== null &&
-                (options.effort.word !== null ||
-                  options.effort.glyph !== null ||
-                  options.effort.speed !== null ||
-                  options.effort.ultracode ||
-                  options.effort.contextWindow !== null) &&
+                          const provider = option ? providerOf(option.provider) : undefined;
+                          return h.span
+                            .key(key)
+                            .class(
+                              "rounded-full bg-(--chat-composer-glass-surface,var(--background)) ring-2 ring-(--chat-composer-glass-surface,var(--background))",
+                            )
+                            .children(
+                              ProviderIcon(h, {
+                                driver: provider?.driver ?? option?.provider ?? "",
+                                displayName: option?.providerLabel ?? "",
+                                size: 16,
+                              }),
+                            );
+                        }),
+                        options.selectedModels.length > 3 &&
+                          h.span
+                            .class(
+                              "relative z-30 flex size-4 items-center justify-center rounded-full bg-(--chat-composer-glass-surface,var(--background)) text-3xs ring-2 ring-(--chat-composer-glass-surface,var(--background))",
+                            )
+                            .children(`+${options.selectedModels.length - 3}`),
+                      )
+                  : ProviderIcon(h, {
+                      driver: options.currentDriver,
+                      displayName: options.currentLabel,
+                      size: 16,
+                    }),
                 h.span
-                  .class(
-                    "-ms-0.5 flex shrink-0 items-center gap-1.5 font-normal text-muted-foreground group-hover/model-trigger:text-foreground group-data-popup-open/model-trigger:text-foreground",
-                  )
+                  .attr("data-chat-provider-model-picker-label", "true")
+                  .class("min-w-0 max-w-56 flex-1 overflow-hidden truncate")
                   .children(
-                    options.effort.word !== null
-                      ? h.span.class("max-w-24 truncate").children(options.effort.word)
-                      : options.effort.glyph !== null &&
-                          EffortGlyph(h, options.effort.glyph.count, options.effort.glyph.filled),
-                    options.effort.speed !== null &&
-                      FastBolt(h, options.effort.speed === "Ultrafast"),
-                    options.effort.ultracode &&
-                      LucideIcon(h, Workflow, { size: 12 }).attr("class", "size-3 shrink-0"),
-                    options.effort.contextWindow !== null &&
-                      h.span
-                        .attr("data-composer-control-label", "")
-                        .attr("data-composer-secondary-trait", "")
-                        .class("max-w-24 truncate text-xs")
-                        .children(options.effort.contextWindow),
+                    multiple
+                      ? multipleLabel(options.m, options.modelOptions, options.selectedModels)
+                      : options.triggerLabel,
                   ),
-            ),
+                !multiple &&
+                  options.effort !== null &&
+                  (options.effort.word !== null ||
+                    options.effort.glyph !== null ||
+                    options.effort.speed !== null ||
+                    options.effort.ultracode ||
+                    options.effort.contextWindow !== null) &&
+                  h.span
+                    .class(
+                      "-ms-0.5 flex shrink-0 items-center gap-1.5 font-normal text-muted-foreground group-hover/model-trigger:text-foreground group-data-popup-open/model-trigger:text-foreground",
+                    )
+                    .children(
+                      options.effort.word !== null
+                        ? h.span.class("max-w-24 truncate").children(options.effort.word)
+                        : options.effort.glyph !== null &&
+                            EffortGlyph(h, options.effort.glyph.count, options.effort.glyph.filled),
+                      options.effort.speed !== null &&
+                        FastBolt(h, options.effort.speed === "Ultrafast"),
+                      options.effort.ultracode &&
+                        LucideIcon(h, Workflow, { size: 12 }).attr("class", "size-3 shrink-0"),
+                      options.effort.contextWindow !== null &&
+                        h.span
+                          .attr("data-composer-control-label", "")
+                          .attr("data-composer-secondary-trait", "")
+                          .class("max-w-24 truncate text-xs")
+                          .children(options.effort.contextWindow),
+                    ),
+              ),
           ),
         // The closed picker is skipped entirely, so a keystroke never ranks or draws the model list.
         popover.portal(h.div) !== undefined && ModelPickerContent(h, popover, options),
