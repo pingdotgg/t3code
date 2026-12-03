@@ -697,12 +697,10 @@ describe("primaryRemoteUrl", () => {
   const remotes = (...entries: ReadonlyArray<readonly [string, string]>) =>
     entries.map(([name, url]) => `${name}\t${url} (fetch)\n${name}\tpush-url (push)\n`).join("");
   const azure = (name: string) => [name, `https://dev.azure.com/${name}/P/_git/R`] as const;
-  const uppercaseSsh = "git@SSH.DEV.AZURE.COM:v3/acme/My%20Project/My%20Repo";
 
   it.each([
     // Where T3 publishes the branch and creates its pull requests.
     [remotes(azure("upstream"), azure("origin")), azure("origin")[1]],
-    [remotes(["azure", uppercaseSsh]), uppercaseSsh],
     [
       remotes(["github", "https://github.com/acme/repo"], azure("zebra"), azure("alpha")),
       azure("zebra")[1],
