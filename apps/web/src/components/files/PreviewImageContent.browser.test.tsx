@@ -1,5 +1,6 @@
 import type { ClientSettings } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
 import "~/index.css";
@@ -97,4 +98,59 @@ it("groups the image size in the app language, not the browser's", async () => {
     await setLanguage("en");
     __resetClientSettingsPersistenceForTests();
   }
+});
+
+it("moves keyboard focus to the image at the maximum zoom", async () => {
+  const host = document.createElement("div");
+  host.style.cssText = "display:flex;flex-direction:column;width:500px;height:600px";
+  await using screen = await render(
+    <PreviewImageContent src={png(64, 64)} name="small.png" mimeType="image/png" />,
+    { container: host },
+  );
+  const zoomIn = screen.getByRole("button", { name: "Zoom in", exact: true });
+  await expect.element(screen.getByText("64 × 64")).toBeVisible();
+  zoomIn.element().focus();
+  for (let step = 0; step < 10; step++) await userEvent.keyboard("{Enter}");
+
+  await expect.element(screen.getByText("800%", { exact: true })).toBeVisible();
+  await expect.element(zoomIn).toBeDisabled();
+  expect(
+    host.contains(document.activeElement) ? "Focus is in the preview" : "Focus left the preview",
+  ).toBe("Focus is in the preview");
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("small.png");
+});
+
+it("moves keyboard focus to the image at the minimum zoom", async () => {
+  const host = document.createElement("div");
+  host.style.cssText = "display:flex;flex-direction:column;width:500px;height:600px";
+  await using screen = await render(
+    <PreviewImageContent src={png(64, 64)} name="small.png" mimeType="image/png" />,
+    { container: host },
+  );
+  const zoomOut = screen.getByRole("button", { name: "Zoom out", exact: true });
+  await expect.element(screen.getByText("64 × 64")).toBeVisible();
+  zoomOut.element().focus();
+  for (let step = 0; step < 14; step++) await userEvent.keyboard("{Enter}");
+
+  await expect.element(screen.getByText("5%", { exact: true })).toBeVisible();
+  await expect.element(zoomOut).toBeDisabled();
+  await expect.element(screen.getByRole("region", { name: "small.png" })).toHaveFocus();
+});
+
+it("keeps focus on Zoom in when a tiny fitted image first reaches the minimum zoom", async () => {
+  const host = document.createElement("div");
+  host.style.cssText = "display:flex;flex-direction:column;width:500px;height:600px";
+  await using screen = await render(
+    <PreviewImageContent src={png(12_000, 10)} name="wide.png" mimeType="image/png" />,
+    { container: host },
+  );
+  const zoomIn = screen.getByRole("button", { name: "Zoom in", exact: true });
+  await expect.element(screen.getByText("4%", { exact: true })).toBeVisible();
+  zoomIn.element().focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(screen.getByText("5%", { exact: true })).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+
+  await expect.element(screen.getByText("6%", { exact: true })).toBeVisible();
+  await expect.element(zoomIn).toHaveFocus();
 });
