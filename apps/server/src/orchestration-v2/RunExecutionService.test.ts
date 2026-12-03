@@ -5024,7 +5024,11 @@ it.effect.each([
 );
 
 it.effect.each([
-  { name: "a coding thread keeps", lesson: false, expected: ["https://ocw.example/ps1-sol.pdf"] },
+  {
+    name: "a coding thread keeps",
+    lesson: false,
+    expected: ["https://ocw.example/ps1-sol.pdf", "https://ocw.example/ps1-sol.pdf"],
+  },
   { name: "a lesson stores no", lesson: true, expected: [] },
 ])("$name web search result links", ({ lesson, expected }) =>
   Effect.gen(function* () {
@@ -5043,7 +5047,8 @@ it.effect.each([
             nodeId: ids.rootNodeId,
             status: "completed",
             type: "web_search",
-            patterns: ["8.01SC problem set solutions"],
+            // Codex names an opened page by its address.
+            patterns: ["8.01SC problem set solutions", "https://ocw.example/ps1-sol.pdf"],
             results: [{ title: "PS1 solutions", url: "https://ocw.example/ps1-sol.pdf" }],
           },
         } as ProviderAdapter.ProviderAdapterV2Event,
@@ -5053,13 +5058,17 @@ it.effect.each([
         lesson,
         onIngest: (event) =>
           event.type === "turn_item.updated" && event.turnItem.type === "web_search"
-            ? Ref.update(urls, (current) => [
-                ...current,
-                ...(
-                  (event.turnItem as { readonly results?: ReadonlyArray<{ url?: string }> })
-                    .results ?? []
-                ).flatMap((result) => (result.url === undefined ? [] : [result.url])),
-              ])
+            ? Ref.update(urls, (current) => {
+                const item = event.turnItem as {
+                  readonly patterns?: ReadonlyArray<string>;
+                  readonly results?: ReadonlyArray<{ readonly url?: string }>;
+                };
+                return [
+                  ...current,
+                  ...(item.patterns ?? []).filter((pattern) => pattern.includes("://")),
+                  ...(item.results ?? []).flatMap((result) => (result.url ? [result.url] : [])),
+                ];
+              })
             : Effect.void,
       },
     );
