@@ -128,6 +128,7 @@ import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts"
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as BotService from "./bots/BotService.ts";
+import * as RunReportService from "./bots/RunReportService.ts";
 import * as BotImportService from "./bots/import/BotImportService.ts";
 import * as PipelineService from "./bots/PipelineService.ts";
 import * as TeamService from "./bots/TeamService.ts";
@@ -1402,6 +1403,7 @@ export const layerWsRpc = (
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
       const bots = yield* BotService.BotService;
+      const runReports = yield* RunReportService.RunReportService;
       const botImport = yield* BotImportService.BotImportService;
       const teams = yield* TeamService.TeamService;
       const pipelines = yield* PipelineService.PipelineService;
@@ -2322,6 +2324,12 @@ export const layerWsRpc = (
             Effect.andThen(scheduledTasks.getWebhookDelivery(input)),
           ),
         [WS_METHODS.botsSubscribe]: (input) => bots.subscribeList(input),
+        [WS_METHODS.botRunReportsList]: (input) => runReports.list(input),
+        [WS_METHODS.botRunReportsSubscribe]: (input) => runReports.subscribeList(input),
+        [WS_METHODS.botRunReportsResume]: (input) =>
+          Effect.annotateCurrentSpan({ "bot_run_report.id": input.reportId }).pipe(
+            Effect.andThen(runReports.resume(input)),
+          ),
         [WS_METHODS.botsGet]: (input) => bots.get(input),
         [WS_METHODS.botsUpsert]: (input) => bots.upsert(input),
         [WS_METHODS.botsSetEnabled]: (input) =>

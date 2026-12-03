@@ -34,6 +34,15 @@ describe("BotsPage", () => {
     });
   });
 
+  it("does not render run reports when botRunReportsEnabled is off", async () => {
+    await using _screen = await render(<BotsPage />);
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain("No bots yet");
+    });
+    expect(document.querySelector("[data-testid='bot-run-reports-panel']")).toBeNull();
+    expect(document.body.textContent).not.toContain("Run reports");
+  });
+
   it("does not render the bot profile panel by default", async () => {
     await using _screen = await render(<BotsPage />);
     await vi.waitFor(() => {

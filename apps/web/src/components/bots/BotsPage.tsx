@@ -43,6 +43,7 @@ import { readEnvironmentScope } from "../../state/session";
 import { useEnvironmentQuery } from "../../state/query";
 import { useProjects, useQuietThreadShell } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
+import { BotRunReportsGate } from "./BotRunReportsPanel";
 import { useEnvironmentShellHasSnapshot } from "../../state/shell";
 import { environmentThreadShells } from "../../state/threads";
 import { buildThreadRouteParams } from "../../threadRoutes";
@@ -763,6 +764,9 @@ export function BotsPage() {
               </Button>
             ) : null}
           </WorkspacePageHeader>
+          {selected === null && environmentId !== null ? (
+            <BotRunReportsGate environmentId={environmentId} />
+          ) : null}
           <div
             className={cn(
               "w-full flex-1 px-4 pb-4",

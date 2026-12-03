@@ -575,6 +575,13 @@ describe("server model preferences", () => {
   });
 });
 
+it("server settings decode botRunReportsEnabled defaulting to false", () => {
+  const decoded = decodeServerSettings({});
+  expect(decoded.botRunReportsEnabled).toBe(false);
+  const patched = decodeServerSettingsPatch({ botRunReportsEnabled: true });
+  expect(patched.botRunReportsEnabled).toBe(true);
+});
+
 describe("scheduled task quick-add setting", () => {
   it("defaults off for existing installations", () => {
     expect(decodeClientSettings({}).scheduledTaskQuickAddEnabled).toBe(false);
