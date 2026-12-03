@@ -11,7 +11,7 @@ import type {
   ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, type ComponentProps } from "react";
 import { LinkedThreadPane } from "./LinkedThreadPane";
 import SideThreadPane from "./SideThreadPane";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
@@ -22,12 +22,9 @@ import {
   PersistentThreadTerminalPanel,
   type PersistentThreadTerminalPanelProps,
 } from "../PersistentThreadTerminals";
-import { IssueDetailPanel } from "../issue/IssueDetailPanel";
 import { pullRequestPanelContext } from "../pullRequest/pullRequestDetail.logic";
-import { PullRequestDetailPanel } from "../pullRequest/PullRequestDetailPanel";
 import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
-import { ThreadPullRequestsPanel } from "../pullRequest/ThreadPullRequestsPanel";
 
 const PreviewPanel = lazy(() =>
   import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
@@ -37,6 +34,44 @@ const DevicePanel = lazy(() =>
   import("../device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
 );
 const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
+// A thread opens without these surfaces, so each loads when its tab first shows.
+const LazyPullRequestDetailPanel = lazy(() =>
+  import("../pullRequest/PullRequestDetailPanel").then((module) => ({
+    default: module.PullRequestDetailPanel,
+  })),
+);
+const LazyIssueDetailPanel = lazy(() =>
+  import("../issue/IssueDetailPanel").then((module) => ({ default: module.IssueDetailPanel })),
+);
+const LazyThreadPullRequestsPanel = lazy(() =>
+  import("../pullRequest/ThreadPullRequestsPanel").then((module) => ({
+    default: module.ThreadPullRequestsPanel,
+  })),
+);
+
+function PullRequestDetailPanel(props: ComponentProps<typeof LazyPullRequestDetailPanel>) {
+  return (
+    <Suspense fallback={<PullRequestDetailGhost />}>
+      <LazyPullRequestDetailPanel {...props} />
+    </Suspense>
+  );
+}
+
+function IssueDetailPanel(props: ComponentProps<typeof LazyIssueDetailPanel>) {
+  return (
+    <Suspense fallback={<PullRequestDetailGhost />}>
+      <LazyIssueDetailPanel {...props} />
+    </Suspense>
+  );
+}
+
+function ThreadPullRequestsPanel(props: ComponentProps<typeof LazyThreadPullRequestsPanel>) {
+  return (
+    <Suspense fallback={null}>
+      <LazyThreadPullRequestsPanel {...props} />
+    </Suspense>
+  );
+}
 
 type RightPanelTerminalProps = Omit<
   PersistentThreadTerminalPanelProps,
