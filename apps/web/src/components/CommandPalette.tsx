@@ -2088,14 +2088,33 @@ function OpenCommandPaletteDialog(props: {
     };
   }
 
+  type AddProjectInput = {
+    readonly environmentId: EnvironmentId;
+    readonly rawCwd: string;
+    readonly platform: string;
+    readonly currentProjectCwd: string | null;
+  };
+  // A held Enter submits again before the first add replies, and the newer submit would
+  // take over the draft's project pick from the add that succeeds.
+  const addProjectSubmittingView = useRef<(() => boolean) | null>(null);
   const handleAddProjectForEnvironment = async (
-    input: {
-      readonly environmentId: EnvironmentId;
-      readonly rawCwd: string;
-      readonly platform: string;
-      readonly currentProjectCwd: string | null;
-    },
+    input: AddProjectInput,
     closeProjectView = captureProjectViewClose(),
+  ) => {
+    if (addProjectSubmittingView.current?.()) return;
+    const isCurrentView = captureProjectViewCurrent();
+    addProjectSubmittingView.current = isCurrentView;
+    try {
+      await addProjectForEnvironment(input, closeProjectView);
+    } finally {
+      if (addProjectSubmittingView.current === isCurrentView) {
+        addProjectSubmittingView.current = null;
+      }
+    }
+  };
+  const addProjectForEnvironment = async (
+    input: AddProjectInput,
+    closeProjectView: () => void,
   ) => {
     const environment = environments.find(
       (candidate) => candidate.environmentId === input.environmentId,
