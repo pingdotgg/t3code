@@ -10,6 +10,7 @@ import {
   ORCHESTRATION_PROTOCOL_VERSION_TEXT,
   OrchestrationV2AppThread,
   OrchestrationV2Run,
+  OrchestrationV2ThreadBoundedSnapshot,
   OrchestrationV2ThreadDetailSnapshot,
   OrchestrationV2TurnItem,
   OrchestrationV2ThreadTranscript,
@@ -481,5 +482,89 @@ it.effect("leaves older settled threads out of the HTTP shell only when asked", 
     for (const cursor of [full.snapshotSequence + 1, "x"]) {
       expect((yield* shell(`?omitOlderSettled=1&resumeFrom=${cursor}`)).threads).toHaveLength(26);
     }
+  }),
+);
+
+const decodeBoundedThreadSnapshot = Schema.decodeUnknownSync(
+  Schema.toCodecJson(OrchestrationV2ThreadBoundedSnapshot),
+);
+
+it.effect("returns weak ETag and 304 Not Modified for unchanged bounded thread snapshots", () =>
+  Effect.gen(function* () {
+    let allowed = true;
+    const { eventSink, handler } = yield* serveOrchestrationHttp(() => allowed);
+    yield* eventSink.write({
+      events: items.slice(0, 3).map((item) => ({
+        id: EventId.make(`bounded-create-${item.id}`),
+        type: "turn-item.updated" as const,
+        threadId: thread.id,
+        occurredAt: now,
+        payload: item,
+      })),
+    });
+
+    const readBounded = (query: string, headers?: Record<string, string>) =>
+      Effect.promise(() =>
+        handler(
+          new Request(`http://localhost/api/orchestration/threads/${thread.id}/bounded${query}`, {
+            headers: {
+              [ORCHESTRATION_PROTOCOL_HEADER]: ORCHESTRATION_PROTOCOL_VERSION_TEXT,
+              ...headers,
+            },
+          }),
+        ),
+      );
+
+    const query = "?compactTurnItems=1&dedupeBodies=1&compactIds=1";
+    const initial = yield* readBounded(query);
+    expect(initial.status).toBe(200);
+    expect(initial.headers.get("content-type")).toBe("application/json");
+    expect(initial.headers.get("cache-control")).toBe("private, no-cache");
+    const etag = initial.headers.get("etag");
+    expect(etag).toMatch(/^W\/"tbs-[0-9a-f]{32}"$/);
+    const initialRaw = yield* Effect.promise(() => initial.json());
+    expect(initialRaw).toHaveProperty("ids");
+    const initialBody = decodeBoundedThreadSnapshot(initialRaw);
+    expect(initialBody.turnItemsOmitLocalVisible).toBe(true);
+    expect(initialBody.projection.visibleTurnItems).toHaveLength(3);
+
+    for (const ifNoneMatch of [etag!, etag!.replace(/^W\//, ""), `"other", ${etag!}`, "*"]) {
+      const unchanged = yield* readBounded(query, { "if-none-match": ifNoneMatch });
+      expect(unchanged.status).toBe(304);
+      expect(unchanged.headers.get("etag")).toBe(etag);
+      expect(unchanged.headers.get("cache-control")).toBe("private, no-cache");
+      expect(unchanged.headers.get("vary")).toBe("Accept-Encoding");
+      expect(yield* Effect.promise(() => unchanged.text())).toBe("");
+    }
+
+    // Different query flags produce a distinct representation and ETag.
+    const differentFlags = yield* readBounded("?compactTurnItems=1", { "if-none-match": etag! });
+    expect(differentFlags.status).toBe(200);
+    expect(differentFlags.headers.get("etag")).not.toBe(etag);
+
+    // Writing a new event advances snapshotSequence and invalidates the previous ETag.
+    yield* eventSink.write({
+      events: [
+        {
+          id: EventId.make("bounded-create-next"),
+          type: "turn-item.updated" as const,
+          threadId: thread.id,
+          occurredAt: now,
+          payload: items[3]!,
+        },
+      ],
+    });
+    const updated = yield* readBounded(query, { "if-none-match": etag! });
+    expect(updated.status).toBe(200);
+    expect(updated.headers.get("etag")).not.toBe(etag);
+    const updatedBody = decodeBoundedThreadSnapshot(yield* Effect.promise(() => updated.json()));
+    expect(updatedBody.snapshotSequence).toBeGreaterThan(initialBody.snapshotSequence);
+
+    // Authorization still gates before returning 304.
+    allowed = false;
+    const forbidden = yield* readBounded(query, {
+      "if-none-match": updated.headers.get("etag")!,
+    });
+    expect(forbidden.status).toBe(403);
   }),
 );
