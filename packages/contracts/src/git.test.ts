@@ -2,16 +2,27 @@ import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 
 import {
+  GitActionProgressEvent,
   GitCommandError,
   GitPreparePullRequestThreadResult,
   GitRunStackedActionInput,
+  VcsCreateRefInput,
   VcsCreateWorktreeInput,
   VcsListRefsInput,
+  VcsPullInput,
   VcsRef,
+  VcsStatusInput,
+  VcsStatusSubscriptionInput,
+  VcsSwitchRefInput,
 } from "./git.ts";
 import { WorktreeMcpHandoffInput } from "./worktreeMcp.ts";
 import { PullRequestDiffFileContentsInput } from "./pullRequest.ts";
-import { ReviewDiffFileContentsInput } from "./review.ts";
+import {
+  ReviewBranchCommitsInput,
+  ReviewDiffFileContentsInput,
+  ReviewDiffPreviewInput,
+  ReviewDiffPreviewResult,
+} from "./review.ts";
 
 const encodeVcsRef = Schema.encodeUnknownSync(VcsRef);
 const decodeVcsRef = Schema.decodeUnknownSync(VcsRef);
@@ -145,5 +156,75 @@ describe("Git ref names", () => {
     expect(() => decodeCreateWorktreeInput({ cwd: "/repo", refName: " \t", path: null })).toThrow();
     expect(decodeListRefsInput({ cwd: "/repo", query: " \tmain\n" }).query).toBe("main");
     expect(() => decodeListRefsInput({ cwd: "/repo", query: " \t" })).toThrow();
+  });
+
+  it("accepts a ref search for a valid branch name longer than 256 characters", () => {
+    const name = `${"a".repeat(140)}/${"b".repeat(140)}`;
+    expect(decodeListRefsInput({ cwd: "/repo", query: name }).query).toBe(name);
+  });
+});
+
+describe("Review repository paths", () => {
+  const literalCwd = "/workspace/repo ";
+  const cwdSchemas: ReadonlyArray<{
+    readonly schema: Schema.Top;
+    readonly payload: (cwd: string) => Record<string, unknown>;
+  }> = [
+    { schema: ReviewDiffPreviewInput, payload: (cwd) => ({ cwd, sourceKind: "working-tree" }) },
+    { schema: ReviewBranchCommitsInput, payload: (cwd) => ({ cwd }) },
+    {
+      schema: ReviewDiffFileContentsInput,
+      payload: (cwd) => ({
+        cwd,
+        sourceKind: "working-tree",
+        changeType: "change",
+        baseRef: "HEAD",
+        headRef: null,
+        oldPath: "file.txt",
+        newPath: "file.txt",
+      }),
+    },
+    {
+      schema: Schema.toCodecJson(ReviewDiffPreviewResult),
+      payload: (cwd) => ({ cwd, generatedAt: "2026-12-02T00:00:00.000Z", sources: [] }),
+    },
+    { schema: VcsStatusInput, payload: (cwd) => ({ cwd }) },
+    { schema: VcsStatusSubscriptionInput, payload: (cwd) => ({ cwd, includeRemote: false }) },
+    { schema: VcsListRefsInput, payload: (cwd) => ({ cwd, refKind: "local" }) },
+    { schema: VcsPullInput, payload: (cwd) => ({ cwd }) },
+    {
+      schema: GitRunStackedActionInput,
+      payload: (cwd) => ({ actionId: "action-1", cwd, action: "commit" }),
+    },
+    { schema: VcsCreateRefInput, payload: (cwd) => ({ cwd, refName: "feature/test" }) },
+    { schema: VcsSwitchRefInput, payload: (cwd) => ({ cwd, refName: "main" }) },
+    {
+      schema: GitActionProgressEvent,
+      payload: (cwd) => ({
+        actionId: "action-1",
+        cwd,
+        action: "commit",
+        kind: "action_started",
+        phases: ["commit"],
+      }),
+    },
+  ];
+
+  it("preserves trailing spaces in review and paired VCS read/write cwd schemas", () => {
+    for (const { schema, payload } of cwdSchemas) {
+      const wire = payload(literalCwd);
+      const codec = schema as Schema.Codec<unknown, unknown>;
+      const decoded = Schema.decodeSync(codec)(wire);
+      expect((decoded as { readonly cwd: string }).cwd).toBe(literalCwd);
+      expect(Schema.encodeSync(codec)(decoded)).toEqual(wire);
+    }
+  });
+
+  it("still rejects blank cwd values", () => {
+    for (const { schema, payload } of cwdSchemas) {
+      expect(() =>
+        Schema.decodeSync(schema as Schema.Codec<unknown, unknown>)(payload("   ")),
+      ).toThrow();
+    }
   });
 });
