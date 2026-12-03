@@ -3190,6 +3190,44 @@ it.effect("copies a checkpoint under another name without making a commit", () =
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
+it.effect("reuses a checkpoint only while the folder still holds exactly what it captured", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-checkpoint-reuse-" });
+    const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+    const ref = (ordinal: number) => CheckpointRef.make(`${checkpointRef}/${ordinal}`);
+    const commitOf = (ordinal: number) =>
+      git(["rev-parse", ref(ordinal)]).pipe(Effect.map((result) => result.stdout));
+    const reuse = (from: number, to: number) =>
+      driver.checkpoints.copyUnchangedCheckpointRef({
+        cwd,
+        fromCheckpointRef: ref(from),
+        toCheckpointRef: ref(to),
+      });
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: ref(1) });
+
+    assert.isTrue(yield* reuse(1, 2));
+    assert.strictEqual(yield* commitOf(2), yield* commitOf(1));
+
+    // Same size, so only the content tells it apart.
+    yield* fileSystem.writeFileString(path.join(cwd, "file.txt"), "UNSTAGED\n");
+    assert.isFalse(yield* reuse(2, 3));
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: ref(3) });
+    assert.isTrue(yield* reuse(3, 4));
+
+    yield* fileSystem.writeFileString(path.join(cwd, "added.txt"), "new\n");
+    assert.isFalse(yield* reuse(4, 5));
+    yield* fileSystem.remove(path.join(cwd, "added.txt"));
+    assert.isTrue(yield* reuse(4, 5));
+
+    yield* git(["commit", "--allow-empty", "-m", "moved"]);
+    assert.isFalse(yield* reuse(5, 6));
+    assert.isFalse(yield* driver.checkpoints.hasCheckpointRef({ cwd, checkpointRef: ref(6) }));
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
 // The real VCS process, spawning `command` wherever the driver runs git.
 const vcsProcessSpawning = (command: string) =>
   Layer.effect(

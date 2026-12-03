@@ -356,6 +356,27 @@ export const make = (
     Effect.orElseSucceed(() => undefined),
   );
 
+  /** The scope's kept index and the tree it holds, left in place, when it is still trusted. */
+  const peek = Effect.fn("GitVcsDriver.checkpoints.peekCaptureIndex")(
+    function* (input: { readonly location: Location; readonly fingerprint: string }) {
+      const meta = yield* decodeMeta(
+        yield* fileSystem.readFileString(path.join(input.location.directory, "meta.json")),
+      );
+      if (
+        meta.scope !== input.location.scope ||
+        meta.cwd !== input.location.cwd ||
+        meta.fingerprint !== input.fingerprint
+      ) {
+        return undefined;
+      }
+      return {
+        tree: meta.tree,
+        indexFile: path.join(input.location.directory, `index.${meta.tree}`),
+      };
+    },
+    Effect.orElseSucceed(() => undefined),
+  );
+
   /** Throws a capture's index away when `git add` may have trusted stale conversion rules. */
   const attributesChanged = (input: {
     readonly cwd: string;
@@ -449,5 +470,5 @@ export const make = (
       ),
   );
 
-  return { locate, fingerprint, claim, attributesChanged, save };
+  return { locate, fingerprint, claim, peek, attributesChanged, save };
 };

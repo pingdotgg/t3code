@@ -1102,6 +1102,23 @@ export const layer: Layer.Layer<
               // How the turn started is unknown and nothing is uncommitted: nothing to show.
               return unchanged;
             }
+          } else if (
+            cleanHead === null &&
+            (yield* checkpointStore
+              .copyUnchangedCheckpointRef({
+                cwd,
+                fromCheckpointRef: baselineRef,
+                toCheckpointRef: yield* checkpointRefFor({
+                  scopeId: id,
+                  ordinalWithinScope: input.ordinalWithinScope,
+                }),
+                ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
+              })
+              .pipe(Effect.orElseSucceed(() => false)))
+          ) {
+            // Uncommitted work the turn left alone: its snapshot stands for this run too, so the
+            // repository is not staged again.
+            return unchanged;
           }
           return { changed: true as const, cleanHead };
         }),

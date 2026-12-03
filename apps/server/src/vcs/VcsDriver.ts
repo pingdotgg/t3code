@@ -114,6 +114,16 @@ export interface VcsCheckpointOps {
   readonly copyCheckpointRef: (
     input: Omit<VcsListAuthoredPathsInput, "range">,
   ) => Effect.Effect<boolean, VcsError>;
+  /**
+   * Names `fromCheckpointRef`'s commit `toCheckpointRef` too when the folder still holds exactly
+   * what it snapshotted, on the same HEAD. False, writing nothing, when that cannot be shown
+   * cheaply; the caller then captures as usual.
+   */
+  readonly copyUnchangedCheckpointRef: (
+    input: Omit<VcsListAuthoredPathsInput, "range"> & {
+      readonly excludePaths?: ReadonlyArray<string>;
+    },
+  ) => Effect.Effect<boolean, VcsError>;
   readonly restoreCheckpoint: (
     input: VcsRestoreCheckpointInput,
   ) => Effect.Effect<boolean, VcsError>;

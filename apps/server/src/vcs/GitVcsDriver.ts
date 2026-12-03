@@ -751,6 +751,9 @@ const gitCommand = Effect.fn("GitVcsDriver.gitCommand")(
 );
 
 const HEAD_MOVES_SCAN_LIMIT = 512;
+// Sparse checkout and the config deciding the blobs of unchanged files, read once per capture.
+const CAPTURE_CONFIG_PATTERN =
+  "^(core\\.(sparsecheckout|autocrlf|eol|filemode|symlinks|ignorecase|precomposeunicode|checkstat|trustctime|ignorestat|attributesfile|checkroundtripencoding)|filter\\..*)$";
 const HEAD_MARK_TRAILER = "T3-Head-Moved-At";
 const HEAD_MARK_TRAILER_PATTERN = new RegExp(`^${HEAD_MARK_TRAILER}: (\\d+) (\\d+)$`, "m");
 
@@ -1466,12 +1469,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         const config = yield* execute({
           operation,
           cwd: input.cwd,
-          args: [
-            "config",
-            "--null",
-            "--get-regexp",
-            "^(core\\.(sparsecheckout|autocrlf|eol|filemode|symlinks|ignorecase|precomposeunicode|checkstat|trustctime|ignorestat|attributesfile|checkroundtripencoding)|filter\\..*)$",
-          ],
+          args: ["config", "--null", "--get-regexp", CAPTURE_CONFIG_PATTERN],
           allowNonZeroExit: true,
         });
         const sparseValue = CheckpointCaptureIndex.lastConfigValue(
@@ -2295,6 +2293,112 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         ),
       );
     }),
+
+    copyUnchangedCheckpointRef: Effect.fn("GitVcsDriver.checkpoints.copyUnchangedCheckpointRef")(
+      function* (input) {
+        const operation = VcsProcess.CHECKPOINT_CAPTURE_OPERATION;
+        const { gitCommonDir, topLevel, prefix, head } = yield* resolveCaptureRepository(input.cwd);
+        // Only a whole repository's capture keeps an index that holds its tree exactly, and
+        // submodules keep refs of their own that only a capture writes.
+        if (head === undefined || topLevel === undefined || prefix !== "") return false;
+        if (
+          yield* fileSystem
+            .exists(path.join(topLevel, ".gitmodules"))
+            .pipe(Effect.orElseSucceed(() => true))
+        ) {
+          return false;
+        }
+        const config = yield* execute({
+          operation,
+          cwd: input.cwd,
+          args: ["config", "--null", "--get-regexp", CAPTURE_CONFIG_PATTERN],
+          allowNonZeroExit: true,
+        });
+        const kept = yield* captureIndexes.peek({
+          location: captureIndexes.locate({
+            gitCommonDir,
+            checkpointRef: input.fromCheckpointRef,
+            cwd: input.cwd,
+          }),
+          fingerprint: yield* captureIndexes.fingerprint({
+            cwd: input.cwd,
+            config: `${config.exitCode}\0${config.stdout}`,
+            gitCommonDir,
+            topLevel,
+            prefix,
+            hostEnv: yield* HostProcess.Environment,
+          }),
+        });
+        if (kept === undefined) return false;
+        const source = yield* execute({
+          operation,
+          cwd: input.cwd,
+          args: [
+            "-c",
+            "log.showSignature=false",
+            "log",
+            "--no-walk",
+            "--format=%H %T %P%n%B",
+            `${input.fromCheckpointRef}^{commit}`,
+          ],
+          allowNonZeroExit: true,
+        });
+        if (source.exitCode !== 0) return false;
+        const newline = source.stdout.indexOf("\n");
+        const [commit = "", tree, ...parents] = source.stdout.slice(0, newline).split(" ");
+        // A capture would record the same HEAD, and the same last move of it, as its parent.
+        if (tree !== kept.tree || parents.length !== 1 || parents[0] !== head) return false;
+        const headMoves = yield* readHeadMoves(input.cwd);
+        const lastMove = headMoves.at(0);
+        const headMark =
+          lastMove !== undefined && lastMove.to === head
+            ? `${lastMove.at} ${headMoves.filter((move) => move.at === lastMove.at).length}`
+            : undefined;
+        const [, markedAt, markedCount] =
+          HEAD_MARK_TRAILER_PATTERN.exec(source.stdout.slice(newline + 1)) ?? [];
+        if ((markedAt === undefined ? undefined : `${markedAt} ${markedCount}`) !== headMark) {
+          return false;
+        }
+        // Against the index that tree was written from, which still has the stat data `git add`
+        // trusted; read-only, so the kept index is left as the next capture expects it.
+        const status = yield* execute({
+          operation,
+          cwd: input.cwd,
+          args: [
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.splitIndex=false",
+            ...longPaths,
+            "status",
+            "--porcelain=v2",
+            "-z",
+            "--no-renames",
+            "--untracked-files=normal",
+            "--ignore-submodules=none",
+            "--",
+            ".",
+            ...excludedPathspecs(input.excludePaths),
+          ],
+          env: { GIT_INDEX_FILE: kept.indexFile, GIT_OPTIONAL_LOCKS: "0" },
+          maxOutputBytes: WORKSPACE_FILES_MAX_OUTPUT_BYTES,
+          outputMode: "truncate",
+        });
+        if (status.stdoutTruncated) return false;
+        // "1 XY ..." differs from the snapshot in the worktree when Y is not "."; anything else
+        // ("?", "u") is a file the snapshot lacks.
+        const unchanged = status.stdout
+          .split("\0")
+          .every((record) => record === "" || (record.startsWith("1 ") && record[3] === "."));
+        if (!unchanged) return false;
+        yield* execute({
+          operation,
+          cwd: input.cwd,
+          args: [...durableWrite, "update-ref", input.toCheckpointRef, commit],
+        });
+        return true;
+      },
+    ),
 
     restoreCheckpoint: Effect.fn("GitVcsDriver.checkpoints.restoreCheckpoint")(function* (input) {
       const operation = "GitVcsDriver.checkpoints.restoreCheckpoint";
