@@ -234,6 +234,10 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
   useOlderSettledShelfGrowth(olderSettledShelf, listedSettled);
   const visibleSettled = listedSettled.slice(0, settledVisibleCount);
   const settledCount = sections.settled.length + olderSettledShelf.unloadedCount(threads);
+  const nextSettledPageCount = Math.min(
+    settledCount - visibleSettled.length,
+    THREAD_LIST_V2_SETTLED_PAGE_COUNT,
+  );
   const planners = useMemo(() => {
     const planner = (section: "pinned" | "active") =>
       createThreadMovePlanner({
@@ -560,10 +564,10 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
                                 : olderSettledShelf.failed
                                   ? gt`Could not load older threads. Retry`
                                   : gt`${plural(
-                                      { count: settledCount - visibleSettled.length },
+                                      { count: nextSettledPageCount },
                                       {
-                                        one: part`Show ${{ count: settledCount - visibleSettled.length }} more`,
-                                        other: part`Show ${{ count: settledCount - visibleSettled.length }} more`,
+                                        one: part`Show ${{ count: nextSettledPageCount }} more`,
+                                        other: part`Show ${{ count: nextSettledPageCount }} more`,
                                       },
                                     )}`}
                             </Text>

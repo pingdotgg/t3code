@@ -85,6 +85,7 @@ import { threadCanArchive } from "../home/threadArchive";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import {
   threadListV2ShowMoreAccessibilityLabel,
+  THREAD_LIST_V2_SETTLED_PAGE_COUNT,
   resolveThreadListV2SnoozeGateExpiryMs,
   resolveThreadListV2SnoozeMenuSelection,
   resolveThreadListV2SnoozePresets,
@@ -569,16 +570,17 @@ export const ThreadListV2ShowMoreRow = memo(function ThreadListV2ShowMoreRow(pro
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const shownCount = Math.min(props.moreCount, THREAD_LIST_V2_SETTLED_PAGE_COUNT);
   const label =
     props.state === "loading"
       ? gt({ context: "older threads are loading" })`Loading`
       : props.state === "failed"
         ? gt`Could not load older threads. Retry`
         : gt`${plural(
-            { count: props.moreCount },
+            { count: shownCount },
             {
-              one: part`Show ${{ count: props.moreCount }} more`,
-              other: part`Show ${{ count: props.moreCount }} more`,
+              one: part`Show ${{ count: shownCount }} more`,
+              other: part`Show ${{ count: shownCount }} more`,
             },
           )}`;
   return (
