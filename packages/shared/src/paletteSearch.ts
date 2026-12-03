@@ -684,11 +684,15 @@ function startsWordAt(text: string, index: number): boolean {
   if (!ALPHANUMERIC.test(character) && !SYMBOL.test(character)) return true;
   const previous = letterBefore(text, index);
   return isWordStart(
-    text[letterBefore(text, previous)] ?? "",
-    text[previous] ?? "",
+    characterAt(text, letterBefore(text, previous)),
+    characterAt(text, previous),
     character,
     text[index + 1] ?? "",
   );
+}
+
+function characterAt(text: string, index: number): string {
+  return index < 0 ? "" : String.fromCodePoint(text.codePointAt(index)!);
 }
 
 // Where the character before `index` sits, a decomposed accent read as its letter as
@@ -696,12 +700,22 @@ function startsWordAt(text: string, index: number): boolean {
 function letterBefore(text: string, index: number): number {
   let at = index - 1;
   while (at > 0 && COMBINING_ACCENT.test(text[at]!)) at--;
-  return at;
+  // The start of a letter outside the Basic Multilingual Plane: "𝑥".
+  return at > 0 && /[\udc00-\udfff]/.test(text[at]!) && /[\ud800-\udbff]/.test(text[at - 1]!)
+    ? at - 1
+    : at;
 }
 
-// Whether a word ends right before `end` in `text`.
+// Where the separate accents right at `end` stop: they belong to the letter before them.
+function pastAccents(text: string, end: number): number {
+  while (end < text.length && COMBINING_ACCENT.test(text[end]!)) end++;
+  return end;
+}
+
+// Whether a word ends right before `end` in `text`, past its separate accents.
 function endsWordAt(text: string, end: number): boolean {
-  return end >= text.length || !ALPHANUMERIC.test(text[end]!) || startsWordAt(text, end);
+  const after = pastAccents(text, end);
+  return after >= text.length || !ALPHANUMERIC.test(text[after]!) || startsWordAt(text, after);
 }
 
 // Where a phrase sits in `text` at or after `from` as whole words, by the rule single
@@ -947,8 +961,9 @@ export function findSearchTokenRanges(text: string, query: string): SearchRange[
         index = field.text.indexOf(token, index + 1);
         continue;
       }
-      ranges.push({ start: index, end: index + token.length });
-      index = field.text.indexOf(token, index + token.length);
+      const end = exact ? pastAccents(text, index + token.length) : index + token.length;
+      ranges.push({ start: index, end });
+      index = field.text.indexOf(token, end);
     }
   }
   return exact ? separateExactRanges(ranges) : mergeRanges(ranges);
