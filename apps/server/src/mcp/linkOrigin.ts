@@ -15,10 +15,13 @@ import { assertFullAccess, type Caller } from "./threadAccess.ts";
  * still run as this environment's user, so a full-access link is not fenced at all.
  */
 
+interface LinkOriginCaller {
+  readonly scope: Caller["scope"];
+  readonly caller: Pick<OrchestrationV2ThreadShell, "linkOrigin"> | undefined;
+}
+
 /** The link a caller acts for: its own session, or the link that started its thread. */
-export const callerLinkOrigin = (
-  caller: Pick<Caller, "scope" | "caller">,
-): OrchestrationV2LinkOrigin | undefined =>
+export const callerLinkOrigin = (caller: LinkOriginCaller): OrchestrationV2LinkOrigin | undefined =>
   caller.caller?.linkOrigin ??
   (caller.scope.client?.linked === true
     ? {
@@ -29,7 +32,7 @@ export const callerLinkOrigin = (
     : undefined);
 
 /** The link that fences a caller, if any: one paired below full access. */
-export const fencingLinkOrigin = (caller: Pick<Caller, "scope" | "caller">) => {
+export const fencingLinkOrigin = (caller: LinkOriginCaller) => {
   const origin = callerLinkOrigin(caller);
   return origin !== undefined && linkOriginIsFenced(origin) ? origin : undefined;
 };
@@ -45,7 +48,7 @@ const outsideLink = (origin: OrchestrationV2LinkOrigin, message: string) =>
 
 /** A thread a fenced caller may change: one its own link started. */
 export const assertSameLink = (
-  caller: Pick<Caller, "scope" | "caller">,
+  caller: LinkOriginCaller,
   target: Pick<OrchestrationV2ThreadShell, "id" | "linkOrigin">,
 ) => {
   const origin = fencingLinkOrigin(caller);
