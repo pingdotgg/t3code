@@ -25,6 +25,7 @@ import {
   type KinOrgId,
   type KinPersonId,
   type KinSearchHit,
+  type KinMessageLinkTarget,
   type KinSearchKind,
   type KinSearchResult,
   type KinWidget,
@@ -1459,6 +1460,38 @@ export interface KinSearchHitView {
   /** "Closed" for an entry, "Deleted" for a doc; null while it is live. */
   readonly closed: string | null;
   readonly accessibilityLabel: string;
+}
+
+type KinRecordKind = Extract<KinMessageLinkTarget, { readonly _tag: "record" }>["kind"];
+
+const SEARCH_HIT_RECORD: Record<Exclude<KinSearchKind, "memory">, KinRecordKind> = {
+  work: "task",
+  contacts: "task",
+  clients: "client",
+  projects: "project",
+  docs: "doc",
+  invoices: "entry",
+  quotes: "entry",
+  expenses: "entry",
+  receipts: "entry",
+};
+
+/**
+ * The record a search hit opens, a doc at the section found; each app turns it into its own page.
+ * Null for memory, which opens where the owner keeps it.
+ */
+export function kinSearchHitRecord<K extends string>(hit: {
+  readonly kind: KinSearchKind;
+  readonly key: K;
+  readonly section: { readonly id: string } | null;
+  readonly clientKey: K | null;
+}): { readonly kind: KinRecordKind; readonly key: K; readonly section: string | null } | null {
+  if (hit.kind === "memory") return null;
+  // A contact has no page of its own: its client's opens.
+  if (hit.kind === "contacts" && hit.clientKey !== null)
+    return { kind: "client", key: hit.clientKey, section: null };
+  const kind = SEARCH_HIT_RECORD[hit.kind];
+  return { kind, key: hit.key, section: kind === "doc" ? (hit.section?.id ?? null) : null };
 }
 
 /** A snippet is a cut of the source: read as a line of prose, its markdown marks are noise. */
