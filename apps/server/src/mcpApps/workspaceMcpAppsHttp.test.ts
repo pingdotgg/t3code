@@ -379,10 +379,20 @@ effectIt.layer(NodeServices.layer)("workspace MCP apps configured by policy", (i
 
 effectIt.layer(NodeServices.layer)("workspace MCP app access", (it) => {
   const workspaceMcp = { url: "http://executor.test:4799", token: "" };
-  const callTool = {
+  const callToolFrom = (workspace: string) => ({
     method: "POST",
-    body: JSON.stringify({ slug: "plana-mallar", name: "templates.list", arguments: {} }),
-  };
+    body: JSON.stringify({
+      slug: "plana-mallar",
+      name: "templates.list",
+      arguments: {},
+      workspace,
+    }),
+  });
+  const workspaceOf = (request: (path: string) => Effect.Effect<Response>) =>
+    request("/api/workspace-mcp-apps/pages").pipe(
+      Effect.flatMap(readPages),
+      Effect.map((payload) => new URLSearchParams(payload.pages[0]!.uiUrl.split("?")[1]).get("w")!),
+    );
 
   it.effect("needs the read scope to list apps and the operate scope to call a tool", () =>
     Effect.gen(function* () {
@@ -394,9 +404,16 @@ effectIt.layer(NodeServices.layer)("workspace MCP app access", (it) => {
         AuthOrchestrationReadScope,
       ]);
       assert.equal((yield* readOnly("/api/workspace-mcp-apps/pages")).status, 200);
-      const listed = calls.length;
-      assert.equal((yield* readOnly("/api/workspace-mcp-apps/call-tool", callTool)).status, 403);
-      assert.equal(calls.length, listed, "a refused tool call never reaches the workspace server");
+      const refused = yield* readOnly(
+        "/api/workspace-mcp-apps/call-tool",
+        callToolFrom(yield* workspaceOf(readOnly)),
+      );
+      assert.equal(refused.status, 403);
+      assert.notInclude(
+        calls.map((call) => call.method),
+        "tools/call",
+        "a refused tool call never reaches the workspace server",
+      );
     }).pipe(Effect.scoped),
   );
 
@@ -410,13 +427,28 @@ effectIt.layer(NodeServices.layer)("workspace MCP app access", (it) => {
           Response.json({ jsonrpc: "2.0", id: 1, error: { code: -32000, message: "boom" } }),
         ),
       );
-      const response = yield* request("/api/workspace-mcp-apps/call-tool", callTool);
+      const workspace = yield* workspaceOf(request);
+      calls.length = 0;
+      const response = yield* request("/api/workspace-mcp-apps/call-tool", callToolFrom(workspace));
       const outcome = (yield* Effect.promise(() => response.json())) as { isError?: boolean };
       assert.isTrue(outcome.isError);
       assert.deepEqual(
         calls.map((call) => call.method),
-        ["initialize", "resources/list", "tools/call"],
+        ["resources/list", "tools/call"],
       );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("refuses a tool call from a frame loaded for another workspace", () =>
+    Effect.gen(function* () {
+      const calls: Array<McpCall> = [];
+      const request = yield* workspaceRoutes(workspaceMcp, {}, fakeExecutor(calls));
+      const response = yield* request(
+        "/api/workspace-mcp-apps/call-tool",
+        callToolFrom("elsewhere"),
+      );
+      assert.equal(response.status, 409);
+      assert.deepEqual(calls, []);
     }).pipe(Effect.scoped),
   );
 
@@ -436,14 +468,16 @@ effectIt.layer(NodeServices.layer)("workspace MCP app access", (it) => {
               }),
         ),
       );
-      const response = yield* request("/api/workspace-mcp-apps/call-tool", callTool);
+      const workspace = yield* workspaceOf(request);
+      calls.length = 0;
+      const response = yield* request("/api/workspace-mcp-apps/call-tool", callToolFrom(workspace));
       const outcome = (yield* Effect.promise(() => response.json())) as {
         structuredContent?: unknown;
       };
       assert.equal(outcome.structuredContent, 7);
       assert.deepEqual(
         calls.map((call) => call.method),
-        ["initialize", "resources/list", "tools/call", "initialize", "tools/call"],
+        ["resources/list", "tools/call", "initialize", "tools/call"],
       );
     }).pipe(Effect.scoped),
   );

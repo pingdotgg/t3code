@@ -186,6 +186,8 @@ function StandaloneMcpAppFrameInstance({
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           slug: page.slug,
+          // The workspace this frame's UI was loaded for, which the server checks before dispatch.
+          workspace: new URLSearchParams(page.uiUrl.split("?")[1]).get("w"),
           name: input.name,
           arguments: input.arguments,
         }),
@@ -246,9 +248,12 @@ function StandaloneMcpAppFrameInstance({
     const frame = frameRef.current;
     if (!html || !frame) return;
     initializedRef.current = false;
+    // A confirmation queued on the document port can arrive after unmount.
+    let unmounted = false;
     const documentLink = attachMcpAppDocumentLink(
       frame,
       (data) => {
+        if (unmounted) return;
         if ((data as { method?: unknown } | null)?.method === "ui/notifications/initialized") {
           initializedRef.current = true;
         }
@@ -298,6 +303,7 @@ function StandaloneMcpAppFrameInstance({
     window.addEventListener("message", documentLink.receive);
 
     return () => {
+      unmounted = true;
       window.removeEventListener("message", documentLink.receive);
       hostRef.current = null;
       postRef.current = null;

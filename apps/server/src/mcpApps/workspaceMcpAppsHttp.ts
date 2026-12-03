@@ -912,7 +912,15 @@ const routes = HttpRouter.use((router) =>
           slug?: unknown;
           name?: unknown;
           arguments?: unknown;
+          workspace?: unknown;
         };
+        // A frame loaded for another endpoint must not reach this one through a shared slug.
+        if (body.workspace !== workspaceMcpKey(cfg.mcpUrl)) {
+          return HttpServerResponse.jsonUnsafe(
+            { error: "The workspace changed. Reload the app." },
+            { status: 409, headers: NO_STORE },
+          );
+        }
         const slug = typeof body.slug === "string" ? body.slug.trim() : "";
         const name = typeof body.name === "string" ? body.name.trim() : "";
         const toolArgs = Predicate.isObject(body.arguments)
