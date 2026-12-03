@@ -2,6 +2,7 @@ import { UiSchema } from "effect/ui";
 import {
   DesktopAppActivationRequest,
   EnvironmentId,
+  ProjectId,
   ProviderInstanceId,
   ScopedProjectRef,
   ScopedThreadRef,
@@ -88,6 +89,8 @@ export const AppModel = Schema.Struct({
   threadWorkspaceDialog: Schema.NullOr(
     Schema.Struct({ thread: ScopedThreadRef, mode: Schema.Literals(["project", "scratch"]) }),
   ),
+  /** apps/web's ThreadHandoffDialog: the thread "Continue on another machine" is open for. */
+  threadHandoffDialog: Schema.NullOr(ScopedThreadRef),
   commandPaletteQuery: Schema.NullOr(
     Schema.Struct({
       query: Schema.String,
@@ -164,6 +167,16 @@ export const AppMessage = UiSchema.TaggedEnum({
     mode: Schema.Literals(["project", "scratch", "directory", "project-directory"]),
   },
   ClosedThreadWorkspaceDialog: {},
+  /** apps/web openThreadHandoffDialog. */
+  RequestedThreadHandoff: { thread: ScopedThreadRef },
+  ClosedThreadHandoffDialog: {},
+  /** The dialog's Move: it closes, and the move outlasts it. */
+  RequestedThreadHandoffMove: {
+    thread: ScopedThreadRef,
+    environmentId: EnvironmentId,
+    label: Schema.String,
+    projectId: Schema.optional(ProjectId),
+  },
   RequestedToggleTheme: {},
   SelectedTheme: { theme: ThemeMode },
   ResolvedTheme: { appearance: Schema.Literals(["dark", "light"]), palette: ThemePaletteId },

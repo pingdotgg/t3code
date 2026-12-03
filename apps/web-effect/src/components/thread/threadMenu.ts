@@ -19,6 +19,7 @@ import {
   MailOpen,
   MessageSquare,
   MessageSquarePlus,
+  MonitorUp,
   Pencil,
   Pin,
   PinOff,
@@ -60,6 +61,7 @@ const ICONS: Partial<Record<SidebarMenuIcon, LucideNode>> = {
   folder: Folder,
   "folder-tree": FolderTree,
   "move-folder": Folder,
+  "monitor-up": MonitorUp,
   timer: Timer,
   copy: Copy,
   hash: Hash,
@@ -80,6 +82,8 @@ export interface ThreadMenuAccess {
   /** False once the host says this session may not change threads. */
   readonly canOperate: boolean;
   readonly canMoveWorkspace: boolean;
+  /** apps/web canContinueElsewhere: links offered, moves allowed, and no move under way. */
+  readonly canContinueElsewhere: boolean;
 }
 
 /** apps/web's rows that need the server's config before it offers them. */
@@ -143,6 +147,7 @@ export function threadMenuEntries(
       canRename: true,
       snoozePresets: currentSnoozePresets(now, m),
       canMoveWorkspace: access.canMoveWorkspace,
+      canContinueElsewhere: access.canContinueElsewhere,
       supportsAutoSettleOptOut: access.supportsAutoSettleOptOut,
     },
     m,

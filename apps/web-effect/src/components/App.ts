@@ -116,6 +116,7 @@ import * as DesktopShell from "../services/desktop/DesktopShell.ts";
 const CONNECT_DEVICE_TOAST_PREFIX = "t3-connect-device:";
 import { Toast } from "../ui/index.ts";
 import { Toaster, ToasterRelay } from "../ui/Toaster.ts";
+import { MoveThreadToMachine } from "./thread/ThreadHandoff.ts";
 import { Confirmations } from "../ui/Confirmations.ts";
 import { ImageLightbox } from "../ui/ImageLightbox.ts";
 import { applyCoreAppearance } from "../domain/settings/CoreAppearance.ts";
@@ -424,6 +425,7 @@ export const AppNoDeps = Html.component({
         commandPaletteMode: "command",
         commandPaletteWorkspaceFolder: null,
         threadWorkspaceDialog: null,
+        threadHandoffDialog: null,
         commandPaletteQuery: null,
         request: null,
         requestSeq: 0,
@@ -481,12 +483,16 @@ export const AppNoDeps = Html.component({
         }
         const active = activeThreadOf($.model, route);
         const workspaceDialog = $.model.threadWorkspaceDialog;
+        const handoffDialog = $.model.threadHandoffDialog;
         const step = $.evolve({
           route,
-          // The move dialog belongs to its thread; leaving that thread's route drops it.
+          // The move dialogs belong to their thread; leaving that thread's route drops them.
           ...(workspaceDialog !== null &&
           (active === null || !sameThreadRef(active, workspaceDialog.thread))
             ? { threadWorkspaceDialog: null }
+            : {}),
+          ...(handoffDialog !== null && (active === null || !sameThreadRef(active, handoffDialog))
+            ? { threadHandoffDialog: null }
             : {}),
           ...(active !== null
             ? {
@@ -740,6 +746,18 @@ export const AppNoDeps = Html.component({
             })
           : $.evolve({ threadWorkspaceDialog: { thread, mode } }),
       ClosedThreadWorkspaceDialog: ($) => $.evolve({ threadWorkspaceDialog: null }),
+      RequestedThreadHandoff: ($, { thread }) => $.evolve({ threadHandoffDialog: thread }),
+      ClosedThreadHandoffDialog: ($) => $.evolve({ threadHandoffDialog: null }),
+      RequestedThreadHandoffMove: ($, { thread, environmentId, label, projectId }) =>
+        $.evolve({ threadHandoffDialog: null }).run(
+          MoveThreadToMachine.make({
+            thread,
+            environmentId,
+            label,
+            locale: $.model.locale,
+            ...(projectId === undefined ? {} : { projectId }),
+          }),
+        ),
       RequestedToggleTheme: ($) =>
         $.run(UpdateTheme.make({ appearanceMode: $.model.theme === "dark" ? "light" : "dark" })),
       SelectedTheme: ($, { theme }) => $.run(UpdateTheme.make({ appearanceMode: theme })),
@@ -1478,7 +1496,7 @@ export const AppNoDeps = Html.component({
     Component.provide(MoveWorkspaceFocus.layer.pipe(Layer.provideMerge(WorkspaceFocus.layer))),
     Component.provide(CreateThread.layer),
     Component.provide([RunThreadAction.layer, DeleteThread.layer]),
-    Component.provide(ForkThread.layer),
+    Component.provide([ForkThread.layer, MoveThreadToMachine.layer]),
     Component.provide(UpdateTheme.layer),
     Component.provide(LaunchCheckoutThread.layer),
     Component.provide(BackInSession.layer),

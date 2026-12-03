@@ -36,6 +36,7 @@ import { AppRoute, SettingsSectionId } from "../../routes.ts";
 import * as Schema from "effect/Schema";
 import type { ThreadViewEvents, ThreadViewProps } from "../ThreadView.ts";
 import { ThreadWorkspaceDialog } from "../thread/threadWorkspace.ts";
+import { ThreadHandoffDialog } from "../thread/ThreadHandoff.ts";
 import { AppMessage } from "./appSchema.ts";
 import { type AppState, groupedShells, shellArgs } from "./appShells.ts";
 import { ThreadNotifications } from "./ThreadNotifications.ts";
@@ -360,6 +361,8 @@ export function AppView(
           thread: ref,
           mode: event.mode,
         });
+      case "RequestedThreadHandoff":
+        return AppMessage.RequestedThreadHandoff({ thread: ref });
       case "RequestedOpenProjectSettings":
         return AppMessage.RequestedSettingsSection({
           section: "projects",
@@ -522,6 +525,8 @@ export function AppView(
                     thread: event.thread,
                     mode: "project",
                   });
+                case "RequestedThreadHandoff":
+                  return AppMessage.RequestedThreadHandoff({ thread: event.thread });
                 case "RequestedHistory":
                   return AppMessage.PressedShortcut({
                     command: event.direction === "back" ? "navigation.back" : "navigation.forward",
@@ -647,6 +652,7 @@ export function AppView(
       ConfirmationsRelay(h, {}),
       ImageLightboxRelay(h, {}),
       threadWorkspaceDialog(h, model),
+      threadHandoffDialog(h, model),
       isElectron && SshPasswordPromptDialog(h, { props: {} }),
 
       isElectron &&
@@ -1166,6 +1172,39 @@ function noProjectsHero(h: Html.H<AppMessage>, m: PageContext["m"], canStartScra
         ],
       }),
     );
+}
+
+/** apps/web ThreadHandoffDialogHost: keyed by thread, so each open starts fresh. */
+function threadHandoffDialog(h: Html.H<AppMessage>, model: AppState) {
+  const thread = model.threadHandoffDialog;
+  if (thread === null) return null;
+  const shell = [...model.threads, ...model.archivedThreads].find((candidate) =>
+    sameThreadRef(threadRefOf(candidate), thread),
+  );
+  return ThreadHandoffDialog(h, {
+    key: `thread-handoff:${threadKey(thread)}`,
+    props: {
+      thread,
+      projects: model.projects,
+      sourceProjectId: shell?.projectId ?? null,
+      machines: model.environmentMachines,
+    },
+    onEmit: (event) => {
+      switch (event._tag) {
+        case "Closed":
+          return AppMessage.ClosedThreadHandoffDialog();
+        case "RequestedMove":
+          return AppMessage.RequestedThreadHandoffMove({
+            thread,
+            environmentId: event.environmentId,
+            label: event.label,
+            ...(event.projectId === undefined ? {} : { projectId: event.projectId }),
+          });
+        case "RequestedLinkSettings":
+          return AppMessage.RequestedSettingsSection({ section: "connections" });
+      }
+    },
+  });
 }
 
 /** apps/web ThreadWorkspaceDialogHost: keyed by thread and mode, so each open starts fresh. */

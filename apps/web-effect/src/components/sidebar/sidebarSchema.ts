@@ -485,6 +485,8 @@ export const SidebarEvents = UiSchema.TaggedEnum({
   RequestedOpenProjectSettings: { project: ScopedProjectRef },
   /** "Move to project…": App's dialog for the thread. */
   RequestedMoveThreadWorkspace: { thread: ScopedThreadRef },
+  /** "Continue on another machine…": App's handoff dialog for the thread. */
+  RequestedThreadHandoff: { thread: ScopedThreadRef },
   RequestedToggleTheme: {},
   RequestedToggleSidebar: {},
   /** Dragging the edge past the minimum width closes the sidebar. */

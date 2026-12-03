@@ -30,6 +30,7 @@ import {
   MailOpen,
   MessageSquare,
   MessageSquarePlus,
+  MonitorUp,
   PanelLeft,
   PanelLeftClose,
   Pencil,
@@ -300,6 +301,7 @@ export const MENU_ICONS: Record<SidebarMenuIcon, LucideIconNode> = {
   "user-plus": UserPlus,
   "folder-plus": FolderPlus,
   "move-folder": Folder,
+  "monitor-up": MonitorUp,
 };
 
 /** A menu row's 16px icon, or an empty slot that keeps labels aligned. */

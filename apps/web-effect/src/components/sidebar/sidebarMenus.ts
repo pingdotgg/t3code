@@ -28,7 +28,8 @@ export type SidebarMenuIcon =
   | "user-plus"
   | "folder-plus"
   /** apps/web's plain folder, for moving a thread's workspace. */
-  | "move-folder";
+  | "move-folder"
+  | "monitor-up";
 
 export interface SidebarMenuItem {
   readonly id: string;
@@ -61,6 +62,8 @@ export interface ThreadMenuState {
   readonly canShareWithGuest?: boolean;
   /** The server moves workspaces, this session may ask it to, and no machine move is under way. */
   readonly canMoveWorkspace?: boolean;
+  /** The machine offers links, this session may move threads, and no move is under way. */
+  readonly canContinueElsewhere?: boolean;
   /** A scratch-project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
   /** Servers without the opt-out ignore a per-thread auto-settle choice. */
@@ -173,6 +176,17 @@ function threadMenuItems(state: ThreadMenuState, resolve: M): ReadonlyArray<Side
             id: "move-workspace",
             label: resolve(msg("Move to project…")),
             icon: "move-folder" as const,
+            disabled: state.isRunning,
+          },
+        ]
+      : []),
+    ...(state.canContinueElsewhere
+      ? [
+          {
+            id: "continue-elsewhere",
+            label: resolve(msg("Continue on another machine…")),
+            icon: "monitor-up" as const,
+            // A move waits for nothing: the server refuses one while a turn runs.
             disabled: state.isRunning,
           },
         ]

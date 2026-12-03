@@ -9,6 +9,7 @@ import {
   messagePhrase,
   messageSearchTokens,
 } from "@t3tools/shared/paletteSearch";
+import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
@@ -17,6 +18,7 @@ import {
   ProjectId,
   type ScopedProjectRef,
   ScopedThreadRef,
+  type ServerConfig,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -211,6 +213,8 @@ export interface Ctx {
   readonly model: SidebarModel;
   readonly derived: SidebarDerived;
   readonly m: M;
+  /** Environments whose server offers links, which a thread can continue over. */
+  readonly linkEnvironments: ReadonlyArray<string>;
 }
 
 /** Props as the sidebar reads them: an explicit prop wins over the client setting. */
@@ -242,7 +246,16 @@ interface Inputs {
     readonly snoozedExpanded: boolean;
     readonly workingExpanded: boolean;
   };
-  readonly queries: { readonly messageSearch: MessageSearch };
+  readonly queries: {
+    readonly messageSearch: MessageSearch;
+    readonly configs: ReadonlyArray<{
+      readonly args: { readonly environmentId: string };
+      readonly result: AsyncResult.AsyncResult<
+        Pick<ServerConfig, "environment" | "settings">,
+        unknown
+      >;
+    }>;
+  };
 }
 
 export const ctxOf = (rawProps: SidebarProps, model: SidebarModel, inputs: Inputs): Ctx => {
@@ -258,6 +271,11 @@ export const ctxOf = (rawProps: SidebarProps, model: SidebarModel, inputs: Input
       inputs.reads,
     ),
     m: messagesFor(inputs.reads.i18n.locale),
+    linkEnvironments: inputs.queries.configs.flatMap(({ args, result }) =>
+      AsyncResult.isSuccess(result) && offersLinkedEnvironments(result.value)
+        ? [args.environmentId]
+        : [],
+    ),
   };
 };
 
@@ -833,6 +851,11 @@ export function menuItemsFor(ctx: Ctx, menu: SidebarMenu): ReadonlyArray<Sidebar
       canMoveWorkspace:
         thread.handoffActive !== true &&
         ctx.model.workspaceMoveEnvironments.includes(thread.ref.environmentId),
+      // apps/web canMoveThreadsAtom: links offered and moves allowed, with no move under way.
+      canContinueElsewhere:
+        thread.handoffActive !== true &&
+        ctx.linkEnvironments.includes(thread.ref.environmentId) &&
+        !ctx.model.readOnlyEnvironments.includes(thread.ref.environmentId),
       canTurnIntoProject: canTurnIntoProject(ctx, thread),
       supportsAutoSettleOptOut: ctx.model.environment.autoSettleOptOut,
     },
@@ -1002,6 +1025,8 @@ export const pressedMenuItem = (menuItemId: string, menu?: SidebarMenu) =>
         return $.combine(closeAndRun([SidebarOperation.TurnIntoProject({ thread: ref })]));
       case "move-workspace":
         return $.combine(closeAndEmit(SidebarEvents.RequestedMoveThreadWorkspace({ thread: ref })));
+      case "continue-elsewhere":
+        return $.combine(closeAndEmit(SidebarEvents.RequestedThreadHandoff({ thread: ref })));
       case "delete":
         return $.combine(deleteThreads([ref]));
       default:

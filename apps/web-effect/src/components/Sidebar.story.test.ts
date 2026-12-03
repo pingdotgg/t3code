@@ -10,6 +10,7 @@ import { I18n } from "../i18n/I18n.ts";
 import { PersistStoredValue } from "../lib/storage.ts";
 import type { ProjectItem, ThreadItem } from "../model.ts";
 import { SidebarRequestError } from "../services/SidebarApi.ts";
+import { serverConfig } from "../services/ServerConfig.test-fixtures.ts";
 import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
 import { SidebarEvents, SidebarMessage, SidebarNoDeps } from "./Sidebar.ts";
 import { SidebarOperation, type SidebarSettings } from "./sidebar/sidebarSchema.ts";
@@ -22,7 +23,12 @@ import {
 } from "./sidebar/sidebarStored.ts";
 import { sidebarProjectOf, sidebarThreadOf } from "./sidebar/sidebarLogic.ts";
 import { shelfKeyOf, ThreadRowRef, TreeButtonRef } from "./sidebar/sidebarTree.ts";
-import { ctxOf, LoadOlderSettled, RunSidebarOperations } from "./sidebar/sidebarUpdate.ts";
+import {
+  ctxOf,
+  LoadOlderSettled,
+  menuItemsFor,
+  RunSidebarOperations,
+} from "./sidebar/sidebarUpdate.ts";
 import type { SidebarProps } from "./sidebar/sidebarSchema.ts";
 
 const NOW = "2026-11-26T04:00:00.000Z";
@@ -340,6 +346,35 @@ describe("Sidebar", () => {
     assert.deepStrictEqual(s.model.drafts, []);
     assert.isNull(s.model.menu);
     s.resolve(RunSidebarOperations, Component.noop);
+  });
+
+  it("offers Continue on another machine… where links are offered, and opens App's dialog", () => {
+    const offered = (s: ReturnType<typeof story>) =>
+      menuItemsFor(
+        ctxOf(s.current.props, s.model, {
+          reads: { ...SHELVES, i18n: { locale: "en" }, now: NOW },
+          queries: s.queries,
+        }),
+        { target: "thread", thread: first!.ref, x: 10, y: 10, submenu: null },
+      ).some((item) => item.id === "continue-elsewhere");
+    assert.isFalse(offered(story()));
+    const s = story().loaded(
+      "configs",
+      { environmentId: memoryEnvironmentId },
+      serverConfig({
+        environment: { capabilities: { peerLinks: true } },
+        settings: { linkedEnvironmentsEnabled: true },
+      }),
+    );
+    assert.isTrue(offered(s));
+    // A session without the operate scope may not move the thread.
+    s.send(SidebarMessage.ChangedReadOnlyEnvironments({ environmentIds: [memoryEnvironmentId] }));
+    assert.isFalse(offered(s));
+    s.send(SidebarMessage.ChangedReadOnlyEnvironments({ environmentIds: [] }))
+      .send(SidebarMessage.RightClickedThread({ thread: first!.ref, x: 10, y: 10 }))
+      .send(SidebarMessage.PressedMenuItem({ menuItemId: "continue-elsewhere" }))
+      .emitted(SidebarEvents.RequestedThreadHandoff({ thread: first!.ref }));
+    assert.isNull(s.model.menu);
   });
 
   it("a row listed for a message match opens find on it, as apps/web", () => {

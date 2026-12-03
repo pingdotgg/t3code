@@ -22,6 +22,7 @@ const access: ThreadMenuAccess = {
   supportsAutoSettleOptOut: true,
   canOperate: true,
   canMoveWorkspace: false,
+  canContinueElsewhere: false,
 };
 
 const ids = (overrides: Partial<ThreadMenuAccess>) =>
@@ -47,5 +48,21 @@ describe("threadMenuEntries", () => {
         .map((item) => item.id),
       ["find", "new-thread-on-branch", "copy", "project-settings"],
     );
+  });
+
+  it("offers Continue on another machine… where the thread can move, but not while it runs", () => {
+    const row = (overrides: Partial<ThreadMenuAccess>, status: "idle" | "running" = "idle") =>
+      threadMenuEntries({ ...thread, status }, new Date("2026-12-02T12:00:00Z"), mFallback, {
+        ...access,
+        ...overrides,
+      }).find((item) => item.id === "continue-elsewhere");
+    assert.isUndefined(row({}));
+    assert.deepStrictEqual(row({ canContinueElsewhere: true }), {
+      id: "continue-elsewhere",
+      label: "Continue on another machine…",
+      icon: "monitor-up",
+      disabled: false,
+    });
+    assert.isTrue(row({ canContinueElsewhere: true }, "running")?.disabled);
   });
 });
