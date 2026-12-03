@@ -190,12 +190,10 @@ export const comparisonBase = Effect.fn("checkChanged.comparisonBase")(function*
 ) {
   const candidates = Option.isSome(explicitRef)
     ? [{ ref: explicitRef.value, rev: explicitRef.value }]
-    : (yield* gitLines(root, ["remote"])).flatMap((name) =>
-        ["main", SHIPPING_BRANCH].map((branch) => ({
-          ref: name + "/" + branch,
-          rev: "refs/remotes/" + name + "/" + branch,
-        })),
-      );
+    : (yield* gitLines(root, ["remote"])).map((name) => ({
+        ref: name + "/" + SHIPPING_BRANCH,
+        rev: "refs/remotes/" + name + "/" + SHIPPING_BRANCH,
+      }));
   let closest: { ref: string; base: string; ahead: number } | undefined;
   for (const { ref, rev } of candidates) {
     const base = yield* git(root, ["merge-base", "HEAD", rev]).pipe(

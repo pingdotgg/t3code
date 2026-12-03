@@ -2,9 +2,9 @@
 # Updates the Kin server from source. Run as the kin user on the Kin host:
 #
 #   ~/t3code/ops/kin/host/update.sh <commit>    # the commit the release check passed
-#   ~/t3code/ops/kin/host/update.sh --tip       # origin/kin's tip, unchecked
+#   ~/t3code/ops/kin/host/update.sh --tip       # origin/main's tip, unchecked
 #
-# Fetches `kin` into the clone, builds the commit in its own worktree (~/kin-builds/<sha>): install,
+# Fetches the release branch into the clone, builds the commit in its own worktree (~/kin-builds/<sha>): install,
 # the server's Kin contract tests, Kin's name on the web app, build, and a check that the web
 # app the build serves is named Kin with Kin's icons. Only when all of that passes does it stop
 # the server, back up its database, point ~/kin-current at the new build and start it. The
@@ -52,13 +52,31 @@ hand_over() {
   KIN_UPDATE_HANDED_OVER=1 exec bash "$merged" "$@"
 }
 
+# The host's local tracking config can still name the old branch after the GitHub rename.
+fetch_deploy_ref() {
+  local branch=main ref status
+  git -C "$REPO" ls-remote --exit-code --heads origin "refs/heads/$branch" >/dev/null || {
+    status=$?
+    [ "$status" -eq 2 ] || return "$status"
+    branch=kin
+    say "origin has no main; fetching the old release branch (kin)."
+  }
+  ref="refs/remotes/origin/$branch"
+  git -C "$REPO" fetch origin "+refs/heads/$branch:$ref" || return
+  git -C "$REPO" cat-file -e "$ref:ops/kin/host/update.sh" 2>/dev/null || {
+    say "origin/$branch does not contain the Avalon Flow updater; refusing to deploy from that branch."
+    return 1
+  }
+  echo "$ref"
+}
+
 # The commit to deploy. Never the tip by default: a merge after the release check would ship unchecked.
 deploy_target() {
   local tip sha
-  tip="$(git -C "$REPO" rev-parse --verify 'refs/remotes/origin/kin^{commit}')" || return 1
+  tip="$(git -C "$REPO" rev-parse --verify "$DEPLOY_REF^{commit}")" || return 1
   case "${1:-}" in
     "")
-      say "name the commit the release check passed: update.sh <commit>. origin/kin is at ${tip:0:12}; update.sh --tip deploys it unchecked."
+      say "name the commit the release check passed: update.sh <commit>. ${DEPLOY_REF#refs/remotes/} is at ${tip:0:12}; update.sh --tip deploys it unchecked."
       return 1
       ;;
     --tip)
@@ -67,10 +85,10 @@ deploy_target() {
       ;;
   esac
   sha="$(git -C "$REPO" rev-parse --verify --quiet "$1^{commit}")" || {
-    say "$1 is not a commit in $REPO, even after fetching origin/kin."
+    say "$1 is not a commit in $REPO, even after fetching ${DEPLOY_REF#refs/remotes/}."
     return 1
   }
-  [ "$sha" = "$tip" ] || say "origin/kin has moved on to ${tip:0:12}; deploying ${sha:0:12}, the commit you named."
+  [ "$sha" = "$tip" ] || say "${DEPLOY_REF#refs/remotes/} has moved on to ${tip:0:12}; deploying ${sha:0:12}, the commit you named."
   echo "$sha"
 }
 
@@ -435,17 +453,20 @@ main() {
   mkdir -p "$TMPDIR"
   if [ -O "$TMPDIR" ]; then chmod 700 "$TMPDIR"; fi
 
-  [ "$(git -C "$REPO" branch --show-current)" = kin ] || { say "$REPO is not on branch kin."; exit 1; }
+  case "$(git -C "$REPO" branch --show-current)" in
+    main|kin) ;;
+    *) say "$REPO is not on the release branch (main, formerly kin)."; exit 1 ;;
+  esac
   [ -f "$REPO/.env" ] || { say "$REPO/.env is missing (cp .env.example .env)."; exit 1; }
 
-  git -C "$REPO" fetch origin +refs/heads/kin:refs/remotes/origin/kin
+  DEPLOY_REF="$(fetch_deploy_ref)"
   SHA="$(deploy_target "${1:-}")"
   # An older commit than the clone's leaves the clone as it is; the build is a worktree at $SHA.
   git -C "$REPO" merge --ff-only "$SHA"
   hand_over "$@"
   # The memory repo's memory-check fetches its pin from GitHub, so only a pushed commit is offered.
   PUBLISHED="$SHA"
-  git -C "$REPO" merge-base --is-ancestor "$SHA" origin/kin || PUBLISHED=""
+  git -C "$REPO" merge-base --is-ancestor "$SHA" "$DEPLOY_REF" || PUBLISHED=""
   BUILD="$BUILDS/$SHA"
   PREVIOUS="$(readlink "$CURRENT" 2>/dev/null || true)"
 
@@ -486,8 +507,8 @@ main() {
   # Unattended, like scripts/setup-worktree.ts: a stale lockfile must fail, not be rewritten.
   mise exec "node@$node_version" -- vp i --frozen-lockfile -- --yes </dev/null
   (cd apps/server && mise exec "node@$node_version" -- vp test run kin-contract)
-  # The web app it serves is named Kin (scope web in branding/rules.yaml); the server stays T3's.
-  mise exec "node@$node_version" -- node scripts/kin-brand.ts --scope web --in-place
+  # Brand the served web app and host diagnostics without moving service or data identities.
+  mise exec "node@$node_version" -- node scripts/kin-brand.ts --scope web --scope host --in-place
   mise exec "node@$node_version" -- vp run build:desktop
   [ -f apps/server/dist/bin.mjs ] || { say "the build wrote no apps/server/dist/bin.mjs."; false; }
   for lib in echarts mermaid d3; do

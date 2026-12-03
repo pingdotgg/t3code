@@ -2578,7 +2578,7 @@ it.effect.each([
     assert.strictEqual(result.value.next, inside ? TRIAGE_INSIDE_NEXT : TRIAGE_NEXT);
     assert.deepStrictEqual(
       github.world.comments.map((comment) => comment.body),
-      [`${posted}\n\n_Tech lead, via Kin_\n<!-- kin-agent: tech-lead -->`],
+      [`${posted}\n\n_Tech lead, via Avalon Flow_\n<!-- kin-agent: tech-lead -->`],
     );
   }).pipe(Effect.provide(layer));
 });

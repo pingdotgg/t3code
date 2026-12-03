@@ -161,6 +161,17 @@ describe("brandSource", () => {
     assert.throws(() => brand("const s = `a${x}`;", { from: "a", to: "${y}" }));
   });
 
+  it("can remove escaped command delimiters without changing template substitutions", () => {
+    const source = "const label = `On ${host}, check settings or run \\`t3 connect status\\`.`;";
+    assert.strictEqual(
+      brand(source, {
+        from: " or run \\`t3 connect status\\`",
+        to: "",
+      }),
+      "const label = `On ${host}, check settings.`;",
+    );
+  });
+
   it("rewrites literals that hold escaped delimiters", () => {
     assert.strictEqual(
       brand('const s = `cd "$HOME/.t3" && echo \\${X:-}`;', {
@@ -314,7 +325,7 @@ describe("brandMobileConfig", () => {
     "const config = {",
     '  slug: "t3-code",',
     '  updates: { enabled: on !== "0", url: "https://u.expo.dev/d763fcb8" },',
-    '  ios: { appleTeamId: "ARK85ZXQ4Z", associatedDomains: [`applinks:${host}`] },',
+    '  ios: { appleTeamId: "ARK85ZXQ4Z", associatedDomains: [`applinks:${HOSTED_APP_HOST}`] },',
     "  android: { intentFilters: [{ autoVerify: true }] },",
     '  extra: { eas: { projectId: "d763fcb8", observe: {} } },',
     '  owner: "pingdotgg",',
@@ -328,7 +339,10 @@ describe("brandMobileConfig", () => {
     assert.notInclude(output, "ARK85ZXQ4Z");
     assert.notInclude(output, "d763fcb8");
     assert.notInclude(output, "clerk.t3.codes");
-    assert.include(output, "associatedDomains: []");
+    assert.include(
+      output,
+      'associatedDomains: APP_VARIANT === "production" && !isIosPersonalTeamBuild ? [`applinks:${HOSTED_APP_HOST}`] : []',
+    );
     assert.include(output, "intentFilters: [{ autoVerify: true }]");
     assert.include(output, 'slug: "kin"');
     assert.include(output, "owner: process.env.KIN_EXPO_OWNER");
@@ -350,22 +364,27 @@ describe("brandMobileConfig", () => {
 });
 
 describe("applyGuards", () => {
+  const releaseHint =
+    "`  will have to switch back to ${currentChannel} yourself with \\`t3 update --channel ${currentChannel} --allow-downgrade\\`.`";
   const update = [
     'export const runUpdate = Effect.fn("cli.update.run")(function* (input: { a: string }) {',
-    "  return input.a;",
+    "  const currentChannel = input.a;",
+    "  return " + releaseHint + ";",
     "});",
   ].join("\n");
 
-  it("fails an Effect.fn ahead of its body and keeps the body", () => {
+  it("blocks the upstream update and replaces its fallback advice", () => {
     const { output, applied, problems } = applyGuards("apps/server/src/cli/update.ts", update);
     assert.deepStrictEqual(problems, []);
-    assert.strictEqual(applied, 1);
+    assert.strictEqual(applied, 2);
     assert.strictEqual(
       output,
-      update.replace(
-        /\}\);$/,
-        `}, (effect) => Effect.andThen(Effect.fail(new CliUpdateError({ reason: "Avalon Flow doesn't publish releases yet; run Avalon Flow from source." })), effect));`,
-      ),
+      update
+        .replace(releaseHint, '"  Ask the server owner to switch back to the previous build."')
+        .replace(
+          /\}\);$/,
+          `}, (effect) => Effect.andThen(Effect.fail(new CliUpdateError({ reason: "Avalon Flow doesn't publish releases yet; run Avalon Flow from source." })), effect));`,
+        ),
     );
   });
 

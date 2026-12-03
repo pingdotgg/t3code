@@ -14,7 +14,7 @@ In one line: Avalon Flow is a messaging app, built on [T3 Code](https://github.c
 
 ## Where the code lives
 
-All Avalon Flow work is on branch `kin` of `GLDRoger/t3code`, a public fork. `main` mirrors upstream; never commit to it. [KIN.md](../../KIN.md) has the branch, sync and branding rules.
+All Avalon Flow work is on branch `main` of `Questili/avalon-flow`, a public fork. `upstream/main` is T3 Code's branch. [KIN.md](../../KIN.md) has the branch, sync and branding rules.
 
 | Where                                  | What                                                                                                                                                           |
 | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -77,7 +77,7 @@ Once a night per organization, `DreamRunner` collects the day's originals (journ
 
 ## Triggers
 
-Everything that wakes a lead without a chat message goes through one inbox (`kin_trigger_inbox`) into the event queue. Time triggers (deferrals, morning and evening routines, watchdogs that chase stale items) run on T3's scheduler in the owner's time zone. GitHub activity comes from the owner's watch, which polls his watched repos with his own login and wakes a lead on a `/kin` call or a review request. A deferral is a memory item with a due time and an `on_due` of remind, start, ask or chase; the lead creates one with `kin_defer`. See the [triggers spec](specs/triggers.md).
+Everything that wakes a lead without a chat message goes through one inbox (`kin_trigger_inbox`) into the event queue. Time triggers (deferrals, morning and evening routines, watchdogs that chase stale items) run on T3's scheduler in the owner's time zone. GitHub activity comes from the owner's watch, which polls his watched repos with his own login and wakes a lead on an `/avalon` call or a review request. A deferral is a memory item with a due time and an `on_due` of remind, start, ask or chase; the lead creates one with `kin_defer`. See the [triggers spec](specs/triggers.md).
 
 ## Authority and audit
 
@@ -121,8 +121,8 @@ Avalon Flow runs from a source build on an always-on Linux machine, as a dedicat
 
 ## Shipping work
 
-- Pick a task from [PLAN.md](PLAN.md). Branch from `kin` and open the PR against the fork, never upstream: `gh pr create --repo GLDRoger/t3code --base kin`.
-- Run `vp run check:changed <remote>/kin` and the task's own tests before pushing. Don't run repo-wide checks.
+- Pick a task from [PLAN.md](PLAN.md). Branch from `main` and open the PR against the fork, never upstream: `gh pr create --repo Questili/avalon-flow --base main`.
+- Run `vp run check:changed <remote>/main` and the task's own tests before pushing. Don't run repo-wide checks.
 - Conventional Commits (`feat(kin): …`). PR body: **Why**, **How**, **Tests**.
 - If a spec turns out to be wrong, fix it in the same PR.
 - Never give an agent a way to approve, merge or change permissions. If a task seems to need one, stop and say so.

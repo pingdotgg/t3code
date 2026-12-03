@@ -432,12 +432,12 @@ export const { useKinDeals } = makeKinDealsHooks(kinHookApp);
       git("commit", "-q", "-m", message);
     };
     return Effect.gen(function* () {
-      git("init", "-q", "-b", "kin");
+      git("init", "-q", "-b", "main");
       commit("README.md", "base");
       const base = git("rev-parse", "HEAD");
       git("checkout", "-q", "-b", "side");
       commit("apps/web/src/kin/Side.tsx", "side work");
-      git("checkout", "-q", "kin");
+      git("checkout", "-q", "main");
       git("checkout", "-q", "-b", "mine");
       commit("apps/web/src/kin/Brief.tsx", "fix(kin): brief\n\nPeople-change: none");
       git("merge", "-q", "--no-ff", "-m", "Merge side\n\nPeople-change: from a merge", "side");
@@ -558,7 +558,7 @@ export const { useKinDeals } = makeKinDealsHooks(kinHookApp);
       git("commit", "-q", "-am", message);
     };
     return Effect.gen(function* () {
-      git("init", "-q", "-b", "kin");
+      git("init", "-q", "-b", "main");
       NodeFS.mkdirSync(NodePath.join(root, "apps/server/src"), { recursive: true });
       NodeFS.mkdirSync(NodePath.join(root, "scripts"), { recursive: true });
       NodeFS.writeFileSync(NodePath.join(root, t3), "export {};\n");
@@ -567,11 +567,11 @@ export const { useKinDeals } = makeKinDealsHooks(kinHookApp);
       git("commit", "-q", "-m", "base");
       git("checkout", "-q", "-b", "upstream");
       grow(40, "upstream work");
-      git("checkout", "-q", "kin");
+      git("checkout", "-q", "main");
       git("checkout", "-q", "-b", "sync");
       git("merge", "-q", "--no-ff", "-m", "Merge upstream\n\nSync-upstream: upstream", "upstream");
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const run = kinBranchChecks(root, "kin", 14).pipe(
+      const run = kinBranchChecks(root, "main", 14).pipe(
         Effect.map(({ problems }) => problems),
         Effect.provideService(
           ChildProcessSpawner.ChildProcessSpawner,
@@ -617,14 +617,16 @@ export const { useKinDeals } = makeKinDealsHooks(kinHookApp);
       NodeFS.writeFileSync(NodePath.join(root, "README.md"), "T3\n");
       git("add", ".");
       git("commit", "-q", "-m", "upstream");
-      git("checkout", "-q", "-b", "kin");
+      git("update-ref", "refs/remotes/upstream/main", "HEAD");
       migrations("1_First");
       git("commit", "-q", "-m", "feat(kin): first");
+      git("update-ref", "refs/remotes/origin/main", "HEAD");
+      git("branch", "-m", "local-base");
       git("checkout", "-q", "-b", "mine");
       migrations("1_First", "3_Gap");
       git("commit", "-q", "-m", "feat(kin): a gap\n\nPeople-change: none");
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const { problems, notes } = yield* kinBranchChecks(root, "main", 14).pipe(
+      const { problems, notes } = yield* kinBranchChecks(root, "upstream/main", 14).pipe(
         Effect.provideService(
           ChildProcessSpawner.ChildProcessSpawner,
           ChildProcessSpawner.make((command) => spawner.spawn(ChildProcess.setEnv(command, env))),
@@ -633,7 +635,7 @@ export const { useKinDeals } = makeKinDealsHooks(kinHookApp);
       assert.deepStrictEqual(problems, [
         "Kin migration 3_Gap must be 2: the next free number above the base's highest (1), with no gap.",
       ]);
-      assert.include(notes[0], "ran against kin");
+      assert.include(notes[0], "ran against origin/main");
     }).pipe(
       Effect.provide(NodeServices.layer),
       Effect.ensuring(Effect.sync(() => NodeFS.rmSync(root, { recursive: true, force: true }))),

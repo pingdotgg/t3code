@@ -11,7 +11,9 @@ case "${1:-}" in
   --build-only)
     [[ $# == 1 ]] || exit 2
     scratch="$(mktemp -d "${TMPDIR:-/tmp}/avalon-hosted.XXXXXXXX")"
-    trap 'rm -rf -- "$scratch/source"' EXIT
+    trap 'rm -rf -- "$scratch"' EXIT
+    mkdir "$scratch/app-links"
+    node "$repo/ops/kin/hosted-app/app-links.ts" "$scratch/app-links"
     cd "$repo"
     node scripts/kin-brand.ts --target "$scratch/source"
     (
@@ -25,7 +27,9 @@ case "${1:-}" in
     )
     mkdir -p "$scratch/deploy/.vercel/output"
     mv "$scratch/source/apps/web/dist" "$scratch/deploy/.vercel/output/static"
+    mv "$scratch/app-links/"*.json "$scratch/deploy/.vercel/output/static/.well-known/"
     cp "$repo/ops/kin/hosted-app/vercel-output.json" "$scratch/deploy/.vercel/output/config.json"
+    trap 'rm -rf -- "$scratch/source" "$scratch/app-links"' EXIT
     printf 'Prebuilt output: %s\n' "$scratch/deploy"
     ;;
   --preview)

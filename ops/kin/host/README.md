@@ -9,7 +9,7 @@ Runs the Avalon Flow server from a source build on the always-on Linux machine, 
 | `setup.sh`                                        | As root, from `/root/kin-ops`: creates `kin`, turns on linger, masks sleep, installs and enables the units, installs T3's policy (`/etc/t3code/policy.json`), prints a checklist. |
 | `kin-server.service`                              | The server, as a systemd user unit for `kin`.                                                                                                                                     |
 | `backup.sh`, `kin-backup.{service,timer}`         | Nightly backup of `~/.t3/userdata` and `service.env` to an encrypted volume, keeping 14 days.                                                                                     |
-| `update.sh`                                       | As `kin`: builds `kin` in its own worktree, runs the contract tests, then switches `~/kin-current` to it and restarts. Also does the first build.                                 |
+| `update.sh`                                       | As `kin`: builds the named commit in its own worktree, runs the contract tests, then switches `~/kin-current` to it and restarts. Also does the first build.                      |
 | `restore.md`                                      | The restore drill.                                                                                                                                                                |
 | `retire-workers.sh`                               | As root, once: removes what the retired workers installed and lists what they left in kin's files; keeps the GitHub App.                                                          |
 | `clean-temp.sh`, `kin-temp-clean.{service,timer}` | Hourly: removes kin's old temporary files (see Storage).                                                                                                                          |
@@ -29,13 +29,13 @@ export XDG_RUNTIME_DIR=/run/user/$(id -u)
 
 Root runs only scripts from a **root-owned clone**, `/root/kin-ops`. A clone `kin` or your own user can write would hand root to whoever changes it, so `setup.sh` refuses to run from one, or below any directory that isn't root-owned or is writable by others. Before each root step, refresh it as root: `sudo git -C /root/kin-ops pull --ff-only`.
 
-0. As the owner: `sudo git clone --branch kin https://github.com/GLDRoger/t3code /root/kin-ops`.
+0. As the owner: `sudo git clone --branch main https://github.com/Questili/avalon-flow /root/kin-ops`.
 1. As the owner: `sudo /root/kin-ops/ops/kin/host/setup.sh`. It creates `kin`, installs the units and reports what is still missing. `--dry-run` changes nothing.
 2. In a kin shell, install the tools in kin's own home so the owner's logins never reach it:
    - mise: `curl https://mise.run | sh` (it lands in `~/.local/bin`), then `mise use -g node@<engines.node from package.json>`. The global default puts npm-installed CLIs such as `codex` on mise's shims, which the unit's `PATH` includes. A Node bump in the repo installs the new Node, but globals installed under the old one don't move: rerun `mise use -g node@<new>` and reinstall them.
    - `vp` ([Vite+](https://viteplus.dev/guide/)), Claude Code and Codex. Sign the two CLIs in to the owner's plans.
    - `git`, `gh`, `git-filter-repo`, `gitleaks`, `sqlite3`, `pkg-config`, `libsecret-1-dev` and `gcc` come from the distribution, system-wide. `update.sh` builds the desktop bundle, which compiles a small native helper against libsecret.
-3. In a kin shell: `git clone https://github.com/GLDRoger/t3code ~/t3code && cd ~/t3code && git switch kin && cp .env.example .env && ops/kin/host/update.sh <commit>`, with the commit the release check passed (`--tip` takes `kin`'s tip unchecked). That builds the first release into `~/kin-builds/<sha>`, points `~/kin-current` at it and starts the server.
+3. In a kin shell: `git clone https://github.com/Questili/avalon-flow ~/t3code && cd ~/t3code && git switch main && cp .env.example .env && ops/kin/host/update.sh <commit>`, with the commit the release check passed (`--tip` takes `main`'s tip unchecked). That builds the first release into `~/kin-builds/<sha>`, points `~/kin-current` at it and starts the server.
 4. As the owner: `sudo git -C /root/kin-ops pull --ff-only && sudo /root/kin-ops/ops/kin/host/setup.sh` again. Every check should pass. Never run root scripts from `~kin/t3code`: kin owns it.
 
 `~/t3code` is only the clone `update.sh` fetches into. The server runs from `~/kin-current`, a link to a finished build.
@@ -85,6 +85,8 @@ Use `connect link`, not `up --connect`. On Linux with systemd, `up` installs the
 node ~/kin-current/apps/server/dist/bin.mjs connect link --base-dir ~/.t3 --headless
 systemctl --user restart kin-server
 ```
+
+To create a direct pairing link, open Avalon Flow on the server and go to **Settings → Sharing & access → Authorized clients → Create link**. From a shell on the host, `node ~/kin-current/apps/server/dist/bin.mjs pair` also works as `kin` when the client can reach the address it prints.
 
 ## Create the first lead
 
@@ -207,7 +209,7 @@ Create is the way. Only if your browser can't reach GitHub and Avalon Flow in on
 
 The key stays in the server; agents' shells only ever hold one-hour tokens. Hosts that kept the key in kin's keyring (the `kin-github-app` item) keep working: when the secret store has no key, Avalon Flow reads that item and copies it into the store once. The item stays in the keyring; once Connections shows the App working you may delete it, or keep it as a spare.
 
-**Hosts set up before November 2026** still carry the retired workers. Once `update.sh` has built a current `kin`, run `sudo /root/kin-ops/ops/kin/host/retire-workers.sh` to see what it would remove, then again with `--yes`. It removes the `kin-worker` user, its units, sudoers entry and mount, and never touches kin's home, `~/.t3`, the database or backups. It then lists what only you remove: the `KIN_WORKER_*` lines in `~/.t3/service.env`, the `kin-owner-merge` keyring item and the "Avalon Flow · GitHub App" scheduled task. Keep the App: if Settings → Connections → GitHub doesn't show it yet, leave its `KIN_GITHUB_*` lines and the `kin-github-app` keyring item until it does, since Avalon Flow adopts the App from them on its next look.
+**Hosts set up before November 2026** still carry the retired workers. Once `update.sh` has built a current release, run `sudo /root/kin-ops/ops/kin/host/retire-workers.sh` to see what it would remove, then again with `--yes`. It removes the `kin-worker` user, its units, sudoers entry and mount, and never touches kin's home, `~/.t3`, the database or backups. It then lists what only you remove: the `KIN_WORKER_*` lines in `~/.t3/service.env`, the `kin-owner-merge` keyring item and the "Avalon Flow · GitHub App" scheduled task. Keep the App: if Settings → Connections → GitHub doesn't show it yet, leave its `KIN_GITHUB_*` lines and the `kin-github-app` keyring item until it does, since Avalon Flow adopts the App from them on its next look.
 
 ## Documents
 
@@ -219,17 +221,17 @@ Files an agent asks for (`kin_document`: invoices, the accountant's pack, report
 
 ## Update
 
-In a kin shell: `~/t3code/ops/kin/host/update.sh <commit>`, with the commit the release check passed. It fetches `kin` and builds that commit in a fresh worktree, even when `kin` has moved on since the check. Without a commit it refuses and names `kin`'s tip; `--tip` deploys the tip unchecked. The worktree is `~/kin-builds/<sha>`, and the steps are `vp i`, then `(cd apps/server && vp test run kin-contract)`, then `node scripts/kin-brand.ts --scope web --in-place` (the web app it serves is named Avalon Flow, with Avalon Flow's icons; the server itself stays unbranded), then `vp run build:desktop`, then `node scripts/kin-served-brand.ts apps/server/dist/client` (the packaged web app the server serves has Avalon Flow's title, manifest names and icons). The running build is never touched. A failed step deletes the half-built worktree and the server keeps running the old build.
+In a kin shell: `~/t3code/ops/kin/host/update.sh <commit>`, with the commit the release check passed. It fetches `origin/main` and builds that commit in a fresh worktree, even when `main` has moved on since the check. Without a commit it refuses and names `main`'s tip; `--tip` deploys the tip unchecked. The worktree is `~/kin-builds/<sha>`, and the steps are `vp i`, then `(cd apps/server && vp test run kin-contract)`, then `node scripts/kin-brand.ts --scope web --scope host --in-place` (Avalon Flow web assets, host startup grace and recovery guidance, with upstream data, service identities and hosted sign-in and approval URLs preserved), then `vp run build:desktop`, then `node scripts/kin-served-brand.ts apps/server/dist/client` (the packaged web app the server serves has Avalon Flow's title, manifest names and icons). The running build is never touched. A failed step deletes the half-built worktree and the server keeps running the old build.
 
 Before building, and again before stopping anything, it checks that each disk it writes to has room for the build, the database backup and twice the database beside it, with 1 GiB to spare, and stops with a sentence naming the short disk if not. Only after every step passes does it wait for agents' running turns and a running nightly dream to end, up to 2 minutes, saying how many it waits for; past that it stops the server anyway, and a stopped turn saves what it had noted to memory as it stops. Then it stops `kin-server`, backs the database up into `~/kin-update-backups` (or `$KIN_UPDATE_BACKUPS`; the 10 newest are kept, or 3 while the nightly backup last succeeded within 36 hours), refreshes the units and the Node version, switches `~/kin-current` and starts the server. It then checks that the service stays up with no restarts, answers on its port (`T3CODE_PORT` from `~/.t3/service.env`, else 3773), and that the database reached the build's highest T3 and Avalon Flow migrations. If not, it switches `~/kin-current` and the Node version back to the previous build, restores the backup when the failed build had migrated the database (keeping that copy as `statev2.sqlite.failed-<sha>`), restarts it and exits non-zero. On a first install there is nothing to go back to, so it leaves `kin-server` stopped and removes `~/kin-current`; the next run rebuilds. A failed build stays in `~/kin-builds` for inspection until the next good update. It keeps the 3 newest builds. Unit files are not rolled back; if a failed build changed one, re-run `sudo /root/kin-ops/ops/kin/host/setup.sh` after the rollback (refresh `/root/kin-ops` to the build you rolled back to first).
 
 `update.sh` builds with the steps of the copy you run, and it hands over to the fetched copy only when the copy you run already knows how. An older copy builds the new commit its own way, without Avalon Flow's name and without the check. So before the first update that brings the Avalon Flow name and its check:
 
-1. Fast-forward the clone the script lives in: `git -C ~/t3code fetch origin +refs/heads/kin:refs/remotes/origin/kin && git -C ~/t3code merge --ff-only origin/kin` (if `~/.config/kin/kin-server.env` sets `KIN_REPO`, do steps 1 to 3 in that clone instead).
+1. Fast-forward the clone the script lives in: `git -C ~/t3code fetch origin +refs/heads/main:refs/remotes/origin/main && git -C ~/t3code merge --ff-only origin/main` (if `~/.config/kin/kin-server.env` sets `KIN_REPO`, do steps 1 to 3 in that clone instead).
 2. Confirm the script now has the hand-over: `grep -n 'hand_over' ~/t3code/ops/kin/host/update.sh` shows it.
 3. Then run `~/t3code/ops/kin/host/update.sh <commit>`.
 
-If a host already runs the right commit built without the name (the tab says T3 Code, and `update.sh` says `already running <sha>`), running it again does not repair that build. Deploy a newer commit of `kin`. Don't delete files inside the running build to force a rebuild: the server runs from that directory.
+If a host already runs the right commit built without the name (the tab says T3 Code, and `update.sh` says `already running <sha>`), running it again does not repair that build. Deploy a newer commit on `main`. Don't delete files inside the running build to force a rebuild: the server runs from that directory.
 
 Before deploying, run the release check on this Mac: [Releasing Avalon Flow](../../../docs/operations/kin-release.md).
 

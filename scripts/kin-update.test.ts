@@ -296,10 +296,10 @@ echo "current $(basename "$(readlink "$CURRENT")")"`);
   it("keeps the previous build running when the web app the build packaged isn't Kin's", () => {
     const repoRoot = NodePath.resolve(import.meta.dirname, "..");
     // A whole update from main: the repo, mise and the build are stubs; the brand check is real.
-    const update = (packaged: string) =>
+    const update = (packaged: string, localBranch = "main") =>
       onFakeHost(`
 SHA="$(printf 'c%.0s' {1..40})"
-# origin/kin moved on after the release check passed $SHA.
+# origin/main moved on after the release check passed $SHA.
 TIP="$(printf 'd%.0s' {1..40})"
 NEW="$BUILDS/$SHA"
 export KIN_UPDATE_HANDED_OVER=1
@@ -307,7 +307,9 @@ mkdir -p "$REPO" && touch "$REPO/.env" "$HOME/calls"
 id() { if [ "$1" = -un ]; then echo kin; else command id "$@"; fi; }
 git() {
   case "$*" in
-    *"branch --show-current"*) echo kin ;;
+    *"branch --show-current"*) echo "${localBranch}" ;;
+    *"merge-base --is-ancestor $SHA refs/remotes/origin/main"*) return 0 ;;
+    *"merge-base --is-ancestor"*) return 1 ;;
     *"rev-parse --verify --quiet $SHA^{commit}"*) echo "$SHA" ;;
     *rev-parse*) echo "$TIP" ;;
     *"worktree add"*)
@@ -321,36 +323,41 @@ mise() {
   [ "$1" = exec ] || return 0
   shift 3
   case "$*" in
-    "vp run build:desktop") package ;;
+    "node scripts/kin-brand.ts --scope web --scope host --in-place")
+      touch "$NEW/.branded" ;;
+    "node scripts/kin-brand.ts"*) return 1 ;;
+    "vp run build:desktop") [ -f "$NEW/.branded" ] && package ;;
     "node scripts/kin-served-brand.ts"*) shift && "${process.execPath}" "$@" || return ;;
   esac
 }
-TITLE=Kin SHORT_NAME=Kin FAVICON="${repoRoot}/branding/assets/apps/web/public/favicon.ico"
+TITLE="Avalon Flow" SHORT_NAME="Avalon Flow" FAVICON="${repoRoot}/branding/assets/apps/web/public/favicon.ico"
 package() {
   local client=apps/server/dist/client
   mkdir -p "$client" apps/server/dist/visual-lib
   touch apps/server/dist/bin.mjs apps/server/dist/visual-lib/{echarts,mermaid,d3}.js
-  cp "${repoRoot}"/branding/assets/apps/web/public/* "$client"
+  cp -R "${repoRoot}"/branding/assets/apps/web/public/. "$client"
   cp "$FAVICON" "$client/favicon.ico"
   printf '<!doctype html><html><head><title>%s</title><link rel="icon" href="/favicon.ico"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="manifest" href="/manifest.webmanifest"></head></html>' "$TITLE" >"$client/index.html"
-  printf '{ "name": "Kin", "short_name": "%s", "icons": [{ "src": "/icon-192x192.png" }] }' "$SHORT_NAME" >"$client/manifest.webmanifest"
+  printf '{ "name": "Avalon Flow", "short_name": "%s", "icons": [{ "src": "/icon-192x192.png" }] }' "$SHORT_NAME" >"$client/manifest.webmanifest"
 }
 ${packaged}
 (main "$SHA"); echo "status $?"
 echo "current $(basename "$(readlink "$CURRENT")")"
-echo "stops $(grep -c 'stop kin-server' "$HOME/calls")"`);
+echo "stops $(grep -c 'stop kin-server' "$HOME/calls")"
+if [ -f "$ENV_FILE" ]; then grep '^KIN_BUILD_COMMIT=' "$ENV_FILE"; fi`);
 
-    const good = update("");
+    const good = update("", "kin");
     expect(good.out, good.said).toEqual([
-      expect.stringMatching(/apps\/server\/dist\/client is named Kin and has Kin's icons$/),
+      expect.stringMatching(/apps\/server\/dist\/client is named Avalon Flow and has Kin's icons$/),
       "status 0",
       `current ${"c".repeat(40)}`,
       "stops 1",
+      `KIN_BUILD_COMMIT=${"c".repeat(40)}`,
     ]);
-    expect(good.said).toContain("origin/kin has moved on to dddddddddddd; deploying cccccccccccc");
+    expect(good.said).toContain("origin/main has moved on to dddddddddddd; deploying cccccccccccc");
     for (const [packaged, problem] of [
-      ['TITLE="T3 Code (Beta)"', 'index.html: <title> is "T3 Code (Beta)", not "Kin"'],
-      ["SHORT_NAME=T3", 'manifest.webmanifest: short_name is "T3", not "Kin"'],
+      ['TITLE="T3 Code (Beta)"', 'index.html: <title> is "T3 Code (Beta)", not "Avalon Flow"'],
+      ["SHORT_NAME=T3", 'manifest.webmanifest: short_name is "T3", not "Avalon Flow"'],
       // What the server build's development icon override copies over the client.
       [
         `FAVICON="${repoRoot}/assets/dev/blueprint-web-favicon.ico"`,
@@ -367,24 +374,41 @@ echo "stops $(grep -c 'stop kin-server' "$HOME/calls")"`);
   it("deploys the commit it is given, and the tip only when told to", () => {
     const { out, said } = onFakeHost(`
 unset -f git
-git init -q -b kin "$HOME/origin" && cd "$HOME/origin"
-git -c user.name=Rhea -c user.email=rhea@ambermill.test commit -q --allow-empty -m checked
+git init -q -b main "$HOME/origin" && cd "$HOME/origin"
+git -c user.name=Rhea -c user.email=rhea@ambermill.test commit -q --allow-empty -m mirror
+git switch -q -c kin
+mkdir -p ops/kin/host && cp "$SCRIPT" ops/kin/host/update.sh
+git add ops/kin/host/update.sh
+git -c user.name=Rhea -c user.email=rhea@ambermill.test commit -q -m checked
 CHECKED="$(git rev-parse HEAD)"
 git -c user.name=Rhea -c user.email=rhea@ambermill.test commit -q --allow-empty -m "merged after the check"
 TIP="$(git rev-parse HEAD)"
-git clone -q -b kin "$HOME/origin" "$REPO" && cd "$HOME"
+git clone -q --single-branch -b kin "$HOME/origin" "$REPO" && cd "$HOME"
+(fetch_deploy_ref) || echo "stale mirror: refused"
+git -C "$HOME/origin" branch -m main upstream-mirror-old
+DEPLOY_REF="$(fetch_deploy_ref)" || exit
+echo "main absent: $DEPLOY_REF"
+git -C "$HOME/origin" branch -m kin main
+DEPLOY_REF="$(fetch_deploy_ref)" || exit
+echo "after rename: $DEPLOY_REF; local $(git -C "$REPO" branch --show-current)"
 (deploy_target) || echo "no commit: refused"
 [ "$(deploy_target --tip)" = "$TIP" ] && echo "--tip: the tip"
 [ "$(deploy_target "\${CHECKED:0:12}")" = "$CHECKED" ] && echo "named: the checked commit"
-(deploy_target 0123456789ab) || echo "unknown: refused"`);
+(deploy_target 0123456789ab) || echo "unknown: refused"
+git -C "$REPO" remote set-url origin "$HOME/missing"
+(fetch_deploy_ref) || echo "remote error: refused despite stale tracking refs"`);
     expect(out, said).toEqual([
+      "stale mirror: refused",
+      "main absent: refs/remotes/origin/kin",
+      "after rename: refs/remotes/origin/main; local kin",
       "no commit: refused",
       "--tip: the tip",
       "named: the checked commit",
       "unknown: refused",
+      "remote error: refused despite stale tracking refs",
     ]);
     expect(said).toContain("name the commit the release check passed: update.sh <commit>.");
-    expect(said).toContain("origin/kin has moved on to");
+    expect(said).toContain("origin/main has moved on to");
     expect(said).toContain("0123456789ab is not a commit in");
   });
 

@@ -1,5 +1,5 @@
 <!--
-Read CONTRIBUTING.md before opening a PR, and open it against `kin`. Solve one underlying
+Read CONTRIBUTING.md before opening a PR, and open it against `main`. Solve one underlying
 problem. Use a conventional commit title in plain language, such as
 "fix(kin): the chat list no longer jumps on a new message".
 -->

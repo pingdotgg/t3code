@@ -1,7 +1,7 @@
 # Install as .github/workflows/memory-check.yml in the memory repo; see README.md beside this file.
 # Kin guard rails 2: Kin proposes this file again whenever its version or shape changes.
 # Memory files are only ever read as data. The lint code and gitleaks config come from a pinned
-# GLDRoger/t3code commit, so a pull request cannot change what checks it.
+# Questili/avalon-flow commit, so a pull request cannot change what checks it.
 name: memory-check
 
 on:
@@ -22,7 +22,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
-      # A GLDRoger/t3code commit on kin or main that contains ops/kin/memory-repo. Kin's upgrade PR sets
+      # A Questili/avalon-flow commit on main that contains ops/kin/memory-repo. Kin's upgrade PR sets
       # it to the commit its server runs; by hand, bump it deliberately.
       T3CODE_REF: "<t3code commit SHA>"
       GITLEAKS_VERSION: "8.30.1"
@@ -46,7 +46,7 @@ jobs:
           set -euo pipefail
           git init -q t3code
           git -C t3code sparse-checkout set --no-cone '/*' '!/.repos/'
-          git -C t3code fetch -q --depth 1 https://github.com/GLDRoger/t3code "$T3CODE_REF"
+          git -C t3code fetch -q --depth 1 https://github.com/Questili/avalon-flow "$T3CODE_REF"
           git -C t3code checkout -q FETCH_HEAD
           [[ "$(git -C t3code rev-parse HEAD)" == "$T3CODE_REF" ]]
 

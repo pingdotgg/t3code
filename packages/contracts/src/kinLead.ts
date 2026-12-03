@@ -754,7 +754,7 @@ export type KinPulseOutsideLine = typeof KinPulseOutsideLine.Type;
 
 /**
  * What on GitHub starts an agent's work, decided by Kin's code from GitHub's own data: a PR to
- * review, a call in a comment or body, the `kin` label, a review asked of the owner, or failing
+ * review, a call in a comment or body, a wake label, a review asked of the owner, or failing
  * checks on a PR an agent opened. `inside` tracks write access, not shell authority.
  */
 export const KinGithubTrigger = Schema.Struct({

@@ -1,6 +1,9 @@
 import * as NodeFS from "node:fs";
+import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
+
+import { shouldHandleAppLink } from "./appLinking";
 
 import {
   isHomeLinkState,
@@ -25,6 +28,30 @@ describe("kinOnlyScreens", () => {
 });
 
 describe("kinOnlyLinkState", () => {
+  it("opens Home when the OS delivers a hosted coding thread to Avalon Flow", () => {
+    const { getStateFromPath } = NodeModule.createRequire(
+      NodeModule.createRequire(import.meta.url).resolve("@react-navigation/native/package.json"),
+    )("@react-navigation/core") as {
+      readonly getStateFromPath: typeof import("@react-navigation/native").getStateFromPath;
+    };
+    const url = "https://app.avalonflow.app/threads/unpaired-env/thread-1";
+    const path = new URL(url).pathname;
+    const screens = { Home: "", Thread: "threads/:environmentId?/:threadId?" };
+    const initialRouteName = "Home";
+
+    expect(shouldHandleAppLink(url, false)).toBe(true);
+    expect(getStateFromPath(path, { initialRouteName, screens })?.routes.at(-1)).toMatchObject({
+      name: "Thread",
+      params: { environmentId: "unpaired-env", threadId: "thread-1" },
+    });
+    const registered = kinOnlyScreens(screens, allowed);
+    const state = kinOnlyLinkState(
+      getStateFromPath(path, { initialRouteName, screens: registered }),
+      allowed,
+    );
+    expect(state).toEqual(home);
+  });
+
   it.each([
     { label: "a thread", routes: [{ name: "Home" }, { name: "Thread" }] },
     { label: "a pull request", routes: [{ name: "PullRequest" }] },

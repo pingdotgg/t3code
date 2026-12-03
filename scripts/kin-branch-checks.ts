@@ -14,8 +14,8 @@ import { Argument, Command, Flag } from "effect/cli";
 
 import { git, gitLines } from "./check-changed.ts";
 
-/** The branch the fork ships from; with no ref, check:changed also tries `<remote>/kin`. */
-export const SHIPPING_BRANCH = "kin";
+/** The branch the fork ships from; with no ref, check:changed tries `<remote>/main`. */
+export const SHIPPING_BRANCH = "main";
 export const MIGRATIONS = "apps/server/src/kin/persistence/KinMigrations.ts";
 export const INSTRUCTIONS = "apps/server/src/kin/lead/instructions.ts";
 const SURVIVAL_SKIP = /(?:\.test\.|\.ndjson$|pnpm-lock|instructions\.ts$|KinMigrations\.ts$)/;
@@ -632,7 +632,7 @@ export const checkT3Footprint = (input: {
 };
 
 /**
- * Kin's checks read Kin's files at the ref. Upstream's `main` (check:changed's default) has none, so
+ * Kin's checks read Kin's files at the ref. Upstream's `main` has none, so
  * against it they would skip silently; they run against the closest Kin trunk instead.
  */
 export const kinTrunk = Effect.fn("kinBranchChecks.kinTrunk")(function* (
@@ -649,8 +649,8 @@ export const kinTrunk = Effect.fn("kinBranchChecks.kinTrunk")(function* (
   for (const trunk of yield* gitLines(root, [
     "for-each-ref",
     "--format=%(refname:short)",
-    "refs/heads/kin",
-    "refs/remotes/*/kin",
+    `refs/heads/${SHIPPING_BRANCH}`,
+    `refs/remotes/*/${SHIPPING_BRANCH}`,
   ])) {
     if (!(yield* hasKin(trunk))) continue;
     const ahead = Number(
@@ -660,7 +660,7 @@ export const kinTrunk = Effect.fn("kinBranchChecks.kinTrunk")(function* (
   }
   if (closest === undefined)
     return yield* Effect.fail(
-      `kin branch: ${ref} has no ${MIGRATIONS}, so the migration and instructions checks can't run against it, and no Kin trunk (kin, <remote>/kin) was found. Pass the Kin branch this one merges into.`,
+      `kin branch: ${ref} has no ${MIGRATIONS}, so the migration and instructions checks can't run against it, and no Kin trunk (main, <remote>/main) was found. Pass the Kin branch this one merges into.`,
     );
   return {
     ref: closest.ref,

@@ -10,12 +10,12 @@ First accept the invite to `GLDRoger/t3code` (write access) at https://github.co
 git clone https://github.com/GLDRoger/t3code.git kin && cd kin
 git remote add upstream https://github.com/pingdotgg/t3code.git
 git fetch upstream main
-git switch kin
+git switch main
 gh repo set-default GLDRoger/t3code   # so gh targets this repo, not pingdotgg/t3code
 vp i   # needs Node 26 and the vite-plus `vp` CLI
 ```
 
-`kin` and `main` are protected: pushes to them are refused, so all work lands through PRs.
+`main` is protected: direct pushes are refused, so all work lands through PRs.
 
 APPR-6 and the mobile tasks need a Mac with Xcode and an iOS Simulator, plus Android Studio for the Android half. Upstream's [development runbook](../../operations/00_development.md#first-checkout) has the rest.
 
@@ -35,8 +35,8 @@ You are the orchestrator for **lane B of Kin phase 1**. I'm Suraj (GitHub `Suraj
 ## The repo
 
 - This checkout is `GLDRoger/t3code`, the shared trunk; I have write access. Remotes: `origin` (`GLDRoger/t3code`) and `upstream` (`pingdotgg/t3code`).
-- Push task branches to `origin` and open PRs into `kin`. Never push to `kin` or `main` (they refuse it anyway), and never open a PR against `pingdotgg/t3code`.
-- Before each task, update: `git fetch origin && git switch kin && git merge --ff-only origin/kin`.
+- Push task branches to `origin` and open PRs into `main`. Never push directly to `main`, and never open a PR against `pingdotgg/t3code`.
+- Before each task, update: `git fetch origin && git switch main && git merge --ff-only origin/main`.
 
 ## My lane
 
@@ -51,14 +51,14 @@ You are the orchestrator for **lane B of Kin phase 1**. I'm Suraj (GitHub `Suraj
 
 ## How to run the lane
 
-1. Follow the waves in PLAN.md. Start every lane B task whose dependencies have merged into `kin`, several at once if they touch different files.
+1. Follow the waves in PLAN.md. Start every lane B task whose dependencies have merged into `main`, several at once if they touch different files.
 2. Give each task to a subagent (the Agent tool, `model: "opus"`, `isolation: "worktree"`). Write a full brief that:
    - opens with "You were called by another agent. Do this task yourself."
    - lists the spec sections and T3 files to read
    - says exactly what to build, from the task's "What" and "Files"
    - names the checks to run: the task's "Done when", plus `vp run check:changed upstream/main`, and no repo-wide checks
    - names the branch, `kin-<id>-<slug>`, pushed to `origin`
-   - says to open the PR with `gh pr create --repo GLDRoger/t3code --base kin --head kin-<id>-<slug>`. The title is `<ID>: <title>`. The body has **Why** (1–2 bullets), **How** (1–3) and **Tests** (each command and its result).
+   - says to open the PR with `gh pr create --repo GLDRoger/t3code --base main --head kin-<id>-<slug>`. The title is `<ID>: <title>`. The body has **Why** (1–2 bullets), **How** (1–3) and **Tests** (each command and its result).
    - says to fix the spec in the same PR if the spec turns out to be wrong
    - asks for a reply with the PR URL, the head SHA and the check results
 3. Open the PR as a draft as soon as the task starts. That claims the task.
@@ -74,7 +74,7 @@ Run these in parallel:
 - **BRAND-1:** branding script (`scripts/kin-brand.ts`, `branding/rules.yaml`, `branding/assets/`), as described in KIN.md and PLAN.md. It changes only the names on its allowlist, and applies its changes to a copy that's never committed.
 - **TRIG-19:** `McpAppWebView` contract test.
 
-**Next:** CHAT-1 (lane A's chat contracts) is in progress. When it merges into `kin`, start APPR-1 and MOB-1. Review CHAT-1's PR when it opens: lane B builds on its names.
+**Next:** CHAT-1 (lane A's chat contracts) is in progress. When it merges into `main`, start APPR-1 and MOB-1. Review CHAT-1's PR when it opens: lane B builds on its names.
 
 ## Where lane B waits on lane A
 

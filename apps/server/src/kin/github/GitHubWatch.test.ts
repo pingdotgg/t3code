@@ -982,59 +982,81 @@ describe("KinGitHubWatch", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("the kin label works an issue once; a draft is reviewed when it is ready", () => {
-    const { github, layer } = setup();
-    return Effect.gen(function* () {
-      const issue = github.openItem({
-        repo: REPO,
-        pull: false,
-        author: "teammate-a",
-        association: "MEMBER",
-        title: "Add CI",
-      });
-      yield* start(github, { triage: false });
-      github.label({ repo: REPO, number: issue, label: "kin", actor: "invented-owner" });
-      // Someone with triage may label; it starts nothing, as no one who can write applied it.
-      github.world.repos[0]!.roles = { triager: "triage" };
-      const triaged = github.openItem({
-        repo: REPO,
-        pull: false,
-        author: "teammate-a",
-        association: "MEMBER",
-        title: "Labelled by triage",
-      });
-      github.label({ repo: REPO, number: triaged, label: "kin", actor: "triager" });
-      const draft = github.openItem({
-        repo: REPO,
-        pull: true,
-        author: "teammate-a",
-        association: "MEMBER",
-        title: "WIP",
-        draft: true,
-      });
-      yield* look(github);
-      assert.deepStrictEqual(
-        (yield* events).map((trigger) => trigger.kind),
-        ["label"],
-      );
-      github.comment({
-        repo: REPO,
-        number: issue,
-        author: "teammate-a",
-        association: "MEMBER",
-        body: "any news?",
-      });
-      github.ready({ repo: REPO, number: draft, actor: "teammate-a" });
-      yield* look(github);
-      assert.deepStrictEqual(
-        (yield* events).map((trigger) => [trigger.kind, trigger.number]).toSorted(),
-        [
-          ["label", issue],
-          ["review", draft],
-        ],
-      );
-    }).pipe(Effect.provide(layer));
-  });
+  it.effect.each([
+    { labels: ["kin"] },
+    { labels: ["avalon"] },
+    { labels: ["kin", "Avalon"] },
+    { labels: ["Avalon", "kin"], newestActor: "triager" },
+  ])(
+    "the %j labels work an issue once; a draft is reviewed when it is ready",
+    ({ labels, newestActor }) => {
+      const { github, layer } = setup();
+      return Effect.gen(function* () {
+        const issue = github.openItem({
+          repo: REPO,
+          pull: false,
+          author: "teammate-a",
+          association: "MEMBER",
+          title: "Add CI",
+        });
+        yield* start(github, { triage: false });
+        for (const [index, label] of labels.entries())
+          github.label({
+            repo: REPO,
+            number: issue,
+            label,
+            actor:
+              index === labels.length - 1 ? (newestActor ?? "invented-owner") : "invented-owner",
+          });
+        // Someone with triage may label; it starts nothing, as no one who can write applied it.
+        github.world.repos[0]!.roles = { triager: "triage" };
+        const triaged = github.openItem({
+          repo: REPO,
+          pull: false,
+          author: "teammate-a",
+          association: "MEMBER",
+          title: "Labelled by triage",
+        });
+        const triageLabel = labels.at(-1)!;
+        github.label({ repo: REPO, number: triaged, label: triageLabel, actor: "triager" });
+        const otherLabel = triageLabel === "kin" ? "avalon" : "kin";
+        github.label({ repo: REPO, number: triaged, label: otherLabel, actor: "invented-owner" });
+        const triagedItem = github.world.items.find((item) => item.number === triaged)!;
+        triagedItem.labels = [triageLabel];
+        const draft = github.openItem({
+          repo: REPO,
+          pull: true,
+          author: "teammate-a",
+          association: "MEMBER",
+          title: "WIP",
+          draft: true,
+        });
+        yield* look(github);
+        assert.deepStrictEqual(
+          (yield* events).map((trigger) => trigger.kind),
+          ["label"],
+        );
+        if (labels.length === 1)
+          github.label({ repo: REPO, number: issue, label: otherLabel, actor: "invented-owner" });
+        github.comment({
+          repo: REPO,
+          number: issue,
+          author: "teammate-a",
+          association: "MEMBER",
+          body: "any news?",
+        });
+        github.ready({ repo: REPO, number: draft, actor: "teammate-a" });
+        yield* look(github);
+        assert.deepStrictEqual(
+          (yield* events).map((trigger) => [trigger.kind, trigger.number]).toSorted(),
+          [
+            ["label", issue],
+            ["review", draft],
+          ],
+        );
+      }).pipe(Effect.provide(layer));
+    },
+  );
 
   it.effect(
     "an agent's PR with failing checks wakes it once per head; its own PR is never reviewed",
@@ -2206,7 +2228,7 @@ describe("one look at one thread", () => {
 
 describe("a delivery from GitHub's webhook", () => {
   it.effect(
-    "a /kin comment delivered claims the poll's own key; nothing of the payload is kept or logged",
+    "a /avalon comment delivered claims the poll's own key; nothing of the payload is kept or logged",
     () => {
       const { github, layer } = setup({ app: true });
       const lines: Array<string> = [];
@@ -2268,13 +2290,13 @@ describe("a delivery from GitHub's webhook", () => {
           number: issue,
           author: "teammate-a",
           association: "MEMBER",
-          body: "/kin rename it",
+          body: "/avalon rename it",
         });
         const body = JSON.stringify({
           action: "created",
           repository: { full_name: REPO, description: INJECTED },
           issue: { number: issue, title: INJECTED, body: INJECTED, html_url: "https://x.test/1" },
-          comment: { body: `/kin ${INJECTED}`, user: { login: "someone-else" } },
+          comment: { body: `/avalon ${INJECTED}`, user: { login: "someone-else" } },
           sender: { login: INJECTED },
         });
         const mac = yield* Mac.Mac;
