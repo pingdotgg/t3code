@@ -21946,5 +21946,8 @@
   "9ed416604a3e6a5f": "The conversation stays with the thread. Files stay in their current folder.",
   "6837963e9a802a65": "Current folder",
   "cf13d3cec58613fb": "No project",
-  "dbdefddd97dbdbac": "Move thread"
+  "dbdefddd97dbdbac": "Move thread",
+  "89cea179dcc6eab2": "Claude and Codex reach HTTP MCP servers through T3 Code, which signs them in and keeps the sign-in out of the agent's config. Servers signed in elsewhere sign in again here. Open threads switch over when their agent restarts.",
+  "889c35cc22f62748": "MCP gateway",
+  "68cb5aca87d53d1d": "beta mcp server gateway sign in oauth token claude codex connector proxy"
 }
