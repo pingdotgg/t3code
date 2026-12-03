@@ -6,8 +6,25 @@ import { unified } from "unified";
 import { taskListMarkerOffset } from "./markdownTaskEdits.ts";
 
 const parser = unified().use(remarkParse).use(remarkGfm);
-const htmlLinkStart =
-  /^<a\s+(?:(?:"[^"]*"|'[^']*'|[^"'<>])*?\s)?href\s*=\s*["']?\s*(?:https?|mailto):/i;
+
+// Mobile links an anchor only when its decoded href is http(s) or mailto.
+function isHtmlLinkStart(tag: string): boolean {
+  if (!/^<a\s/i.test(tag)) return false;
+  for (const [, name, ...values] of tag.matchAll(
+    /([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g,
+  )) {
+    if (name?.toLowerCase() !== "href") continue;
+    const href = (values.find((value) => value !== undefined) ?? "").replace(
+      /&#(?:(\d+)|x([0-9a-f]+));/gi,
+      (entity, decimal: string | undefined, hex: string | undefined) => {
+        const codePoint = decimal ? Number.parseInt(decimal, 10) : Number.parseInt(hex!, 16);
+        return codePoint <= 0x10ffff ? String.fromCodePoint(codePoint) : entity;
+      },
+    );
+    return /^(?:https?|mailto):/i.test(href.trim());
+  }
+  return false;
+}
 
 /** Hard breaks as U+2028, as iOS draws them; soft breaks stay "\n". */
 function plainText(node: Nodes, inHtmlAnchor = false): string {
@@ -25,7 +42,7 @@ function plainText(node: Nodes, inHtmlAnchor = false): string {
   let anchorEnd = -1;
   return node.children
     .map((child, index, siblings) => {
-      if (child.type === "html" && htmlLinkStart.test(child.value)) {
+      if (child.type === "html" && isHtmlLinkStart(child.value)) {
         anchorEnd = siblings.findIndex(
           (sibling, position) =>
             position > index && sibling.type === "html" && /^<\/a[\s/>]/i.test(sibling.value),

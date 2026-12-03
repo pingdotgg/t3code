@@ -76,6 +76,8 @@ describe("markdownTaskMarkerOffset", () => {
     const formatted = '- [ ] <a href="https://example.com">*First<div>second</div>*</a>';
     expect(markdownTaskMarkerOffset(formatted, 0, "First second", true)).toBe(2);
     expect(markdownTaskMarkerOffset(formatted, 0, "First", true)).toBeNull();
+    const encoded = '- [ ] <a href="https&#58;//example.com">First<div>second</div></a>';
+    expect(markdownTaskMarkerOffset(encoded, 0, "First second", true)).toBe(2);
     expect(
       markdownTaskMarkerOffset(
         '- [ ] <a name="target">First<div>second</div></a>',
