@@ -13976,6 +13976,7 @@ describe("AcpAdapterV2", () => {
         const resumeIds: Array<string | undefined> = [];
         const receivedOutputs: Array<boolean | undefined> = [];
         let emitReplyOnNextPrompt = false;
+        let pendingReply = false;
         const baseMakeRuntime = makeMockRuntime({
           childProcessSpawner,
           mockAgentPath,
@@ -14011,6 +14012,7 @@ describe("AcpAdapterV2", () => {
             driver: ACP_TEST_DRIVER,
             capabilities: AcpProviderCapabilitiesV2,
             maxRuntimeAgeBeforeTurn: "45 minutes",
+            hasPendingReply: () => Effect.sync(() => pendingReply),
             watchPromptOutcome: () =>
               Effect.succeed((_result, options) =>
                 Effect.sync(() => {
@@ -14069,22 +14071,26 @@ describe("AcpAdapterV2", () => {
         // Turn 2 at +30m (< 45m): reuses runtime 1 and emits assistant output.
         yield* TestClock.adjust("30 minutes");
         yield* runTurn(2, true);
-        // Turn 3 at +50m (>= 45m): proactively recycles to runtime 2 with resumeSessionId.
+        // Turn 3 at +50m (>= 45m), but a queued reply defers recycling on runtime 1.
         yield* TestClock.adjust("20 minutes");
+        pendingReply = true;
         yield* runTurn(3, true);
+        // Turn 4 once the pending reply clears: proactively recycles to runtime 2 with resumeSessionId.
+        pendingReply = false;
+        yield* runTurn(4, true);
         // Restarting via loadSession keeps the replayed snapshot history intact.
         const snapshotAfterRecycle = yield* session.readThreadSnapshot({ providerThread });
         assert.isTrue(
           snapshotAfterRecycle.messages.some((message) => message.text.includes("replay")),
           "expected replayed snapshot message to survive runtime recycle",
         );
-        // Turn 4 at +10m after recycle (< 45m on runtime 2): stays on runtime 2.
+        // Turn 5 at +10m after recycle (< 45m on runtime 2): stays on runtime 2.
         yield* TestClock.adjust("10 minutes");
-        yield* runTurn(4, false);
+        yield* runTurn(5, false);
 
-        assert.deepEqual(promptRuntimes, [1, 1, 2, 2]);
+        assert.deepEqual(promptRuntimes, [1, 1, 1, 2, 2]);
         assert.deepEqual(resumeIds, [undefined, providerThread.nativeThreadRef?.nativeId]);
-        assert.deepEqual(receivedOutputs, [false, true, true, false]);
+        assert.deepEqual(receivedOutputs, [false, true, true, true, false]);
       }).pipe(Effect.provide(layerTest)),
   );
 

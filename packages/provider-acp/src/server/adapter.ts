@@ -11190,21 +11190,42 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       const status = tool === undefined ? "completed" : toolStatus(tool.status);
                       return status === "pending" || status === "running";
                     });
-                    if (
+                    const carryover = yield* Ref.get(carryoverSubagents);
+                    const hasActiveCarryoverSubagents =
+                      carryover !== null &&
+                      carryover.subagents.some(
+                        (subagent) =>
+                          !acpSubagentStatusIsTerminal(subagent.task.status) ||
+                          !subagent.terminalStatusProjected,
+                      );
+                    const isIdleInMemory =
                       !(yield* Ref.get(continuationRequested)) &&
                       (yield* Ref.get(wakeBuffer)).length === 0 &&
                       (yield* Ref.get(runningBackgroundTaskIds)).size === 0 &&
                       agentRequests.size === 0 &&
                       !hasActiveDetachedBackgroundCommands &&
                       !hasActiveDetachedUnawaitedTools &&
-                      (yield* Ref.get(carryoverSubagents)) === null &&
-                      !hasIdleOutlivingSubagents
-                    ) {
-                      // Fence off callbacks from the retiring runtime before leaving the permit
-                      // so no late root wake can be buffered ahead of teardown.
-                      yield* advanceRuntimeCallbackGeneration;
-                      yield* Ref.set(runtimeRestartRequired, true);
+                      !hasActiveCarryoverSubagents &&
+                      !hasIdleOutlivingSubagents;
+                    if (!isIdleInMemory) {
+                      return;
                     }
+                    const currentSessionId = yield* Ref.get(activeSessionId);
+                    if (
+                      currentSessionId !== null &&
+                      flavor.hasPendingReply !== undefined &&
+                      (yield* flavor.hasPendingReply(currentSessionId))
+                    ) {
+                      return;
+                    }
+                    // Fence off callbacks from the retiring runtime before leaving the permit
+                    // so no late root wake can be buffered ahead of teardown.
+                    yield* Effect.uninterruptible(
+                      Effect.andThen(
+                        advanceRuntimeCallbackGeneration,
+                        Ref.set(runtimeRestartRequired, true),
+                      ),
+                    );
                   }),
                 ),
               );
