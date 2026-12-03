@@ -2014,6 +2014,26 @@ Third}`;
     expect(styles?.map((style) => style.css)).toEqual(Array(9).fill(".imported{color:red}"));
   });
 
+  it("keeps EPUB styles that start with many comments or a malformed import", async () => {
+    const leading = `${"/**/".repeat(40)}p{}`;
+    const malformed = `@import${"/**/ ".repeat(50_000)}`;
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>',
+      )
+      .file(
+        "one.xhtml",
+        `<html><head><style>${leading}</style><style>${malformed}</style></head><body><p>a</p></body></html>`,
+      );
+    const { styles } = await (await openEpub(archive)).page(0);
+    expect(styles?.map((style) => style.css)).toEqual([leading, malformed]);
+  });
+
   it("preserves MathML table frames and elementary arithmetic in EPUB chapters", async () => {
     const archive = new JSZip()
       .file(
