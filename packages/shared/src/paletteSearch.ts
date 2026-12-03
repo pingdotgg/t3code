@@ -467,22 +467,39 @@ function queryTokens(normalizedQuery: string) {
   return lastQuery;
 }
 
+// Where `word` ends when it is at `at` in folded `text`, or -1. A separate accent
+// inside the word is skipped: "résumé" is at "résumé".
+function wordEndAt(text: string, word: string, at: number): number {
+  let end = at;
+  for (const [index, character] of Array.from(word).entries()) {
+    if (index > 0 && character !== text[end]) {
+      while (end < text.length && COMBINING_ACCENT.test(text[end]!)) end++;
+    }
+    if (!text.startsWith(character, end)) return -1;
+    end += character.length;
+  }
+  return end;
+}
+
 // Where `words` sit side by side in `field` as whole words, whatever whitespace is between them.
 function findWholePhrase(field: SearchField, words: ReadonlyArray<string>): SearchRange | null {
   const { text } = field;
   const first = words[0]!;
   // A phrase that opens with punctuation ("#12 fix") brings its own boundary, as a token does.
   const ownBoundary = !ALPHANUMERIC.test(first[0]!) && !SYMBOL.test(first[0]!);
-  for (let start = text.indexOf(first); start !== -1; start = text.indexOf(first, start + 1)) {
+  for (
+    let start = text.indexOf(first[0]!);
+    start !== -1;
+    start = text.indexOf(first[0]!, start + 1)
+  ) {
     if (!field.wordStarts[start] && !ownBoundary) continue;
-    let end = start + first.length;
+    let end = wordEndAt(text, first, start);
     for (let word = 1; word < words.length && end !== -1; word++) {
       let separator = end;
       while (separator < text.length && COMBINING_ACCENT.test(text[separator]!)) separator++;
       let next = separator;
       while (next < text.length && WHITESPACE.test(text[next]!)) next++;
-      end =
-        next > separator && text.startsWith(words[word]!, next) ? next + words[word]!.length : -1;
+      end = next > separator ? wordEndAt(text, words[word]!, next) : -1;
     }
     if (end === -1) continue;
     // A separate accent belongs to the last word: "cafe" does not end a word in "caféteria".
