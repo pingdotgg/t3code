@@ -12,8 +12,12 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import * as BraintrustPrompts from "../braintrust/BraintrustPrompts.ts";
+import { ServerConfig } from "../config.ts";
+import { scratchFolderRoot } from "../project/ManagedProjectFolders.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
@@ -141,9 +145,20 @@ export const layerFromProjectStore: Layer.Layer<
     const projects = yield* ProjectStore.ProjectStoreV2;
     const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
     const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+    const braintrustPromptsOption = yield* Effect.serviceOption(
+      BraintrustPrompts.BraintrustPrompts,
+    );
+    const serverConfigOption = yield* Effect.serviceOption(ServerConfig);
+    const pathOption = yield* Effect.serviceOption(Path.Path);
     // The same ceiling the orchestrator enforces, fixed for the server's life.
     const { managedPolicy } = yield* ServerSettings.ServerSettingsService;
     const maxRuntimeMode = managedPolicy?.limits?.maxRuntimeMode;
+    const scratchDir =
+      Option.isSome(serverConfigOption) && Option.isSome(pathOption)
+        ? scratchFolderRoot(serverConfigOption.value.baseDir, pathOption.value)
+        : undefined;
+    const normalizePath = (value: string) =>
+      Option.isSome(pathOption) ? pathOption.value.resolve(value) : value;
     return RuntimePolicyV2.of({
       resolve: Effect.fn("RuntimePolicyV2.resolve")(function* (input) {
         yield* refuseAboveCeiling(managedPolicy, input.thread);
@@ -152,31 +167,29 @@ export const layerFromProjectStore: Layer.Layer<
           instance === undefined
             ? undefined
             : (yield* instance.snapshot.getSnapshot).supportedRuntimeModes;
+        const project = yield* projects.get(input.thread.projectId).pipe(
+          Effect.mapError(
+            (cause) =>
+              new RuntimePolicyResolveError({
+                projectId: input.thread.projectId,
+                providerInstanceId: input.modelSelection.instanceId,
+                cause,
+              }),
+          ),
+        );
         const cwd =
           input.thread.worktreePath ??
-          (yield* projects.get(input.thread.projectId).pipe(
-            Effect.mapError(
-              (cause) =>
+          (yield* Option.match(project, {
+            onNone: () =>
+              Effect.fail(
                 new RuntimePolicyResolveError({
                   projectId: input.thread.projectId,
                   providerInstanceId: input.modelSelection.instanceId,
-                  cause,
+                  cause: "Project not found.",
                 }),
-            ),
-            Effect.flatMap(
-              Option.match({
-                onNone: () =>
-                  Effect.fail(
-                    new RuntimePolicyResolveError({
-                      projectId: input.thread.projectId,
-                      providerInstanceId: input.modelSelection.instanceId,
-                      cause: "Project not found.",
-                    }),
-                  ),
-                onSome: (project) => Effect.succeed(project.workspaceRoot),
-              }),
-            ),
-          ));
+              ),
+            onSome: (found) => Effect.succeed(found.workspaceRoot),
+          }));
         // The turn can still run in its own cwd, as a single-folder thread does.
         const workspace = yield* workspaceFolders
           .forThread({
@@ -190,12 +203,28 @@ export const layerFromProjectStore: Layer.Layer<
               ),
             ),
           );
+        const resolvedProject = Option.getOrUndefined(project);
+        const isScratchProject =
+          scratchDir !== undefined &&
+          resolvedProject !== undefined &&
+          normalizePath(resolvedProject.workspaceRoot) === normalizePath(scratchDir);
+        const extraSystemPrompt =
+          Option.isSome(braintrustPromptsOption) &&
+          input.thread.lineage.relationshipToParent !== "subagent"
+            ? (yield* braintrustPromptsOption.value.resolveForThread({
+                scope: isScratchProject ? "portfolio" : "property",
+                propertyName: isScratchProject ? undefined : resolvedProject?.title,
+              }))?.systemPrompt
+            : undefined;
         return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
           interactionMode: input.thread.interactionMode,
           cwd,
           ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
           ...(workspace === undefined || workspace.folders.length === 0 ? {} : { workspace }),
+          ...(extraSystemPrompt === undefined || extraSystemPrompt.trim().length === 0
+            ? {}
+            : { extraSystemPrompt }),
         });
       }),
     });

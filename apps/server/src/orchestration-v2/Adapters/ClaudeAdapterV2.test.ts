@@ -458,6 +458,21 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     assert.isNull(bare.extraArgs?.["plugin-dir"]);
   });
 
+  it("appends server-injected extraSystemPrompt to Claude's systemPrompt preset", () => {
+    const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      nativeThreadId: "braintrust-system-prompt",
+      resume: false,
+      cwd: "/workspace",
+      extraSystemPrompt: "You are Plana's property advisor.",
+      settings: AUTO_COMPACT_CLAUDE_SETTINGS,
+    });
+    assert.include(
+      (options.systemPrompt as { readonly append?: string }).append,
+      "You are Plana's property advisor.",
+    );
+  });
+
   it("gives delegated children Claude's subagent prompt cache TTL", () => {
     const lineage = (relationshipToParent: "fork" | "subagent" | null) => ({
       lineage: {

@@ -18,6 +18,7 @@ import { makeCodexTextGeneration } from "../../textGeneration/CodexTextGeneratio
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ServerConfig from "../../config.ts";
+import * as BraintrustTracing from "../../braintrust/BraintrustTracing.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import {
@@ -189,10 +190,12 @@ export const CodexDriver: ProviderDriver<
     const installation = yield* CodexInstallation.CodexInstallation;
     const modelCatalog = yield* ModelCatalog.ModelCatalog;
     const currentCatalog = modelCatalog.current(DRIVER_KIND);
-    const processEnv = yield* mergeProviderInstanceEnvironment(
-      environment,
-      yield* HostProcess.Environment,
-    );
+    const braintrustTracing = yield* Effect.serviceOption(BraintrustTracing.BraintrustTracing);
+    const hostEnv = yield* HostProcess.Environment;
+    const baseEnv = Option.isSome(braintrustTracing)
+      ? braintrustTracing.value.applyProviderEnvironment(DRIVER_KIND, hostEnv)
+      : hostEnv;
+    const processEnv = yield* mergeProviderInstanceEnvironment(environment, baseEnv);
     const environmentHome = processEnv.CODEX_HOME;
     const homeConfig =
       !config.homePath.trim() && environmentHome?.trim()

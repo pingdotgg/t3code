@@ -121,6 +121,7 @@ export const fromDocument = Effect.fn("ManagedPolicy.fromDocument")(function* (
         ? {}
         : { limits: summarizeLimits(document, lockedInstanceFields) }),
       ...(document.ui === undefined ? {} : { ui: document.ui }),
+      ...(document.braintrust === undefined ? {} : { braintrust: document.braintrust }),
     },
   });
 });
