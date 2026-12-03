@@ -1,5 +1,9 @@
 import { Router } from "effect/ui";
-import { parsePullRequestQuery } from "@t3tools/client-runtime/pull-request-query";
+import {
+  applyPullRequestFilterChange,
+  parsePullRequestQuery,
+  pullRequestMenuFilters,
+} from "@t3tools/client-runtime/pull-request-query";
 import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 import {
   PullRequestInvolvement as Involvement,
@@ -98,7 +102,11 @@ const isReview = Schema.is(ReviewFilter);
 const isChecks = Schema.is(ChecksFilter);
 
 /** The search patch a menu pick asks for, or null when the pick changes nothing. */
-export function pickFilter(group: string, value: string): SearchPatch | null {
+export function pickFilter(
+  group: string,
+  value: string,
+  search?: PullRequestsSearch,
+): SearchPatch | null {
   const all = value === "all";
   switch (group) {
     case "state":
@@ -106,13 +114,19 @@ export function pickFilter(group: string, value: string): SearchPatch | null {
     case "involvement":
       return isInvolvement(value) ? { involvement: value } : null;
     case "draft":
-      return isDraft(value) ? { draft: value } : null;
     case "review":
-      return isReview(value) ? { review: value } : null;
-    case "checks":
-      return isChecks(value) ? { checks: value } : null;
-    case "author":
-      return { author: value.length === 0 ? undefined : value };
+    case "checks": {
+      const valid =
+        group === "draft" ? isDraft(value) : group === "review" ? isReview(value) : isChecks(value);
+      if (!valid) return null;
+      return search === undefined
+        ? { [group]: value }
+        : pickMenuQualifier(search, group, all ? undefined : value);
+    }
+    case "author": {
+      const author = value.length === 0 ? undefined : value;
+      return search === undefined ? { author } : pickMenuQualifier(search, "author", author);
+    }
     case "host":
       return { host: all ? undefined : value };
     // The menus' values are the filter options' ids, as plain strings.
@@ -127,6 +141,54 @@ export function pickFilter(group: string, value: string): SearchPatch | null {
     default:
       return null;
   }
+}
+
+/** The menu's own radio values, as apps/web's menuFilters. */
+function menuFiltersOf(search: PullRequestsSearch): PullRequestListFilters {
+  return {
+    ...(search.draft === "all" ? {} : { draft: search.draft }),
+    ...(search.review === "all" ? {} : { review: search.review }),
+    ...(search.checks === "all" ? {} : { checks: search.checks }),
+    ...(search.author === undefined ? {} : { author: search.author }),
+  };
+}
+
+/** apps/web's pullRequestMenuFilters: the menu shows a typed qualifier in place of its value. */
+export function shownMenuFilters(search: PullRequestsSearch) {
+  const shown = pullRequestMenuFilters(
+    parsePullRequestQuery(search.q ?? "").filters,
+    menuFiltersOf(search),
+  );
+  return {
+    draft: shown.draft ?? "all",
+    review: shown.review ?? "all",
+    checks: shown.checks ?? "all",
+    author: shown.author,
+  } as const;
+}
+
+/**
+ * apps/web's applyPullRequestFilterChange: picking another value for a radio qualifier takes the
+ * typed one out of the query, which would otherwise keep outranking the menu.
+ */
+function pickMenuQualifier(
+  search: PullRequestsSearch,
+  key: "draft" | "review" | "checks" | "author",
+  value: string | undefined,
+): SearchPatch {
+  const menu = menuFiltersOf(search);
+  const typed = search.q ?? "";
+  const { query, filters } = applyPullRequestFilterChange(typed, menu, {
+    ...menu,
+    [key]: value,
+  } as PullRequestListFilters);
+  return {
+    ...(query === typed ? {} : { q: query.length === 0 ? undefined : query }),
+    draft: filters.draft ?? "all",
+    review: filters.review ?? "all",
+    checks: filters.checks ?? "all",
+    author: filters.author,
+  };
 }
 
 /** Every filter back to its default but the state, as apps/web's "Clear filters". */

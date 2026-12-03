@@ -122,19 +122,19 @@ export class RestoredPullRequestList extends Query.Service<RestoredPullRequestLi
 
 export function listFilters(args: ListArgs): PullRequestListFilters {
   const parsed = parsePullRequestQuery(args.query);
-  return {
-    // apps/web: the typed query's qualifiers win over the menu's author; labels from both apply.
-    ...combinePullRequestFilters(
+  // apps/web: a typed qualifier wins over the menu's value; labels from both apply.
+  return boundPullRequestFilters(
+    combinePullRequestFilters(
       {
         ...(args.author.length === 0 ? {} : { author: args.author }),
         ...(args.labels.length === 0 ? {} : { labels: args.labels.map((label) => [label]) }),
+        ...(args.draft === "all" ? {} : { draft: args.draft }),
+        ...(args.review === "all" ? {} : { review: args.review }),
+        ...(args.checks === "all" ? {} : { checks: args.checks }),
       },
       parsed.filters,
     ),
-    ...(args.draft === "all" ? {} : { draft: args.draft }),
-    ...(args.review === "all" ? {} : { review: args.review }),
-    ...(args.checks === "all" ? {} : { checks: args.checks }),
-  };
+  );
 }
 
 /** apps/web's PAGE_SIZE: one page per host read. */

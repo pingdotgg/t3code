@@ -3,7 +3,14 @@ import * as Effect from "effect/Effect";
 
 import * as SourceControlApi from "../../services/SourceControlApi.ts";
 import * as SourceControlApiFixtures from "../../services/SourceControlApi.test-fixtures.ts";
-import { EMPTY_LIST, listArgsOf, visibleGroups } from "./pullRequestList.ts";
+import {
+  EMPTY_LIST,
+  listArgsOf,
+  pickFilter,
+  shownMenuFilters,
+  visibleGroups,
+} from "./pullRequestList.ts";
+import { listFilters } from "./pullRequestListQueries.ts";
 import type { PullRequestsSearch } from "./pullRequestsRoute.ts";
 
 const search = (patch: Partial<PullRequestsSearch>): PullRequestsSearch => ({
@@ -73,3 +80,17 @@ it.effect(
       );
     }).pipe(Effect.provide(SourceControlApiFixtures.layerMemory)),
 );
+
+it("the Filters menu shows a typed qualifier, and picking another value takes it out of the query", () => {
+  const typed = search({ q: "is:draft handshake", draft: "hide" });
+  assert.strictEqual(shownMenuFilters(typed).draft, "only");
+  assert.deepStrictEqual(pickFilter("draft", "all", typed), {
+    q: "handshake",
+    draft: "all",
+    review: "all",
+    checks: "all",
+    author: undefined,
+  });
+  // A typed qualifier wins over the menu's value in what the host is asked.
+  assert.strictEqual(listFilters(listArgsOf(typed, [])).draft, "only");
+});

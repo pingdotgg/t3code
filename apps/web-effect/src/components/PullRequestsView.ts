@@ -114,6 +114,7 @@ import {
   listArgsOf,
   listDataOf,
   pickFilter,
+  shownMenuFilters,
   selectedOf,
   selectPatch,
   toggleLabel,
@@ -808,7 +809,7 @@ export const PullRequestsView = Html.component({
           const { localRoute, commands } = navigate($, toggleLabel(routeOf($).search, value));
           return $.evolve({ localRoute }).run(...commands);
         }
-        const patch = pickFilter(group, value);
+        const patch = pickFilter(group, value, routeOf($).search);
         if (patch === null) return $.evolve({ menu: CLOSED_MENU });
         const { localRoute, commands } = navigate($, patch);
         return $.evolve({ localRoute, menu: CLOSED_MENU }).run(...commands);
@@ -1235,7 +1236,8 @@ export const PullRequestsView = Html.component({
         ],
         search.state,
       );
-      const author = search.author;
+      const shownMenu = shownMenuFilters(search);
+      const author = shownMenu.author;
       const authorKey = author?.toLowerCase();
       const pickedAuthor = facets.authors.find((facet) => facet.login.toLowerCase() === authorKey);
       const authorOptions = [
@@ -1352,7 +1354,7 @@ export const PullRequestsView = Html.component({
         {
           id: "draft",
           label: m(msg({ context: "pull request filter" })`Draft`),
-          value: search.draft,
+          value: shownMenu.draft,
           options: [
             { value: "all", label: all, icon: Layers },
             { value: "only", label: m(msg("Drafts only")), icon: GitPullRequestDraft },
@@ -1362,7 +1364,7 @@ export const PullRequestsView = Html.component({
         {
           id: "review",
           label: m(msg({ context: "pull request filter" })`Review`),
-          value: search.review,
+          value: shownMenu.review,
           options: [
             { value: "all", label: all, icon: Layers },
             {
@@ -1378,7 +1380,7 @@ export const PullRequestsView = Html.component({
         {
           id: "checks",
           label: m(msg({ context: "pull request filter" })`Checks`),
-          value: search.checks,
+          value: shownMenu.checks,
           options: [
             { value: "all", label: all, icon: Layers },
             {
