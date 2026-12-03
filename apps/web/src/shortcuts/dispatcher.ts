@@ -62,6 +62,7 @@ function isInsideKeybindingCapture(target: EventTarget | null): boolean {
 }
 
 function scopeCommandHandler(scope: CommandScope, event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229) return undefined;
   const { commands, options } = scope;
   const command = resolveShortcutCommand(
     event,
