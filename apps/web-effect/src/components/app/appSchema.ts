@@ -61,6 +61,8 @@ export const AppModel = Schema.Struct({
   pairingError: Schema.NullOr(Schema.String),
   /** Every registered environment and its connection, primary first. */
   environments: Schema.Array(EnvironmentEntry),
+  /** apps/web's UseInAnotherAppDialogHost: the dialog is open, for this machine (`null`: primary). */
+  useInAnotherApp: Schema.NullOr(Schema.Struct({ environmentId: Schema.NullOr(EnvironmentId) })),
   /** Whether the saved environments have loaded, so an empty list means none are saved. */
   environmentsReady: Schema.Boolean,
   /** apps/web's remembered answer on the hosted prompt-link landing. */
@@ -138,6 +140,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   /** The `shells` query has a new result for an environment. */
   ReceivedShells: {},
   ChangedEnvironments: { environments: Schema.Array(EnvironmentEntry) },
+  RequestedUseInAnotherApp: { environmentId: Schema.NullOr(EnvironmentId) },
+  ClosedUseInAnotherApp: {},
   ChosePromptLinkOpener: {
     choice: Schema.Literals(["app", "browser"]),
     remember: Schema.Boolean,

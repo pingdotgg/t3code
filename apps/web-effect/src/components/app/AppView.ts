@@ -122,6 +122,11 @@ const CommandPalette = Component.lazy("CommandPalette", () =>
   import("../CommandPalette.ts").then((module) => module.CommandPalette),
 );
 
+// "Use T3 Code in another app (MCP)" from the palette, as its own chunk.
+const UseInAnotherAppDialog = Component.lazy("UseInAnotherAppDialog", () =>
+  import("../settings/IntegrationsSettings.ts").then((module) => module.UseInAnotherAppDialog),
+);
+
 // The hosted app's question before it opens a prompt link.
 const HostedPromptLinkLanding = Component.lazy("HostedPromptLinkLanding", () =>
   import("../promptLinks/HostedPromptLinkLanding.ts").then(
@@ -691,6 +696,7 @@ export function AppView(
       ImageLightboxRelay(h, {}),
       threadWorkspaceDialog(h, model),
       threadHandoffDialog(h, model),
+      useInAnotherAppDialog(h, model),
       isElectron && SshPasswordPromptDialog(h, { props: {} }),
 
       isElectron &&
@@ -761,6 +767,8 @@ export function AppView(
                 return AppMessage.RequestedDeleteThread({ thread: event.thread });
               case "RequestedOpenSettings":
                 return AppMessage.RequestedOpenSettings();
+              case "RequestedUseInAnotherApp":
+                return AppMessage.RequestedUseInAnotherApp({ environmentId: event.environmentId });
               case "RequestedOpenSettingsSection":
                 return AppMessage.RequestedSettingsSection({
                   section: event.section,
@@ -1242,6 +1250,24 @@ function noProjectsHero(h: Html.H<AppMessage>, m: PageContext["m"], canStartScra
         ],
       }),
     );
+}
+
+/** apps/web's UseInAnotherAppDialogHost, which the palette opens over the page. */
+function useInAnotherAppDialog(h: Html.H<AppMessage>, model: AppState) {
+  const open = model.useInAnotherApp;
+  if (open === null) return null;
+  const environment =
+    model.environments.find((env) =>
+      open.environmentId === null ? env.primary : env.environmentId === open.environmentId,
+    ) ?? null;
+  return UseInAnotherAppDialog(h, {
+    key: `use-in-another-app:${open.environmentId ?? "primary"}`,
+    props: {
+      environmentLabel: environment?.label ?? null,
+      environmentId: open.environmentId,
+    },
+    onEmit: () => AppMessage.ClosedUseInAnotherApp(),
+  });
 }
 
 /** apps/web ThreadHandoffDialogHost: keyed by thread, so each open starts fresh. */

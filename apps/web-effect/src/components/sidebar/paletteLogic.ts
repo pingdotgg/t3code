@@ -108,6 +108,8 @@ export type PaletteAction =
     }
   | { readonly _tag: "Navigate"; readonly target: PaletteNavigateTarget }
   | { readonly _tag: "OpenSettings" }
+  /** apps/web's openUseInAnotherApp, for the open thread's machine (`null`: the primary). */
+  | { readonly _tag: "OpenUseInAnotherApp"; readonly environmentId: EnvironmentId | null }
   | {
       readonly _tag: "OpenSettingsSection";
       readonly section: string;
@@ -992,7 +994,10 @@ function actionItems(input: PaletteContext): ReadonlyArray<PaletteItem> {
         "openclaw",
         "hermes",
       ],
-      action: { _tag: "OpenSettingsSection", section: "integrations" },
+      action: {
+        _tag: "OpenUseInAnotherApp",
+        environmentId: input.activeThread?.environmentId ?? null,
+      },
     },
     caps.workflows && {
       id: "action:workflows",

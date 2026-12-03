@@ -440,6 +440,7 @@ export const AppNoDeps = Html.component({
         pairingError: null,
         environments: [],
         environmentsReady: false,
+        useInAnotherApp: null,
         promptLinkOpener: storedPromptLinkOpener.readOr(null),
         continuedPromptLink: null,
         usageEnvironmentIds: null,
@@ -599,6 +600,9 @@ export const AppNoDeps = Html.component({
           ? step
           : step.run(Router.replace(AppRoute, AppRoute.Pair()).pipe(Command.asNoop));
       },
+      RequestedUseInAnotherApp: ($, { environmentId }) =>
+        $.evolve({ useInAnotherApp: { environmentId }, commandPaletteOpen: false }),
+      ClosedUseInAnotherApp: ($) => $.evolve({ useInAnotherApp: null }),
       ChosePromptLinkOpener: ($, { choice, remember }) => {
         const step = remember
           ? $.evolve({ promptLinkOpener: choice }).run(storedPromptLinkOpener.save(choice))

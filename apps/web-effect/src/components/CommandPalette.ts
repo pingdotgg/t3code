@@ -411,6 +411,7 @@ export const CommandPaletteEvents = UiSchema.TaggedEnum({
   RequestedCreateThread: { project: ScopedProjectRef },
   RequestedCreateThreadOnBranch: { project: ScopedProjectRef, branch: Schema.String },
   RequestedOpenSettings: {},
+  RequestedUseInAnotherApp: { environmentId: Schema.NullOr(EnvironmentId) },
   /** `targetId` is the setting's anchor on the page, for a searched setting. */
   RequestedOpenSettingsSection: {
     section: Schema.String,
@@ -1501,6 +1502,10 @@ function resolveAction(props: CommandPaletteProps, action: PaletteAction, now: s
       return events(CommandPaletteEvents.RequestedNavigate({ target: action.target }));
     case "OpenSettings":
       return events(CommandPaletteEvents.RequestedOpenSettings());
+    case "OpenUseInAnotherApp":
+      return events(
+        CommandPaletteEvents.RequestedUseInAnotherApp({ environmentId: action.environmentId }),
+      );
     case "OpenSettingsSection":
       return events(
         CommandPaletteEvents.RequestedOpenSettingsSection({
