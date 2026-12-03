@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import { renderCodexInlineDirectivesAsMarkdown } from "@t3tools/shared/codexMarkdownDirectives";
 import {
   markdownForNativeParsing,
   markdownForNativeRendering,
@@ -16,6 +17,27 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { parseEnrichedMarkdown as parseMarkdown } from "./parseEnrichedMarkdown.test-support";
 
 describe("HTML in native Markdown", () => {
+  it.each([
+    [":codex-followup[# Draft]", ["# Draft"]],
+    ["Intro<br>:codex-followup[# Draft]", ["Intro", "# Draft"]],
+    [":codex-followup[   ## Draft]", ["## Draft"]],
+  ])("keeps a Codex follow-up hash literal in %j", async (directive, expectedText) => {
+    const source = `${directive}{prompt="Draft it"}`;
+    const markdown = renderCodexInlineDirectivesAsMarkdown(source);
+    for (const native of [
+      markdownForNativeRendering(markdown, ENRICHED_INLINE_FILE_LINK_REGEX),
+      markdownForNativeParsing(markdown),
+    ]) {
+      const tree = await parseMarkdown(native);
+      expect(tree.children?.map(({ type }) => type)).toEqual(["Paragraph"]);
+      expect(
+        tree.children?.[0]?.children
+          ?.filter(({ type }) => type === "Text")
+          .map(({ content }) => content),
+      ).toEqual(expectedText);
+    }
+  });
+
   it("preserves screenshot URLs and captions from GitHub HTML image embeds", () => {
     expect(
       markdownHtmlContent(
@@ -27,6 +49,17 @@ describe("HTML in native Markdown", () => {
         "<a href='https://example.com'><img src='https://example.com/banner.svg' alt='Review' /></a>",
       ),
     ).toBe("[![Review](<https://example.com/banner.svg>)](<https://example.com>)");
+  });
+
+  it.each(["\r\n", "\r"])("strips HTML destination line endings (%j)", (lineEnding) => {
+    const link = `<a href="https://example.com/${lineEnding}foo">link</a>`;
+    const image = `<img src="https://example.com/${lineEnding}foo.png" alt="pic">`;
+
+    expect(markdownWithHtml(link)).toBe("[link](<https://example.com/foo>)");
+    expect(markdownWithHtml(image)).toBe("![pic](<https://example.com/foo.png>)");
+    expect(parseMarkdownDocument(link).children).toMatchObject([
+      { type: "paragraph", children: [{ type: "link", url: "https://example.com/foo" }] },
+    ]);
   });
 
   it("decodes HTML attributes once and preserves entity-shaped query values through Markdown", () => {
@@ -406,13 +439,19 @@ describe("Windows paths in native Markdown", () => {
   it("keeps backslashes in Windows image and link destinations", async () => {
     const image = String.raw`C:\work\.t3\_build\shot.png`;
     const link = String.raw`\\server\share\.t3\notes.md`;
+    const ampLeaf = String.raw`C:\work\&report.pdf`;
+    const htmlAmpLeaf = String.raw`C:\work\&report.png`;
+    const htmlLeadingNewlineAmp = String.raw`C:\work\a&b.png`;
     const markdown = [
       `![shot](${image} "Shot")`,
       String.raw`![paren](C:\a\)b.png)`,
       `[notes](<${link}>)`,
+      `[Report](${ampLeaf})`,
       `<img src="${image}">`,
       String.raw`![amp](C:\R&D\.t3\a&amp;b.png)`,
       String.raw`<img src="C:\R&amp;D\.t3\b.png">`,
+      String.raw`<img src="C:\work\&amp;report.png">`,
+      `<img src="\n${String.raw`C:\work\a&amp;b.png`}">`,
       "> ![quoted](\n> " + image + ")",
     ].join("\n\n");
 
@@ -428,8 +467,26 @@ describe("Windows paths in native Markdown", () => {
     const paren = String.raw`C:\a\)b.png`;
     const amp = String.raw`C:\R&D\.t3\a&b.png`;
     const htmlAmp = String.raw`C:\R&D\.t3\b.png`;
-    expect(urls).toEqual([image, paren, link, image, amp, htmlAmp, image]);
-    expect(markdownImageSources(markdown)).toEqual([image, paren, amp, htmlAmp]);
+    expect(urls).toEqual([
+      image,
+      paren,
+      link,
+      ampLeaf,
+      image,
+      amp,
+      htmlAmp,
+      htmlAmpLeaf,
+      htmlLeadingNewlineAmp,
+      image,
+    ]);
+    expect(markdownImageSources(markdown)).toEqual([
+      image,
+      paren,
+      amp,
+      htmlAmp,
+      htmlAmpLeaf,
+      htmlLeadingNewlineAmp,
+    ]);
   });
 });
 

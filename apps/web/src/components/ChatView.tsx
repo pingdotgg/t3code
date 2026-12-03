@@ -166,6 +166,7 @@ import { useShallow } from "zustand/react/shallow";
 import {
   isAtomCommandInterrupted,
   mapAtomCommandResult,
+  runAtomCommand,
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
@@ -174,12 +175,14 @@ import { isElectron } from "../env";
 import { useActiveThreadRef } from "../hooks/useActiveThreadRef";
 import { composerRequiresModifier } from "../composer-logic";
 import {
+  deriveTimelineEntriesFromVisibleTurnItems,
   derivePhase,
   deriveActiveWorkStartedAt,
   deriveCanInterruptRunningThread,
   findLatestTaskList,
   findRevertCheckpoint,
   isLatestRunSettled,
+  type TimelineEntry,
 } from "../session-logic";
 import { type LegendListRef } from "@legendapp/list/react";
 import { useWorkspaceRevision } from "../hooks/useWorkspaceRevision";
@@ -290,7 +293,7 @@ import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
 import { useEnvironmentScope } from "~/state/session";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "../state/server";
 import { hostEnvironmentIdAtom } from "../state/primaryEnvironment";
-import { threadEnvironment } from "../state/threads";
+import { environmentThreadDetails, threadEnvironment } from "../state/threads";
 import {
   resolveProviderSkillsForCwd,
   resolveProvidersForCwd,
@@ -319,6 +322,10 @@ import {
 } from "../state/entities";
 import { useEnvironmentShellHasSnapshot } from "../state/shell";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
+import {
+  buildComposerPromptHistoryEntries,
+  type ComposerPromptHistory,
+} from "./chat/composerPromptHistory";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
 import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
 import {
@@ -486,6 +493,67 @@ type ChatViewProps =
 const DismissedFallbackWindowSchema = Schema.NullOr(Schema.String);
 
 const ignoreComposerFocus = () => {};
+
+function createPromptHistoryReader(input: {
+  readonly threadRef: ScopedThreadRef | null;
+  readonly entries: ReadonlyArray<TimelineEntry>;
+  readonly renderedRows: ReturnType<typeof useQuietThreadVisibleTurnItems>;
+}) {
+  const { threadRef, entries, renderedRows } = input;
+  return (): ComposerPromptHistory => {
+    const history =
+      threadRef && appAtomRegistry.get(environmentThreadDetails.historyAtom(threadRef));
+    const rows =
+      threadRef &&
+      appAtomRegistry.get(environmentThreadDetails.quietVisibleTurnItemsAtom(threadRef));
+    // A completed page can reach the store before React commits its timeline entries.
+    const currentEntries =
+      rows === null || rows === renderedRows
+        ? entries
+        : deriveTimelineEntriesFromVisibleTurnItems({
+            visibleTurnItems: rows.filter(isCompleteTurnItemRow),
+            optimisticMessages: [],
+            anchoredMessages: entries.flatMap((entry) =>
+              entry.kind === "message" && entry.projectedItem === undefined ? [entry.message] : [],
+            ),
+          });
+    // Recall stops at the newest gap until it has loaded the prompts inside it.
+    const gap = history?.gaps?.at(-1);
+    const cursor = gap?.cursor ?? (history?.hasMoreHistory ? history.historyCursor : null);
+    return {
+      entries: buildComposerPromptHistoryEntries(
+        currentEntries.flatMap((entry) =>
+          entry.kind === "message" &&
+          (gap === undefined ||
+            entry.projectedItem === undefined ||
+            entry.projectedItem.item.ordinal >= gap.ordinal)
+            ? [entry.message]
+            : [],
+        ),
+      ),
+      earlier:
+        threadRef && cursor !== null
+          ? {
+              cursor,
+              load: async () => {
+                await runAtomCommand(
+                  appAtomRegistry,
+                  threadEnvironment.loadEarlierHistory,
+                  {
+                    environmentId: threadRef.environmentId,
+                    input: {
+                      threadId: threadRef.threadId,
+                      ...(gap === undefined ? {} : { gapSeamItemId: gap.seamItemId }),
+                    },
+                  },
+                  { reportFailure: false },
+                );
+              },
+            }
+          : null,
+    };
+  };
+}
 
 export default function ChatView(props: ChatViewProps) {
   const gt = useGT();
@@ -1776,6 +1844,11 @@ export default function ChatView(props: ChatViewProps) {
       }) as const,
   );
   const timelineEntries = isServerThread ? serverTimelineEntries : draftTimelineEntries;
+  const readPromptHistory = createPromptHistoryReader({
+    threadRef: isServerThread ? routeThreadDetailRef : null,
+    entries: timelineEntries,
+    renderedRows: serverVisibleTurnItems,
+  });
   const timelineMessages = timelineEntries.flatMap((entry) =>
     entry.kind === "message" ? [entry.message] : [],
   );
@@ -1801,7 +1874,7 @@ export default function ChatView(props: ChatViewProps) {
     localPreparing: isLocallyPreparingWorktree,
     sendQueuesBehindSetup,
     // Include optimistic sends to retire the row before the server echo.
-    followUpSent: timelineMessages.filter((message) => message.role === "user").length > 1,
+    userMessages: timelineMessages.filter((message) => message.role === "user"),
   });
   const onCancelWorktreeSetupStable = useStableCallback(() => void cancelWorktreeSetup());
   const [dockedDraftHeroThreadKey, setDockedDraftHeroThreadKey] = useState<string | null>(null);
@@ -3987,7 +4060,7 @@ export default function ChatView(props: ChatViewProps) {
                                 activeThreadId={activeThreadId}
                                 activeThread={activeThread}
                                 activeThreadRuns={serverProjection?.runs ?? EMPTY_RUNS}
-                                promptHistoryEntries={timelineEntries}
+                                readPromptHistory={readPromptHistory}
                                 forceExpandedOnMobile={
                                   forceExpandedMobileComposer && isDraftHeroState
                                 }

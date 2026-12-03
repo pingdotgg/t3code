@@ -6598,6 +6598,7 @@
   "8f4c4946ba647529": ["Wysyłka '", ["name"], "' nie powiodła się (", ["status"], ")."],
   "6d25f6996ff2f18f": ["Wysyłka '", ["name"], "' nie powiodła się."],
   "35325225704f953e": "Ponów albo usuń załącznik, którego wysyłka się nie powiodła",
+  "730db67b8fa5c1ac": [["label"], " · niedostępne"],
   "79da500ca91c35a5": ["Usuń elementy kontekstu, aż będzie ich co najwyżej ", ["max"], "."],
   "01a507dd2f1371f2": "Ten szkic ma za dużo kontekstu, by go wysłać. Usuń niektóre elementy kontekstu i spróbuj ponownie.",
   "b62a86a779ee0f28": "To zaznaczenie kontekstu jest zbyt duże, by je skopiować. Wybierz mniej elementów.",
