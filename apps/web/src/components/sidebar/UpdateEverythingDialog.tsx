@@ -203,16 +203,7 @@ function UpdateEverythingDialogContent({
                 {note}
               </p>
             ))}
-            {showFleetReadiness ? (
-              <Collapsible>
-                <CollapsibleTrigger render={<Button variant="ghost" />}>
-                  <T>Fleet update readiness</T>
-                </CollapsibleTrigger>
-                <CollapsiblePanel>
-                  <FleetHostRows onNavigate={close} />
-                </CollapsiblePanel>
-              </Collapsible>
-            ) : null}
+            {showFleetReadiness ? <FleetHostRows onNavigate={close} /> : null}
             {/* Machine names truncate first. Provider lists wrap between names, never inside one. */}
             {updating.length > 0 ? (
               <div
