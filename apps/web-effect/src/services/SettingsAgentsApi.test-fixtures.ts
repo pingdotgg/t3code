@@ -349,14 +349,16 @@ export const makeMemory = (options: SettingsAgentsMemoryOptions = {}) =>
           scopes,
         }) {
           const id = yield* nextId("pairing");
+          // The page hides links that expired by its wall clock, so these never expire in a test.
+          const expiresAt = "2099-01-01T00:15:00.000Z";
           yield* Ref.update(accessRef, (access) => ({
             ...access,
             pairingLinks: [
               ...access.pairingLinks,
-              { id, label, scopes, createdAt: MEMORY_NOW, expiresAt: "2026-01-01T00:15:00.000Z" },
+              { id, label, scopes, createdAt: MEMORY_NOW, expiresAt },
             ],
           }));
-          return { id, credential: `code-${id}`, expiresAt: "2026-01-01T00:15:00.000Z" };
+          return { id, credential: `code-${id}`, expiresAt };
         }),
         revokePairingLink: (id) =>
           Ref.update(accessRef, (access) => ({

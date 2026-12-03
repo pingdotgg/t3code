@@ -22,6 +22,7 @@ import type { M } from "gt-i18n";
 import { ChevronsLeftRightEllipsis, Plus, Terminal } from "lucide";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -32,6 +33,8 @@ import { messagesFor } from "../../i18n/messages.ts";
 import { resolveMarkedText, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig.ts";
 import * as Environments from "../../services/Environments.ts";
+import { parsePairingUrlFields } from "./connections/pairingFields.ts";
+import { confirmQuestion } from "./connections/confirmQuestion.ts";
 import { RemoveT3ConnectEnvironmentDialog } from "../clerk/RemoveT3ConnectEnvironmentDialog.ts";
 import { CloudEnvironmentConnectRows } from "../cloud/CloudEnvironmentConnectList.ts";
 import {
@@ -321,6 +324,7 @@ class UnlinkPeer extends Command.Service<UnlinkPeer>()("settings/ConnectionsSett
 
 const ConfirmSubject = Schema.Union([
   Schema.TaggedStruct("RemoveRoute", { environmentId: EnvironmentId, routeId: Schema.String }),
+  Schema.TaggedStruct("RemoveEnvironment", { environmentId: EnvironmentId }),
   Schema.TaggedStruct("ToggleLocalEnvironment", { enabled: Schema.Boolean }),
 ]);
 
@@ -1461,18 +1465,14 @@ export const ConnectionsSettings = Html.component({
         $.model.adding ? $.model : $.evolve({ addDraft: null, addError: null }),
       ChangedAddHost: ($, { value }) => {
         // A pasted pairing link fills both fields, as apps/web does.
-        const token = /[#?&]token=([^&#\s]+)/.exec(value)?.[1];
+        const parsed = parsePairingUrlFields(value);
         return $.evolve({
           addDraft: (draft) =>
             draft === null
               ? null
-              : token === undefined
+              : parsed === null
                 ? { ...draft, host: value }
-                : {
-                    ...draft,
-                    host: value.replace(/[#?].*$/, "").replace(/\/pair\/?$/, ""),
-                    pairingCode: decodeURIComponent(token),
-                  },
+                : { ...draft, host: parsed.host, pairingCode: parsed.pairingCode },
           addError: null,
         });
       },
@@ -1506,15 +1506,17 @@ export const ConnectionsSettings = Html.component({
           );
         }
         // apps/web's parseRemotePairingFields: a full pairing URL in Host carries its own code.
-        const host = draft.host.trim();
+        const pasted = parsePairingUrlFields(draft.host);
+        const host = pasted?.host ?? draft.host.trim();
+        const pairingCode = pasted?.pairingCode ?? draft.pairingCode.trim();
         if (host.length === 0) return $.evolve({ addError: m(msg("Enter a backend host.")) });
-        if (!host.includes("://") && draft.pairingCode.trim().length === 0) {
+        if (pairingCode.length === 0) {
           return $.evolve({ addError: m(msg("Enter a pairing code.")) });
         }
         return $.evolve({ adding: true, addError: null }).run(
           AddEnvironment.make({
-            address: draft.host.trim(),
-            pairingCode: draft.pairingCode.trim(),
+            address: host,
+            pairingCode,
             expectedEnvironmentId: draft.routeTarget?.environmentId ?? null,
           }).pipe(Command.map((error) => ConnectionsSettingsMessage.CompletedAdd({ error }))),
         );
@@ -1665,6 +1667,15 @@ export const ConnectionsSettings = Html.component({
         if (confirming === null || !confirming.open) return $.model;
         const closed = $.evolve({ confirming: ConfirmDialog.closed });
         const subject = confirming.subject;
+        if (subject._tag === "RemoveEnvironment") {
+          return closed
+            .evolve({ busy: subject.environmentId })
+            .run(
+              RemoveEnvironment.make({ environmentId: subject.environmentId }).pipe(
+                Command.map((error) => ConnectionsSettingsMessage.CompletedRemove({ error })),
+              ),
+            );
+        }
         if (subject._tag === "RemoveRoute") {
           return closed.run(
             RemoveEnvironmentRoute.make({
@@ -1688,7 +1699,7 @@ export const ConnectionsSettings = Html.component({
       CancelledConfirmDialog: ($) => {
         const confirming = $.model.confirming;
         if (confirming === null || !confirming.open) return $.model;
-        return confirming.subject._tag === "RemoveRoute"
+        return confirming.subject._tag !== "ToggleLocalEnvironment"
           ? $.evolve({ confirming: ConfirmDialog.closed, busy: null, error: null })
           : $.evolve({ confirming: ConfirmDialog.closed, togglingLocalEnvironment: false });
       },
@@ -1727,13 +1738,21 @@ export const ConnectionsSettings = Html.component({
                 pendingT3ConnectRemoval: { environmentId, label: env?.label ?? "" },
               });
             }
-            return closed
-              .evolve({ busy: environmentId })
-              .run(
-                RemoveEnvironment.make({ environmentId }).pipe(
-                  Command.map((error) => ConnectionsSettingsMessage.CompletedRemove({ error })),
+            {
+              const m = messagesFor($.reads.i18n.locale);
+              return closed.evolve({
+                confirming: ConfirmDialog.opened(
+                  confirmQuestion(
+                    m(
+                      msg`Remove ${{ environment: env?.label ?? "" }} from this device?
+This forgets its pairing, credentials, and cached threads here. Switch it off instead to keep it saved.`,
+                    ),
+                    true,
+                  ),
+                  { _tag: "RemoveEnvironment", environmentId },
                 ),
-              );
+              });
+            }
           default:
             return closed;
         }
@@ -1796,15 +1815,14 @@ export const ConnectionsSettings = Html.component({
         ),
       PressedAddRoute: ($, { environmentId, label }) =>
         $.evolve({ addDraft: emptyAddDraft({ environmentId, label }), addError: null }),
-      PressedRemoveRoute: ($, { environmentId, routeId, question }) => {
-        const m = messagesFor($.reads.i18n.locale);
-        return $.evolve({
-          confirming: ConfirmDialog.opened(
-            { title: question, confirmLabel: m(msg("Remove")), destructive: true },
-            { _tag: "RemoveRoute", environmentId, routeId },
-          ),
-        });
-      },
+      PressedRemoveRoute: ($, { environmentId, routeId, question }) =>
+        $.evolve({
+          confirming: ConfirmDialog.opened(confirmQuestion(question, true), {
+            _tag: "RemoveRoute",
+            environmentId,
+            routeId,
+          }),
+        }),
       RequestedIconMenu: ($, { environmentId }) => $.evolve({ iconMenu: environmentId }),
       PickedIcon: ($, { environmentId, value }) => {
         if (!isEnvironmentMachineKind(value)) return $.model;
@@ -2269,27 +2287,6 @@ export const ConnectionsSettings = Html.component({
                     ]
                   : saved.map((env) => savedRow(env)),
         }),
-        LoadBalancingSection(h, {
-          machines: balanced,
-          enabled: model.loadBalancingEnabled,
-          weights: model.loadBalancingWeights,
-          open: model.folds.includes("load-balancing"),
-          onToggleOpen: ConnectionsSettingsMessage.ToggledFold({ fold: "load-balancing" }),
-          onSetEnabled: (enabled) => ConnectionsSettingsMessage.ToggledLoadBalancing({ enabled }),
-          onPick: (environmentId, weight) =>
-            ConnectionsSettingsMessage.PickedLoadPreference({ environmentId, weight }),
-          m,
-        }),
-        PullRequestSharingSection(h, {
-          machines: balanced,
-          permissions: model.pullRequestRouting,
-          open: model.folds.includes("pull-request-sharing"),
-          saving: model.savingRouting,
-          onToggleOpen: ConnectionsSettingsMessage.ToggledFold({ fold: "pull-request-sharing" }),
-          onPick: (environmentId, permission) =>
-            ConnectionsSettingsMessage.PickedPullRequestRouting({ environmentId, permission }),
-          m,
-        }),
         model.view === "list" && model.linksOffered
           ? Settings.Section(h, {
               id: "linked-environments",
@@ -2311,7 +2308,17 @@ export const ConnectionsSettings = Html.component({
                     controls: ["button"],
                   }),
                 ],
-                onFailure: () => [Settings.Row(h, { title: m(msg("Links could not be loaded")) })],
+                onFailure: () => [
+                  Settings.Row(h, {
+                    title: m(msg("Could not load linked environments")),
+                    description: Option.getOrUndefined(
+                      Option.map(
+                        AsyncResult.error(peerLinks),
+                        SettingsAgentsApi.settingsAgentsErrorText,
+                      ),
+                    ),
+                  }),
+                ],
                 onSuccess: ({ value: links }) =>
                   links.length === 0
                     ? [
@@ -2330,6 +2337,27 @@ export const ConnectionsSettings = Html.component({
               }),
             })
           : null,
+        LoadBalancingSection(h, {
+          machines: balanced,
+          enabled: model.loadBalancingEnabled,
+          weights: model.loadBalancingWeights,
+          open: model.folds.includes("load-balancing"),
+          onToggleOpen: ConnectionsSettingsMessage.ToggledFold({ fold: "load-balancing" }),
+          onSetEnabled: (enabled) => ConnectionsSettingsMessage.ToggledLoadBalancing({ enabled }),
+          onPick: (environmentId, weight) =>
+            ConnectionsSettingsMessage.PickedLoadPreference({ environmentId, weight }),
+          m,
+        }),
+        PullRequestSharingSection(h, {
+          machines: balanced,
+          permissions: model.pullRequestRouting,
+          open: model.folds.includes("pull-request-sharing"),
+          saving: model.savingRouting,
+          onToggleOpen: ConnectionsSettingsMessage.ToggledFold({ fold: "pull-request-sharing" }),
+          onPick: (environmentId, permission) =>
+            ConnectionsSettingsMessage.PickedPullRequestRouting({ environmentId, permission }),
+          m,
+        }),
         model.addDraft
           ? AddEnvironmentDialog(
               h,

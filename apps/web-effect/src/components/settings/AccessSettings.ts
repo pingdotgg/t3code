@@ -11,13 +11,18 @@ import {
 } from "@t3tools/contracts";
 import { msg, plural, part as gtPart } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
+import type { EnvironmentCloudLinkStateResult } from "@t3tools/contracts";
 import { ChevronRight, Ellipsis, Plug, Plus, QrCode as QrCodeIcon } from "lucide";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { AsyncResult } from "effect/reactivity";
 
+import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig.ts";
+import { GetCloudLinkState } from "../cloud/t3ConnectCommands.ts";
+import { accessMcpUrl, togglePairingScope } from "./connections/accessLogic.ts";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import * as Environments from "../../services/Environments.ts";
@@ -65,6 +70,7 @@ import {
   Settings,
   Spinner,
   Switch,
+  Toast,
   Tooltip,
 } from "../../ui/index.ts";
 import { agentsResult } from "./agentsResult.ts";
@@ -133,6 +139,23 @@ class RunAccessAction extends Command.Service<RunAccessAction>()(
             return api.approveConnectDevice(id).pipe(Effect.asVoid);
         }
       };
+    }),
+  );
+}
+
+/** Revokes every client but this one, succeeding with how many it revoked. */
+class RevokeOtherClients extends Command.Service<RevokeOtherClients>()(
+  "settings/AccessSettings/RevokeOtherClients",
+  {
+    success: Schema.Number,
+    error: SettingsAgentsApi.SettingsAgentsError,
+    invalidates: () => [AgentsAccessTag],
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsAgentsApi.SettingsAgentsApi;
+      return () => api.revokeOtherClientSessions;
     }),
   );
 }
@@ -218,8 +241,14 @@ const AccessSettingsMessage = UiSchema.TaggedEnum({
     error: Schema.NullOr(Schema.String),
   },
   ToggledShare: { id: Schema.String },
-  PressedCopy: { text: Schema.String, label: Schema.Literals(["link", "code", "mcp"]) },
-  CompletedCopy: { label: Schema.String, error: Schema.NullOr(Schema.String) },
+  PressedCopy: { text: Schema.String, label: Schema.Literals(["link", "code"]) },
+  PressedCopyMcpUrl: { url: Schema.String },
+  CompletedCopyMcpUrl: { url: Schema.String, failed: Schema.Boolean },
+  CompletedRevokeOthers: {
+    revoked: Schema.NullOr(Schema.Number),
+    error: Schema.NullOr(Schema.String),
+  },
+  CompletedCopy: { label: Schema.Literals(["link", "code"]), error: Schema.NullOr(Schema.String) },
   PressedRevoke: { action: AccessAction, id: Schema.String, title: Schema.NullOr(Schema.String) },
   PressedApproveDevice: { id: Schema.String },
   ToggledTurnOnApproval: { checked: Schema.Boolean },
@@ -248,6 +277,29 @@ const pairingUrl = (base: string, credential: string) =>
   `${base}/pair#token=${encodeURIComponent(credential)}`;
 
 const pageOrigin = () => (typeof window === "undefined" ? "" : `${window.location.origin}/`);
+
+/** apps/web's displayUrl: the address as `URL` prints it, so an origin keeps its trailing slash. */
+const displayUrl = (address: string) => URL.parse(address)?.toString() ?? address;
+
+const mcpUrlDescription = (
+  mcp: { readonly url: string; readonly tunnel: boolean },
+  linkState: EnvironmentCloudLinkStateResult | null,
+  m: Messages,
+) => {
+  const url = mcp.url;
+  const reachability = mcp.tunnel ? linkState?.reachability : undefined;
+  return reachability?.status === "reachable"
+    ? m(msg`Tunnel connected. Give this URL to a hosted agent, such as ChatGPT: ${{ url }}`)
+    : reachability?.status === "unreachable"
+      ? m(
+          msg`T3 Connect is unreachable right now, so a hosted agent can use this URL after the tunnel recovers: ${{ url }}`,
+        )
+      : mcp.tunnel
+        ? m(msg`Give this URL to a hosted agent, such as ChatGPT: ${{ url }}`)
+        : isLocalLoopbackHost(new URL(url).hostname)
+          ? m(msg`Give this URL to an agent running on this machine: ${{ url }}`)
+          : m(msg`Give this URL to an agent that can reach this environment: ${{ url }}`);
+};
 
 /** apps/web's AccessScopeSummary: the scope count, listing the scopes on hover. */
 const ScopeSummary = (
@@ -404,14 +456,12 @@ const EnvironmentSection = (
   access: AgentsAccess | null,
   permissionsOpen: boolean,
   machineMenu: MachineMenu,
-  copied: string | null,
+  linkState: EnvironmentCloudLinkStateResult | null,
   m: Messages,
 ) => {
-  // apps/web's MCP URL row for the desktop app's own, loopback backend.
-  const mcpUrl =
-    isElectron && environment.primary && environment.address !== null
-      ? new URL("/mcp", environment.address).toString()
-      : null;
+  const address = environment.address ?? pageOrigin();
+  // apps/web shows the version, exposure and MCP rows only for the backend this app runs.
+  const mcp = environment.primary ? accessMcpUrl(address, linkState) : null;
   const accessible =
     environment.authPolicy === "remote-reachable" ||
     (environment.authPolicy === "loopback-browser" && environment.directEndpointCount > 0);
@@ -422,51 +472,43 @@ const EnvironmentSection = (
     icon: MachineIcon(h, environment.machine),
     headerAction: MachineMenu(h, environment, machineMenu, m),
     children: [
-      Settings.Row(h, {
-        title: m(msg("Version")),
-        description: `${environment.serverVersion} · ${environment.address ?? pageOrigin()}`,
-        control: h.span.class("text-xs text-muted-foreground").children(m(msg("Up to date"))),
-      }),
+      environment.primary
+        ? Settings.Row(h, {
+            title: m(msg("Version")),
+            description: `${environment.serverVersion} · ${displayUrl(address)}`,
+            control: h.span.class("text-xs text-muted-foreground").children(m(msg("Up to date"))),
+          })
+        : null,
       // The desktop app controls the exposure of the backend it hosts, the page's own.
-      mcpUrl !== null &&
-        Settings.Row(h, {
-          title: m(msg("MCP URL")),
-          description: m(
-            msg`Give this URL to an agent running on this machine: ${{ url: mcpUrl }}`,
-          ),
-          control: Button(h, {
-            size: "sm",
-            variant: "outline",
-            onPress: AccessSettingsMessage.PressedCopy({ text: mcpUrl, label: "mcp" }),
-          }).children(copied === "mcp" ? m(msg("Copied")) : m(msg("Copy"))),
-        }),
-      isElectron && environment.primary
-        ? DesktopNetworkAccessRows(h, {})
-        : Settings.Row(h, {
-            title: m(msg("Network access")),
-            description: networkDescription(environment, m),
-            control:
-              environment.authPolicy === "remote-reachable" ||
-              environment.authPolicy === "loopback-browser"
-                ? h.span
-                    .class("inline-flex")
-                    .attr(
-                      "title",
-                      m(
-                        msg(
-                          "Network exposure changes restart the backend and must be controlled where the server process is launched.",
+      !environment.primary
+        ? null
+        : isElectron
+          ? DesktopNetworkAccessRows(h, {})
+          : Settings.Row(h, {
+              title: m(msg("Network access")),
+              description: networkDescription(environment, m),
+              control:
+                environment.authPolicy === "remote-reachable" ||
+                environment.authPolicy === "loopback-browser"
+                  ? h.span
+                      .class("inline-flex")
+                      .attr(
+                        "title",
+                        m(
+                          msg(
+                            "Network exposure changes restart the backend and must be controlled where the server process is launched.",
+                          ),
                         ),
-                      ),
-                    )
-                    .children(
-                      Switch(h, {
-                        checked: accessible,
-                        disabled: true,
-                        label: m(msg("Enable network access")),
-                      }),
-                    )
-                : undefined,
-          }),
+                      )
+                      .children(
+                        Switch(h, {
+                          checked: accessible,
+                          disabled: true,
+                          label: m(msg("Enable network access")),
+                        }),
+                      )
+                  : undefined,
+            }),
       isElectron && environment.primary ? DesktopWslRows(h, {}) : null,
       hasCloudPublicConfig()
         ? T3ConnectAccessRows(h, {
@@ -476,6 +518,17 @@ const EnvironmentSection = (
             },
           })
         : null,
+      mcp === null
+        ? null
+        : Settings.Row(h, {
+            title: m(msg("MCP URL")),
+            description: mcpUrlDescription(mcp, linkState, m),
+            control: Button(h, {
+              size: "sm",
+              variant: "outline",
+              onPress: AccessSettingsMessage.PressedCopyMcpUrl({ url: mcp.url }),
+            }).children(m(msg("Copy"))),
+          }),
       environment.previewTunnelSetting
         ? Settings.Row(h, {
             title: m(msg("Preview tunnel")),
@@ -946,7 +999,14 @@ const CreateDialog = (h: H, draft: typeof PairingDraft.Type, creating: boolean, 
                 value: draft.label,
                 disabled: creating,
                 onUpdate: (value) => AccessSettingsMessage.ChangedPairingLabel({ value }),
-              }).attr("placeholder", m(msg("e.g. Living room iPad"))),
+              })
+                .attr("placeholder", m(msg("e.g. Living room iPad")))
+                .attr("autofocus", "")
+                .on("keydown", ({ key, composing }) =>
+                  key === "Enter" && !composing
+                    ? AccessSettingsMessage.PressedSubmitPairing()
+                    : undefined,
+                ),
             ),
             h.section.class("space-y-3").children(
               h.div.class("flex items-center justify-between gap-3").children(
@@ -976,10 +1036,10 @@ const CreateDialog = (h: H, draft: typeof PairingDraft.Type, creating: boolean, 
                 .children(
                   AGENTS_SCOPE_OPTIONS.map((option) => {
                     const checked = draft.scopes.includes(option.scope);
-                    return h.div
+                    return h.label
                       .key(option.scope)
                       .class(
-                        "flex items-start gap-3 px-3 py-2.5 transition-colors hover:bg-muted/40",
+                        "flex cursor-pointer items-start gap-3 px-3 py-2.5 transition-colors hover:bg-muted/40",
                       )
                       .children(
                         h.span.class("mt-0.5 flex").children(
@@ -1054,7 +1114,12 @@ const AuthorizedClients = (
   m: Messages,
 ) => {
   const value = AsyncResult.isSuccess(access) ? access.value : null;
-  const links = value?.pairingLinks.filter((link) => link.connectRequest === undefined) ?? [];
+  // apps/web drops expired links and lists the newest first.
+  const links = (
+    value?.pairingLinks.filter(
+      (link) => link.connectRequest === undefined && Date.parse(link.expiresAt) > model.nowMs,
+    ) ?? []
+  ).toSorted((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt));
   const credentialFor = (id: string) =>
     model.created?.id === id ? model.created.credential : null;
   const newest =
@@ -1064,8 +1129,11 @@ const AuthorizedClients = (
   const sessions =
     value === null
       ? []
-      : [...value.clientSessions].toSorted((left, right) =>
-          left.current === right.current ? 0 : left.current ? -1 : 1,
+      : value.clientSessions.toSorted(
+          (left, right) =>
+            Number(right.current) - Number(left.current) ||
+            Number(right.connected) - Number(left.connected) ||
+            Date.parse(right.issuedAt) - Date.parse(left.issuedAt),
         );
   const linkRow = (link: AgentsPairingLink) =>
     PairingLinkRow(
@@ -1125,8 +1193,7 @@ const AuthorizedClients = (
                   variant: "destructive-outline",
                   disabled:
                     model.revoking !== null ||
-                    value === null ||
-                    !value.clientSessions.some((session) => !session.current),
+                    (value !== null && !value.clientSessions.some((session) => !session.current)),
                   onPress: AccessSettingsMessage.PressedRevoke({
                     action: "revokeOtherClientSessions",
                     id: "",
@@ -1185,9 +1252,13 @@ const AuthorizedClients = (
                     onSuccess: () =>
                       links.length === 0 && sessions.length === 0
                         ? [
-                            h.p
-                              .class("px-4 py-3 text-xs text-muted-foreground")
-                              .children(m(msg("No pairing links or client sessions."))),
+                            h.div
+                              .class(ITEM_ROW)
+                              .children(
+                                h.p
+                                  .class("text-xs text-muted-foreground/60")
+                                  .children(m(msg("No pairing links or client sessions."))),
+                              ),
                           ]
                         : [
                             ...links.map(linkRow),
@@ -1203,9 +1274,21 @@ const AuthorizedClients = (
 };
 
 const accessAction = (action: typeof AccessAction.Type, id: string) =>
-  RunAccessAction.make({ action, id }).pipe(
-    agentsResult((error) => AccessSettingsMessage.CompletedAccessAction({ error })),
-  );
+  action === "revokeOtherClientSessions"
+    ? RevokeOtherClients.make({}).pipe(
+        Command.match({
+          onSuccess: (revoked) =>
+            AccessSettingsMessage.CompletedRevokeOthers({ revoked, error: null }),
+          onFailure: (error) =>
+            AccessSettingsMessage.CompletedRevokeOthers({
+              revoked: null,
+              error: SettingsAgentsApi.settingsAgentsErrorText(error),
+            }),
+        }),
+      )
+    : RunAccessAction.make({ action, id }).pipe(
+        agentsResult((error) => AccessSettingsMessage.CompletedAccessAction({ error })),
+      );
 
 /** What `revoking` holds while an action runs: its target, or the action when it has none. */
 const revokingKey = (action: typeof AccessAction.Type, id: string) => (id === "" ? action : id);
@@ -1245,6 +1328,14 @@ export const AccessSettings = Html.component({
     access: {
       query: GetAgentsAccess,
       args: ({ props }) => ({ environmentId: props.environmentId }),
+    },
+    // The MCP URL row prefers the T3 Connect tunnel's address for the backend this app runs.
+    linkState: {
+      query: GetCloudLinkState,
+      args: ({ model }) =>
+        hasCloudPublicConfig() && model.environment?.primary === true
+          ? { environmentId: model.environment.environmentId }
+          : undefined,
     },
   },
   restore: (model) => ({
@@ -1373,12 +1464,7 @@ export const AccessSettings = Html.component({
           draft: (draft) =>
             draft === null
               ? null
-              : {
-                  ...draft,
-                  scopes: checked
-                    ? [...draft.scopes.filter((entry) => entry !== scope), scope]
-                    : draft.scopes.filter((entry) => entry !== scope),
-                },
+              : { ...draft, scopes: togglePairingScope(draft.scopes, scope, checked) },
         }),
       PressedReadOnlyPreset: ($) =>
         $.evolve({
@@ -1432,8 +1518,54 @@ export const AccessSettings = Html.component({
             }),
           ),
         ),
-      CompletedCopy: ($, { label, error }) =>
-        error === null ? $.evolve({ copied: label }) : $.evolve({ error }),
+      PressedCopyMcpUrl: ($, { url }) =>
+        $.run(
+          CopyAgentsText.make({ text: url, label: "mcp" }).pipe(
+            Command.match({
+              onSuccess: () => AccessSettingsMessage.CompletedCopyMcpUrl({ url, failed: false }),
+              onFailure: () => AccessSettingsMessage.CompletedCopyMcpUrl({ url, failed: true }),
+            }),
+          ),
+        ),
+      CompletedCopyMcpUrl: ($, { url, failed }) => {
+        const m = messagesFor($.reads.i18n.locale);
+        return $.send(
+          Toast.Owner,
+          Toast.add(
+            !failed
+              ? {
+                  id: "access:mcp-url",
+                  variant: "success",
+                  title: m(msg("MCP URL copied")),
+                  description: m(
+                    msg`Add it to an agent, e.g. claude mcp add --transport http t3 ${{ url }}`,
+                  ),
+                }
+              : {
+                  id: "access:mcp-url",
+                  variant: "error",
+                  title: m(msg("Could not copy MCP URL")),
+                  description: m(msg("Failed to copy MCP URL to the clipboard.")),
+                },
+          ),
+        );
+      },
+      CompletedCopy: ($, { label, error }) => {
+        if (error === null) return $.evolve({ copied: label });
+        const m = messagesFor($.reads.i18n.locale);
+        return $.send(
+          Toast.Owner,
+          Toast.add({
+            id: "access:copy",
+            variant: "error",
+            title:
+              label === "link"
+                ? m(msg("Could not copy pairing URL"))
+                : m(msg("Could not copy pairing code")),
+            description: error,
+          }),
+        );
+      },
       PressedRevoke: ($, { action, id, title }) => {
         if ($.model.revoking !== null) return $.model;
         // With approval off a revoked T3 Connect device signs straight back in, so offer to turn
@@ -1445,6 +1577,27 @@ export const AccessSettings = Html.component({
         }
         return $.evolve({ revoking: revokingKey(action, id), error: null }).run(
           accessAction(action, id),
+        );
+      },
+      CompletedRevokeOthers: ($, { revoked, error }) => {
+        const done = $.evolve({ revoking: null, pendingConnectRevoke: null, error });
+        if (revoked === null) return done;
+        const m = messagesFor($.reads.i18n.locale);
+        return done.send(
+          Toast.Owner,
+          Toast.add({
+            id: "access:revoke-others",
+            variant: "success",
+            title:
+              revoked === 1
+                ? m(msg("Revoked 1 other client"))
+                : m(
+                    msg`${plural({ count: revoked }, { other: gtPart`Revoked ${{ count: revoked }} clients` })}`,
+                  ),
+            description: m(
+              msg("Other paired clients will need a new pairing link before reconnecting."),
+            ),
+          }),
         );
       },
       PressedApproveDevice: ($, { id }) =>
@@ -1498,7 +1651,7 @@ export const AccessSettings = Html.component({
               AsyncResult.isSuccess(access) ? access.value : null,
               model.permissionsOpen,
               model.machineMenu,
-              model.copied,
+              Option.getOrNull(AsyncResult.value(h.queries.linkState)),
               m,
             )
           : null,
@@ -1531,7 +1684,9 @@ export const AccessSettings = Html.component({
   .pipe(
     Component.provide([
       GetAgentsAccess.layer,
+      GetCloudLinkState.layer,
       RunAccessAction.layer,
+      RevokeOtherClients.layer,
       CreatePairingLink.layer,
       CopyAgentsText.layer,
       SaveServerSettings.layer,

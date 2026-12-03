@@ -179,7 +179,7 @@ export const SavedRow = <M>(
               .class(DISCLOSURE)
               .on("click", () => actions.onToggleRoutes)
               .children(
-                routes.length <= 1
+                routes.length === 1
                   ? m(msg("Routes"))
                   : m(
                       msg`${plural({ count: routes.length }, { one: part`${{ count: routes.length }} route`, other: part`${{ count: routes.length }} routes` })}`,

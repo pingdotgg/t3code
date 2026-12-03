@@ -25,6 +25,10 @@ import * as Effect from "effect/Effect";
 
 const isBlank = (value: string) => value.trim().length === 0;
 
+// @t3tools/secret-provider-onepassword's OnePasswordAccount: what `op --account` takes, never
+// starting with `-` because it is passed as an argument.
+const ONE_PASSWORD_ACCOUNT = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
 /** The provider form; its errors show once a save is tried, as apps/web's do. */
 const SecretProviderValidation = Validation.make(
   {
@@ -34,7 +38,7 @@ const SecretProviderValidation = Validation.make(
       isEmpty: isBlank,
       rules: [
         [
-          (account) => !/\s/.test(account.trim()),
+          (account) => ONE_PASSWORD_ACCOUNT.test(account.trim()),
           msg("1Password account must be a shorthand, sign-in address, or ID with no spaces."),
         ],
       ],
@@ -42,6 +46,19 @@ const SecretProviderValidation = Validation.make(
   },
   { mode: "onSubmit" },
 );
+
+/**
+ * apps/web's classifySecretProvider: a 1Password provider whose account no longer reads as one
+ * shows as unsupported, removable but not editable.
+ */
+const supportedAccount = (provider: AgentsSecretProvider) => {
+  const account = provider.account?.trim() ?? "";
+  return provider.kind === "one_password" &&
+    account.length <= 253 &&
+    ONE_PASSWORD_ACCOUNT.test(account)
+    ? account
+    : null;
+};
 
 const Draft = Schema.Struct({
   /** Null while adding; the provider id while editing. */
@@ -138,6 +155,8 @@ const DraftDialog = (h: Html.H<Msg>, draft: Draft, environment: AgentsEnvironmen
     readonly maxLength: number;
     readonly field: Validation.Field<string>;
     readonly hint?: string | undefined;
+    readonly autofocus?: boolean | undefined;
+    readonly spellcheck?: boolean | undefined;
     readonly onUpdate: (value: string) => Msg;
   }) => {
     const issue = options.field._tag === "Invalid" ? m(options.field.errors[0]) : undefined;
@@ -150,7 +169,8 @@ const DraftDialog = (h: Html.H<Msg>, draft: Draft, environment: AgentsEnvironmen
       })
         .attr("id", options.id)
         .attr("type", "text")
-        .attr("spellcheck", "false")
+        .attr("autofocus", options.autofocus === true ? "" : undefined)
+        .attr("spellcheck", options.spellcheck === false ? "false" : undefined)
         .attr("maxlength", String(options.maxLength))
         .attr("placeholder", options.placeholder)
         .attr("aria-describedby", issue === undefined ? undefined : `${options.id}-error`),
@@ -205,6 +225,7 @@ const DraftDialog = (h: Html.H<Msg>, draft: Draft, environment: AgentsEnvironmen
                   placeholder: m(msg("Personal")),
                   maxLength: 64,
                   field: validated.fields.name,
+                  autofocus: true,
                   onUpdate: (value) => SecretsSettingsMessage.ChangedName({ value }),
                 }),
                 field({
@@ -213,6 +234,7 @@ const DraftDialog = (h: Html.H<Msg>, draft: Draft, environment: AgentsEnvironmen
                   placeholder: "my.1password.com",
                   maxLength: 253,
                   field: validated.fields.account,
+                  spellcheck: false,
                   hint: m(
                     msg(
                       "The account shorthand, sign-in address without https://, or ID that op account list shows.",
@@ -476,37 +498,36 @@ export const SecretsSettings = Html.component({
                             control: null,
                           })
                         : null,
-                      ...environment.secretProviders.map((provider) =>
-                        h.div.key(provider.id).children(
+                      ...environment.secretProviders.map((provider) => {
+                        const account = supportedAccount(provider);
+                        return h.div.key(provider.id).children(
                           Settings.Row(h, {
                             title: h.span
                               .class("flex min-w-0 items-center gap-2")
                               .children(
-                                provider.kind === "one_password" ? OnePasswordIconImage(h) : null,
+                                account !== null ? OnePasswordIconImage(h) : null,
                                 h.span
                                   .class("min-w-0 [overflow-wrap:anywhere]")
                                   .children(provider.label),
                               ),
                             description:
-                              provider.kind === "one_password"
+                              account !== null
                                 ? h.span.class("flex min-w-0 items-center gap-1").children(
                                     // oxlint-disable-next-line t3code/no-untranslated-copy -- the 1Password product name
                                     h.span.class("shrink-0").children("1Password ·"),
-                                    provider.account
-                                      ? RedactedAccount(
-                                          h,
-                                          provider.id,
-                                          provider.account,
-                                          model.revealed.includes(provider.id),
-                                          m,
-                                        )
-                                      : null,
+                                    RedactedAccount(
+                                      h,
+                                      provider.id,
+                                      account,
+                                      model.revealed.includes(provider.id),
+                                      m,
+                                    ),
                                   )
                                 : m(msg`Unsupported provider (${{ kind: provider.kind }})`),
                             control: projectScoped
                               ? null
                               : h.div.class("flex items-center gap-1").children(
-                                  provider.kind === "one_password"
+                                  account !== null
                                     ? Button(h, {
                                         variant: "ghost",
                                         onPress: SecretsSettingsMessage.PressedEdit({
@@ -531,8 +552,8 @@ export const SecretsSettings = Html.component({
                                     .children(m(msg("Remove"))),
                                 ),
                           }),
-                        ),
-                      ),
+                        );
+                      }),
                     ],
                   }),
                   model.draft === null || projectScoped
