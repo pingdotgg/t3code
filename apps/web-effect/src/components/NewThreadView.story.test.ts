@@ -1,5 +1,6 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
+  DEFAULT_CLIENT_SETTINGS,
   EnvironmentId,
   ProjectId,
   ThreadId,
@@ -28,7 +29,10 @@ import { CopyText } from "./panel/clipboard.ts";
 import type { DraftRef } from "../services/ComposerApi.ts";
 import {
   ApproveWorktreeLayout,
+  CheckMachines,
   CheckWorktreeLayout,
+  CopyProjectFiles,
+  draftModelFallback,
   EnsureScratch,
   LaunchThreads,
   MintDraftThread,
@@ -37,6 +41,7 @@ import {
   RememberWorktreeChoice,
 } from "./NewThreadView.ts";
 import { SidebarClock } from "./sidebar/sidebarClock.ts";
+import { Toast } from "../ui/index.ts";
 
 const RESETS_AT = "2026-11-26T05:00:00.000Z";
 const BEFORE_RESET = "2026-11-26T04:00:00.000Z";
@@ -214,6 +219,7 @@ describe("NewThreadView", () => {
     Effect.gen(function* () {
       const s = yield* Story.make(NewThreadViewNoDeps, props);
       s.shared(I18n, { locale: "en" })
+        .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
         .shared(SidebarClock, AFTER_RESET)
         .loaded("catalog", catalog(false))
         .loaded("config", config({ scratchWorkspaceRoot: "/scratch" }))
@@ -234,6 +240,7 @@ describe("NewThreadView", () => {
           projects: [project("app", "/workspace/app")],
         });
         s.shared(I18n, { locale: "en" })
+          .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
           .shared(SidebarClock, BEFORE_RESET)
           .loaded("catalog", catalog(false))
           .loaded("config", config({ codexExhaustedUntil: RESETS_AT }))
@@ -257,6 +264,7 @@ describe("NewThreadView", () => {
         projects: [project("app", "/workspace/app")],
       });
       s.shared(I18n, { locale: "en" })
+        .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
         .shared(SidebarClock, AFTER_RESET)
         .loaded("config", config({}))
         .loaded("catalog", catalog(true))
@@ -282,6 +290,7 @@ describe("NewThreadView", () => {
           projects: [project("app", "/workspace/app")],
         });
         s.shared(I18n, { locale: "en" })
+          .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
           .shared(SidebarClock, AFTER_RESET)
           .loaded("catalog", catalog(false))
           .loaded("config", config({}))
@@ -311,6 +320,7 @@ describe("NewThreadView", () => {
         },
       });
       s.shared(I18n, { locale: "en" })
+        .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
         .shared(SidebarClock, AFTER_RESET)
         .loaded("catalog", catalog(false))
         .loaded("config", config({}))
@@ -331,6 +341,7 @@ describe("NewThreadView", () => {
       const s = yield* Story.make(NewThreadViewNoDeps, { ...props, projects: [plain] });
       s.given((model) => ({ ...model, stickyModel: { provider: claude, model: "haiku" } }))
         .shared(I18n, { locale: "en" })
+        .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
         .shared(SidebarClock, AFTER_RESET)
         .loaded("config", config({}))
         .loaded("catalog", catalog(false))
@@ -347,6 +358,7 @@ describe("NewThreadView", () => {
       named
         .given((model) => ({ ...model, stickyModel: { provider: claude, model: "haiku" } }))
         .shared(I18n, { locale: "en" })
+        .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
         .shared(SidebarClock, AFTER_RESET)
         .loaded("config", config({}))
         .loaded("catalog", catalog(false))
@@ -365,6 +377,7 @@ describe("NewThreadView", () => {
         initialProject: { environmentId: memoryEnvironmentId, projectId: ProjectId.make("gone") },
       });
       s.shared(I18n, { locale: "en" })
+        .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
         .shared(SidebarClock, AFTER_RESET)
         .loaded("catalog", catalog(false))
         .loaded("config", config({}))
@@ -381,6 +394,7 @@ describe("NewThreadView", () => {
         projects: [project("app", "/workspace/app")],
       });
       s.shared(I18n, { locale: "en" })
+        .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
         .shared(SidebarClock, AFTER_RESET)
         .loaded("catalog", catalog(false))
         .loaded("config", config({ defaultRuntimeMode: "approval-required" }))
@@ -418,6 +432,7 @@ describe("NewThreadView", () => {
         initialProject: { environmentId: memoryEnvironmentId, projectId: ProjectId.make("app") },
       });
       s.shared(I18n, { locale: "en" })
+        .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
         .shared(SidebarClock, AFTER_RESET)
         .loaded("catalog", catalog(false))
         .loaded("config", config({}))
@@ -443,6 +458,7 @@ describe("NewThreadView", () => {
         draftId: DraftId.make("never-saved"),
       });
       s.shared(I18n, { locale: "en" })
+        .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
         .shared(SidebarClock, AFTER_RESET)
         .shared(RightPanelStore, emptyStore("rightPanel"))
         .shared(TerminalStore, emptyStore("terminal"))
@@ -474,6 +490,7 @@ describe("NewThreadView", () => {
         projects: [project("app", "/workspace/app")],
       });
       s.shared(I18n, { locale: "en" })
+        .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
         .shared(SidebarClock, AFTER_RESET)
         .loaded("catalog", catalog(false))
         .loaded("config", config({}))
@@ -491,6 +508,7 @@ describe("NewThreadView", () => {
     Effect.gen(function* () {
       const s = yield* Story.make(NewThreadViewNoDeps, props);
       s.shared(I18n, { locale: "en" })
+        .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
         .shared(SidebarClock, AFTER_RESET)
         .loaded("catalog", catalog(false))
         .loaded("config", config({ scratchWorkspaceRoot: "/scratch" }))
@@ -516,6 +534,7 @@ describe("NewThreadView", () => {
         projects: [project("app", "/workspace/app")],
       });
       s.shared(I18n, { locale: "en" })
+        .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
         .shared(SidebarClock, AFTER_RESET)
         .loaded("catalog", catalog(false))
         .loaded("config", config({}))
@@ -641,4 +660,203 @@ describe("NewThreadView", () => {
       s.resolve(LaunchThreads, NewThreadMessage.FailedLaunchThread({ message: "stop" }));
     }),
   );
+
+  it.effect("names the fallback model a draft starts on while the default is out of usage", () =>
+    Effect.gen(function* () {
+      const appProps = { ...props, projects: [project("app", "/workspace/app")] };
+      const s = yield* Story.make(NewThreadViewNoDeps, appProps);
+      s.shared(I18n, { locale: "en" })
+        .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
+        .shared(SidebarClock, BEFORE_RESET)
+        .loaded("catalog", catalog(false))
+        .loaded("config", config({ codexExhaustedUntil: RESETS_AT }))
+        .loaded("repositories", NO_REPOSITORIES);
+      const fallback = () => draftModelFallback(s.model, appProps, s.queries, BEFORE_RESET);
+      assert.deepStrictEqual(fallback(), {
+        key: `codex:${RESETS_AT}`,
+        fallbackModelName: "Haiku",
+        defaultProviderName: "Codex",
+        defaultModelName: "GPT-5",
+        resetsAt: RESETS_AT,
+        defaultProvider: codex,
+        defaultModel: "gpt-5",
+      });
+      // A model picked by hand, even the fallback, is the user's choice: no banner.
+      s.send(NewThreadMessage.SelectedComposerModel({ provider: claude, model: "haiku" }))
+        .expectExact(PersistStoredValue)
+        .resolve(PersistStoredValue, Component.noop);
+      assert.isNull(fallback());
+    }),
+  );
+
+  describe("on a project on two machines", () => {
+    const draftId = DraftId.make("draft-1");
+    const balancing = { ...DEFAULT_CLIENT_SETTINGS, loadBalancingEnabled: true };
+    const twoMachines = {
+      ...props,
+      projects: [
+        { ...project("app", "/workspace/app"), repositoryIdentity: sameRepository },
+        {
+          ...project("remote-app", "/srv/app"),
+          environmentId: remoteEnvironmentId,
+          repositoryIdentity: sameRepository,
+        },
+      ],
+      environments: [
+        { environmentId: memoryEnvironmentId, label: "Local" },
+        { environmentId: remoteEnvironmentId, label: "Build box" },
+      ],
+      initialProject: { environmentId: memoryEnvironmentId, projectId: ProjectId.make("app") },
+    };
+    const machineCheck = `machine-check:${JSON.stringify(
+      JSON.stringify([[memoryEnvironmentId, remoteEnvironmentId], {}]),
+    )}`;
+    const isCheck = Schema.is(
+      Schema.Struct({
+        candidates: Schema.Array(Schema.Struct({ environmentId: Schema.String })),
+        forSend: Schema.Boolean,
+      }),
+    );
+    const checked = (s: { readonly pending: ReadonlyArray<Steps.Pending<NewThreadMessage>> }) => {
+      const args = s.pending[0]?.command.args;
+      return isCheck(args)
+        ? { machines: args.candidates.map((c) => c.environmentId), forSend: args.forSend }
+        : null;
+    };
+    const balancedStory = Effect.gen(function* () {
+      const s = yield* Story.make(NewThreadViewNoDeps, twoMachines);
+      s.given((model) => ({ ...model, draftId }))
+        .shared(I18n, { locale: "en" })
+        .shared(SidebarClock, AFTER_RESET)
+        .loaded("clientSettings", balancing)
+        .loaded("catalog", catalog(false))
+        .loaded("config", config({}))
+        .loaded("repositories", NO_REPOSITORIES);
+      return s;
+    });
+
+    it.effect("load balancing picks the draft's machine from their resources", () =>
+      Effect.gen(function* () {
+        const s = yield* balancedStory;
+        s.subscription(machineCheck, NewThreadMessage.ElapsedMachineCheckInterval()).expectExact(
+          CheckMachines,
+        );
+        assert.deepStrictEqual(checked(s), {
+          machines: [memoryEnvironmentId, remoteEnvironmentId],
+          forSend: false,
+        });
+        s.resolve(
+          CheckMachines,
+          NewThreadMessage.CheckedMachines({
+            environmentId: remoteEnvironmentId,
+            failed: false,
+            forSend: false,
+          }),
+        )
+          .keepPending("catalog")
+          .keepPending("config")
+          .keepPending("repositories");
+        assert.deepStrictEqual(
+          [s.model.selectedProjectId, s.model.loadBalancedEnvironmentId],
+          [ProjectId.make("remote-app"), remoteEnvironmentId],
+        );
+      }),
+    );
+
+    it.effect("a send before any machine is picked stays in the composer", () =>
+      Effect.gen(function* () {
+        const s = yield* balancedStory;
+        s.send(submitted).sent(
+          Toast.Owner,
+          Toast.add({
+            id: "load-balancing-send",
+            variant: "warning",
+            title: "Checking machine resources",
+            description:
+              "Resource checks are still running. You can choose a machine in the composer.",
+          }),
+        );
+        assert.strictEqual(s.model.composerRequest?.ask._tag, "Insert");
+      }),
+    );
+
+    it.effect("checks the machines again before sending, then sends where it is best", () =>
+      Effect.gen(function* () {
+        const s = yield* balancedStory;
+        s.given((model) => ({
+          ...model,
+          environmentSelection: "auto",
+          loadBalancedEnvironmentId: memoryEnvironmentId,
+        }))
+          .send(submitted)
+          .expectExact(CheckMachines);
+        assert.isTrue(checked(s)?.forSend);
+        s.resolve(
+          CheckMachines,
+          NewThreadMessage.CheckedMachines({
+            environmentId: memoryEnvironmentId,
+            failed: false,
+            forSend: true,
+          }),
+        ).expectExact(LaunchThreads);
+        assert.deepStrictEqual(launched(s), ["codex/gpt-5 in app"]);
+        s.resolve(LaunchThreads, NewThreadMessage.FailedLaunchThread({ message: "stop" }));
+      }),
+    );
+
+    it.effect("a machine picked by hand ends load balancing for the draft", () =>
+      Effect.gen(function* () {
+        const s = yield* balancedStory;
+        s.send(NewThreadMessage.SelectedEnvironment({ environmentId: memoryEnvironmentId }))
+          .send(submitted)
+          .expectExact(LaunchThreads);
+        assert.strictEqual(s.model.environmentSelection, "manual");
+        s.resolve(LaunchThreads, NewThreadMessage.FailedLaunchThread({ message: "stop" }));
+      }),
+    );
+
+    it.effect("a clone on another machine moves the draft there and copies the picked files", () =>
+      Effect.gen(function* () {
+        const s = yield* balancedStory;
+        const cloned = {
+          environmentId: EnvironmentId.make("laptop"),
+          projectId: ProjectId.make("c"),
+        };
+        s.send(NewThreadMessage.PickedAddToMachine({ targetEnvironmentId: cloned.environmentId }));
+        assert.deepStrictEqual(s.model.addToMachine, { targetEnvironmentId: cloned.environmentId });
+        s.send(
+          NewThreadMessage.StartedCloneToMachine({
+            project: cloned,
+            targetLabel: "Laptop",
+            cwd: "/home/me/app",
+            subdirectory: "",
+            reads: [{ relativePath: ".env", contents: "A=1", error: null }],
+          }),
+        )
+          .expectExact(CopyProjectFiles)
+          .keepPending("catalog")
+          .keepPending("config");
+        assert.deepStrictEqual(
+          [s.model.addToMachine, s.model.selectedEnvironmentId, s.model.environmentSelection],
+          [null, cloned.environmentId, "manual"],
+        );
+        // A file that could not be copied is reported once the copy ends.
+        s.resolve(
+          CopyProjectFiles,
+          NewThreadMessage.CopiedProjectFiles({
+            failures: [".env: denied"],
+            targetLabel: "Laptop",
+          }),
+        ).sent(
+          Toast.Owner,
+          Toast.add({
+            id: "copy-project-files:Laptop",
+            variant: "error",
+            title: "Could not copy 1 file to Laptop",
+            description: ".env: denied",
+          }),
+        );
+      }),
+    );
+  });
 });

@@ -10,6 +10,7 @@ import {
   EnvironmentMachineKind,
   type ModelSelection,
   ProjectId,
+  ProviderInstanceId,
   resolveProjectProviderInstanceEnabled,
   type ServerConfig as ServerConfigValue,
   type ServerProvider,
@@ -18,11 +19,14 @@ import {
   ScopedProjectRef,
   ScopedThreadRef,
   ThreadId,
+  WS_METHODS,
 } from "@t3tools/contracts";
+import { chooseLoadBalancedEnvironment } from "@t3tools/client-runtime/load-balancing";
 import { sanitizeNewRefName } from "@t3tools/shared/git";
 import { resolveProjectSettings, resolveSendEnvMode } from "@t3tools/shared/projectSettings";
 import { resolveWorktreeRepositorySelection } from "@t3tools/client-runtime/state/thread-repositories";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -39,10 +43,12 @@ import {
   PanelRight,
   Pin,
   PinOff,
+  Plus,
   RefreshCw,
+  Scale,
   SquareMenu,
 } from "lucide";
-import { msg, type M as Messages } from "gt-i18n";
+import { msg, part, plural, type M as Messages } from "gt-i18n";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { projectKey } from "@t3tools/client-runtime/state/entities";
 import {
@@ -56,6 +62,7 @@ import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 
 import { I18n } from "../i18n/I18n.ts";
+import { failureReason } from "../lib/failureReason.ts";
 import { messagesFor } from "../i18n/messages.ts";
 import {
   DEV_REPLAY_PROVIDER,
@@ -81,8 +88,15 @@ import * as SettingsDataApi from "../services/SettingsDataApi.ts";
 import { ThreadDetailsCard } from "./thread/ThreadDetailsCard.ts";
 import { DismissDetailsPopover, TrackChatCanvas } from "./thread/mounts.ts";
 import * as EnvironmentServices from "../services/EnvironmentServices.ts";
+import { FilesApi } from "../services/FilesApi.ts";
+import * as ServerConfigService from "../services/ServerConfig.ts";
+import * as T3Rpc from "../services/T3Rpc.ts";
 import * as ProjectFavicons from "../services/ProjectFavicons.ts";
 import * as T3Server from "../services/T3Server.ts";
+import { environmentRouter } from "../queries/environment.ts";
+import { GetSourceControlWriteAccess } from "../queries/GetSourceControlWriteAccess.ts";
+import { ListIgnoredFiles } from "../queries/ListIgnoredFiles.ts";
+import { LiveClientSettings } from "../queries/LiveClientSettings.ts";
 import { LiveComposerCatalog } from "../queries/LiveComposerCatalog.ts";
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
 import {
@@ -101,6 +115,7 @@ import {
   Popover,
   Separator,
   Switch,
+  Toast,
   Toggle,
   Tooltip,
 } from "../ui/index.ts";
@@ -118,6 +133,12 @@ import {
   worktreeChoicesStore,
 } from "./newThread/newThreadWorktree.ts";
 import { WorktreeRepositoriesControl } from "./newThread/WorktreeRepositoriesControl.ts";
+import {
+  type AddProjectTarget,
+  AddProjectToMachineDialog,
+  CopiedFileRead,
+  StartCloneToMachine,
+} from "./newThread/AddProjectToMachineDialog.ts";
 import { Composer } from "./Composer.ts";
 import { RightPanelStore, TerminalStore } from "./app/appCommands.ts";
 import {
@@ -204,6 +225,8 @@ export type NewThreadProps = typeof NewThreadProps.Type;
 const EnvMode = Schema.Literals(["local", "worktree", "previous"]);
 type EnvMode = typeof EnvMode.Type;
 const InteractionMode = Schema.Literals(["default", "plan"]);
+/** apps/web's draft `environmentSelection`: load balancing picks the machine, or the user did. */
+const EnvironmentSelection = Schema.Literals(["auto", "manual"]);
 
 /** What a draft session keeps across navigation and reload. */
 const DraftSession = Schema.Struct({
@@ -223,6 +246,14 @@ const DraftSession = Schema.Struct({
   worktreePath: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   /** This draft's choice of tracked repositories; null follows the project's last choice. */
   worktreeRepositories: Schema.NullOr(Schema.Array(Schema.String)).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  /** Null follows Settings → Connections' load balancing until a machine is picked. */
+  environmentSelection: Schema.NullOr(EnvironmentSelection).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  /** The machine load balancing picked; null while it hasn't. */
+  loadBalancedEnvironmentId: Schema.NullOr(EnvironmentId).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
   /**
@@ -248,6 +279,8 @@ const Picker = Schema.Literals([
   "repositories",
   "permissions",
   "run-context",
+  /** The run-context menu's "Add to another machine" submenu, over that menu. */
+  "add-machine",
 ]);
 
 // apps/web's DraftHeroProjectHeading: the heading reads as one sentence only while that
@@ -271,6 +304,16 @@ const FitDraftHeroInline = Mount.make("FitDraftHeroInline", { args: {} }, (node:
     (observer) => Effect.sync(() => observer.disconnect()),
   ).pipe(Effect.as(Component.noop)),
 );
+
+/** What the composer submitted, as `SubmittedComposerPrompt` carries it. */
+const Submission = Schema.Struct({
+  text: Schema.String,
+  attachments: Schema.Array(UploadedAttachment),
+  modelOptions: Schema.Array(ModelOptionSelection),
+  threadMentions: Schema.Array(ThreadMention),
+  background: Schema.Boolean,
+});
+type Submission = typeof Submission.Type;
 
 export const NewThreadModel = Schema.Struct({
   /** The environment the thread starts in. */
@@ -338,6 +381,19 @@ export const NewThreadModel = Schema.Struct({
   ),
   /** The model last picked in any composer here (apps/web's sticky selection). */
   stickyModel: Schema.NullOr(ModelChoice),
+  /** Null follows Settings → Connections' load balancing until a machine is picked. */
+  environmentSelection: Schema.NullOr(EnvironmentSelection),
+  /** The machine load balancing picked for the draft; null while it hasn't. */
+  loadBalancedEnvironmentId: Schema.NullOr(EnvironmentId),
+  /** The last check of the machines' resources, for the "Auto balance" label. */
+  machineCheck: Schema.Literals(["checking", "failed", "done"]),
+  /**
+   * A send waiting on apps/web's refresh before sending: the machines are checked again, and a
+   * move to another one waits for that machine's project to load (`moving`).
+   */
+  heldSend: Schema.NullOr(Schema.Struct({ submission: Submission, moving: Schema.Boolean })),
+  /** "Add to another machine" is open, on the machine picked in the submenu if any. */
+  addToMachine: Schema.NullOr(Schema.Struct({ targetEnvironmentId: Schema.NullOr(EnvironmentId) })),
 });
 export type NewThreadModel = typeof NewThreadModel.Type;
 
@@ -367,13 +423,27 @@ export const NewThreadMessage = UiSchema.TaggedEnum({
   FailedApproveWorktreeLayout: { message: Schema.String },
   HandledComposerRequest: { seq: Schema.Number },
   LoadedRefs: { cwd: Schema.String, refs: Schema.Array(ComposerApi.DraftRef) },
-  SubmittedComposerPrompt: {
-    text: Schema.String,
-    attachments: Schema.Array(UploadedAttachment),
-    modelOptions: Schema.Array(ModelOptionSelection),
-    threadMentions: Schema.Array(ThreadMention),
-    background: Schema.Boolean,
+  SubmittedComposerPrompt: Submission.fields,
+  PickedAutoEnvironment: {},
+  /** The interval at which an unbalanced draft checks the machines again (apps/web's freshness). */
+  ElapsedMachineCheckInterval: {},
+  CheckedMachines: {
+    environmentId: Schema.NullOr(EnvironmentId),
+    failed: Schema.Boolean,
+    forSend: Schema.Boolean,
   },
+  /** The machine a held send moved to has loaded the draft's project. */
+  LoadedHeldSendMachine: {},
+  PickedAddToMachine: { targetEnvironmentId: Schema.NullOr(EnvironmentId) },
+  ClosedAddToMachine: {},
+  StartedCloneToMachine: {
+    project: ScopedProjectRef,
+    targetLabel: Schema.String,
+    cwd: Schema.String,
+    subdirectory: Schema.String,
+    reads: Schema.Array(CopiedFileRead),
+  },
+  CopiedProjectFiles: { failures: Schema.Array(Schema.String), targetLabel: Schema.String },
   SucceededLaunchThread: { threadId: ThreadId, background: Schema.Boolean },
   FailedLaunchThread: { message: Schema.String },
   MintedDraft: { draftId: DraftId },
@@ -670,6 +740,182 @@ class RefreshWorktreeRepositories extends Command.Service<RefreshWorktreeReposit
   );
 }
 
+/** A machine load balancing may pick: the draft project's copy there, and its Settings weight. */
+const MachineCandidate = Schema.Struct({
+  environmentId: EnvironmentId,
+  projectId: ProjectId,
+  weight: Schema.Number,
+});
+
+/**
+ * apps/web's useLoadBalancedEnvironment over its candidate filter: each machine whose copy of the
+ * project runs the draft's provider reports its resources, and the best one is picked.
+ */
+export class CheckMachines extends Command.Service<CheckMachines>()("t3/NewThreadCheckMachines", {
+  args: {
+    candidates: Schema.Array(MachineCandidate),
+    instanceId: ProviderInstanceId,
+    driver: Schema.String,
+    /** apps/web's refresh before sending, rather than the draft's first pick. */
+    forSend: Schema.Boolean,
+  },
+  success: NewThreadMessage,
+  // A newer check supersedes one still waiting on a slow machine.
+  mode: "switch",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const route = yield* environmentRouter<ServerConfigService.ServerConfig | T3Rpc.T3Rpc>();
+      const check = (
+        candidate: typeof MachineCandidate.Type,
+        instanceId: ProviderInstanceId,
+        driver: string,
+      ) =>
+        route
+          .effect(
+            candidate.environmentId,
+            Effect.gen(function* () {
+              const config = yield* Effect.flatMap(ServerConfigService.ServerConfig, (service) =>
+                Stream.runHead(service.config),
+              );
+              const runsProvider = Option.match(config, {
+                onNone: () => false,
+                onSome: (value) =>
+                  value.providers.some(
+                    (provider) =>
+                      provider.instanceId === instanceId &&
+                      provider.driver === driver &&
+                      resolveProjectProviderInstanceEnabled(
+                        value.settings,
+                        candidate.projectId,
+                        provider.instanceId,
+                      ) &&
+                      provider.installed &&
+                      provider.status !== "error" &&
+                      provider.auth.status !== "unauthenticated" &&
+                      provider.availability !== "unavailable",
+                  ),
+              });
+              if (!runsProvider) return null;
+              const client = yield* Effect.flatMap(T3Rpc.T3Rpc, (rpc) => rpc.client);
+              return yield* client[WS_METHODS.serverGetHostResources]({});
+            }),
+          )
+          .pipe(
+            Effect.timeout("5 seconds"),
+            Effect.flatMap((resources) =>
+              Effect.map(Clock.currentTimeMillis, (receivedAt) => ({
+                resources,
+                receivedAt,
+                failed: false,
+              })),
+            ),
+            Effect.orElseSucceed(() => ({ resources: null, receivedAt: 0, failed: true })),
+          );
+      return ({ candidates, instanceId, driver, forSend }) =>
+        Effect.gen(function* () {
+          const reports = yield* Effect.forEach(
+            candidates,
+            (candidate) =>
+              Effect.map(check(candidate, instanceId, driver), (report) => ({
+                ...report,
+                environmentId: candidate.environmentId,
+                weight: candidate.weight,
+              })),
+            { concurrency: "unbounded" },
+          );
+          const chosen = chooseLoadBalancedEnvironment(reports, yield* Clock.currentTimeMillis);
+          const environmentId =
+            candidates.find((candidate) => candidate.environmentId === chosen)?.environmentId ??
+            null;
+          return NewThreadMessage.CheckedMachines({
+            environmentId,
+            failed: environmentId === null && reports.some((report) => report.failed),
+            forSend,
+          });
+        });
+    }),
+  );
+}
+
+/**
+ * apps/web's addProjectToMachine after the clone starts: once the clone finishes, the files read
+ * on the source machine are written into it. A clone that fails or is removed copies nothing.
+ */
+export class CopyProjectFiles extends Command.Service<CopyProjectFiles>()(
+  "t3/NewThreadCopyProjectFiles",
+  {
+    args: {
+      project: ScopedProjectRef,
+      cwd: Schema.String,
+      subdirectory: Schema.String,
+      targetLabel: Schema.String,
+      reads: Schema.Array(CopiedFileRead),
+    },
+    success: NewThreadMessage,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const route = yield* environmentRouter<T3Rpc.T3Rpc | FilesApi>();
+      return ({ project, cwd, subdirectory, targetLabel, reads }) =>
+        route.effect(
+          project.environmentId,
+          Effect.gen(function* () {
+            const rpc = yield* T3Rpc.T3Rpc;
+            const finished = yield* rpc
+              .follow((client) => client[WS_METHODS.subscribeProjectClones]({}))
+              .pipe(
+                Stream.scan(
+                  () => ({ seen: false, done: Option.none<boolean>() }),
+                  (state, clones) => {
+                    const clone = clones.find((entry) => entry.projectId === project.projectId);
+                    const seen = state.seen || clone !== undefined;
+                    return {
+                      seen,
+                      done:
+                        clone?.phase === "done"
+                          ? Option.some(true)
+                          : clone === undefined && seen
+                            ? Option.some(false)
+                            : Option.none<boolean>(),
+                    };
+                  },
+                ),
+                Stream.map((state) => state.done),
+                Stream.filter(Option.isSome),
+                Stream.runHead,
+                Effect.map((done) => Option.isSome(done) && done.value.value),
+                Effect.orElseSucceed(() => false),
+              );
+            if (!finished)
+              return NewThreadMessage.CopiedProjectFiles({ failures: [], targetLabel });
+            const files = yield* FilesApi;
+            const failures = yield* Effect.forEach(reads, (read) =>
+              read.contents === null
+                ? Effect.succeed([`${read.relativePath}: ${read.error ?? ""}`])
+                : files
+                    .writeFile({
+                      cwd,
+                      relativePath: subdirectory
+                        ? `${subdirectory}/${read.relativePath}`
+                        : read.relativePath,
+                      contents: read.contents,
+                    })
+                    .pipe(
+                      Effect.as([]),
+                      Effect.catch((error) =>
+                        Effect.succeed([`${read.relativePath}: ${failureReason(error.cause)}`]),
+                      ),
+                    ),
+            );
+            return NewThreadMessage.CopiedProjectFiles({ failures: failures.flat(), targetLabel });
+          }),
+        );
+    }),
+  );
+}
+
 // The draft's panels load as their own chunks, as the thread view's do.
 const TerminalDrawer = Component.lazy("TerminalDrawer", () =>
   import("./TerminalDrawer.ts").then((module) => module.TerminalDrawer),
@@ -685,6 +931,15 @@ interface EnvironmentResults {
   readonly config: AsyncResult.AsyncResult<ServerConfigValue, unknown>;
   readonly repositories?: AsyncResult.AsyncResult<WorktreeRepositories, never> | undefined;
   readonly catalog: AsyncResult.AsyncResult<ComposerCatalog, unknown>;
+  readonly clientSettings?:
+    | AsyncResult.AsyncResult<
+        {
+          readonly loadBalancingEnabled: boolean;
+          readonly loadBalancingWeights: Readonly<Record<string, number>>;
+        },
+        unknown
+      >
+    | undefined;
 }
 
 /** What the draft reads from the selected environment's config and catalog. */
@@ -933,6 +1188,8 @@ const sessionOf = (model: NewThreadModel): DraftSession => ({
   startFromOrigin: model.startFromOrigin,
   worktreePath: model.worktreePath,
   worktreeRepositories: model.worktreeRepositories,
+  environmentSelection: model.environmentSelection,
+  loadBalancedEnvironmentId: model.loadBalancedEnvironmentId,
   ...(model.draftThreadId === null ? {} : { threadId: model.draftThreadId }),
 });
 
@@ -1041,13 +1298,11 @@ function projectDefaultProviderSelection(
   return model === undefined ? null : { instanceId: entry.provider.instanceId, model };
 }
 
-/** apps/web ChatView's draft model: the project's default selection, then the usage fallback. */
-const serverDefaultModel = (
-  config: ServerConfigValue,
-  project: ProjectItem,
-  now: number,
-  sticky: ModelChoice | null,
-): ModelChoice | null => {
+/**
+ * apps/web ChatView's draftModelResolution: the project's default selection (else the first
+ * healthy provider's), swapped for Settings' fallback model while its provider is out of usage.
+ */
+const draftModelResolution = (config: ServerConfigValue, project: ProjectItem, now: number) => {
   const projectId = project.id;
   // The project shell's own selection, which apps/web passes as the legacy project fields.
   const legacy =
@@ -1061,13 +1316,10 @@ const serverDefaultModel = (
       : null;
   const projectSelection = resolveProjectSettings(config.settings, projectId, legacy).settings
     .defaultModelSelection;
-  // apps/web seedDraftModelSelection: with no project default, the model last picked anywhere
-  // (the sticky selection) wins over the provider's default.
-  if (projectSelection == null && sticky !== null) return sticky;
   const defaultSelection =
     projectSelection ??
     projectDefaultProviderSelection(config.providers, config.settings, projectId);
-  const { selection } = resolveNewThreadModelSelection({
+  const resolution = resolveNewThreadModelSelection({
     defaultSelection,
     fallbackSelection: config.settings.fallbackModelSelection,
     providers: config.providers,
@@ -1075,6 +1327,20 @@ const serverDefaultModel = (
     projectId,
     now,
   });
+  return { projectSelection, defaultSelection, ...resolution };
+};
+
+/** apps/web ChatView's draft model: the project's default selection, then the usage fallback. */
+const serverDefaultModel = (
+  config: ServerConfigValue,
+  project: ProjectItem,
+  now: number,
+  sticky: ModelChoice | null,
+): ModelChoice | null => {
+  const { projectSelection, selection } = draftModelResolution(config, project, now);
+  // apps/web seedDraftModelSelection: with no project default, the model last picked anywhere
+  // (the sticky selection) wins over the provider's default.
+  if (projectSelection == null && sticky !== null) return sticky;
   return selection === null ? null : { provider: selection.instanceId, model: selection.model };
 };
 
@@ -1109,6 +1375,215 @@ function resolveModel(
     projectChoice
   );
 }
+
+/**
+ * apps/web's modelFallbackBannerItem on a draft: it starts on Settings' fallback model because the
+ * default's provider is out of usage, and the user hasn't picked a model since.
+ */
+const modelFallbackOf = (
+  model: NewThreadModel,
+  props: NewThreadProps,
+  facts: EnvironmentFacts,
+  now: string,
+) => {
+  const project = projectOf(model, props, facts);
+  if (
+    facts.config === null ||
+    project === undefined ||
+    model.pickedModel !== null ||
+    extraModelsOf(model, facts).length > 0
+  )
+    return null;
+  const { fallback, selection, defaultSelection } = draftModelResolution(
+    facts.config,
+    project,
+    Date.parse(now),
+  );
+  const resolved = resolveModel(model, props, facts, now);
+  if (
+    fallback === null ||
+    selection === null ||
+    defaultSelection === null ||
+    resolved === null ||
+    resolved.provider !== selection.instanceId ||
+    resolved.model !== selection.model
+  )
+    return null;
+  return {
+    key: `${fallback.provider.instanceId}:${fallback.resetsAt ?? ""}`,
+    fallbackModelName:
+      facts.config.providers
+        .find((provider) => provider.instanceId === selection.instanceId)
+        ?.models.find((entry) => entry.slug === selection.model)?.name ?? selection.model,
+    defaultProviderName: fallback.provider.displayName ?? fallback.provider.driver,
+    defaultModelName:
+      fallback.provider.models.find((entry) => entry.slug === defaultSelection.model)?.name ??
+      defaultSelection.model,
+    resetsAt: fallback.resetsAt,
+    defaultProvider: defaultSelection.instanceId,
+    defaultModel: defaultSelection.model,
+  };
+};
+
+/** The draft's fallback-model banner, from the view's query results. */
+export const draftModelFallback = (
+  model: NewThreadModel,
+  props: NewThreadProps,
+  queries: EnvironmentResults,
+  now: string,
+) => modelFallbackOf(model, props, environmentFactsOf(queries), now);
+
+/** Settings → Connections' load balancing; null until the client settings arrive. */
+interface LoadBalancing {
+  readonly enabled: boolean;
+  readonly weights: Readonly<Record<string, number>>;
+}
+
+const loadBalancingOf = (queries: EnvironmentResults): LoadBalancing | null => {
+  const settings =
+    queries.clientSettings === undefined
+      ? null
+      : Option.getOrNull(AsyncResult.value(queries.clientSettings));
+  return settings === null
+    ? null
+    : { enabled: settings.loadBalancingEnabled, weights: settings.loadBalancingWeights };
+};
+
+/** apps/web's `onAutoEnvironment` gate: the project is on several machines and balancing is on. */
+const offersAutoBalance = (
+  model: NewThreadModel,
+  props: NewThreadProps,
+  facts: EnvironmentFacts,
+  balancing: LoadBalancing | null,
+) => {
+  const project = projectOf(model, props, facts);
+  return (
+    balancing?.enabled === true &&
+    model.draftId !== null &&
+    !isScratchDraft(model, project, facts) &&
+    projectEnvironments(props, project, false).length > 1
+  );
+};
+
+/**
+ * apps/web's automaticEnvironment: load balancing picks the draft's machine until the user picks
+ * one, a branch, or an existing worktree.
+ */
+const automaticEnvironmentOf = (
+  model: NewThreadModel,
+  props: NewThreadProps,
+  facts: EnvironmentFacts,
+  balancing: LoadBalancing | null,
+) =>
+  offersAutoBalance(model, props, facts, balancing) &&
+  model.environmentSelection !== "manual" &&
+  (model.selectedBranch === null || model.environmentSelection === "auto") &&
+  model.worktreePath === null;
+
+/**
+ * apps/web's load-balancing candidates: the project's machines with a non-zero weight, which
+ * `CheckMachines` narrows to those that run the draft's provider. Null without a model.
+ */
+const machineCheckArgs = (
+  model: NewThreadModel,
+  props: NewThreadProps,
+  facts: EnvironmentFacts,
+  balancing: LoadBalancing | null,
+  now: string,
+  forSend: boolean,
+) => {
+  const resolved = resolveModel(model, props, facts, now);
+  const driver = facts.config?.providers.find(
+    (provider) => provider.instanceId === resolved?.provider,
+  )?.driver;
+  if (resolved === null || driver === undefined || balancing === null) return null;
+  const candidates = projectEnvironments(props, projectOf(model, props, facts), false)
+    .map((env) => ({
+      environmentId: env.environmentId,
+      projectId: env.projectId,
+      weight: balancing.weights[env.environmentId] ?? 50,
+    }))
+    .filter((candidate) => candidate.weight > 0);
+  return { candidates, instanceId: resolved.provider, driver, forSend };
+};
+
+/** The draft moves to the machine load balancing picked, keeping its models (they run there). */
+const retargetAuto = (model: NewThreadModel, option: EnvironmentOption) => ({
+  ...(option.environmentId !== model.selectedEnvironmentId ||
+  option.projectId !== model.selectedProjectId
+    ? {
+        ...retarget(model, option),
+        pickedModel: model.pickedModel,
+        extraModels: model.extraModels,
+      }
+    : {}),
+  environmentSelection: "auto" as const,
+  loadBalancedEnvironmentId: option.environmentId,
+  machineCheck: "done" as const,
+});
+
+/** apps/web's loadBalancingSendWarning, without its attached-threads case. */
+const loadBalancingSendWarning = (m: Messages, pending: boolean) =>
+  pending
+    ? {
+        title: m(msg("Checking machine resources")),
+        description: m(
+          msg("Resource checks are still running. You can choose a machine in the composer."),
+        ),
+      }
+    : {
+        title: m(msg("Choose a machine to continue")),
+        description: m(
+          msg(
+            "No eligible machine has available resources. Choose a machine in the composer to override.",
+          ),
+        ),
+      };
+
+/**
+ * apps/web's useAddProjectTargets: connected machines that don't have the project yet and that
+ * this session may clone on. A project without a git remote gets none.
+ */
+const addProjectTargetsOf = (
+  props: NewThreadProps,
+  project: ProjectItem | undefined,
+  options: ReadonlyArray<EnvironmentOption>,
+  writable: ReadonlyArray<EnvironmentId>,
+): ReadonlyArray<AddProjectTarget> => {
+  if (project === undefined || !project.repositoryIdentity?.locator.remoteUrl) return [];
+  return labelledEnvironments(props.environments ?? [])
+    .filter(
+      (env) =>
+        env.environmentId !== project.environmentId &&
+        !options.some((option) => option.environmentId === env.environmentId) &&
+        writable.includes(env.environmentId) &&
+        // A machine's kind comes from its server config, which a clone target must have sent.
+        env.machine !== undefined,
+    )
+    .map((env) => ({
+      environmentId: env.environmentId,
+      label: env.label,
+      machine: env.machine ?? "server",
+    }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+};
+
+/** The machines that may be clone targets, before the session's permissions are read. */
+const cloneCandidatesOf = (
+  props: NewThreadProps,
+  project: ProjectItem | undefined,
+  options: ReadonlyArray<EnvironmentOption>,
+) =>
+  project === undefined || !project.repositoryIdentity?.locator.remoteUrl
+    ? []
+    : (props.environments ?? [])
+        .map((env) => env.environmentId)
+        .filter(
+          (environmentId) =>
+            environmentId !== project.environmentId &&
+            !options.some((option) => option.environmentId === environmentId),
+        )
+        .sort();
 
 /**
  * apps/web's draftSupportedRuntimeModes: the modes the model's provider offers; with several
@@ -1192,19 +1667,151 @@ const startsFromOriginByDefault = (facts: EnvironmentFacts, project: ProjectItem
     : resolveProjectSettings(facts.config.settings, project?.id ?? null).settings
         .newWorktreesStartFromOrigin;
 
-/** Hands a held send's prompt and attachments back to the composer, whose send took them. */
-const restoredPrompt = (model: NewThreadModel) => {
-  const pending = model.pendingLaunch;
-  const text = pending?.text ?? "";
-  const attachments = pending?.inputs[0]?.attachments ?? [];
+/** Hands a prompt and its attachments back to the composer, whose send took them. */
+const promptHandedBack = (
+  model: NewThreadModel,
+  text: string,
+  attachments: ReadonlyArray<UploadedAttachment>,
+) => {
   if (text.length === 0 && attachments.length === 0) return {};
   const seq = model.requestSeq + 1;
   return {
     requestSeq: seq,
     composerRequest: {
       seq,
-      ask: ComposerAsk.Insert({ text, ...(attachments.length > 0 ? { attachments } : {}) }),
+      ask: ComposerAsk.Insert({
+        text,
+        ...(attachments.length > 0 ? { attachments: [...attachments] } : {}),
+      }),
     },
+  };
+};
+
+/** Hands a held worktree send's prompt back to the composer. */
+const restoredPrompt = (model: NewThreadModel) =>
+  promptHandedBack(
+    model,
+    model.pendingLaunch?.text ?? "",
+    model.pendingLaunch?.inputs[0]?.attachments ?? [],
+  );
+
+/** What a send does: the error it stops on, or the threads it starts (after a layout check). */
+const launchStep = (
+  model: NewThreadModel,
+  props: NewThreadProps,
+  queries: EnvironmentResults,
+  now: string,
+  { text, attachments, modelOptions, threadMentions, background }: Submission,
+) => {
+  const facts = environmentFactsOf(queries);
+  const project = projectOf(model, props, facts);
+  if (!project)
+    return { patch: { error: msg("Choose a project above to start a thread") }, commands: [] };
+  const primary = resolveModel(model, props, facts, now);
+  if (!primary) return { patch: { error: msg("No model to start.") }, commands: [] };
+  const branch = model.selectedBranch ?? currentRef(model);
+  const extras = extraModelsOf(model, facts);
+  const previous = model.previousWorktree;
+  const previousBranch = model.selectedBranch ?? previous?.branch ?? null;
+  const isRepo = isRepoOf(model);
+  const repositories = repositoriesOf(queries.repositories);
+  // A plain folder that tracks repositories still gets worktrees, one per repository.
+  const offersWorktree =
+    resolveSendEnvMode({
+      requestedEnvMode: "worktree",
+      isGitRepo: isRepo,
+      tracksGitRepositories: repositories.tracksGitRepositories,
+    }) === "worktree";
+  // Several models each need their own checkout of the same base.
+  const wantsWorktree =
+    (model.envMode === "worktree" || extras.length > 0) && model.worktreePath === null;
+  // apps/web's missingWorktreeBaseBranch: a chosen New worktree never quietly runs locally.
+  if (model.envMode === "worktree" && isRepo && branch === null && !model.scratch) {
+    return {
+      patch: { error: msg("Select a base branch before sending in New worktree mode.") },
+      commands: [],
+    };
+  }
+  // The launch needs a base; `HEAD` leaves each repository on its own default branch.
+  const baseRef = isRepo
+    ? branch
+    : offersWorktree
+      ? rememberedFor(model, project).baseBranch || "HEAD"
+      : null;
+  const strategyRepositories = repositorySelection(
+    model,
+    project,
+    repositories,
+  ).strategyRepositories;
+  const workspace =
+    wantsWorktree && baseRef !== null
+      ? {
+          type: "worktree" as const,
+          baseRef,
+          ...(model.startFromOrigin ? { startFromOrigin: true } : {}),
+          ...(strategyRepositories === undefined ? {} : { repositories: strategyRepositories }),
+        }
+      : model.worktreePath !== null
+        ? {
+            type: "existing_worktree" as const,
+            worktreePath: model.worktreePath,
+            ...(model.selectedBranch === null ? {} : { branch: model.selectedBranch }),
+          }
+        : model.envMode === "previous" && previous !== null
+          ? {
+              type: "existing_worktree" as const,
+              worktreePath: previous.worktreePath,
+              ...(previousBranch === null ? {} : { branch: previousBranch }),
+            }
+          : {
+              type: "root" as const,
+              ...(model.selectedBranch !== null && model.selectedBranch !== currentRef(model)
+                ? { branch: model.selectedBranch }
+                : {}),
+            };
+  const base = {
+    projectId: project.id,
+    runtimeMode: runtimeModeOf(model, facts, project),
+    interactionMode: model.interactionMode,
+    workspace,
+    text,
+    attachments,
+    threadMentions,
+  };
+  const inputs = [
+    { ...base, ...primary, modelOptions },
+    ...extras.map((extra) => ({ ...base, ...extra, modelOptions: [] })),
+  ];
+  if (workspace.type !== "worktree") {
+    return {
+      patch: { error: null },
+      commands: [LaunchThreads.make({ inputs, background, threadId: model.draftThreadId })],
+    };
+  }
+  // The project's own worktree commands run only once a person approved their text. The
+  // prompt waits here, and goes back to the composer if the send is called off.
+  const projectRef = projectRefOf(project);
+  return {
+    patch: {
+      error: null,
+      pendingLaunch: {
+        inputs,
+        background,
+        project: projectRef,
+        projectTitle: project.title,
+        text,
+      },
+    },
+    commands: [
+      CheckWorktreeLayout.make({
+        project: projectRef,
+        policyDenies:
+          managedCapabilityDenial(
+            facts.config?.managedPolicy ?? undefined,
+            "worktreeLayoutCommands",
+          ) !== undefined,
+      }),
+    ],
   };
 };
 
@@ -1214,6 +1821,10 @@ const PROJECT_SLOT = "\uE000";
 /** apps/web's locked strip row, such as a machine with no other to pick. */
 const LOCKED_ROW =
   "inline-flex h-7 min-w-0 max-w-full cursor-default items-center gap-1.5 border border-transparent px-1.75 text-sm font-normal text-muted-foreground/70 outline-none sm:h-6 sm:text-xs [&_svg]:size-3 [&_svg]:shrink-0";
+
+/** apps/web's ADD_TO_MACHINE_LABEL_CLASS: the action reads quieter than the machines. */
+const ADD_TO_MACHINE_LABEL =
+  "flex min-w-0 items-center gap-1.5 opacity-55 in-data-highlighted:opacity-100 in-data-popup-open:opacity-100";
 
 /** apps/web's composer context strip control. */
 const STRIP_CONTROL =
@@ -1260,6 +1871,22 @@ export const NewThreadViewNoDeps = Html.component({
       restore: false,
       dropPrevious: true,
     },
+    clientSettings: { query: LiveClientSettings, args: () => ({}), restore: false },
+    // apps/web's useAddProjectTargets reads each machine's source-control write permission.
+    cloneAccess: {
+      query: GetSourceControlWriteAccess,
+      args: ({ model, props, queries }) => {
+        const facts = environmentFactsOf(queries);
+        const project = projectOf(model, props, facts);
+        const environmentIds = cloneCandidatesOf(
+          props,
+          project,
+          projectEnvironments(props, project, isScratchDraft(model, project, facts)),
+        );
+        return environmentIds.length === 0 ? undefined : { environmentIds };
+      },
+      restore: false,
+    },
   },
 }).make({
   init: ($) => {
@@ -1288,6 +1915,8 @@ export const NewThreadViewNoDeps = Html.component({
       startFromOrigin: false,
       worktreePath: null,
       worktreeRepositories: null,
+      environmentSelection: null,
+      loadBalancedEnvironmentId: null,
     }));
     const step = $.set({
       selectedEnvironmentId: session.environmentId,
@@ -1325,6 +1954,11 @@ export const NewThreadViewNoDeps = Html.component({
       layoutApproval: null,
       composerRequest: null,
       requestSeq: 0,
+      environmentSelection: session.environmentSelection,
+      loadBalancedEnvironmentId: session.loadBalancedEnvironmentId,
+      machineCheck: "checking",
+      heldSend: null,
+      addToMachine: null,
     });
     if (draftId === null && $.props.draftRouting === true) {
       return step.run(MintDraft.make({ session }));
@@ -1338,16 +1972,143 @@ export const NewThreadViewNoDeps = Html.component({
       : minted;
   },
   update: {
+    // A machine picked by hand ends load balancing for the draft (apps/web's "manual").
     SelectedEnvironment: ($, { environmentId }) => {
-      if (environmentId === $.model.selectedEnvironmentId) return $.evolve({ picker: "none" });
+      const manual = {
+        environmentSelection: "manual" as const,
+        loadBalancedEnvironmentId: null,
+      };
+      if (environmentId === $.model.selectedEnvironmentId) {
+        return $.evolve({ ...manual, picker: "none" });
+      }
       const option = draftEnvironmentsOf($.model, $.props, environmentFactsOf($.queries)).find(
         (env) => env.environmentId === environmentId,
       );
       return option === undefined
         ? $.evolve({ picker: "none" })
-        : $.evolve(retarget($.model, { environmentId, projectId: option.projectId }));
+        : $.evolve({
+            ...retarget($.model, { environmentId, projectId: option.projectId }),
+            ...manual,
+          });
     },
-    SelectedProject: ($, { project }) => $.evolve(retarget($.model, project)),
+    SelectedProject: ($, { project }) =>
+      $.evolve({ ...retarget($.model, project), loadBalancedEnvironmentId: null }),
+    // apps/web's onAutoEnvironment: load balancing picks again, from a fresh check.
+    PickedAutoEnvironment: ($) => {
+      const facts = environmentFactsOf($.queries);
+      const balancing = loadBalancingOf($.queries);
+      if (!offersAutoBalance($.model, $.props, facts, balancing) || $.model.heldSend !== null) {
+        return $.evolve({ picker: "none" });
+      }
+      const wasChecking =
+        automaticEnvironmentOf($.model, $.props, facts, balancing) &&
+        $.model.loadBalancedEnvironmentId === null;
+      const next = $.evolve({
+        picker: "none",
+        environmentSelection: "auto",
+        loadBalancedEnvironmentId: null,
+        selectedBranch: null,
+        worktreePath: null,
+        machineCheck: "checking",
+      });
+      // Otherwise the check subscription starts, and checks at once.
+      const args = machineCheckArgs($.model, $.props, facts, balancing, $.reads.now, false);
+      return wasChecking && args !== null ? next.run(CheckMachines.make(args)) : next;
+    },
+    ElapsedMachineCheckInterval: ($) => {
+      const facts = environmentFactsOf($.queries);
+      const args = machineCheckArgs(
+        $.model,
+        $.props,
+        facts,
+        loadBalancingOf($.queries),
+        $.reads.now,
+        false,
+      );
+      return args === null ? $.model : $.run(CheckMachines.make(args));
+    },
+    CheckedMachines: ($, { environmentId, failed, forSend }) => {
+      const facts = environmentFactsOf($.queries);
+      const option =
+        environmentId === null
+          ? undefined
+          : draftEnvironmentsOf($.model, $.props, facts).find(
+              (env) => env.environmentId === environmentId,
+            );
+      if (!forSend) {
+        const needsBalancing =
+          automaticEnvironmentOf($.model, $.props, facts, loadBalancingOf($.queries)) &&
+          $.model.loadBalancedEnvironmentId === null;
+        if (!needsBalancing) return $.model;
+        return option === undefined
+          ? $.evolve({ machineCheck: failed ? "failed" : "done" })
+          : $.evolve(retargetAuto($.model, option));
+      }
+      const held = $.model.heldSend;
+      if (held === null) return $.model;
+      if (option === undefined) {
+        const m = messagesFor($.reads.i18n.locale);
+        return $.evolve({
+          ...promptHandedBack($.model, held.submission.text, held.submission.attachments),
+          heldSend: null,
+        }).send(
+          Toast.Owner,
+          Toast.add({
+            id: "load-balancing-send",
+            variant: "warning",
+            ...loadBalancingSendWarning(m, false),
+          }),
+        );
+      }
+      if (option.environmentId === $.model.selectedEnvironmentId) {
+        const step = launchStep($.model, $.props, $.queries, $.reads.now, held.submission);
+        return $.evolve({ ...step.patch, heldSend: null }).run(...step.commands);
+      }
+      // The send waits for the new machine's project, config and refs (`LoadedHeldSendMachine`).
+      return $.evolve({ ...retargetAuto($.model, option), heldSend: { ...held, moving: true } });
+    },
+    LoadedHeldSendMachine: ($) => {
+      const held = $.model.heldSend;
+      if (held === null || !held.moving) return $.model;
+      const step = launchStep($.model, $.props, $.queries, $.reads.now, held.submission);
+      return $.evolve({ ...step.patch, heldSend: null }).run(...step.commands);
+    },
+    PickedAddToMachine: ($, { targetEnvironmentId }) =>
+      $.evolve({ picker: "none", addToMachine: { targetEnvironmentId } }),
+    ClosedAddToMachine: ($) => $.evolve({ addToMachine: null }),
+    // apps/web's openClonedProject: the draft moves to the clone, which holds sends until done.
+    StartedCloneToMachine: ($, { project, targetLabel, cwd, subdirectory, reads }) => {
+      const moved = $.evolve({
+        ...retarget($.model, project),
+        addToMachine: null,
+        environmentSelection: "manual",
+        loadBalancedEnvironmentId: null,
+      });
+      return reads.length === 0
+        ? moved
+        : moved.run(CopyProjectFiles.make({ project, cwd, subdirectory, targetLabel, reads }));
+    },
+    CopiedProjectFiles: ($, { failures, targetLabel }) => {
+      if (failures.length === 0) return $.model;
+      const m = messagesFor($.reads.i18n.locale);
+      return $.send(
+        Toast.Owner,
+        Toast.add({
+          id: `copy-project-files:${targetLabel}`,
+          variant: "error",
+          title: m(
+            msg`Could not copy ${plural(
+              { count: failures.length },
+              {
+                one: part`${{ count: failures.length }} file`,
+                other: part`${{ count: failures.length }} files`,
+              },
+            )} to ${{ target: targetLabel }}`,
+          ),
+          description: failures.map((failure) => m(failure)).join("\n"),
+        }),
+      );
+    },
     SelectedComposerModel: ($, { provider, model }) =>
       $.evolve({ pickedModel: { provider, model }, extraModels: [] }).run(
         StickyModel.save({ provider, model }),
@@ -1410,8 +2171,14 @@ export const NewThreadViewNoDeps = Html.component({
     RequestedClosePicker: ($) =>
       $.evolve({ picker: "none", branchQuery: "", projectQuery: "", repositoryFilter: "" }),
     UpdatedBranchQuery: ($, { query }) => $.evolve({ branchQuery: query }),
+    // A branch picked by hand keeps the draft on this machine (apps/web's "manual").
     PickedBranch: ($, { branch }) => {
-      const picked = $.evolve({ selectedBranch: branch, picker: "none", branchQuery: "" });
+      const picked = $.evolve({
+        selectedBranch: branch,
+        picker: "none",
+        branchQuery: "",
+        environmentSelection: "manual",
+      });
       const ref = $.model.refs.find((candidate) => candidate.name === branch);
       const project = projectOf($.model, $.props, environmentFactsOf($.queries));
       // A New worktree's base stays a base; only a checkout follows the branch to its worktree.
@@ -1524,111 +2291,33 @@ export const NewThreadViewNoDeps = Html.component({
       $,
       { text, attachments, modelOptions, threadMentions, background },
     ) => {
+      const submission = { text, attachments, modelOptions, threadMentions, background };
       const facts = environmentFactsOf($.queries);
-      const project = projectOf($.model, $.props, facts);
-      if (!project) return $.evolve({ error: msg("Choose a project above to start a thread") });
-      const primary = resolveModel($.model, $.props, facts, $.reads.now);
-      if (!primary) return $.evolve({ error: msg("No model to start.") });
-      const branch = $.model.selectedBranch ?? currentRef($.model);
-      const extras = extraModelsOf($.model, facts);
-      const previous = $.model.previousWorktree;
-      const previousBranch = $.model.selectedBranch ?? previous?.branch ?? null;
-      const isRepo = isRepoOf($.model);
-      const repositories = repositoriesOf($.queries.repositories);
-      // A plain folder that tracks repositories still gets worktrees, one per repository.
-      const offersWorktree =
-        resolveSendEnvMode({
-          requestedEnvMode: "worktree",
-          isGitRepo: isRepo,
-          tracksGitRepositories: repositories.tracksGitRepositories,
-        }) === "worktree";
-      // Several models each need their own checkout of the same base.
-      const wantsWorktree =
-        ($.model.envMode === "worktree" || extras.length > 0) && $.model.worktreePath === null;
-      // apps/web's missingWorktreeBaseBranch: a chosen New worktree never quietly runs locally.
-      if ($.model.envMode === "worktree" && isRepo && branch === null && !$.model.scratch) {
-        return $.evolve({
-          error: msg("Select a base branch before sending in New worktree mode."),
-        });
+      const balancing = loadBalancingOf($.queries);
+      if ($.model.heldSend === null && automaticEnvironmentOf($.model, $.props, facts, balancing)) {
+        // apps/web's needsLoadBalancing: no machine is picked yet, so nothing is sent.
+        if ($.model.loadBalancedEnvironmentId === null) {
+          const m = messagesFor($.reads.i18n.locale);
+          return $.evolve(promptHandedBack($.model, text, attachments)).send(
+            Toast.Owner,
+            Toast.add({
+              id: "load-balancing-send",
+              variant: "warning",
+              ...loadBalancingSendWarning(m, $.model.machineCheck === "checking"),
+            }),
+          );
+        }
+        // apps/web's refreshBeforeSend: the machines are checked again first. Attachments stay
+        // on the machine they were uploaded to.
+        const args = machineCheckArgs($.model, $.props, facts, balancing, $.reads.now, true);
+        if (args !== null && attachments.length === 0) {
+          return $.evolve({ heldSend: { submission, moving: false }, error: null }).run(
+            CheckMachines.make(args),
+          );
+        }
       }
-      // The launch needs a base; `HEAD` leaves each repository on its own default branch.
-      const baseRef = isRepo
-        ? branch
-        : offersWorktree
-          ? rememberedFor($.model, project).baseBranch || "HEAD"
-          : null;
-      const strategyRepositories = repositorySelection(
-        $.model,
-        project,
-        repositories,
-      ).strategyRepositories;
-      const workspace =
-        wantsWorktree && baseRef !== null
-          ? {
-              type: "worktree" as const,
-              baseRef,
-              ...($.model.startFromOrigin ? { startFromOrigin: true } : {}),
-              ...(strategyRepositories === undefined ? {} : { repositories: strategyRepositories }),
-            }
-          : $.model.worktreePath !== null
-            ? {
-                type: "existing_worktree" as const,
-                worktreePath: $.model.worktreePath,
-                ...($.model.selectedBranch === null ? {} : { branch: $.model.selectedBranch }),
-              }
-            : $.model.envMode === "previous" && previous !== null
-              ? {
-                  type: "existing_worktree" as const,
-                  worktreePath: previous.worktreePath,
-                  ...(previousBranch === null ? {} : { branch: previousBranch }),
-                }
-              : {
-                  type: "root" as const,
-                  ...($.model.selectedBranch !== null &&
-                  $.model.selectedBranch !== currentRef($.model)
-                    ? { branch: $.model.selectedBranch }
-                    : {}),
-                };
-      const base = {
-        projectId: project.id,
-        runtimeMode: runtimeModeOf($.model, facts, project),
-        interactionMode: $.model.interactionMode,
-        workspace,
-        text,
-        attachments,
-        threadMentions,
-      };
-      const inputs = [
-        { ...base, ...primary, modelOptions },
-        ...extras.map((extra) => ({ ...base, ...extra, modelOptions: [] })),
-      ];
-      if (workspace.type !== "worktree") {
-        return $.evolve({ error: null }).run(
-          LaunchThreads.make({ inputs, background, threadId: $.model.draftThreadId }),
-        );
-      }
-      // The project's own worktree commands run only once a person approved their text. The
-      // prompt waits here, and goes back to the composer if the send is called off.
-      const projectRef = projectRefOf(project);
-      return $.evolve({
-        error: null,
-        pendingLaunch: {
-          inputs,
-          background,
-          project: projectRef,
-          projectTitle: project.title,
-          text,
-        },
-      }).run(
-        CheckWorktreeLayout.make({
-          project: projectRef,
-          policyDenies:
-            managedCapabilityDenial(
-              facts.config?.managedPolicy ?? undefined,
-              "worktreeLayoutCommands",
-            ) !== undefined,
-        }),
-      );
+      const step = launchStep($.model, $.props, $.queries, $.reads.now, submission);
+      return $.evolve(step.patch).run(...step.commands);
     },
     SucceededLaunchThread: ($, { threadId, background }) => {
       const thread = { environmentId: $.model.selectedEnvironmentId, threadId };
@@ -1796,12 +2485,14 @@ export const NewThreadViewNoDeps = Html.component({
           const next = environments[(index + 1) % environments.length];
           return next === undefined
             ? $.model
-            : $.evolve(
-                retarget($.model, {
+            : $.evolve({
+                ...retarget($.model, {
                   environmentId: next.environmentId,
                   projectId: next.projectId,
                 }),
-              );
+                environmentSelection: "manual",
+                loadBalancedEnvironmentId: null,
+              });
         }
         default:
           return $.model;
@@ -1809,8 +2500,40 @@ export const NewThreadViewNoDeps = Html.component({
     },
   },
   subscriptions: ({ model, props, queries }) => {
-    const project = projectOf(model, props, environmentFactsOf(queries));
+    const facts = environmentFactsOf(queries);
+    const project = projectOf(model, props, facts);
+    const balancing = loadBalancingOf(queries);
+    const balances =
+      automaticEnvironmentOf(model, props, facts, balancing) &&
+      model.loadBalancedEnvironmentId === null;
+    const held = model.heldSend;
     return [
+      // apps/web's useLoadBalancedEnvironment: while no machine is picked, the machines are checked
+      // now and again whenever their last report ages out of its freshness window.
+      balances &&
+        Subscription.make(
+          "machine-check",
+          JSON.stringify([
+            projectEnvironments(props, project, false).map((env) => env.environmentId),
+            balancing?.weights ?? {},
+          ]),
+          () =>
+            Stream.tick("15 seconds").pipe(
+              Stream.map(() => NewThreadMessage.ElapsedMachineCheckInterval()),
+            ),
+        ),
+      // A send moved by load balancing goes once its new machine has what a send reads.
+      held !== null &&
+        held.moving &&
+        project !== undefined &&
+        facts.config !== null &&
+        facts.catalog !== null &&
+        model.refsCwd === project.workspaceRoot &&
+        queries.repositories !== undefined &&
+        !AsyncResult.isInitial(queries.repositories) &&
+        Subscription.make("held-send", `${model.selectedEnvironmentId}:${project.id}`, () =>
+          Stream.succeed(NewThreadMessage.LoadedHeldSendMachine()),
+        ),
       // App leaves the panel toggles to a draft, whose panels are kept under its own thread.
       draftPanelKeyOf(model, project) !== null &&
         HtmlSubscription.onDocument(
@@ -1936,7 +2659,24 @@ export const NewThreadViewNoDeps = Html.component({
     const activeOption = environmentOptions.find(
       (env) => env.environmentId === model.selectedEnvironmentId,
     );
-    const canPickEnvironment = environmentOptions.length > 1;
+    const balancing = loadBalancingOf(h.queries);
+    const autoOffered = offersAutoBalance(model, h.props, facts, balancing);
+    // apps/web's autoEnvironmentLabel: shown in place of the machine while balancing picks it.
+    const autoLabel = !automaticEnvironmentOf(model, h.props, facts, balancing)
+      ? null
+      : model.loadBalancedEnvironmentId === null && model.machineCheck === "checking"
+        ? m(msg("Checking machines…"))
+        : model.loadBalancedEnvironmentId === null && model.machineCheck === "failed"
+          ? m(msg("Auto balance unavailable"))
+          : m(msg("Auto balance"));
+    const addTargets = addProjectTargetsOf(
+      h.props,
+      project,
+      environmentOptions,
+      Option.getOrElse(AsyncResult.value(h.queries.cloneAccess), () => []),
+    );
+    // A project on one machine still gets the picker when it can be added to another.
+    const canPickEnvironment = environmentOptions.length > 1 || addTargets.length > 0;
     // apps/web's shouldShowEnvironmentIndicator: a choice, or a machine other than this one.
     const showEnvironmentIndicator =
       canPickEnvironment || (activeOption !== undefined && !activeOption.isPrimary);
@@ -1948,7 +2688,8 @@ export const NewThreadViewNoDeps = Html.component({
     const runtimeModes = runtimeModesOf(facts, resolved === null ? [] : [resolved, ...extraModels]);
     const runtimeMode = compatibleRuntimeMode(runtimeModeOf(model, facts, project), runtimeModes);
     // Reading and approving the worktree commands is part of the send, so it shows as sending.
-    const launching = h.isRunning(LaunchThreads) || model.pendingLaunch !== null;
+    const launching =
+      h.isRunning(LaunchThreads) || model.pendingLaunch !== null || model.heldSend !== null;
     const isRepo = isRepoOf(model);
     const repositories = repositoriesOf(h.queries.repositories);
     const workspaces = offersWorkspaceModes(
@@ -2232,8 +2973,53 @@ export const NewThreadViewNoDeps = Html.component({
             .children(icon, stripLabel(label)),
       });
 
-    const environmentLabel = activeOption?.label ?? environment?.label ?? m(msg("Run on"));
-    const environmentIcon = MachineIcon(h, activeOption?.machine ?? "server", 12);
+    const environmentLabel =
+      autoLabel ?? activeOption?.label ?? environment?.label ?? m(msg("Run on"));
+    const environmentIcon =
+      autoLabel === null
+        ? MachineIcon(h, activeOption?.machine ?? "server", 12)
+        : LucideIcon(h, Scale, { size: 12 }).attr("aria-hidden", "true");
+    // Action values can't collide with server-minted environment ids.
+    const AUTO_VALUE = "action:auto";
+    const ADD_MACHINE_VALUE = "action:add-machine";
+    const autoItem = (menu: Parameters<typeof Menu.RadioItem>[1]) =>
+      Menu.RadioItem(h, menu, { value: AUTO_VALUE, closeOnClick: true })
+        .key(AUTO_VALUE)
+        .attr("aria-label", autoLabel ?? m(msg("Auto balance")))
+        .children(
+          h.span
+            .class("col-start-2 flex min-w-0 items-center gap-1.5")
+            .children(
+              LucideIcon(h, Scale, { size: 12 }).attr("aria-hidden", "true"),
+              h.span.class("min-w-0 truncate").children(autoLabel ?? m(msg("Auto balance"))),
+            ),
+        );
+    const machineItems = [
+      ...(autoOffered
+        ? [
+            {
+              value: AUTO_VALUE,
+              label: autoLabel ?? m(msg("Auto balance")),
+              checked: autoLabel !== null,
+            },
+          ]
+        : []),
+      ...environmentOptions.map((env) => ({
+        value: env.environmentId,
+        label: env.label,
+        checked: autoLabel === null && env.environmentId === model.selectedEnvironmentId,
+      })),
+    ];
+    const pickedMachine = (value: string): NewThreadMessage | undefined => {
+      if (value === AUTO_VALUE) return NewThreadMessage.PickedAutoEnvironment();
+      if (value === ADD_MACHINE_VALUE) {
+        return NewThreadMessage.PickedAddToMachine({ targetEnvironmentId: null });
+      }
+      const picked = environmentOptions.find((env) => env.environmentId === value);
+      return picked === undefined
+        ? undefined
+        : NewThreadMessage.SelectedEnvironment({ environmentId: picked.environmentId });
+    };
     const environmentControl = canPickEnvironment
       ? Menu.Root(h, {
           key: "environment",
@@ -2241,20 +3027,16 @@ export const NewThreadViewNoDeps = Html.component({
             open: model.picker === "environment",
             side: "top",
             align: "start",
-            items: environmentOptions.map((env) => ({
-              value: env.environmentId,
-              label: env.label,
-              checked: env.environmentId === model.selectedEnvironmentId,
-            })),
+            items: [
+              ...machineItems,
+              ...(addTargets.length > 0
+                ? [{ value: ADD_MACHINE_VALUE, label: m(msg("Add to another machine")) }]
+                : []),
+            ],
           },
           onEmit: Menu.events(h, {
             ...pickerEvents("environment"),
-            onPick: (value) => {
-              const picked = environmentOptions.find((env) => env.environmentId === value);
-              return picked === undefined
-                ? undefined
-                : NewThreadMessage.SelectedEnvironment({ environmentId: picked.environmentId });
-            },
+            onPick: pickedMachine,
           }),
           view: (menu) =>
             h.span.class("inline-flex min-w-0 max-w-full").children(
@@ -2276,6 +3058,7 @@ export const NewThreadViewNoDeps = Html.component({
                   menu.group({ element: h.div, group: "run-on" }).children(
                     Menu.GroupLabel(h, menu, { group: "run-on" }).children(m(msg("Run on"))),
                     menu.radioGroup(h.div).children(
+                      autoOffered && autoItem(menu),
                       environmentOptions.map((env) =>
                         Menu.RadioItem(h, menu, { value: env.environmentId, closeOnClick: true })
                           .key(env.environmentId)
@@ -2290,6 +3073,17 @@ export const NewThreadViewNoDeps = Html.component({
                           ),
                       ),
                     ),
+                    addTargets.length > 0 &&
+                      Menu.Item(h, menu, { value: ADD_MACHINE_VALUE, closeOnClick: true })
+                        .key(ADD_MACHINE_VALUE)
+                        .children(
+                          h.span
+                            .class(ADD_TO_MACHINE_LABEL)
+                            .children(
+                              LucideIcon(h, Plus, { size: 12 }).attr("aria-hidden", "true"),
+                              m(msg("Add to another machine")),
+                            ),
+                        ),
                   ),
                 ),
             ),
@@ -2418,16 +3212,13 @@ export const NewThreadViewNoDeps = Html.component({
     const runContextControl = Menu.Root(h, {
       key: "run-context",
       props: {
-        open: model.picker === "run-context",
+        open: model.picker === "run-context" || model.picker === "add-machine",
         side: "top",
         align: "start",
         items: [
-          ...(canPickEnvironment
-            ? environmentOptions.map((env) => ({
-                value: env.environmentId,
-                label: env.label,
-                checked: env.environmentId === model.selectedEnvironmentId,
-              }))
+          ...(canPickEnvironment ? machineItems : []),
+          ...(addTargets.length > 0
+            ? [{ value: ADD_MACHINE_VALUE, label: m(msg("Add to another machine")) }]
             : []),
           ...workspaceModes.map((mode) => ({
             value: mode,
@@ -2440,10 +3231,9 @@ export const NewThreadViewNoDeps = Html.component({
       onEmit: Menu.events(h, {
         ...pickerEvents("run-context"),
         onPick: (value) => {
-          const picked = environmentOptions.find((env) => env.environmentId === value);
-          if (picked !== undefined) {
-            return NewThreadMessage.SelectedEnvironment({ environmentId: picked.environmentId });
-          }
+          if (value === ADD_MACHINE_VALUE) return undefined;
+          const machine = pickedMachine(value);
+          if (machine !== undefined) return machine;
           return NewThreadMessage.SelectedEnvMode({
             envMode: value === "worktree" || value === "previous" ? value : "local",
           });
@@ -2476,6 +3266,7 @@ export const NewThreadViewNoDeps = Html.component({
                     m(msg("Run on")),
                   ),
                   menu.radioGroup(h.div).children(
+                    autoOffered && autoItem(menu),
                     environmentOptions.map((env) =>
                       Menu.RadioItem(h, menu, { value: env.environmentId, closeOnClick: true })
                         .key(env.environmentId)
@@ -2490,6 +3281,64 @@ export const NewThreadViewNoDeps = Html.component({
                         ),
                     ),
                   ),
+                  // apps/web's "Add to another machine" submenu, one item per machine.
+                  addTargets.length > 0 &&
+                    Menu.Root(h, {
+                      key: "add-machine-submenu",
+                      props: {
+                        open: model.picker === "add-machine",
+                        items: addTargets.map((target) => ({
+                          value: target.environmentId,
+                          label: target.label,
+                        })),
+                        parentItem: ADD_MACHINE_VALUE,
+                      },
+                      onEmit: Menu.events(h, {
+                        onOpen: () =>
+                          NewThreadMessage.RequestedOpenPicker({ picker: "add-machine" }),
+                        onClose: () =>
+                          NewThreadMessage.RequestedOpenPicker({ picker: "run-context" }),
+                        onPick: (value) => {
+                          const target = addTargets.find((entry) => entry.environmentId === value);
+                          return target === undefined
+                            ? undefined
+                            : NewThreadMessage.PickedAddToMachine({
+                                targetEnvironmentId: target.environmentId,
+                              });
+                        },
+                      }),
+                      view: (submenu) =>
+                        h.div.class("contents").children(
+                          Menu.SubmenuTrigger(h, menu, submenu, {
+                            value: ADD_MACHINE_VALUE,
+                            onOpen: NewThreadMessage.RequestedOpenPicker({ picker: "add-machine" }),
+                          }).children(
+                            h.span
+                              .class(ADD_TO_MACHINE_LABEL)
+                              .children(
+                                LucideIcon(h, Plus, { size: 12 }).attr("aria-hidden", "true"),
+                                h.span
+                                  .class("min-w-0 truncate")
+                                  .children(m(msg("Add to another machine"))),
+                              ),
+                            Menu.SubmenuChevron(h),
+                          ),
+                          Menu.Popup(h, submenu).children(
+                            addTargets.map((target) =>
+                              Menu.Item(h, submenu, { value: target.environmentId })
+                                .key(target.environmentId)
+                                .children(
+                                  h.span
+                                    .class("flex min-w-0 items-center gap-1.5")
+                                    .children(
+                                      MachineIcon(h, target.machine, 12),
+                                      h.span.class("min-w-0 truncate").children(target.label),
+                                    ),
+                                ),
+                            ),
+                          ),
+                        ),
+                    }),
                 ),
               canPickEnvironment && Menu.Separator(h, menu),
               menu.group({ element: h.div, group: "run-context-workspace" }).children(
@@ -3139,6 +3988,7 @@ export const NewThreadViewNoDeps = Html.component({
                           : draftComposerKey(model.draftId),
                       autoFocus: true,
                       request: model.composerRequest,
+                      modelFallback: modelFallbackOf(model, h.props, facts, h.reads.now),
                       ...(project ? { projectId: project.id } : {}),
                       ...(project
                         ? {}
@@ -3260,6 +4110,28 @@ export const NewThreadViewNoDeps = Html.component({
           onApprove: NewThreadMessage.PressedApproveWorktreeLayout(),
           onCancel: NewThreadMessage.PressedCancelWorktreeLayout(),
         }),
+        model.addToMachine !== null &&
+          project !== undefined &&
+          AddProjectToMachineDialog(h, {
+            key: `add-to-machine:${project.environmentId}:${project.id}`,
+            props: {
+              project,
+              sourceLabel: environment?.label ?? null,
+              sourceMachine: environment?.machine ?? "server",
+              targets: addTargets,
+              initialTargetId: model.addToMachine.targetEnvironmentId,
+            },
+            onEmit: (event) =>
+              event._tag === "Closed"
+                ? NewThreadMessage.ClosedAddToMachine()
+                : NewThreadMessage.StartedCloneToMachine({
+                    project: event.project,
+                    targetLabel: event.targetLabel,
+                    cwd: event.cwd,
+                    subdirectory: event.subdirectory,
+                    reads: [...event.reads],
+                  }),
+          }),
         // apps/web's ChatTerminalDrawers on a draft: the draft's thread, in its project folder.
         terminalOpen &&
           project !== undefined &&
@@ -3340,9 +4212,15 @@ export const NewThreadView = Component.provide(NewThreadViewNoDeps, {
       LiveServerConfig.layer,
       LiveComposerCatalog.layer,
       LiveWorktreeRepositories.layer,
-      PinProjectGroup.layer,
+      LiveClientSettings.layer,
+      GetSourceControlWriteAccess.layer,
+      ListIgnoredFiles.layer,
       PinProjectGroup.layer,
       ShowNativeMenu.layer,
+      // These reach other machines, and outlive a draft moving between them.
+      CheckMachines.layer,
+      CopyProjectFiles.layer,
+      StartCloneToMachine.layer,
     ),
   ),
 );
