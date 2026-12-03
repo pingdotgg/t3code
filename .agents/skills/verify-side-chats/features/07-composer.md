@@ -27,4 +27,4 @@ Preconditions: an open side chat. Pick a turn's scenario with `role=button[name=
 ## Gotchas
 
 - The send button's name changes with run state (`Send side chat message`, `Steer message`, `Queue message`, `Stop`). Read it just before clicking.
-- A pending approval turns Steer into Queue. Replay scenarios end in under 2 s or stop at an approval, so steer needs Haiku.
+- A pending approval, or Stop before the run ends, turns Steer into Queue. Replay scenarios end in under 2 s or stop at an approval, so steer needs Haiku.
