@@ -192,6 +192,10 @@ vi.mock("../features/threads/useOpenThreadLink", () => ({ useOpenThreadLink: () 
 vi.mock("../state/use-thread-selection", () => ({
   useThreadSelection: () => ({ selectedThread: null }),
 }));
+vi.mock("../state/preferences", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return { mobilePreferencesAtom: Atom.make({ _tag: "Initial" }) };
+});
 vi.mock("../state/presentation", () => ({
   useEnvironmentPresentation: () => ({ isReady: true, presentation: null }),
 }));

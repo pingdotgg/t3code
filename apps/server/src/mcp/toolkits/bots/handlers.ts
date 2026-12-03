@@ -16,11 +16,14 @@ import {
   resolveContainedPath,
 } from "@t3tools/shared/pathContainment";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 
 import { botDelegateTaskInput } from "../../../bots/botDelegation.ts";
 import * as BotManagerPolicy from "../../../bots/botManagerPolicy.ts";
 import { BotService } from "../../../bots/BotService.ts";
 import { BotStore } from "../../../bots/BotStore.ts";
+import { MemoryProvenanceService } from "../../../bots/MemoryProvenanceService.ts";
+import { ServerSettingsService } from "../../../serverSettings.ts";
 import { teamsLedBy } from "../../../bots/botTeams.ts";
 import { PipelineService } from "../../../bots/PipelineService.ts";
 import { TeamService } from "../../../bots/TeamService.ts";
@@ -235,13 +238,43 @@ const handlers = {
       const store = yield* BotStore;
       const { caller } = yield* loadCaller();
       const selfBotId = caller === undefined ? null : botIdFromTags(caller.tags);
-      if (selfBotId === null) {
+      if (caller === undefined || selfBotId === null) {
         return yield* invalidRequest("update_bot_memory only works in a bot's own thread.");
       }
       const botId = BotId.make(selfBotId);
       const { memory } = yield* store
         .get(botId)
         .pipe(Effect.mapError(() => invalidRequest("Bot not found.")));
+      const memoryBytes = Buffer.byteLength(memory, "utf8");
+      // With provenance on, the note is a proposal for a human to accept: the
+      // bot never rewrites its own MEMORY.md, and nothing ever touches SOUL.md.
+      const settingsOption = yield* Effect.serviceOption(ServerSettingsService);
+      const provenanceOption = yield* Effect.serviceOption(MemoryProvenanceService);
+      if (Option.isSome(settingsOption) && Option.isSome(provenanceOption)) {
+        const settings = yield* settingsOption.value.getSettings.pipe(
+          Effect.mapError((error) => invalidRequest(error.message)),
+        );
+        if (settings.botMemoryProvenanceEnabled === true) {
+          yield* provenanceOption.value
+            .propose({
+              botId,
+              projectId: caller.projectId,
+              mode: input.mode,
+              category: "lesson",
+              text: input.text,
+              provenance: {
+                threadId: caller.id,
+                ...(caller.latestRunId === null ? {} : { runId: caller.latestRunId }),
+                // No creation source marks a webhook today; the check stays forward-compatible.
+                fromUntrustedInput:
+                  (caller.creationSource as string) === "webhook" ||
+                  (caller.issues?.length ?? 0) > 0,
+              },
+            })
+            .pipe(Effect.mapError((error) => invalidRequest(error.message)));
+          return { botId, memoryBytes };
+        }
+      }
       const next =
         input.mode === "replace"
           ? input.text
@@ -253,10 +286,10 @@ const handlers = {
           "That would put the memory over its 16 KB limit. Condense it and use replace.",
         );
       }
-      const memoryBytes = yield* store
+      const writtenBytes = yield* store
         .writeMemory(botId, next)
         .pipe(Effect.mapError((error) => invalidRequest(error.message)));
-      return { botId, memoryBytes };
+      return { botId, memoryBytes: writtenBytes };
     }),
   ),
   get_bot: McpToolAccess.readsAsCaller((input) =>

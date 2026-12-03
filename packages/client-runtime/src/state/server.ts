@@ -1670,6 +1670,22 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:bot-deliverables:live",
       tag: WS_METHODS.botDeliverablesSubscribe,
     }),
+    botEventConnectorsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:bot-event-connectors:live",
+      tag: WS_METHODS.botEventConnectorsSubscribe,
+    }),
+    botMemoryProposalsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:bot-memory-proposals:live",
+      tag: WS_METHODS.botMemoryProposalsSubscribe,
+    }),
+    botRunReportsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:bot-run-reports:live",
+      tag: WS_METHODS.botRunReportsSubscribe,
+    }),
+    resumeBotRunReport: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot-run-reports:resume",
+      tag: WS_METHODS.botRunReportsResume,
+    }),
     teamsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:teams:live",
       tag: WS_METHODS.teamsSubscribe,
@@ -1677,6 +1693,10 @@ export function createServerEnvironmentAtoms<R, E>(
     pipelinesLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:pipelines:live",
       tag: WS_METHODS.pipelinesSubscribe,
+    }),
+    downtimeRecoveryLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:downtime-recovery:live",
+      tag: WS_METHODS.downtimeRecoverySubscribe,
     }),
     bot: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:bots:get",
@@ -1993,6 +2013,36 @@ export function createServerEnvironmentAtoms<R, E>(
       scheduler: configScheduler,
       concurrency: configConcurrency,
     }),
+    upsertBotEventConnector: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot-event-connectors:upsert",
+      tag: WS_METHODS.botEventConnectorsUpsert,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    deleteBotEventConnector: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot-event-connectors:delete",
+      tag: WS_METHODS.botEventConnectorsDelete,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    testBotEventConnector: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot-event-connectors:test-event",
+      tag: WS_METHODS.botEventConnectorsTestEvent,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    acceptBotMemoryProposal: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot-memory-proposals:accept",
+      tag: WS_METHODS.botMemoryProposalsAccept,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    deleteBotMemoryProposal: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot-memory-proposals:delete",
+      tag: WS_METHODS.botMemoryProposalsDelete,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
     upsertBot: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:bots:upsert",
       tag: WS_METHODS.botsUpsert,
@@ -2064,6 +2114,14 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.pipelinesDelete,
       scheduler: configScheduler,
       concurrency: configConcurrency,
+    }),
+    resumeDowntimeRecovery: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:downtime-recovery:resume",
+      tag: WS_METHODS.downtimeRecoveryResume,
+    }),
+    cancelDowntimeRecovery: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:downtime-recovery:cancel",
+      tag: WS_METHODS.downtimeRecoveryCancel,
     }),
     // Deliberately not on the config lane, same as runBotNow.
     runPipeline: createEnvironmentRpcCommand(runtime, {

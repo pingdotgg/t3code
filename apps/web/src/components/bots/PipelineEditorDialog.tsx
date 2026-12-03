@@ -1,4 +1,10 @@
-import { type Bot, type EnvironmentId, type Pipeline, type Team } from "@t3tools/contracts";
+import {
+  buildVerificationPipelineTemplate,
+  type Bot,
+  type EnvironmentId,
+  type Pipeline,
+  type Team,
+} from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { ArrowDownIcon, ArrowUpIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
@@ -10,6 +16,7 @@ import {
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "../../i18n/messages";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { serverEnvironment } from "../../state/server";
 import { Button } from "../ui/button";
 import { DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
@@ -181,6 +188,10 @@ export function PipelineEditorDialog(props: {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const upsert = useAtomCommand(serverEnvironment.upsertPipeline, { label: "pipeline upsert" });
+  const verificationEnabled = useEnvironmentSettings(
+    environmentId,
+    (settings) => settings.botVerificationEvidenceEnabled,
+  );
 
   const patch = (next: Partial<PipelineDraft>) => setDraft((current) => ({ ...current, ...next }));
   const changeStage = (index: number, next: Partial<StageDraft>) =>
@@ -191,6 +202,32 @@ export function PipelineEditorDialog(props: {
     patch({
       stages: [...draft.stages, newStageDraft(new Set(draft.stages.map((stage) => stage.id)))],
     });
+
+  const enabledMembers = members.filter((member) => member.enabled);
+  const workerMember = enabledMembers[0] ?? members[0];
+  const checkerMember =
+    enabledMembers.find((member) => workerMember !== undefined && member.id !== workerMember.id) ??
+    workerMember;
+  const applyVerificationTemplate = () => {
+    if (workerMember === undefined || checkerMember === undefined) return;
+    const template = buildVerificationPipelineTemplate({
+      teamId: team.id,
+      workerBotId: workerMember.id,
+      checkerBotId: checkerMember.id,
+    });
+    patch({
+      name: template.name,
+      description: template.description,
+      stages: template.stages.map((stage) => ({
+        id: stage.id,
+        name: stage.name,
+        botId: stage.botId,
+        kind: stage.kind,
+        instructions: stage.instructions,
+        onFail: stage.onFail ?? "",
+      })),
+    });
+  };
 
   const save = async () => {
     const input = draftToPipelineUpsertInput(draft);
@@ -249,6 +286,24 @@ export function PipelineEditorDialog(props: {
             />
           </div>
         </div>
+        {verificationEnabled && pipeline === null && workerMember !== undefined ? (
+          <div className="flex flex-col items-start gap-1">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="self-start"
+              onClick={applyVerificationTemplate}
+            >
+              <T>Use Verification with Evidence template</T>
+            </Button>
+            {checkerMember !== undefined && checkerMember.id === workerMember.id ? (
+              <p className="text-xs text-muted-foreground">
+                <T>This team has one bot, so the same bot checks its own work.</T>
+              </p>
+            ) : null}
+          </div>
+        ) : null}
         <div className="flex flex-col gap-1.5">
           <Label>
             <T>Stages</T>

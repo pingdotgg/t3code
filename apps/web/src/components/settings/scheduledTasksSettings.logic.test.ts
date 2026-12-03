@@ -23,6 +23,7 @@ import { resolveSettingsScope, type SettingsScopeSearch } from "./settingsScope"
 import { deriveProviderInstanceEntries } from "../../providerInstances";
 import {
   applyBotToDraft,
+  applyQuickAddToDraft,
   scheduledTaskDefaultModel,
   defaultScheduledTaskProjectId,
   matchesScheduledTaskScope,
@@ -615,5 +616,68 @@ describe("bot binding", () => {
     const draft = applyBotToDraft(taskToDraft(legacyTask), rootBot);
     expect(draft.workspaceMode).toBe("root");
     expect(draft.baseRef).toBe("release");
+  });
+});
+
+describe("applyQuickAddToDraft", () => {
+  const fixedParsed = {
+    ok: true as const,
+    schedule: { type: "fixed_time" as const, timeOfDay: "09:00", weekdays: [1] },
+    matchedPhrase: "every Monday at 9",
+    suggestedTitle: "Triage issues",
+    effectiveTimeZone: "Europe/Bucharest",
+    timeZoneDiffers: false,
+    notes: [],
+    summary: "Every Monday at 09:00",
+  };
+
+  it("fills the schedule and an empty title", () => {
+    const before = { ...taskToDraft(legacyTask), title: "" };
+    const draft = applyQuickAddToDraft(before, fixedParsed);
+    expect(draft.scheduleMode).toBe("fixed");
+    expect(draft.timeOfDay).toBe("09:00");
+    expect([...draft.weekdays].sort((a, b) => a - b)).toEqual([1]);
+    expect(draft.title).toBe("Triage issues");
+  });
+
+  it("never overwrites a non-empty title or other run settings", () => {
+    const before = taskToDraft(legacyTask);
+    const draft = applyQuickAddToDraft(before, fixedParsed);
+    expect(draft.title).toBe(legacyTask.title);
+    expect(draft.prompt).toBe(legacyTask.prompt);
+    expect(draft.projectId).toBe(before.projectId);
+    expect(draft.botId).toBe(before.botId);
+    expect(draft.modelSelection).toEqual(before.modelSelection);
+  });
+
+  it("maps intervals to interval minutes", () => {
+    const draft = applyQuickAddToDraft(taskToDraft(legacyTask), {
+      ...fixedParsed,
+      schedule: { type: "interval", everyMs: 90 * 60_000 },
+    });
+    expect(draft.scheduleMode).toBe("interval");
+    expect(draft.intervalMinutes).toBe("90");
+  });
+
+  it("maps once to the local run value and clears the saved instant", () => {
+    const draft = applyQuickAddToDraft(taskToDraft(legacyTask), {
+      ...fixedParsed,
+      schedule: {
+        type: "once",
+        runAtIso: "2026-12-03T09:00:00+02:00",
+        runAtLocal: "2026-12-03T09:00",
+      },
+    });
+    expect(draft.scheduleMode).toBe("once");
+    expect(draft.runAt).toBe("2026-12-03T09:00");
+    expect(draft.savedRunAt).toBe("");
+  });
+
+  it("falls back to all seven weekdays when the list is empty", () => {
+    const draft = applyQuickAddToDraft(taskToDraft(legacyTask), {
+      ...fixedParsed,
+      schedule: { type: "fixed_time", timeOfDay: "09:00", weekdays: [] },
+    });
+    expect([...draft.weekdays].sort((a, b) => a - b)).toEqual([0, 1, 2, 3, 4, 5, 6]);
   });
 });

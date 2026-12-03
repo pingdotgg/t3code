@@ -20,10 +20,38 @@ import { resolveAssistantMessageCopyState } from "./MessagesTimeline.logic";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { cn } from "~/lib/utils";
 import { formatChatTimestampTooltip, formatDayAwareTimestamp } from "../../timestampFormat";
-import { readThreadTurnItems } from "../../state/entities";
+import { readThreadShell, readThreadTurnItems } from "../../state/entities";
+import {
+  extractAssistantMessageDecisionCards,
+  resolveThreadDecisionCards,
+  type DecisionCardThreadMessage,
+} from "@t3tools/client-runtime/decision-cards";
+import { DecisionCardList } from "./DecisionCardList";
+import { useClientSettings } from "../../hooks/useSettings";
 import { useV2ItemSupport } from "../../state/v2ItemSupport";
 import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./timelineRowContext";
 import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "./TimelineRowParts";
+
+function threadDecisionMessages(
+  threadRef: Parameters<typeof readThreadTurnItems>[0],
+): ReadonlyArray<DecisionCardThreadMessage> {
+  const messages: DecisionCardThreadMessage[] = [];
+  for (const entry of readThreadTurnItems(threadRef)) {
+    const item = entry.item;
+    if (item.type === "user_message") {
+      messages.push({ id: String(item.messageId), role: "user", text: item.text });
+    } else if (item.type === "assistant_message") {
+      const text = "text" in item && typeof item.text === "string" ? item.text : "";
+      messages.push({
+        id: String(item.messageId),
+        role: "assistant",
+        text,
+        ...(item.streaming === true ? { streaming: true } : {}),
+      });
+    }
+  }
+  return messages;
+}
 
 export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
@@ -36,6 +64,32 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
   const text = liveText ?? row.message.text;
   const messageText =
     text || (row.message.streaming || row.suppressEmptyResponse ? "" : gt("(empty response)"));
+  const decisionCardsEnabled = useClientSettings((settings) => settings.decisionCardsEnabled);
+  const extraction =
+    decisionCardsEnabled && !row.message.streaming
+      ? extractAssistantMessageDecisionCards(messageText)
+      : null;
+  const renderedText =
+    extraction !== null && extraction.hasCards ? extraction.cleanText : messageText;
+  const decisionCards = (() => {
+    if (extraction === null || !extraction.hasCards || ctx.threadRef == null) return [];
+    const shell = readThreadShell(ctx.threadRef);
+    return (
+      resolveThreadDecisionCards({
+        messages: threadDecisionMessages(ctx.threadRef),
+        ...(shell?.pullRequests !== undefined
+          ? {
+              pullRequests: shell.pullRequests.map((link) => ({
+                projectId: shell.projectId,
+                repository: link.repository,
+                number: link.number,
+                url: link.url,
+              })),
+            }
+          : {}),
+      }).get(String(row.message.id)) ?? []
+    );
+  })();
 
   return (
     <>
@@ -50,7 +104,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             listRef={ctx.listRef}
           >
             <ChatMarkdown
-              text={messageText}
+              text={renderedText}
               renderInsights
               cwd={ctx.markdownCwd}
               agentDirectories={() =>
@@ -68,6 +122,13 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
               onImageExpand={ctx.onImageExpand}
             />
           </AssistantCitationSource>
+          {decisionCards.length > 0 ? (
+            <DecisionCardList
+              cards={decisionCards}
+              canReply={ctx.canOperateThread && ctx.onSendAppMessage !== undefined}
+              onSendReply={ctx.canOperateThread ? ctx.onSendAppMessage : undefined}
+            />
+          ) : null}
         </div>
         {!row.showAssistantMeta && row.projectedItem?.item.status === "interrupted" ? (
           <div className="mt-1.5 flex">

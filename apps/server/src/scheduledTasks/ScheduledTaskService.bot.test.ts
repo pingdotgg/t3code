@@ -2,7 +2,9 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { BotId, BotProfile, ScheduledTaskUpsertInput } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -41,6 +43,17 @@ const botProfile = (id: string, enabled = true): BotProfile =>
 const launchedMessages: Array<{ text: string; freshContext?: boolean }> = [];
 const sentMessages: Array<{ text: string; freshContext: boolean | undefined }> = [];
 const dispatches: Array<Record<string, unknown>> = [];
+const reportFires: Array<{
+  readonly dedupeKey: string;
+  readonly outcome: string;
+  readonly summary: string;
+  readonly threadId: string | null;
+  readonly evidence: ReadonlyArray<{ readonly kind: string; readonly reference: string }>;
+}> = [];
+let reportFired: Deferred.Deferred<void> | null = null;
+let lastSentMessageId: string | null = null;
+let assistantTextForRun = "Shipped the fixes.";
+let sendShouldFail = false;
 
 const botLayer = (baseDir: string) => {
   const botStoreLayer = BotStore.layer.pipe(
@@ -75,6 +88,9 @@ const botLayer = (baseDir: string) => {
         Layer.mock(ThreadLaunchService.ThreadLaunchService)({
           launch: (input) =>
             Effect.sync(() => {
+              if (input.initialMessage?.messageId !== undefined) {
+                lastSentMessageId = input.initialMessage.messageId as string;
+              }
               launchedMessages.push({ text: input.initialMessage?.text ?? "" });
               return {
                 threadId: `thread-${launchedMessages.length}`,
@@ -88,19 +104,53 @@ const botLayer = (baseDir: string) => {
         }),
         Layer.mock(ThreadManagementService.ThreadManagementService)({
           sendToThread: (input) =>
-            Effect.sync(
-              () =>
-                void sentMessages.push({
-                  text: input.text,
-                  freshContext: input.freshContext,
-                }) as never,
-            ),
+            Effect.sync(() => {
+              lastSentMessageId = input.messageId as string;
+              sentMessages.push({
+                text: input.text,
+                freshContext: input.freshContext,
+              });
+              if (sendShouldFail) {
+                throw new Error("dispatch exploded");
+              }
+              return undefined as never;
+            }),
           getThreadShell: () =>
             Effect.succeed({
               projectId: "project-1",
               deletedAt: null,
               archivedAt: null,
             } as never),
+          getProjectThreadRecords: (_thread, keys) =>
+            Effect.succeed({
+              runs:
+                (keys as ReadonlyArray<string>).includes("runs") && lastSentMessageId !== null
+                  ? [{ id: "run-1", userMessageId: lastSentMessageId, status: "running" }]
+                  : [],
+              turnItems: (keys as ReadonlyArray<string>).includes("turnItems")
+                ? [{ type: "assistant_message", text: assistantTextForRun }]
+                : [],
+              messages: [],
+            } as never),
+          waitForThread: () =>
+            Effect.succeed({
+              run: { id: "run-1", status: "completed" },
+            } as never),
+        }),
+        Layer.succeed(ScheduledTaskService.ScheduledTaskRunReportHook, {
+          onTaskRunFinished: (input) =>
+            Effect.gen(function* () {
+              reportFires.push({
+                dedupeKey: input.dedupeKey,
+                outcome: input.outcome,
+                summary: input.summary,
+                threadId: input.threadId as string | null,
+                evidence: input.evidence,
+              });
+              if (reportFired !== null) {
+                Deferred.doneUnsafe(reportFired, Exit.void);
+              }
+            }),
         }),
         Layer.mock(SecretRequests.SecretRequests)({}),
       ),
@@ -130,6 +180,11 @@ const withBotServices = <A, E>(
     launchedMessages.length = 0;
     sentMessages.length = 0;
     dispatches.length = 0;
+    reportFires.length = 0;
+    reportFired = yield* Deferred.make<void>();
+    lastSentMessageId = null;
+    assistantTextForRun = "Shipped the fixes.";
+    sendShouldFail = false;
     return yield* body.pipe(Effect.provide(botLayer(baseDir)));
   }).pipe(
     Effect.scoped,
@@ -252,6 +307,72 @@ it.effect("blocks a task whose bot is disabled until it is re-enabled", () =>
       const fired = yield* service.runNow({ id: created.task.id });
       expect(fired.task.lastRunStatus).toBe("succeeded");
       expect(launchedMessages).toHaveLength(1);
+    }),
+  ),
+);
+
+it.effect("fires the run report hook with delivered classification and thread evidence", () =>
+  withBotServices(
+    Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const created = yield* service.upsert(
+        yield* decodeInput({
+          ...input,
+          schedule: { type: "interval", everyMs: 60_000 },
+        }),
+      );
+      yield* service.runNow({ id: created.task.id });
+      expect(reportFired).not.toBeNull();
+      yield* Deferred.await(reportFired!);
+      expect(reportFires).toHaveLength(1);
+      const fire = reportFires[0]!;
+      expect(fire.outcome).toBe("delivered");
+      expect(fire.dedupeKey).toMatch(
+        new RegExp(`^scheduled_task:${created.task.id}:.+:delivered$`),
+      );
+      expect(fire.threadId).not.toBeNull();
+      expect(fire.evidence.some((entry) => entry.kind === "thread")).toBe(true);
+    }),
+  ),
+);
+
+it.effect("classifies a nothing_new final message as nothing_new", () =>
+  withBotServices(
+    Effect.gen(function* () {
+      assistantTextForRun = "Scan complete.\n[nothing_new]";
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const created = yield* service.upsert(
+        yield* decodeInput({
+          ...input,
+          schedule: { type: "interval", everyMs: 60_000 },
+        }),
+      );
+      yield* service.runNow({ id: created.task.id });
+      yield* Deferred.await(reportFired!);
+      expect(reportFires[0]?.outcome).toBe("nothing_new");
+      expect(reportFires[0]?.dedupeKey.endsWith(":nothing_new")).toBe(true);
+    }),
+  ),
+);
+
+it.effect("fires the run report hook with failed classification on dispatch failure", () =>
+  withBotServices(
+    Effect.gen(function* () {
+      sendShouldFail = true;
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const created = yield* service.upsert(
+        yield* decodeInput({
+          ...input,
+          schedule: { type: "interval", everyMs: 60_000 },
+          threadId: "thread-bound",
+          threadMode: "continue",
+        }),
+      );
+      yield* service.runNow({ id: created.task.id }).pipe(Effect.ignore);
+      yield* Deferred.await(reportFired!);
+      const fire = reportFires[0]!;
+      expect(fire.outcome).toBe("failed");
+      expect(fire.dedupeKey.endsWith(":failed")).toBe(true);
     }),
   ),
 );

@@ -129,8 +129,12 @@ import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as BotService from "./bots/BotService.ts";
 import * as DeliverableService from "./bots/DeliverableService.ts";
+import * as EventConnectorService from "./bots/EventConnectorService.ts";
+import * as MemoryProvenanceService from "./bots/MemoryProvenanceService.ts";
+import * as RunReportService from "./bots/RunReportService.ts";
 import * as BotImportService from "./bots/import/BotImportService.ts";
 import * as PipelineService from "./bots/PipelineService.ts";
+import * as DowntimeRecoveryService from "./bots/DowntimeRecoveryService.ts";
 import * as TeamService from "./bots/TeamService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as TelegramNotifier from "./notifications/TelegramNotifier.ts";
@@ -1404,9 +1408,13 @@ export const layerWsRpc = (
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
       const bots = yield* BotService.BotService;
       const deliverables = yield* DeliverableService.DeliverableService;
+      const eventConnectors = yield* EventConnectorService.EventConnectorService;
+      const memoryProvenance = yield* MemoryProvenanceService.MemoryProvenanceService;
+      const runReports = yield* RunReportService.RunReportService;
       const botImport = yield* BotImportService.BotImportService;
       const teams = yield* TeamService.TeamService;
       const pipelines = yield* PipelineService.PipelineService;
+      const downtimeRecovery = yield* DowntimeRecoveryService.DowntimeRecoveryService;
       const workflows = yield* Workflows.Workflows;
       const telegramNotifier = yield* TelegramNotifier.TelegramNotifier;
       const telegramRemoteControl = yield* TelegramRemoteControl.TelegramRemoteControl;
@@ -2334,7 +2342,34 @@ export const layerWsRpc = (
           Effect.annotateCurrentSpan({ "bot_deliverable.id": input.id }).pipe(
             Effect.andThen(deliverables.revokePublish(input)),
           ),
+        [WS_METHODS.botEventConnectorsList]: (input) => eventConnectors.list(input),
+        [WS_METHODS.botEventConnectorsSubscribe]: (input) => eventConnectors.subscribeList(input),
+        [WS_METHODS.botEventConnectorsUpsert]: (input) => eventConnectors.upsert(input),
+        [WS_METHODS.botEventConnectorsDelete]: (input) =>
+          Effect.annotateCurrentSpan({ "bot_event_connector.id": input.id }).pipe(
+            Effect.andThen(eventConnectors.delete(input)),
+          ),
+        [WS_METHODS.botEventConnectorsTestEvent]: (input) =>
+          Effect.annotateCurrentSpan({ "bot_event_connector.id": input.id }).pipe(
+            Effect.andThen(eventConnectors.sendTestEvent(input)),
+          ),
         [WS_METHODS.botsSubscribe]: (input) => bots.subscribeList(input),
+        [WS_METHODS.botMemoryProposalsList]: (input) => memoryProvenance.list(input),
+        [WS_METHODS.botMemoryProposalsSubscribe]: (input) => memoryProvenance.subscribeList(input),
+        [WS_METHODS.botMemoryProposalsAccept]: (input) =>
+          Effect.annotateCurrentSpan({ "memory_proposal.id": input.proposalId }).pipe(
+            Effect.andThen(memoryProvenance.accept(input)),
+          ),
+        [WS_METHODS.botMemoryProposalsDelete]: (input) =>
+          Effect.annotateCurrentSpan({ "memory_proposal.id": input.proposalId }).pipe(
+            Effect.andThen(memoryProvenance.delete(input)),
+          ),
+        [WS_METHODS.botRunReportsList]: (input) => runReports.list(input),
+        [WS_METHODS.botRunReportsSubscribe]: (input) => runReports.subscribeList(input),
+        [WS_METHODS.botRunReportsResume]: (input) =>
+          Effect.annotateCurrentSpan({ "bot_run_report.id": input.reportId }).pipe(
+            Effect.andThen(runReports.resume(input)),
+          ),
         [WS_METHODS.botsGet]: (input) => bots.get(input),
         [WS_METHODS.botsUpsert]: (input) => bots.upsert(input),
         [WS_METHODS.botsSetEnabled]: (input) =>
@@ -2373,6 +2408,10 @@ export const layerWsRpc = (
           Effect.annotateCurrentSpan({ "pipeline.id": input.pipelineId }).pipe(
             Effect.andThen(pipelines.run(input)),
           ),
+        [WS_METHODS.downtimeRecoveryList]: (input) => downtimeRecovery.list(input),
+        [WS_METHODS.downtimeRecoverySubscribe]: (input) => downtimeRecovery.subscribeList(input),
+        [WS_METHODS.downtimeRecoveryResume]: (input) => downtimeRecovery.resume(input),
+        [WS_METHODS.downtimeRecoveryCancel]: (input) => downtimeRecovery.cancel(input),
         [WS_METHODS.botsImportScan]: (input) => botImport.scan(input),
         [WS_METHODS.botsImportApply]: (input) => botImport.apply(input),
         [WS_METHODS.botsExport]: (input) => botImport.exportBots(input),

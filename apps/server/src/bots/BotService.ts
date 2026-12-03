@@ -20,10 +20,14 @@ import {
   type BotRunNowResult,
   type BotSetEnabledInput,
   type BotUpsertInput,
+  type ScheduledTask,
+  type ThreadId,
   botRuntimeMode,
   botThreadTag,
   CommandId,
   MessageId,
+  unattendedProfileInstructions,
+  validateUnattendedBotApprovalMode,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -42,6 +46,8 @@ import { TeamStore } from "./TeamStore.ts";
 import { botInstructions } from "./botInstructions.ts";
 import { teamsLedBy } from "./botTeams.ts";
 import { botPrompt } from "@t3tools/shared/botPrompt";
+import * as ServerSettings from "../serverSettings.ts";
+import { UnattendedBudgetService } from "./UnattendedBudgetService.ts";
 
 function botError(message: string, input?: { botId?: BotId; cause?: unknown }) {
   return new BotError({
@@ -61,6 +67,23 @@ export const botHookLayer = Layer.unwrap(
     const store = yield* BotStore;
     const teamStore = yield* TeamStore;
     const orchestrator = yield* Orchestrator.OrchestratorV2;
+    // Optional so the hook keeps working in tests and graphs without them: the
+    // unattended guardrails simply stay off where they cannot be evaluated.
+    const settingsOption = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+    const budgetOption = yield* Effect.serviceOption(UnattendedBudgetService);
+
+    const unattendedEnabled = Effect.fnUntraced(function* () {
+      if (Option.isNone(settingsOption)) return false;
+      return yield* settingsOption.value.getSettings.pipe(
+        Effect.map((settings) => settings.botUnattendedProfileEnabled),
+        Effect.orElseSucceed(() => false),
+      );
+    });
+
+    const activeUnattendedProfile = Effect.fnUntraced(function* (bot: Bot) {
+      if (!(yield* unattendedEnabled())) return undefined;
+      return bot.unattendedProfile?.enabled === true ? bot.unattendedProfile : undefined;
+    });
 
     const prompt: ScheduledTasks.ScheduledTaskBotHookShape["prompt"] = Effect.fn(
       "ScheduledTaskBotHook.prompt",
@@ -69,15 +92,17 @@ export const botHookLayer = Layer.unwrap(
       if (!context.launching && !context.freshContext) return text;
       const entry = yield* store.get(task.botId).pipe(Effect.result);
       if (entry._tag === "Failure") return text;
+      const base = botInstructions({
+        soul: entry.success.soul,
+        memory: entry.success.memory,
+        skills: entry.success.skills,
+        skillsDir: entry.success.skillsDir,
+        teams: yield* teamsLedBy(store, teamStore, task.botId),
+      });
+      const unattended = yield* activeUnattendedProfile(entry.success.bot);
       return botPrompt(
         entry.success.bot,
-        botInstructions({
-          soul: entry.success.soul,
-          memory: entry.success.memory,
-          skills: entry.success.skills,
-          skillsDir: entry.success.skillsDir,
-          teams: yield* teamsLedBy(store, teamStore, task.botId),
-        }),
+        unattended === undefined ? base : `${base}\n\n${unattendedProfileInstructions(unattended)}`,
         text,
       );
     });
@@ -86,6 +111,18 @@ export const botHookLayer = Layer.unwrap(
       "ScheduledTaskBotHook.afterLaunch",
     )(function* (task, threadId) {
       if (task.botId === undefined) return;
+      if (Option.isSome(budgetOption)) {
+        const bot = yield* store.find(task.botId).pipe(Effect.orElseSucceed(() => undefined));
+        if (bot !== undefined && (yield* activeUnattendedProfile(bot)) !== undefined) {
+          yield* budgetOption.value
+            .recordRunStarted({
+              botId: task.botId,
+              runKey: threadId,
+              nowMs: DateTime.toEpochMillis(yield* DateTime.now),
+            })
+            .pipe(Effect.ignore);
+        }
+      }
       yield* orchestrator
         .dispatch({
           type: "thread.tag.set",
@@ -105,7 +142,10 @@ export const botHookLayer = Layer.unwrap(
       Effect.fn("ScheduledTaskBotHook.workspaceConfined")(function* (task) {
         if (task.botId === undefined) return false;
         const bot = yield* store.find(task.botId);
-        return bot?.stayInProject ?? false;
+        if (bot === undefined) return false;
+        // Unattended runs are always confined; nothing silent reaches Full access breadth.
+        if ((yield* activeUnattendedProfile(bot)) !== undefined) return true;
+        return bot.stayInProject;
       });
 
     const blocked: ScheduledTasks.ScheduledTaskBotHookShape["blocked"] = Effect.fn(
@@ -115,11 +155,40 @@ export const botHookLayer = Layer.unwrap(
       const bot = yield* store.find(task.botId);
       if (bot === undefined) return "Its bot was deleted.";
       if (!bot.enabled) return "Its bot is disabled.";
+      const unattended = yield* activeUnattendedProfile(bot);
+      if (unattended !== undefined) {
+        const invalid = validateUnattendedBotApprovalMode(bot.approvalMode, unattended);
+        if (invalid !== null) return invalid;
+        if (Option.isSome(budgetOption)) {
+          const verdict = yield* budgetOption.value
+            .checkBudget({
+              botId: task.botId,
+              profile: unattended,
+              nowMs: DateTime.toEpochMillis(yield* DateTime.now),
+              // The hook cannot verify cost reporting, so it never claims a dollar cap.
+              providerReportsCost: false,
+            })
+            .pipe(Effect.orElseSucceed(() => undefined));
+          if (verdict !== undefined && !verdict.allowed) {
+            return verdict.message ?? "The unattended budget is exhausted.";
+          }
+        }
+      }
       return undefined;
     });
 
     const botExists: ScheduledTasks.ScheduledTaskBotHookShape["botExists"] = (id) =>
       store.find(id).pipe(Effect.map((bot) => bot !== undefined));
+
+    const onRunFinished = Effect.fn("ScheduledTaskBotHook.onRunFinished")(function* (
+      task: ScheduledTask,
+      threadId: ThreadId,
+    ) {
+      if (task.botId === undefined || Option.isNone(budgetOption)) return;
+      yield* budgetOption.value
+        .recordRunFinished({ botId: task.botId, runKey: threadId })
+        .pipe(Effect.ignore);
+    });
 
     return Layer.succeed(ScheduledTasks.ScheduledTaskBotHook, {
       prompt,
@@ -127,6 +196,7 @@ export const botHookLayer = Layer.unwrap(
       workspaceConfined,
       blocked,
       botExists,
+      onRunFinished,
     });
   }),
 );
@@ -188,6 +258,8 @@ export const layer = Layer.effect(
       return profile;
     };
 
+    const settingsOption = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+
     const upsert: BotService["Service"]["upsert"] = Effect.fn("BotService.upsert")(
       function* (input) {
         yield* requireProject(input.projectId, input.id);
@@ -201,6 +273,22 @@ export const layer = Layer.effect(
             .allocateId(input.name)
             .pipe(Effect.mapError((cause) => botError("Could not allocate a bot id.", { cause }))));
         const now = DateTime.formatIso(yield* DateTime.now);
+        const effectiveUnattendedProfile = input.unattendedProfile ?? existing?.unattendedProfile;
+        if (effectiveUnattendedProfile !== undefined && Option.isSome(settingsOption)) {
+          const featureEnabled = yield* settingsOption.value.getSettings.pipe(
+            Effect.map((settings) => settings.botUnattendedProfileEnabled),
+            Effect.orElseSucceed(() => false),
+          );
+          if (featureEnabled) {
+            const invalid = validateUnattendedBotApprovalMode(
+              input.approvalMode,
+              effectiveUnattendedProfile,
+            );
+            if (invalid !== null) {
+              return yield* botError(invalid, { botId: id });
+            }
+          }
+        }
         const profile: BotProfile = {
           id,
           name: input.name,
@@ -219,6 +307,9 @@ export const layer = Layer.effect(
           ...(input.avatar === undefined ? {} : { avatar: input.avatar }),
           ...(input.role === undefined ? {} : { role: input.role }),
           ...(input.description === undefined ? {} : { description: input.description }),
+          ...(effectiveUnattendedProfile === undefined
+            ? {}
+            : { unattendedProfile: effectiveUnattendedProfile }),
         };
         const bot = yield* store.write(profile, input.soul, input.memory);
         return { bot };
