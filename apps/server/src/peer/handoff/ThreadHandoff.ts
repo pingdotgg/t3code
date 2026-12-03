@@ -116,6 +116,12 @@ const SUBAGENTS_STILL_WORK =
 const fromRemote = (cause: OrchestratorMcpFailure) =>
   new ThreadHandoffError({ reason: "failed", message: cause.message, cause });
 
+const sliceSafe = (text: string, max: number): string => {
+  if (text.length <= max) return text;
+  const last = text.charCodeAt(max - 1);
+  return text.slice(0, last >= 0xd800 && last <= 0xdbff ? max - 1 : max);
+};
+
 const make = Effect.gen(function* () {
   const handoffs = yield* Scope.Scope;
   const threads = yield* ThreadManagement.ThreadManagementService;
@@ -281,7 +287,7 @@ const make = Effect.gen(function* () {
               continue;
             const imported = {
               role: message.role === "user" ? ("user" as const) : ("assistant" as const),
-              text: message.text.slice(0, 200_000),
+              text: sliceSafe(message.text, 200_000),
               createdAt: DateTime.formatIso(message.createdAt),
             };
             bytes += Buffer.byteLength(JSON.stringify(imported)) + 1;
