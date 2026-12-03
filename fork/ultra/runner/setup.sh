@@ -41,7 +41,8 @@ if [ ! -e "$R/.runner" ]; then
   [ -n "${TOKEN:-}" ] || { echo "no registration token on stdin" >&2; exit 1; }
   # A token goes only to a runner unpacked anew from the release checked by its sum, never to one already there (its user
   # could have changed it).
-  systemctl stop "$UNIT" 2> /dev/null || true
+  if systemctl is-active --quiet "$UNIT"; then systemctl stop "$UNIT"; fi
+  if pgrep -u "$U" > /dev/null; then echo "processes of $U still run (pgrep -u $U): stop them first" >&2; exit 1; fi
   rm -rf "$R"
   T=$(mktemp -d)
   trap 'rm -rf "$T"' EXIT

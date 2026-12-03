@@ -35,8 +35,13 @@ if [ -n "$CURRENT" ]; then
   LIVE=$(printf '%s\n' "$CURRENT" | sed -n 's#^releases/\([0-9a-f]\{40\}\)$#\1#p')
   [ -n "$LIVE" ] || { echo "$ZONE's current release isn't one this can read ($CURRENT): a person looks first" >&2; exit 1; }
 fi
-# Live only if it runs and answers too: a release cut short after current moved is put in place again.
-if [ "$LIVE" = "$SHA" ] && systemctl is-active --quiet "invz-$ZONE.service" &&
+# Live only if its server started after current last moved, runs and answers: a release cut short after current moved (the
+# release before still running) is put in place again. When unsure, it is: that restarts the same release.
+# In microseconds: release.sh restarts the server within a second of moving current.
+started=$(date -d "$(systemctl show -p ExecMainStartTimestamp --value --timestamp=us+utc "invz-$ZONE.service")" +%s.%6N 2> /dev/null || echo 0)
+moved=$(stat -c %.6Y "/opt/invz-$ZONE/current" 2> /dev/null || echo 0)
+if [ "$LIVE" = "$SHA" ] && awk -v a="$started" -v b="$moved" 'BEGIN { exit !(a > b) }' &&
+  systemctl is-active --quiet "invz-$ZONE.service" &&
   curl -fs -m 5 -o /dev/null "http://127.0.0.1:$PORT/.well-known/t3/environment"; then
   echo "$SHORT is live in $ZONE already, and answers"
   exit 0
@@ -46,12 +51,16 @@ code=0
 as invrelease bash -c 'set -e; t=$(mktemp -d); trap "rm -rf \"$t\"" EXIT
   git clone -q --bare --filter=tree:0 --single-branch --branch main --no-tags "$1" "$t"
   GIT_NO_LAZY_FETCH=1 git -C "$t" merge-base --is-ancestor "$2" main || exit 2
-  if [ -n "$3" ] && GIT_NO_LAZY_FETCH=1 git -C "$t" merge-base --is-ancestor "$2" "$3" 2> /dev/null; then exit 3; fi' \
+  [ -n "$3" ] || exit 0
+  # 0: older than what is live; 1: not; anything else (the live commit isn'"'"'t on main): a person decides.
+  older=0; GIT_NO_LAZY_FETCH=1 git -C "$t" merge-base --is-ancestor "$2" "$3" 2> /dev/null || older=$?
+  case $older in 0) exit 3 ;; 1) exit 0 ;; *) exit 4 ;; esac' \
   _ "$REPO" "$SHA" "$LIVE" || code=$?
 case $code in
   0) echo "$SHORT is on main, after what's live in $ZONE (${LIVE:0:12})" ;;
   2) echo "no release of $SHA: it isn't on main" >&2; exit 1 ;;
   3) echo "no release of $SHA: it is older than what's live in $ZONE (${LIVE:0:12})" >&2; exit 1 ;;
+  4) echo "no release of $SHA: what's live in $ZONE (${LIVE:0:12}) isn't on main, so a person decides" >&2; exit 1 ;;
   *) echo "no release of $SHA: main couldn't be read" >&2; exit 1 ;;
 esac
 
