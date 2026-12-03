@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 
 import { usePrimarySettings } from "../hooks/useSettings";
 
@@ -80,10 +80,18 @@ const unconfiguredState: WorkspaceMcpAppsState = {
   error: null,
 };
 
+// Shown while the store has not yet followed a changed endpoint, instead of the old endpoint's pages.
+const followingState: WorkspaceMcpAppsState = {
+  ...unconfiguredState,
+  loading: true,
+  loaded: false,
+};
+
 let state: WorkspaceMcpAppsState = unconfiguredState;
 
 const listeners = new Set<() => void>();
 let inFlightFetch: Promise<void> | null = null;
+let latestFetch = 0;
 let eventsSubscribed = false;
 
 function setState(updater: (prev: WorkspaceMcpAppsState) => WorkspaceMcpAppsState) {
@@ -145,6 +153,9 @@ function followEndpoint(endpoint: string): void {
 export async function fetchWorkspaceMcpApps(refresh = false): Promise<void> {
   if (inFlightFetch && !refresh) return inFlightFetch;
   const endpoint = state.endpoint;
+  // Two refreshes can resolve out of order; only the latest one started may land.
+  const fetchId = ++latestFetch;
+  const isStale = () => fetchId !== latestFetch || state.endpoint !== endpoint;
   setState((prev) => ({ ...prev, loading: true, error: null }));
   const req = (async () => {
     try {
@@ -157,7 +168,7 @@ export async function fetchWorkspaceMcpApps(refresh = false): Promise<void> {
         sidebarItemsBySlug: Record<string, Array<WorkspaceMcpAppSidebarItem>>;
         status: WorkspaceMcpAppsStatus;
       };
-      if (state.endpoint !== endpoint) return;
+      if (isStale()) return;
       if (data.status.configured) {
         ensureEventsSubscribed();
       }
@@ -190,7 +201,7 @@ export async function fetchWorkspaceMcpApps(refresh = false): Promise<void> {
         };
       });
     } catch (err) {
-      if (state.endpoint !== endpoint) return;
+      if (isStale()) return;
       setState((prev) => ({
         ...prev,
         loading: false,
@@ -231,6 +242,8 @@ export function clearActiveWorkspaceMcpItem(): void {
 export function useWorkspaceMcpAppsState(): WorkspaceMcpAppsState {
   const endpoint = usePrimarySettings((settings) => settings.workspaceMcp.url);
   const snap = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  if (typeof window !== "undefined") followEndpoint(endpoint);
-  return endpoint === "" ? unconfiguredState : snap;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- points the shared module store at the configured endpoint after commit, since publishing during render warns
+  useEffect(() => followEndpoint(endpoint), [endpoint]);
+  if (endpoint === "") return unconfiguredState;
+  return snap.endpoint === endpoint ? snap : followingState;
 }

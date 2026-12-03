@@ -4,9 +4,13 @@ import {
   filterUnlockedClientSettingsPatch,
   type ManagedPolicySummary,
 } from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { parseWorkspaceMcpUiLink } from "./workspaceMcpApps";
+import {
+  fetchWorkspaceMcpApps,
+  getWorkspaceMcpAppsSnapshot,
+  parseWorkspaceMcpUiLink,
+} from "./workspaceMcpApps";
 
 const policyHiding = (locked: boolean): ManagedPolicySummary => ({
   organization: "Acme Fastigheter",
@@ -62,5 +66,43 @@ describe("parseWorkspaceMcpUiLink", () => {
       itemId: "prop_sodra_hamnen",
     });
     expect(parseWorkspaceMcpUiLink("https://example.test/docs")).toBeNull();
+  });
+});
+
+describe("fetchWorkspaceMcpApps", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps the latest refresh when an older one resolves after it", async () => {
+    const answers: Array<(slug: string) => void> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        () =>
+          new Promise<Response>((resolve) => {
+            answers.push((slug) =>
+              resolve(
+                Response.json({
+                  pages: [{ slug }],
+                  sidebarItemsBySlug: {},
+                  status: { configured: false },
+                }),
+              ),
+            );
+          }),
+      ),
+    );
+
+    const older = fetchWorkspaceMcpApps(true);
+    const newer = fetchWorkspaceMcpApps(true);
+    answers[1]!("plana-lagstiftning");
+    await newer;
+    answers[0]!("plana-mallar");
+    await older;
+
+    expect(getWorkspaceMcpAppsSnapshot().pages.map((page) => page.slug)).toEqual([
+      "plana-lagstiftning",
+    ]);
   });
 });
