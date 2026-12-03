@@ -20,7 +20,6 @@ import {
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
-import { environmentCatalog } from "../connection/catalog";
 import { appAtomRegistry } from "../state/atom-registry";
 import { assetEnvironment } from "../state/assets";
 import { attachmentEnvironment } from "../state/attachments";
@@ -362,8 +361,8 @@ export const uploadComposerAttachment = Effect.fn("uploadComposerAttachment")(fu
       releaseCreatedUploadsQuietly(environmentId, [result.attachmentId!]),
     );
   }
-  if (transportFailed) {
-    void runAtomCommand(appAtomRegistry, environmentCatalog.checkHttpOrigin, environmentId, {
+  if (transportFailed && attachmentEnvironment.checkHttpOrigin) {
+    void runAtomCommand(appAtomRegistry, attachmentEnvironment.checkHttpOrigin, environmentId, {
       reportFailure: false,
       reportDefect: false,
     });

@@ -398,6 +398,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           cancel: Deferred.Deferred<void>;
           fiber: Fiber.Fiber<void>;
           requestUpgrade: boolean;
+          requestHttpOriginCheck: boolean;
         }
       | undefined;
     const save = Effect.fnUntraced(function* (
@@ -421,11 +422,17 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     });
     const applyReport = Effect.fnUntraced(function* (
       reported: ReadonlyArray<ReportedEndpoint>,
-      options: { readonly requestUpgrade: boolean },
+      options: {
+        readonly requestUpgrade: boolean;
+        readonly requestHttpOriginCheck: boolean;
+      },
     ) {
       let retryRequestUpgrade = options.requestUpgrade;
+      let retryRequestHttpOriginCheck = options.requestHttpOriginCheck;
       if (pendingRetry !== undefined) {
         retryRequestUpgrade = retryRequestUpgrade || pendingRetry.requestUpgrade;
+        retryRequestHttpOriginCheck =
+          retryRequestHttpOriginCheck || pendingRetry.requestHttpOriginCheck;
         // Cancel the delay, or wait for an in-flight save without adopting its interruption.
         yield* Deferred.succeed(pendingRetry.cancel, undefined);
         yield* Fiber.await(pendingRetry.fiber);
@@ -443,22 +450,34 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         while (true) {
           const canceled = yield* Deferred.await(cancel).pipe(Effect.timeoutOption(delay));
           if (Option.isSome(canceled)) return;
-          if (yield* save(reported, fingerprint, retryRequestUpgrade)) return;
+          if (yield* save(reported, fingerprint, retryRequestUpgrade)) {
+            if (retryRequestHttpOriginCheck) {
+              yield* retryHttpOriginCheck(lease);
+            }
+            return;
+          }
           delay = Math.min(delay * 2, RETRY_MAX_DELAY_MS);
         }
       }).pipe(Effect.forkIn(scope));
-      pendingRetry = { cancel, fiber, requestUpgrade: retryRequestUpgrade };
+      pendingRetry = {
+        cancel,
+        fiber,
+        requestUpgrade: retryRequestUpgrade,
+        requestHttpOriginCheck: retryRequestHttpOriginCheck,
+      };
     }, lock.withPermits(1));
 
     const subscribe = lease.session.subscribeServerConfig().pipe(
       Stream.filter((event) => event.type === "snapshot"),
       Stream.map((event) => event.config.directEndpoints),
       Stream.filter((reported) => reported !== undefined),
-      Stream.runForEach((reported) => applyReport(reported, { requestUpgrade: true })),
+      Stream.runForEach((reported) =>
+        applyReport(reported, { requestUpgrade: true, requestHttpOriginCheck: false }),
+      ),
       Effect.ignoreCause({ log: true }),
     );
     const applyNow = (reported: ReadonlyArray<ReportedEndpoint>) =>
-      applyReport(reported, { requestUpgrade: false });
+      applyReport(reported, { requestUpgrade: false, requestHttpOriginCheck: true });
     return { subscribe, applyNow };
   });
 
@@ -618,6 +637,16 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     routeIndex(lease).pipe(
       Effect.flatMap((index) =>
         index > 0 ? Queue.offer(betterRouteChecks, lease).pipe(Effect.asVoid) : Effect.void,
+      ),
+    );
+  const retryHttpOriginCheck = (lease: ConnectedLease) =>
+    isLiveLease(lease).pipe(
+      Effect.flatMap((live) =>
+        live
+          ? Ref.update(lastHttpOriginCheck, (last) =>
+              last?.session === lease.session ? undefined : last,
+            ).pipe(Effect.andThen(Queue.offer(httpOriginChecks, lease)), Effect.asVoid)
+          : Effect.void,
       ),
     );
 

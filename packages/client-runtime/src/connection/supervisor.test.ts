@@ -3920,7 +3920,12 @@ describe("EnvironmentSupervisor routes", () => {
             connectionRouteId(prepared.target) === "bearer:old-dns"
               ? Ref.get(oldAlive).pipe(Effect.map((alive) => (alive ? "answered" : "silent")))
               : Effect.succeed("answered"),
-          preflight: () => Effect.succeed("silent" as const),
+          preflight: (route) =>
+            Effect.succeed(
+              connectionRouteId(route.target) === renamedId
+                ? ("ready" as const)
+                : ("silent" as const),
+            ),
           prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
         });
         const supervisor = yield* EnvironmentSupervisor.make(entry, {
@@ -3964,14 +3969,18 @@ describe("EnvironmentSupervisor routes", () => {
         yield* Deferred.await(secondSaveFailed);
         yield* TestClock.adjust(0);
 
-        // Persistence recovers on the next retry tick.
+        // Persistence recovers on the next retry tick and triggers HTTP failover to the renamed host.
         yield* TestClock.adjust("1 second");
         yield* Deferred.await(renamedSaved);
+        yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "connected" && state.generation === 2,
+        );
         expect(
-          (yield* Ref.get(current)).alternateRoutes?.map((route) =>
-            connectionRouteId(route.target),
+          connectionRouteId(
+            Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target,
           ),
-        ).toContain(renamedId);
+        ).toBe(renamedId);
       }).pipe(Effect.provide(TestClock.layer())),
   );
 });

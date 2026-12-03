@@ -45,10 +45,6 @@ vi.mock("@t3tools/client-runtime/state/runtime", async () => {
   };
 });
 
-vi.mock("../connection/catalog", () => ({
-  environmentCatalog: { checkHttpOrigin: mocks.checkHttpOrigin },
-}));
-
 vi.mock("../state/atom-registry", () => ({
   appAtomRegistry: { get: mocks.readAtom },
 }));
@@ -72,6 +68,7 @@ vi.mock("../state/attachments", async () => {
           ),
       },
       remove: mocks.removeUpload,
+      checkHttpOrigin: mocks.checkHttpOrigin,
     },
   };
 });
