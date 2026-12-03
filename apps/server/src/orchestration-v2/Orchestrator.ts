@@ -5462,8 +5462,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             botReport: command.botId === thread.botId ? thread.botReport : null,
           };
         case "thread.bot.report": {
-          const { asks, owed, status, due } = command;
-          return { ...thread, botReport: forkBotReport({ asks, owed, status, due }, now) };
+          const { asks, owed, status, due, items } = command;
+          return { ...thread, botReport: forkBotReport({ asks, owed, status, due, items }, now) };
         }
         case "thread.bot.inbox": // fork: bots
           return { ...thread, botInbox: forkBotInbox(thread.botInbox, command, now) };

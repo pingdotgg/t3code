@@ -3620,6 +3620,7 @@ export const OrchestrationV2Command = Schema.Union([
     owed: Schema.optional(NonNegativeInt),
     status: Schema.String,
     due: Schema.Boolean,
+    items: ForkBotReport.fields.items,
   }),
   // fork: bots. Leaves a message for the bot's next run, and drops the ones a run took.
   Schema.Struct({

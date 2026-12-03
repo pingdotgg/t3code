@@ -195,7 +195,7 @@ import {
   ReviewDiffPreviewResult,
 } from "./review.ts";
 import { KeybindingsConfigError } from "./keybindings.ts";
-import { ForkBotsListResult } from "./forkBots.ts"; // fork: bots
+import { ForkBotQueueResult, ForkBotsListResult } from "./forkBots.ts"; // fork: bots
 import { OrchestrationSearchThreadsError } from "./threadSearch.ts";
 import {
   ProviderMcpSignInCompleteInput,
@@ -637,7 +637,9 @@ export const WS_METHODS = {
   serverGetSettings: "server.getSettings",
   serverUpdateSettings: "server.updateSettings",
   serverDiscoverSourceControl: "server.discoverSourceControl",
-  forkBotsList: "fork.bots.list", // fork: bots
+  // fork: bots. Bot files, and the queue of what bots wait on the user for.
+  forkBotsList: "fork.bots.list",
+  forkBotQueue: "fork.bots.queue",
   serverCheckSecretSource: "server.checkSecretSource",
   serverSearchAcpRegistry: "server.searchAcpRegistry",
   serverPrepareAcpRegistryAgent: "server.prepareAcpRegistryAgent",
@@ -1143,6 +1145,13 @@ const WsForkBotsListRpc = Rpc.make(WS_METHODS.forkBotsList, {
   // fork: bots
   payload: Schema.Struct({}),
   success: ForkBotsListResult,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsForkBotQueueRpc = Rpc.make(WS_METHODS.forkBotQueue, {
+  // fork: bots
+  payload: Schema.Struct({}),
+  success: ForkBotQueueResult,
   error: EnvironmentAuthorizationError,
 });
 
@@ -2677,6 +2686,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsPeerLinksPairLinkRpc,
   WsServerDiscoverSourceControlRpc,
   WsForkBotsListRpc, // fork: bots
+  WsForkBotQueueRpc, // fork: bots
   WsServerCheckSecretSourceRpc,
   WsServerSearchAcpRegistryRpc,
   WsServerPrepareAcpRegistryAgentRpc,
