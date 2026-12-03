@@ -241,25 +241,11 @@ NodeTest.test(
   },
 );
 
-NodeTest.test(
-  "a release refuses a zone set up before its loopback rule, before it writes the unit",
-  () => {
-    const release = NodeFS.readFileSync(
-      NodePath.join(import.meta.dirname, "..", "release-ultra.sh"),
-      "utf8",
-    );
-    const asked = release.indexOf(
-      "test -x /usr/local/sbin/invz-nft-load && test -f $ZONE_ETC/loopback.nft",
-    );
-    const written = release.indexOf("fork/ultra/invz.service |");
-    NodeAssert.ok(
-      asked >= 0 && written > asked,
-      "release-ultra.sh asks for the guard and the rule before writing the unit",
-    );
-    const root = NodeFS.readFileSync(NodePath.join(import.meta.dirname, "release.sh"), "utf8");
-    NodeAssert.match(
-      root,
-      /\[ -x \/usr\/local\/sbin\/invz-nft-load \] && \[ -f "\$ZONE_ETC\/loopback\.nft" \]/,
-    );
-  },
-);
+// The release itself (release-ultra.sh) is tested by running it, in gate.test.ts; here, the host-side check root runs.
+NodeTest.test("root's release refuses a zone set up before its loopback rule", () => {
+  const root = NodeFS.readFileSync(NodePath.join(import.meta.dirname, "release.sh"), "utf8");
+  NodeAssert.match(
+    root,
+    /\[ -x \/usr\/local\/sbin\/invz-nft-load \] && \[ -f "\$ZONE_ETC\/loopback\.nft" \]/,
+  );
+});
