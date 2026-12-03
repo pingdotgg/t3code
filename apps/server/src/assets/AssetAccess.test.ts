@@ -1422,6 +1422,28 @@ describe("AssetAccess", () => {
         renderIntent: "file-preview",
       });
       expect(yield* resolveAsset(dotToken, ".cache/hidden.css")).toBeNull();
+
+      const hiddenHtmlPath = path.join(root, ".preview.html");
+      yield* fileSystem.writeFileString(hiddenHtmlPath, "<h1>Hidden report</h1>");
+      for (const resource of [
+        {
+          _tag: "workspace-file" as const,
+          threadId: ThreadId.make("thread-1"),
+          path: hiddenHtmlPath,
+        },
+        { _tag: "draft-workspace-file" as const, cwd: root, path: "./.preview.html" },
+      ]) {
+        const url = yield* issueAssetUrl({ resource, workspaceRoot: root });
+        const suffix = url.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
+        const hiddenToken = suffix.slice(0, suffix.indexOf("/"));
+        expect(yield* resolveAsset(hiddenToken, ".preview.html")).toEqual({
+          kind: "file",
+          path: yield* fileSystem.realPath(hiddenHtmlPath),
+          renderIntent: "file-preview",
+        });
+        expect(yield* resolveAsset(hiddenToken, "report.css")).toMatchObject({ kind: "file" });
+        expect(yield* resolveAsset(hiddenToken, ".env")).toBeNull();
+      }
       for (const extension of [
         "odt",
         "ods",

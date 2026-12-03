@@ -63,11 +63,14 @@ export function workspaceAssetResource(input: {
   const { relativePath } = mediaFileReference(input.absolutePath, input.workspaceRoot);
   if (input.draft) {
     // Only a relative path gets workspace access, so an HTML page can load the files beside it.
+    // `./` keeps a folder literally named `~` from being read as the home directory.
     return {
       _tag: "draft-workspace-file",
       cwd: input.workspaceRoot,
       path:
-        input.kind === "workspace-file" ? (relativePath ?? input.absolutePath) : input.absolutePath,
+        input.kind === "workspace-file" && relativePath !== undefined
+          ? `./${relativePath}`
+          : input.absolutePath,
     };
   }
   return {

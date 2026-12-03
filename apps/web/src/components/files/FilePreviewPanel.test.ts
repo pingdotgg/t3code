@@ -154,8 +154,11 @@ describe("workspaceAssetResource", () => {
     expect(workspaceAssetResource({ ...input, draft: true })).toEqual({
       _tag: "draft-workspace-file",
       cwd: "/repo",
-      path: "docs/index.html",
+      path: "./docs/index.html",
     });
+    expect(
+      workspaceAssetResource({ ...input, absolutePath: "/repo/~/report.html", draft: true }),
+    ).toEqual({ _tag: "draft-workspace-file", cwd: "/repo", path: "./~/report.html" });
     expect(
       workspaceAssetResource({ ...input, absolutePath: "/tmp/screenshots/shot.png", draft: true }),
     ).toEqual({ _tag: "draft-workspace-file", cwd: "/repo", path: "/tmp/screenshots/shot.png" });

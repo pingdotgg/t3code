@@ -381,7 +381,13 @@ const resolveCanonicalWorkspaceFile = Effect.fn("AssetAccess.resolveCanonicalWor
       const outsideBase = belowBase.startsWith("..") || path.isAbsolute(belowBase);
       // Only the opened page may resolve outside its folder; the files it loads may not.
       if (outsideBase && input.previewEntry !== true) return null;
-      if (!isPreviewDependencyPath(outsideBase ? relative : belowBase, path)) return null;
+      // The opened page may be a hidden file, like its folder; the files it loads may not.
+      const checkedPath = outsideBase
+        ? relative
+        : input.previewEntry === true
+          ? belowBase.replace(/^\.+/, "")
+          : belowBase;
+      if (!isPreviewDependencyPath(checkedPath, path)) return null;
     }
 
     const info = yield* ProjectFaviconResolver.optionOnNotFound(
