@@ -6,6 +6,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 const linking = vi.hoisted(() => ({
   changeLink: vi.fn<(...args: unknown[]) => Promise<void>>(),
+  archivedAt: null as string | null,
 }));
 
 vi.mock(import("~/hooks/usePullRequestLinking"), async (original) => ({
@@ -19,7 +20,12 @@ vi.mock(import("~/hooks/usePullRequestLinking"), async (original) => ({
 vi.mock(import("~/state/entities"), async (original) => ({
   ...(await original()),
   useProjects: () => [],
-  useThreadShell: () => null,
+  useThreadShell: () =>
+    linking.archivedAt === null ? null : ({ archivedAt: linking.archivedAt } as never),
+  readThreadShell: () =>
+    linking.archivedAt === null ? null : ({ archivedAt: linking.archivedAt } as never),
+  readThreadDetailSnapshot: () => null,
+  useQuietThreadProjection: () => null,
 }));
 
 import { RegistryContext } from "@effect/atom-react";
@@ -36,6 +42,7 @@ const enterEvent = (init?: KeyboardEventInit) =>
 
 async function openDialog() {
   linking.changeLink.mockReset().mockResolvedValue(undefined);
+  linking.archivedAt = null;
   appAtomRegistry.reset();
   await using stack = new AsyncDisposableStack();
   stack.defer(() => appAtomRegistry.reset());
@@ -199,5 +206,32 @@ it("closes when leaving its thread, drops unsaved input, and ignores a left thre
     sameThreadPending.resolve(undefined);
     await settlePromise(() => Promise.resolve());
   });
+  await expect.element(dialogPopup).not.toBeInTheDocument();
+});
+
+it("blocks opening and submitting when the target thread is archived", async () => {
+  await using dialog = await openDialog();
+  const dialogPopup = page.getByRole("dialog", { name: "Link pull request" });
+  const threadRef = {
+    environmentId: EnvironmentId.make("environment"),
+    threadId: ThreadId.make("thread"),
+  };
+
+  await dialog.input.fill(PR_URL);
+  linking.archivedAt = "2026-01-02T00:00:00.000Z";
+  await userEvent.keyboard("{Enter}");
+
+  expect(linking.changeLink).not.toHaveBeenCalled();
+  await expect.element(dialogPopup).not.toBeInTheDocument();
+
+  await act(() => openLinkPullRequestDialog(threadRef));
+  await expect.element(dialogPopup).not.toBeInTheDocument();
+
+  linking.archivedAt = null;
+  await dialog.rerender(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <LinkPullRequestDialogHost />
+    </RegistryContext.Provider>,
+  );
   await expect.element(dialogPopup).not.toBeInTheDocument();
 });
