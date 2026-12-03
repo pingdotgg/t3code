@@ -2158,6 +2158,17 @@ export function findNewTaskDraftKeys(
     .map(([key]) => key);
 }
 
+/** Moves every new-task draft of a removed project to `to`, or clears them when nothing remains. */
+export function moveNewTaskDrafts(
+  from: { readonly environmentId: EnvironmentId; readonly projectId: ProjectId },
+  to: { readonly environmentId: EnvironmentId; readonly projectId: ProjectId } | null,
+): void {
+  for (const draftKey of findNewTaskDraftKeys(appAtomRegistry.get(composerDraftsAtom), from)) {
+    if (to) retargetNewTaskDraft(draftKey, to);
+    else clearComposerDraft(draftKey);
+  }
+}
+
 export async function clearComposerDraftsEnvironment(environmentId: EnvironmentId): Promise<void> {
   ensureComposerDraftsLoaded();
   if (loadPromise !== null) {

@@ -23,13 +23,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { projectEnvironment } from "../../state/projects";
 import { useThreadShells } from "../../state/entities";
-import { appAtomRegistry } from "../../state/atom-registry";
-import {
-  clearComposerDraft,
-  composerDraftsAtom,
-  findNewTaskDraftKeys,
-  waitForComposerDraftsLoaded,
-} from "../../state/use-composer-drafts";
+import { moveNewTaskDrafts, waitForComposerDraftsLoaded } from "../../state/use-composer-drafts";
 import {
   readEnvironmentScope,
   useEnvironmentScope,
@@ -261,6 +255,13 @@ function ProjectOverviewContent(props: {
         void (async () => {
           setIsRemoving(true);
           if (!checkRemovalAccess(members)) return;
+          const remainingMember = props.members.find(
+            (candidate) =>
+              !members.some(
+                (member) =>
+                  member.environmentId === candidate.environmentId && member.id === candidate.id,
+              ),
+          );
           for (const member of members) {
             if (!checkRemovalAccess([member])) return;
             const result = await deleteProject({
@@ -280,19 +281,19 @@ function ProjectOverviewContent(props: {
               return;
             }
             await waitForComposerDraftsLoaded()
-              .then(() => {
-                for (const draftKey of findNewTaskDraftKeys(
-                  appAtomRegistry.get(composerDraftsAtom),
-                  {
-                    environmentId: member.environmentId,
-                    projectId: member.id,
-                  },
-                )) {
-                  clearComposerDraft(draftKey);
-                }
-              })
+              .then(() =>
+                moveNewTaskDrafts(
+                  { environmentId: member.environmentId, projectId: member.id },
+                  remainingMember
+                    ? {
+                        environmentId: remainingMember.environmentId,
+                        projectId: remainingMember.id,
+                      }
+                    : null,
+                ),
+              )
               .catch((error) => {
-                console.warn("[project-removal] could not clear composer drafts", error);
+                console.warn("[project-removal] could not move composer drafts", error);
               });
           }
           // Nothing is left to show once the whole project is gone.

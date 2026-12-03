@@ -217,6 +217,7 @@ import {
   getComposerDraftSnapshot,
   mergeComposerDraftContentState,
   migrateLegacyNewTaskDraft,
+  moveNewTaskDrafts,
   modelOptionMemoryAtom,
   releaseUnusedComposerAttachmentFiles,
   removeComposerDraftsForEnvironment,
@@ -2286,6 +2287,35 @@ describe("mobile composer drafts", () => {
     });
     retargetNewTaskDraft(key, to);
     expect(getComposerDraftSnapshot(key).workspaceSelection).toBeUndefined();
+  });
+
+  it("moves every new-task draft of a removed checkout, or clears them when none remains", () => {
+    const removed = {
+      environmentId: EnvironmentId.make("environment-1"),
+      projectId: ProjectId.make("project-1"),
+    };
+    const remaining = {
+      environmentId: EnvironmentId.make("environment-2"),
+      projectId: ProjectId.make("project-2"),
+    };
+    const older = createNewTaskDraft(removed);
+    const newer = createNewTaskDraft(removed);
+    setComposerDraftText(older, "older text");
+    setComposerDraftText(newer, "newer text");
+
+    moveNewTaskDrafts(removed, remaining);
+
+    expect(findNewTaskDraftKeys(appAtomRegistry.get(composerDraftsAtom), removed)).toEqual([]);
+    expect(getComposerDraftSnapshot(older).text).toBe("older text");
+    expect(getComposerDraftSnapshot(newer).text).toBe("newer text");
+    expect(
+      [...findNewTaskDraftKeys(appAtomRegistry.get(composerDraftsAtom), remaining)].sort(),
+    ).toEqual([older, newer].sort());
+
+    moveNewTaskDrafts(remaining, null);
+
+    expect(findNewTaskDraftKeys(appAtomRegistry.get(composerDraftsAtom), remaining)).toEqual([]);
+    expect(appAtomRegistry.get(composerDraftsAtom)[older]).toBeUndefined();
   });
 
   it("retargets a saved new-task draft only after drafts load", async () => {
