@@ -712,11 +712,17 @@ export function FilterSelect<M, V extends string>(
 export function PanelTabStrip<M>(
   h: Html.H<M>,
   input: {
-    readonly id: string;
-    readonly title: string;
-    readonly icon: View.Input<M>;
+    /** apps/web's panel tabs, one per opened item; a single item passes one. */
+    readonly tabs: ReadonlyArray<{
+      readonly id: string;
+      readonly title: string;
+      readonly icon: View.Input<M>;
+    }>;
+    readonly activeId: string;
     readonly maximized: boolean;
-    readonly onClose: M;
+    readonly onSelect?: ((id: string) => M | undefined) | undefined;
+    readonly onClose: (id: string) => M;
+    readonly onReorder?: ((fromId: string, toIndex: number) => M | undefined) | undefined;
     readonly onToggleMaximized: M;
     readonly onTogglePanel: M;
     readonly m: Messages;
@@ -730,10 +736,11 @@ export function PanelTabStrip<M>(
       h.div.class("min-w-0 flex-1").children(
         TabStrip(h, {
           label: m(msg("Panel tabs")),
-          tabs: [{ id: input.id, title: input.title, icon: input.icon, closable: true }],
-          activeId: input.id,
-          onSelect: () => undefined,
-          onClose: () => input.onClose,
+          tabs: input.tabs.map((tab) => ({ ...tab, closable: true })),
+          activeId: input.activeId,
+          onSelect: (id) => input.onSelect?.(id),
+          onClose: (id) => input.onClose(id),
+          ...(input.onReorder === undefined ? {} : { onReorder: input.onReorder }),
           variant: "panel",
           resolve: m,
         }),

@@ -2315,14 +2315,19 @@ export const PullRequestsView = Html.component({
                 m,
                 children: [
                   PanelTabStrip(h, {
-                    id: pullRequestRefKey(selected),
-                    title: `#${selected.number}`,
-                    icon:
-                      selectedEntry === undefined
-                        ? LucideIcon(h, GitPullRequestArrow, { size: 12 })
-                        : PullRequestStateGlyph(h, selectedEntry, m, 12),
+                    tabs: [
+                      {
+                        id: pullRequestRefKey(selected),
+                        title: `#${selected.number}`,
+                        icon:
+                          selectedEntry === undefined
+                            ? LucideIcon(h, GitPullRequestArrow, { size: 12 })
+                            : PullRequestStateGlyph(h, selectedEntry, m, 12),
+                      },
+                    ],
+                    activeId: pullRequestRefKey(selected),
                     maximized: model.panelMaximized,
-                    onClose: PullRequestsMessage.ClosedPanelTab(),
+                    onClose: () => PullRequestsMessage.ClosedPanelTab(),
                     onToggleMaximized: PullRequestsMessage.ToggledPanelMaximized(),
                     onTogglePanel: PullRequestsMessage.ToggledRightPanel(),
                     m,

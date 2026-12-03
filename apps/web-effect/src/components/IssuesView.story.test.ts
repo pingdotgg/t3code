@@ -5,7 +5,8 @@ import { HtmlCommand } from "effect/ui/html";
 
 import * as SourceControlApi from "../services/SourceControlApi.ts";
 import * as SourceControlApiFixtures from "../services/SourceControlApi.test-fixtures.ts";
-import { selectedOf } from "./issue/issueList.ts";
+import { entryRef, selectedOf } from "./issue/issueList.ts";
+import { issueRefKey } from "./issue/issueRef.ts";
 import { IssuesEvents, IssuesMessage, IssuesView } from "./IssuesView.ts";
 
 it("find focuses the search once per ask and answers it", () => {
@@ -49,5 +50,24 @@ it.effect("each arrow-key move asks the list to scroll to the new pick", () =>
     // Keys that don't move the pick ask for nothing.
     s.send(IssuesMessage.PressedListKey({ key: "x" }));
     assert.deepStrictEqual(picked(), { key: "98", scroll: 2 });
+  }).pipe(Effect.provide(SourceControlApiFixtures.layerMemory)),
+);
+
+it.effect("each issue opened gets a panel tab, and closing the shown one shows its neighbour", () =>
+  Effect.gen(function* () {
+    const api = yield* SourceControlApi.SourceControlApi;
+    const answer = yield* api.listIssues({ state: "open" });
+    const [first] = answer.entries;
+    const ref = (key: string) => ({ ...entryRef(first!), key });
+    const s = Story.start(IssuesView, { theme: "dark" });
+    s.keepPending("list");
+    s.send(IssuesMessage.SelectedIssue({ reference: ref("1") }));
+    s.send(IssuesMessage.SelectedIssue({ reference: ref("2") }));
+    s.send(IssuesMessage.SelectedIssue({ reference: ref("1") }));
+    const keys = () => s.model.tabs.map((tab) => tab.key);
+    assert.deepStrictEqual(keys(), ["1", "2"]);
+    s.send(IssuesMessage.ClosedIssueTab({ key: issueRefKey(ref("1")) }));
+    assert.deepStrictEqual(keys(), ["2"]);
+    assert.strictEqual(selectedOf(s.model.localRoute.search)?.key, "2");
   }).pipe(Effect.provide(SourceControlApiFixtures.layerMemory)),
 );

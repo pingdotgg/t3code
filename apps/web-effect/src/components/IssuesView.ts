@@ -146,6 +146,8 @@ export const IssuesModel = Schema.Struct({
   /** The search while no route is passed in, as in tests and embeddings without a Router. */
   localRoute: IssuesRoutes,
   menu: ListMenuState,
+  /** apps/web's panel tabs: each issue opened here, in order; the search names the active one. */
+  tabs: Schema.Array(IssueRefArgs),
   /** What was typed in the Labels or Assignee submenu's search field. */
   optionSearch: Schema.Struct({ group: Schema.String, typed: Schema.String }),
   /** apps/web's right panel: hiding it keeps the picked issue for the toggle to reopen. */
@@ -198,6 +200,9 @@ export const IssuesMessage = UiSchema.TaggedEnum({
   ToggledPanelMaximized: {},
   ResizedPanel: { width: Schema.Number },
   ClosedPanelTab: {},
+  PressedPanelTab: { key: Schema.String },
+  ClosedIssueTab: { key: Schema.String },
+  MovedIssueTab: { key: Schema.String, toIndex: Schema.Number },
   ToggledRightPanel: {},
   RequestedOpenCommandPaletteFromDetail: {
     query: Schema.String,
@@ -289,6 +294,13 @@ function trackerHostOptions(
 }
 
 const routeOf = ($: Current): IssuesRoute => $.props.route ?? $.model.localRoute;
+
+/** The panel's tabs: those opened here, then the one the address names if it isn't among them. */
+const openTabs = ($: Current): ReadonlyArray<IssueRefArgs> =>
+  withTab($.model.tabs, selectedOf(routeOf($).search));
+
+const withTab = (tabs: ReadonlyArray<IssueRefArgs>, ref: IssueRefArgs | null) =>
+  ref === null || tabs.some((tab) => issueRefKey(tab) === issueRefKey(ref)) ? tabs : [...tabs, ref];
 
 const SAVED_VIEW_PLACEHOLDER = msg("Issues Assigned to Me");
 
@@ -417,6 +429,7 @@ export const IssuesView = Html.component({
     init: ($) => ({
       localRoute: IssuesRoutes.make({ _tag: "Issues", params: {}, search: {} }),
       menu: CLOSED_MENU,
+      tabs: [],
       optionSearch: { group: "", typed: "" },
       panelOpen: true,
       panelMaximized: false,
@@ -444,7 +457,11 @@ export const IssuesView = Html.component({
         const next = visible[Math.min(visible.length - 1, Math.max(0, at + delta))];
         if (next === undefined) return $;
         const { localRoute, commands } = navigate($, selectPatch(entryRef(next)));
-        return $.evolve({ localRoute, scrollRequest: (count) => count + 1 }).run(...commands);
+        return $.evolve({
+          localRoute,
+          tabs: withTab(openTabs($), entryRef(next)),
+          scrollRequest: (count) => count + 1,
+        }).run(...commands);
       },
       OpenedRowMenu: ($, { key, x, y }) => {
         const m = messagesFor($.reads.i18n.locale);
@@ -598,14 +615,50 @@ export const IssuesView = Html.component({
       PressedLoadMore: ($) => $.loadMore("list"),
       SelectedIssue: ($, { reference }) => {
         const { localRoute, commands } = navigate($, selectPatch(reference));
-        return $.evolve({ localRoute, panelOpen: true }).run(...commands);
+        return $.evolve({
+          localRoute,
+          panelOpen: true,
+          tabs: withTab(openTabs($), reference),
+        }).run(...commands);
+      },
+      PressedPanelTab: ($, { key }) => {
+        const tab = openTabs($).find((ref) => issueRefKey(ref) === key);
+        if (tab === undefined) return $;
+        const { localRoute, commands } = navigate($, selectPatch(tab));
+        return $.evolve({ localRoute, tabs: openTabs($) }).run(...commands);
+      },
+      // apps/web closes a tab; closing the shown one shows its neighbour, the last closes the panel.
+      ClosedIssueTab: ($, { key }) => {
+        const tabs = openTabs($);
+        const at = tabs.findIndex((ref) => issueRefKey(ref) === key);
+        if (at < 0) return $;
+        const rest = tabs.filter((_, index) => index !== at);
+        const selected = selectedOf(routeOf($).search);
+        if (selected !== null && issueRefKey(selected) !== key) return $.evolve({ tabs: rest });
+        const next = rest[Math.min(at, rest.length - 1)] ?? null;
+        const { localRoute, commands } = navigate($, selectPatch(next));
+        return $.evolve({
+          localRoute,
+          tabs: rest,
+          ...(next === null ? { panelMaximized: false } : {}),
+        }).run(...commands);
+      },
+      MovedIssueTab: ($, { key, toIndex }) => {
+        const tabs = openTabs($);
+        const moving = tabs.find((ref) => issueRefKey(ref) === key);
+        if (moving === undefined) return $;
+        const rest = tabs.filter((ref) => issueRefKey(ref) !== key);
+        return $.evolve({
+          tabs: [...rest.slice(0, toIndex), moving, ...rest.slice(toIndex)],
+        });
       },
       ResizedPanel: ($, { width }) =>
         $.evolve({ panelWidth: width }).run(panelWidthStore.save(width)),
       ToggledPanelMaximized: ($) => $.evolve({ panelMaximized: (maximized) => !maximized }),
+      // The close-panel key closes every tab, as apps/web's.
       ClosedPanelTab: ($) => {
         const { localRoute, commands } = navigate($, selectPatch(null));
-        return $.evolve({ localRoute, panelMaximized: false }).run(...commands);
+        return $.evolve({ localRoute, panelMaximized: false, tabs: [] }).run(...commands);
       },
       ToggledRightPanel: ($) =>
         selectedOf(routeOf($).search) === null ? $ : $.evolve({ panelOpen: (open) => !open }),
@@ -1331,14 +1384,24 @@ export const IssuesView = Html.component({
                 m,
                 children: [
                   PanelTabStrip(h, {
-                    id: issueRefKey(selected),
-                    title: selectedEntry?.displayKey ?? selected.key,
-                    icon:
-                      selectedEntry === undefined
-                        ? LucideIcon(h, CircleDot, { size: 12 })
-                        : IssueStateGlyph(h, selectedEntry.state, 12),
+                    tabs: openTabs({ props: h.props, model }).map((tab) => {
+                      const entry = data.entries.find(
+                        (issue) => issueRefKey(issue) === issueRefKey(tab),
+                      );
+                      return {
+                        id: issueRefKey(tab),
+                        title: entry?.displayKey ?? tab.key,
+                        icon:
+                          entry === undefined
+                            ? LucideIcon(h, CircleDot, { size: 12 })
+                            : IssueStateGlyph(h, entry.state, 12),
+                      };
+                    }),
+                    activeId: issueRefKey(selected),
                     maximized: model.panelMaximized,
-                    onClose: IssuesMessage.ClosedPanelTab(),
+                    onSelect: (key) => IssuesMessage.PressedPanelTab({ key }),
+                    onClose: (key) => IssuesMessage.ClosedIssueTab({ key }),
+                    onReorder: (key, toIndex) => IssuesMessage.MovedIssueTab({ key, toIndex }),
                     onToggleMaximized: IssuesMessage.ToggledPanelMaximized(),
                     onTogglePanel: IssuesMessage.ToggledRightPanel(),
                     m,
