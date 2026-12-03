@@ -266,6 +266,40 @@ describe("course ingestion parsers", () => {
     expect(titles()).toEqual(["Lecture 3", "Lecture 1", "Lecture 2", "Lecture 5", "Lecture 4"]);
   });
 
+  it.effect("audits the YouTube playlist listing it reads", () =>
+    Effect.gen(function* () {
+      const stateDir = yield* Effect.promise(() =>
+        NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "course-youtube-audit-")),
+      );
+      const source = "https://www.youtube.com/playlist?list=PL1";
+      const course = yield* ingestCourse(source, {
+        ytDlp: true,
+        workDir: stateDir,
+        audit: { stateDir },
+      });
+      expect(course.units).toEqual([{ title: "Lecture 1", youtubeId: "v1" }]);
+      const [file] = yield* Effect.promise(() => NodeFSP.readdir(NodePath.join(stateDir, "audit")));
+      const line = JSON.parse(
+        yield* Effect.promise(() =>
+          NodeFSP.readFile(NodePath.join(stateDir, "audit", file!), "utf8"),
+        ),
+      );
+      expect(line).toMatchObject({ url: source, kind: "course" });
+    }).pipe(
+      Effect.provideService(ProcessRunner.ProcessRunner, {
+        run: () =>
+          Effect.succeed({
+            code: 0,
+            stdout: JSON.stringify({
+              title: "Mechanics",
+              entries: [{ id: "v1", title: "Lecture 1" }],
+            }),
+            stderr: "",
+          }),
+      } as unknown as ProcessRunner.ProcessRunner["Service"]),
+    ),
+  );
+
   it.effect("uses top-level PDF outline entries as units", () =>
     Effect.gen(function* () {
       const course = yield* ingestCourse(

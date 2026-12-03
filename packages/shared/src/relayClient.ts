@@ -26,6 +26,7 @@ import * as Semaphore from "effect/Semaphore";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { isWindowsRenameLock } from "./atomicWrite.ts";
+import { auditDownload, withAuditHops, type DownloadAuditHop } from "./downloadAudit.ts";
 import * as HostProcess from "./HostProcess.ts";
 
 export const CLOUDFLARED_VERSION = "2026.10.4";
@@ -165,6 +166,8 @@ const CloudflaredConfig = Config.all({
 export interface CloudflaredRelayClientOptions {
   readonly baseDir: string;
   readonly releaseAsset?: CloudflaredReleaseAsset;
+  /** T3 Learn: where the download audit log goes; unset, the download is not logged. */
+  readonly stateDir?: string;
 }
 
 export interface RelayClientShape {
@@ -483,18 +486,21 @@ export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function
     report: (stage: RelayClientInstallProgressStage) => Effect.Effect<void>,
   ) {
     yield* report("downloading");
-    const response = yield* httpClient.execute(HttpClientRequest.get(asset.url)).pipe(
-      Effect.timeout(CLOUDFLARED_DOWNLOAD_TIMEOUT),
-      Effect.flatMap(HttpClientResponse.filterStatusOk),
-      Effect.mapError(
-        (cause) =>
-          new RelayClientInstallError({
-            reason: "download_failed",
-            message: "Could not download the relay client.",
-            cause,
-          }),
-      ),
-    );
+    const hops: Array<DownloadAuditHop> = [];
+    const response = yield* withAuditHops(httpClient, hops)
+      .execute(HttpClientRequest.get(asset.url))
+      .pipe(
+        Effect.timeout(CLOUDFLARED_DOWNLOAD_TIMEOUT),
+        Effect.flatMap(HttpClientResponse.filterStatusOk),
+        Effect.mapError(
+          (cause) =>
+            new RelayClientInstallError({
+              reason: "download_failed",
+              message: "Could not download the relay client.",
+              cause,
+            }),
+        ),
+      );
     const bytes = new Uint8Array(
       yield* response.arrayBuffer.pipe(
         Effect.timeout(CLOUDFLARED_DOWNLOAD_TIMEOUT),
@@ -519,6 +525,23 @@ export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function
           }),
       ),
     );
+    const auditStateDir = options.stateDir;
+    if (auditStateDir !== undefined) {
+      yield* Effect.promise(() =>
+        auditDownload(
+          { stateDir: auditStateDir },
+          {
+            url: asset.url,
+            kind: "runtime",
+            hops,
+            status: response.status,
+            bytes: bytes.byteLength,
+            contentType: response.headers["content-type"] ?? null,
+            sha256: Hex.encode(checksum),
+          },
+        ),
+      );
+    }
     if (Hex.encode(checksum) !== asset.sha256) {
       return yield* new RelayClientInstallError({
         reason: "invalid_checksum",

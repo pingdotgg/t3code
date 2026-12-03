@@ -14,6 +14,12 @@ import {
 import type { AcpRegistryDistributionPreference } from "../settings.ts";
 import type { AcpRegistrySettings } from "../settings.ts";
 import { cliArchiveTarCommand } from "@t3tools/shared/cliRelease";
+import {
+  auditDownload,
+  withAuditHops,
+  type DownloadAuditAttempt,
+  type DownloadAuditHop,
+} from "@t3tools/shared/downloadAudit";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   mergePathEntries,
@@ -564,6 +570,7 @@ export const layerFromHost = Layer.merge(
       return layer({
         cacheDir: paths.providerStatusCacheDir,
         toolsDir: path.join(paths.baseDir, "tools"),
+        stateDir: paths.stateDir,
         // Beside the built-in driver's runtime temp, short for Windows' 260-character path limit.
         runtimeTempDir: path.join(paths.stateDir, "antigravity-tmp", "acp-registry"),
       });
@@ -578,6 +585,8 @@ export interface AcpRegistryCatalogOptions {
   /** Owns the temp files of agents whose unpacker cannot clean up after a kill. */
   readonly runtimeTempDir?: string;
   readonly registryUrl?: string;
+  /** T3 Learn: where the download audit log goes; unset, downloads are not logged. */
+  readonly stateDir?: string;
 }
 
 // Unpacks about 140 MB into TEMP on every launch and cannot remove it when the process is killed.
@@ -721,6 +730,11 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
   const linuxLibc = platform === "linux" ? yield* HostProcess.LinuxLibc : undefined;
   const platformTarget = resolveAcpRegistryPlatformTarget(platform, architecture, linuxLibc);
   const registryUrl = input.registryUrl ?? ACP_REGISTRY_URL;
+  const auditStateDir = input.stateDir;
+  const audit = (attempt: DownloadAuditAttempt) =>
+    auditStateDir === undefined
+      ? Effect.void
+      : Effect.promise(() => auditDownload({ stateDir: auditStateDir }, attempt));
   const registryDirectory = path.join(input.cacheDir, "acp-registry");
   const registryCachePath = path.join(registryDirectory, "registry.json");
   const installsDirectory = input.toolsDir;
@@ -1003,6 +1017,13 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
           ),
       }),
     );
+    yield* audit({
+      url: registryUrl,
+      kind: "manifest",
+      status: response.status,
+      contentType: response.headers["content-type"] ?? null,
+      body: new TextEncoder().encode(collected.text),
+    });
     if (collected.truncated || collected.bytes > MAX_REGISTRY_BYTES) {
       return yield* new AcpRegistryError({
         reason: "registry_unavailable",
@@ -1603,6 +1624,10 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         truncatedOutputReason: "install_failed",
       });
     }
+    yield* audit({
+      url: `${distribution === "npx" ? "npm" : "uv"}:${packageSpec}`,
+      kind: "provider",
+    });
 
     if (distribution === "npx") {
       const installed = yield* discoverNpmGlobalPackage(
@@ -1798,27 +1823,30 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       yield* fileSystem.makeDirectory(extractionRoot, { recursive: true });
       const kind = archiveKind(target.archive);
       const archivePath = path.join(temporaryRoot, archiveFileName(kind));
-      const response = yield* httpClient.execute(HttpClientRequest.get(target.archive)).pipe(
-        Effect.flatMap(HttpClientResponse.filterStatusOk),
-        Effect.mapError(
-          (cause) =>
-            new AcpRegistryError({
-              reason: "download_failed",
-              detail: `Could not download ACP Registry agent ${agent.id} ${agent.version}.`,
-              cause,
-            }),
-        ),
-        Effect.timeoutOrElse({
-          duration: ARCHIVE_REQUEST_TIMEOUT,
-          orElse: () =>
-            Effect.fail(
+      const hops: Array<DownloadAuditHop> = [];
+      const response = yield* withAuditHops(httpClient, hops)
+        .execute(HttpClientRequest.get(target.archive))
+        .pipe(
+          Effect.flatMap(HttpClientResponse.filterStatusOk),
+          Effect.mapError(
+            (cause) =>
               new AcpRegistryError({
                 reason: "download_failed",
-                detail: `Timed out downloading ACP Registry agent ${agent.id} ${agent.version}.`,
+                detail: `Could not download ACP Registry agent ${agent.id} ${agent.version}.`,
+                cause,
               }),
-            ),
-        }),
-      );
+          ),
+          Effect.timeoutOrElse({
+            duration: ARCHIVE_REQUEST_TIMEOUT,
+            orElse: () =>
+              Effect.fail(
+                new AcpRegistryError({
+                  reason: "download_failed",
+                  detail: `Timed out downloading ACP Registry agent ${agent.id} ${agent.version}.`,
+                }),
+              ),
+          }),
+        );
       // Stream hashes to avoid buffering large archives; Effect Crypto requires a whole buffer.
       const hash = sha256.create();
       let downloadedBytes = 0;
@@ -1857,14 +1885,21 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
             ),
         }),
       );
-      if (target.sha256 !== undefined) {
-        const actual = Hex.encode(hash.digest());
-        if (actual !== target.sha256.toLowerCase()) {
-          return yield* new AcpRegistryError({
-            reason: "checksum_mismatch",
-            detail: `ACP Registry agent ${agent.id} download did not match its declared SHA-256.`,
-          });
-        }
+      const actual = Hex.encode(hash.digest());
+      yield* audit({
+        url: target.archive,
+        kind: "provider",
+        hops,
+        status: response.status,
+        bytes: downloadedBytes,
+        contentType: response.headers["content-type"] ?? null,
+        sha256: actual,
+      });
+      if (target.sha256 !== undefined && actual !== target.sha256.toLowerCase()) {
+        return yield* new AcpRegistryError({
+          reason: "checksum_mismatch",
+          detail: `ACP Registry agent ${agent.id} download did not match its declared SHA-256.`,
+        });
       }
 
       if (kind === "raw") {

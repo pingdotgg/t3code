@@ -55,6 +55,19 @@ describe("course download audit", () => {
     }),
   );
 
+  it.live("a line that could not be written is counted on the next one", () =>
+    Effect.promise(async () => {
+      const dir = await NodeFSP.mkdtemp(NodePath.join("/tmp", "course-audit-missed-"));
+      await NodeFSP.writeFile(NodePath.join(dir, "audit"), "not a directory");
+      await auditDownload({ stateDir: dir }, { url: "https://example.com/lost", kind: "course" });
+      await NodeFSP.rm(NodePath.join(dir, "audit"));
+      await auditDownload({ stateDir: dir }, { url: "https://example.com/next", kind: "course" });
+      const [file] = await NodeFSP.readdir(NodePath.join(dir, "audit"));
+      const line = JSON.parse(await NodeFSP.readFile(NodePath.join(dir, "audit", file!), "utf8"));
+      assert.strictEqual(line.missedLines, 1);
+    }),
+  );
+
   it.live("retains three months and caps oversized logs", () =>
     Effect.promise(async () => {
       const dir = await NodeFSP.mkdtemp(NodePath.join("/tmp", "course-audit-retention-"));
