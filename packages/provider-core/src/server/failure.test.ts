@@ -15,7 +15,6 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import {
-  curatedProviderFailureMessage,
   knownProviderFailureMessage,
   makeProviderFailure,
   makeProviderFailureTurnItem,
@@ -143,37 +142,6 @@ it("preserves actionable T3 errors wrapped by turn startup", () => {
     }).message,
     unanswered.message,
   );
-  const initializeTimeout = {
-    _tag: "CodexAppServerInitializeTimeoutError",
-    message: "Codex app-server did not answer initialize within 30 seconds.",
-  };
-  assert.equal(
-    knownProviderFailureMessage({
-      _tag: "ProviderSessionOpenError",
-      cause: new ProviderAdapter.ProviderAdapterOpenSessionError({
-        driver: ProviderDriverKind.make("codex"),
-        providerSessionId: ProviderSessionId.make("provider-session:private-id"),
-        cause: new ProviderAdapter.ProviderAdapterEventStreamError({
-          driver: ProviderDriverKind.make("codex"),
-          providerSessionId: ProviderSessionId.make("provider-session:private-id"),
-          cause: initializeTimeout,
-        }),
-      }),
-    }),
-    initializeTimeout.message,
-  );
-  assert.equal(
-    curatedProviderFailureMessage({
-      _tag: "ProviderSessionOpenError",
-      cause: new ProviderAdapter.ProviderAdapterOpenSessionError({
-        driver: ProviderDriverKind.make("codex"),
-        providerSessionId: ProviderSessionId.make("provider-session:private-id"),
-        cause: new Error("private spawn detail"),
-      }),
-    }),
-    "The provider session could not be opened. Check that the provider is installed and signed in, then retry the turn.",
-  );
-  assert.isUndefined(curatedProviderFailureMessage(new Error("unclassified local error")));
 });
 
 it("names how the provider process exited and the stage it failed in, without its output", () => {

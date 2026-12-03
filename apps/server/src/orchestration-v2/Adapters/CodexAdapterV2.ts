@@ -642,10 +642,6 @@ const MCP_APP_CAPTURE_TIMEOUT = "20 seconds";
 // Session setup and turn start requests answer promptly; silence this long means a wedged app-server.
 const CODEX_APP_SERVER_REQUEST_DEADLINE = "2 minutes";
 
-const isProviderAdapterOpenSessionError = Schema.is(
-  ProviderAdapter.ProviderAdapterOpenSessionError,
-);
-
 class CodexAppServerInitializeTimeoutError extends Schema.TaggedError<CodexAppServerInitializeTimeoutError>()(
   "CodexAppServerInitializeTimeoutError",
   {},
@@ -10209,7 +10205,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
       (effect, input) =>
         effect.pipe(
           Effect.mapError((cause) =>
-            isProviderAdapterOpenSessionError(cause)
+            ProviderAdapter.isProviderAdapterOpenSessionError(cause)
               ? cause
               : new ProviderAdapter.ProviderAdapterOpenSessionError({
                   driver: CODEX_PROVIDER,

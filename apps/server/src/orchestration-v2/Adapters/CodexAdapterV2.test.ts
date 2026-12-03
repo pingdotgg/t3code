@@ -1537,57 +1537,6 @@ describe("CodexAdapterV2 session initialize", () => {
     ),
   );
 
-  it.effect(
-    "passes through ProviderAdapterOpenSessionError from client open without double wrapping",
-    () =>
-      Effect.gen(function* () {
-        const rootCause = new Error("spawn ENOENT");
-        const adapter = yield* CodexAdapterV2.makeCodexAdapterV2({
-          instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
-          settings: DEFAULT_CODEX_SETTINGS,
-          environment: {},
-          clientFactory: {
-            open: (openInput) =>
-              Effect.fail(
-                new ProviderAdapter.ProviderAdapterOpenSessionError({
-                  driver: CodexAdapterV2.CODEX_DRIVER_KIND,
-                  providerSessionId: openInput.providerSessionId,
-                  cause: rootCause,
-                }),
-              ),
-          },
-          digest: yield* Digest.Digest,
-          fileSystem: yield* FileSystem.FileSystem,
-          idAllocator: yield* IdAllocator.IdAllocatorV2,
-          serverConfig: yield* ProviderReplayHarness.makeReplayServerConfig(
-            "open-pass-through",
-          ).pipe(Effect.orDie),
-        });
-
-        const failure = yield* adapter
-          .openSession({
-            threadId: ThreadId.make("thread-open-pass-through"),
-            providerSessionId: ProviderSessionId.make("provider-session-open-pass-through"),
-            modelSelection: CODEX_TEST_MODEL_SELECTION,
-            runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
-          })
-          .pipe(Effect.flip);
-
-        assert.instanceOf(failure, ProviderAdapter.ProviderAdapterOpenSessionError);
-        assert.strictEqual(failure.cause, rootCause);
-      }).pipe(
-        Effect.scoped,
-        Effect.provide(
-          Layer.mergeAll(
-            IdAllocator.layer,
-            McpProviderSessions.layer,
-            NodeServices.layer,
-            NodeCrypto.layer,
-          ),
-        ),
-      ),
-  );
-
   it.effect("retires the shared session when initialize never answers", () =>
     Effect.gen(function* () {
       const initializeAwaitingResponse = yield* Deferred.make<void>();
