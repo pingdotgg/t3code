@@ -294,6 +294,22 @@ describe("composerContextRecords", () => {
     expect(record.pageUrl).toBe(`${pageUrl.slice(0, 2_047)}…`);
   });
 
+  it("keeps an annotation and its target from a page with a long title", () => {
+    const pageTitle = "x".repeat(2_100);
+    const record = previewAnnotationContextRecord({
+      ...annotation,
+      pageTitle,
+      elements: annotation.elements.map((target) => ({
+        ...target,
+        element: { ...target.element, pageTitle },
+      })),
+    });
+    const [decoded] = decodeMessageContext({ version: 1, records: [record] }).records;
+    expect(decoded).toEqual(record);
+    expect(record.pageTitle).toBe(`${pageTitle.slice(0, 2_047)}…`);
+    expect(record.elements?.[0]?.pageTitle).toBe(`${pageTitle.slice(0, 2_047)}…`);
+  });
+
   it("removes an expired terminal chip by its kind-scoped id, not the producer id", () => {
     const context = {
       id: "term-1",

@@ -80,10 +80,9 @@ function enumOptions(entries: unknown): Option[] | undefined {
 /** Titled entries (`oneOf` on strings, `anyOf` on array items) carry a title for their `const`. */
 function titledOption(entry: unknown): Option | undefined {
   const option = unknownRecord(entry);
-  const label = text(option?.title) ?? text(option?.const);
-  return typeof option?.const === "string" && label !== undefined
-    ? { label, description: text(option.description) ?? label, value: option.const }
-    : undefined;
+  if (typeof option?.const !== "string") return undefined;
+  const label = text(option.title) ?? text(option.const) ?? JSON.stringify(option.const);
+  return { label, description: text(option.description) ?? label, value: option.const };
 }
 
 function parseField(

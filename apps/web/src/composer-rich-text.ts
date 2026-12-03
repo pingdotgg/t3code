@@ -68,10 +68,14 @@ function literalUnderscoreRuns(text: string): Set<number> {
   return literal;
 }
 
+// A backtick in an HTML tag's quoted attribute is text, as in CommonMark, and opens no code span.
+const HTML_OPEN_TAG =
+  /<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][\w.:-]*(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*\s*\/?>/y;
+
 // Pieces keep source offsets, so callers can map parsed text back onto the
 // characters it came from; parsing only drops delimiters.
-function parseInlineMarkdownPieces(text: string): SourcePiece[] {
-  const literalRuns = literalUnderscoreRuns(text);
+function parseInlineMarkdownPieces(text: string, underscores = true): SourcePiece[] {
+  const literalRuns = underscores ? literalUnderscoreRuns(text) : new Set<number>();
   const root: SourcePiece[] = [];
   const stack: { delimiter: string; mark: RichTextMark; start: number; pieces: SourcePiece[] }[] =
     [];
@@ -90,6 +94,15 @@ function parseInlineMarkdownPieces(text: string): SourcePiece[] {
       index += 2;
       continue;
     }
+    if (char === "<") {
+      HTML_OPEN_TAG.lastIndex = index;
+      const tag = HTML_OPEN_TAG.exec(text)?.[0];
+      if (tag?.includes("`")) {
+        push(index, index + tag.length);
+        index += tag.length;
+        continue;
+      }
+    }
     if (char === "`") {
       const run = text.slice(index).match(/^`+/)![0];
       const close = text.indexOf(run, index + run.length);
@@ -107,7 +120,7 @@ function parseInlineMarkdownPieces(text: string): SourcePiece[] {
       }
       continue;
     }
-    if (char !== "*" && char !== "_" && char !== "~") {
+    if (char !== "*" && (char !== "_" || !underscores) && char !== "~") {
       push(index, index + 1);
       index += 1;
       continue;
@@ -168,9 +181,10 @@ function parseInlineMarkdownPieces(text: string): SourcePiece[] {
   return root;
 }
 
-export function parseInlineMarkdown(text: string): RichTextSpan[] {
+/** With `underscores` off, `_` stays text, as in drafts the composer wrote with `*` emphasis. */
+export function parseInlineMarkdown(text: string, underscores = true): RichTextSpan[] {
   const spans: RichTextSpan[] = [];
-  for (const { start, end, marks } of parseInlineMarkdownPieces(text)) {
+  for (const { start, end, marks } of parseInlineMarkdownPieces(text, underscores)) {
     const last = spans.at(-1);
     if (last && sameMarks(last.marks, marks)) {
       last.text += text.slice(start, end);
@@ -184,10 +198,13 @@ export function parseInlineMarkdown(text: string): RichTextSpan[] {
 /** Marks text the composer shows as editable Markdown source while the caret is in it. */
 export const MARKDOWN_SOURCE_MARK = "markdownSource";
 
-/** Marks for each UTF-16 unit of `text`, or null for a delimiter that parsing drops. */
+/**
+ * Marks for each UTF-16 unit of composer `text`, or null for a delimiter that parsing drops.
+ * The composer writes emphasis with `*`, so `_` stays text.
+ */
 export function inlineMarkdownUnitMarks(text: string): Array<RichTextMark[] | null> {
   const result: Array<RichTextMark[] | null> = Array.from({ length: text.length }, () => null);
-  for (const { start, end, marks } of parseInlineMarkdownPieces(text)) {
+  for (const { start, end, marks } of parseInlineMarkdownPieces(text, false)) {
     result.fill(marks, start, end);
   }
   return result;

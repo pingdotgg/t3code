@@ -4,20 +4,31 @@ import { EnvironmentId, type WorkflowRunSubject } from "@t3tools/contracts";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { FileCode2Icon } from "lucide-react";
-import { lazy, Suspense, useEffect, useEffectEvent, useState, type MouseEvent } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type MouseEvent,
+} from "react";
 
 import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import { isElectron } from "~/env";
 import { resolveShortcutCommand, shortcutLabelForCommand } from "~/keybindings";
 import {
+  closeWorkflowRunTab,
   selectThreadRightPanelState,
   useRightPanelStore,
   WORKFLOWS_PANEL_REF,
 } from "~/rightPanelStore";
+import { isRightPanelShortcutBlockedByContextMenu } from "~/shortcuts/rightPanelShortcuts";
 import { type FileContextMenuAction, useFileContextMenu } from "../../fileContextMenu";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
+import { useStableCallback } from "../../hooks/useStableCallback";
 import { cn } from "../../lib/utils";
-import { workspaceAreaProps } from "../../lib/workspaceFocus";
+import { canReturnFocusTo, workspaceAreaProps } from "../../lib/workspaceFocus";
 import { readLocalApi } from "../../localApi";
 import { useEnvironmentQuery } from "../../state/query";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "../../state/server";
@@ -120,7 +131,7 @@ export function WorkflowsPage() {
     const path = `${directory}/${search.file}`;
     const target = { environmentId: fileEnvironmentId, filePath: path, workspaceRoot: undefined };
     void api.contextMenu
-      .show([{ id: COPY_PATH, label: gt("Copy path") }, ...fileMenu.buildItems(target)], {
+      .show([{ id: COPY_PATH, label: gt`Copy path` }, ...fileMenu.buildItems(target)], {
         x: event.clientX,
         y: event.clientY,
       })
@@ -144,12 +155,23 @@ export function WorkflowsPage() {
   const shownTab = activeWorkflowPaneTab(pane);
   // Opening something pins the run it is from, so the address keeps naming the run it belongs to.
   // A tab of another run's starts a pane of that run's own.
-  const togglePane = (runId: string, tab: Parameters<typeof toggleWorkflowPaneTab>[1]) =>
-    select({
-      ...env,
-      run: runId,
-      ...toggleWorkflowPaneTab(runId === search.run ? pane : {}, tab),
-    });
+  const paneOpener = useRef<HTMLButtonElement | null>(null);
+  const togglePane = (
+    runId: string,
+    tab: Parameters<typeof toggleWorkflowPaneTab>[1],
+    opener: HTMLButtonElement | null = null,
+  ) => {
+    if (!paneOpen || runId !== search.run) paneOpener.current = opener;
+    select({ ...env, run: runId, ...toggleWorkflowPaneTab(runId === search.run ? pane : {}, tab) });
+  };
+  const restorePaneFocus = useStableCallback((origin: HTMLElement | null) => {
+    const opener = paneOpener.current;
+    paneOpener.current = null;
+    const { byThreadKey } = useRightPanelStore.getState();
+    // Closing the run removes both panes. The opener can reappear when only the companion closes.
+    if (!selectThreadRightPanelState(byThreadKey, WORKFLOWS_PANEL_REF).isOpen) return null;
+    return opener && canReturnFocusTo(opener) ? opener : origin;
+  });
   const selectRun = (runId: string | null) =>
     select({ ...env, ...(runId === null ? {} : { run: runId }) });
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
@@ -162,11 +184,11 @@ export function WorkflowsPage() {
     !editing &&
     panelRun?.kind === "workflow-run" &&
     panelRun.environmentId === environmentId;
-  const runPanelOpen = runPanelAvailable && runPanel.isOpen;
+  const runPanelOpen = runPanelAvailable && runPanel.isOpen && (wide || search.run !== undefined);
   const toggleRunPanel = () => {
     if (!runPanelAvailable) return;
     if (runPanelOpen) {
-      useRightPanelStore.getState().close(WORKFLOWS_PANEL_REF);
+      closeWorkflowRunTab();
       selectRun(null);
     } else selectRun(panelRun.runId);
   };
@@ -177,6 +199,7 @@ export function WorkflowsPage() {
     });
     if (command === "rightPanel.close" && !runPanelOpen) return;
     if (command !== "rightPanel.toggle" && command !== "rightPanel.close") return;
+    if (isRightPanelShortcutBlockedByContextMenu(command)) return;
     event.preventDefault();
     event.stopPropagation();
     if (event.repeat) return;
@@ -206,7 +229,7 @@ export function WorkflowsPage() {
             reserveNativeControls={!paneOpen}
             className="border-b"
           >
-            <WorkspaceBreadcrumb ariaLabel={gt("Workflows breadcrumb")} className="flex-1">
+            <WorkspaceBreadcrumb ariaLabel={gt`Workflows breadcrumb`} className="flex-1">
               <WorkspaceBreadcrumbItem current={!editing}>
                 {editing ? (
                   <button
@@ -273,7 +296,8 @@ export function WorkflowsPage() {
               >
                 <SelectTrigger
                   size="sm"
-                  aria-label={gt("Environment", { $context: "a T3 Code server to pick" })}
+                  className="w-auto max-w-72"
+                  aria-label={gt({ context: "a T3 Code server to pick" })`Environment`}
                 >
                   <SelectValue>
                     {away ??
@@ -325,7 +349,7 @@ export function WorkflowsPage() {
                     keybindings,
                     "rightPanel.toggle",
                   )}
-                  rightPanelUnavailableLabel={gt("Select a run first")}
+                  rightPanelUnavailableLabel={gt`Select a run first`}
                   onToggleTerminal={() => undefined}
                   onToggleRightPanel={toggleRunPanel}
                 />
@@ -351,14 +375,12 @@ export function WorkflowsPage() {
             </Suspense>
           ) : away !== null ? (
             <WorkflowsEmpty
-              title={gt("{name} is not connected", { name: away })}
-              description={gt(
-                "Its workflows show again when it reconnects. Pick another environment to see its runs.",
-              )}
+              title={gt`${{ name: away }} is not connected`}
+              description={gt`Its workflows show again when it reconnects. Pick another environment to see its runs.`}
             />
           ) : turnedOff ? (
             <WorkflowsEmpty
-              title={gt("Workflows are off")}
+              title={gt`Workflows are off`}
               description={
                 <T>
                   Turn them on for this server in{" "}
@@ -371,8 +393,8 @@ export function WorkflowsPage() {
             />
           ) : environmentId === null ? (
             <WorkflowsEmpty
-              title={gt("No environment connected")}
-              description={gt("Connect an environment to see its workflow runs.")}
+              title={gt`No environment connected`}
+              description={gt`Connect an environment to see its workflow runs.`}
             />
           ) : (
             <WorkflowRunsView
@@ -389,7 +411,7 @@ export function WorkflowsPage() {
                   ...(thread.environmentId === null ? {} : { env: thread.environmentId }),
                 })
               }
-              onOpenReference={(runId, reference: WorkflowRunSubject) => {
+              onOpenReference={(runId, reference: WorkflowRunSubject, opener) => {
                 // A thread opens as an agent's does, as its transcript.
                 const threadId = workflowReferenceThreadId(reference);
                 togglePane(
@@ -397,6 +419,7 @@ export function WorkflowsPage() {
                   threadId === null
                     ? { kind: reference.kind, key: reference.key }
                     : { thread: threadId },
+                  opener,
                 );
               }}
             />
@@ -405,12 +428,13 @@ export function WorkflowsPage() {
         {environmentId === null || !paneOpen ? null : (
           <PreviewPanelShell
             mode={wide ? "inline" : "embedded"}
+            restoreFocusOnUnmount={restorePaneFocus}
             widthStorageKey="t3code:workflow-pane-width"
             defaultWidth={
               typeof window === "undefined" ? 640 : Math.min(672, Math.floor(window.innerWidth / 2))
             }
           >
-            <aside aria-label={gt("Beside the run")} className="flex min-h-0 flex-1 flex-col">
+            <aside aria-label={gt`Beside the run`} className="flex min-h-0 flex-1 flex-col">
               <WorkflowPane
                 electron={isElectron}
                 environmentId={environmentId}
