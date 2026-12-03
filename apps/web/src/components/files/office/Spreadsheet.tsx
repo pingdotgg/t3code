@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema";
 import { observeResize } from "~/lib/observeResize";
 import { msg, useGT, plural, part } from "gt-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { m } from "~/i18n/messages";
 import {
   cellAtPoint,
@@ -57,11 +57,13 @@ export default function Spreadsheet(props: {
   const gt = useGT();
   const [preview, setPreview] = useState<{ opened: Opened; error?: string | undefined }>();
   const picking = useRef<AbortController | null>(null);
+  const sheetView = useRef<HTMLDivElement>(null);
   // A sheet switch that stopped the worker reopens the workbook in a new one, on the sheet to show.
   const [restart, setRestart] = useState<{
     source: ArrayBuffer;
     sheet: number;
     target?: CellAddr | undefined;
+    scroll?: { x: number; y: number } | undefined;
     error?: string | undefined;
   }>();
   const resume = restart?.source === source ? restart : undefined;
@@ -84,14 +86,25 @@ export default function Spreadsheet(props: {
         if (!value) throw new Error(m(msg("This workbook has no visible sheets.")));
         let opened: Opened = { ...value, engine };
         let error = resume?.error;
+        const scrolled = (layout: SheetLayout): SheetLayout =>
+          resume?.scroll
+            ? {
+                ...layout,
+                info: {
+                  ...layout.info,
+                  initialScrollX: resume.scroll.x,
+                  initialScrollY: resume.scroll.y,
+                },
+              }
+            : layout;
         if (resume?.sheet === value.layout.info.activeSheet)
-          opened = { ...opened, target: resume.target };
+          opened = { ...opened, layout: scrolled(value.layout), target: resume.target };
         else if (resume) {
           const layout = await engine
             .call("show", { sheet: resume.sheet }, { signal: controller.signal })
             .catch(() => undefined);
           if (controller.signal.aborted) return;
-          if (layout) opened = { ...opened, layout, target: resume.target };
+          if (layout) opened = { ...opened, layout: scrolled(layout), target: resume.target };
           else {
             error = m(msg("This sheet could not be opened."));
             // The new worker stopped too: reopen once more on its default sheet, which needs no switch.
@@ -145,8 +158,15 @@ export default function Spreadsheet(props: {
         if (controller.signal.aborted) return;
         const error = m(msg("This sheet could not be opened."));
         setPreview({ opened, error });
+        // The reopened worker shows the sheet that stayed on screen where the reader left it.
+        const root = sheetView.current;
         if (opened.engine.failed())
-          setRestart({ source, sheet: opened.layout.info.activeSheet, error });
+          setRestart({
+            source,
+            sheet: opened.layout.info.activeSheet,
+            error,
+            scroll: root ? { x: root.scrollLeft, y: root.scrollTop } : undefined,
+          });
       });
   };
   if (!preview) return <FileSurfaceLoading />;
@@ -156,6 +176,7 @@ export default function Spreadsheet(props: {
       {error ? <FileSurfaceNotice>{error}</FileSurfaceNotice> : null}
       <SpreadsheetGrid
         key={opened.layout.info.activeSheet}
+        scroller={sheetView}
         engine={opened.engine}
         layout={opened.layout}
         initialCell={opened.target}
@@ -208,13 +229,13 @@ export default function Spreadsheet(props: {
 }
 
 function SpreadsheetGrid(props: {
+  scroller: RefObject<HTMLDivElement | null>;
   engine: Client;
   layout: SheetLayout;
   initialCell: CellAddr | undefined;
   onNavigate: (sheet: string, cell: CellAddr) => void;
 }) {
-  const { onNavigate, layout, engine, initialCell } = props;
-  const scroller = useRef<HTMLDivElement>(null);
+  const { onNavigate, layout, engine, initialCell, scroller } = props;
   const canvas = useRef<HTMLCanvasElement>(null);
   const spacer = useRef<HTMLDivElement>(null);
   const columnHeaderBand = useRef<HTMLDivElement>(null);
@@ -766,7 +787,7 @@ function SpreadsheetGrid(props: {
       root.removeEventListener("lostpointercapture", cancel);
       root.removeEventListener("pointerleave", leave);
     };
-  }, [engine, layout, initialCell]);
+  }, [engine, layout, initialCell, scroller]);
   return (
     <div className="relative flex min-h-0 flex-1">
       <div
