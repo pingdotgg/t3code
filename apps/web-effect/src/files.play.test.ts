@@ -19,6 +19,7 @@ import { Confirmations } from "./ui/Confirmations.ts";
 import { ImageLightbox } from "./ui/ImageLightbox.ts";
 import * as FilesApi from "./services/FilesApi.ts";
 import { PanelAsk } from "./components/panel/panelRequest.ts";
+import { LiveServerConfig } from "./queries/LiveServerConfig.ts";
 import * as ServerConfigFixtures from "./services/ServerConfig.test-fixtures.ts";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "./lib/keybindings.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
@@ -50,15 +51,18 @@ const HostedTerminalDrawer = Html.component({
   props: TerminalDrawerProps,
   model: Schema.Null,
   message: Schema.Never,
-}).make({
-  init: () => null,
-  update: ($) => $.model,
-  view: (h) =>
-    I18n(h, {
-      props: {},
-      view: () => TerminalDrawer(h, { props: h.props }),
-    }),
-});
+})
+  .make({
+    init: () => null,
+    update: ($) => $.model,
+    view: (h) =>
+      I18n(h, {
+        props: {},
+        // Link failures show as toasts.
+        view: () => Toast.Provider(h, { children: [TerminalDrawer(h, { props: h.props })] }),
+      }),
+  })
+  .pipe(Component.provide(LiveServerConfig.layer));
 
 const panelProps = {
   cwd: "/repo/codething-mvp",
@@ -310,33 +314,34 @@ it.effect("keeps tracked changes when untracked files fail, and a refresh reads 
   }).pipe(Effect.provide(LayersFixtures.makeTestWith({ url: "/" }, TrackedFirstDiffFiles))),
 );
 
-it.effect("shows the thread's tool-call edits as one patch per workspace file", () =>
+it.effect("opens one tool call's edit as its own diff, named as its provider recorded it", () =>
   Effect.gen(function* () {
-    // Thread snapshots carry tool-call edits without their patches, as two Replay turns do.
-    const edit = (id: string) => ({
+    // Providers record an edit's hunk under the file's absolute path.
+    const edit = (id: string, line: string) => ({
       id,
       fileName: "/repo/codething-mvp/src/math.ts",
-      additions: 0,
+      additions: 1,
       deletions: 0,
-      diffStr: "",
+      diffStr: `@@ -1,1 +1,2 @@\n export const one = 1;\n+${line}\n`,
       oldStr: "",
       newStr: "",
       status: "completed",
     });
+    // The timeline's "Open diff" asks for the edit's own scope.
     const play = yield* HtmlPlay.make(HostedDiffView, {
       ...panelProps,
-      files: [edit("edit-1"), edit("edit-2")],
+      files: [edit("edit-1", "export const two = 2;"), edit("edit-2", "export const three = 3;")],
+      request: {
+        seq: 1,
+        ask: PanelAsk.RevealDiff({ path: "src/math.ts", scope: "tool-call:edit-2" }),
+      },
     });
-    yield* play.click(HtmlLocator.role("button", { name: /^Diff/ }));
-    yield* play.click(HtmlLocator.role("button", { name: "Diff scope: Changes" }));
-    yield* play.click(HtmlLocator.role("menuitemradio", { name: "Tool calls" }));
 
-    yield* play.expect(HtmlLocator.role("button", { name: "Diff scope: Tool calls" })).toExist();
-    yield* play.expect(HtmlLocator.role("region", { name: "src/math.ts" })).toHaveCount(1);
+    yield* play.expect(HtmlLocator.role("button", { name: "Diff scope: Tool call" })).toExist();
+    // As apps/web, only that edit shows, under the path its provider recorded.
     yield* play
       .expect(HtmlLocator.role("region", { name: "/repo/codething-mvp/src/math.ts" }))
-      .toHaveCount(0);
-    yield* play.expect(Locator.text("No patch available for this file.")).toHaveCount(0);
+      .toHaveCount(1);
   }).pipe(Effect.provide(testLayer)),
 );
 
@@ -354,7 +359,7 @@ it.effect("opens, switches and closes terminal tabs", () =>
     yield* play.expect(HtmlLocator.role("tab", { name: "Terminal 2" })).toExist();
     yield* play.expect(HtmlLocator.role("group", { name: "Terminal 2 output" })).toExist();
 
-    yield* play.click(HtmlLocator.role("button", { name: "Close Terminal 2" }));
+    yield* play.click(HtmlLocator.role("button", { name: /^Close Terminal 2( \(.*\))?$/ }));
     yield* play.expect(Locator.text('Close terminal "Terminal 2"?')).toExist();
     yield* play.click(Locator.text("Confirm"));
     yield* play.expect(HtmlLocator.role("tab", { name: "Terminal 2" })).toBeAbsent();
@@ -362,7 +367,8 @@ it.effect("opens, switches and closes terminal tabs", () =>
   }).pipe(Effect.provide(testLayer)),
 );
 
-it.effect("edits and saves a workspace file, and previews images", () =>
+// TestHost runs no mounts, so typing into the editor is covered by fileSaves.test.ts.
+it.effect("opens a workspace file to its editor's focus target, and previews images", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedDiffView, {
       ...panelProps,
@@ -373,11 +379,8 @@ it.effect("edits and saves a workspace file, and previews images", () =>
     yield* play.click(HtmlLocator.role("treeitem", { name: "README.md" }));
     // As apps/web, Markdown opens as source until the rendered view is picked.
     yield* play.expect(HtmlLocator.role("button", { name: "Show rendered markdown" })).toExist();
-    yield* play.click(HtmlLocator.role("button", { name: "Edit file" }));
-    yield* play.type(HtmlLocator.label("File contents"), "# Renamed project\n");
-    yield* play.click(HtmlLocator.role("button", { name: "Save file" }));
-    yield* play.expect(Locator.text("Saved")).toExist();
-    yield* play.expect(Locator.text("# Renamed project")).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: "Edit file" })).toBeAbsent();
+    yield* play.expect(HtmlLocator.label("File contents")).toExist();
 
     yield* play.click(HtmlLocator.role("treeitem", { name: "assets" }));
     yield* play.click(HtmlLocator.role("treeitem", { name: "assets/logo.png" }));
@@ -400,7 +403,7 @@ it.effect("splits the terminal into two panes and closes one", () =>
     yield* play.expect(HtmlLocator.role("group", { name: "Terminal 2 output" })).toExist();
     yield* play.expect(HtmlLocator.role("tab", { name: "Terminal 2" })).toExist();
 
-    yield* play.click(HtmlLocator.role("button", { name: "Close Terminal 2" }));
+    yield* play.click(HtmlLocator.role("button", { name: /^Close Terminal 2( \(.*\))?$/ }));
     yield* play.click(Locator.text("Confirm"));
     yield* play.expect(HtmlLocator.role("group", { name: "Terminal 2 output" })).toBeAbsent();
     yield* play

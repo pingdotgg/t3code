@@ -142,6 +142,8 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
     line: Schema.Number,
     directory: Schema.optional(Schema.Boolean),
   },
+  RequestedOpenPreviewInPanel: { tabId: Schema.String },
+  RequestedToolCallDiffInPanel: { itemId: Schema.String, path: Schema.String },
   /** The right panel's pull request actions, which the app routes as the pull request page's. */
   ForwardedLaunchThread: { project: ScopedProjectRef, prompt: Schema.String },
   ForwardedOpenThread: { thread: ScopedThreadRef },

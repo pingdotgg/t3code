@@ -878,6 +878,11 @@ function onTimelineEvent(event: ThreadTimelineEvents): ThreadViewMessage {
         line: event.line ?? 1,
         ...(event.isDirectory ? { directory: true } : {}),
       });
+    case "RequestedToolCallDiff":
+      return ThreadViewMessage.RequestedToolCallDiffInPanel({
+        itemId: event.itemId,
+        path: event.path,
+      });
     case "RequestedOpenInEditor":
       return ThreadViewMessage.RequestedOpenPath({
         path: event.path,
@@ -1421,6 +1426,14 @@ const ThreadViewBase = Html.component({
           PanelAsk.OpenFile({ path, line, ...(directory === true ? { directory } : {}) }),
           $.props.diffPanelOpen,
         ),
+      RequestedToolCallDiffInPanel: ($, { itemId, path }) =>
+        askPanel(
+          $,
+          PanelAsk.RevealDiff({ path, scope: `tool-call:${itemId}` }),
+          $.props.diffPanelOpen,
+        ),
+      RequestedOpenPreviewInPanel: ($, { tabId }) =>
+        askPanel($, PanelAsk.OpenPreviewTab({ tabId }), $.props.diffPanelOpen),
       CitedSelection: ($, { citation }) =>
         $.run(DeliverCitation.make({ threadId: $.props.threadId, citation })),
       ReceivedCitationLocation: ($, { pathname, hash }) => {
@@ -2385,14 +2398,21 @@ const ThreadViewBase = Html.component({
                   theme: h.props.theme,
                   keybindings: keybindingsOf(h.queries.config),
                   revealTerminalId: model.revealTerminalId,
+                  environmentId: h.props.environmentId,
                 },
-                onEmit: (event) =>
-                  event._tag === "RequestedClose"
-                    ? ThreadViewMessage.PressedToggleTerminal()
-                    : ThreadViewMessage.RequestedOpenFileInPanel({
+                onEmit: (event) => {
+                  switch (event._tag) {
+                    case "RequestedClose":
+                      return ThreadViewMessage.PressedToggleTerminal();
+                    case "RequestedOpenFile":
+                      return ThreadViewMessage.RequestedOpenFileInPanel({
                         path: event.path,
                         line: event.line,
-                      }),
+                      });
+                    case "RequestedOpenPreview":
+                      return ThreadViewMessage.RequestedOpenPreviewInPanel({ tabId: event.tabId });
+                  }
+                },
               }),
           ),
 
@@ -2411,6 +2431,9 @@ const ThreadViewBase = Html.component({
               request: model.panelRequest,
               terminalOpen: h.props.terminalOpen,
               environmentId: h.props.environmentId,
+              previewUrls: (h.props.scripts ?? []).flatMap((script) =>
+                script.previewUrl === undefined ? [] : [script.previewUrl],
+              ),
               ...(meta?.startsSideChats === true
                 ? { sideChats: { hasMessages: derived.hasPrompts } }
                 : {}),

@@ -74,6 +74,7 @@ export const ProjectScriptItem = Schema.Struct({
   id: ProjectScript.fields.id,
   name: Schema.String,
   command: Schema.String,
+  previewUrl: Schema.optional(Schema.String),
 });
 export type ProjectScriptItem = typeof ProjectScriptItem.Type;
 
@@ -398,6 +399,7 @@ const projectShellProject = (environmentId: EnvironmentId, project: ShellProject
     id: s.id,
     name: s.name,
     command: s.command,
+    ...(s.previewUrl ? { previewUrl: s.previewUrl } : {}),
   })),
   pinned: project.pinnedAt != null,
   archived: project.archivedAt != null,

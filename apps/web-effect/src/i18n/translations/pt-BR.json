@@ -6384,6 +6384,7 @@
   "69ac8e85cf38f12f": "Ir para o mais recente",
   "1a7617a039b685ae": ["Fechar o terminal \"", ["label"], "\"?"],
   "6d38a02add68cecc": "Isso encerra o processo em execução e apaga o histórico dele.",
+  "c6605c20bec259fd": "Não foi possível abrir o link",
   "e7a3239dc21174b3": ["Dividir terminal horizontalmente (máx. ", ["max"], " por grupo)"],
   "2dabec80d98ce6b2": ["Dividir terminal horizontalmente (", ["shortcut"], ")"],
   "aaafb6a4f3355d07": "Dividir terminal horizontalmente",
@@ -6397,14 +6398,13 @@
   "7ddf4a6c388df5f9": "Único",
   "8439849a7c713585": "Empilhados",
   "bceed73aed25e9b6": "Lado a lado",
+  "d3b0cba53b777347": ["Fechar ", ["terminal"], " (", ["shortcut"], ")"],
   "b628586cd575faab": ["Fechar ", ["terminal"]],
   "b37ce41edd72b91c": "Terminais",
   "c50efc9c6b5efdb4": ["Saída de ", ["terminal"]],
-  "825168ef94bebec3": "Terminal desconectado",
-  "c6ceeb7c952fb716": "O processo foi encerrado",
-  "b48783e131911932": "Reiniciar",
-  "e656320ba55dca04": "Terminal",
   "05b9f9c7cbd9009d": "Redimensionar terminal",
+  "e656320ba55dca04": "Terminal",
+  "693e4d6665676635": "Ainda não há sessões de terminal nesta thread.",
   "5e082ee6394012c0": "Não foi possível arrastar o arquivo",
   "9fc9c45ad6a9bd17": "Ação de thread indisponível",
   "e45dcf348dd8213e": "Esta conexão não pode alterar threads.",
@@ -6700,6 +6700,9 @@
   "caba0d2991f8a230": "Avançado",
   "38f796092bf8ccab": "Fechar",
   "59e0c9a6a91c48b9": ["Fechar ", ["title"]],
+  "eb2279b8e7b7659f": "Rolar as abas do painel",
+  "0a4d897ac2f3206b": "Rolar abas para a esquerda",
+  "325de97987514769": "Rolar abas para a direita",
   "69c48a5d233ba2e0": "Notificações",
   "d714369829c86fd6": "Dispensar notificação",
   "8aaa4a65ac8ecb40": "Copiar erro",
@@ -7199,6 +7202,7 @@
   "c1e424b1544bf550": "Detalhes",
   "af4a669aaea79520": ["Dispensar aviso de dispositivo de ", ["host"]],
   "35760661b08c8879": ["Iniciando ", ["devices"], "… Isso pode levar um minuto."],
+  "7a4354c674940f5d": "Físico",
   "a61dc7b731090016": "Em execução",
   "dea79f0b74adaf77": "Parado",
   "32906eedaf3f26c6": ["Parar ", ["name"]],
@@ -7209,6 +7213,8 @@
   "106257ae43a893f4": "Iniciar",
   "2d026c2e19cc1dfc": "Falha ao iniciar o device hub.",
   "22a16f432d5a000e": "Nenhum simulador ou emulador foi encontrado neste ambiente.",
+  "44576af332be3032": "Dispositivos iOS",
+  "074ed33cf9045725": "Dispositivos Android",
   "e24d919461c4febd": "Simuladores iOS",
   "64d6b4cc5c1ce06f": "Emuladores Android",
   "52915ff3996bdc78": "Nenhum dispositivo virtual Android encontrado. Crie um no Device Manager do Android Studio e atualize.",
@@ -7326,6 +7332,7 @@
   "6bc0801570924b93": "Nenhum evento ainda.",
   "3c36a7c887389a2b": "Falha na captura de tela. Tente novamente.",
   "542ef10ed251b050": "O comando de dobrar atingiu o tempo limite.",
+  "f3e4e502366e1243": "Não foi possível mudar a posição da dobra.",
   "45035e4e0f63b07a": ["O iPhone Duo 3D exige o Device Hub ", ["version"], " ou mais recente"],
   "9cd201985d0a5c45": "3D não está disponível neste navegador",
   "aaa37f908cb78ba7": "3D exige o stream H.264",
@@ -7440,19 +7447,24 @@
   "ba3207016a512c9f": "Esta pasta está vazia.",
   "1cc724e5226f3b9f": "Esta tabela está vazia.",
   "0a2da9c5a8430cb7": "Este banco de dados não tem tabelas legíveis.",
+  "9d6c1a9ab08746fd": "Tentar carregar a pasta novamente",
+  "c07bb4d2fc663048": "Falha ao atualizar. Tentar novamente",
   "05d9f72f0ecd2ea7": ["Navegar por ", ["folder"]],
   "4dc325190ba3628c": ["Voltar para ", ["folder"]],
   "563b351c3bb037ee": "Carregando a pasta…",
-  "abb510104309d688": "Esta pasta não está mais disponível.",
   "bd3814105d61faa7": "Nenhum item desta pasta está disponível no índice parcial do workspace.",
   "a337c724c5c6ea56": "Alguns itens do workspace não são mostrados.",
   "19a5b23d64e76959": "Caminho do arquivo",
   "c434c1207160aeb8": "Mostrar no Finder",
   "7049e87ccfd8354b": "Mostrar no Explorador de Arquivos",
   "abd263217b93c3fc": "Mostrar em Arquivos",
+  "c505637f45050dc1": "Abrir pré-visualização",
   "6d55f7af5d5b5d2c": "Abrir",
   "6bf73d8f769e6ec7": "Abrir com",
+  "46377bad527326ed": "Baixar",
   "9b06e8601b5b3727": "Copiar menção",
+  "5b1c5de444b1e917": "Não foi possível baixar o arquivo",
+  "6c987c36a20ce867": "Tente novamente.",
   "2ecc2a03a970aa21": "Não foi possível abrir o arquivo",
   "b1ea9792207b9ce6": "Atualizar arquivos do workspace",
   "17b6d4a362afabc4": "Atualizar arquivos",
@@ -7467,15 +7479,14 @@
   "102c7f0fb471514a": "Os arquivos só estão disponíveis com um projeto aberto.",
   "2610f6db57c5e312": ["Arquivos de ", ["projectName"]],
   "7f243e279b97e263": ["Ações de ", ["path"]],
-  "a88a5f313dac798f": "Salvo",
+  "e692e031f82cd6d3": "Editor",
+  "c301d61dac5c8752": ["Aberto no ", ["editor"]],
+  "ae286e68c57057fb": "Não foi possível ler o arquivo",
   "8460977d313fdaef": "Abrir o arquivo no editor preferido",
+  "7c5521747e985d74": "Nenhum editor instalado encontrado",
   "9cabf6351248fa9d": "Abrir no editor",
+  "fa0f26ad5ff3153c": "Abrir",
   "08a0961d90770ea1": "Escolher editor",
-  "b2b0196ed100a298": "Alterações não salvas",
-  "a96c8598ac960564": "Descartar alterações",
-  "875b2caa1031dd9a": "Salvar arquivo",
-  "ab72d114d0d156a9": "Salvar",
-  "2c06435d55ed1192": "Editar arquivo",
   "2986641f41a54a69": "Desativar quebra automática",
   "cd5b9b44450869c0": "Ativar quebra automática",
   "537ec701af9e7cd6": "Copiar conteúdo",
@@ -7488,11 +7499,16 @@
   "ebabfd5ade14ab44": "Comentário de revisão",
   "af7899e312a4e8a6": "Adicione um comentário…",
   "e0148ba13fb4142d": "Comentar",
-  "ae286e68c57057fb": "Não foi possível ler o arquivo",
-  "988da29897defaed": "Tente novamente.",
+  "f97d9f05c2b582b9": "Caminho tentado",
+  "0306a0fe4c88a4b6": [
+    "Pasta do workspace: ",
+    ["folder"],
+    ". Verifique o caminho do link ou localize o arquivo em Arquivos."
+  ],
+  "98cf209a6e31c347": "Não foi possível carregar a imagem do workspace.",
+  "e274c08be3f8a92b": "Não foi possível carregar o áudio.",
   "ae5369a4ed8ad286": "Carregando o arquivo",
-  "284a2d579913a8cd": "Arquivo binário",
-  "a2351e890e06560d": "O arquivo é binário e não pode ser exibido como texto.",
+  "af71994c57434a0f": "Conexão somente leitura. As edições não salvas são mantidas até o acesso de gravação voltar.",
   "844e7289a3f27db4": "Não foi possível salvar o arquivo",
   "9e2ee18abaf3ec2a": [
     [
@@ -7514,6 +7530,10 @@
   ],
   "4f35510f82831e79": "Explorador de arquivos",
   "6e121d73fc197357": "Redimensionar o explorador de arquivos",
+  "17152036324b3d69": "Não foi possível carregar o arquivo. Tente novamente.",
+  "988da29897defaed": "Tente novamente.",
+  "194297f5a3784c22": "Preparando o arquivo…",
+  "875b2caa1031dd9a": "Salvar arquivo",
   "1b8673101ad26dfd": "Não foi possível carregar o visualizador de texto. Feche o arquivo e tente novamente.",
   "12790608da25e101": [
     [
@@ -7527,6 +7547,33 @@
   ],
   "bb0a33c01dbe99e6": "Mostrando as primeiras 1.024 colunas. O código-fonte e o arquivo salvo mantêm todas as colunas.",
   "d1a544b5c08bbcdd": "Este arquivo está vazio.",
+  "7695b309fcb3dad0": "Vídeo indisponível",
+  "646ebaacca16926c": "Tentar o vídeo novamente",
+  "87e975b43ae0f3b2": ["Célula ", ["number"]],
+  "3de9550c8b6d41f4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " célula"],
+        "other": [["formatted"], " células"]
+      }
+    ]
+  ],
+  "5ab2b5768397a452": "Só saídas salvas. O código nunca é executado.",
+  "a9aee54e6e438421": ["Saída HTML da célula ", ["number"]],
+  "e34b2579eebf8f8f": ["Saída da célula ", ["number"]],
+  "72ff6e501d07d162": "Este notebook está vazio.",
+  "eaf73e1b754b2a78": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Mostrar mais células (", ["count"], " restante)"],
+        "other": ["Mostrar mais células (", ["count"], " restantes)"]
+      }
+    ]
+  ],
   "848822d3afa775b2": "Diminuir tamanho de leitura",
   "5d389cb6fccc8743": "Aumentar tamanho de leitura",
   "2344a4d2b1304376": "Redefinir tamanho de leitura",
@@ -7579,6 +7626,19 @@
   "1b663256ff527feb": "Não foi possível renderizar este documento do Office.",
   "aabd9c9f4b98dfe1": "Ajustar à largura",
   "be5ae55a5f9b5e2a": "Pré-visualização limitada. Salve-o ou abra-o em outro app para ler o documento completo.",
+  "cc9dd50b81f36873": "Não foi possível carregar a imagem.",
+  "b2c0f3e7631946a4": "Carregando a imagem…",
+  "d14a69aabac45068": "Diminuir zoom",
+  "ed87d2a3b152b0c5": "Aumentar zoom",
+  "d97b3b273277772c": "Ajustar imagem",
+  "ad44ecf88755e999": "Tamanho real da imagem",
+  "e45372c7581bd054": ["Zoom em ", ["name"]],
+  "edd2ca03885c8c63": "O caminho é um diretório ou arquivo especial, não um arquivo comum.",
+  "a2351e890e06560d": "O arquivo é binário e não pode ser exibido como texto.",
+  "2926a1b785e6fa61": "O caminho solicitado está fora do workspace.",
+  "aaf2510c07249f3b": "O caminho leva a um local fora do workspace.",
+  "18f26fa9b4f77e2a": "Não foi possível acessar a pasta do workspace.",
+  "623482ca8f86ccef": "Não foi possível acessar ou ler o arquivo. Ele pode não existir ou estar inacessível.",
   "f1437ead1647b865": "Não foi possível carregar o arquivo. Feche-o e tente novamente.",
   "167b72483c48fc40": "O arquivo não está disponível.",
   "d3712f31ab236465": "Este arquivo não está disponível.",
@@ -7669,20 +7729,23 @@
   "c252a565d232cc28": "O mecanismo do Office enviou uma resposta ilegível",
   "b2e270059d7496e5": "Este navegador não tem fontes em workers",
   "59328be299fd24dc": [["error"], " Salve-o ou abra-o em outro app."],
+  "0d34f04f00ff250d": "Salve-o para abrir em um app compatível com este formato.",
+  "7b3d9dc1f9bd4122": ["Salve-o para abrir em um app compatível com arquivos ", ["extension"], "."],
   "d4f11bddd5433567": "Senha do arquivo",
   "bbd1f0ff713dfe01": "Desbloquear",
-  "2677b2dcc81ecb76": "Mostrar código-fonte",
-  "ba9a139e028c8a9c": "Mostrar tabela",
-  "af9360c76587edfc": "Mostrar notebook",
+  "3f2254956e8df58c": "Mostrar o código Mermaid",
+  "c7734d64c9da374f": "Mostrar o diagrama renderizado",
   "075797c48575b7e8": "Mostrar o código Markdown",
   "20df453ecfaeffbd": "Mostrar o Markdown renderizado",
-  "3ec9ac8cb092049b": "Pré-visualização da tabela",
-  "e933884c212560c8": ["Mostrando as primeiras ", ["rows"], " linhas e ", ["columns"], " colunas."],
-  "b2aa5b409c40e2a0": "Pré-visualização do notebook",
-  "72ff6e501d07d162": "Este notebook está vazio.",
-  "e34b2579eebf8f8f": ["Saída da célula ", ["number"]],
+  "5795a0816a769bb2": "Mostrar o código HTML",
+  "e72b61666a3eb635": "Mostrar a página renderizada",
+  "2677b2dcc81ecb76": "Mostrar código-fonte",
+  "ba9a139e028c8a9c": "Mostrar tabela",
+  "07dc17c1a4e582d5": "A fonte está danificada ou não é compatível.",
+  "924d45f1b5ad9588": [["error"], " Salve-a para abrir em outro app."],
   "570fc00b92df0235": "Um pequeno jabuti xereta viu dez cegonhas felizes.",
   "e26efca047ed0020": "Pré-visualização da fonte",
+  "356b9eb6d406fa45": "Este diagrama contém URLs de recursos, markup, metadados de nós ou configuração personalizada. Mostre o código Mermaid para inspecioná-lo com segurança.",
   "ccb1bd8c7385aa66": "Carregando issue",
   "30eb15110eddb5cc": ["Abrir no ", ["provider"]],
   "35cc67a2079a95a0": ["aberta ", ["time"]],
@@ -7737,6 +7800,7 @@
   "a246ca71ed45239b": "Atualizar issue",
   "920a5aff23fb3601": "Não foi possível atualizar esta issue",
   "3ae8121f7b01bef0": "Título da issue",
+  "ab72d114d0d156a9": "Salvar",
   "133d7c7d7e275e56": "Editar título",
   "365580e80dae2b92": "Nenhuma",
   "1e0de7b2d0b66869": "Ninguém",
@@ -7889,6 +7953,7 @@
   "3e42814d5a07cf27": "Vincular",
   "540d71acaee1e158": "O T3 Code não conseguiu abrir uma nova thread.",
   "303ee22b55e168c0": ["Incluir ", ["path"]],
+  "89a3fea6475d9385": ["Abrir ", ["path"], " no editor"],
   "155f7678d0995d73": "Excluído",
   "3166aac59e03e6b1": "Fazer commit das alterações",
   "0d2abe793e7a4c71": "Revise e confirme o commit. Deixe a mensagem em branco para gerá-la automaticamente.",
@@ -7905,20 +7970,32 @@
   "ee97d9388a5da031": "Mensagem do commit",
   "b8d3d9ed62bb71cf": "Deixe vazio para gerar automaticamente",
   "0dcb69eb329eac70": "Fazer commit em um novo branch",
-  "dc533af7f0eb96c0": "Fazendo commit...",
   "e67391ebea874ba7": "Fazer commit",
   "bdad1a43dd00bd8f": "Alterações",
   "dd2bf8db8f44ab76": "Sem commit",
-  "ba2e438fdf4bed98": "Chamadas de ferramenta",
+  "3731506899160dae": "Chamada de ferramenta",
   "6e8e98131150825a": ["Commit ", ["sha"]],
   "7a5d1c9379d91c1d": "Último turno",
   "47e42af053fd291e": ["Turno ", ["count"]],
+  "aed147971ae54e39": "Falha ao copiar",
+  "44ef16f15cee8fc2": "Pasta do projeto",
+  "6589e1746c623fcc": "Carregando commits...",
+  "548ea027d4cb4a8e": "Nenhum commit neste branch.",
+  "7415081303b3f0f8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Mostrando o commit mais recente",
+        "other": ["Mostrando os ", ["count"], " commits mais recentes"]
+      }
+    ]
+  ],
   "0f6b20d6e383ff07": "Turno",
   "a85b47a3f605095c": "Commits",
   "9f481f15058d36fd": ["Escopo do diff: ", ["scope"]],
   "2f128578874ba0b8": "Escopo do diff",
-  "6589e1746c623fcc": "Carregando commits...",
-  "548ea027d4cb4a8e": "Nenhum commit neste branch.",
+  "796b2a85a59aadcf": ["Abrir commit ", ["sha"]],
   "7dab178ea6843399": "Automático",
   "cc12394d7d358d10": ["Usar a versão remota de ", ["ref"]],
   "16a6f79120a3515c": "Só remoto",
@@ -7926,13 +8003,12 @@
   "bf0f61b04d9c7690": "vs",
   "8b9b279bf2affa77": ["Mudar o alvo da comparação. Atual: ", ["base"]],
   "235f21b23f310181": "Remoto",
-  "707019ccc7785f68": "Carregando refs...",
   "bec5d798ff6b7f65": "Nenhuma ref correspondente.",
   "01359bf5088f7f59": ["Repositório: ", ["name"]],
   "afdcf9a76edcdcff": [["additions"], " adições, ", ["deletions"], " remoções"],
   "8188ab76f4bf694c": "Atualizando o diff",
-  "465febf92b6bed6c": "Atualizando o diff…",
   "3858a2a5c20c7612": "Atualizar diff",
+  "465febf92b6bed6c": "Atualizando o diff…",
   "a815cf9061406c28": "Expandir todos os arquivos",
   "b0d9a093a0157f79": "Recolher todos os arquivos",
   "19951ac86bb7bbd7": "Layout do diff",
@@ -7965,21 +8041,37 @@
   "77b6eadd6d957a32": "Pré-visualização parcial do diff",
   "d27d418d0b102bee": "⌘/Ctrl Enter para enviar",
   "dbdbe03c99a9078c": ["Comentários em ", ["path"]],
+  "f3722f25e8b86480": "Excluir comentário",
   "fb7f161a96a63695": "Carregando o diff…",
-  "9223c987b1aa4fd1": ["Arquivos de ", ["section"]],
   "5b7b7366f302e12a": "Redimensionar arquivos de Alterações",
-  "d880dd7789e809a9": "Diff indisponível",
+  "9223c987b1aa4fd1": ["Arquivos de ", ["section"]],
   "8fa199f02cb1cd36": "Carregando alterações sem commit...",
   "fe4b289ff5686116": "Carregando o diff do checkpoint...",
   "77db329b7ed9ed27": "Carregando commit...",
   "3f0383fb3807f7e0": "Carregando alterações...",
-  "550430a433d8da7a": "Nenhuma edição de arquivo nesta thread ainda.",
-  "86baff2955934c9e": "Nenhuma alteração líquida nesta seleção.",
   "0940e342864b9ff4": "Mostrando alterações rastreadas. Não foi possível carregar as alterações não rastreadas. Atualize para tentar novamente.",
   "528d326efd26ea0b": "Mostrando alterações rastreadas. Verificando arquivos não rastreados...",
   "6655640e377adfe6": "Esta pré-visualização excede o limite de tamanho. As alterações mostradas estão incompletas. Os totais incluem todas as alterações.",
   "c935146ed628e321": "Esta pré-visualização excede o limite de tamanho. As alterações mostradas estão incompletas.",
-  "15fa7a96e4ad513b": "Só arquivos de teste foram alterados.",
+  "8b5844789d2eb5a1": "O provedor gravou o conteúdo do arquivo sem um diff.",
+  "4bb4b32106c1f2a9": "Conteúdo gravado antes",
+  "3c508acf751e65ff": "Conteúdo gravado depois",
+  "89a9b0978998f956": "Conteúdo vazio.",
+  "86baff2955934c9e": "Nenhuma alteração líquida nesta seleção.",
+  "0c034466ee848dbd": "Nenhum patch disponível para esta seleção.",
+  "3305c46717f8dac4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " arquivo de teste oculto"],
+        "other": [["count"], " arquivos de teste ocultos"]
+      }
+    ]
+  ],
+  "311f529785cd0043": "Mostrar arquivos de teste",
+  "c4f05afc5820cafc": "Os diffs dos turnos não estão disponíveis porque este projeto não é um repositório git.",
+  "1e6b74c8cfc12cec": "Nenhum turno concluído ainda.",
   "90084d8fffa782d8": "Vinculado por você",
   "d7ed527e069220cf": "Criado a partir desta thread",
   "8f6d43742110dd63": "Vinculado pelo agente",
@@ -8023,26 +8115,31 @@
   "a6eca6c52b605d23": "Esta thread não tem itens vinculados.",
   "386a6a7a91f8971f": "Disponível a partir de uma thread.",
   "a431afada3e32d25": "Disponível após a primeira mensagem.",
+  "62b5ae473fdf126c": ["Remover ", ["url"], " do histórico"],
+  "a72ec7bffe364c91": "Escutando",
+  "e7adca4acfc2bb38": "Nenhuma pré-visualização ainda",
+  "ca61d7a4b00c28fc": "Digite uma URL acima ou execute um script de desenvolvimento. Os servidores locais iniciados por esta thread aparecem aqui automaticamente.",
+  "eeb68e1303758fbf": "Usados recentemente",
+  "af9c9b1a25dee5c6": "Servidores locais",
+  "e8bc9c213f0d8c58": "Selecione um servidor local ativo para abri-lo nesta aba do navegador.",
   "1ef799371d37970d": "Pré-visualização da gravação",
   "256a3b4f3e3f3ac8": "Abrir a pré-visualização no painel direito",
   "730fc556bacad1fc": "Abrir no painel direito",
   "bdfd50409fc94532": "Fechar a pré-visualização flutuante",
   "3a962d28552f422c": "Página do navegador",
+  "3e2baa73d40b4fe6": "Não foi possível abrir este endereço",
   "78c2fb198de6b9b1": "Navegação",
   "7a48cfcf7874524b": "Voltar",
   "be1e716fc1201e27": "Avançar",
   "7c20e6c6352ddf03": "Pesquise ou digite uma URL",
-  "e7adca4acfc2bb38": "Nenhuma pré-visualização ainda",
-  "ca61d7a4b00c28fc": "Digite uma URL acima ou execute um script de desenvolvimento. Os servidores locais iniciados por esta thread aparecem aqui automaticamente.",
-  "af9c9b1a25dee5c6": "Servidores locais",
-  "a72ec7bffe364c91": "Escutando",
-  "e8bc9c213f0d8c58": "Selecione um servidor local ativo para abri-lo nesta aba do navegador.",
   "b689fecbf96f33a1": "Localizar na página não está disponível nesta página",
   "3d1db0ef8c9b40a6": "A página copiou um texto",
   "51c6114e19228270": "Não foi possível fazer a captura de tela",
   "cb25da6e6a0ee47f": "Não foi possível iniciar a gravação",
   "409b7b3fddc75973": "Não foi possível parar a gravação",
+  "765a5bd90b0d110e": "Perfil removido",
   "e1bb8dd93a8c2c91": "Parar",
+  "e23a337ce7f03a2c": "Abrir no navegador do sistema",
   "fcb0c27fdfa168c2": "Flutuar a pré-visualização sobre o chat",
   "97b85134b9d73306": "Responsivo",
   "03728d59d210ff9e": "Barra de dispositivos do navegador",
@@ -8057,24 +8154,23 @@
   "a15041b8f737f1c4": "Aceitar",
   "7ecf17b186073619": "Assuma o controle para responder.",
   "081a79ae0d3eac17": "A conexão do navegador foi recusada.",
-  "fb4e512bbcd84cf6": "Não é possível acessar este site",
-  "cc423ba542c74378": "Recarregar",
   "58b82eb1b1c08051": [["fileName"], " baixado"],
   "6e7fa052106bdfa7": "Salvar",
+  "36958e9302193970": "Localizar na página",
   "058972e7c62aada7": "Recarregamento forçado",
+  "b61724c55435db26": "Abrir DevTools",
   "c9935012bc34de07": "Ocultar a barra de dispositivos",
   "c753ee848199bf13": "Mostrar a barra de dispositivos",
-  "d14a69aabac45068": "Diminuir zoom",
-  "f4dee37d2c7da429": "Redefinir zoom",
-  "ed87d2a3b152b0c5": "Aumentar zoom",
+  "00e45eebc0b6d35f": "Limpar cookies",
+  "00f4913d10205b85": "Limpar cache",
+  "b186735a87f5a5bd": "Mais",
+  "259d771279b2e103": "Menu da pré-visualização",
   "5a37f11098c290c8": "Sistema",
   "9a92a9b8966dab05": "Claro",
   "fbd974b36e2fc16e": "Escuro",
-  "00f4913d10205b85": "Limpar cache",
-  "00e45eebc0b6d35f": "Limpar cookies",
-  "b61724c55435db26": "Abrir DevTools",
-  "259d771279b2e103": "Menu da pré-visualização",
   "26c2b3f1a0eb84d8": "Zoom",
+  "f4dee37d2c7da429": "Redefinir zoom",
+  "057987fbab68601e": ["Perfil: ", ["profileName"]],
   "9549a160004549ab": "A página não carregou. Escolher elementos fica indisponível até a página renderizar",
   "1d7481202d464a63": "Cancelar anotação (Esc)",
   "98c9f3d1f5e50064": "Anotar elementos, regiões e desenhos",
@@ -8092,7 +8188,31 @@
   "b873028b281c2720": "Copiado!",
   "fd70fd2901ce4695": "Anexar ao chat",
   "a0a687c70df01066": "Localizar na página",
+  "a15d8f497c773044": "Não foi possível encontrar o endereço DNS",
+  "e56ce431ecd565b8": "Conexão recusada",
+  "eda8db4e1c5c3623": "Não foi possível acessar esta porta no ambiente",
+  "745e5f986ecdbf3d": "A conexão foi redefinida",
+  "97ba8746cc9e95ad": "A conexão foi fechada",
+  "aa2bccb8210fafaa": "A conexão atingiu o tempo limite",
+  "377ef3b5497ac848": "Sem conexão com a internet",
+  "6a09543ad18a70db": "A autoridade certificadora não é confiável",
+  "02256f26e92f2669": "O nome do host não corresponde ao certificado",
+  "2e5bc6ed57b6d15a": "O certificado expirou ou ainda não é válido",
+  "b876ee71d05a685c": "Redirecionamentos demais",
+  "bb4618e0ce4f63fd": "Erro de rede",
+  "fb4e512bbcd84cf6": "Não é possível acessar este site",
+  "464dd870efc087dd": "Tente:",
+  "556dcddff420b254": "Verificar sua conexão",
+  "b1b5ae8b3d79ab04": "Confirmar que o servidor de desenvolvimento está rodando",
+  "607ac3b6662bb9a6": "Verificar o proxy e o firewall",
+  "88520f583bd9918c": "Ocultar detalhes",
+  "cc423ba542c74378": "Recarregar",
+  "7174dbb48d0e07b6": "Este arquivo não pode ser mostrado aqui",
+  "345b814ada72dd4a": [["fileName"], " de ", ["host"], " foi baixado."],
+  "7160327ea6c0726c": "Abrir no navegador",
+  "fe5ad1d5661bd858": "Baixar",
   "293377eb25ebdf48": "Anotação da pré-visualização",
+  "c51251c6922d0597": "Digite uma URL http ou https.",
   "c677c4eeee78cf78": "Este prompt tinha caracteres ocultos e pode ser malicioso",
   "69ece49dd9a80d0f": [
     [
@@ -8153,16 +8273,6 @@
       }
     ]
   ],
-  "3305c46717f8dac4": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " arquivo de teste oculto"],
-        "other": [["count"], " arquivos de teste ocultos"]
-      }
-    ]
-  ],
   "b220feac2662ad6e": "vistos",
   "b20f155f055c7bce": "Empilhado",
   "81d62ef87a847a55": "Lado a lado",
@@ -8180,7 +8290,6 @@
     ],
     "..."
   ],
-  "311f529785cd0043": "Mostrar arquivos de teste",
   "7c7b5c33688f7dbc": [
     [
       "term",
@@ -10736,6 +10845,7 @@
   "7c16da895b8f6c2a": "Atualizar",
   "f652df7b3176c9d3": ["A partir de ", ["branch"], " (remoto)"],
   "4cf55c59589f8f86": "Não foi possível carregar as refs.",
+  "707019ccc7785f68": "Carregando refs...",
   "669c523c18fcea29": [
     [
       "total",
@@ -13073,6 +13183,8 @@
   "7cce0e18c3b34eb8": "Você:",
   "8a8014097c2994b2": "Agente:",
   "54fccb6e1ebbd42a": [["label"], ":"],
+  "c1bec3cff3496f24": "Terminal fechado",
+  "c6ceeb7c952fb716": "O processo foi encerrado",
   "843cddde704c0c07": "A API da área de transferência não está disponível ao copiar a seleção do terminal.",
   "6fc4482855a523db": "Falha ao copiar a seleção do terminal para a área de transferência.",
   "e76f9c4c7d0eb93c": "A API da área de transferência não está disponível ao ler a entrada do terminal.",
@@ -13085,6 +13197,39 @@
   "825e172cc6ede551": "Iniciando o login…",
   "22061afc7cad5f74": "Endereço da página que o navegador abriu",
   "08ace06c89b1257e": "Concluir login",
+  "78506b3d25672be9": "Status do provedor indisponível. Abra Configurações -> Controle de versão e issues e verifique novamente.",
+  "3dba95e1ca31e303": [
+    ["provider"],
+    " não está autenticado. Abra Configurações -> Controle de versão e issues para ver as instruções de configuração."
+  ],
+  "5278f972c1aa05e9": "Repositório",
+  "138b1600461284c3": "Resumo",
+  "c81b748d11429657": "Publicar repositório",
+  "7ac14f06dcc632f3": "Escolha onde hospedar e depois indique um repositório para o push.",
+  "e9f110a3794d1578": "Concluída",
+  "70b94b2c15eca675": "Publicando...",
+  "e16e5520f7b38153": "Publicar",
+  "e7bc1ae8c3cc7ad1": [["step"], ", etapa ", ["number"], ", ", ["summary"]],
+  "7de91e99c8908488": "Abra Configurações -> Controle de versão e issues para configurar este provedor.",
+  "38a3388bcded2356": "Configuração necessária",
+  "e0b62c22a23eb272": "Só pessoas convidadas",
+  "02c77a172072fe25": "Público",
+  "a0dc27c18dc306af": "Qualquer pessoa na web",
+  "db82338bf248310d": "Visibilidade",
+  "18fac4d7b53b91a9": "Avançado",
+  "208af342fcd85ff1": "Remoto",
+  "90f2431a57a9cb4f": "Protocolo",
+  "601d5f8f40ee2ea5": ["Publicando o repositório no ", ["provider"], "..."],
+  "1026bbc4ad680f8f": "Falha ao publicar",
+  "dad341c91f66f89c": "Resultado da publicação indisponível.",
+  "3c61027aa279aa3a": "Repositório publicado",
+  "ff0d4c73e81f7e0e": "Repositório criado",
+  "f307cbaa3fb7f248": [["branch"], " já está publicado no ", ["provider"], "."],
+  "61628abb64ba45de": [
+    "O remote \"",
+    ["remote"],
+    "\" está configurado. Faça um commit e um push para compartilhar seu código."
+  ],
   "fa3837d4c1ecc882": "Informe o endereço e o código de pareamento.",
   "d8b1351c5787e8ad": "Preencha todos os campos primeiro.",
   "8add4081e25298b3": "Respondida",
@@ -13108,20 +13253,23 @@
   "a9f9bb45dcc92624": "Salvar plano no workspace",
   "461bb19047cfc10a": ["Informe um caminho relativo a ", ["path"], "."],
   "0a906b60b50b43cf": "Caminho do workspace",
-  "e692e031f82cd6d3": "Editor",
+  "a5dfa0d399b56a1b": "Falha no pull",
+  "b9fa6a610a905851": "Falha na ação",
+  "a2387337845d97a8": "Não é possível abrir o editor.",
   "23fe393e3c366f16": "Inicializar Git",
   "db60450b1e45f4ff": "Escolha o que mostrar",
   "01c4c228140e4c4d": ["Mover ", ["name"]],
   "beb2286a4d9c291d": "Checkout local",
   "3ee53199085cd423": ["Contexto de execução: ", ["context"]],
   "e24e37b097fc521a": ["Abrir no ", ["editor"]],
-  "7c5521747e985d74": "Nenhum editor instalado encontrado",
   "4c40c9be772c27e6": "Adicionar script do projeto",
   "f008cbebd1e81691": ["Executar ", ["name"]],
   "7d2ee1f5813e0dde": "Ações",
   "cbb2708b99542877": "Ações de script",
+  "9ca614fdc51fd59d": "Esta conexão não pode alterar o controle de versão.",
   "dd20b2bcee55a644": "Esta ação não está disponível no momento.",
   "ef55448144914e38": "Opções de ações do Git",
+  "ab9799dcc5b8984b": "Publicar repositório...",
   "5a73088ccb8d2596": ["vs ", ["ref"]],
   "46a1f59b084a6fbe": "Iniciando",
   "9d5919ee08628e3e": "Executando",
@@ -13217,8 +13365,10 @@
   "5d3da5cb08b16c80": ["Não foi possível carregar a saída: ", ["error"]],
   "cebc83d08a9ca1ac": "A saída não está mais disponível.",
   "98766e54ad2d4470": "Sem saída.",
+  "0a669d9783403000": "Abrir diff",
   "e294915783acc627": "Falha na chamada de ferramenta",
   "f6d3932712b66fe8": [["label"], ", falha na chamada de ferramenta"],
+  "ba2e438fdf4bed98": "Chamadas de ferramenta",
   "16f96e4020f1904a": "Plano proposto",
   "493f112918702671": "Copiar para a área de transferência",
   "7097da56c8eb7498": "Baixar como Markdown",
@@ -13275,7 +13425,6 @@
   "fd78de6e13aedce2": ["O app ", ["server"], " abre no T3 Code."],
   "9ec40be10697b223": "Configurando o worktree…",
   "4ec45d8f95fdcfe2": "Não foi possível copiar o plano",
-  "aed147971ae54e39": "Falha ao copiar",
   "687716a9a272fdbc": ["Não foi possível baixar ", ["name"]],
   "42c2b330d1501e1d": "O anexo não está disponível.",
   "2e428efbedf8ca48": "Turno anterior",
@@ -13446,6 +13595,15 @@
   "ef2f7c9e97179446": ["Permitir que ", ["server"], " execute ", ["tool"], "?"],
   "87a3348166130447": ["Salvar ", ["names"], " de ", ["server"], "?"],
   "ef8901e73886377b": ["O app ", ["server"], " foi fechado"],
+  "02f954df6654aca8": "Fazendo pull das alterações mais recentes...",
+  "d200c02e56cb9211": "Iniciando ação de controle de versão...",
+  "3e45feb875ee8e83": "Pull concluído",
+  "629d11d746318d75": "Já está atualizado",
+  "c4349d7feb8bdf24": [["ref"], " atualizada a partir de ", ["upstream"]],
+  "c8c340250b01324a": [["ref"], " atualizada a partir do upstream"],
+  "bb7f9afc193947ad": [["ref"], " já está sincronizada."],
+  "1ebe9d34143edb6f": "Abortar",
+  "a18ad88dc339fecb": "Fazer checkout do branch de feature e continuar",
   "ffabe82493bb2edc": "A seleção é longa demais para citar",
   "9e1e62e0dcb6c4a6": "Citar a seleção no editor de mensagens",
   "3f14c9a413fb5094": "Encurtar seleção",
@@ -13543,7 +13701,6 @@
       }
     ]
   ],
-  "c81b748d11429657": "Publicar repositório",
   "6078e9c80c32167c": "Sincronizar ref",
   "351b04db6c0f7bf3": "Fazer pull",
   "ee305820609daa52": [
@@ -13555,6 +13712,186 @@
         "mr": "MR",
         "cr": "solicitação de alteração",
         "other": "PR"
+      }
+    ]
+  ],
+  "fc9af00a3347422a": "HEAD desanexado: faça checkout de um branch antes de fazer push.",
+  "0e4a55bdfb0b9fb0": [
+    "HEAD desanexado: faça checkout de um branch antes de criar ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "uma solicitação de alteração",
+        "mr": "um merge request",
+        "other": "um pull request"
+      }
+    ],
+    "."
+  ],
+  "3c4da94a008519d5": [
+    "Adicione um remote \"origin\" antes de criar ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "uma solicitação de alteração",
+        "mr": "um merge request",
+        "other": "um pull request"
+      }
+    ],
+    "."
+  ],
+  "65cef200492b607e": [
+    "Não há commits locais para incluir em ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "uma solicitação de alteração",
+        "mr": "um merge request",
+        "other": "um pull request"
+      }
+    ],
+    "."
+  ],
+  "189b1a906df3d964": [
+    "O branch está atrás do upstream. Faça pull/rebase antes de criar ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "uma solicitação de alteração",
+        "mr": "um merge request",
+        "other": "um pull request"
+      }
+    ],
+    "."
+  ],
+  "0dd8d1a75035a47b": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Criar solicitação de alteração",
+        "mr": "Criar merge request",
+        "other": "Criar pull request"
+      }
+    ],
+    " não está disponível no momento."
+  ],
+  "e6283a02e2eee449": [
+    "HEAD desanexado: crie um branch e faça checkout dele para ativar as ações de push e de ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "solicitação de alteração",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    "."
+  ],
+  "77a835a389966652": "Atrás do upstream. Faça pull/rebase primeiro.",
+  "8d21a36c50817d28": "Fazer commit e push na ref padrão?",
+  "af57c02fba4796eb": [
+    "Esta ação vai fazer commit e push das alterações em \"",
+    ["branch"],
+    "\". Você pode continuar nesta ref ou criar uma ref de feature e executar a mesma ação nela."
+  ],
+  "5f4980dd0a7a9aaf": "Fazer push na ref padrão?",
+  "732da04597899d56": [
+    "Esta ação vai fazer push dos commits locais em \"",
+    ["branch"],
+    "\". Você pode continuar nesta ref ou criar uma ref de feature e executar a mesma ação nela."
+  ],
+  "50530ad975161ce8": [
+    "Fazer commit, push e criar ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "uma solicitação de alteração",
+        "mr": "um MR",
+        "other": "um PR"
+      }
+    ],
+    " a partir da ref padrão?"
+  ],
+  "a4f25ab910bc2f7d": [
+    "Esta ação vai fazer commit, push e criar ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "uma solicitação de alteração",
+        "mr": "um merge request",
+        "other": "um pull request"
+      }
+    ],
+    " em \"",
+    ["branch"],
+    "\". Você pode continuar nesta ref ou criar uma ref de feature e executar a mesma ação nela."
+  ],
+  "18592efd7024bc8e": [
+    "Commit, push e criar ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "solicitação de alteração",
+        "mr": "MR",
+        "other": "PR"
+      }
+    ]
+  ],
+  "65af7e4aff7b9ddf": [
+    "Fazer push e criar ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "uma solicitação de alteração",
+        "mr": "um MR",
+        "other": "um PR"
+      }
+    ],
+    " a partir da ref padrão?"
+  ],
+  "69977e7278a417ed": [
+    "Esta ação vai fazer push dos commits locais e criar ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "uma solicitação de alteração",
+        "mr": "um merge request",
+        "other": "um pull request"
+      }
+    ],
+    " em \"",
+    ["branch"],
+    "\". Você pode continuar nesta ref ou criar uma ref de feature e executar a mesma ação nela."
+  ],
+  "4baef1042216985d": [
+    "Não há alterações para fazer commit, então não é possível nomear um branch de feature. Crie um branch você mesmo ou continue em ",
+    ["branch"],
+    "."
+  ],
+  "84dcdb4105742ccf": [
+    "Esta ação não faz commit das suas alterações, então não é possível nomear um branch de feature. Crie um branch você mesmo ou continue em ",
+    ["branch"],
+    "."
+  ],
+  "8036f22bc1ae4863": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Solicitação de alteração criada",
+        "mr": "MR criado",
+        "other": "PR criado"
       }
     ]
   ],
@@ -13690,8 +14027,10 @@
   "8f20500901849848": "Taxas de cache em branco usam o preço de entrada. Informe 0 para tokens gratuitos. O uso de um modelo mapeado conta como o modelo para o qual ele é mapeado.",
   "e3b21669ee91d865": "Células mistas mantêm a taxa de cada ambiente até você editá-las.",
   "c85fc464592e4a64": ["Não salvo · ", ["error"]],
+  "a88a5f313dac798f": "Salvo",
   "842d1da3568f931c": ["As alterações valem para ", ["destination"]],
   "e9c2ea712df2dc1c": "Descartar alterações pendentes",
+  "a96c8598ac960564": "Descartar alterações",
   "94bad292dda970dc": "Tentar novamente os salvamentos que falharam",
   "c36548f319d7bfff": "novo modelo",
   "abad34cbe8236a3d": "ID do novo modelo",
@@ -13730,6 +14069,7 @@
   "a35e203303a6dbf6": "Não foi possível ler os arquivos de workflow",
   "cffdc2b20cace254": "Carregando os arquivos de workflow…",
   "975bae8637348e11": "Estes arquivos não são compatíveis entre si. O que rodava antes continua em execução.",
+  "b2b0196ed100a298": "Alterações não salvas",
   "bc11029e29f2b1db": "Não carrega",
   "e2c568e32501dd8e": "Salvo e em execução",
   "fb07976dc936d45c": "Descartar",

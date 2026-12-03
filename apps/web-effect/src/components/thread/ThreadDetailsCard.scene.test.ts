@@ -42,6 +42,7 @@ it.effect("draws blocks in the saved order and saves a dropped or arrow-key move
     const s = yield* HtmlScene.make(ThreadDetailsCard, props);
     s.shared(I18n, { locale: "en" })
       .keepPending("vcs")
+      .keepPending("access")
       .keepPending("config")
       .keepPending("relations")
       .keepPending("facts")

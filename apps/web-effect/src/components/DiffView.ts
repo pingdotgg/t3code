@@ -52,6 +52,7 @@ import {
 } from "lucide";
 
 import { Button, Empty, LucideIcon, Menu, Spinner, TabStrip } from "../ui/index.ts";
+import { TabStripScroller } from "../ui/TabStrip.ts";
 import { isElectron } from "../lib/desktop.ts";
 import { nativeMenu, ShowNativeMenu } from "./desktop/menus/nativeMenu.ts";
 import { FileBrowser } from "./files/FileBrowser.ts";
@@ -134,6 +135,8 @@ export const DiffViewProps = Schema.Struct({
   sideChats: Schema.optional(Schema.Struct({ hasMessages: Schema.Boolean })),
   /** The thread's pending ask of the panel. */
   request: Schema.optional(Schema.NullOr(PanelRequest)),
+  /** The project scripts' preview URLs, which the browser lists first. */
+  previewUrls: Schema.optional(Schema.Array(Schema.String)),
 });
 export type DiffViewProps = typeof DiffViewProps.Type;
 
@@ -229,6 +232,8 @@ export const DiffViewModel = Schema.Struct({
   shiftPressedId: Schema.NullOr(Schema.String),
   /** The device tab being renamed in place, and the name typed so far. */
   renaming: Schema.NullOr(Schema.Struct({ id: Schema.String, draft: Schema.String })),
+  /** File tabs with edits not yet written, for apps/web's tab dirty dot. */
+  pendingSaves: Schema.Array(Schema.String),
 });
 export type DiffViewModel = typeof DiffViewModel.Type;
 
@@ -294,6 +299,9 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
   RequestedOpenSideChat: { threadId: ThreadId },
   FinishedTabClose: { closePanel: Schema.Boolean },
   ReceivedReopenClosed: {},
+  ChangedFilePendingSave: { id: Schema.String, pending: Schema.Boolean },
+  ReceivedOpenPreviewTab: { tabId: Schema.String },
+  PressedEscapeInTabs: {},
   ReceivedDiffReveal: { path: Schema.String, scope: Schema.String },
   HandledDiffReveal: { seq: Schema.Number },
   ActedOnRequest: { seq: Schema.Number },
@@ -892,6 +900,7 @@ const requestMessage = (ask: PanelAsk): DiffViewMessage =>
       }),
     OpenIssue: ({ projectId, tracker, host, scope, key }) =>
       DiffViewMessage.RequestedOpenIssue({ issue: { projectId, tracker, host, scope, key } }),
+    OpenPreviewTab: ({ tabId }) => DiffViewMessage.ReceivedOpenPreviewTab({ tabId }),
   });
 
 export const DiffViewNoDeps = Html.component({
@@ -939,6 +948,7 @@ export const DiffViewNoDeps = Html.component({
       linkDialogOpen: false,
       diffReveal: null,
       filesReveal: "",
+      pendingSaves: [],
       gitRepository: true,
       tabMenu: null,
       selection: null,
@@ -1274,6 +1284,14 @@ export const DiffViewNoDeps = Html.component({
       );
     },
     ReceivedOpenChanges: ($) => openSurface($, DIFF_SURFACE),
+    ChangedFilePendingSave: ($, { id, pending }) =>
+      $.evolve({
+        pendingSaves: (ids) =>
+          pending ? (ids.includes(id) ? ids : [...ids, id]) : ids.filter((entry) => entry !== id),
+      }),
+    ReceivedOpenPreviewTab: ($, { tabId }) => openSurface($, previewSurface(tabId)),
+    PressedEscapeInTabs: ($) =>
+      $.model.selection === null ? $ : $.evolve({ selection: null, shiftPressedId: null }),
     RequestedToggleExplorerFilePreview: ($) =>
       $.evolve({ explorerOpen: !$.model.explorerOpen }).run(
         storedExplorerOpen.save(!$.model.explorerOpen),
@@ -1514,6 +1532,10 @@ export const DiffViewNoDeps = Html.component({
   view: (h, model) => {
     const props = h.props;
     const keybindings = keybindingsOf(h.queries.config);
+    const previewContext = {
+      ...(model.relations === null ? {} : { projectId: model.relations.projectId }),
+      ...(props.previewUrls === undefined ? {} : { configuredUrls: props.previewUrls }),
+    };
     const m = messagesFor(h.reads.i18n.locale);
     const threadId = props.threadId;
     const issuesSupported = Option.exists(
@@ -1731,43 +1753,48 @@ export const DiffViewNoDeps = Html.component({
       .attr("data-right-panel-tabbar", "")
       .class("flex h-[52px] min-h-[52px] shrink-0 items-center gap-1 pr-[13px] pl-2")
       .children(
-        h.div.class("min-w-0 flex-1 overflow-x-auto [scrollbar-width:none]").children(
-          h.div.class("flex h-full w-max min-w-full items-center gap-1").children(
-            TabStrip(h, {
-              label: m(msg("Workspace panel")),
-              tabs: shown.map((surface) => ({
-                id: surface.id,
-                title: tabTitle(surface),
-                icon: surfaceIcon(surface),
-                closable: true,
-                hint: surface.kind === "file" ? surface.path : undefined,
-                selected: selectedIds.includes(surface.id),
-              })),
-              activeId: active?.id ?? null,
-              onSelect: (id) => DiffViewMessage.PressedTab({ id }),
-              onClose: (id) => DiffViewMessage.PressedCloseTab({ id }),
-              onReorder: (id, toIndex) => DiffViewMessage.ReorderedTab({ id, toIndex }),
-              onContextMenu: (id, x, y) => DiffViewMessage.RightClickedTab({ id, x, y }),
-              onShiftPress: (id) => DiffViewMessage.ShiftPressedTab({ id }),
-              onDoubleClick: (id) => DiffViewMessage.DoubleClickedTab({ id }),
-              rename:
-                model.renaming === null
-                  ? null
-                  : {
-                      id: model.renaming.id,
-                      value: model.renaming.draft,
-                      label: m(msg("Device tab name")),
-                      onInput: (value) => DiffViewMessage.UpdatedTabRename({ value }),
-                      onCommit: () => DiffViewMessage.CommittedTabRename(),
-                      onCancel: () => DiffViewMessage.CancelledTabRename(),
-                    },
-              dragType: TAB_DRAG_TYPE,
-              variant: "panel",
-              resolve: m,
-            }),
-            addMenu,
-            tabContextMenu,
-          ),
+        h.div.class("min-w-0 flex-1").children(
+          TabStripScroller(h, {
+            resolve: m,
+            children: [
+              TabStrip(h, {
+                label: m(msg("Workspace panel")),
+                tabs: shown.map((surface) => ({
+                  id: surface.id,
+                  title: tabTitle(surface),
+                  icon: surfaceIcon(surface),
+                  closable: true,
+                  hint: surface.kind === "file" ? surface.path : undefined,
+                  dirty: model.pendingSaves.includes(surface.id),
+                  selected: selectedIds.includes(surface.id),
+                })),
+                activeId: active?.id ?? null,
+                onSelect: (id) => DiffViewMessage.PressedTab({ id }),
+                onClose: (id) => DiffViewMessage.PressedCloseTab({ id }),
+                onReorder: (id, toIndex) => DiffViewMessage.ReorderedTab({ id, toIndex }),
+                onContextMenu: (id, x, y) => DiffViewMessage.RightClickedTab({ id, x, y }),
+                onShiftPress: (id) => DiffViewMessage.ShiftPressedTab({ id }),
+                onDoubleClick: (id) => DiffViewMessage.DoubleClickedTab({ id }),
+                rename:
+                  model.renaming === null
+                    ? null
+                    : {
+                        id: model.renaming.id,
+                        value: model.renaming.draft,
+                        label: m(msg("Device tab name")),
+                        onInput: (value) => DiffViewMessage.UpdatedTabRename({ value }),
+                        onCommit: () => DiffViewMessage.CommittedTabRename(),
+                        onCancel: () => DiffViewMessage.CancelledTabRename(),
+                      },
+                dragType: TAB_DRAG_TYPE,
+                variant: "panel",
+                resolve: m,
+                onClearSelection: () => DiffViewMessage.PressedEscapeInTabs(),
+              }),
+              addMenu,
+              tabContextMenu,
+            ],
+          }),
         ),
         h.div.class("flex shrink-0 items-center gap-1").children(
           layoutToggle({
@@ -1872,6 +1899,7 @@ export const DiffViewNoDeps = Html.component({
               explorerOpen: model.explorerOpen && surface.id === active?.id,
               commentable: threadId.length > 0,
               threadId,
+              active: surface.id === active?.id,
             },
             onEmit: (event) => {
               switch (event._tag) {
@@ -1886,6 +1914,13 @@ export const DiffViewNoDeps = Html.component({
                   return DiffViewMessage.RequestedMentionFromPanel({ path: event.path });
                 case "SubmittedReviewComment":
                   return DiffViewMessage.SubmittedReviewCommentFromPanel({ text: event.text });
+                case "RequestedRevealFolder":
+                  return DiffViewMessage.RequestedRevealFolder({ path: event.path });
+                case "ChangedPendingSave":
+                  return DiffViewMessage.ChangedFilePendingSave({
+                    id: surface.id,
+                    pending: event.pending,
+                  });
               }
             },
           });
@@ -1899,19 +1934,30 @@ export const DiffViewNoDeps = Html.component({
               theme: props.theme,
               placement: "panel",
               keybindings,
+              environmentId: props.environmentId,
             },
-            onEmit: (event) =>
-              event._tag === "RequestedClose"
-                ? DiffViewMessage.PressedCloseTab({ id: surface.id })
-                : DiffViewMessage.RequestedOpenFileFromPanel({
+            onEmit: (event) => {
+              switch (event._tag) {
+                case "RequestedClose":
+                  return DiffViewMessage.PressedCloseTab({ id: surface.id });
+                case "RequestedOpenFile":
+                  return DiffViewMessage.RequestedOpenFileFromPanel({
                     path: event.path,
                     line: event.line,
-                  }),
+                  });
+                case "RequestedOpenPreview":
+                  return DiffViewMessage.ReceivedOpenPreviewTab({ tabId: event.tabId });
+              }
+            },
           });
         case "browser-new":
           return PreviewStart(h, {
             key: surface.id,
-            props: { threadId, profileId: surface.path },
+            props: {
+              threadId,
+              profileId: surface.path,
+              ...previewContext,
+            },
             onEmit: (event) =>
               DiffViewMessage.OpenedPreviewStart({
                 surfaceId: surface.id,
@@ -1924,7 +1970,7 @@ export const DiffViewNoDeps = Html.component({
           return session && props.onScreen !== false
             ? PreviewSurface(h, {
                 key: surface.id,
-                props: { threadId, snapshot: session, keybindings },
+                props: { threadId, snapshot: session, keybindings, ...previewContext },
                 onEmit: (event) =>
                   event._tag === "RequestedShowTab"
                     ? DiffViewMessage.RequestedShowPreviewTab({ tabId: event.tabId })

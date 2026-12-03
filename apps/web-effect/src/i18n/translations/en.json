@@ -6245,6 +6245,7 @@
   "69ac8e85cf38f12f": "Jump to latest",
   "1a7617a039b685ae": ["Close terminal \"", ["label"], "\"?"],
   "6d38a02add68cecc": "This stops the running process and clears its history.",
+  "c6605c20bec259fd": "Unable to open link",
   "e7a3239dc21174b3": ["Split Terminal Horizontally (max ", ["max"], " per group)"],
   "2dabec80d98ce6b2": ["Split Terminal Horizontally (", ["shortcut"], ")"],
   "aaafb6a4f3355d07": "Split Terminal Horizontally",
@@ -6258,14 +6259,13 @@
   "7ddf4a6c388df5f9": "Single",
   "8439849a7c713585": "Stacked",
   "bceed73aed25e9b6": "Side by side",
+  "d3b0cba53b777347": ["Close ", ["terminal"], " (", ["shortcut"], ")"],
   "b628586cd575faab": ["Close ", ["terminal"]],
   "b37ce41edd72b91c": "Terminals",
   "c50efc9c6b5efdb4": [["terminal"], " output"],
-  "825168ef94bebec3": "Terminal disconnected",
-  "c6ceeb7c952fb716": "Process exited",
-  "b48783e131911932": "Restart",
-  "e656320ba55dca04": "Terminal",
   "05b9f9c7cbd9009d": "Resize terminal",
+  "e656320ba55dca04": "Terminal",
+  "693e4d6665676635": "No terminal sessions for this thread yet.",
   "5e082ee6394012c0": "Unable to drag file",
   "9fc9c45ad6a9bd17": "Thread action unavailable",
   "e45dcf348dd8213e": "This connection cannot change threads.",
@@ -6557,6 +6557,9 @@
   "caba0d2991f8a230": "Advanced",
   "38f796092bf8ccab": "Close",
   "59e0c9a6a91c48b9": ["Close ", ["title"]],
+  "eb2279b8e7b7659f": "Scroll panel tabs",
+  "0a4d897ac2f3206b": "Scroll tabs left",
+  "325de97987514769": "Scroll tabs right",
   "69c48a5d233ba2e0": "Notifications",
   "d714369829c86fd6": "Dismiss notification",
   "8aaa4a65ac8ecb40": "Copy error",
@@ -7047,6 +7050,7 @@
   "c1e424b1544bf550": "Details",
   "af4a669aaea79520": ["Dismiss device warning for ", ["host"]],
   "35760661b08c8879": ["Starting ", ["devices"], "… This can take a minute."],
+  "7a4354c674940f5d": "Physical",
   "a61dc7b731090016": "Running",
   "dea79f0b74adaf77": "Stopped",
   "32906eedaf3f26c6": ["Stop ", ["name"]],
@@ -7057,6 +7061,8 @@
   "106257ae43a893f4": "Start",
   "2d026c2e19cc1dfc": "The device hub failed to start.",
   "22a16f432d5a000e": "No simulators or emulators were found on this environment.",
+  "44576af332be3032": "iOS Devices",
+  "074ed33cf9045725": "Android Devices",
   "e24d919461c4febd": "iOS Simulators",
   "64d6b4cc5c1ce06f": "Android Emulators",
   "52915ff3996bdc78": "No Android virtual devices found. Create one in Android Studio's Device Manager, then refresh.",
@@ -7174,6 +7180,7 @@
   "6bc0801570924b93": "No events yet.",
   "3c36a7c887389a2b": "Screenshot capture failed. Try again.",
   "542ef10ed251b050": "Fold command timed out.",
+  "f3e4e502366e1243": "Could not change fold posture.",
   "45035e4e0f63b07a": ["iPhone Duo 3D requires Device Hub ", ["version"], " or newer"],
   "9cd201985d0a5c45": "3D is unavailable on this browser",
   "aaa37f908cb78ba7": "3D requires the H.264 stream",
@@ -7288,19 +7295,24 @@
   "ba3207016a512c9f": "This folder is empty.",
   "1cc724e5226f3b9f": "This table is empty.",
   "0a2da9c5a8430cb7": "This database has no readable tables.",
+  "9d6c1a9ab08746fd": "Retry loading folder",
+  "c07bb4d2fc663048": "Refresh failed. Retry",
   "05d9f72f0ecd2ea7": ["Browse ", ["folder"]],
   "4dc325190ba3628c": ["Back to ", ["folder"]],
   "563b351c3bb037ee": "Loading folder…",
-  "abb510104309d688": "This folder is no longer available.",
   "bd3814105d61faa7": "No entries from this folder are available in the partial workspace index.",
   "a337c724c5c6ea56": "Some workspace entries are not shown.",
   "19a5b23d64e76959": "File path",
   "c434c1207160aeb8": "Reveal in Finder",
   "7049e87ccfd8354b": "Reveal in File Explorer",
   "abd263217b93c3fc": "Reveal in Files",
+  "c505637f45050dc1": "Open preview",
   "6d55f7af5d5b5d2c": "Open",
   "6bf73d8f769e6ec7": "Open with",
+  "46377bad527326ed": "Download",
   "9b06e8601b5b3727": "Copy mention",
+  "5b1c5de444b1e917": "Could not download file",
+  "6c987c36a20ce867": "Please try again.",
   "2ecc2a03a970aa21": "Could not open file",
   "b1ea9792207b9ce6": "Refresh workspace files",
   "17b6d4a362afabc4": "Refresh files",
@@ -7315,15 +7327,14 @@
   "102c7f0fb471514a": "Files are only available when a project is open.",
   "2610f6db57c5e312": [["projectName"], " files"],
   "7f243e279b97e263": [["path"], " actions"],
-  "a88a5f313dac798f": "Saved",
+  "e692e031f82cd6d3": "Editor",
+  "c301d61dac5c8752": ["Opened in ", ["editor"]],
+  "ae286e68c57057fb": "Could not read file",
   "8460977d313fdaef": "Open file in preferred editor",
+  "7c5521747e985d74": "No installed editors found",
   "9cabf6351248fa9d": "Open in editor",
+  "fa0f26ad5ff3153c": "Open",
   "08a0961d90770ea1": "Choose editor",
-  "b2b0196ed100a298": "Unsaved changes",
-  "a96c8598ac960564": "Discard changes",
-  "875b2caa1031dd9a": "Save file",
-  "ab72d114d0d156a9": "Save",
-  "2c06435d55ed1192": "Edit file",
   "2986641f41a54a69": "Disable word wrap",
   "cd5b9b44450869c0": "Enable word wrap",
   "537ec701af9e7cd6": "Copy contents",
@@ -7336,11 +7347,16 @@
   "ebabfd5ade14ab44": "Review comment",
   "af7899e312a4e8a6": "Add a comment…",
   "e0148ba13fb4142d": "Comment",
-  "ae286e68c57057fb": "Could not read file",
-  "988da29897defaed": "Try again.",
+  "f97d9f05c2b582b9": "Attempted path",
+  "0306a0fe4c88a4b6": [
+    "Workspace folder: ",
+    ["folder"],
+    ". Check the link's path or locate the file in Files."
+  ],
+  "98cf209a6e31c347": "Unable to load workspace image.",
+  "e274c08be3f8a92b": "Unable to load audio.",
   "ae5369a4ed8ad286": "Loading file",
-  "284a2d579913a8cd": "Binary file",
-  "a2351e890e06560d": "The file is binary and cannot be displayed as text.",
+  "af71994c57434a0f": "Read-only connection. Unsaved edits are kept until write access returns.",
   "844e7289a3f27db4": "Could not save file",
   "9e2ee18abaf3ec2a": [
     [
@@ -7354,6 +7370,10 @@
   ],
   "4f35510f82831e79": "File explorer",
   "6e121d73fc197357": "Resize file explorer",
+  "17152036324b3d69": "The file could not be loaded. Try again.",
+  "988da29897defaed": "Try again.",
+  "194297f5a3784c22": "Preparing file…",
+  "875b2caa1031dd9a": "Save file",
   "1b8673101ad26dfd": "Could not load the text viewer. Close the file and try again.",
   "12790608da25e101": [
     [
@@ -7367,6 +7387,33 @@
   ],
   "bb0a33c01dbe99e6": "Showing the first 1,024 columns. Source and Save retain every column.",
   "d1a544b5c08bbcdd": "This file is empty.",
+  "7695b309fcb3dad0": "Video unavailable",
+  "646ebaacca16926c": "Retry video",
+  "87e975b43ae0f3b2": ["Cell ", ["number"]],
+  "3de9550c8b6d41f4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " cell"],
+        "other": [["formatted"], " cells"]
+      }
+    ]
+  ],
+  "5ab2b5768397a452": "Saved outputs only. Code is never executed.",
+  "a9aee54e6e438421": ["Cell ", ["number"], " HTML output"],
+  "e34b2579eebf8f8f": ["Cell ", ["number"], " output"],
+  "72ff6e501d07d162": "This notebook is empty.",
+  "eaf73e1b754b2a78": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Show more cells (", ["count"], " remaining)"],
+        "other": ["Show more cells (", ["count"], " remaining)"]
+      }
+    ]
+  ],
   "848822d3afa775b2": "Decrease reading size",
   "5d389cb6fccc8743": "Increase reading size",
   "2344a4d2b1304376": "Reset reading size",
@@ -7419,6 +7466,19 @@
   "1b663256ff527feb": "Could not render this Office document.",
   "aabd9c9f4b98dfe1": "Fit to width",
   "be5ae55a5f9b5e2a": "Preview limited. Save it or open it in another app to read the full document.",
+  "cc9dd50b81f36873": "Unable to load image.",
+  "b2c0f3e7631946a4": "Loading image…",
+  "d14a69aabac45068": "Zoom out",
+  "ed87d2a3b152b0c5": "Zoom in",
+  "d97b3b273277772c": "Fit image",
+  "ad44ecf88755e999": "Actual image size",
+  "e45372c7581bd054": ["Zoom ", ["name"]],
+  "edd2ca03885c8c63": "The path is a directory or special file, not a regular file.",
+  "a2351e890e06560d": "The file is binary and cannot be displayed as text.",
+  "2926a1b785e6fa61": "The requested path is outside the workspace.",
+  "aaf2510c07249f3b": "The path resolves to a location outside the workspace.",
+  "18f26fa9b4f77e2a": "The workspace folder could not be accessed.",
+  "623482ca8f86ccef": "The file could not be accessed or read. It may be missing or inaccessible.",
   "f1437ead1647b865": "The file could not be loaded. Close it and try again.",
   "167b72483c48fc40": "The file is unavailable.",
   "d3712f31ab236465": "This file is unavailable.",
@@ -7509,20 +7569,23 @@
   "c252a565d232cc28": "The Office engine sent an unreadable reply",
   "b2e270059d7496e5": "This browser has no fonts in workers",
   "59328be299fd24dc": [["error"], " Save it or open it in another app."],
+  "0d34f04f00ff250d": "Save it to open in an app that supports this format.",
+  "7b3d9dc1f9bd4122": ["Save it to open in an app that supports ", ["extension"], " files."],
   "d4f11bddd5433567": "File password",
   "bbd1f0ff713dfe01": "Unlock",
-  "2677b2dcc81ecb76": "Show source",
-  "ba9a139e028c8a9c": "Show table",
-  "af9360c76587edfc": "Show notebook",
+  "3f2254956e8df58c": "Show Mermaid source",
+  "c7734d64c9da374f": "Show rendered diagram",
   "075797c48575b7e8": "Show markdown source",
   "20df453ecfaeffbd": "Show rendered markdown",
-  "3ec9ac8cb092049b": "Table preview",
-  "e933884c212560c8": ["Showing the first ", ["rows"], " rows and ", ["columns"], " columns."],
-  "b2aa5b409c40e2a0": "Notebook preview",
-  "72ff6e501d07d162": "This notebook is empty.",
-  "e34b2579eebf8f8f": ["Cell ", ["number"], " output"],
+  "5795a0816a769bb2": "Show HTML source",
+  "e72b61666a3eb635": "Show rendered page",
+  "2677b2dcc81ecb76": "Show source",
+  "ba9a139e028c8a9c": "Show table",
+  "07dc17c1a4e582d5": "The font is damaged or unsupported.",
+  "924d45f1b5ad9588": [["error"], " Save it to open in another app."],
   "570fc00b92df0235": "The quick brown fox jumps over the lazy dog.",
   "e26efca047ed0020": "Font preview",
+  "356b9eb6d406fa45": "This diagram contains resource URLs, markup, node metadata, or custom configuration. Show Mermaid source to inspect it safely.",
   "ccb1bd8c7385aa66": "Loading issue",
   "30eb15110eddb5cc": ["Open on ", ["provider"]],
   "35cc67a2079a95a0": ["opened ", ["time"]],
@@ -7577,6 +7640,7 @@
   "a246ca71ed45239b": "Refresh issue",
   "920a5aff23fb3601": "Could not refresh this issue",
   "3ae8121f7b01bef0": "Issue title",
+  "ab72d114d0d156a9": "Save",
   "133d7c7d7e275e56": "Edit title",
   "365580e80dae2b92": "None",
   "1e0de7b2d0b66869": "None",
@@ -7729,6 +7793,7 @@
   "3e42814d5a07cf27": "Link",
   "540d71acaee1e158": "T3 Code could not open a new thread.",
   "303ee22b55e168c0": ["Include ", ["path"]],
+  "89a3fea6475d9385": ["Open ", ["path"], " in editor"],
   "155f7678d0995d73": "Excluded",
   "3166aac59e03e6b1": "Commit changes",
   "0d2abe793e7a4c71": "Review and confirm your commit. Leave the message blank to auto-generate one.",
@@ -7745,20 +7810,32 @@
   "ee97d9388a5da031": "Commit message",
   "b8d3d9ed62bb71cf": "Leave empty to auto-generate",
   "0dcb69eb329eac70": "Commit on new branch",
-  "dc533af7f0eb96c0": "Committing...",
   "e67391ebea874ba7": "Commit",
   "bdad1a43dd00bd8f": "Changes",
   "dd2bf8db8f44ab76": "Uncommitted",
-  "ba2e438fdf4bed98": "Tool calls",
+  "3731506899160dae": "Tool call",
   "6e8e98131150825a": ["Commit ", ["sha"]],
   "7a5d1c9379d91c1d": "Latest turn",
   "47e42af053fd291e": ["Turn ", ["count"]],
+  "aed147971ae54e39": "Failed to copy",
+  "44ef16f15cee8fc2": "Project folder",
+  "6589e1746c623fcc": "Loading commits...",
+  "548ea027d4cb4a8e": "No commits on this branch.",
+  "7415081303b3f0f8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Showing latest ", ["count"], " commits"],
+        "other": ["Showing latest ", ["count"], " commits"]
+      }
+    ]
+  ],
   "0f6b20d6e383ff07": "Turn",
   "a85b47a3f605095c": "Commits",
   "9f481f15058d36fd": ["Diff scope: ", ["scope"]],
   "2f128578874ba0b8": "Diff scope",
-  "6589e1746c623fcc": "Loading commits...",
-  "548ea027d4cb4a8e": "No commits on this branch.",
+  "796b2a85a59aadcf": ["Open commit ", ["sha"]],
   "7dab178ea6843399": "Automatic",
   "cc12394d7d358d10": ["Use remote version of ", ["ref"]],
   "16a6f79120a3515c": "Remote only",
@@ -7766,13 +7843,12 @@
   "bf0f61b04d9c7690": "vs",
   "8b9b279bf2affa77": ["Change comparison target. Currently ", ["base"]],
   "235f21b23f310181": "Remote",
-  "707019ccc7785f68": "Loading refs...",
   "bec5d798ff6b7f65": "No matching refs.",
   "01359bf5088f7f59": ["Repository: ", ["name"]],
   "afdcf9a76edcdcff": [["additions"], " additions, ", ["deletions"], " deletions"],
   "8188ab76f4bf694c": "Refreshing diff",
-  "465febf92b6bed6c": "Refreshing diff…",
   "3858a2a5c20c7612": "Refresh diff",
+  "465febf92b6bed6c": "Refreshing diff…",
   "a815cf9061406c28": "Expand all files",
   "b0d9a093a0157f79": "Collapse all files",
   "19951ac86bb7bbd7": "Diff layout",
@@ -7805,21 +7881,37 @@
   "77b6eadd6d957a32": "Partial diff preview",
   "d27d418d0b102bee": "⌘/Ctrl Enter to send",
   "dbdbe03c99a9078c": ["Comments on ", ["path"]],
+  "f3722f25e8b86480": "Delete comment",
   "fb7f161a96a63695": "Loading diff…",
-  "9223c987b1aa4fd1": [["section"], " files"],
   "5b7b7366f302e12a": "Resize Changes files",
-  "d880dd7789e809a9": "Diff unavailable",
+  "9223c987b1aa4fd1": [["section"], " files"],
   "8fa199f02cb1cd36": "Loading uncommitted changes...",
   "fe4b289ff5686116": "Loading checkpoint diff...",
   "77db329b7ed9ed27": "Loading commit...",
   "3f0383fb3807f7e0": "Loading changes...",
-  "550430a433d8da7a": "No file edits in this thread yet.",
-  "86baff2955934c9e": "No net changes in this selection.",
   "0940e342864b9ff4": "Showing tracked changes. Untracked changes could not be loaded. Refresh to retry.",
   "528d326efd26ea0b": "Showing tracked changes. Checking untracked files...",
   "6655640e377adfe6": "This preview exceeds the size limit. Changes shown are incomplete. Totals include all changes.",
   "c935146ed628e321": "This preview exceeds the size limit. Changes shown are incomplete.",
-  "15fa7a96e4ad513b": "Only test files changed.",
+  "8b5844789d2eb5a1": "The provider recorded file content without a diff.",
+  "4bb4b32106c1f2a9": "Recorded content before",
+  "3c508acf751e65ff": "Recorded content after",
+  "89a9b0978998f956": "Empty content.",
+  "86baff2955934c9e": "No net changes in this selection.",
+  "0c034466ee848dbd": "No patch available for this selection.",
+  "3305c46717f8dac4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " test file hidden"],
+        "other": [["count"], " test files hidden"]
+      }
+    ]
+  ],
+  "311f529785cd0043": "Show test files",
+  "c4f05afc5820cafc": "Turn diffs are unavailable because this project is not a git repository.",
+  "1e6b74c8cfc12cec": "No completed turns yet.",
   "90084d8fffa782d8": "Linked by you",
   "d7ed527e069220cf": "Created from this thread",
   "8f6d43742110dd63": "Linked by the agent",
@@ -7863,26 +7955,31 @@
   "a6eca6c52b605d23": "This thread has no linked items.",
   "386a6a7a91f8971f": "Available from a thread.",
   "a431afada3e32d25": "Available after the first message.",
+  "62b5ae473fdf126c": ["Remove ", ["url"], " from history"],
+  "a72ec7bffe364c91": "Listening",
+  "e7adca4acfc2bb38": "No preview yet",
+  "ca61d7a4b00c28fc": "Type a URL above, or run a dev script. Local servers this thread starts will show up here automatically.",
+  "eeb68e1303758fbf": "Recently used",
+  "af9c9b1a25dee5c6": "Local servers",
+  "e8bc9c213f0d8c58": "Select a live local server to open it in this browser tab.",
   "1ef799371d37970d": "Recording preview",
   "256a3b4f3e3f3ac8": "Open preview in right panel",
   "730fc556bacad1fc": "Open in right panel",
   "bdfd50409fc94532": "Close floating preview",
   "3a962d28552f422c": "Browser page",
+  "3e2baa73d40b4fe6": "Could not open this address",
   "78c2fb198de6b9b1": "Navigation",
   "7a48cfcf7874524b": "Back",
   "be1e716fc1201e27": "Forward",
   "7c20e6c6352ddf03": "Search or enter URL",
-  "e7adca4acfc2bb38": "No preview yet",
-  "ca61d7a4b00c28fc": "Type a URL above, or run a dev script. Local servers this thread starts will show up here automatically.",
-  "af9c9b1a25dee5c6": "Local servers",
-  "a72ec7bffe364c91": "Listening",
-  "e8bc9c213f0d8c58": "Select a live local server to open it in this browser tab.",
   "b689fecbf96f33a1": "Find on page isn't available for this page",
   "3d1db0ef8c9b40a6": "The page copied text",
   "51c6114e19228270": "Unable to capture screenshot",
   "cb25da6e6a0ee47f": "Unable to start recording",
   "409b7b3fddc75973": "Unable to stop recording",
+  "765a5bd90b0d110e": "Removed profile",
   "e1bb8dd93a8c2c91": "Stop",
+  "e23a337ce7f03a2c": "Open in system browser",
   "fcb0c27fdfa168c2": "Float preview over chat",
   "97b85134b9d73306": "Responsive",
   "03728d59d210ff9e": "Browser device toolbar",
@@ -7897,24 +7994,23 @@
   "a15041b8f737f1c4": "Accept",
   "7ecf17b186073619": "Take control to respond.",
   "081a79ae0d3eac17": "Browser connection was refused.",
-  "fb4e512bbcd84cf6": "This site can’t be reached",
-  "cc423ba542c74378": "Reload",
   "58b82eb1b1c08051": ["Downloaded ", ["fileName"]],
   "6e7fa052106bdfa7": "Save",
+  "36958e9302193970": "Find on page",
   "058972e7c62aada7": "Hard reload",
+  "b61724c55435db26": "Open DevTools",
   "c9935012bc34de07": "Hide device toolbar",
   "c753ee848199bf13": "Show device toolbar",
-  "d14a69aabac45068": "Zoom out",
-  "f4dee37d2c7da429": "Reset zoom",
-  "ed87d2a3b152b0c5": "Zoom in",
+  "00e45eebc0b6d35f": "Clear cookies",
+  "00f4913d10205b85": "Clear cache",
+  "b186735a87f5a5bd": "More",
+  "259d771279b2e103": "Preview menu",
   "5a37f11098c290c8": "System",
   "9a92a9b8966dab05": "Light",
   "fbd974b36e2fc16e": "Dark",
-  "00f4913d10205b85": "Clear cache",
-  "00e45eebc0b6d35f": "Clear cookies",
-  "b61724c55435db26": "Open DevTools",
-  "259d771279b2e103": "Preview menu",
   "26c2b3f1a0eb84d8": "Zoom",
+  "f4dee37d2c7da429": "Reset zoom",
+  "057987fbab68601e": ["Profile: ", ["profileName"]],
   "9549a160004549ab": "Page didn't load. Pick is unavailable until the page renders",
   "1d7481202d464a63": "Cancel annotation (Esc)",
   "98c9f3d1f5e50064": "Annotate elements, regions, and drawings",
@@ -7932,7 +8028,31 @@
   "b873028b281c2720": "Copied!",
   "fd70fd2901ce4695": "Attach to chat",
   "a0a687c70df01066": "Find in page",
+  "a15d8f497c773044": "DNS address could not be found",
+  "e56ce431ecd565b8": "Connection refused",
+  "eda8db4e1c5c3623": "Could not reach this port on the environment",
+  "745e5f986ecdbf3d": "Connection was reset",
+  "97ba8746cc9e95ad": "Connection was closed",
+  "aa2bccb8210fafaa": "Connection timed out",
+  "377ef3b5497ac848": "No internet connection",
+  "6a09543ad18a70db": "Certificate authority is not trusted",
+  "02256f26e92f2669": "Certificate hostname mismatch",
+  "2e5bc6ed57b6d15a": "Certificate is expired or not yet valid",
+  "b876ee71d05a685c": "Too many redirects",
+  "bb4618e0ce4f63fd": "Network error",
+  "fb4e512bbcd84cf6": "This site can’t be reached",
+  "464dd870efc087dd": "Try:",
+  "556dcddff420b254": "Checking your connection",
+  "b1b5ae8b3d79ab04": "Confirming the dev server is running",
+  "607ac3b6662bb9a6": "Checking the proxy and the firewall",
+  "88520f583bd9918c": "Hide details",
+  "cc423ba542c74378": "Reload",
+  "7174dbb48d0e07b6": "This file can’t be shown here",
+  "345b814ada72dd4a": [["fileName"], " from ", ["host"], " was downloaded instead."],
+  "7160327ea6c0726c": "Open in browser",
+  "fe5ad1d5661bd858": "Download",
   "293377eb25ebdf48": "Preview annotation",
+  "c51251c6922d0597": "Enter an http or https URL.",
   "c677c4eeee78cf78": "This prompt had hidden characters, it may be malicious",
   "69ece49dd9a80d0f": [
     [
@@ -7993,16 +8113,6 @@
       }
     ]
   ],
-  "3305c46717f8dac4": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " test file hidden"],
-        "other": [["count"], " test files hidden"]
-      }
-    ]
-  ],
   "b220feac2662ad6e": "viewed",
   "b20f155f055c7bce": "Stacked",
   "81d62ef87a847a55": "Split",
@@ -8020,7 +8130,6 @@
     ],
     " diff..."
   ],
-  "311f529785cd0043": "Show test files",
   "7c7b5c33688f7dbc": [
     "This ",
     [
@@ -10587,6 +10696,7 @@
   "7c16da895b8f6c2a": "Update",
   "f652df7b3176c9d3": ["From ", ["branch"], " (remote)"],
   "4cf55c59589f8f86": "Could not load refs.",
+  "707019ccc7785f68": "Loading refs...",
   "669c523c18fcea29": [
     [
       "total",
@@ -12845,6 +12955,8 @@
   "7cce0e18c3b34eb8": "You:",
   "8a8014097c2994b2": "Agent:",
   "54fccb6e1ebbd42a": [["label"], ":"],
+  "c1bec3cff3496f24": "Terminal closed",
+  "c6ceeb7c952fb716": "Process exited",
   "843cddde704c0c07": "Clipboard API is unavailable while copying terminal selection.",
   "6fc4482855a523db": "Failed to copy terminal selection to the clipboard.",
   "e76f9c4c7d0eb93c": "Clipboard API is unavailable while reading terminal input.",
@@ -12857,6 +12969,39 @@
   "825e172cc6ede551": "Starting the sign-in…",
   "22061afc7cad5f74": "Address of the page your browser opened",
   "08ace06c89b1257e": "Finish sign-in",
+  "78506b3d25672be9": "Provider status unavailable. Open Settings -> Source control & issues and rescan.",
+  "3dba95e1ca31e303": [
+    ["provider"],
+    " is not authenticated. Open Settings -> Source control & issues for setup guidance."
+  ],
+  "5278f972c1aa05e9": "Repository",
+  "138b1600461284c3": "Summary",
+  "c81b748d11429657": "Publish repository",
+  "7ac14f06dcc632f3": "Pick where to host it, then point us at a repo to push to.",
+  "e9f110a3794d1578": "Done",
+  "70b94b2c15eca675": "Publishing...",
+  "e16e5520f7b38153": "Publish",
+  "e7bc1ae8c3cc7ad1": [["step"], ", step ", ["number"], ", ", ["summary"]],
+  "7de91e99c8908488": "Open Settings -> Source control & issues to configure this provider.",
+  "38a3388bcded2356": "Setup Required",
+  "e0b62c22a23eb272": "Only invited people",
+  "02c77a172072fe25": "Public",
+  "a0dc27c18dc306af": "Anyone on the web",
+  "db82338bf248310d": "Visibility",
+  "18fac4d7b53b91a9": "Advanced",
+  "208af342fcd85ff1": "Remote",
+  "90f2431a57a9cb4f": "Protocol",
+  "601d5f8f40ee2ea5": ["Publishing repository to ", ["provider"], "..."],
+  "1026bbc4ad680f8f": "Publish failed",
+  "dad341c91f66f89c": "Publish result unavailable.",
+  "3c61027aa279aa3a": "Repository published",
+  "ff0d4c73e81f7e0e": "Repository created",
+  "f307cbaa3fb7f248": [["branch"], " is now live on ", ["provider"], "."],
+  "61628abb64ba45de": [
+    "Remote \"",
+    ["remote"],
+    "\" is set up. Make a commit and push it to share your code."
+  ],
   "fa3837d4c1ecc882": "Enter the address and pairing code.",
   "d8b1351c5787e8ad": "Fill in every field first.",
   "8add4081e25298b3": "Answered",
@@ -12880,20 +13025,23 @@
   "a9f9bb45dcc92624": "Save plan to workspace",
   "461bb19047cfc10a": ["Enter a path relative to ", ["path"], "."],
   "0a906b60b50b43cf": "Workspace path",
-  "e692e031f82cd6d3": "Editor",
+  "a5dfa0d399b56a1b": "Pull failed",
+  "b9fa6a610a905851": "Action failed",
+  "a2387337845d97a8": "Editor opening is unavailable.",
   "23fe393e3c366f16": "Initialize Git",
   "db60450b1e45f4ff": "Choose what to show",
   "01c4c228140e4c4d": ["Move ", ["name"]],
   "beb2286a4d9c291d": "Local checkout",
   "3ee53199085cd423": ["Run context: ", ["context"]],
   "e24e37b097fc521a": ["Open in ", ["editor"]],
-  "7c5521747e985d74": "No installed editors found",
   "4c40c9be772c27e6": "Add project script",
   "f008cbebd1e81691": ["Run ", ["name"]],
   "7d2ee1f5813e0dde": "Actions",
   "cbb2708b99542877": "Script actions",
+  "9ca614fdc51fd59d": "This connection cannot change source control.",
   "dd20b2bcee55a644": "This action is currently unavailable.",
   "ef55448144914e38": "Git action options",
+  "ab9799dcc5b8984b": "Publish repository...",
   "5a73088ccb8d2596": ["vs ", ["ref"]],
   "46a1f59b084a6fbe": "Starting",
   "9d5919ee08628e3e": "Running",
@@ -12989,8 +13137,10 @@
   "5d3da5cb08b16c80": ["Couldn't load output: ", ["error"]],
   "cebc83d08a9ca1ac": "Output is no longer available.",
   "98766e54ad2d4470": "No output.",
+  "0a669d9783403000": "Open diff",
   "e294915783acc627": "Tool call failed",
   "f6d3932712b66fe8": [["label"], ", tool call failed"],
+  "ba2e438fdf4bed98": "Tool calls",
   "16f96e4020f1904a": "Proposed plan",
   "493f112918702671": "Copy to clipboard",
   "7097da56c8eb7498": "Download as markdown",
@@ -13047,7 +13197,6 @@
   "fd78de6e13aedce2": ["The ", ["server"], " app opens in T3 Code."],
   "9ec40be10697b223": "Setting up worktree…",
   "4ec45d8f95fdcfe2": "Could not copy plan",
-  "aed147971ae54e39": "Failed to copy",
   "687716a9a272fdbc": ["Could not download ", ["name"]],
   "42c2b330d1501e1d": "The attachment is unavailable.",
   "2e428efbedf8ca48": "Previous turn",
@@ -13218,6 +13367,15 @@
   "ef2f7c9e97179446": ["Allow ", ["server"], " to run ", ["tool"], "?"],
   "87a3348166130447": ["Save ", ["names"], " from ", ["server"], "?"],
   "ef8901e73886377b": ["The ", ["server"], " app was closed"],
+  "02f954df6654aca8": "Pulling latest changes...",
+  "d200c02e56cb9211": "Starting source control action...",
+  "3e45feb875ee8e83": "Pulled",
+  "629d11d746318d75": "Already up to date",
+  "c4349d7feb8bdf24": ["Updated ", ["ref"], " from ", ["upstream"]],
+  "c8c340250b01324a": ["Updated ", ["ref"], " from upstream"],
+  "bb7f9afc193947ad": [["ref"], " is already synchronized."],
+  "1ebe9d34143edb6f": "Abort",
+  "a18ad88dc339fecb": "Check out feature branch & continue",
   "ffabe82493bb2edc": "Selection is too long to cite",
   "9e1e62e0dcb6c4a6": "Cite selection in composer",
   "3f14c9a413fb5094": "Shorten selection",
@@ -13315,11 +13473,192 @@
       }
     ]
   ],
-  "c81b748d11429657": "Publish repository",
   "6078e9c80c32167c": "Sync ref",
   "351b04db6c0f7bf3": "Pull",
   "ee305820609daa52": [
     "Create ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "change request",
+        "mr": "MR",
+        "other": "PR"
+      }
+    ]
+  ],
+  "fc9af00a3347422a": "Detached HEAD: check out a branch before pushing.",
+  "0e4a55bdfb0b9fb0": [
+    "Detached HEAD: check out a branch before creating a ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "change request",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    "."
+  ],
+  "3c4da94a008519d5": [
+    "Add an \"origin\" remote before creating a ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "change request",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    "."
+  ],
+  "65cef200492b607e": [
+    "No local commits to include in a ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "change request",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    "."
+  ],
+  "189b1a906df3d964": [
+    "Branch is behind upstream. Pull/rebase before creating a ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "change request",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    "."
+  ],
+  "0dd8d1a75035a47b": [
+    "Create ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "change request",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    " is currently unavailable."
+  ],
+  "e6283a02e2eee449": [
+    "Detached HEAD: create and check out a branch to enable push and ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "change request",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    " actions."
+  ],
+  "77a835a389966652": "Behind upstream. Pull/rebase first.",
+  "8d21a36c50817d28": "Commit & push to default ref?",
+  "af57c02fba4796eb": [
+    "This action will commit and push changes on \"",
+    ["branch"],
+    "\". You can continue on this ref or create a feature ref and run the same action there."
+  ],
+  "5f4980dd0a7a9aaf": "Push to default ref?",
+  "732da04597899d56": [
+    "This action will push local commits on \"",
+    ["branch"],
+    "\". You can continue on this ref or create a feature ref and run the same action there."
+  ],
+  "50530ad975161ce8": [
+    "Commit, push & create ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "change request",
+        "mr": "MR",
+        "other": "PR"
+      }
+    ],
+    " from default ref?"
+  ],
+  "a4f25ab910bc2f7d": [
+    "This action will commit, push, and create a ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "change request",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    " on \"",
+    ["branch"],
+    "\". You can continue on this ref or create a feature ref and run the same action there."
+  ],
+  "18592efd7024bc8e": [
+    "Commit, push & create ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "change request",
+        "mr": "MR",
+        "other": "PR"
+      }
+    ]
+  ],
+  "65af7e4aff7b9ddf": [
+    "Push & create ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "change request",
+        "mr": "MR",
+        "other": "PR"
+      }
+    ],
+    " from default ref?"
+  ],
+  "69977e7278a417ed": [
+    "This action will push local commits and create a ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "change request",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    " on \"",
+    ["branch"],
+    "\". You can continue on this ref or create a feature ref and run the same action there."
+  ],
+  "4baef1042216985d": [
+    "There are no changes to commit, so a feature branch can't be named. Create a branch yourself or continue on ",
+    ["branch"],
+    "."
+  ],
+  "84dcdb4105742ccf": [
+    "This action doesn't commit your changes, so a feature branch can't be named. Create a branch yourself or continue on ",
+    ["branch"],
+    "."
+  ],
+  "8036f22bc1ae4863": [
+    "Created ",
     [
       "term",
       "select",
@@ -13462,8 +13801,10 @@
   "8f20500901849848": "Blank cache rates use the input price. Enter 0 for free tokens. A mapped model’s usage counts as the model it maps to.",
   "e3b21669ee91d865": "Mixed cells keep each environment’s rate until you edit them.",
   "c85fc464592e4a64": ["Not saved · ", ["error"]],
+  "a88a5f313dac798f": "Saved",
   "842d1da3568f931c": ["Changes apply to ", ["destination"]],
   "e9c2ea712df2dc1c": "Discard pending changes",
+  "a96c8598ac960564": "Discard changes",
   "94bad292dda970dc": "Retry failed saves",
   "c36548f319d7bfff": "new model",
   "abad34cbe8236a3d": "New model ID",
@@ -13502,6 +13843,7 @@
   "a35e203303a6dbf6": "Could not read the workflow files",
   "cffdc2b20cace254": "Loading the workflow files…",
   "975bae8637348e11": "These files do not fit together. What ran before keeps running.",
+  "b2b0196ed100a298": "Unsaved changes",
   "bc11029e29f2b1db": "Does not load",
   "e2c568e32501dd8e": "Saved and running",
   "fb07976dc936d45c": "Discard",

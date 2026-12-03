@@ -102,6 +102,7 @@ describe("ThreadDetailsCard issue rows", () => {
         .keepPending("relations")
         .keepPending("facts")
         .keepPending("vcs")
+        .keepPending("access")
         .send(ThreadDetailsCardMessage.PressedIssue({ link: issue, external: false }))
         .emitted(
           ThreadDetailsCardEvents.RequestedOpenChangeRequest({

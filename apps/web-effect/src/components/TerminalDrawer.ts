@@ -660,7 +660,7 @@ export const TerminalDrawer = Html.component({
         return $.evolve({
           groups,
           activeId: terminalId,
-          sessions: (prev) => (prev[terminalId] ? prev : { ...prev, [terminalId]: connecting(0) }),
+          sessions: (prev) => (prev[terminalId] ? prev : { ...prev, [terminalId]: fresh }),
         }).run(persistGroups($.props.threadId, groups, terminalId));
       },
       SelectedTerminal: ($, { terminalId }) =>
