@@ -8,6 +8,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { fileBasename } from "@t3tools/shared/path";
 import * as Cause from "effect/Cause";
+import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-react";
 import { useEffect } from "react";
@@ -202,6 +203,13 @@ function fileSaveKey({ environmentId, cwd, relativePath }: FileSaveTarget): stri
   return `${environmentId}\u0000${cwd}\u0000${relativePath}`;
 }
 
+/** A save refused because the file changed on disk; its own notice offers Reload. */
+class FileChangedOnDiskError extends Schema.TaggedError<FileChangedOnDiskError>()(
+  "FileChangedOnDiskError",
+  { relativePath: Schema.String },
+) {}
+const isFileChangedOnDisk = Schema.is(FileChangedOnDiskError);
+
 const fileSaveSessions = createFileSaveSessions({
   debounceMs: 500,
   canPersist: ({ environmentId }) => readEnvironmentScope(environmentId, AuthFilesystemWriteScope),
@@ -237,13 +245,21 @@ const fileSaveSessions = createFileSaveSessions({
     ) {
       showSaveConflict(target);
     }
-    return AsyncResult.failure(Cause.fail(new Error(`${relativePath} changed on disk.`)));
+    return AsyncResult.failure(Cause.fail(new FileChangedOnDiskError({ relativePath })));
   },
   readBase: ({ environmentId, cwd, relativePath }) =>
     getSavedProjectFileContents(environmentId, cwd, relativePath),
   confirm: ({ environmentId, cwd, relativePath }, contents) =>
     confirmProjectFileQueryData(environmentId, cwd, relativePath, contents),
   reportFailure: (_target, result, onDismissed) => {
+    if (
+      result._tag === "Failure" &&
+      !isAtomCommandInterrupted(result) &&
+      isFileChangedOnDisk(squashAtomCommandFailure(result))
+    ) {
+      onDismissed();
+      return;
+    }
     const reason =
       result._tag === "Failure" && !isAtomCommandInterrupted(result)
         ? thrownErrorMessage(squashAtomCommandFailure(result), m)
