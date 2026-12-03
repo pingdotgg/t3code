@@ -8987,6 +8987,61 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("a ref older than t3.json takes the sparse patterns from the default branch", () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const pathService = yield* Path.Path;
+        const repo = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(repo);
+        yield* writeTextFile(repo, "src/app.ts", "export {};\n");
+        yield* writeTextFile(repo, "assets/large.bin", "large\n");
+        yield* git(repo, ["add", "."]);
+        yield* git(repo, ["commit", "-m", "before t3.json"]);
+        yield* git(repo, ["branch", "old"]);
+        yield* writeTextFile(repo, "sparse-patterns.txt", "/*\n!/assets/\n");
+        yield* writeTextFile(
+          repo,
+          "t3.json",
+          `{ "worktreeSparsePatternsPath": "sparse-patterns.txt" }`,
+        );
+        yield* git(repo, ["add", "."]);
+        yield* git(repo, ["commit", "-m", "sparse patterns"]);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const worktrees = yield* makeTmpDir("git-worktrees-");
+
+        // Without a remote default branch there is nothing to fall back to.
+        const full = pathService.join(worktrees, "full");
+        yield* driver.createWorktree({
+          cwd: repo,
+          path: full,
+          refName: "old",
+          newRefName: "feature/full",
+        });
+        assert.isTrue(yield* fileSystem.exists(pathService.join(full, "assets", "large.bin")));
+
+        yield* git(repo, ["remote", "add", "origin", repo]);
+        yield* git(repo, ["update-ref", `refs/remotes/origin/${initialBranch}`, initialBranch]);
+        yield* git(repo, [
+          "symbolic-ref",
+          "refs/remotes/origin/HEAD",
+          `refs/remotes/origin/${initialBranch}`,
+        ]);
+        const sparse = pathService.join(worktrees, "sparse");
+        yield* driver.createWorktree({
+          cwd: repo,
+          path: sparse,
+          refName: "old",
+          newRefName: "feature/sparse",
+        });
+
+        assert.isTrue(yield* fileSystem.exists(pathService.join(sparse, "src", "app.ts")));
+        assert.isFalse(yield* fileSystem.exists(pathService.join(sparse, "assets", "large.bin")));
+        assert.isFalse(yield* fileSystem.exists(pathService.join(sparse, "t3.json")));
+        assert.equal(yield* git(sparse, ["sparse-checkout", "list"]), "/*\n!/assets/");
+        assert.equal(yield* git(sparse, ["branch", "--show-current"]), "feature/sparse");
+      }),
+    );
+
     it.effect("fails without a worktree when the t3.json sparse pattern path is not a file", () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;

@@ -6767,20 +6767,46 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     },
   );
 
+  // The primary remote's default branch as a remote-tracking ref, without fetching.
+  const resolvePrimaryDefaultRemoteRef = Effect.fn("GitVcsDriver.resolvePrimaryDefaultRemoteRef")(
+    function* (cwd: string) {
+      const remoteNames = yield* listRemoteNames(cwd);
+      const remoteName = remoteNames.includes("origin") ? "origin" : remoteNames[0];
+      if (remoteName === undefined) return null;
+      const branch = yield* resolveDefaultBranchName(cwd, remoteName);
+      return branch === null ? null : `refs/remotes/${remoteName}/${branch}`;
+    },
+  );
+
   // A new worktree has no files yet, so t3.json and its pattern file come from the ref itself.
+  // A ref made before the project added t3.json (an old branch, or a delegated child started from
+  // a parent checkout parked on one) reads them from the default branch instead, so the project's
+  // sparse patterns still apply rather than every such worktree writing a full checkout.
   const readWorktreeSparsePatterns = Effect.fn("readWorktreeSparsePatterns")(function* (
     cwd: string,
     refName: string,
   ) {
+    const readProjectFile = (fromRef: string) =>
+      executeGit(
+        "GitVcsDriver.createWorktree.readProjectFile",
+        cwd,
+        ["show", `${fromRef}:${T3_PROJECT_FILE_NAME}`],
+        { allowNonZeroExit: true },
+      );
     // `git show` does not read a lone - as the previous checkout either.
-    const ref = refName === "-" ? "@{-1}" : refName;
-    const projectFile = yield* executeGit(
-      "GitVcsDriver.createWorktree.readProjectFile",
-      cwd,
-      ["show", `${ref}:${T3_PROJECT_FILE_NAME}`],
-      { allowNonZeroExit: true },
-    );
-    if (projectFile.exitCode !== 0) return null;
+    let ref = refName === "-" ? "@{-1}" : refName;
+    let source = refName;
+    let projectFile = yield* readProjectFile(ref);
+    if (projectFile.exitCode !== 0) {
+      const defaultRef = yield* resolvePrimaryDefaultRemoteRef(cwd).pipe(
+        Effect.orElseSucceed(() => null),
+      );
+      if (defaultRef === null) return null;
+      projectFile = yield* readProjectFile(defaultRef);
+      if (projectFile.exitCode !== 0) return null;
+      ref = defaultRef;
+      source = defaultRef;
+    }
     const file = parseT3ProjectFile(projectFile.stdout);
     if (file === null) {
       yield* Effect.logWarning("t3.json is invalid; checking out the full worktree", { cwd, ref });
@@ -6802,7 +6828,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         operation: "GitVcsDriver.createWorktree",
         command: "git worktree add",
         cwd,
-        detail: `t3.json names the sparse-checkout pattern file "${file.worktreeSparsePatternsPath}", which is not a file in ${refName}.`,
+        detail: `t3.json names the sparse-checkout pattern file "${file.worktreeSparsePatternsPath}", which is not a file in ${source}.`,
       });
     }
     return patterns.stdout;
