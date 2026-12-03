@@ -1104,6 +1104,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   } | null>(null);
   const dragSensorRef = useRef<SidebarPointerSensor | null>(null);
   const contextDragKeyRef = useRef<string | null>(null);
+  const [searchDragKey, setSearchDragKey] = useState<string | null>(null);
   const dragScrollRef = useRef<{ readonly viewport: Element; readonly top: number } | null>(null);
   const [actionSweep, setActionSweep] = useState<{
     action: SidebarSweepAction;
@@ -1821,6 +1822,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const finishThreadDrag = (started: boolean) => {
     dragSensorRef.current = null;
     contextDragKeyRef.current = null;
+    setSearchDragKey(null);
     dragScrollRef.current = null;
     endThreadContextDrag();
     if (started) {
@@ -2088,6 +2090,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       cancelThreadDrag();
     }
   }, [cancelThreadDrag, dragState, sidebarListItems]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the dnd-kit drag sensor when the dragged search result leaves the results
+  useEffect(() => {
+    if (
+      searchDragKey !== null &&
+      !(
+        isSearchingThreads &&
+        threadSearchResults.some(
+          (thread) =>
+            scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) === searchDragKey,
+        )
+      )
+    ) {
+      cancelThreadDrag();
+    }
+  }, [cancelThreadDrag, isSearchingThreads, searchDragKey, threadSearchResults]);
   // Only order, section, or draft changes need layout reads and motion.
   const listMotionLayoutKey = [
     sidebarListItemsKey,
@@ -3445,6 +3462,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 autoScroll={false}
                 onDragStart={(event) => {
                   contextDragKeyRef.current = String(event.active.id);
+                  setSearchDragKey(contextDragKeyRef.current);
                 }}
               >
                 <ul
