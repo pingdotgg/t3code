@@ -18,6 +18,7 @@ import {
   ProviderDriverKind,
   type ProviderInstanceConfig,
   ProviderInstanceId,
+  ThreadId,
   UsageDay,
   type UsageSource,
   type UsageSummary,
@@ -612,6 +613,18 @@ describe("UsageService", () => {
           [{ threadId: "thread-usage", input: 10, output: 25 }],
         );
         assert.isAbove(summary.threadUsage?.[0]?.costUsd ?? 0, 0);
+        const scopedInput = { ...WINDOW, includeThreadUsage: true };
+        const [matched, absent] = yield* Effect.all(
+          [
+            service.readSummary(scopedInput, [ThreadId.make("thread-usage")]),
+            service.readSummary(scopedInput, [ThreadId.make("some-other-thread")]),
+          ],
+          { concurrency: 2 },
+        );
+        assert.deepEqual(matched.threadUsage, summary.threadUsage);
+        assert.deepEqual(matched.threadContexts, summary.threadContexts);
+        assert.deepEqual(absent.threadUsage, []);
+        assert.deepEqual(absent.threadContexts, []);
         assert.deepEqual(summary.threadContexts, [
           {
             threadId: "thread-usage",

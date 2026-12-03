@@ -21,8 +21,52 @@ import * as HostResources from "./HostResources.ts";
 
 const TIME_ZONE = "Europe/Sofia";
 const REPORT_INTERVAL = "60 seconds";
+const TERMINAL_STATUSES = new Set(["completed", "failed", "cancelled", "interrupted"]);
+
+const issueBranch = (branch: string | null): string | null =>
+  branch?.startsWith("agent/issue-") ? branch.replace(/-try2$/, "") : null;
 const dayFormat = new Intl.DateTimeFormat("sv-SE", { timeZone: TIME_ZONE });
 const encodeSnapshot = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
+interface ReportThread {
+  readonly projectId: string;
+  readonly branch: string | null;
+  readonly status: string;
+  readonly worktreePath: string | null;
+  readonly pendingRuntimeRequest: unknown;
+}
+
+export function selectFactoryThreads<T extends ReportThread>(
+  threads: readonly T[],
+  present: ReadonlySet<string>,
+) {
+  const retained = new Set<string>();
+  for (const thread of threads) {
+    const branch = issueBranch(thread.branch);
+    if (
+      branch &&
+      (!TERMINAL_STATUSES.has(thread.status) ||
+        thread.pendingRuntimeRequest !== null ||
+        (thread.worktreePath !== null && present.has(thread.worktreePath)))
+    ) {
+      retained.add(`${thread.projectId}/${branch}`);
+    }
+  }
+  const omitted = new Set<string>();
+  const selected = threads.filter((thread) => {
+    if (!TERMINAL_STATUSES.has(thread.status) || thread.pendingRuntimeRequest !== null) {
+      return true;
+    }
+    const branch = issueBranch(thread.branch);
+    if (branch === null) return false;
+    const key = `${thread.projectId}/${branch}`;
+    // Keep both attempts together. An unsuccessful new attempt can mask an earlier one.
+    if (retained.has(key)) return true;
+    omitted.add(key);
+    return false;
+  });
+  return { selected, omittedIssueBranches: [...omitted] };
+}
 
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
@@ -67,9 +111,25 @@ export const layer = Layer.effectDiscard(
                 Effect.flatten,
                 Effect.map((snapshot) => snapshot.threads),
               );
+      const paths = new Set(
+        threadShells.flatMap((thread) =>
+          TERMINAL_STATUSES.has(thread.status) && issueBranch(thread.branch) && thread.worktreePath
+            ? [thread.worktreePath]
+            : [],
+        ),
+      );
+      const present = new Set(
+        yield* Effect.filter(
+          paths,
+          (worktree) => fs.exists(worktree).pipe(Effect.orElseSucceed(() => true)),
+          { concurrency: 16 },
+        ),
+      );
+      const { selected, omittedIssueBranches } = selectFactoryThreads(threadShells, present);
       return {
         projects: projectShells.map(({ id, workspaceRoot }) => ({ id, workspaceRoot })),
-        threads: threadShells.map((thread) => ({
+        omittedIssueBranches,
+        threads: selected.map((thread) => ({
           id: thread.id,
           projectId: thread.projectId,
           title: thread.title,
@@ -84,28 +144,38 @@ export const layer = Layer.effectDiscard(
         })),
       };
     });
-    const readUsage = Effect.fn("HostStatusSnapshot.readUsage")(function* () {
+    const readUsage = Effect.fn("HostStatusSnapshot.readUsage")(function* (
+      threadIds: readonly ThreadId[],
+    ) {
       const day = UsageDay.make(dayFormat.format(yield* Clock.currentTimeMillis));
-      const summary = yield* usage.readSummary({
-        sinceDay: day,
-        untilDay: day,
-        timeZone: TIME_ZONE,
-        includeThreadUsage: true,
-      });
+      const summary =
+        threadIds.length === 0
+          ? null
+          : yield* usage.readSummary(
+              {
+                sinceDay: day,
+                untilDay: day,
+                timeZone: TIME_ZONE,
+                includeThreadUsage: true,
+              },
+              threadIds,
+            );
       return {
         day,
         summary: {
-          readAt: summary.readAt,
-          threadUsage: summary.threadUsage?.map(({ threadId, costUsd, totals }) => ({
-            threadId,
-            costUsd,
-            totals,
-          })),
-          threadContexts: summary.threadContexts?.map(({ threadId, updatedAt, usage }) => ({
-            threadId,
-            updatedAt,
-            usage: { usedTokens: usage.usedTokens, maxTokens: usage.maxTokens },
-          })),
+          readAt: summary?.readAt ?? DateTime.formatIso(yield* DateTime.now),
+          threadUsage:
+            summary?.threadUsage?.map(({ threadId, costUsd, totals }) => ({
+              threadId,
+              costUsd,
+              totals,
+            })) ?? [],
+          threadContexts:
+            summary?.threadContexts?.map(({ threadId, updatedAt, usage }) => ({
+              threadId,
+              updatedAt,
+              usage: { usedTokens: usage.usedTokens, maxTokens: usage.maxTokens },
+            })) ?? [],
         },
       };
     });
@@ -162,29 +232,21 @@ export const layer = Layer.effectDiscard(
 
     const publish = Effect.fn("HostStatusSnapshot.publish")(function* () {
       const pressure = (yield* Ref.get(latestPressure)) ?? (yield* readPressure);
-      const { shell, latestUsage } = yield* Effect.all(
-        {
-          shell: readShell().pipe(Effect.orElseSucceed(() => undefined)),
-          latestUsage: readUsage().pipe(Effect.orElseSucceed(() => null)),
-        },
-        { concurrency: 2 },
-      );
-      const threadIds = new Set(shell?.threads.map(({ id }) => String(id)));
+      const startedAt = yield* Clock.currentTimeMillis;
+      const shell = yield* readShell().pipe(Effect.orElseSucceed(() => undefined));
+      const shellReadAt = yield* Clock.currentTimeMillis;
+      const latestUsage = shell
+        ? yield* readUsage(shell.threads.map(({ id }) => id)).pipe(Effect.orElseSucceed(() => null))
+        : null;
+      const reportedAt = yield* Clock.currentTimeMillis;
       yield* writeSnapshot("host-status-v1.json", {
         ...pressure,
-        reportedAt: yield* Clock.currentTimeMillis,
+        reportedAt,
         shell,
-        usage: latestUsage && {
-          day: latestUsage.day,
-          summary: {
-            readAt: latestUsage.summary.readAt,
-            threadUsage: latestUsage.summary.threadUsage?.filter(({ threadId }) =>
-              threadIds.has(threadId),
-            ),
-            threadContexts: latestUsage.summary.threadContexts?.filter(({ threadId }) =>
-              threadIds.has(threadId),
-            ),
-          },
+        usage: latestUsage,
+        timings: {
+          shellMs: shellReadAt - startedAt,
+          usageMs: reportedAt - shellReadAt,
         },
       });
     });

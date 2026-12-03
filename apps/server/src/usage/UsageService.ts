@@ -9,6 +9,7 @@ import {
   type UsageProviderKind,
   type UsageSource,
   type UsagePricing,
+  type ThreadId,
   type UsageSummary,
   type UsageSummaryInput,
   UsageReadError,
@@ -132,6 +133,9 @@ const encodeRatesCache = Schema.encodeEffect(Schema.fromJsonString(RatesCacheFil
 const ScanCacheJson = Schema.fromJsonString(Schema.Unknown);
 const decodeScanCacheFile = Schema.decodeUnknownEffect(ScanCacheJson);
 const encodeUsageRecordKey = Schema.encodeSync(ScanCacheJson);
+const encodeUsageThreadScope = Schema.encodeSync(
+  Schema.fromJsonString(Schema.Array(Schema.String)),
+);
 const decodeThreadContext = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
@@ -182,7 +186,10 @@ const decodeCachedSources = Schema.decodeUnknownOption(
 export class UsageService extends Context.Service<
   UsageService,
   {
-    readonly readSummary: (input: UsageSummaryInput) => Effect.Effect<UsageSummary, UsageReadError>;
+    readonly readSummary: (
+      input: UsageSummaryInput,
+      threadIds?: readonly ThreadId[],
+    ) => Effect.Effect<UsageSummary, UsageReadError>;
     readonly refreshRates: Effect.Effect<UsagePricing>;
   }
 >()("t3/usage/UsageService") {}
@@ -924,6 +931,7 @@ export const make = Effect.gen(function* () {
     input: UsageSummaryInput,
     settings: ServerSettingsValue,
     provisional: boolean,
+    threadIds?: readonly ThreadId[],
   ) {
     if (input.sinceDay > input.untilDay) {
       return yield* new UsageReadError({
@@ -1018,6 +1026,7 @@ export const make = Effect.gen(function* () {
     const threadContexts: NonNullable<UsageSummary["threadContexts"]>[number][] = [];
     if (input.includeThreadUsage === true) {
       const sql = database;
+      const scope = threadIds === undefined ? undefined : encodeUsageThreadScope(threadIds);
       const contexts = yield* sql<{
         readonly threadId: string;
         readonly usage: string | null;
@@ -1032,6 +1041,7 @@ export const make = Effect.gen(function* () {
         FROM orchestration_v2_projection_threads t
         JOIN orchestration_v2_projection_provider_threads p ON p.provider_thread_id = t.active_provider_thread_id
         WHERE t.deleted_at IS NULL
+          ${scope === undefined ? sql`` : sql`AND t.thread_id IN (SELECT value FROM json_each(${scope}))`}
       `.pipe(
         NodeSqliteClient.readOnly,
         Effect.mapError(
@@ -1062,6 +1072,7 @@ export const make = Effect.gen(function* () {
           json_extract(payload_json, '$.nativeThreadRef.nativeId') AS sessionId
         FROM orchestration_v2_projection_provider_threads
         WHERE json_extract(payload_json, '$.nativeThreadRef.nativeId') IS NOT NULL
+          ${scope === undefined ? sql`` : sql`AND thread_id IN (SELECT value FROM json_each(${scope}))`}
       `.pipe(
         NodeSqliteClient.readOnly,
         Effect.mapError(
@@ -1373,11 +1384,12 @@ export const make = Effect.gen(function* () {
     input: UsageSummaryInput,
     settings: ServerSettingsValue,
     provisional: boolean,
+    threadIds?: readonly ThreadId[],
   ) {
-    const { summary, fromMemory } = yield* scanSummary(input, settings, provisional);
+    const { summary, fromMemory } = yield* scanSummary(input, settings, provisional, threadIds);
     // With nothing marked refreshing the client would keep a saved answer as final.
     return fromMemory && !summary.sources.some((source) => source.refreshing === true)
-      ? (yield* scanSummary(input, settings, false)).summary
+      ? (yield* scanSummary(input, settings, false, threadIds)).summary
       : summary;
   });
 
@@ -1387,6 +1399,7 @@ export const make = Effect.gen(function* () {
     input: UsageSummaryInput,
     settings: ServerSettingsValue,
     provisional: boolean,
+    threadIds?: readonly ThreadId[],
   ): string =>
     JSON.stringify([
       input.timeZone,
@@ -1400,17 +1413,19 @@ export const make = Effect.gen(function* () {
       provisional,
       input.modelFilter ?? null,
       input.includeThreadUsage ?? false,
+      threadIds ?? null,
     ]);
 
   const readSummary = Effect.fn("UsageService.readSummary")(function* (
     requested: UsageSummaryInput,
+    threadIds?: readonly ThreadId[],
   ) {
     const { modelFilter: requestedFilter, ...unfiltered } = requested;
     const modelFilter = canonicalModelFilter(requestedFilter);
     const input = modelFilter === undefined ? unfiltered : { ...unfiltered, modelFilter };
     const settings = yield* readSettings;
     const provisional = input.provisional === true && input.awaitRefresh !== true;
-    const key = scanKey(input, settings, provisional);
+    const key = scanKey(input, settings, provisional, threadIds);
     const deferred = yield* Effect.uninterruptible(
       Effect.gen(function* () {
         const existing = inflightScans.get(key);
@@ -1421,7 +1436,7 @@ export const make = Effect.gen(function* () {
         inflightScans.set(key, created);
         // Detach so caller departure cannot cancel shared scans; finished scans warm the cache.
         // Register writes before releasing waiters, but start writing after delivering their summary.
-        yield* readWindow(input, settings, provisional).pipe(
+        yield* readWindow(input, settings, provisional, threadIds).pipe(
           Effect.onExit((exit) =>
             Effect.sync(() => inflightScans.delete(key)).pipe(
               Effect.andThen(Exit.isSuccess(exit) ? schedulePersist : Effect.void),
