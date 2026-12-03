@@ -364,7 +364,99 @@ function linkDestinationEnd(text: string, start: number): number {
 }
 
 function splitTableCells(line: string): string[] {
-  const cells = line.trim().split(/(?<=(?:^|[^\\])(?:\\\\)*)\|/);
+  const trimmed = line.trim();
+  const cells: string[] = [];
+  let cellStart = 0;
+  let singleMathUnclosed = false;
+  let doubleMathUnclosed = false;
+  let parenMathUnclosed = false;
+  let bracketMathUnclosed = false;
+  for (let i = 0; i < trimmed.length; i++) {
+    const ch = trimmed[i];
+    if (ch === "\\") {
+      const next = trimmed[i + 1];
+      if ((next === "(" && !parenMathUnclosed) || (next === "[" && !bracketMathUnclosed)) {
+        const closeChar = next === "(" ? ")" : "]";
+        let closed = -1;
+        for (let j = i + 2; j < trimmed.length; j++) {
+          if (trimmed[j] === "\\") {
+            if (trimmed[j + 1] === closeChar) {
+              closed = j + 1;
+              break;
+            }
+            j++;
+          }
+        }
+        if (closed !== -1) {
+          i = closed;
+          continue;
+        }
+        if (next === "(") parenMathUnclosed = true;
+        else bracketMathUnclosed = true;
+      }
+      i++;
+      continue;
+    }
+    if (ch === "$") {
+      let run = 1;
+      while (trimmed[i + run] === "$") run++;
+      if (run === 1 && !singleMathUnclosed) {
+        const next = trimmed[i + 1];
+        if (next !== undefined && next !== " " && next !== "\t") {
+          let closed = -1;
+          for (let j = i + 1; j < trimmed.length; j++) {
+            if (trimmed[j] === "\\") {
+              j++;
+              continue;
+            }
+            if (trimmed[j] === "$") {
+              let endRun = 1;
+              while (trimmed[j + endRun] === "$") endRun++;
+              if (endRun === 1 && trimmed[j - 1] !== " " && trimmed[j - 1] !== "\t") {
+                closed = j;
+                break;
+              }
+              j += endRun - 1;
+            }
+          }
+          if (closed !== -1) {
+            i = closed;
+            continue;
+          }
+          singleMathUnclosed = true;
+        }
+      } else if (run === 2 && !doubleMathUnclosed) {
+        let closed = -1;
+        for (let j = i + 2; j < trimmed.length; j++) {
+          if (trimmed[j] === "\\") {
+            j++;
+            continue;
+          }
+          if (trimmed[j] === "$") {
+            let endRun = 1;
+            while (trimmed[j + endRun] === "$") endRun++;
+            if (endRun === 2) {
+              closed = j + 1;
+              break;
+            }
+            j += endRun - 1;
+          }
+        }
+        if (closed !== -1) {
+          i = closed;
+          continue;
+        }
+        doubleMathUnclosed = true;
+      }
+      i += run - 1;
+      continue;
+    }
+    if (ch === "|") {
+      cells.push(trimmed.slice(cellStart, i));
+      cellStart = i + 1;
+    }
+  }
+  cells.push(trimmed.slice(cellStart));
   return cells.slice(cells[0] === "" ? 1 : 0, cells.at(-1) === "" ? -1 : cells.length);
 }
 

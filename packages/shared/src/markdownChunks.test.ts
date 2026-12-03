@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { toHtml } from "hast-util-to-html";
 import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
 import remarkParse from "remark-parse";
 import remarkRehype from "remark-rehype";
 import { unified } from "unified";
@@ -1088,6 +1089,33 @@ describe("chunked Markdown footnotes", () => {
     const html = toHtml(parser.runSync(parser.parse(text)));
     expect(html.includes('href="#user-content-fn-1"')).toBe(refs.length > 0);
     expect(splitMarkdown(text, 100).footnotes?.chunkRefs.flat() ?? []).toEqual(refs);
+  });
+
+  it.each([
+    ["inline math pipes in body", "| a | b |\n| --- | --- |\n| $|x|$ | [^1] |", ["1"]],
+    ["double-dollar math pipes in body", "| a | b |\n| --- | --- |\n| $$|x|$$ | [^1] |", ["1"]],
+    ["inline math pipes in header", "| $|x|$ | [^1] |\n| --- | --- |\n| y | z |", ["1"]],
+    ["unclosed dollar before pipes", "| a | b |\n| --- | --- |\n| $|x | [^1] |", []],
+  ])("matches table-math footnote boundaries: %s", (_name, table, refs) => {
+    const filler = "filler paragraph text.\n\n".repeat(10);
+    const text = `${filler}${table}\n\n${filler}[^1]: note\n`;
+    const parser = unified()
+      .use(remarkParse)
+      .use(remarkGfm)
+      .use(remarkMath, { singleDollarTextMath: true })
+      .use(remarkRehype);
+    const html = toHtml(parser.runSync(parser.parse(text)));
+    expect(html.includes('href="#user-content-fn-1"')).toBe(refs.length > 0);
+    expect(splitMarkdown(text, 100).footnotes?.chunkRefs.flat() ?? []).toEqual(refs);
+  });
+
+  it.each([
+    ["TeX paren math pipes", "| a | b |\n| --- | --- |\n| \\(|x|\\) | [^1] |"],
+    ["TeX bracket math pipes", "| a | b |\n| --- | --- |\n| \\[|x|\\] | [^1] |"],
+  ])("keeps table footnotes after %s", (_name, table) => {
+    const filler = "filler paragraph text.\n\n".repeat(10);
+    const text = `${filler}${table}\n\n${filler}[^1]: note\n`;
+    expect(splitMarkdown(text, 100).footnotes?.chunkRefs.flat()).toEqual(["1"]);
   });
 
   it.each([
