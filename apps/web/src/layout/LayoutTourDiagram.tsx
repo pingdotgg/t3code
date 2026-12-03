@@ -25,7 +25,7 @@ function DiagramPane({ tabs = ["Chat"] }: { tabs?: readonly string[] }) {
           return (
             <PaneTabButton key={tab} tabIndex={-1}>
               <Icon className="size-3.5" />
-              {tab === "Terminal" ? gt("Terminal") : tab === "Diff" ? gt("Diff") : gt("Chat")}
+              {tab === "Terminal" ? gt`Terminal` : tab === "Diff" ? gt`Diff` : gt`Chat`}
             </PaneTabButton>
           );
         })}

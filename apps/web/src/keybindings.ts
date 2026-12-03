@@ -225,6 +225,16 @@ export function resolveShortcutCommand(
   keybindings: ResolvedKeybindingsConfig,
   options?: ShortcutMatchOptions,
 ): KeybindingCommand | null {
+  const match = (fallback: boolean) => matchShortcutCommand(event, keybindings, options, fallback);
+  return match(false) ?? (event.key.toLowerCase() === "i\u0307" ? match(true) : null);
+}
+
+function matchShortcutCommand(
+  event: ShortcutEventLike,
+  keybindings: ResolvedKeybindingsConfig,
+  options: ShortcutMatchOptions | undefined,
+  allowDottedIFallback: boolean,
+): KeybindingCommand | null {
   const platform = resolvePlatform(options);
   const context = resolveContext(options);
   if (options?.context?.editableFocus === undefined && typeof document !== "undefined") {
@@ -233,7 +243,7 @@ export function resolveShortcutCommand(
 
   // Every scope resolves every keydown, so rule out other keys before the full match.
   const keyboardLayoutMap = options?.keyboardLayoutMap ?? getKeyboardLayoutMap();
-  const eventKeys = resolveEventKeys(event, keyboardLayoutMap);
+  const eventKeys = resolveEventKeys(event, keyboardLayoutMap, allowDottedIFallback);
   for (let index = keybindings.length - 1; index >= 0; index -= 1) {
     const binding = keybindings[index];
     if (!binding) continue;
@@ -245,6 +255,7 @@ export function resolveShortcutCommand(
         shortcutForContext(binding, context),
         platform,
         keyboardLayoutMap,
+        allowDottedIFallback,
       )
     )
       continue;

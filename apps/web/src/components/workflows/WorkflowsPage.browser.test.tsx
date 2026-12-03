@@ -1,57 +1,57 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { createMemoryHistory } from "@tanstack/react-router";
+import { WS_METHODS } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import type * as Context from "effect/Context";
+import * as Stream from "effect/Stream";
+import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
-import { describe, expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";
+
+import { AppRoot } from "~/AppRoot";
+import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { getRouter } from "~/router";
+import {
+  answerRpc,
+  installFakeEnvironment,
+  releaseConfig,
+  type FakeDriver,
+} from "../../../test/fakeEnvironment";
 import { render } from "../../../test/render";
-import { LayoutPageLocationContext } from "../../layout/pageNavigation";
-import { WorkflowsPage } from "./WorkflowsPage";
 
-const environmentId = EnvironmentId.make("laptop");
+// The socket is the only fake layer.
+vi.mock(
+  "../../../../../packages/client-runtime/src/connection/driver.ts",
+  async (importOriginal) => {
+    const [actual, { fakeDriver }, Layer] = await Promise.all([
+      importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
+      import("../../../test/fakeEnvironment"),
+      import("effect/Layer"),
+    ]);
+    return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
+  },
+);
 
-vi.mock(import("../../state/environments"), async (original) => ({
-  ...(await original()),
-  useConnectedEnvironmentIds: (() => [environmentId]) as never,
-  useEnvironments: (() => ({ environments: [{ environmentId, label: "Laptop" }] })) as never,
-  usePrimaryEnvironmentId: (() => environmentId) as never,
-}));
-vi.mock("./useWorkflowEnvironmentIds", () => ({
-  useWorkflowEnvironmentIds: () => [environmentId],
-}));
-vi.mock("./WorkflowRunsView", () => ({
-  WorkflowRunsView: () => <div>Run list</div>,
-  WorkflowsEmpty: () => null,
-}));
-vi.mock("./WorkflowPane", () => ({ default: () => <div>Run pane</div> }));
-
-const location = {
-  href: "/workflows",
-  pathname: "/workflows",
-  hash: "",
-  search: { run: "run-1", pane: [{ thread: "thread-2" }] },
-};
-
-async function renderInPane(width: number) {
-  const container = document.createElement("div");
-  container.style.width = `${width}px`;
-  container.style.height = "600px";
-  container.style.display = "flex";
-  return render(
-    <LayoutPageLocationContext value={location}>
-      <WorkflowsPage />
-    </LayoutPageLocationContext>,
-    { container, router: "/workflows" },
-  );
-}
-
-describe("WorkflowsPage", () => {
-  it("gives a narrow pane on a wide window only the open run pane", async () => {
-    await page.viewport(1400, 900);
-    await using screen = await renderInPane(460);
-
-    const aside = screen.getByRole("complementary");
-    await expect.element(aside.getByText("Run pane")).toBeVisible();
-    await expect.element(screen.getByText("Run list")).not.toBeVisible();
-    expect(aside.element().getBoundingClientRect().width).toBe(460);
+it("waits for the first connection instead of saying no environment is connected", async () => {
+  await page.viewport(1400, 900);
+  using _environment = installFakeEnvironment([], {
+    holdConfig: true,
+    settings: { workflowsEnabled: true },
   });
+  using _runs = answerRpc(WS_METHODS.workflowsSubscribe, () =>
+    Stream.make({ workflows: [], runs: [], questions: [] }),
+  );
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(createMemoryHistory({ initialEntries: ["/workflows"] }));
+  await router.load();
+  // The app root brings its own router.
+  await using screen = await render(<AppRoot router={router} />, { router: false });
+
+  await expect.element(screen.getByText("Loading workflow runs…")).toBeVisible();
+  await expect.element(screen.getByText("No environment connected")).not.toBeInTheDocument();
+  await releaseConfig();
+  await expect.element(screen.getByText("No workflow runs yet")).toBeVisible();
 });

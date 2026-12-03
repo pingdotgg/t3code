@@ -1,4 +1,4 @@
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages, plural, part, select } from "gt-react";
 import { sliceThoughtPreviewSource, thoughtPreviewMarkdown } from "./TimelineWorkEntryRow.logic";
 import {
   TimelineApprovalCtx,
@@ -78,8 +78,11 @@ import {
   RefreshCwIcon,
   ShieldQuestionMarkIcon,
   ArrowDownIcon,
+  CalendarClockIcon,
 } from "lucide-react";
 import { Button } from "../ui/button";
+import { useEnvironmentQuery } from "../../state/query";
+import { serverEnvironment } from "../../state/server";
 import { getVirtualizedScrollFadeClassName, ScrollArea } from "../ui/scroll-area";
 import {
   liveWorkEntryLabel,
@@ -96,6 +99,7 @@ import { RunningFor } from "./RunningFor";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
 import { cn } from "~/lib/utils";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { markdownPlainText } from "./timelineMinimapItems";
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";
 import {
   SkillChipPopover,
@@ -149,7 +153,7 @@ export const WorkGroupSection = memo(function WorkGroupSection({
   }
 
   return (
-    <section aria-label={gt("Activity")}>
+    <section aria-label={gt`Activity`}>
       {nonEmptyEntries.map((workEntry) => (
         <SimpleWorkEntryRow
           key={workEntry.id}
@@ -187,7 +191,7 @@ function useWorkGroupViewedImages(
 ): ReadonlyArray<WorkGroupViewedImage> {
   const { threadRef, workspaceRoot, activeThreadEnvironmentId } = use(TimelineRowCtx);
   const gt = useGT();
-  const fallbackName = gt("image", { $context: "fallback name of an image without alt text" });
+  const fallbackName = gt({ context: "fallback name of an image without alt text" })`image`;
   const viewed = threadRef
     ? workEntriesViewedImagePaths(groupedEntries).flatMap((path) => {
         const asset = resolveViewedImageAsset(path, {
@@ -376,7 +380,7 @@ function ExpandedWorkGroupEntries({
           onItemSizeChanged={updateExpandedContentHeight}
           tabIndex={0}
           role="region"
-          aria-label={gt("Tool calls")}
+          aria-label={gt`Tool calls`}
           data-tool-group-scroll
           style={{
             maxHeight: `calc(min(18rem, 50dvh) + ${
@@ -428,9 +432,7 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
     <T>Stopping…</T>
   ) : pendingRequest && row.createdAt ? (
     // The clock stops while the turn waits on the user.
-    gt("Paused at {time}", {
-      time: formatWorkingTimer(row.createdAt, pendingRequest.createdAt) ?? "0s",
-    })
+    gt`Paused at ${{ time: formatWorkingTimer(row.createdAt, pendingRequest.createdAt) ?? "0s" }}`
   ) : compacting ? (
     <span className="inline-flex items-center gap-2">
       <Minimize2Icon aria-hidden="true" className="size-3" />
@@ -485,11 +487,7 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
           expanded={historyOpen}
           fadeCaret={fit.fade}
           aria-label={
-            foldable
-              ? historyOpen
-                ? gt("Close work history")
-                : gt("Open work history")
-              : undefined
+            foldable ? (historyOpen ? gt`Close work history` : gt`Open work history`) : undefined
           }
           onClick={() => {
             if (window) ctx.onToggleWorkingHistory(window.key);
@@ -513,7 +511,15 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
               <T>Cancel</T>
             </Button>
           ) : null}
-          {window ? <WorkingBarSlot window={window} pendingRequest={pendingRequest} /> : null}
+          {window ? (
+            <WorkingBarSlot
+              window={window}
+              pendingRequest={pendingRequest}
+              setupFailed={
+                worktreeSetup?.stages.some((stage) => stage.status === "failed") ?? false
+              }
+            />
+          ) : null}
         </div>
       </div>
       {window ? (
@@ -547,7 +553,7 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
   const { groupId } = row;
   const activity = (
     <LiveActivityRow
-      label={providerStartingLabel ?? row.label ?? liveAnswerPreview ?? gt("Thinking")}
+      label={providerStartingLabel ?? row.label ?? liveAnswerPreview ?? gt`Thinking`}
       iconName="brain"
       iconNode={
         providerStarting === null ? undefined : (
@@ -675,7 +681,7 @@ function LiveActivityContent({
                   : "text-dim-foreground",
             )}
             role={announceFailure ? "img" : undefined}
-            aria-label={announceFailure ? gt("Tool call failed") : undefined}
+            aria-label={announceFailure ? gt`Tool call failed` : undefined}
           >
             {iconNode ? (
               <span className={cn("flex", !highlighted && "opacity-70")}>{iconNode}</span>
@@ -733,9 +739,7 @@ export function LiveWorkEntryTimelineRow({
       stacked={thoughtLine !== ""}
       aria-label={
         failed
-          ? gt("{label}, tool call failed", {
-              label: `${thoughtLine ? `${thoughtLine} ` : ""}${threadLabel?.text ?? label}`,
-            })
+          ? gt`${{ label: `${thoughtLine ? `${thoughtLine} ` : ""}${threadLabel?.text ?? label}` }}, tool call failed`
           : undefined
       }
       aria-expanded={row.expanded}
@@ -760,7 +764,7 @@ export function LiveWorkEntryTimelineRow({
                 text={thoughtLine}
                 cwd={ctx.markdownCwd}
                 parseRawHtml={false}
-                extensions={thoughtPreviewMarkdown(gt("Thought"))}
+                extensions={thoughtPreviewMarkdown(gt`Thought`)}
               />
             </span>
           }
@@ -771,9 +775,9 @@ export function LiveWorkEntryTimelineRow({
         label={
           thoughtIsStatus ? (
             row.active ? (
-              gt("Thinking")
+              gt`Thinking`
             ) : (
-              gt("Thought")
+              gt`Thought`
             )
           ) : row.entry.itemType === "reasoning" ? (
             <ChatMarkdown
@@ -783,8 +787,8 @@ export function LiveWorkEntryTimelineRow({
               parseRawHtml={false}
               extensions={
                 row.active
-                  ? thoughtPreviewMarkdown(gt("Thinking"))
-                  : thoughtPreviewMarkdown(gt("Thought"))
+                  ? thoughtPreviewMarkdown(gt`Thinking`)
+                  : thoughtPreviewMarkdown(gt`Thought`)
               }
             />
           ) : threadLabel ? (
@@ -832,9 +836,7 @@ function WorkGroupHeader(props: {
   return (
     <div className="pb-2">
       <WorkLogButton
-        aria-label={
-          props.failed ? gt("{label}, tool call failed", { label: props.label }) : props.label
-        }
+        aria-label={props.failed ? gt`${{ label: props.label }}, tool call failed` : props.label}
         aria-expanded={props.expanded}
         onClick={props.onToggle}
         icon={
@@ -862,20 +864,49 @@ export function BackgroundActivityTimelineRow({
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
   const label = row.active
-    ? gt("{count, plural, one {{count} wake-up…} other {{count} wake-ups…}}", {
-        count: row.updateCount,
-      })
-    : gt("{count, plural, one {{count} wake-up} other {{count} wake-ups}}", {
-        count: row.updateCount,
-      });
-  const summary = row.updates.map((update) => update.summary).join(", ");
+    ? gt`${plural(
+        { count: row.updateCount },
+        {
+          one: part`${{ count: row.updateCount }} wake-up…`,
+          other: part`${{ count: row.updateCount }} wake-ups…`,
+        },
+      )}`
+    : gt`${plural(
+        { count: row.updateCount },
+        {
+          one: part`${{ count: row.updateCount }} wake-up`,
+          other: part`${{ count: row.updateCount }} wake-ups`,
+        },
+      )}`;
+  const tasksQuery = useEnvironmentQuery(
+    row.automations.length > 0
+      ? serverEnvironment.scheduledTasksLive({
+          environmentId: ctx.activeThreadEnvironmentId,
+          input: {},
+        })
+      : null,
+  );
+  const taskTitles = [...new Set(row.automations)].map(
+    (taskId) => tasksQuery.data?.tasks.find((task) => task.id === taskId)?.title ?? gt`Automation`,
+  );
+  // Once something follows the fold, its first answer line says what the wake-ups came to.
+  const answer = row.foldedAnswer ? markdownPlainText(row.foldedAnswer) : "";
+  const tasks = taskTitles.join(", ");
+  const summary = answer
+    ? [answer, ...taskTitles].join(", ")
+    : [...row.updates.map((update) => update.summary), ...taskTitles].join(", ");
   const sources = new Map<string, number>();
   for (const update of row.updates) {
     sources.set(update.source.kind, (sources.get(update.source.kind) ?? 0) + 1);
   }
+  // The inline calendar before the task names already marks scheduled runs.
+  const inlineTasks = !row.expanded && answer !== "" && tasks !== "";
+  if (row.automations.length > 0 && !inlineTasks) {
+    sources.set("automation", row.automations.length);
+  }
   return (
     <WorkLogButton
-      aria-label={gt("{label}: {summary}", { label, summary })}
+      aria-label={gt`${{ label }}: ${{ summary }}`}
       aria-expanded={row.expanded}
       onClick={() => ctx.onToggleWorkGroup(row.id, row.id)}
       icon={<BellIcon aria-hidden className="size-3.5 text-dim-foreground" />}
@@ -883,7 +914,31 @@ export function BackgroundActivityTimelineRow({
         <span className="flex min-w-0 items-center gap-1.5">
           <span className="shrink-0 text-label">{label}</span>
           {/* Open, the rows below say it; the bare count is what reads as unfolded. */}
-          {row.expanded ? null : (
+          {row.expanded ? null : answer ? (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <span className="flex min-w-0 flex-1 items-center gap-1.5 text-body text-dim-foreground" />
+                }
+              >
+                <span className="min-w-0 truncate">{answer}</span>
+                {/* The task names give way first, then the answer; the calendar always stays.
+                    Names with under 12ch of room wrap to the clipped second line. */}
+                {tasks ? (
+                  <span className="flex h-lh min-w-3 grow basis-0 flex-wrap gap-x-1 overflow-hidden">
+                    <span className="flex h-lh shrink-0 items-center">
+                      <CalendarClockIcon aria-hidden className="size-3" />
+                    </span>
+                    <span className="min-w-0 grow basis-[12ch] truncate">{tasks}</span>
+                  </span>
+                ) : null}
+              </TooltipTrigger>
+              <TooltipPopup>
+                {answer}
+                {tasks ? <span className="block">{tasks}</span> : null}
+              </TooltipPopup>
+            </Tooltip>
+          ) : (
             <span className="min-w-0 flex-1 truncate text-body text-dim-foreground">{summary}</span>
           )}
         </span>
@@ -899,14 +954,32 @@ export function BackgroundActivityTimelineRow({
                     ? TerminalIcon
                     : kind === "subagent" || kind === "delegated_task"
                       ? UsersIcon
-                      : BellIcon;
+                      : kind === "automation"
+                        ? CalendarClockIcon
+                        : BellIcon;
               return (
                 <span
                   key={kind}
-                  aria-label={gt(
-                    "{kind, select, monitor {{count} monitor} command {{count} command} subagent {{count} subagent} delegated_task {{count} delegated task} other {{count} {kind}}}",
-                    { kind, count },
-                  )}
+                  aria-label={
+                    kind === "automation"
+                      ? gt`${plural(
+                          { count },
+                          {
+                            one: part`${{ count }} automation run`,
+                            other: part`${{ count }} automation runs`,
+                          },
+                        )}`
+                      : gt`${select(
+                          { kind },
+                          {
+                            monitor: part`${{ count }} monitor`,
+                            command: part`${{ count }} command`,
+                            subagent: part`${{ count }} subagent`,
+                            delegated_task: part`${{ count }} delegated task`,
+                            other: part`${{ count }} ${{ kind }}`,
+                          },
+                        )}`
+                  }
                   className="inline-flex shrink-0 items-center gap-1 text-dim-foreground"
                 >
                   <Icon aria-hidden className="size-3" />
@@ -928,7 +1001,7 @@ function WorkingRequestRow({ entry }: { entry: TimelineWorkEntry }) {
   const approval = entry.itemType === "approval_request";
   const target = approval
     ? (entry.command ?? entry.detail ?? null)
-    : gt("for your answer", { $context: "follows Waiting, a question awaits the user" });
+    : gt({ context: "follows Waiting, a question awaits the user" })`for your answer`;
   return (
     <WorkLogRow
       icon={
@@ -948,9 +1021,9 @@ function WorkingRequestRow({ entry }: { entry: TimelineWorkEntry }) {
           >
             {approval
               ? entry.command
-                ? gt("Wants to run", { $context: "a command name follows" })
-                : gt("Needs approval")
-              : gt("Waiting", { $context: "for your answer follows" })}
+                ? gt({ context: "a command name follows" })`Wants to run`
+                : gt`Needs approval`
+              : gt({ context: "for your answer follows" })`Waiting`}
           </span>
           {target ? (
             <span className="min-w-0 truncate text-dim-foreground">
@@ -1178,7 +1251,7 @@ function WorkingWindowView({
       <div
         ref={windowRef}
         role="region"
-        aria-label={gt("Work history")}
+        aria-label={gt`Work history`}
         className={cn(
           // The gap under the bar sits inside the window, so its fade reaches the hairline.
           "flex min-w-0 flex-col justify-end gap-1 overflow-clip pt-2 transition-[height] duration-200 ease-out motion-reduce:transition-none",
@@ -1211,11 +1284,7 @@ function WorkingWindowView({
             ) : null}
             {shown.map(renderItem)}
             {showThinking ? (
-              <LiveActivityRow
-                label={liveAnswerPreview ?? gt("Thinking")}
-                iconName="brain"
-                active
-              />
+              <LiveActivityRow label={liveAnswerPreview ?? gt`Thinking`} iconName="brain" active />
             ) : null}
           </>
         )}
@@ -1341,7 +1410,7 @@ function CollapsedWorkingWindow({
               />
             </div>
           ))}
-          {showThinking ? <LiveActivityRow label={gt("Thinking")} iconName="brain" active /> : null}
+          {showThinking ? <LiveActivityRow label={gt`Thinking`} iconName="brain" active /> : null}
         </div>
       </ScrollArea>
       {!following ? (
@@ -1395,9 +1464,12 @@ const transitionsSettled = (element: HTMLElement | null) =>
 function WorkingBarSlot({
   window,
   pendingRequest,
+  setupFailed,
 }: {
   window: WorkingWindow;
   pendingRequest: TimelinePendingRequest | null;
+  /** The turn's worktree setup failed; its rows scroll out of the window as work arrives. */
+  setupFailed: boolean;
 }) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
@@ -1473,10 +1545,24 @@ function WorkingBarSlot({
       <span className="inline-flex shrink-0 items-center gap-1.5 text-meta text-error-foreground">
         <CircleXIcon aria-hidden className="size-3" />
         {count === null
-          ? gt("Tests failed")
-          : gt("{count, plural, one {{count} test failed} other {{count} tests failed}}", {
-              count,
-            })}
+          ? gt`Tests failed`
+          : gt`${plural(
+              { count },
+              {
+                one: part`${{ count }} test failed`,
+                other: part`${{ count }} tests failed`,
+              },
+            )}`}
+      </span>
+    );
+  }
+  if (setupFailed) {
+    return (
+      <span className="inline-flex shrink-0 items-center gap-1.5 text-meta text-error-foreground">
+        <CircleXIcon aria-hidden className="size-3" />
+        <span>
+          <T>Setup failed</T>
+        </span>
       </span>
     );
   }

@@ -1,5 +1,5 @@
 import type { PullRequestActor, ScopedThreadRef } from "@t3tools/contracts";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages, plural, part } from "gt-react";
 import {
   ChevronDownIcon,
   ChevronRightIcon,
@@ -14,6 +14,7 @@ import { useOpenLink } from "~/browser/useOpenLink";
 import { RelativeTime } from "~/components/RelativeTime";
 import { useClientSettings } from "~/hooks/useSettings";
 import { cn } from "~/lib/utils";
+import { LRUCache } from "~/lib/lruCache";
 import { formatFullTimestamp } from "~/timestampFormat";
 
 import { InlineButton } from "../ui/button";
@@ -69,7 +70,7 @@ export function PullRequestCommentTime({
       <TooltipPopup>
         <span className="flex flex-col gap-0.5">
           <span>{formatFullTimestamp(createdAt, timestampFormat)}</span>
-          {url ? <span>{gt("Open comment on host")}</span> : null}
+          {url ? <span>{gt`Open comment on host`}</span> : null}
         </span>
       </TooltipPopup>
     </Tooltip>
@@ -89,18 +90,30 @@ function trailingActionSlotClass(actionSlotCount: 0 | 1 | 2): string {
  * A run of resolved or automatic entries collapsed into one quiet row; opens in place to the
  * individual entries and opens immediately (without animation) when revealed by a link target.
  */
+// Right-panel tabs unmount when switched away, so an opened section, fold or card outlives the
+// component. The Summary's sections keep their open state here too: one store for all of them.
+export const openSummaryParts = new LRUCache<boolean>(256, 64 * 1024);
+
 export function PullRequestConversationFold({
   label,
   authors,
   revealCount = 0,
+  openKey,
   children,
 }: {
   label: string;
   authors: ReadonlyArray<string>;
   revealCount?: number;
+  openKey?: string | undefined;
   children: ReactNode;
 }) {
-  const [open, setOpen] = useState<boolean | "revealed">(revealCount > 0 ? "revealed" : false);
+  const [open, setOpenState] = useState<boolean | "revealed">(() =>
+    revealCount > 0 ? "revealed" : openKey ? (openSummaryParts.get(openKey) ?? false) : false,
+  );
+  const setOpen = (next: boolean | "revealed") => {
+    if (openKey) openSummaryParts.set(openKey, next !== false, 8 + openKey.length * 2);
+    setOpenState(next);
+  };
   const [seenRevealCount, setSeenRevealCount] = useState(revealCount);
   if (revealCount !== seenRevealCount) {
     setSeenRevealCount(revealCount);
@@ -236,7 +249,7 @@ export function PullRequestReviewEntry({
           {expandable ? (
             <CollapsibleTrigger
               variant="muted"
-              aria-label={open ? gt("Hide review text") : gt("Show review text")}
+              aria-label={open ? gt`Hide review text` : gt`Show review text`}
               className="flex-auto shrink-0 gap-1 px-0.5 text-left @[400px]:px-1 @[520px]:min-w-0 @[520px]:flex-1"
             >
               {verdict}
@@ -275,7 +288,7 @@ export function PullRequestReviewEntry({
           {expandable ? (
             <CollapsibleTrigger
               variant="muted"
-              aria-label={open ? gt("Hide review text") : gt("Show review text")}
+              aria-label={open ? gt`Hide review text` : gt`Show review text`}
               className="min-w-0 flex-1 shrink gap-1 text-left"
             >
               <span
@@ -327,8 +340,10 @@ export function PullRequestResolvedThreadRow({
   action,
   children,
   defaultOpen = false,
+  openKey,
 }: {
   defaultOpen?: boolean;
+  openKey?: string | undefined;
   path: string | null;
   line: number | null | undefined;
   outdated: boolean;
@@ -343,15 +358,25 @@ export function PullRequestResolvedThreadRow({
   children: ReactNode;
 }) {
   const gt = useGT();
-  const [open, setOpen] = useState(defaultOpen);
+  const [open, setOpenState] = useState(
+    () => defaultOpen || (openKey ? (openSummaryParts.get(openKey) ?? false) : false),
+  );
+  const setOpen = (next: boolean) => {
+    if (openKey) openSummaryParts.set(openKey, next, 8 + openKey.length * 2);
+    setOpenState(next);
+  };
   const label =
     path === null
-      ? gt("Overview", { $context: "pull request conversation, not tied to a file" })
+      ? gt({ context: "pull request conversation, not tied to a file" })`Overview`
       : `${path}${line ? `:${line}` : ""}`;
   const split = path === null ? null : splitPullRequestThreadPath(path, line);
-  const comments = gt("{count, plural, one {{count} comment} other {{count} comments}}", {
-    count: commentCount,
-  });
+  const comments = gt`${plural(
+    { count: commentCount },
+    {
+      one: part`${{ count: commentCount }} comment`,
+      other: part`${{ count: commentCount }} comments`,
+    },
+  )}`;
   const aligned = actionSlotCount !== undefined;
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
@@ -365,8 +390,8 @@ export function PullRequestResolvedThreadRow({
           variant="muted"
           aria-label={
             dismissed
-              ? gt("Dismissed thread on {location}, {comments}", { location: label, comments })
-              : gt("Resolved thread on {location}, {comments}", { location: label, comments })
+              ? gt`Dismissed thread on ${{ location: label }}, ${{ comments }}`
+              : gt`Resolved thread on ${{ location: label }}, ${{ comments }}`
           }
           className={cn(
             "min-w-0 flex-1 shrink text-left",

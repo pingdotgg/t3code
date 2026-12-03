@@ -39,6 +39,8 @@ import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "../ui/men
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
+import { ThreadDetailsSqueezeList } from "./ThreadDetailsSqueezeList";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   THREAD_DETAILS_PANEL_ICON_CLASS,
   THREAD_DETAILS_PANEL_LABEL_CLASS,
@@ -96,8 +98,8 @@ const RepositorySection = memo(function RepositorySection(props: {
     summary === null
       ? (status.error ?? "")
       : !summary.isRepository
-        ? gt("Not a Git repository")
-        : (summary.branch ?? gt("Detached HEAD"));
+        ? gt`Not a Git repository`
+        : (summary.branch ?? gt`Detached HEAD`);
   const hasDiff = summary?.isRepository === true && summary.changedFiles > 0;
   const hasPr = summary?.isRepository === true && summary.pullRequest !== null;
   const hasMenu = props.showActions || props.removable;
@@ -115,7 +117,7 @@ const RepositorySection = memo(function RepositorySection(props: {
   return (
     <div
       role="group"
-      aria-label={gt("Repository {name}", { name: props.name })}
+      aria-label={gt`Repository ${{ name: props.name }}`}
       data-thread-details-repository-overflow={props.overflow || undefined}
       className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center"
     >
@@ -240,7 +242,7 @@ function OtherRepositoryItems(props: {
   if (folders.data === null) {
     return (
       <MenuItem disabled>
-        <MenuItemLabel>{folders.error ?? gt("Loading repositories...")}</MenuItemLabel>
+        <MenuItemLabel>{folders.error ?? gt`Loading repositories...`}</MenuItemLabel>
       </MenuItem>
     );
   }
@@ -327,7 +329,7 @@ export function ThreadRepositorySections(props: ThreadRepositorySectionsProps) {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: m(msg("Could not add {name}", { name: repository.name })),
+          title: m(msg`Could not add ${{ name: repository.name }}`),
           description: error instanceof Error ? error.message : String(error),
         }),
       );
@@ -380,27 +382,41 @@ export function ThreadRepositorySections(props: ThreadRepositorySectionsProps) {
       !offersPicker ? (
         <p className="px-2.5 py-1.5 text-meta text-muted-foreground">
           {taskFolder === null
-            ? gt("Repositories appear here once this thread changes them.")
-            : gt("This thread has no repository worktrees yet.")}
+            ? gt`Repositories appear here once this thread changes them.`
+            : gt`This thread has no repository worktrees yet.`}
         </p>
       ) : null}
-      {sections.visible.map(renderSection)}
-      {sections.hidden.length > 0 ||
-      (showAll && sections.visible.length > THREAD_REPOSITORY_SECTIONS_VISIBLE) ? (
-        <ThreadDetailsControl
-          size="sm"
-          variant="ghost"
-          part="row"
-          tone="muted"
-          aria-expanded={showAll}
-          onClick={() => setShowAll((current) => !current)}
-        >
-          <span className={cn("ms-6.5", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
-            {showAll
-              ? gt("Show fewer")
-              : gt("Show {count} more", { count: sections.hidden.length })}
-          </span>
-        </ThreadDetailsControl>
+      {sections.visible.length > 0 ? (
+        <ThreadDetailsSqueezeList
+          id="repositories"
+          threadKey={scopedThreadKey(threadRef)}
+          rows={sections.visible.map(renderSection)}
+          moreCount={sections.hidden.length}
+          moreRows={() =>
+            sections.hidden.map((section, index) =>
+              renderSection(section, sections.visible.length + index),
+            )
+          }
+          squeezable={!showAll}
+          renderRows={(rows) => <div className="flex flex-col">{rows}</div>}
+          footer={
+            sections.hidden.length > 0 ||
+            (showAll && sections.visible.length > THREAD_REPOSITORY_SECTIONS_VISIBLE) ? (
+              <ThreadDetailsControl
+                size="sm"
+                variant="ghost"
+                part="row"
+                tone="muted"
+                aria-expanded={showAll}
+                onClick={() => setShowAll((current) => !current)}
+              >
+                <span className={cn("ms-6.5", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
+                  {showAll ? gt`Show fewer` : gt`Show ${{ count: sections.hidden.length }} more`}
+                </span>
+              </ThreadDetailsControl>
+            ) : null
+          }
+        />
       ) : null}
       {offersPicker ? (
         <Menu open={isPickerOpen} onOpenChange={setIsPickerOpen}>
@@ -411,8 +427,8 @@ export function ThreadRepositorySections(props: ThreadRepositorySectionsProps) {
             <PlusIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
             <span className={THREAD_DETAILS_PANEL_LABEL_CLASS}>
               {addingName === null
-                ? gt("Other repositories...")
-                : gt("Adding a worktree of {name}...", { name: addingName })}
+                ? gt`Other repositories...`
+                : gt`Adding a worktree of ${{ name: addingName }}...`}
             </span>
           </MenuTrigger>
           <MenuPopup

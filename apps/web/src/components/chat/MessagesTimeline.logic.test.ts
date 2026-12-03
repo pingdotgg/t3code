@@ -3386,6 +3386,140 @@ describe("v2 run and attempt history", () => {
       expect.objectContaining({ id: "provider-recovered" }),
     ]);
   });
+
+  describe("replies kept outside a turn fold", () => {
+    const runId = RunId.make("turn-1");
+    const at = (second: number) => `2026-01-01T00:00:0${second}Z`;
+    const message = (
+      id: string,
+      role: "user" | "assistant",
+      text: string,
+      second: number,
+    ): TimelineEntry => ({
+      id,
+      kind: "message",
+      createdAt: at(second),
+      message: {
+        id: id as never,
+        role,
+        text,
+        runId,
+        createdAt: at(second),
+        updatedAt: at(second),
+        streaming: false,
+      },
+    });
+    const tool = (id: string, second: number, toolName?: string): TimelineEntry => ({
+      id,
+      kind: "work",
+      createdAt: at(second),
+      entry: {
+        id,
+        createdAt: at(second),
+        runId,
+        label: "Ran tool",
+        tone: "tool",
+        itemType: toolName === undefined ? "command_execution" : "dynamic_tool",
+        ...(toolName === undefined
+          ? {}
+          : {
+              projectedItem: {
+                item: { id, type: "dynamic_tool", toolName, runId },
+              } as never,
+            }),
+      },
+    });
+    const rowIds = (timelineEntries: TimelineEntry[], toolCallVisibility?: "zen" | "hideAll") =>
+      deriveMessagesTimelineRows({
+        timelineEntries,
+        isWorking: false,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+        ...(toolCallVisibility === undefined ? {} : { toolCallVisibility }),
+      }).map((row) => row.id);
+    const summary =
+      "Closed #25391, #24213, and #16016 as fixed, plus #16252 since it no longer occurs, each with a reason comment; #25623 was already closed, and #25632 is now updated with main merged in at 0a511f7.";
+    // Long enough to be kept when nothing but housekeeping follows it.
+    const plan =
+      "Round 2 scope covers the fold guard in client-runtime, the web and mobile timeline mappers, and the ACP closing-segment narration filter. Both reviewers get the same brief before we open the pull request.";
+
+    it("drops a settled blank reply once its run has a real one", () => {
+      expect(
+        rowIds([
+          message("user-1", "user", "Audit PRs", 0),
+          tool("work-1", 2),
+          message("assistant-real", "assistant", "Found two duplicate PRs.", 5),
+          message("assistant-blank", "assistant", "   ", 8),
+        ]),
+      ).toEqual(["user-1", "turn-fold:turn-1", "assistant-real"]);
+      expect(
+        rowIds([
+          message("user-1", "user", "Audit PRs", 0),
+          tool("work-1", 2),
+          message("assistant-blank", "assistant", "", 8),
+        ]),
+      ).toContain("assistant-blank");
+    });
+
+    it("keeps the answer before a sign-off that only housekeeping tools separate", () => {
+      const entries = [
+        message("user-1", "user", "Ship the PR", 0),
+        tool("work-edit", 2),
+        message("assistant-summary", "assistant", summary, 5),
+        tool("work-watch", 6, "mcp__t3-code__watch_pull_request"),
+        message("assistant-final", "assistant", "Watching #25632.", 8),
+      ];
+      expect(rowIds(entries)).toEqual([
+        "user-1",
+        "turn-fold:turn-1",
+        "assistant-summary",
+        "assistant-final",
+      ]);
+      expect(rowIds(entries, "zen")).toEqual(["user-1", "assistant-summary", "assistant-final"]);
+    });
+
+    it("counts subagents, result cards, and hidden tools as real work", () => {
+      const turn = (...work: TimelineEntry[]) => [
+        message("user-1", "user", "Review the diff", 0),
+        message("assistant-plan", "assistant", plan, 2),
+        ...work,
+        message("assistant-final", "assistant", "Both reviewers approved.", 8),
+      ];
+      expect(rowIds(turn())).toContain("assistant-plan");
+      const subagent = {
+        id: "subagent-1",
+        kind: "event",
+        createdAt: at(5),
+        projectedItem: { item: { id: "subagent-1", type: "subagent", status: "completed", runId } },
+      } as never;
+      const render = {
+        id: "render-1",
+        kind: "html-render",
+        createdAt: at(5),
+        runId,
+        render: { title: "Dashboard", html: "<p>ok</p>" },
+      } as never;
+      const sent: TimelineEntry = {
+        id: "sent-1",
+        kind: "sent-message",
+        createdAt: at(5),
+        runId,
+        text: "Posted the update.",
+      };
+      const proposedPlan = {
+        id: "plan-1",
+        kind: "proposed-plan",
+        createdAt: at(5),
+        proposedPlan: { id: "plan-1", runId, planMarkdown: "# Plan", status: "active" },
+      } as never;
+      for (const work of [subagent, render, sent, proposedPlan, tool("work-1", 5)]) {
+        expect(rowIds(turn(work))).not.toContain("assistant-plan");
+        expect(rowIds(turn(work), "zen")).not.toContain("assistant-plan");
+        expect(rowIds(turn(work), "hideAll")).not.toContain("assistant-plan");
+      }
+    });
+  });
+
   it("hides tool calls or everything but the final answer", () => {
     const runId = RunId.make("turn-1");
     const at = (second: number) => `2026-01-01T00:00:${String(second).padStart(2, "0")}Z`;
@@ -4340,6 +4474,7 @@ it("hands the list rows whose spacing, wake-up span or setup placement changed",
     runIds: [],
     updateCount: 1,
     updates: [],
+    automations: [],
     active: false,
     expanded: true,
     revealedRowIds: ["first"],
@@ -5274,6 +5409,33 @@ it("keeps the working header in place across worktree setup handoff", () => {
   });
   expect(asyncRows.map((row) => row.kind)).toEqual(["message", "working", "thinking"]);
 
+  const endedTurnRows = deriveMessagesTimelineRows({
+    timelineEntries: [userEntry],
+    latestRun: { ...liveTurn, status: "completed", completedAt: "2026-01-01T00:00:20Z" },
+    isWorking: false,
+    activeTurnStartedAt: null,
+    turnDiffSummaries: [],
+    supportsConversationRollback: false,
+    worktreeSetup: asyncSnapshot,
+  });
+  expect(endedTurnRows.map((row) => row.kind)).toEqual(["message", "worktree-setup"]);
+  expect(endedTurnRows[1]).toMatchObject({ snapshot: asyncSnapshot, embedded: true });
+
+  const zenAnsweredRows = deriveMessagesTimelineRows({
+    timelineEntries: [
+      userEntry,
+      { ...assistantEntry, message: { ...assistantEntry.message, streaming: false } },
+    ],
+    latestRun: { ...liveTurn, turnEnded: true },
+    isWorking: true,
+    activeTurnStartedAt: "2026-01-01T00:00:00Z",
+    turnDiffSummaries: [],
+    supportsConversationRollback: false,
+    toolCallVisibility: "zen",
+    worktreeSetup: asyncSnapshot,
+  });
+  expect(zenAnsweredRows.map((row) => row.kind)).toEqual(["message", "worktree-setup", "message"]);
+
   const handoffRows = deriveMessagesTimelineRows({
     timelineEntries: [userEntry],
     isWorking: true,
@@ -5370,6 +5532,111 @@ it("keeps the working header in place across worktree setup handoff", () => {
     turnWorkFold: true,
   }).find((row) => row.kind === "turn-fold");
   expect(preparedFold).toMatchObject({ label: "Worked for 20s" });
+
+  const followUpEntry = {
+    ...userEntry,
+    id: "follow-up-entry",
+    createdAt: "2026-01-01T00:01:00Z",
+    message: { ...userEntry.message, id: "user-2" as never, createdAt: "2026-01-01T00:01:00Z" },
+  } as const;
+  const followUpReply = {
+    ...assistantEntry,
+    id: "reply-2",
+    createdAt: "2026-01-01T00:01:20Z",
+    message: {
+      ...assistantEntry.message,
+      id: "assistant-2" as never,
+      runId: "turn-2" as never,
+      createdAt: "2026-01-01T00:01:20Z",
+      streaming: false,
+    },
+  } as const;
+  const settledSetupRows = (endedAt: string) =>
+    deriveMessagesTimelineRows({
+      timelineEntries: [userEntry, assistantEntry, followUpEntry, followUpReply],
+      latestRun: {
+        runId: "turn-2" as never,
+        status: "completed",
+        startedAt: "2026-01-01T00:01:10Z",
+        completedAt: "2026-01-01T00:01:30Z",
+      },
+      isWorking: false,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      worktreeSetup: {
+        ...snapshot,
+        phase: "done",
+        endedAt,
+        stages: [{ ...stage("setup-script", "done"), status: "failed" }, stage("agent", "done")],
+      },
+    }).flatMap((row): string[] =>
+      row.kind === "message" ? [row.message.id] : row.kind === "worktree-setup" ? [row.kind] : [],
+    );
+  expect(settledSetupRows("2026-01-01T00:02:00Z")).toEqual([
+    "user-1",
+    "assistant-1",
+    "user-2",
+    "assistant-2",
+    "worktree-setup",
+  ]);
+  expect(settledSetupRows("2026-01-01T00:00:40Z")).toEqual([
+    "user-1",
+    "worktree-setup",
+    "assistant-1",
+    "user-2",
+    "assistant-2",
+  ]);
+
+  // An ended setup stays where the turn starts while the turn runs, never below newer work.
+  const failedAfterHandoff: WorktreeSetupSnapshot = {
+    ...snapshot,
+    phase: "done",
+    endedAt: "2026-01-01T00:00:12Z",
+    stages: [{ ...stage("setup-script", "done"), status: "failed" }, stage("agent", "done")],
+  };
+  const runningInput = (turnWorkFold: boolean, worktreeSetup: WorktreeSetupSnapshot) => ({
+    timelineEntries: [userEntry, toolEntry],
+    latestRun: liveTurn,
+    isWorking: true,
+    activeTurnStartedAt: "2026-01-01T00:00:00Z",
+    turnDiffSummaries: [],
+    supportsConversationRollback: false,
+    turnWorkFold,
+    worktreeSetup,
+  });
+  for (const turnWorkFold of [true, false]) {
+    const input = runningInput(turnWorkFold, failedAfterHandoff);
+    const rows = deriveMessagesTimelineRows(input);
+    expect(rows.some((row) => row.kind === "worktree-setup")).toBe(false);
+    expect(rows.findIndex((row) => row.kind === "working")).toBe(1);
+  }
+  const failedInput = runningInput(true, failedAfterHandoff);
+  expect(
+    applyWorkingWindow(deriveMessagesTimelineRows(failedInput), failedInput).map((row) => row.kind),
+  ).toEqual(["message", "working"]);
+  const checkoutFailedInput = runningInput(true, { ...snapshot, phase: "failed" });
+  expect(
+    applyWorkingWindow(deriveMessagesTimelineRows(checkoutFailedInput), checkoutFailedInput).map(
+      (row) => row.kind,
+    ),
+  ).toEqual(["message", "worktree-setup", "working"]);
+
+  const runningFollowUpInput = {
+    ...runningInput(true, { ...failedAfterHandoff, endedAt: "2026-01-01T00:01:15Z" }),
+    timelineEntries: [userEntry, doneEntry, followUpEntry, followUpReply],
+    latestRun: { ...liveTurn, runId: "turn-2" as never, startedAt: "2026-01-01T00:01:05Z" },
+    activeTurnStartedAt: "2026-01-01T00:01:05Z",
+  };
+  expect(
+    deriveMessagesTimelineRows(runningFollowUpInput).some((row) => row.kind === "worktree-setup"),
+  ).toBe(false);
+  expect(settledSetupRows("2026-01-01T00:01:15Z")).toEqual([
+    "user-1",
+    "assistant-1",
+    "user-2",
+    "worktree-setup",
+    "assistant-2",
+  ]);
 });
 
 describe("failed turn transcript", () => {
@@ -6275,6 +6542,7 @@ describe("turn fold endings", () => {
       runIds,
       updateCount: 1,
       updates: [],
+      automations: [],
       active: false,
       expanded,
       revealedRowIds: [],
@@ -6509,16 +6777,22 @@ it.each([
   );
 });
 
-it.each([
-  "user",
-  "approval",
-  "question",
-  "failure",
-  "notification-failure",
-  "system-notice",
-  "pending",
-  "thread-error",
-] as const)("keeps the original response visible for %s", (condition) => {
+function wakeWithLiveItem(
+  condition:
+    | "user"
+    | "approval"
+    | "question"
+    | "turn-failure"
+    | "stopped"
+    | "notification-failure"
+    | "system-notice"
+    | "pending"
+    | "thread-error"
+    | "tool-failure"
+    | "retried-error"
+    | "info-notice"
+    | "mcp-sign-in",
+) {
   const fixture = makeStreamingTimelineFixture("Response");
   const visibleTurnItems = fixture.visibleTurnItems.map((row): OrchestrationV2ProjectedTurnItem => {
     if (row.item.runId !== fixture.runId) return row;
@@ -6568,7 +6842,40 @@ it.each([
           questions: [],
         },
       };
-    if (condition === "failure") return { ...row, item: { ...row.item, status: "failed" } };
+    if (condition === "tool-failure") return { ...row, item: { ...row.item, status: "failed" } };
+    if (condition === "turn-failure" || condition === "retried-error")
+      return {
+        ...row,
+        item: {
+          ...row.item,
+          type: "error",
+          status: condition === "turn-failure" ? "failed" : "completed",
+          failure: {
+            class: "provider_error",
+            message: "Provider failed",
+            code: null,
+            retryable: true,
+          },
+        },
+      };
+    if (condition === "stopped")
+      return {
+        ...row,
+        item: { ...row.item, type: "run_interrupt_result", message: "Stopped" },
+      };
+    if (condition === "info-notice" || condition === "mcp-sign-in")
+      return {
+        ...row,
+        item: {
+          ...row.item,
+          type: "system_notice",
+          status: "completed",
+          message: "The linear MCP server needs a sign-in.",
+          ...(condition === "info-notice"
+            ? { level: "info" as const }
+            : { mcpSignIn: { server: "linear" } }),
+        },
+      };
     return row;
   });
   const entries = deriveTimelineEntriesFromVisibleTurnItems({
@@ -6585,7 +6892,21 @@ it.each([
     hasPendingRequest: condition === "pending",
     hasThreadError: condition === "thread-error",
   };
-  const original = applyWorkingWindow(deriveMessagesTimelineRows(input), input);
+  return { input, original: applyWorkingWindow(deriveMessagesTimelineRows(input), input) };
+}
+
+it.each([
+  "user",
+  "approval",
+  "question",
+  "turn-failure",
+  "stopped",
+  "notification-failure",
+  "system-notice",
+  "pending",
+  "thread-error",
+] as const)("keeps the original response visible for %s", (condition) => {
+  const { input, original } = wakeWithLiveItem(condition);
   expect(applyBackgroundActivityGroups(original, input)).toBe(original);
   if (condition === "system-notice") {
     expect(original).toContainEqual(
@@ -6597,6 +6918,342 @@ it.each([
       }),
     );
   }
+});
+
+describe("scheduled runs in the wake-ups fold", () => {
+  const taskId = ScheduledTaskId.make("monitor-task");
+  const build = (
+    history: "scheduled" | "typed" | "notification",
+    live: "settled" | "running" | "stopped" | "failed" = "settled",
+  ) => {
+    const fixture = makeStreamingTimelineFixture("no change");
+    const visibleTurnItems = fixture.visibleTurnItems.map(
+      (row): OrchestrationV2ProjectedTurnItem => {
+        const item = row.item;
+        if (item.type === "user_message") {
+          if (item.runId === fixture.historyRunId && history === "notification") {
+            return {
+              ...row,
+              item: {
+                ...item,
+                type: "notification",
+                source: { kind: "background_task" },
+                outcome: "completed",
+                summary: "Background task finished",
+              },
+            };
+          }
+          if (item.runId === fixture.historyRunId && history === "typed") return row;
+          return { ...row, item: { ...item, scheduledTaskId: taskId, freshContext: true } };
+        }
+        if (item.type === "command_execution") {
+          return { ...row, item: { ...item, status: "completed", exitCode: 0, output: "Passed" } };
+        }
+        if (item.type === "assistant_message" && item.runId === fixture.runId) {
+          const running = live === "running";
+          return {
+            ...row,
+            item: { ...item, streaming: running, status: running ? "running" : "completed" },
+          };
+        }
+        return row;
+      },
+    );
+    if (live === "stopped") {
+      visibleTurnItems.push({
+        ...visibleTurnItems.at(-1)!,
+        position: visibleTurnItems.length,
+        item: {
+          ...fixture.base("live-interrupt", fixture.runId, 8),
+          type: "run_interrupt_result",
+          message: "Stopped",
+        },
+      });
+    }
+    const input = {
+      timelineEntries: deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems,
+        optimisticMessages: [],
+      }),
+      latestRun: {
+        runId: fixture.runId,
+        status:
+          live === "running"
+            ? ("running" as const)
+            : live === "stopped"
+              ? ("interrupted" as const)
+              : live === "failed"
+                ? ("failed" as const)
+                : ("completed" as const),
+        startedAt: fixture.time(5),
+        completedAt: live === "running" ? null : fixture.time(8),
+      },
+      isWorking: live === "running",
+      activeTurnStartedAt: fixture.time(5),
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      hasPendingRequest: false,
+      hasThreadError: false,
+    };
+    const original = applyWorkingWindow(deriveMessagesTimelineRows(input), input);
+    const runRows = (runId: RunId) =>
+      original.filter((row) => row.kind === "message" && row.message.runId === runId);
+    return { fixture, input, original, runRows };
+  };
+
+  it("folds settled scheduled runs with wake-ups and keeps the latest answer", () => {
+    const { fixture, input, original } = build("scheduled");
+    const collapsed = applyBackgroundActivityGroups(original, input);
+    expect(collapsed[0]).toMatchObject({
+      kind: "background-activity",
+      updateCount: 2,
+      updates: [],
+      automations: [taskId, taskId],
+      runIds: [fixture.historyRunId, fixture.runId],
+      active: false,
+    });
+    // The prompts, and the "New session" dividers they draw, fold away; the latest answer stays.
+    expect(collapsed.slice(1)).toEqual(
+      original.filter(
+        (row) =>
+          (row.kind === "message" || row.kind === "assistant-meta") &&
+          row.message.role === "assistant" &&
+          row.message.runId === fixture.runId,
+      ),
+    );
+    const expanded = applyBackgroundActivityGroups(original, {
+      ...input,
+      expandedWorkGroupIds: new Set([collapsed[0]!.id]),
+    });
+    expect(expanded.slice(1).every((row, index) => row === original[index])).toBe(true);
+
+    const mixed = build("notification");
+    expect(applyBackgroundActivityGroups(mixed.original, mixed.input)[0]).toMatchObject({
+      updateCount: 2,
+      updates: [{ summary: "Background task finished" }],
+      automations: [taskId],
+    });
+  });
+
+  it("keeps a typed prompt's run out of the fold", () => {
+    const { fixture, input, original, runRows } = build("typed");
+    const grouped = applyBackgroundActivityGroups(original, input);
+    expect(grouped).toEqual(expect.arrayContaining(runRows(fixture.historyRunId)));
+    expect(grouped.find((row) => row.kind === "background-activity")).toMatchObject({
+      runIds: [fixture.runId],
+      automations: [taskId],
+    });
+  });
+
+  it.each(["running", "stopped", "failed"] as const)("keeps a %s scheduled run in view", (live) => {
+    const { fixture, input, original, runRows } = build("scheduled", live);
+    const grouped = applyBackgroundActivityGroups(original, input);
+    expect(grouped).toEqual(expect.arrayContaining(runRows(fixture.runId)));
+    expect(grouped[0]).toMatchObject({
+      kind: "background-activity",
+      runIds: [fixture.historyRunId],
+      automations: [taskId],
+    });
+  });
+});
+
+it.each(["tool-failure", "retried-error", "info-notice", "mcp-sign-in"] as const)(
+  "folds a wake that carried on past %s",
+  (condition) => {
+    const { input, original } = wakeWithLiveItem(condition);
+    const collapsed = applyBackgroundActivityGroups(original, input);
+    const fold = collapsed.find((row) => row.kind === "background-activity");
+    expect(fold).toMatchObject({ updateCount: 1, runIds: [RunId.make("live-run")] });
+    const opened = applyBackgroundActivityGroups(original, {
+      ...input,
+      expandedWorkGroupIds: new Set([fold!.id]),
+    });
+    // Opened, the fold hands back the original rows, failed tool look included.
+    expect(opened.filter((row) => row.kind !== "background-activity")).toEqual(original);
+  },
+);
+
+it("hides an older wake's answer under its closed fold once a turn follows it", () => {
+  const fixture = makeStreamingTimelineFixture("Next answer");
+  const entries = deriveTimelineEntriesFromVisibleTurnItems({
+    visibleTurnItems: fixture.visibleTurnItems.map((row) => ({
+      ...row,
+      item:
+        row.item.type === "user_message" && row.item.runId === fixture.historyRunId
+          ? {
+              ...row.item,
+              type: "notification",
+              source: { kind: "background_task" },
+              outcome: "completed",
+              summary: "vp test finished",
+            }
+          : row.item.type === "assistant_message"
+            ? {
+                ...row.item,
+                ...(row.item.runId === fixture.historyRunId
+                  ? { text: "\n**Tests** pass now.\nSecond line" }
+                  : {}),
+                streaming: false,
+                status: "completed",
+              }
+            : row.item,
+    })),
+    optimisticMessages: [],
+  });
+  const input = {
+    timelineEntries: entries,
+    latestRun: {
+      runId: fixture.runId,
+      status: "completed" as const,
+      startedAt: fixture.time(5),
+      completedAt: fixture.time(8),
+    },
+    isWorking: false,
+    turnDiffSummaries: [],
+    supportsConversationRollback: false,
+    hasPendingRequest: false,
+    hasThreadError: false,
+  };
+  const original = deriveMessagesTimelineRows(input);
+  const nextTurn = original.findIndex(
+    (row) => row.kind === "message" && row.message.role === "user",
+  );
+  const wakeRows = original.slice(0, nextTurn);
+  const answer = wakeRows.filter((row) => row.kind === "message" || row.kind === "assistant-meta");
+  expect(answer[0]).toMatchObject({ kind: "message", message: { role: "assistant" } });
+
+  const collapsed = applyBackgroundActivityGroups(original, input);
+  expect(collapsed[0]).toMatchObject({
+    kind: "background-activity",
+    expanded: false,
+    foldedAnswer: "**Tests** pass now.",
+  });
+  expect(collapsed.slice(1)).toEqual(original.slice(nextTurn));
+
+  // Opened, the answer sits in place on the rail with the rest of the wake.
+  const opened = applyBackgroundActivityGroups(original, {
+    ...input,
+    expandedWorkGroupIds: new Set([collapsed[0]!.id]),
+  });
+  expect(opened[0]).toMatchObject({ expanded: true, revealedRowIds: wakeRows.map((r) => r.id) });
+  expect(opened[0]).not.toHaveProperty("foldedAnswer");
+  expect(wakeUpsRailRows(wakeUpsRailKey(opened)).get(wakeRows.at(-1)!.id)?.position).toBe("end");
+
+  // Ending the thread, the group keeps its answer under the closed fold.
+  const wakeInput = {
+    ...input,
+    timelineEntries: entries.slice(
+      0,
+      entries.findIndex((entry) => entry.kind === "message" && entry.message.role === "user"),
+    ),
+  };
+  const atEnd = applyBackgroundActivityGroups(wakeRows, wakeInput);
+  expect(atEnd.slice(1)).toEqual(answer);
+  expect(atEnd[0]).not.toHaveProperty("foldedAnswer");
+
+  // Scrolled away when the turn arrived, the answer on screen stays; the fold keeps its id.
+  const held = applyBackgroundActivityGroups(original, { ...input, holdAnswers: true }, atEnd);
+  expect(held[0]?.id).toBe(atEnd[0]!.id);
+  expect(held.slice(1)).toEqual([...answer, ...original.slice(nextTurn)]);
+  expect(applyBackgroundActivityGroups(original, input, atEnd)).toEqual(collapsed);
+  expect(
+    applyBackgroundActivityGroups(original, { ...input, holdAnswers: true }, collapsed),
+  ).toEqual(collapsed);
+});
+
+describe("scheduled runs under the wake-ups answer rules", () => {
+  const taskId = ScheduledTaskId.make("monitor-task");
+  // "scheduled-first": a scheduled run with a failed command, then a typed turn.
+  // "stopped-first": a typed turn that was stopped, then a scheduled run at the thread's end.
+  const build = (order: "scheduled-first" | "stopped-first") => {
+    const fixture = makeStreamingTimelineFixture("Draft ready");
+    const visibleTurnItems = fixture.visibleTurnItems.map(
+      (row): OrchestrationV2ProjectedTurnItem => {
+        const item = row.item;
+        const inHistory = item.runId === fixture.historyRunId;
+        if (item.type === "user_message") {
+          return inHistory === (order === "scheduled-first")
+            ? { ...row, item: { ...item, scheduledTaskId: taskId, freshContext: true } }
+            : row;
+        }
+        if (item.type === "assistant_message" && inHistory && order === "stopped-first") {
+          return {
+            ...row,
+            item: {
+              ...fixture.base("history-interrupt", fixture.historyRunId, 3),
+              type: "run_interrupt_result",
+              message: "Stopped",
+            },
+          };
+        }
+        if (item.type === "assistant_message") {
+          const text = inHistory ? "No change since the last check.\nNothing new." : "Draft ready";
+          return { ...row, item: { ...item, text, streaming: false, status: "completed" } };
+        }
+        return row;
+      },
+    );
+    const input = {
+      timelineEntries: deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems,
+        optimisticMessages: [],
+      }),
+      latestRun: {
+        runId: fixture.runId,
+        status: "completed" as const,
+        startedAt: fixture.time(5),
+        completedAt: fixture.time(8),
+      },
+      isWorking: false,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      hasPendingRequest: false,
+      hasThreadError: false,
+      turnWorkFold: true,
+    };
+    return { fixture, input, original: deriveMessagesTimelineRows(input) };
+  };
+
+  it("folds a scheduled run past a failed command and hides its answer once a turn follows", () => {
+    const { fixture, input, original } = build("scheduled-first");
+    const nextTurn = original.findIndex(
+      (row) => row.kind === "message" && row.message.runId === fixture.runId,
+    );
+    const collapsed = applyBackgroundActivityGroups(original, input);
+    expect(collapsed[0]).toMatchObject({
+      kind: "background-activity",
+      runIds: [fixture.historyRunId],
+      automations: [taskId],
+      foldedAnswer: "No change since the last check.",
+      endsTurn: true,
+    });
+    expect(collapsed.slice(1)).toEqual(original.slice(nextTurn));
+
+    // Opened, the failed command is back on the rail and the next turn follows the answer.
+    const opened = applyBackgroundActivityGroups(original, {
+      ...input,
+      expandedWorkGroupIds: new Set([collapsed[0]!.id]),
+    });
+    expect(opened[0]).toMatchObject({ expanded: true });
+    expect(opened[0]).not.toHaveProperty("endsTurn");
+    expect(opened.slice(1)).toEqual(original);
+  });
+
+  it("keeps a turn gap under a stopped turn above a fold, and none under a fold that keeps its answer", () => {
+    const { fixture, input, original } = build("stopped-first");
+    const grouped = applyBackgroundActivityGroups(original, input);
+    const foldIndex = grouped.findIndex((row) => row.kind === "background-activity");
+    expect(grouped[foldIndex]).toMatchObject({ runIds: [fixture.runId] });
+    expect(grouped[foldIndex]).not.toHaveProperty("endsTurn");
+    expect(grouped[foldIndex]).not.toHaveProperty("foldedAnswer");
+    expect(grouped[foldIndex - 1]).toMatchObject({ kind: "turn-fold", endsTurn: true });
+    expect(grouped[foldIndex + 1]).toMatchObject({
+      kind: "message",
+      message: { role: "assistant", runId: fixture.runId },
+    });
+    // Without the fold the stopped turn's row keeps its spacing.
+    expect(original.find((row) => row.kind === "turn-fold")).not.toHaveProperty("endsTurn");
+  });
 });
 
 describe("live subagents after their parent turn settles", () => {

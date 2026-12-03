@@ -9,7 +9,6 @@ import {
 import { T, useGT, useMessages } from "gt-react";
 import {
   BotIcon,
-  ChevronRightIcon,
   ClockIcon,
   EyeOffIcon,
   FolderIcon,
@@ -31,7 +30,6 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useAtomValue } from "@effect/atom-react";
-import { Link } from "@tanstack/react-router";
 import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
 
 import * as Schema from "effect/Schema";
@@ -89,9 +87,19 @@ import { Text } from "../ui/text";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { PopoverAction, PopoverSection } from "./LayoutEditor";
-import { SettingsGroup } from "./SettingsGroup";
-import { SettingResetButton, SettingsRow, useSettingsSearchTarget } from "./settingsLayout";
-import { SETTINGS_NAV_LABELS, useSearchableSetting } from "./settingsSearch";
+import {
+  Dialog,
+  DialogAction,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+  DialogTrigger,
+} from "../ui/dialog";
+import { SettingResetButton, SettingsRow } from "./settingsLayout";
+import { useSearchableSetting } from "./settingsSearch";
 
 function saveLayout(layout: SidebarRowLayout) {
   updateClientSettings({ sidebarRowLayout: storedSidebarRowLayout(layout) });
@@ -111,92 +119,119 @@ function useIsDefaultLayout() {
 
 const resetLayout = () => saveLayout(DEFAULT_SIDEBAR_ROW_LAYOUT);
 
-/** Settings > Appearance: where people look for it, a link to the editor in Settings > Layout. */
 export function SidebarRowLayoutRow() {
   const gt = useGT();
-  const m = useMessages();
   const searchableSetting = useSearchableSetting();
-  // The title only: the search id belongs to the editor in Layout, where a search lands, and a
-  // second element with it here would take the jump before Layout mounts.
-  const { id, title } = searchableSetting("sidebar-row-layout");
   const isDefault = useIsDefaultLayout();
+  const sensorRef = useRef<SidebarPointerSensor | null>(null);
+  const [open, setOpen] = useState(false);
   return (
     <SettingsRow
-      title={title}
-      description={gt("Choose what sidebar thread cards show, and where.")}
+      {...searchableSetting("sidebar-row-layout")}
+      description={gt`Choose what sidebar thread cards show, and where.`}
       resetAction={
         isDefault ? null : (
           <SettingResetButton
-            ariaLabel={gt("Reset sidebar thread rows to default")}
+            ariaLabel={gt`Reset sidebar thread rows to default`}
             onClick={resetLayout}
           />
         )
       }
       control={
-        <SelectButton
-          variant="well"
-          size="sm"
-          className="w-full @min-[26rem]/settings-row:w-40"
-          icon={
-            <ChevronRightIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-          }
-          render={
-            <Link
-              to="/settings/layout"
-              hash={id}
-              hashScrollIntoView={false}
-              state={{ settingsTargetHighlight: true }}
-            />
-          }
+        <Dialog
+          open={open}
+          onOpenChange={(next) => {
+            // The editor stays mounted during the exit transition.
+            if (!next) sensorRef.current?.cancel();
+            setOpen(next);
+          }}
         >
-          {/* Where it leads, named as the settings navigation names it. */}
-          {m(SETTINGS_NAV_LABELS["/settings/layout"])}
-        </SelectButton>
+          {/* The well look of the rows around it, not a filled button. */}
+          <DialogTrigger
+            render={
+              <SelectButton
+                variant="well"
+                size="sm"
+                className="w-full @min-[26rem]/settings-row:w-40"
+              />
+            }
+          >
+            <T>Customize</T>
+          </DialogTrigger>
+          {/* Pinned at the top, so hiding or showing an item grows the dialog downward and the card
+              never moves. */}
+          <DialogPopup
+            placement="content-top"
+            className="max-w-[min(48rem,calc(100vw-2rem))] sm:w-fit"
+          >
+            <DialogHeader>
+              <DialogTitle>
+                <T>Sidebar thread rows</T>
+              </DialogTitle>
+              <DialogDescription>
+                <T>Drag items to move them. Click one for options.</T>
+              </DialogDescription>
+            </DialogHeader>
+            <SidebarRowLayoutDialogBody sensorRef={sensorRef} onDone={() => setOpen(false)} />
+          </DialogPopup>
+        </Dialog>
       }
     />
   );
 }
 
-/** Settings > Layout: the editor, always open, beside the pane layout editor. */
-export function SidebarRowLayoutSection() {
-  const gt = useGT();
-  const searchableSetting = useSearchableSetting();
-  const { id, title } = searchableSetting("sidebar-row-layout");
-  const targetRef = useSettingsSearchTarget<HTMLElement>(id);
-  const isDefault = useIsDefaultLayout();
+/** The editor and the footer, mounted while the dialog is open. The sample switches sit in the
+ *  footer, left of Reset and Done, so the dialog has no row of its own for them. */
+function SidebarRowLayoutDialogBody(props: {
+  sensorRef: RefObject<SidebarPointerSensor | null>;
+  onDone: () => void;
+}) {
+  const layout = resolveSidebarRowLayout(
+    useClientSettings((settings) => settings.sidebarRowLayout),
+  );
+  const doneRef = useRef<HTMLButtonElement>(null);
+  const spansEnvironments = projectGroupsSpanEnvironments(useSidebarProjectGroups());
+  const [several, setSeveral] = useState<boolean | null>(null);
+  const [seed, setSeed] = useState<number | null>(null);
+  const showsEnvironments = several ?? spansEnvironments;
   return (
-    <section
-      ref={targetRef}
-      id={id}
-      tabIndex={-1}
-      aria-labelledby={`${id}-title`}
-      className="space-y-2 outline-none"
-    >
-      <div className="flex min-h-7 flex-wrap items-center gap-x-4">
-        <h2 id={`${id}-title`} className="text-label text-dim-foreground">
-          {title}
-        </h2>
-        <div className="ms-auto flex items-center gap-2">
-          <Text variant="caption" tone="dim">
-            <T>Drag items to move them. Click one for options.</T>
-          </Text>
-          {isDefault ? null : (
-            <SettingResetButton
-              ariaLabel={gt("Reset sidebar thread rows to default")}
-              onClick={resetLayout}
-            />
-          )}
+    <>
+      <DialogPanel>
+        {/* One child: dnd-kit's hidden announcement nodes would take the panel's spacing. */}
+        <div>
+          <SidebarRowLayoutEditor
+            sensorRef={props.sensorRef}
+            showsEnvironments={showsEnvironments}
+            seed={seed}
+          />
         </div>
-      </div>
-      {/* The scroll target: a jump here centers the editor, not just its title. */}
-      <SettingsGroup
-        data-settings-scroll-target
-        divided={false}
-        className="flex flex-col gap-3 px-4 py-3"
-      >
-        <SidebarRowLayoutEditor />
-      </SettingsGroup>
-    </section>
+      </DialogPanel>
+      <DialogFooter className="sm:items-center">
+        <EditorFooter
+          layout={layout}
+          showsEnvironments={showsEnvironments}
+          onShowsEnvironmentsChange={setSeveral}
+          onShuffle={() => setSeed(Math.floor(Math.random() * 2 ** 32))}
+        />
+        <Button
+          type="button"
+          variant="secondary"
+          disabled={isDefaultSidebarRowLayout(layout)}
+          onClick={() => {
+            resetLayout();
+            // Reset disables itself, which would drop focus out of the dialog.
+            doneRef.current?.focus();
+          }}
+        >
+          <T>Reset</T>
+        </Button>
+        {/* The dialog's action takes focus on open, not the card's first item, whose name label
+            and ring would greet every open. */}
+        <DialogAction ref={doneRef} type="button" onClick={props.onDone}>
+          <T>Done</T>
+        </DialogAction>
+      </DialogFooter>
+    </>
   );
 }
 
@@ -206,8 +241,8 @@ const CARD_LINES = ["top", "middle", "bottom"] as const;
 const NEW_SPACER = "new-spacer";
 /** Keys of the stand-in spacers that hold an empty line open while dragging. */
 const HOLD_PREFIX = "hold-";
-/** A step larger than the sidebar, so every item, even a 14px icon, is easy to grab; small enough
- *  that the card and the samples share the Layout page's column at the sidebar's default width. */
+/** A step larger than the sidebar, so every item, even a 14px icon, is easy to grab. At 1.25 the
+ *  card's text rounds wider and cuts a title the sidebar shows whole. */
 const CARD_ZOOM = 1.2;
 /** In card pixels; at CARD_ZOOM every handle is at least 24px on screen. */
 const MIN_GRAB = 20;
@@ -226,9 +261,16 @@ interface DragGeometry {
   items: ReadonlyArray<{ key: string; line: SidebarRowVisibleLine; box: Box }>;
 }
 
-function SidebarRowLayoutEditor() {
+function SidebarRowLayoutEditor({
+  sensorRef,
+  showsEnvironments,
+  seed,
+}: {
+  sensorRef: RefObject<SidebarPointerSensor | null>;
+  showsEnvironments: boolean;
+  seed: number | null;
+}) {
   const gt = useGT();
-  const sensorRef = useRef<SidebarPointerSensor | null>(null);
   const label = useItemLabel();
   const layout = resolveSidebarRowLayout(
     useClientSettings((settings) => settings.sidebarRowLayout),
@@ -245,12 +287,8 @@ function SidebarRowLayoutEditor() {
   const [announcement, setAnnouncement] = useState("");
   // Starts at the sidebar's own width, so cards wrap and truncate where the sidebar's do.
   const [width, setWidth] = useState(readSidebarWidth);
-  const spansEnvironments = projectGroupsSpanEnvironments(useSidebarProjectGroups());
-  const [several, setSeveral] = useState<boolean | null>(null);
-  const [seed, setSeed] = useState<number | null>(null);
-  const showsEnvironments = several ?? spansEnvironments;
-  // Dragging is pointer only: Settings, a dialog, keeps arrow keys from reaching a keyboard drag, so
-  // arrows move a focused item directly instead.
+  // Dragging is pointer only: the dialog keeps arrow keys from reaching a keyboard drag, so arrows
+  // move a focused item directly instead.
   const sensors = useSensors(
     useSensor(SidebarPointerSensor, {
       distance: 4,
@@ -282,7 +320,7 @@ function SidebarRowLayoutEditor() {
       window.removeEventListener("pointermove", trackPointer, { capture: true });
       sensorRef.current?.cancel();
     };
-  }, []);
+  }, [sensorRef]);
   const updateDrag = (next: Drag | null) => {
     // Drop and Escape can arrive before React renders the latest drag state.
     dragRef.current = next;
@@ -364,10 +402,10 @@ function SidebarRowLayoutEditor() {
   });
 
   const lineLabels: Record<SidebarRowLine, string> = {
-    top: gt("Top", { $context: "sidebar row line" }),
-    middle: gt("Middle", { $context: "sidebar row line" }),
-    bottom: gt("Bottom", { $context: "sidebar row line" }),
-    hidden: gt("Hidden", { $context: "sidebar row items that are not shown" }),
+    top: gt({ context: "sidebar row line" })`Top`,
+    middle: gt({ context: "sidebar row line" })`Middle`,
+    bottom: gt({ context: "sidebar row line" })`Bottom`,
+    hidden: gt({ context: "sidebar row items that are not shown" })`Hidden`,
   };
   const applyMove = (key: string, target: DropTarget) => {
     const found = findSidebarRowToken(layout, key);
@@ -379,16 +417,11 @@ function SidebarRowLayoutEditor() {
       // A removed spacer leaves focus on what now sits in its place.
       const saved = resolveSidebarRowLayout(storedSidebarRowLayout(next))[found.line];
       focusKeyRef.current = (saved[found.index] ?? saved[found.index - 1])?.key ?? null;
-      setAnnouncement(gt("Removed {item}.", { item }));
+      setAnnouncement(gt`Removed ${{ item }}.`);
     } else {
       focusKeyRef.current = savedKeyAt(next, key);
       setAnnouncement(
-        gt("{item} moved to {line}, position {position} of {count}.", {
-          item,
-          line: lineLabels[target.line],
-          position: (findSidebarRowToken(next, key)?.index ?? 0) + 1,
-          count: next[target.line].length,
-        }),
+        gt`${{ item }} moved to ${{ line: lineLabels[target.line] }}, position ${{ position: (findSidebarRowToken(next, key)?.index ?? 0) + 1 }} of ${{ count: next[target.line].length }}.`,
       );
     }
     saveLayout(next);
@@ -400,12 +433,7 @@ function SidebarRowLayoutEditor() {
       const added = insertSidebarRowSpacer(layout, "bottom", Number.POSITIVE_INFINITY);
       focusKeyRef.current = savedKeyAt(added.layout, added.key);
       setAnnouncement(
-        gt("{item} moved to {line}, position {position} of {count}.", {
-          item: label("spacer"),
-          line: lineLabels.bottom,
-          position: added.layout.bottom.length,
-          count: added.layout.bottom.length,
-        }),
+        gt`${{ item: label("spacer") }} moved to ${{ line: lineLabels.bottom }}, position ${{ position: added.layout.bottom.length }} of ${{ count: added.layout.bottom.length }}.`,
       );
       saveLayout(added.layout);
       return;
@@ -455,10 +483,10 @@ function SidebarRowLayoutEditor() {
       ? null
       : drag.target?.line === "hidden"
         ? draggedId === "spacer"
-          ? gt("Release to remove")
-          : gt("Release to hide")
+          ? gt`Release to remove`
+          : gt`Release to hide`
         : draggedId === "title" && drag.target === null
-          ? gt("The title always shows")
+          ? gt`The title always shows`
           : label(draggedId);
   // A placed item lifts as the card draws it; a shelf chip or a spacer, which has no face, as a chip.
   const showsFace =
@@ -473,21 +501,19 @@ function SidebarRowLayoutEditor() {
       autoScroll={false}
       accessibility={{
         screenReaderInstructions: {
-          draggable: gt(
-            "Use the arrow keys to move this item: left and right within its line, up and down to another line.",
-          ),
+          draggable: gt`Use the arrow keys to move this item: left and right within its line, up and down to another line.`,
         },
         announcements: {
           onDragStart: ({ active }) =>
-            gt("Picked up {item}.", { item: label(tokenIdOf(layout, active.id)) }),
+            gt`Picked up ${{ item: label(tokenIdOf(layout, active.id)) }}.`,
           onDragOver: () => undefined,
           onDragMove: () => undefined,
           onDragEnd: ({ active }) =>
             droppedRef.current
-              ? gt("Dropped {item}.", { item: label(tokenIdOf(layout, active.id)) })
-              : gt("Put {item} back.", { item: label(tokenIdOf(layout, active.id)) }),
+              ? gt`Dropped ${{ item: label(tokenIdOf(layout, active.id)) }}.`
+              : gt`Put ${{ item: label(tokenIdOf(layout, active.id)) }} back.`,
           onDragCancel: ({ active }) =>
-            gt("Put {item} back.", { item: label(tokenIdOf(layout, active.id)) }),
+            gt`Put ${{ item: label(tokenIdOf(layout, active.id)) }} back.`,
         },
       }}
       onDragStart={handleDragStart}
@@ -507,7 +533,7 @@ function SidebarRowLayoutEditor() {
             or under it when the two do not fit side by side. */}
         <SidebarGround>
           {/* As wide as the enlarged card and its margin, so the shelf wraps instead of widening it. */}
-          <div className="flex w-[calc(var(--row-card-width)*var(--row-card-zoom)+1.5rem)] max-w-full min-w-0 flex-col">
+          <div className="flex w-[calc(var(--row-card-width)*var(--row-card-zoom)+3rem)] max-w-full min-w-0 flex-col">
             <Stage
               layout={layout}
               drag={drag}
@@ -526,15 +552,9 @@ function SidebarRowLayoutEditor() {
             seed={seed}
           />
         </SidebarGround>
-        <EditorFooter
-          layout={layout}
-          showsEnvironments={showsEnvironments}
-          onShowsEnvironmentsChange={setSeveral}
-          onShuffle={() => setSeed(Math.floor(Math.random() * 2 ** 32))}
-        />
       </div>
-      {/* Portaled: Settings animates with a transform, which would offset a fixed ghost inside it.
-          The ghost must let the release through, or the next click closes Settings. It keeps the
+      {/* Portaled: the dialog animates with a transform, which would offset a fixed ghost inside it.
+          The ghost must let the release through, or the next click closes the dialog. It keeps the
           sidebar's colors, as the item it carries is drawn in them. */}
       {drag !== null && draggedId !== null
         ? createPortal(
@@ -953,7 +973,7 @@ function ItemHandle(props: {
             onKeyDown={(event) => props.onKeyMove(props.token.key, event)}
             data-layout-key={props.token.key}
             data-layout-item-line={props.line}
-            aria-label={gt("Move {item}", { item: name })}
+            aria-label={gt`Move ${{ item: name }}`}
             className={cn(
               "group/handle absolute flex cursor-grab touch-none items-center justify-center rounded-badge outline-none active:cursor-grabbing",
               "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-solid focus-visible:outline-ring",
@@ -1020,12 +1040,12 @@ function useFormLabel() {
   const gt = useGT();
   return (form: SidebarRowItemForm) =>
     form === "compact"
-      ? gt("Icon only")
+      ? gt`Icon only`
       : form === "wide"
-        ? gt("Icon and name")
+        ? gt`Icon and name`
         : form === "truncate"
-          ? gt("One line", { $context: "thread title stays on one line" })
-          : gt("Wrap to two lines", { $context: "thread title may wrap" });
+          ? gt({ context: "thread title stays on one line" })`One line`
+          : gt({ context: "thread title may wrap" })`Wrap to two lines`;
 }
 
 /** Icon only keeps a name, such as a computer's, off the sidebar; hover still shows it. */
@@ -1039,7 +1059,7 @@ function ItemOptions(props: { layout: SidebarRowLayout; token: SidebarRowToken; 
       <PopoverSection label={props.name}>
         {forms.length > 0 ? (
           <ToggleGroup
-            aria-label={gt("Show {item} as", { item: props.name })}
+            aria-label={gt`Show ${{ item: props.name }} as`}
             variant="segmented"
             className="w-full"
             value={token.form ? [token.form] : []}
@@ -1061,14 +1081,14 @@ function ItemOptions(props: { layout: SidebarRowLayout; token: SidebarRowToken; 
           </Text>
         ) : token.id === "title" ? (
           <Text variant="caption" tone="muted">
-            {gt("The title always shows")}
+            {gt`The title always shows`}
           </Text>
         ) : null}
       </PopoverSection>
       {token.id === "title" ? null : (
         <PopoverAction
           icon={token.id === "spacer" ? Trash2Icon : EyeOffIcon}
-          label={token.id === "spacer" ? gt("Remove") : gt("Hide")}
+          label={token.id === "spacer" ? gt`Remove` : gt`Hide`}
           onClick={() =>
             saveLayout(
               moveSidebarRowToken(props.layout, token.key, "hidden", Number.POSITIVE_INFINITY),
@@ -1097,9 +1117,10 @@ function Shelf(props: {
         "m-1.5 mt-0 flex flex-1 flex-col gap-2 rounded-item pt-1 pe-1.5 pb-1.5",
         hiding && "surface-sidebar-row-hover ring-1 ring-primary/70 ring-inset",
       )}
-      // Chips start on the card's left edge: the stage's inset plus the card's own, enlarged.
+      // Chips start on the card's left edge: the card sits 1.5rem into its column (less this margin),
+      // plus its own inset, enlarged.
       style={{
-        paddingInlineStart: `calc(var(--sidebar-content-inset) * ${CARD_ZOOM} + 0.375rem)`,
+        paddingInlineStart: `calc(var(--sidebar-content-inset) * ${CARD_ZOOM} + 1.125rem)`,
       }}
     >
       <div className="flex flex-wrap content-start items-center gap-1.5">
@@ -1122,7 +1143,7 @@ function Shelf(props: {
         />
         {/* In the chips' own flow, so it never adds a row of its own. */}
         <Text variant="caption" tone="dim" render={<span aria-hidden className="ps-1" />}>
-          {gt("Drag off the card to hide")}
+          {gt`Drag off the card to hide`}
         </Text>
       </div>
       {timeHidden ? (
@@ -1155,7 +1176,7 @@ function ShelfChip(props: {
         {...attributes}
         {...listeners}
         data-layout-key={props.id}
-        aria-label={gt("Add {item}", { item: label(props.item) })}
+        aria-label={gt`Add ${{ item: label(props.item) }}`}
         className="touch-none"
         onKeyDown={(event) => props.onKeyMove(props.id, event)}
         onClick={() => props.onAdd(props.id)}
@@ -1270,7 +1291,7 @@ function SameHeightSwitch(props: { layout: SidebarRowLayout }) {
   );
 }
 
-/** Under the well, as the pane layout keeps its chips and caption under its canvas. */
+/** Left in the dialog's footer, as other dialogs keep a note there. */
 function EditorFooter(props: {
   layout: SidebarRowLayout;
   showsEnvironments: boolean;
@@ -1279,7 +1300,7 @@ function EditorFooter(props: {
 }) {
   const gt = useGT();
   return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 sm:me-auto">
       <SameHeightSwitch layout={props.layout} />
       <div className="flex items-center gap-1">
         <Label>
@@ -1289,7 +1310,7 @@ function EditorFooter(props: {
             onCheckedChange={props.onShowsEnvironmentsChange}
           />
           <Text variant="meta" tone="muted">
-            {gt("Multiple environments")}
+            {gt`Multiple environments`}
           </Text>
         </Label>
         <Tooltip>
@@ -1299,9 +1320,7 @@ function EditorFooter(props: {
                 type="button"
                 size="icon-xs"
                 variant="ghost-muted"
-                aria-label={gt("Randomize", {
-                  $context: "make a new random set of sample threads",
-                })}
+                aria-label={gt({ context: "make a new random set of sample threads" })`Randomize`}
                 onClick={props.onShuffle}
               />
             }
@@ -1333,7 +1352,7 @@ function Samples(props: {
   });
   // With several machines, some sample threads run on a second one.
   const remoteLabel = props.showsEnvironments
-    ? gt("Studio Mac", { $context: "sample computer name" })
+    ? gt({ context: "sample computer name" })`Studio Mac`
     : null;
   return (
     // As tall as the card and its shelf beside it; on a line of its own when they do not fit.
@@ -1380,7 +1399,7 @@ function PreviewWidthHandle(props: {
     <div
       role="separator"
       aria-orientation="vertical"
-      aria-label={gt("Preview width")}
+      aria-label={gt`Preview width`}
       aria-valuenow={props.width}
       tabIndex={0}
       // Hidden until pointed at, like the sidebar's own resize edge.

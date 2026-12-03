@@ -1,6 +1,6 @@
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts";
 import { fileDisplayName } from "@t3tools/shared/path";
-import { T, useGT } from "gt-react";
+import { T, useGT, plural, part } from "gt-react";
 import { CheckIcon, FolderIcon, LayersIcon, RotateCcwIcon, SearchIcon } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 
@@ -100,24 +100,24 @@ function ScopePopover({
     (environment) => environment.environmentId === environmentValue,
   );
   const projectLabel =
-    selectedProject?.displayName ?? (value.project ? gt("Unavailable project") : null);
+    selectedProject?.displayName ?? (value.project ? gt`Unavailable project` : null);
   const environmentLabel = selectedEnvironment
     ? settingsScopeEnvironmentLabel(selectedEnvironment, environments)
     : environmentValue !== ALL_ENVIRONMENTS_VALUE
-      ? gt("Unavailable environment")
+      ? gt`Unavailable environment`
       : null;
   const triggerLabel =
     projectLabel && environmentLabel
-      ? gt("{project} on {environment}", { project: projectLabel, environment: environmentLabel })
+      ? gt`${{ project: projectLabel }} on ${{ environment: environmentLabel }}`
       : (projectLabel ??
         environmentLabel ??
-        gt("All", { $context: "settings scope, every project and environment" }));
+        gt({ context: "settings scope, every project and environment" })`All`);
   const checkouts = selectedProject ? settingsScopeCheckoutChoices(selectedProject, value) : [];
   const selectedCheckout = checkouts.find((member) => member.physicalProjectKey === value.checkout);
   const checkoutLabel = selectedCheckout
     ? settingsScopeCheckoutLabel(selectedCheckout, checkouts)
     : value.checkout
-      ? gt("Unavailable checkout")
+      ? gt`Unavailable checkout`
       : null;
 
   const clearOverrides = useClearProjectOverridesOn();
@@ -188,19 +188,25 @@ function ScopePopover({
   const resetOverrides = async () => {
     const question =
       environmentValue === ALL_ENVIRONMENTS_VALUE || environmentLabel === null
-        ? gt(
-            "{count, plural, one {Reset settings overrides for {count} project on every connected environment?} other {Reset settings overrides for {count} projects on every connected environment?}}",
+        ? gt`${plural(
             { count: overriddenProjectCount },
-          )
-        : gt(
-            "{count, plural, one {Reset settings overrides for {count} project on {environment}?} other {Reset settings overrides for {count} projects on {environment}?}}",
-            { count: overriddenProjectCount, environment: environmentLabel },
-          );
+            {
+              one: part`Reset settings overrides for ${{ count: overriddenProjectCount }} project on every connected environment?`,
+              other: part`Reset settings overrides for ${{ count: overriddenProjectCount }} projects on every connected environment?`,
+            },
+          )}`
+        : gt`${plural(
+            { count: overriddenProjectCount },
+            {
+              one: part`Reset settings overrides for ${{ count: overriddenProjectCount }} project on ${{ environment: environmentLabel }}?`,
+              other: part`Reset settings overrides for ${{ count: overriddenProjectCount }} projects on ${{ environment: environmentLabel }}?`,
+            },
+          )}`;
     const confirmed =
       (await readLocalApi()?.dialogs.confirm(
         [
           question,
-          gt("They will follow the environment settings again. Project actions are kept."),
+          gt`They will follow the environment settings again. Project actions are kept.`,
         ].join("\n"),
         { variant: "destructive" },
       )) ?? false;
@@ -219,11 +225,8 @@ function ScopePopover({
       <PopoverTrigger
         aria-label={
           checkoutLabel
-            ? gt("Settings scope: {scope} in {checkout}", {
-                scope: triggerLabel,
-                checkout: checkoutLabel,
-              })
-            : gt("Settings scope: {scope}", { scope: triggerLabel })
+            ? gt`Settings scope: ${{ scope: triggerLabel }} in ${{ checkout: checkoutLabel }}`
+            : gt`Settings scope: ${{ scope: triggerLabel }}`
         }
         render={<ContentButton variant="breadcrumb" className="-ms-2.5" />}
       >
@@ -231,7 +234,7 @@ function ScopePopover({
         {projectLabel || environmentLabel ? (
           <span className="min-w-0 truncate text-meta text-muted-foreground">
             {checkoutLabel
-              ? gt("{scope} in {checkout}", { scope: triggerLabel, checkout: checkoutLabel })
+              ? gt`${{ scope: triggerLabel }} in ${{ checkout: checkoutLabel }}`
               : triggerLabel}
           </span>
         ) : null}
@@ -253,16 +256,16 @@ function ScopePopover({
                 type="search"
                 value={query}
                 onChange={(event) => setQuery(event.currentTarget.value)}
-                placeholder={gt("Find a project or environment")}
-                aria-label={gt("Find a project or environment")}
+                placeholder={gt`Find a project or environment`}
+                aria-label={gt`Find a project or environment`}
               />
             </InputGroup>
           </div>
           <div className="flex min-h-0">
-            <ScopeColumn label={gt("Project")}>
+            <ScopeColumn label={gt`Project`}>
               <ScopeRow
                 icon={<LayersIcon aria-hidden className="size-3.5" />}
-                label={gt("All projects")}
+                label={gt`All projects`}
                 selected={projectValue === ALL_PROJECTS_VALUE}
                 onSelect={() => choose(selectProjectAxis(value, ALL_PROJECTS_VALUE))}
               />
@@ -273,26 +276,26 @@ function ScopePopover({
                   label={group.displayName}
                   secondary={
                     group.archived
-                      ? [secondary, gt("Archived", { $context: "project state" })]
+                      ? [secondary, gt({ context: "project state" })`Archived`]
                           .filter(Boolean)
                           .join(", ")
                       : secondary
                   }
                   meta={overrides.countByProjectKey.get(group.projectKey)}
-                  metaLabel={gt("overridden settings", {
-                    $context: "screen reader text after a count of settings",
-                  })}
+                  metaLabel={gt({
+                    context: "screen reader text after a count of settings",
+                  })`overridden settings`}
                   selected={projectValue === group.projectKey}
                   onSelect={() => choose(selectProjectAxis(value, group.projectKey))}
                 />
               ))}
             </ScopeColumn>
             <div aria-hidden className="w-px shrink-0 bg-border" />
-            <ScopeColumn label={gt("Environment")}>
+            <ScopeColumn label={gt`Environment`}>
               {singleEnvironment ? null : (
                 <ScopeRow
                   icon={<LayersIcon aria-hidden className="size-3.5" />}
-                  label={gt("All environments")}
+                  label={gt`All environments`}
                   selected={environmentValue === ALL_ENVIRONMENTS_VALUE}
                   onSelect={() => choose(selectEnvironmentAxis(value, ALL_ENVIRONMENTS_VALUE))}
                 />
@@ -309,7 +312,7 @@ function ScopePopover({
                   }
                   label={label}
                   secondary={secondary}
-                  meta={environment.connection.phase === "connected" ? undefined : gt("Offline")}
+                  meta={environment.connection.phase === "connected" ? undefined : gt`Offline`}
                   selected={environmentValue === environment.environmentId}
                   onSelect={() => choose(selectEnvironmentAxis(value, environment.environmentId))}
                 />
@@ -318,10 +321,10 @@ function ScopePopover({
             {checkouts.length > 0 ? (
               <>
                 <div aria-hidden className="w-px shrink-0 bg-border" />
-                <ScopeColumn label={gt("Checkout", { $context: "settings scope column" })}>
+                <ScopeColumn label={gt({ context: "settings scope column" })`Checkout`}>
                   <ScopeRow
                     icon={<LayersIcon aria-hidden className="size-3.5" />}
-                    label={gt("All checkouts")}
+                    label={gt`All checkouts`}
                     selected={(value.checkout ?? ALL_CHECKOUTS_VALUE) === ALL_CHECKOUTS_VALUE}
                     onSelect={() => choose(selectCheckoutAxis(value, null))}
                   />
@@ -344,11 +347,14 @@ function ScopePopover({
           <div className="flex items-center gap-2 border-t border-border px-3.5 py-2">
             <p className="min-w-0 flex-1 truncate text-meta text-dim-foreground">
               {overriddenProjectCount === 0
-                ? gt("No project overrides settings")
-                : gt(
-                    "{count, plural, one {{count} project overrides some settings} other {{count} projects override some settings}}",
+                ? gt`No project overrides settings`
+                : gt`${plural(
                     { count: overriddenProjectCount },
-                  )}
+                    {
+                      one: part`${{ count: overriddenProjectCount }} project overrides some settings`,
+                      other: part`${{ count: overriddenProjectCount }} projects override some settings`,
+                    },
+                  )}`}
             </p>
             <Button
               size="xs"

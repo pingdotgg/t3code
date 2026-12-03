@@ -7,7 +7,7 @@ import {
   resolveEnvironmentMachineKind,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages, plural, part, n } from "gt-react";
 import { ArrowRightIcon, ClockAlertIcon, PlusIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { LegendList } from "@legendapp/list/react";
 import { type ReactNode, useRef, useState } from "react";
@@ -56,17 +56,21 @@ export function healthTone(health: PeerLinkHealth): string {
 export function healthLabel(health: PeerLinkHealth, gt: GT): string {
   switch (health.kind) {
     case "expired":
-      return gt("Expired", { $context: "status of a link between two machines" });
+      return gt({ context: "status of a link between two machines" })`Expired`;
     case "unreachable":
-      return gt("Not answering");
+      return gt`Not answering`;
     case "failing":
-      return gt("Failing", { $context: "status of a link between two machines" });
+      return gt({ context: "status of a link between two machines" })`Failing`;
     case "reachable":
       return health.expiresInDays === null
-        ? gt("Reachable")
-        : gt("{days, plural, one {Expires in {days} day} other {Expires in {days} days}}", {
-            days: health.expiresInDays,
-          });
+        ? gt`Reachable`
+        : gt`${plural(
+            { days: health.expiresInDays },
+            {
+              one: part`Expires in ${{ days: health.expiresInDays }} day`,
+              other: part`Expires in ${{ days: health.expiresInDays }} days`,
+            },
+          )}`;
   }
 }
 
@@ -162,7 +166,7 @@ export function FleetDetails(props: FleetDetailsProps) {
       ref={panel}
       tabIndex={-1}
       role="group"
-      aria-label={gt("Details")}
+      aria-label={gt`Details`}
       className="text-meta outline-none"
       onKeyDown={(event) => {
         if (event.key !== "Escape" || selection === null || event.target !== panel.current) return;
@@ -182,13 +186,13 @@ export function FleetDetails(props: FleetDetailsProps) {
             {connectProblem.message}
           </p>
           <Button size="xs" variant="secondary" onClick={connectProblem.retry}>
-            {gt("Try again")}
+            {gt`Try again`}
           </Button>
         </div>
       ) : null}
       {pair ? (
         <CardSection>
-          <p className="mb-3 text-muted-foreground">{gt("Two links, one each way.")}</p>
+          <p className="mb-3 text-muted-foreground">{gt`Two links, one each way.`}</p>
           <div className="space-y-4">
             {[pair.forward, pair.back].map((link) => (
               <LinkDetails
@@ -282,13 +286,12 @@ function LinkButton({
           <HealthGlyph health={edge.health} />
           {attention
             ? healthLabel(edge.health, gt)
-            : gt("Expires {date}", {
+            : gt({ context: "the date a link between two machines stops working" })`Expires ${{
                 date: formatAccessTimestamp(
                   DateTime.formatIso(edge.link.expiresAt),
                   timestampFormat,
                 ),
-                $context: "the date a link between two machines stops working",
-              })}
+              }}`}
         </span>
       </ContentButton>
     </li>
@@ -360,7 +363,13 @@ function StackDetails({
           detail:
             into.length === 1 && worst !== undefined
               ? m(accessConfig[worst.link.access].label)
-              : gt("{count, plural, one {# link in} other {# links in}}", { count: into.length }),
+              : gt`${plural(
+                  { count: into.length },
+                  {
+                    one: part`${n} link in`,
+                    other: part`${n} links in`,
+                  },
+                )}`,
           address: node.address,
           worst: worst ?? null,
         },
@@ -371,8 +380,7 @@ function StackDetails({
       {
         id,
         label: node.label,
-        detail:
-          environment === undefined ? gt("Not added") : savedBackendStatus(environment, m).text,
+        detail: environment === undefined ? gt`Not added` : savedBackendStatus(environment, m).text,
         address: null,
         worst: null,
       },
@@ -395,24 +403,37 @@ function StackDetails({
         <Heading
           detail={(stack.kind === "environments"
             ? [
-                gt("{count, plural, one {# environment} other {# environments}}", {
-                  count: members.length,
-                }),
-                gt("No links", { $context: "these environments take part in no link" }),
+                gt`${plural(
+                  { count: members.length },
+                  {
+                    one: part`${n} environment`,
+                    other: part`${n} environments`,
+                  },
+                )}`,
+                gt({ context: "these environments take part in no link" })`No links`,
               ]
             : [
-                gt("{machines, plural, one {# machine} other {# machines}}", {
-                  machines: members.length,
-                }),
+                gt`${plural(
+                  { machines: members.length },
+                  {
+                    one: part`${n} machine`,
+                    other: part`${n} machines`,
+                  },
+                )}`,
                 sources.join(","),
                 ...(stack.sources.length === 1 && only !== undefined
                   ? [m(accessConfig[only.access].label)]
                   : []),
-                gt("{reachable, plural, =0 {None reachable} other {# reachable}}", {
-                  reachable: stack.reachable,
-                  $context:
+                gt({
+                  context:
                     "on a card for a group of linked machines: how many of them answer right now",
-                }),
+                })`${plural(
+                  { reachable: stack.reachable },
+                  {
+                    "=0": "None reachable",
+                    other: part`${n} reachable`,
+                  },
+                )}`,
               ]
           ).join(", ")}
         >
@@ -420,8 +441,8 @@ function StackDetails({
         </Heading>
         <Button size="xs" variant="secondary" onClick={onToggle}>
           {stack.expanded
-            ? gt("Collapse", { $context: "button: folds a group of machines back into one card" })
-            : gt("Show on map")}
+            ? gt({ context: "button: folds a group of machines back into one card" })`Collapse`
+            : gt`Show on map`}
         </Button>
       </div>
       {members.length > MEMBER_LIST_ROWS ? (
@@ -433,8 +454,8 @@ function StackDetails({
               type="text"
               role="searchbox"
               value={query}
-              aria-label={gt("Filter these machines by name")}
-              placeholder={gt("Filter by name")}
+              aria-label={gt`Filter these machines by name`}
+              placeholder={gt`Filter by name`}
               onChange={(event) => setQuery(event.target.value)}
               onKeyDown={(event) => {
                 if (event.key !== "Escape" || event.defaultPrevented) return;
@@ -450,7 +471,7 @@ function StackDetails({
           </div>
           {needle === "" ? null : (
             <span role="status" className="text-muted-foreground">
-              {gt("{shown} of {count}", { shown: shown.length, count: members.length })}
+              {gt`${{ shown: shown.length }} of ${{ count: members.length }}`}
             </span>
           )}
         </div>
@@ -526,7 +547,7 @@ function LinkAnother({
   return (
     <Button size="xs" onClick={() => onLinkFrom(node.id)}>
       <PlusIcon className="size-3" />
-      {gt("Link", { $context: "verb, links an environment" })}
+      {gt({ context: "verb, links an environment" })`Link`}
     </Button>
   );
 }
@@ -546,7 +567,7 @@ function Reconnect({ environment }: { readonly environment: EnvironmentPresentat
         disabled={phase === "connecting"}
         onClick={() => void retryNow(environment.environmentId)}
       >
-        {gt("Reconnect")}
+        {gt`Reconnect`}
       </Button>
     </div>
   );
@@ -554,22 +575,17 @@ function Reconnect({ environment }: { readonly environment: EnvironmentPresentat
 
 function linksNote(node: FleetEnvironmentNode, gt: GT): string | null {
   if (node.phase !== "connected") {
-    return gt("Not connected, so its links are not shown.");
+    return gt`Not connected, so its links are not shown.`;
   }
   switch (node.outgoing) {
     case "off":
-      return gt("To link from {label}, turn on Linked environments in its Labs settings.", {
-        label: node.label,
-      });
+      return gt`To link from ${{ label: node.label }}, turn on Linked environments in its Labs settings.`;
     case "unknown":
-      return gt("This app may not read the links {label} holds.", { label: node.label });
+      return gt`This app may not read the links ${{ label: node.label }} holds.`;
     case "error":
-      return gt("Could not load the links {label} holds: {error}", {
-        label: node.label,
-        error: node.outgoingError ?? "",
-      });
+      return gt`Could not load the links ${{ label: node.label }} holds: ${{ error: node.outgoingError ?? "" }}`;
     case "loading":
-      return gt("Loading linked environments…");
+      return gt`Loading linked environments…`;
     case "loaded":
       return null;
   }
@@ -628,15 +644,12 @@ function NodeDetails({
     return (
       <CardSection>
         <Heading
-          detail={gt("{connected} of {total} connected", {
-            connected: hosts.filter((entry) => entry.phase === "connected").length,
-            total: hosts.length,
-          })}
+          detail={gt`${{ connected: hosts.filter((entry) => entry.phase === "connected").length }} of ${{ total: hosts.length }} connected`}
         >
           {node.label}
         </Heading>
         <p className="text-muted-foreground">
-          {gt("Each line from here is a saved route to an environment.")}
+          {gt`Each line from here is a saved route to an environment.`}
         </p>
       </CardSection>
     );
@@ -645,10 +658,14 @@ function NodeDetails({
   const incoming = links.filter((edge) => edge.to === node.id);
   const linkedFrom = (
     <LinkList
-      title={gt(
-        "{count, plural, =0 {No known machine links here} one {Linked from # machine} other {Linked from # machines}}",
+      title={gt`${plural(
         { count: incoming.length },
-      )}
+        {
+          "=0": "No known machine links here",
+          one: part`Linked from ${n} machine`,
+          other: part`Linked from ${n} machines`,
+        },
+      )}`}
       edges={incoming}
       labelOf={(edge) => labelOf(edge.from)}
       onSelect={onSelect}
@@ -661,7 +678,7 @@ function NodeDetails({
         <CardSection divided="top">
           <div className="space-y-3">
             <p className="max-w-2xl text-muted-foreground">
-              {gt("Add {label} to this app to connect to it.", { label: node.label })}
+              {gt`Add ${{ label: node.label }} to this app to connect to it.`}
             </p>
             {incoming.length > 0 ? linkedFrom : null}
           </div>
@@ -673,14 +690,14 @@ function NodeDetails({
     return (
       <CardSection>
         <div className="flex flex-wrap items-start justify-between gap-2">
-          <Heading detail={gt("Known only through a link")}>{node.label}</Heading>
+          <Heading detail={gt`Known only through a link`}>{node.label}</Heading>
           <Button
             size="xs"
             variant="secondary"
             onClick={() => onAddEnvironment(node.address ?? undefined)}
           >
             <PlusIcon className="size-3" />
-            {gt("Add environment")}
+            {gt`Add environment`}
           </Button>
         </div>
         {/* A machine known only through its links is its links, so each one is shown in full. */}
@@ -696,7 +713,7 @@ function NodeDetails({
           ))}
         </div>
         <p className="mt-3 max-w-2xl text-muted-foreground">
-          {gt("Not connected, so its links are not shown.")}
+          {gt`Not connected, so its links are not shown.`}
         </p>
       </CardSection>
     );
@@ -730,10 +747,14 @@ function NodeDetails({
           <LinkList
             title={
               loaded
-                ? gt(
-                    "{count, plural, =0 {Links to no one} one {Links to # machine} other {Links to # machines}}",
+                ? gt`${plural(
                     { count: out.length },
-                  )
+                    {
+                      "=0": "Links to no one",
+                      one: part`Links to ${n} machine`,
+                      other: part`Links to ${n} machines`,
+                    },
+                  )}`
                 : null
             }
             action={<LinkAnother node={node} onLinkFrom={onLinkFrom} />}
@@ -783,7 +804,7 @@ function LinkDetails({
           </InlineButton>
           <ArrowRightIcon
             role="img"
-            aria-label={gt("links to", { $context: "between two machine names: A links to B" })}
+            aria-label={gt({ context: "between two machine names: A links to B" })`links to`}
             className="size-3.5 text-muted-foreground"
           />
           <InlineButton onClick={() => onSelect({ kind: "node", id: edge.to })}>
@@ -793,9 +814,7 @@ function LinkDetails({
         <div className="flex items-center gap-2">
           {onLinkBack ? (
             <Button size="xs" variant="secondary" onClick={onLinkBack}>
-              {gt("Link back…", {
-                $context: "button: also link the second machine to the first one",
-              })}
+              {gt({ context: "button: also link the second machine to the first one" })`Link back…`}
             </Button>
           ) : null}
           {canUnlink ? (
@@ -805,13 +824,13 @@ function LinkDetails({
               disabled={busy}
               onClick={() => void forget()}
             >
-              {busy ? gt("Forgetting…") : gt("Forget")}
+              {busy ? gt`Forgetting…` : gt`Forget`}
             </Button>
           ) : null}
         </div>
       </div>
       <dl className="grid max-w-2xl grid-cols-[auto_1fr] gap-x-4 gap-y-1.5">
-        <dt className={term}>{gt("Access", { $context: "access level" })}</dt>
+        <dt className={term}>{gt({ context: "access level" })`Access`}</dt>
         <dd>
           <span className="flex items-center gap-2 text-label text-foreground">
             <AccessMeter access={link.access} className="text-foreground/80" />
@@ -819,9 +838,7 @@ function LinkDetails({
           </span>
           <span className="text-muted-foreground">{m(access.description)}</span>
         </dd>
-        <dt className={term}>
-          {gt("Status", { $context: "state of a link between two machines" })}
-        </dt>
+        <dt className={term}>{gt({ context: "state of a link between two machines" })`Status`}</dt>
         <dd
           className={cn(
             "flex items-center gap-1.5",
@@ -831,11 +848,9 @@ function LinkDetails({
           <HealthGlyph health={health} />
           {peerLinkStatusText(health, gt)}
         </dd>
-        <dt className={term}>
-          {gt("Expires", { $context: "label before the date a link expires" })}
-        </dt>
+        <dt className={term}>{gt({ context: "label before the date a link expires" })`Expires`}</dt>
         <dd className="text-foreground">{when(link.expiresAt)}</dd>
-        <dt className={term}>{gt("Addresses")}</dt>
+        <dt className={term}>{gt`Addresses`}</dt>
         <dd className="min-w-0 font-mono text-caption break-all text-foreground">
           {link.urls.map((url) => (
             <span key={url} className="block">
@@ -843,13 +858,11 @@ function LinkDetails({
             </span>
           ))}
         </dd>
-        <dt className={term}>
-          {gt("Linked", { $context: "label before the date a link was made" })}
-        </dt>
+        <dt className={term}>{gt({ context: "label before the date a link was made" })`Linked`}</dt>
         <dd className="text-foreground">{when(link.linkedAt)}</dd>
         {link.lastReachedAt ? (
           <>
-            <dt className={term}>{gt("Last reached")}</dt>
+            <dt className={term}>{gt`Last reached`}</dt>
             <dd className="text-foreground">{when(link.lastReachedAt)}</dd>
           </>
         ) : null}

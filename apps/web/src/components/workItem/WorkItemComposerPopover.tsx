@@ -59,7 +59,7 @@ export function WorkItemComposerClose() {
   return (
     <PopoverClose
       render={<Button size="icon-xs" variant="ghost" />}
-      aria-label={gt("Close composer")}
+      aria-label={gt`Close composer`}
     >
       <XIcon className="size-3.5" />
     </PopoverClose>

@@ -110,7 +110,7 @@ export function ProjectActionsSettings() {
         error:
           error instanceof Error
             ? (thrownErrorMessage(error, m) ?? error.message)
-            : gt("Failed to import action."),
+            : gt`Failed to import action.`,
       });
     }
   };
@@ -118,7 +118,7 @@ export function ProjectActionsSettings() {
   return (
     <SettingsSection
       id="project-actions"
-      title={gt("Actions")}
+      title={gt`Actions`}
       headerAction={
         importableScripts.length > 0 ? (
           <Menu>
@@ -167,10 +167,8 @@ export function ProjectActionsSettings() {
     >
       {mixed ? (
         <SettingsRow
-          title={gt("Different actions across checkouts")}
-          description={gt(
-            "Narrow the selection above to one checkout to edit its list. Adding an action here adds it to every selected checkout.",
-          )}
+          title={gt`Different actions across checkouts`}
+          description={gt`Narrow the selection above to one checkout to edit its list. Adding an action here adds it to every selected checkout.`}
         />
       ) : (
         <ProjectActionsList
@@ -185,8 +183,8 @@ export function ProjectActionsSettings() {
         settingKeys={["defaultProjectScripts"]}
         mixed={mixed}
         leading={<PlusIcon />}
-        title={gt("Add action")}
-        description={gt("Runs in this checkout or its worktree, with an optional shortcut.")}
+        title={gt`Add action`}
+        description={gt`Runs in this checkout or its worktree, with an optional shortcut.`}
         onResetOverride={() => void persist(() => null)}
         control={
           <Button
@@ -196,16 +194,14 @@ export function ProjectActionsSettings() {
             onClick={() => setRequest({ scriptId: null, initial: EMPTY_PROJECT_SCRIPT_INPUT })}
           >
             <PlusIcon />
-            {gt("Add", { $context: "verb, adds a project action" })}
+            {gt({ context: "verb, adds a project action" })`Add`}
           </Button>
         }
       />
       {t3File.status === "invalid" ? (
         <SettingsRow
-          title={gt("t3.json is invalid")}
-          description={gt(
-            "A t3.json exists in this checkout but fails to parse, so every action and icon it declares is ignored. Check the JSON syntax and icon values.",
-          )}
+          title={gt`t3.json is invalid`}
+          description={gt`A t3.json exists in this checkout but fails to parse, so every action and icon it declares is ignored. Check the JSON syntax and icon values.`}
           className="text-warning"
         />
       ) : null}

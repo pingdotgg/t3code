@@ -29,11 +29,11 @@ export function PreviewLocalServerCard({ server, onOpen }: Props) {
         type="button"
         variant="secondary"
         size="xs"
-        aria-label={gt("Open {address}", { address })}
+        aria-label={gt`Open ${{ address }}`}
         onClick={onOpen}
       >
         <ArrowUpRight />
-        {gt("Open", { $context: "verb, opens a local server in the browser" })}
+        {gt({ context: "verb, opens a local server in the browser" })`Open`}
       </Button>
     </div>
   );
@@ -41,5 +41,5 @@ export function PreviewLocalServerCard({ server, onOpen }: Props) {
 
 function describeServer(server: PreviewableServer, resolve: MessageResolver): string {
   if (server.processName) return server.processName;
-  return resolve(msg("Listening", { $context: "a local server is listening on a port" }));
+  return resolve(msg({ context: "a local server is listening on a port" })`Listening`);
 }

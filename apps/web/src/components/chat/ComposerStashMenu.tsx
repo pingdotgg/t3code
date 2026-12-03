@@ -1,4 +1,4 @@
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { CornerDownLeftIcon, FileIcon, XIcon } from "lucide-react";
 import { memo, use, useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
@@ -9,6 +9,7 @@ import { RelativeTime } from "../RelativeTime";
 import { m, type MessageResolver } from "~/i18n/messages";
 import { cn, isMacPlatform } from "~/lib/utils";
 import { useLayoutPaneFocusedRef } from "../../layout/layoutPaneContext";
+import { markdownProseDirection } from "~/textDirection";
 import { Button } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import { type PromptStashEntry } from "../../promptStashStore";
@@ -65,21 +66,33 @@ export function stashEntrySnippet(entry: PromptStashEntry, resolve: MessageResol
   }
   if (imageCount > 0 && fileCount > 0) {
     return resolve(
-      msg("{count, plural, one {({count} attachment)} other {({count} attachments)}}", {
-        count: attachmentCount,
-      }),
+      msg`${plural(
+        { count: attachmentCount },
+        {
+          one: part`(${{ count: attachmentCount }} attachment)`,
+          other: part`(${{ count: attachmentCount }} attachments)`,
+        },
+      )}`,
     );
   }
   return fileCount > 0
     ? resolve(
-        msg("{count, plural, one {({count} file)} other {({count} files)}}", {
-          count: attachmentCount,
-        }),
+        msg`${plural(
+          { count: attachmentCount },
+          {
+            one: part`(${{ count: attachmentCount }} file)`,
+            other: part`(${{ count: attachmentCount }} files)`,
+          },
+        )}`,
       )
     : resolve(
-        msg("{count, plural, one {({count} image)} other {({count} images)}}", {
-          count: attachmentCount,
-        }),
+        msg`${plural(
+          { count: attachmentCount },
+          {
+            one: part`(${{ count: attachmentCount }} image)`,
+            other: part`(${{ count: attachmentCount }} images)`,
+          },
+        )}`,
       );
 }
 
@@ -238,18 +251,22 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
     >
       <div className="flex shrink-0 items-center px-2.5 py-1.5 text-meta">
         <span className="text-foreground">
-          {gt("Stash", { $context: "noun, saved prompts set aside for later" })}
+          {gt({ context: "noun, saved prompts set aside for later" })`Stash`}
         </span>
         <span className="flex-1" />
         <span className="text-dim-foreground">
-          {gt("{count, plural, one {{count} prompt} other {{count} prompts}}", {
-            count: entries.length,
-          })}
+          {gt`${plural(
+            { count: entries.length },
+            {
+              one: part`${{ count: entries.length }} prompt`,
+              other: part`${{ count: entries.length }} prompts`,
+            },
+          )}`}
         </span>
       </div>
       <ul
         role="list"
-        aria-label={gt("Stashed prompts")}
+        aria-label={gt`Stashed prompts`}
         className="flex max-h-72 min-h-0 flex-col gap-px overflow-y-auto"
       >
         {entries.length === 0 ? (
@@ -267,6 +284,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
         ) : (
           entries.map((entry) => {
             const highlighted = highlightedEntry?.id === entry.id;
+            const snippet = stashEntrySnippet(entry, m);
             return (
               <li
                 key={entry.id}
@@ -291,31 +309,36 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
                 <button
                   type="button"
                   className={cn(
-                    "min-w-0 flex-1 cursor-pointer truncate text-left text-label outline-none before:absolute before:inset-0 before:rounded-control focus-visible:before:ring-2 focus-visible:before:ring-inset focus-visible:before:ring-ring",
+                    "min-w-0 flex-1 cursor-pointer truncate text-start text-label outline-none before:absolute before:inset-0 before:rounded-control focus-visible:before:ring-2 focus-visible:before:ring-inset focus-visible:before:ring-ring",
                     highlighted ? "text-strong-foreground" : "text-foreground",
                   )}
                   data-stash-restore={entry.id}
-                  aria-label={gt("Restore stashed prompt: {snippet}", {
-                    snippet: stashEntrySnippet(entry, m),
-                  })}
+                  dir={markdownProseDirection(snippet)}
+                  aria-label={gt`Restore stashed prompt: ${{ snippet }}`}
                   onPointerDown={(event) => event.preventDefault()}
                   onClick={() => onRestore(entry)}
                 >
-                  {stashEntrySnippet(entry, m)}
+                  {snippet}
                 </button>
                 {entry.pendingImageCount ? (
                   <span className="shrink-0 text-meta text-muted-foreground">
-                    {gt(
-                      "{count, plural, one {saving {count} image…} other {saving {count} images…}}",
+                    {gt`${plural(
                       { count: entry.pendingImageCount },
-                    )}
+                      {
+                        one: part`saving ${{ count: entry.pendingImageCount }} image…`,
+                        other: part`saving ${{ count: entry.pendingImageCount }} images…`,
+                      },
+                    )}`}
                   </span>
                 ) : missingImageCount(entry) > 0 ? (
                   <span className="shrink-0 text-meta text-warning-foreground">
-                    {gt(
-                      "{count, plural, one {{count} image dropped} other {{count} images dropped}}",
+                    {gt`${plural(
                       { count: missingImageCount(entry) },
-                    )}
+                      {
+                        one: part`${{ count: missingImageCount(entry) }} image dropped`,
+                        other: part`${{ count: missingImageCount(entry) }} images dropped`,
+                      },
+                    )}`}
                   </span>
                 ) : null}
                 {entry.attachments.length > 0 ? (
@@ -347,7 +370,7 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
                   variant="ghost-muted"
                   size="icon-micro"
                   className="relative z-10"
-                  aria-label={gt("Delete stashed prompt")}
+                  aria-label={gt`Delete stashed prompt`}
                   onPointerDown={(event) => event.preventDefault()}
                   onClick={() => onDelete(entry)}
                 >
@@ -361,15 +384,15 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
       <div className="flex items-center gap-3 border-t border-(--chat-composer-outline) px-2.5 pt-2 pb-1 text-caption text-dim-foreground">
         <span className="flex items-center gap-1.25">
           <Kbd>⏎</Kbd>
-          {gt("Restore", { $context: "verb, restores the highlighted stashed prompt" })}
+          {gt({ context: "verb, restores the highlighted stashed prompt" })`Restore`}
         </span>
         <span className="flex items-center gap-1.25">
           <Kbd>{deleteKey}</Kbd>
-          {gt("Delete", { $context: "verb, deletes the highlighted stashed prompt" })}
+          {gt({ context: "verb, deletes the highlighted stashed prompt" })`Delete`}
         </span>
         <span className="flex items-center gap-1.25">
           <Kbd>esc</Kbd>
-          {gt("Close")}
+          {gt`Close`}
         </span>
       </div>
     </div>

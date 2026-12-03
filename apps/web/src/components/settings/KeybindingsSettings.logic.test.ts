@@ -6,7 +6,7 @@ import {
   parseKeybindingShortcut,
 } from "@t3tools/shared/keybindings";
 
-import { decodeOptions } from "gt-react";
+import { mFallback, type Msg } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
 import { resolveShortcutCommand } from "../../keybindings";
@@ -54,8 +54,8 @@ describe("KeybindingsSettings.logic", () => {
       "Linux x86_64",
     );
     const german = { Custom: "Benutzerdefiniert", Project: "Projekt" };
-    const resolve = ((message: string) => {
-      const source = decodeOptions(message)?.$_source ?? message;
+    const resolve = ((message: string | Msg) => {
+      const source = mFallback(message);
       return german[source as keyof typeof german] ?? source;
     }) as MessageResolver;
     const search = (query: string) =>

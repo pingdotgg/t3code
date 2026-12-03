@@ -393,7 +393,7 @@ function TerminalHintPill({
       )}
     >
       <span className="min-w-0 truncate text-meta text-foreground">
-        {gt("Terminal for {title}", { title: thread?.title ?? gt("New thread") })}
+        {gt`Terminal for ${{ title: thread?.title ?? gt`New thread` }}`}
       </span>
       {shortcut ? (
         <span className="kbd-in-popover flex shrink-0">
@@ -412,9 +412,9 @@ function useLayoutWorkspaceName(workspace: LayoutWorkspace | null): string {
   const lead = workspace ? selectLayoutWorkspaceLeadTab(workspace) : null;
   const label = useLayoutTabLabel(lead ?? NO_LEAD_TAB);
   const gt = useGT();
-  if (!workspace) return gt("Workspace", { $context: "a set of panes in the layout" });
+  if (!workspace) return gt({ context: "a set of panes in the layout" })`Workspace`;
   if (workspace.name) return workspace.name;
-  if (!lead) return gt("Empty workspace");
+  if (!lead) return gt`Empty workspace`;
   return label.title;
 }
 
@@ -509,7 +509,7 @@ function ColumnHintPill({ hint }: { hint: Extract<LayoutHintState, { kind: "colu
         ))}
       </span>
       <span className="min-w-0 truncate text-meta text-foreground">
-        {gt("Column {index} of {count}", { index: hint.index + 1, count: hint.count })}
+        {gt`Column ${{ index: hint.index + 1 }} of ${{ count: hint.count }}`}
       </span>
       {keys ? (
         <span className="kbd-in-popover flex shrink-0">

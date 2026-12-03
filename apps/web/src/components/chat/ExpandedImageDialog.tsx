@@ -232,7 +232,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
       : previewItem;
   const source: MediaActionSource = item?.actionsSource ?? {
     kind: item?.type === "video" ? "video" : "image",
-    name: item?.name ?? gt("Media"),
+    name: item?.name ?? gt`Media`,
     src: item?.src ?? null,
   };
   const openFile = source.onOpenFile;
@@ -306,10 +306,10 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   const showingAccessibilityDetails =
     Boolean(accessibilityDetails) && accessibilityDetailsSrc === item.src;
   const contentsLabel = showingAccessibilityDetails
-    ? gt("Show screenshot")
+    ? gt`Show screenshot`
     : accessibilityDetails?.format === "json"
-      ? gt("Show accessibility JSON")
-      : gt("Show extracted text");
+      ? gt`Show accessibility JSON`
+      : gt`Show extracted text`;
   const imageFailed = item.src === null || failedImageSrc === item.src;
   const zoomable = item.type !== "video" && !showingAccessibilityDetails && !imageFailed;
   const unavailable = actionsSource.src === null && actionsSource.asset === undefined;
@@ -324,18 +324,18 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
       ? item.originalUrl
       : browserUrl(item.src);
   const openExternally = actionsSource.onOpenFile
-    ? { label: gt("Open in file viewer"), run: actionsSource.onOpenFile }
+    ? { label: gt`Open in file viewer`, run: actionsSource.onOpenFile }
     : externalUrl
       ? {
-          label: item.originalUrl ? gt("Open original") : gt("Open in browser"),
+          label: item.originalUrl ? gt`Open original` : gt`Open in browser`,
           run: () => {
             void readLocalApi()
               ?.shell.openExternal(externalUrl)
               .catch((error: unknown) => {
                 toastManager.add({
                   type: "error",
-                  title: gt("Could not open link"),
-                  description: error instanceof Error ? error.message : gt("An error occurred."),
+                  title: gt`Could not open link`,
+                  description: error instanceof Error ? error.message : gt`An error occurred.`,
                 });
               });
           },
@@ -406,7 +406,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
         }}
       >
         <DialogTitle className="sr-only">
-          {isVideo ? gt("Expanded video preview") : gt("Expanded image preview")}
+          {isVideo ? gt`Expanded video preview` : gt`Expanded image preview`}
         </DialogTitle>
         <div
           className={cn(
@@ -417,7 +417,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
         >
           <div
             role="toolbar"
-            aria-label={gt("{name} actions", { name: item.name })}
+            aria-label={gt`${{ name: item.name }} actions`}
             className={cn(
               "flex h-10 min-w-full items-center gap-2 rounded-card surface-popover px-1.5",
               editTarget ? "w-max max-w-full" : "w-0",
@@ -434,14 +434,14 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                   onClick={editing ? cancelEdit : close}
                   aria-label={
                     editing
-                      ? gt("Cancel drawing")
+                      ? gt`Cancel drawing`
                       : isVideo
-                        ? gt("Close video preview")
-                        : gt("Close image preview")
+                        ? gt`Close video preview`
+                        : gt`Close image preview`
                   }
                 />
               }
-              label={gt("Back")}
+              label={gt`Back`}
               side="bottom"
             >
               <ArrowLeftIcon aria-hidden="true" />
@@ -520,13 +520,13 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                         ref={editButtonRef}
                         size="icon-sm"
                         variant={editing ? "secondary" : "ghost"}
-                        aria-label={gt("Draw on image")}
+                        aria-label={gt`Draw on image`}
                         aria-pressed={editing}
                         disabled={showingAccessibilityDetails || editStatus.saving}
                         onClick={() => (editing ? cancelEdit() : setEditing(true))}
                       />
                     }
-                    label={gt("Draw on image")}
+                    label={gt`Draw on image`}
                     side="bottom"
                   >
                     <PencilIcon aria-hidden="true" />
@@ -542,7 +542,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                       type="button"
                       size="xs"
                       variant="ghost-muted"
-                      aria-label={gt("Zoom out")}
+                      aria-label={gt`Zoom out`}
                       aria-disabled={!view?.canZoomOut}
                       onClick={() => zoomableImageRef.current?.zoomOut()}
                     >
@@ -552,7 +552,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                       type="button"
                       size="xs"
                       variant="ghost-muted"
-                      aria-label={gt("Zoom {percent}, reset to fit", { percent: zoomPercent })}
+                      aria-label={gt`Zoom ${{ percent: zoomPercent }}, reset to fit`}
                       aria-disabled={!view?.canZoomOut}
                       onClick={() => zoomableImageRef.current?.resetZoom()}
                     >
@@ -562,7 +562,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                       type="button"
                       size="xs"
                       variant="ghost-muted"
-                      aria-label={gt("Zoom in")}
+                      aria-label={gt`Zoom in`}
                       aria-disabled={!view?.canZoomIn}
                       onClick={() => zoomableImageRef.current?.zoomIn()}
                     >
@@ -572,7 +572,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                 ) : null}
                 {item.type !== "video" ? (
                   <MediaBarButton
-                    label={gt("Copy image")}
+                    label={gt`Copy image`}
                     disabled={!canCopyImage}
                     onClick={() => void runByteAction("copy-image")}
                   >
@@ -580,7 +580,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                   </MediaBarButton>
                 ) : null}
                 <MediaBarButton
-                  label={isVideo ? gt("Save video") : gt("Save image")}
+                  label={isVideo ? gt`Save video` : gt`Save image`}
                   disabled={unavailable}
                   onClick={() => void runByteAction("save")}
                 >
@@ -609,8 +609,8 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                 <ExpandedMediaFailure>
                   <p>
                     {openOriginalLink
-                      ? gt("This image could not be loaded.")
-                      : gt("Image unavailable. The file may have been moved or deleted.")}
+                      ? gt`This image could not be loaded.`
+                      : gt`Image unavailable. The file may have been moved or deleted.`}
                   </p>
                   {openOriginalLink}
                 </ExpandedMediaFailure>
@@ -647,7 +647,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
           {imageCount > 1 ? (
             <div
               role="listbox"
-              aria-label={gt("Media in this message")}
+              aria-label={gt`Media in this message`}
               aria-orientation="horizontal"
               className="flex w-0 min-w-full justify-center-safe gap-2 overflow-x-auto p-0.5"
             >
