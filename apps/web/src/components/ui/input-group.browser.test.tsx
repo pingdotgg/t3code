@@ -20,7 +20,7 @@ it("styles the group as invalid only when its input is aria-invalid", async () =
         <InputGroupInput aria-label="Invalid" aria-invalid />
       </InputGroup>
     </div>,
-    { router: false /* styling only, no navigation */ },
+    { router: false },
   );
   const borderColor = (testId: string) =>
     getComputedStyle(screen.getByTestId(testId).element()).borderColor;
@@ -39,7 +39,7 @@ it.each([
       <Field aria-label="Valid" aria-invalid={false} />
       <Field aria-label="Invalid" aria-invalid />
     </div>,
-    { router: false /* styling only, no navigation */ },
+    { router: false },
   );
   const shadow = (name: string) =>
     getComputedStyle(screen.getByRole("textbox", { name }).element().parentElement!).boxShadow;
