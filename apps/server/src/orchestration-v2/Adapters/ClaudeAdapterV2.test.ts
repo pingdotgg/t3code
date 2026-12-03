@@ -9969,8 +9969,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       }
       const terminal = yield* Queue.take(harness.terminalReceipts);
       assert.equal(terminal.status, queryExits ? "failed" : steered ? "completed" : "interrupted");
-      if (steered && !queryExits && terminalReason === "aborted_streaming") {
-        // The steer cut this reply off mid-stream; it must not read as a finished answer.
+      if (!queryExits) {
+        // An aborted_streaming cut this reply off mid-stream; it must not read as a finished answer.
         const partial = harness.events.findLast(
           (event) =>
             event.type === "turn_item.updated" &&
@@ -9979,7 +9979,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         );
         assert.equal(
           partial?.type === "turn_item.updated" ? partial.turnItem.status : undefined,
-          "interrupted",
+          terminalReason === "aborted_streaming" ? "interrupted" : "completed",
         );
       }
       if (!queryExits && terminalReason === "aborted_streaming") {
@@ -28220,6 +28220,56 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             "final answer: The linter has run.",
             "Stop hook asked Claude to continue: [./check.sh]: Run the tests.",
           ]);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            Layer.mergeAll(
+              IdAllocator.layer,
+              McpProviderSessions.layer,
+              NodeServices.layer,
+              NodeCrypto.layer,
+            ),
+          ),
+        ),
+    );
+
+    it.effect(
+      "keeps the completed answer before a Stop hook when aborted_streaming stops the continuation",
+      () =>
+        Effect.gen(function* () {
+          const harness = yield* makeWakeHarness;
+          yield* harness.runtime.startTurn(
+            makeClaudeTestTurnInput({
+              threadId: harness.threadId,
+              providerThread: harness.providerThread,
+              now: yield* DateTime.now,
+              attemptId: RunAttemptId.make("stop-hook-abort-attempt"),
+              text: "Check the changes.",
+              attachments: [],
+            }),
+          );
+          for (const frame of [
+            makeAssistantTextFrame({ uuid: "answer", text: "Here is the answer." }),
+            stopHookFeedback("stop-hook", "./check.sh", "Run the formatter before finishing."),
+            makeResultFrame({
+              uuid: "result",
+              result: "",
+              terminalReason: "aborted_streaming",
+            }),
+          ]) {
+            yield* Queue.offer(harness.sdkMessages, frame);
+          }
+          assert.equal((yield* Queue.take(harness.terminalReceipts)).status, "interrupted");
+          const answer = harness.events.findLast(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "assistant_message" &&
+              event.turnItem.text === "Here is the answer.",
+          );
+          assert.deepInclude(answer?.type === "turn_item.updated" ? answer.turnItem : undefined, {
+            status: "completed",
+            phase: "final_answer",
+          });
         }).pipe(
           Effect.scoped,
           Effect.provide(

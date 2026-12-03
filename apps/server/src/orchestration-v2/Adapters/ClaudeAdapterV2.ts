@@ -5784,7 +5784,7 @@ interface ActiveClaudeTurnContext {
         text: string | null;
       }
     >;
-    // The root reply the latest assistant frame carried; a steer's aborted_streaming cuts it off.
+    // The root reply the latest assistant frame carried; aborted_streaming cuts it off.
     lastReply: {
       readonly nativeItemId: string;
       readonly text: string;
@@ -10455,6 +10455,17 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             yield* assistantDeltas.flushTurn(input.context.nativeTurnId);
           } else {
             yield* cutOffStreamedText(input.context);
+            const cutOffReply = input.context.assistant.lastReply;
+            input.context.assistant.lastReply = null;
+            if (input.result?.terminal_reason === "aborted_streaming" && cutOffReply !== null) {
+              yield* publishAssistantArtifacts({
+                context: input.context,
+                ...cutOffReply,
+                createdAt: cutOffReply.startedAt,
+                status: "interrupted",
+                completedAt: input.completedAt,
+              });
+            }
           }
           if (input.status === "completed" && input.context.appContextOffered !== undefined) {
             deliveredAppContext.set(input.context.nativeThreadId, input.context.appContextOffered);
@@ -12012,6 +12023,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             const now = yield* DateTime.now;
             // Claude ended its native turn on this reply; the run continues only for the hook.
             const answer = context.assistant.lastReply;
+            context.assistant.lastReply = null;
             if (answer !== null) {
               yield* publishAssistantArtifacts({
                 context,
@@ -12066,6 +12078,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               reasoning.messageId = event.message.id;
               reasoning.streamBlocks.clear();
               context.assistant.streamBlocks.clear();
+              context.assistant.lastReply = null;
               const usage: ClaudeMessageUsage = event.message.usage ?? {};
               context.streamUsage = { messageId: event.message.id, usage };
               yield* emitContextUsage(context, usage, true);
@@ -13378,6 +13391,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               context.heldResult = message;
               // Claude ended its native turn on this reply; the run continues only for the steer.
               const answer = context.assistant.lastReply;
+              context.assistant.lastReply = null;
               if (answer !== null) {
                 yield* publishAssistantArtifacts({
                   context,
