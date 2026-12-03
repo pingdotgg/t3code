@@ -42,13 +42,13 @@ const isTransient = (cause: Cause.Cause<unknown>) =>
  * tag change or visit is left out, so it does not drop the queued change.
  */
 function seenState(thread: OrchestrationV2ThreadShell) {
+  const order = [thread.pinOrderKey ?? null, thread.activeOrderKey ?? null];
   return JSON.stringify([
     thread.latestRunId,
     thread.status,
     thread.itemCount,
     thread.pendingRuntimeRequest?.id ?? null,
     thread.settledOverride,
-    thread.pinOrderKey ?? null,
     ...[
       thread.settledAt,
       thread.unsettledAt,
@@ -56,6 +56,8 @@ function seenState(thread: OrchestrationV2ThreadShell) {
       thread.snoozedAt,
       thread.pinnedAt,
     ].map((time) => (time == null ? null : DateTime.toEpochMillis(time))),
+    // Only when set, so a change stored before order keys were compared still matches.
+    ...(order.some((key) => key !== null) ? [order] : []),
   ]);
 }
 
