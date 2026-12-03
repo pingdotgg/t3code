@@ -1,6 +1,7 @@
 export type ClaudeRecordingQueryMode =
   | "streaming"
   | "restart"
+  | "missing_conversation"
   | "resume_at_cursor"
   | "fork_session"
   | "fork_session_prior_turn"
