@@ -2594,6 +2594,172 @@ it.effect("thread resume replays a deleted thread's deletion and nothing recorde
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
+it.effect("subscribeOrchestrationV2Thread emits text-deltas only when opted in", () =>
+  Effect.gen(function* () {
+    const now = DateTime.makeUnsafe("2026-10-13T00:00:00.000Z");
+    const later = DateTime.makeUnsafe("2026-10-13T00:00:01.000Z");
+    const threadId = ThreadId.make("thread:text-deltas-opt-in");
+    const messageId = MessageId.make("message:text-deltas");
+    const itemId = TurnItemId.make("item:text-deltas");
+    const stored = (
+      sequence: number,
+      event: Omit<OrchestrationV2DomainEvent, "id" | "threadId">,
+    ): OrchestrationV2StoredEvent => ({
+      sequence,
+      commandId: null,
+      event: {
+        id: EventId.make(`delta:${sequence}`),
+        threadId,
+        ...event,
+      } as OrchestrationV2DomainEvent,
+    });
+    const makeMessage = (text: string, streaming: boolean, updatedAt: DateTime.Utc) => ({
+      id: messageId,
+      threadId,
+      runId: null,
+      nodeId: null,
+      role: "assistant" as const,
+      text,
+      attachments: [],
+      streaming,
+      createdBy: "agent" as const,
+      creationSource: "provider" as const,
+      createdAt: now,
+      updatedAt,
+    });
+    const makeReplyItem = (text: string, streaming: boolean, updatedAt: DateTime.Utc) => ({
+      id: itemId,
+      type: "assistant_message" as const,
+      threadId,
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: streaming ? ("running" as const) : ("completed" as const),
+      title: null,
+      startedAt: now,
+      completedAt: streaming ? null : updatedAt,
+      updatedAt,
+      messageId,
+      text,
+      streaming,
+    });
+    const makeToolItem = (id: string, ordinal: number) => ({
+      id: TurnItemId.make(id),
+      type: "command_execution" as const,
+      threadId,
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal,
+      status: "completed" as const,
+      title: "Check",
+      input: "pwd",
+      exitCode: 0,
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+    });
+    const liveEvents: ReadonlyArray<OrchestrationV2StoredEvent> = [
+      stored(1, {
+        type: "message.updated",
+        occurredAt: now,
+        payload: makeMessage("Hel", true, now),
+      }),
+      stored(2, {
+        type: "turn-item.updated",
+        occurredAt: now,
+        payload: makeReplyItem("Hel", true, now),
+      }),
+      // Non-coalescible completed tool flushes each streaming pair immediately without timers.
+      stored(3, {
+        type: "turn-item.updated",
+        occurredAt: now,
+        payload: makeToolItem("item:tool-1", 2),
+      }),
+      stored(4, {
+        type: "message.updated",
+        occurredAt: later,
+        payload: makeMessage("Hello", true, later),
+      }),
+      stored(5, {
+        type: "turn-item.updated",
+        occurredAt: later,
+        payload: makeReplyItem("Hello", true, later),
+      }),
+      stored(6, {
+        type: "turn-item.updated",
+        occurredAt: later,
+        payload: makeToolItem("item:tool-2", 3),
+      }),
+      stored(7, {
+        type: "message.updated",
+        occurredAt: later,
+        payload: makeMessage("Hello!", false, later),
+      }),
+      stored(8, {
+        type: "turn-item.updated",
+        occurredAt: later,
+        payload: makeReplyItem("Hello!", false, later),
+      }),
+    ];
+    const collect = (acceptTextDeltas: boolean) =>
+      subscribeOrchestrationV2Thread({
+        threadId,
+        afterSequence: 0,
+        acceptDedupedBodies: true,
+        ...(acceptTextDeltas ? { acceptTextDeltas: true } : {}),
+      }).pipe(
+        Effect.flatMap(Stream.runCollect),
+        Effect.map((items) => Array.from(items)),
+        Effect.provideService(ThreadManagement.ThreadManagementService, {
+          ensureLegacyTranscript: () => Effect.void,
+          streamStoredEventsFrom: () => Stream.fromIterable(liveEvents),
+        } as unknown as ThreadManagement.ThreadManagementService["Service"]),
+      );
+
+    const legacyItems = yield* collect(false);
+    const deltaItems = yield* collect(true);
+
+    assert.isTrue(legacyItems.every((item) => item.kind === "event"));
+    assert.deepEqual(
+      deltaItems.map((item) => [item.kind, "sequence" in item ? item.sequence : null]),
+      [
+        ["event", 1],
+        ["event", 2],
+        ["event", 3],
+        ["text-delta", 5],
+        ["event", 6],
+        ["text-delta", 8],
+      ],
+    );
+    const fused = deltaItems[3];
+    assert.equal(fused?.kind, "text-delta");
+    if (fused?.kind === "text-delta" && fused.target === "message") {
+      assert.equal(fused.id, messageId);
+      assert.equal(fused.mirrorItemId, itemId);
+      assert.equal(fused.offset, 3);
+      assert.equal(fused.chunk, "lo");
+      assert.equal(fused.done, undefined);
+    }
+    const doneFused = deltaItems[5];
+    assert.equal(doneFused?.kind, "text-delta");
+    if (doneFused?.kind === "text-delta" && doneFused.target === "message") {
+      assert.equal(doneFused.id, messageId);
+      assert.equal(doneFused.mirrorItemId, itemId);
+      assert.equal(doneFused.offset, 5);
+      assert.equal(doneFused.chunk, "!");
+      assert.equal(doneFused.done, true);
+    }
+  }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
+);
+
 // A prune pass can delete replayed rows after the boundary check; the read must not be trusted.
 it.effect.each(["thread", "shell"] as const)(
   "%s resume loads a snapshot when pruning advances during the replay read",
