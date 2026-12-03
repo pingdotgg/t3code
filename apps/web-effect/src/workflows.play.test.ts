@@ -286,6 +286,34 @@ it.effect("welcome reads no agent history until asked, then lists the projects i
   ),
 );
 
+const welcomeWithClaude = (url: string) =>
+  LayersFixtures.makeTestWith(
+    { url },
+    OnboardingApiFixtures.makeMemory({
+      ...OnboardingApiFixtures.defaultOnboardingMemoryState,
+      welcome: {
+        ...OnboardingApiFixtures.defaultOnboardingMemoryState.welcome,
+        providers: [readyClaude],
+      },
+    }),
+  );
+
+it.effect("Settings' import link opens welcome reviewing this computer's projects", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.text("/Users/memory/code/t3code")).toExist();
+  }).pipe(Effect.provide(welcomeWithClaude("/welcome#projects:local"))),
+);
+
+it.effect("an import link for another computer leaves welcome instead of using this one", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const router = yield* Router.Router;
+    yield* play.expect(Locator.text("Welcome to T3 Code")).toBeAbsent();
+    assert.notMatch(router.location().url, /^\/welcome/);
+  }).pipe(Effect.provide(welcomeWithClaude("/welcome#projects:elsewhere"))),
+);
+
 it.effect("welcome without an agent scans nothing and starts", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));

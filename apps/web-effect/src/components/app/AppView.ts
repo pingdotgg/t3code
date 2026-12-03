@@ -182,7 +182,10 @@ export function AppView(
   if (model.route._tag === "Welcome") {
     return WelcomeView(h, {
       fallback: pageFallback(h, m),
-      props: { keybindings: model.keybindings },
+      props: {
+        keybindings: model.keybindings,
+        primaryEnvironmentId: model.environments.find((env) => env.primary)?.environmentId ?? null,
+      },
       onEmit: (event) =>
         event._tag === "Finished"
           ? AppMessage.RequestedGoHome()

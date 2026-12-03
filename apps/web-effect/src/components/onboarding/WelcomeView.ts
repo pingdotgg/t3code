@@ -1,5 +1,5 @@
-import { Command, Component, Subscription, UiSchema, type View } from "effect/ui";
-import { Html } from "effect/ui/html";
+import { Command, Component, Router, Subscription, UiSchema, type View } from "effect/ui";
+import { Html, HtmlCommand } from "effect/ui/html";
 import {
   AgentSessionScanResult,
   AgentSessionSource,
@@ -7,6 +7,7 @@ import {
   ProviderInstanceId,
   ProjectId,
   ResolvedKeybindingsConfig,
+  EnvironmentId,
 } from "@t3tools/contracts";
 import { msg, plural, part as gtPart } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
@@ -107,6 +108,8 @@ export const WelcomeModel = Schema.Struct({
 export type WelcomeModel = typeof WelcomeModel.Type;
 
 export const WelcomeMessage = UiSchema.TaggedEnum({
+  /** The page's `#hash`: Settings and setup links resume it at a section of one computer. */
+  ReadResumeHash: { hash: Schema.String },
   SucceededLoadWelcome: {
     label: Schema.String,
     os: Schema.String,
@@ -170,6 +173,24 @@ const loadWelcome = (api: typeof OnboardingApi.OnboardingApi.Service) =>
 
 const failed = (error: { readonly _tag: string; readonly message: string }) =>
   WelcomeMessage.FailedAction({ message: OnboardingApi.onboardingErrorText(error) });
+
+/** The project-import section, which `#projects:<environment>` scrolls to. */
+const ProjectsSection = Html.ref("WelcomeProjectsSection", "section");
+
+class ReadResumeHash extends Command.Service<ReadResumeHash>()("onboarding/ReadResumeHash", {
+  args: {},
+  success: WelcomeMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      Router.Router,
+      (router) => () =>
+        Effect.sync(() =>
+          WelcomeMessage.ReadResumeHash({ hash: router.location().hash.replace(/^#/, "") }),
+        ),
+    ),
+  );
+}
 
 class LoadWelcome extends Command.Service<LoadWelcome>()("onboarding/LoadWelcome", {
   args: { refresh: Schema.Boolean },
@@ -344,8 +365,13 @@ class ImportAndStart extends Command.Service<ImportAndStart>()("onboarding/Impor
   );
 }
 
-const Section = <M, C extends View.Children<M>>(h: Html.H<M>, title: string, body: C) =>
-  h.section
+const Section = <M, C extends View.Children<M>>(
+  h: Html.H<M>,
+  title: string,
+  body: C,
+  anchor?: string,
+) =>
+  (anchor === undefined ? h.section : h.section.ref(ProjectsSection).attr("id", anchor))
     .attr("aria-label", title)
     .class("grid gap-x-10 border-b border-border/60 py-4 sm:grid-cols-[6rem_minmax(0,1fr)]")
     .children(
@@ -371,6 +397,8 @@ const codexNeedsSetup = (provider: ServerProvider, state: WelcomeAgentState) =>
 export const WelcomeViewProps = Schema.Struct({
   /** The user's keymap, which the setup terminal's shortcuts follow. */
   keybindings: ResolvedKeybindingsConfig,
+  /** The computer this page sets up; a resume link for another one does not fall back to it. */
+  primaryEnvironmentId: Schema.NullOr(EnvironmentId),
 });
 
 export const WelcomeView = Html.component({
@@ -403,8 +431,26 @@ export const WelcomeView = Html.component({
         reviewingProjects: false,
         scanRequested: false,
         includeUsage: true,
-      }).run(LoadWelcome.make({ refresh: true })),
+      })
+        .run(LoadWelcome.make({ refresh: true }))
+        .run(ReadResumeHash.make({})),
     update: {
+      // apps/web's welcome route: `#projects:<env>` opens the project review and `#agents:<env>`
+      // the agents, for that computer only; one this page doesn't set up leaves setup.
+      ReadResumeHash: ($, { hash }) => {
+        const reviewProjects = hash.startsWith("projects:");
+        if (!reviewProjects && !hash.startsWith("agents:")) return $;
+        if (hash.slice(hash.indexOf(":") + 1) !== $.props.primaryEnvironmentId) {
+          return $.emit(WelcomeEvents.Finished());
+        }
+        if (!reviewProjects) return $;
+        const step = $.evolve({ scanRequested: true, reviewingProjects: true })
+          .run(ScanProjects.make({}))
+          .run(
+            HtmlCommand.scrollIntoView(ProjectsSection, () => Component.noop, { block: "start" }),
+          );
+        return $.model.includeUsage ? step.run(AllowUsageAccess.make({})) : step;
+      },
       SucceededLoadWelcome: ($, { label, os, cwd, providers, binaryPaths, codexModes }) => {
         const groups = groupWelcomeAgents(providers);
         // Opened once the finished checks find nothing, since adding an agent is then the task.
@@ -534,6 +580,10 @@ export const WelcomeView = Html.component({
     ],
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
+      const projectsAnchor =
+        h.props.primaryEnvironmentId === null
+          ? undefined
+          : `projects:${h.props.primaryEnvironmentId}`;
       const label = model.label ?? m(msg("this computer"));
       const usageLabel = m(
         msg(
@@ -913,191 +963,203 @@ export const WelcomeView = Html.component({
                     !model.scanRequested
                       ? sourceNames.length === 0
                         ? null
-                        : Section(h, m(msg("Projects")), [findProjects])
-                      : Section(h, m(msg("Projects")), [
-                          model.scanError
-                            ? h.div
-                                .class("flex items-center gap-3 text-sm text-muted-foreground")
-                                .children(
-                                  h.span.class("min-w-0 flex-1").children(m(model.scanError)),
-                                  Button(h, {
-                                    variant: "outline",
-                                    size: "compact",
-                                    onPress: WelcomeMessage.PressedRetryScan(),
-                                  }).children(m(msg("Retry"))),
-                                )
-                            : model.scan === null
-                              ? h.p
-                                  .class("text-sm leading-10 text-muted-foreground")
+                        : Section(h, m(msg("Projects")), [findProjects], projectsAnchor)
+                      : Section(
+                          h,
+                          m(msg("Projects")),
+                          [
+                            model.scanError
+                              ? h.div
+                                  .class("flex items-center gap-3 text-sm text-muted-foreground")
                                   .children(
-                                    m(
-                                      msg`Looking for projects in your ${{ sources: importSources }} history…`,
-                                    ),
+                                    h.span.class("min-w-0 flex-1").children(m(model.scanError)),
+                                    Button(h, {
+                                      variant: "outline",
+                                      size: "compact",
+                                      onPress: WelcomeMessage.PressedRetryScan(),
+                                    }).children(m(msg("Retry"))),
                                   )
-                              : candidates.length === 0
+                              : model.scan === null
                                 ? h.p
-                                    .class("text-sm text-muted-foreground")
+                                    .class("text-sm leading-10 text-muted-foreground")
                                     .children(
                                       m(
-                                        msg(
-                                          "No projects found yet. Add one from the sidebar once you start.",
-                                        ),
+                                        msg`Looking for projects in your ${{ sources: importSources }} history…`,
                                       ),
                                     )
-                                : h.div.children(
-                                    h.div.class("flex min-h-10 items-center gap-3 py-1").children(
-                                      h.div
-                                        .class("flex min-w-0 flex-1 items-center gap-3")
-                                        .children(
-                                          h.span
-                                            .class(
-                                              "flex size-5 shrink-0 items-center justify-center",
-                                            )
-                                            .children(
-                                              Checkbox(h, {
-                                                key: "projects:all",
-                                                checked: picked.length > 0,
-                                                label: m(msg("Import projects and their threads")),
-                                                disabled: starting,
-                                                onCheckedChange: (checked) =>
-                                                  WelcomeMessage.ToggledAllProjects({ checked }),
-                                              }),
-                                            ),
-                                          h.span
-                                            .class("min-w-0 flex-1")
-                                            .children(
-                                              h.span
-                                                .class("block text-sm font-medium text-foreground")
-                                                .children(
-                                                  picked.length > 0
-                                                    ? m(
-                                                        msg`${plural({ count: picked.length }, { one: gtPart`Import ${{ count: picked.length }} project and their threads`, other: gtPart`Import ${{ count: picked.length }} projects and their threads` })}`,
-                                                      )
-                                                    : m(msg("Import projects and their threads")),
-                                                ),
-                                              h.span
-                                                .class("block text-xs text-muted-foreground")
-                                                .children(
-                                                  m(
-                                                    msg`From your ${{ sources: importSources }} history`,
-                                                  ),
-                                                ),
-                                            ),
+                                : candidates.length === 0
+                                  ? h.p
+                                      .class("text-sm text-muted-foreground")
+                                      .children(
+                                        m(
+                                          msg(
+                                            "No projects found yet. Add one from the sidebar once you start.",
+                                          ),
                                         ),
-                                      Button(h, {
-                                        variant: "ghost-muted",
-                                        size: "xs",
-                                        onPress: WelcomeMessage.ToggledReviewProjects(),
-                                      })
-                                        .attr(
-                                          "aria-expanded",
-                                          model.reviewingProjects ? "true" : "false",
-                                        )
-                                        .children(
-                                          model.reviewingProjects
-                                            ? m(msg("Hide"))
-                                            : m(
-                                                msg`${plural({ count: candidates.length }, { one: gtPart`Review all ${{ count: candidates.length }}`, other: gtPart`Review all ${{ count: candidates.length }}` })}`,
-                                              ),
-                                          h.span
-                                            .class(model.reviewingProjects ? "rotate-180" : "")
-                                            .children(Icons.chevronDown(h, 14)),
-                                        ),
-                                    ),
-                                    model.reviewingProjects
-                                      ? h.div.class("-mx-1.5 mt-1 min-w-0").children(
-                                          h.div
-                                            .class(
-                                              "flex items-center justify-between gap-3 px-2 text-xs text-muted-foreground",
-                                            )
-                                            .children(
-                                              h.span
-                                                .attr("role", "status")
-                                                .children(
-                                                  m(
-                                                    msg`${plural({ selected: picked.length }, { one: gtPart`${{ selected: picked.length }} of ${{ total: candidates.length }} selected`, other: gtPart`${{ selected: picked.length }} of ${{ total: candidates.length }} selected` })}`,
+                                      )
+                                  : h.div.children(
+                                      h.div.class("flex min-h-10 items-center gap-3 py-1").children(
+                                        h.div
+                                          .class("flex min-w-0 flex-1 items-center gap-3")
+                                          .children(
+                                            h.span
+                                              .class(
+                                                "flex size-5 shrink-0 items-center justify-center",
+                                              )
+                                              .children(
+                                                Checkbox(h, {
+                                                  key: "projects:all",
+                                                  checked: picked.length > 0,
+                                                  label: m(
+                                                    msg("Import projects and their threads"),
                                                   ),
-                                                ),
-                                              h.div.class("flex items-center gap-1").children(
-                                                Button(h, {
-                                                  variant: "ghost",
-                                                  size: "xs",
-                                                  disabled: picked.length === candidates.length,
-                                                  onPress:
-                                                    WelcomeMessage.PressedSelectAllProjects(),
-                                                }).children(m(msg("Select all"))),
-                                                Button(h, {
-                                                  variant: "ghost",
-                                                  size: "xs",
-                                                  disabled: picked.length === 0,
-                                                  onPress: WelcomeMessage.PressedSelectNoProjects(),
-                                                }).children(m(msg("Select none"))),
+                                                  disabled: starting,
+                                                  onCheckedChange: (checked) =>
+                                                    WelcomeMessage.ToggledAllProjects({ checked }),
+                                                }),
                                               ),
-                                            ),
-                                          h.ul
-                                            .class("mt-1 max-h-80 space-y-0.5 overflow-y-auto pr-3")
-                                            .children(
-                                              candidates.map((candidate) =>
-                                                h.li
-                                                  .key(candidate.path)
-                                                  .class("flex min-h-10 items-center gap-3 py-1")
+                                            h.span
+                                              .class("min-w-0 flex-1")
+                                              .children(
+                                                h.span
+                                                  .class(
+                                                    "block text-sm font-medium text-foreground",
+                                                  )
                                                   .children(
-                                                    h.span
-                                                      .class("grid size-6 place-items-center")
-                                                      .children(
-                                                        Checkbox(h, {
-                                                          key: `project:${candidate.path}`,
-                                                          checked:
-                                                            model.picked[candidate.path] === true,
-                                                          label: m(
-                                                            msg`Import ${{ project: candidate.title }}`,
-                                                          ),
-                                                          disabled: starting,
-                                                          onCheckedChange: (checked) =>
-                                                            WelcomeMessage.ToggledProject({
-                                                              path: candidate.path,
-                                                              checked,
-                                                            }),
-                                                        }),
-                                                      ),
-                                                    h.div
-                                                      .class("min-w-0 flex-1")
-                                                      .children(
-                                                        h.span
-                                                          .class(
-                                                            "block truncate text-sm font-medium",
-                                                          )
-                                                          .children(candidate.title),
-                                                        h.span
-                                                          .class(
-                                                            "block truncate font-mono text-xs text-muted-foreground",
-                                                          )
-                                                          .children(candidate.path),
-                                                      ),
-                                                    h.span
-                                                      .class(
-                                                        "shrink-0 text-xs text-muted-foreground tabular-nums",
-                                                      )
-                                                      .children(
-                                                        candidate.alreadyImported
-                                                          ? m(msg("Added"))
-                                                          : m(
-                                                              msg`${plural({ count: candidate.threadCount }, { one: gtPart`${{ count: candidate.threadCount }} thread`, other: gtPart`${{ count: candidate.threadCount }} threads` })}`,
-                                                            ),
-                                                      ),
+                                                    picked.length > 0
+                                                      ? m(
+                                                          msg`${plural({ count: picked.length }, { one: gtPart`Import ${{ count: picked.length }} project and their threads`, other: gtPart`Import ${{ count: picked.length }} projects and their threads` })}`,
+                                                        )
+                                                      : m(msg("Import projects and their threads")),
+                                                  ),
+                                                h.span
+                                                  .class("block text-xs text-muted-foreground")
+                                                  .children(
+                                                    m(
+                                                      msg`From your ${{ sources: importSources }} history`,
+                                                    ),
                                                   ),
                                               ),
-                                            ),
-                                        )
-                                      : null,
-                                    model.scan?.truncated
-                                      ? h.p
-                                          .attr("role", "status")
-                                          .class("pl-8 text-xs text-muted-foreground")
-                                          .children(m(SCAN_LIMIT_MESSAGE))
-                                      : null,
-                                  ),
-                        ]),
+                                          ),
+                                        Button(h, {
+                                          variant: "ghost-muted",
+                                          size: "xs",
+                                          onPress: WelcomeMessage.ToggledReviewProjects(),
+                                        })
+                                          .attr(
+                                            "aria-expanded",
+                                            model.reviewingProjects ? "true" : "false",
+                                          )
+                                          .children(
+                                            model.reviewingProjects
+                                              ? m(msg("Hide"))
+                                              : m(
+                                                  msg`${plural({ count: candidates.length }, { one: gtPart`Review all ${{ count: candidates.length }}`, other: gtPart`Review all ${{ count: candidates.length }}` })}`,
+                                                ),
+                                            h.span
+                                              .class(model.reviewingProjects ? "rotate-180" : "")
+                                              .children(Icons.chevronDown(h, 14)),
+                                          ),
+                                      ),
+                                      model.reviewingProjects
+                                        ? h.div.class("-mx-1.5 mt-1 min-w-0").children(
+                                            h.div
+                                              .class(
+                                                "flex items-center justify-between gap-3 px-2 text-xs text-muted-foreground",
+                                              )
+                                              .children(
+                                                h.span
+                                                  .attr("role", "status")
+                                                  .children(
+                                                    m(
+                                                      msg`${plural({ selected: picked.length }, { one: gtPart`${{ selected: picked.length }} of ${{ total: candidates.length }} selected`, other: gtPart`${{ selected: picked.length }} of ${{ total: candidates.length }} selected` })}`,
+                                                    ),
+                                                  ),
+                                                h.div.class("flex items-center gap-1").children(
+                                                  Button(h, {
+                                                    variant: "ghost",
+                                                    size: "xs",
+                                                    disabled: picked.length === candidates.length,
+                                                    onPress:
+                                                      WelcomeMessage.PressedSelectAllProjects(),
+                                                  }).children(m(msg("Select all"))),
+                                                  Button(h, {
+                                                    variant: "ghost",
+                                                    size: "xs",
+                                                    disabled: picked.length === 0,
+                                                    onPress:
+                                                      WelcomeMessage.PressedSelectNoProjects(),
+                                                  }).children(m(msg("Select none"))),
+                                                ),
+                                              ),
+                                            h.ul
+                                              .class(
+                                                "mt-1 max-h-80 space-y-0.5 overflow-y-auto pr-3",
+                                              )
+                                              .children(
+                                                candidates.map((candidate) =>
+                                                  h.li
+                                                    .key(candidate.path)
+                                                    .class("flex min-h-10 items-center gap-3 py-1")
+                                                    .children(
+                                                      h.span
+                                                        .class("grid size-6 place-items-center")
+                                                        .children(
+                                                          Checkbox(h, {
+                                                            key: `project:${candidate.path}`,
+                                                            checked:
+                                                              model.picked[candidate.path] === true,
+                                                            label: m(
+                                                              msg`Import ${{ project: candidate.title }}`,
+                                                            ),
+                                                            disabled: starting,
+                                                            onCheckedChange: (checked) =>
+                                                              WelcomeMessage.ToggledProject({
+                                                                path: candidate.path,
+                                                                checked,
+                                                              }),
+                                                          }),
+                                                        ),
+                                                      h.div
+                                                        .class("min-w-0 flex-1")
+                                                        .children(
+                                                          h.span
+                                                            .class(
+                                                              "block truncate text-sm font-medium",
+                                                            )
+                                                            .children(candidate.title),
+                                                          h.span
+                                                            .class(
+                                                              "block truncate font-mono text-xs text-muted-foreground",
+                                                            )
+                                                            .children(candidate.path),
+                                                        ),
+                                                      h.span
+                                                        .class(
+                                                          "shrink-0 text-xs text-muted-foreground tabular-nums",
+                                                        )
+                                                        .children(
+                                                          candidate.alreadyImported
+                                                            ? m(msg("Added"))
+                                                            : m(
+                                                                msg`${plural({ count: candidate.threadCount }, { one: gtPart`${{ count: candidate.threadCount }} thread`, other: gtPart`${{ count: candidate.threadCount }} threads` })}`,
+                                                              ),
+                                                        ),
+                                                    ),
+                                                ),
+                                              ),
+                                          )
+                                        : null,
+                                      model.scan?.truncated
+                                        ? h.p
+                                            .attr("role", "status")
+                                            .class("pl-8 text-xs text-muted-foreground")
+                                            .children(m(SCAN_LIMIT_MESSAGE))
+                                        : null,
+                                    ),
+                          ],
+                          projectsAnchor,
+                        ),
                     WelcomePhone(h, {}),
                   ),
                   h.div.class("mt-6 flex flex-wrap items-center justify-between gap-3").children(
@@ -1161,6 +1223,7 @@ export const WelcomeView = Html.component({
     },
   })
   .pipe(
+    Component.provide(ReadResumeHash.layer),
     Component.provide(LoadWelcome.layer),
     Component.provide(ScanProjects.layer),
     Component.provide(AllowUsageAccess.layer),
