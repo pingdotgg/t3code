@@ -119,7 +119,15 @@ describe("Esc in a shortcut recorder", () => {
   });
 
   it.each([
-    { name: "existing binding", field: existingField, open: () => activate(existingPill, "click") },
+    {
+      name: "existing binding",
+      field: existingField,
+      open: async () => {
+        await activate(page.getByRole("searchbox", { name: "Search keybindings" }), "focus");
+        await userEvent.keyboard("Toggle sidebar");
+        await activate(existingPill, "click");
+      },
+    },
     {
       name: "new binding",
       field: newField,
