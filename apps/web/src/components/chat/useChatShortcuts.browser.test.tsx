@@ -12,6 +12,7 @@ import { render } from "../../../test/render";
 import { Dialog, DialogPopup } from "../ui/dialog";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Popover, PopoverPopup } from "../ui/popover";
+import { Sheet, SheetHeader, SheetPopup, SheetTitle } from "../ui/sheet";
 import type { ChatComposerHandle } from "./ChatComposer";
 import { composerFloatingLayerProps } from "./composerEventScope";
 import { useChatShortcuts } from "./useChatShortcuts";
@@ -608,16 +609,21 @@ it("lets Escape close the narrow right panel instead of stopping the thread", as
       fallback: () => undefined,
     });
     return (
-      <RightPanelSheet
+      <Sheet
         open={open}
-        animationDurationMs={0}
-        onClose={() => {
+        onOpenChange={(next) => {
+          if (next) return;
           ran.push("close");
           setOpen(false);
         }}
       >
-        <button type="button">Close Files</button>
-      </RightPanelSheet>
+        <SheetPopup transitionDurationMs={0} side="right" showCloseButton={false} keepMounted>
+          <SheetHeader className="sr-only">
+            <SheetTitle>Workspace panel</SheetTitle>
+          </SheetHeader>
+          <button type="button">Close Files</button>
+        </SheetPopup>
+      </Sheet>
     );
   }
   await using _screen = await render(<ChatWithEscapeStop />, options);
