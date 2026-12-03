@@ -522,6 +522,19 @@ export const make = Effect.gen(function* () {
     UPDATE workflow_runs SET updated_at = ${at}
     WHERE run_id = ${runId} AND status != 'paused'
   `;
+  // Queued and returning runs show how many requests sit ahead of them in the pool, so bump their
+  // `updated_at` when their pool's queue order changes.
+  const touchQueuedPools = (pools: ReadonlyArray<string>, at: string) => {
+    const unique = [...new Set(pools)];
+    if (unique.length === 0) return Effect.void;
+    return sql`
+      UPDATE workflow_runs SET updated_at = ${at}
+      WHERE status != 'paused' AND run_id IN (
+        SELECT DISTINCT run_id FROM workflow_pool_places
+        WHERE ${sql.in("pool", unique)} AND state IN ('queued', 'returning')
+      )
+    `;
+  };
   // Shares the enclosing step operation's span.
   const writeStep = Effect.fnUntraced(function* <E>(
     runId: string,
@@ -648,11 +661,10 @@ export const make = Effect.gen(function* () {
     });
   });
 
-  // A request goes in while the pool holds fewer than its limit and than the smallest limit of
-  // those inside; queued ones in the order they asked, the first to wait holding back the rest.
-  // A resumed run goes ahead of them and takes back all its places, in every pool, or none: a run
-  // that is not going holds nothing. A paused run is passed over. Run inside a transaction.
-  const give = Effect.gen(function* () {
+  // Grants pool places in request order while below the smallest held limit, with resumed runs
+  // ahead taking all their places or none, and paused runs skipped. Run inside a transaction;
+  // shares the enclosing pool operation's span.
+  const give = Effect.fnUntraced(function* (at: string) {
     const places = yield* sql<
       Omit<PlaceRow, "state"> & {
         readonly state: PlaceRow["state"] | "held";
@@ -724,11 +736,18 @@ export const make = Effect.gen(function* () {
     for (const place of given) {
       yield* sql`UPDATE workflow_pool_places SET state = 'held' WHERE seq = ${place.seq}`;
     }
+    if (given.length > 0) {
+      yield* touchQueuedPools(
+        given.map((place) => place.pool),
+        at,
+      );
+    }
     return given;
   });
 
   return WorkflowStore.of({
     placeAsked: Effect.fn("WorkflowStore.placeAsked")(function* (place) {
+      const at = yield* now;
       const asked = yield* sql
         .withTransaction(
           Effect.gen(function* () {
@@ -738,7 +757,7 @@ export const make = Effect.gen(function* () {
               FROM workflow_runs WHERE run_id = ${place.runId} AND ended_at IS NULL
               ON CONFLICT (run_id, name) DO NOTHING
             `;
-            const given = yield* give;
+            const given = yield* give(at);
             // Read back, so asking again after a crash knows a place it was already given.
             const [own] = yield* sql<{ readonly state: string }>`
               SELECT state FROM workflow_pool_places
@@ -757,9 +776,24 @@ export const make = Effect.gen(function* () {
       return asked;
     }),
     placeLeft: Effect.fn("WorkflowStore.placeLeft")(function* (runId, name) {
+      const at = yield* now;
       yield* write(
         runId,
-        sql`DELETE FROM workflow_pool_places WHERE run_id = ${runId} AND name = ${name}`,
+        sql.withTransaction(
+          Effect.gen(function* () {
+            const left = yield* sql<{ readonly pool: string; readonly state: string }>`
+              DELETE FROM workflow_pool_places
+              WHERE run_id = ${runId} AND name = ${name}
+              RETURNING pool, state
+            `;
+            yield* touchQueuedPools(
+              left
+                .filter((row) => row.state === "queued" || row.state === "returning")
+                .map((row) => row.pool),
+              at,
+            );
+          }),
+        ),
       );
     }),
     placesBack: Effect.fn("WorkflowStore.placesBack")(function* (runId) {
@@ -779,6 +813,10 @@ export const make = Effect.gen(function* () {
               SET status = 'waiting', detail = ${`queue ${first.pool}`}, updated_at = ${at}
               WHERE run_id = ${runId} AND ended_at IS NULL AND status != 'paused'
             `;
+            yield* touchQueuedPools(
+              rows.map((row) => row.pool),
+              at,
+            );
             return true;
           }),
         )
@@ -793,7 +831,8 @@ export const make = Effect.gen(function* () {
       return rows.length > 0;
     }),
     placesGiven: Effect.gen(function* () {
-      const given = yield* sql.withTransaction(give).pipe(Effect.orDie);
+      const at = yield* now;
+      const given = yield* sql.withTransaction(give(at)).pipe(Effect.orDie);
       for (const place of given) yield* PubSub.publish(changes, place.run_id);
       return given;
     }),
@@ -874,10 +913,18 @@ export const make = Effect.gen(function* () {
             `;
             // Nothing of a paused run goes on, so the places it holds go to the next in line.
             if (rows.length > 0) {
+              const queued = yield* sql<{ readonly pool: string }>`
+                SELECT DISTINCT pool FROM workflow_pool_places
+                WHERE run_id = ${runId} AND state IN ('queued', 'returning')
+              `;
               yield* sql`
                 UPDATE workflow_pool_places SET state = 'away'
                 WHERE run_id = ${runId} AND state = 'held'
               `;
+              yield* touchQueuedPools(
+                queued.map((row) => row.pool),
+                at,
+              );
             }
             return rows;
           }),
@@ -890,13 +937,30 @@ export const make = Effect.gen(function* () {
     }),
     runUnpaused: Effect.fn("WorkflowStore.runUnpaused")(function* (runId, current) {
       const at = yield* now;
-      const rows = yield* sql`
-        UPDATE workflow_runs SET status = 'running', detail = NULL, updated_at = ${at}
-        WHERE run_id = ${runId} AND ended_at IS NULL AND status = 'paused'
-          AND (${current === undefined ? 1 : 0} = 1
-            OR (pauses = ${current?.pauses ?? 0} AND updated_at = ${current?.updatedAt ?? ""}))
-        RETURNING run_id
-      `.pipe(Effect.orDie);
+      const rows = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const unpaused = yield* sql`
+              UPDATE workflow_runs SET status = 'running', detail = NULL, updated_at = ${at}
+              WHERE run_id = ${runId} AND ended_at IS NULL AND status = 'paused'
+                AND (${current === undefined ? 1 : 0} = 1
+                  OR (pauses = ${current?.pauses ?? 0} AND updated_at = ${current?.updatedAt ?? ""}))
+              RETURNING run_id
+            `;
+            if (unpaused.length > 0) {
+              const queued = yield* sql<{ readonly pool: string }>`
+                SELECT DISTINCT pool FROM workflow_pool_places
+                WHERE run_id = ${runId} AND state IN ('queued', 'returning')
+              `;
+              yield* touchQueuedPools(
+                queued.map((row) => row.pool),
+                at,
+              );
+            }
+            return unpaused;
+          }),
+        )
+        .pipe(Effect.orDie);
       yield* PubSub.publish(changes, runId);
       if (rows.length === 0) return false;
       yield* tell(runId, `${runId}:${at}`, at, { type: "workflow.run_resumed" });
@@ -933,7 +997,16 @@ export const make = Effect.gen(function* () {
               RETURNING name, request_json, opened_at
             `;
             if (rows.length > 0) {
-              yield* sql`DELETE FROM workflow_pool_places WHERE run_id = ${runId}`;
+              const removed = yield* sql<{ readonly pool: string; readonly state: string }>`
+                DELETE FROM workflow_pool_places WHERE run_id = ${runId}
+                RETURNING pool, state
+              `;
+              yield* touchQueuedPools(
+                removed
+                  .filter((row) => row.state === "queued" || row.state === "returning")
+                  .map((row) => row.pool),
+                at,
+              );
             }
             return { ended: rows.length > 0, closed };
           }),

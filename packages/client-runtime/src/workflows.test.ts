@@ -444,6 +444,33 @@ describe("workflowRunRefreshKey", () => {
       workflowRunRefreshKey(appeared, "missing"),
     );
   });
+
+  it("tracks live snapshots for paused runs so sibling step writes still refresh detail", () => {
+    const paused = run("paused", { status: "paused", updatedAt: at(5) });
+    const waiting = run("waiting", { status: "waiting", detail: "queue p", updatedAt: at(5) });
+    const ended = run("ended", { status: "completed", updatedAt: at(5), endedAt: at(5) });
+    const before = applyWorkflowRunsUpdate(undefined, {
+      workflows: [],
+      runs: [paused, waiting, ended],
+      questions: [],
+    });
+
+    // A step write on a paused run publishes an empty diff without changing its pause timestamp.
+    const emptyDiff = applyWorkflowRunsUpdate(before, {
+      _tag: "changed",
+      runs: [],
+      removed: [],
+      questions: [],
+      closed: [],
+    });
+    expect(workflowRunRefreshKey(before, "paused")).not.toBe(
+      workflowRunRefreshKey(emptyDiff, "paused"),
+    );
+    expect(workflowRunRefreshKey(before, "waiting")).toBe(
+      workflowRunRefreshKey(emptyDiff, "waiting"),
+    );
+    expect(workflowRunRefreshKey(before, "ended")).toBe(workflowRunRefreshKey(emptyDiff, "ended"));
+  });
 });
 
 describe("workflowAgentSummary", () => {

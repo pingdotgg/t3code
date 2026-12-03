@@ -1506,6 +1506,108 @@ it.effect(
     ),
 );
 
+it.effect("pool queue changes advance updated_at for waiting runs in that pool only", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* WorkflowStore.WorkflowStore;
+      const { ask } = yield* pools([
+        "holder",
+        "ahead",
+        "behind",
+        "mid",
+        "pausedQueued",
+        "otherHolder",
+        "otherWait",
+      ]);
+      const updatedAt = (runId: string) => Effect.map(store.run(runId), (run) => run?.updated_at);
+      const aheadCount = (runId: string) =>
+        Effect.map(store.steps(runId), (steps) => Number(steps[0]?.ahead));
+
+      for (const [runId, pool] of [
+        ["holder", "p"],
+        ["ahead", "p"],
+        ["behind", "p"],
+        ["pausedQueued", "p"],
+        ["otherHolder", "q"],
+        ["otherWait", "q"],
+      ] as const) {
+        yield* store.stepStarted(runId, "lock", "queue");
+        yield* ask(runId, "lock", 1, pool);
+      }
+      yield* store.runPaused("pausedQueued", "paused in queue");
+      const pausedAt = yield* updatedAt("pausedQueued");
+      const otherAt = yield* updatedAt("otherWait");
+      let behindAt = yield* updatedAt("behind");
+      assert.equal(yield* aheadCount("behind"), 1);
+
+      const expectBehindMoved = (
+        label: string,
+        expectedAhead: number,
+        op: Effect.Effect<unknown>,
+      ) =>
+        Effect.gen(function* () {
+          yield* TestClock.adjust("1 second");
+          yield* op;
+          const next = yield* updatedAt("behind");
+          assert.isDefined(next, label);
+          assert.isAbove(Date.parse(next!), Date.parse(behindAt!), label);
+          assert.equal(yield* aheadCount("behind"), expectedAhead, label);
+          assert.equal(yield* updatedAt("otherWait"), otherAt, `${label}: unrelated pool`);
+          assert.equal(yield* updatedAt("pausedQueued"), pausedAt, `${label}: paused run`);
+          behindAt = next;
+        });
+
+      // Pausing and unpausing a queued sibling changes how many runs sit ahead.
+      yield* expectBehindMoved("runPaused", 0, store.runPaused("ahead", "failed"));
+      yield* expectBehindMoved("runUnpaused", 1, store.runUnpaused("ahead"));
+
+      // Leaving a held place does not change queue counts until `placesGiven` promotes the next run.
+      yield* TestClock.adjust("1 second");
+      yield* store.placeLeft("holder", "lock");
+      assert.equal(yield* updatedAt("behind"), behindAt, "placeLeft held leaves behind unchanged");
+      yield* expectBehindMoved("placesGiven", 0, store.placesGiven);
+
+      // A returning run jumps ahead of queued runs when `placesBack` re-enters the pool.
+      yield* store.runPaused("ahead", "failed");
+      yield* store.placesGiven;
+      yield* store.stepStarted("mid", "lock", "queue");
+      assert.isFalse(yield* ask("mid", "lock", 1, "p"));
+      const midAt = yield* updatedAt("mid");
+      assert.equal(yield* aheadCount("mid"), 0);
+      yield* store.runUnpaused("ahead");
+      yield* TestClock.adjust("1 second");
+      yield* store.placesBack("ahead");
+      const midAfterBack = yield* updatedAt("mid");
+      assert.isAbove(Date.parse(midAfterBack!), Date.parse(midAt!), "placesBack");
+      assert.equal(yield* aheadCount("mid"), 1);
+      assert.equal(yield* updatedAt("otherWait"), otherAt);
+      assert.equal(yield* updatedAt("pausedQueued"), pausedAt);
+
+      // Removing a queued or returning sibling via `placeLeft` or `runEnded` bumps runs behind it.
+      yield* store.stepStarted("holder", "lock", "queue");
+      assert.isFalse(yield* ask("holder", "lock", 1, "p"));
+      let tailAt = yield* updatedAt("holder");
+      assert.equal(yield* aheadCount("holder"), 2);
+
+      yield* TestClock.adjust("1 second");
+      yield* store.placeLeft("mid", "lock");
+      const afterLeft = yield* updatedAt("holder");
+      assert.isAbove(Date.parse(afterLeft!), Date.parse(tailAt!), "placeLeft queued");
+      assert.equal(yield* aheadCount("holder"), 1);
+      assert.equal(yield* updatedAt("otherWait"), otherAt);
+      tailAt = afterLeft;
+
+      yield* TestClock.adjust("1 second");
+      yield* store.runEnded("ahead", "cancelled", "stop", null);
+      const afterEnded = yield* updatedAt("holder");
+      assert.isAbove(Date.parse(afterEnded!), Date.parse(tailAt!), "runEnded returning");
+      assert.equal(yield* aheadCount("holder"), 0);
+      assert.equal(yield* updatedAt("otherWait"), otherAt);
+      assert.equal(yield* updatedAt("pausedQueued"), pausedAt);
+    }),
+  ),
+);
+
 it.effect("store key prefixes match keys whose next character is the highest code point", () =>
   withStore(
     Effect.gen(function* () {
