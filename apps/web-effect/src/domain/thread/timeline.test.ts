@@ -1,5 +1,11 @@
 import { assert, it } from "@effect/vitest";
-import { OrchestrationV2RuntimeRequest, RuntimeRequestId } from "@t3tools/contracts";
+import {
+  ContextHandoffId,
+  OrchestrationV2RuntimeRequest,
+  ProviderInstanceId,
+  ProviderThreadId,
+  RuntimeRequestId,
+} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 import { findInRows, findMatchAt } from "../../components/thread/threadFind.ts";
@@ -339,4 +345,35 @@ it("a message that starts a fresh session is headed by a New session divider", (
   const at = rows.findIndex((row) => row._tag === "UserMessage");
   const divider = rows[at - 1];
   assert.strictEqual(divider?._tag === "Divider" ? mFallback(divider.label) : "", "New session");
+});
+
+it("a context handoff names the models it moved from and to, as apps/web's", () => {
+  const handoff = (status: "completed" | "failed") =>
+    projectThreadSnapshot({
+      ...projection,
+      runs: [],
+      messages: [],
+      visibleTurnItems: [
+        item(0, {
+          id: "handoff-1",
+          type: "handoff",
+          status,
+          contextHandoffId: ContextHandoffId.make("handoff-1"),
+          fromProviderThreadIds: [ProviderThreadId.make("provider-thread-1")],
+          toProviderThreadId: ProviderThreadId.make("provider-thread-2"),
+          fromProviderInstanceIds: [ProviderInstanceId.make("codex")],
+          toProviderInstanceId: ProviderInstanceId.make("claude"),
+          fromModelSelections: [{ instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" }],
+          toModel: "opus",
+          strategy: "full_thread_summary",
+        }),
+      ],
+    }).rows.find((row) => row._tag === "Divider");
+  const done = handoff("completed");
+  assert.deepStrictEqual(
+    done?._tag === "Divider" ? [mFallback(done.label), done.detail, done.failed] : [],
+    ["Context handoff", "gpt-5 → opus", undefined],
+  );
+  const failed = handoff("failed");
+  assert.isTrue(failed?._tag === "Divider" && failed.failed === true);
 });

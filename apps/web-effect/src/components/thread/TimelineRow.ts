@@ -75,6 +75,7 @@ import {
   Wrench,
   X,
   Zap,
+  ArrowRightLeft,
 } from "lucide";
 import {
   approvalTextParts,
@@ -2619,6 +2620,7 @@ const DIVIDER_ICONS = {
   bot: Bot,
   eraser: Eraser,
   monitorUp: MonitorUp,
+  handoff: ArrowRightLeft,
 } as const;
 
 // apps/web TimelineSystemDivider.
@@ -2648,7 +2650,10 @@ function renderDivider(
   const rule = () => h.span.attr("aria-hidden", "true").class("h-px flex-1 bg-border/70");
   return h.div
     .attr("data-timeline-row", "divider")
-    .class("flex min-w-0 items-center gap-2 py-2 text-2xs text-muted-foreground")
+    .class(
+      "flex min-w-0 items-center gap-2 py-2 text-2xs",
+      row.failed === true ? "text-destructive" : "text-muted-foreground",
+    )
     .children(
       rule(),
       row.threadId !== null && !props.readOnly

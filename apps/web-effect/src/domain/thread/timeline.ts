@@ -12,7 +12,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-execution";
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
-import { resolveModelSwitchChange } from "@t3tools/client-runtime/handoff";
+import { resolveHandoffEndpoints, resolveModelSwitchChange } from "@t3tools/client-runtime/handoff";
 import { rewindFileRestore } from "@t3tools/client-runtime/state/thread-repositories";
 import { derivePendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
 import {
@@ -389,7 +389,16 @@ export const ThreadRow = UiSchema.TaggedEnum({
     label: Schema.String,
     detail: Schema.String,
     /** `none` draws no icon, as apps/web's model switch. */
-    icon: Schema.Literals(["stop", "fork", "sideChat", "bot", "eraser", "monitorUp", "none"]),
+    icon: Schema.Literals([
+      "stop",
+      "fork",
+      "sideChat",
+      "bot",
+      "eraser",
+      "monitorUp",
+      "handoff",
+      "none",
+    ]),
     /** The thread its action opens; the divider is plain when null. */
     threadId: Schema.NullOr(ThreadId),
     actionLabel: Schema.String,
@@ -397,6 +406,8 @@ export const ThreadRow = UiSchema.TaggedEnum({
     retryRunId: Schema.optional(RunId),
     /** False when `detail` is stored copy that follows the label without a "·". */
     detailSeparator: Schema.optional(Schema.Boolean),
+    /** apps/web's danger tone, for a handoff that failed. */
+    failed: Schema.optional(Schema.Boolean),
   },
   Notice: {
     id: Schema.String,
@@ -2050,19 +2061,30 @@ export function projectThreadSnapshot(
         );
         continue;
       }
-      case "handoff":
+      case "handoff": {
+        // apps/web HandoffRow: the models it left, then the one it went to. The timeline has no
+        // provider catalog, so a model's slug, or else its provider instance, names it.
+        const { from, to } = resolveHandoffEndpoints(item, projection.runs);
+        const name = (endpoint: {
+          readonly instanceId: string;
+          readonly model?: string | undefined;
+        }) => endpoint.model?.trim() || endpoint.instanceId;
+        const sources = from.map(name).join(", ");
         card("standalone", "", () =>
-          ThreadRow.Notice({
-            inline: false,
-            mcpSignIn: null,
+          ThreadRow.Divider({
             id: item.id,
             foldId: null,
-            tone: "info",
-            message: asText(msg`Context handed off (${{ strategy: item.strategy }})`),
-            detail: item.summary ?? "",
+            label: msg("Context handoff"),
+            detail: sources.length > 0 ? `${sources} → ${name(to)}` : name(to),
+            detailSeparator: false,
+            icon: "handoff",
+            threadId: null,
+            actionLabel: "",
+            ...(item.status === "failed" ? { failed: true } : {}),
           }),
         );
         continue;
+      }
       case "run_interrupt_request":
         interruptedRuns.add(runId);
         continue;
