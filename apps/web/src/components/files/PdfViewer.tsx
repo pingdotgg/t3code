@@ -422,6 +422,13 @@ export default function PdfViewer(props: {
   const showPage = (index: number) => {
     scroll.current?.scrollTo({ top: pdfPageScrollTop(offsets, index) });
   };
+  const stepPage = (delta: -1 | 1) => {
+    if (!pdf) return;
+    const next = current + delta;
+    const atLimit = delta < 0 ? next <= 0 : next + 1 >= pdf.numPages;
+    if (atLimit) scroll.current?.focus({ preventScroll: true });
+    showPage(next);
+  };
   const changeZoom = (value: number | null) => {
     zoomAnchor.current = {
       page: current,
@@ -429,6 +436,12 @@ export default function PdfViewer(props: {
       width,
     };
     setZoom(value);
+  };
+  const stepZoom = (direction: -1 | 1) => {
+    const next = stepPdfZoom(scale, direction);
+    const atLimit = direction < 0 ? next <= PDF_MIN_ZOOM : next >= PDF_MAX_ZOOM;
+    if (atLimit) scroll.current?.focus({ preventScroll: true });
+    changeZoom(next);
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Restore the DOM scroll anchor after a zoom or resize has committed the new page width.
   useLayoutEffect(() => {
@@ -518,21 +531,21 @@ export default function PdfViewer(props: {
         <FileSurfaceAction
           label={gt`Previous page`}
           disabled={!pdf || current === 0}
-          onPress={() => showPage(current - 1)}
+          onPress={() => stepPage(-1)}
         >
           <ChevronUpIcon className="size-3.5" />
         </FileSurfaceAction>
         <FileSurfaceAction
           label={gt`Next page`}
           disabled={!pdf || current + 1 >= pdf.numPages}
-          onPress={() => showPage(current + 1)}
+          onPress={() => stepPage(1)}
         >
           <ChevronDownIcon className="size-3.5" />
         </FileSurfaceAction>
         <FileSurfaceAction
           label={gt`Zoom out`}
           disabled={scale <= PDF_MIN_ZOOM}
-          onPress={() => changeZoom(stepPdfZoom(scale, -1))}
+          onPress={() => stepZoom(-1)}
         >
           <MinusIcon className="size-3.5" />
         </FileSurfaceAction>
@@ -542,7 +555,7 @@ export default function PdfViewer(props: {
         <FileSurfaceAction
           label={gt`Zoom in`}
           disabled={scale >= PDF_MAX_ZOOM}
-          onPress={() => changeZoom(stepPdfZoom(scale, 1))}
+          onPress={() => stepZoom(1)}
         >
           <PlusIcon className="size-3.5" />
         </FileSurfaceAction>
