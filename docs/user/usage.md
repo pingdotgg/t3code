@@ -178,6 +178,11 @@ Until then it shows no limits. Readings are not kept across a server restart.
 API-key accounts may not report subscription limits. This also applies to Claude connections
 using a proxy through `ANTHROPIC_AUTH_TOKEN`.
 
+When Codex uses a custom endpoint, **Usage → Limits** shows any limits reported by a connected
+hub for that endpoint. The signed-in ChatGPT account's remaining quota and reset time appear under
+**ChatGPT account limits (reference)** when Codex can read them from ChatGPT. These figures describe
+the ChatGPT account's allowance.
+
 ## Connect a CLIProxyAPI hub
 
 To see pooled accounts, open **Settings → Providers → Usage providers → Add hub**. Choose the

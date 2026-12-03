@@ -924,9 +924,51 @@ it.layer(
       }),
     );
 
-    it.effect("shows Codex usage that answers after three seconds inside the probe budget", () =>
+    const proxyConfig = { openai_base_url: "http://127.0.0.1:8317/v1" };
+    it.effect.each([
+      {
+        name: "uses official quota on the native route even when usage takes over three seconds",
+        config: {},
+        delayed: true,
+        expected: "native" as const,
+      },
+      {
+        name: "reports the signed-in account's quota as a reference on a custom model route",
+        config: proxyConfig,
+        expected: "reference" as const,
+      },
+      {
+        name: "reads the reference with an explicit official ChatGPT endpoint",
+        config: { ...proxyConfig, chatgpt_base_url: "https://chatgpt.com/backend-api/" },
+        expected: "reference" as const,
+      },
+      {
+        name: "skips the reference request when the ChatGPT endpoint is custom",
+        config: { ...proxyConfig, chatgpt_base_url: "https://proxy.example.com/backend-api/" },
+        expected: "unsupportedEndpoint" as const,
+      },
+      {
+        name: "skips the reference request when the ChatGPT endpoint is missing its scheme",
+        config: { ...proxyConfig, chatgpt_base_url: "chatgpt.com" },
+        expected: "unsupportedEndpoint" as const,
+      },
+      {
+        name: "skips the reference request for an API key",
+        config: proxyConfig,
+        apiKey: true,
+        expected: "signInRequired" as const,
+      },
+      {
+        name: "reports a failed reference request without affecting the provider's readiness",
+        config: proxyConfig,
+        readFails: true,
+        expected: "probeFailed" as const,
+      },
+    ])("$name", ({ config, delayed, apiKey, readFails, expected }) =>
       Effect.gen(function* () {
         const usageRequested = yield* Deferred.make<void>();
+        const fs = yield* FileSystem.FileSystem;
+        let usageRequests = 0;
         const spawner = ChildProcessSpawner.make(() =>
           Effect.gen(function* () {
             const scope = yield* Effect.scope;
@@ -941,10 +983,12 @@ it.layer(
                 platformOs: "linux",
               },
               "account/read": {
-                account: { type: "chatgpt", email: "test@example.com", planType: "pro" },
+                account: apiKey
+                  ? { type: "apiKey" }
+                  : { type: "chatgpt", email: "test@example.com", planType: "pro" },
                 requiresOpenaiAuth: true,
               },
-              "config/read": { config: {}, origins: {} },
+              "config/read": { config, origins: {} },
               "skills/list": { data: [] },
               "model/list": { data: [] },
             };
@@ -954,25 +998,29 @@ it.layer(
               if (method !== "account/rateLimits/read") {
                 return send({ id, result: results[method] ?? {} });
               }
-              return Deferred.succeed(usageRequested, undefined).pipe(
-                Effect.andThen(Effect.sleep("4 seconds")),
-                Effect.andThen(
-                  send({
-                    id,
-                    result: {
-                      rateLimits: {
-                        limitId: "codex",
-                        planType: "pro",
-                        primary: { usedPercent: 42, windowDurationMins: 300, resetsAt: 2e9 },
-                      },
-                      rateLimitsByLimitId: null,
-                      rateLimitResetCredits: null,
-                      accountId: null,
-                    },
-                  }),
-                ),
-                Effect.forkIn(scope),
-              );
+              usageRequests++;
+              if (readFails)
+                return send({ id, error: { code: -32603, message: "Unable to read" } });
+              const response = send({
+                id,
+                result: {
+                  rateLimits: {
+                    limitId: "codex",
+                    planType: "pro",
+                    primary: { usedPercent: 42, windowDurationMins: 300, resetsAt: 2e9 },
+                  },
+                  rateLimitsByLimitId: null,
+                  rateLimitResetCredits: null,
+                  accountId: null,
+                },
+              });
+              return delayed
+                ? Deferred.succeed(usageRequested, undefined).pipe(
+                    Effect.andThen(Effect.sleep("4 seconds")),
+                    Effect.andThen(response),
+                    Effect.forkIn(scope),
+                  )
+                : response;
             };
             const decoder = new TextDecoder();
             let buffered = "";
@@ -992,15 +1040,45 @@ it.layer(
         );
         const fiber = yield* checkCodexProviderStatus(defaultCodexSettings).pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            readFileString: (path, encoding) =>
+              path.endsWith("models_cache.json")
+                ? Effect.succeed('{"fetched_at":"2033-05-18T03:33:20.000Z"}')
+                : fs.readFileString(path, encoding),
+          }),
           Effect.forkChild,
         );
-        yield* Deferred.await(usageRequested);
-        yield* TestClock.adjust("25 seconds");
+        if (delayed) {
+          yield* Deferred.await(usageRequested);
+          yield* TestClock.adjust("25 seconds");
+        }
         const status = yield* Fiber.join(fiber);
 
         assert.strictEqual(status.auth.status, "authenticated");
-        assert.isUndefined(status.usageLimits?.unavailable);
-        assert.strictEqual(status.usageLimits?.windows[0]?.usedPercent, 42);
+        assert.strictEqual(status.status, "ready");
+        if (expected === "native") {
+          assert.strictEqual(usageRequests, 1);
+          assert.isUndefined(status.usageLimits?.unavailable);
+          assert.strictEqual(status.usageLimits?.windows[0]?.usedPercent, 42);
+          assert.isUndefined(status.accountUsageReference);
+        } else {
+          assert.strictEqual(status.usageLimits?.unavailable?.reason, "unsupported");
+          assert.deepStrictEqual(status.usageLimits?.windows, []);
+          if (expected === "reference") {
+            assert.strictEqual(usageRequests, 1);
+            assert.strictEqual(status.accountUsageReference?.status, "available");
+            const windows =
+              status.accountUsageReference?.status === "available"
+                ? status.accountUsageReference.windows
+                : [];
+            assert.strictEqual(windows[0]?.usedPercent, 42);
+            assert.strictEqual(windows[0]?.resetsAt, "2033-05-18T03:33:20.000Z");
+          } else {
+            assert.strictEqual(usageRequests, expected === "probeFailed" ? 1 : 0);
+            assert.deepStrictEqual(status.accountUsageReference, { status: expected });
+          }
+        }
       }),
     );
 

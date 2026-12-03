@@ -39,6 +39,7 @@ import { Alert, AlertTitle } from "../ui/alert";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
 import {
+  collectAccountUsageReferences,
   collectExternalUsageLinks,
   collectLimitNotices,
   cursorUsageWindowDetails,
@@ -685,9 +686,14 @@ export function UsageLimitsPooled({
   const pools = collectLimitPools(collectLimitAccounts(presentations), now);
   const notices = collectLimitNotices(presentations, m);
   const externalLinks = collectExternalUsageLinks(presentations, m);
+  const accountReferences = collectAccountUsageReferences(presentations, m);
+  const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
   return (
     <div className="flex flex-col gap-8">
-      {pools.length === 0 && notices.length === 0 && externalLinks.length === 0 ? (
+      {pools.length === 0 &&
+      notices.length === 0 &&
+      externalLinks.length === 0 &&
+      accountReferences.length === 0 ? (
         <p className="text-sm text-muted-foreground">
           <T>No provider on the selected environments reports subscription limits.</T>
         </p>
@@ -712,6 +718,53 @@ export function UsageLimitsPooled({
           ) : null
         }
       </Popover>
+      {accountReferences.map((reference) => (
+        <section key={reference.key} className="space-y-3 rounded-xl border p-4">
+          <div className="space-y-1">
+            <h2 className="text-sm font-medium">{reference.name}</h2>
+            {reference.endpointNotice ? (
+              <p className="text-xs text-muted-foreground">{reference.endpointNotice}</p>
+            ) : null}
+          </div>
+          <div className="space-y-1.5">
+            <p className="text-sm font-medium">
+              <T>ChatGPT account limits (reference)</T>
+            </p>
+            {reference.accountNotice ? (
+              <p className="text-xs text-muted-foreground">{reference.accountNotice}</p>
+            ) : (
+              <dl className="space-y-1 text-sm">
+                {reference.windows.map((window) => (
+                  <div
+                    key={window.id}
+                    className="flex flex-wrap items-baseline justify-between gap-x-4"
+                  >
+                    <dt>{window.label}</dt>
+                    <dd className="flex flex-wrap items-baseline gap-x-3 tabular-nums">
+                      <span>
+                        {gt("{remaining}% left", { remaining: remainingPercent(window) })}
+                      </span>
+                      {window.resetsAt ? (
+                        <time dateTime={window.resetsAt} className="text-xs text-muted-foreground">
+                          {gt("Resets {time}", {
+                            time: formatUpcomingTimestamp(
+                              window.resetsAt,
+                              timestampFormat,
+                              now,
+                              undefined,
+                              m,
+                            ),
+                          })}
+                        </time>
+                      ) : null}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            )}
+          </div>
+        </section>
+      ))}
       {externalLinks.map((link) => (
         <section
           key={link.url}

@@ -23,6 +23,18 @@ export const ServerProviderUsageWindow = Schema.Struct({
 });
 export type ServerProviderUsageWindow = typeof ServerProviderUsageWindow.Type;
 
+/** Account quota for display when this provider's requests go through a different endpoint. */
+export const ServerProviderAccountUsageReference = Schema.Union([
+  Schema.Struct({
+    status: Schema.Literal("available"),
+    windows: ForwardCompatibleArray(ServerProviderUsageWindow),
+  }),
+  Schema.Struct({
+    status: Schema.Literals(["signInRequired", "unsupportedEndpoint", "probeFailed"]),
+  }),
+]);
+export type ServerProviderAccountUsageReference = typeof ServerProviderAccountUsageReference.Type;
+
 /** One kind of banked reset, such as Claude's weekly reset or its Fable-only reset. */
 export const ServerProviderResetCreditOption = Schema.Struct({
   creditId: TrimmedNonEmptyString,
