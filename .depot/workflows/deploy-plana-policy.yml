@@ -36,6 +36,9 @@ jobs:
     name: Deploy Plana Policy (${{ inputs.stage || 'prod' }})
     runs-on: depot-ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
     env:
       INFISICAL_API_URL: https://eu.infisical.com
       INFISICAL_OIDC_AUDIENCE: infisical
@@ -61,10 +64,21 @@ jobs:
 
       - name: Mint Depot OIDC token for Infisical
         run: |
+          if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; then
+            echo "ACTIONS_ID_TOKEN_REQUEST_URL is unset"
+            exit 1
+          fi
           SEP="?"
           [[ "$ACTIONS_ID_TOKEN_REQUEST_URL" == *"?"* ]] && SEP="&"
-          OIDC_TOKEN=$(curl -fsSL -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "${ACTIONS_ID_TOKEN_REQUEST_URL}${SEP}audience=infisical" | node -e 'const d = JSON.parse(require("fs").readFileSync(0,"utf8")); if (!d.value) process.exit(1); process.stdout.write(d.value);')
+          RESP=$(curl -sS -w "\n%{http_code}" -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}${SEP}audience=infisical")
+          HTTP_CODE=$(printf '%s' "$RESP" | tail -n1)
+          BODY=$(printf '%s' "$RESP" | sed '$d')
+          if [ "$HTTP_CODE" != "200" ]; then
+            echo "OIDC request failed with HTTP ${HTTP_CODE}: ${BODY}"
+            exit 1
+          fi
+          OIDC_TOKEN=$(printf '%s' "$BODY" | node -e 'const d = JSON.parse(require("fs").readFileSync(0,"utf8")); if (!d.value) process.exit(1); process.stdout.write(d.value);')
           echo "::add-mask::${OIDC_TOKEN}"
           echo "INFISICAL_OIDC_TOKEN=${OIDC_TOKEN}" >> "$GITHUB_ENV"
 
