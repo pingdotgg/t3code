@@ -8,6 +8,7 @@ import {
   RunAttemptId,
   TurnItemId,
   RuntimeRequestId,
+  ScheduledTaskId,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
@@ -141,6 +142,46 @@ describe("deriveMessagesTimelineRows", () => {
     });
     const reply = rows.find((row) => row.kind === "message" && row.id === "reply");
     expect(reply).toMatchObject({ suppressEmptyResponse: expected });
+  });
+
+  it("shows no empty-response placeholder for a quiet scheduled run", () => {
+    const at = "2026-12-03T04:36:32Z";
+    const runId = RunId.make("scheduled-run");
+    const message = (id: string, role: "user" | "assistant", text: string): TimelineEntry => ({
+      kind: "message",
+      id,
+      createdAt: at,
+      message: {
+        id: MessageId.make(id),
+        role,
+        runId,
+        text,
+        streaming: false,
+        createdAt: at,
+        updatedAt: at,
+        ...(role === "user" ? { scheduledTaskId: ScheduledTaskId.make("monitor") } : {}),
+      },
+    });
+    const rows = deriveMessagesTimelineRows({
+      timelineEntries: [
+        message("check", "user", "Report only if status.txt changed."),
+        message("progress", "assistant", "Checking status.txt; it still reads status=green."),
+        message("final", "assistant", ""),
+      ],
+      latestRun: null,
+      isWorking: false,
+      activeTurnStartedAt: null,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+    const placeholders = rows.filter(
+      (row) =>
+        row.kind === "message" &&
+        row.message.role === "assistant" &&
+        row.message.text.trim().length === 0 &&
+        !row.suppressEmptyResponse,
+    );
+    expect(placeholders).toEqual([]);
   });
 
   it.each(["alone", "before tool", "before commentary and tool"])(
