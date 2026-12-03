@@ -16,7 +16,6 @@ vp install --filter 't3...' --filter '@t3tools/web...' --filter '@t3tools/deskto
 node fork/icons.mjs
 # Run unbundled, so reworded here: the packaging and the server cache it prepares, which runs the built server.
 node fork/reword.mjs scripts/build-desktop-artifact.ts scripts/prepare-server-compile-cache.cjs
-cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml
 node scripts/build-desktop-artifact.ts --platform mac --target dir --arch arm64 --build-version "$VERSION"
 node fork/check-dist.mjs apps/server/dist apps/desktop/dist-electron
 APP=$(find release -maxdepth 3 -name '*.app' -type d -prune)

@@ -31,12 +31,18 @@ echo "signing with the keychain's Developer ID Application identity"
 "$HERE/sign.sh" "$APP" > "$WORK/sign.log" 2>&1 ||
   { sed -e 's/([A-Z0-9]\{10\})/(…)/g' -e 's/[0-9A-F]\{40\}/…/g' -e 's/Developer ID Application: [^"]*/Developer ID Application: …/g' "$WORK/sign.log" >&2; exit 1; }
 ditto -c -k --keepParent "$APP" "$WORK/notarize.zip"
+submitted=0
 xcrun notarytool submit "$WORK/notarize.zip" --keychain-profile invincible-notary --keychain "$KC" --wait --timeout 60m \
-  --output-format json > "$WORK/notary.json"
+  --output-format json > "$WORK/notary.json" || submitted=$?
 lock
-status=$(plutil -extract status raw -o - "$WORK/notary.json")
-echo "notarization: $status"
-[ "$status" = Accepted ] || { echo "Apple didn't accept it: xcrun notarytool log <id> --keychain-profile invincible-notary on the runner says why" >&2; exit 1; }
+# The submission's id, whatever came of it, so a run that timed out or failed can be followed up with Apple.
+field() { plutil -extract "$1" raw -o - "$WORK/notary.json" 2> /dev/null || echo "?"; }
+id=$(field id) status=$(field status)
+echo "notarization $id: $status"
+[ "$submitted" = 0 ] && [ "$status" = Accepted ] || {
+  echo "not accepted: on the runner, xcrun notarytool info $id (and log $id) --keychain-profile invincible-notary --keychain $KC says why" >&2
+  exit 1
+}
 xcrun stapler staple -q "$APP"
 spctl -a -t exec "$APP" || { echo "Gatekeeper refuses the stapled app" >&2; exit 1; }
 mkdir -p "$OUT"
