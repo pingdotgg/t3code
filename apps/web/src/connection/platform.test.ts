@@ -380,6 +380,26 @@ describe("desktop SSH pairing", () => {
       expect(calls).toEqual(["ensure", "descriptor"]);
     }),
   );
+
+  it.effect("blocks instead of retrying when the SSH host refuses authentication", () =>
+    Effect.gen(function* () {
+      const bridge = makeBridge([]);
+      vi.spyOn(bridge, "ensureSshEnvironment").mockRejectedValue(
+        new Error(
+          "Error invoking remote method 'desktop:ensure-ssh-environment': SshCommandError: user@login.example.test: Permission denied (keyboard-interactive).",
+        ),
+      );
+
+      const error = yield* prepareDesktopSshEnvironment(bridge, {
+        target: TARGET,
+        expectedEnvironmentId: EnvironmentId.make("environment-ssh"),
+        bearerToken: "saved-token",
+      }).pipe(Effect.flip);
+
+      expect(error).toBeInstanceOf(ConnectionBlockedError);
+      expect(error).toMatchObject({ reason: "authentication" });
+    }),
+  );
 });
 
 describe("desktop-local bearer cache", () => {
