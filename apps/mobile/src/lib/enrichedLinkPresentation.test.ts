@@ -95,6 +95,7 @@ describe("Enriched link presentation", () => {
     }
     expect(enrichedInlineCodeSkillLinkRegex([])).toBeNull();
     expect(enrichedInlineCodeSkillLinkRegex([{ name: "20k" }])).toBeNull();
+    expect(enrichedInlineCodeSkillLinkRegex(skills, true)).toBeNull();
 
     // Native linkRecognition.inlineCode leaves source untouched: `!` before backticks never
     // turns into an image, and LaTeX math stays untouched.

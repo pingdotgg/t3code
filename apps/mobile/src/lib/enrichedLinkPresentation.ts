@@ -119,7 +119,11 @@ export function enrichedSkillLinkRegex(skills?: ReadonlyArray<SelectableMarkdown
   );
 }
 
-export function enrichedInlineCodeSkillLinkRegex(skills?: ReadonlyArray<SelectableMarkdownSkill>) {
+export function enrichedInlineCodeSkillLinkRegex(
+  skills?: ReadonlyArray<SelectableMarkdownSkill>,
+  userMessage = false,
+) {
+  if (userMessage) return null;
   const names = [...new Set((skills ?? []).map((skill) => skill.name).filter(isInlineSkillName))];
   if (names.length === 0) return null;
   names.sort((a, b) => b.length - a.length);

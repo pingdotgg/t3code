@@ -301,7 +301,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     [props.skills, props.models],
   );
   const inlineCodeLinkRegex = useMemo(
-    () => (props.userMessage ? null : enrichedInlineCodeSkillLinkRegex(props.skills)),
+    () => enrichedInlineCodeSkillLinkRegex(props.skills, props.userMessage),
     [props.userMessage, props.skills],
   );
   // Recognized text links are added as the text is drawn, so
