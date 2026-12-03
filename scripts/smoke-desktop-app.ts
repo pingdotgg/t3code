@@ -102,6 +102,15 @@ try {
   try {
     step = `finding "${THREAD_TITLE}" in the sidebar`;
     const thread = page.locator("li[data-thread-item]", { hasText: THREAD_TITLE });
+    const workersToggle = page.locator('[data-testid="sidebar-workers-shelf-toggle"]');
+    await thread.or(workersToggle).first().waitFor({ timeout: STEP_TIMEOUT_MS });
+    if (
+      !(await thread.isVisible()) &&
+      (await workersToggle.isVisible()) &&
+      (await workersToggle.getAttribute("aria-expanded")) === "false"
+    ) {
+      await workersToggle.click();
+    }
     await thread.waitFor({ timeout: STEP_TIMEOUT_MS });
     step = "opening the thread";
     await thread.click();

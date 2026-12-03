@@ -12,6 +12,7 @@ export const COMPACT_IDLE_THREADS_DESCRIPTION =
   "When to compact a large idle Claude thread: after you return, just before its prompt cache expires, when idle, or never. Each Claude provider can override this.";
 
 export const OLD_READING_LABEL = "As of";
+export const WORKERS_SHELF_LABEL = "Workers";
 
 export const RIGHT_PANEL_SETTINGS_COPY = {
   intro:
