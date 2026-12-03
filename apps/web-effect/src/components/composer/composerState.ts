@@ -466,6 +466,8 @@ export const ComposerModel = Schema.Struct({
   pickerPermissionsOpen: Schema.Boolean,
   /** Providers whose older models the picker shows. */
   expandedLegacy: Schema.Array(ProviderInstanceId),
+  /** Sub-provider sections whose models the picker shows. */
+  expandedSubProviders: Schema.Array(Schema.String),
   defaultRuntimeMode: RuntimeModeValue,
   optionsByModel: Schema.Record(Schema.String, Schema.Array(ModelOptionSelection)),
   runtimeModeOverride: Schema.NullOr(RuntimeModeValue),
@@ -492,6 +494,8 @@ export const ComposerModel = Schema.Struct({
   ),
   voiceSetup: Schema.NullOr(VoiceSetup),
   stash: Schema.Array(StashEntry),
+  /** Bumped per stash; the stash badge replays its pulse for each new value. 0: never pulsed. */
+  stashPulse: Schema.Number,
   dragActive: Schema.Boolean,
   historyIndex: Schema.NullOr(Schema.Number),
   /** The older page recall asked for, and how many prompts it had already gone back past. */
@@ -551,6 +555,19 @@ export const ComposerModel = Schema.Struct({
   replyTo: Schema.NullOr(ResponseContextRecord),
   /** Workspaces (`provider\u0000cwd`) whose skill scan finished, found or not. */
   scannedWorkspaces: Schema.Array(Schema.String),
+  /**
+   * apps/web's usage limits panel: opened at `nowMs` for the thread, provider and question `key`
+   * names, while a turn ran or not. A new turn or another key closes it.
+   */
+  usageLimits: Schema.NullOr(
+    Schema.Struct({
+      key: Schema.String,
+      nowMs: Schema.Number,
+      running: Schema.Boolean,
+      /** Account labels the reader revealed. */
+      revealed: Schema.Array(Schema.String),
+    }),
+  ),
 });
 export type ComposerModel = typeof ComposerModel.Type;
 
@@ -759,6 +776,7 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   PickedModel: { provider: ProviderInstanceId, model: Schema.String },
   ToggledModelSelection: { provider: ProviderInstanceId, model: Schema.String },
   ToggledLegacyModels: { provider: ProviderInstanceId },
+  ToggledSubProviderSection: { key: Schema.String },
   SelectedModelOption: { id: Schema.String, value: Schema.Union([Schema.String, Schema.Boolean]) },
   PressedHistoryKey: { direction: Schema.Literals(["back", "forward"]) },
   ReceivedEarlierPrompts: {},
@@ -883,6 +901,12 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   FailedDisconnectServer: { message: Schema.String },
   PressedUseDefaultModel: {},
   DismissedModelFallback: { key: Schema.String },
+  /** `/usage-limits` found a report; the panel opens as of the clock read then. */
+  OpenedUsageLimits: { nowMs: Schema.Number },
+  DismissedUsageLimits: {},
+  /** The panel's key or the running turn changed while it was open. */
+  ChangedUsageLimitsScope: { key: Schema.String, running: Schema.Boolean },
+  ToggledUsageLimitsAccount: { account: Schema.String },
   PressedRestoreBranch: {},
   DismissedBranchMismatch: { key: Schema.String },
   PressedHandoffAction: { action: Schema.Literals(["cancel", "adopt", "open", "retry"]) },

@@ -571,17 +571,99 @@ const catalogSlashCommand = (command: ServerProvider["slashCommands"][number]) =
   ...(command.input?.hint ? { hint: command.input.hint } : {}),
 });
 
-function catalogProviderFromServer(provider: ServerProvider): ComposerCatalogProvider {
+/** apps/web's isProviderInstancePickerReady: a failed or late check keeps earlier models offered. */
+const isPickerReady = (provider: ServerProvider): boolean => {
+  if (!provider.enabled || provider.availability === "unavailable") return false;
+  if (provider.status === "ready") return true;
+  // A warning still offers the models of sub-providers that report no problem of their own.
+  if (provider.status === "warning") {
+    const usable = new Set(
+      provider.subProviders?.flatMap((subProvider) =>
+        subProvider.unavailableReason === undefined ? [subProvider.name] : [],
+      ),
+    );
+    if (
+      provider.models.some(
+        (model) => model.subProvider !== undefined && usable.has(model.subProvider),
+      )
+    ) {
+      return true;
+    }
+  }
+  if (provider.subProviders !== undefined) return false;
+  if (provider.modelsRetained === true) return true;
+  return (
+    provider.status === "warning" &&
+    provider.installed &&
+    provider.auth.status === "authenticated" &&
+    provider.models.length > 0
+  );
+};
+
+/** apps/web's describeUnavailableInstance, left marked for the view's locale. */
+const unavailableLabel = (provider: ServerProvider, label: string): string => {
+  const available = provider.availability !== "unavailable";
+  if ((!provider.enabled && available) || provider.status === "disabled") {
+    return asText(msg`${{ label }}: Disabled in settings.`);
+  }
+  if (provider.status === "ready" && available) return label;
+  const message = provider.message?.trim();
+  if (message) {
+    return asText(
+      provider.status === "error"
+        ? msg`${{ label }}: Unavailable. ${{ message }}`
+        : provider.status === "warning"
+          ? msg`${{ label }}: Limited. ${{ message }}`
+          : msg`${{ label }}: Not ready. ${{ message }}`,
+    );
+  }
+  return asText(
+    provider.status === "error"
+      ? msg`${{ label }}: Unavailable.`
+      : provider.status === "warning"
+        ? msg`${{ label }}: Limited.`
+        : msg`${{ label }}: Not ready.`,
+  );
+};
+
+/** A server provider as the composer's catalog carries it. */
+export function catalogProviderFromServer(provider: ServerProvider): ComposerCatalogProvider {
+  const displayName = provider.displayName ?? provider.driver;
+  const pickerReady = isPickerReady(provider);
   return {
     instanceId: provider.instanceId,
     driver: provider.driver,
-    displayName: provider.displayName ?? provider.driver,
+    displayName,
     supportedRuntimeModes: (provider.supportedRuntimeModes ?? []).filter(isRuntimeMode),
     showInteractionModeToggle: provider.showInteractionModeToggle !== false,
+    enabled: provider.enabled,
+    pickerReady,
+    ...(pickerReady ? {} : { unavailableLabel: unavailableLabel(provider, displayName) }),
+    // apps/web's shouldOfferModelPickerSetup; the server lists no model it can't run.
+    offersSetup:
+      provider.enabled &&
+      provider.status !== "disabled" &&
+      hasProviderSetup(provider) &&
+      (!pickerReady ||
+        !provider.installed ||
+        provider.auth.status === "unauthenticated" ||
+        provider.models.length === 0),
+    statusMessage: providerStatusMessage(
+      provider,
+      provider.displayName?.trim() || formatProviderDriverKindLabel(provider.driver),
+    ),
+    ...(provider.subProviders === undefined ? {} : { subProviders: provider.subProviders }),
+    ...(provider.updateRequiredModels === undefined
+      ? {}
+      : { updateRequiredModels: provider.updateRequiredModels }),
+    ...(provider.versionAdvisory === undefined
+      ? {}
+      : { versionAdvisory: provider.versionAdvisory }),
     models: provider.models.map((model) => ({
       slug: model.slug,
       name: model.name,
       ...(model.shortName ? { shortName: model.shortName } : {}),
+      ...(model.subProvider ? { subProvider: model.subProvider } : {}),
       ...(model.badge === undefined ? {} : { badge: model.badge }),
       descriptors: model.capabilities?.optionDescriptors ?? [],
     })),
@@ -596,7 +678,7 @@ function catalogProviderFromServer(provider: ServerProvider): ComposerCatalogPro
 }
 
 const catalogFromConfig = (config: ServerConfig): ComposerCatalog => ({
-  providers: config.providers.filter((p) => p.enabled).map(catalogProviderFromServer),
+  providers: config.providers.map(catalogProviderFromServer),
   freshContextSupported: config.environment.capabilities.freshContext === true,
   fileAttachmentMaxBytes: config.environment.capabilities.fileAttachments?.maxUploadBytes ?? null,
   multipleModelsSupported: config.environment.capabilities.requiredWorktreeBootstrap === true,

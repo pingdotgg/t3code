@@ -144,11 +144,12 @@ const commentEditor = (h: H, m: M, draft: string, speech: CommentVoice) => {
   );
 };
 
+const COMMENT_HIGHLIGHT = "t3-assistant-citation-comment";
+
 /**
- * apps/web's popupAnchor over the cited text: keeps the marker it is mounted on over the end of
- * the quoted passage in the timeline, so the comment editor opens under the selection. Reports
- * once the response is gone (its row unloaded, or it no longer holds the quote), as apps/web's
- * observeAssistantCitationCommentSource, and the editor then goes back to the chip.
+ * apps/web's popupAnchor over the cited text, under which the comment editor opens; the quote is
+ * highlighted meanwhile. Reports once the response is gone (row unloaded or quote missing), as
+ * apps/web's observeAssistantCitationCommentSource; the editor then goes back to the chip.
  */
 export const TrackCitationSource = Mount.makeStream(
   "t3/ComposerTrackCitationSource",
@@ -176,9 +177,27 @@ export const TrackCitationSource = Mount.makeStream(
           }
           let lost = false;
           const view = node.ownerDocument.defaultView;
+          // Shared with any other open editor's quote, as apps/web registers one highlight.
+          const registry = typeof CSS === "undefined" ? undefined : CSS.highlights;
+          let highlight: Highlight | null = null;
+          if (registry !== undefined && typeof Highlight !== "undefined") {
+            const existing = registry.get(COMMENT_HIGHLIGHT);
+            highlight = existing ?? new Highlight();
+            highlight.add(range);
+            if (existing === undefined) registry.set(COMMENT_HIGHLIGHT, highlight);
+          }
+          const unhighlight = () => {
+            if (highlight === null || range === null) return;
+            highlight.delete(range);
+            if (highlight.size === 0 && registry?.get(COMMENT_HIGHLIGHT) === highlight) {
+              registry.delete(COMMENT_HIGHLIGHT);
+            }
+            highlight = null;
+          };
           const lose = () => {
             if (lost) return;
             lost = true;
+            unhighlight();
             Queue.offerUnsafe(queue, "Lost");
           };
           const place = () => {
@@ -208,8 +227,11 @@ export const TrackCitationSource = Mount.makeStream(
               !source.contains(range.startContainer) ||
               !source.contains(range.endContainer)
             ) {
-              range = resolveAssistantCitationRange(source, citation);
-              if (range === null) return lose();
+              const repaired = resolveAssistantCitationRange(source, citation);
+              if (repaired === null) return lose();
+              if (range !== null) highlight?.delete(range);
+              highlight?.add(repaired);
+              range = repaired;
             }
             place();
           };
@@ -229,6 +251,7 @@ export const TrackCitationSource = Mount.makeStream(
             observer.disconnect();
             node.ownerDocument.removeEventListener("scroll", onMove, { capture: true });
             view?.removeEventListener("resize", onMove);
+            unhighlight();
           };
         }),
         (cleanup) => Effect.sync(cleanup),

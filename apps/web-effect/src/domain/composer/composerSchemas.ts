@@ -11,6 +11,9 @@ import {
   ResolvedKeybindingsConfig,
   ResponseContextRecord,
   ReviewCommentContextRecord,
+  ServerProviderSubProvider,
+  ServerProviderUpdateRequiredModel,
+  ServerProviderVersionAdvisory,
   TerminalContextRecord,
   ThreadId,
   TimestampFormat,
@@ -79,6 +82,8 @@ export const ComposerCatalogModel = Schema.Struct({
   badge: Schema.optional(Schema.Literal("new")),
   /** The provider lists the model but cannot run it now. */
   isUnavailable: Schema.optional(Schema.Boolean),
+  /** The backend it runs on, one of its provider's `subProviders`. */
+  subProvider: Schema.optional(Schema.String),
 });
 export type ComposerCatalogModel = typeof ComposerCatalogModel.Type;
 
@@ -100,6 +105,21 @@ export const ComposerCatalogProvider = Schema.Struct({
   skills: Schema.Array(ComposerSkill),
   slashCommands: Schema.Array(ComposerSlashCommand),
   workspaces: Schema.optional(Schema.Array(ComposerWorkspaceCatalog)),
+  /** Off in settings: the picker leaves out its tab and models. */
+  enabled: Schema.Boolean,
+  /** apps/web's isProviderInstancePickerReady: the picker offers its models. */
+  pickerReady: Schema.Boolean,
+  /** apps/web's describeUnavailableInstance, for a provider that isn't picker-ready. */
+  unavailableLabel: Schema.optional(Schema.String),
+  /** apps/web's shouldOfferModelPickerSetup: it needs installing or signing in, which setup does. */
+  offersSetup: Schema.Boolean,
+  /** apps/web's getProviderStatusMessage, left marked for the view's locale. */
+  statusMessage: Schema.String,
+  /** Backends its models run on, which the picker lists as sections. */
+  subProviders: Schema.optional(Schema.Array(ServerProviderSubProvider)),
+  /** Models it offers once updated, which the picker names in an update notice. */
+  updateRequiredModels: Schema.optional(Schema.Array(ServerProviderUpdateRequiredModel)),
+  versionAdvisory: Schema.optional(ServerProviderVersionAdvisory),
 });
 export type ComposerCatalogProvider = typeof ComposerCatalogProvider.Type;
 

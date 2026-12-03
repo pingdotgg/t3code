@@ -1398,6 +1398,11 @@ code {
   background-color: color-mix(in oklab, var(--primary) 45%, transparent);
 }
 
+/* The quote a comment is being written on, while its editor is open (apps/web). */
+::highlight(t3-assistant-citation-comment) {
+  background-color: color-mix(in oklab, var(--primary) 45%, transparent);
+}
+
 /* The dev-stage artwork behind the sidebar header, painted from apps/web's per-theme
    `--stage-art-*` pigments (blueprint paper, glow, grid). Pair with `sidebar-stage-backdrop`. */
 .t3-stage-backdrop {

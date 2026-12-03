@@ -60,6 +60,7 @@ import { I18n } from "./i18n/I18n.ts";
 import * as ComposerApiFixtures from "./services/ComposerApi.test-fixtures.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 import * as LinkedEnvironmentsFixtures from "./services/LinkedEnvironments.test-fixtures.ts";
+import * as ServerConfigFixtures from "./services/ServerConfig.test-fixtures.ts";
 
 // The composer toasts through the Toast owner App puts above it.
 const HostedComposer = Html.component({
@@ -1118,6 +1119,23 @@ it.effect("the stash badge sits in the banner dock and opens the stash over the 
   }).pipe(Effect.provide(composerLayers({}))),
 );
 
+it.effect("each stash replays the stash badge's pulse", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.mounted(MountPromptEditor, edited("Park this idea"));
+    yield* play.press("s", { meta: true });
+    yield* play
+      .expect(HtmlLocator.role("button", { name: "Stashed prompts: 1. Open stash." }))
+      .toHaveAttribute("class", /\banimate-stash-pulse-row\b/);
+    yield* play.mounted(MountPromptEditor, edited("And this one"));
+    yield* play.press("s", { meta: true });
+    // The same row swaps to the twin keyframes, which restarts its animation.
+    yield* play
+      .expect(HtmlLocator.role("button", { name: "Stashed prompts: 2. Open stash." }))
+      .toHaveAttribute("class", /\banimate-stash-pulse-row-alt\b/);
+  }).pipe(Effect.provide(composerLayers({}))),
+);
+
 it.effect("Left in an empty model search moves focus to the provider rail", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
@@ -1126,3 +1144,206 @@ it.effect("Left in an empty model search moves focus to the provider rail", () =
     yield* play.expect(HtmlLocator.role("button", { name: "Codex" })).toBeFocused();
   }).pipe(Effect.provide(composerLayers({}))),
 );
+
+const withCodex = (
+  changes: Partial<(typeof ComposerApiFixtures.MEMORY_COMPOSER_CATALOG.providers)[number]>,
+) => ({
+  ...ComposerApiFixtures.MEMORY_COMPOSER_CATALOG,
+  providers: ComposerApiFixtures.MEMORY_COMPOSER_CATALOG.providers.map((provider) =>
+    provider.instanceId === "codex" ? { ...provider, ...changes } : provider,
+  ),
+});
+
+it.effect("a provider with several backends lists each as a section that opens its models", () => {
+  const fx = ProviderInstanceId.make("fx");
+  const catalog = {
+    ...ComposerApiFixtures.MEMORY_COMPOSER_CATALOG,
+    providers: [
+      {
+        instanceId: fx,
+        driver: "fx",
+        displayName: "fx",
+        supportedRuntimeModes: [],
+        showInteractionModeToggle: true,
+        enabled: true,
+        pickerReady: true,
+        offersSetup: false,
+        statusMessage: "",
+        skills: [],
+        slashCommands: [],
+        subProviders: [{ name: "Bedrock" }, { name: "Vertex", unavailableReason: "Signed out." }],
+        models: [
+          { slug: "auto", name: "Auto", descriptors: [] },
+          { slug: "opus", name: "Opus", subProvider: "Bedrock", descriptors: [] },
+        ],
+      },
+    ],
+  };
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, {
+      ...threadComposerProps,
+      provider: fx,
+      model: "auto",
+      modelOptions: [
+        { provider: fx, providerLabel: "fx", model: "auto", modelLabel: "Auto" },
+        { provider: fx, providerLabel: "fx", model: "opus", modelLabel: "Opus" },
+      ],
+    });
+    yield* play.click(HtmlLocator.role("button", { name: /^Auto/ }));
+    yield* play.expect(Locator.text("1 model")).toExist();
+    yield* play.expect(Locator.text("Signed out.")).toExist();
+    yield* play.expect(HtmlLocator.role("option", { name: "Opus, fx" })).toBeAbsent();
+    yield* play.click(HtmlLocator.role("button", { name: /^Bedrock/ }));
+    yield* play.expect(HtmlLocator.role("option", { name: "Opus, fx" })).toExist();
+  }).pipe(Effect.provide(composerLayers({ catalog })));
+});
+
+it.effect("a signed-out provider's tab offers setup in place of its models", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, {
+      ...threadComposerProps,
+      provider: ProviderInstanceId.make("devReplay"),
+      model: "showcase",
+    });
+    yield* play.click(HtmlLocator.role("button", { name: /^Showcase/ }));
+    yield* play.click(HtmlLocator.role("button", { name: "Codex: Unavailable." }));
+    yield* play.expect(Locator.text("Open provider setup to sign in.")).toExist();
+    yield* play.expect(HtmlLocator.role("option", { name: "GPT-5, Codex" })).toBeAbsent();
+    yield* play.click(HtmlLocator.role("button", { name: "Open provider setup" }));
+    yield* play.expect(HtmlLocator.label("Search models")).toBeAbsent();
+  }).pipe(
+    Effect.provide(
+      composerLayers({
+        catalog: withCodex({
+          pickerReady: false,
+          unavailableLabel: "Codex: Unavailable.",
+          offersSetup: true,
+          statusMessage: "Open provider setup to sign in.",
+        }),
+      }),
+    ),
+  ),
+);
+
+it.effect("a provider turned off in settings has no tab in the picker", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, {
+      ...threadComposerProps,
+      provider: ProviderInstanceId.make("devReplay"),
+      model: "showcase",
+    });
+    yield* play.click(HtmlLocator.role("button", { name: /^Showcase/ }));
+    yield* play.expect(HtmlLocator.role("button", { name: "Replay (dev)" })).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: /^Codex/ })).toBeAbsent();
+  }).pipe(
+    Effect.provide(composerLayers({ catalog: withCodex({ enabled: false, pickerReady: false }) })),
+  ),
+);
+
+it.effect(
+  "a provider tab names the models an update unlocks, with a link to provider settings",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.click(HtmlLocator.role("button", { name: /^GPT-5/ }));
+      yield* play.click(HtmlLocator.role("button", { name: "Codex" }));
+      yield* play
+        .expect(
+          Locator.text("Update the Codex CLI to v0.130.0 or newer to use GPT-6.", { exact: false }),
+        )
+        .toExist();
+      yield* play.expect(HtmlLocator.role("button", { name: "Provider settings" })).toExist();
+    }).pipe(
+      Effect.provide(
+        composerLayers({
+          catalog: withCodex({
+            updateRequiredModels: [{ slug: "gpt-6", name: "GPT-6", minVersion: "0.130.0" }],
+          }),
+        }),
+      ),
+    ),
+);
+
+// apps/web's /usage-limits: the selected provider's limits open in the banner dock.
+const codexWithLimits = (usageLimits: boolean) =>
+  ServerConfigFixtures.serverConfig({
+    providers: [
+      {
+        instanceId: "codex",
+        driver: "codex",
+        enabled: true,
+        installed: true,
+        version: "1.0.0",
+        status: "ready",
+        auth: { status: "authenticated", label: "Pro" },
+        checkedAt: "2026-11-26T12:00:00.000Z",
+        models: [],
+        ...(usageLimits
+          ? {
+              usageLimits: {
+                checkedAt: "2026-11-26T12:00:00.000Z",
+                windows: [
+                  {
+                    id: "five_hour",
+                    kind: "session",
+                    label: "Session",
+                    usedPercent: 38,
+                    resetsAt: "2026-11-26T15:00:00.000Z",
+                    windowDurationMins: 300,
+                  },
+                ],
+              },
+            }
+          : {}),
+      },
+    ],
+  });
+
+const usageLimitsLayers = (usageLimits: boolean, sent: Array<SendPromptInput>) =>
+  LayersFixtures.makeTestWith(
+    { url: "/threads/thread-1" },
+    Layer.merge(
+      ComposerApiFixtures.makeMemory({ onSend: (input) => sent.push(input) }),
+      ServerConfigFixtures.makeMemory(codexWithLimits(usageLimits)),
+    ),
+  );
+
+it.effect("sending /usage-limits opens the provider's usage limits, which Dismiss closes", () => {
+  const sent: Array<SendPromptInput> = [];
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.mounted(MountPromptEditor, edited("/usage-limits"));
+    yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+    yield* play.expect(Locator.text("Usage limits")).toExist();
+    yield* play.expect(Locator.text("Codex · Pro")).toExist();
+    yield* play.expect(Locator.text("62% left")).toExist();
+    yield* expectDraft(play, "");
+    assert.strictEqual(sent.length, 0);
+
+    yield* play.click(HtmlLocator.role("button", { name: "Dismiss usage limits" }));
+    yield* play.expect(Locator.text("Usage limits")).toBeAbsent();
+  }).pipe(Effect.provide(usageLimitsLayers(true, sent)));
+});
+
+it.effect("picking /usage-limits in the slash menu opens the usage limits", () => {
+  const sent: Array<SendPromptInput> = [];
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.mounted(MountPromptEditor, edited("/usage"));
+    yield* play.click(HtmlLocator.role("option", { name: /\/usage-limits/ }));
+    yield* play.expect(Locator.text("62% left")).toExist();
+    yield* expectDraft(play, "");
+  }).pipe(Effect.provide(usageLimitsLayers(true, sent)));
+});
+
+it.effect("/usage-limits goes to a provider that reports no limits", () => {
+  const sent: Array<SendPromptInput> = [];
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.mounted(MountPromptEditor, edited("/usage-limits"));
+    yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+    yield* expectDraft(play, "");
+    assert.strictEqual(sent[0]?.text, "/usage-limits");
+    yield* play.expect(Locator.text("Usage limits")).toBeAbsent();
+  }).pipe(Effect.provide(usageLimitsLayers(false, sent)));
+});

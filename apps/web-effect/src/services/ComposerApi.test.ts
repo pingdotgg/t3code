@@ -11,6 +11,7 @@ import { EMPTY_SHELL_STATE, EnvironmentShells } from "@t3tools/client-runtime/st
 import { ThreadOpens } from "@t3tools/client-runtime/state/thread-search";
 import {
   ORCHESTRATION_V2_WS_METHODS,
+  ServerProvider,
   ThreadId,
   type OrchestrationV2Command,
   type OrchestrationV2ShellSnapshot,
@@ -20,6 +21,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { RpcClientError } from "effect/rpc";
@@ -162,3 +164,56 @@ it.effect("starting a side chat again after its fork was lost reuses that fork's
     expect(new Set(forks.map((fork) => fork.targetThreadId))).toEqual(new Set([sideChatId]));
   }),
 );
+
+const decodeProvider = Schema.decodeSync(ServerProvider);
+
+const fx = (fields: Partial<typeof ServerProvider.Encoded>) =>
+  ComposerApi.catalogProviderFromServer(
+    decodeProvider({
+      instanceId: "fx",
+      driver: "fx",
+      enabled: true,
+      installed: true,
+      version: "1.0.0",
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-12-01T00:00:00.000Z",
+      models: [],
+      ...fields,
+    }),
+  );
+
+it("carries each model's backend and the provider's backends for the picker's sections", () => {
+  const provider = fx({
+    status: "warning",
+    subProviders: [{ name: "Bedrock" }, { name: "Vertex", unavailableReason: "Signed out." }],
+    models: [
+      { slug: "opus", name: "Opus", subProvider: "Bedrock", isCustom: false, capabilities: null },
+    ],
+  });
+  assert.strictEqual(provider.models[0]?.subProvider, "Bedrock");
+  assert.deepStrictEqual(provider.subProviders, [
+    { name: "Bedrock" },
+    { name: "Vertex", unavailableReason: "Signed out." },
+  ]);
+  // apps/web: a warning still offers the models of a backend with no problem of its own.
+  assert.isTrue(provider.pickerReady);
+});
+
+it("keeps a provider turned off in settings in the catalog, marked off and not picker-ready", () => {
+  const provider = fx({ enabled: false });
+  assert.isFalse(provider.enabled);
+  assert.isFalse(provider.pickerReady);
+  assert.isFalse(provider.offersSetup);
+});
+
+it("offers setup for a signed-out provider that setup can sign in, as apps/web", () => {
+  const provider = fx({
+    status: "error",
+    auth: { status: "unauthenticated" },
+    setup: { canAuthenticate: true, canInstall: false },
+  });
+  assert.isTrue(provider.offersSetup);
+  assert.isFalse(provider.pickerReady);
+  assert.strictEqual(provider.statusMessage, "Open provider setup to sign in.");
+});

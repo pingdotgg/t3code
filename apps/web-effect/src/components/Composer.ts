@@ -31,6 +31,7 @@ import {
   SpeechBenchmarkTier,
   ThreadId,
   type ClientSettings,
+  type ServerConfig,
   VoiceMicrophoneEntry,
 } from "@t3tools/contracts";
 import { chooseSetupSpeechModel } from "@t3tools/shared/speech";
@@ -45,7 +46,12 @@ import {
 import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens";
 import { videoMimeType } from "@t3tools/shared/video";
 import { parseSideChatCommand, serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
-import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
+import {
+  collectProviderUsageLimits,
+  hasProviderUsageLimits,
+  isUsageLimitsCommand,
+  USAGE_LIMITS_COMMAND,
+} from "@t3tools/shared/usageLimits";
 import { isClaudeUltrathinkPrompt } from "@t3tools/shared/model";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import { isProviderSkillUserInvocable } from "@t3tools/client-runtime/providerSkills";
@@ -241,6 +247,7 @@ import { microphoneOrder, preferMicrophone } from "../domain/composer/microphone
 import { LiveClientSettings } from "../queries/LiveClientSettings.ts";
 import { LiveComposerCatalog } from "../queries/LiveComposerCatalog.ts";
 import { LiveComposerNotices } from "../queries/LiveComposerNotices.ts";
+import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
 import { DraftReviewComments, ReviewCommentInbox } from "./composer/reviewComments.ts";
 import {
   reviewCommentContextId,
@@ -256,10 +263,13 @@ import {
   findCatalogModel,
   findCatalogProvider,
   describeEffort,
+  enabledProviders,
   providerForCwd,
   stepReasoningEffort,
+  subProviderSectionKey,
   triggerModelName,
   visibleModelRows,
+  withPickerReadyProviders,
   withProviderLock,
   lockedOut,
   withSelection,
@@ -1277,7 +1287,7 @@ const pickerTabOf = (
   model: Pick<ComposerView, "pickerProvider" | "catalog">,
   props: ComposerProps,
 ) => {
-  const providers = model.catalog?.providers ?? [];
+  const providers = enabledProviders(model.catalog);
   return (
     model.pickerProvider ??
     (providers.some((provider) => provider.instanceId === props.provider)
@@ -1465,13 +1475,16 @@ const promptEditorArgs = (
         ]
       : [],
   ),
-  models: (model.catalog?.providers ?? []).flatMap((entry) =>
-    entry.models.map((option) => ({
-      instanceId: entry.instanceId,
-      model: option.slug,
-      label: option.name,
-    })),
-  ),
+  // apps/web's matchComposerModelItems offers only providers the picker does.
+  models: (model.catalog?.providers ?? [])
+    .filter((entry) => entry.pickerReady)
+    .flatMap((entry) =>
+      entry.models.map((option) => ({
+        instanceId: entry.instanceId,
+        model: option.slug,
+        label: option.name,
+      })),
+    ),
   records: [
     ...promptEditorRecords(model, locale),
     // apps/web's ReviewCommentContextChip details: the lines, then the comment.
@@ -1565,6 +1578,7 @@ const FOOTER_FIELDS = [
   "pickerProvider",
   "pickerPermissionsOpen",
   "expandedLegacy",
+  "expandedSubProviders",
   "stash",
   "voice",
   "keepFullHistory",
@@ -1850,7 +1864,7 @@ function ComposerFooter(
   const noProvider =
     model.catalog !== null && catalogProvider === undefined && props.selectedModels === undefined;
   // Settings can enable a provider when the catalog lists any; with none, there is nothing to set up.
-  const setupAvailable = noProvider && (model.catalog?.providers.length ?? 0) > 0;
+  const setupAvailable = noProvider && enabledProviders(model.catalog).length > 0;
   const runtimeMode = effectiveRuntimeMode(model, props);
   const sendBlock = sendBlockReason(model, props, reattachCount);
   // apps/web: the environment's connection is down, so nothing can be sent.
@@ -2017,6 +2031,7 @@ function ComposerFooter(
                         runtimeModes,
                         permissionsOpen: model.pickerPermissionsOpen,
                         expandedLegacy: model.expandedLegacy,
+                        expandedSubProviders: model.expandedSubProviders,
                         multiSelect: props.selectedModels !== undefined,
                         selectedModels: props.selectedModels ?? [],
                         keybindings: model.catalog?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
@@ -2829,6 +2844,7 @@ interface ComposerDataResults {
   readonly settings: AsyncResult.AsyncResult<ClientSettings, unknown>;
   readonly catalog: AsyncResult.AsyncResult<ComposerCatalog, unknown>;
   readonly notices: AsyncResult.AsyncResult<ComposerEnvironmentNotices, unknown>;
+  readonly serverConfig: AsyncResult.AsyncResult<ServerConfig, unknown>;
 }
 
 /**
@@ -2866,7 +2882,10 @@ type ComposerStep = Component.Update<
   ComposerProps
 > & {
   readonly queries: ComposerDataResults;
-  readonly reads: { readonly reviewComments: ReadonlyArray<ReviewCommentContext> };
+  readonly reads: {
+    readonly reviewComments: ReadonlyArray<ReviewCommentContext>;
+    readonly i18n: { readonly locale: string };
+  };
 };
 
 const ComposerDef = Html.component({
@@ -2898,6 +2917,15 @@ const ComposerDef = Html.component({
       restore: false,
       onChange: (result) =>
         AsyncResult.isSuccess(result) ? ComposerMessage.ChangedNotices() : undefined,
+    },
+    // Usage limits read the providers' and hubs' limits, wanted only by `/usage-limits` or its panel.
+    serverConfig: {
+      query: LiveServerConfig,
+      args: ({ model, props }) =>
+        model.usageLimits !== null || model.draft.trimStart().startsWith("/")
+          ? { environmentId: props.environmentId }
+          : undefined,
+      restore: false,
     },
     pullRequests: {
       query: ListMentionablePullRequests,
@@ -3277,7 +3305,90 @@ const withMention = (mention: ThreadMention) => (list: ReadonlyArray<ThreadMenti
   mention,
 ];
 
-const openUsage = Router.push(AppRoute, AppRoute.Usage()).pipe(Command.asNoop);
+class ReadUsageLimitsClock extends Command.Service<ReadUsageLimitsClock>()(
+  "t3/ComposerReadUsageLimitsClock",
+  { args: {}, success: ComposerMessage },
+) {
+  static readonly layer = this.toLayer(
+    Effect.succeed(() =>
+      Effect.map(Clock.currentTimeMillis, (nowMs) => ComposerMessage.OpenedUsageLimits({ nowMs })),
+    ),
+  );
+}
+
+/**
+ * apps/web's usageLimitsKey: answering a question or switching provider closes the panel. The
+ * composer has no run id or approvals, so a turn starting closes it too (`ChangedUsageLimitsScope`).
+ */
+const usageLimitsKey = (props: ComposerProps) =>
+  [storageKeyOf(props) ?? "", props.provider, props.pendingQuestion?.requestId ?? ""].join(":");
+
+const usageLimitsReport = (config: ServerConfig | null, props: ComposerProps, now: number) =>
+  config === null
+    ? null
+    : collectProviderUsageLimits(
+        props.provider,
+        config.providers,
+        config.usageLimitSources ?? [],
+        now,
+        props.model,
+      );
+
+/**
+ * apps/web's usageLimitsOffered: `/usage-limits` opens the panel only when the selected provider
+ * has limits, outside a queued message's edit and with nothing but the prompt in the draft.
+ */
+const usageLimitsOffered = ($: ComposerStep) => {
+  const config = Option.getOrNull(AsyncResult.value($.queries.serverConfig));
+  const driver = config?.providers.find((entry) => entry.instanceId === $.props.provider)?.driver;
+  return (
+    config !== null &&
+    driver !== undefined &&
+    hasProviderUsageLimits(driver, config.providers, config.usageLimitSources ?? []) &&
+    $.model.replacing === null &&
+    $.model.attachments.length === 0 &&
+    $.model.pending.length === 0 &&
+    $.model.annotations.length === 0 &&
+    $.model.replyTo === null
+  );
+};
+
+/** Whether the panel would open; a report's presence does not depend on the time it is read at. */
+const usageLimitsAvailable = ($: ComposerStep) =>
+  usageLimitsReport(Option.getOrNull(AsyncResult.value($.queries.serverConfig)), $.props, 0) !==
+  null;
+
+/** The open panel's banner, while its key still matches (apps/web's render-time reset). */
+const usageLimitsBanner = (
+  model: ComposerModel,
+  props: ComposerProps,
+  serverConfig: AsyncResult.AsyncResult<ServerConfig, unknown>,
+) => {
+  const panel = model.usageLimits;
+  if (
+    panel === null ||
+    panel.key !== usageLimitsKey(props) ||
+    (props.isRunning && !panel.running)
+  ) {
+    return null;
+  }
+  const report = usageLimitsReport(
+    Option.getOrNull(AsyncResult.value(serverConfig)),
+    props,
+    panel.nowMs,
+  );
+  // A fresh id per opening: the stack keeps the last dismissed id as "exiting".
+  return report === null
+    ? null
+    : { id: `usage-limits:${panel.key}:${panel.nowMs}`, report, revealed: panel.revealed };
+};
+
+const usageLimitsUnavailable = (m: Messages) =>
+  Toast.add({
+    id: "composer-usage-limits",
+    variant: "info",
+    title: m(msg("Usage limits are unavailable for this provider")),
+  });
 
 let pendingSeq = 0;
 // A saved draft keeps a staged file's chip, so its id must not repeat after a reload.
@@ -3771,9 +3882,14 @@ const applyMenuItem = (
       });
     }
     case "provider-command":
-      if (item.name === "usage-limits") {
+      if (item.name === USAGE_LIMITS_COMMAND.name && usageLimitsOffered($)) {
         const cleared = replaceRange($.model.draft, trigger.rangeStart, trigger.rangeEnd, "");
-        return editPrompt($, cleared.text, cleared.cursor).run(openUsage);
+        const step = editPrompt($, cleared.text, cleared.cursor);
+        return usageLimitsAvailable($)
+          ? step.run(ReadUsageLimitsClock.make())
+          : step
+              .evolve({ usageLimits: null })
+              .send(Toast.Owner, usageLimitsUnavailable(messagesFor($.reads.i18n.locale)));
       }
       return replace(`/${item.name} `);
     case "builtin": {
@@ -4177,7 +4293,14 @@ const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
   if (textOnly && /^\/clear\s*$/i.test(text) && viewOf($).catalog?.freshContextSupported) {
     return writeDraft($, "", 0).evolve({ freshSession: true });
   }
-  if (textOnly && isUsageLimitsCommand(text)) return writeDraft($, "", 0).run(openUsage);
+  if (isUsageLimitsCommand(text) && usageLimitsOffered($)) {
+    return usageLimitsAvailable($)
+      ? writeDraft($, "", 0).run(ReadUsageLimitsClock.make())
+      : $.evolve({ usageLimits: null }).send(
+          Toast.Owner,
+          usageLimitsUnavailable(messagesFor($.reads.i18n.locale)),
+        );
+  }
   const catalogModel = findCatalogModel(viewOf($).catalog, $.props.provider, $.props.model);
   const modelOptions = explicitSelections(catalogModel, optionsFor($.model, $.props));
   const dispatchMode = $.props.isRunning
@@ -4201,6 +4324,7 @@ const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
     annotations: [],
     citationComment: null,
     replyTo: null,
+    usageLimits: null,
     ...typingStopped($.model),
   });
   const key = storageKeyOf($.props);
@@ -4327,11 +4451,14 @@ const COMPACT_TOGGLE =
 
 /** The picker's rows: the thread's options, plus its selected model when the provider dropped it. */
 const pickerModelOptions = (model: Pick<ComposerView, "catalog">, props: ComposerProps) =>
-  withUnavailableSelection(
-    withProviderLock(props.modelOptions, model.catalog, props.lockedProviderInstance),
+  withPickerReadyProviders(
+    withUnavailableSelection(
+      withProviderLock(props.modelOptions, model.catalog, props.lockedProviderInstance),
+      model.catalog,
+      props.provider,
+      props.model,
+    ),
     model.catalog,
-    props.provider,
-    props.model,
   );
 
 /** The current model's row; apps/web's first arrow press lands there. */
@@ -4343,8 +4470,20 @@ const currentModelIndex = ($: ComposerStep) => {
     favorites: viewOf($).favorites,
     expandedLegacy: $.model.expandedLegacy,
     current,
+    providers: viewOf($).catalog?.providers ?? [],
+    expandedSubProviders: $.model.expandedSubProviders,
   });
   return rows.findIndex((row) => modelKey(row.provider, row.model) === current);
+};
+
+/** apps/web opens the picker on the current model's backend, so its models show without a click. */
+const openedSubProviders = ($: ComposerStep) => {
+  const subProvider = findCatalogModel(
+    viewOf($).catalog,
+    $.props.provider,
+    $.props.model,
+  )?.subProvider;
+  return subProvider === undefined ? [] : [subProviderSectionKey($.props.provider, subProvider)];
 };
 
 const toggleModelPicker = ($: ComposerStep) =>
@@ -4355,6 +4494,7 @@ const toggleModelPicker = ($: ComposerStep) =>
     modelIndex: -1,
     pickerProvider: null,
     pickerPermissionsOpen: false,
+    expandedSubProviders: openedSubProviders($),
   });
 
 const pickModel = ($: ComposerStep, provider: ProviderInstanceId, model: string) => {
@@ -4385,6 +4525,7 @@ const stashDraft = ($: ComposerStep) => {
   const draft = storedDraft(text, $.model.attachments, $.model.previews, files);
   return writeDraft($, "", 0, { stored: { attachments: [], previews: {} } })
     .evolve({
+      stashPulse: (pulse) => pulse + 1,
       attachments: [],
       previews: {},
       screenshots: {},
@@ -4514,6 +4655,7 @@ const runShortcut = ($: ComposerStep, command: string) => {
               viewOf($).catalog?.providers ?? [],
               pickerTabOf(viewOf($), $.props),
               command === "modelPicker.nextProvider" ? 1 : -1,
+              pickerModelOptions(viewOf($), $.props).unavailable === null ? null : $.props.provider,
             ),
             modelQuery: "",
             modelIndex: -1,
@@ -4556,6 +4698,8 @@ const runShortcut = ($: ComposerStep, command: string) => {
       favorites: viewOf($).favorites,
       expandedLegacy: $.model.expandedLegacy,
       current: modelKey($.props.provider, $.props.model),
+      providers: viewOf($).catalog?.providers ?? [],
+      expandedSubProviders: $.model.expandedSubProviders,
     });
     const row = rows.filter((entry) => !lockedOut(entry, $.props.lockedProviderInstance))[jump];
     return row === undefined ? $.model : pickModel($, row.provider, row.model);
@@ -4609,6 +4753,7 @@ export const ComposerNoDeps = ComposerDef.make({
       modelIndex: -1,
       pickerPermissionsOpen: false,
       expandedLegacy: [],
+      expandedSubProviders: [],
       defaultRuntimeMode: "full-access",
       optionsByModel: {},
       runtimeModeOverride: null,
@@ -4623,6 +4768,7 @@ export const ComposerNoDeps = ComposerDef.make({
       voicePress: null,
       voiceSetup: null,
       stash: [],
+      stashPulse: 0,
       dragActive: false,
       historyIndex: null,
       historyLoading: null,
@@ -4643,6 +4789,7 @@ export const ComposerNoDeps = ComposerDef.make({
       voiceTarget: "prompt",
       dismissedFallback: null,
       scannedWorkspaces: [],
+      usageLimits: null,
       typingEdits: 0,
       shownQuestion: null,
       heldQuestion: null,
@@ -4989,6 +5136,7 @@ export const ComposerNoDeps = ComposerDef.make({
             modelQuery: "",
             modelIndex: -1,
             pickerProvider: null,
+            ...(panel === "model" ? { expandedSubProviders: openedSubProviders($) } : {}),
           }),
     ChoseFiles: ($, { files }) => uploadFiles($, messagesFor($.reads.i18n.locale), files),
     DroppedFiles: ($, { files }) =>
@@ -5436,6 +5584,11 @@ export const ComposerNoDeps = ComposerDef.make({
     },
     ReceivedDefaultRuntimeMode: ($, { runtimeMode }) =>
       $.evolve({ defaultRuntimeMode: runtimeMode }),
+    ToggledSubProviderSection: ($, { key }) =>
+      $.evolve({
+        expandedSubProviders: (list) =>
+          list.includes(key) ? list.filter((entry) => entry !== key) : [...list, key],
+      }),
     ToggledLegacyModels: ($, { provider }) =>
       $.evolve({
         expandedLegacy: (list) =>
@@ -5497,6 +5650,37 @@ export const ComposerNoDeps = ComposerDef.make({
         : pickModel($, fallback.defaultProvider, fallback.defaultModel);
     },
     DismissedModelFallback: ($, { key }) => $.evolve({ dismissedFallback: key }),
+    OpenedUsageLimits: ($, { nowMs }) =>
+      $.evolve({
+        usageLimits: {
+          key: usageLimitsKey($.props),
+          nowMs,
+          running: $.props.isRunning,
+          revealed: [],
+        },
+      }),
+    DismissedUsageLimits: ($) => $.evolve({ usageLimits: null }),
+    ChangedUsageLimitsScope: ($, { key, running }) => {
+      const panel = $.model.usageLimits;
+      if (panel === null) return $.model;
+      // apps/web keys the panel to the run, so a new turn closes it; the end of one does not.
+      return key !== panel.key || (running && !panel.running)
+        ? $.evolve({ usageLimits: null })
+        : $.evolve({ usageLimits: { ...panel, running } });
+    },
+    ToggledUsageLimitsAccount: ($, { account }) => {
+      const panel = $.model.usageLimits;
+      return panel === null
+        ? $.model
+        : $.evolve({
+            usageLimits: {
+              ...panel,
+              revealed: panel.revealed.includes(account)
+                ? panel.revealed.filter((entry) => entry !== account)
+                : [...panel.revealed, account],
+            },
+          });
+    },
     PressedRestoreBranch: ($) => $.emit(ComposerEvents.RequestedRestoreBranch()),
     DismissedBranchMismatch: ($, { key }) =>
       $.emit(ComposerEvents.DismissedBranchMismatch({ key })),
@@ -6026,7 +6210,7 @@ export const ComposerNoDeps = ComposerDef.make({
     DismissedProviderStatus: ($, { key }) =>
       $.run(DismissedProviderStatuses.set([...$.reads.dismissedProviderStatus, key])),
     PressedOpenProviderSetup: ($) =>
-      $.run(
+      $.evolve({ panel: "none" }).run(
         Router.push(
           AppRoute,
           AppRoute.SettingsSection({ params: { section: "providers" }, search: {} }),
@@ -6295,6 +6479,18 @@ export const ComposerNoDeps = ComposerDef.make({
       (model.stopPhase === "pending" || model.stopPhase === "timedOut") &&
         !props.isRunning &&
         Subscription.make("stop-landed", Stream.succeed(ComposerMessage.StoppedRun())),
+      model.usageLimits !== null &&
+        (model.usageLimits.key !== usageLimitsKey(props) ||
+          model.usageLimits.running !== props.isRunning) &&
+        Subscription.make(
+          "usage-limits-scope",
+          Stream.succeed(
+            ComposerMessage.ChangedUsageLimitsScope({
+              key: usageLimitsKey(props),
+              running: props.isRunning,
+            }),
+          ),
+        ),
       model.stopPhase === "landed" &&
         Subscription.make(
           "stop-guard",
@@ -6563,6 +6759,7 @@ export const ComposerNoDeps = ComposerDef.make({
                 onThread: props.threadId !== undefined,
                 disconnecting: h.isRunning(DisconnectServer),
                 extensionStatuses: props.extensionStatuses ?? [],
+                usageLimits: usageLimitsBanner(model, props, h.queries.serverConfig),
                 props,
                 m,
               }),
@@ -6573,7 +6770,12 @@ export const ComposerNoDeps = ComposerDef.make({
                     theme: props.theme ?? "light",
                     cwd: props.cwd,
                   }),
-              StashBadge(h, { m, count: model.stash.length, open: model.panel === "stash" }),
+              StashBadge(h, {
+                m,
+                count: model.stash.length,
+                open: model.panel === "stash",
+                pulseKey: model.stashPulse,
+              }),
             )?.key("banners"),
             h.div
               .key("surface")
@@ -6803,6 +7005,8 @@ export const Composer = ComposerNoDeps.pipe(
       LiveClientSettings.layer,
       LiveComposerCatalog.layer,
       LiveComposerNotices.layer,
+      LiveServerConfig.layer,
+      ReadUsageLimitsClock.layer,
     ),
   ),
 );

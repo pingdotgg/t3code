@@ -3,7 +3,12 @@ import { Html } from "effect/ui/html";
 import { selectableProviderOptionChoices } from "@t3tools/client-runtime/model-traits";
 import type { ProviderSkillSourceKind } from "@t3tools/client-runtime/providerSkills";
 import {
+  formatProviderUpdateRequiredNotice,
+  providerUpdateChannelLags,
+} from "@t3tools/client-runtime/providerUpdateRequiredModels";
+import {
   MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
+  isProviderDriverKind,
   type ProviderInstanceId,
   type ProviderOptionDescriptor,
   PullRequestState,
@@ -20,6 +25,7 @@ import type { M as Messages } from "gt-i18n";
 import {
   Blocks,
   Check,
+  ChevronRight,
   ChevronUp,
   Ellipsis,
   File,
@@ -43,6 +49,7 @@ import type { ProviderModelOption } from "../../model.ts";
 import {
   Badge,
   Button,
+  InlineButton,
   Kbd,
   fileTypeIconStyle,
   Input,
@@ -71,9 +78,11 @@ import {
   describeEffort,
   effortBarHeights,
   lockedOut,
+  pickerTabSelectable,
   splitDescriptors,
   visibleModelRows,
 } from "./modelOptions.ts";
+import { currentLocale } from "../../i18n/messages.ts";
 import { ProviderIcon } from "./providerIcons.ts";
 import { PullRequestStateGlyph } from "../pullRequest/presentation.ts";
 
@@ -587,28 +596,42 @@ const ProviderRail = (
     readonly selected: PickerTab | null;
     /** The locked thread's driver; other drivers' tiles are disabled, after the rest. */
     readonly lockedDriver: string | null;
+    /** The provider whose selected model it no longer lists, so its tile stays selectable. */
+    readonly unavailableProvider: ProviderInstanceId | null;
   },
 ) => {
   const usable = (provider: ComposerCatalogProvider) =>
     options.lockedDriver === null || provider.driver === options.lockedDriver;
+  // apps/web's isProviderInstancePickerVisible: providers turned off in settings have no tile.
+  const visible = options.providers.filter((provider) => provider.enabled);
   const entries: ReadonlyArray<{
     readonly id: PickerTab;
     readonly label: string;
     readonly disabledLabel: string | null;
   }> = [
     { id: "favorites", label: options.m(msg("Favorites")), disabledLabel: null },
-    ...[
-      ...options.providers.filter(usable),
-      ...options.providers.filter((provider) => !usable(provider)),
-    ].map((provider) => ({
-      id: provider.instanceId,
-      label: provider.displayName,
-      disabledLabel: usable(provider)
-        ? null
-        : options.m(
-            msg`${{ provider: provider.displayName }} is unavailable in this thread. Start a new thread to switch providers.`,
-          ),
-    })),
+    ...[...visible.filter(usable), ...visible.filter((provider) => !usable(provider))].map(
+      (provider) => {
+        // apps/web's ModelPickerSidebarItem: a provider that isn't ready says why.
+        const unavailable =
+          provider.pickerReady || provider.unavailableLabel === undefined
+            ? null
+            : options.m(provider.unavailableLabel);
+        const locked = usable(provider)
+          ? null
+          : options.m(
+              msg`${{ provider: provider.displayName }} is unavailable in this thread. Start a new thread to switch providers.`,
+            );
+        return {
+          id: provider.instanceId,
+          label: unavailable ?? locked ?? provider.displayName,
+          disabledLabel:
+            locked !== null || !pickerTabSelectable(provider, options.unavailableProvider)
+              ? (unavailable ?? locked)
+              : null,
+        };
+      },
+    ),
   ];
   const selectedIndex = Math.max(
     0,
@@ -1031,6 +1054,8 @@ interface ModelPickerOptions {
   readonly permissionsOpen: boolean;
   /** Providers whose older models show. */
   readonly expandedLegacy: ReadonlyArray<ProviderInstanceId>;
+  /** Sub-provider sections whose models show. */
+  readonly expandedSubProviders: ReadonlyArray<string>;
   /** With several models picked, each launches its own thread (new threads only). */
   readonly multiSelect: boolean;
   readonly selectedModels: ReadonlyArray<string>;
@@ -1178,17 +1203,70 @@ const ModelPickerContent = (h: H, popover: Popover.PopoverParts, options: ModelP
           msg`${{ reason: options.m(msg("This thread does not support switching providers after it has started.")) }} Start a new thread to use this model.`,
         )
       : null;
-  const { rows, legacy, legacyExpanded, searching, favoriteKeys } = visibleModelRows(
-    options.modelOptions,
-    {
+  const { rows, ungrouped, sections, legacy, legacyExpanded, searching, favoriteKeys } =
+    visibleModelRows(options.modelOptions, {
       query: options.query,
       provider: options.pickerProvider,
       favorites: options.favorites,
       expandedLegacy: options.expandedLegacy,
       current: options.current,
-    },
-  );
+      providers: options.providers,
+      expandedSubProviders: options.expandedSubProviders,
+    });
   const legacyProvider = options.pickerProvider === "favorites" ? null : options.pickerProvider;
+  const lockedDriver =
+    options.lockedInstance === null
+      ? null
+      : (options.providers.find((provider) => provider.instanceId === options.lockedInstance)
+          ?.driver ?? options.lockedInstance);
+  const matchesLock = (provider: ComposerCatalogProvider) =>
+    lockedDriver === null || provider.driver === lockedDriver;
+  const unavailableProvider =
+    options.providers.find((provider) =>
+      options.unavailableModel?.startsWith(`${provider.instanceId}::`),
+    )?.instanceId ?? null;
+  const selectedProvider =
+    options.pickerProvider === "favorites"
+      ? undefined
+      : options.providers.find((provider) => provider.instanceId === options.pickerProvider);
+  // apps/web's providerSetupEntries: the open tab's provider, or with Favorites empty, every one.
+  const setupProviders = searching
+    ? []
+    : options.providers.filter(
+        (provider) =>
+          matchesLock(provider) &&
+          provider.offersSetup &&
+          (selectedProvider
+            ? provider.instanceId === selectedProvider.instanceId
+            : rows.length === 0),
+      );
+  // apps/web's updateRequiredNotices: the open tab's provider, or every one a search spans.
+  const locale = currentLocale();
+  const updateNotices = options.providers.flatMap((provider) => {
+    const shown = searching
+      ? matchesLock(provider)
+      : provider.instanceId === selectedProvider?.instanceId;
+    if (!shown || !isProviderDriverKind(provider.driver)) return [];
+    const source = {
+      driver: provider.driver,
+      ...(provider.updateRequiredModels === undefined
+        ? {}
+        : { updateRequiredModels: provider.updateRequiredModels }),
+      ...(provider.versionAdvisory === undefined
+        ? {}
+        : { versionAdvisory: provider.versionAdvisory }),
+    };
+    const notice = formatProviderUpdateRequiredNotice(source, options.query, options.m, locale);
+    return notice === null
+      ? []
+      : [
+          {
+            instanceId: provider.instanceId,
+            notice,
+            canUpdateInSettings: !providerUpdateChannelLags(source, options.query),
+          },
+        ];
+  });
   const highlighted =
     rows.length === 0 || options.highlight < 0 ? -1 : Math.min(options.highlight, rows.length - 1);
   // apps/web: Enter picks only a highlighted row.
@@ -1226,6 +1304,67 @@ const ModelPickerContent = (h: H, popover: Popover.PopoverParts, options: ModelP
     additive && options.multiSelect
       ? ComposerMessage.ToggledModelSelection({ provider: row.provider, model: row.model })
       : ComposerMessage.PickedModel({ provider: row.provider, model: row.model });
+  // apps/web's sub-provider heading: its name, then its model count or why it can't be used.
+  const sectionHeading = (section: (typeof sections)[number]) => {
+    const unavailable = section.unavailableReason !== null;
+    return h.button
+      .key(section.key)
+      .attr("type", "button")
+      .attr("disabled", unavailable ? "" : undefined)
+      .attr("aria-expanded", unavailable ? undefined : section.expanded ? "true" : "false")
+      .class(
+        "group mb-0.5 flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1 text-left text-sm outline-none hover:bg-foreground/[0.09] focus-visible:bg-foreground/[0.09] disabled:cursor-not-allowed disabled:opacity-64 disabled:hover:bg-transparent",
+      )
+      .on("click", ComposerMessage.ToggledSubProviderSection({ key: section.key }))
+      .children(
+        h.div.class("min-w-0 flex-1 text-left").children(
+          h.div
+            .class("flex min-w-0 items-center gap-2")
+            .children(
+              h.div
+                .class("min-w-0 truncate text-sm font-normal leading-snug")
+                .children(section.name),
+              unavailable &&
+                Badge(h, { variant: "outline", size: "sm" }).children(
+                  options.m(msg({ context: "backend cannot be used right now" })`Unavailable`),
+                ),
+            ),
+          h.div.class("mt-1 text-xs font-normal leading-snug text-muted-foreground").children(
+            section.unavailableReason ??
+              options.m(
+                msg`${plural(
+                  { count: section.models.length },
+                  {
+                    one: gtPart`${{ count: section.models.length }} model`,
+                    other: gtPart`${{ count: section.models.length }} models`,
+                  },
+                )}`,
+              ),
+          ),
+        ),
+        !unavailable &&
+          LucideIcon(h, ChevronRight, { size: 16 }).attr(
+            "class",
+            section.expanded
+              ? "size-4 shrink-0 rotate-90 transition-transform"
+              : "size-4 shrink-0 transition-transform",
+          ),
+      );
+  };
+  // Rows run ungrouped, then each expanded section's; every section's heading leads its rows.
+  const withSectionHeadings = <A>(elements: ReadonlyArray<A>) => {
+    let offset = ungrouped.length;
+    return sections.length === 0
+      ? elements
+      : [
+          ...elements.slice(0, offset),
+          ...sections.flatMap((section) => {
+            const start = offset;
+            offset += section.expanded ? section.models.length : 0;
+            return [sectionHeading(section), ...elements.slice(start, offset)];
+          }),
+        ];
+  };
   return Popover.Content(h, popover, {
     padding: "none",
     popupClass: "max-w-[calc(100vw-2rem)]",
@@ -1240,12 +1379,8 @@ const ModelPickerContent = (h: H, popover: Popover.PopoverParts, options: ModelP
                 m: options.m,
                 providers: options.providers,
                 selected: searching ? null : options.pickerProvider,
-                lockedDriver:
-                  options.lockedInstance === null
-                    ? null
-                    : (options.providers.find(
-                        (provider) => provider.instanceId === options.lockedInstance,
-                      )?.driver ?? options.lockedInstance),
+                lockedDriver,
+                unavailableProvider,
               }),
               h.div
                 .class(
@@ -1323,133 +1458,140 @@ const ModelPickerContent = (h: H, popover: Popover.PopoverParts, options: ModelP
                       "scrollbar-gutter-stable min-h-0 flex-1 overflow-y-auto overscroll-y-contain py-1.5 pr-px pl-3",
                     )
                     .children(
-                      rows.length === 0
-                        ? h.div
-                            .class("px-2 py-1.5 text-sm text-muted-foreground")
-                            .children(
-                              options.pickerProvider === "favorites" && !searching
-                                ? options.m(msg("No favorites yet"))
-                                : options.scanning
-                                  ? options.m(msg("Searching project models..."))
-                                  : options.m(msg("No models found")),
-                            )
+                      rows.length === 0 && sections.length === 0 && legacy.length === 0
+                        ? setupProviders.length === 0 &&
+                            h.div
+                              .class("px-2 py-1.5 text-sm text-muted-foreground")
+                              .children(
+                                options.pickerProvider === "favorites" && !searching
+                                  ? options.m(msg("No favorites yet"))
+                                  : options.scanning
+                                    ? options.m(msg("Searching project models..."))
+                                    : options.m(msg("No models found")),
+                              )
                         : [
-                            ...rows.map((row, index) => {
-                              const key = modelKey(row.provider, row.model);
-                              const selected = selectedKeys.has(key);
-                              const favorite = favoriteKeys.has(key);
-                              const provider = providerOf(row.provider);
-                              const catalogModel = provider?.models.find(
-                                (entry) => entry.slug === row.model,
-                              );
-                              const jumpLabel = jumpLabelByKey.get(key) ?? null;
-                              const disabled = disabledReason(row);
-                              const element = h.div
-                                .key(key)
-                                .attr("role", "option")
-                                .attr("aria-selected", selected ? "true" : "false")
-                                .attr("aria-label", `${row.modelLabel}, ${row.providerLabel}`)
-                                .attr("aria-disabled", disabled === null ? undefined : "true")
-                                .attr("data-highlighted", index === highlighted ? "" : undefined)
-                                .class(
-                                  "group relative mb-0.5 flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1 text-sm outline-none hover:bg-foreground/[0.09] data-highlighted:bg-foreground/[0.09] aria-disabled:cursor-not-allowed aria-disabled:opacity-64",
-                                )
-                                .on("pointerenter", ComposerMessage.HoveredModelRow({ index }))
-                                .on("click", ({ shift }) =>
-                                  disabled === null ? pick(row, shift) : undefined,
-                                )
-                                .children(
-                                  ProviderIcon(h, {
-                                    driver: provider?.driver ?? row.provider,
-                                    displayName: row.providerLabel,
-                                    size: 16,
-                                  }),
-                                  h.div
-                                    .class("flex min-w-0 flex-1 items-center gap-2 text-left")
-                                    .children(
-                                      h.div
-                                        .class("min-w-0 truncate text-sm font-normal leading-snug")
-                                        .children(row.modelLabel),
-                                      selected &&
-                                        LucideIcon(h, Check, { size: 14 }).attr(
-                                          "class",
-                                          "pointer-events-none size-3.5 shrink-0 text-muted-foreground",
-                                        ),
-                                      catalogModel?.badge === "new" &&
-                                        h.span
-                                          .attr("aria-label", options.m(msg("New model")))
-                                          .class(
-                                            "shrink-0 rounded border border-update/35 bg-update/15 px-0.5 py-px text-3xs font-bold uppercase leading-none tracking-wide text-update-foreground",
-                                          )
-                                          .children(
-                                            options.m(
-                                              msg({ context: "badge on a newly added model" })`New`,
-                                            ),
-                                          ),
-                                      (catalogModel?.isUnavailable === true ||
-                                        key === options.unavailableModel) &&
-                                        Badge(h, { variant: "outline", size: "sm" }).children(
-                                          options.m(
-                                            msg({
-                                              context: "badge on a model that cannot be selected",
-                                            })`Unavailable`,
-                                          ),
-                                        ),
-                                    ),
-                                  h.button
-                                    .attr("type", "button")
-                                    .attr(
-                                      "aria-label",
-                                      favorite
-                                        ? options.m(msg("Remove from favorites"))
-                                        : options.m(msg("Add to favorites")),
-                                    )
-                                    .attr("aria-pressed", favorite ? "true" : "false")
-                                    .class(
-                                      "inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-(--control-radius) text-muted-foreground hover:bg-accent hover:text-foreground",
-                                    )
-                                    .on(
-                                      "click",
-                                      ComposerMessage.ToggledFavorite({
-                                        provider: row.provider,
-                                        model: row.model,
-                                      }),
-                                    )
-                                    .children(
-                                      LucideIcon(h, Star, { size: 12 }).attr(
-                                        "class",
-                                        [
-                                          "pointer-events-none size-3",
-                                          favorite && "fill-current text-warning",
-                                          (!favorite || starOnHover) &&
-                                            "opacity-0 group-hover:opacity-100 group-data-highlighted:opacity-100 in-focus-visible:opacity-100 pointer-coarse:opacity-100",
-                                        ]
-                                          .filter(Boolean)
-                                          .join(" "),
-                                      ),
-                                    ),
-                                  jumpLabel !== null && Kbd(h).children(jumpLabel),
-                                  // apps/web: a row that can't be picked says why on hover. The
-                                  // tooltip needs a button, which covers the row.
-                                  disabled !== null &&
-                                    Tooltip.Trigger(h, {
-                                      key: `disabled-${key}`,
-                                      label: disabled,
-                                      side: "left",
-                                      render: (trigger) =>
-                                        trigger(
-                                          h.button
-                                            .attr("type", "button")
-                                            .attr("tabindex", "-1")
-                                            .attr("aria-label", disabled)
-                                            .class(
-                                              "absolute inset-0 cursor-not-allowed rounded-sm",
-                                            ),
-                                        ),
-                                    }),
+                            ...withSectionHeadings(
+                              rows.map((row, index) => {
+                                const key = modelKey(row.provider, row.model);
+                                const selected = selectedKeys.has(key);
+                                const favorite = favoriteKeys.has(key);
+                                const provider = providerOf(row.provider);
+                                const catalogModel = provider?.models.find(
+                                  (entry) => entry.slug === row.model,
                                 );
-                              return element;
-                            }),
+                                const jumpLabel = jumpLabelByKey.get(key) ?? null;
+                                const disabled = disabledReason(row);
+                                const element = h.div
+                                  .key(key)
+                                  .attr("role", "option")
+                                  .attr("aria-selected", selected ? "true" : "false")
+                                  .attr("aria-label", `${row.modelLabel}, ${row.providerLabel}`)
+                                  .attr("aria-disabled", disabled === null ? undefined : "true")
+                                  .attr("data-highlighted", index === highlighted ? "" : undefined)
+                                  .class(
+                                    "group relative mb-0.5 flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1 text-sm outline-none hover:bg-foreground/[0.09] data-highlighted:bg-foreground/[0.09] aria-disabled:cursor-not-allowed aria-disabled:opacity-64",
+                                  )
+                                  .on("pointerenter", ComposerMessage.HoveredModelRow({ index }))
+                                  .on("click", ({ shift }) =>
+                                    disabled === null ? pick(row, shift) : undefined,
+                                  )
+                                  .children(
+                                    ProviderIcon(h, {
+                                      driver: provider?.driver ?? row.provider,
+                                      displayName: row.providerLabel,
+                                      size: 16,
+                                    }),
+                                    h.div
+                                      .class("flex min-w-0 flex-1 items-center gap-2 text-left")
+                                      .children(
+                                        h.div
+                                          .class(
+                                            "min-w-0 truncate text-sm font-normal leading-snug",
+                                          )
+                                          .children(row.modelLabel),
+                                        selected &&
+                                          LucideIcon(h, Check, { size: 14 }).attr(
+                                            "class",
+                                            "pointer-events-none size-3.5 shrink-0 text-muted-foreground",
+                                          ),
+                                        catalogModel?.badge === "new" &&
+                                          h.span
+                                            .attr("aria-label", options.m(msg("New model")))
+                                            .class(
+                                              "shrink-0 rounded border border-update/35 bg-update/15 px-0.5 py-px text-3xs font-bold uppercase leading-none tracking-wide text-update-foreground",
+                                            )
+                                            .children(
+                                              options.m(
+                                                msg({
+                                                  context: "badge on a newly added model",
+                                                })`New`,
+                                              ),
+                                            ),
+                                        (catalogModel?.isUnavailable === true ||
+                                          key === options.unavailableModel) &&
+                                          Badge(h, { variant: "outline", size: "sm" }).children(
+                                            options.m(
+                                              msg({
+                                                context: "badge on a model that cannot be selected",
+                                              })`Unavailable`,
+                                            ),
+                                          ),
+                                      ),
+                                    h.button
+                                      .attr("type", "button")
+                                      .attr(
+                                        "aria-label",
+                                        favorite
+                                          ? options.m(msg("Remove from favorites"))
+                                          : options.m(msg("Add to favorites")),
+                                      )
+                                      .attr("aria-pressed", favorite ? "true" : "false")
+                                      .class(
+                                        "inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-(--control-radius) text-muted-foreground hover:bg-accent hover:text-foreground",
+                                      )
+                                      .on(
+                                        "click",
+                                        ComposerMessage.ToggledFavorite({
+                                          provider: row.provider,
+                                          model: row.model,
+                                        }),
+                                      )
+                                      .children(
+                                        LucideIcon(h, Star, { size: 12 }).attr(
+                                          "class",
+                                          [
+                                            "pointer-events-none size-3",
+                                            favorite && "fill-current text-warning",
+                                            (!favorite || starOnHover) &&
+                                              "opacity-0 group-hover:opacity-100 group-data-highlighted:opacity-100 in-focus-visible:opacity-100 pointer-coarse:opacity-100",
+                                          ]
+                                            .filter(Boolean)
+                                            .join(" "),
+                                        ),
+                                      ),
+                                    jumpLabel !== null && Kbd(h).children(jumpLabel),
+                                    // apps/web: a row that can't be picked says why on hover. The
+                                    // tooltip needs a button, which covers the row.
+                                    disabled !== null &&
+                                      Tooltip.Trigger(h, {
+                                        key: `disabled-${key}`,
+                                        label: disabled,
+                                        side: "left",
+                                        render: (trigger) =>
+                                          trigger(
+                                            h.button
+                                              .attr("type", "button")
+                                              .attr("tabindex", "-1")
+                                              .attr("aria-label", disabled)
+                                              .class(
+                                                "absolute inset-0 cursor-not-allowed rounded-sm",
+                                              ),
+                                          ),
+                                      }),
+                                  );
+                                return element;
+                              }),
+                            ),
                             legacy.length > 0 &&
                               legacyProvider !== null &&
                               h.button
@@ -1480,6 +1622,45 @@ const ModelPickerContent = (h: H, popover: Popover.PopoverParts, options: ModelP
                                 ),
                           ],
                     ),
+                  setupProviders.length > 0 &&
+                    h.div
+                      .class("max-h-44 shrink-0 overflow-y-auto border-t border-border/70 p-2")
+                      .children(
+                        setupProviders.map((provider) =>
+                          h.div
+                            .key(provider.instanceId)
+                            .class("px-1 py-1.5 text-xs leading-snug")
+                            .children(
+                              h.p
+                                .class("line-clamp-3 text-muted-foreground")
+                                .children(options.m(provider.statusMessage)),
+                              InlineButton(h, {
+                                onPress: ComposerMessage.PressedOpenProviderSetup(),
+                              })
+                                .class("mt-1")
+                                .children(
+                                  setupProviders.length > 1
+                                    ? options.m(msg`Set up ${{ provider: provider.displayName }}`)
+                                    : options.m(msg("Open provider setup")),
+                                ),
+                            ),
+                        ),
+                      ),
+                  updateNotices.map(({ instanceId, notice, canUpdateInSettings }) =>
+                    h.p
+                      .key(`update:${instanceId}`)
+                      .class(
+                        "shrink-0 border-t border-border/70 px-3 py-2 text-xs leading-snug text-muted-foreground",
+                      )
+                      .children(
+                        notice,
+                        canUpdateInSettings && " ",
+                        canUpdateInSettings &&
+                          InlineButton(h, {
+                            onPress: ComposerMessage.PressedOpenProviderSetup(),
+                          }).children(options.m(msg("Provider settings"))),
+                      ),
+                  ),
                 ),
             ),
           EffortColumn(h, {

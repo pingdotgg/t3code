@@ -39,6 +39,10 @@ export const MEMORY_COMPOSER_CATALOG = Schema.decodeSync(ComposerCatalog)({
       displayName: "Replay (dev)",
       supportedRuntimeModes: [],
       showInteractionModeToggle: true,
+      enabled: true,
+      pickerReady: true,
+      offersSetup: false,
+      statusMessage: "",
       models: [{ slug: "showcase", name: "Showcase", descriptors: [] }],
       skills: [
         {
@@ -57,6 +61,10 @@ export const MEMORY_COMPOSER_CATALOG = Schema.decodeSync(ComposerCatalog)({
       displayName: "Codex",
       supportedRuntimeModes: ["approval-required", "auto", "full-access"],
       showInteractionModeToggle: true,
+      enabled: true,
+      pickerReady: true,
+      offersSetup: false,
+      statusMessage: "",
       models: [
         {
           slug: "gpt-5",

@@ -6,6 +6,7 @@ import {
   selectableProviderOptionChoices,
 } from "@t3tools/client-runtime/model-traits";
 import { rankModelPickerSearch } from "@t3tools/client-runtime/model-search";
+import { groupModelsBySubProvider } from "@t3tools/client-runtime/providerSubProviders";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import {
   DEFAULT_MODEL_BY_PROVIDER,
@@ -30,11 +31,18 @@ import type {
   PickerTab,
 } from "../../domain/composer/composerSchemas.ts";
 
+/** The providers turned on in settings; the catalog also lists those turned off. */
+export const enabledProviders = (
+  catalog: ComposerCatalog | null,
+): ReadonlyArray<ComposerCatalogProvider> =>
+  catalog?.providers.filter((entry) => entry.enabled) ?? [];
+
+/** An enabled provider of the catalog. */
 export function findCatalogProvider(
   catalog: ComposerCatalog | null,
   provider: ProviderInstanceId,
 ): ComposerCatalogProvider | undefined {
-  return catalog?.providers.find((entry) => entry.instanceId === provider);
+  return catalog?.providers.find((entry) => entry.enabled && entry.instanceId === provider);
 }
 
 /** The provider with its skills and commands for `cwd` when the server scanned that workspace. */
@@ -299,13 +307,30 @@ export function stepReasoningEffort(
   return next ? { id: descriptor.id, value: next.id } : null;
 }
 
+/**
+ * apps/web's selectable rail tiles: an enabled provider that is ready, needs setup, or holds the
+ * selected model marked unavailable.
+ */
+export const pickerTabSelectable = (
+  provider: ComposerCatalogProvider,
+  unavailableProvider: ProviderInstanceId | null,
+) =>
+  provider.enabled &&
+  (provider.pickerReady || provider.offersSetup || provider.instanceId === unavailableProvider);
+
 /** apps/web's adjacentModelPickerProvider: favorites, then each provider, wrapping around. */
 export function adjacentPickerTab(
   providers: ReadonlyArray<ComposerCatalogProvider>,
   current: PickerTab,
   direction: 1 | -1,
+  unavailableProvider: ProviderInstanceId | null = null,
 ): PickerTab {
-  const tabs: Array<PickerTab> = ["favorites", ...providers.map((p) => p.instanceId)];
+  const tabs: Array<PickerTab> = [
+    "favorites",
+    ...providers
+      .filter((p) => pickerTabSelectable(p, unavailableProvider))
+      .map((p) => p.instanceId),
+  ];
   const index = tabs.indexOf(current);
   return (
     tabs[
@@ -318,9 +343,14 @@ export function adjacentPickerTab(
   );
 }
 
+/** apps/web's modelPickerSubProviderSectionKey. */
+export const subProviderSectionKey = (provider: ProviderInstanceId, name: string) =>
+  `subprovider:${provider}:${name}`;
+
 /**
  * The picker's rows as shown: a provider tab folds its older models away unless they are
- * expanded or one of them is current.
+ * expanded or one of them is current. A provider whose models run on several backends lists each
+ * as a section instead, which shows its models when expanded; search and Favorites stay flat.
  */
 export function visibleModelRows(
   options: ReadonlyArray<ProviderModelOption>,
@@ -330,12 +360,49 @@ export function visibleModelRows(
     readonly favorites: ReadonlyArray<ModelFavorite>;
     readonly expandedLegacy: ReadonlyArray<ProviderInstanceId>;
     readonly current: string;
+    readonly providers?: ReadonlyArray<ComposerCatalogProvider>;
+    /** Sub-provider sections (`subProviderSectionKey`) whose models show. */
+    readonly expandedSubProviders?: ReadonlyArray<string>;
   },
 ) {
   const searching = filter.query.trim().length > 0;
   const ranked = rankModels(options, filter);
   const favoriteKeys = new Set(filter.favorites.map((fav) => `${fav.provider}::${fav.model}`));
   const legacyProvider = filter.provider === "favorites" ? null : filter.provider;
+  const catalogProvider =
+    searching || legacyProvider === null
+      ? undefined
+      : filter.providers?.find((entry) => entry.instanceId === legacyProvider);
+  const subProviders = catalogProvider?.subProviders;
+  if (legacyProvider !== null && subProviders !== undefined && subProviders.length > 0) {
+    const { ungrouped, groups } = groupModelsBySubProvider(
+      ranked,
+      subProviders,
+      (row) => catalogProvider?.models.find((model) => model.slug === row.model)?.subProvider,
+    );
+    const sections = groups.map(({ subProvider, models }) => {
+      const key = subProviderSectionKey(legacyProvider, subProvider.name);
+      return {
+        key,
+        name: subProvider.name,
+        unavailableReason: subProvider.unavailableReason ?? null,
+        models,
+        expanded: filter.expandedSubProviders?.includes(key) === true,
+      };
+    });
+    return {
+      rows: [
+        ...ungrouped,
+        ...sections.flatMap((section) => (section.expanded ? section.models : [])),
+      ],
+      ungrouped,
+      sections,
+      legacy: [],
+      legacyExpanded: false,
+      searching,
+      favoriteKeys,
+    };
+  }
   const legacy =
     searching || legacyProvider === null
       ? []
@@ -347,7 +414,7 @@ export function visibleModelRows(
     legacy.some((row) => `${row.provider}::${row.model}` === filter.current);
   const rows =
     legacy.length === 0 || legacyExpanded ? ranked : ranked.filter((row) => !legacy.includes(row));
-  return { rows, legacy, legacyExpanded, searching, favoriteKeys };
+  return { rows, ungrouped: rows, sections: [], legacy, legacyExpanded, searching, favoriteKeys };
 }
 
 // apps/web's RUNTIME_MODEL_CATALOG_DRIVERS: these discover models at runtime, so a refresh can
@@ -397,6 +464,32 @@ export function withUnavailableSelection(
     ],
     unavailable: `${provider}::${slug}`,
   };
+}
+
+/**
+ * apps/web's shouldIncludeModelPickerOption: a provider that isn't ready offers no models, save
+ * the selected one it no longer lists.
+ */
+export function withPickerReadyProviders(
+  picker: {
+    readonly options: ReadonlyArray<ProviderModelOption>;
+    readonly unavailable: string | null;
+  },
+  catalog: ComposerCatalog | null,
+) {
+  const unready = new Set(
+    catalog?.providers.flatMap((entry) => (entry.pickerReady ? [] : [entry.instanceId])),
+  );
+  return unready.size === 0
+    ? picker
+    : {
+        ...picker,
+        options: picker.options.filter(
+          (option) =>
+            !unready.has(option.provider) ||
+            `${option.provider}::${option.model}` === picker.unavailable,
+        ),
+      };
 }
 
 /**

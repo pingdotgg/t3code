@@ -39,6 +39,7 @@ import type {
 } from "../../domain/composer/composerSchemas.ts";
 import { RUNTIME_MODE_CONFIG } from "../../domain/composer/composerLogic.ts";
 import { ComposerMessage, type ComposerProps, type ComposerView } from "./composerState.ts";
+import { type UsageLimitsBanner, usageLimitsBannerItem } from "./ComposerUsageLimits.ts";
 
 type H = Html.H<ComposerMessage>;
 
@@ -53,11 +54,13 @@ export interface ComposerBannerItem {
   readonly group?: ComposerBannerGroup;
   readonly icon: View.Content<ComposerMessage>;
   readonly title: string;
-  readonly description?: string | null;
+  readonly description?: string | View.Content<ComposerMessage> | null;
   /** Makes the description a button, as apps/web's reply banner links to the quoted response. */
   readonly descriptionPress?: ComposerMessage;
   readonly actions?: View.Children<ComposerMessage, never>;
   readonly dismiss?: { readonly label: string; readonly message: ComposerMessage };
+  /** apps/web's banner children: content under the row, such as the usage limits' windows. */
+  readonly body?: View.Content<ComposerMessage>;
 }
 
 const GROUPS: ReadonlyArray<ComposerBannerGroup> = ["environment", "attention"];
@@ -193,6 +196,8 @@ const NoticeCard = (h: H, item: ComposerBannerItem) => {
                     .children(LucideIcon(h, X, { size: 14 }).attr("class", "size-3.5")),
               ),
         ),
+      item.body !== undefined &&
+        h.div.class("grid gap-px [&_[data-composer-banner-row]]:min-h-5").children(item.body),
     );
 };
 
@@ -242,7 +247,13 @@ export const ComposerBannerStack = <R = never>(
  */
 export const StashBadge = (
   h: H,
-  options: { readonly m: M; readonly count: number; readonly open: boolean },
+  options: {
+    readonly m: M;
+    readonly count: number;
+    readonly open: boolean;
+    /** Bumped per stash; each new key replays the pulse. 0 means never pulsed. */
+    readonly pulseKey: number;
+  },
 ) =>
   options.count === 0
     ? null
@@ -270,6 +281,12 @@ export const StashBadge = (
               options.open
                 ? "pointer-events-none text-foreground"
                 : "cursor-pointer text-muted-foreground hover:text-foreground",
+              // The button keeps its identity (focus, hover) across stashes. Swapping between two
+              // identical keyframes restarts the row's animation instead.
+              options.pulseKey > 0 &&
+                (options.pulseKey % 2 === 0
+                  ? "animate-stash-pulse-row-alt"
+                  : "animate-stash-pulse-row"),
             )
             .on("click", ComposerMessage.ToggledStash())
             .children(
@@ -289,8 +306,12 @@ export const StashBadge = (
                 .class(ACTIONS)
                 .children(
                   h.span
+                    // A new key per stash remounts the count, restarting its CSS pulse.
+                    .key(`stash-count:${options.pulseKey}`)
                     .class(
                       "inline-flex min-w-(--composer-banner-icon-column,1em) flex-none justify-center font-medium text-muted-foreground tabular-nums",
+                      options.pulseKey > 0 &&
+                        "animate-stash-pulse-count transition-[opacity,translate] duration-180 ease-out starting:translate-y-0.5 starting:opacity-0 motion-reduce:transition-none",
                     )
                     .children(String(options.count)),
                 ),
@@ -705,6 +726,8 @@ export const composerBannerItems = (
     /** A disconnect is on its way, so its action is disabled. */
     readonly disconnecting: boolean;
     readonly extensionStatuses: ReadonlyArray<string>;
+    /** apps/web's opened usage limits panel, with the report its server config gives. */
+    readonly usageLimits: UsageLimitsBanner | null;
     readonly props: ComposerProps;
     readonly m: M;
   },
@@ -865,6 +888,9 @@ export const composerBannerItems = (
       icon: h.span.children("▸"),
       title: `Pi · ${input.extensionStatuses.join(" · ")}`,
     });
+  }
+  if (input.usageLimits !== null) {
+    items.push(usageLimitsBannerItem(h, m, input.usageLimits, model.settings.timestampFormat));
   }
   if (model.projectClone !== null) items.push(projectCloneItem(h, model.projectClone, m));
   if (
