@@ -1,0 +1,125 @@
+import { describe, expect, it } from "@effect/vitest";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- A real server answers the proxied request.
+import * as NodeHttp from "node:http";
+import * as NodeNet from "node:net";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import { VcsProcessExitError } from "@t3tools/contracts";
+import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
+
+import * as GitHubHttpClient from "./GitHubHttpClient.ts";
+
+const listen = (server: NodeNet.Server) =>
+  Effect.acquireRelease(
+    Effect.promise(
+      () =>
+        new Promise<number>((resolve, reject) => {
+          server.once("error", reject);
+          server.listen(0, "127.0.0.1", () =>
+            resolve((server.address() as NodeNet.AddressInfo).port),
+          );
+        }),
+    ),
+    () => Effect.promise(() => new Promise<void>((resolve) => server.close(() => resolve()))),
+  );
+
+/** Accepts one no-auth CONNECT per socket, records its target and connects it to `port`. */
+function socks5Server(port: () => number, targets: Array<string>) {
+  return NodeNet.createServer((socket) => {
+    socket.once("data", () => {
+      socket.write(Buffer.from([5, 0]));
+      socket.once("data", (request) => {
+        const length = request[4]!;
+        const host = request.subarray(5, 5 + length).toString();
+        targets.push(`${host}:${request.readUInt16BE(5 + length)}`);
+        const upstream = NodeNet.connect(port(), "127.0.0.1", () => {
+          socket.write(Buffer.from([5, 0, 0, 1, 127, 0, 0, 1, 0, 0]));
+          socket.pipe(upstream);
+          upstream.pipe(socket);
+        });
+        upstream.on("error", () => socket.destroy());
+      });
+    });
+    socket.on("error", () => undefined);
+  });
+}
+
+describe("GitHubHttpClient", () => {
+  it.each([
+    ["socks5h://localhost:8081", "socks5://localhost:8081"],
+    ["socks5://user:secret@proxy.test:1080", "socks5://user:secret@proxy.test:1080"],
+    ["proxy.test:3128", "http://proxy.test:3128"],
+    ["https://proxy.test", "https://proxy.test/"],
+    ["socks4://proxy.test:1080", null],
+    ["", null],
+  ])("reads git's proxy %j as %j", (configured, expected) => {
+    const url = GitHubHttpClient.proxyUrl(configured);
+    expect(url === null ? null : url.href.replace(/\/$/u, "")).toEqual(
+      expected?.replace(/\/$/u, "") ?? null,
+    );
+  });
+
+  it.live("sends a host's requests through the proxy git uses for that host", () =>
+    Effect.gen(function* () {
+      const seen: Array<string | undefined> = [];
+      const api = NodeHttp.createServer((request, response) => {
+        seen.push(request.headers.host);
+        response.setHeader("content-type", "application/json");
+        response.end(JSON.stringify({ login: "enterprise-user" }));
+      });
+      const apiPort = yield* listen(api);
+      const targets: Array<string> = [];
+      const proxyPort = yield* listen(socks5Server(() => apiPort, targets));
+      const gitConfigReads: Array<ReadonlyArray<string>> = [];
+      const host = TestSourceControlHost.layer({
+        process: {
+          run: (input) => {
+            if (input.command === "gh") {
+              return Effect.succeed(TestSourceControlHost.processOutput("\n"));
+            }
+            gitConfigReads.push(input.args);
+            // git exits 1 when no `http.<url>.proxy` matches.
+            return input.args.at(-1) === "http://github.acme.test"
+              ? Effect.succeed(
+                  TestSourceControlHost.processOutput(`socks5h://127.0.0.1:${proxyPort}\n`),
+                )
+              : Effect.fail(
+                  new VcsProcessExitError({
+                    operation: "GitHubHttpClient.proxy",
+                    command: "git",
+                    cwd: "/",
+                    exitCode: 1,
+                    detail: "",
+                  }),
+                );
+          },
+        },
+      });
+
+      yield* Effect.gen(function* () {
+        const client = yield* HttpClient.HttpClient;
+        const proxied = yield* client.execute(
+          HttpClientRequest.get("http://github.acme.test/api/v3/user"),
+        );
+        expect(yield* proxied.json).toEqual({ login: "enterprise-user" });
+        expect(targets).toEqual(["github.acme.test:80"]);
+        expect(seen).toEqual(["github.acme.test"]);
+
+        const direct = yield* client.execute(
+          HttpClientRequest.get(`http://127.0.0.1:${apiPort}/user`),
+        );
+        expect(yield* direct.json).toEqual({ login: "enterprise-user" });
+        expect(targets).toEqual(["github.acme.test:80"]);
+        expect(gitConfigReads).toEqual([
+          ["config", "--get-urlmatch", "http.proxy", "http://github.acme.test"],
+          ["config", "--get-urlmatch", "http.proxy", `http://127.0.0.1:${apiPort}`],
+        ]);
+      }).pipe(
+        Effect.provide(
+          GitHubHttpClient.layer.pipe(Layer.provide(Layer.merge(host, FetchHttpClient.layer))),
+        ),
+      );
+    }).pipe(Effect.scoped),
+  );
+});
