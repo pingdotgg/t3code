@@ -6097,6 +6097,7 @@
   "b6bcd5a674924f68": "Pull requests",
   "3625049ca3119da9": "Skills",
   "a1959ad320a84f28": "Commandes",
+  "073385b60f0e5c2c": "Les limites d’utilisation ne sont pas disponibles pour ce fournisseur",
   "422734bb99eac85f": ["Vous pouvez joindre jusqu’à ", ["max"], " fichiers par message."],
   "e6fe89c225496515": [
     "'",
@@ -6214,6 +6215,9 @@
   "c49793ad30124210": "Agrandir le panneau",
   "d9175a848697d7aa": "Panneau de l’espace de travail",
   "875970433cb2726c": "Nom de l’onglet de l’appareil",
+  "cdda050d769e26c1": "Afficher/masquer le panneau des détails du fil",
+  "5dbd0ec36daececc": "Afficher/masquer les détails du fil",
+  "635f510f4af6bde9": ["Afficher/masquer les détails du fil (", ["shortcut"], ")"],
   "9d058a18b3bf4322": "Afficher/masquer le tiroir du terminal",
   "767a05d136c8f38e": ["Afficher/masquer le tiroir du terminal (", ["shortcut"], ")"],
   "b2ee4206eda4da66": "Afficher/masquer le panneau de droite",
@@ -6399,9 +6403,6 @@
   "a74eb96e6aa6c0f0": "Sur quoi travaille-t-on ?",
   "e9b9cc3d93a7214c": "Ajoutez un projet pour commencer",
   "abd95723403df0ca": ["Nouveau fil dans ", ["project"]],
-  "cdda050d769e26c1": "Afficher/masquer le panneau des détails du fil",
-  "5dbd0ec36daececc": "Afficher/masquer les détails du fil",
-  "635f510f4af6bde9": ["Afficher/masquer les détails du fil (", ["shortcut"], ")"],
   "69605e01d600b453": "Le tiroir du terminal est indisponible",
   "43d344f85cc9b2ba": "Le panneau de droite est indisponible",
   "28084be4401eb99b": "Local",
@@ -6897,6 +6898,13 @@
   "459bdd06ca72b5c2": "Aucun modèle n’est disponible pour ce fournisseur.",
   "76b7c1e02f8274aa": ["Le fournisseur ", ["provider"], " est indisponible."],
   "41d6c5d93adb0138": ["La disponibilité du fournisseur ", ["provider"], " est limitée."],
+  "573648d51e8407c4": [["label"], " : désactivé dans les paramètres."],
+  "4133fd562fbb0859": [["label"], " : indisponible. ", ["message"]],
+  "bb351f81dd72771f": [["label"], " : limité. ", ["message"]],
+  "6017236e639518e9": [["label"], " : pas prêt. ", ["message"]],
+  "cb675b95853cbb90": [["label"], " : indisponible."],
+  "81665d075454d4f3": [["label"], " : limité."],
+  "c4c0a9a5a182aa6b": [["label"], " : pas prêt."],
   "8431b608a2a2db79": "La discussion annexe a été créée, mais elle n’est pas parvenue à ce client.",
   "26ae99e654c28a70": "Cette machine",
   "480022a9b9a61408": "Ce lien a expiré ou n’est pas valide",
@@ -7499,6 +7507,17 @@
   ],
   "2913733011424704": [["reason"], " Démarrez un nouveau fil pour utiliser ce modèle."],
   "7b703205a4518826": "Ce fil ne permet pas de changer de fournisseur une fois commencé.",
+  "15d6b137becbec62": "Indisponible",
+  "0b22b1c734847fe6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " modèle"],
+        "other": [["count"], " modèles"]
+      }
+    ]
+  ],
   "23272f8283b03525": "Rechercher des modèles...",
   "a08041ce01ad26cd": "Rechercher des modèles",
   "245c4473a9c5c88f": "Modèles",
@@ -7512,6 +7531,8 @@
   "3cd02de4e4cc8443": "Ajouter aux favoris",
   "7c8d8879807f87f4": "Afficher moins",
   "31339673e5f0d894": "Afficher plus",
+  "fb5da2e7b41533ea": ["Configurer ", ["provider"]],
+  "9de56438b790ea40": "Paramètres des fournisseurs",
   "3c51ba8c9b444cd9": "Prompts mis de côté",
   "1b610e699ba6a430": "Rien de mis de côté pour l’instant.",
   "d62d8c61629c5fd9": [
@@ -7535,6 +7556,49 @@
   "6c11f1262e9345cf": "Afficher la question et ses options",
   "8d81f55316b149aa": "Masquer la question et ses options",
   "2b5e43938bc6c7cf": "Ignorer la question sans répondre",
+  "7c9ec5cf59c9dbda": "En avance : consommation plus rapide que l’écoulement de la fenêtre",
+  "5c8b7faca2aff2b3": "Au rythme de la fenêtre",
+  "3ea87db0d6b77043": "En dessous du rythme : de la marge pour le reste de la fenêtre",
+  "e8077c880effb48e": "Cliquez pour masquer le compte",
+  "5c40f1cc9782862d": "Cliquez pour afficher le compte",
+  "5050d02bde9c371f": "Afficher/masquer le nom du compte",
+  "db30cb90467b0d08": [["label"], " : ", ["remaining"], " % restant, ", ["resetsIn"]],
+  "2e9a6585b67178ab": [["label"], " : ", ["remaining"], " % restant"],
+  "c87fc6747c147890": [
+    ["label"],
+    " : ",
+    ["remaining"],
+    " % restant, ",
+    ["timeLeft"],
+    " % de la fenêtre restant, ",
+    ["resetsIn"]
+  ],
+  "d5f8adfb2413e4cc": [
+    ["label"],
+    " : ",
+    ["remaining"],
+    " % restant, ",
+    ["timeLeft"],
+    " % de la fenêtre restant"
+  ],
+  "6977df3fb154ad9c": [["remaining"], " % restant · ", ["timeLeft"], " % de la fenêtre restant"],
+  "b7d2b3e87fd73e81": [["remaining"], " % restant"],
+  "a252a291392b80cb": "La ligne indique où en serait une consommation régulière.",
+  "8916271b7399914a": ["Réinitialisation ", ["resetsAt"], " · ", ["resetsIn"]],
+  "655e5ff47f47156c": ["Réinitialisation ", ["resetsAt"]],
+  "809a44f7d19a7a67": "Gérer l’utilisation",
+  "053874d81eaeaa89": "Limites d’utilisation",
+  "07937f191225f79b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " compte"],
+        "other": [["count"], " comptes"]
+      }
+    ]
+  ],
+  "3cf5edff32d8b019": "Masquer les limites d’utilisation",
   "3d7a303d3e2151e2": "Démarrage…",
   "b40f317a248dc666": "Enregistrement",
   "50fbd8d1734a2f2a": "Transcription…",
@@ -10102,7 +10166,6 @@
   "564d9e9e3de4ea8d": "Impossible de lire l’état de la configuration de Codex. Reconnectez-vous et réessayez.",
   "9556324c52e143d4": "Configuration de Codex",
   "a875ca0320fde4a2": "Compte ChatGPT",
-  "809a44f7d19a7a67": "Gérer l’utilisation",
   "74f2854431ae48ce": "Reconnect ChatGPT",
   "505101204c4bea25": "On OpenAI, sign in with the account you choose here.",
   "cfbbe439fd61d6dd": "Compte ChatGPT à connecter",
@@ -10765,16 +10828,6 @@
   "16782a12ed4d9afd": "Nouvelle variable",
   "7b694c9c95c5fe57": "Enregistrer la variable",
   "b41cbbf5a30e12b5": "Les valeurs sensibles sont stockées séparément et ne sont jamais renvoyées à l’app. Saisissez une nouvelle valeur pour renommer une valeur enregistrée ou la passer en texte brut.",
-  "0b22b1c734847fe6": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " modèle"],
-        "other": [["count"], " modèles"]
-      }
-    ]
-  ],
   "d418eea30fe3a72c": [
     [
       "count",
@@ -11050,7 +11103,6 @@
   "bc3eb65b3b8e1dd9": "Lignée",
   "f3867dc4375508d8": "Discussions annexes",
   "ae019410a77801db": "Tâches de l’agent",
-  "053874d81eaeaa89": "Limites d’utilisation",
   "f70dcd91536eb023": "Fenêtre de contexte",
   "8adb8d5bf0dd8021": "Charge de la machine",
   "0462710704f77d56": "Système",
@@ -13124,8 +13176,6 @@
     " et seront retirées. Les secrets eux-mêmes ne sont pas touchés."
   ],
   "7471dec1deaa688e": "Supprimer le fournisseur",
-  "e8077c880effb48e": "Cliquez pour masquer le compte",
-  "5c40f1cc9782862d": "Cliquez pour afficher le compte",
   "89f807b5e63060fe": "Afficher ou masquer le compte",
   "f5e840a072592342": "Connectez un environnement pour gérer les fournisseurs de secrets lus par ses variables de fournisseur.",
   "73ae55669fd5661e": [
@@ -14083,6 +14133,7 @@
   "a63790d180d14271": "Régénérer le titre",
   "9d28d58651b90271": "Marquer comme non lu",
   "37217296b2d03faf": "Déplacer vers un projet…",
+  "73b1134b02efda15": "Continuer sur une autre machine…",
   "67e4f470a455ad23": ["Filtrer par ", ["project"]],
   "be9c6f9e4e9bd781": "Transformer en projet",
   "662e3aee2fab6995": "Comportement de la clôture automatique",
@@ -14513,6 +14564,22 @@
   "2f1833ad03b2c8e2": "Agents précédents",
   "205aebd39280171b": "Lignée",
   "010274c4de338057": ["Lignée · ", ["runningCount"], " en cours"],
+  "ad21c43bec138cbf": ["Impossible de déplacer le fil vers ", ["machine"]],
+  "a43197fc01c3931b": "Le fil n’a pas pu être déplacé.",
+  "95aa1ee493ef0d9d": "Interrogation des machines liées…",
+  "eb1ec0903b8ed338": "Cette machine n’a aucune machine associée.",
+  "36b67972144524cb": "Associez-en une dans les Paramètres",
+  "338147cdb95ab166": "Continuer sur une autre machine",
+  "f3ea92a83471df49": "Le fil est déplacé avec sa conversation et son code, y compris les commits non poussés et les modifications non commitées. Cette copie passe en lecture seule.",
+  "6984eaf8ef935d1e": "Déplacer le fil",
+  "66e4b3e778f6dc5b": ["Déplacer vers ", ["machine"]],
+  "f8aff030f772cdeb": "Machine sur laquelle continuer",
+  "fd895c390f33d87d": "Déplacer ce fil",
+  "2a81ada236077479": "Déplacer ce fil vers une autre machine ?",
+  "e2037b82572fb3c6": "Il se déplace avec sa conversation et son code, modifications non validées comprises. Cette copie passe en lecture seule.",
+  "0f07629ec19e8b16": "Aucun projet n’est disponible sur cette machine.",
+  "ef6e33947cebd566": "Seule une personne autorisée à exécuter des agents sur cette machine peut le déplacer ou refuser.",
+  "d9923c1b9b9b32f5": "Déplacer",
   "58f82f7100dc158f": ["Vous avez arrêté après ", ["duration"]],
   "78c7ab410041fdc3": "Vous avez arrêté cette réponse",
   "dcfb78b72269e855": ["A continué pendant ", ["duration"]],
@@ -14631,7 +14698,19 @@
   "af243337a4545a6c": "Échec",
   "857c2e071f7d14c7": "Arrêté",
   "1e18736c5a0b0c8f": ["sur ", ["environment"]],
-  "fd895c390f33d87d": "Déplacer ce fil",
+  "89052811c1c99cf6": "inactif",
+  "912e2ec7f0916961": "en attente",
+  "ee09132fd00f7052": "en cours",
+  "c048b6296e3ff6f9": "en attente",
+  "3c2aefa4cde218b7": "terminé",
+  "bfec903268f98568": "en échec",
+  "f89100d54ae622a7": "annulé",
+  "80c1884a08d542b2": "interrompu",
+  "92e49aaf78e105ee": ["Workflow démarré : ", ["title"]],
+  "013cc5412a1ffce5": "Workflow démarré",
+  "fc1ade45e18cea7e": ["Phase ", ["title"]],
+  "44ac2acedecb3119": "Afficher le script complet",
+  "08f7c8f30302bd06": "En attente du propriétaire",
   "8fb2556815ae2a75": "Ouvrir le fil du sous-agent",
   "f1026d907399cab9": "Ouvrir le sous-agent",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " jetons"],
@@ -14648,7 +14727,6 @@
   "28b9ab2fb372233a": ["Reporté, encore ", ["remaining"]],
   "623ede11df14bf5a": ["Clos ", ["time"]],
   "728c07da35340d07": "Rouvrir",
-  "08f7c8f30302bd06": "En attente du propriétaire",
   "fd78de6e13aedce2": ["L’application ", ["server"], " s’ouvre dans T3 Code."],
   "9ec40be10697b223": "Configuration du worktree…",
   "4ec45d8f95fdcfe2": "Impossible de copier le plan",
@@ -14902,7 +14980,6 @@
   "c2998382ff71411f": "L’historique de la conversation est conservé. Les fichiers restent dans leur dossier actuel.",
   "e9500a8df9584e76": "Dossier actuel",
   "16a8dea865f34121": "Projet de destination",
-  "6984eaf8ef935d1e": "Déplacer le fil",
   "d7dd8bda8962c48f": "Texte collé",
   "799ec087e40f686e": "Fichier",
   "7f15d170cbbd82d3": [
@@ -15163,9 +15240,6 @@
       }
     ]
   ],
-  "7c9ec5cf59c9dbda": "En avance : consommation plus rapide que l’écoulement de la fenêtre",
-  "5c8b7faca2aff2b3": "Au rythme de la fenêtre",
-  "3ea87db0d6b77043": "En dessous du rythme : de la marge pour le reste de la fenêtre",
   "41f3328940bf1211": ["Compte ", ["initials"]],
   "ed66a38561f3551f": "Afficher/masquer l’adresse e-mail du compte",
   "7d0ec1fcdf687fe3": "Cliquez pour masquer l’adresse e-mail",

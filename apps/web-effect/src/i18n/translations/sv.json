@@ -6003,6 +6003,7 @@
   "b6bcd5a674924f68": "Pull requests",
   "3625049ca3119da9": "Färdigheter",
   "a1959ad320a84f28": "Kommandon",
+  "073385b60f0e5c2c": "Användningsgränser är inte tillgängliga för den här leverantören",
   "422734bb99eac85f": ["Du kan bifoga upp till ", ["max"], " filer per meddelande."],
   "e6fe89c225496515": [
     "'",
@@ -6116,6 +6117,9 @@
   "c49793ad30124210": "Maximera panelen",
   "d9175a848697d7aa": "Arbetsytepanel",
   "875970433cb2726c": "Namn på enhetsflik",
+  "cdda050d769e26c1": "Växla panelen med tråddetaljer",
+  "5dbd0ec36daececc": "Växla tråddetaljer",
+  "635f510f4af6bde9": ["Växla tråddetaljer (", ["shortcut"], ")"],
   "9d058a18b3bf4322": "Växla terminallådan",
   "767a05d136c8f38e": ["Växla terminallådan (", ["shortcut"], ")"],
   "b2ee4206eda4da66": "Växla högerpanelen",
@@ -6301,9 +6305,6 @@
   "a74eb96e6aa6c0f0": "Vad ska vi jobba med?",
   "e9b9cc3d93a7214c": "Lägg till ett projekt för att starta",
   "abd95723403df0ca": ["Ny tråd i ", ["project"]],
-  "cdda050d769e26c1": "Växla panelen med tråddetaljer",
-  "5dbd0ec36daececc": "Växla tråddetaljer",
-  "635f510f4af6bde9": ["Växla tråddetaljer (", ["shortcut"], ")"],
   "69605e01d600b453": "Terminallådan är inte tillgänglig",
   "43d344f85cc9b2ba": "Högerpanelen är inte tillgänglig",
   "28084be4401eb99b": "Lokal",
@@ -6793,6 +6794,13 @@
   "459bdd06ca72b5c2": "Inga modeller är tillgängliga för den här leverantören.",
   "76b7c1e02f8274aa": ["Leverantören ", ["provider"], " är inte tillgänglig."],
   "41d6c5d93adb0138": ["Leverantören ", ["provider"], " har begränsad tillgänglighet."],
+  "573648d51e8407c4": [["label"], ": Inaktiverad i inställningarna."],
+  "4133fd562fbb0859": [["label"], ": Inte tillgänglig. ", ["message"]],
+  "bb351f81dd72771f": [["label"], ": Begränsad. ", ["message"]],
+  "6017236e639518e9": [["label"], ": Inte redo. ", ["message"]],
+  "cb675b95853cbb90": [["label"], ": Inte tillgänglig."],
+  "81665d075454d4f3": [["label"], ": Begränsad."],
+  "c4c0a9a5a182aa6b": [["label"], ": Inte redo."],
   "8431b608a2a2db79": "Sidochatten skapades, men den nådde inte den här klienten.",
   "26ae99e654c28a70": "Den här datorn",
   "480022a9b9a61408": "Den här länken har upphört eller är ogiltig",
@@ -7383,6 +7391,17 @@
   ],
   "2913733011424704": [["reason"], " Starta en ny tråd för att använda den här modellen."],
   "7b703205a4518826": "Den här tråden stöder inte byte av leverantör efter att den har startat.",
+  "15d6b137becbec62": "Inte tillgänglig",
+  "0b22b1c734847fe6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " modell"],
+        "other": [["count"], " modeller"]
+      }
+    ]
+  ],
   "23272f8283b03525": "Sök modeller...",
   "a08041ce01ad26cd": "Sök modeller",
   "245c4473a9c5c88f": "Modeller",
@@ -7396,6 +7415,8 @@
   "3cd02de4e4cc8443": "Lägg till i favoriter",
   "7c8d8879807f87f4": "Visa färre",
   "31339673e5f0d894": "Visa fler",
+  "fb5da2e7b41533ea": ["Konfigurera ", ["provider"]],
+  "9de56438b790ea40": "Leverantörsinställningar",
   "3c51ba8c9b444cd9": "Undanlagda promptar",
   "1b610e699ba6a430": "Inget undanlagt än.",
   "d62d8c61629c5fd9": [
@@ -7419,6 +7440,49 @@
   "6c11f1262e9345cf": "Visa frågan och dess alternativ",
   "8d81f55316b149aa": "Dölj frågan och dess alternativ",
   "2b5e43938bc6c7cf": "Stäng frågan utan att svara",
+  "7c9ec5cf59c9dbda": "Före takten: förbrukar snabbare än fönstret löper",
+  "5c8b7faca2aff2b3": "I takt med fönstret",
+  "3ea87db0d6b77043": "Under takten: utrymme kvar för resten av fönstret",
+  "e8077c880effb48e": "Klicka för att dölja kontot",
+  "5c40f1cc9782862d": "Klicka för att visa kontot",
+  "5050d02bde9c371f": "Växla synlighet för kontoetikett",
+  "db30cb90467b0d08": [["label"], ": ", ["remaining"], " % kvar, ", ["resetsIn"]],
+  "2e9a6585b67178ab": [["label"], ": ", ["remaining"], " % kvar"],
+  "c87fc6747c147890": [
+    ["label"],
+    ": ",
+    ["remaining"],
+    " % kvar, ",
+    ["timeLeft"],
+    " % av fönstret kvar, ",
+    ["resetsIn"]
+  ],
+  "d5f8adfb2413e4cc": [
+    ["label"],
+    ": ",
+    ["remaining"],
+    " % kvar, ",
+    ["timeLeft"],
+    " % av fönstret kvar"
+  ],
+  "6977df3fb154ad9c": [["remaining"], " % kvar · ", ["timeLeft"], " % av fönstret kvar"],
+  "b7d2b3e87fd73e81": [["remaining"], " % kvar"],
+  "a252a291392b80cb": "Linjen visar var jämn förbrukning skulle ligga.",
+  "8916271b7399914a": ["Återställs ", ["resetsAt"], " · ", ["resetsIn"]],
+  "655e5ff47f47156c": ["Återställs ", ["resetsAt"]],
+  "809a44f7d19a7a67": "Hantera användning",
+  "053874d81eaeaa89": "Användningsgränser",
+  "07937f191225f79b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " konto"],
+        "other": [["count"], " konton"]
+      }
+    ]
+  ],
+  "3cf5edff32d8b019": "Stäng användningsgränser",
   "3d7a303d3e2151e2": "Startar…",
   "b40f317a248dc666": "Spelar in",
   "50fbd8d1734a2f2a": "Transkriberar…",
@@ -9972,7 +10036,6 @@
   "564d9e9e3de4ea8d": "Kunde inte läsa konfigurationsstatusen för Codex. Återanslut och försök igen.",
   "9556324c52e143d4": "Codex-konfiguration",
   "a875ca0320fde4a2": "ChatGPT-konto",
-  "809a44f7d19a7a67": "Hantera användning",
   "74f2854431ae48ce": "Reconnect ChatGPT",
   "505101204c4bea25": "On OpenAI, sign in with the account you choose here.",
   "cfbbe439fd61d6dd": "ChatGPT-konto att ansluta",
@@ -10634,16 +10697,6 @@
   "16782a12ed4d9afd": "Ny variabel",
   "7b694c9c95c5fe57": "Spara variabel",
   "b41cbbf5a30e12b5": "Känsliga värden lagras separat och skickas aldrig tillbaka till appen. Ange ett nytt värde för att byta namn på ett sparat värde eller göra det till klartext.",
-  "0b22b1c734847fe6": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " modell"],
-        "other": [["count"], " modeller"]
-      }
-    ]
-  ],
   "d418eea30fe3a72c": [
     [
       "count",
@@ -10912,7 +10965,6 @@
   "bc3eb65b3b8e1dd9": "Härkomst",
   "f3867dc4375508d8": "Sidochattar",
   "ae019410a77801db": "Agentuppgifter",
-  "053874d81eaeaa89": "Användningsgränser",
   "f70dcd91536eb023": "Kontextfönster",
   "8adb8d5bf0dd8021": "Datorns belastning",
   "0462710704f77d56": "System",
@@ -12945,8 +12997,6 @@
     " och kommer att avmarkeras. Själva hemligheterna påverkas inte."
   ],
   "7471dec1deaa688e": "Ta bort leverantör",
-  "e8077c880effb48e": "Klicka för att dölja kontot",
-  "5c40f1cc9782862d": "Klicka för att visa kontot",
   "89f807b5e63060fe": "Växla kontots synlighet",
   "f5e840a072592342": "Anslut en miljö för att hantera de hemlighetsleverantörer som dess leverantörsvariabler läser från.",
   "73ae55669fd5661e": [
@@ -13899,6 +13949,7 @@
   "a63790d180d14271": "Generera om titel",
   "9d28d58651b90271": "Markera som oläst",
   "37217296b2d03faf": "Flytta till projekt…",
+  "73b1134b02efda15": "Fortsätt på en annan dator…",
   "67e4f470a455ad23": ["Filtrera efter ", ["project"]],
   "be9c6f9e4e9bd781": "Gör om till projekt",
   "662e3aee2fab6995": "Beteende för automatisk markering som klar",
@@ -14329,6 +14380,22 @@
   "2f1833ad03b2c8e2": "Tidigare agenter",
   "205aebd39280171b": "Härkomst",
   "010274c4de338057": ["Härkomst · ", ["runningCount"], " körs"],
+  "ad21c43bec138cbf": ["Det gick inte att flytta tråden till ", ["machine"]],
+  "a43197fc01c3931b": "Tråden kunde inte flyttas.",
+  "95aa1ee493ef0d9d": "Frågar länkade maskiner…",
+  "eb1ec0903b8ed338": "Den här datorn har inga länkade datorer.",
+  "36b67972144524cb": "Länka en i Inställningar",
+  "338147cdb95ab166": "Fortsätt på en annan dator",
+  "f3ea92a83471df49": "Tråden flyttas med sin konversation och sin kod, inklusive commits som du inte har pushat och ändringar som inte är committade. Den här kopian blir skrivskyddad.",
+  "6984eaf8ef935d1e": "Flytta tråd",
+  "66e4b3e778f6dc5b": ["Flytta till ", ["machine"]],
+  "f8aff030f772cdeb": "Dator att fortsätta på",
+  "fd895c390f33d87d": "Flytta den här tråden",
+  "2a81ada236077479": "Flytta den här tråden till en annan maskin?",
+  "e2037b82572fb3c6": "Den flyttas med sin konversation och sin kod, även ändringar som inte har committats. Den här kopian blir skrivskyddad.",
+  "0f07629ec19e8b16": "Det finns inget tillgängligt projekt på den här maskinen.",
+  "ef6e33947cebd566": "Bara den som kan köra agenter på den här datorn kan flytta tråden eller avböja.",
+  "d9923c1b9b9b32f5": "Flytta",
   "58f82f7100dc158f": ["Du stoppade efter ", ["duration"]],
   "78c7ab410041fdc3": "Du stoppade det här svaret",
   "dcfb78b72269e855": ["Fortsatte i ", ["duration"]],
@@ -14447,7 +14514,19 @@
   "af243337a4545a6c": "Misslyckad",
   "857c2e071f7d14c7": "Stoppad",
   "1e18736c5a0b0c8f": ["på ", ["environment"]],
-  "fd895c390f33d87d": "Flytta den här tråden",
+  "89052811c1c99cf6": "inaktiv",
+  "912e2ec7f0916961": "väntande",
+  "ee09132fd00f7052": "körs",
+  "c048b6296e3ff6f9": "väntar",
+  "3c2aefa4cde218b7": "slutförd",
+  "bfec903268f98568": "misslyckad",
+  "f89100d54ae622a7": "avbruten",
+  "80c1884a08d542b2": "avbruten",
+  "92e49aaf78e105ee": ["Arbetsflödet startades: ", ["title"]],
+  "013cc5412a1ffce5": "Arbetsflödet startades",
+  "fc1ade45e18cea7e": ["Fasen ", ["title"]],
+  "44ac2acedecb3119": "Visa hela skriptet",
+  "08f7c8f30302bd06": "Väntar på ägaren",
   "8fb2556815ae2a75": "Öppna subagenttråd",
   "f1026d907399cab9": "Öppna subagent",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " token"],
@@ -14464,7 +14543,6 @@
   "28b9ab2fb372233a": ["Snoozad, ", ["remaining"], " kvar"],
   "623ede11df14bf5a": ["Klar ", ["time"]],
   "728c07da35340d07": "Markera som ej klar",
-  "08f7c8f30302bd06": "Väntar på ägaren",
   "fd78de6e13aedce2": ["Appen ", ["server"], " öppnas i T3 Code."],
   "9ec40be10697b223": "Konfigurerar worktree…",
   "4ec45d8f95fdcfe2": "Kunde inte kopiera planen",
@@ -14716,7 +14794,6 @@
   "c2998382ff71411f": "Konversationen följer med tråden. Filerna ligger kvar i den nuvarande mappen.",
   "e9500a8df9584e76": "Nuvarande mapp",
   "16a8dea865f34121": "Målprojekt",
-  "6984eaf8ef935d1e": "Flytta tråd",
   "d7dd8bda8962c48f": "Inklistrad text",
   "799ec087e40f686e": "Fil",
   "7f15d170cbbd82d3": [
@@ -14978,9 +15055,6 @@
       }
     ]
   ],
-  "7c9ec5cf59c9dbda": "Före takten: förbrukar snabbare än fönstret löper",
-  "5c8b7faca2aff2b3": "I takt med fönstret",
-  "3ea87db0d6b77043": "Under takten: utrymme kvar för resten av fönstret",
   "41f3328940bf1211": ["Konto ", ["initials"]],
   "ed66a38561f3551f": "Växla synlighet för kontots e-postadress",
   "7d0ec1fcdf687fe3": "Klicka för att dölja e-postadressen",

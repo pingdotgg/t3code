@@ -6052,6 +6052,7 @@
   "b6bcd5a674924f68": "Pull requests",
   "3625049ca3119da9": "Skills",
   "a1959ad320a84f28": "Comandos",
+  "073385b60f0e5c2c": "Os limites de uso não estão disponíveis para este provedor",
   "422734bb99eac85f": ["Você pode anexar até ", ["max"], " arquivos por mensagem."],
   "e6fe89c225496515": [
     "'",
@@ -6169,6 +6170,9 @@
   "c49793ad30124210": "Maximizar painel",
   "d9175a848697d7aa": "Painel do workspace",
   "875970433cb2726c": "Nome da aba do dispositivo",
+  "cdda050d769e26c1": "Alternar painel de detalhes da thread",
+  "5dbd0ec36daececc": "Alternar detalhes da thread",
+  "635f510f4af6bde9": ["Alternar detalhes da thread (", ["shortcut"], ")"],
   "9d058a18b3bf4322": "Alternar gaveta do terminal",
   "767a05d136c8f38e": ["Alternar gaveta do terminal (", ["shortcut"], ")"],
   "b2ee4206eda4da66": "Alternar painel direito",
@@ -6354,9 +6358,6 @@
   "a74eb96e6aa6c0f0": "No que vamos trabalhar?",
   "e9b9cc3d93a7214c": "Adicione um projeto para começar",
   "abd95723403df0ca": ["Nova thread em ", ["project"]],
-  "cdda050d769e26c1": "Alternar painel de detalhes da thread",
-  "5dbd0ec36daececc": "Alternar detalhes da thread",
-  "635f510f4af6bde9": ["Alternar detalhes da thread (", ["shortcut"], ")"],
   "69605e01d600b453": "A gaveta do terminal não está disponível",
   "43d344f85cc9b2ba": "O painel direito não está disponível",
   "28084be4401eb99b": "Local",
@@ -6853,6 +6854,13 @@
   "459bdd06ca72b5c2": "Nenhum modelo disponível para este provedor.",
   "76b7c1e02f8274aa": ["O provedor ", ["provider"], " não está disponível."],
   "41d6c5d93adb0138": ["O provedor ", ["provider"], " tem disponibilidade limitada."],
+  "573648d51e8407c4": [["label"], ": desativado nas configurações."],
+  "4133fd562fbb0859": [["label"], ": indisponível. ", ["message"]],
+  "bb351f81dd72771f": [["label"], ": limitado. ", ["message"]],
+  "6017236e639518e9": [["label"], ": não está pronto. ", ["message"]],
+  "cb675b95853cbb90": [["label"], ": indisponível."],
+  "81665d075454d4f3": [["label"], ": limitado."],
+  "c4c0a9a5a182aa6b": [["label"], ": não está pronto."],
   "8431b608a2a2db79": "O chat paralelo foi criado, mas não chegou a este cliente.",
   "26ae99e654c28a70": "Esta máquina",
   "480022a9b9a61408": "Este link expirou ou não é válido",
@@ -7447,6 +7455,17 @@
   ],
   "2913733011424704": [["reason"], " Inicie uma nova thread para usar este modelo."],
   "7b703205a4518826": "Esta thread não permite trocar de provedor depois de iniciada.",
+  "15d6b137becbec62": "Indisponível",
+  "0b22b1c734847fe6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " modelo"],
+        "other": [["count"], " modelos"]
+      }
+    ]
+  ],
   "23272f8283b03525": "Pesquisar modelos...",
   "a08041ce01ad26cd": "Pesquisar modelos",
   "245c4473a9c5c88f": "Modelos",
@@ -7460,6 +7479,8 @@
   "3cd02de4e4cc8443": "Adicionar aos favoritos",
   "7c8d8879807f87f4": "Mostrar menos",
   "31339673e5f0d894": "Mostrar mais",
+  "fb5da2e7b41533ea": ["Configurar ", ["provider"]],
+  "9de56438b790ea40": "Configurações do provedor",
   "3c51ba8c9b444cd9": "Prompts guardados",
   "1b610e699ba6a430": "Nada guardado ainda.",
   "d62d8c61629c5fd9": [
@@ -7483,6 +7504,49 @@
   "6c11f1262e9345cf": "Mostrar a pergunta e as opções",
   "8d81f55316b149aa": "Ocultar a pergunta e as opções",
   "2b5e43938bc6c7cf": "Dispensar a pergunta sem responder",
+  "7c9ec5cf59c9dbda": "Acima do ritmo: consumindo mais rápido do que a janela passa",
+  "5c8b7faca2aff2b3": "No ritmo da janela",
+  "3ea87db0d6b77043": "Abaixo do ritmo: sobra margem para o resto da janela",
+  "e8077c880effb48e": "Clique para ocultar a conta",
+  "5c40f1cc9782862d": "Clique para revelar a conta",
+  "5050d02bde9c371f": "Alternar a visibilidade do rótulo da conta",
+  "db30cb90467b0d08": [["label"], ": ", ["remaining"], "% restante, ", ["resetsIn"]],
+  "2e9a6585b67178ab": [["label"], ": ", ["remaining"], "% restante"],
+  "c87fc6747c147890": [
+    ["label"],
+    ": ",
+    ["remaining"],
+    "% restante, ",
+    ["timeLeft"],
+    "% da janela restante, ",
+    ["resetsIn"]
+  ],
+  "d5f8adfb2413e4cc": [
+    ["label"],
+    ": ",
+    ["remaining"],
+    "% restante, ",
+    ["timeLeft"],
+    "% da janela restante"
+  ],
+  "6977df3fb154ad9c": [["remaining"], "% restante · ", ["timeLeft"], "% da janela restante"],
+  "b7d2b3e87fd73e81": [["remaining"], "% restante"],
+  "a252a291392b80cb": "A linha mostra onde estaria um consumo uniforme.",
+  "8916271b7399914a": ["Redefine ", ["resetsAt"], " · ", ["resetsIn"]],
+  "655e5ff47f47156c": ["Redefine ", ["resetsAt"]],
+  "809a44f7d19a7a67": "Gerenciar uso",
+  "053874d81eaeaa89": "Limites de uso",
+  "07937f191225f79b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " conta"],
+        "other": [["count"], " contas"]
+      }
+    ]
+  ],
+  "3cf5edff32d8b019": "Dispensar limites de uso",
   "3d7a303d3e2151e2": "Iniciando…",
   "b40f317a248dc666": "Gravando",
   "50fbd8d1734a2f2a": "Transcrevendo…",
@@ -10029,7 +10093,6 @@
   "564d9e9e3de4ea8d": "Não foi possível ler o status da configuração do Codex. Reconecte e tente novamente.",
   "9556324c52e143d4": "Configuração do Codex",
   "a875ca0320fde4a2": "Conta do ChatGPT",
-  "809a44f7d19a7a67": "Gerenciar uso",
   "74f2854431ae48ce": "Reconnect ChatGPT",
   "505101204c4bea25": "On OpenAI, sign in with the account you choose here.",
   "cfbbe439fd61d6dd": "Conta do ChatGPT a conectar",
@@ -10694,16 +10757,6 @@
   "16782a12ed4d9afd": "Nova variável",
   "7b694c9c95c5fe57": "Salvar variável",
   "b41cbbf5a30e12b5": "Valores sensíveis são armazenados separadamente e nunca são devolvidos ao app. Informe um novo valor para renomear um valor salvo ou torná-lo texto simples.",
-  "0b22b1c734847fe6": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " modelo"],
-        "other": [["count"], " modelos"]
-      }
-    ]
-  ],
   "d418eea30fe3a72c": [
     [
       "count",
@@ -10975,7 +11028,6 @@
   "bc3eb65b3b8e1dd9": "Linhagem",
   "f3867dc4375508d8": "Chats paralelos",
   "ae019410a77801db": "Tarefas do agente",
-  "053874d81eaeaa89": "Limites de uso",
   "f70dcd91536eb023": "Janela de contexto",
   "8adb8d5bf0dd8021": "Carga da máquina",
   "0462710704f77d56": "Sistema",
@@ -13029,8 +13081,6 @@
     " e serão removidas. Os segredos em si não são afetados."
   ],
   "7471dec1deaa688e": "Remover provedor",
-  "e8077c880effb48e": "Clique para ocultar a conta",
-  "5c40f1cc9782862d": "Clique para revelar a conta",
   "89f807b5e63060fe": "Alternar visibilidade da conta",
   "f5e840a072592342": "Conecte um ambiente para gerenciar os provedores de segredos de onde as variáveis de provedor dele leem.",
   "73ae55669fd5661e": [
@@ -13988,6 +14038,7 @@
   "a63790d180d14271": "Gerar título novamente",
   "9d28d58651b90271": "Marcar como não lida",
   "37217296b2d03faf": "Mover para projeto…",
+  "73b1134b02efda15": "Continuar em outra máquina…",
   "67e4f470a455ad23": ["Filtrar por ", ["project"]],
   "be9c6f9e4e9bd781": "Transformar em projeto",
   "662e3aee2fab6995": "Comportamento da conclusão automática",
@@ -14454,6 +14505,22 @@
   "2f1833ad03b2c8e2": "Agentes anteriores",
   "205aebd39280171b": "Linhagem",
   "010274c4de338057": ["Linhagem · ", ["runningCount"], " em execução"],
+  "ad21c43bec138cbf": ["Não foi possível mover a thread para ", ["machine"]],
+  "a43197fc01c3931b": "Não foi possível mover a conversa.",
+  "95aa1ee493ef0d9d": "Consultando as máquinas vinculadas…",
+  "eb1ec0903b8ed338": "Esta máquina não tem máquinas vinculadas.",
+  "36b67972144524cb": "Vincule uma em Configurações",
+  "338147cdb95ab166": "Continuar em outra máquina",
+  "f3ea92a83471df49": "A thread é movida com a conversa e o código, incluindo commits que você não enviou e alterações não commitadas. Esta cópia passa a ser somente leitura.",
+  "6984eaf8ef935d1e": "Mover thread",
+  "66e4b3e778f6dc5b": ["Mover para ", ["machine"]],
+  "f8aff030f772cdeb": "Máquina na qual continuar",
+  "fd895c390f33d87d": "Mover esta conversa",
+  "2a81ada236077479": "Mover esta conversa para outra máquina?",
+  "e2037b82572fb3c6": "Ela se move com a conversa e o código, incluindo alterações sem commit. Esta cópia passa a ser somente leitura.",
+  "0f07629ec19e8b16": "Não há projetos disponíveis nesta máquina.",
+  "ef6e33947cebd566": "Somente quem pode executar agentes nesta máquina pode mover a conversa ou recusar.",
+  "d9923c1b9b9b32f5": "Mover",
   "58f82f7100dc158f": ["Você parou após ", ["duration"]],
   "78c7ab410041fdc3": "Você parou esta resposta",
   "dcfb78b72269e855": ["Continuou por ", ["duration"]],
@@ -14572,7 +14639,19 @@
   "af243337a4545a6c": "Com falha",
   "857c2e071f7d14c7": "Parado",
   "1e18736c5a0b0c8f": ["em ", ["environment"]],
-  "fd895c390f33d87d": "Mover esta conversa",
+  "89052811c1c99cf6": "ocioso",
+  "912e2ec7f0916961": "pendente",
+  "ee09132fd00f7052": "em execução",
+  "c048b6296e3ff6f9": "aguardando",
+  "3c2aefa4cde218b7": "concluído",
+  "bfec903268f98568": "com falha",
+  "f89100d54ae622a7": "cancelado",
+  "80c1884a08d542b2": "interrompido",
+  "92e49aaf78e105ee": ["Workflow iniciado: ", ["title"]],
+  "013cc5412a1ffce5": "Workflow iniciado",
+  "fc1ade45e18cea7e": ["Fase ", ["title"]],
+  "44ac2acedecb3119": "Mostrar script completo",
+  "08f7c8f30302bd06": "Aguardando o proprietário",
   "8fb2556815ae2a75": "Abrir a thread do subagente",
   "f1026d907399cab9": "Abrir subagente",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " tokens"],
@@ -14589,7 +14668,6 @@
   "28b9ab2fb372233a": ["Adiada, faltam ", ["remaining"]],
   "623ede11df14bf5a": ["Concluída ", ["time"]],
   "728c07da35340d07": "Reabrir",
-  "08f7c8f30302bd06": "Aguardando o proprietário",
   "fd78de6e13aedce2": ["O app ", ["server"], " abre no T3 Code."],
   "9ec40be10697b223": "Configurando o worktree…",
   "4ec45d8f95fdcfe2": "Não foi possível copiar o plano",
@@ -14837,7 +14915,6 @@
   "c2998382ff71411f": "O histórico da conversa é mantido. Os arquivos ficam na pasta atual.",
   "e9500a8df9584e76": "Pasta atual",
   "16a8dea865f34121": "Projeto de destino",
-  "6984eaf8ef935d1e": "Mover thread",
   "d7dd8bda8962c48f": "Texto colado",
   "799ec087e40f686e": "Arquivo",
   "7f15d170cbbd82d3": [
@@ -15097,9 +15174,6 @@
       }
     ]
   ],
-  "7c9ec5cf59c9dbda": "Acima do ritmo: consumindo mais rápido do que a janela passa",
-  "5c8b7faca2aff2b3": "No ritmo da janela",
-  "3ea87db0d6b77043": "Abaixo do ritmo: sobra margem para o resto da janela",
   "41f3328940bf1211": ["Conta ", ["initials"]],
   "ed66a38561f3551f": "Alternar a visibilidade do e-mail da conta",
   "7d0ec1fcdf687fe3": "Clique para ocultar o e-mail",

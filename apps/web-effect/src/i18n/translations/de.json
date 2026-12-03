@@ -6114,6 +6114,7 @@
   "b6bcd5a674924f68": "Pull Requests",
   "3625049ca3119da9": "Skills",
   "a1959ad320a84f28": "Befehle",
+  "073385b60f0e5c2c": "Nutzungslimits sind für diesen Anbieter nicht verfügbar",
   "422734bb99eac85f": ["Du kannst bis zu ", ["max"], " Dateien pro Nachricht anhängen."],
   "e6fe89c225496515": [
     "'",
@@ -6231,6 +6232,9 @@
   "c49793ad30124210": "Panel maximieren",
   "d9175a848697d7aa": "Arbeitsbereichspanel",
   "875970433cb2726c": "Name des Geräte-Tabs",
+  "cdda050d769e26c1": "Thread-Detailpanel umschalten",
+  "5dbd0ec36daececc": "Thread-Details umschalten",
+  "635f510f4af6bde9": ["Thread-Details umschalten (", ["shortcut"], ")"],
   "9d058a18b3bf4322": "Terminalbereich umschalten",
   "767a05d136c8f38e": ["Terminalbereich umschalten (", ["shortcut"], ")"],
   "b2ee4206eda4da66": "Rechtes Panel umschalten",
@@ -6416,9 +6420,6 @@
   "a74eb96e6aa6c0f0": "Woran sollen wir arbeiten?",
   "e9b9cc3d93a7214c": "Füge ein Projekt hinzu, um zu starten",
   "abd95723403df0ca": ["Neuer Thread in ", ["project"]],
-  "cdda050d769e26c1": "Thread-Detailpanel umschalten",
-  "5dbd0ec36daececc": "Thread-Details umschalten",
-  "635f510f4af6bde9": ["Thread-Details umschalten (", ["shortcut"], ")"],
   "69605e01d600b453": "Terminalbereich ist nicht verfügbar",
   "43d344f85cc9b2ba": "Rechtes Panel ist nicht verfügbar",
   "28084be4401eb99b": "Lokal",
@@ -6910,6 +6911,13 @@
   "459bdd06ca72b5c2": "Für diesen Anbieter sind keine Modelle verfügbar.",
   "76b7c1e02f8274aa": ["Der Anbieter ", ["provider"], " ist nicht verfügbar."],
   "41d6c5d93adb0138": ["Der Anbieter ", ["provider"], " ist eingeschränkt verfügbar."],
+  "573648d51e8407c4": [["label"], ": In den Einstellungen deaktiviert."],
+  "4133fd562fbb0859": [["label"], ": Nicht verfügbar. ", ["message"]],
+  "bb351f81dd72771f": [["label"], ": Eingeschränkt. ", ["message"]],
+  "6017236e639518e9": [["label"], ": Nicht bereit. ", ["message"]],
+  "cb675b95853cbb90": [["label"], ": Nicht verfügbar."],
+  "81665d075454d4f3": [["label"], ": Eingeschränkt."],
+  "c4c0a9a5a182aa6b": [["label"], ": Nicht bereit."],
   "8431b608a2a2db79": "Der Nebenchat wurde erstellt, hat diesen Client aber nicht erreicht.",
   "26ae99e654c28a70": "Dieser Rechner",
   "480022a9b9a61408": "Dieser Link ist abgelaufen oder ungültig",
@@ -7514,6 +7522,17 @@
   ],
   "2913733011424704": [["reason"], " Starte einen neuen Thread, um dieses Modell zu verwenden."],
   "7b703205a4518826": "In diesem Thread kann der Anbieter nach dem Start nicht gewechselt werden.",
+  "15d6b137becbec62": "Nicht verfügbar",
+  "0b22b1c734847fe6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Modell"],
+        "other": [["count"], " Modelle"]
+      }
+    ]
+  ],
   "23272f8283b03525": "Modelle durchsuchen...",
   "a08041ce01ad26cd": "Modelle suchen",
   "245c4473a9c5c88f": "Modelle",
@@ -7527,6 +7546,8 @@
   "3cd02de4e4cc8443": "Zu Favoriten hinzufügen",
   "7c8d8879807f87f4": "Weniger anzeigen",
   "31339673e5f0d894": "Mehr anzeigen",
+  "fb5da2e7b41533ea": [["provider"], " einrichten"],
+  "9de56438b790ea40": "Anbietereinstellungen",
   "3c51ba8c9b444cd9": "Abgelegte Prompts",
   "1b610e699ba6a430": "Noch nichts abgelegt.",
   "d62d8c61629c5fd9": [
@@ -7550,6 +7571,49 @@
   "6c11f1262e9345cf": "Frage und Optionen anzeigen",
   "8d81f55316b149aa": "Frage und Optionen ausblenden",
   "2b5e43938bc6c7cf": "Frage ohne Antwort schließen",
+  "7c9ec5cf59c9dbda": "Über dem Tempo: Verbrauch schneller als das Zeitfenster vergeht",
+  "5c8b7faca2aff2b3": "Im Tempo des Zeitfensters",
+  "3ea87db0d6b77043": "Unter dem Tempo: Spielraum für den Rest des Zeitfensters",
+  "e8077c880effb48e": "Klicken, um das Konto auszublenden",
+  "5c40f1cc9782862d": "Klicken, um das Konto anzuzeigen",
+  "5050d02bde9c371f": "Sichtbarkeit der Kontobezeichnung umschalten",
+  "db30cb90467b0d08": [["label"], ": ", ["remaining"], " % übrig, ", ["resetsIn"]],
+  "2e9a6585b67178ab": [["label"], ": ", ["remaining"], " % übrig"],
+  "c87fc6747c147890": [
+    ["label"],
+    ": ",
+    ["remaining"],
+    " % übrig, ",
+    ["timeLeft"],
+    " % des Zeitfensters übrig, ",
+    ["resetsIn"]
+  ],
+  "d5f8adfb2413e4cc": [
+    ["label"],
+    ": ",
+    ["remaining"],
+    " % übrig, ",
+    ["timeLeft"],
+    " % des Zeitfensters übrig"
+  ],
+  "6977df3fb154ad9c": [["remaining"], " % übrig · ", ["timeLeft"], " % des Zeitfensters übrig"],
+  "b7d2b3e87fd73e81": [["remaining"], " % übrig"],
+  "a252a291392b80cb": "Die Linie zeigt, wo gleichmäßiger Verbrauch läge.",
+  "8916271b7399914a": ["Zurückgesetzt ", ["resetsAt"], " · ", ["resetsIn"]],
+  "655e5ff47f47156c": ["Zurückgesetzt ", ["resetsAt"]],
+  "809a44f7d19a7a67": "Nutzung verwalten",
+  "053874d81eaeaa89": "Nutzungslimits",
+  "07937f191225f79b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Konto"],
+        "other": [["count"], " Konten"]
+      }
+    ]
+  ],
+  "3cf5edff32d8b019": "Nutzungslimits ausblenden",
   "3d7a303d3e2151e2": "Wird gestartet…",
   "b40f317a248dc666": "Aufnahme",
   "50fbd8d1734a2f2a": "Wird transkribiert…",
@@ -10087,7 +10151,6 @@
   "564d9e9e3de4ea8d": "Der Einrichtungsstatus von Codex konnte nicht gelesen werden. Verbinde dich neu und versuche es erneut.",
   "9556324c52e143d4": "Codex-Einrichtung",
   "a875ca0320fde4a2": "ChatGPT-Konto",
-  "809a44f7d19a7a67": "Nutzung verwalten",
   "74f2854431ae48ce": "Reconnect ChatGPT",
   "505101204c4bea25": "On OpenAI, sign in with the account you choose here.",
   "cfbbe439fd61d6dd": "Zu verbindendes ChatGPT-Konto",
@@ -10768,16 +10831,6 @@
   "16782a12ed4d9afd": "Neue Variable",
   "7b694c9c95c5fe57": "Variable speichern",
   "b41cbbf5a30e12b5": "Sensible Werte werden separat gespeichert und nie an die App zurückgegeben. Gib einen neuen Wert ein, um einen gespeicherten umzubenennen oder als Klartext zu speichern.",
-  "0b22b1c734847fe6": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Modell"],
-        "other": [["count"], " Modelle"]
-      }
-    ]
-  ],
   "d418eea30fe3a72c": [
     [
       "count",
@@ -11049,7 +11102,6 @@
   "bc3eb65b3b8e1dd9": "Abstammung",
   "f3867dc4375508d8": "Nebenchats",
   "ae019410a77801db": "Aufgaben des Agenten",
-  "053874d81eaeaa89": "Nutzungslimits",
   "f70dcd91536eb023": "Kontextfenster",
   "8adb8d5bf0dd8021": "Rechnerauslastung",
   "0462710704f77d56": "System",
@@ -13100,8 +13152,6 @@
     " und werden geleert. Die Geheimnisse selbst bleiben unberührt."
   ],
   "7471dec1deaa688e": "Anbieter entfernen",
-  "e8077c880effb48e": "Klicken, um das Konto auszublenden",
-  "5c40f1cc9782862d": "Klicken, um das Konto anzuzeigen",
   "89f807b5e63060fe": "Kontosichtbarkeit umschalten",
   "f5e840a072592342": "Verbinde eine Umgebung, um die Geheimnisanbieter zu verwalten, aus denen ihre Anbietervariablen lesen.",
   "73ae55669fd5661e": [
@@ -14066,6 +14116,7 @@
   "a63790d180d14271": "Titel neu erzeugen",
   "9d28d58651b90271": "Als ungelesen markieren",
   "37217296b2d03faf": "In ein Projekt verschieben…",
+  "73b1134b02efda15": "Auf einem anderen Rechner fortsetzen…",
   "67e4f470a455ad23": ["Nach ", ["project"], " filtern"],
   "be9c6f9e4e9bd781": "In Projekt umwandeln",
   "662e3aee2fab6995": "Verhalten beim automatischen Erledigen",
@@ -14481,6 +14532,22 @@
   "2f1833ad03b2c8e2": "Frühere Agenten",
   "205aebd39280171b": "Abstammung",
   "010274c4de338057": ["Abstammung · ", ["runningCount"], " laufen"],
+  "ad21c43bec138cbf": ["Der Thread konnte nicht nach ", ["machine"], " verschoben werden"],
+  "a43197fc01c3931b": "Der Thread konnte nicht verschoben werden.",
+  "95aa1ee493ef0d9d": "Verknüpfte Rechner werden abgefragt…",
+  "eb1ec0903b8ed338": "Dieser Rechner hat keine verknüpften Rechner.",
+  "36b67972144524cb": "Verknüpfe einen in den Einstellungen",
+  "338147cdb95ab166": "Auf einem anderen Rechner fortsetzen",
+  "f3ea92a83471df49": "Der Thread zieht mit seiner Unterhaltung und seinem Code um, einschließlich nicht gepushter Commits und nicht committeter Änderungen. Diese Kopie wird schreibgeschützt.",
+  "6984eaf8ef935d1e": "Thread verschieben",
+  "66e4b3e778f6dc5b": ["Nach ", ["machine"], " verschieben"],
+  "f8aff030f772cdeb": "Rechner, auf dem fortgesetzt wird",
+  "fd895c390f33d87d": "Diesen Thread verschieben",
+  "2a81ada236077479": "Diesen Thread auf einen anderen Rechner verschieben?",
+  "e2037b82572fb3c6": "Er zieht mit seiner Unterhaltung und seinem Code um, einschließlich nicht committeter Änderungen. Diese Kopie wird schreibgeschützt.",
+  "0f07629ec19e8b16": "Auf diesem Rechner ist kein Projekt verfügbar.",
+  "ef6e33947cebd566": "Nur wer auf diesem Rechner Agenten ausführen kann, kann den Thread verschieben oder ablehnen.",
+  "d9923c1b9b9b32f5": "Verschieben",
   "58f82f7100dc158f": ["Von dir nach ", ["duration"], " gestoppt"],
   "78c7ab410041fdc3": "Du hast diese Antwort gestoppt",
   "dcfb78b72269e855": [["duration"], " weitergearbeitet"],
@@ -14599,7 +14666,19 @@
   "af243337a4545a6c": "Fehlgeschlagen",
   "857c2e071f7d14c7": "Gestoppt",
   "1e18736c5a0b0c8f": ["auf ", ["environment"]],
-  "fd895c390f33d87d": "Diesen Thread verschieben",
+  "89052811c1c99cf6": "inaktiv",
+  "912e2ec7f0916961": "ausstehend",
+  "ee09132fd00f7052": "läuft",
+  "c048b6296e3ff6f9": "wartet",
+  "3c2aefa4cde218b7": "abgeschlossen",
+  "bfec903268f98568": "fehlgeschlagen",
+  "f89100d54ae622a7": "abgebrochen",
+  "80c1884a08d542b2": "unterbrochen",
+  "92e49aaf78e105ee": ["Workflow gestartet: ", ["title"]],
+  "013cc5412a1ffce5": "Workflow gestartet",
+  "fc1ade45e18cea7e": ["Phase ", ["title"]],
+  "44ac2acedecb3119": "Vollständiges Skript anzeigen",
+  "08f7c8f30302bd06": "Warte auf den Eigentümer",
   "8fb2556815ae2a75": "Subagenten-Thread öffnen",
   "f1026d907399cab9": "Subagent öffnen",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " Tokens"],
@@ -14616,7 +14695,6 @@
   "28b9ab2fb372233a": ["Zurückgestellt, noch ", ["remaining"]],
   "623ede11df14bf5a": ["Erledigt ", ["time"]],
   "728c07da35340d07": "Erledigt aufheben",
-  "08f7c8f30302bd06": "Warte auf den Eigentümer",
   "fd78de6e13aedce2": ["Die ", ["server"], "-App öffnet sich in T3 Code."],
   "9ec40be10697b223": "Worktree wird eingerichtet…",
   "4ec45d8f95fdcfe2": "Plan konnte nicht kopiert werden",
@@ -14900,7 +14978,6 @@
   "c2998382ff71411f": "Der Gesprächsverlauf bleibt im Thread. Die Dateien bleiben in ihrem aktuellen Ordner.",
   "e9500a8df9584e76": "Aktueller Ordner",
   "16a8dea865f34121": "Zielprojekt",
-  "6984eaf8ef935d1e": "Thread verschieben",
   "d7dd8bda8962c48f": "Eingefügter Text",
   "799ec087e40f686e": "Datei",
   "7f15d170cbbd82d3": [
@@ -15155,9 +15232,6 @@
       }
     ]
   ],
-  "7c9ec5cf59c9dbda": "Über dem Tempo: Verbrauch schneller als das Zeitfenster vergeht",
-  "5c8b7faca2aff2b3": "Im Tempo des Zeitfensters",
-  "3ea87db0d6b77043": "Unter dem Tempo: Spielraum für den Rest des Zeitfensters",
   "41f3328940bf1211": ["Konto ", ["initials"]],
   "ed66a38561f3551f": "Sichtbarkeit der Konto-E-Mail umschalten",
   "7d0ec1fcdf687fe3": "Klicken, um die E-Mail auszublenden",
