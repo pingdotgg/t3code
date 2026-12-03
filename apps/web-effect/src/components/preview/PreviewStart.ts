@@ -1,31 +1,42 @@
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
+import { AsyncResult } from "effect/reactivity";
 import { Html } from "effect/ui/html";
 import { DiscoveredLocalServer, PreviewSessionSnapshot, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
-import type { M as Messages } from "gt-i18n";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
+import { LiveClientSettings } from "../../queries/LiveClientSettings.ts";
 import * as PreviewApi from "../../services/PreviewApi.ts";
-import { ArrowLeft, ArrowRight, Globe, RadioTower, RotateCw } from "lucide";
+import { ArrowLeft, ArrowRight, RefreshCw } from "lucide";
 
+import { Button, LucideIcon, type LucideIconNode, Spinner, Toast } from "../../ui/index.ts";
 import {
-  Button,
-  Empty,
-  LucideIcon,
-  type LucideIconNode,
-  PlainButton,
-  Spinner,
-} from "../../ui/index.ts";
-import { normalizePreviewUrl } from "./previewUrl.ts";
+  browserHistoryKey,
+  recentEntries,
+  recordsHistory,
+  recordVisit,
+  removeVisit,
+  StampVisit,
+  StoredBrowserHistory,
+} from "./browserHistory.ts";
+import { PreviewEmptyState } from "./PreviewEmptyState.ts";
+import { sortPreviewServers } from "./previewServers.ts";
+import { resolveAddressBar } from "./previewUrl.ts";
 
 export const PreviewStartProps = Schema.Struct({
   threadId: ThreadId,
   /** The browser profile the new tab opens in; empty for the default. */
   profileId: Schema.String,
+  /** The thread's project, whose browser history this page offers; the thread's own without. */
+  projectId: Schema.optional(Schema.String),
+  /** The project scripts' `previewUrl`s, whose live servers this page lists first. */
+  configuredUrls: Schema.optional(Schema.Array(Schema.String)),
 });
 export type PreviewStartProps = typeof PreviewStartProps.Type;
 
@@ -41,6 +52,8 @@ export const PreviewStartMessage = UiSchema.TaggedEnum({
   UpdatedUrl: { value: Schema.String },
   SubmittedUrl: {},
   PressedServer: { url: Schema.String },
+  PressedRemoveRecent: { url: Schema.String },
+  StampedVisit: { url: Schema.String, at: Schema.Number },
   ReceivedServers: { servers: Schema.Array(DiscoveredLocalServer) },
   SucceededOpenPreview: { snapshot: PreviewSessionSnapshot },
   FailedOpenPreview: { message: Schema.String },
@@ -75,8 +88,6 @@ class OpenPreview extends Command.Service<OpenPreview>()("t3/preview/OpenPreview
   );
 }
 
-const serverLabel = (server: DiscoveredLocalServer) => `${server.host}:${server.port}`;
-
 /** apps/web's new browser tab: an address bar and the live local servers to open. */
 export const PreviewStartNoDeps = Html.component({
   name: "PreviewStart",
@@ -84,27 +95,78 @@ export const PreviewStartNoDeps = Html.component({
   model: PreviewStartModel,
   message: PreviewStartMessage,
   events: PreviewStartEvents,
-  reads: { i18n: I18n },
+  reads: {
+    i18n: I18n,
+    history: {
+      owner: StoredBrowserHistory,
+      select: (_model, props) => browserHistoryKey(props.threadId, props.projectId),
+    },
+  },
+  queries: {
+    settings: { query: LiveClientSettings, args: () => ({}), restore: false },
+  },
   restore: false,
 }).make({
   init: () => ({ url: "", servers: [], opening: false, error: null }),
   update: {
     UpdatedUrl: ($, { value }) => $.evolve({ url: value, error: null }),
     SubmittedUrl: ($) => {
-      const url = normalizePreviewUrl($.model.url);
-      return url === null
-        ? $
-        : $.evolve({ opening: true, error: null }).run(
-            OpenPreview.make({ threadId: $.props.threadId, url, profileId: $.props.profileId }),
-          );
+      const result = resolveAddressBar(
+        $.model.url,
+        Option.getOrNull(AsyncResult.value($.queries.settings)),
+      );
+      if (result._tag === "Empty") return $;
+      if (result._tag === "Invalid") {
+        const m = messagesFor($.reads.i18n.locale);
+        return $.send(
+          Toast.Owner,
+          Toast.add({
+            id: "preview-address-invalid",
+            variant: "error",
+            title: m(msg("Could not open this address")),
+            description: m(result.reason),
+          }),
+        );
+      }
+      return $.evolve({ opening: true, error: null }).run(
+        OpenPreview.make({
+          threadId: $.props.threadId,
+          url: result.url,
+          profileId: $.props.profileId,
+        }),
+      );
     },
     PressedServer: ($, { url }) =>
       $.evolve({ opening: true, error: null }).run(
         OpenPreview.make({ threadId: $.props.threadId, url, profileId: $.props.profileId }),
       ),
     ReceivedServers: ($, { servers }) => $.evolve({ servers }),
-    SucceededOpenPreview: ($, { snapshot }) =>
-      $.evolve({ opening: false }).emit(PreviewStartEvents.Opened({ snapshot })),
+    PressedRemoveRecent: ($, { url }) =>
+      $.run(
+        StoredBrowserHistory.set(
+          browserHistoryKey($.props.threadId, $.props.projectId),
+          removeVisit($.reads.history, url),
+        ),
+      ),
+    StampedVisit: ($, { url, at }) =>
+      $.run(
+        StoredBrowserHistory.set(
+          browserHistoryKey($.props.threadId, $.props.projectId),
+          recordVisit($.reads.history, url, at),
+        ),
+      ),
+    // Incognito visits stay out of the history, as apps/web's isHistoryProfile.
+    SucceededOpenPreview: ($, { snapshot }) => {
+      const step = $.evolve({ opening: false }).emit(PreviewStartEvents.Opened({ snapshot }));
+      const url = snapshot.navStatus._tag === "Idle" ? "" : snapshot.navStatus.url;
+      return url.length === 0 || !recordsHistory(snapshot.profileId)
+        ? step
+        : step.run(
+            StampVisit.make({ url }).pipe(
+              Command.map((visit) => PreviewStartMessage.StampedVisit(visit)),
+            ),
+          );
+    },
     FailedOpenPreview: ($, { message }) => $.evolve({ opening: false, error: message }),
   },
   subscriptions: ({ props }) => [
@@ -140,7 +202,7 @@ export const PreviewStartNoDeps = Html.component({
             .children(
               navButton(m(msg({ context: "browser navigation" })`Back`), ArrowLeft),
               navButton(m(msg({ context: "browser navigation" })`Forward`), ArrowRight),
-              navButton(m(msg("Refresh")), RotateCw),
+              navButton(m(msg("Refresh")), RefreshCw),
             ),
           h.div
             .attr("role", "group")
@@ -168,114 +230,18 @@ export const PreviewStartNoDeps = Html.component({
             .class("bg-error-surface px-3 py-1.5 text-[11px] text-error")
             .children(model.error)
         : null,
-      servers.length === 0
-        ? Empty(h, {
-            icon: LucideIcon(h, Globe, { size: 18 }).attr(
-              "class",
-              "pointer-events-none size-4.5 text-muted-foreground",
-            ),
-            title: m(msg("No preview yet")),
-            description: m(
-              msg(
-                "Type a URL above, or run a dev script. Local servers this thread starts will show up here automatically.",
-              ),
-            ),
-          })
-        : LocalServers(h, {
-            servers,
-            onOpen: (url) => PreviewStartMessage.PressedServer({ url }),
-            m,
-          }),
+      PreviewEmptyState(h, {
+        servers: sortPreviewServers(servers, h.props.configuredUrls ?? []),
+        recents: recentEntries(h.reads.history),
+        onOpen: (url) => PreviewStartMessage.PressedServer({ url }),
+        onRemoveRecent: (url) => PreviewStartMessage.PressedRemoveRecent({ url }),
+        now: Date.now(),
+        m,
+      }),
     );
   },
 });
 
-/** apps/web's PreviewEmptyState list: the live local servers a blank tab can open. */
-export const LocalServers = <M>(
-  h: Html.H<M>,
-  options: {
-    readonly servers: ReadonlyArray<DiscoveredLocalServer>;
-    readonly onOpen: (url: string) => M;
-    readonly m: Messages;
-  },
-) =>
-  h.div.class("scrollbar-gutter-both flex h-full min-h-0 overflow-y-auto px-5 py-8").children(
-    h.div.class("mx-auto flex w-full max-w-xl flex-col gap-6").children(
-      h.div.class("flex flex-col gap-3").children(
-        h.div
-          .class("flex items-center gap-2 text-sm text-muted-foreground")
-          .children(
-            LucideIcon(h, RadioTower, { size: 16 }).attr(
-              "class",
-              "pointer-events-none size-4 shrink-0",
-            ),
-            h.h2.class("font-medium").children(options.m(msg("Local servers"))),
-          ),
-        // apps/web's DiscoveryList of PreviewLocalServerCard rows.
-        h.div
-          .attr("role", "list")
-          .class(
-            "flex flex-col divide-y divide-border/60 overflow-hidden rounded-xl border border-border/70 bg-background",
-          )
-          .children(
-            options.servers.map((server) =>
-              PlainButton(h, {
-                onPress: options.onOpen(server.url),
-              })
-                .key(serverLabel(server))
-                .attr("role", "listitem")
-                .attr("aria-label", serverLabel(server))
-                .class(
-                  "group flex w-full cursor-pointer items-center gap-3 px-3 py-3 text-left hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                )
-                .children(
-                  browserMockup(h),
-                  h.div
-                    .class("flex min-w-0 flex-1 flex-col")
-                    .children(
-                      h.span
-                        .class("truncate text-sm font-medium text-foreground")
-                        .children(
-                          server.processName ||
-                            options.m(
-                              msg({ context: "a local server is listening on a port" })`Listening`,
-                            ),
-                        ),
-                      h.span
-                        .class("truncate text-xs text-muted-foreground")
-                        .children(serverLabel(server)),
-                    ),
-                ),
-            ),
-          ),
-        h.p
-          .class("px-1 text-xs text-muted-foreground")
-          .children(options.m(msg("Select a live local server to open it in this browser tab."))),
-      ),
-    ),
-  );
-
-/** apps/web's BrowserMockup, the favicon stand-in for a page that has none yet. */
-const browserMockup = <M>(h: Html.H<M>) =>
-  h.div
-    .attr("aria-hidden", "true")
-    .class(
-      "relative flex size-7 shrink-0 flex-col gap-0.5 overflow-hidden rounded-sm border border-border/60 bg-card p-1 shadow-xs/5",
-    )
-    .children(
-      h.div
-        .class("flex gap-0.5")
-        .children(
-          h.span.class("size-[3px] rounded-full bg-destructive/80"),
-          h.span.class("size-[3px] rounded-full bg-warning/80"),
-          h.span.class("size-[3px] rounded-full bg-success/80"),
-        ),
-      h.div
-        .class("mt-[1px] flex flex-1 flex-col gap-0.5")
-        .children(
-          h.span.class("h-[2px] w-full rounded-full bg-muted-foreground/30"),
-          h.span.class("h-[2px] w-3/5 rounded-full bg-muted-foreground/20"),
-        ),
-    );
-
-export const PreviewStart = PreviewStartNoDeps.pipe(Component.provide(OpenPreview.layer));
+export const PreviewStart = PreviewStartNoDeps.pipe(
+  Component.provide(Layer.mergeAll(OpenPreview.layer, LiveClientSettings.layer)),
+);

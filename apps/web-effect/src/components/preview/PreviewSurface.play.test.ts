@@ -1,0 +1,75 @@
+import { ThreadId, type PreviewSessionSnapshot } from "@t3tools/contracts";
+import { Html } from "effect/ui/html";
+import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
+import { Locator } from "effect/ui/testing";
+import { it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
+import { I18n } from "../../i18n/I18n.ts";
+import { DEFAULT_RESOLVED_KEYBINDINGS } from "../../lib/keybindings.ts";
+import * as LayersFixtures from "../../services/layers.test-fixtures.ts";
+import { Toast } from "../../ui/index.ts";
+import { PreviewSurface, PreviewSurfaceProps } from "./PreviewSurface.ts";
+
+const threadId = ThreadId.make("thread-preview-surface");
+
+const HostedPreview = Html.component({
+  name: "HostedPreviewSurface",
+  props: PreviewSurfaceProps,
+  model: Schema.Null,
+  message: Schema.Never,
+}).make({
+  init: () => null,
+  update: ($) => $.model,
+  view: (h) =>
+    I18n(h, {
+      props: {},
+      view: () => Toast.Provider(h, { children: [PreviewSurface(h, { props: h.props })] }),
+    }),
+});
+
+const tab = (navStatus: PreviewSessionSnapshot["navStatus"]): PreviewSessionSnapshot => ({
+  threadId,
+  tabId: "tab-1",
+  navStatus,
+  canGoBack: false,
+  canGoForward: false,
+  runtime: "server",
+  updatedAt: "2026-12-01T00:00:00.000Z",
+});
+
+it.effect("an unreachable page names its error in words, with what to try under Details", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedPreview, {
+      threadId,
+      snapshot: tab({
+        _tag: "LoadFailed",
+        url: "http://localhost:5173/",
+        title: "",
+        code: -102,
+        description: "ERR_CONNECTION_REFUSED",
+      }),
+      keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
+    });
+    yield* play.expect(Locator.text("This site can’t be reached")).toExist();
+    yield* play.expect(Locator.text(": Connection refused.")).toExist();
+    yield* play.expect(Locator.text("Checking your connection")).toBeAbsent();
+    yield* play.click(HtmlLocator.role("button", { name: "Details" }));
+    yield* play.expect(Locator.text("Checking your connection")).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Hide details" }));
+    yield* play.expect(Locator.text("Checking your connection")).toBeAbsent();
+  }).pipe(Effect.provide(LayersFixtures.makeTest({ url: "/" }))),
+);
+
+it.effect("a blank tab offers the live local servers to open", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedPreview, {
+      threadId,
+      snapshot: tab({ _tag: "Idle" }),
+      keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
+    });
+    yield* play.expect(Locator.text("Local servers")).toExist();
+    yield* play.expect(Locator.text("No preview yet")).toBeAbsent();
+  }).pipe(Effect.provide(LayersFixtures.makeTest({ url: "/" }))),
+);

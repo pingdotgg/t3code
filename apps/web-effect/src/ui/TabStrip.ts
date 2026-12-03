@@ -1,12 +1,19 @@
-import { Component, UiSchema, type View } from "effect/ui";
+import { Command, Component, Mount, Renderer, UiSchema, type View } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { mFallback, msg } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
-import { Tabs as KitTabs } from "effect/ui/kit";
+import { ScrollArea as KitScrollArea, Tabs as KitTabs } from "effect/ui/kit";
+import { ChevronLeft, ChevronRight } from "lucide";
 
 import { Icons } from "../components/Icons.ts";
+import { Button } from "./Button.ts";
 import { mergeClasses } from "./internal.ts";
+import { LucideIcon } from "./Lucide.ts";
+import * as Tooltip from "./Tooltip.ts";
 
 // Panel and terminal tabs on ui-kit's `Tabs` (roving focus, arrow keys, ARIA). Each tab can close
 // and reorder: drag it (the dragged id travels in the drag data, so no drag state lives in the
@@ -25,6 +32,8 @@ export interface TabStripTab<M> {
   readonly closeLabel?: string | undefined;
   /** A tooltip, such as a full path or cwd; the title by default. */
   readonly hint?: string | undefined;
+  /** A richer tooltip than `hint`, such as a device tab's title over its "host · version". */
+  readonly tooltip?: View.Content<M> | undefined;
   /** Part of a Shift-click selection, which apps/web's right panel closes together. */
   readonly selected?: boolean | undefined;
 }
@@ -131,6 +140,8 @@ export const TabStrip = <M>(
      */
     readonly onShiftPress?: ((id: string) => M | undefined) | undefined;
     readonly onDoubleClick?: ((id: string) => M | undefined) | undefined;
+    /** Escape on a tab while some are `selected`, as apps/web's right panel clears a selection. */
+    readonly onClearSelection?: (() => M | undefined) | undefined;
     readonly rename?: TabStripRename<M> | null | undefined;
     /** Give each strip its own type so tabs can't be dropped into another strip. */
     readonly dragType?: string | undefined;
@@ -147,7 +158,16 @@ export const TabStrip = <M>(
   const resolve = options.resolve ?? mFallback;
   const dragType = options.dragType ?? DEFAULT_DRAG_TYPE;
   const ids = options.tabs.map((tab) => tab.id);
-  const { onClose, onReorder, onContextMenu, onShiftPress, onDoubleClick, rename } = options;
+  const {
+    onClose,
+    onReorder,
+    onContextMenu,
+    onShiftPress,
+    onDoubleClick,
+    onClearSelection,
+    rename,
+  } = options;
+  const hasSelection = options.tabs.some((tab) => tab.selected === true);
   return KitTabs(h, {
     key: options.key,
     props: {
@@ -181,12 +201,21 @@ export const TabStrip = <M>(
                     : "group/tab inline-flex shrink-0 items-center gap-1 rounded-md pr-1 pl-2 text-muted-foreground transition-colors hover:text-foreground data-active:bg-accent data-active:font-medium data-active:text-foreground",
                   panel ? "" : TAB_SIZES[options.size ?? "sm"],
                 );
-              const pressWrapper =
+              const shiftWrapper =
                 onShiftPress === undefined
                   ? wrapper
                   : wrapper.on("pointerdown", ({ shift, button }) =>
                       shift && button === 0 ? onShiftPress(tab.id) : undefined,
                     );
+              // A middle click closes the tab, and cancels the browser's autoscroll.
+              const pressWrapper =
+                tab.closable === true && onClose !== undefined
+                  ? shiftWrapper.on(
+                      "mousedown",
+                      ({ button }) => (button === 1 ? onClose(tab.id) : undefined),
+                      { preventDefault: true },
+                    )
+                  : shiftWrapper;
               const menuWrapper =
                 onContextMenu === undefined
                   ? pressWrapper
@@ -286,45 +315,232 @@ export const TabStrip = <M>(
                             ? renaming.onCommit()
                             : renaming.onCancel(),
                     })
-                  : tabs
-                      .tab({
-                        element: h.button
-                          .attr("title", tab.hint ?? tab.title)
-                          .class(
-                            "flex min-w-0 cursor-pointer items-center gap-1 outline-none focus-visible:underline disabled:cursor-default disabled:opacity-64",
-                            // The whole panel tab is its hit area, as apps/web's RightPanelTab.
-                            panel
-                              ? "before:absolute before:inset-0 before:-z-10 before:rounded-md"
-                              : "",
-                          )
-                          .on(
-                            "keydown",
-                            ({ key, shift, alt, ctrl, meta }) => {
-                              if (onReorder === undefined || !shift || !(alt || ctrl || meta)) {
-                                return undefined;
-                              }
-                              const to =
-                                key === "ArrowLeft"
-                                  ? index - 1
-                                  : key === "ArrowRight"
-                                    ? index + 1
-                                    : -1;
-                              return to < 0 || to >= ids.length ? undefined : onReorder(tab.id, to);
-                            },
-                            { preventDefault: true },
-                          )
-                          .on("dblclick", ({ shift }) =>
-                            shift || onDoubleClick === undefined
-                              ? undefined
-                              : onDoubleClick(tab.id),
+                  : Tooltip.Trigger(h, {
+                      key: `tooltip:${tab.id}`,
+                      label: tab.tooltip ?? tab.hint ?? tab.title,
+                      render: (trigger) =>
+                        tabs
+                          .tab({
+                            element: trigger(h.button)
+                              .class(
+                                "flex min-w-0 cursor-pointer items-center gap-1 outline-none focus-visible:underline disabled:cursor-default disabled:opacity-64",
+                                // The whole panel tab is its hit area, as apps/web's RightPanelTab.
+                                panel
+                                  ? "before:absolute before:inset-0 before:-z-10 before:rounded-md"
+                                  : "",
+                              )
+                              .on(
+                                "keydown",
+                                ({ key, shift, alt, ctrl, meta }) => {
+                                  if (key === "Escape" && hasSelection && onClearSelection) {
+                                    return onClearSelection();
+                                  }
+                                  if (onReorder === undefined || !shift || !(alt || ctrl || meta)) {
+                                    return undefined;
+                                  }
+                                  const to =
+                                    key === "ArrowLeft"
+                                      ? index - 1
+                                      : key === "ArrowRight"
+                                        ? index + 1
+                                        : -1;
+                                  return to < 0 || to >= ids.length
+                                    ? undefined
+                                    : onReorder(tab.id, to);
+                                },
+                                { preventDefault: true },
+                              )
+                              .on("dblclick", ({ shift }) =>
+                                shift || onDoubleClick === undefined
+                                  ? undefined
+                                  : onDoubleClick(tab.id),
+                              ),
+                            value: tab.id,
+                          })
+                          .children(
+                            panel ? null : icon,
+                            h.span.class("truncate").children(tab.title),
                           ),
-                        value: tab.id,
-                      })
-                      .children(panel ? null : icon, h.span.class("truncate").children(tab.title)),
+                    }),
                 close,
               );
             }),
           ),
       ),
+  });
+};
+
+// apps/web's RightPanelTabs overflow: the strip scrolls sideways with a fade at a clipped edge,
+// a vertical mouse wheel scrolls it, and arrow buttons page it while the tabs overflow.
+
+const ScrollerViewport = Html.ref("TabStripScrollViewport", "div");
+
+const ScrollDirection = Schema.Literals([-1, 1]);
+
+const ScrollTabs = Command.make(
+  "t3/TabStripScrollTabs",
+  { args: { direction: ScrollDirection } },
+  ({ direction }) =>
+    Effect.gen(function* () {
+      const refs = yield* Renderer.Refs;
+      const node = yield* refs.lookup(ScrollerViewport);
+      // TestHost nodes are not DOM elements.
+      if (Option.isSome(node) && typeof node.value.scrollBy === "function") {
+        const reduceMotion =
+          typeof window !== "undefined" &&
+          window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        node.value.scrollBy({
+          left: direction * Math.max(120, node.value.clientWidth * 0.75),
+          behavior: reduceMotion ? "auto" : "smooth",
+        });
+      }
+      return Component.noop;
+    }),
+);
+
+// Html has no wheel event. Only a vertical wheel is translated: horizontal input scrolls natively,
+// since consuming it keeps Chromium from starting the swipe-navigation gesture.
+const WheelScrollsSideways = Mount.makeStream(
+  "t3/TabStripWheelScrollsSideways",
+  { args: {} },
+  (viewport: HTMLElement) =>
+    Stream.callback<never>(() =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const onWheel = (event: WheelEvent) => {
+            if (event.ctrlKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
+            let delta = event.deltaY;
+            if (event.deltaMode === WheelEvent.DOM_DELTA_LINE) delta *= 16;
+            if (event.deltaMode === WheelEvent.DOM_DELTA_PAGE) delta *= viewport.clientWidth;
+            const previous = viewport.scrollLeft;
+            viewport.scrollLeft += delta;
+            if (viewport.scrollLeft !== previous) event.preventDefault();
+          };
+          viewport.addEventListener("wheel", onWheel, { passive: false });
+          return onWheel;
+        }),
+        (onWheel) => Effect.sync(() => viewport.removeEventListener("wheel", onWheel)),
+      ),
+    ),
+);
+
+const TabScrollerMessage = UiSchema.TaggedEnum({
+  PressedScroll: { direction: ScrollDirection },
+});
+
+const TabScrollerSelf = Html.component({
+  name: "TabStripScroller",
+  props: Schema.Struct({
+    groupLabel: Schema.String,
+    leftLabel: Schema.String,
+    rightLabel: Schema.String,
+  }),
+  model: Schema.Struct({}),
+  message: TabScrollerMessage,
+  restore: false,
+}).make({
+  init: () => ({}),
+  update: {
+    PressedScroll: ($, { direction }) => $.run(ScrollTabs.make({ direction })),
+  },
+  parts: (p) =>
+    p.child(KitScrollArea, {
+      props: { overflowEdgeThreshold: 1 },
+      parts: (area) => ({
+        ...area,
+        wheel: p.part("div", (b) => b.ref(ScrollerViewport).onMount(WheelScrollsSideways({}))),
+        scrollLeft: p.part("button", (b) =>
+          b.on("click", TabScrollerMessage.PressedScroll({ direction: -1 })),
+        ),
+        scrollRight: p.part("button", (b) =>
+          b.on("click", TabScrollerMessage.PressedScroll({ direction: 1 })),
+        ),
+        groupLabel: p.props.groupLabel,
+        leftLabel: p.props.leftLabel,
+        rightLabel: p.props.rightLabel,
+      }),
+    }),
+});
+
+/**
+ * The scrolling row a `TabStrip` (and what follows it, such as an add button) sits in. `children`
+ * go in one non-wrapping row; the arrows show only while it overflows.
+ */
+export const TabStripScroller = <M>(
+  h: Html.H<M>,
+  options: {
+    readonly key?: string | undefined;
+    readonly children: View.Children<M, never>;
+    readonly resolve?: Messages | undefined;
+  },
+) => {
+  const resolve = options.resolve ?? mFallback;
+  return TabScrollerSelf(h, {
+    key: options.key,
+    props: {
+      groupLabel: resolve(msg("Scroll panel tabs")),
+      leftLabel: resolve(msg("Scroll tabs left")),
+      rightLabel: resolve(msg("Scroll tabs right")),
+    },
+    view: (scroller) => {
+      const arrow = (
+        id: "left" | "right",
+        label: string,
+        enabled: boolean,
+        part: typeof scroller.scrollLeft,
+      ) =>
+        Tooltip.Trigger(h, {
+          key: `scroll-${id}`,
+          label,
+          disabled: !enabled,
+          render: (trigger) =>
+            Button(h, {
+              variant: "ghost",
+              size: "icon-xs",
+              disabled: !enabled,
+              focusableWhenDisabled: true,
+              element: trigger(part(h.button)),
+            })
+              .attr("aria-label", label)
+              .children(
+                LucideIcon(h, id === "left" ? ChevronLeft : ChevronRight, { size: 14 }).attr(
+                  "class",
+                  "pointer-events-none size-3.5",
+                ),
+              ),
+        });
+      return h.div.class("flex h-full min-w-0 flex-1 items-center gap-1").children(
+        scroller
+          .root(
+            h.div.attr("data-slot", "tab-strip-scroller").class("relative h-full min-w-0 flex-1"),
+          )
+          .children(
+            scroller
+              .viewport(
+                scroller.wheel(
+                  h.div.class(
+                    // apps/web's ScrollArea scrollFade: the clipped edges fade out.
+                    "h-full overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden data-overflow-x-start:[mask-image:linear-gradient(to_right,transparent,black_24px)] data-overflow-x-end:[mask-image:linear-gradient(to_left,transparent,black_24px)] data-overflow-x-start:data-overflow-x-end:[mask-image:linear-gradient(to_right,transparent,black_24px,black_calc(100%-24px),transparent)]",
+                  ),
+                ),
+              )
+              .children(
+                scroller
+                  .content(h.div.class("flex h-full w-max min-w-full items-center gap-1"))
+                  .children(...options.children),
+              ),
+          ),
+        scroller.hasOverflowX
+          ? h.div
+              .attr("role", "group")
+              .attr("aria-label", scroller.groupLabel)
+              .class("flex shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag]")
+              .children(
+                arrow("left", scroller.leftLabel, scroller.overflowXStart, scroller.scrollLeft),
+                arrow("right", scroller.rightLabel, scroller.overflowXEnd, scroller.scrollRight),
+              )
+          : null,
+      );
+    },
   });
 };

@@ -1,7 +1,9 @@
 import { Command, Component, Mount, Renderer, Subscription, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import { AsyncResult } from "effect/reactivity";
+import { Html, HtmlCommand } from "effect/ui/html";
 import {
   previewStreamControlLabel,
+  previewStreamDownloadUrl,
   previewStreamHostSetupMessage,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
 import {
@@ -9,6 +11,7 @@ import {
   fileAttachmentTooLargeMessage,
 } from "@t3tools/client-runtime/state/attachments";
 import {
+  DEFAULT_BROWSER_PROFILE_ID,
   DEFAULT_CLIENT_SETTINGS,
   DEFAULT_PREVIEW_ZOOM_FACTOR,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
@@ -18,6 +21,8 @@ import {
   DiscoveredLocalServer,
   PreviewAppearancePreference,
   PreviewSessionSnapshot,
+  resolveBrowserProfiles,
+  type ClientSettings,
   type PreviewViewportSetting,
   type PreviewZoomFactor,
   ResolvedKeybindingsConfig,
@@ -35,11 +40,12 @@ import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { I18n } from "../../i18n/I18n.ts";
-import { resolveHandledCommand } from "../../lib/keybindings.ts";
+import { resolveHandledCommand, shortcutLabelForCommand } from "../../lib/keybindings.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import * as PreviewApi from "../../services/PreviewApi.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
 import * as ServerConfig from "../../services/ServerConfig.ts";
+import { LiveClientSettings } from "../../queries/LiveClientSettings.ts";
 import {
   ArrowLeft,
   ArrowRight,
@@ -47,16 +53,22 @@ import {
   ChevronDown,
   ChevronUp,
   EllipsisVertical,
+  ExternalLink,
+  Minus,
   MousePointerClick,
   PictureInPicture2,
-  RotateCw,
+  Plus,
+  RefreshCw,
+  RotateCcw,
   X,
 } from "lucide";
 
 import {
+  badgeClass,
   Button,
   CodeBlock,
   Empty,
+  LinkButton,
   LucideIcon,
   type LucideIconNode,
   Menu,
@@ -75,13 +87,24 @@ import { PanelIcons } from "../panel/panelIcons.ts";
 import { CopyText } from "../panel/clipboard.ts";
 import { BrowserAction } from "../../domain/preview.ts";
 import { ServerBrowserCommand, ServerBrowserEvent, StreamServerBrowser } from "./serverBrowser.ts";
-import { LocalServers } from "./PreviewStart.ts";
+import {
+  browserHistoryKey,
+  recentEntries,
+  recordsHistory,
+  recordVisit,
+  removeVisit,
+  StampVisit,
+  StoredBrowserHistory,
+} from "./browserHistory.ts";
+import { PreviewEmptyState } from "./PreviewEmptyState.ts";
+import { sortPreviewServers } from "./previewServers.ts";
+import { PreviewFileNotShown, PreviewUnreachable } from "./PreviewUnreachable.ts";
 import { PreviewComposerInbox } from "./PreviewComposerInbox.ts";
 import {
   previewAnnotationContextRecord,
   previewAnnotationScreenshot,
 } from "./previewAnnotation.ts";
-import { normalizePreviewUrl, snapshotTitle, snapshotUrl } from "./previewUrl.ts";
+import { resolveAddressBar, snapshotTitle, snapshotUrl } from "./previewUrl.ts";
 
 /** The fields that ask the page for `action`; its mount runs it once and reports `HandledCommand`. */
 const command = (model: { readonly commandSeq: number }, action: BrowserAction) => ({
@@ -94,6 +117,10 @@ export const PreviewSurfaceProps = Schema.Struct({
   snapshot: PreviewSessionSnapshot,
   /** The user's keymap, which the preview's own shortcuts follow. */
   keybindings: ResolvedKeybindingsConfig,
+  /** The thread's project, whose browser history a blank tab offers; the thread's own without. */
+  projectId: Schema.optional(Schema.String),
+  /** The project scripts' `previewUrl`s, whose live servers a blank tab lists first. */
+  configuredUrls: Schema.optional(Schema.Array(Schema.String)),
 });
 export type PreviewSurfaceProps = typeof PreviewSurfaceProps.Type;
 
@@ -222,8 +249,10 @@ export const PreviewSurfaceModel = Schema.Struct({
       counted: Schema.Boolean,
     }),
   ),
-  /** The URL field while the user edits it; null shows the page's own URL. */
+  /** The URL field while it has focus, as apps/web's draft; null shows the page's own URL. */
   urlDraft: Schema.NullOr(Schema.String),
+  /** apps/web's Details toggle on the "can't be reached" page. */
+  errorDetails: Schema.Boolean,
   /** The chrome's ask of the page, until its mount reports it handled. */
   command: Schema.NullOr(ServerBrowserCommand),
   /** The last `seq` given to a command. */
@@ -237,6 +266,7 @@ export const PreviewSurfaceModel = Schema.Struct({
   attempt: Schema.Number,
   deviceToolbarOpen: Schema.Boolean,
   moreMenuOpen: Schema.Boolean,
+  appearanceMenuOpen: Schema.Boolean,
   promptText: Schema.String,
   notice: Schema.NullOr(Schema.String),
   download: Schema.NullOr(Schema.Struct({ fileName: Schema.String, url: Schema.String })),
@@ -268,6 +298,12 @@ export const PreviewSurfaceMessage = UiSchema.TaggedEnum({
   UpdatedUrl: { value: Schema.String },
   SubmittedUrl: {},
   PressedUrlKey: { key: Schema.String },
+  FocusedUrl: {},
+  BlurredUrl: {},
+  StampedVisit: { url: Schema.String, at: Schema.Number },
+  PressedRemoveRecent: { url: Schema.String },
+  ToggledErrorDetails: {},
+  PressedDownloadFile: { id: Schema.String, fileName: Schema.String },
   PressedBack: {},
   PressedForward: {},
   PressedReload: {},
@@ -284,6 +320,8 @@ export const PreviewSurfaceMessage = UiSchema.TaggedEnum({
   PressedRotate: {},
   OpenedMoreMenu: {},
   DismissedMoreMenu: {},
+  OpenedAppearanceMenu: {},
+  DismissedAppearanceMenu: {},
   PickedMoreItem: { value: Schema.String },
   UpdatedPrompt: { value: Schema.String },
   PressedAnswerDialog: { accept: Schema.Boolean },
@@ -383,9 +421,29 @@ const clampDimension = (value: number) =>
     Math.max(PREVIEW_VIEWPORT_MIN_DIMENSION, Math.round(value)),
   );
 
-// Chromium's net error label, shown as-is like apps/web.
-const describeFailure = (code: number, description: string) =>
-  description.length > 0 ? description : `ERR_${Math.abs(code) || "FAILED"}`;
+const liveUrl = (snapshot: PreviewSessionSnapshot) => {
+  const url = snapshotUrl(snapshot);
+  return url === "about:blank" ? "" : url;
+};
+
+/** Records a visit unless the tab is incognito, as apps/web's isHistoryProfile. */
+const stampVisit = (snapshot: PreviewSessionSnapshot, url: string) =>
+  recordsHistory(snapshot.profileId)
+    ? [
+        StampVisit.make({ url }).pipe(
+          Command.map((visit) => PreviewSurfaceMessage.StampedVisit(visit)),
+        ),
+      ]
+    : [];
+
+/** apps/web's browserDefaults.profileId: the default profile, never incognito. */
+const defaultProfileId = (
+  settings: ClientSettings | null,
+  profiles: ReturnType<typeof resolveBrowserProfiles>,
+) =>
+  profiles.find(
+    (profile) => profile.id === settings?.browserDefaultProfileId && profile.kind !== "incognito",
+  )?.id ?? DEFAULT_BROWSER_PROFILE_ID;
 
 export const PreviewSurfaceNoDeps = Html.component({
   name: "PreviewSurface",
@@ -393,11 +451,21 @@ export const PreviewSurfaceNoDeps = Html.component({
   model: PreviewSurfaceModel,
   message: PreviewSurfaceMessage,
   events: PreviewSurfaceEvents,
-  reads: { i18n: I18n },
+  reads: {
+    i18n: I18n,
+    history: {
+      owner: StoredBrowserHistory,
+      select: (_model, props) => browserHistoryKey(props.threadId, props.projectId),
+    },
+  },
+  queries: {
+    settings: { query: LiveClientSettings, args: () => ({}), restore: false },
+  },
   restore: false,
 }).make({
   init: () => ({
     urlDraft: null,
+    errorDetails: false,
     command: null,
     commandSeq: 0,
     control: null,
@@ -406,6 +474,7 @@ export const PreviewSurfaceNoDeps = Html.component({
     attempt: 0,
     deviceToolbarOpen: false,
     moreMenuOpen: false,
+    appearanceMenuOpen: false,
     promptText: "",
     notice: null,
     download: null,
@@ -423,15 +492,70 @@ export const PreviewSurfaceNoDeps = Html.component({
     RequestedOpenTooltip: ($, { id }) => $.evolve({ tooltip: id }),
     RequestedCloseTooltip: ($, { id }) => $.evolve({ tooltip: closedTooltip($.model.tooltip, id) }),
     UpdatedUrl: ($, { value }) => $.evolve({ urlDraft: value }),
+    // apps/web's address bar: focus shows the live URL selected, ready to replace.
+    FocusedUrl: ($) =>
+      $.evolve({
+        urlDraft: $.model.urlDraft ?? liveUrl($.props.snapshot),
+      }).run(HtmlCommand.select(UrlRef, () => Component.noop)),
+    BlurredUrl: ($) => $.evolve({ urlDraft: null }),
     SubmittedUrl: ($) => {
-      const url = normalizePreviewUrl($.model.urlDraft ?? "");
-      if (url === null) return $.evolve({ urlDraft: null });
-      return $.evolve({
-        urlDraft: null,
-        ...command($.model, BrowserAction.Navigate({ url })),
-      });
+      const result = resolveAddressBar(
+        $.model.urlDraft ?? "",
+        Option.getOrNull(AsyncResult.value($.queries.settings)),
+      );
+      switch (result._tag) {
+        case "Empty":
+          return $;
+        case "Invalid": {
+          const m = messagesFor($.reads.i18n.locale);
+          return $.send(
+            Toast.Owner,
+            Toast.add({
+              id: "preview-address-invalid",
+              variant: "error",
+              title: m(msg("Could not open this address")),
+              description: m(result.reason),
+            }),
+          );
+        }
+        case "Url":
+          return $.evolve({
+            urlDraft: null,
+            ...command($.model, BrowserAction.Navigate({ url: result.url })),
+          }).run(
+            HtmlCommand.blur(UrlRef, () => Component.noop),
+            ...stampVisit($.props.snapshot, result.url),
+          );
+      }
     },
-    PressedUrlKey: ($, { key }) => (key === "Escape" ? $.evolve({ urlDraft: null }) : $),
+    PressedUrlKey: ($, { key }) =>
+      key === "Escape"
+        ? $.evolve({ urlDraft: null }).run(HtmlCommand.blur(UrlRef, () => Component.noop))
+        : $,
+    StampedVisit: ($, { url, at }) =>
+      $.run(
+        StoredBrowserHistory.set(
+          browserHistoryKey($.props.threadId, $.props.projectId),
+          recordVisit($.reads.history, url, at),
+        ),
+      ),
+    PressedRemoveRecent: ($, { url }) =>
+      $.run(
+        StoredBrowserHistory.set(
+          browserHistoryKey($.props.threadId, $.props.projectId),
+          removeVisit($.reads.history, url),
+        ),
+      ),
+    ToggledErrorDetails: ($) => $.evolve({ errorDetails: !$.model.errorDetails }),
+    PressedDownloadFile: ($, { id, fileName }) =>
+      $.run(
+        DownloadFile.make({
+          threadId: $.props.threadId,
+          tabId: $.props.snapshot.tabId,
+          id,
+          fileName,
+        }),
+      ),
     PressedBack: ($) =>
       $.evolve({
         ...command($.model, BrowserAction.History({ delta: -1 })),
@@ -439,6 +563,7 @@ export const PreviewSurfaceNoDeps = Html.component({
     PressedForward: ($) => $.evolve({ ...command($.model, BrowserAction.History({ delta: 1 })) }),
     PressedReload: ($) =>
       $.evolve({
+        errorDetails: false,
         ...command($.model, BrowserAction.Reload({ ignoreCache: false })),
       }),
     PressedStop: ($) => $.evolve({ ...command($.model, BrowserAction.StopLoading()) }),
@@ -498,6 +623,7 @@ export const PreviewSurfaceNoDeps = Html.component({
       }
       const find = $.model.find;
       return $.evolve({
+        moreMenuOpen: false,
         find: {
           request: (find?.request ?? 0) + 1,
           query: find?.query ?? "",
@@ -549,10 +675,15 @@ export const PreviewSurfaceNoDeps = Html.component({
       });
     },
     OpenedMoreMenu: ($) => $.evolve({ moreMenuOpen: true }),
-    DismissedMoreMenu: ($) => $.evolve({ moreMenuOpen: false }),
+    DismissedMoreMenu: ($) => $.evolve({ moreMenuOpen: false, appearanceMenuOpen: false }),
+    OpenedAppearanceMenu: ($) => $.evolve({ appearanceMenuOpen: true }),
+    DismissedAppearanceMenu: ($) => $.evolve({ appearanceMenuOpen: false }),
     PickedMoreItem: ($, { value }) => {
       const zoom = $.props.snapshot.zoomFactor ?? DEFAULT_PREVIEW_ZOOM_FACTOR;
-      const step = $.evolve({ moreMenuOpen: false });
+      // The zoom row's buttons, and the shortcuts, leave the menu as it is.
+      const zooming = value.startsWith("zoom-");
+      if (value === "appearance") return $;
+      const step = zooming ? $ : $.evolve({ moreMenuOpen: false, appearanceMenuOpen: false });
       const adjust = (request: typeof AdjustRequest.Type) =>
         step.run(
           AdjustPreview.make({
@@ -640,7 +771,7 @@ export const PreviewSurfaceNoDeps = Html.component({
       $.evolve({
         urlDraft: null,
         ...command($.model, BrowserAction.Navigate({ url })),
-      }),
+      }).run(...stampVisit($.props.snapshot, url)),
     PressedPick: ($) => {
       const target = { threadId: $.props.threadId, tabId: $.props.snapshot.tabId };
       // An interrupted pick asks the page to cancel its picker.
@@ -800,89 +931,166 @@ export const PreviewSurfaceNoDeps = Html.component({
     };
     const navIcon = (node: LucideIconNode) =>
       LucideIcon(h, node, { size: 14 }).attr("class", "pointer-events-none size-3.5");
+    const settings = Option.getOrNull(AsyncResult.value(h.queries.settings));
+    const profiles = resolveBrowserProfiles(settings?.browserProfiles ?? []);
+    const activeProfileId = snapshot.profileId ?? DEFAULT_BROWSER_PROFILE_ID;
+    const activeProfileName =
+      profiles.find((profile) => profile.id === activeProfileId)?.name ?? m(msg("Removed profile"));
+    const urlFocused = model.urlDraft !== null;
     // apps/web's browser chrome, inline in the right panel.
-    const chrome = h.form
-      .class("mb-3 flex h-7 min-h-7 shrink-0 items-center gap-1 bg-background px-2")
-      .on("submit", () => PreviewSurfaceMessage.SubmittedUrl())
-      .children(
-        h.div
-          .attr("role", "group")
-          .attr("aria-label", m(msg("Navigation")))
-          .class("flex items-center gap-0.5")
-          .children(
-            IconButton(h, tips, {
-              id: "back",
-              label: m(msg({ context: "browser navigation" })`Back`),
-              onPress: PreviewSurfaceMessage.PressedBack(),
-              disabled: !snapshot.canGoBack,
-              size: "icon-xs",
-              children: navIcon(ArrowLeft),
-            }),
-            IconButton(h, tips, {
-              id: "forward",
-              label: m(msg({ context: "browser navigation" })`Forward`),
-              onPress: PreviewSurfaceMessage.PressedForward(),
-              disabled: !snapshot.canGoForward,
-              size: "icon-xs",
-              children: navIcon(ArrowRight),
-            }),
-            loading
-              ? IconButton(h, tips, {
-                  id: "stop",
-                  label: m(msg({ context: "stop loading the page" })`Stop`),
-                  onPress: PreviewSurfaceMessage.PressedStop(),
-                  size: "icon-xs",
-                  children: navIcon(X),
-                })
-              : IconButton(h, tips, {
-                  id: "reload",
-                  label: m(msg("Refresh")),
-                  onPress: PreviewSurfaceMessage.PressedReload(),
-                  disabled: blank,
-                  size: "icon-xs",
-                  children: navIcon(RotateCw),
-                }),
-          ),
-        h.div
-          .attr("role", "group")
-          .class(
-            "relative inline-flex h-7 min-w-0 flex-1 items-center rounded-(--control-radius) border border-transparent bg-transparent text-foreground transition-shadow hover:bg-muted/40 has-[input:focus-visible]:border-ring has-[input:focus-visible]:bg-background has-[input:focus-visible]:ring-[3px] has-[input:focus-visible]:ring-ring/24 has-[input:focus-visible]:ring-inset",
-          )
-          .children(
-            h.input
-              .ref(UrlRef)
-              .attr("type", "text")
-              .attr("aria-label", m(msg("Search or enter URL")))
-              .attr("placeholder", m(msg("Search or enter URL")))
-              .attr("data-workspace-focus-default", "")
-              .attr("spellcheck", "false")
-              .class(
-                "h-6.5 w-full min-w-0 rounded-[inherit] bg-transparent px-[calc(--spacing(2.5)-1px)] text-sm leading-6.5 outline-none placeholder:text-placeholder",
-              )
-              .value(model.urlDraft ?? (blank ? "" : url))
-              .on("input", ({ value }) => PreviewSurfaceMessage.UpdatedUrl({ value }))
-              .on("keydown", ({ key }) =>
-                key === "Escape" ? PreviewSurfaceMessage.PressedUrlKey({ key }) : undefined,
-              ),
-          ),
-        native ? PreviewTools(h, tips, model, { blank, unreachable: failed !== null, m }) : null,
-        IconButton(h, tips, {
-          id: "float",
-          label: m(msg("Float preview over chat")),
-          onPress: PreviewSurfaceMessage.PressedFloat(),
-          size: "icon-xs",
-          children: navIcon(PictureInPicture2),
-        }),
-        MoreMenu(
-          h,
-          model.moreMenuOpen,
-          model.deviceToolbarOpen,
-          snapshot.colorScheme ?? "system",
-          zoom,
-          native,
-          m,
+    const chrome = h.div.class("relative").children(
+      h.form
+        .class("mb-3 flex h-7 min-h-7 shrink-0 items-center gap-1 bg-background px-2")
+        .on("submit", () => PreviewSurfaceMessage.SubmittedUrl())
+        .children(
+          h.div
+            .attr("role", "group")
+            .attr("aria-label", m(msg("Navigation")))
+            .class("flex items-center gap-0.5")
+            .children(
+              IconButton(h, tips, {
+                id: "back",
+                label: m(msg({ context: "browser navigation" })`Back`),
+                onPress: PreviewSurfaceMessage.PressedBack(),
+                disabled: !snapshot.canGoBack,
+                size: "icon-xs",
+                children: navIcon(ArrowLeft),
+              }),
+              IconButton(h, tips, {
+                id: "forward",
+                label: m(msg({ context: "browser navigation" })`Forward`),
+                onPress: PreviewSurfaceMessage.PressedForward(),
+                disabled: !snapshot.canGoForward,
+                size: "icon-xs",
+                children: navIcon(ArrowRight),
+              }),
+              // apps/web's RefreshIcon: the same button stops a load, its arrows turning meanwhile.
+              IconButton(h, tips, {
+                id: "reload",
+                label: loading
+                  ? m(msg({ context: "stop loading the page" })`Stop`)
+                  : m(msg("Refresh")),
+                onPress: loading
+                  ? PreviewSurfaceMessage.PressedStop()
+                  : PreviewSurfaceMessage.PressedReload(),
+                disabled: blank,
+                size: "icon-xs",
+                children: LucideIcon(h, RefreshCw, { size: 14 }).attr(
+                  "class",
+                  loading
+                    ? "pointer-events-none size-3.5 motion-safe:animate-spin"
+                    : "pointer-events-none size-3.5",
+                ),
+              }),
+            ),
+          activeProfileId !== defaultProfileId(settings, profiles)
+            ? WithTooltip(h, tips, {
+                id: "profile",
+                label: activeProfileName,
+                trigger: (tooltip) =>
+                  tooltip
+                    .trigger(
+                      // apps/web's Badge; a button so the tooltip has a focusable trigger.
+                      h.button
+                        .attr("type", "button")
+                        .attr("data-slot", "badge")
+                        .class(
+                          badgeClass({ variant: "outline" }),
+                          "max-w-28 shrink-0 cursor-default",
+                        ),
+                    )
+                    .children(h.span.class("truncate").children(activeProfileName)),
+              })
+            : null,
+          h.div
+            .attr("role", "group")
+            .class(
+              "group/address relative inline-flex h-7 min-w-0 flex-1 items-center rounded-(--control-radius) border border-transparent bg-transparent text-foreground transition-shadow hover:bg-muted/40 has-[input:focus-visible]:border-ring has-[input:focus-visible]:bg-background has-[input:focus-visible]:ring-[3px] has-[input:focus-visible]:ring-ring/24 has-[input:focus-visible]:ring-inset",
+            )
+            .children(
+              h.input
+                .ref(UrlRef)
+                .attr("type", "text")
+                .attr("aria-label", m(msg("Search or enter URL")))
+                .attr("placeholder", m(msg("Search or enter URL")))
+                .attr("data-workspace-focus-default", "")
+                .attr("data-preview-url-input", "")
+                .attr("spellcheck", "false")
+                .class(
+                  "h-6.5 w-full min-w-0 rounded-[inherit] bg-transparent px-[calc(--spacing(2.5)-1px)] text-sm leading-6.5 outline-none placeholder:text-placeholder",
+                )
+                .value(model.urlDraft ?? (blank ? "" : url))
+                .on("input", ({ value }) => PreviewSurfaceMessage.UpdatedUrl({ value }))
+                .on("focus", () => PreviewSurfaceMessage.FocusedUrl())
+                .on("blur", () => PreviewSurfaceMessage.BlurredUrl())
+                .on(
+                  "keydown",
+                  ({ key, composing }) =>
+                    key === "Escape" && !composing
+                      ? PreviewSurfaceMessage.PressedUrlKey({ key })
+                      : undefined,
+                  { preventDefault: true },
+                ),
+              // apps/web's open-in-browser addon: shown on hover, gone while the field is edited.
+              !urlFocused && !blank
+                ? h.span
+                    .class(
+                      "pointer-events-none flex shrink-0 pe-0.5 opacity-0 transition-opacity focus-within:pointer-events-auto focus-within:opacity-100 group-hover/address:pointer-events-auto group-hover/address:opacity-100",
+                    )
+                    .children(
+                      WithTooltip(h, tips, {
+                        id: "open-external",
+                        label: m(msg("Open in system browser")),
+                        trigger: (tooltip) =>
+                          tooltip
+                            .trigger(
+                              LinkButton(h, { variant: "ghost", size: "icon-xs", href: url }),
+                            )
+                            .attr("aria-label", m(msg("Open in system browser")))
+                            .children(navIcon(ExternalLink)),
+                      }),
+                    )
+                : null,
+            ),
+          native ? PreviewTools(h, tips, model, { blank, unreachable: failed !== null, m }) : null,
+          IconButton(h, tips, {
+            id: "float",
+            label: m(msg("Float preview over chat")),
+            onPress: PreviewSurfaceMessage.PressedFloat(),
+            size: "icon-xs",
+            children: navIcon(PictureInPicture2),
+          }),
+          MoreMenu(h, tips, {
+            open: model.moreMenuOpen,
+            deviceToolbarOpen: model.deviceToolbarOpen,
+            colorScheme: snapshot.colorScheme ?? "system",
+            zoom,
+            native,
+            find:
+              native && !blank && failed === null
+                ? {
+                    shortcut: shortcutLabelForCommand("preview.find", {
+                      keybindings: props.keybindings,
+                      context: { previewFocus: true },
+                    }),
+                  }
+                : null,
+            appearanceOpen: model.appearanceMenuOpen,
+            profileName: activeProfileName,
+            m,
+          }),
         ),
-      );
+      // apps/web's load progress: grows toward 90% while loading, then fills and fades.
+      h.div
+        .attr("aria-hidden", "true")
+        .attr("style", "box-shadow: 0 0 6px 1px var(--color-ring)")
+        .class(
+          "pointer-events-none absolute bottom-0 left-0 z-10 h-0.5 w-full origin-left rounded-r-full bg-primary motion-reduce:[transition:none]",
+          loading
+            ? "block scale-x-90 opacity-100 [transition:scale_5300ms_cubic-bezier(0.1,0.5,0.2,1)] starting:scale-x-[0.04]"
+            : "hidden scale-x-100 opacity-0 [transition:scale_150ms_ease-out,opacity_150ms_ease-out_220ms,display_370ms_allow-discrete]",
+        ),
+    );
 
     const presetOptions = [
       {
@@ -1031,30 +1239,33 @@ export const PreviewSurfaceNoDeps = Html.component({
               }).children(m(msg("Reconnect"))),
             ],
           })
-        : failed
-          ? h.div
-              .class("scrollbar-gutter-both flex min-h-0 flex-1 overflow-y-auto bg-background")
-              .children(
-                h.div.class("mx-auto flex w-full max-w-xl flex-1 flex-col px-8 py-12").children(
-                  h.h1
-                    .class("mb-3 text-2xl font-semibold leading-tight text-foreground")
-                    .children(m(msg("This site can’t be reached"))),
-                  h.p
-                    .class("text-sm leading-relaxed text-muted-foreground")
-                    .children(
-                      h.span.class("font-semibold text-foreground").children(hostOf(failed.url)),
-                      ": ",
-                      describeFailure(failed.code, failed.description),
-                    ),
-                  h.div.class("mt-auto flex items-center justify-end gap-2 pt-8").children(
-                    Button(h, {
-                      size: "sm",
-                      onPress: PreviewSurfaceMessage.PressedReload(),
-                    }).children(m(msg("Reload"))),
-                  ),
-                ),
+        : failed?.download !== undefined
+          ? h.div.class("flex min-h-0 flex-1 bg-background").children(
+              PreviewFileNotShown(h, {
+                url: failed.url,
+                fileName: failed.download.fileName,
+                onDownload: native
+                  ? null
+                  : PreviewSurfaceMessage.PressedDownloadFile({
+                      id: failed.download.id,
+                      fileName: failed.download.fileName,
+                    }),
+                m,
+              }),
+            )
+          : failed
+            ? h.div.class("flex min-h-0 flex-1 bg-background").children(
+                PreviewUnreachable(h, {
+                  url: failed.url,
+                  code: failed.code,
+                  description: failed.description,
+                  showDetails: model.errorDetails,
+                  onToggleDetails: PreviewSurfaceMessage.ToggledErrorDetails(),
+                  onReload: PreviewSurfaceMessage.PressedReload(),
+                  m,
+                }),
               )
-          : null;
+            : null;
 
     return (
       h.div
@@ -1145,12 +1356,16 @@ export const PreviewSurfaceNoDeps = Html.component({
                         ),
                       )),
             dialogCard,
-            // A blank tab offers the live local servers over its empty page, as apps/web's does.
-            blank && page === null && !loading && model.servers.length > 0
-              ? h.div.class("absolute inset-0 z-10 bg-background").children(
-                  LocalServers(h, {
-                    servers: model.servers,
-                    onOpen: (serverUrl) => PreviewSurfaceMessage.PressedServer({ url: serverUrl }),
+            // apps/web's PreviewEmptyState over a blank tab's page, which stays connected under it.
+            blank && page === null && !loading
+              ? h.div.class("absolute inset-0 z-10 flex bg-background").children(
+                  PreviewEmptyState(h, {
+                    servers: sortPreviewServers(model.servers, props.configuredUrls ?? []),
+                    recents: recentEntries(h.reads.history),
+                    onOpen: (next) => PreviewSurfaceMessage.PressedServer({ url: next }),
+                    onRemoveRecent: (next) =>
+                      PreviewSurfaceMessage.PressedRemoveRecent({ url: next }),
+                    now: Date.now(),
                     m,
                   }),
                 )
@@ -1160,14 +1375,6 @@ export const PreviewSurfaceNoDeps = Html.component({
     );
   },
 });
-
-const hostOf = (url: string) => {
-  try {
-    return new URL(url).host || url;
-  } catch {
-    return url;
-  }
-};
 
 const resizeCommand = (props: PreviewSurfaceProps, viewport: PreviewViewportSetting) =>
   AdjustPreview.make({
@@ -1197,6 +1404,35 @@ class OpenDevTools extends Command.Service<OpenDevTools>()("t3/preview/OpenDevTo
   );
 }
 
+/** apps/web's PreviewFileNotShown Download: the file the page's navigation fetched. */
+class DownloadFile extends Command.Service<DownloadFile>()("t3/preview/DownloadFile", {
+  args: { threadId: ThreadId, tabId: Schema.String, id: Schema.String, fileName: Schema.String },
+  success: Schema.Union([PreviewSurfaceMessage, Component.Noop]),
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const preview = yield* PreviewApi.PreviewApi;
+      return ({ threadId, tabId, id, fileName }) =>
+        preview.streamAccess.pipe(
+          Effect.map((access) => {
+            const anchor = document.createElement("a");
+            anchor.href = previewStreamDownloadUrl({ access, threadId, tabId }, id);
+            anchor.download = fileName;
+            anchor.click();
+            return Component.noop;
+          }),
+          Effect.catch((error) =>
+            Effect.succeed(
+              PreviewSurfaceMessage.FailedPreviewCommand({
+                message: PreviewApi.previewErrorText(error),
+              }),
+            ),
+          ),
+        );
+    }),
+  );
+}
+
 const SaveDownload = Command.make(
   "SaveDownload",
   { args: { fileName: Schema.String, url: Schema.String } },
@@ -1210,108 +1446,178 @@ const SaveDownload = Command.make(
     }),
 );
 
+/** apps/web's PreviewMoreMenu, in its order. */
 function MoreMenu(
   h: Html.H<PreviewSurfaceMessage>,
-  open: boolean,
-  deviceToolbarOpen: boolean,
-  colorScheme: "system" | "light" | "dark",
-  zoom: PreviewZoomFactor,
-  native: boolean,
-  m: M,
+  tips: Tips<PreviewSurfaceMessage>,
+  options: {
+    readonly open: boolean;
+    readonly appearanceOpen: boolean;
+    readonly deviceToolbarOpen: boolean;
+    readonly colorScheme: "system" | "light" | "dark";
+    readonly zoom: PreviewZoomFactor;
+    readonly native: boolean;
+    /** Find on page, for a page the desktop draws; its shortcut's label when bound. */
+    readonly find: { readonly shortcut: string | null } | null;
+    readonly profileName: string;
+    readonly m: M;
+  },
 ) {
+  const { m, native, find } = options;
   const items = [
+    ...(find === null ? [] : [{ value: "find", label: m(msg("Find on page")) }]),
     { value: "hard-reload", label: m(msg("Hard reload")) },
+    ...(native ? [{ value: "devtools", label: m(msg("Open DevTools")) }] : []),
     {
       value: "device-toolbar",
-      label: deviceToolbarOpen ? m(msg("Hide device toolbar")) : m(msg("Show device toolbar")),
+      label: options.deviceToolbarOpen
+        ? m(msg("Hide device toolbar"))
+        : m(msg("Show device toolbar")),
     },
-    { value: "zoom-out", label: m(msg("Zoom out")) },
-    { value: "zoom-reset", label: m(msg("Reset zoom")) },
-    { value: "zoom-in", label: m(msg("Zoom in")) },
-    {
-      value: "appearance:system",
-      label: m(msg({ context: "color scheme" })`System`),
-      checked: colorScheme === "system",
-    },
-    {
-      value: "appearance:light",
-      label: m(msg({ context: "color scheme" })`Light`),
-      checked: colorScheme === "light",
-    },
-    {
-      value: "appearance:dark",
-      label: m(msg({ context: "color scheme" })`Dark`),
-      checked: colorScheme === "dark",
-    },
-    { value: "clear-cache", label: m(msg("Clear cache")) },
+    { value: "appearance", label: m(msg("Appearance")) },
     { value: "clear-cookies", label: m(msg("Clear cookies")) },
-    ...(native ? [{ value: "devtools", label: m(msg("Open DevTools")) }] : []),
+    { value: "clear-cache", label: m(msg("Clear cache")) },
   ];
+  const zoomButton = (
+    label: string,
+    node: LucideIconNode,
+    value: string,
+    variant: "outline" | "ghost",
+  ) =>
+    Button(h, {
+      variant,
+      size: "icon-xs",
+      onPress: PreviewSurfaceMessage.PickedMoreItem({ value }),
+    })
+      .attr("aria-label", label)
+      .children(LucideIcon(h, node, { size: 14 }).attr("class", "pointer-events-none size-3.5"));
   return Menu.Root(h, {
-    props: { open, items, side: "bottom", align: "end" },
+    props: { open: options.open, items, side: "bottom", align: "end", sideOffset: 6 },
     onEmit: Menu.events(h, {
       onOpen: () => PreviewSurfaceMessage.OpenedMoreMenu(),
       onClose: () => PreviewSurfaceMessage.DismissedMoreMenu(),
-      onPick: (value) => PreviewSurfaceMessage.PickedMoreItem({ value }),
+      onPick: (value) =>
+        value === "find"
+          ? PreviewSurfaceMessage.PressedFind()
+          : PreviewSurfaceMessage.PickedMoreItem({ value }),
     }),
     view: (menu) =>
       h.div.class("contents").children(
-        Button(h, {
-          variant: "ghost-muted",
-          size: "icon-xs",
-          element: menu.trigger({ element: h.button }),
-        })
-          .attr("aria-label", m(msg("Preview menu")))
-          .children(
-            LucideIcon(h, EllipsisVertical, { size: 14 }).attr(
-              "class",
-              "pointer-events-none size-3.5",
-            ),
-          ),
+        WithTooltip(h, tips, {
+          id: "more",
+          label: m(msg({ context: "more actions menu" })`More`),
+          trigger: (tooltip) =>
+            Button(h, {
+              variant: "ghost",
+              size: "icon-xs",
+              element: tooltip.trigger(menu.trigger({ element: h.button })),
+            })
+              .attr("aria-label", m(msg("Preview menu")))
+              .children(
+                LucideIcon(h, EllipsisVertical, { size: 14 }).attr(
+                  "class",
+                  "pointer-events-none size-3.5",
+                ),
+              ),
+        }),
         Menu.Popup(h, menu)
           .attr("aria-label", m(msg("Preview menu")))
-          .class("w-56")
           .children(
+            find === null
+              ? null
+              : Menu.Item(h, menu, { value: "find" }).children(
+                  m(msg("Find on page")),
+                  find.shortcut === null ? null : Menu.Shortcut(h).children(find.shortcut),
+                ),
             Menu.Item(h, menu, { value: "hard-reload" }).children(m(msg("Hard reload"))),
-            Menu.Item(h, menu, { value: "device-toolbar" }).children(
-              deviceToolbarOpen ? m(msg("Hide device toolbar")) : m(msg("Show device toolbar")),
-            ),
-            Menu.Separator(h, menu),
-            h.div
-              .attr("role", "presentation")
-              .class("flex items-center justify-between px-2 py-1 text-xs text-muted-foreground")
-              .children(
-                m(msg("Zoom")),
-                h.span.class("tabular-nums").children(`${Math.round(zoom * 100)}%`),
-              ),
-            Menu.Item(h, menu, { value: "zoom-out" }).children(m(msg("Zoom out"))),
-            Menu.Item(h, menu, { value: "zoom-reset" }).children(m(msg("Reset zoom"))),
-            Menu.Item(h, menu, { value: "zoom-in" }).children(m(msg("Zoom in"))),
-            Menu.Separator(h, menu),
-            h.div
-              .attr("role", "presentation")
-              .class("px-2 py-1 text-xs text-muted-foreground")
-              .children(m(msg("Appearance"))),
-            menu
-              .radioGroup(h.div)
-              .children(
-                Menu.RadioItem(h, menu, { value: "appearance:system" }).children(
-                  m(msg({ context: "color scheme" })`System`),
-                ),
-                Menu.RadioItem(h, menu, { value: "appearance:light" }).children(
-                  m(msg({ context: "color scheme" })`Light`),
-                ),
-                Menu.RadioItem(h, menu, { value: "appearance:dark" }).children(
-                  m(msg({ context: "color scheme" })`Dark`),
-                ),
-              ),
-            Menu.Separator(h, menu),
-            Menu.Item(h, menu, { value: "clear-cache" }).children(m(msg("Clear cache"))),
-            Menu.Item(h, menu, { value: "clear-cookies" }).children(m(msg("Clear cookies"))),
-            native ? Menu.Separator(h, menu) : null,
             native
               ? Menu.Item(h, menu, { value: "devtools" }).children(m(msg("Open DevTools")))
               : null,
+            Menu.Item(h, menu, { value: "device-toolbar" }).children(
+              options.deviceToolbarOpen
+                ? m(msg("Hide device toolbar"))
+                : m(msg("Show device toolbar")),
+            ),
+            Menu.Root(h, {
+              key: "appearance",
+              props: {
+                open: options.appearanceOpen,
+                parentItem: "appearance",
+                items: [
+                  {
+                    value: "appearance:system",
+                    label: m(msg({ context: "color scheme" })`System`),
+                    checked: options.colorScheme === "system",
+                  },
+                  {
+                    value: "appearance:light",
+                    label: m(msg({ context: "color scheme" })`Light`),
+                    checked: options.colorScheme === "light",
+                  },
+                  {
+                    value: "appearance:dark",
+                    label: m(msg({ context: "color scheme" })`Dark`),
+                    checked: options.colorScheme === "dark",
+                  },
+                ],
+              },
+              onEmit: Menu.events(h, {
+                onOpen: () => PreviewSurfaceMessage.OpenedAppearanceMenu(),
+                onClose: () => PreviewSurfaceMessage.DismissedAppearanceMenu(),
+                onPick: (value) => PreviewSurfaceMessage.PickedMoreItem({ value }),
+              }),
+              view: (submenu) =>
+                h.div.class("contents").children(
+                  Menu.SubmenuTrigger(h, menu, submenu, {
+                    value: "appearance",
+                    onOpen: PreviewSurfaceMessage.OpenedAppearanceMenu(),
+                  }).children(m(msg("Appearance")), Menu.SubmenuChevron(h)),
+                  Menu.Popup(h, submenu).children(
+                    submenu
+                      .radioGroup(h.div)
+                      .children(
+                        Menu.RadioItem(h, submenu, { value: "appearance:system" }).children(
+                          m(msg({ context: "color scheme" })`System`),
+                        ),
+                        Menu.RadioItem(h, submenu, { value: "appearance:light" }).children(
+                          m(msg({ context: "color scheme" })`Light`),
+                        ),
+                        Menu.RadioItem(h, submenu, { value: "appearance:dark" }).children(
+                          m(msg({ context: "color scheme" })`Dark`),
+                        ),
+                      ),
+                  ),
+                ),
+            }),
+            Menu.Separator(h, menu),
+            // apps/web's zoom row: one item whose buttons step the zoom without closing the menu.
+            h.div
+              .attr("role", "group")
+              .attr("aria-label", m(msg("Zoom")))
+              .class("flex min-h-8 items-center justify-between gap-2 px-2 py-1 text-sm sm:min-h-7")
+              .children(
+                h.span.children(m(msg("Zoom"))),
+                h.span
+                  .class("flex items-center gap-1")
+                  .children(
+                    zoomButton(m(msg("Zoom out")), Minus, "zoom-out", "outline"),
+                    h.span
+                      .class("min-w-12 text-center text-xs tabular-nums text-muted-foreground")
+                      .children(`${Math.round(options.zoom * 100)}%`),
+                    zoomButton(m(msg("Zoom in")), Plus, "zoom-in", "outline"),
+                    zoomButton(m(msg("Reset zoom")), RotateCcw, "zoom-reset", "ghost"),
+                  ),
+              ),
+            Menu.Separator(h, menu),
+            h.div
+              .class("max-w-64 px-2 py-1.5 text-xs font-medium text-muted-foreground")
+              .children(
+                h.span
+                  .class("block truncate")
+                  .children(m(msg`Profile: ${{ profileName: options.profileName }}`)),
+              ),
+            Menu.Item(h, menu, { value: "clear-cookies" }).children(m(msg("Clear cookies"))),
+            Menu.Item(h, menu, { value: "clear-cache" }).children(m(msg("Clear cache"))),
           ),
       ),
   });
@@ -1702,6 +2008,8 @@ export const PreviewSurface = PreviewSurfaceNoDeps.pipe(
     Layer.mergeAll(
       AdjustPreview.layer,
       OpenDevTools.layer,
+      DownloadFile.layer,
+      LiveClientSettings.layer,
       PickElement.layer,
       CaptureScreenshot.layer,
       StartRecording.layer,
