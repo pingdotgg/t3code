@@ -7,10 +7,8 @@ import {
   ProjectId,
   ProviderInstanceId,
   ThreadId,
-  type OrchestrationV2ThreadProjection,
   type ThreadWorkspaceDestination,
 } from "@t3tools/contracts";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -24,6 +22,7 @@ import * as SidebarApi from "./services/SidebarApi.ts";
 import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
 import * as ThreadApiFixtures from "./services/ThreadApi.test-fixtures.ts";
 import * as SidebarApiFixtures from "./services/SidebarApi.test-fixtures.ts";
+import * as Projection from "./services/ThreadProjection.test-fixtures.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 
 const threadId = ThreadId.make("thread-1");
@@ -150,68 +149,17 @@ it.effect("moves a thread to another project from the sidebar's dialog", () => {
   }).pipe(Effect.provide(appLayer(sidebarApi({ capable: true, moves }), Layer.empty)));
 });
 
-const at = (seconds: number) => DateTime.makeUnsafe(Date.UTC(2026, 10, 1, 12, 0, seconds));
-
-// A turn that failed because the project's folder is gone; only the fields the projection reads.
-const missingFolder = {
-  thread: {
-    id: threadId,
-    projectId: "proj-1",
-    title: "Try Effect UI",
-    providerInstanceId: "devReplay",
-    modelSelection: { instanceId: "devReplay", model: "showcase" },
-    runtimeMode: "full-access",
-    interactionMode: "default",
-    branch: "main",
-    worktreePath: null,
-    archivedAt: null,
-    activeProviderThreadId: null,
-    lineage: { rootThreadId: threadId, parentThreadId: null, relationshipToParent: null },
-  },
+// A turn that failed because the project's folder is gone.
+const missingFolder = Projection.projection(threadId, {
+  thread: Projection.appThread(threadId, { title: "Try Effect UI" }),
   runs: [
-    {
-      id: "run-1",
-      threadId,
-      ordinal: 1,
-      providerInstanceId: "devReplay",
-      modelSelection: { instanceId: "devReplay", model: "showcase" },
-      providerThreadId: null,
-      userMessageId: "msg-user",
-      rootNodeId: null,
-      activeAttemptId: null,
-      status: "failed",
-      queuePosition: null,
-      requestedAt: at(0),
-      startedAt: at(0),
-      completedAt: at(1),
-      checkpointId: null,
-      contextHandoffId: null,
-    },
+    Projection.run(threadId, "run-1", 1, "failed", "msg-user", {
+      completedAt: Projection.at(1),
+    }),
   ],
-  attempts: [],
-  nodes: [],
-  subagents: [],
-  providerSessions: [
-    {
-      providerInstanceId: "devReplay",
-      driver: "devReplay",
-      capabilities: { turns: {} },
-      lastError: missingWorkspaceMessage("/repo"),
-    },
-  ],
-  providerThreads: [],
-  providerTurns: [],
-  runtimeRequests: [],
-  messages: [],
-  plans: [],
-  turnItems: [],
-  checkpointScopes: [],
-  checkpoints: [],
-  contextHandoffs: [],
-  contextTransfers: [],
-  visibleTurnItems: [],
-  updatedAt: at(1),
-} as unknown as OrchestrationV2ThreadProjection;
+  providerSessions: [Projection.providerSession({ lastError: missingWorkspaceMessage("/repo") })],
+  updatedAt: Projection.at(1),
+});
 
 it.effect("pauses sending on a missing workspace folder and picks a new one in the palette", () => {
   const moves: Array<Move> = [];

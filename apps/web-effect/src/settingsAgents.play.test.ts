@@ -6,7 +6,6 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import type { ServerConfig as ServerConfigValue } from "@t3tools/contracts";
 import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
 
 import { AccessSettings } from "./components/settings/AccessSettings.ts";
@@ -81,10 +80,12 @@ const makeTestLayer = (agents = SettingsAgentsApiFixtures.makeMemory()) =>
   LayersFixtures.makeTestWith({}, agents);
 
 /** A server that offers Linked environments, as the Environments page reads it. */
-const linksOfferedConfig = ServerConfigFixtures.makeMemory({
-  environment: { capabilities: { peerLinks: true }, platform: { machine: "server" } },
-  settings: { linkedEnvironmentsEnabled: true },
-} as unknown as ServerConfigValue);
+const linksOfferedConfig = ServerConfigFixtures.makeMemory(
+  ServerConfigFixtures.serverConfig({
+    environment: { capabilities: { peerLinks: true }, platform: { machine: "server" } },
+    settings: { linkedEnvironmentsEnabled: true },
+  }),
+);
 
 it.effect("browser access switch saves the server setting", () =>
   Effect.gen(function* () {

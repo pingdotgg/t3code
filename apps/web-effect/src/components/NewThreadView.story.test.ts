@@ -1,5 +1,4 @@
 import {
-  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   ProjectId,
   ProviderInstanceId,
@@ -13,6 +12,7 @@ import { type Steps, Story } from "effect/ui/testing";
 import { type ComposerCatalog, LaunchThreadInput } from "../domain/composer/composerSchemas.ts";
 import { I18n } from "../i18n/I18n.ts";
 import type { ProjectItem } from "../model.ts";
+import * as ServerConfigFixtures from "../services/ServerConfig.test-fixtures.ts";
 import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
 import { LaunchThreads, NewThreadMessage, NewThreadViewNoDeps } from "./NewThreadView.ts";
 import { SidebarClock } from "./sidebar/sidebarClock.ts";
@@ -34,19 +34,17 @@ const project = (id: string, workspaceRoot: string): ProjectItem => ({
   defaultModel: "gpt-5",
 });
 
-// Only the fields the draft reads; the rest of a server config doesn't take part.
+const CHECKED_AT = "2026-11-01T00:00:00.000Z";
+
 const config = (fields: {
   readonly scratchWorkspaceRoot?: string;
   readonly codexExhaustedUntil?: string;
 }): ServerConfigValue =>
-  ({
+  ServerConfigFixtures.serverConfig({
     ...(fields.scratchWorkspaceRoot === undefined
       ? {}
       : { scratchWorkspaceRoot: fields.scratchWorkspaceRoot }),
-    settings: {
-      ...DEFAULT_SERVER_SETTINGS,
-      fallbackModelSelection: { instanceId: claude, model: "haiku" },
-    },
+    settings: { fallbackModelSelection: { instanceId: claude, model: "haiku" } },
     providers: [
       {
         instanceId: codex,
@@ -56,13 +54,24 @@ const config = (fields: {
         installed: true,
         status: "ready",
         auth: { status: "authenticated" },
-        models: [{ slug: "gpt-5", name: "GPT-5", isDefault: true, isCustom: false }],
+        version: "1.0.0",
+        checkedAt: CHECKED_AT,
+        models: [
+          { slug: "gpt-5", name: "GPT-5", isDefault: true, isCustom: false, capabilities: null },
+        ],
         ...(fields.codexExhaustedUntil === undefined
           ? {}
           : {
               usageLimits: {
+                checkedAt: CHECKED_AT,
                 windows: [
-                  { id: "primary", usedPercent: 100, resetsAt: fields.codexExhaustedUntil },
+                  {
+                    id: "primary",
+                    kind: "session",
+                    label: "Session",
+                    usedPercent: 100,
+                    resetsAt: fields.codexExhaustedUntil,
+                  },
                 ],
               },
             }),
@@ -75,10 +84,14 @@ const config = (fields: {
         installed: true,
         status: "ready",
         auth: { status: "authenticated" },
-        models: [{ slug: "haiku", name: "Haiku", isDefault: true, isCustom: false }],
+        version: "1.0.0",
+        checkedAt: CHECKED_AT,
+        models: [
+          { slug: "haiku", name: "Haiku", isDefault: true, isCustom: false, capabilities: null },
+        ],
       },
     ],
-  }) as unknown as ServerConfigValue;
+  });
 
 const catalog = (multipleModelsSupported: boolean): ComposerCatalog => ({
   providers: [],

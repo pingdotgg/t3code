@@ -6,8 +6,7 @@ import {
   GitRefName,
   ThreadId,
   TurnItemId,
-  type GuestStreamEvent,
-  type OrchestrationV2ThreadProjection,
+  GuestStreamEvent,
   CheckpointId,
   GuestMessageId,
   GuestShareId,
@@ -17,7 +16,6 @@ import {
 } from "@t3tools/contracts";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
@@ -43,6 +41,7 @@ import { ThreadAsk } from "./components/thread/messages.ts";
 import * as ThreadApiFixtures from "./services/ThreadApi.test-fixtures.ts";
 import * as OnboardingApiFixtures from "./services/OnboardingApi.test-fixtures.ts";
 import * as ComposerApiFixtures from "./services/ComposerApi.test-fixtures.ts";
+import * as Projection from "./services/ThreadProjection.test-fixtures.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 import { Confirmations } from "./ui/Confirmations.ts";
 import { ImageLightbox } from "./ui/ImageLightbox.ts";
@@ -91,112 +90,30 @@ const threadTestLayer = <A, E, R>(override: Layer.Layer<A, E, R>) =>
     Layer.mergeAll(Confirmations.layer, ImageLightbox.layer, override),
   );
 
-const at = (seconds: number) => DateTime.makeUnsafe(Date.UTC(2026, 10, 1, 12, 0, seconds));
+const { at } = Projection;
+const decodeGuestEvent = Schema.decodeSync(GuestStreamEvent);
 const threadId = ThreadId.make("thread-1");
 
-const base = {
-  threadId,
-  runId: "run-1",
-  nodeId: null,
-  providerThreadId: null,
-  providerTurnId: null,
-  nativeItemRef: null,
-  parentItemId: null,
-  status: "completed",
-  title: null,
-};
+const item = (ordinal: number, fields: Projection.TurnItemFields) =>
+  Projection.item(threadId, ordinal, fields);
+const run = (
+  id: string,
+  ordinal: number,
+  status: Parameters<typeof Projection.run>[3],
+  userMessageId: string,
+  fields?: Parameters<typeof Projection.run>[5],
+) => Projection.run(threadId, id, ordinal, status, userMessageId, fields);
+const message = (id: string, runId: string, text: string) =>
+  Projection.userMessage(threadId, id, runId, text);
 
-const item = (ordinal: number, fields: Record<string, unknown>) => ({
-  position: ordinal,
-  visibility: "local",
-  sourceThreadId: threadId,
-  sourceItemId: fields.id,
-  item: {
-    ...base,
-    ordinal,
-    startedAt: at(ordinal),
-    completedAt: at(ordinal),
-    updatedAt: at(ordinal),
-    ...fields,
-  },
-});
-
-const run = (id: string, ordinal: number, status: string, userMessageId: string) => ({
-  id,
-  threadId,
-  ordinal,
-  providerInstanceId: "devReplay",
-  modelSelection: { instanceId: "devReplay", model: "showcase" },
-  providerThreadId: null,
-  userMessageId,
-  rootNodeId: null,
-  activeAttemptId: null,
-  status,
-  queuePosition: status === "queued" ? 1 : null,
-  requestedAt: at(0),
-  startedAt: status === "queued" ? null : at(0),
-  completedAt: status === "queued" ? null : at(12),
-  checkpointId: null,
-  contextHandoffId: null,
-});
-
-const message = (id: string, runId: string, text: string) => ({
-  id,
-  threadId,
-  runId,
-  nodeId: null,
-  role: "user",
-  text,
-  attachments: [],
-  streaming: false,
-  createdAt: at(0),
-  updatedAt: at(0),
-  createdBy: "user",
-  creationSource: "web",
-});
-
-// Only the fields the timeline projection reads.
-const projection = {
-  thread: {
-    id: threadId,
-    projectId: "proj-1",
-    title: "Timeline thread",
-    modelSelection: { instanceId: "devReplay", model: "showcase" },
-    runtimeMode: "full-access",
-    interactionMode: "default",
-    branch: "main",
-    activeProviderThreadId: null,
-    lineage: { rootThreadId: threadId, parentThreadId: null, relationshipToParent: null },
-  },
+const projection = Projection.projection(threadId, {
   runs: [run("run-1", 1, "completed", "msg-user"), run("run-2", 2, "queued", "msg-queued")],
-  attempts: [],
-  nodes: [],
-  subagents: [],
-  providerSessions: [],
-  providerThreads: [],
-  providerTurns: [],
-  runtimeRequests: [],
   messages: [
     message("msg-user", "run-1", "Add a clamp helper"),
     message("msg-queued", "run-2", "Then write the tests"),
   ],
-  plans: [],
-  turnItems: [],
-  checkpointScopes: [{ id: "scope-root", threadId, kind: "root_run" }],
-  checkpoints: [
-    {
-      id: "cp-start",
-      threadId,
-      scopeId: "scope-root",
-      runId: null,
-      ordinalWithinScope: 0,
-      appRunOrdinal: null,
-      status: "ready",
-      files: [],
-    },
-  ],
-  contextHandoffs: [],
-  contextTransfers: [],
+  checkpointScopes: [Projection.checkpointScope(threadId, "scope-root")],
+  checkpoints: [Projection.checkpoint(threadId, "cp-start", "scope-root")],
   visibleTurnItems: [
     item(0, {
       id: "user-1",
@@ -231,7 +148,7 @@ const projection = {
     }),
   ],
   updatedAt: at(12),
-} as unknown as OrchestrationV2ThreadProjection;
+});
 
 it("leaves a turn of workspace setup, a system notice and its answer unfolded", () => {
   // A Codex turn as the server records it: setup, an MCP notice, the answer and a checkpoint.
@@ -281,14 +198,14 @@ it("leaves a turn of workspace setup, a system notice and its answer unfolded", 
         files: [],
       }),
     ],
-  } as unknown as OrchestrationV2ThreadProjection;
+  };
   const rows = projectThreadSnapshot(turn).rows;
   assert.isFalse(rows.some((row) => row._tag === "TurnFold"));
   const notice = rows.find((row) => row._tag === "Notice");
   assert.strictEqual(notice?._tag === "Notice" ? notice.foldId : "missing", null);
 
   // Older turns paged in without their run record still fold, as apps/web's do.
-  const paged = { ...projection, runs: [] } as unknown as OrchestrationV2ThreadProjection;
+  const paged = { ...projection, runs: [] };
   assert.isTrue(projectThreadSnapshot(paged).rows.some((row) => row._tag === "TurnFold"));
 });
 
@@ -306,7 +223,7 @@ it.effect("folds a finished turn, forks a response, rewinds, and removes a queue
             }
           : row,
       ),
-    } as OrchestrationV2ThreadProjection;
+    };
     const play = yield* HtmlPlay.make(HostedThreadView, {
       threadId,
       environmentId: memoryEnvironmentId,
@@ -358,8 +275,7 @@ it.effect("the owner sends a guest's waiting message and stops sharing", () =>
     const guestMessageId = GuestMessageId.make("guest-msg-1");
     const shared = {
       ...projection,
-      thread: {
-        ...projection.thread,
+      thread: Projection.appThread(threadId, {
         guestShare: {
           id: "share-1",
           host: "guest.example",
@@ -375,8 +291,8 @@ it.effect("the owner sends a guest's waiting message and stops sharing", () =>
             },
           ],
         },
-      },
-    } as unknown as OrchestrationV2ThreadProjection;
+      }),
+    };
     const play = yield* HtmlPlay.make(HostedThreadView, {
       threadId,
       environmentId: memoryEnvironmentId,
@@ -571,19 +487,18 @@ it("keeps unchanged rows by identity while a response streams", () => {
       text,
       streaming: true,
     });
-  const withAnswer = (text: string) =>
-    ({
-      ...projection,
-      runs: [{ ...projection.runs[0]!, status: "running", completedAt: null }],
-      visibleTurnItems: [...projection.visibleTurnItems.slice(0, 3), streaming(text)],
-    }) as unknown as OrchestrationV2ThreadProjection;
+  const withAnswer = (text: string) => ({
+    ...projection,
+    runs: [run("run-1", 1, "running", "msg-user", { completedAt: null })],
+    visibleTurnItems: [...projection.visibleTurnItems.slice(0, 3), streaming(text)],
+  });
   // The stream replaces only the item that changed; the others keep their identity.
   const first = withAnswer("Add");
   const before = projectThreadSnapshot(first);
   const after = projectThreadSnapshot({
     ...first,
     visibleTurnItems: [...first.visibleTurnItems.slice(0, 3), streaming("Added")],
-  } as unknown as OrchestrationV2ThreadProjection);
+  });
   const changed = after.rows.filter((row, index) => row !== before.rows[index]);
   assert.deepStrictEqual(
     changed.map((row) => row._tag),
@@ -608,7 +523,7 @@ it.effect("answers a secret request and loads earlier history", () =>
             secretStatus: "pending",
           }),
         ],
-      } as unknown as OrchestrationV2ThreadProjection,
+      },
       { hasEarlier: true, loadingEarlier: false, earlierError: null },
     );
     const play = yield* HtmlPlay.make(HostedThreadView, {
@@ -645,15 +560,12 @@ it.effect("answers a secret request and loads earlier history", () =>
 it.effect("jumps find straight to an old match and loads turns a jump skipped", () =>
   Effect.gen(function* () {
     const calls = yield* Ref.make<ReadonlyArray<ThreadApi.ThreadApiCall>>([]);
-    const snapshot = projectThreadSnapshot(
-      projection as unknown as OrchestrationV2ThreadProjection,
-      {
-        hasEarlier: true,
-        loadingEarlier: false,
-        earlierError: null,
-        gaps: [{ seamItemId: "user-1", ordinal: 0 }],
-      },
-    );
+    const snapshot = projectThreadSnapshot(projection, {
+      hasEarlier: true,
+      loadingEarlier: false,
+      earlierError: null,
+      gaps: [{ seamItemId: "user-1", ordinal: 0 }],
+    });
     const play = yield* HtmlPlay.make(HostedThreadView, {
       threadId,
       environmentId: memoryEnvironmentId,
@@ -718,7 +630,7 @@ it.effect("shows a guest the read-only timeline with their waiting message", () 
           guest: {
             credential: "share-1.signature",
             events: [
-              {
+              decodeGuestEvent({
                 type: "view",
                 view: {
                   shareId: "share-1",
@@ -735,7 +647,7 @@ it.effect("shows a guest the read-only timeline with their waiting message", () 
                     },
                   ],
                 },
-              },
+              }),
               {
                 type: "thread",
                 item: {
@@ -746,7 +658,7 @@ it.effect("shows a guest the read-only timeline with their waiting message", () 
                   historyCursor: "cursor-1",
                 },
               },
-            ] as unknown as ReadonlyArray<GuestStreamEvent>,
+            ],
           },
         }),
       ),
@@ -755,16 +667,14 @@ it.effect("shows a guest the read-only timeline with their waiting message", () 
 );
 
 it("times a notification-started turn from the notification and hides interrupt signals", () => {
-  const notified = (ordinal: number, fields: Record<string, unknown>) => {
-    const entry = item(ordinal, fields);
-    return { ...entry, item: { ...entry.item, runId: "run-2" } };
-  };
+  const notified = (ordinal: number, fields: Projection.TurnItemFields) =>
+    item(ordinal, { ...fields, runId: "run-2" });
   const snapshot = projectThreadSnapshot({
     ...projection,
     runs: [
-      { ...run("run-1", 1, "completed", "msg-user"), workStartedAt: at(0) },
+      run("run-1", 1, "completed", "msg-user", { workStartedAt: at(0) }),
       // A notification turn keeps its run's first workStartedAt, minutes before it began.
-      { ...run("run-2", 2, "completed", "msg-user"), workStartedAt: at(0) },
+      run("run-2", 2, "completed", "msg-user", { workStartedAt: at(0) }),
       run("run-3", 3, "completed", "msg-user"),
     ],
     visibleTurnItems: [
@@ -784,16 +694,14 @@ it("times a notification-started turn from the notification and hides interrupt 
         text: "Merged.",
         streaming: false,
       }),
-      {
-        ...item(52, { id: "stop-1", type: "run_interrupt_request", message: "Stopped by user" }),
-        item: {
-          ...item(52, { id: "stop-1", type: "run_interrupt_request", message: "Stopped by user" })
-            .item,
-          runId: "run-3",
-        },
-      },
+      item(52, {
+        id: "stop-1",
+        type: "run_interrupt_request",
+        message: "Stopped by user",
+        runId: "run-3",
+      }),
     ],
-  } as unknown as OrchestrationV2ThreadProjection);
+  });
   const tags = snapshot.rows.map((row) => row._tag);
   assert.include(tags, "Notification");
   assert.notInclude(
@@ -889,7 +797,7 @@ const historyPage = (
       ...projection,
       runs: [projection.runs[0]!],
       visibleTurnItems,
-    } as unknown as OrchestrationV2ThreadProjection,
+    },
     { hasEarlier, loadingEarlier: false, earlierError: null },
   );
 

@@ -1,5 +1,4 @@
 import { Html } from "effect/ui/html";
-import type { ServerConfig as ServerConfigValue } from "@t3tools/contracts";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
@@ -80,9 +79,9 @@ const RelayManager = Layer.effect(
   ),
 );
 
-const approvalOff = ServerConfigFixtures.makeMemory({
-  settings: { requireConnectDeviceApproval: false },
-} as unknown as ServerConfigValue);
+const approvalOff = ServerConfigFixtures.makeMemory(
+  ServerConfigFixtures.serverConfig({ settings: { requireConnectDeviceApproval: false } }),
+);
 
 const Hosted = Html.component({
   name: "HostedConnectOnboarding",

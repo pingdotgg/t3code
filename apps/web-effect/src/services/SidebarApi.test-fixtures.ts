@@ -108,7 +108,8 @@ export const layerMemory = Layer.succeed(SidebarApi, {
   }),
   loadOlderSettled: Effect.fn("SidebarApiMemory.loadOlderSettled")(function* (_input: unknown) {
     yield* Effect.void;
-    return { threads: [], remaining: 0 } as OlderSettledPage;
+    const page: OlderSettledPage = { threads: [], remaining: 0 };
+    return page;
   }),
   searchFiles: Effect.fn("SidebarApiMemory.searchFiles")(function* (_input: unknown) {
     yield* Effect.void;

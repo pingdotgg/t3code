@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { DesktopUpdateSettingsRows } from "./components/desktop/updates/DesktopUpdateSettingsRows.ts";
+import * as DesktopHostFixtures from "./services/DesktopHost.test-fixtures.ts";
 import { I18n } from "./i18n/I18n.ts";
 import * as DesktopHost from "./services/DesktopHost.ts";
 import * as Toast from "./ui/Toast.ts";
@@ -60,7 +61,7 @@ function fakeUpdater() {
       return { accepted: true, completed: true, state };
     },
   };
-  return { bridge: bridge as DesktopBridge, calls };
+  return { bridge: DesktopHostFixtures.fakeDesktopBridge(bridge), calls };
 }
 
 const Harness = Html.component({

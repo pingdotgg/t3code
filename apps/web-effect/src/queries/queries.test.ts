@@ -2,7 +2,6 @@ import {
   EnvironmentId,
   ProjectId,
   ProviderInstanceId,
-  type ServerConfig as ServerConfigValue,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -104,8 +103,7 @@ it.effect("LiveThreadSnapshot projects the thread detail when there are no rich 
 );
 
 it.effect("LiveServerConfig serves the environment's config", () => {
-  // Only `cwd` is read back; the query passes the config through.
-  const config = { cwd: "/workspace/codething-mvp" } as unknown as ServerConfigValue;
+  const config = ServerConfigFixtures.serverConfig({ cwd: "/workspace/codething-mvp" });
   return Effect.gen(function* () {
     const read = yield* LiveServerConfig.get({ environmentId: primary });
     assert.strictEqual(read.cwd, "/workspace/codething-mvp");

@@ -1,4 +1,3 @@
-import type { DesktopBridge } from "@t3tools/contracts";
 import { Router } from "effect/ui";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
@@ -6,6 +5,7 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import { AppNoDeps } from "./components/App.ts";
+import * as DesktopHostFixtures from "./services/DesktopHost.test-fixtures.ts";
 import { AppRoute } from "./routes.ts";
 import * as DesktopShell from "./services/desktop/DesktopShell.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
@@ -14,7 +14,7 @@ import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 const fakeBridge = () => {
   const menuListeners = new Set<(action: string) => void>();
   const unsubscribe = () => () => undefined;
-  const bridge = {
+  const bridge = DesktopHostFixtures.fakeDesktopBridge({
     onMenuAction: (listener: (action: string) => void) => {
       menuListeners.add(listener);
       return () => menuListeners.delete(listener);
@@ -32,12 +32,12 @@ const fakeBridge = () => {
       setReady: () => Promise.resolve(),
       complete: () => Promise.resolve(),
     },
-  };
+  });
   const menu = (action: string) =>
     Effect.sync(() => {
       for (const listener of menuListeners) listener(action);
     });
-  return { bridge: bridge as unknown as DesktopBridge, menu };
+  return { bridge, menu };
 };
 
 it.effect("runs the desktop app menu and shortcuts a focused preview forwards", () => {

@@ -275,7 +275,7 @@ export function makeMemory(seed?: SettingsDataMemorySeed) {
                   }
                 : {}),
               environmentId,
-            } as DataScheduledTask;
+            };
             return existing
               ? tasks.map((task) => (task.id === next.id ? next : task))
               : [...tasks, next];

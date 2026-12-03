@@ -25,6 +25,8 @@ import { I18n } from "./i18n/I18n.ts";
 import * as DesktopHost from "./services/DesktopHost.ts";
 import * as Toast from "./ui/Toast.ts";
 import * as SettingsCoreApiFixtures from "./services/SettingsCoreApi.test-fixtures.ts";
+import * as ServerConfigFixtures from "./services/ServerConfig.test-fixtures.ts";
+import * as DesktopHostFixtures from "./services/DesktopHost.test-fixtures.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 
 const NIGHTLY = "9.9.0-nightly.20261130.1";
@@ -90,7 +92,7 @@ const remoteMachine = (databaseMigration: number): FleetMachine => ({
   hostedByThisApp: false,
   updateState: { status: "idle" },
   providerUpdates: [],
-  serverConfig: {
+  serverConfig: ServerConfigFixtures.serverConfig({
     environment: {
       serverVersion: "1.0.0",
       databaseMigration,
@@ -98,7 +100,7 @@ const remoteMachine = (databaseMigration: number): FleetMachine => ({
       capabilities: { serverSelfUpdate: "respawn" },
     },
     settings: { continueThreadsAfterServerUpdate: false },
-  } as unknown as FleetMachine["serverConfig"],
+  }),
 });
 
 it.effect(
@@ -186,7 +188,10 @@ it.effect(
         LayersFixtures.makeTestWith(
           { url: "/settings/about" },
           Layer.mergeAll(
-            UpdateEverything.layerFor(fleet, DesktopHost.layerFor(bridge as DesktopBridge)),
+            UpdateEverything.layerFor(
+              fleet,
+              DesktopHost.layerFor(DesktopHostFixtures.fakeDesktopBridge(bridge)),
+            ),
             UpdateTracks.layerFor({
               release: (channel) => ({
                 channel,
@@ -240,7 +245,7 @@ it.effect("the shortcut recorder checks a new shortcut with the desktop before s
         { url: "/settings/snapshots" },
         Layer.mergeAll(
           SettingsCoreApiFixtures.makeMemory({ client: { snapShotEnabled: true } }),
-          SnapShots.layerFor(bridge as DesktopBridge),
+          SnapShots.layerFor(DesktopHostFixtures.fakeDesktopBridge(bridge)),
         ),
       ),
     ),

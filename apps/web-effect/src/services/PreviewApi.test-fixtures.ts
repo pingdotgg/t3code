@@ -32,7 +32,7 @@ export const layerMemory = Layer.effect(
       open: Effect.fn("PreviewApiMemory.open")(function* ({ threadId, url }) {
         next += 1;
         const target = url ?? "about:blank";
-        const snapshot = {
+        const snapshot: PreviewSessionSnapshot = {
           threadId,
           tabId: `tab-${next}`,
           navStatus: { _tag: "Success", url: target, title: target },
@@ -40,7 +40,7 @@ export const layerMemory = Layer.effect(
           canGoForward: false,
           runtime: "server",
           updatedAt: "2026-11-27T00:00:00.000Z",
-        } as PreviewSessionSnapshot;
+        };
         yield* Ref.update(sessions, (all) => [...all, snapshot]);
         return snapshot;
       }),

@@ -10,7 +10,6 @@ import * as TestClock from "effect/testing/TestClock";
 import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
 
 import * as Schema from "effect/Schema";
-import type { ServerConfig as ServerConfigValue } from "@t3tools/contracts";
 
 import { DiffView, DiffViewProps } from "./components/DiffView.ts";
 import { previewKindOf } from "./components/files/FilePreview.ts";
@@ -465,12 +464,12 @@ it.effect("starts a side chat after the first message and closes it", () =>
     Effect.provide(
       LayersFixtures.makeTestWith(
         { url: "/" },
-        // FileBrowser reads `availableEditors` and the panel its keymap, which every config carries.
-        ServerConfigFixtures.makeMemory({
-          availableEditors: [],
-          keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
-          environment: { capabilities: { sideChats: true } },
-        } as unknown as ServerConfigValue),
+        ServerConfigFixtures.makeMemory(
+          ServerConfigFixtures.serverConfig({
+            keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
+            environment: { capabilities: { sideChats: true } },
+          }),
+        ),
       ),
     ),
   ),
