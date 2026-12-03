@@ -162,6 +162,35 @@ describe("startup agent activity", () => {
     });
     assert.deepStrictEqual(ids, [THREAD_ID, newCompleted, newFailed]);
   });
+
+  it("publishes a hidden thread only while it waits on the user", () => {
+    const hiddenAt = DateTime.makeUnsafe(NOW);
+    const waiting = ThreadId.make("hidden-waiting");
+    const ids = AgentAwarenessRelay.resolveAgentAwarenessRelayActiveThreadIds({
+      environmentId: EnvironmentId.make("relay-env"),
+      startedAt: DateTime.toEpochMillis(DateTime.makeUnsafe(NOW)),
+      projects: [{ id: PROJECT_ID, title: "Project" }],
+      threads: [
+        shell({ hiddenAt }),
+        shell({
+          id: ThreadId.make("hidden-failed"),
+          hiddenAt,
+          status: "failed",
+          latestRunCompletedAt: DateTime.makeUnsafe("2026-09-04T12:00:01.000Z"),
+        }),
+        shell({
+          id: waiting,
+          hiddenAt,
+          pendingRuntimeRequest: {
+            id: RuntimeRequestId.make("hidden-request"),
+            kind: "command",
+            createdAt: DateTime.makeUnsafe(NOW),
+          },
+        }),
+      ],
+    });
+    assert.deepStrictEqual(ids, [waiting]);
+  });
 });
 
 const makeTestRelay = Effect.fnUntraced(function* (
@@ -790,6 +819,37 @@ describe("AgentAwarenessRelay", () => {
           ["running", null],
         );
       }),
+  );
+
+  it.effect("keeps a hidden thread quiet unless it needs approval or input", () =>
+    Effect.gen(function* () {
+      const { relay, currentShell, publications } = yield* makeTestRelay();
+      yield* relay.publishThread(THREAD_ID);
+      const hiddenAt = yield* DateTime.now;
+      const request = (kind: "command" | "user_input") => ({
+        pendingRuntimeRequest: {
+          id: RuntimeRequestId.make(`hidden-${kind}`),
+          kind,
+          createdAt: hiddenAt,
+        },
+      });
+      for (const next of [
+        shell({ hiddenAt }),
+        shell({ hiddenAt, ...request("command") }),
+        shell({ hiddenAt, status: "failed", latestRunCompletedAt: hiddenAt }),
+        shell({ hiddenAt, ...request("user_input") }),
+        shell({ hiddenAt, status: "completed", latestRunCompletedAt: hiddenAt }),
+      ]) {
+        yield* Ref.set(currentShell, next);
+        yield* relay.publishThread(THREAD_ID);
+        yield* TestClock.adjust("5 seconds");
+        yield* relay.drain;
+      }
+      assert.deepEqual(
+        publications.map((publication) => publication.state?.phase ?? null),
+        ["running", null, "waiting_for_approval", null, "waiting_for_input", null],
+      );
+    }),
   );
 
   it.effect("still publishes a completion when the thread settles during the hold", () =>

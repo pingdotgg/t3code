@@ -166,6 +166,13 @@ describe("isAutoSettlementCandidate", () => {
     ).toBe(false);
   });
 
+  it("never settles a hidden thread", () => {
+    expect(ThreadSettlementService.isAutoSettlementCandidate(shell(), NOW_MS)).toBe(true);
+    expect(
+      ThreadSettlementService.isAutoSettlementCandidate(shell({ hiddenAt: at(-DAY_MS) }), NOW_MS),
+    ).toBe(false);
+  });
+
   it("never settles, or keeps snoozed, a thread whose guest is waiting on the owner", () => {
     expect(
       ThreadSettlementService.isAutoSettlementCandidate(

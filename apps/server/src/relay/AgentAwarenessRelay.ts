@@ -99,6 +99,7 @@ function shouldPublishAgentAwarenessEvent(
     case "thread.pull-request-synced":
     case "thread.issue-synced":
     case "thread.settled":
+    case "thread.hidden":
     case "thread.model-selection-updated":
     case "thread.provider-switched":
     case "run.created":
@@ -115,7 +116,6 @@ function shouldPublishAgentAwarenessEvent(
     case "thread.auto-settle-set":
     case "thread.pinned":
     case "thread.unpinned":
-    case "thread.hidden":
     case "thread.unhidden":
     case "thread.pin-reordered":
     case "thread.active-reordered":
@@ -368,21 +368,19 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
     state?.phase !== projectThreadAwarenessV2(awarenessInput)?.phase;
   return {
     projectId: input.thread.value.projectId,
-    state: silentCompletion(input.thread.value, state)
-      ? null
-      : sanitizeRelayAgentActivityState(state),
+    state: isSilent(input.thread.value, state) ? null : sanitizeRelayAgentActivityState(state),
     subagentWait: childDrivesWait ? input.pendingSubagentRequest : null,
     reason: "snapshot",
   };
 }
 
+const blocksOnUser = (state: { readonly phase: string } | null) =>
+  state?.phase === "waiting_for_approval" || state?.phase === "waiting_for_input";
+
 // Snooze is checked at completion time, so a completion processed after the wake stays silent too.
-function silentCompletion(
-  thread: AgentAwarenessThread,
-  state: { readonly phase: string } | null,
-): boolean {
+function isSilent(thread: AgentAwarenessThread, state: { readonly phase: string } | null): boolean {
+  if (thread.hiddenAt != null) return !blocksOnUser(state);
   if (state?.phase !== "completed" || thread.latestRunCompletedAt == null) return false;
-  if (thread.hiddenAt != null) return true;
   const completedAt = DateTime.toEpochMillis(thread.latestRunCompletedAt);
   if (thread.snoozedAt != null && completedAt < DateTime.toEpochMillis(thread.snoozedAt)) {
     return false;
@@ -419,6 +417,7 @@ export function resolveAgentAwarenessRelayActiveThreadIds(input: {
       });
       return (
         state !== null &&
+        (thread.hiddenAt == null || blocksOnUser(state)) &&
         (state.phase !== "completed" && state.phase !== "failed"
           ? true
           : terminalWorkSinceStart(thread, input.startedAt))

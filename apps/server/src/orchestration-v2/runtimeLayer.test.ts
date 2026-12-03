@@ -8743,6 +8743,80 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
+  it.effect("leaves a hidden thread unsettled when its own agent asks to settle", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+      const projectId = ProjectId.make("runtime-layer-hidden-settle-project");
+      const threadId = ThreadId.make("runtime-layer-hidden-settle-thread");
+
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("runtime-layer-hidden-settle-create"),
+        threadId,
+        projectId,
+        title: "Hidden settle",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: "/tmp/runtime-layer-hidden-settle",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("runtime-layer-hidden-settle-message"),
+        threadId,
+        messageId: MessageId.make("runtime-layer-hidden-settle-message"),
+        text: "Settle this thread when done.",
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+      });
+      const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0];
+      if (run === undefined) return yield* Effect.die(new Error("Run missing."));
+
+      const settleRequest = yield* threadManagement
+        .settleAfterRun({ projectId, threadId, runId: run.id })
+        .pipe(Effect.forkChild);
+      yield* orchestrator.dispatch({
+        type: "thread.hide",
+        commandId: CommandId.make("runtime-layer-hidden-settle-hide"),
+        threadId,
+      });
+      const result = yield* threadManagement.settleThread({
+        threadId,
+        commandId: CommandId.make("runtime-layer-hidden-settle-settle"),
+        byOwnAgent: true,
+      });
+      assert.isTrue("sequence" in result);
+
+      const now = yield* DateTime.now;
+      yield* eventSink.write({
+        commandId: CommandId.make("runtime-layer-hidden-settle-completed"),
+        events: [
+          {
+            id: EventId.make("runtime-layer-hidden-settle-completed"),
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+          },
+        ],
+      });
+      yield* Fiber.join(settleRequest);
+
+      const thread = (yield* orchestrator.getThreadProjection(threadId)).thread;
+      assert.isNull(thread.settledOverride);
+      assert.isNotNull(thread.hiddenAt ?? null);
+    }),
+  );
+
   it.effect("keeps a pull request watch its agent started after asking to settle", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -15072,6 +15146,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
     "manual-snooze",
     "invalid-snooze",
     "settled",
+    "hidden",
     "cancel-resume-keep-snooze",
     "independent-patches",
     "expired-snooze",
@@ -15255,6 +15330,32 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
             snooze: false,
           },
         );
+        return;
+      }
+      if (scenario === "hidden") {
+        const arm = (name: string) =>
+          orchestrator.dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make(`recovery:${name}:hidden`),
+            threadId,
+            limitRecovery: { runId: run.id, resetAt, autoResume: true, snooze: true },
+          });
+        const expectUnsnoozed = Effect.fn("test.expectUnsnoozed")(function* () {
+          const current = (yield* orchestrator.getThreadProjection(threadId)).thread;
+          assert.isNull(current.snoozedUntil ?? null);
+          assert.isNull(current.snoozedAt ?? null);
+          assert.isNotNull(current.hiddenAt ?? null);
+          assert.deepInclude(current.limitRecovery, { autoResume: true, snooze: false });
+        });
+        yield* arm("arm-before-hide");
+        yield* orchestrator.dispatch({
+          type: "thread.hide",
+          commandId: CommandId.make("recovery:hide:hidden"),
+          threadId,
+        });
+        yield* expectUnsnoozed();
+        yield* arm("arm");
+        yield* expectUnsnoozed();
         return;
       }
       const snooze = scenario === "wake" || scenario === "cancel-resume-keep-snooze";

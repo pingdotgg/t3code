@@ -4839,6 +4839,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.threadId} is archived.`,
       });
     }
+    if (command.type === "thread.settle" && thread.hiddenAt != null) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Thread ${command.threadId} is hidden and cannot be settled.`,
+      });
+    }
     // Reject reorder after unpin so a raced request cannot restore a cleared pin.
     if (command.type === "thread.pin.reorder" && thread.pinnedAt == null) {
       return yield* new OrchestratorDispatchError({
@@ -5207,7 +5214,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const run = usageLimitBlockedRun(projection.runs, projection.turnItems, null);
       const failure = latestRootProviderFailure(run, projection.turnItems);
       const resetMs = Date.parse(command.limitRecovery.resetAt);
-      if (command.limitRecovery.snooze === true && resetMs <= DateTime.toEpochMillis(now)) {
+      if (
+        command.limitRecovery.snooze === true &&
+        thread.hiddenAt == null &&
+        resetMs <= DateTime.toEpochMillis(now)
+      ) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
@@ -5454,7 +5465,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         case "thread.hide": {
           const alreadyHidden =
-            thread.hiddenAt != null && thread.pinnedAt == null && thread.snoozedUntil == null;
+            thread.hiddenAt != null &&
+            thread.pinnedAt == null &&
+            thread.snoozedUntil == null &&
+            thread.settledOverride == null;
           return {
             ...thread,
             hiddenAt: thread.hiddenAt ?? now,
@@ -5462,6 +5476,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             pinOrderKey: null,
             snoozedUntil: null,
             snoozedAt: null,
+            settledOverride: null,
+            settledAt: null,
+            unsettledAt: null,
+            limitRecovery: thread.limitRecovery
+              ? { ...thread.limitRecovery, snooze: false }
+              : thread.limitRecovery,
             updatedAt: alreadyHidden ? thread.updatedAt : now,
           };
         }
@@ -5536,7 +5556,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     ...command.limitRecovery,
                     autoResume:
                       command.limitRecovery.autoResume ?? previousRecovery?.autoResume ?? false,
-                    snooze: command.limitRecovery.snooze ?? previousRecovery?.snooze ?? false,
+                    snooze:
+                      thread.hiddenAt == null &&
+                      (command.limitRecovery.snooze ?? previousRecovery?.snooze ?? false),
                     requestId: command.commandId,
                   };
           return {
@@ -16867,6 +16889,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           );
         if (
           thread.settledOverride !== null ||
+          thread.hiddenAt != null ||
           DateTime.toEpochMillis(thread.updatedAt) > DateTime.toEpochMillis(command.snapshotAt)
         ) {
           return yield* new OrchestratorDispatchError({

@@ -2695,18 +2695,16 @@ const createHideThread = Effect.fn("test.createHideThread")(function* (name: str
   return threadId;
 });
 
-it.effect("hide clears pin and snooze, keeps settle, and pin, snooze or unhide bring it back", () =>
+it.effect("hide clears pin, snooze and settle, and pin, snooze or unhide bring it back", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const threadId = yield* createHideThread("hide-lifecycle");
     const snoozedUntil = DateTime.formatIso(DateTime.add(yield* DateTime.now, { hours: 1 }));
-    const hide = (round: string) =>
-      orchestrator.dispatch({
-        type: "thread.hide",
-        commandId: CommandId.make(`hide-${round}`),
-        threadId,
-      });
+    const send = (
+      type: "thread.hide" | "thread.unhide" | "thread.settle" | "thread.pin",
+      round: string,
+    ) => orchestrator.dispatch({ type, commandId: CommandId.make(`${type}-${round}`), threadId });
     const expectEverywhere = Effect.fn("test.expectEverywhere")(function* (
       expected: Record<string, unknown>,
     ) {
@@ -2718,25 +2716,27 @@ it.effect("hide clears pin and snooze, keeps settle, and pin, snooze or unhide b
       );
     });
 
-    yield* orchestrator.dispatch({
-      type: "thread.settle",
-      commandId: CommandId.make("settle-before-hide"),
-      threadId,
+    yield* send("thread.settle", "before-hide");
+    yield* TestClock.adjust("1 second");
+    yield* send("thread.hide", "settled");
+    yield* expectEverywhere({
+      hiddenAt: yield* DateTime.now,
+      settledOverride: null,
+      settledAt: null,
+      unsettledAt: null,
     });
-    yield* orchestrator.dispatch({
-      type: "thread.pin",
-      commandId: CommandId.make("pin-before-hide"),
-      threadId,
-    });
+    yield* send("thread.unhide", "settled");
+    yield* expectEverywhere({ hiddenAt: null, settledOverride: null });
+
+    yield* send("thread.pin", "before-hide");
     yield* orchestrator.dispatch({
       type: "thread.snooze",
       commandId: CommandId.make("snooze-before-hide"),
       threadId,
       snoozedUntil,
     });
-    const beforeHide = yield* projections.getThreadShell(threadId);
     yield* TestClock.adjust("1 second");
-    yield* hide("first");
+    yield* send("thread.hide", "first");
     const hiddenAt = yield* DateTime.now;
     yield* expectEverywhere({
       hiddenAt,
@@ -2744,31 +2744,23 @@ it.effect("hide clears pin and snooze, keeps settle, and pin, snooze or unhide b
       pinOrderKey: null,
       snoozedUntil: null,
       snoozedAt: null,
-      settledOverride: beforeHide?.settledOverride,
+      settledOverride: null,
     });
 
     yield* TestClock.adjust("1 second");
-    yield* hide("again");
+    yield* send("thread.hide", "again");
     yield* expectEverywhere({ hiddenAt });
 
-    yield* orchestrator.dispatch({
-      type: "thread.unhide",
-      commandId: CommandId.make("unhide"),
-      threadId,
-    });
+    yield* send("thread.unhide", "first");
     yield* expectEverywhere({ hiddenAt: null });
 
-    yield* hide("before-pin");
-    yield* orchestrator.dispatch({
-      type: "thread.pin",
-      commandId: CommandId.make("pin-hidden"),
-      threadId,
-    });
+    yield* send("thread.hide", "before-pin");
+    yield* send("thread.pin", "hidden");
     const pinned = yield* projections.getThreadShell(threadId);
     assert.isNull(pinned?.hiddenAt);
     assert.isNotNull(pinned?.pinnedAt);
 
-    yield* hide("before-snooze");
+    yield* send("thread.hide", "before-snooze");
     yield* orchestrator.dispatch({
       type: "thread.snooze",
       commandId: CommandId.make("snooze-hidden"),
@@ -2776,6 +2768,41 @@ it.effect("hide clears pin and snooze, keeps settle, and pin, snooze or unhide b
       snoozedUntil,
     });
     yield* expectEverywhere({ hiddenAt: null, snoozedUntil: DateTime.makeUnsafe(snoozedUntil) });
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a hidden thread refuses explicit and automatic settlement", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = yield* createHideThread("hide-settle");
+    yield* orchestrator.dispatch({
+      type: "thread.hide",
+      commandId: CommandId.make("hide-settle-hide"),
+      threadId,
+    });
+    yield* TestClock.adjust("1 second");
+    const settle = yield* orchestrator
+      .dispatch({
+        type: "thread.settle",
+        commandId: CommandId.make("hide-settle-settle"),
+        threadId,
+      })
+      .pipe(Effect.flip);
+    assert(settle._tag === "OrchestratorDispatchError");
+    const autoSettle = yield* orchestrator
+      .dispatch({
+        type: "thread.auto-settle",
+        commandId: CommandId.make("hide-settle-auto"),
+        threadId,
+        snapshotAt: yield* DateTime.now,
+      })
+      .pipe(Effect.flip);
+    assert(autoSettle._tag === "OrchestratorDispatchError");
+    assert.deepInclude(yield* projections.getThreadShell(threadId), {
+      settledOverride: null,
+      settledAt: null,
+    });
   }).pipe(Effect.provide(layerTest)),
 );
 
