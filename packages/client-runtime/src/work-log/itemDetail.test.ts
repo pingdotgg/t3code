@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  CheckpointId,
+  CheckpointScopeId,
+  NodeId,
   ProviderDriverKind,
+  ProviderInstanceId,
   ThreadId,
   TurnItemId,
   type OrchestrationV2TurnItem,
@@ -12,6 +16,8 @@ import {
   isJsonToolText,
   toolArgumentLanguage,
   toolCallLines,
+  turnItemHasDetail,
+  turnItemNeedsDetailFetch,
   turnItemOutputImages,
   turnItemOutputText,
 } from "./itemDetail.ts";
@@ -362,5 +368,96 @@ describe("file search output text", () => {
     expect(turnItemOutputText(searchItem([{ fileName: "a.ts" }, { fileName: "b.ts" }]))).toBe(
       "a.ts\nb.ts",
     );
+  });
+});
+
+describe("compacted item detail fetch predicates", () => {
+  const baseFields = {
+    threadId: ThreadId.make("thread"),
+    runId: null,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 1,
+    status: "completed" as const,
+    title: null,
+    startedAt: null,
+    completedAt: null,
+    updatedAt: DateTime.makeUnsafe("2026-06-20T00:00:00.000Z"),
+  };
+
+  it("triggers detail fetch for omitted reasoning, subagent, and checkpoint items", () => {
+    const compactedReasoning: OrchestrationV2TurnItem = {
+      ...baseFields,
+      id: TurnItemId.make("reasoning-omitted"),
+      type: "reasoning",
+      text: "Preview…",
+      textOmitted: true,
+      streaming: false,
+    };
+    const fullReasoning: OrchestrationV2TurnItem = {
+      ...baseFields,
+      id: TurnItemId.make("reasoning-full"),
+      type: "reasoning",
+      text: "Full reasoning",
+      streaming: false,
+    };
+    const omittedSubagent: OrchestrationV2TurnItem = {
+      ...baseFields,
+      id: TurnItemId.make("subagent-omitted"),
+      type: "subagent",
+      subagentId: NodeId.make("node:sub"),
+      origin: "app_owned",
+      driver: ProviderDriverKind.make("codex"),
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      childThreadId: null,
+      prompt: "",
+      promptOmitted: true,
+      result: "Preview…",
+      resultOmitted: true,
+    };
+    const fullSubagent: OrchestrationV2TurnItem = {
+      ...baseFields,
+      id: TurnItemId.make("subagent-full"),
+      type: "subagent",
+      subagentId: NodeId.make("node:sub-full"),
+      origin: "app_owned",
+      driver: ProviderDriverKind.make("codex"),
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      childThreadId: null,
+      prompt: "Do the task",
+      result: "Done",
+    };
+    const omittedCheckpoint: OrchestrationV2TurnItem = {
+      ...baseFields,
+      id: TurnItemId.make("checkpoint-omitted"),
+      type: "checkpoint",
+      checkpointId: CheckpointId.make("cp-1"),
+      scopeId: CheckpointScopeId.make("scope-1"),
+      files: [],
+      filesTotal: { count: 40, additions: 100, deletions: 20 },
+      filesOmitted: true,
+    };
+    const fullCheckpoint: OrchestrationV2TurnItem = {
+      ...baseFields,
+      id: TurnItemId.make("checkpoint-full"),
+      type: "checkpoint",
+      checkpointId: CheckpointId.make("cp-2"),
+      scopeId: CheckpointScopeId.make("scope-1"),
+      files: [{ path: "src/a.ts", kind: "modified", additions: 1, deletions: 0 }],
+    };
+
+    expect(turnItemNeedsDetailFetch(compactedReasoning)).toBe(true);
+    expect(turnItemHasDetail(compactedReasoning)).toBe(true);
+    expect(turnItemHasDetail({ ...compactedReasoning, text: "" })).toBe(true);
+    expect(turnItemNeedsDetailFetch(fullReasoning)).toBe(false);
+
+    expect(turnItemNeedsDetailFetch(omittedSubagent)).toBe(true);
+    expect(turnItemNeedsDetailFetch(fullSubagent)).toBe(false);
+
+    expect(turnItemNeedsDetailFetch(omittedCheckpoint)).toBe(true);
+    expect(turnItemNeedsDetailFetch(fullCheckpoint)).toBe(false);
   });
 });

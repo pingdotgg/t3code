@@ -775,18 +775,20 @@ function itemPreview(item: OrchestrationV2TurnItem, resolve: M): string | null {
       return item.prompt ?? null;
     case "user_input_request":
       return item.questions.map((question) => question.question).join(" · ") || null;
-    case "checkpoint":
-      return item.files.length === 1
+    case "checkpoint": {
+      const count = item.filesTotal?.count ?? item.files.length;
+      return item.files.length === 1 && count === 1
         ? (item.files[0]?.path ?? null)
         : resolve(
             msg`${plural(
-              { count: item.files.length },
+              { count },
               {
-                one: part`${{ count: item.files.length }} changed file`,
-                other: part`${{ count: item.files.length }} changed files`,
+                one: part`${{ count }} changed file`,
+                other: part`${{ count }} changed files`,
               },
             )}`,
           );
+    }
     case "run_interrupt_request":
     case "run_interrupt_result":
       return item.message ? runStopReasonLabel(item.message, resolve) : null;
@@ -917,6 +919,30 @@ export function formatItemFullDetail(
     null,
     2,
   );
+}
+
+export function formatItemCopyText(
+  row: OrchestrationV2ProjectedTurnItem,
+  item: OrchestrationV2TurnItem,
+  resolve: MessageResolver = m,
+  options?: { readonly isRead?: boolean },
+): string {
+  if (item.type === "proposed_plan") {
+    return `${item.markdown.trimEnd()}\n`;
+  }
+  const summary = itemSummary(item, itemToolPresentation(item, resolve), resolve);
+  const detail = item.type === "notification" ? null : itemPreview(item, resolve);
+  const fullDetail =
+    item.type === "dynamic_tool" && options?.isRead
+      ? collectToolFilePaths(item).join("\n") || null
+      : item.type === "notification"
+        ? item.detail?.trim() || null
+        : formatItemFullDetail(row, item);
+  return [summary, detail, fullDetail]
+    .filter(
+      (value, index, values): value is string => Boolean(value) && values.indexOf(value) === index,
+    )
+    .join("\n");
 }
 
 function toFeedActivity(

@@ -1,4 +1,6 @@
 import {
+  CheckpointId,
+  CheckpointScopeId,
   MessageId,
   RuntimeRequestId,
   NodeId,
@@ -20,6 +22,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildThreadFeed,
+  formatItemCopyText,
   workEntryRowLabel,
   threadFeedCompactionLabels,
   createThreadFeedCache,
@@ -2466,4 +2469,67 @@ it("caps live thought previews while preserving reasoning detail", () => {
   expect(activity.detail).toBe(text);
   expect(JSON.parse(activity.getFullDetail()!).item).toMatchObject({ text });
   expect(activity.getCopyText()).toContain(text);
+});
+
+it("marks compacted reasoning as expandable detail-fetch and preserves checkpoint changed-file counts", () => {
+  const at = "2026-06-20T00:00:02.000Z";
+  const reasoning: OrchestrationV2TurnItem = {
+    ...base("compacted-reasoning", at, 1),
+    type: "reasoning",
+    text: "Single-line reasoning preview…",
+    textOmitted: true,
+    streaming: false,
+  };
+  const checkpointMany: OrchestrationV2TurnItem = {
+    ...base("compacted-checkpoint-many", at, 2),
+    type: "checkpoint",
+    checkpointId: CheckpointId.make("cp-many"),
+    scopeId: CheckpointScopeId.make("scope-1"),
+    files: [],
+    filesTotal: { count: 40, additions: 210, deletions: 45 },
+    filesOmitted: true,
+  };
+  const checkpointOne: OrchestrationV2TurnItem = {
+    ...base("compacted-checkpoint-one", at, 3),
+    type: "checkpoint",
+    checkpointId: CheckpointId.make("cp-one"),
+    scopeId: CheckpointScopeId.make("scope-1"),
+    files: [],
+    filesTotal: { count: 1, additions: 4, deletions: 1 },
+    filesOmitted: true,
+  };
+  const checkpointSingleFile: OrchestrationV2TurnItem = {
+    ...base("full-checkpoint-one", at, 4),
+    type: "checkpoint",
+    checkpointId: CheckpointId.make("cp-single"),
+    scopeId: CheckpointScopeId.make("scope-1"),
+    files: [{ path: "src/only.ts", kind: "modified", additions: 4, deletions: 1 }],
+  };
+
+  const fullReasoning: OrchestrationV2TurnItem = {
+    ...base("compacted-reasoning", at, 1),
+    type: "reasoning",
+    text: "Full fetched reasoning text across multiple lines.\nSecond line.",
+    streaming: false,
+  };
+
+  const feed = buildThreadFeed([projected(reasoning, 0)]);
+  const reasoningRow = feed.flatMap((row) =>
+    row.type === "activity-group" ? row.activities : [],
+  )[0];
+  expect(reasoningRow).toMatchObject({
+    canExpand: true,
+    fetchesDetail: true,
+    detail: "Single-line reasoning preview…",
+  });
+  expect(formatItemCopyText(projected(reasoning, 0), fullReasoning)).toContain(fullReasoning.text);
+  expect(formatItemCopyText(projected(checkpointMany, 1), checkpointMany)).toContain(
+    "40 changed files",
+  );
+  expect(formatItemCopyText(projected(checkpointOne, 2), checkpointOne)).toContain(
+    "1 changed file",
+  );
+  expect(formatItemCopyText(projected(checkpointSingleFile, 3), checkpointSingleFile)).toContain(
+    "src/only.ts",
+  );
 });

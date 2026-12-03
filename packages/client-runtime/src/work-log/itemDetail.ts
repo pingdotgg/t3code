@@ -317,6 +317,12 @@ export function turnItemDetailRevision(item: OrchestrationV2TurnItem): string {
 
 export function turnItemNeedsDetailFetch(item: OrchestrationV2TurnItem): boolean {
   switch (item.type) {
+    case "reasoning":
+      return item.textOmitted === true;
+    case "subagent":
+      return item.promptOmitted === true || item.resultOmitted === true;
+    case "checkpoint":
+      return item.filesOmitted === true;
     case "command_execution":
       return item.outputOmitted === true;
     case "dynamic_tool":
@@ -642,7 +648,7 @@ export function turnItemOutputImages(
 export function turnItemHasDetail(item: OrchestrationV2TurnItem): boolean {
   switch (item.type) {
     case "reasoning":
-      return item.text.trim().length > 0;
+      return item.text.trim().length > 0 || item.textOmitted === true;
     case "command_execution":
       return (
         toolCallLines({ command: item.input }).command !== null ||
