@@ -572,18 +572,17 @@ export function RemoteFleetPanel() {
               </p>
               <p className="text-xs text-muted-foreground">
                 {localUpdate?.current.releaseTag ? (
-                  <T>
-                    Running{" "}
-                    <span className="font-mono text-foreground">
-                      <Var>{localUpdate.current.releaseTag}</Var>
-                    </span>
+                  <>
+                    <T>
+                      Running{" "}
+                      <span className="font-mono text-foreground">
+                        <Var>{localUpdate.current.releaseTag}</Var>
+                      </span>
+                    </T>
                     {localUpdate.current.commit ? (
-                      <>
-                        {" "}
-                        (<Var>{localUpdate.current.commit}</Var>)
-                      </>
+                      <span className="font-mono"> ({localUpdate.current.commit})</span>
                     ) : null}
-                  </T>
+                  </>
                 ) : (
                   <T>Running local build</T>
                 )}
