@@ -7,7 +7,9 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import { msg } from "gt-i18n";
 
+import { CloudLinkError } from "./cloud/linkEnvironment.ts";
 import { ConnectOnboardingDialog } from "./components/cloud/ConnectOnboardingDialog.ts";
 import { I18n } from "./i18n/I18n.ts";
 import * as CloudAuth from "./services/CloudAuth.ts";
@@ -135,6 +137,44 @@ it.effect("opens after a fresh sign-in and stays closed once dismissed for good"
         layersFixtures.makeTestWith(
           {},
           Layer.mergeAll(cloudAuthFrom(auth), RelayManager, approvalOff),
+        ),
+      ),
+    );
+  }),
+);
+
+it.effect("a link state the sign-in could not read is read again, and its error clears", () =>
+  Effect.gen(function* () {
+    const auth = yield* SubscriptionRef.make(SIGNED_OUT);
+    let reads = 0;
+    // The sign-in's own read fails; the wizard's live read succeeds.
+    const FlakyLink = Layer.effect(
+      T3Connect.T3Connect,
+      Effect.map(Effect.service(T3Connect.T3Connect), (connect) =>
+        T3Connect.T3Connect.of({
+          ...connect,
+          linkState: (environmentId) =>
+            (reads += 1) === 1
+              ? Effect.fail(CloudLinkError.of([msg("The relay did not answer.")]))
+              : connect.linkState(environmentId),
+        }),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(Hosted, {});
+      yield* SubscriptionRef.set(auth, signedIn("user_1"));
+      yield* play.expect(Locator.text("Set up T3 Connect")).toExist();
+      yield* play.expect(Locator.text("The relay did not answer.")).toBeAbsent();
+      yield* play.expect(Locator.text("Publish agent activity")).toExist();
+    }).pipe(
+      Effect.provide(
+        layersFixtures.makeTestWith(
+          {},
+          Layer.mergeAll(
+            cloudAuthFrom(auth),
+            FlakyLink.pipe(Layer.provide(RelayManager)),
+            approvalOff,
+          ),
         ),
       ),
     );

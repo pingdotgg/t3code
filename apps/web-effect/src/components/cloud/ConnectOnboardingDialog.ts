@@ -2,6 +2,7 @@ import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { resolveMarkedText } from "@t3tools/client-runtime/errors";
 import type { EnvironmentId } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -22,7 +23,12 @@ import {
   OptOutOfConnectOnboarding,
   PrepareConnectOnboarding,
 } from "./cloudConnectionCommands.ts";
-import { cloudAuthSubscription, GetT3ChatLink, ReconcileCloudLink } from "./t3ConnectCommands.ts";
+import {
+  cloudAuthSubscription,
+  GetCloudLinkState,
+  GetT3ChatLink,
+  ReconcileCloudLink,
+} from "./t3ConnectCommands.ts";
 import { TunnelLimitAlert } from "./TunnelUsage.ts";
 
 // Port of apps/web/src/components/cloud/ConnectOnboardingDialog.tsx: after a fresh sign-in,
@@ -40,6 +46,7 @@ const AccountPage = Schema.Literals(["t3-chat", "t3-connect"]);
 
 const WizardMessage = UiSchema.TaggedEnum({
   RequestedCloseOnboarding: {},
+  ReceivedLinkState: {},
   PressedStep: { step: OnboardingStep },
   ToggledExposeEnvironment: { checked: Schema.Boolean },
   ToggledPublishAgentActivity: { checked: Schema.Boolean },
@@ -79,6 +86,8 @@ const WizardModel = Schema.Struct({
   approvalSaved: Schema.Boolean,
   operationError: Schema.NullOr(Schema.String),
   tunnelLimit: Schema.NullOr(Schema.Number),
+  /** The toggles took an existing link's choices, once its state was first read. */
+  prefilled: Schema.Boolean,
 });
 type WizardModel = typeof WizardModel.Type;
 
@@ -88,11 +97,46 @@ interface Open extends WizardModel {
   readonly prepared: ConnectOnboardingPrepared;
 }
 
-const openOf = (props: WizardProps, model: WizardModel): Open => ({
-  ...model,
-  accountId: props.accountId,
-  prepared: model.approvalSaved ? { ...props.prepared, approvalRequired: true } : props.prepared,
-});
+type LinkResult = AsyncResult.AsyncResult<
+  ConnectOnboardingPrepared["linkState"],
+  ConnectOnboardingPrepared["linkError"] & {}
+>;
+
+/**
+ * apps/web follows the link state live: the read at sign-in seeds it, and a slow or failed read
+ * answers later, as the query reads again every 30 seconds.
+ */
+const openOf = (props: WizardProps, model: WizardModel, link: LinkResult | undefined): Open => {
+  const live =
+    link === undefined || AsyncResult.isInitial(link)
+      ? {}
+      : AsyncResult.isSuccess(link)
+        ? { linkState: link.value, linkError: null }
+        : AsyncResult.isFailure(link)
+          ? Option.match(AsyncResult.error(link), {
+              onNone: () => ({}),
+              onSome: (error) => ({ linkError: error }),
+            })
+          : {};
+  return {
+    ...model,
+    accountId: props.accountId,
+    prepared: {
+      ...props.prepared,
+      ...live,
+      ...(model.approvalSaved ? { approvalRequired: true } : {}),
+    },
+  };
+};
+
+/** An existing link for this account keeps its current choices. */
+const prefillFrom = (accountId: string, link: ConnectOnboardingPrepared["linkState"]) =>
+  link !== null && link.linked && link.linkRevoked !== true && link.cloudUserId === accountId
+    ? {
+        exposeEnvironment: link.managedTunnelActive ?? link.linked,
+        publishAgentActivity: link.publishAgentActivity,
+      }
+    : null;
 
 const HostMessage = UiSchema.TaggedEnum({
   ReceivedCloudAuth: { state: CloudAuthState },
@@ -231,6 +275,14 @@ const ConnectOnboardingWizard = Html.component({
   events: WizardEvents,
   reads: { i18n: I18n },
   queries: {
+    link: {
+      query: GetCloudLinkState,
+      args: ({ props }) =>
+        props.prepared.canManageRelay && props.prepared.primaryId !== null
+          ? { environmentId: props.prepared.primaryId }
+          : undefined,
+      onChange: (result) => (result.waiting ? undefined : WizardMessage.ReceivedLinkState()),
+    },
     t3Chat: {
       query: GetT3ChatLink,
       args: ({ props, model }) =>
@@ -242,14 +294,12 @@ const ConnectOnboardingWizard = Html.component({
   .make({
     init: ({ props }): WizardModel => {
       const { accountId, prepared } = props;
-      const link = prepared.linkState;
-      // An existing link for this account keeps its current choices.
-      const prefilled =
-        link !== null && link.linked && link.linkRevoked !== true && link.cloudUserId === accountId;
+      const prefill = prefillFrom(accountId, prepared.linkState);
       return {
         step: prepared.canManageRelay && prepared.primaryId !== null ? "publish" : "devices",
-        exposeEnvironment: prefilled ? (link.managedTunnelActive ?? link.linked) : true,
-        publishAgentActivity: prefilled ? link.publishAgentActivity : true,
+        exposeEnvironment: prefill?.exposeEnvironment ?? true,
+        publishAgentActivity: prefill?.publishAgentActivity ?? true,
+        prefilled: prepared.linkState !== null,
         requireApproval: false,
         dontShowAgain: false,
         applying: false,
@@ -259,13 +309,22 @@ const ConnectOnboardingWizard = Html.component({
       };
     },
     update: {
+      // The toggles take the link's choices once, the first time its state is read.
+      ReceivedLinkState: ($) => {
+        if ($.model.prefilled) return $.model;
+        const link = $.queries.link;
+        if (link === undefined || !AsyncResult.isSuccess(link)) return $.model;
+        const prefill = prefillFrom($.props.accountId, link.value);
+        return $.evolve({ prefilled: true, ...prefill });
+      },
       RequestedCloseOnboarding: ($) =>
         $.model.applying
           ? $.model
           : $.emit(WizardEvents.RequestedClose({ optOut: $.model.dontShowAgain })),
       PressedStep: ($, { step }) => {
         if ($.model.applying) return $.model;
-        if (step === "publish" && !showPublishStep(openOf($.props, $.model))) return $.model;
+        if (step === "publish" && !showPublishStep(openOf($.props, $.model, $.queries.link)))
+          return $.model;
         return $.evolve({ step });
       },
       ToggledExposeEnvironment: ($, { checked }) => $.evolve({ exposeEnvironment: checked }),
@@ -274,7 +333,7 @@ const ConnectOnboardingWizard = Html.component({
       ToggledDontShowAgain: ($, { checked }) => $.evolve({ dontShowAgain: checked }),
       PressedNotNow: ($) => $.evolve({ step: "devices" }),
       PressedContinue: ($) => {
-        const open = openOf($.props, $.model);
+        const open = openOf($.props, $.model, $.queries.link);
         if (open.applying) return $.model;
         // Onboarding only turns approval on; turning it off stays in Settings. Publishing waits
         // for the save, so a failed save cannot leave the machine reachable without approval.
@@ -295,7 +354,7 @@ const ConnectOnboardingWizard = Html.component({
       CompletedSaveApproval: ($, { error }) => {
         if (error !== null) return $.evolve({ applying: false, operationError: error });
         const saved = { ...$.model, applying: false, approvalSaved: true };
-        const next = reconcile(openOf($.props, saved));
+        const next = reconcile(openOf($.props, saved, $.queries.link));
         return next === "wait"
           ? $.set(saved)
           : next === "devices"
@@ -348,7 +407,7 @@ const ConnectOnboardingWizard = Html.component({
     },
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
-      const open = openOf(h.props, model);
+      const open = openOf(h.props, model, h.queries.link);
       const steps: ReadonlyArray<OnboardingStep> = showPublishStep(open)
         ? ["publish", "devices"]
         : ["devices"];
@@ -495,7 +554,12 @@ const ConnectOnboardingWizard = Html.component({
     },
   })
   .pipe(
-    Component.provide([ReconcileCloudLink.layer, SaveServerSettings.layer, GetT3ChatLink.layer]),
+    Component.provide([
+      ReconcileCloudLink.layer,
+      SaveServerSettings.layer,
+      GetT3ChatLink.layer,
+      GetCloudLinkState.layer,
+    ]),
   );
 
 export const ConnectOnboardingDialog = Html.component({
