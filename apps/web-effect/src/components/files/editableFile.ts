@@ -1,5 +1,5 @@
 import type { File, FileContents, FileOptions, LineAnnotation } from "@pierre/diffs";
-import type { Editor } from "@pierre/diffs/edit";
+import type { Editor, Marker } from "@pierre/diffs/edit";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
@@ -85,6 +85,17 @@ type FileEditor = Editor<"file", CommentGroup, undefined>;
  * the lines (Pierre leaves its light DOM to the view). A line selection emits lines to comment
  * on; each edit reports where the comments moved. Pass a new `contents` only for a disk change.
  */
+const markersOf = (
+  markers: ReadonlyArray<{ readonly line: number; readonly message: string }> | undefined,
+): Array<Marker> =>
+  (markers ?? []).map((marker) => ({
+    start: { line: marker.line - 1, character: 0 },
+    end: { line: marker.line - 1, character: Number.MAX_SAFE_INTEGER },
+    severity: "error" as const,
+    message: marker.message,
+    source: "workflows",
+  }));
+
 export const RenderEditableFile = Mount.makeStream(
   "RenderEditableFile",
   {
@@ -99,6 +110,10 @@ export const RenderEditableFile = Mount.makeStream(
       /** The lines an open draft comments on; the gutter, selection and dismissal rest meanwhile. */
       drafting: Schema.NullOr(Schema.Struct({ start: Schema.Number, end: Schema.Number })),
       editable: Schema.Boolean,
+      /** Problems to underline, by 1-based line, as apps/web's workflow editor draws them. */
+      markers: Schema.optionalKey(
+        Schema.Array(Schema.Struct({ line: Schema.Number, message: Schema.String })),
+      ),
     },
   },
   (node: HTMLElement, initial, changes) =>
@@ -181,6 +196,7 @@ export const RenderEditableFile = Mount.makeStream(
             });
             editor = next;
             detachEditor = next.edit(file);
+            next.setMarkers(markersOf(current.markers));
             focusEditor();
           };
           if (file.isReadyToEdit()) start();
@@ -252,6 +268,9 @@ export const RenderEditableFile = Mount.makeStream(
         const draw = (args: typeof initial) => {
           const previous = current;
           current = args;
+          if (JSON.stringify(previous.markers) !== JSON.stringify(args.markers)) {
+            editor?.setMarkers(markersOf(args.markers));
+          }
           const file = instance;
           if (file === null) return;
           const contentsChanged = previous.contents !== args.contents && args.contents !== text;

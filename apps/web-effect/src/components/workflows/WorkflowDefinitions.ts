@@ -19,7 +19,9 @@ import { msg } from "gt-i18n";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
+import { DiffsContainer } from "../../lib/pierreDiff.ts";
 import * as Environments from "../../services/Environments.ts";
+import { RenderEditableFile } from "../files/editableFile.ts";
 import * as WorkflowsApi from "../../services/WorkflowsApi.ts";
 import { Icons } from "../Icons.ts";
 import { interleave, part } from "./workflowUi.ts";
@@ -48,6 +50,7 @@ export const WorkflowDefinitionsProps = Schema.Struct({
   file: Schema.NullOr(Schema.String),
   /** The environment whose files these are, to ask whether this session may save them. */
   environmentId: Schema.optional(EnvironmentId),
+  theme: Schema.optional(Schema.Literals(["dark", "light"])),
 });
 
 /** apps/web's saveWorkflowDefinition permission: saving and deleting need terminal operate. */
@@ -89,6 +92,8 @@ export const WorkflowDefinitionsModel = Schema.Struct({
   leaving: ConfirmDialog.State(Router.Attempt),
   /** The person chose to leave; the draft no longer holds the router. */
   released: Schema.Boolean,
+  /** Bumped by Discard, so the editor starts over from the disk's text. */
+  discards: Schema.Number,
   refusal: Schema.NullOr(Refusal),
   saved: Schema.NullOr(Schema.String),
 });
@@ -129,10 +134,13 @@ export const WorkflowDefinitionsEvents = UiSchema.TaggedEnum({
   RequestedOpenFile: { name: Schema.NullOr(Schema.String) },
 });
 
-class LoadDefinitions extends Command.Service<LoadDefinitions>()("workflows/LoadDefinitions", {
-  args: {},
-  success: WorkflowDefinitionsMessage,
-}) {
+export class LoadDefinitions extends Command.Service<LoadDefinitions>()(
+  "workflows/LoadDefinitions",
+  {
+    args: {},
+    success: WorkflowDefinitionsMessage,
+  },
+) {
   static readonly layer = this.toLayer(
     Effect.map(
       WorkflowsApi.WorkflowsApi,
@@ -150,7 +158,7 @@ class LoadDefinitions extends Command.Service<LoadDefinitions>()("workflows/Load
   );
 }
 
-class SaveDefinition extends Command.Service<SaveDefinition>()("workflows/SaveDefinition", {
+export class SaveDefinition extends Command.Service<SaveDefinition>()("workflows/SaveDefinition", {
   args: { name: Schema.String, source: Schema.String },
   success: WorkflowDefinitionsMessage,
 }) {
@@ -202,7 +210,7 @@ const canSaveOf = (access: AsyncResult.AsyncResult<boolean, unknown> | undefined
   access === undefined || !AsyncResult.isSuccess(access) || access.value;
 
 /** apps/web asks before the tab closes with an unsaved draft; held while the draft is. */
-const HoldUnload = Mount.makeStream("HoldUnload", { args: {} }, () =>
+export const HoldUnload = Mount.makeStream("HoldUnload", { args: {} }, () =>
   Stream.callback<never>(() =>
     Effect.acquireRelease(
       Effect.sync(() => {
@@ -262,6 +270,7 @@ export const WorkflowDefinitions = Html.component({
         confirmingDelete: false,
         leaving: null,
         released: false,
+        discards: 0,
         refusal: null,
         saved: null,
       }).run(LoadDefinitions.make({})),
@@ -316,7 +325,12 @@ export const WorkflowDefinitions = Html.component({
       },
       PressedDiscard: ($) => {
         const name = $.props.file;
-        return name === null ? $.model : $.evolve({ drafts: (drafts) => withoutKey(drafts, name) });
+        return name === null
+          ? $.model
+          : $.evolve({
+              drafts: (drafts) => withoutKey(drafts, name),
+              discards: (count) => count + 1,
+            });
       },
       PressedDelete: ($) => $.evolve({ confirmingDelete: true }),
       PressedKeepFile: ($) => $.evolve({ confirmingDelete: false }),
@@ -377,6 +391,7 @@ export const WorkflowDefinitions = Html.component({
     },
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
+      const theme = h.props.theme ?? "dark";
       const ProblemList = (title: string, problems: ReadonlyArray<WorkflowDefinitionProblem>) =>
         Alert(h, { variant: "error", size: "sm" })
           .class("mx-3 mt-3 shrink-0")
@@ -522,16 +537,11 @@ export const WorkflowDefinitions = Html.component({
           dirty
             ? h.div.attr("hidden", "").onMount(HoldUnload({}).pipe(Mount.map(() => Component.noop)))
             : null,
-          h.textarea
+          // apps/web's editor: Pierre's, highlighted, with the file's problems underlined.
+          h.div
+            .attr("role", "group")
             .attr("aria-label", m(msg`Source of ${{ file: name }}`))
-            .attr("spellcheck", "false")
-            // A draft stays editable while saving isn't allowed, so it is not lost.
-            .attr("readonly", canSave || dirty ? undefined : "true")
-            .class(
-              "min-h-0 flex-1 resize-none bg-code p-4 font-mono text-[13px] leading-5 text-code-foreground outline-none",
-            )
-            .value(source)
-            .on("input", ({ value }) => WorkflowDefinitionsMessage.UpdatedSource({ name, value }))
+            .class("t3-pierre-diff min-h-0 flex-1 overflow-auto bg-background")
             // apps/web saves on Cmd+S (Ctrl+S off a Mac).
             .on(
               "keydown",
@@ -540,6 +550,41 @@ export const WorkflowDefinitions = Html.component({
                   ? WorkflowDefinitionsMessage.PressedSave()
                   : undefined,
               { preventDefault: true },
+            )
+            .children(
+              h.pre.class("sr-only").children(source.slice(0, 20000)),
+              DiffsContainer(h)
+                .key(`source:${name}:${theme}:${model.discards}`)
+                .class("block [&:not(:defined)>*]:hidden")
+                .onMount(
+                  RenderEditableFile({
+                    fileName: name,
+                    // Pierre's editor holds the draft; only the disk's text is passed in.
+                    contents: onDisk,
+                    theme,
+                    wrap: false,
+                    revealLine: 0,
+                    commentable: false,
+                    slots: [],
+                    drafting: null,
+                    // A draft stays editable while saving isn't allowed, so it is not lost.
+                    editable: canSave || dirty,
+                    markers: (shown?.problems ?? []).flatMap((problem) =>
+                      problem.line === undefined
+                        ? []
+                        : [{ line: problem.line, message: problem.message }],
+                    ),
+                  }).pipe(
+                    Mount.map((output) =>
+                      output._tag === "Edited"
+                        ? WorkflowDefinitionsMessage.UpdatedSource({
+                            name,
+                            value: output.contents,
+                          })
+                        : Component.noop,
+                    ),
+                  ),
+                ),
             ),
         );
       }

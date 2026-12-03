@@ -711,7 +711,7 @@ const WorkflowsViewBase = Html.component({
     if (model.editing) {
       return frame(
         WorkflowDefinitions(h, {
-          props: { file: model.file, environmentId: h.props.environmentId },
+          props: { file: model.file, environmentId: h.props.environmentId, theme: h.props.theme },
           onEmit: (event) => WorkflowsMessage.RequestedOpenFileDefinitions({ name: event.name }),
         }),
       );
