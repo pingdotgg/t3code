@@ -410,10 +410,14 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
                         input,
                       });
                       const sent = Stream.suspend(() => method(input));
+                      const alreadyPublished =
+                        options?.holdUntilPublished === true &&
+                        Option.getOrNull(yield* SubscriptionRef.get(supervisor.session)) ===
+                          session;
                       const stream = mapStream(
                         session,
                         input,
-                        options?.holdUntilPublished === true
+                        options?.holdUntilPublished === true && !alreadyPublished
                           ? holdUntilPublished(supervisor.session, session, sent)
                           : sent,
                       ).pipe(

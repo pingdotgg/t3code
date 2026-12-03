@@ -20,10 +20,14 @@ internal object T3DpopKeys {
   private const val UNCOMPRESSED: Byte = 0x04
 
   // NIST FIPS 186-4 P-256 (secp256r1) domain constants, where curve parameter a = -3 mod p.
-  private val P256_P = BigInteger("ffffffff00000001000000000000000000000000ffffffffffffffffffffffff", 16)
-  private val P256_N = BigInteger("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551", 16)
-  private val P256_GX = BigInteger("6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296", 16)
-  private val P256_GY = BigInteger("4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5", 16)
+  private val P256_P =
+    BigInteger("ffffffff00000001000000000000000000000000ffffffffffffffffffffffff", 16)
+  private val P256_N =
+    BigInteger("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551", 16)
+  private val P256_GX =
+    BigInteger("6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296", 16)
+  private val P256_GY =
+    BigInteger("4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5", 16)
   private val THREE = BigInteger.valueOf(3)
   private val FOUR = BigInteger.valueOf(4)
   private val INFINITY = JacobianPoint(BigInteger.ZERO, BigInteger.ONE, BigInteger.ZERO)
