@@ -26,12 +26,14 @@ import { Button } from "../ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
 import { RightPanelTabs } from "../RightPanelTabs";
 import { ScrollArea } from "../ui/scroll-area";
+import { Skeleton } from "../ui/skeleton";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import {
   RelativeLabel,
   WorkflowChip,
   WorkflowRunFeed,
+  WorkflowRunSkeleton,
   WorkflowStateWord,
   type WorkflowThreadTarget,
 } from "./WorkflowRunFeed";
@@ -321,11 +323,30 @@ export function WorkflowRunsView({
   if (live.error) {
     return <WorkflowsEmpty title={gt`Could not load workflow runs`} description={live.error} />;
   }
+  const listColumn = cn(
+    "min-h-0 min-w-0 flex-1 flex-col",
+    selectedRunId === null || !panelOpen ? "flex" : "hidden",
+    paneOpen ? "xl:flex" : "md:flex",
+  );
+  const panelMode = selectedRunId === null || listBeside ? "inline" : "embedded";
   if (!live.data) {
     return (
-      <p className="p-6 text-sm text-muted-foreground" role="status">
-        <T>Loading workflow runs…</T>
-      </p>
+      <div className="flex min-h-0 min-w-0 flex-1">
+        <div className={listColumn}>
+          <WorkflowRunListSkeleton />
+        </div>
+        {selectedRunId === null && !wide ? null : (
+          <WorkflowRunPanel
+            environmentId={environmentId}
+            mode={panelMode}
+            onClose={() => onSelect(null)}
+          >
+            <ScrollArea className="@container/feed min-h-0 min-w-0 flex-1">
+              <WorkflowRunSkeleton />
+            </ScrollArea>
+          </WorkflowRunPanel>
+        )}
+      </div>
     );
   }
   // A link to a run says it is not here, even where nothing has run at all.
@@ -369,13 +390,7 @@ export function WorkflowRunsView({
       {problemAlert}
       <div className="flex min-h-0 min-w-0 flex-1">
         {/* Below md there is room for one of the two: the list, or the run picked from it. */}
-        <div
-          className={cn(
-            "min-h-0 min-w-0 flex-1 flex-col",
-            selectedRunId === null || !panelOpen ? "flex" : "hidden",
-            paneOpen ? "xl:flex" : "md:flex",
-          )}
-        >
+        <div className={listColumn}>
           <div className="space-y-2 p-2 pb-1">
             <ToggleGroup
               aria-label={gt`Which runs`}
@@ -502,7 +517,7 @@ export function WorkflowRunsView({
         {(shown === null && selectedRunId === null) || (selectedRunId === null && !wide) ? null : (
           <WorkflowRunPanel
             environmentId={environmentId}
-            mode={selectedRunId === null || listBeside ? "inline" : "embedded"}
+            mode={panelMode}
             onClose={() => onSelect(null)}
           >
             <ScrollArea className="@container/feed min-h-0 min-w-0 flex-1">
@@ -526,6 +541,39 @@ export function WorkflowRunsView({
           </WorkflowRunPanel>
         )}
       </div>
+    </div>
+  );
+}
+
+const SKELETON_RUNS = ["w-3/5", "w-2/5", "w-1/2", "w-2/3"];
+
+function WorkflowRunListSkeleton() {
+  return (
+    <div role="status" className="flex min-h-0 flex-1 flex-col">
+      <span className="sr-only">
+        <T>Loading workflow runs…</T>
+      </span>
+      <div aria-hidden className="p-2 pb-1">
+        <Skeleton shape="card" className="h-7 w-full" />
+      </div>
+      <ul aria-hidden className="space-y-0.5 p-2 pt-1">
+        {SKELETON_RUNS.map((width) => (
+          <li key={width} className="flex flex-col gap-0.5 px-2 py-1.5">
+            <span className="flex h-4 items-center gap-1.5">
+              <Skeleton className="size-4 shrink-0" />
+              <Skeleton shape="pill" className="h-3 w-24" />
+              <Skeleton shape="pill" className="ms-auto h-3 w-10" />
+            </span>
+            <span className={cn("flex h-5 items-center", width)}>
+              <Skeleton shape="pill" className="h-3.5 w-full" />
+            </span>
+            <span className="flex h-4 items-center">
+              <Skeleton shape="pill" className="h-3 w-1/3" />
+              <Skeleton shape="pill" className="ms-auto h-3 w-12" />
+            </span>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

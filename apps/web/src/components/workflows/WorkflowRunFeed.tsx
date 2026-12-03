@@ -52,6 +52,7 @@ import ChatMarkdown from "../ChatMarkdown";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { Skeleton } from "../ui/skeleton";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
   buildWorkflowFeed,
@@ -554,45 +555,34 @@ export function WorkflowRunFeed({
           )}
         </header>
 
+        {/* Above the steps, so a waiting question is read at full width without scrolling to it. */}
+        {node.questions.map((question) => (
+          <div key={question.name} className="mt-4 max-w-3xl">
+            <WorkflowQuestionCard
+              environmentId={environmentId}
+              question={question}
+              onOpenThread={onOpenThread}
+            />
+          </div>
+        ))}
         {detail.error ||
         feed === null ||
         (feed.length === 0 && run.status === "paused" && loose.length === 0) ? (
           <>
-            {detail.error ? (
-              <p className="mt-4 text-xs text-destructive">{detail.error}</p>
-            ) : feed === null ? (
-              <p className="mt-4 text-xs text-muted-foreground" role="status">
-                <T>Loading steps…</T>
-              </p>
-            ) : null}
             {/* A question the run already asks is answerable without its step history. */}
             {run.status === "paused" ? (
               <div className="mt-4 border-t border-border pt-4">
                 <div className="max-w-2xl">{pause(null, run.pauses, run.detail)}</div>
               </div>
             ) : null}
-            {node.questions.map((question) => (
-              <div key={question.name} className="mt-4 max-w-3xl">
-                <WorkflowQuestionCard
-                  environmentId={environmentId}
-                  question={question}
-                  onOpenThread={onOpenThread}
-                />
-              </div>
-            ))}
+            {detail.error ? (
+              <p className="mt-4 text-xs text-destructive">{detail.error}</p>
+            ) : feed === null ? (
+              <WorkflowStepsSkeleton label={<T>Loading steps…</T>} />
+            ) : null}
           </>
         ) : (
           <>
-            {/* Above the steps, so a waiting question is read at full width without scrolling to it. */}
-            {node.questions.map((question) => (
-              <div key={question.name} className="mt-4 max-w-3xl">
-                <WorkflowQuestionCard
-                  environmentId={environmentId}
-                  question={question}
-                  onOpenThread={onOpenThread}
-                />
-              </div>
-            ))}
             <div className="mt-4 flex flex-col gap-4 @2xl/feed:flex-row @2xl/feed:items-start">
               <WorkflowTimeline
                 environmentId={environmentId}
@@ -661,6 +651,58 @@ export function WorkflowRunFeed({
         )}
       </article>
     </AnswerDrafts.Provider>
+  );
+}
+
+const SKELETON_STEPS = ["w-2/5", "w-3/5", "w-1/2"];
+
+function WorkflowStepsSkeleton({ label }: { readonly label?: ReactNode }) {
+  return (
+    <div
+      role={label === undefined ? undefined : "status"}
+      className="mt-4 flex flex-col gap-4 @2xl/feed:flex-row @2xl/feed:items-start"
+    >
+      {label === undefined ? null : <span className="sr-only">{label}</span>}
+      <ol aria-hidden className="w-full shrink-0 @2xl/feed:w-[max(24rem,40%)]">
+        {SKELETON_STEPS.map((width, index) => (
+          <li key={width} className="relative">
+            <Rail first={index === 0} last={index === SKELETON_STEPS.length - 1} />
+            <div className="flex items-center gap-2.5 py-1.5 pe-2">
+              <span className="relative z-10 size-5 shrink-0 rounded-full bg-background">
+                <Skeleton shape="pill" className="size-5" />
+              </span>
+              <span className={width}>
+                <Skeleton shape="pill" className="h-3.5 w-full" />
+              </span>
+              <Skeleton shape="pill" className="ms-auto h-3 w-8 shrink-0" />
+            </div>
+          </li>
+        ))}
+      </ol>
+      <div
+        aria-hidden
+        className="min-w-0 flex-1 border-t border-border pt-4 @2xl/feed:self-stretch @2xl/feed:border-s @2xl/feed:border-t-0 @2xl/feed:ps-6 @2xl/feed:pt-1"
+      >
+        <Skeleton shape="card" className="h-24 w-full" />
+      </div>
+    </div>
+  );
+}
+
+export function WorkflowRunSkeleton() {
+  return (
+    <div aria-hidden className="flex w-full min-w-0 flex-col px-5 pt-5 pb-10">
+      <div className="space-y-1">
+        <div className="flex h-6 items-center">
+          <Skeleton shape="pill" className="h-4 w-1/2" />
+        </div>
+        <div className="flex h-4 items-center gap-1.5">
+          <Skeleton className="size-4" />
+          <Skeleton shape="pill" className="h-3 w-40" />
+        </div>
+      </div>
+      <WorkflowStepsSkeleton />
+    </div>
   );
 }
 

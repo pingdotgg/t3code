@@ -61,6 +61,8 @@ const state = vi.hoisted(() => ({
   commands: [] as Array<readonly [label: string | undefined, input: unknown]>,
   permitted: true,
   detailError: null as string | null,
+  livePending: false,
+  detailPending: false,
   linked: [] as ReadonlyArray<string>,
   sessionId: null as string | null,
 }));
@@ -78,6 +80,8 @@ function setup(
   state.commands = [];
   state.permitted = true;
   state.detailError = null;
+  state.livePending = false;
+  state.detailPending = false;
   state.linked = [];
   state.sessionId = null;
 }
@@ -109,8 +113,10 @@ vi.mock(import("../../state/query"), async (original) => ({
   useEnvironmentQuery: ((request: { readonly runId?: string }) => ({
     data:
       request === state.live
-        ? state.snapshot
-        : state.detailError !== null
+        ? state.livePending
+          ? null
+          : state.snapshot
+        : state.detailError !== null || state.detailPending
           ? null
           : {
               run: null,
@@ -299,6 +305,56 @@ describe("WorkflowRunsView", () => {
         ],
       ]),
     );
+  });
+
+  it("holds the list's place while the runs load, then shows them", async () => {
+    setup({ runs: [run({ runId: "ship", title: "Release 1.2" })], questions: [] });
+    state.livePending = true;
+    await using _desktop = await desktop();
+    await using screen = await render(page());
+    await expect
+      .element(screen.getByRole("status").filter({ hasText: "Loading workflow runs…" }))
+      .toBeInTheDocument();
+    await expect
+      .element(screen.getByRole("navigation", { name: "Workflow runs" }))
+      .not.toBeInTheDocument();
+
+    state.livePending = false;
+    await screen.rerender(page());
+    await expect
+      .element(screen.getByRole("navigation", { name: "Workflow runs" }).getByText("Release 1.2"))
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("status").filter({ hasText: "Loading workflow runs…" }))
+      .not.toBeInTheDocument();
+  });
+
+  it("keeps a waiting question and its focus above the steps while they load", async () => {
+    setup(
+      {
+        runs: [run({ runId: "ship", title: "Release 1.2", status: "waiting", detail: "approve" })],
+        questions: [question],
+      },
+      { ship: [step({ name: "approve", kind: "ask", status: "running", endedAt: null })] },
+    );
+    state.detailPending = true;
+    await using _desktop = await desktop();
+    await using screen = await render(page("ship"));
+    const pending = screen.getByRole("status").filter({ hasText: "Loading steps…" });
+    await expect.element(pending).toBeInTheDocument();
+    const hold = screen.getByRole("button", { name: "Hold", exact: true });
+    await expect.element(hold).toBeVisible();
+    expect(
+      hold.element().compareDocumentPosition(pending.element()) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    (hold.element() as HTMLElement).focus();
+    const focused = document.activeElement;
+
+    state.detailPending = false;
+    await screen.rerender(page("ship"));
+    await expect.element(screen.getByRole("navigation", { name: "Steps so far" })).toBeVisible();
+    await expect.element(pending).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(focused);
   });
 
   it("answers a question whose steps did not load, and says a linked run is not here", async () => {

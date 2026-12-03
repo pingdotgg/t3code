@@ -51,6 +51,7 @@ import {
 } from "../WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { getWorkflowsShortcutContext, WorkflowRunsView, WorkflowsEmpty } from "./WorkflowRunsView";
+import { WorkflowDefinitionPlaceholder } from "./WorkflowDefinitionPlaceholder";
 import WorkflowPane from "./WorkflowPane";
 import {
   activeWorkflowPaneTab,
@@ -359,9 +360,10 @@ export function WorkflowsPage() {
           {editing && fileEnvironmentId !== null ? (
             <Suspense
               fallback={
-                <p className="p-6 text-sm text-muted-foreground" role="status">
-                  <T>Loading the editor…</T>
-                </p>
+                <WorkflowDefinitionPlaceholder
+                  file={search.file ?? null}
+                  label={<T>Loading the editor…</T>}
+                />
               }
             >
               <WorkflowDefinitionEditor

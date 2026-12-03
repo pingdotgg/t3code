@@ -25,6 +25,7 @@ import { DiffWorkerPoolProvider } from "../DiffWorkerPoolProvider";
 import { useEditableAfterHighlight } from "../files/useEditableAfterHighlight";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { WorkflowDefinitionPlaceholder } from "./WorkflowDefinitionPlaceholder";
 import { type DiskChange, diskChange, staleAfterSave } from "./WorkflowDefinitionEditor.logic";
 import { WorkflowsEmpty } from "./WorkflowRunsView";
 
@@ -404,11 +405,7 @@ export default function WorkflowDefinitionEditor({
         <WorkflowsEmpty title={gt`Could not read the workflow files`} description={query.error} />
       );
     }
-    return (
-      <p className="p-6 text-sm text-muted-foreground" role="status">
-        <T>Loading the workflow files…</T>
-      </p>
-    );
+    return <WorkflowDefinitionPlaceholder file={file} label={<T>Loading the workflow files…</T>} />;
   }
   const { directory, single, files, problems, revision } = query.data;
   const open = (next: string | null) => {
