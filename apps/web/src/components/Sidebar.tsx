@@ -183,7 +183,14 @@ import { threadEnvironment } from "../state/threads";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
 import { useThreadSearch } from "../state/queries";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
-import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
+import {
+  readEnvironmentScope,
+  useEnvironmentScope,
+  useEnvironmentScopeDenied,
+  useEnvironmentsWithScope,
+  useEnvironmentsWithScopeDenied,
+} from "../state/session";
+import { useOpenPrLink } from "../lib/openPullRequestLink";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
@@ -909,6 +916,7 @@ function useSidebarLookups() {
   ];
   return {
     projects,
+    environments,
     loadedServerConfigIds,
     projectGroups,
     environmentLabelById,
@@ -1055,11 +1063,14 @@ function SidebarRevealRow(props: Omit<ComponentProps<"button">, "className" | "t
   );
 }
 
+const EMPTY_ROW_SCOPE_ENVIRONMENTS: ReadonlyArray<{ readonly environmentId: EnvironmentId }> = [];
+
 export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReveal }) {
   const gt = useGT();
   const messages = useMessages();
   const {
     projects,
+    environments,
     loadedServerConfigIds,
     projectGroups,
     environmentLabelById,
@@ -1807,6 +1818,29 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       }
     })();
   };
+
+  const primaryRowEnvironmentId =
+    environments[0]?.environmentId ?? listedThreads[0]?.environmentId ?? null;
+  const primaryRowCanOperate = useEnvironmentScope(
+    primaryRowEnvironmentId,
+    AuthOrchestrationOperateScope,
+  );
+  const primaryRowOperateDenied = useEnvironmentScopeDenied(
+    primaryRowEnvironmentId,
+    AuthOrchestrationOperateScope,
+  );
+  const multiRowEnvironments =
+    environments.length > 1 ? environments : EMPTY_ROW_SCOPE_ENVIRONMENTS;
+  const operateRowEnvironments = useEnvironmentsWithScope(
+    multiRowEnvironments,
+    AuthOrchestrationOperateScope,
+  );
+  const operateDeniedRowEnvironments = useEnvironmentsWithScopeDenied(
+    multiRowEnvironments,
+    AuthOrchestrationOperateScope,
+  );
+  const openPrLink = useOpenPrLink();
+  const handleOpenPrLink = useStableCallback(openPrLink);
 
   const readOpensPullRequestsInRightPanel = useStableCallback(() => routeThreadRef !== null);
   const handleThreadClick = useStableCallback(
@@ -3892,6 +3926,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           settlementSupported={loadedServerConfigIds.has(thread.environmentId)}
                           snoozeSupported={loadedServerConfigIds.has(thread.environmentId)}
                           pinningSupported={loadedServerConfigIds.has(thread.environmentId)}
+                          supportsMultiplePullRequests={loadedServerConfigIds.has(
+                            thread.environmentId,
+                          )}
+                          canOperateThread={
+                            environments.length <= 1 &&
+                            thread.environmentId === primaryRowEnvironmentId
+                              ? primaryRowCanOperate
+                              : operateRowEnvironments.has(thread.environmentId)
+                          }
+                          canTriageThread={
+                            !(environments.length <= 1 &&
+                            thread.environmentId === primaryRowEnvironmentId
+                              ? primaryRowOperateDenied
+                              : operateDeniedRowEnvironments.has(thread.environmentId))
+                          }
                           isPinned={thread.pinnedAt != null}
                           dropVerb={
                             dragState?.activeKey === threadKey
@@ -3917,6 +3966,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           isRouteThread={routeThreadKey === threadKey}
                           isOnScreen={onScreenThreadKeys.has(threadKey)}
                           readOpensPullRequestsInRightPanel={readOpensPullRequestsInRightPanel}
+                          onOpenPrLink={handleOpenPrLink}
                           jumpLabel={showJumpHints ? (jumpLabelByKey.get(threadKey) ?? null) : null}
                           environmentLabel={environmentLabelById.get(thread.environmentId) ?? null}
                           environmentMachine={

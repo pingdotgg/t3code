@@ -80,7 +80,7 @@ import type { MessageResolver } from "../../i18n/messages";
 
 import { useRightPanelStore } from "../../rightPanelStore";
 import { beginLayoutContentDrag } from "../../layout/layoutDrag";
-import { readThreadPullRequestSurface, useOpenPrLink } from "../../lib/openPullRequestLink";
+import { readThreadPullRequestSurface } from "../../lib/openPullRequestLink";
 import { useUiStateStore } from "../../uiStateStore";
 import { useThreadSelectionStore } from "../../threadSelectionStore";
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -89,11 +89,7 @@ import { vcsEnvironment, vcsBranchRevalidation } from "../../state/vcs";
 import { useSidebarLinkedIssueState } from "../../state/issues";
 import { useEnvironmentQuery } from "../../state/query";
 import { threadEnvironment } from "../../state/threads";
-import {
-  readEnvironmentScope,
-  useEnvironmentScope,
-  useEnvironmentScopeDenied,
-} from "../../state/session";
+import { readEnvironmentScope } from "../../state/session";
 import { formatRelativeTime, parseTimestampDate } from "../../timestampFormat";
 import type { SidebarThreadSummary } from "../../types";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
@@ -607,6 +603,47 @@ function SidebarThreadTooltip({
   );
 }
 
+function SnoozeMenuPopupContent(props: {
+  open: boolean;
+  onSnooze: (preset: Pick<SnoozePreset, "snoozedUntil">) => void;
+  timestampFormat: TimestampFormat;
+  environmentId: EnvironmentId;
+}) {
+  const { open, onSnooze, timestampFormat, environmentId } = props;
+  const messages = useMessages();
+  const presets = open
+    ? // oxlint-disable-next-line react/purity -- Presets are resolved only while the menu is open, so each opening reads a fresh time.
+      resolveSnoozePresets(new Date(), timestampFormat, environmentId, messages)
+    : [];
+  return (
+    <MenuPopup side="bottom" align="end">
+      {presets.map((preset) => (
+        <MenuItem
+          key={preset.id}
+          onClick={(event) => {
+            event.stopPropagation();
+            const picked = pickSnoozePreset(presets, preset.id, timestampFormat, environmentId);
+            if (picked) onSnooze(picked);
+          }}
+        >
+          {preset.label}
+          <MenuItemDetail>{preset.whenLabel}</MenuItemDetail>
+        </MenuItem>
+      ))}
+      {presets.length > 0 ? <MenuSeparator /> : null}
+      <MenuItem
+        onClick={async (event) => {
+          event.stopPropagation();
+          const choice = await requestCustomSnooze();
+          if (choice) onSnooze(choice);
+        }}
+      >
+        <T>Custom…</T>
+      </MenuItem>
+    </MenuPopup>
+  );
+}
+
 function SnoozeMenuButton(props: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -618,59 +655,63 @@ function SnoozeMenuButton(props: {
 }) {
   const { open, onOpenChange, onSnooze, timestampFormat, environmentId } = props;
   const gt = useGT();
-  const messages = useMessages();
-  const presets = open
-    ? // oxlint-disable-next-line react/purity -- Presets are resolved only while the menu is open, so each opening reads a fresh time.
-      resolveSnoozePresets(new Date(), timestampFormat, environmentId, messages)
-    : [];
+  const [menuMounted, setMenuMounted] = useState(open);
+  if (open && !menuMounted) setMenuMounted(true);
+  const triggerButton = (
+    <button
+      type="button"
+      aria-label={gt`Snooze thread`}
+      aria-haspopup="menu"
+      aria-expanded={open}
+      onClick={(event) => {
+        event.stopPropagation();
+        if (!menuMounted) {
+          // Keep the opening click from reaching document after Menu mounts and registers outside-dismiss.
+          event.nativeEvent.stopPropagation();
+          setMenuMounted(true);
+          onOpenChange(true);
+        }
+      }}
+      onKeyDown={
+        menuMounted
+          ? undefined
+          : (event) => {
+              if (event.key === "ArrowDown") {
+                event.preventDefault();
+                event.stopPropagation();
+                setMenuMounted(true);
+                onOpenChange(true);
+              }
+            }
+      }
+      onDoubleClick={(event) => event.stopPropagation()}
+      className={cn(
+        "inline-flex shrink-0 cursor-pointer items-center justify-center rounded-badge bg-transparent text-muted-foreground outline-none transition-colors hover:surface-ghost-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        props.fillSlot ? "w-5 self-stretch" : "size-5",
+      )}
+    />
+  );
+  if (!menuMounted) {
+    return (
+      <SharedTooltipTrigger render={triggerButton} label={<T>Snooze thread</T>}>
+        <ClockIcon className="size-3" />
+      </SharedTooltipTrigger>
+    );
+  }
   return (
     <Menu open={open} onOpenChange={onOpenChange}>
       <SharedTooltipTrigger
-        render={
-          <MenuTrigger
-            render={
-              <button
-                type="button"
-                aria-label={gt`Snooze thread`}
-                onClick={(event) => event.stopPropagation()}
-                onDoubleClick={(event) => event.stopPropagation()}
-                className={cn(
-                  "inline-flex shrink-0 cursor-pointer items-center justify-center rounded-badge bg-transparent text-muted-foreground outline-none transition-colors hover:surface-ghost-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                  props.fillSlot ? "w-5 self-stretch" : "size-5",
-                )}
-              />
-            }
-          />
-        }
+        render={<MenuTrigger render={triggerButton} />}
         label={<T>Snooze thread</T>}
       >
         <ClockIcon className="size-3" />
       </SharedTooltipTrigger>
-      <MenuPopup side="bottom" align="end">
-        {presets.map((preset) => (
-          <MenuItem
-            key={preset.id}
-            onClick={(event) => {
-              event.stopPropagation();
-              const picked = pickSnoozePreset(presets, preset.id, timestampFormat, environmentId);
-              if (picked) onSnooze(picked);
-            }}
-          >
-            {preset.label}
-            <MenuItemDetail>{preset.whenLabel}</MenuItemDetail>
-          </MenuItem>
-        ))}
-        {presets.length > 0 ? <MenuSeparator /> : null}
-        <MenuItem
-          onClick={async (event) => {
-            event.stopPropagation();
-            const choice = await requestCustomSnooze();
-            if (choice) onSnooze(choice);
-          }}
-        >
-          <T>Custom…</T>
-        </MenuItem>
-      </MenuPopup>
+      <SnoozeMenuPopupContent
+        open={open}
+        onSnooze={onSnooze}
+        timestampFormat={timestampFormat}
+        environmentId={environmentId}
+      />
     </Menu>
   );
 }
@@ -908,14 +949,10 @@ export function SortableThreadRow(
   },
 ) {
   const { sortableId, sortableDisabled, contextDrag, ...rowProps } = props;
-  const canOperateThread = useEnvironmentScope(
-    rowProps.thread.environmentId,
-    AuthOrchestrationOperateScope,
-  );
   const { listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: sortableId,
     disabled:
-      sortableDisabled || !canOperateThread
+      sortableDisabled || !rowProps.canOperateThread
         ? SIDEBAR_SORTABLE_DRAG_DISABLED
         : SIDEBAR_SORTABLE_DRAG_ENABLED,
     animateLayoutChanges: animateSidebarLayoutChanges,
@@ -989,6 +1026,9 @@ type SidebarThreadRowProps = {
   settlementSupported: boolean;
   snoozeSupported: boolean;
   pinningSupported: boolean;
+  supportsMultiplePullRequests: boolean;
+  canOperateThread: boolean;
+  canTriageThread: boolean;
   isPinned: boolean;
   sortable?: SortableThreadRowBag | undefined;
   dropVerb: SidebarDropVerb | null;
@@ -1006,6 +1046,11 @@ type SidebarThreadRowProps = {
   isOnScreen: boolean;
   // Read at click time; a prop would re-render every row on entering or leaving a thread route.
   readOpensPullRequestsInRightPanel: () => boolean;
+  onOpenPrLink: (
+    event: ReactMouseEvent<HTMLElement>,
+    prUrl: string,
+    targetThreadRef?: ScopedThreadRef,
+  ) => boolean;
   jumpLabel: string | null;
   environmentLabel: string | null;
   environmentMachine: EnvironmentMachineKind;
@@ -1136,19 +1181,18 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     onUnsnooze,
     onPin,
     onUnpin,
+    onOpenPrLink: openPrLink,
     readOpensPullRequestsInRightPanel,
     renamingTitle,
+    supportsMultiplePullRequests,
+    canOperateThread,
+    canTriageThread,
     thread,
     variant,
     variantAction,
   } = props;
   const threadRef = scopeThreadRef(thread.environmentId, thread.id);
   const threadKey = scopedThreadKey(threadRef);
-  const canOperateThread = useEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
-  const canTriageThread = !useEnvironmentScopeDenied(
-    thread.environmentId,
-    AuthOrchestrationOperateScope,
-  );
   const pendingSync = useAtomValue(
     threadEnvironment.pendingSyncAtom(thread.environmentId),
     (threads) => threads.has(thread.id),
@@ -1172,7 +1216,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const localLastVisitedAt = useUiStateStore((state) => state.threadLastVisitedAtById[threadKey]);
   const lastVisitedAt = resolveThreadLastVisitedAt(thread.lastVisitedAt, localLastVisitedAt);
   const isSelected = useThreadSelectionStore((state) => state.selectedThreadKeys.has(threadKey));
-  const openPrLink = useOpenPrLink();
   const liveTerminalIds = useThreadRunningTerminalIds({
     environmentId: thread.environmentId,
     threadId: thread.id,
@@ -1215,7 +1258,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   );
   const checkoutThread = withoutRemovedCheckout(thread, visibleGitStatus, props.project);
   const pr = linkedPullRequestStatus?.pr ?? null;
-  const supportsMultiplePullRequests = useSupportsMultiplePullRequests(thread.environmentId);
   const currentLinkedPr = supportsMultiplePullRequests
     ? resolveThreadCurrentPullRequestLink(thread.pullRequests)
     : null;

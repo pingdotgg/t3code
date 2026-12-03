@@ -739,6 +739,9 @@ function SampleRow(props: {
       settlementSupported
       snoozeSupported
       pinningSupported
+      supportsMultiplePullRequests
+      canOperateThread
+      canTriageThread
       isPinned={sample.pinned}
       dropVerb={null}
       dragOverPinned={false}
@@ -749,6 +752,7 @@ function SampleRow(props: {
       isRouteThread={false}
       isOnScreen={false}
       readOpensPullRequestsInRightPanel={() => false}
+      onOpenPrLink={() => false}
       jumpLabel={null}
       environmentLabel={
         props.remoteLabel !== null && sample.remote ? props.remoteLabel : context.localLabel

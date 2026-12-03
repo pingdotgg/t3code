@@ -58,4 +58,14 @@ it("offers snooze on an active thread row inside a boring sidebar folder", async
   for (const name of ["Settle thread", "Snooze thread"]) {
     expect(row.getByRole("button", { name }).element().getBoundingClientRect().height).toBe(24);
   }
+
+  // Clicking the lazily mounted snooze button opens the menu anchored to it.
+  const snoozeButton = row.getByRole("button", { name: "Snooze thread" });
+  await userEvent.click(snoozeButton);
+  const menu = page.getByRole("menu");
+  await expect.element(menu).toBeVisible();
+  await expect.element(menu.getByRole("menuitem", { name: "Custom…" })).toBeVisible();
+  const buttonRect = snoozeButton.element().getBoundingClientRect();
+  const menuRect = menu.element().getBoundingClientRect();
+  expect(menuRect.top).toBeGreaterThanOrEqual(buttonRect.top);
 });

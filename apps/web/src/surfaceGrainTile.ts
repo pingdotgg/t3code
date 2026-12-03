@@ -30,15 +30,18 @@ function findGrainRules() {
   const found: CSSStyleRule[] = [];
   const walk = (rules: CSSRuleList) => {
     for (const rule of rules) {
-      // `.style` turns a rule's declarations into an editable copy, so only candidates read it.
+      // `.style` turns a rule's declarations into an editable copy and `.cssText` serializes the
+      // whole rule, so check `styleMap` first when available.
       if (
         rule instanceof CSSStyleRule &&
-        rule.cssText.includes(GRAIN_REFERENCE) &&
+        (rule.styleMap
+          ? rule.styleMap.has("background-image")
+          : rule.cssText.includes(GRAIN_REFERENCE)) &&
         rule.style.getPropertyValue("background-image").trim() === GRAIN_REFERENCE
       ) {
         found.push(rule);
       }
-      if (rule instanceof CSSGroupingRule) walk(rule.cssRules);
+      if (rule instanceof CSSGroupingRule && rule.cssRules.length > 0) walk(rule.cssRules);
     }
   };
   for (const sheet of document.styleSheets) {

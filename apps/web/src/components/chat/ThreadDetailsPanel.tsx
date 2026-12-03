@@ -158,6 +158,8 @@ export function ThreadDetailsPanel({ ref, ...props }: ThreadDetailsPanelProps) {
   }));
   const order = useClientSettings(resolveThreadDetailsOrder);
   const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null);
+  const [menuEverOpened, setMenuEverOpened] = useState(false);
+  if (menuPosition !== null && !menuEverOpened) setMenuEverOpened(true);
   // The menu has no trigger, so closing it would focus the card's first control (a block grip).
   const focusBeforePress = useRef<Element | null>(null);
   const menuReturnFocus = useRef<HTMLElement | null>(null);
@@ -486,33 +488,35 @@ export function ThreadDetailsPanel({ ref, ...props }: ThreadDetailsPanelProps) {
               </div>
             </div>
 
-            <Menu
-              open={menuPosition !== null}
-              onOpenChange={(open) => !open && setMenuPosition(null)}
-            >
-              <MenuPopup
-                anchor={
-                  menuPosition
-                    ? {
-                        getBoundingClientRect: () =>
-                          new DOMRect(menuPosition.x, menuPosition.y, 0, 0),
-                      }
-                    : undefined
-                }
-                align="start"
-                side="bottom"
-                finalFocus={() => {
-                  // A press outside that focused something else keeps that focus.
-                  const active = document.activeElement;
-                  if (active && active !== document.body && !active.closest("[role=menu]"))
-                    return false;
-                  const element = menuReturnFocus.current;
-                  return element?.isConnected ? element : false;
-                }}
+            {menuEverOpened ? (
+              <Menu
+                open={menuPosition !== null}
+                onOpenChange={(open) => !open && setMenuPosition(null)}
               >
-                <ThreadDetailsItemsMenuItems />
-              </MenuPopup>
-            </Menu>
+                <MenuPopup
+                  anchor={
+                    menuPosition
+                      ? {
+                          getBoundingClientRect: () =>
+                            new DOMRect(menuPosition.x, menuPosition.y, 0, 0),
+                        }
+                      : undefined
+                  }
+                  align="start"
+                  side="bottom"
+                  finalFocus={() => {
+                    // A press outside that focused something else keeps that focus.
+                    const active = document.activeElement;
+                    if (active && active !== document.body && !active.closest("[role=menu]"))
+                      return false;
+                    const element = menuReturnFocus.current;
+                    return element?.isConnected ? element : false;
+                  }}
+                >
+                  <ThreadDetailsItemsMenuItems />
+                </MenuPopup>
+              </Menu>
+            ) : null}
           </>
         );
       }}
