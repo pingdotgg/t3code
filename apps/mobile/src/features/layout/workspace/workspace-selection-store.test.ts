@@ -38,6 +38,10 @@ const mocks = vi.hoisted(() => ({
   startOpeningEnvironmentThread: vi.fn(),
   updateBootSnapshot: vi.fn(),
   flushBootSnapshotSync: vi.fn(),
+  savePreferencesPatch: vi.fn<(patch: unknown) => Promise<void>>(async () => undefined),
+  appStateListeners: new Set<(state: string) => void>(),
+  catalogReady: false,
+  presentations: new Map<string, unknown>(),
 }));
 
 vi.mock("expo", () => ({
@@ -45,7 +49,16 @@ vi.mock("expo", () => ({
     mocks.nativeLaunchURLNow ? { launchURLNow: mocks.nativeLaunchURLNow } : null,
 }));
 vi.mock("react-native", () => ({
-  AppState: { addEventListener: vi.fn() },
+  AppState: {
+    addEventListener: vi.fn((_type: string, listener: (state: string) => void) => {
+      mocks.appStateListeners.add(listener);
+      return {
+        remove: () => {
+          mocks.appStateListeners.delete(listener);
+        },
+      };
+    }),
+  },
   Dimensions: {
     get: (which: "window" | "screen") => (which === "screen" ? mocks.screen : mocks.window),
   },
@@ -85,7 +98,7 @@ vi.mock("../../../persistence/boot-snapshot", () => ({
 vi.mock("../../../persistence/imperative", () => ({
   loadPreferences: () => mocks.loadPreferences(),
   registerWorkspaceSelectionEnvironmentClearedListener: () => () => {},
-  savePreferencesPatch: async () => undefined,
+  savePreferencesPatch: (patch: unknown) => mocks.savePreferencesPatch(patch),
 }));
 // A full-screen iPad: the first layout metrics never come, and the launch must not wait for them.
 vi.mock("../../../native/native-layout-metrics", () => ({
@@ -108,9 +121,21 @@ vi.mock("../../../lib/layout", async (importOriginal) => {
 });
 // The environment catalog and the chat's snapshot have not loaded yet, as on a cold start.
 vi.mock("../../../connection/catalog", () => ({
-  environmentCatalog: { catalogValueAtom: { isReady: false } },
+  environmentCatalog: {
+    catalogValueAtom: {
+      get isReady() {
+        return mocks.catalogReady;
+      },
+    },
+  },
 }));
-vi.mock("../../../state/presentation", () => ({ environmentPresentations: {} }));
+vi.mock("../../../state/presentation", () => ({
+  environmentPresentations: {
+    get presentationsAtom() {
+      return mocks.presentations;
+    },
+  },
+}));
 vi.mock("../../../state/atom-registry", () => ({
   appAtomRegistry: { get: (atom: unknown) => atom },
 }));
@@ -145,6 +170,10 @@ beforeEach(() => {
   mocks.startOpeningEnvironmentThread.mockReset();
   mocks.updateBootSnapshot.mockReset();
   mocks.flushBootSnapshotSync.mockReset();
+  mocks.savePreferencesPatch.mockReset().mockResolvedValue(undefined);
+  mocks.appStateListeners.clear();
+  mocks.catalogReady = false;
+  mocks.presentations = new Map();
 });
 
 describe("workspace-selection-store", () => {
@@ -364,6 +393,87 @@ describe("workspace-selection-store", () => {
       preferences: {
         workspaceSelections: { settings: { page: "SettingsAppearance" } },
       },
+    });
+  });
+
+  it("ignores underlying routes for a removed environment until re-registered and preserves unsaved settings changes", async () => {
+    mocks.catalogReady = true;
+    mocks.presentations = new Map([[ENVIRONMENT_ID, {}]]);
+    mocks.loadPreferences.mockResolvedValueOnce({
+      workspaceSelections: {
+        threads: { environmentId: ENVIRONMENT_ID, threadId: MCP_THREAD_ID },
+        settings: "SettingsAppearance" as unknown as { readonly page: string },
+      },
+    });
+    await hydrateWorkspaceSelections();
+
+    // User changes Settings page (unsaved in SQLite preferences yet).
+    recordWorkspaceSelections({
+      index: 1,
+      key: "stack",
+      routeNames: ["Settings", "SettingsKeyboard"],
+      routes: [
+        { key: "settings-1", name: "Settings" },
+        { key: "settings-kb", name: "SettingsKeyboard" },
+      ],
+      stale: false,
+      type: "stack",
+    });
+    mocks.updateBootSnapshot.mockClear();
+
+    // User removes the environment from a sheet opened over its thread.
+    mocks.presentations = new Map();
+    clearLiveWorkspaceSelectionsForEnvironment(ENVIRONMENT_ID);
+
+    // Closing the sheet reports the underlying Thread route; it must be skipped.
+    recordWorkspaceSelections({
+      index: 1,
+      key: "stack",
+      routeNames: ["Home", "Thread"],
+      routes: [
+        { key: "home-1", name: "Home" },
+        {
+          key: "thread-1",
+          name: "Thread",
+          params: { environmentId: ENVIRONMENT_ID, threadId: MCP_THREAD_ID },
+        },
+      ],
+      stale: false,
+      type: "stack",
+    });
+    expect(currentWorkspaceSelections().threads).toBeUndefined();
+    expect(mocks.updateBootSnapshot).not.toHaveBeenCalled();
+
+    // Backgrounding must still persist the unsaved Settings page change.
+    for (const listener of mocks.appStateListeners) listener("background");
+    expect(mocks.savePreferencesPatch).toHaveBeenCalledWith({
+      workspaceSelections: {
+        settings: "SettingsKeyboard",
+        settingsKey: "settings-kb",
+      },
+    });
+
+    // Re-registering the environment allows recording routes for it again.
+    mocks.presentations = new Map([[ENVIRONMENT_ID, {}]]);
+    recordWorkspaceSelections({
+      index: 1,
+      key: "stack",
+      routeNames: ["Home", "Thread"],
+      routes: [
+        { key: "home-1", name: "Home" },
+        {
+          key: "thread-2",
+          name: "Thread",
+          params: { environmentId: ENVIRONMENT_ID, threadId: "new-thread" },
+        },
+      ],
+      stale: false,
+      type: "stack",
+    });
+    expect(currentWorkspaceSelections().threads).toEqual({
+      environmentId: ENVIRONMENT_ID,
+      threadId: "new-thread",
+      key: "thread-2",
     });
   });
 });

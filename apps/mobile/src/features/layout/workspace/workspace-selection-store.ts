@@ -110,8 +110,11 @@ export function clearLiveWorkspaceSelectionsForEnvironment(environmentId: string
   }
   const nextSelections = stripEnvironmentFromSelections(selections, environmentId);
   if (nextSelections.changed) {
+    const wasSaved = saved === selections;
     selections = nextSelections.next;
-    saved = nextSelections.next;
+    saved = wasSaved
+      ? nextSelections.next
+      : stripEnvironmentFromSelections(saved, environmentId).next;
   }
 }
 
@@ -251,23 +254,44 @@ export function currentWorkspaceSelections() {
   return selections;
 }
 
+function environmentPresent(environmentId: string): boolean {
+  const catalog = appAtomRegistry.get(environmentCatalog.catalogValueAtom);
+  if (!catalog.isReady) return false;
+  const presentations = appAtomRegistry.get(environmentPresentations.presentationsAtom);
+  return presentations instanceof Map && presentations.has(environmentId as EnvironmentId);
+}
+
+function routeEnvironmentId(route: NavigationState["routes"][number]): string | undefined {
+  const params = route.params;
+  if (params !== null && typeof params === "object" && "environmentId" in params) {
+    const value = (params as { readonly environmentId?: unknown }).environmentId;
+    return typeof value === "string" ? value : undefined;
+  }
+  return undefined;
+}
+
 /**
  * The navigation container's `onReady` and `onStateChange`: remembers the page each tab is
  * showing. The initial state, such as a cold start's reopened chat, reaches only `onReady`.
  */
 export function recordWorkspaceSelections(state: NavigationState | undefined) {
   if (!REMEMBERS || !state) return;
-  const routes = state.routes.slice(0, state.index + 1);
+  for (const environmentId of removedEnvironmentIds) {
+    if (environmentPresent(environmentId)) {
+      removedEnvironmentIds.delete(environmentId);
+    }
+  }
+  const activeRoutes = state.routes.slice(0, state.index + 1);
+  const routes =
+    removedEnvironmentIds.size === 0
+      ? activeRoutes
+      : activeRoutes.filter((route) => {
+          const environmentId = routeEnvironmentId(route);
+          return environmentId === undefined || !removedEnvironmentIds.has(environmentId);
+        });
   const nextSession = workspaceSelectionsIn(routes, sessionSelections);
   const next = workspaceSelectionsIn(routes, selections);
   if (nextSession === sessionSelections && next === selections) return;
-  for (const environmentId of [
-    nextSession.threads?.environmentId,
-    nextSession.pullRequests?.environmentId,
-    nextSession.issues?.environmentId,
-  ]) {
-    if (environmentId !== undefined) removedEnvironmentIds.delete(environmentId);
-  }
   sessionSelections = nextSession;
   selections = next;
   updateBootSnapshot({

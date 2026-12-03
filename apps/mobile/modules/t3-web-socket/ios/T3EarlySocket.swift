@@ -277,14 +277,14 @@ final class T3EarlySocket: NSObject, URLSessionWebSocketDelegate {
       self.bootstrapFrames = validatedBootstrapFrames
       self.outcome = "pending"
       self.startedAt = ProcessInfo.processInfo.systemUptime
+      task.resume()
+      receive(task)
       return true
     }
     guard started else {
       session.invalidateAndCancel()
       return
     }
-    task.resume()
-    receive(task)
     DispatchQueue.global().asyncAfter(deadline: .now() + 10) { [weak self] in
       self?.giveUp("timeout")
     }
