@@ -69,21 +69,30 @@ const readyWslConfig: DesktopBackendManager.DesktopBackendStartConfig = {
   runningDistro: "Ubuntu",
 };
 
-const defaultWslInstance: DesktopBackendManager.DesktopBackendInstance = {
+const readySnapshot: DesktopBackendManager.DesktopBackendSnapshot = {
+  desiredRunning: true,
+  ready: true,
+  activePid: Option.some(123),
+  restartAttempt: 0,
+  restartScheduled: false,
+};
+
+// One config and one snapshot feed all three reads, so they cannot drift apart.
+const wslInstance = (
+  config: DesktopBackendManager.DesktopBackendStartConfig,
+  snapshot: DesktopBackendManager.DesktopBackendSnapshot,
+): DesktopBackendManager.DesktopBackendInstance => ({
   id: DesktopBackendManager.BackendInstanceId("wsl:default"),
   label: Effect.succeed("WSL (default distro)"),
   start: Effect.void,
   stop: () => Effect.void,
-  currentConfig: Effect.succeedSome(readyWslConfig),
-  snapshot: Effect.succeed({
-    desiredRunning: true,
-    ready: true,
-    activePid: Option.some(123),
-    restartAttempt: 0,
-    restartScheduled: false,
-  }),
+  currentConfig: Effect.succeedSome(config),
+  snapshot: Effect.succeed(snapshot),
+  configAndSnapshot: Effect.succeed({ config: Option.some(config), snapshot }),
   waitForReady: () => Effect.succeed(true),
-};
+});
+
+const defaultWslInstance = wslInstance(readyWslConfig, readySnapshot);
 
 const backendConfigurationLayer = Layer.succeed(
   DesktopBackendConfiguration.DesktopBackendConfiguration,
@@ -116,16 +125,16 @@ describe("getLocalEnvironmentBootstraps", () => {
     }).pipe(
       Effect.provide(
         bootstrapsLayer([
-          {
-            ...defaultWslInstance,
-            currentConfig: Effect.succeedSome({
+          wslInstance(
+            {
               ...readyWslConfig,
               bootstrap: {
                 ...readyWslConfig.bootstrap,
                 desktopBootstrapSecret: "desktop-secret",
               },
-            }),
-          },
+            },
+            readySnapshot,
+          ),
         ]),
       ),
     ),
@@ -146,18 +155,7 @@ describe("getLocalEnvironmentBootstraps", () => {
       ]);
     }).pipe(
       Effect.provide(
-        bootstrapsLayer([
-          {
-            ...defaultWslInstance,
-            snapshot: Effect.succeed({
-              desiredRunning: true,
-              ready: false,
-              activePid: Option.some(123),
-              restartAttempt: 0,
-              restartScheduled: false,
-            }),
-          },
-        ]),
+        bootstrapsLayer([wslInstance(readyWslConfig, { ...readySnapshot, ready: false })]),
       ),
     ),
   );
@@ -171,17 +169,13 @@ describe("getLocalEnvironmentBootstraps", () => {
         retryLimit: 12,
       }),
     };
-    const retryingInstance: DesktopBackendManager.DesktopBackendInstance = {
-      ...defaultWslInstance,
-      currentConfig: Effect.succeedSome(retryingConfig),
-      snapshot: Effect.succeed({
-        desiredRunning: true,
-        ready: false,
-        activePid: Option.none(),
-        restartAttempt: 2,
-        restartScheduled: true,
-      }),
-    };
+    const retryingInstance = wslInstance(retryingConfig, {
+      desiredRunning: true,
+      ready: false,
+      activePid: Option.none(),
+      restartAttempt: 2,
+      restartScheduled: true,
+    });
 
     return Effect.gen(function* () {
       const result = yield* getLocalEnvironmentBootstraps.handler();
@@ -198,24 +192,23 @@ describe("getLocalEnvironmentBootstraps", () => {
   });
 
   it.effect("omits a bounded transient bootstrap after retries stop", () => {
-    const stoppedInstance: DesktopBackendManager.DesktopBackendInstance = {
-      ...defaultWslInstance,
-      currentConfig: Effect.succeedSome({
+    const stoppedInstance = wslInstance(
+      {
         ...readyWslConfig,
         preflightFailure: Option.some({
           reason: "WSL probe timed out",
           fatal: false,
           retryLimit: 12,
         }),
-      }),
-      snapshot: Effect.succeed({
+      },
+      {
         desiredRunning: false,
         ready: false,
         activePid: Option.none(),
         restartAttempt: 12,
         restartScheduled: false,
-      }),
-    };
+      },
+    );
 
     return Effect.gen(function* () {
       const result = yield* getLocalEnvironmentBootstraps.handler();
@@ -247,9 +240,8 @@ describe("toLocalBackendPath", () => {
         Layer.mergeAll(
           DesktopBackendPool.layerTest([
             {
-              ...defaultWslInstance,
+              ...wslInstance(windowsConfig, readySnapshot),
               id: DesktopBackendManager.BackendInstanceId("primary"),
-              currentConfig: Effect.succeedSome(windowsConfig),
             },
             defaultWslInstance,
           ]),

@@ -144,6 +144,13 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
   });
 
   let backendDesiredRunning = options.backendDesiredRunning ?? true;
+  const backendSnapshot = Effect.sync(() => ({
+    desiredRunning: backendDesiredRunning,
+    ready: false,
+    activePid: Option.none(),
+    restartAttempt: 0,
+    restartScheduled: false,
+  }));
   const stubBackendInstance: DesktopBackendPool.DesktopBackendInstance = {
     id: DesktopBackendPool.PRIMARY_INSTANCE_ID,
     label: Effect.succeed("Windows"),
@@ -156,12 +163,10 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
         backendDesiredRunning = false;
       }).pipe(Effect.andThen(options.stopBackend ?? Effect.void)),
     currentConfig: Effect.succeedNone,
-    snapshot: Effect.sync(() => ({
-      desiredRunning: backendDesiredRunning,
-      ready: false,
-      activePid: Option.none(),
-      restartAttempt: 0,
-      restartScheduled: false,
+    snapshot: backendSnapshot,
+    configAndSnapshot: Effect.map(backendSnapshot, (snapshot) => ({
+      config: Option.none(),
+      snapshot,
     })),
     waitForReady: () => Effect.succeed(true),
   };

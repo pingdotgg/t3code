@@ -1023,6 +1023,12 @@ describe("DesktopBackendManager", () => {
       yield* Deferred.await(ready);
       const config = Option.getOrThrow(yield* instance.currentConfig);
       assert.equal(config.httpBaseUrl.href, `http://${route.expected}:3773/`);
+      const current = yield* instance.configAndSnapshot;
+      assert.isTrue(current.snapshot.ready);
+      assert.equal(
+        Option.getOrThrow(current.config).httpBaseUrl.href,
+        `http://${route.expected}:3773/`,
+      );
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
@@ -1067,6 +1073,9 @@ describe("DesktopBackendManager", () => {
       const restarting = Option.getOrThrow(yield* instance.currentConfig);
       assert.isFalse((yield* instance.snapshot).ready);
       assert.equal(restarting.httpBaseUrl.href, "http://172.27.0.99:3773/");
+      const current = yield* instance.configAndSnapshot;
+      assert.isFalse(current.snapshot.ready);
+      assert.equal(Option.getOrThrow(current.config).httpBaseUrl.href, "http://172.27.0.99:3773/");
     }).pipe(Effect.provide(TestClock.layer())),
   );
 

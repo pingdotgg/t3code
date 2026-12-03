@@ -264,6 +264,11 @@ export interface DesktopBackendInstance {
   readonly stop: (options?: { readonly timeout?: Duration.Duration }) => Effect.Effect<void>;
   readonly currentConfig: Effect.Effect<Option.Option<DesktopBackendStartConfig>>;
   readonly snapshot: Effect.Effect<DesktopBackendSnapshot>;
+  /** Reads the config and the snapshot in one state read, so a route and its readiness agree. */
+  readonly configAndSnapshot: Effect.Effect<{
+    readonly config: Option.Option<DesktopBackendStartConfig>;
+    readonly snapshot: DesktopBackendSnapshot;
+  }>;
   readonly waitForReady: (timeout: Duration.Duration) => Effect.Effect<boolean>;
 }
 
@@ -776,16 +781,18 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
   const updateActiveRun = (runId: number, f: (run: ActiveBackendRun) => ActiveBackendRun) =>
     SubscriptionRef.update(state, withActiveRun(runId, f));
 
-  const snapshot = SubscriptionRef.get(state).pipe(
-    Effect.map((current): DesktopBackendSnapshot => ({
-      desiredRunning: current.desiredRunning,
-      ready: current.ready,
-      activePid: activePid(current.active),
-      restartAttempt: current.restartAttempt,
-      restartScheduled: Option.isSome(current.restartFiber),
-    })),
-  );
+  const toSnapshot = (current: BackendManagerState): DesktopBackendSnapshot => ({
+    desiredRunning: current.desiredRunning,
+    ready: current.ready,
+    activePid: activePid(current.active),
+    restartAttempt: current.restartAttempt,
+    restartScheduled: Option.isSome(current.restartFiber),
+  });
+  const snapshot = SubscriptionRef.get(state).pipe(Effect.map(toSnapshot));
   const currentConfig = SubscriptionRef.get(state).pipe(Effect.map((current) => current.config));
+  const configAndSnapshot = SubscriptionRef.get(state).pipe(
+    Effect.map((current) => ({ config: current.config, snapshot: toSnapshot(current) })),
+  );
 
   const cancelRestart = Effect.gen(function* () {
     const restartFiber = yield* SubscriptionRef.modify(state, (current) => [
@@ -1341,6 +1348,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
     stop,
     currentConfig,
     snapshot,
+    configAndSnapshot,
     waitForReady,
   } satisfies DesktopBackendInstance;
 });
