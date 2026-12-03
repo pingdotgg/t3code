@@ -1,6 +1,7 @@
 import { RegistryContext } from "@effect/atom-react";
 import type { EnvironmentThreadState } from "@t3tools/client-runtime/state/threads";
-import { RunId } from "@t3tools/contracts";
+import { MessageId, RunId } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { AsyncResult, type Atom, AtomRegistry } from "effect/reactivity";
 import { createRef, Profiler, type ComponentProps } from "react";
@@ -68,6 +69,8 @@ vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
   }) as never,
 }));
 
+vi.mock(import("../../state/session"), { spy: true });
+
 vi.mock(import("../../assets/assetUrls"), async (importOriginal) => ({
   ...(await importOriginal()),
   useAssetUrls: ((_environmentId: never, resources: ReadonlyArray<{ attachmentId: string }>) =>
@@ -77,6 +80,8 @@ vi.mock(import("../../assets/assetUrls"), async (importOriginal) => ({
 import "~/index.css";
 import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@t3tools/client-runtime/state/threads";
 
+import { useComposerDraftStore } from "../../composerDraftStore";
+import * as session from "../../state/session";
 import { act, render as renderUi } from "../../../test/render";
 import { makeStreamingTimelineFixture, makeThreadProjectionFixture } from "../../test-fixtures";
 import { QueuedRunsControl, type QueuedRunsControlHandle } from "./QueuedRunsControl";
@@ -95,6 +100,9 @@ const baseProps = {
   editBlockedReason: null,
   onEditQueuedRun: () => undefined,
   onCancelEdit: () => undefined,
+  createAssetUrl: async () => {
+    throw new Error("No attachment expected");
+  },
   timestampFormat: "locale",
   onOpenThread: () => undefined,
   onImageExpand: () => undefined,
@@ -220,4 +228,68 @@ it("shows a queued code fragment with its first line's indentation", async () =>
   const bubble = page.getByText("retries: 3", { exact: false });
   await expect.element(bubble).toBeVisible();
   expect(bubble.element().textContent).toBe(fragment);
+});
+
+it("returns a successfully removed message and its file to the thread draft", async () => {
+  setup();
+  const thread = { environmentId: baseProps.environmentId, threadId: baseProps.threadId };
+  const runId = "run:cancel-to-draft";
+  const storedDraft = useComposerDraftStore.getState();
+  storedDraft.setPrompt(thread, "Existing draft");
+  const existingFile = new File(["draft file"], "draft.txt", { type: "text/plain" });
+  storedDraft.addFiles(thread, [
+    {
+      type: "file",
+      id: "attachment:existing-draft",
+      name: existingFile.name,
+      mimeType: existingFile.type,
+      sizeBytes: existingFile.size,
+      file: existingFile,
+    },
+  ]);
+  const attachment = {
+    type: "file" as const,
+    id: "attachment:queued",
+    name: "queued.txt",
+    mimeType: "text/plain",
+    sizeBytes: 11,
+  };
+  const message = {
+    id: MessageId.make("message:cancel-to-draft"),
+    role: "user",
+    text: "  Queued\nmessage",
+    attachments: [attachment],
+    createdAt: DateTime.makeUnsafe("2026-10-27T12:00:00.000Z"),
+  };
+  state.workflow = {
+    queuedRuns: [{ run: { id: runId, userMessageId: message.id }, ...message, message }],
+  };
+  const cancelled = Promise.withResolvers<unknown>();
+  state.commandResult = cancelled.promise;
+  using _connection = vi.spyOn(session, "readPreparedConnection").mockReturnValue({
+    httpBaseUrl: window.location.origin,
+  } as never);
+  using _fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("queued file"));
+  const createAssetUrl = async () =>
+    AsyncResult.success({ relativeUrl: "/queued.txt", expiresAt: 0 });
+
+  try {
+    await using _screen = await renderQueue({ createAssetUrl });
+    await page.getByRole("button", { name: "Remove queued message" }).click();
+    await vi.waitFor(() => expect(state.commandCalls).toBe(1));
+    expect(storedDraft.getComposerDraft(thread)?.prompt).toBe("Existing draft");
+
+    // Text entered while cancellation is in flight also stays in the draft.
+    storedDraft.setPrompt(thread, "New draft");
+    cancelled.resolve(AsyncResult.success(undefined));
+    await vi.waitFor(() =>
+      expect(storedDraft.getComposerDraft(thread)?.prompt).toBe("New draft\n\n  Queued\nmessage"),
+    );
+    const [draftFile, restoredFile] = storedDraft.getComposerDraft(thread)!.files;
+    expect(draftFile?.file).toBe(existingFile);
+    expect(restoredFile?.name).toBe("queued.txt");
+    expect(await restoredFile?.file?.text()).toBe("queued file");
+  } finally {
+    storedDraft.clearComposerContent(thread);
+  }
 });
