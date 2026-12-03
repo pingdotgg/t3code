@@ -63,6 +63,10 @@ function mockHandle(result: { stdout?: string; stderr?: string; code?: number })
   return ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(1),
     exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(result.code ?? 0)),
+    exitStatus: Effect.succeed({
+      _tag: "Exited",
+      code: ChildProcessSpawner.ExitCode(result.code ?? 0),
+    }),
     isRunning: Effect.succeed(false),
     kill: () => Effect.void,
     unref: Effect.succeed(Effect.void),
@@ -419,6 +423,9 @@ describe("tailscale", () => {
               pid: ChildProcessSpawner.ProcessId(1),
               exitCode: Deferred.await(stdoutDrained).pipe(
                 Effect.as(ChildProcessSpawner.ExitCode(0)),
+              ),
+              exitStatus: Deferred.await(stdoutDrained).pipe(
+                Effect.as({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
               ),
               isRunning: Effect.succeed(true),
               kill: () => Effect.void,
