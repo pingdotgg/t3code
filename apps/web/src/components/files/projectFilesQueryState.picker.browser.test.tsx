@@ -126,6 +126,7 @@ describe("useProjectFilePickerQuery", () => {
     const narrowedSingle = searchAtom("de");
     const setOpen = vi.fn();
 
+    // Isolated picker test; no router navigation is exercised.
     await using screen = await render(
       <RegistryContext.Provider value={registry}>
         <ProjectFilePicker setOpen={setOpen} />

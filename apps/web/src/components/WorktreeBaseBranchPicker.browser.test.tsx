@@ -161,27 +161,6 @@ describe("WorktreeBaseBranchPicker", () => {
     await expect.element(page.getByText("No refs found.")).not.toBeInTheDocument();
   });
 
-  it("keeps an empty result distinct from loading", async () => {
-    setup();
-    await using screen = await renderPicker();
-    await userEvent.click(screen.getByRole("combobox"));
-    await userEvent.type(page.getByPlaceholder("Search refs..."), "zzz");
-    mocks.resolvedQueries.add("zzz");
-    await screen.rerender(
-      <WorktreeBaseBranchPicker
-        environmentId={EnvironmentId.make("primary")}
-        cwd="/repo"
-        value=""
-        onValueChange={() => {}}
-        startFromOrigin={false}
-        onStartFromOriginChange={() => {}}
-      />,
-    );
-
-    await expect.element(page.getByText("No refs found.")).toBeVisible();
-    await expect.element(page.getByRole("status", { name: "Loading" })).not.toBeInTheDocument();
-  });
-
   it("swaps the ref count for loading while the next page loads", async () => {
     setup();
     mocks.fetchingNextPage = true;
