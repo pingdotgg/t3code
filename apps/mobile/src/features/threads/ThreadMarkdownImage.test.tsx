@@ -308,11 +308,27 @@ it("does not parse an obsolete SVG response after its last reader unmounts", asy
 
 const inlineSvgXml =
   '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="50"><rect id="demo" fill="#f00" width="200" height="50"/></svg>';
+const percentSvgXml =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" viewBox="0 0 100 50"><title>Café</title><rect width="100%" height="100%" fill="red"/></svg>';
 it.each([
-  ["a base64 URL fragment", `data:image/svg+xml;base64,${btoa(inlineSvgXml)}#demo`],
-  ["an uppercase base64 marker", `data:image/svg+xml;BASE64,${btoa(inlineSvgXml)}`],
-  ["a literal # in percent-encoded XML", `data:image/svg+xml,${encodeURI(inlineSvgXml)}`],
-])("decodes an inline SVG data URL with %s", async (_name, uri) => {
+  ["a base64 URL fragment", `data:image/svg+xml;base64,${btoa(inlineSvgXml)}#demo`, inlineSvgXml],
+  ["an uppercase base64 marker", `data:image/svg+xml;BASE64,${btoa(inlineSvgXml)}`, inlineSvgXml],
+  [
+    "a literal # in percent-encoded XML",
+    `data:image/svg+xml,${encodeURI(inlineSvgXml)}`,
+    inlineSvgXml,
+  ],
+  [
+    "literal percent signs and UTF-8 escapes",
+    `data:image/svg+xml;utf8,${encodeURI(percentSvgXml).replaceAll("%25", "%")}`,
+    percentSvgXml,
+  ],
+  [
+    "valid escapes next to invalid UTF-8",
+    "data:image/svg+xml;utf8,%3Csvg%3E%3Ctext%3E100%FF%C3%A9%80%3C/text%3E%3C/svg%3E",
+    "<svg><text>100%FFé%80</text></svg>",
+  ],
+])("decodes an inline SVG data URL with %s", async (_name, uri, expectedXml) => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const registry = AtomRegistry.make({
     scheduleTask: (task) => {
@@ -341,7 +357,7 @@ it.each([
       ),
     );
     await act(async () => {});
-    expect(parseSvg.mock.calls).toEqual([[inlineSvgXml]]);
+    expect(parseSvg.mock.calls).toEqual([[expectedXml]]);
     expect(container.textContent).not.toContain("Image unavailable");
   } finally {
     await act(async () => root.unmount());
