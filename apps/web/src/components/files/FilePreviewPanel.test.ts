@@ -267,10 +267,7 @@ describe("document preview contents", () => {
       "B",
       "CD",
     ]);
-    expect(pages(String.raw`{\rtf1\pard\pagebb A\par{\pard B\par}C\par}`)).toEqual([
-      "AB",
-      "C",
-    ]);
+    expect(pages(String.raw`{\rtf1\pard\pagebb A\par{\pard B\par}C\par}`)).toEqual(["AB", "C"]);
     const footnote = openRtf(bytes(String.raw`{\rtf1 A{\footnote Note\par\pard\pagebb More}B}`));
     if (footnote.type !== "document") throw new Error("Expected document");
     expect(footnote.pages.map((page) => page.html)).toEqual([
