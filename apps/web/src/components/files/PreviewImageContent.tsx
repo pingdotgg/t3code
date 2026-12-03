@@ -45,7 +45,12 @@ export default function PreviewImageContent(props: {
       )
     : 1;
   const scale = zoom ?? fit;
-  const changeZoom = (factor: number) => setZoom(Math.max(0.05, Math.min(8, scale * factor)));
+  const changeZoom = (factor: number) => {
+    const next = Math.max(0.05, Math.min(8, scale * factor));
+    // The limit disables the pressed button, so focus moves to the image before the browser drops it.
+    if (next <= 0.05 || next >= 8) ref.current?.focus({ preventScroll: true });
+    setZoom(next);
+  };
   if (failed) return <FileSurfaceFailure message={gt`Unable to load image.`} />;
   return (
     <>
@@ -87,7 +92,13 @@ export default function PreviewImageContent(props: {
           </FileSurfaceAction>
         </div>
       </div>
-      <div ref={ref} className="min-h-0 flex-1 overflow-auto">
+      <div
+        ref={ref}
+        role="region"
+        aria-label={props.name}
+        tabIndex={0}
+        className="min-h-0 flex-1 overflow-auto"
+      >
         <div
           className="flex min-h-full min-w-full items-center justify-center p-4"
           style={{
