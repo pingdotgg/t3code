@@ -2745,7 +2745,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         return;
       }
       if (clicked.value === "hide" || clicked.value === "unhide") {
-        const coHidingKeys = new Set(threadKeys);
+        const coHidingKeys = new Set(
+          actionTargets.map((thread) =>
+            scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+          ),
+        );
         clearSelection();
         for (const thread of actionTargets) {
           const threadRef = scopeThreadRef(thread.environmentId, thread.id);
