@@ -293,4 +293,52 @@ describe("DaytonaV2SandboxBootstrap", () => {
       expect(started).toBe(false);
     }).pipe(Effect.provide(layer));
   });
+
+  it.effect("kills the link process when it exits without an approval URL", () => {
+    const killed: Array<string> = [];
+    const fakeSandbox = {
+      sandboxId: "sbx_acme_1",
+      files: {
+        makeDir: () => Effect.undefined,
+        readText: () => Effect.fail({ _tag: "FileNotFound" }),
+        write: () => Effect.undefined,
+      },
+      start: () =>
+        Effect.succeed({
+          id: "proc-link-1",
+          output: Stream.make({ stream: "stdout" as const, data: encoder.encode("T3 Connect\n") }),
+          kill: () =>
+            Effect.sync(() => {
+              killed.push("proc-link-1");
+            }),
+        }),
+    } as unknown as DaytonaV2.ScopedDaytonaV2Sandbox;
+    const fakeClient = {
+      get: () => Effect.succeed(fakeSandbox),
+    } as unknown as DaytonaV2.CreateSandboxClient;
+
+    const layer = DaytonaV2SandboxBootstrap.layer.pipe(
+      Layer.provide(DaytonaV2SandboxPool.layerCreateSandbox(fakeClient, FAKE_RUNTIME_CONTEXT)),
+    );
+
+    return Effect.gen(function* () {
+      const bootstrapper = yield* DaytonaV2SandboxBootstrap.DaytonaV2SandboxBootstrap;
+      const result = yield* Effect.result(
+        bootstrapper.bootstrapAndStartLink({
+          target: { providerInstanceId: "plana-prod-acme", externalId: "sbx_acme_1" },
+          environmentId: EnvironmentId.make("env-acme-1"),
+          orgId: "org_acme",
+          relayUrl: "https://relay.planasolutions.ai",
+        }),
+      );
+      expect(Result.isFailure(result)).toBe(true);
+      if (Result.isFailure(result)) {
+        expect(result.failure).toMatchObject({
+          _tag: "DaytonaV2BootstrapError",
+          step: "connect_link",
+        });
+      }
+      expect(killed).toEqual(["proc-link-1"]);
+    }).pipe(Effect.provide(layer));
+  });
 });

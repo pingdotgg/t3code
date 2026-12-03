@@ -4,6 +4,7 @@ import * as Alchemy from "alchemy";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -255,7 +256,8 @@ const makeBootstrap = Effect.gen(function* () {
         const promptTimeoutMs = input.linkPromptTimeoutMs ?? 15_000;
         const decoder = new TextDecoder();
 
-        // Closing the scope detaches from the stream while `t3 connect link --headless` keeps polling.
+        // On success, closing the scope detaches from the stream while `t3 connect link --headless`
+        // keeps polling. On failure the process is killed so a retry does not race it.
         const { linkProcessId, prompt } = yield* Effect.scoped(
           Effect.gen(function* () {
             const proc = yield* sandbox.start(
@@ -273,6 +275,9 @@ const makeBootstrap = Effect.gen(function* () {
                   }),
                 },
               },
+            );
+            yield* Effect.addFinalizer((exit) =>
+              Exit.isFailure(exit) ? Effect.ignore(proc.kill()) : Effect.void,
             );
 
             let accumulated = "";
