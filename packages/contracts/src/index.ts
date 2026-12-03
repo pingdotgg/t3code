@@ -73,6 +73,7 @@ export * from "./workflow.ts";
 export * from "./worktreeMcp.ts";
 export * from "./resourceUsage.ts";
 export * from "./bot.ts";
+export * from "./botMemoryProvenance.ts";
 export * from "./downtimeRecovery.ts";
 export * from "./verificationEvidence.ts";
 export * from "./botRunReport.ts";

@@ -1666,6 +1666,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:bots:live",
       tag: WS_METHODS.botsSubscribe,
     }),
+    botMemoryProposalsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:bot-memory-proposals:live",
+      tag: WS_METHODS.botMemoryProposalsSubscribe,
+    }),
     botRunReportsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:bot-run-reports:live",
       tag: WS_METHODS.botRunReportsSubscribe,
@@ -1980,6 +1984,18 @@ export function createServerEnvironmentAtoms<R, E>(
     rotateScheduledTaskWebhookToken: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:scheduled-task:rotate-webhook-token",
       tag: WS_METHODS.scheduledTasksRotateWebhookToken,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    acceptBotMemoryProposal: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot-memory-proposals:accept",
+      tag: WS_METHODS.botMemoryProposalsAccept,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    deleteBotMemoryProposal: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot-memory-proposals:delete",
+      tag: WS_METHODS.botMemoryProposalsDelete,
       scheduler: configScheduler,
       concurrency: configConcurrency,
     }),

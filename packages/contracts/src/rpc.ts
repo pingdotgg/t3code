@@ -499,6 +499,15 @@ import {
   TeamUpsertInput,
 } from "./bot.ts";
 import {
+  BotMemoryProposalAcceptInput,
+  BotMemoryProposalAcceptResult,
+  BotMemoryProposalDeleteInput,
+  BotMemoryProposalDeleteResult,
+  BotMemoryProposalError,
+  BotMemoryProposalListInput,
+  BotMemoryProposalListResult,
+} from "./botMemoryProvenance.ts";
+import {
   DowntimeRecoveryCancelInput,
   DowntimeRecoveryCancelResult,
   DowntimeRecoveryError,
@@ -720,6 +729,10 @@ export const WS_METHODS = {
   scheduledTasksGetWebhookDelivery: "scheduledTasks.getWebhookDelivery",
 
   botsSubscribe: "bots.subscribe",
+  botMemoryProposalsList: "botMemoryProposals.list",
+  botMemoryProposalsSubscribe: "botMemoryProposals.subscribe",
+  botMemoryProposalsAccept: "botMemoryProposals.accept",
+  botMemoryProposalsDelete: "botMemoryProposals.delete",
   botRunReportsList: "botRunReports.list",
   botRunReportsSubscribe: "botRunReports.subscribe",
   botRunReportsResume: "botRunReports.resume",
@@ -2564,6 +2577,31 @@ const WsBotsSubscribeRpc = Rpc.make(WS_METHODS.botsSubscribe, {
   stream: true,
 });
 
+const WsBotMemoryProposalsListRpc = Rpc.make(WS_METHODS.botMemoryProposalsList, {
+  payload: BotMemoryProposalListInput,
+  success: BotMemoryProposalListResult,
+  error: Schema.Union([BotMemoryProposalError, EnvironmentAuthorizationError]),
+});
+
+const WsBotMemoryProposalsSubscribeRpc = Rpc.make(WS_METHODS.botMemoryProposalsSubscribe, {
+  payload: BotMemoryProposalListInput,
+  success: BotMemoryProposalListResult,
+  error: Schema.Union([BotMemoryProposalError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsBotMemoryProposalsAcceptRpc = Rpc.make(WS_METHODS.botMemoryProposalsAccept, {
+  payload: BotMemoryProposalAcceptInput,
+  success: BotMemoryProposalAcceptResult,
+  error: Schema.Union([BotMemoryProposalError, EnvironmentAuthorizationError]),
+});
+
+const WsBotMemoryProposalsDeleteRpc = Rpc.make(WS_METHODS.botMemoryProposalsDelete, {
+  payload: BotMemoryProposalDeleteInput,
+  success: BotMemoryProposalDeleteResult,
+  error: Schema.Union([BotMemoryProposalError, EnvironmentAuthorizationError]),
+});
+
 const WsBotRunReportsListRpc = Rpc.make(WS_METHODS.botRunReportsList, {
   payload: BotRunReportListInput,
   success: BotRunReportListResult,
@@ -2836,6 +2874,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsScheduledTasksListWebhookDeliveriesRpc,
   WsScheduledTasksGetWebhookDeliveryRpc,
   WsBotsSubscribeRpc,
+  WsBotMemoryProposalsListRpc,
+  WsBotMemoryProposalsSubscribeRpc,
+  WsBotMemoryProposalsAcceptRpc,
+  WsBotMemoryProposalsDeleteRpc,
   WsBotRunReportsListRpc,
   WsBotRunReportsSubscribeRpc,
   WsBotRunReportsResumeRpc,

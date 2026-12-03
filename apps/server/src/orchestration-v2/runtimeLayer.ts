@@ -36,6 +36,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as BotStore from "../bots/BotStore.ts";
+import * as MemoryProvenanceService from "../bots/MemoryProvenanceService.ts";
 import * as BotService from "../bots/BotService.ts";
 import * as UnattendedBudgetService from "../bots/UnattendedBudgetService.ts";
 import * as BotImportService from "../bots/import/BotImportService.ts";
@@ -329,6 +330,10 @@ const layerThreadLaunchProvided = ThreadLaunchService.layer.pipe(
   ),
 );
 const layerBotStoreProvided = BotStore.layer;
+// Exported beside the bot stores: the /mcp bots toolkit resolves it per call.
+const layerMemoryProvenanceProvided = MemoryProvenanceService.layer.pipe(
+  Layer.provide(layerBotStoreProvided),
+);
 const layerTeamStoreProvided = TeamStore.layer;
 const layerPipelineStoreProvided = PipelineStore.layer;
 const layerWorkflowsProvided = WorkflowRuntime.layer.pipe(
@@ -556,6 +561,7 @@ export const layerProduction = Layer.mergeAll(
   layerScheduledTaskProvided,
   // Exported, not just provided to the bot layers: the /mcp bots toolkit resolves it per call.
   layerBotStoreProvided,
+  layerMemoryProvenanceProvided,
   layerTeamStoreProvided,
   layerPipelineStoreProvided,
   layerTeamServiceProvided,
