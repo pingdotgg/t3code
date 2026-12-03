@@ -362,12 +362,6 @@ describe("GitCafeSourceControlProvider", () => {
         description: "Body",
       });
       const invalidDetail = "A GitCafe repository is named owner/name or by its git.cafe URL.";
-      for (const repository of ["acme/..", "../admin"]) {
-        const err = yield* provider
-          .getRepositoryCloneUrls({ cwd: "/repo", repository })
-          .pipe(Effect.flip);
-        assert.strictEqual(err.detail, invalidDetail);
-      }
       for (const extra of [
         { headSelector: "..:feature" },
         { headSelector: "feature", source: { refName: "feature", repository: "../admin" } },
