@@ -39,11 +39,6 @@ import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as WorkspaceFolders from "../../workspace/WorkspaceFolders.ts";
-import {
-  CHAT_THREAD_CREATION_DISABLED_MESSAGE,
-  ChatThreadCreationEnabled,
-  isChatThreadCreationRejected,
-} from "./ChatReplyCommands.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
 const modelSelection = { instanceId, model: "gpt-5.1-codex" };
@@ -191,7 +186,7 @@ const seedActiveRun = Effect.fn("chatReplyCommandsTest.seedActiveRun")(function*
 });
 
 it.effect(
-  "rejects public chat:true thread.create, blocks mutating t3:chat via thread.tag.set, and inherits t3:chat on fork",
+  "accepts public chat:true thread.create, blocks mutating t3:chat via thread.tag.set, and inherits t3:chat on fork",
   () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -200,27 +195,6 @@ it.effect(
       const projectId = ProjectId.make("project:chat-tags");
       const classicId = ThreadId.make("thread:classic-tags");
       const chatId = ThreadId.make("thread:chat-tags");
-
-      const rejected = yield* orchestrator
-        .dispatch({
-          type: "thread.create",
-          commandId: CommandId.make("cmd:create-chat-blocked"),
-          threadId: chatId,
-          projectId,
-          title: "Blocked Chat",
-          modelSelection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: null,
-          chat: true,
-          createdBy: "user",
-          creationSource: "web",
-        })
-        .pipe(Effect.flip);
-      assert.equal(rejected._tag, "OrchestratorCommandRejectedError");
-      assert.isTrue(isChatThreadCreationRejected(rejected));
-      assert.equal(rejected.cause, CHAT_THREAD_CREATION_DISABLED_MESSAGE);
 
       yield* orchestrator.dispatch({
         type: "thread.create",
@@ -259,23 +233,21 @@ it.effect(
       });
       assert.deepEqual((yield* projections.getThread(classicId)).tags, ["ops"]);
 
-      yield* orchestrator
-        .dispatch({
-          type: "thread.create",
-          commandId: CommandId.make("cmd:create-chat-seeded"),
-          threadId: chatId,
-          projectId,
-          title: "Seeded Chat",
-          modelSelection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: null,
-          chat: true,
-          createdBy: "user",
-          creationSource: "web",
-        })
-        .pipe(Effect.provideService(ChatThreadCreationEnabled, true));
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("cmd:create-chat-public"),
+        threadId: chatId,
+        projectId,
+        title: "Public Chat",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        chat: true,
+        createdBy: "user",
+        creationSource: "web",
+      });
       const chatThread = yield* projections.getThread(chatId);
       assert.isTrue(isChatThread(chatThread));
       assert.deepEqual(chatThread.tags, [CHAT_THREAD_TAG]);
@@ -324,23 +296,21 @@ it.effect(
       const turn1 = ProviderTurnId.make("pturn:chat:1");
       const turn2 = ProviderTurnId.make("pturn:chat:2");
 
-      yield* orchestrator
-        .dispatch({
-          type: "thread.create",
-          commandId: CommandId.make("cmd:create-chat-replies"),
-          threadId,
-          projectId,
-          title: "Chat Replies",
-          modelSelection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: null,
-          chat: true,
-          createdBy: "user",
-          creationSource: "web",
-        })
-        .pipe(Effect.provideService(ChatThreadCreationEnabled, true));
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("cmd:create-chat-replies"),
+        threadId,
+        projectId,
+        title: "Chat Replies",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        chat: true,
+        createdBy: "user",
+        creationSource: "web",
+      });
 
       yield* seedActiveRun({
         threadId,

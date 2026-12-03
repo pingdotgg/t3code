@@ -43,6 +43,7 @@ import {
   nonPlaceholderMessageCondition,
 } from "./messageSearchIndex.ts";
 import { loadOlderSettledThreadsPage } from "./ShellStream.ts";
+import { chatIndexedMessageGuardSql } from "../fork/chatMode/ChatFilter.ts";
 import { withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 
 // When the user last wrote in the thread aliased `threads`, as the clients
@@ -348,6 +349,7 @@ export const messageHitsQuery = (
               LIMIT 1 OFFSET ${MESSAGE_CANDIDATE_LIMIT - 1}
             ), 0)
             AND ${nonPlaceholderMessageCondition(sql)}
+            AND ${chatIndexedMessageGuardSql(sql)}
         `
     }
       -- Answers to an agent's question show inside its question card, where

@@ -106,6 +106,13 @@ import type * as Statement from "effect/sql/Statement";
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
+import {
+  filterChatThreadProjection,
+  isChatVisibleMessage,
+  isChatVisibleTurnItem,
+  redactChatTurnItem,
+} from "../fork/chatMode/ChatFilter.ts";
+import * as ChatHistory from "../fork/chatMode/ChatHistory.ts";
 import { DELEGATED_TASK_MESSAGE_CONDITION } from "./delegatedTaskMessage.ts";
 import {
   DEFERRED_COMMAND_MESSAGE_CONDITION,
@@ -915,6 +922,7 @@ export interface ProjectionStoreV2Shape {
       readonly schemaVersion: number;
       readonly snapshotSequence: number;
       readonly projection: OrchestrationV2ThreadProjection;
+      readonly chatHistory?: { readonly next: ChatHistory.ChatHistoryKey | null };
     },
     ProjectionStoreV2Error
   >;
@@ -927,6 +935,7 @@ type ProjectionWindow = Omit<
   readonly suppressLocal?: boolean | undefined;
   readonly forkRunIdsJson?: string | undefined;
   readonly historyAnchor?: { readonly threadId: ThreadId; readonly itemId: TurnItemId } | undefined;
+  readonly chatWalk?: ChatHistory.ChatHistoryWalk | undefined;
 };
 
 export class ProjectionStoreV2 extends Context.Service<ProjectionStoreV2, ProjectionStoreV2Shape>()(
@@ -3521,6 +3530,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       threadId: ThreadId,
       window: ProjectionWindow,
     ) {
+      if (window.chatWalk !== undefined) return ChatHistory.chatRetainedRows(sql, window.chatWalk);
       const eligible = sql`
                 WITH eligible AS NOT MATERIALIZED (
                   SELECT item.rowid AS item_rowid, item.payload_json, item.ordinal, item.turn_item_id,
@@ -4124,7 +4134,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           decodeTurnItemPayload,
           threadId,
         )(boundedTurnItemRows);
-        const storedTurnItems = decodedTurnItems.map((item, index) => {
+        const storedTurnItems = decodedTurnItems.map((rawItem, index) => {
+          const item = window?.chatWalk === undefined ? rawItem : redactChatTurnItem(rawItem);
           const row = boundedTurnItemRows[index]!;
           return row.work_last_id == null ||
             row.work_item_count == null ||
@@ -4211,6 +4222,83 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         const cohortPlanIds = cohortJson("planId");
         const cohortCheckpointIds = cohortJson("checkpointId");
         const cohortHandoffIds = cohortJson("contextHandoffId");
+        const isChatWindow = window?.chatWalk !== undefined;
+        const chatLocalCut =
+          isChatWindow &&
+          window.chatWalk.next !== null &&
+          window.chatWalk.next.threadId === threadId
+            ? window.chatWalk.next
+            : null;
+        const chatNeedsMeta =
+          isChatWindow &&
+          chatLocalCut !== null &&
+          (fields === undefined ||
+            fields.includes("plans") ||
+            fields.includes("checkpoints") ||
+            fields.includes("checkpointScopes"));
+        const chatSpanMeta = chatNeedsMeta
+          ? yield* sql<{
+              readonly run_id: string | null;
+              readonly node_id: string | null;
+              readonly plan_id: string | null;
+              readonly checkpoint_id: string | null;
+            }>`
+              SELECT DISTINCT run_id, node_id,
+                CASE WHEN type IN ('proposed_plan', 'todo_list') AND json_valid(payload_json)
+                  THEN json_extract(payload_json, '$.planId') END AS plan_id,
+                CASE WHEN type = 'checkpoint' AND json_valid(payload_json)
+                  THEN json_extract(payload_json, '$.checkpointId') END AS checkpoint_id
+              FROM orchestration_v2_projection_turn_items
+              WHERE thread_id = ${threadId}
+                AND (
+                  ordinal > ${chatLocalCut.ordinal}
+                  OR (ordinal = ${chatLocalCut.ordinal} AND turn_item_id > ${chatLocalCut.itemId})
+                )
+            `
+          : [];
+        const chatSpanRunIds = chatNeedsMeta
+          ? encodeIdList([
+              ...storedTurnItems.flatMap((item) => (item.runId === null ? [] : [item.runId])),
+              ...chatSpanMeta.flatMap((row) => (row.run_id === null ? [] : [row.run_id])),
+            ])
+          : cohortRunIds;
+        const chatSpanNodeIds = chatNeedsMeta
+          ? encodeIdList([
+              ...storedTurnItems.flatMap((item) => (item.nodeId === null ? [] : [item.nodeId])),
+              ...chatSpanMeta.flatMap((row) => (row.node_id === null ? [] : [row.node_id])),
+            ])
+          : cohortNodeIds;
+        const chatSpanPlanIds = chatNeedsMeta
+          ? encodeIdList(chatSpanMeta.flatMap((row) => (row.plan_id === null ? [] : [row.plan_id])))
+          : cohortPlanIds;
+        const chatSpanCheckpointIds = chatNeedsMeta
+          ? encodeIdList(
+              chatSpanMeta.flatMap((row) =>
+                row.checkpoint_id === null ? [] : [row.checkpoint_id],
+              ),
+            )
+          : cohortCheckpointIds;
+        const chatBoundedCheckpointWhere = sql`(
+          status IN ('pending','capturing')
+          OR (run_id IS NULL AND ordinal_within_scope = 0 AND status = 'ready')
+          OR checkpoint_id = (
+            SELECT checkpoint_id FROM orchestration_v2_projection_checkpoints
+            WHERE thread_id = ${threadId} AND status = 'ready'
+              AND app_run_ordinal IS NOT NULL
+            ORDER BY app_run_ordinal DESC LIMIT 1
+          )
+          OR checkpoint_id IN (SELECT value FROM json_each(${chatSpanCheckpointIds}))
+          OR run_id IN (SELECT value FROM json_each(${chatSpanRunIds}))
+          OR node_id IN (SELECT value FROM json_each(${chatSpanNodeIds}))
+          OR node_id IN (
+            SELECT value FROM json_each(${cohortNodeIds})
+          )
+          OR node_id IN (
+            SELECT subagent_id FROM orchestration_v2_projection_subagents
+            WHERE thread_id = ${threadId}
+              AND run_id IN (SELECT value FROM json_each(${chatSpanRunIds}))
+          )
+        )`;
         // A newer completion must keep an older active list from resurfacing after paging.
         const [latestTodoList] =
           window === undefined ||
@@ -4689,6 +4777,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   WHERE run.thread_id = ${threadId}
                     AND run.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
                     AND message.thread_id = ${threadId}
+                    ${window.chatWalk === undefined ? sql`` : sql`AND ${ChatHistory.chatVisibleMessageSql(sql, "message")}`}
                 )
                 ORDER BY created_at ASC, message_id ASC
               `,
@@ -4699,15 +4788,28 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 SELECT payload_json FROM orchestration_v2_projection_plans
                 WHERE thread_id = ${threadId} ORDER BY plan_id ASC
               `
-              : sql<PayloadRow>`
+              : isChatWindow && chatLocalCut === null
+                ? sql<PayloadRow>`
+                SELECT payload_json FROM orchestration_v2_projection_plans AS plan
+                WHERE plan.thread_id = ${threadId}
+                ORDER BY CASE WHEN plan_id = ${latestTodoList?.plan_id ?? null}
+                  THEN ${latestTodoList?.last_plan_id ?? null} ELSE plan_id END ASC,
+                  plan_id = ${latestTodoList?.plan_id ?? null} ASC
+              `
+                : sql<PayloadRow>`
                 SELECT payload_json FROM orchestration_v2_projection_plans AS plan
                 WHERE plan.thread_id = ${threadId}
                   AND (
                     (plan.status = 'active' AND NOT ${todoListOfSettledRun(sql`plan`)})
                     OR plan.plan_id = ${latestTodoList?.plan_id ?? null}
                     OR plan.plan_id IN (
-                      SELECT value FROM json_each(${cohortPlanIds})
+                      SELECT value FROM json_each(${isChatWindow ? chatSpanPlanIds : cohortPlanIds})
                     )
+                    ${
+                      isChatWindow
+                        ? sql`OR plan.run_id IN (SELECT value FROM json_each(${chatSpanRunIds}))`
+                        : sql``
+                    }
                   )
                 -- Keep the selected artifact last within its run for equal-run consumers.
                 ORDER BY CASE WHEN plan_id = ${latestTodoList?.plan_id ?? null}
@@ -4716,14 +4818,28 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               `,
           fields !== undefined && !fields.includes("checkpointScopes")
             ? Effect.succeed([])
-            : window === undefined
+            : window === undefined || (isChatWindow && chatLocalCut === null)
               ? sql<PayloadRow>`
             SELECT payload_json
             FROM orchestration_v2_projection_checkpoint_scopes
             WHERE thread_id = ${threadId}
             ORDER BY ordinal_within_parent ASC, scope_id ASC
           `
-              : sql<PayloadRow>`
+              : isChatWindow
+                ? sql<PayloadRow>`
+            SELECT payload_json FROM orchestration_v2_projection_checkpoint_scopes
+            WHERE thread_id = ${threadId}
+              AND (run_id IN (SELECT value FROM json_each(${chatSpanRunIds}))
+                OR node_id IN (SELECT value FROM json_each(${chatSpanNodeIds}))
+                OR node_id IN (SELECT value FROM json_each(${cohortNodeIds}))
+                OR kind = 'manual'
+                OR scope_id IN (
+                  SELECT scope_id FROM orchestration_v2_projection_checkpoints
+                  WHERE thread_id = ${threadId} AND ${chatBoundedCheckpointWhere}
+                ))
+            ORDER BY ordinal_within_parent ASC, scope_id ASC
+          `
+                : sql<PayloadRow>`
             SELECT payload_json FROM orchestration_v2_projection_checkpoint_scopes
             WHERE thread_id = ${threadId}
               AND (run_id IN (SELECT value FROM json_each(${cohortRunIds}))
@@ -4744,7 +4860,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ${filter?.checkpointIds === undefined ? sql`` : sql`AND checkpoint_id IN (SELECT value FROM json_each(${encodeIdList(filter.checkpointIds)}))`}
             ORDER BY scope_id ASC, ordinal_within_scope ASC
           `
-              : sql<PayloadRow>`
+              : isChatWindow && chatLocalCut === null
+                ? sql<PayloadRow>`
+            SELECT payload_json FROM orchestration_v2_projection_checkpoints
+            WHERE thread_id = ${threadId}
+            ORDER BY scope_id ASC, ordinal_within_scope ASC
+          `
+                : isChatWindow
+                  ? sql<PayloadRow>`
+            SELECT payload_json FROM orchestration_v2_projection_checkpoints
+            WHERE thread_id = ${threadId}
+              AND ${chatBoundedCheckpointWhere}
+            ORDER BY scope_id ASC, ordinal_within_scope ASC
+          `
+                  : sql<PayloadRow>`
             SELECT payload_json FROM orchestration_v2_projection_checkpoints
             WHERE thread_id = ${threadId}
               AND (status IN ('pending','capturing')
@@ -4840,7 +4969,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           decodeRows(decodeProviderThreadPayload, threadId)(providerThreadRows),
           decodeRows(decodeProviderTurnPayload, threadId)(providerTurnRows),
           decodeRows(decodeRuntimeRequestPayload, threadId)(runtimeRequestRows),
-          decodeRows(decodeMessagePayload, threadId)(messageRows),
+          decodeRows(
+            decodeMessagePayload,
+            threadId,
+          )(messageRows).pipe(
+            Effect.map((decoded) =>
+              window?.chatWalk === undefined ? decoded : decoded.filter(isChatVisibleMessage),
+            ),
+          ),
           decodeRows(decodePlanJson, threadId)(planRows),
           decodeRows(decodeCheckpointScopePayload, threadId)(checkpointScopeRows),
           decodeRows(decodeCheckpointPayload, threadId)(checkpointRows),
@@ -4951,6 +5087,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ? ["runs", "attempts", "turnItems"]
             : undefined,
         );
+        if (window?.chatWalk !== undefined) {
+          return ChatHistory.withChatVisibleTurnItems(projection, window.chatWalk);
+        }
         const forkedFrom = inheritedRunFork(projection.thread);
         if (forkedFrom === null || seenThreadIds.has(forkedFrom.threadId)) {
           return withLocalVisibleTurnItems(projection);
@@ -6919,6 +7058,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         WITH tool_rows AS (
           SELECT payload_json FROM orchestration_v2_projection_turn_items
           WHERE thread_id = ${threadId}
+            AND NOT ${ChatHistory.isChatThreadSql(sql, threadId)}
             AND type IN ('command_execution', 'dynamic_tool')
             AND (run_id IS NULL OR run_id NOT IN (
               SELECT run_id FROM orchestration_v2_projection_runs
@@ -7317,10 +7457,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       sql
         .withTransaction(
           Effect.gen(function* () {
-            const projection = yield* getThreadProjection(threadId);
+            const rawProjection = yield* getThreadProjection(threadId);
             // Deletion keeps the rows for surviving forks; a client reads the thread as gone.
-            if (projection.thread.deletedAt !== null)
+            if (rawProjection.thread.deletedAt !== null)
               return yield* new ProjectionStoreThreadNotFoundError({ threadId });
+            const projection = filterChatThreadProjection(rawProjection);
             const rows = yield* sql<{ readonly snapshot_sequence: number | null }>`
             SELECT MAX(sequence) AS snapshot_sequence
             FROM orchestration_events
@@ -8365,33 +8506,41 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       (effect, threadId) => effect.pipe(Effect.mapError(controlReadError(threadId))),
     );
 
-    const getThreadHistoryPage: ProjectionStoreV2Shape["getThreadHistoryPage"] = (
-      threadId,
-      cursor,
-      throughEntryId,
-      conversationOnly,
-      mode,
-    ) =>
-      mode === "detached" && throughEntryId !== undefined
-        ? Effect.gen(function* () {
-            const around = yield* readDetachedHistoryPage(
-              threadId,
-              cursor,
-              throughEntryId,
-              conversationOnly,
-            );
-            return (
-              around ??
-              (yield* readThreadHistoryPage(
-                threadId,
-                cursor,
-                throughEntryId,
-                conversationOnly,
-                mode,
-              ))
-            );
-          })
-        : readThreadHistoryPage(threadId, cursor, throughEntryId, conversationOnly, mode);
+    const getThreadHistoryPage: ProjectionStoreV2Shape["getThreadHistoryPage"] = Effect.fn(
+      "ProjectionStoreV2.getThreadHistoryPage",
+    )(function* (threadId, cursor, throughEntryId, conversationOnly, mode) {
+      const chatPage = yield* sql
+        .withTransaction(
+          ChatHistory.chatHistoryPage(
+            sql,
+            threadId,
+            cursor,
+            throughEntryId,
+            conversationOnly,
+            mode,
+            inheritedRunFork,
+            getForkSourceRunIds,
+          ),
+        )
+        .pipe(Effect.mapError(controlReadError(threadId)));
+      if (chatPage.kind === "not_found") {
+        return yield* new ProjectionStoreThreadNotFoundError({ threadId });
+      }
+      if (chatPage.kind === "page") return chatPage.page;
+      if (mode === "detached" && throughEntryId !== undefined) {
+        const around = yield* readDetachedHistoryPage(
+          threadId,
+          cursor,
+          throughEntryId,
+          conversationOnly,
+        );
+        return (
+          around ??
+          (yield* readThreadHistoryPage(threadId, cursor, throughEntryId, conversationOnly, mode))
+        );
+      }
+      return yield* readThreadHistoryPage(threadId, cursor, throughEntryId, conversationOnly, mode);
+    });
 
     /**
      * The rows `getTimelinePage` matches, cut after the first `limit + 1`, with their positions
@@ -8516,6 +8665,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       sql
         .withTransaction(
           Effect.gen(function* () {
+            if (options.itemId === undefined && options.view !== "activity") {
+              const chatKind = yield* ChatHistory.isChatThreadId(sql, threadId);
+              if (chatKind === "not_found") {
+                return yield* new ProjectionStoreThreadNotFoundError({ threadId });
+              }
+              if (chatKind === "chat") {
+                const index = yield* readSnapshotTimelineIndex(threadId, false);
+                return yield* ChatHistory.chatTimelineMessagePage(sql, index.visible, options);
+              }
+            }
             const local =
               options.attachmentId === undefined &&
               Number.isSafeInteger(options.limit) &&
@@ -8537,7 +8696,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           FROM orchestration_v2_projection_turn_items AS item,
             json_each(item.payload_json, '$.attachments') AS attachment
           WHERE item.thread_id IN ${sql.in([...new Set(index.visible.map((row) => row.sourceThreadId))])}
-            AND item.type = 'user_message'
+            AND item.type IN ('user_message', 'assistant_message')
             AND json_extract(attachment.value, '$.id') = ${options.attachmentId}`).map(
                         (row) => `${row.thread_id}:${row.turn_item_id}`,
                       ),
@@ -8660,6 +8819,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       `).map((row) => ThreadId.make(row.thread_id))[0] ??
                       threadId,
                   };
+            const chatWalk = yield* ChatHistory.selectChatSnapshotWindow(
+              sql,
+              threadId,
+              {
+                rowLimit: options.rowLimit,
+                ...(options.anchorItemId === undefined
+                  ? {}
+                  : { anchorItemId: options.anchorItemId }),
+              },
+              inheritedRunFork,
+              getForkSourceRunIds,
+            );
             const projection = yield* readProjection(threadId, new Set(), {
               rowLimit: options.rowLimit,
               userTurnLimit: options.userTurnLimit,
@@ -8668,6 +8839,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ? { anchorItemId: historyAnchor.itemId }
                 : {}),
               ...(historyAnchor === undefined ? {} : { historyAnchor }),
+              ...(chatWalk === null ? {} : { chatWalk }),
             });
             if (projection.thread.deletedAt !== null)
               return yield* new ProjectionStoreThreadNotFoundError({ threadId });
@@ -8687,7 +8859,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 WHERE request.thread_id = ${threadId} AND request.status = 'pending'
                   AND item.thread_id = ${threadId}
               `,
-            )).filter((item) => !retainedIds.has(item.id));
+            )).filter(
+              (item) =>
+                !retainedIds.has(item.id) &&
+                (chatWalk === null || isChatVisibleTurnItem(item, { forLive: false })),
+            );
             const windowProjection =
               pendingCards.length === 0
                 ? projection
@@ -8709,6 +8885,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               schemaVersion: ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
               snapshotSequence: rows[0]?.snapshot_sequence ?? 0,
               projection: windowProjection,
+              ...(chatWalk === null ? {} : { chatHistory: { next: chatWalk.next } }),
             };
           }),
         )

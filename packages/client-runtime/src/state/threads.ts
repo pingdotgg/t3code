@@ -1,6 +1,7 @@
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import {
+  isChatThread,
   isOrchestrationV2WorkActive,
   ORCHESTRATION_V2_WS_METHODS,
   type EnvironmentId as EnvironmentIdType,
@@ -823,6 +824,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     )
       return { _tag: "noop" };
     if (workAnchorId === undefined && current.history.loading) return { _tag: "busy" };
+    const chatThread = isChatThread(current.data.value.thread);
     let requestCursor = initialCursor;
     const isCurrent = (latest: EnvironmentThreadState) =>
       workAnchorId === undefined
@@ -895,7 +897,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               page.hasMoreHistory &&
               (jumping
                 ? !page.items.some(({ item }) => reachesTarget(item))
-                : !fromGap && !page.items.some(({ item }) => startsTurn(item)));
+                : !chatThread && !fromGap && !page.items.some(({ item }) => startsTurn(item)));
         if (keepPaging && (page.nextCursor === null || page.nextCursor === fetchCursor))
           return yield* failLoad(
             workAnchorId === undefined

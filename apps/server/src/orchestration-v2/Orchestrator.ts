@@ -18,7 +18,6 @@ import { threadIssueKeysEqual } from "@t3tools/contracts";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 import {
   type ChatReplyCommand,
-  chatThreadCreationRejection,
   chatThreadInitialTags,
   planChatReplyCommand,
   reservedChatTagRejection,
@@ -640,6 +639,7 @@ export interface OrchestratorV2Shape {
     readonly threadId?: ThreadId;
     readonly afterSequence?: number;
     readonly eventType?: OrchestrationV2DomainEvent["type"];
+    readonly predicate?: (stored: OrchestrationV2StoredEvent) => boolean;
   }) => Stream.Stream<OrchestrationV2StoredEvent, OrchestratorV2Error>;
   readonly streamDomainEvents: Stream.Stream<OrchestrationV2DomainEvent, OrchestratorV2Error>;
 }
@@ -4368,14 +4368,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return yield* new OrchestratorThreadAlreadyExistsError({
         commandId: command.commandId,
         threadId: command.threadId,
-      });
-    }
-    const chatCreationRejection = yield* chatThreadCreationRejection(command.chat);
-    if (chatCreationRejection !== undefined) {
-      return yield* new OrchestratorCommandRejectedError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause: chatCreationRejection,
       });
     }
 

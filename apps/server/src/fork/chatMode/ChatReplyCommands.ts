@@ -16,40 +16,10 @@ import {
   type NodeId,
   type ThreadId,
 } from "@t3tools/contracts";
-import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Predicate from "effect/Predicate";
 
 import type * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
-
-export const CHAT_THREAD_CREATION_DISABLED_MESSAGE = "Chat thread creation is not enabled yet.";
-
-/**
- * Public `chat: true` thread creation stays closed until read-side filtering lands.
- * Tests provide `true` per fiber to seed `t3:chat` threads without mutating global state.
- */
-export const ChatThreadCreationEnabled = Context.Reference<boolean>(
-  "t3/fork/chatMode/ChatThreadCreationEnabled",
-  { defaultValue: () => false },
-);
-
-export const chatThreadCreationRejection = (
-  chat: boolean | undefined,
-): Effect.Effect<string | undefined> =>
-  chat !== true
-    ? Effect.undefined
-    : Effect.map(ChatThreadCreationEnabled, (enabled) =>
-        enabled ? undefined : CHAT_THREAD_CREATION_DISABLED_MESSAGE,
-      );
-
-export function isChatThreadCreationRejected(error: unknown): boolean {
-  return (
-    Predicate.isObject(error) &&
-    error._tag === "OrchestratorCommandRejectedError" &&
-    error.cause === CHAT_THREAD_CREATION_DISABLED_MESSAGE
-  );
-}
 
 export function chatThreadInitialTags(chat: boolean | undefined): {
   readonly tags?: ReadonlyArray<string>;

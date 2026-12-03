@@ -1,9 +1,10 @@
-import type {
-  OrchestrationV2ProjectedTurnItem,
-  OrchestrationV2ThreadProjection,
-  OrchestrationV2TurnItem,
-  ThreadId,
-  TurnItemId,
+import {
+  isChatThread,
+  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2TurnItem,
+  type ThreadId,
+  type TurnItemId,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
@@ -712,6 +713,8 @@ export function buildBoundedThreadProjection(input: {
   readonly projection: OrchestrationV2ThreadProjection;
   readonly snapshotSequence: number;
   readonly policy?: ThreadHistoryPagePolicy | undefined;
+  /** Set when the caller bounded the visible rows itself: all of them stay, with this cursor. */
+  readonly window?: Pick<SelectTimelinePageResult, "nextCursor" | "hasMoreHistory"> | undefined;
 }): BoundedProjectionResult {
   const policy = input.policy ?? THREAD_HISTORY_PAGE_POLICY;
   const threadId = input.projection.thread.id;
@@ -730,11 +733,14 @@ export function buildBoundedThreadProjection(input: {
       latestTodoListOrdinal = ordinal;
     }
   }
+  const isChat = isChatThread(input.projection.thread);
   const controlProjection = {
     ...input.projection,
-    plans: input.projection.plans.filter(
-      (plan) => plan.status === "active" || plan.id === latestTodoList?.id,
-    ),
+    plans: isChat
+      ? input.projection.plans
+      : input.projection.plans.filter(
+          (plan) => plan.status === "active" || plan.id === latestTodoList?.id,
+        ),
     contextHandoffs: input.projection.contextHandoffs.filter(
       (handoff) => handoff.status === "pending" || handoff.status === "ready",
     ),
@@ -764,12 +770,15 @@ export function buildBoundedThreadProjection(input: {
   );
   const windowPolicy: ThreadHistoryPagePolicy = { ...policy, maxEncodedBytes: windowBudget };
 
-  const window = selectRecentTimelineWindow({
-    items: controlProjection.visibleTurnItems,
-    snapshotSequence: input.snapshotSequence,
-    policy: windowPolicy,
-    rowEncodedBytes: (row) => projectedRowBoundedSnapshotEncodedBytes(row, threadId),
-  });
+  const window =
+    input.window === undefined
+      ? selectRecentTimelineWindow({
+          items: controlProjection.visibleTurnItems,
+          snapshotSequence: input.snapshotSequence,
+          policy: windowPolicy,
+          rowEncodedBytes: (row) => projectedRowBoundedSnapshotEncodedBytes(row, threadId),
+        })
+      : { ...input.window, items: controlProjection.visibleTurnItems };
   const visibleTurnItems = renumberPositions(window.items);
   const windowTurnItems = localTurnItemsForVisibleWindow(controlProjection, visibleTurnItems);
   const dependencyTurnItems = retainedInterruptRequestTurnItems(
@@ -793,20 +802,22 @@ export function buildBoundedThreadProjection(input: {
   const visibleHandoffIds = new Set(
     turnItems.flatMap((item) => (item.type === "handoff" ? [String(item.contextHandoffId)] : [])),
   );
-  const plans = input.projection.plans
-    .filter(
-      (plan) =>
-        plan.status === "active" ||
-        plan.id === latestTodoList?.id ||
-        visiblePlanIds.has(String(plan.id)),
-    )
-    .map((plan) =>
-      plan.status === "active" || plan.id === latestTodoList?.id
-        ? plan
-        : plan.kind === "proposed_plan"
-          ? { ...plan, markdown: "", detailInTurnItem: true as const }
-          : { ...plan, explanation: undefined, detailInTurnItem: true as const },
-    );
+  const plans = isChat
+    ? input.projection.plans
+    : input.projection.plans
+        .filter(
+          (plan) =>
+            plan.status === "active" ||
+            plan.id === latestTodoList?.id ||
+            visiblePlanIds.has(String(plan.id)),
+        )
+        .map((plan) =>
+          plan.status === "active" || plan.id === latestTodoList?.id
+            ? plan
+            : plan.kind === "proposed_plan"
+              ? { ...plan, markdown: "", detailInTurnItem: true as const }
+              : { ...plan, explanation: undefined, detailInTurnItem: true as const },
+        );
   const contextHandoffs = input.projection.contextHandoffs
     .filter(
       (handoff) =>

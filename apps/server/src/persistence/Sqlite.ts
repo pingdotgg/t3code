@@ -10,6 +10,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
 import { hasPendingMigrations, runMigrations } from "./Migrations.ts";
 import { initializeV2Database } from "./initializeV2Database.ts";
+import { syncChatMessageSearchTriggers } from "../fork/chatMode/ChatHistory.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 
@@ -106,6 +107,7 @@ const dropRetiredForkTables = Effect.fn("SqlitePersistence.dropRetiredForkTables
   if (legacy.length > 0) {
     yield* sql`DROP TABLE IF EXISTS fork_display_mode_told;`;
   }
+  yield* syncChatMessageSearchTriggers(sql);
 });
 
 const layerSetup = makeLayerSetup(runMigrations().pipe(Effect.andThen(dropRetiredForkTables())));

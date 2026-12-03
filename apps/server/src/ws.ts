@@ -1,6 +1,7 @@
 import {
   AgentToolsListError,
   GitCommandError,
+  isChatThread,
   OrchestrationDispatchCommandError,
 } from "@t3tools/contracts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
@@ -81,6 +82,7 @@ import {
   type OrchestrationProjectShell,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ShellStreamItem,
+  type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadStreamItem,
   type ApplicationStoredEvent,
   type ProjectEntriesFailure,
@@ -192,6 +194,13 @@ import {
   projectThreadProjectionForWire,
   threadStreamEventItem,
 } from "./orchestration-v2/WireProjection.ts";
+import {
+  filterChatThreadProjection,
+  isChatVisibleStoredEvent,
+  redactChatDomainEvent,
+  redactChatThreadStreamItem,
+} from "./fork/chatMode/ChatFilter.ts";
+import * as ChatHistory from "./fork/chatMode/ChatHistory.ts";
 import { dedupeSnapshotBodies } from "@t3tools/shared/orchestrationV2DedupedBodies";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
@@ -989,15 +998,16 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
           }),
       ),
     );
-
-    const eventStreamFrom = (afterSequence: number) =>
+    const eventStreamFrom = (afterSequence: number, isChat: boolean) =>
       threadManagement
         .streamStoredEventsFrom({
           threadId: input.threadId,
           afterSequence,
+          ...(isChat ? { predicate: isChatVisibleStoredEvent } : {}),
         })
         .pipe(
           Stream.map(threadStreamEventItem),
+          isChat ? Stream.map(redactChatThreadStreamItem) : (stream) => stream,
           coalesceThreadLiveStream,
           Stream.mapError(
             (cause) =>
@@ -1009,7 +1019,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
           ),
         );
 
-    const loadReplayThrough = (afterSequence: number, throughSequence: number) =>
+    const loadReplayThrough = (afterSequence: number, throughSequence: number, isChat: boolean) =>
       applicationEvents
         .readAgentEvents({
           threadId: input.threadId,
@@ -1020,11 +1030,15 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
           skipUnknownEventTypes: true,
         })
         .pipe(
-          Stream.map((stored) => ({
-            kind: "event" as const,
-            sequence: stored.sequence,
-            event: projectDomainEventForWire(stored.event),
-          })),
+          isChat ? Stream.filter(isChatVisibleStoredEvent) : (stream) => stream,
+          Stream.map((stored) => {
+            const projected = projectDomainEventForWire(stored.event);
+            return {
+              kind: "event" as const,
+              sequence: stored.sequence,
+              event: isChat ? redactChatDomainEvent(projected) : projected,
+            };
+          }),
           Stream.runCollect,
           Effect.map((items) => Array.from(items)),
           Effect.mapError(
@@ -1063,9 +1077,11 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
         ),
       );
       const { snapshotSequence } = snapshot;
+      const isChat = isChatThread(snapshot.projection.thread);
       const snapshotItem = useBoundedSnapshot
         ? buildBoundedThreadStreamSnapshot({
             ...snapshot,
+            window: ChatHistory.chatWindow(snapshot),
             compactTurnItems: input.acceptCompactTurnItems === true,
             dedupeBodies,
             compactIds: input.acceptCompactIds === true,
@@ -1080,7 +1096,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
           })();
       return rpcInitialItems([snapshotItem]).pipe(
         Stream.concat(completionMarker),
-        Stream.concat(eventStreamFrom(snapshotSequence)),
+        Stream.concat(eventStreamFrom(snapshotSequence, isChat)),
         withLiveDedupe,
       );
     });
@@ -1138,21 +1154,43 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
       ) {
         return yield* snapshotThenLive();
       }
-      if (stats.hasCreateEvent) {
-        const shell = yield* threadManagement.getThreadShell(input.threadId).pipe(
-          Effect.mapError(
-            (cause) =>
-              new OrchestrationV2GetThreadProjectionError({
-                threadId: input.threadId,
-                message: `Failed to locate recreated orchestration V2 thread ${input.threadId}`,
-                cause,
-              }),
-          ),
-        );
-        // Retained creation events may describe deleted threads; replace replay only if a snapshot exists.
-        if (shell !== null) return yield* snapshotThenLive();
+      const shell =
+        stats.hasCreateEvent || typeof threadManagement.getThreadShell === "function"
+          ? yield* threadManagement.getThreadShell(input.threadId).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new OrchestrationV2GetThreadProjectionError({
+                    threadId: input.threadId,
+                    message: `Failed to locate orchestration V2 thread ${input.threadId}`,
+                    cause,
+                  }),
+              ),
+            )
+          : null;
+      // Retained creation events may describe deleted threads; replace replay only if a snapshot exists.
+      if (stats.hasCreateEvent && shell !== null) {
+        return yield* snapshotThenLive();
       }
-      const replayed = yield* loadReplayThrough(input.afterSequence, highWater);
+      const isChat =
+        shell !== null
+          ? isChatThread(shell)
+          : yield* Effect.gen(function* () {
+              if (typeof threadManagement.getThreadRecords === "function") {
+                const record = yield* threadManagement
+                  .getThreadRecords(input.threadId, [])
+                  .pipe(Effect.option);
+                if (Option.isSome(record)) {
+                  return isChatThread(record.value.thread);
+                }
+              }
+              const sqlOption = yield* Effect.serviceOption(SqlClient.SqlClient);
+              if (Option.isNone(sqlOption)) return false;
+              return yield* ChatHistory.isDeletedOrMissingChatThread(
+                sqlOption.value,
+                input.threadId,
+              ).pipe(Effect.orElseSucceed(() => false));
+            });
+      const replayed = yield* loadReplayThrough(input.afterSequence, highWater, isChat);
       // Pruning publishes its boundary before deleting, so a pass during the read shows up here.
       if (
         input.afterSequence < highWater &&
@@ -1186,7 +1224,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
       }
       return rpcInitialItems(replay).pipe(
         Stream.concat(completionMarker),
-        Stream.concat(eventStreamFrom(highWater)),
+        Stream.concat(eventStreamFrom(highWater, isChat)),
         withLiveDedupe,
       );
     }
@@ -1491,6 +1529,19 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     );
   },
 );
+
+export function projectLaunchedThreadResultForWire<
+  Result extends { readonly projection: OrchestrationV2ThreadProjection },
+>(result: Result): Result {
+  return {
+    ...result,
+    projection: projectThreadProjectionForWire(
+      isChatThread(result.projection.thread)
+        ? filterChatThreadProjection(result.projection)
+        : result.projection,
+    ),
+  };
+}
 
 export const layerWsRpc = (
   currentSession: EnvironmentAuth.AuthenticatedSession,
@@ -2295,6 +2346,7 @@ export const layerWsRpc = (
                       buildBoundedThreadProjection({
                         projection: projectThreadProjectionForWire(snapshot.projection),
                         snapshotSequence: snapshot.snapshotSequence,
+                        window: ChatHistory.chatWindow(snapshot),
                       }).projection,
                   ),
                   Effect.mapError(
@@ -2381,10 +2433,7 @@ export const layerWsRpc = (
                             Effect.ignore,
                           ),
                   ),
-                  Effect.map((result) => ({
-                    ...result,
-                    projection: projectThreadProjectionForWire(result.projection),
-                  })),
+                  Effect.map(projectLaunchedThreadResultForWire),
                   Effect.catchTags({
                     AttachmentClaimError: (cause) =>
                       new OrchestrationV2ThreadLaunchError({

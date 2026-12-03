@@ -71,10 +71,6 @@ import {
 } from "../../provider/CodexDeveloperInstructions.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import * as ServerSettings from "../../serverSettings.ts";
-import {
-  CHAT_THREAD_CREATION_DISABLED_MESSAGE,
-  ChatThreadCreationEnabled,
-} from "./ChatReplyCommands.ts";
 
 const PNG_BYTES = new Uint8Array([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
@@ -338,23 +334,21 @@ it.effect(
           const chatThreadId = ThreadId.make("thread:chat-tools");
           const classicThreadId = ThreadId.make("thread:classic-tools");
 
-          yield* orchestrator
-            .dispatch({
-              type: "thread.create",
-              commandId: CommandId.make("cmd:create-chat"),
-              threadId: chatThreadId,
-              projectId,
-              title: "Chat",
-              modelSelection,
-              runtimeMode: "full-access",
-              interactionMode: "default",
-              branch: null,
-              worktreePath: null,
-              chat: true,
-              createdBy: "user",
-              creationSource: "web",
-            })
-            .pipe(Effect.provideService(ChatThreadCreationEnabled, true));
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("cmd:create-chat"),
+            threadId: chatThreadId,
+            projectId,
+            title: "Chat",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            chat: true,
+            createdBy: "user",
+            creationSource: "web",
+          });
 
           yield* orchestrator.dispatch({
             type: "thread.create",
@@ -856,10 +850,11 @@ it("wires <t3_chat_mode> prompt into Claude (suppressing send_to_user instructio
   );
 });
 
-it.effect("t3_thread_launch rejects public chat: true with invalid_request before T3-4", () =>
+it.effect("t3_thread_launch forwards chat: true and returns a launched Chat thread", () =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
     const projectId = ProjectId.make("project:mcp-launch-chat");
+    const launchedThreadId = ThreadId.make("thread:mcp-launch-chat");
     const callerScope: McpInvocationContext.McpInvocationScope = {
       environmentId,
       requestNamespace: "client:launch-chat",
@@ -869,12 +864,12 @@ it.effect("t3_thread_launch rejects public chat: true with invalid_request befor
       issuedAt: 1,
     };
 
-    const rejected = yield* server
+    const result = yield* server
       .callTool({
         name: "t3_thread_launch",
         arguments: {
           projectId,
-          title: "Chat launch blocked",
+          title: "Chat launch enabled",
           modelSelection,
           chat: true,
         },
@@ -883,9 +878,10 @@ it.effect("t3_thread_launch rejects public chat: true with invalid_request befor
         Effect.provideService(McpInvocationContext.McpInvocationContext, callerScope),
         Effect.provideService(McpSchema.McpServerClient, mcpClient),
       );
-    expect(declaredFailure(rejected)).toMatchObject({
-      code: "invalid_request",
-      message: CHAT_THREAD_CREATION_DISABLED_MESSAGE,
+    assert.isNotTrue(result.isError);
+    expect(result.structuredContent).toMatchObject({
+      threadId: launchedThreadId,
+      projectId,
     });
   }).pipe(
     Effect.provide(
@@ -919,18 +915,22 @@ it.effect("t3_thread_launch rejects public chat: true with invalid_request befor
             Layer.mock(ThreadLaunch.ThreadLaunchService)({
               launch: (input) => {
                 expect(input.chat).toBe(true);
-                return Effect.fail(
-                  new ThreadLaunch.ThreadLaunchError({
-                    commandId: input.commandId,
-                    projectId: input.projectId,
-                    operation: "create-thread",
-                    cause: new Orchestrator.OrchestratorCommandRejectedError({
-                      commandId: input.commandId,
-                      commandType: "thread.create",
-                      cause: CHAT_THREAD_CREATION_DISABLED_MESSAGE,
-                    }),
-                  }),
-                );
+                return Effect.succeed({
+                  threadId: ThreadId.make("thread:mcp-launch-chat"),
+                  workspacePreparationPending: false,
+                  projection: {
+                    thread: {
+                      id: ThreadId.make("thread:mcp-launch-chat"),
+                      projectId: input.projectId,
+                      title: input.title,
+                      modelSelection: input.modelSelection,
+                      runtimeMode: input.runtimeMode,
+                      interactionMode: input.interactionMode,
+                      tags: ["t3:chat"],
+                    },
+                    runs: [],
+                  },
+                } as never);
               },
             }),
           ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
