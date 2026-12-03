@@ -1206,18 +1206,6 @@ export const layerDpopClientApi = HttpApiBuilder.group(
                 reason: "endpoint_response_invalid",
                 traceId,
               }),
-            EnvironmentWakeError: (error, traceId) =>
-              error.reason === "wake_timed_out"
-                ? new RelayEnvironmentEndpointTimedOutError({
-                    code: "environment_endpoint_timed_out",
-                    traceId,
-                  })
-                : new RelayEnvironmentEndpointUnavailableError({
-                    code: "environment_endpoint_unavailable",
-                    reason: "endpoint_request_failed",
-                    endpointFailure: "tunnel_down",
-                    traceId,
-                  }),
           }),
         ),
       );

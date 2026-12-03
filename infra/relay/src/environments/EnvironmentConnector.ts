@@ -162,8 +162,10 @@ export class EnvironmentConnector extends Context.Service<
     readonly status: (input: {
       readonly userId: string;
       readonly environmentId: string;
-      readonly wake?: boolean;
-    }) => Effect.Effect<RelayEnvironmentStatusResponse, EnvironmentConnectorError>;
+    }) => Effect.Effect<
+      RelayEnvironmentStatusResponse,
+      Exclude<EnvironmentConnectorError, EnvironmentWakeClient.EnvironmentWakeError>
+    >;
   }
 >()("t3code-relay/environments/EnvironmentConnector") {}
 
@@ -448,25 +450,44 @@ const make = Effect.gen(function* () {
         link,
         allocation,
       });
-      const wakeResult =
-        input.wake === true
-          ? yield* wakeClient.wake({
-              userId: input.userId,
-              environmentId: link.environmentId,
-            })
-          : { outcome: "noop" as const };
-      yield* Effect.annotateCurrentSpan({
-        "relay.wake.outcome": wakeResult.outcome,
-      });
-      const checkedAt = DateTime.formatIso(yield* DateTime.now);
-      const traceId = yield* currentTraceId;
-      const environmentClient = yield* makeEnvironmentClient(endpoint.httpBaseUrl);
-      const retryDelays = wakeResult.outcome === "woken" ? ENVIRONMENT_WAKE_RETRY_DELAYS_MS : [];
-
-      const runHealthAttempt = Effect.fnUntraced(function* () {
-        const now = yield* DateTime.now;
-        const expiresAt = DateTime.add(now, { minutes: 2 });
-        const nonce = yield* random.uuidV4().pipe(
+      const now = yield* DateTime.now;
+      const expiresAt = DateTime.add(now, { minutes: 2 });
+      const nonce = yield* random.uuidV4().pipe(
+        Effect.mapError(
+          (cause) =>
+            new EnvironmentMintRequestFailed({
+              environmentId: input.environmentId,
+              operation: "status",
+              cause,
+            }),
+        ),
+      );
+      const payload = {
+        iss: relayIssuer,
+        aud: `t3-env:${link.environmentId}`,
+        sub: input.userId,
+        jti: yield* random.uuidV4().pipe(
+          Effect.mapError(
+            (cause) =>
+              new EnvironmentMintRequestFailed({
+                environmentId: input.environmentId,
+                operation: "status",
+                cause,
+              }),
+          ),
+        ),
+        iat: Math.floor(now.epochMilliseconds / 1_000),
+        exp: Math.floor(expiresAt.epochMilliseconds / 1_000),
+        environmentId: link.environmentId,
+        nonce,
+        scope: ["environment:status"],
+      } satisfies RelayCloudEnvironmentHealthProofPayload;
+      const proof = yield* mint
+        .sign({
+          typ: RELAY_HEALTH_REQUEST_TYP,
+          payload,
+        })
+        .pipe(
           Effect.mapError(
             (cause) =>
               new EnvironmentMintRequestFailed({
@@ -476,67 +497,17 @@ const make = Effect.gen(function* () {
               }),
           ),
         );
-        const payload = {
-          iss: relayIssuer,
-          aud: `t3-env:${link.environmentId}`,
-          sub: input.userId,
-          jti: yield* random.uuidV4().pipe(
-            Effect.mapError(
-              (cause) =>
-                new EnvironmentMintRequestFailed({
-                  environmentId: input.environmentId,
-                  operation: "status",
-                  cause,
-                }),
-            ),
-          ),
-          iat: Math.floor(now.epochMilliseconds / 1_000),
-          exp: Math.floor(expiresAt.epochMilliseconds / 1_000),
-          environmentId: link.environmentId,
-          nonce,
-          scope: ["environment:status"],
-        } satisfies RelayCloudEnvironmentHealthProofPayload;
-        const proof = yield* mint
-          .sign({
-            typ: RELAY_HEALTH_REQUEST_TYP,
-            payload,
-          })
-          .pipe(
-            Effect.mapError(
-              (cause) =>
-                new EnvironmentMintRequestFailed({
-                  environmentId: input.environmentId,
-                  operation: "status",
-                  cause,
-                }),
-            ),
-          );
-        return yield* environmentClient.connect.health({ payload: { proof } }).pipe(
-          withoutRedirects,
-          Effect.match({
-            onFailure: (cause) => ({ _tag: "Failure" as const, cause, nonce, issuedAt: now }),
-            onSuccess: (response) => ({ _tag: "Success" as const, response, nonce, issuedAt: now }),
-          }),
-        );
-      });
-
-      const responseOption = yield* Effect.gen(function* () {
-        for (let attempt = 0; attempt <= retryDelays.length; attempt += 1) {
-          const outcome = yield* runHealthAttempt();
-          if (outcome._tag === "Success") {
-            return outcome;
-          }
-          const diagnosis = yield* diagnoseEndpointFailure(outcome.cause);
-          const delayMs = retryDelays[attempt];
-          if (delayMs !== undefined && isRetryableAfterWakeFailure(diagnosis.endpointFailure)) {
-            yield* Effect.sleep(Duration.millis(delayMs));
-            continue;
-          }
-          return { ...outcome, diagnosis };
-        }
-        return yield* Effect.die("unreachable health retry loop exit");
-      }).pipe(Effect.timeoutOption(Duration.millis(ENVIRONMENT_MINT_REQUEST_TIMEOUT_MS)));
-
+      const checkedAt = DateTime.formatIso(now);
+      const traceId = yield* currentTraceId;
+      const environmentClient = yield* makeEnvironmentClient(endpoint.httpBaseUrl);
+      const responseOption = yield* environmentClient.connect.health({ payload: { proof } }).pipe(
+        withoutRedirects,
+        Effect.match({
+          onFailure: (cause) => ({ _tag: "Failure" as const, cause }),
+          onSuccess: (response) => ({ _tag: "Success" as const, response }),
+        }),
+        Effect.timeoutOption(Duration.millis(ENVIRONMENT_MINT_REQUEST_TIMEOUT_MS)),
+      );
       if (Option.isNone(responseOption)) {
         yield* Effect.annotateCurrentSpan({
           "relay.environment_health.outcome": "timeout",
@@ -560,7 +531,7 @@ const make = Effect.gen(function* () {
       }
       if (responseOption.value._tag === "Failure") {
         const failureReason = environmentHealthRequestFailureReason(responseOption.value.cause);
-        const diagnosis = responseOption.value.diagnosis;
+        const diagnosis = yield* diagnoseEndpointFailure(responseOption.value.cause);
         yield* Effect.annotateCurrentSpan({
           "relay.environment_health.outcome": "failure",
           "relay.environment_health.failure_reason": failureReason,
@@ -585,12 +556,12 @@ const make = Effect.gen(function* () {
           traceId,
         };
       }
-      const { response: decoded, nonce, issuedAt } = responseOption.value;
+      const decoded = responseOption.value.response;
       const verified = yield* verifyEnvironmentHealthResponse({
         response: decoded,
         environmentId: input.environmentId,
         requestNonce: nonce,
-        requestIssuedAt: issuedAt,
+        requestIssuedAt: now,
         environmentPublicKeys: [link.environmentPublicKey],
         relayIssuer,
         now: yield* DateTime.now,
