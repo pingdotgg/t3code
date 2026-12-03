@@ -3,8 +3,8 @@
 # - its user invci: no docker, a group of its own, and one sudo command, the zone deploy (/usr/local/sbin/invz-deploy);
 # - the runner, actions/runner checked by its sum, in /home/invci/runner, registered to amiriteorg's runner group "invincible"
 #   (amiriteorg/invincible alone) with the label invincible-ultra;
-# - its unit, the runner's own with a drop-in of root's: the egress rule (egress.nft) loaded before every start with the
-#   unit's cgroup, the job-started hook (job-started.sh), and nice;
+# - its unit, root's own (svc.sh's, never run as root: the runner's folder is its user's), with a drop-in: the egress rule
+#   (egress.nft) loaded before every start with the unit's cgroup, the job-started hook (job-started.sh), and nice;
 # - the deploy: root's copies of fork/ultra's zone.sh, release.sh, gate.sh and invz.service in /usr/local/lib/invz, and the
 #   zones it may deploy to (/etc/invz-deploy.zones: inv2a 7490).
 # Nothing of another runner, zone or the old fork's live server is touched. The registration token is read from stdin and is
@@ -12,7 +12,8 @@
 # usage: gh api -X POST orgs/amiriteorg/actions/runners/registration-token --jq .token | ssh root@<host> bash <copy>/setup.sh
 set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "as root" >&2; exit 1; }
-HERE=$(cd "$(dirname "$0")" && pwd) && ULTRA=$(dirname "$HERE")
+HERE=$(cd "$(dirname "$0")" && pwd)
+ULTRA=$(dirname "$HERE")
 U=invci NAME=invincible-ultra VERSION=2.338.2 SUM=baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40
 UNIT=actions.runner.amiriteorg.$NAME.service R=/home/$U/runner
 
@@ -23,15 +24,21 @@ install -d -o "$U" -g "$U" -m 700 "/home/$U/gates"
 
 install -d -m 755 "/etc/$U" /usr/local/lib/invz
 install -m 755 "$HERE/job-started.sh" "/etc/$U/job-started.sh"
-sed -e "s#@UNIT@#$UNIT#g" "$HERE/egress.nft" > "/etc/$U/.egress.nft" && chmod 644 "/etc/$U/.egress.nft" && mv "/etc/$U/.egress.nft" "/etc/$U/egress.nft"
+# One command a line: under set -e a failure inside an && chain doesn't stop the script.
+sed -e "s#@UNIT@#$UNIT#g" "$HERE/egress.nft" > "/etc/$U/.egress.nft"
+chmod 644 "/etc/$U/.egress.nft"
+mv "/etc/$U/.egress.nft" "/etc/$U/egress.nft"
 for f in zone.sh release.sh gate.sh invz.service; do install -m 644 "$ULTRA/$f" "/usr/local/lib/invz/$f"; done
 install -m 755 "$HERE/deploy.sh" /usr/local/sbin/invz-deploy
 [ -e /etc/invz-deploy.zones ] || printf 'inv2a 7490\n' > /etc/invz-deploy.zones
 printf '%s ALL=(root) NOPASSWD: /usr/local/sbin/invz-deploy\n' "$U" > /etc/sudoers.d/.invci
-chmod 440 /etc/sudoers.d/.invci && visudo -cqf /etc/sudoers.d/.invci && mv /etc/sudoers.d/.invci /etc/sudoers.d/invci
+chmod 440 /etc/sudoers.d/.invci
+visudo -cqf /etc/sudoers.d/.invci
+mv /etc/sudoers.d/.invci /etc/sudoers.d/invci
 
 if [ ! -x "$R/config.sh" ]; then
-  T=$(mktemp -d) && trap 'rm -rf "$T"' EXIT
+  T=$(mktemp -d)
+  trap 'rm -rf "$T"' EXIT
   curl -fsSL -o "$T/runner.tgz" "https://github.com/actions/runner/releases/download/v$VERSION/actions-runner-linux-x64-$VERSION.tar.gz"
   echo "$SUM  $T/runner.tgz" | sha256sum --check --quiet
   install -d -o "$U" -g "$U" -m 700 "$R"
@@ -45,7 +52,25 @@ if [ ! -e "$R/.runner" ]; then
     --runnergroup invincible --name "$NAME" --labels invincible-ultra --work _work --replace > /dev/null)
   unset TOKEN
 fi
-[ -e "/etc/systemd/system/$UNIT" ] || (cd "$R" && ./svc.sh install "$U" > /dev/null)
+# The unit is root's own, as svc.sh would write it: root runs nothing in the runner's folder, which its user can change.
+[ -x "$R/runsvc.sh" ] || runuser -u "$U" -- cp "$R/bin/runsvc.sh" "$R/runsvc.sh"
+cat > "/etc/systemd/system/.$UNIT" << UNITFILE
+[Unit]
+Description=GitHub Actions Runner (amiriteorg.$NAME)
+After=network-online.target
+
+[Service]
+ExecStart=$R/runsvc.sh
+User=$U
+WorkingDirectory=$R
+KillMode=process
+KillSignal=SIGTERM
+TimeoutStopSec=5min
+
+[Install]
+WantedBy=multi-user.target
+UNITFILE
+mv "/etc/systemd/system/.$UNIT" "/etc/systemd/system/$UNIT"
 install -d -m 755 "/etc/systemd/system/$UNIT.d"
 cat > "/etc/systemd/system/$UNIT.d/invincible.conf" << CONF
 # Root's own (fork/ultra/runner/setup.sh): never without its egress rule, whose input chain names this unit's cgroup.
@@ -60,5 +85,6 @@ systemctl daemon-reload
 systemctl enable --quiet "$UNIT"
 systemctl restart "$UNIT"
 sleep 2
-systemctl is-active --quiet "$UNIT" && nft list table inet "$U" > /dev/null
+systemctl is-active --quiet "$UNIT"
+nft list table inet "$U" > /dev/null
 echo "runner $NAME ready: user $U ($(id -u "$U")), unit $UNIT, egress table inet $U"

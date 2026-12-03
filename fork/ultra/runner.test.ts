@@ -5,7 +5,6 @@
 import * as NodeAssert from "node:assert/strict";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
-import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeTest from "node:test";
@@ -41,14 +40,15 @@ git("switch", "-q", "-c", "side");
 git("commit", "-q", "--allow-empty", "-m", "on a branch");
 const OFF_MAIN = git("rev-parse", "HEAD");
 
-// ss lists what LISTENING says; timeout runs its command (the machine's may be missing, as on a Mac).
+// ss lists what LISTENING says; timeout stands for the hook's one probe, and answers when ANSWERS says so: no test leans on
+// this machine's own network or walls.
 NodeFS.mkdirSync(stubs);
 NodeFS.writeFileSync(
   NodePath.join(stubs, "ss"),
   '#!/bin/bash\n[ -z "${LISTENING:-}" ] || echo "LISTEN 0 4096 $LISTENING 0.0.0.0:*"\n',
   { mode: 0o755 },
 );
-NodeFS.writeFileSync(NodePath.join(stubs, "timeout"), '#!/bin/bash\nshift\nexec "$@"\n', {
+NodeFS.writeFileSync(NodePath.join(stubs, "timeout"), '#!/bin/bash\n[ "${ANSWERS:-}" = 1 ]\n', {
   mode: 0o755,
 });
 
@@ -58,7 +58,7 @@ function hook(
   ref: string,
   workflowRef: string,
   sha: string = ON_MAIN,
-  options: { from?: string; listening?: string } = {},
+  options: { from?: string; listening?: string; answers?: boolean } = {},
 ) {
   return NodeChildProcess.spawnSync("bash", [HOOK], {
     encoding: "utf8",
@@ -66,6 +66,7 @@ function hook(
       ...gitEnv,
       PATH: `${stubs}:/usr/bin:/bin`,
       LISTENING: options.listening ?? "",
+      ANSWERS: options.answers ? "1" : "",
       // GitHub's repository, read from the local one.
       GIT_CONFIG_COUNT: "1",
       GIT_CONFIG_KEY_0: `url.file://${options.from ?? origin}.insteadOf`,
@@ -153,46 +154,23 @@ NodeTest.test("a main that can't be read refuses the job", () => {
 
 NodeTest.test(
   "a port below the ephemeral range that answers (the egress rule is gone) refuses the job",
-  async (t) => {
-    const server = NodeNet.createServer();
-    let port = 0;
-    for (const tried of [21_731, 22_417, 23_109, 24_883]) {
-      const ok = await new Promise<boolean>((resolve) => {
-        server.once("error", () => resolve(false));
-        server.listen(tried, "127.0.0.1", () => resolve(true));
-      });
-      if (ok) {
-        port = tried;
-        break;
-      }
-    }
-    NodeAssert.notEqual(port, 0, "no free port to listen on");
-    // Where this machine shuts such a port to the test itself (Ultra's build user is walled too), the case can't be made.
-    const reachable = await new Promise<boolean>((resolve) => {
-      const socket = NodeNet.connect(port, "127.0.0.1", () => {
-        socket.destroy();
-        resolve(true);
-      });
-      socket.once("error", () => resolve(false));
+  () => {
+    const open = hook(REPO, "push", "refs/heads/main", MAIN, ON_MAIN, {
+      listening: "127.0.0.1:7480",
+      answers: true,
     });
-    if (!reachable) {
-      await new Promise((resolve) => server.close(resolve));
-      t.skip(`127.0.0.1:${port} is shut to this test by this machine's own egress rule`);
-      return;
-    }
-    try {
-      const open = hook(REPO, "push", "refs/heads/main", MAIN, ON_MAIN, {
-        listening: `127.0.0.1:${port}`,
-      });
-      NodeAssert.equal(open.status, 1);
-      NodeAssert.match(open.stderr, /egress rule doesn't hold: 127\.0\.0\.1:\d+ answered/);
-    } finally {
-      await new Promise((resolve) => server.close(resolve));
-    }
-    // Shut (nothing listens there now, as the rule makes it look): taken.
+    NodeAssert.equal(open.status, 1);
+    NodeAssert.match(open.stderr, /egress rule doesn't hold: 127\.0\.0\.1:7480 answered/);
+    // The same port shut, as the rule makes it: taken.
     const shut = hook(REPO, "push", "refs/heads/main", MAIN, ON_MAIN, {
-      listening: `127.0.0.1:${port}`,
+      listening: "127.0.0.1:7480",
     });
     NodeAssert.equal(shut.status, 0, shut.stderr);
+    // Only ports below loopback's ephemeral range are tried: an answering one above it is a job's own.
+    const ephemeral = hook(REPO, "push", "refs/heads/main", MAIN, ON_MAIN, {
+      listening: "127.0.0.1:40000",
+      answers: true,
+    });
+    NodeAssert.equal(ephemeral.status, 0, ephemeral.stderr);
   },
 );

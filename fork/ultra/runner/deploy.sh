@@ -3,7 +3,8 @@
 # zone, for the CI runner's deploy job (.github/workflows/ultra.yml; `sudo -n`, the runner's one command, /etc/sudoers.d/invci).
 # Root's own copy in /usr/local/sbin, of fork/ultra/runner/deploy.sh as setup.sh installed it. Nothing of the commit runs as
 # root, and of the runner's files root reads none: the gate's record is read as the runner's user, by root's copy of gate.sh.
-#   1. the commit is on main (main's history from GitHub, its commits alone);
+#   1. the commit is on main (main's history from GitHub, its commits alone), and isn't older than the zone's live one: a
+#      re-run of an older run never moves a zone back (fork/release-ultra.sh, by hand, can);
 #   2. its gate passed (/home/invci/gates/inv2-<sha12>, fork/ultra/gate.sh);
 #   3. the release builder builds it from the commit fetched anew (fork/ultra/build.sh, as invrelease);
 #   4. root's copies of the zone's unit and release script put it in place (fork/ultra/release.sh: it goes back to the
@@ -23,11 +24,20 @@ as() {
   (cd / && runuser -u "$user" -- env -i HOME="/home/$user" USER="$user" LOGNAME="$user" SHELL=/bin/bash LANG=C.UTF-8 PATH=/usr/bin:/bin "$@")
 }
 
+LIVE=$(readlink "/opt/invz-$ZONE/current" 2> /dev/null | sed -n 's#^releases/\([0-9a-f]\{40\}\)$#\1#p')
+[ "$LIVE" != "$SHA" ] || { echo "$SHORT is live in $ZONE already"; exit 0; }
+code=0
 as invrelease bash -c 'set -e; t=$(mktemp -d); trap "rm -rf \"$t\"" EXIT
   git clone -q --bare --filter=tree:0 --single-branch --branch main --no-tags "$1" "$t"
-  GIT_NO_LAZY_FETCH=1 git -C "$t" merge-base --is-ancestor "$2" main' _ "$REPO" "$SHA" ||
-  { echo "no release of $SHA: it isn't on main" >&2; exit 1; }
-echo "$SHORT is on main"
+  GIT_NO_LAZY_FETCH=1 git -C "$t" merge-base --is-ancestor "$2" main || exit 2
+  if [ -n "$3" ] && GIT_NO_LAZY_FETCH=1 git -C "$t" merge-base --is-ancestor "$2" "$3" 2> /dev/null; then exit 3; fi' \
+  _ "$REPO" "$SHA" "$LIVE" || code=$?
+case $code in
+  0) echo "$SHORT is on main, after what's live in $ZONE (${LIVE:0:12})" ;;
+  2) echo "no release of $SHA: it isn't on main" >&2; exit 1 ;;
+  3) echo "no release of $SHA: it is older than what's live in $ZONE (${LIVE:0:12})" >&2; exit 1 ;;
+  *) echo "no release of $SHA: main couldn't be read" >&2; exit 1 ;;
+esac
 
 VERDICT=$(as invci bash "$LIB/gate.sh" "$GATE" "$SHA" || true)
 printf '%s\n' "$VERDICT"
