@@ -155,16 +155,27 @@ export const AcpRegistrySession = Schema.Struct({
 });
 export type AcpRegistrySession = typeof AcpRegistrySession.Type;
 
+// ACP cursors are opaque; agents may encode the pages they already returned in them.
+export const ACP_REGISTRY_SESSION_CURSOR_MAX_LENGTH = 65_536;
+export const ACP_REGISTRY_LEGACY_SESSION_CURSOR_MAX_LENGTH = 2_048;
+const AcpRegistrySessionCursor = Schema.String.check(
+  Schema.isMaxLength(ACP_REGISTRY_SESSION_CURSOR_MAX_LENGTH),
+);
+
 export const AcpRegistryListSessionsInput = Schema.Struct({
   instanceId: ProviderInstanceId,
   projectId: ProjectId,
-  cursor: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(2_048))),
+  cursor: Schema.optionalKey(AcpRegistrySessionCursor),
 });
 export type AcpRegistryListSessionsInput = typeof AcpRegistryListSessionsInput.Type;
 
 export const AcpRegistryListSessionsResult = Schema.Struct({
   sessions: Schema.Array(AcpRegistrySession).check(Schema.isMaxLength(256)),
-  nextCursor: Schema.NullOr(Schema.String.check(Schema.isMaxLength(2_048))),
+  // Clients built before `longNextCursor` reject a longer `nextCursor`, so it carries those instead.
+  nextCursor: Schema.NullOr(
+    Schema.String.check(Schema.isMaxLength(ACP_REGISTRY_LEGACY_SESSION_CURSOR_MAX_LENGTH)),
+  ),
+  longNextCursor: Schema.optionalKey(AcpRegistrySessionCursor),
   canLoad: Schema.Boolean,
   canResume: Schema.Boolean,
   canDelete: Schema.Boolean,
