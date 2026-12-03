@@ -63,6 +63,9 @@ type H = Html.H<SidebarMessage>;
 
 export const AddProjectInput = Html.ref("SidebarAddProjectInput", "input");
 export const CustomSnoozeInput = Html.ref("SidebarCustomSnoozeInput", "input");
+/** A project filter row, by `projectKey`: the arrow keys scroll the active one into view. */
+export const ProjectScopeRow = Html.ref("SidebarProjectScopeRow", "div");
+const projectRowId = (key: string) => `sidebar-project-scope-${encodeURIComponent(key)}`;
 
 function kitItems(items: ReadonlyArray<SidebarMenuItem>) {
   return items.map((item) => ({
@@ -169,7 +172,7 @@ export function SidebarContextMenu(
 }
 
 const SCOPE_ROW =
-  "group/scope-row flex min-h-8 w-full cursor-pointer select-none items-center gap-2 rounded-sm px-2 py-1 text-left text-base outline-none hover:bg-foreground/[0.09] focus-visible:bg-foreground/[0.09] sm:min-h-7 sm:text-sm";
+  "group/scope-row flex min-h-8 w-full cursor-pointer select-none items-center gap-2 rounded-sm px-2 py-1 text-left text-base outline-none hover:bg-foreground/[0.09] focus-visible:bg-foreground/[0.09] data-highlighted:bg-foreground/[0.09] sm:min-h-7 sm:text-sm";
 
 /** apps/web's ProjectScopeRowIcon badge: a check on the row's icon when it's in the filter. */
 function ScopeCheck(h: H, selected: boolean) {
@@ -208,6 +211,9 @@ export function ProjectScopePopover(
   popover: Pick<Popover.PopoverParts, "portal" | "positioner" | "popup">,
 ) {
   const visible = filterProjectsByQuery(projects, model.projectQuery);
+  const active = visible.some((project) => projectKey(project.ref) === model.projectActive)
+    ? model.projectActive
+    : null;
   const scope = model.projectScope;
   const inScope = (project: SidebarProject) => includesProject(scope, project.ref);
   return Popover.Content(h, popover, {
@@ -229,6 +235,9 @@ export function ProjectScopePopover(
               .attr("aria-label", m(msg("Search projects")))
               .attr("placeholder", m(msg("Search projects...")))
               .attr("autocomplete", "off")
+              .attr("role", "combobox")
+              .attr("aria-expanded", "true")
+              .attr("aria-activedescendant", active === null ? undefined : projectRowId(active))
               .attr("spellcheck", "false")
               .class(
                 "h-7.5 w-full min-w-0 bg-transparent ps-5 font-sans text-sm leading-7.5 text-foreground outline-none placeholder:text-placeholder sm:h-6.5 sm:leading-6.5",
@@ -238,7 +247,7 @@ export function ProjectScopePopover(
               .on(
                 "keydown",
                 ({ key, shift }) =>
-                  key === "Enter" || key === "Escape"
+                  key === "Enter" || key === "Escape" || key === "ArrowDown" || key === "ArrowUp"
                     ? SidebarMessage.PressedProjectQueryKey({ key, shift })
                     : undefined,
                 { preventDefault: true },
@@ -327,9 +336,13 @@ export function ProjectScopePopover(
             const pinLabel = pinned
               ? m(msg`Unpin ${{ name: project.title }}`)
               : m(msg`Pin ${{ name: project.title }}`);
+            const key = projectKey(project.ref);
             return (
               h.div
-                .key(projectKey(project.ref))
+                .key(key)
+                .ref(ProjectScopeRow.at(key))
+                .attr("id", projectRowId(key))
+                .attr("data-highlighted", key === active ? "" : undefined)
                 .attr("role", "option")
                 .attr("aria-selected", inScope(project) ? "true" : "false")
                 .attr("aria-label", project.title)

@@ -58,47 +58,9 @@ export function sidebarToggleTitle(m: Messages): string {
   return shortcut ? m(msg`Toggle main sidebar (${{ shortcut }})`) : m(msg("Toggle main sidebar"));
 }
 
-/**
- * apps/web's SharedTooltipTrigger: `element` becomes the trigger of a tooltip that shows `label`.
- * The owner keeps which tooltip is open, by id, in its Model.
- */
-// `B` stays generic: the trigger part returns the builder it is given, so its requirements
-// stay the caller's; the part's parameter type alone would widen them to `any`.
-export function Tip<M, B extends TipTrigger>(
+/** A sidebar control's tooltip; each tooltip keeps its own open state. */
+export const sidebarTip = <M, B extends Tooltip.TriggerTarget<M>>(
   h: Html.H<M>,
-  options: {
-    readonly id: string;
-    readonly open: string | null;
-    readonly label: string;
-    readonly side?: "top" | "bottom" | "left" | "right";
-    readonly onOpen: (id: string) => M;
-    readonly onClose: (id: string) => M;
-    readonly element: B;
-  },
-) {
-  return Tooltip.Root(h, {
-    key: `tooltip-${options.id}`,
-    props: { open: options.open === options.id, side: options.side ?? "top", sideOffset: 4 },
-    onEmit: {
-      RequestedOpen: () => options.onOpen(options.id),
-      RequestedClose: () => options.onClose(options.id),
-    },
-    view: (tooltip) =>
-      h.span
-        .class("contents")
-        .children(
-          tooltip.trigger(options.element),
-          Tooltip.Content(h, tooltip, { children: [options.label] }),
-        ),
-  });
-}
-
-type TipTrigger = Parameters<Tooltip.TooltipParts["trigger"]>[0];
-
-/** A sidebar control's tooltip; the sidebar keeps which one is open. */
-export const sidebarTip = <B extends TipTrigger>(
-  h: H,
-  model: { readonly tooltip: string | null },
   options: {
     readonly id: string;
     readonly label: string;
@@ -106,11 +68,11 @@ export const sidebarTip = <B extends TipTrigger>(
     readonly element: B;
   },
 ) =>
-  Tip(h, {
-    ...options,
-    open: model.tooltip,
-    onOpen: (id) => SidebarMessage.RequestedTooltip({ id }),
-    onClose: (id) => SidebarMessage.DismissedTooltip({ id }),
+  Tooltip.Trigger(h, {
+    key: `tooltip-${options.id}`,
+    label: options.label,
+    side: options.side ?? "top",
+    render: (trigger) => trigger(options.element),
   });
 
 /**

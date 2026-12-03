@@ -297,3 +297,8 @@ export const SIDEBAR_SHORTCUT_COMMANDS: ReadonlySet<string> = new Set<string>([
   "thread.copyReference",
   ...THREAD_JUMP_KEYBINDING_COMMANDS,
 ]);
+
+/** Whether focus is in a field recording a keybinding, which a capture listener must leave alone. */
+export const isKeybindingCaptureFocused = () =>
+  typeof document !== "undefined" &&
+  document.activeElement?.closest("[data-keybinding-capture]") != null;

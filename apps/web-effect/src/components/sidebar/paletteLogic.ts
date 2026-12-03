@@ -10,6 +10,7 @@ import type { M } from "gt-i18n";
 
 import { THEME_PALETTE_OPTIONS, type ThemeMode, type ThemePaletteId } from "../../lib/theme.ts";
 import { type KeybindingCommand, shortcutLabelForCommand } from "../../lib/keybindings.ts";
+import { projectGroupMembers } from "../../lib/projectGroups.ts";
 import { isThreadActiveStatus, sameProjectRef, sameThreadRef } from "../../model.ts";
 import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { formatRelativeTimeLabel } from "../../lib/time.ts";
@@ -663,6 +664,7 @@ function actionItems(input: PaletteContext): ReadonlyArray<PaletteItem> {
               _tag: "Operation",
               operation: SidebarOperation.PinProject({
                 project: project.ref,
+                members: projectGroupMembers(project),
                 pinned: project.pinned !== true,
               }),
             } as const,

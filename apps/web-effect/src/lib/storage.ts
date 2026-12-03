@@ -3,6 +3,8 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
+import * as KeyValueStore from "effect/persistence/KeyValueStore";
+import { Atom } from "effect/reactivity";
 
 type Pure = Schema.Top & { readonly DecodingServices: never; readonly EncodingServices: never };
 
@@ -134,3 +136,29 @@ export function saveStoredPreferences(prefs: StoredAppPreferences): void {
   storedCompactSidebar.write(prefs.compactSidebar);
   storedInAppNotifications.write(prefs.inAppNotifications);
 }
+
+// One store for the stored Atoms: the browser's localStorage, or memory where there is none.
+const storageRuntime = Atom.runtime(
+  KeyValueStore.layerStorage(() => browserStorage() ?? memoryStorage()),
+);
+
+function memoryStorage(): Storage {
+  const values = new Map<string, string>();
+  return {
+    get length() {
+      return values.size;
+    },
+    clear: () => values.clear(),
+    getItem: (key) => values.get(key) ?? null,
+    key: (index) => [...values.keys()][index] ?? null,
+    removeItem: (key) => void values.delete(key),
+    setItem: (key, value) => void values.set(key, value),
+  };
+}
+
+/**
+ * A value kept in localStorage under `key` as JSON, as an Atom: share it with `UiAtom.share` so
+ * a component reads it in `init` and writes it with the share's `set` Command.
+ */
+export const storedAtom = <S extends Pure>(key: string, schema: S, defaultValue: () => S["Type"]) =>
+  Atom.kvs({ runtime: storageRuntime, key, schema, defaultValue }).pipe(Atom.keepAlive);

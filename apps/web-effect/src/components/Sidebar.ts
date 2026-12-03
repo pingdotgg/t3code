@@ -4,13 +4,12 @@ import { parseProjectKey, projectKey, threadKey } from "@t3tools/client-runtime/
 import {
   DEFAULT_CLIENT_SETTINGS,
   type ClientSettings,
-  ProjectId,
   type ScopedProjectRef,
   ScopedThreadRef,
-  ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -29,13 +28,13 @@ import {
 } from "lucide";
 
 import {
+  isKeybindingCaptureFocused,
   isThreadJumpModifierHeld,
   resolveHandledCommand,
   SIDEBAR_SHORTCUT_COMMANDS,
   shortcutLabelForCommand,
 } from "../lib/keybindings.ts";
 import { FLOATING_LAYER } from "./composer/promptEditor/typeToFocus.ts";
-import { I18n } from "../i18n/I18n.ts";
 import { startWithoutProject } from "./sidebar/sidebarNavigation.ts";
 import { AppRoute } from "../routes.ts";
 import { draftIdOfComposerKey, listDraftSessions } from "./sidebar/draftSessions.ts";
@@ -55,7 +54,6 @@ import { isElectron } from "../lib/desktop.ts";
 import { nativeSidebarMenu, ShowNativeSidebarMenu } from "./sidebar/sidebarNativeMenu.ts";
 import { FolderDropOverlay } from "./desktop/drag/FolderDropOverlay.ts";
 import { OpenDroppedFolders } from "./desktop/drag/folderDrop.ts";
-import { makeOperationRunner, operationErrorText } from "./sidebar/sidebarOperations.ts";
 import {
   SidebarIconButton,
   sidebarTip,
@@ -69,26 +67,24 @@ import {
   StageBackdrop,
 } from "./sidebar/StageBackdrop.ts";
 import { currentSnoozePresets } from "./sidebar/sidebarMenus.ts";
-import { isKeybindingCaptureFocused } from "./sidebar/KeybindingListener.ts";
 import { sameProjectRef, sameThreadRef } from "../model.ts";
 import { projectOf, threadOf } from "./sidebar/sidebarDerive.ts";
 import {
   includesProject,
+  filterProjectsByQuery,
   includesThread,
   type SidebarProject,
-  sidebarThreadOf,
 } from "./sidebar/sidebarLogic.ts";
 import {
-  AddProjectInput,
   ConfirmDialog,
   DraftBlock,
   GuestShareDialog,
   SnoozePresetMenu,
   ThreadPreviewCard,
   CustomSnoozeDialog,
-  CustomSnoozeInput,
   ErrorNotice,
   ProjectScopePopover,
+  ProjectScopeRow,
   RenameProjectDialog,
   SidebarContextMenu,
   UndoNotice,
@@ -97,7 +93,6 @@ import {
   DragBoundary,
   FolderHeader,
   ProjectBadge,
-  RenameInput,
   type RowContext,
   SectionHeader,
   SlimRow,
@@ -106,7 +101,6 @@ import {
 } from "./sidebar/SidebarRows.ts";
 import {
   SETTLED_INITIAL_COUNT,
-  SIDEBAR_DEFAULT_WIDTH,
   SidebarEvents,
   SidebarMessage,
   SidebarModel,
@@ -115,95 +109,45 @@ import {
   type SidebarSettings,
   type UnsentDraft,
 } from "./sidebar/sidebarSchema.ts";
+import { SidebarDef } from "./sidebar/sidebarDef.ts";
+import { clampWidth, StoredSidebarWidth } from "./sidebar/sidebarStored.ts";
+import { SearchThreadMessages } from "../queries/SearchThreadMessages.ts";
 import {
-  clampWidth,
+  archiveThread,
   clickedThread,
   commitRename,
-  archiveThread,
   confirmDialog,
+  CreateGuestShare,
+  ctxFor,
   ctxOf,
-  pickedSnoozePreset,
   droppedOnSection,
   droppedOnThread,
+  LoadOlderSettled,
   menuItemsFor,
   openThreadMenu,
-  type Ctx,
-  type Outcome,
+  pickedSnoozePreset,
   pressedEscape,
   pressedMenuItem,
-  projectMenuAction,
   pressedSearchKey,
   pressedShortcut,
+  projectMenuAction,
   resizeByKey,
+  RunSidebarOperations,
   runUndo,
   settleThreads,
-  storedShelves,
-  storedWidth,
   showMoreSettled,
   snoozeDefault,
   startRename,
+  sidebarWidthOf,
   submitAddProject,
   submitCustomSnooze,
+  threadMenuOf,
   togglePin,
   toggledShelf,
 } from "./sidebar/sidebarUpdate.ts";
 import { workspaceMoveEnvironments } from "./thread/threadWorkspace.ts";
 
 export { SidebarEvents, SidebarMessage, SidebarModel, SidebarProps };
-export { KeybindingListener } from "./sidebar/KeybindingListener.ts";
-
-export class RunSidebarOperations extends Command.Service<RunSidebarOperations>()(
-  "sidebar/RunSidebarOperations",
-  {
-    args: { operations: Schema.Array(SidebarOperation) },
-    success: Schema.Union([SidebarMessage, Component.Noop]),
-    mode: "queue",
-  },
-) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const run = yield* makeOperationRunner;
-      return ({ operations }) =>
-        Effect.forEach(operations, run, { discard: true }).pipe(
-          Effect.match({
-            onSuccess: () => Component.noop,
-            onFailure: (error) =>
-              SidebarMessage.FailedSidebarOperation({ message: operationErrorText(error) }),
-          }),
-        );
-    }),
-  );
-}
-
-export class SearchThreadMessages extends Command.Service<SearchThreadMessages>()(
-  "sidebar/SearchThreadMessages",
-  {
-    args: {
-      query: Schema.String,
-      olderSettledBefore: Schema.optional(Schema.String),
-      projectIds: Schema.Array(ProjectId),
-    },
-    success: SidebarMessage,
-    mode: "switch",
-  },
-) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const api = yield* SidebarApi.SidebarApi;
-      return ({ query, olderSettledBefore, projectIds }) =>
-        api.searchThreadMessages(query, { olderSettledBefore, projectIds }).pipe(
-          Effect.orElseSucceed(() => ({ matches: [], threads: [] })),
-          Effect.map(({ matches, threads }) =>
-            SidebarMessage.FoundThreadMessages({
-              query,
-              matches,
-              threads: threads.map(sidebarThreadOf),
-            }),
-          ),
-        );
-    }),
-  );
-}
 
 const guestSharingEnvironments = Stream.unwrap(
   Effect.gen(function* () {
@@ -237,77 +181,6 @@ const guestSharingEnvironments = Stream.unwrap(
     );
   }),
 ).pipe(Stream.catchCause(() => Stream.empty));
-
-export class CreateGuestShare extends Command.Service<CreateGuestShare>()(
-  "sidebar/CreateGuestShare",
-  { args: { thread: ScopedThreadRef }, success: SidebarMessage },
-) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const context = yield* Effect.context<
-        EnvironmentServices.EnvironmentServiceSet | EnvironmentServices.EnvironmentServices
-      >();
-      // The thread's own environment mints the link, as only it serves the thread to guests.
-      return ({ thread }) =>
-        Effect.flatMap(SidebarApi.SidebarApi, (api) => api.createGuestShare(thread.threadId)).pipe(
-          Effect.provide(EnvironmentServices.environmentLayer(thread.environmentId)),
-          Effect.provideContext(context),
-          Effect.match({
-            onSuccess: (link) =>
-              SidebarMessage.SucceededCreateGuestShare({
-                thread,
-                url: link.url,
-                expiresAt: link.expiresAt,
-              }),
-            onFailure: (error) =>
-              SidebarMessage.FailedCreateGuestShare({
-                thread,
-                message: SidebarApi.sidebarErrorText(error),
-              }),
-          }),
-        );
-    }),
-  );
-}
-
-export class LoadOlderSettled extends Command.Service<LoadOlderSettled>()(
-  "sidebar/LoadOlderSettled",
-  {
-    args: {
-      settledAt: Schema.String,
-      threadId: Schema.optional(ThreadId),
-      projectIds: Schema.Array(ProjectId),
-    },
-    success: SidebarMessage,
-    mode: "switch",
-  },
-) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const api = yield* SidebarApi.SidebarApi;
-      return ({ settledAt, threadId, projectIds }) =>
-        api
-          .loadOlderSettled({
-            before: { settledAt, threadId },
-            projectIds,
-            limit: SETTLED_PAGE_LIMIT,
-          })
-          .pipe(
-            Effect.match({
-              onSuccess: (page) =>
-                SidebarMessage.SucceededLoadOlderSettled({
-                  threads: page.threads.map(sidebarThreadOf),
-                  remaining: page.remaining,
-                }),
-              onFailure: (error) =>
-                SidebarMessage.FailedLoadOlderSettled({
-                  message: SidebarApi.sidebarErrorText(error),
-                }),
-            }),
-          );
-    }),
-  );
-}
 
 /** Uploads dropped files and adds them to the thread's composer draft. */
 export class AttachDroppedFiles extends Command.Service<AttachDroppedFiles>()(
@@ -491,14 +364,12 @@ const settingsOf = (settings: ClientSettings): SidebarSettings => ({
   identificationMode: settings.environmentIdentificationMode,
 });
 
-const SETTLED_PAGE_LIMIT = 25;
-
-/** Drags the sidebar's edge: reports each width while the pointer is held, saves it on release. */
+/** Drags the sidebar's edge: reports each width while the pointer is held, and the last on release. */
 const TrackSidebarResize = Mount.makeStream(
   "TrackSidebarResize",
   { args: {} },
   (node: HTMLElement) =>
-    Stream.callback<number>((queue) =>
+    Stream.callback<{ readonly width: number; readonly released: boolean }>((queue) =>
       Effect.acquireRelease(
         Effect.sync(() => {
           let dragging = false;
@@ -513,12 +384,12 @@ const TrackSidebarResize = Mount.makeStream(
             last = clampWidth(
               event.clientX - (node.parentElement?.getBoundingClientRect().left ?? 0),
             );
-            Queue.offerUnsafe(queue, last);
+            Queue.offerUnsafe(queue, { width: last, released: false });
           };
           const onUp = () => {
             if (!dragging) return;
             dragging = false;
-            if (last > 0) storedWidth.write(last);
+            if (last > 0) Queue.offerUnsafe(queue, { width: last, released: true });
           };
           node.addEventListener("pointerdown", onDown);
           window.addEventListener("pointermove", onMove);
@@ -544,36 +415,14 @@ const toggledProject = (refs: ReadonlyArray<ScopedProjectRef>, project: ScopedPr
 const draftThreadOf = (props: SidebarProps, key: string) =>
   props.threads.find((thread) => threadKey(thread.ref) === key)?.ref;
 
-const SidebarDef = Html.component({
-  name: "Sidebar",
-  props: SidebarProps,
-  model: SidebarModel,
-  message: SidebarMessage,
-  events: SidebarEvents,
-  reads: { i18n: I18n },
-  restore: (model) => ({
-    ...model,
-    menu: null,
-    intentThread: null,
-    renaming: null,
-    confirm: null,
-    customSnooze: null,
-    dragging: null,
-    jumpHints: false,
-    error: null,
-  }),
-});
-
-/** Applies an `Outcome`: Model fields, then events, then the Commands it asks for. */
 /** The desktop title bar's back or forward button, beside the wordmark as in apps/web. */
 const historyButton = (
   h: Html.H<SidebarMessage>,
-  model: { readonly tooltip: string | null },
   onBackdrop: boolean,
   direction: "back" | "forward",
   label: string,
 ) =>
-  sidebarTip(h, model, {
+  sidebarTip(h, {
     id: `history-${direction}`,
     label,
     side: "bottom",
@@ -591,86 +440,27 @@ const historyButton = (
       .children(LucideIcon(h, direction === "back" ? ArrowLeft : ArrowRight, { size: 14 })),
   });
 
-/** The desktop's native menu for a menu the outcome opens. */
-const nativeMenuFor = (ctx: Ctx, outcome: Outcome) => {
-  const menu = outcome.patch?.menu;
-  return menu === undefined || menu === null || typeof menu === "function"
-    ? []
-    : nativeSidebarMenu(menuItemsFor(ctx, menu), menu);
-};
-
-const apply = (outcome: Outcome) =>
+/** Opens a thread's menu, which the desktop shows as its native menu. */
+const openedThreadMenu = (thread: ScopedThreadRef, x: number, y: number) =>
   SidebarDef.update(($) => {
-    const olderCut = $.props.olderSettled ?? null;
-    const operations = outcome.operations ?? [];
-    const persist = outcome.persist ?? [];
-    const step = $.evolve(outcome.patch ?? {}).emit(...(outcome.events ?? []));
-    const withOps =
-      operations.length > 0 ? step.run(RunSidebarOperations.make({ operations })) : step;
-    const withPersist = persist.length > 0 ? withOps.run(...persist) : withOps;
-    const withQuery =
-      outcome.searchMessages !== undefined
-        ? withPersist.run(
-            // Older settled threads search on the primary, as they page in from it.
-            SearchThreadMessages.make({
-              query: outcome.searchMessages,
-              ...(olderCut === null ? {} : { olderSettledBefore: olderCut.before }),
-              projectIds: $.model.projectScope.map((ref) => ref.projectId),
-            }),
-          )
-        : withPersist;
-    const withShare =
-      outcome.createGuestShare !== undefined
-        ? withQuery.run(CreateGuestShare.make({ thread: outcome.createGuestShare }))
-        : withQuery;
-    const older = outcome.loadOlderSettled;
-    const withSearch =
-      older !== undefined
-        ? withShare.run(
-            // Older settled threads load from the primary, whose server takes bare ids.
-            LoadOlderSettled.make({
-              settledAt: older.before.settledAt,
-              ...(older.before.thread ? { threadId: older.before.thread.threadId } : {}),
-              projectIds: older.projects.map((ref) => ref.projectId),
-            }),
-          )
-        : withShare;
-    switch (outcome.focus) {
-      case "rename":
-        return withSearch.run(
-          HtmlCommand.focus(RenameInput, () => Component.noop),
-          HtmlCommand.select(RenameInput, () => Component.noop),
-        );
-      case "add-project":
-        return withSearch.run(HtmlCommand.focus(AddProjectInput, () => Component.noop));
-      case "custom-snooze":
-        return withSearch.run(HtmlCommand.focus(CustomSnoozeInput, () => Component.noop));
-      default:
-        return withSearch;
-    }
+    const menu = threadMenuOf($.model.selection, thread, x, y);
+    return $.combine(openThreadMenu(menu)).run(
+      ...nativeSidebarMenu(menuItemsFor(ctxFor($), menu), menu),
+    );
   });
-
-// Two letters reach the server only for titles below the older-settled cut.
-const MESSAGE_SEARCH_MIN_LENGTH = 2;
 
 const nav = (target: Parameters<typeof SidebarEvents.RequestedNavigate>[0]["target"]) =>
   SidebarEvents.RequestedNavigate({ target });
 
 export const SidebarNoDeps = SidebarDef.make({
   init: () => {
-    const width = storedWidth.readOr(0);
     return {
       search: "",
       searchHighlight: 0,
-      messageMatches: [],
-      searchedOlderThreads: [],
-      messageMatchQuery: "",
-      snoozedExpanded: storedShelves.snoozed.readOr(false),
-      settledExpanded: storedShelves.settled.readOr(false),
-      workingExpanded: storedShelves.working.readOr(false),
       settledVisibleCount: SETTLED_INITIAL_COUNT,
       projectFilterOpen: false,
       projectQuery: "",
+      projectActive: null,
       projectScope: [],
       addProjectPath: null,
       collapsedFolders: [],
@@ -683,7 +473,7 @@ export const SidebarNoDeps = SidebarDef.make({
       undo: null,
       dragging: null,
       jumpHints: false,
-      width: Number.isFinite(width) && width > 0 ? clampWidth(width) : SIDEBAR_DEFAULT_WIDTH,
+      resizingWidth: null,
       error: null,
       // Like apps/web, no stage artwork or pill until the stored settings arrive.
       settings: { ...settingsOf(DEFAULT_CLIENT_SETTINGS), identificationMode: "none" },
@@ -693,7 +483,6 @@ export const SidebarNoDeps = SidebarDef.make({
       drafts: [],
       previewThread: null,
       intentThread: null,
-      tooltip: null,
       snoozeMenuThread: null,
       attaching: [],
       guestShare: null,
@@ -702,49 +491,33 @@ export const SidebarNoDeps = SidebarDef.make({
     };
   },
   update: {
-    UpdatedSearch: ($, { value }) => {
-      const query = value.trim();
-      return $.combine(
-        apply({
-          patch: { search: value, searchHighlight: 0 },
-          ...(query.length >= MESSAGE_SEARCH_MIN_LENGTH ? { searchMessages: query } : {}),
-        }),
-      );
-    },
-    PressedClearSearch: ($) =>
-      $.evolve({
-        search: "",
-        searchHighlight: 0,
-        messageMatches: [],
-        searchedOlderThreads: [],
-        messageMatchQuery: "",
-      }),
-    PressedSearchKey: ($, { key }) =>
-      $.combine(apply(pressedSearchKey(ctxOf($.props, $.model, $.reads.i18n), key))),
-    FoundThreadMessages: ($, { query, matches, threads }) =>
-      query === $.model.search.trim()
-        ? $.evolve({
-            messageMatches: matches,
-            searchedOlderThreads: threads,
-            messageMatchQuery: query,
-          })
-        : $.model,
-    ToggledSnoozed: ($) => $.combine(apply(toggledShelf($.model, "snoozed"))),
-    ToggledSettled: ($) => $.combine(apply(toggledShelf($.model, "settled"))),
-    ToggledWorking: ($) => $.combine(apply(toggledShelf($.model, "working"))),
-    PressedShowMoreSettled: ($) =>
-      $.combine(apply(showMoreSettled(ctxOf($.props, $.model, $.reads.i18n)))),
+    // The message search follows `search` through the `messageSearch` query.
+    UpdatedSearch: ($, { value }) => $.evolve({ search: value, searchHighlight: 0 }),
+    PressedClearSearch: ($) => $.evolve({ search: "", searchHighlight: 0 }),
+    PressedSearchKey: ($, { key }) => $.combine(pressedSearchKey(key)),
+    ToggledSnoozed: ($) => $.combine(toggledShelf("snoozed")),
+    ToggledSettled: ($) => $.combine(toggledShelf("settled")),
+    ToggledWorking: ($) => $.combine(toggledShelf("working")),
+    PressedShowMoreSettled: ($) => $.combine(showMoreSettled),
     ToggledProjectFilter: ($) =>
-      $.evolve({ projectFilterOpen: (open) => !open, projectQuery: "", addProjectPath: null }),
+      $.evolve({
+        projectFilterOpen: (open) => !open,
+        projectQuery: "",
+        projectActive: null,
+        addProjectPath: null,
+      }),
     ClosedProjectFilter: ($) =>
       $.model.projectFilterOpen
-        ? $.evolve({ projectFilterOpen: false, projectQuery: "", addProjectPath: null })
+        ? $.evolve({
+            projectFilterOpen: false,
+            projectQuery: "",
+            projectActive: null,
+            addProjectPath: null,
+          })
         : $.model,
     PressedProjectRowAction: ($, { project, menuItemId }) =>
-      $.combine(
-        apply(projectMenuAction(ctxOf($.props, $.model, $.reads.i18n), project, menuItemId)),
-      ),
-    UpdatedProjectQuery: ($, { value }) => $.evolve({ projectQuery: value }),
+      $.combine(projectMenuAction(project, menuItemId)),
+    UpdatedProjectQuery: ($, { value }) => $.evolve({ projectQuery: value, projectActive: null }),
     SelectedProjectFilter: ($, { project }) =>
       $.evolve({
         projectScope: project === null ? [] : [project],
@@ -754,16 +527,45 @@ export const SidebarNoDeps = SidebarDef.make({
     ToggledProjectInFilter: ($, { project }) =>
       $.evolve({ projectScope: (scope) => toggledProject(scope, project) }),
     PressedProjectQueryKey: ($, { key, shift }) => {
-      if (key === "Escape") return $.evolve({ projectFilterOpen: false, projectQuery: "" });
+      if (key === "Escape") {
+        return $.evolve({ projectFilterOpen: false, projectQuery: "", projectActive: null });
+      }
+      // The rows as the popover draws them; the active one is an id into them.
+      const rows = filterProjectsByQuery(ctxFor($).derived.orderedProjects, $.model.projectQuery);
+      const active = rows.find((project) => projectKey(project.ref) === $.model.projectActive);
+      if (key === "ArrowDown" || key === "ArrowUp") {
+        if (rows.length === 0) return $.model;
+        const at = active === undefined ? -1 : rows.indexOf(active);
+        const next =
+          at === -1
+            ? key === "ArrowDown"
+              ? 0
+              : rows.length - 1
+            : (at + (key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length;
+        const nextKey = projectKey(rows[next]!.ref);
+        // Focus stays in the field (`aria-activedescendant`), so the browser doesn't scroll.
+        return $.evolve({ projectActive: nextKey }).run(
+          HtmlCommand.scrollIntoView(ProjectScopeRow.at(nextKey), () => Component.noop, {
+            block: "nearest",
+          }),
+        );
+      }
       const q = $.model.projectQuery.trim().toLowerCase();
-      const first = $.props.projects.find(
-        (project) =>
-          project.archived !== true && (q === "" || project.title.toLowerCase().includes(q)),
-      );
-      if (!first) return $.model;
+      const picked =
+        active ??
+        $.props.projects.find(
+          (project) =>
+            project.archived !== true && (q === "" || project.title.toLowerCase().includes(q)),
+        );
+      if (!picked) return $.model;
       return shift
-        ? $.evolve({ projectScope: (scope) => toggledProject(scope, first.ref) })
-        : $.evolve({ projectScope: [first.ref], projectFilterOpen: false, projectQuery: "" });
+        ? $.evolve({ projectScope: (scope) => toggledProject(scope, picked.ref) })
+        : $.evolve({
+            projectScope: [picked.ref],
+            projectFilterOpen: false,
+            projectQuery: "",
+            projectActive: null,
+          });
     },
     // apps/web adds projects in the palette: the machine first, then the source.
     PressedAddProject: ($) =>
@@ -771,19 +573,15 @@ export const SidebarNoDeps = SidebarDef.make({
         SidebarEvents.RequestedAddProject(),
       ),
     UpdatedAddProjectPath: ($, { value }) => $.evolve({ addProjectPath: value }),
-    SubmittedAddProject: ($) =>
-      $.combine(apply(submitAddProject(ctxOf($.props, $.model, $.reads.i18n)))),
+    SubmittedAddProject: ($) => $.combine(submitAddProject),
     CancelledAddProject: ($) => $.evolve({ addProjectPath: null }),
     ToggledProjectFolder: ($, { project }) =>
       $.evolve({ collapsedFolders: (folders) => toggledProject(folders, project) }),
-    ClickedThread: ($, input) =>
-      $.combine(apply(clickedThread(ctxOf($.props, $.model, $.reads.i18n), input))),
+    ClickedThread: ($, input) => $.combine(clickedThread(input)),
     PressedThreadKey: ($, { thread, key, shift }) => {
-      const ctx = ctxOf($.props, $.model, $.reads.i18n);
-      if (key === "F2") return $.combine(apply(startRename(ctx, thread)));
+      if (key === "F2") return $.combine(startRename(thread));
       if (key === "ContextMenu" || (key === "F10" && shift)) {
-        const outcome = openThreadMenu(ctx, thread, $.model.width - 24, 120);
-        return $.combine(apply(outcome)).run(...nativeMenuFor(ctx, outcome));
+        return $.combine(openedThreadMenu(thread, sidebarWidthOf($.model, $.reads) - 24, 120));
       }
       if (key === "Enter" || key === " ") {
         return $.emit(SidebarEvents.SelectedThread({ thread }));
@@ -791,33 +589,20 @@ export const SidebarNoDeps = SidebarDef.make({
       return $.model;
     },
     RestedOnThread: ($, { thread }) => $.evolve({ intentThread: thread }),
-    DoubleClickedThread: ($, { thread }) =>
-      $.combine(apply(startRename(ctxOf($.props, $.model, $.reads.i18n), thread))),
-    RightClickedThread: ($, { thread, x, y }) => {
-      const ctx = ctxOf($.props, $.model, $.reads.i18n);
-      const outcome = openThreadMenu(ctx, thread, x, y);
-      return $.combine(apply(outcome)).run(...nativeMenuFor(ctx, outcome));
-    },
+    DoubleClickedThread: ($, { thread }) => $.combine(startRename(thread)),
+    RightClickedThread: ($, { thread, x, y }) => $.combine(openedThreadMenu(thread, x, y)),
     RightClickedProject: ($, { project, x, y }) => {
       const menu = { target: "project" as const, project, x, y, submenu: null };
-      return $.evolve({ menu }).run(
-        ...nativeSidebarMenu(menuItemsFor(ctxOf($.props, $.model, $.reads.i18n), menu), menu),
-      );
+      return $.evolve({ menu }).run(...nativeSidebarMenu(menuItemsFor(ctxFor($), menu), menu));
     },
     // The native menu answers with a leaf, so the in-page menu's submenu step never runs.
     PickedNativeMenuItem: ($, { menuItemId }) =>
       menuItemId === null
         ? $.evolve({ menu: null })
-        : $.combine(
-            apply(pressedMenuItem(ctxOf($.props, $.model, $.reads.i18n), menuItemId)),
-          ).evolve({ menu: null }),
-    PressedMenuItem: ($, { menuItemId }) =>
-      $.combine(apply(pressedMenuItem(ctxOf($.props, $.model, $.reads.i18n), menuItemId))),
+        : $.combine(pressedMenuItem(menuItemId)).evolve({ menu: null }),
+    PressedMenuItem: ($, { menuItemId }) => $.combine(pressedMenuItem(menuItemId)),
     DismissedMenu: ($) => $.evolve({ menu: null }),
-    PickedSubmenuItem: ($, { menuItemId, menu }) =>
-      $.combine(
-        apply(pressedMenuItem(ctxOf($.props, { ...$.model, menu }, $.reads.i18n), menuItemId)),
-      ),
+    PickedSubmenuItem: ($, { menuItemId, menu }) => $.combine(pressedMenuItem(menuItemId, menu)),
     OpenedSubmenu: ($, { menuItemId }) =>
       $.evolve({ menu: (menu) => (menu === null ? null : { ...menu, submenu: menuItemId }) }),
     ClosedSubmenu: ($) =>
@@ -827,34 +612,26 @@ export const SidebarNoDeps = SidebarDef.make({
         renaming: (renaming) => (renaming === null ? null : { ...renaming, title: value }),
       }),
     PressedRenameKey: ($, { key }) =>
-      key === "Escape"
-        ? $.evolve({ renaming: null })
-        : $.combine(apply(commitRename(ctxOf($.props, $.model, $.reads.i18n)))),
+      key === "Escape" ? $.evolve({ renaming: null }) : $.combine(commitRename),
     BlurredRenameInput: ($) =>
-      $.model.renaming?.target === "thread"
-        ? $.combine(apply(commitRename(ctxOf($.props, $.model, $.reads.i18n))))
-        : $.model,
+      $.model.renaming?.target === "thread" ? $.combine(commitRename) : $.model,
     PressedNewThread: ($, { project }) =>
       $.evolve({ projectFilterOpen: false }).emit(SidebarEvents.RequestedCreateThread({ project })),
-    PressedTogglePinThread: ($, { thread, pinned }) =>
-      $.combine(apply(togglePin(ctxOf($.props, $.model, $.reads.i18n), thread, pinned))),
-    PressedSettleThread: ($, { thread }) =>
-      $.combine(apply(settleThreads(ctxOf($.props, $.model, $.reads.i18n), [thread]))),
+    PressedTogglePinThread: ($, { thread, pinned }) => $.combine(togglePin(thread, pinned)),
+    PressedSettleThread: ($, { thread }) => $.combine(settleThreads([thread])),
     PressedUnsettleThread: ($, { thread }) =>
       $.emit(SidebarEvents.RequestedUnsettleThread({ thread })),
-    PressedArchiveThread: ($, { thread }) =>
-      $.combine(apply(archiveThread(ctxOf($.props, $.model, $.reads.i18n), thread))),
+    PressedArchiveThread: ($, { thread }) => $.combine(archiveThread(thread)),
     PressedUnarchiveThread: ($, { thread }) =>
       $.emit(SidebarEvents.RequestedUnarchiveThread({ thread })),
-    PressedSnoozeThread: ($, { thread }) =>
-      $.combine(apply(snoozeDefault(ctxOf($.props, $.model, $.reads.i18n), thread))),
+    PressedSnoozeThread: ($, { thread }) => $.combine(snoozeDefault(thread)),
     PressedUnsnoozeThread: ($, { thread }) =>
       $.emit(SidebarEvents.RequestedUnsnoozeThread({ thread })),
     PressedDeleteThread: ($, { thread }) => $.emit(SidebarEvents.RequestedDeleteThread({ thread })),
-    PressedUndo: ($) => $.combine(apply(runUndo(ctxOf($.props, $.model, $.reads.i18n)))),
+    PressedUndo: ($) => $.combine(runUndo),
     ExpiredUndo: ($, { token }) =>
       $.model.undo?.token === token ? $.evolve({ undo: null }) : $.model,
-    ConfirmedDialog: ($) => $.combine(apply(confirmDialog(ctxOf($.props, $.model, $.reads.i18n)))),
+    ConfirmedDialog: ($) => $.combine(confirmDialog),
     CancelledDialog: ($) =>
       $.evolve({ confirm: null, customSnooze: null, renaming: null, guestShare: null }),
     UpdatedCustomSnoozeAmount: ($, { value }) =>
@@ -867,24 +644,23 @@ export const SidebarNoDeps = SidebarDef.make({
             customSnooze: (custom) => (custom === null ? null : { ...custom, unit: value }),
           })
         : $.model,
-    SubmittedCustomSnooze: ($) =>
-      $.combine(apply(submitCustomSnooze(ctxOf($.props, $.model, $.reads.i18n)))),
+    SubmittedCustomSnooze: ($) => $.combine(submitCustomSnooze),
     PressedShortcut: ($, { command }) =>
       command === "chat.newWithoutProject"
         ? $.run(startWithoutProject($.props.selectedThread?.environmentId))
-        : $.combine(apply(pressedShortcut(ctxOf($.props, $.model, $.reads.i18n), command))),
-    PressedEscape: ($) => $.combine(apply(pressedEscape(ctxOf($.props, $.model, $.reads.i18n)))),
+        : $.combine(pressedShortcut(command)),
+    PressedEscape: ($) => $.combine(pressedEscape),
     HeldJumpModifier: ($) => ($.model.jumpHints ? $.model : $.evolve({ jumpHints: true })),
     ReleasedJumpModifier: ($) => ($.model.jumpHints ? $.evolve({ jumpHints: false }) : $.model),
     StartedThreadDrag: ($, { thread, section }) =>
       $.evolve({ dragging: { thread, section }, menu: null }),
     EndedThreadDrag: ($) => $.evolve({ dragging: null }),
-    DroppedOnThread: ($, input) =>
-      $.combine(apply(droppedOnThread(ctxOf($.props, $.model, $.reads.i18n), input))),
-    DroppedOnSection: ($, { section, dragged }) =>
-      $.combine(apply(droppedOnSection(ctxOf($.props, $.model, $.reads.i18n), section, dragged))),
-    ResizedSidebar: ($, { width }) => $.evolve({ width: clampWidth(width) }),
-    PressedResizeKey: ($, { key }) => $.combine(apply(resizeByKey($.model, key))),
+    DroppedOnThread: ($, input) => $.combine(droppedOnThread(input)),
+    DroppedOnSection: ($, { section, dragged }) => $.combine(droppedOnSection(section, dragged)),
+    ResizedSidebar: ($, { width }) => $.evolve({ resizingWidth: clampWidth(width) }),
+    ReleasedSidebarResize: ($, { width }) =>
+      $.evolve({ resizingWidth: null }).run(StoredSidebarWidth.set(clampWidth(width))),
+    PressedResizeKey: ($, { key }) => $.combine(resizeByKey(key)),
     FailedSidebarOperation: ($, { message }) => $.evolve({ error: message }),
     DismissedError: ($) => $.evolve({ error: null }),
     PressedToggleTheme: ($) => $.emit(SidebarEvents.RequestedToggleTheme()),
@@ -902,11 +678,8 @@ export const SidebarNoDeps = SidebarDef.make({
       $.evolve({ workspaceMoveEnvironments: environmentIds }),
     FoundUnsentDrafts: ($, { drafts }) => $.evolve({ drafts }),
     PressedDiscardDraft: ($, { key }) =>
-      $.combine(
-        apply({
-          patch: { drafts: (drafts) => drafts.filter((draft) => draft.key !== key) },
-          operations: [SidebarOperation.DiscardDraft({ key })],
-        }),
+      $.evolve({ drafts: (drafts) => drafts.filter((draft) => draft.key !== key) }).run(
+        RunSidebarOperations.make({ operations: [SidebarOperation.DiscardDraft({ key })] }),
       ),
     PressedOpenDraft: ($, { key }) => {
       const draftId = draftIdOfComposerKey(key);
@@ -928,9 +701,6 @@ export const SidebarNoDeps = SidebarDef.make({
         ? $.model
         : $.evolve({ previewThread: thread }),
     RequestedCloseThreadPreview: ($) => $.evolve({ previewThread: null }),
-    RequestedTooltip: ($, { id }) => $.evolve({ tooltip: id }),
-    DismissedTooltip: ($, { id }) =>
-      $.model.tooltip === id ? $.evolve({ tooltip: null }) : $.model,
     PressedSnoozeMenu: ($, { thread }) =>
       $.evolve({
         snoozeMenuThread: (open) => (sameThreadRef(open, thread) ? null : thread),
@@ -938,7 +708,7 @@ export const SidebarNoDeps = SidebarDef.make({
       }),
     ClosedSnoozeMenu: ($) => $.evolve({ snoozeMenuThread: null }),
     PickedSnoozePreset: ($, { thread, presetId }) =>
-      $.combine(apply(pickedSnoozePreset(ctxOf($.props, $.model, $.reads.i18n), thread, presetId))),
+      $.combine(pickedSnoozePreset(thread, presetId)),
     EnteredFolderDropZone: ($) => $.evolve({ folderDropActive: true }),
     LeftFolderDropZone: ($) => $.evolve({ folderDropActive: false }),
     DroppedOnThreadList: ($, { files }) =>
@@ -1000,26 +770,24 @@ export const SidebarNoDeps = SidebarDef.make({
       const share = $.model.guestShare;
       return share === null || share.creating || share.url !== null
         ? $.model
-        : $.combine(
-            apply({
-              patch: { guestShare: { ...share, error: null, creating: true } },
-              createGuestShare: share.thread,
-            }),
+        : $.evolve({ guestShare: { ...share, error: null, creating: true } }).run(
+            CreateGuestShare.make({ thread: share.thread }),
           );
     },
     PressedCopyGuestLink: ($) => {
       const url = $.model.guestShare?.url;
       return url
-        ? $.combine(apply({ operations: [SidebarOperation.CopyText({ text: url })] }))
+        ? $.run(
+            RunSidebarOperations.make({ operations: [SidebarOperation.CopyText({ text: url })] }),
+          )
         : $.model;
     },
     PressedStopGuestShare: ($) => {
       const share = $.model.guestShare;
       return share === null
         ? $.model
-        : $.combine(
-            apply({
-              patch: { guestShare: null },
+        : $.evolve({ guestShare: null }).run(
+            RunSidebarOperations.make({
               operations: [SidebarOperation.CloseGuestShare({ thread: share.thread })],
             }),
           );
@@ -1164,7 +932,8 @@ export const SidebarNoDeps = SidebarDef.make({
     ];
   },
   view: (h, model) => {
-    const ctx = ctxOf(h.props, model, h.reads.i18n);
+    const ctx = ctxOf(h.props, model, h);
+    const width = sidebarWidthOf(model, h.reads);
     const { derived, m } = ctx;
     const rows: RowContext = {
       props: ctx.props,
@@ -1228,6 +997,14 @@ export const SidebarNoDeps = SidebarDef.make({
               query: model.search.trim(),
             }),
           ),
+          // Titles still match locally; only the server's message search is missing.
+          AsyncResult.isFailure(h.queries.messageSearch)
+            ? h.li
+                .key("search-failed")
+                .attr("role", "status")
+                .class("list-none px-2.5 pt-3 text-xs text-sidebar-muted-foreground")
+                .children(m(msg("Search failed")))
+            : null,
         ]
       : [
           ...DraftBlock(
@@ -1334,7 +1111,7 @@ export const SidebarNoDeps = SidebarDef.make({
                 section: "working",
                 label: m(msg({ context: "sidebar section" })`Working`),
                 count: partition.working.length,
-                expanded: model.workingExpanded,
+                expanded: h.reads.workingExpanded,
                 onToggle: SidebarMessage.ToggledWorking(),
                 pinToBottom: true,
               })
@@ -1347,7 +1124,7 @@ export const SidebarNoDeps = SidebarDef.make({
                 section: "snoozed",
                 label: m(msg({ context: "sidebar section" })`Snoozed`),
                 count: partition.snoozed.length,
-                expanded: model.snoozedExpanded,
+                expanded: h.reads.snoozedExpanded,
                 onToggle: SidebarMessage.ToggledSnoozed(),
                 pinToBottom: partition.working.length === 0,
               })
@@ -1359,7 +1136,7 @@ export const SidebarNoDeps = SidebarDef.make({
             section: "settled",
             label: m(msg({ context: "sidebar section" })`Settled`),
             count: derived.settledCount,
-            expanded: model.settledExpanded,
+            expanded: h.reads.settledExpanded,
             onToggle: SidebarMessage.ToggledSettled(),
             pinToBottom:
               partition.working.length === 0 &&
@@ -1369,7 +1146,7 @@ export const SidebarNoDeps = SidebarDef.make({
           ...derived.shownSettled.map((thread) =>
             SlimRow(h, rows, thread, "settled", jumpOf(thread.ref)),
           ),
-          model.settledExpanded && (derived.hiddenSettledCount > 0 || model.olderSettled.failed)
+          h.reads.settledExpanded && (derived.hiddenSettledCount > 0 || model.olderSettled.failed)
             ? h.li
                 .key("settled-more")
                 .class("list-none")
@@ -1396,7 +1173,7 @@ export const SidebarNoDeps = SidebarDef.make({
     return h.aside
       .attr("aria-label", m(msg("Sidebar")))
       .attr("data-app-sidebar", "")
-      .attr("style", `width:min(${model.width}px, 85vw)`)
+      .attr("style", `width:min(${width}px, 85vw)`)
       .class(
         "relative flex h-full shrink-0 flex-col overflow-hidden border-r border-sidebar-border bg-sidebar text-sidebar-foreground",
         // At phone width the sidebar opens over the page, as apps/web's sheet, instead of
@@ -1417,7 +1194,7 @@ export const SidebarNoDeps = SidebarDef.make({
                 "relative z-10 ml-[calc(var(--workspace-controls-left)+1px)] flex shrink-0 items-center",
               )
               .children(
-                sidebarTip(h, model, {
+                sidebarTip(h, {
                   id: "toggle",
                   label: sidebarToggleTitle(m),
                   side: "bottom",
@@ -1464,8 +1241,8 @@ export const SidebarNoDeps = SidebarDef.make({
                   h.div
                     .class("flex items-center max-md:hidden")
                     .children(
-                      historyButton(h, model, stage !== null, "back", m(msg("Go back"))),
-                      historyButton(h, model, stage !== null, "forward", m(msg("Go forward"))),
+                      historyButton(h, stage !== null, "back", m(msg("Go back"))),
+                      historyButton(h, stage !== null, "forward", m(msg("Go forward"))),
                     ),
                 pill !== null &&
                   h.div
@@ -1545,7 +1322,7 @@ export const SidebarNoDeps = SidebarDef.make({
                           )
                         : m(msg("Projects"));
                     return h.div.class("contents").children(
-                      sidebarTip(h, model, {
+                      sidebarTip(h, {
                         id: "project-scope",
                         label: projectScopeLabel,
                         element: SidebarIconButton(h, {
@@ -1575,7 +1352,7 @@ export const SidebarNoDeps = SidebarDef.make({
                     );
                   },
                 }),
-              sidebarTip(h, model, {
+              sidebarTip(h, {
                 id: "new-thread",
                 label: shortcutLabelForCommand("chat.new")
                   ? m(msg`New thread (${{ shortcut: shortcutLabelForCommand("chat.new") }})`)
@@ -1626,7 +1403,7 @@ export const SidebarNoDeps = SidebarDef.make({
             props: {},
             view: () =>
               h.div.class("flex w-full min-w-0 flex-row items-center gap-1").children(
-                sidebarTip(h, model, {
+                sidebarTip(h, {
                   id: "settings",
                   label: m(msg("Settings")),
                   element: SidebarIconButton(h, {
@@ -1637,7 +1414,7 @@ export const SidebarNoDeps = SidebarDef.make({
                       h.props.activeRouteTag === "SettingsSection",
                   }).children(LucideIcon(h, Settings, { size: 16 })),
                 }),
-                sidebarTip(h, model, {
+                sidebarTip(h, {
                   id: "pull-requests",
                   label: m(msg("Pull requests")),
                   element: SidebarIconButton(h, {
@@ -1646,7 +1423,7 @@ export const SidebarNoDeps = SidebarDef.make({
                     active: h.props.activeRouteTag === "PullRequests",
                   }).children(LucideIcon(h, GitPullRequestArrow, { size: 16 })),
                 }),
-                sidebarTip(h, model, {
+                sidebarTip(h, {
                   id: "issues",
                   label: m(msg({ context: "sidebar link to the list of issues" })`Issues`),
                   element: SidebarIconButton(h, {
@@ -1655,7 +1432,7 @@ export const SidebarNoDeps = SidebarDef.make({
                     active: h.props.activeRouteTag === "Issues",
                   }).children(LucideIcon(h, CircleDot, { size: 16 })),
                 }),
-                sidebarTip(h, model, {
+                sidebarTip(h, {
                   id: "usage",
                   label: m(msg("Usage")),
                   element: SidebarIconButton(h, {
@@ -1675,7 +1452,7 @@ export const SidebarNoDeps = SidebarDef.make({
           .attr("role", "separator")
           .attr("aria-orientation", "vertical")
           .attr("aria-label", m(msg("Resize Sidebar")))
-          .attr("aria-valuenow", String(model.width))
+          .attr("aria-valuenow", String(width))
           .attr("tabindex", "0")
           .class(
             "absolute inset-y-0 right-0 z-20 w-1 cursor-col-resize transition-colors hover:bg-sidebar-border focus-visible:bg-sidebar-border focus-visible:outline-none",
@@ -1690,7 +1467,11 @@ export const SidebarNoDeps = SidebarDef.make({
           )
           .onMount(
             TrackSidebarResize().pipe(
-              Mount.map((width) => SidebarMessage.ResizedSidebar({ width })),
+              Mount.map(({ width, released }) =>
+                released
+                  ? SidebarMessage.ReleasedSidebarResize({ width })
+                  : SidebarMessage.ResizedSidebar({ width }),
+              ),
             ),
           ),
 
@@ -1713,9 +1494,11 @@ export const SidebarNoDeps = SidebarDef.make({
               thread: previewThread,
               project: previewThread
                 ? avatarProject(
-                    { model },
                     previewThread,
                     projectOf(derived, previewThread.groupProject),
+                    previewThread.memberProject === undefined
+                      ? null
+                      : (model.favicons[projectKey(previewThread.memberProject.ref)] ?? null),
                   )
                 : undefined,
               projectLabel: previewThread
@@ -1751,6 +1534,7 @@ export const SidebarNoDeps = SidebarDef.make({
 export const Sidebar = SidebarNoDeps.pipe(
   Component.provide(ShowNativeSidebarMenu.layer),
   Component.provide(RunSidebarOperations.layer),
+  // The message search, from the root's services: the sidebar is under no environment provide.
   Component.provide(SearchThreadMessages.layer),
   Component.provide(CreateGuestShare.layer),
   Component.provide(LoadOlderSettled.layer),

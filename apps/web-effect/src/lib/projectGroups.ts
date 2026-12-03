@@ -42,38 +42,15 @@ export function groupProjects<P extends ProjectItem, T extends ThreadItem>(
   settings: ProjectGroupingSettings,
   primaryEnvironmentId: EnvironmentId | null,
 ): Grouped<P, T> {
-  // App renders often with unchanged lists; keep the sidebar's props stable across those renders.
-  const last = lastGrouping;
-  if (
-    last !== null &&
-    last.projects === projects &&
-    last.threads === threads &&
-    last.settings === settings &&
-    last.primaryEnvironmentId === primaryEnvironmentId
-  ) {
-    return last.result as Grouped<P, T>;
-  }
-  const result = computeGroups(projects, threads, settings, primaryEnvironmentId);
-  lastGrouping = { projects, threads, settings, primaryEnvironmentId, result };
-  return result;
+  return computeGroups(projects, threads, settings, primaryEnvironmentId);
 }
-
-let lastGrouping: {
-  readonly projects: ReadonlyArray<ProjectItem>;
-  readonly threads: ReadonlyArray<ThreadItem>;
-  readonly settings: ProjectGroupingSettings;
-  readonly primaryEnvironmentId: EnvironmentId | null;
-  readonly result: Grouped<ProjectItem, ThreadItem>;
-} | null = null;
 
 /**
- * The projects grouped under `project` in the sidebar App last rendered, itself included.
- * Project edits from the sidebar and palette (rename, pin, archive) apply to every member, as
- * apps/web writes them; a project in no group is its own only member.
+ * The projects grouped under `project`, itself included. Project edits from the sidebar and
+ * palette (rename, pin, archive) apply to every member, as apps/web writes them.
  */
-export function projectGroupMembers(project: ScopedProjectRef): ReadonlyArray<ScopedProjectRef> {
-  return lastGrouping?.result.members.get(projectKey(project)) ?? [project];
-}
+export const projectGroupMembers = (project: ProjectItem): ReadonlyArray<ScopedProjectRef> =>
+  project.groupMembers ?? [projectRefOf(project)];
 
 function computeGroups<P extends ProjectItem, T extends ThreadItem>(
   projects: ReadonlyArray<P>,
@@ -124,6 +101,7 @@ function computeGroups<P extends ProjectItem, T extends ThreadItem>(
       }),
       pinned: members.some((member) => member.pinned === true),
       archived: members.every((member) => member.archived === true),
+      groupMembers: members.map(projectRefOf),
     };
   });
   return {

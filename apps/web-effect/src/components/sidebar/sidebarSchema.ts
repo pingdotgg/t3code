@@ -25,6 +25,8 @@ export const SidebarProps = Schema.Struct({
   archivedThreads: Schema.optional(Schema.Array(SidebarThread)),
   environmentLabel: Schema.optional(Schema.String),
   selectedThread: Schema.NullOr(ScopedThreadRef),
+  /** The primary environment, whose server searches thread messages; `null` until it is known. */
+  primaryEnvironmentId: Schema.NullOr(EnvironmentId),
   activeRouteTag: Schema.String,
   connectionStatus: Schema.String,
   theme: Schema.Literals(["dark", "light"]),
@@ -126,16 +128,11 @@ export const PaletteLinkedThreads = Schema.Array(
 export const SidebarModel = Schema.Struct({
   search: Schema.String,
   searchHighlight: Schema.Number,
-  messageMatches: Schema.Array(ThreadMessageMatch),
-  /** Older settled threads the shell left out that the server matched for `messageMatchQuery`. */
-  searchedOlderThreads: Schema.Array(SidebarThread),
-  messageMatchQuery: Schema.String,
-  snoozedExpanded: Schema.Boolean,
-  settledExpanded: Schema.Boolean,
-  workingExpanded: Schema.Boolean,
   settledVisibleCount: Schema.Number,
   projectFilterOpen: Schema.Boolean,
   projectQuery: Schema.String,
+  /** The project filter row the arrow keys moved to, by `projectKey`. */
+  projectActive: Schema.NullOr(Schema.String),
   projectScope: Schema.Array(ScopedProjectRef),
   addProjectPath: Schema.NullOr(Schema.String),
   collapsedFolders: Schema.Array(ScopedProjectRef),
@@ -189,7 +186,8 @@ export const SidebarModel = Schema.Struct({
   ),
   dragging: Schema.NullOr(Schema.Struct({ thread: ScopedThreadRef, section: Schema.String })),
   jumpHints: Schema.Boolean,
-  width: Schema.Number,
+  /** The width while the edge is dragged; the saved width applies otherwise. */
+  resizingWidth: Schema.NullOr(Schema.Number),
   error: Schema.NullOr(Schema.String),
   settings: SidebarSettings,
   environment: SidebarEnvironment,
@@ -202,8 +200,6 @@ export const SidebarModel = Schema.Struct({
   previewThread: Schema.NullOr(ScopedThreadRef),
   /** The row the mouse last rested on, whose thread is prefetched. */
   intentThread: Schema.NullOr(ScopedThreadRef),
-  /** The control whose tooltip shows, by id. */
-  tooltip: Schema.NullOr(Schema.String),
   /** The row whose snooze preset menu is open. */
   snoozeMenuThread: Schema.NullOr(ScopedThreadRef),
   /** Threads with files on their way into the composer draft. */
@@ -235,11 +231,6 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   UpdatedSearch: { value: Schema.String },
   PressedClearSearch: {},
   PressedSearchKey: { key: Schema.String },
-  FoundThreadMessages: {
-    query: Schema.String,
-    matches: Schema.Array(ThreadMessageMatch),
-    threads: Schema.Array(SidebarThread),
-  },
   ToggledSnoozed: {},
   ToggledSettled: {},
   ToggledWorking: {},
@@ -310,6 +301,7 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   },
   DroppedOnSection: { section: Schema.String, dragged: ScopedThreadRef },
   ResizedSidebar: { width: Schema.Number },
+  ReleasedSidebarResize: { width: Schema.Number },
   PressedResizeKey: { key: Schema.String },
   FailedSidebarOperation: { message: Schema.String },
   DismissedError: {},
@@ -328,8 +320,6 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   PressedOpenDraft: { key: Schema.String },
   RequestedOpenThreadPreview: { thread: ScopedThreadRef },
   RequestedCloseThreadPreview: {},
-  RequestedTooltip: { id: Schema.String },
-  DismissedTooltip: { id: Schema.String },
   PressedSnoozeMenu: { thread: ScopedThreadRef },
   ClosedSnoozeMenu: {},
   PickedSnoozePreset: { thread: ScopedThreadRef, presetId: Schema.String },
@@ -423,9 +413,19 @@ export const SidebarOperation = UiSchema.TaggedEnum({
     repository: Schema.optional(Schema.String),
     environmentId: Schema.optional(EnvironmentId),
   },
-  RenameProject: { project: ScopedProjectRef, title: Schema.String },
-  PinProject: { project: ScopedProjectRef, pinned: Schema.Boolean },
-  ArchiveProject: { project: ScopedProjectRef },
+  // A project row's edits apply to every project grouped under it (`members`, itself included),
+  // as apps/web writes them.
+  RenameProject: {
+    project: ScopedProjectRef,
+    members: Schema.Array(ScopedProjectRef),
+    title: Schema.String,
+  },
+  PinProject: {
+    project: ScopedProjectRef,
+    members: Schema.Array(ScopedProjectRef),
+    pinned: Schema.Boolean,
+  },
+  ArchiveProject: { project: ScopedProjectRef, members: Schema.Array(ScopedProjectRef) },
   RemoveProject: { project: ScopedProjectRef },
   TurnIntoProject: { thread: ScopedThreadRef },
   CloseGuestShare: { thread: ScopedThreadRef },

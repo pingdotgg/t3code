@@ -2,6 +2,7 @@ import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
 
 import { sameThreadRef } from "../../model.ts";
+import type { ThreadSearchResults } from "../../services/SidebarApi.ts";
 import {
   groupThreadsByProject,
   sortProjectsByActivity,
@@ -13,6 +14,7 @@ import {
   type SidebarPartition,
   type SidebarProject,
   type SidebarThread,
+  sidebarThreadOf,
 } from "./sidebarLogic.ts";
 import type { SidebarModel, SidebarProps } from "./sidebarSchema.ts";
 
@@ -20,6 +22,8 @@ export interface SidebarDerived {
   readonly now: string;
   /** By `projectKey`; `projectOf` reads it. */
   readonly projectByKey: ReadonlyMap<string, SidebarProject>;
+  /** The props' project rows by `projectKey`, without their icon files. */
+  readonly projectRowByKey: ReadonlyMap<string, SidebarProject>;
   /** By `threadKey`; `threadOf` reads it. */
   readonly threadByKey: ReadonlyMap<string, SidebarThread>;
   readonly partition: SidebarPartition;
@@ -46,8 +50,24 @@ export interface SidebarDerived {
   readonly orderedProjects: ReadonlyArray<SidebarProject>;
 }
 
-export function deriveSidebar(props: SidebarProps, model: SidebarModel): SidebarDerived {
-  const now = new Date().toISOString();
+/**
+ * `messageSearch` is the server's answer for the search as typed now, or `null` while there is
+ * none (too short, still waiting, or failed).
+ */
+export function deriveSidebar(
+  props: SidebarProps,
+  model: SidebarModel,
+  messageSearch: ThreadSearchResults | null,
+  now: string,
+  expanded: {
+    readonly settledExpanded: boolean;
+    readonly snoozedExpanded: boolean;
+    readonly workingExpanded: boolean;
+  },
+): SidebarDerived {
+  const projectRowByKey = new Map(
+    props.projects.map((project) => [projectKey(project.ref), project] as const),
+  );
   const projectByKey = new Map(
     props.projects.map((project) => {
       const key = projectKey(project.ref);
@@ -85,19 +105,21 @@ export function deriveSidebar(props: SidebarProps, model: SidebarModel): Sidebar
     openSettled === undefined || firstSettled.includes(openSettled)
       ? firstSettled
       : [...firstSettled, openSettled];
-  const shownSettled = shelfRows(listedSettled, model.settledExpanded);
-  const shownWorking = shelfRows(partition.working, model.workingExpanded);
-  const shownSnoozed = shelfRows(partition.snoozed, model.snoozedExpanded);
+  const shownSettled = shelfRows(listedSettled, expanded.settledExpanded);
+  const shownWorking = shelfRows(partition.working, expanded.workingExpanded);
+  const shownSnoozed = shelfRows(partition.snoozed, expanded.snoozedExpanded);
   const searching = model.search.trim().length > 0;
-  const serverAnswered = searching && model.messageMatchQuery === model.search.trim();
-  const searchedThreads = serverAnswered
-    ? [
-        ...threads,
-        ...model.searchedOlderThreads.filter((thread) => !threadByKey.has(threadKey(thread.ref))),
-      ]
-    : threads;
-  if (serverAnswered) {
-    for (const thread of model.searchedOlderThreads) {
+  const answer = searching ? messageSearch : null;
+  const searchedOlderThreads = answer === null ? [] : answer.threads.map(sidebarThreadOf);
+  const searchedThreads =
+    answer === null
+      ? threads
+      : [
+          ...threads,
+          ...searchedOlderThreads.filter((thread) => !threadByKey.has(threadKey(thread.ref))),
+        ];
+  if (answer !== null) {
+    for (const thread of searchedOlderThreads) {
       const key = threadKey(thread.ref);
       if (!threadByKey.has(key)) threadByKey.set(key, thread);
     }
@@ -108,11 +130,12 @@ export function deriveSidebar(props: SidebarProps, model: SidebarModel): Sidebar
         projects: props.projects,
         query: model.search,
         projectScope: model.projectScope,
+        now: Date.parse(now),
       })
     : [];
   const listed = new Set(searchResults.map((thread) => threadKey(thread.ref)));
-  const messageResults = serverAnswered
-    ? model.messageMatches.flatMap((match) => {
+  const messageResults = answer
+    ? answer.matches.flatMap((match) => {
         const key = threadKey(match.thread);
         const thread = threadByKey.get(key);
         if (!thread || listed.has(key)) return [];
@@ -157,6 +180,7 @@ export function deriveSidebar(props: SidebarProps, model: SidebarModel): Sidebar
   return {
     now,
     projectByKey,
+    projectRowByKey,
     threadByKey,
     partition,
     folders,

@@ -503,6 +503,8 @@ export function searchThreads(input: {
   readonly projects: ReadonlyArray<SidebarProject>;
   readonly query: string;
   readonly projectScope: ReadonlyArray<ScopedProjectRef>;
+  /** Epoch milliseconds that recency is ranked against. */
+  readonly now: number;
 }): ReadonlyArray<SidebarThread> {
   const query = foldSearchQuery(input.query.trim());
   if (query.length === 0) return [];
@@ -510,7 +512,7 @@ export function searchThreads(input: {
   const candidates = input.threads.filter((thread) =>
     inProjectScope(input.projectScope, thread.groupProject),
   );
-  const now = Date.now();
+  const now = input.now;
   return rankSearchItems(candidates, (thread, options) =>
     scoreThreadSearch(
       query,

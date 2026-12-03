@@ -17,7 +17,6 @@ import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 
 import { threadPath } from "../../model.ts";
-import { projectGroupMembers } from "../../lib/projectGroups.ts";
 import * as EnvironmentServices from "../../services/EnvironmentServices.ts";
 import type { SidebarOperation } from "./sidebarSchema.ts";
 import { draftIdOfComposerKey, removeDraftSession } from "./draftSessions.ts";
@@ -125,11 +124,10 @@ export const makeOperationRunner = Effect.gen(function* () {
     operation._tag === "RenameProject" ||
     operation._tag === "PinProject" ||
     operation._tag === "ArchiveProject"
-      ? Effect.forEach(
-          projectGroupMembers(operation.project),
-          (ref) => runOne(operation, { _tag: "Project", ref }),
-          { concurrency: "unbounded", discard: true },
-        )
+      ? Effect.forEach(operation.members, (ref) => runOne(operation, { _tag: "Project", ref }), {
+          concurrency: "unbounded",
+          discard: true,
+        })
       : runOne(operation, targetOf(operation));
 });
 

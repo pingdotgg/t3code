@@ -17,7 +17,7 @@ import {
   ProjectScript,
   ProviderInstanceId,
   RuntimeRequestId,
-  type ScopedProjectRef,
+  ScopedProjectRef,
   type ScopedThreadRef,
   ThreadId,
   ThreadIssueLink,
@@ -104,6 +104,8 @@ export const ProjectItem = Schema.Struct({
       }),
     ),
   ),
+  /** A sidebar group's representative: every project grouped under it, itself included. */
+  groupMembers: Schema.optional(Schema.Array(ScopedProjectRef)),
 });
 export type ProjectItem = typeof ProjectItem.Type;
 

@@ -33,9 +33,8 @@ import { sameThreadRef, threadPath } from "../../model.ts";
 import { parseThreadKey, projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
 import { Icons } from "../Icons.ts";
-import { relativeTimeElapsedMs } from "../../lib/time.ts";
 import { ProjectAvatar, ProviderGlyph, SearchMatchExcerpt, sidebarTip } from "./sidebarVisuals.ts";
-import { projectOf, type SidebarDerived } from "./sidebarDerive.ts";
+import type { SidebarDerived } from "./sidebarDerive.ts";
 import {
   canSnoozeNow,
   includesThread,
@@ -71,14 +70,14 @@ const PR_BADGE_ICONS = {
  * apps/web's issue ThreadLinkBadge: one issue shows its key, several their count. apps/web tints
  * it by the issue's live state when it has fetched it; the shell carries none, so it stays muted.
  */
-function IssueBadge(h: H, ctx: RowContext, thread: SidebarThread) {
+function IssueBadge(h: H, m: M, thread: SidebarThread) {
   const issues = thread.issues ?? [];
   const first = issues[0];
   if (first === undefined) return null;
   const label =
     issues.length === 1
-      ? ctx.m(msg`Issue ${{ key: first.displayKey }}: ${{ title: first.title }}`)
-      : ctx.m(
+      ? m(msg`Issue ${{ key: first.displayKey }}: ${{ title: first.title }}`)
+      : m(
           msg`${plural({ count: issues.length }, { one: gtPart`${{ count: issues.length }} linked issue`, other: gtPart`${{ count: issues.length }} linked issues` })}`,
         );
   return h.span
@@ -171,6 +170,75 @@ export interface RowContext {
   readonly m: M;
 }
 
+/**
+ * What a thread row draws beyond its thread: each a primitive or a reference that only changes
+ * with what it names, so a card's `h.lazy` compares them one by one. Time enters through what it
+ * decides (the age label, woke, snoozable), never through the clock itself.
+ */
+export interface RowView {
+  readonly m: M;
+  readonly isActive: boolean;
+  readonly isSelected: boolean;
+  /** The title being typed while the row is renamed. */
+  readonly renameTitle: string | null;
+  readonly jumpLabel: string | null;
+  /** An unsent composer draft, shown only away from the open thread. */
+  readonly hasDraft: boolean;
+  readonly attaching: boolean;
+  /** The mouse rests on the row, so its thread is already prefetching. */
+  readonly intent: boolean;
+  readonly preview: boolean;
+  readonly dragged: boolean;
+  readonly woke: boolean;
+  readonly canSnooze: boolean;
+  readonly age: string;
+  /** The row the thread shows under, as the props list it, and its icon file. */
+  readonly project: SidebarProject | undefined;
+  readonly favicon: string | null;
+  /** The icon file of the thread's own project, when grouping folded it under `project`. */
+  readonly memberFavicon: string | null;
+  readonly driver: string | undefined;
+  readonly environmentLabel: string | null;
+  readonly dark: boolean;
+  readonly draggable: boolean;
+}
+
+export function rowViewOf(ctx: RowContext, thread: SidebarThread, jumpIndex: number): RowView {
+  const { model, props, derived } = ctx;
+  const isActive = sameThreadRef(props.selectedThread, thread.ref);
+  // Composer drafts are stored under the thread's `threadKey`.
+  const key = threadKey(thread.ref);
+  const renaming = model.renaming;
+  const groupKey = projectKey(thread.groupProject);
+  const own = thread.memberProject;
+  return {
+    m: ctx.m,
+    isActive,
+    isSelected: includesThread(model.selection, thread.ref),
+    renameTitle:
+      renaming?.target === "thread" && sameThreadRef(renaming.thread, thread.ref)
+        ? renaming.title
+        : null,
+    jumpLabel: model.jumpHints && jumpIndex >= 0 && jumpIndex < 9 ? String(jumpIndex + 1) : null,
+    hasDraft: !isActive && model.drafts.some((draft) => draft.key === key),
+    attaching: includesThread(model.attaching, thread.ref),
+    intent: sameThreadRef(model.intentThread, thread.ref),
+    preview: sameThreadRef(model.previewThread, thread.ref),
+    dragged: model.dragging !== null && sameThreadRef(model.dragging.thread, thread.ref),
+    woke: !isActive && wokeAtUnseen(thread, derived.now) !== null,
+    canSnooze: canSnoozeNow(thread, derived.now),
+    age: shortAge(threadActivityTimestamp(thread), ctx.nowMs, ctx.m),
+    project: derived.projectRowByKey.get(groupKey),
+    favicon: model.favicons[groupKey] ?? null,
+    memberFavicon: own === undefined ? null : (model.favicons[projectKey(own.ref)] ?? null),
+    driver: model.environment.providers.find((provider) => provider.instanceId === thread.provider)
+      ?.driver,
+    environmentLabel: thread.environmentLabel ?? props.environmentLabel ?? null,
+    dark: props.theme === "dark",
+    draggable: props.shortcutsDisabled !== true,
+  };
+}
+
 export function ProjectBadge(h: H, project: SidebarProject | undefined, size: "sm" | "md" = "md") {
   return ProjectAvatar(h, project, size === "sm" ? 14 : 16);
 }
@@ -195,10 +263,10 @@ export function StatusIcon(h: H, icon: TopStatusIcon, size = 16) {
   return LucideIcon(h, node, { size });
 }
 
-function RenameField(h: H, ctx: RowContext, title: string, variant: "card" | "slim") {
+function RenameField(h: H, m: M, title: string, variant: "card" | "slim") {
   return h.input
     .ref(RenameInput)
-    .attr("aria-label", ctx.m(msg("Thread title")))
+    .attr("aria-label", m(msg("Thread title")))
     .attr("dir", "auto")
     .class(
       "min-w-0 flex-1 rounded-sm bg-card px-1 text-[13px] font-medium text-foreground outline-none ring-1 ring-inset ring-border focus:ring-foreground",
@@ -221,10 +289,10 @@ function RenameField(h: H, ctx: RowContext, title: string, variant: "card" | "sl
 }
 
 /** The row's title as a link to the thread; it opens the sidebar's hover card. */
-function TitleLink(h: H, ctx: RowContext, thread: SidebarThread, className: string) {
+function TitleLink(h: H, view: RowView, thread: SidebarThread, className: string) {
   return PreviewCard.Trigger(h, {
     props: {
-      open: sameThreadRef(ctx.model.previewThread, thread.ref),
+      open: view.preview,
       popupId: THREAD_PREVIEW_ID,
       delay: 600,
       closeDelay: 200,
@@ -245,11 +313,11 @@ function TitleLink(h: H, ctx: RowContext, thread: SidebarThread, className: stri
 }
 
 // The kit's tooltip trigger is a button, so this span keeps a native title.
-function DraftIndicator(h: H, ctx: RowContext) {
+function DraftIndicator(h: H, m: M) {
   return h.span
     .attr("role", "img")
-    .attr("aria-label", ctx.m(msg("Unsent draft")))
-    .attr("title", ctx.m(msg("Unsent draft")))
+    .attr("aria-label", m(msg("Unsent draft")))
+    .attr("title", m(msg("Unsent draft")))
     .class("inline-flex shrink-0 items-center text-warning-foreground")
     .children(Icons.squarePen(h, 12));
 }
@@ -258,51 +326,37 @@ function DraftIndicator(h: H, ctx: RowContext) {
 const ROW_ACTION =
   "inline-flex h-full cursor-pointer items-center gap-1 rounded-md bg-transparent px-1.5 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
-function DiscardDraftButton(h: H, ctx: RowContext, key: string) {
-  return sidebarTip(h, ctx.model, {
+function DiscardDraftButton(h: H, m: M, key: string) {
+  return sidebarTip(h, {
     id: `discard-draft:${key}`,
-    label: ctx.m(msg("Discard draft")),
+    label: m(msg("Discard draft")),
     element: PlainButton(h, { onPress: SidebarMessage.PressedDiscardDraft({ key }) })
       .class(ROW_ACTION)
-      .attr("aria-label", ctx.m(msg("Discard draft")))
+      .attr("aria-label", m(msg("Discard draft")))
       .children(Icons.x(h, 14)),
   });
 }
 
-function SnoozeButton(h: H, ctx: RowContext, thread: SidebarThread) {
-  return sidebarTip(h, ctx.model, {
+function SnoozeButton(h: H, m: M, thread: SidebarThread) {
+  return sidebarTip(h, {
     id: `snooze:${threadKey(thread.ref)}`,
-    label: ctx.m(msg("Snooze thread")),
+    label: m(msg("Snooze thread")),
     element: PlainButton(h, {
       onPress: SidebarMessage.PressedSnoozeMenu({ thread: thread.ref }),
     })
       .class(ROW_ACTION)
       .attr("id", snoozeTriggerId(thread.ref))
-      .attr("aria-label", ctx.m(msg("Snooze thread")))
+      .attr("aria-label", m(msg("Snooze thread")))
       .attr("aria-haspopup", "menu")
       .children(LucideIcon(h, Clock, { size: 12 })),
   });
 }
 
-interface RowState {
-  readonly thread: SidebarThread;
-  readonly project: SidebarProject | undefined;
-  /** The project whose icon the row draws: its own when grouping folded it under `project`. */
-  readonly avatar: SidebarProject | undefined;
-  readonly isActive: boolean;
-  readonly isSelected: boolean;
-  readonly isRenaming: boolean;
-  readonly statusLabel: string | null;
-  readonly jumpLabel: string | null;
-  /** An unsent composer draft, shown only away from the open thread. */
-  readonly hasDraft: boolean;
-  readonly attaching: boolean;
-}
-
+/** The project whose icon a row draws: its own when grouping folded it under `project`. */
 export function avatarProject(
-  ctx: Pick<RowContext, "model">,
   thread: SidebarThread,
   project: SidebarProject | undefined,
+  memberFavicon: string | null,
 ): SidebarProject | undefined {
   const own = thread.memberProject;
   if (own === undefined || project === undefined) return project;
@@ -312,37 +366,36 @@ export function avatarProject(
     title: own.title,
     workspaceRoot: own.workspaceRoot,
     icon: own.icon ?? null,
-    faviconUrl: ctx.model.favicons[projectKey(own.ref)] ?? null,
+    faviconUrl: memberFavicon,
   };
 }
 
-function rowState(ctx: RowContext, thread: SidebarThread, jumpIndex: number): RowState {
-  const isActive = sameThreadRef(ctx.props.selectedThread, thread.ref);
+interface RowState {
+  readonly project: SidebarProject | undefined;
+  readonly avatar: SidebarProject | undefined;
+  readonly statusLabel: string | null;
+}
+
+function rowState(view: RowView, thread: SidebarThread): RowState {
   const status = resolveThreadStatus(thread);
-  const isUnread = !isActive && isUnreadThread(thread);
-  const isWoke = !isActive && wokeAtUnseen(thread, ctx.derived.now) !== null;
-  const top = resolveTopStatus({ thread, status, isUnread, isWoke, resolve: ctx.m });
-  const project = projectOf(ctx.derived, thread.groupProject);
-  const renaming = ctx.model.renaming;
-  const key = threadKey(thread.ref);
+  const isUnread = !view.isActive && isUnreadThread(thread);
+  const top = resolveTopStatus({ thread, status, isUnread, isWoke: view.woke, resolve: view.m });
+  const project =
+    view.favicon && view.project ? { ...view.project, faviconUrl: view.favicon } : view.project;
   return {
-    thread,
     project,
-    avatar: avatarProject(ctx, thread, project),
-    isActive,
-    isSelected: includesThread(ctx.model.selection, thread.ref),
-    isRenaming: renaming?.target === "thread" && sameThreadRef(renaming.thread, thread.ref),
+    avatar: avatarProject(thread, project, view.memberFavicon),
     statusLabel: top?.label ?? null,
-    jumpLabel:
-      ctx.model.jumpHints && jumpIndex >= 0 && jumpIndex < 9 ? String(jumpIndex + 1) : null,
-    // Composer drafts are stored under the thread's `threadKey`.
-    hasDraft: !isActive && ctx.model.drafts.some((draft) => draft.key === key),
-    attaching: includesThread(ctx.model.attaching, thread.ref),
   };
 }
 
-function rowSurface(h: H, ctx: RowContext, state: RowState, section: SidebarSection) {
-  const { thread } = state;
+function rowSurface(
+  h: H,
+  view: RowView,
+  state: RowState,
+  thread: SidebarThread,
+  section: SidebarSection,
+) {
   const label = [thread.title, state.statusLabel, state.project ? state.project.title : null]
     .filter((part) => part !== null)
     .join(", ");
@@ -351,16 +404,14 @@ function rowSurface(h: H, ctx: RowContext, state: RowState, section: SidebarSect
     .attr("tabindex", "0")
     .attr("aria-label", label)
     .attr("data-sidebar-row", threadKey(thread.ref))
-    .attr("aria-current", state.isActive ? "page" : undefined)
+    .attr("aria-current", view.isActive ? "page" : undefined)
     .on("click", ({ meta, ctrl, shift }) =>
       SidebarMessage.ClickedThread({ thread: thread.ref, meta, ctrl, shift }),
     )
     .on("dblclick", () => SidebarMessage.DoubleClickedThread({ thread: thread.ref }))
     // apps/web's intent prefetch: a mouse resting on the row loads the thread before the click.
     .on("pointerenter", () =>
-      sameThreadRef(ctx.model.intentThread, thread.ref)
-        ? undefined
-        : SidebarMessage.RestedOnThread({ thread: thread.ref }),
+      view.intent ? undefined : SidebarMessage.RestedOnThread({ thread: thread.ref }),
     )
     .on(
       "keydown",
@@ -378,10 +429,10 @@ function rowSurface(h: H, ctx: RowContext, state: RowState, section: SidebarSect
     );
   const sortable = section === "pinned" || section === "active";
   // The open thread's composer takes its own drops; other rows add files to their draft.
-  const acceptsFiles = !state.isActive;
+  const acceptsFiles = !view.isActive;
   const accepts = [...(sortable ? [THREAD_DRAG_TYPE] : []), ...(acceptsFiles ? ["Files"] : [])];
   const withDrag =
-    state.isRenaming || ctx.props.shortcutsDisabled === true
+    view.renameTitle !== null || !view.draggable
       ? base
       : base
           .draggable({ [THREAD_DRAG_TYPE]: threadKey(thread.ref) }, { effectAllowed: "move" })
@@ -404,19 +455,17 @@ function rowSurface(h: H, ctx: RowContext, state: RowState, section: SidebarSect
         });
 }
 
-function surfaceClass(ctx: RowContext, state: RowState, recede: boolean) {
-  const dragged =
-    ctx.model.dragging !== null && sameThreadRef(ctx.model.dragging.thread, state.thread.ref);
+function surfaceClass(view: RowView, recede: boolean) {
   return [
     "group relative w-full cursor-pointer select-none overflow-hidden rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-    state.isActive
+    view.isActive
       ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
-      : state.isSelected
+      : view.isSelected
         ? "bg-sidebar-row-selected text-sidebar-foreground"
         : recede
           ? "text-sidebar-muted-foreground/75 hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
           : "bg-transparent text-sidebar-foreground hover:bg-sidebar-row-hover",
-    dragged
+    view.dragged
       ? "bg-sidebar bg-linear-to-b from-sidebar-row-active to-sidebar-row-active text-sidebar-foreground opacity-100 shadow-lg"
       : "",
   ].join(" ");
@@ -430,46 +479,26 @@ function JumpBadge(h: H, label: string) {
     .children(label);
 }
 
-function TopStatusLabel(
-  h: H,
-  ctx: RowContext,
-  thread: SidebarThread,
-  isActive: boolean,
-  iconSize = 16,
-) {
+function TopStatusLabel(h: H, view: RowView, thread: SidebarThread, iconSize = 16) {
   const status = resolveThreadStatus(thread);
-  const isUnread = !isActive && isUnreadThread(thread);
-  const wokeAt = isActive ? null : wokeAtUnseen(thread, ctx.derived.now);
-  const top = resolveTopStatus({
-    thread,
-    status,
-    isUnread,
-    isWoke: wokeAt !== null,
-    resolve: ctx.m,
-  });
+  const isUnread = !view.isActive && isUnreadThread(thread);
+  const top = resolveTopStatus({ thread, status, isUnread, isWoke: view.woke, resolve: view.m });
   if (top === null) {
-    return h.span
-      .class("tabular-nums text-secondary-label")
-      .children(shortAge(threadActivityTimestamp(thread), ctx.nowMs, ctx.m));
+    return h.span.class("tabular-nums text-secondary-label").children(view.age);
   }
   return h.span
     .class("inline-flex items-center gap-1 font-medium", top.className)
     .children(StatusIcon(h, top.icon, iconSize), top.label);
 }
 
-/** The thread's provider driver, looked up from the server's provider instances. */
-const driverOf = (ctx: RowContext, thread: SidebarThread) =>
-  ctx.model.environment.providers.find((provider) => provider.instanceId === thread.provider)
-    ?.driver;
-
-function PinIndicator(h: H, ctx: RowContext, thread: SidebarThread) {
-  return sidebarTip(h, ctx.model, {
+function PinIndicator(h: H, m: M, thread: SidebarThread) {
+  return sidebarTip(h, {
     id: `unpin:${threadKey(thread.ref)}`,
-    label: ctx.m(msg("Unpin thread")),
+    label: m(msg("Unpin thread")),
     element: PlainButton(h, {
       onPress: SidebarMessage.PressedTogglePinThread({ thread: thread.ref, pinned: false }),
     })
-      .attr("aria-label", ctx.m(msg("Unpin thread")))
+      .attr("aria-label", m(msg("Unpin thread")))
       .class(
         "group/unpin inline-flex shrink-0 cursor-pointer items-center rounded-sm text-muted-foreground/65 outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
       )
@@ -486,86 +515,103 @@ function PinIndicator(h: H, ctx: RowContext, thread: SidebarThread) {
   });
 }
 
-/**
- * Everything a card reads beyond its thread and the arguments `ThreadCard` hands `h.lazy`, so a
- * switch rebuilds only the two cards whose state changed. Time enters through what it decides
- * (age bucket, woke, snoozable), never through the clock itself.
- */
-function cardInputs(ctx: RowContext, thread: SidebarThread, jumpIndex: number): string {
-  const { model, props } = ctx;
-  const key = threadKey(thread.ref);
-  const renaming = model.renaming;
-  const activity = threadActivityTimestamp(thread);
-  const elapsed = activity === null ? null : relativeTimeElapsedMs(activity, ctx.nowMs);
-  return [
-    sameThreadRef(props.selectedThread, thread.ref),
-    includesThread(model.selection, thread.ref),
-    renaming?.target === "thread" && sameThreadRef(renaming.thread, thread.ref)
-      ? `rename:${renaming.title}`
-      : "",
-    model.jumpHints ? jumpIndex : -1,
-    model.drafts.some((draft) => draft.key === key),
-    includesThread(model.attaching, thread.ref),
-    sameThreadRef(model.intentThread, thread.ref),
-    sameThreadRef(model.previewThread, thread.ref),
-    model.dragging !== null && sameThreadRef(model.dragging.thread, thread.ref),
-    model.tooltip ?? "",
-    elapsed === null ? "" : elapsed < 60_000 ? 0 : elapsed,
-    wokeAtUnseen(thread, ctx.derived.now) !== null,
-    canSnoozeNow(thread, ctx.derived.now),
-    props.environmentLabel ?? "",
-    props.theme ?? "",
-    props.shortcutsDisabled === true,
-  ].join("\u0001");
-}
-
-// The render's context for `drawCard`: `h.lazy` calls it only within this render's `ThreadCard`.
-const cardContext: { current: RowContext | null } = { current: null };
-
-const drawCard = (
-  h: H,
-  _key: string,
-  thread: SidebarThread,
-  jumpIndex: number,
-  ..._inputs: ReadonlyArray<unknown>
-) => drawThreadCard(h, cardContext.current!, thread, jumpIndex);
-
 /** The card for pinned and active threads, as apps/web's SidebarThreadRow "card" variant. */
 export function ThreadCard(h: H, ctx: RowContext, thread: SidebarThread, jumpIndex: number) {
-  cardContext.current = ctx;
+  const view = rowViewOf(ctx, thread, jumpIndex);
+  // `h.lazy` compares each argument with `===`, so a card is drawn again only when one changes.
   return h.lazy(
     drawCard,
-    threadKey(thread.ref),
     thread,
-    jumpIndex,
-    cardInputs(ctx, thread, jumpIndex),
-    ctx.props.projects,
-    ctx.model.favicons,
-    ctx.model.environment.providers,
-    ctx.m,
+    view.m,
+    view.isActive,
+    view.isSelected,
+    view.renameTitle,
+    view.jumpLabel,
+    view.hasDraft,
+    view.attaching,
+    view.intent,
+    view.preview,
+    view.dragged,
+    view.woke,
+    view.canSnooze,
+    view.age,
+    view.project,
+    view.favicon,
+    view.memberFavicon,
+    view.driver,
+    view.environmentLabel,
+    view.dark,
+    view.draggable,
   );
 }
 
-function drawThreadCard(h: H, ctx: RowContext, thread: SidebarThread, jumpIndex: number) {
-  const state = rowState(ctx, thread, jumpIndex);
+function drawCard(
+  h: H,
+  thread: SidebarThread,
+  m: M,
+  isActive: boolean,
+  isSelected: boolean,
+  renameTitle: string | null,
+  jumpLabel: string | null,
+  hasDraft: boolean,
+  attaching: boolean,
+  intent: boolean,
+  preview: boolean,
+  dragged: boolean,
+  woke: boolean,
+  canSnooze: boolean,
+  age: string,
+  project: SidebarProject | undefined,
+  favicon: string | null,
+  memberFavicon: string | null,
+  driver: string | undefined,
+  environmentLabel: string | null,
+  dark: boolean,
+  draggable: boolean,
+) {
+  return drawThreadCard(h, thread, {
+    m,
+    isActive,
+    isSelected,
+    renameTitle,
+    jumpLabel,
+    hasDraft,
+    attaching,
+    intent,
+    preview,
+    dragged,
+    woke,
+    canSnooze,
+    age,
+    project,
+    favicon,
+    memberFavicon,
+    driver,
+    environmentLabel,
+    dark,
+    draggable,
+  });
+}
+
+function drawThreadCard(h: H, thread: SidebarThread, view: RowView) {
+  const { m } = view;
+  const state = rowState(view, thread);
   const status = resolveThreadStatus(thread);
-  const isUnread = !state.isActive && isUnreadThread(thread);
-  const isWoke = !state.isActive && wokeAtUnseen(thread, ctx.derived.now) !== null;
+  const isUnread = !view.isActive && isUnreadThread(thread);
   const recede = shouldRecede({
     status,
     isUnread,
-    isWoke,
-    isActive: state.isActive,
-    isSelected: state.isSelected,
+    isWoke: view.woke,
+    isActive: view.isActive,
+    isSelected: view.isSelected,
   });
   const projectName = state.project?.repoName ?? state.project?.title ?? null;
-  const envLabel = thread.environmentLabel ?? ctx.props.environmentLabel ?? null;
-  const showSnooze = canSnoozeNow(thread, ctx.derived.now);
+  const envLabel = view.environmentLabel;
   const pinned = thread.pinned === true;
-  const provider = ProviderGlyph(h, driverOf(ctx, thread), ctx.props.theme === "dark");
+  const provider = ProviderGlyph(h, view.driver, view.dark);
   const diff = (thread.diffInsertions ?? 0) + (thread.diffDeletions ?? 0) > 0;
-  const prBadge = pullRequestBadge(thread, ctx.m);
-  const issueBadge = IssueBadge(h, ctx, thread);
+  const prBadge = pullRequestBadge(thread, m);
+  const issueBadge = IssueBadge(h, m, thread);
   const metaEmpty = envLabel === null && prBadge === null && issueBadge === null && !diff;
   const meta = metaEmpty
     ? null
@@ -605,14 +651,14 @@ function drawThreadCard(h: H, ctx: RowContext, thread: SidebarThread, jumpIndex:
     .attr("data-thread-item", threadKey(thread.ref))
     .class("list-none py-0.5")
     .children(
-      rowSurface(h, ctx, state, pinned ? "pinned" : "active")
-        .class(surfaceClass(ctx, state, recede))
+      rowSurface(h, view, state, thread, pinned ? "pinned" : "active")
+        .class(surfaceClass(view, recede))
         .children(
           h.div.class("relative z-10 px-2.5 py-2", metaEmpty ? "h-auto" : "h-[4.875rem]").children(
             h.div.class("flex h-5 min-w-0 items-center gap-1.5").children(
-              state.hasDraft && DraftIndicator(h, ctx),
+              view.hasDraft && DraftIndicator(h, m),
               ProjectBadge(h, state.avatar),
-              pinned && PinIndicator(h, ctx, thread),
+              pinned && PinIndicator(h, m, thread),
               h.span
                 .class("min-w-0 flex-1 truncate text-xs font-normal text-secondary-label")
                 .children(projectName ?? ""),
@@ -626,25 +672,25 @@ function drawThreadCard(h: H, ctx: RowContext, thread: SidebarThread, jumpIndex:
                       "pointer-events-none flex items-center self-center tabular-nums group-hover:absolute group-hover:right-0 group-hover:opacity-0 group-has-[:focus-visible]:absolute group-has-[:focus-visible]:right-0 group-has-[:focus-visible]:opacity-0",
                     )
                     .children(
-                      TopStatusLabel(h, ctx, thread, state.isActive),
-                      state.jumpLabel !== null && JumpBadge(h, state.jumpLabel),
+                      TopStatusLabel(h, view, thread),
+                      view.jumpLabel !== null && JumpBadge(h, view.jumpLabel),
                     ),
                   h.span
                     .class(
                       "pointer-events-none absolute inset-y-0 right-0 flex items-stretch opacity-0 group-hover:pointer-events-auto group-hover:static group-hover:opacity-100 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:static has-[:focus-visible]:opacity-100",
                     )
                     .children(
-                      state.hasDraft && DiscardDraftButton(h, ctx, threadKey(thread.ref)),
-                      showSnooze && SnoozeButton(h, ctx, thread),
-                      sidebarTip(h, ctx.model, {
+                      view.hasDraft && DiscardDraftButton(h, m, threadKey(thread.ref)),
+                      view.canSnooze && SnoozeButton(h, m, thread),
+                      sidebarTip(h, {
                         id: `settle:${threadKey(thread.ref)}`,
-                        label: ctx.m(msg("Settle thread")),
+                        label: m(msg("Settle thread")),
                         element: PlainButton(h, {
                           onPress: SidebarMessage.PressedSettleThread({ thread: thread.ref }),
                         })
-                          .attr("aria-label", ctx.m(msg("Settle thread")))
+                          .attr("aria-label", m(msg("Settle thread")))
                           .class(ROW_ACTION, "-mr-1")
-                          .children(LucideIcon(h, Check, { size: 14 }), ctx.m(msg("Settle"))),
+                          .children(LucideIcon(h, Check, { size: 14 }), m(msg("Settle"))),
                       }),
                     ),
                 ),
@@ -652,11 +698,11 @@ function drawThreadCard(h: H, ctx: RowContext, thread: SidebarThread, jumpIndex:
             h.div
               .class("mt-1 flex min-w-0 items-center gap-1.5")
               .children(
-                state.isRenaming && ctx.model.renaming
-                  ? RenameField(h, ctx, ctx.model.renaming.title, "card")
+                view.renameTitle !== null
+                  ? RenameField(h, m, view.renameTitle, "card")
                   : TitleLink(
                       h,
-                      ctx,
+                      view,
                       thread,
                       [
                         "text-start text-sm",
@@ -666,7 +712,7 @@ function drawThreadCard(h: H, ctx: RowContext, thread: SidebarThread, jumpIndex:
                         thread.titleRegenerating === true ? "text-muted-foreground" : "",
                       ].join(" "),
                     ),
-                state.attaching && Spinner(h, { size: 12 }),
+                view.attaching && Spinner(h, { size: 12 }),
                 metaEmpty && provider !== null
                   ? h.span
                       .attr("aria-hidden", "true")
@@ -693,22 +739,21 @@ export function SlimRow(
     readonly query: string;
   },
 ) {
-  const state = rowState(ctx, thread, jumpIndex);
+  const view = rowViewOf(ctx, thread, jumpIndex);
+  const { m } = view;
+  const state = rowState(view, thread);
   const key = threadKey(thread.ref);
-  const wokeAt = state.isActive ? null : wokeAtUnseen(thread, ctx.derived.now);
   const trailing =
     section === "snoozed" && thread.snoozedUntil
       ? h.span
           .class("inline-flex items-center gap-1 tabular-nums text-info-foreground")
           .children(
             LucideIcon(h, AlarmClock, { size: 12 }),
-            snoozeWakeLabel(thread.snoozedUntil, { now: ctx.derived.now }, ctx.m),
+            snoozeWakeLabel(thread.snoozedUntil, { now: ctx.derived.now }, m),
           )
       : section === "settled"
-        ? h.span
-            .class("tabular-nums")
-            .children(shortAge(settledTimestamp(thread), ctx.nowMs, ctx.m))
-        : TopStatusLabel(h, ctx, thread, state.isActive, 12);
+        ? h.span.class("tabular-nums").children(shortAge(settledTimestamp(thread), ctx.nowMs, m))
+        : TopStatusLabel(h, view, thread, 12);
   const action = (
     actionKey: string,
     label: string,
@@ -716,7 +761,7 @@ export function SlimRow(
     onPress: SidebarMessage,
     icon: ReturnType<typeof LucideIcon<SidebarMessage>>,
   ) =>
-    sidebarTip(h, ctx.model, {
+    sidebarTip(h, {
       id: `${actionKey}:${key}`,
       label: title,
       element: PlainButton(h, { onPress })
@@ -729,8 +774,8 @@ export function SlimRow(
       ? [
           action(
             "wake",
-            ctx.m(msg("Wake thread now")),
-            ctx.m(msg("Wake thread now")),
+            m(msg("Wake thread now")),
+            m(msg("Wake thread now")),
             SidebarMessage.PressedUnsnoozeThread({ thread: thread.ref }),
             LucideIcon(h, AlarmClockOff, { size: 12 }),
           ),
@@ -739,8 +784,8 @@ export function SlimRow(
         ? [
             action(
               "unsettle",
-              ctx.m(msg("Un-settle thread")),
-              ctx.m(msg("Un-settle thread")),
+              m(msg("Un-settle thread")),
+              m(msg("Un-settle thread")),
               SidebarMessage.PressedUnsettleThread({ thread: thread.ref }),
               LucideIcon(h, Undo2, { size: 14 }),
             ),
@@ -748,12 +793,12 @@ export function SlimRow(
         : thread.settled === true
           ? []
           : [
-              ...(state.hasDraft ? [DiscardDraftButton(h, ctx, key)] : []),
-              ...(canSnoozeNow(thread, ctx.derived.now) ? [SnoozeButton(h, ctx, thread)] : []),
+              ...(view.hasDraft ? [DiscardDraftButton(h, m, key)] : []),
+              ...(view.canSnooze ? [SnoozeButton(h, m, thread)] : []),
               action(
                 "settle",
-                ctx.m(msg("Settle thread")),
-                ctx.m(msg("Settle thread")),
+                m(msg("Settle thread")),
+                m(msg("Settle thread")),
                 SidebarMessage.PressedSettleThread({ thread: thread.ref }),
                 LucideIcon(h, Check, { size: 12 }),
               ),
@@ -763,9 +808,9 @@ export function SlimRow(
     .key(`${section}:${key}`)
     .class("list-none")
     .children(
-      rowSurface(h, ctx, state, section === "search" ? "active" : section)
+      rowSurface(h, view, state, thread, section === "search" ? "active" : section)
         .class(
-          surfaceClass(ctx, state, receded),
+          surfaceClass(view, receded),
           match === undefined ? "flex h-9 items-center" : "flex flex-col justify-center py-1",
           "px-2.5",
         )
@@ -777,26 +822,26 @@ export function SlimRow(
               : h.span
                   .class(
                     "flex shrink-0 items-center transition-opacity",
-                    state.isActive && !receded
+                    view.isActive && !receded
                       ? ""
                       : "opacity-40 grayscale group-hover:opacity-100 group-hover:grayscale-0 group-focus-within:opacity-100 group-focus-within:grayscale-0",
                   )
                   .children(ProjectBadge(h, state.avatar)),
-            state.hasDraft && DraftIndicator(h, ctx),
-            state.isRenaming && ctx.model.renaming
-              ? RenameField(h, ctx, ctx.model.renaming.title, "slim")
+            view.hasDraft && DraftIndicator(h, m),
+            view.renameTitle !== null
+              ? RenameField(h, m, view.renameTitle, "slim")
               : TitleLink(
                   h,
-                  ctx,
+                  view,
                   thread,
                   receded
                     ? "text-start text-sm text-sidebar-muted-foreground group-hover:text-foreground group-focus-within:text-foreground"
-                    : state.isActive || wokeAt !== null
+                    : view.isActive || view.woke
                       ? "text-start text-sm text-foreground"
                       : "text-start text-sm text-sidebar-foreground/90 group-hover:text-foreground",
                 ),
-            state.attaching && Spinner(h, { size: 12 }),
-            IssueBadge(h, ctx, thread),
+            view.attaching && Spinner(h, { size: 12 }),
+            IssueBadge(h, m, thread),
             h.span
               .class(
                 "relative ml-auto flex h-6 min-w-8 shrink-0 items-center justify-end text-xs text-secondary-label",
@@ -805,20 +850,20 @@ export function SlimRow(
                 h.span
                   .class(
                     "inline-flex justify-end tabular-nums transition-opacity",
-                    wokeAt === null ? "group-hover:opacity-0 group-focus-within:opacity-0" : "",
+                    view.woke ? "" : "group-hover:opacity-0 group-focus-within:opacity-0",
                   )
                   .children(
-                    wokeAt !== null
+                    view.woke
                       ? h.span
                           .class(
                             "inline-flex items-center gap-1 font-medium text-warning-foreground",
                           )
                           .children(
                             LucideIcon(h, AlarmClock, { size: 12 }),
-                            ctx.m(msg({ context: "thread status: woke from snooze" })`Woke`),
+                            m(msg({ context: "thread status: woke from snooze" })`Woke`),
                           )
                       : trailing,
-                    state.jumpLabel !== null && JumpBadge(h, state.jumpLabel),
+                    view.jumpLabel !== null && JumpBadge(h, view.jumpLabel),
                   ),
                 h.span
                   .class(
@@ -830,7 +875,7 @@ export function SlimRow(
           match !== undefined &&
             h.div
               .class("truncate ps-6.5 pb-0.5 text-xs text-sidebar-muted-foreground")
-              .children(SearchMatchExcerpt(h, ctx.m, match)),
+              .children(SearchMatchExcerpt(h, m, match)),
         ),
     );
 }

@@ -1,4 +1,6 @@
-import type { UiStruct } from "effect/ui";
+import { Command, Component } from "effect/ui";
+import { HtmlCommand } from "effect/ui/html";
+import { AsyncResult } from "effect/reactivity";
 import {
   pickSnoozePreset,
   resolveCustomSnooze,
@@ -8,13 +10,15 @@ import { planThreadUndo } from "@t3tools/client-runtime/state/thread-undo";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
+import { ProjectId, type ScopedProjectRef, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { PersistStoredValue, storedJson } from "../../lib/storage.ts";
 
 import { messagesFor } from "../../i18n/messages.ts";
 import { isThreadActiveStatus, sameProjectRef, sameThreadRef } from "../../model.ts";
 import { threadJumpIndexFromCommand } from "../../lib/keybindings.ts";
+import * as EnvironmentServices from "../../services/EnvironmentServices.ts";
+import * as SidebarApi from "../../services/SidebarApi.ts";
 import {
   deriveSidebar,
   projectOf,
@@ -22,6 +26,7 @@ import {
   type SidebarDerived,
   threadOf,
 } from "./sidebarDerive.ts";
+import { SidebarDef } from "./sidebarDef.ts";
 import {
   canSnoozeNow,
   currentPullRequestUrl,
@@ -32,7 +37,9 @@ import {
   moveId,
   resolveAdjacentThread,
   resolveSettleAdvanceTarget,
+  type SidebarProject,
   type SidebarThread,
+  sidebarThreadOf,
 } from "./sidebarLogic.ts";
 import {
   buildBulkMenuItems,
@@ -42,31 +49,125 @@ import {
   findMenuItem,
   type SidebarMenuItem,
 } from "./sidebarMenus.ts";
+import { makeOperationRunner, operationErrorText } from "./sidebarOperations.ts";
+import { CustomSnoozeInput } from "./SidebarOverlays.ts";
+import { RenameInput } from "./SidebarRows.ts";
+import {
+  clampWidth,
+  StoredSettledShelf,
+  StoredSidebarWidth,
+  StoredSnoozedShelf,
+  StoredWorkingShelf,
+  storedWidthOf,
+} from "./sidebarStored.ts";
 import {
   SETTLED_PAGE_COUNT,
   SidebarEvents,
   type SidebarMenu,
+  SidebarMessage,
   type SidebarModel,
   SidebarOperation,
   type SidebarProps,
-  SIDEBAR_MAX_WIDTH,
-  SIDEBAR_MIN_WIDTH,
   type UndoStep,
 } from "./sidebarSchema.ts";
 
-/** What one message does: Model fields, events, server operations and DOM follow-ups. */
-export interface Outcome {
-  readonly patch?: UiStruct.EvolveFields<SidebarModel>;
-  readonly events?: ReadonlyArray<SidebarEvents>;
-  readonly operations?: ReadonlyArray<SidebarOperation>;
-  readonly persist?: ReadonlyArray<ReturnType<typeof PersistStoredValue.make>>;
-  readonly searchMessages?: string;
-  readonly focus?: "rename" | "add-project" | "custom-snooze";
-  readonly createGuestShare?: ScopedThreadRef;
-  readonly loadOlderSettled?: {
-    readonly before: { readonly settledAt: string; readonly thread?: ScopedThreadRef };
-    readonly projects: ReadonlyArray<ScopedProjectRef>;
-  };
+// The sidebar's update, as update functions over its definition: each handler in `Sidebar.ts`
+// runs one with `$.combine`, and a function that does two things combines two.
+
+export class RunSidebarOperations extends Command.Service<RunSidebarOperations>()(
+  "sidebar/RunSidebarOperations",
+  {
+    args: { operations: Schema.Array(SidebarOperation) },
+    success: Schema.Union([SidebarMessage, Component.Noop]),
+    mode: "queue",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const run = yield* makeOperationRunner;
+      return ({ operations }) =>
+        Effect.forEach(operations, run, { discard: true }).pipe(
+          Effect.match({
+            onSuccess: () => Component.noop,
+            onFailure: (error) =>
+              SidebarMessage.FailedSidebarOperation({ message: operationErrorText(error) }),
+          }),
+        );
+    }),
+  );
+}
+
+export class CreateGuestShare extends Command.Service<CreateGuestShare>()(
+  "sidebar/CreateGuestShare",
+  { args: { thread: ScopedThreadRef }, success: SidebarMessage },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const context = yield* Effect.context<
+        EnvironmentServices.EnvironmentServiceSet | EnvironmentServices.EnvironmentServices
+      >();
+      // The thread's own environment mints the link, as only it serves the thread to guests.
+      return ({ thread }) =>
+        Effect.flatMap(SidebarApi.SidebarApi, (api) => api.createGuestShare(thread.threadId)).pipe(
+          Effect.provide(EnvironmentServices.environmentLayer(thread.environmentId)),
+          Effect.provideContext(context),
+          Effect.match({
+            onSuccess: (link) =>
+              SidebarMessage.SucceededCreateGuestShare({
+                thread,
+                url: link.url,
+                expiresAt: link.expiresAt,
+              }),
+            onFailure: (error) =>
+              SidebarMessage.FailedCreateGuestShare({
+                thread,
+                message: SidebarApi.sidebarErrorText(error),
+              }),
+          }),
+        );
+    }),
+  );
+}
+
+const SETTLED_PAGE_LIMIT = 25;
+
+export class LoadOlderSettled extends Command.Service<LoadOlderSettled>()(
+  "sidebar/LoadOlderSettled",
+  {
+    args: {
+      settledAt: Schema.String,
+      threadId: Schema.optional(ThreadId),
+      projectIds: Schema.Array(ProjectId),
+    },
+    success: SidebarMessage,
+    mode: "switch",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SidebarApi.SidebarApi;
+      return ({ settledAt, threadId, projectIds }) =>
+        api
+          .loadOlderSettled({
+            before: { settledAt, threadId },
+            projectIds,
+            limit: SETTLED_PAGE_LIMIT,
+          })
+          .pipe(
+            Effect.match({
+              onSuccess: (page) =>
+                SidebarMessage.SucceededLoadOlderSettled({
+                  threads: page.threads.map(sidebarThreadOf),
+                  remaining: page.remaining,
+                }),
+              onFailure: (error) =>
+                SidebarMessage.FailedLoadOlderSettled({
+                  message: SidebarApi.sidebarErrorText(error),
+                }),
+            }),
+          );
+    }),
+  );
 }
 
 export interface Ctx {
@@ -87,15 +188,47 @@ export function effectiveProps(props: SidebarProps, model: SidebarModel): Sideba
   };
 }
 
-/** `i18n` is the sidebar's `reads.i18n`: `$.reads.i18n` in update, `h.reads.i18n` in view. */
-export const ctxOf = (
-  rawProps: SidebarProps,
-  model: SidebarModel,
-  i18n: { readonly locale: string },
-): Ctx => {
+type MessageSearch = AsyncResult.AsyncResult<
+  SidebarApi.ThreadSearchResults,
+  SidebarApi.SidebarError
+>;
+
+/** The server's answer for the search as typed now: a result kept while new args load is stale. */
+const answered = (result: MessageSearch) =>
+  AsyncResult.isSuccess(result) && !result.waiting ? result.value : null;
+
+/** The sidebar's reads and query, from `$` in update or `h` in view. */
+interface Inputs {
+  readonly reads: {
+    readonly i18n: { readonly locale: string };
+    readonly now: string;
+    readonly settledExpanded: boolean;
+    readonly snoozedExpanded: boolean;
+    readonly workingExpanded: boolean;
+  };
+  readonly queries: { readonly messageSearch: MessageSearch };
+}
+
+export const ctxOf = (rawProps: SidebarProps, model: SidebarModel, inputs: Inputs): Ctx => {
   const props = effectiveProps(rawProps, model);
-  return { props, model, derived: deriveSidebar(props, model), m: messagesFor(i18n.locale) };
+  return {
+    props,
+    model,
+    derived: deriveSidebar(
+      props,
+      model,
+      answered(inputs.queries.messageSearch),
+      inputs.reads.now,
+      inputs.reads,
+    ),
+    m: messagesFor(inputs.reads.i18n.locale),
+  };
 };
+
+/** The context of an update's `$`. */
+export const ctxFor = (
+  $: Inputs & { readonly props: SidebarProps; readonly model: SidebarModel },
+) => ctxOf($.props, $.model, $);
 
 /** A thread in the scratch project that has its own folder can become a project. */
 export function canTurnIntoProject(ctx: Ctx, thread: SidebarThread): boolean {
@@ -108,27 +241,24 @@ export function canTurnIntoProject(ctx: Ctx, thread: SidebarThread): boolean {
   return project !== undefined && normalize(project.workspaceRoot) === normalize(root);
 }
 
-export const storedShelves = {
-  settled: storedJson("t3code:sidebar:settled-expanded", Schema.Boolean),
-  snoozed: storedJson("t3code:sidebar:snoozed-expanded", Schema.Boolean),
-  working: storedJson("t3code:sidebar:working-expanded", Schema.Boolean),
-} as const;
-export const storedWidth = storedJson("t3code:sidebar:width", Schema.Number);
+/** The Command that runs `operations`, or none for an empty list. */
+const operationsRun = (operations: ReadonlyArray<SidebarOperation>) =>
+  operations.length === 0 ? [] : [RunSidebarOperations.make({ operations })];
 
-export const clampWidth = (width: number) =>
-  Math.round(Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, width)));
+const silent = () => Component.noop;
 
-const NONE: Outcome = {};
+const focusRename = () => [
+  HtmlCommand.focus(RenameInput, silent),
+  HtmlCommand.select(RenameInput, silent),
+];
 
-function undoInput(thread: SidebarThread) {
+function undoInput(thread: SidebarThread, now: string) {
   return {
     pinnedAt: thread.pinned === true ? (thread.updatedAt ?? "pinned") : null,
     pinOrderKey: thread.pinOrderKey ?? null,
     activeOrderKey: thread.activeOrderKey ?? null,
     unsettledAt: thread.unsettledAt ?? null,
-    snoozedUntil: isSnoozedNow(thread, new Date().toISOString())
-      ? (thread.snoozedUntil ?? null)
-      : null,
+    snoozedUntil: isSnoozedNow(thread, now) ? (thread.snoozedUntil ?? null) : null,
   };
 }
 
@@ -158,119 +288,134 @@ function threadsOf(ctx: Ctx, refs: ReadonlyArray<ScopedThreadRef>): ReadonlyArra
   });
 }
 
+/** The projects grouped under a project row, itself included. */
+const membersOf = (project: SidebarProject): ReadonlyArray<ScopedProjectRef> =>
+  project.groupMembers ?? [project.ref];
+
 const isSelected = (ctx: Ctx, ref: ScopedThreadRef) => sameThreadRef(ctx.props.selectedThread, ref);
 
-function undoPatch(
+/** The undo notice for `threads`, replacing the last one. */
+function undoOf(
   ctx: Ctx,
   action: "settle" | "snooze" | "unpin",
   threads: ReadonlyArray<SidebarThread>,
   summary: "Settled" | "Snoozed" | "Unpinned",
-): UiStruct.EvolveFields<SidebarModel> {
+): NonNullable<SidebarModel["undo"]> {
   return {
-    undo: {
-      token: (ctx.model.undo?.token ?? 0) + 1,
-      action: summary,
-      count: threads.length,
-      entries: threads.map((thread) => ({
-        thread: thread.ref,
-        steps: toUndoSteps(planThreadUndo(action, undoInput(thread))),
-      })),
-    },
+    token: (ctx.model.undo?.token ?? 0) + 1,
+    action: summary,
+    count: threads.length,
+    entries: threads.map((thread) => ({
+      thread: thread.ref,
+      steps: toUndoSteps(planThreadUndo(action, undoInput(thread, ctx.derived.now))),
+    })),
   };
 }
 
 /** Settles threads, opening the next row when the open thread goes. */
-export function settleThreads(ctx: Ctx, refs: ReadonlyArray<ScopedThreadRef>): Outcome {
-  const threads = threadsOf(ctx, refs).filter((thread) => thread.settled !== true);
-  if (threads.length === 0) return NONE;
-  const leaving = threads.map((thread) => thread.ref);
-  const remaining = ctx.derived.visibleThreads.filter(
-    (ref) => !includesThread(leaving, ref) || isSelected(ctx, ref),
+export const settleThreads = (refs: ReadonlyArray<ScopedThreadRef>) =>
+  SidebarDef.update(($) => {
+    const ctx = ctxFor($);
+    const threads = threadsOf(ctx, refs).filter((thread) => thread.settled !== true);
+    if (threads.length === 0) return $.model;
+    const leaving = threads.map((thread) => thread.ref);
+    const remaining = ctx.derived.visibleThreads.filter(
+      (ref) => !includesThread(leaving, ref) || isSelected(ctx, ref),
+    );
+    return $.evolve({
+      undo: undoOf(ctx, "settle", threads, "Settled"),
+      selection: [],
+      menu: null,
+    }).emit(
+      ...threads.map((thread) =>
+        SidebarEvents.RequestedSettleThread({
+          thread: thread.ref,
+          nextThread: isSelected(ctx, thread.ref)
+            ? resolveSettleAdvanceTarget(remaining, thread.ref)
+            : undefined,
+        }),
+      ),
+    );
+  });
+
+const unsettleThreads = (refs: ReadonlyArray<ScopedThreadRef>) =>
+  SidebarDef.update(($) =>
+    $.evolve({ menu: null }).emit(
+      ...refs.map((thread) => SidebarEvents.RequestedUnsettleThread({ thread })),
+    ),
   );
-  return {
-    patch: { ...undoPatch(ctx, "settle", threads, "Settled"), selection: [], menu: null },
-    events: threads.map((thread) =>
-      SidebarEvents.RequestedSettleThread({
-        thread: thread.ref,
-        nextThread: isSelected(ctx, thread.ref)
-          ? resolveSettleAdvanceTarget(remaining, thread.ref)
-          : undefined,
-      }),
-    ),
-  };
-}
 
-function unsettleThreads(refs: ReadonlyArray<ScopedThreadRef>): Outcome {
-  return {
-    patch: { menu: null },
-    events: refs.map((thread) => SidebarEvents.RequestedUnsettleThread({ thread })),
-  };
-}
+const snoozeThreadsUntil = (refs: ReadonlyArray<ScopedThreadRef>, snoozedUntil: string) =>
+  SidebarDef.update(($) => {
+    const ctx = ctxFor($);
+    const threads = threadsOf(ctx, refs).filter((thread) => canSnoozeNow(thread, ctx.derived.now));
+    if (threads.length === 0) return $.evolve({ menu: null });
+    return $.evolve({
+      undo: undoOf(ctx, "snooze", threads, "Snoozed"),
+      selection: [],
+      menu: null,
+    }).run(
+      ...operationsRun(
+        threads.map((thread) => SidebarOperation.SnoozeUntil({ thread: thread.ref, snoozedUntil })),
+      ),
+    );
+  });
 
-function snoozeThreadsUntil(
-  ctx: Ctx,
-  refs: ReadonlyArray<ScopedThreadRef>,
-  snoozedUntil: string,
-): Outcome {
-  const threads = threadsOf(ctx, refs).filter((thread) => canSnoozeNow(thread, ctx.derived.now));
-  if (threads.length === 0) return { patch: { menu: null } };
-  return {
-    patch: { ...undoPatch(ctx, "snooze", threads, "Snoozed"), selection: [], menu: null },
-    operations: threads.map((thread) =>
-      SidebarOperation.SnoozeUntil({ thread: thread.ref, snoozedUntil }),
-    ),
-  };
-}
+export const snoozeDefault = (ref: ScopedThreadRef) =>
+  SidebarDef.update(($) => {
+    const ctx = ctxFor($);
+    const thread = threadOf(ctx.derived, ref);
+    return $.evolve(thread ? { undo: undoOf(ctx, "snooze", [thread], "Snoozed") } : {}).emit(
+      SidebarEvents.RequestedSnoozeThread({ thread: ref }),
+    );
+  });
 
-export function snoozeDefault(ctx: Ctx, ref: ScopedThreadRef): Outcome {
-  const thread = threadOf(ctx.derived, ref);
-  return {
-    patch: thread ? undoPatch(ctx, "snooze", [thread], "Snoozed") : {},
-    events: [SidebarEvents.RequestedSnoozeThread({ thread: ref })],
-  };
-}
+const unpinThreads = (refs: ReadonlyArray<ScopedThreadRef>) =>
+  SidebarDef.update(($) => {
+    const ctx = ctxFor($);
+    const threads = threadsOf(ctx, refs).filter((thread) => thread.pinned === true);
+    if (threads.length === 0) return $.evolve({ menu: null });
+    return $.evolve({
+      undo: undoOf(ctx, "unpin", threads, "Unpinned"),
+      selection: [],
+      menu: null,
+    }).emit(
+      ...threads.map((thread) =>
+        SidebarEvents.RequestedTogglePinThread({ thread: thread.ref, pinned: false }),
+      ),
+    );
+  });
 
-function unpinThreads(ctx: Ctx, refs: ReadonlyArray<ScopedThreadRef>): Outcome {
-  const threads = threadsOf(ctx, refs).filter((thread) => thread.pinned === true);
-  if (threads.length === 0) return { patch: { menu: null } };
-  return {
-    patch: { ...undoPatch(ctx, "unpin", threads, "Unpinned"), selection: [], menu: null },
-    events: threads.map((thread) =>
-      SidebarEvents.RequestedTogglePinThread({ thread: thread.ref, pinned: false }),
-    ),
-  };
-}
+export const togglePin = (thread: ScopedThreadRef, pinned: boolean) =>
+  pinned
+    ? SidebarDef.update(($) =>
+        $.emit(SidebarEvents.RequestedTogglePinThread({ thread, pinned: true })),
+      )
+    : unpinThreads([thread]);
 
-export function togglePin(ctx: Ctx, thread: ScopedThreadRef, pinned: boolean): Outcome {
-  return pinned
-    ? { events: [SidebarEvents.RequestedTogglePinThread({ thread, pinned: true })] }
-    : unpinThreads(ctx, [thread]);
-}
-
-function deleteThreads(ctx: Ctx, refs: ReadonlyArray<ScopedThreadRef>): Outcome {
-  const threads = threadsOf(ctx, refs);
-  if (threads.length === 0) return { patch: { menu: null } };
-  if (ctx.props.confirmThreadDelete === false) {
-    return {
-      patch: { menu: null, selection: [] },
-      events: threads.map((thread) => SidebarEvents.RequestedDeleteThread({ thread: thread.ref })),
-    };
-  }
-  return {
-    patch: {
+const deleteThreads = (refs: ReadonlyArray<ScopedThreadRef>) =>
+  SidebarDef.update(($) => {
+    const ctx = ctxFor($);
+    const threads = threadsOf(ctx, refs);
+    if (threads.length === 0) return $.evolve({ menu: null });
+    if (ctx.props.confirmThreadDelete === false) {
+      return $.evolve({ menu: null, selection: [] }).emit(
+        ...threads.map((thread) => SidebarEvents.RequestedDeleteThread({ thread: thread.ref })),
+      );
+    }
+    return $.evolve({
       menu: null,
       confirm: {
         kind: "delete-threads",
         threads: threads.map((thread) => thread.ref),
         title: threads[0]!.title,
       },
-    },
-  };
-}
+    });
+  });
 
-export function runUndo(ctx: Ctx): Outcome {
-  const undo = ctx.model.undo;
-  if (undo === null) return NONE;
+export const runUndo = SidebarDef.update(($) => {
+  const undo = $.model.undo;
+  if (undo === null) return $.model;
   const events: SidebarEvents[] = [];
   const operations: SidebarOperation[] = [];
   for (const entry of undo.entries) {
@@ -317,97 +462,110 @@ export function runUndo(ctx: Ctx): Outcome {
       }
     }
   }
-  return { patch: { undo: null }, events, operations };
-}
+  return $.evolve({ undo: null })
+    .emit(...events)
+    .run(...operationsRun(operations));
+});
 
-export function startRename(ctx: Ctx, ref: ScopedThreadRef): Outcome {
-  const thread = threadOf(ctx.derived, ref);
-  if (!thread) return NONE;
-  return {
-    patch: { renaming: { target: "thread", thread: ref, title: thread.title }, menu: null },
-    focus: "rename",
-  };
-}
+export const startRename = (ref: ScopedThreadRef) =>
+  SidebarDef.update(($) => {
+    const thread = threadOf(ctxFor($).derived, ref);
+    if (!thread) return $.model;
+    return $.evolve({
+      renaming: { target: "thread", thread: ref, title: thread.title },
+      menu: null,
+    }).run(...focusRename());
+  });
 
-export function commitRename(ctx: Ctx): Outcome {
-  const renaming = ctx.model.renaming;
-  if (renaming === null) return NONE;
+export const commitRename = SidebarDef.update(($) => {
+  const renaming = $.model.renaming;
+  if (renaming === null) return $.model;
+  const ctx = ctxFor($);
   const title = renaming.title.trim();
   if (title.length === 0) {
-    return {
-      patch: {
-        renaming: null,
-        error:
-          renaming.target === "thread"
-            ? ctx.m(msg("Thread title cannot be empty"))
-            : ctx.m(msg("Project title cannot be empty")),
-      },
-    };
+    return $.evolve({
+      renaming: null,
+      error:
+        renaming.target === "thread"
+          ? ctx.m(msg("Thread title cannot be empty"))
+          : ctx.m(msg("Project title cannot be empty")),
+    });
   }
   if (renaming.target === "thread") {
     const current = threadOf(ctx.derived, renaming.thread)?.title;
-    return {
-      patch: { renaming: null },
-      operations:
+    return $.evolve({ renaming: null }).run(
+      ...operationsRun(
         current === title
           ? []
           : [SidebarOperation.RenameThread({ thread: renaming.thread, title })],
-    };
+      ),
+    );
   }
-  const current = projectOf(ctx.derived, renaming.project)?.title;
-  return {
-    patch: { renaming: null },
-    operations:
-      current === title
+  const project = projectOf(ctx.derived, renaming.project);
+  return $.evolve({ renaming: null }).run(
+    ...operationsRun(
+      project?.title === title
         ? []
-        : [SidebarOperation.RenameProject({ project: renaming.project, title })],
-  };
-}
+        : [
+            SidebarOperation.RenameProject({
+              project: renaming.project,
+              members: project === undefined ? [renaming.project] : membersOf(project),
+              title,
+            }),
+          ],
+    ),
+  );
+});
 
-export function clickedThread(
-  ctx: Ctx,
-  input: { thread: ScopedThreadRef; meta: boolean; ctrl: boolean; shift: boolean },
-): Outcome {
-  const { thread } = input;
-  if (input.meta || input.ctrl) {
-    const selected = ctx.model.selection;
-    const selection = includesThread(selected, thread)
-      ? selected.filter((ref) => !sameThreadRef(ref, thread))
-      : [...selected, thread];
-    return { patch: { selection, selectionAnchor: thread, menu: null } };
-  }
-  if (input.shift) {
-    const visible = ctx.derived.visibleThreads;
-    const anchor = ctx.model.selectionAnchor ?? ctx.props.selectedThread;
-    const from = anchor === null ? -1 : visible.findIndex((ref) => sameThreadRef(ref, anchor));
-    const to = visible.findIndex((ref) => sameThreadRef(ref, thread));
-    if (from === -1 || to === -1) {
-      return { patch: { selection: [thread], selectionAnchor: thread } };
+export const clickedThread = (input: {
+  readonly thread: ScopedThreadRef;
+  readonly meta: boolean;
+  readonly ctrl: boolean;
+  readonly shift: boolean;
+}) =>
+  SidebarDef.update(($) => {
+    const { thread } = input;
+    if (input.meta || input.ctrl) {
+      const selected = $.model.selection;
+      const selection = includesThread(selected, thread)
+        ? selected.filter((ref) => !sameThreadRef(ref, thread))
+        : [...selected, thread];
+      return $.evolve({ selection, selectionAnchor: thread, menu: null });
     }
-    const [start, end] = from < to ? [from, to] : [to, from];
-    return { patch: { selection: visible.slice(start, end + 1), menu: null } };
-  }
-  const renaming = ctx.model.renaming;
-  if (renaming?.target === "thread" && sameThreadRef(renaming.thread, thread)) return NONE;
-  return {
-    patch: { selection: [], selectionAnchor: thread, menu: null },
-    events: [SidebarEvents.SelectedThread({ thread })],
-  };
+    if (input.shift) {
+      const visible = ctxFor($).derived.visibleThreads;
+      const anchor = $.model.selectionAnchor ?? $.props.selectedThread;
+      const from = anchor === null ? -1 : visible.findIndex((ref) => sameThreadRef(ref, anchor));
+      const to = visible.findIndex((ref) => sameThreadRef(ref, thread));
+      if (from === -1 || to === -1) {
+        return $.evolve({ selection: [thread], selectionAnchor: thread });
+      }
+      const [start, end] = from < to ? [from, to] : [to, from];
+      return $.evolve({ selection: visible.slice(start, end + 1), menu: null });
+    }
+    const renaming = $.model.renaming;
+    if (renaming?.target === "thread" && sameThreadRef(renaming.thread, thread)) return $.model;
+    return $.evolve({ selection: [], selectionAnchor: thread, menu: null }).emit(
+      SidebarEvents.SelectedThread({ thread }),
+    );
+  });
+
+/** The menu a right click on `thread` opens: the selection's, when the row is part of it. */
+export function threadMenuOf(
+  selection: ReadonlyArray<ScopedThreadRef>,
+  thread: ScopedThreadRef,
+  x: number,
+  y: number,
+): SidebarMenu {
+  return selection.length > 1 && includesThread(selection, thread)
+    ? { target: "bulk", thread, x, y, submenu: null }
+    : { target: "thread", thread, x, y, submenu: null };
 }
 
-export function openThreadMenu(ctx: Ctx, thread: ScopedThreadRef, x: number, y: number): Outcome {
-  const selection = ctx.model.selection;
-  if (selection.length > 1 && includesThread(selection, thread)) {
-    return { patch: { menu: { target: "bulk", thread, x, y, submenu: null } } };
-  }
-  return {
-    patch: {
-      selection: [],
-      renaming: null,
-      menu: { target: "thread", thread, x, y, submenu: null },
-    },
-  };
-}
+export const openThreadMenu = (menu: SidebarMenu) =>
+  SidebarDef.update(($) =>
+    menu.target === "bulk" ? $.evolve({ menu }) : $.evolve({ selection: [], renaming: null, menu }),
+  );
 
 export function menuItemsFor(ctx: Ctx, menu: SidebarMenu): ReadonlyArray<SidebarMenuItem> {
   const presets = currentSnoozePresets(new Date(ctx.derived.now), ctx.m);
@@ -477,393 +635,394 @@ function pickPreset(ctx: Ctx, presetId: string): string | null {
   return picked?.snoozedUntil ?? null;
 }
 
-export function pressedMenuItem(ctx: Ctx, menuItemId: string): Outcome {
-  const menu = ctx.model.menu;
-  if (menu === null) return NONE;
-  const item = findMenuItem(menuItemsFor(ctx, menu), menuItemId);
-  if (!item || item.disabled) return NONE;
-  if (item.children) {
-    return { patch: { menu: { ...menu, submenu: menu.submenu === item.id ? null : item.id } } };
-  }
-  const close: UiStruct.EvolveFields<SidebarModel> = { menu: null };
-  if (menu.target === "project") return projectMenuAction(ctx, menu.project, menuItemId);
-  const refs = menu.target === "bulk" ? ctx.model.selection : [menu.thread];
-  if (menuItemId.startsWith("snooze:")) {
-    if (menuItemId === "snooze:custom") {
-      return {
-        patch: { ...close, customSnooze: { threads: refs, amount: "2", unit: "hours" } },
-        focus: "custom-snooze",
-      };
+const closeMenu = SidebarDef.update(($) => $.evolve({ menu: null }));
+
+/** Closes the menu and runs `operations`. */
+const closeAndRun = (operations: ReadonlyArray<SidebarOperation>) =>
+  SidebarDef.update(($) => $.evolve({ menu: null }).run(...operationsRun(operations)));
+
+/** Closes the menu and reports `events`. */
+const closeAndEmit = (...events: ReadonlyArray<SidebarEvents>) =>
+  SidebarDef.update(($) => $.evolve({ menu: null }).emit(...events));
+
+/**
+ * A menu item pressed. `menu` is the menu it belongs to, when that isn't the open one: a submenu's
+ * item names its menu itself.
+ */
+export const pressedMenuItem = (menuItemId: string, menu?: SidebarMenu) =>
+  SidebarDef.update(($) => {
+    const ctx = ctxFor($);
+    const open = menu ?? $.model.menu;
+    if (open === null) return $.model;
+    const item = findMenuItem(menuItemsFor(ctx, open), menuItemId);
+    if (!item || item.disabled) return $.model;
+    if (item.children) {
+      return $.evolve({ menu: { ...open, submenu: open.submenu === item.id ? null : item.id } });
     }
-    const until = pickPreset(ctx, menuItemId.slice("snooze:".length));
-    return until === null ? { patch: close } : snoozeThreadsUntil(ctx, refs, until);
-  }
-  if (menu.target === "bulk") {
+    if (open.target === "project") return $.combine(projectMenuAction(open.project, menuItemId));
+    const refs = open.target === "bulk" ? $.model.selection : [open.thread];
+    if (menuItemId.startsWith("snooze:")) {
+      if (menuItemId === "snooze:custom") {
+        return $.evolve({
+          menu: null,
+          customSnooze: { threads: refs, amount: "2", unit: "hours" },
+        }).run(HtmlCommand.focus(CustomSnoozeInput, silent));
+      }
+      const until = pickPreset(ctx, menuItemId.slice("snooze:".length));
+      return until === null ? $.evolve({ menu: null }) : $.combine(snoozeThreadsUntil(refs, until));
+    }
+    if (open.target === "bulk") {
+      switch (menuItemId) {
+        case "settle":
+          return $.combine(settleThreads(refs));
+        case "unpin":
+          return $.combine(unpinThreads(refs));
+        case "regenerate-title":
+          return $.evolve({ menu: null, selection: [] }).run(
+            ...operationsRun(
+              threadsOf(ctx, refs)
+                .filter((thread) => thread.titleRegenerating !== true)
+                .map((thread) => SidebarOperation.RegenerateTitle({ thread: thread.ref })),
+            ),
+          );
+        case "mark-unread":
+          return $.evolve({ menu: null, selection: [] }).emit(
+            ...refs.map((thread) => SidebarEvents.RequestedMarkThreadUnread({ thread })),
+          );
+        case "delete":
+          return $.combine(deleteThreads(refs));
+        default:
+          return $.combine(closeMenu);
+      }
+    }
+    const thread = threadOf(ctx.derived, open.thread);
+    if (!thread) return $.combine(closeMenu);
+    const project = projectOf(ctx.derived, thread.groupProject);
+    const ref = thread.ref;
     switch (menuItemId) {
-      case "settle":
-        return settleThreads(ctx, refs);
+      case "new-thread-on-branch":
+        return thread.branch
+          ? $.combine(
+              closeAndEmit(
+                SidebarEvents.RequestedCreateThreadOnBranch({
+                  project: thread.groupProject,
+                  branch: thread.branch,
+                }),
+              ),
+            )
+          : $.combine(closeMenu);
+      case "pin":
+        return $.combine(
+          closeAndEmit(SidebarEvents.RequestedTogglePinThread({ thread: ref, pinned: true })),
+        );
       case "unpin":
-        return unpinThreads(ctx, refs);
+        return $.combine(unpinThreads([ref]));
+      case "settle":
+        return $.combine(settleThreads([ref]));
+      case "unsettle":
+        return $.combine(unsettleThreads([ref]));
+      case "unsnooze":
+        return $.combine(closeAndEmit(SidebarEvents.RequestedUnsnoozeThread({ thread: ref })));
+      case "rename":
+        return $.combine(startRename(ref));
       case "regenerate-title":
-        return {
-          patch: { ...close, selection: [] },
-          operations: threadsOf(ctx, refs)
-            .filter((thread) => thread.titleRegenerating !== true)
-            .map((thread) => SidebarOperation.RegenerateTitle({ thread: thread.ref })),
-        };
+        return $.combine(closeAndRun([SidebarOperation.RegenerateTitle({ thread: ref })]));
       case "mark-unread":
-        return {
-          patch: { ...close, selection: [] },
-          events: refs.map((thread) => SidebarEvents.RequestedMarkThreadUnread({ thread })),
-        };
-      case "delete":
-        return deleteThreads(ctx, refs);
-      default:
-        return { patch: close };
-    }
-  }
-  const thread = threadOf(ctx.derived, menu.thread);
-  if (!thread) return { patch: close };
-  const project = projectOf(ctx.derived, thread.groupProject);
-  const ref = thread.ref;
-  switch (menuItemId) {
-    case "new-thread-on-branch":
-      return {
-        patch: close,
-        events: thread.branch
-          ? [
-              SidebarEvents.RequestedCreateThreadOnBranch({
-                project: thread.groupProject,
-                branch: thread.branch,
-              }),
-            ]
-          : [],
-      };
-    case "pin":
-      return { ...togglePin(ctx, ref, true), patch: close };
-    case "unpin":
-      return unpinThreads(ctx, [ref]);
-    case "settle":
-      return settleThreads(ctx, [ref]);
-    case "unsettle":
-      return unsettleThreads([ref]);
-    case "unsnooze":
-      return { patch: close, events: [SidebarEvents.RequestedUnsnoozeThread({ thread: ref })] };
-    case "rename":
-      return startRename(ctx, ref);
-    case "regenerate-title":
-      return { patch: close, operations: [SidebarOperation.RegenerateTitle({ thread: ref })] };
-    case "mark-unread":
-      return { patch: close, events: [SidebarEvents.RequestedMarkThreadUnread({ thread: ref })] };
-    case "fork":
-      return { patch: close, events: [SidebarEvents.RequestedForkThread({ thread: ref })] };
-    case "filter-by-project":
-      return {
-        patch: {
-          ...close,
-          projectScope: includesProject(ctx.model.projectScope, thread.groupProject)
+        return $.combine(closeAndEmit(SidebarEvents.RequestedMarkThreadUnread({ thread: ref })));
+      case "fork":
+        return $.combine(closeAndEmit(SidebarEvents.RequestedForkThread({ thread: ref })));
+      case "filter-by-project":
+        return $.evolve({
+          menu: null,
+          projectScope: includesProject($.model.projectScope, thread.groupProject)
             ? []
             : [thread.groupProject],
-        },
-      };
-    case "auto-settle:enabled":
-    case "auto-settle:disabled":
-      return {
-        patch: close,
-        operations: [
-          SidebarOperation.SetAutoSettle({
-            thread: ref,
-            enabled: menuItemId === "auto-settle:enabled",
-          }),
-        ],
-      };
-    case "copy-path": {
-      const path = thread.worktreePath ?? project?.workspaceRoot ?? null;
-      return path === null
-        ? {
-            patch: {
-              ...close,
+        });
+      case "auto-settle:enabled":
+      case "auto-settle:disabled":
+        return $.combine(
+          closeAndRun([
+            SidebarOperation.SetAutoSettle({
+              thread: ref,
+              enabled: menuItemId === "auto-settle:enabled",
+            }),
+          ]),
+        );
+      case "copy-path": {
+        const path = thread.worktreePath ?? project?.workspaceRoot ?? null;
+        return path === null
+          ? $.evolve({
+              menu: null,
               error: ctx.m(msg("This thread does not have a workspace path to copy.")),
-            },
-          }
-        : { patch: close, operations: [SidebarOperation.CopyText({ text: path })] };
-    }
-    case "copy-branch":
-      return {
-        patch: close,
-        operations: thread.branch ? [SidebarOperation.CopyText({ text: thread.branch })] : [],
-      };
-    case "copy-thread":
-      return {
-        patch: close,
-        operations: [SidebarOperation.CopyThreadChip({ thread: ref, title: thread.title })],
-      };
-    case "copy-thread-id":
-      return { patch: close, operations: [SidebarOperation.CopyText({ text: ref.threadId })] };
-    case "project-settings":
-      return {
-        patch: close,
-        events: [SidebarEvents.RequestedOpenProjectSettings({ project: thread.groupProject })],
-      };
-    case "archive":
-      return archiveThread(ctx, ref);
-    case "share-guest":
-      return {
-        patch: {
-          ...close,
+            })
+          : $.combine(closeAndRun([SidebarOperation.CopyText({ text: path })]));
+      }
+      case "copy-branch":
+        return $.combine(
+          closeAndRun(thread.branch ? [SidebarOperation.CopyText({ text: thread.branch })] : []),
+        );
+      case "copy-thread":
+        return $.combine(
+          closeAndRun([SidebarOperation.CopyThreadChip({ thread: ref, title: thread.title })]),
+        );
+      case "copy-thread-id":
+        return $.combine(closeAndRun([SidebarOperation.CopyText({ text: ref.threadId })]));
+      case "project-settings":
+        return $.combine(
+          closeAndEmit(
+            SidebarEvents.RequestedOpenProjectSettings({ project: thread.groupProject }),
+          ),
+        );
+      case "archive":
+        return $.combine(archiveThread(ref));
+      case "share-guest":
+        return $.evolve({
+          menu: null,
           guestShare: { thread: ref, url: null, expiresAt: null, error: null, creating: false },
-        },
-      };
-    case "turn-into-project":
-      return { patch: close, operations: [SidebarOperation.TurnIntoProject({ thread: ref })] };
-    case "move-workspace":
-      return {
-        patch: close,
-        events: [SidebarEvents.RequestedMoveThreadWorkspace({ thread: ref })],
-      };
-    case "delete":
-      return deleteThreads(ctx, [ref]);
-    default:
-      return { patch: close };
-  }
-}
+        });
+      case "turn-into-project":
+        return $.combine(closeAndRun([SidebarOperation.TurnIntoProject({ thread: ref })]));
+      case "move-workspace":
+        return $.combine(closeAndEmit(SidebarEvents.RequestedMoveThreadWorkspace({ thread: ref })));
+      case "delete":
+        return $.combine(deleteThreads([ref]));
+      default:
+        return $.combine(closeMenu);
+    }
+  });
 
-export function projectMenuAction(ctx: Ctx, ref: ScopedProjectRef, menuItemId: string): Outcome {
-  const project = projectOf(ctx.derived, ref);
-  const close: UiStruct.EvolveFields<SidebarModel> = { menu: null };
-  if (!project) return { patch: close };
-  switch (menuItemId) {
-    case "new-thread":
-      return { patch: close, events: [SidebarEvents.RequestedCreateThread({ project: ref })] };
-    case "rename":
-      return {
-        patch: { ...close, renaming: { target: "project", project: ref, title: project.title } },
-        focus: "rename",
-      };
-    case "copy-path":
-      return {
-        patch: close,
-        operations: [SidebarOperation.CopyText({ text: project.workspaceRoot })],
-      };
-    case "pin":
-    case "unpin":
-      return {
-        patch: close,
-        operations: [SidebarOperation.PinProject({ project: ref, pinned: menuItemId === "pin" })],
-      };
-    case "project-settings":
-      return {
-        patch: close,
-        events: [SidebarEvents.RequestedOpenProjectSettings({ project: ref })],
-      };
-    case "archive":
-      return {
-        patch: {
-          ...close,
-          projectScope: ctx.model.projectScope.filter((scoped) => !sameProjectRef(scoped, ref)),
-        },
-        operations: [SidebarOperation.ArchiveProject({ project: ref })],
-      };
-    case "remove":
-      return {
-        patch: {
-          ...close,
+export const projectMenuAction = (ref: ScopedProjectRef, menuItemId: string) =>
+  SidebarDef.update(($) => {
+    const project = projectOf(ctxFor($).derived, ref);
+    if (!project) return $.evolve({ menu: null });
+    switch (menuItemId) {
+      case "new-thread":
+        return $.combine(closeAndEmit(SidebarEvents.RequestedCreateThread({ project: ref })));
+      case "rename":
+        return $.evolve({
+          menu: null,
+          renaming: { target: "project", project: ref, title: project.title },
+        }).run(...focusRename());
+      case "copy-path":
+        return $.combine(closeAndRun([SidebarOperation.CopyText({ text: project.workspaceRoot })]));
+      case "pin":
+      case "unpin":
+        return $.combine(
+          closeAndRun([
+            SidebarOperation.PinProject({
+              project: ref,
+              members: membersOf(project),
+              pinned: menuItemId === "pin",
+            }),
+          ]),
+        );
+      case "project-settings":
+        return $.combine(
+          closeAndEmit(SidebarEvents.RequestedOpenProjectSettings({ project: ref })),
+        );
+      case "archive":
+        return $.evolve({
+          menu: null,
+          projectScope: (scope) => scope.filter((scoped) => !sameProjectRef(scoped, ref)),
+        }).run(
+          ...operationsRun([
+            SidebarOperation.ArchiveProject({ project: ref, members: membersOf(project) }),
+          ]),
+        );
+      case "remove":
+        return $.evolve({
+          menu: null,
           confirm: { kind: "remove-project", projects: [ref], title: project.title },
-        },
-      };
-    default:
-      return { patch: close };
-  }
-}
+        });
+      default:
+        return $.evolve({ menu: null });
+    }
+  });
 
-export function confirmDialog(ctx: Ctx): Outcome {
-  const confirm = ctx.model.confirm;
-  if (confirm === null) return NONE;
+export const confirmDialog = SidebarDef.update(($) => {
+  const confirm = $.model.confirm;
+  if (confirm === null) return $.model;
   if (confirm.kind === "remove-project") {
-    return {
-      patch: {
-        confirm: null,
-        projectScope: ctx.model.projectScope.filter(
-          (scoped) => !includesProject(confirm.projects, scoped),
-        ),
-      },
-      operations: confirm.projects.map((project) => SidebarOperation.RemoveProject({ project })),
-    };
+    return $.evolve({
+      confirm: null,
+      projectScope: (scope) => scope.filter((scoped) => !includesProject(confirm.projects, scoped)),
+    }).run(
+      ...operationsRun(
+        confirm.projects.map((project) => SidebarOperation.RemoveProject({ project })),
+      ),
+    );
   }
   if (confirm.kind === "archive-thread") {
-    return {
-      patch: { confirm: null },
-      events: confirm.threads.map((thread) => SidebarEvents.RequestedArchiveThread({ thread })),
-    };
+    return $.evolve({ confirm: null }).emit(
+      ...confirm.threads.map((thread) => SidebarEvents.RequestedArchiveThread({ thread })),
+    );
   }
-  return {
-    patch: { confirm: null, selection: [] },
-    events: confirm.threads.map((thread) => SidebarEvents.RequestedDeleteThread({ thread })),
-  };
-}
+  return $.evolve({ confirm: null, selection: [] }).emit(
+    ...confirm.threads.map((thread) => SidebarEvents.RequestedDeleteThread({ thread })),
+  );
+});
 
 /** Archives at once, or asks first when the confirm-archive setting is on. */
-export function archiveThread(ctx: Ctx, ref: ScopedThreadRef): Outcome {
-  const thread = threadOf(ctx.derived, ref);
-  if (!thread) return { patch: { menu: null } };
-  return ctx.props.confirmThreadArchive === true
-    ? {
-        patch: {
+export const archiveThread = (ref: ScopedThreadRef) =>
+  SidebarDef.update(($) => {
+    const ctx = ctxFor($);
+    const thread = threadOf(ctx.derived, ref);
+    if (!thread) return $.evolve({ menu: null });
+    return ctx.props.confirmThreadArchive === true
+      ? $.evolve({
           menu: null,
           confirm: { kind: "archive-thread", threads: [ref], title: thread.title },
-        },
-      }
-    : { patch: { menu: null }, events: [SidebarEvents.RequestedArchiveThread({ thread: ref })] };
-}
+        })
+      : $.evolve({ menu: null }).emit(SidebarEvents.RequestedArchiveThread({ thread: ref }));
+  });
 
 /** A snooze preset picked from a row's clock menu. */
-export function pickedSnoozePreset(ctx: Ctx, thread: ScopedThreadRef, presetId: string): Outcome {
-  if (presetId === "custom") {
-    return {
-      patch: {
+export const pickedSnoozePreset = (thread: ScopedThreadRef, presetId: string) =>
+  SidebarDef.update(($) => {
+    if (presetId === "custom") {
+      return $.evolve({
         snoozeMenuThread: null,
         customSnooze: { threads: [thread], amount: "2", unit: "hours" },
-      },
-      focus: "custom-snooze",
-    };
-  }
-  const until = pickPreset(ctx, presetId);
-  const outcome = until === null ? NONE : snoozeThreadsUntil(ctx, [thread], until);
-  return { ...outcome, patch: { ...outcome.patch, snoozeMenuThread: null } };
-}
+      }).run(HtmlCommand.focus(CustomSnoozeInput, silent));
+    }
+    const until = pickPreset(ctxFor($), presetId);
+    return until === null
+      ? $.evolve({ snoozeMenuThread: null })
+      : $.combine(snoozeThreadsUntil([thread], until), ($) => $.evolve({ snoozeMenuThread: null }));
+  });
 
 /** The next page of older settled threads, below the oldest one loaded. */
-export function loadOlderSettled(ctx: Ctx): Outcome {
-  const older = ctx.model.olderSettled;
-  const cut = ctx.props.olderSettled;
-  if (older.loading || cut == null) return NONE;
-  if (older.remaining === 0) return NONE;
+const loadOlderSettled = SidebarDef.update(($) => {
+  const older = $.model.olderSettled;
+  const cut = $.props.olderSettled;
+  if (older.loading || cut == null || older.remaining === 0) return $.model;
   const last = older.threads.at(-1);
-  return {
-    patch: { olderSettled: { ...older, loading: true, failed: false } },
-    loadOlderSettled: {
-      before: last
-        ? { settledAt: last.settledAt ?? cut.before, thread: last.ref }
-        : { settledAt: cut.before },
-      projects: ctx.model.projectScope,
-    },
-  };
-}
+  const before = last
+    ? { settledAt: last.settledAt ?? cut.before, thread: last.ref }
+    : { settledAt: cut.before };
+  return $.evolve({ olderSettled: { ...older, loading: true, failed: false } }).run(
+    // Older settled threads load from the primary, whose server takes bare ids.
+    LoadOlderSettled.make({
+      settledAt: before.settledAt,
+      ...(before.thread ? { threadId: before.thread.threadId } : {}),
+      projectIds: $.model.projectScope.map((ref) => ref.projectId),
+    }),
+  );
+});
 
-export function submitCustomSnooze(ctx: Ctx): Outcome {
-  const custom = ctx.model.customSnooze;
-  if (custom === null) return NONE;
+export const submitCustomSnooze = SidebarDef.update(($) => {
+  const custom = $.model.customSnooze;
+  if (custom === null) return $.model;
+  const ctx = ctxFor($);
   const until = resolveCustomSnooze(
     { mode: "duration", amount: custom.amount, unit: custom.unit },
     new Date(ctx.derived.now),
   );
-  if (until === null) return { patch: { error: ctx.m(msg("Enter a positive duration.")) } };
-  const outcome = snoozeThreadsUntil(ctx, custom.threads, until);
-  return { ...outcome, patch: { ...outcome.patch, customSnooze: null } };
-}
+  if (until === null) return $.evolve({ error: ctx.m(msg("Enter a positive duration.")) });
+  return $.combine(snoozeThreadsUntil(custom.threads, until), ($) =>
+    $.evolve({ customSnooze: null }),
+  );
+});
 
-export function submitAddProject(ctx: Ctx): Outcome {
-  const path = ctx.model.addProjectPath?.trim() ?? "";
-  if (path.length === 0) return NONE;
-  return {
-    patch: { addProjectPath: null, projectFilterOpen: false },
-    operations: [
+export const submitAddProject = SidebarDef.update(($) => {
+  const path = $.model.addProjectPath?.trim() ?? "";
+  if (path.length === 0) return $.model;
+  return $.evolve({ addProjectPath: null, projectFilterOpen: false }).run(
+    ...operationsRun([
       SidebarOperation.AddProject({ workspaceRoot: path, title: inferProjectTitleFromPath(path) }),
-    ],
-  };
-}
+    ]),
+  );
+});
 
-export function pressedSearchKey(ctx: Ctx, key: string): Outcome {
-  const visible = ctx.derived.visibleThreads;
-  const count = visible.length;
-  switch (key) {
-    case "ArrowDown":
-      return count === 0
-        ? NONE
-        : { patch: { searchHighlight: (ctx.model.searchHighlight + 1) % count } };
-    case "ArrowUp":
-      return count === 0
-        ? NONE
-        : { patch: { searchHighlight: (ctx.model.searchHighlight - 1 + count) % count } };
-    case "Enter": {
-      const target = visible[Math.min(ctx.model.searchHighlight, count - 1)];
-      return target ? { events: [SidebarEvents.SelectedThread({ thread: target })] } : NONE;
+export const pressedSearchKey = (key: string) =>
+  SidebarDef.update(($) => {
+    const visible = ctxFor($).derived.visibleThreads;
+    const count = visible.length;
+    switch (key) {
+      case "ArrowDown":
+        return count === 0
+          ? $.model
+          : $.evolve({ searchHighlight: ($.model.searchHighlight + 1) % count });
+      case "ArrowUp":
+        return count === 0
+          ? $.model
+          : $.evolve({ searchHighlight: ($.model.searchHighlight - 1 + count) % count });
+      case "Enter": {
+        const target = visible[Math.min($.model.searchHighlight, count - 1)];
+        return target ? $.emit(SidebarEvents.SelectedThread({ thread: target })) : $.model;
+      }
+      case "Escape":
+        return $.evolve({ search: "", searchHighlight: 0 });
+      default:
+        return $.model;
     }
-    case "Escape":
-      return {
-        patch: { search: "", searchHighlight: 0, messageMatches: [], messageMatchQuery: "" },
-      };
-    default:
-      return NONE;
-  }
-}
+  });
 
-export function pressedShortcut(ctx: Ctx, command: string): Outcome {
-  const selected = ctx.props.selectedThread;
-  const jumpIndex = threadJumpIndexFromCommand(command);
-  if (jumpIndex !== null) {
-    const target = ctx.derived.visibleThreads[jumpIndex];
-    return target
-      ? {
-          patch: { jumpHints: false },
-          events: [SidebarEvents.SelectedThread({ thread: target })],
-        }
-      : NONE;
-  }
-  switch (command) {
-    case "thread.previous":
-    case "thread.next": {
-      const target = resolveAdjacentThread(
-        ctx.derived.visibleThreads,
-        selected,
-        command === "thread.previous" ? "previous" : "next",
-      );
-      return target ? { events: [SidebarEvents.SelectedThread({ thread: target })] } : NONE;
+export const pressedShortcut = (command: string) =>
+  SidebarDef.update(($) => {
+    const ctx = ctxFor($);
+    const selected = ctx.props.selectedThread;
+    const jumpIndex = threadJumpIndexFromCommand(command);
+    if (jumpIndex !== null) {
+      const target = ctx.derived.visibleThreads[jumpIndex];
+      return target
+        ? $.evolve({ jumpHints: false }).emit(SidebarEvents.SelectedThread({ thread: target }))
+        : $.model;
     }
-    case "thread.settle": {
-      if (selected === null) return NONE;
-      const thread = threadOf(ctx.derived, selected);
-      if (!thread) return NONE;
-      return thread.settled === true
-        ? unsettleThreads([selected])
-        : settleThreads(ctx, ctx.model.selection.length > 1 ? ctx.model.selection : [selected]);
+    switch (command) {
+      case "thread.previous":
+      case "thread.next": {
+        const target = resolveAdjacentThread(
+          ctx.derived.visibleThreads,
+          selected,
+          command === "thread.previous" ? "previous" : "next",
+        );
+        return target ? $.emit(SidebarEvents.SelectedThread({ thread: target })) : $.model;
+      }
+      case "thread.settle": {
+        if (selected === null) return $.model;
+        const thread = threadOf(ctx.derived, selected);
+        if (!thread) return $.model;
+        return thread.settled === true
+          ? $.combine(unsettleThreads([selected]))
+          : $.combine(settleThreads($.model.selection.length > 1 ? $.model.selection : [selected]));
+      }
+      case "thread.pin": {
+        if (selected === null) return $.model;
+        const thread = threadOf(ctx.derived, selected);
+        return thread ? $.combine(togglePin(selected, thread.pinned !== true)) : $.model;
+      }
+      case "thread.undo":
+        return $.combine(runUndo);
+      case "thread.copyReference": {
+        const thread = selected === null ? undefined : threadOf(ctx.derived, selected);
+        if (!thread) return $.model;
+        const url = currentPullRequestUrl(thread);
+        return $.run(
+          ...operationsRun([
+            url === null
+              ? SidebarOperation.CopyThreadChip({ thread: thread.ref, title: thread.title })
+              : SidebarOperation.CopyText({ text: url }),
+          ]),
+        );
+      }
+      default:
+        return $.model;
     }
-    case "thread.pin": {
-      if (selected === null) return NONE;
-      const thread = threadOf(ctx.derived, selected);
-      return thread ? togglePin(ctx, selected, thread.pinned !== true) : NONE;
-    }
-    case "thread.undo":
-      return runUndo(ctx);
-    case "thread.copyReference": {
-      const thread = selected === null ? undefined : threadOf(ctx.derived, selected);
-      if (!thread) return NONE;
-      const url = currentPullRequestUrl(thread);
-      return {
-        operations: [
-          url === null
-            ? SidebarOperation.CopyThreadChip({ thread: thread.ref, title: thread.title })
-            : SidebarOperation.CopyText({ text: url }),
-        ],
-      };
-    }
-    default:
-      return NONE;
-  }
-}
+  });
 
 /** Escape closes the topmost transient surface first. */
-export function pressedEscape(ctx: Ctx): Outcome {
-  const model = ctx.model;
-  if (model.menu !== null) return { patch: { menu: null } };
-  if (model.confirm !== null) return { patch: { confirm: null } };
-  if (model.customSnooze !== null) return { patch: { customSnooze: null } };
-  if (model.renaming !== null) return { patch: { renaming: null } };
-  if (model.addProjectPath !== null) return { patch: { addProjectPath: null } };
-  if (model.projectFilterOpen) return { patch: { projectFilterOpen: false, projectQuery: "" } };
-  if (model.selection.length > 0) return { patch: { selection: [] } };
-  return NONE;
-}
+export const pressedEscape = SidebarDef.update(($) => {
+  const model = $.model;
+  if (model.menu !== null) return $.evolve({ menu: null });
+  if (model.confirm !== null) return $.evolve({ confirm: null });
+  if (model.customSnooze !== null) return $.evolve({ customSnooze: null });
+  if (model.renaming !== null) return $.evolve({ renaming: null });
+  if (model.addProjectPath !== null) return $.evolve({ addProjectPath: null });
+  if (model.projectFilterOpen) return $.evolve({ projectFilterOpen: false, projectQuery: "" });
+  if (model.selection.length > 0) return $.evolve({ selection: [] });
+  return $.model;
+});
 
 /** `planPinnedReorder` orders rows by string id; the rows' `threadKey`s map its writes back. */
 function planReorder(
@@ -893,139 +1052,145 @@ function planReorder(
   }));
 }
 
-export function droppedOnThread(
-  ctx: Ctx,
-  input: { thread: ScopedThreadRef; dragged: ScopedThreadRef; y: number; height: number },
-): Outcome {
-  const done: UiStruct.EvolveFields<SidebarModel> = { dragging: null };
-  if (sameThreadRef(input.dragged, input.thread)) return { patch: done };
-  const dragged = threadOf(ctx.derived, input.dragged);
-  const target = threadOf(ctx.derived, input.thread);
-  if (!dragged || !target) return { patch: done };
-  const position = input.y < input.height / 2 ? "before" : "after";
-  const targetSection = sectionOfThread(ctx.derived, target.ref);
-  const fromSection = sectionOfThread(ctx.derived, dragged.ref);
-  if (targetSection === "pinned") {
-    const writes = planReorder(
-      ctx.derived.partition.pinned,
-      dragged,
-      target,
-      position,
-      (thread) => thread.pinOrderKey ?? null,
-    );
-    if (fromSection !== "pinned") {
+const endDrag = SidebarDef.update(($) => $.evolve({ dragging: null }));
+
+export const droppedOnThread = (input: {
+  readonly thread: ScopedThreadRef;
+  readonly dragged: ScopedThreadRef;
+  readonly y: number;
+  readonly height: number;
+}) =>
+  SidebarDef.update(($) => {
+    if (sameThreadRef(input.dragged, input.thread)) return $.combine(endDrag);
+    const ctx = ctxFor($);
+    const dragged = threadOf(ctx.derived, input.dragged);
+    const target = threadOf(ctx.derived, input.thread);
+    if (!dragged || !target) return $.combine(endDrag);
+    const position = input.y < input.height / 2 ? "before" : "after";
+    const targetSection = sectionOfThread(ctx.derived, target.ref);
+    const fromSection = sectionOfThread(ctx.derived, dragged.ref);
+    if (targetSection === "pinned") {
+      const writes = planReorder(
+        ctx.derived.partition.pinned,
+        dragged,
+        target,
+        position,
+        (thread) => thread.pinOrderKey ?? null,
+      );
+      const reorders = writes
+        .filter((write) => fromSection === "pinned" || !write.dragged)
+        .map((write) =>
+          SidebarOperation.ReorderPinned({ thread: write.thread, orderKey: write.orderKey }),
+        );
       const own = writes.find((write) => write.dragged);
-      return {
-        patch: done,
-        operations: [
-          SidebarOperation.PinAt({ thread: dragged.ref, orderKey: own?.orderKey }),
-          ...writes
-            .filter((write) => !write.dragged)
-            .map((write) =>
-              SidebarOperation.ReorderPinned({ thread: write.thread, orderKey: write.orderKey }),
+      return $.evolve({ dragging: null }).run(
+        ...operationsRun(
+          fromSection === "pinned"
+            ? reorders
+            : [
+                SidebarOperation.PinAt({ thread: dragged.ref, orderKey: own?.orderKey }),
+                ...reorders,
+              ],
+        ),
+      );
+    }
+    if (targetSection === "active") {
+      const unsettle =
+        fromSection === "settled"
+          ? [SidebarEvents.RequestedUnsettleThread({ thread: dragged.ref })]
+          : fromSection === "snoozed"
+            ? [SidebarEvents.RequestedUnsnoozeThread({ thread: dragged.ref })]
+            : [];
+      const writes = planReorder(
+        ctx.derived.partition.active,
+        dragged,
+        target,
+        position,
+        (thread) =>
+          activeThreadSortKey({
+            createdAt: thread.createdAt ?? thread.updatedAt,
+            unsettledAt: thread.unsettledAt ?? null,
+            activeOrderKey: thread.activeOrderKey ?? null,
+          }),
+      );
+      const reorder = SidebarDef.update(($) =>
+        $.evolve({ dragging: null })
+          .emit(...unsettle)
+          .run(
+            ...operationsRun(
+              writes.map((write) =>
+                SidebarOperation.ReorderActive({ thread: write.thread, orderKey: write.orderKey }),
+              ),
             ),
-        ],
-      };
+          ),
+      );
+      return fromSection === "pinned"
+        ? $.combine(unpinThreads([dragged.ref]), reorder)
+        : $.combine(reorder);
     }
-    return {
-      patch: done,
-      operations: writes.map((write) =>
-        SidebarOperation.ReorderPinned({ thread: write.thread, orderKey: write.orderKey }),
-      ),
-    };
-  }
-  if (targetSection === "active") {
-    const unpin = fromSection === "pinned" ? unpinThreads(ctx, [dragged.ref]) : NONE;
-    const unsettle =
-      fromSection === "settled"
-        ? [SidebarEvents.RequestedUnsettleThread({ thread: dragged.ref })]
-        : fromSection === "snoozed"
-          ? [SidebarEvents.RequestedUnsnoozeThread({ thread: dragged.ref })]
-          : [];
-    const writes = planReorder(ctx.derived.partition.active, dragged, target, position, (thread) =>
-      activeThreadSortKey({
-        createdAt: thread.createdAt ?? thread.updatedAt,
-        unsettledAt: thread.unsettledAt ?? null,
-        activeOrderKey: thread.activeOrderKey ?? null,
-      }),
-    );
-    return {
-      patch: { ...unpin.patch, ...done },
-      events: [...(unpin.events ?? []), ...unsettle],
-      operations: writes.map((write) =>
-        SidebarOperation.ReorderActive({ thread: write.thread, orderKey: write.orderKey }),
-      ),
-    };
-  }
-  return { patch: done };
-}
+    return $.combine(endDrag);
+  });
 
-export function droppedOnSection(ctx: Ctx, section: string, dragged: ScopedThreadRef): Outcome {
-  const done: UiStruct.EvolveFields<SidebarModel> = { dragging: null };
-  const from = sectionOfThread(ctx.derived, dragged);
-  if (from === section) return { patch: done };
-  const thread = threadOf(ctx.derived, dragged);
-  if (!thread) return { patch: done };
-  switch (section) {
-    case "settled": {
-      const outcome = settleThreads(ctx, [dragged]);
-      return { ...outcome, patch: { ...outcome.patch, ...done } };
+export const droppedOnSection = (section: string, dragged: ScopedThreadRef) =>
+  SidebarDef.update(($) => {
+    const ctx = ctxFor($);
+    const from = sectionOfThread(ctx.derived, dragged);
+    if (from === section || !threadOf(ctx.derived, dragged)) return $.combine(endDrag);
+    switch (section) {
+      case "settled":
+        return $.combine(settleThreads([dragged]), endDrag);
+      case "snoozed":
+        return $.combine(snoozeDefault(dragged), endDrag);
+      case "pinned":
+        return $.evolve({ dragging: null }).emit(
+          SidebarEvents.RequestedTogglePinThread({ thread: dragged, pinned: true }),
+        );
+      case "active": {
+        const events =
+          from === "pinned"
+            ? [SidebarEvents.RequestedTogglePinThread({ thread: dragged, pinned: false })]
+            : from === "settled"
+              ? [SidebarEvents.RequestedUnsettleThread({ thread: dragged })]
+              : from === "snoozed"
+                ? [SidebarEvents.RequestedUnsnoozeThread({ thread: dragged })]
+                : [];
+        return $.evolve({ dragging: null }).emit(...events);
+      }
+      default:
+        return $.combine(endDrag);
     }
-    case "snoozed": {
-      const outcome = snoozeDefault(ctx, dragged);
-      return { ...outcome, patch: { ...outcome.patch, ...done } };
-    }
-    case "pinned":
-      return {
-        patch: done,
-        events: [SidebarEvents.RequestedTogglePinThread({ thread: dragged, pinned: true })],
-      };
-    case "active": {
-      const events =
-        from === "pinned"
-          ? [SidebarEvents.RequestedTogglePinThread({ thread: dragged, pinned: false })]
-          : from === "settled"
-            ? [SidebarEvents.RequestedUnsettleThread({ thread: dragged })]
-            : from === "snoozed"
-              ? [SidebarEvents.RequestedUnsnoozeThread({ thread: dragged })]
-              : [];
-      return { patch: done, events };
-    }
-    default:
-      return { patch: done };
-  }
-}
+  });
 
-export function toggledShelf(
-  model: SidebarModel,
-  shelf: "settled" | "snoozed" | "working",
-): Outcome {
-  const field =
-    shelf === "settled"
-      ? "settledExpanded"
-      : shelf === "snoozed"
-        ? "snoozedExpanded"
-        : "workingExpanded";
-  const next = !model[field];
-  return {
-    patch: { [field]: next } as UiStruct.EvolveFields<SidebarModel>,
-    persist: [storedShelves[shelf].save(next)],
-  };
-}
+export const toggledShelf = (shelf: "settled" | "snoozed" | "working") =>
+  SidebarDef.update(($) =>
+    $.run(
+      shelf === "settled"
+        ? StoredSettledShelf.set(!$.reads.settledExpanded)
+        : shelf === "snoozed"
+          ? StoredSnoozedShelf.set(!$.reads.snoozedExpanded)
+          : StoredWorkingShelf.set(!$.reads.workingExpanded),
+    ),
+  );
 
-export function showMoreSettled(ctx: Ctx): Outcome {
-  const grow: Outcome = {
-    patch: { settledVisibleCount: (count) => count + SETTLED_PAGE_COUNT },
-  };
-  const shownAfter = ctx.model.settledVisibleCount + SETTLED_PAGE_COUNT;
-  if (shownAfter <= ctx.derived.partition.settled.length) return grow;
-  const page = loadOlderSettled(ctx);
-  return page === NONE ? grow : { ...page, patch: { ...grow.patch, ...page.patch } };
-}
+/** The width the sidebar is drawn at: the dragged one, or the saved one. */
+export const sidebarWidthOf = (
+  model: Pick<SidebarModel, "resizingWidth">,
+  reads: { readonly storedWidth: number },
+) => model.resizingWidth ?? storedWidthOf(reads.storedWidth);
 
-export function resizeByKey(model: SidebarModel, key: string): Outcome {
-  const delta = key === "ArrowLeft" ? -16 : key === "ArrowRight" ? 16 : 0;
-  if (delta === 0) return NONE;
-  const width = clampWidth(model.width + delta);
-  return { patch: { width }, persist: [storedWidth.save(width)] };
-}
+export const showMoreSettled = SidebarDef.update(($) => {
+  const grow = SidebarDef.update(($) =>
+    $.evolve({ settledVisibleCount: (count) => count + SETTLED_PAGE_COUNT }),
+  );
+  const shownAfter = $.model.settledVisibleCount + SETTLED_PAGE_COUNT;
+  return shownAfter <= ctxFor($).derived.partition.settled.length
+    ? $.combine(grow)
+    : $.combine(grow, loadOlderSettled);
+});
+
+export const resizeByKey = (key: string) =>
+  SidebarDef.update(($) => {
+    const delta = key === "ArrowLeft" ? -16 : key === "ArrowRight" ? 16 : 0;
+    if (delta === 0) return $.model;
+    return $.run(StoredSidebarWidth.set(clampWidth(sidebarWidthOf($.model, $.reads) + delta)));
+  });
