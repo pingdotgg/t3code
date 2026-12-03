@@ -18,8 +18,10 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import type * as Scope from "effect/Scope";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as TaskFolders from "./TaskFolders.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
@@ -254,6 +256,72 @@ it.live("keeps a Git project and its sibling repository side by side", () =>
   ),
 );
 
+it.effect("finds a thread's task folder while the writer connection is busy", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fileSystem.makeTempDirectoryScoped({
+      prefix: "t3-task-folder-reader-",
+    });
+    const root = path.join(directory, "task");
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const store = yield* TaskFolderStore.TaskFolderStore;
+      yield* store.put({
+        root,
+        projectId,
+        projectRoot: directory,
+        anchor: directory,
+        projectPath: root,
+        projectIsWorktree: false,
+        repositories: [],
+      });
+      const held = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const writer = yield* sql
+        .withTransaction(
+          Deferred.succeed(held, undefined).pipe(Effect.andThen(Deferred.await(release))),
+        )
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(held);
+      const found = yield* store.findContaining(path.join(root, "src"));
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(writer);
+      assert.equal(found?.root, root);
+    }).pipe(
+      Effect.provide(
+        TaskFolderStore.layer.pipe(
+          Layer.provideMerge(
+            SqlitePersistence.layerFromPath(path.join(directory, "statev2.sqlite")),
+          ),
+        ),
+      ),
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect.each([
+  { projectIsRepository: false, laysOutFolder: false, refused: true },
+  { projectIsRepository: true, laysOutFolder: false, refused: false },
+  { projectIsRepository: false, laysOutFolder: true, refused: false },
+])(
+  "refuses a plan with none of nine repositories only when nothing else makes a checkout (repository: $projectIsRepository, layout: $laysOutFolder)",
+  ({ projectIsRepository, laysOutFolder, refused }) =>
+    Effect.gen(function* () {
+      const result = yield* TaskFolders.requireSomeRepository({
+        projectId,
+        projectRoot: "/work/shop",
+        projectIsRepository,
+        anchor: "/work/shop",
+        repositories: [],
+        trackedRepositories: Array.from({ length: 9 }, (_, index) => `/work/shop/r${index}`),
+        laysOutFolder,
+      }).pipe(Effect.exit);
+      // A repository's task folder holds the project's own worktree; a layout makes its own.
+      assert.equal(Exit.isFailure(result), refused);
+    }),
+);
+
 it.effect("finds no common folder for two Windows drives instead of climbing forever", () =>
   Effect.gen(function* () {
     const path = yield* Path.Path;
@@ -485,6 +553,13 @@ it.live("adopts the checkouts a project's own layout command makes, and runs its
       state.workspaceRoot = shop;
       state.trackedFolders = tracked(api, web);
       yield* approveLayoutCommands;
+      // Choosing no repository still leaves the layout its checkouts to make.
+      const unchosen = yield* (yield* TaskFolders.TaskFolders).plan({
+        projectId,
+        repositories: [],
+      });
+      assert.isTrue(unchosen?.laysOutFolder);
+      yield* TaskFolders.requireSomeRepository(unchosen);
 
       const { taskFolder } = yield* create("feature", undefined, "main");
 
@@ -932,7 +1007,7 @@ it.live("removes what it created when one repository fails", () =>
 it.live("selects every tracked repository up to eight and none beyond", () =>
   withState((state) =>
     Effect.gen(function* () {
-      const { fileSystem, path, tmp, repository } = yield* fixture;
+      const { fileSystem, path, tmp, run, repository } = yield* fixture;
       const taskFolders = yield* TaskFolders.TaskFolders;
       // Outside the project folder, so the stored list alone says which are tracked.
       const folders = yield* Effect.forEach(
@@ -954,6 +1029,12 @@ it.live("selects every tracked repository up to eight and none beyond", () =>
       );
 
       state.trackedFolders = tracked(...folders.slice(0, 8), plain);
+      assert.lengthOf((yield* taskFolders.plan({ projectId }))!.repositories, 8);
+      // One with no commit yet does not count toward the eight.
+      const unborn = path.join(tmp, "repos", "unborn");
+      yield* fileSystem.makeDirectory(unborn, { recursive: true });
+      yield* run(unborn, "init", "-b", "main");
+      state.trackedFolders = tracked(...folders.slice(0, 8), unborn, plain);
       assert.lengthOf((yield* taskFolders.plan({ projectId }))!.repositories, 8);
 
       state.trackedFolders = tracked(...folders, plain);

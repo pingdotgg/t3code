@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
 import { mFallback } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 
@@ -27,7 +27,7 @@ const titlesIn =
   (titles: Record<string, Record<string, string>>) =>
   ({ environmentId, threadId }: ScopedThreadRef) =>
     titles[environmentId]?.[threadId];
-const japanese: MFunctionType = (encodedMsg, options) => {
+const japanese: M = (encodedMsg, options) => {
   const english = mFallback(encodedMsg, options);
   return (
     english === "Thread no longer available" ? "スレッドは利用できなくなりました" : english
@@ -359,6 +359,39 @@ describe("thread links", () => {
       );
     },
   );
+
+  it.each([
+    ['<span title="`">note</span>', "`code`"],
+    [
+      '<span title="` > [Hidden](t3-thread://v2/env/attribute)">note</span>',
+      "`[Hidden](t3-thread://v2/env/code)`",
+    ],
+    ['<div title="``">\n', "`[Hidden](t3-thread://v2/env/code)`"],
+  ])("rewrites links after HTML attribute backticks (%s)", (html, code) => {
+    const markdown = `${html} [Thread](t3-thread://v2/env/id) ${code}`;
+    expect(replaceThreadLinks(markdown, (link, label) => `{${link.threadId}: ${label}}`)).toBe(
+      `${html} {id: Thread} ${code}`,
+    );
+  });
+
+  it("keeps an escaped HTML opener's backtick as a code span", () => {
+    const markdown = '\\<span title="`"> [Thread](t3-thread://v2/env/id) `';
+    expect(replaceThreadLinks(markdown, () => "chip")).toBe(markdown);
+  });
+
+  it("leaves tag-like text inside a fence unmasked", () => {
+    const markdown = '~~~\n<span title="`\n~~~\n[Live](t3-thread://v2/env/live) `">';
+    expect(replaceThreadLinks(markdown, (link) => `{${link.threadId}}`)).toBe(
+      '~~~\n<span title="`\n~~~\n{live} `">',
+    );
+  });
+
+  it("leaves tag-like text inside a code span unmasked", () => {
+    const markdown = '`<span title="`"> [Live](t3-thread://v2/env/live) `x`';
+    expect(replaceThreadLinks(markdown, (link) => `{${link.threadId}}`)).toBe(
+      '`<span title="`"> {live} `x`',
+    );
+  });
 
   it("leaves links inside code spans and fences as written", () => {
     const markdown = [
