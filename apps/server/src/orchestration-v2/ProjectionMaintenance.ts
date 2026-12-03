@@ -91,6 +91,26 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
 
+    // OminaX: lessons and side chats carry text outside the title. Required fields get placeholders
+    // so the tombstone still decodes; the ids the side-chat cascade and anchor index read stay.
+    const tombstonePayload = sql`json_remove(
+      json_replace(
+        json_set(payload_json, '$.title', ${DELETED_THREAD_TITLE}),
+        '$.lesson.topic', ${DELETED_THREAD_TITLE},
+        '$.sideChat.label', ${DELETED_THREAD_TITLE},
+        '$.sideChat.excerpt', ${DELETED_THREAD_TITLE},
+        '$.sideChat.excerptContext', '',
+        '$.sideChat.anchor.prefix', '',
+        '$.sideChat.anchor.suffix', '',
+        '$.sideChat.section', NULL,
+        '$.sideChat.opening.text', NULL,
+        '$.sideChat.done.outcome.note', NULL
+      ),
+      '$.guestShare', '$.lesson.goal', '$.lesson.source', '$.sideChat.anchor.embedTitle',
+      '$.sideChat.done.outcome.error', '$.sideChat.done.outcome.nestedNotes',
+      '$.sideChat.deliveredNote', '$.sideChat.deliveredNestedNotes'
+    )`;
+
     const writeMetadata = (name: string, sequence: number, at: DateTime.Utc) => sql`
       INSERT INTO orchestration_v2_projection_metadata (
         projection_name, schema_version, last_sequence, updated_at
@@ -334,8 +354,12 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           SELECT 1 FROM orchestration_v2_effect_outbox AS effect
           WHERE effect.thread_id = thread.thread_id
             AND effect.status IN ('pending', 'running')
-            -- Title generation has its own lane and needs nothing the purge removes.
-            AND effect.effect_type NOT IN ('thread-content.purge', 'thread-title.generate')
+            -- Text generation has its own lane and needs nothing the purge removes; a late
+            -- side-chat summary or note never lands on a deleted thread.
+            AND effect.effect_type NOT IN (
+              'thread-content.purge', 'thread-title.generate', 'side-chat.opening',
+              'side-chat.outcome'
+            )
         )
         -- A live parent settles its delegated task from this child's runs.
         AND NOT EXISTS (
@@ -362,6 +386,9 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
               AND json_extract(payload_json, '$.title') IS NOT ${DELETED_THREAD_TITLE}
           )`,
                 sql`json_type(thread.payload_json, '$.guestShare') IS NOT NULL`,
+                // OminaX: tombstones written before lesson and side-chat text was cleared.
+                sql`json_extract(thread.payload_json, '$.lesson.topic') <> ${DELETED_THREAD_TITLE}`,
+                sql`json_extract(thread.payload_json, '$.sideChat.excerpt') <> ${DELETED_THREAD_TITLE}`,
                 // An interrupted pass leaves events the purge does not keep.
                 sql`EXISTS (
                   SELECT 1 FROM orchestration_events
@@ -420,15 +447,12 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           WHERE thread_id = ${threadId} AND deleted_at IS NOT NULL
         )`;
         const tombstone = sql`(
-          SELECT json_remove(json_set(payload_json, '$.title', ${DELETED_THREAD_TITLE}), '$.guestShare')
+          SELECT ${tombstonePayload}
           FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}
         )`;
         yield* sql`
           UPDATE orchestration_events
-          SET payload_json = json_remove(
-            json_set(payload_json, '$.title', ${DELETED_THREAD_TITLE}),
-            '$.guestShare'
-          )
+          SET payload_json = ${tombstonePayload}
           WHERE application_event_version = 2
             AND aggregate_kind = 'thread'
             AND stream_id = ${threadId}
