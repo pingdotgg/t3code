@@ -8,8 +8,10 @@ delete table inet invz_@ZONE@_lo
 table inet invz_@ZONE@_lo {
   chain in {
     type filter hook input priority 0; policy accept;
-    # Its own unit's listener: accepted. Any other (another user's, init.scope's, one with no cgroup at that level): refused.
-    iifname "lo" ct mark @MARK@ ct direction original socket cgroupv2 level 2 "system.slice/invz-@ZONE@.service" accept
-    iifname "lo" ct mark @MARK@ ct direction original reject with tcp reset
+    # Judged once, on a connection's first packet, whose lookup finds the full listening socket (the handshake's last ACK
+    # finds a half-open one, with no cgroup to read): its own unit's listener is accepted, any other (another user's,
+    # init.scope's, one with no cgroup at that level) refused.
+    iifname "lo" ct mark @MARK@ ct state new socket cgroupv2 level 2 "system.slice/invz-@ZONE@.service" accept
+    iifname "lo" ct mark @MARK@ ct state new reject with tcp reset
   }
 }
