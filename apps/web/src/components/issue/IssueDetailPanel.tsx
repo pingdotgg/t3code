@@ -586,12 +586,9 @@ export function IssueDetailPanel({
       return;
     }
     refreshIssueLists(environmentId);
-    // Return focus only if it is still where the submit left it, not if the user moved on.
+    // The disabled input drops focus to body while saving; don't steal it if the user moved on.
     const active = document.activeElement;
-    const focusHeld =
-      active === null ||
-      active === document.body ||
-      titleFormRef.current?.contains(active) === true;
+    const focusHeld = active === document.body || titleFormRef.current?.contains(active) === true;
     if (patch.title !== undefined && focusHeld) cancelEditing("title");
     else setEditing(null);
   };
