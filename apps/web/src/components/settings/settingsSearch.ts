@@ -598,6 +598,15 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta workflow durable runs automation steps schedule webhook folder")],
   },
   {
+    id: "bot-unattended-profile",
+    title: msg("Unattended work profile"),
+    to: "/settings/labs",
+    scope: "environment",
+    searchTerms: [
+      msg("beta bot unattended guardrails read only least privilege budget run limits concurrency"),
+    ],
+  },
+  {
     id: "bot-downtime-recovery",
     title: msg("Downtime recovery"),
     to: "/settings/labs",

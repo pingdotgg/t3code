@@ -27,6 +27,7 @@ export function LabsSettingsPanel() {
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
         <LinkedEnvironmentsRow />
         <WorkflowsRow />
+        <BotUnattendedProfileRow />
         <BotDowntimeRecoveryRow />
         <BotVerificationEvidenceRow />
         <BotRunReportsRow />
@@ -305,6 +306,36 @@ function LinkedEnvironmentsRow() {
             updateSettings({ linkedEnvironmentsEnabled: Boolean(checked) })
           }
           aria-label={gt("Linked environments")}
+        />
+      }
+    />
+  );
+}
+
+function BotUnattendedProfileRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("bot-unattended-profile")}
+      settingKeys={["botUnattendedProfileEnabled"]}
+      description={
+        <T>
+          Adds unattended-work guardrails to bot profiles: read-only integration access,
+          least-privilege identity, and measurable run, duration, and concurrency limits.
+        </T>
+      }
+      control={
+        <ScopedSwitch
+          settingKeys={["botUnattendedProfileEnabled"]}
+          checked={settings.botUnattendedProfileEnabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ botUnattendedProfileEnabled: Boolean(checked) })
+          }
+          aria-label={gt("Unattended work profile")}
         />
       }
     />

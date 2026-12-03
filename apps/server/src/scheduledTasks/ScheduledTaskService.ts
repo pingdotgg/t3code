@@ -328,6 +328,8 @@ export interface ScheduledTaskBotHookShape {
   ) => Effect.Effect<string>;
   /** Runs after a run launched a new thread, such as tagging it `bot:<id>`. */
   readonly afterLaunch: (task: ScheduledTask, threadId: ThreadId) => Effect.Effect<void>;
+  /** Runs once a launched run reaches a terminal status, releasing anything afterLaunch reserved. */
+  readonly onRunFinished?: (task: ScheduledTask, threadId: ThreadId) => Effect.Effect<void>;
   /** Whether the bot's new thread is confined to its project's files; false for tasks with no bot. */
   readonly workspaceConfined: (task: ScheduledTask) => Effect.Effect<boolean>;
   /** The reason the task cannot run because of its bot, or undefined when it can. */
@@ -1027,11 +1029,12 @@ export const layer = Layer.effect(
     // task whose turn completed at or after its runAt is spent, so it is removed; its
     // thread stays. A paused task always has a NULL next_run_at, so that alone proves nothing.
     const recordRunOutcome = Effect.fn("ScheduledTaskService.recordRunOutcome")(function* (
-      taskId: ScheduledTaskId,
+      active: ScheduledTask,
       startedAtIso: string,
       threadId: ThreadId,
       messageId: MessageId,
     ) {
+      const taskId = active.id;
       const shell = yield* threadManagement.getThreadShell(threadId);
       if (shell === null) return;
       const thread = { projectId: shell.projectId, threadId };
@@ -1044,6 +1047,9 @@ export const layer = Layer.effect(
         timeoutMs: RUN_OUTCOME_WAIT_MS,
       });
       if (run === null || !ThreadManagementService.isTerminalRunStatus(run.status)) return;
+      if (botHook.onRunFinished !== undefined) {
+        yield* botHook.onRunFinished(active, threadId).pipe(Effect.ignore);
+      }
       if (run.status === "completed") {
         const finishedTask = yield* findTask(taskId).pipe(Effect.orElseSucceed(() => null));
         if (finishedTask !== null) {
@@ -1401,7 +1407,7 @@ export const layer = Layer.effect(
           );
         if (written) yield* notifyChanged;
         if (written && threadId !== null) {
-          yield* recordRunOutcome(active.id, startedAtIso, threadId, messageId).pipe(
+          yield* recordRunOutcome(active, startedAtIso, threadId, messageId).pipe(
             Effect.catchCause((cause) =>
               Effect.logWarning("Could not record scheduled run outcome", {
                 taskId: active.id,

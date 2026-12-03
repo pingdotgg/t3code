@@ -37,6 +37,7 @@ import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as BotStore from "../bots/BotStore.ts";
 import * as BotService from "../bots/BotService.ts";
+import * as UnattendedBudgetService from "../bots/UnattendedBudgetService.ts";
 import * as BotImportService from "../bots/import/BotImportService.ts";
 import * as PipelineService from "../bots/PipelineService.ts";
 import * as PipelineStore from "../bots/PipelineStore.ts";
@@ -350,9 +351,17 @@ const layerWorkflowsProvided = WorkflowRuntime.layer.pipe(
 const layerSecretRequestsProvided = SecretRequests.layer.pipe(
   Layer.provide(layerThreadManagementProvided),
 );
+// One shared budget-ledger instance: exported for the runtime and visible to
+// the bot hook, which reads it optionally so tests without it stay unchanged.
+const layerUnattendedBudgetProvided = UnattendedBudgetService.layer;
 const layerBotHookProvided = BotService.botHookLayer.pipe(
   Layer.provide(
-    Layer.mergeAll(layerBotStoreProvided, layerTeamStoreProvided, layerOrchestratorProvided),
+    Layer.mergeAll(
+      layerBotStoreProvided,
+      layerTeamStoreProvided,
+      layerOrchestratorProvided,
+      layerUnattendedBudgetProvided,
+    ),
   ),
 );
 // The recovery hook feeds the ledger service; only a deliberate resume reaches back
@@ -554,6 +563,7 @@ export const layerProduction = Layer.mergeAll(
   layerBotServiceProvided,
   layerRunReportServiceProvided,
   layerBotImportProvided,
+  layerUnattendedBudgetProvided,
   layerDowntimeRecoveryProvided,
   layerWorkflowsProvided,
   layerScratchThreadPromotionProvided,

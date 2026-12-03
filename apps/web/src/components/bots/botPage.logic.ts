@@ -13,6 +13,7 @@ import {
   type ProjectId,
   type ProviderInteractionMode,
   type ScheduledTask,
+  type UnattendedWorkProfile,
 } from "@t3tools/contracts";
 import { DateTime } from "effect";
 import { msg } from "gt-react";
@@ -92,6 +93,7 @@ export interface BotDraft {
   readonly interactionMode: ProviderInteractionMode;
   readonly canManageBots: boolean;
   readonly stayInProject: boolean;
+  readonly unattendedProfile: UnattendedWorkProfile | undefined;
   readonly soul: string;
   readonly memory: string;
 }
@@ -111,6 +113,7 @@ export const EMPTY_BOT_DRAFT: BotDraft = {
   interactionMode: "default",
   canManageBots: false,
   stayInProject: true,
+  unattendedProfile: undefined,
   soul: "",
   memory: "",
 };
@@ -131,6 +134,7 @@ export function botToDraft(bot: Bot, soul: string, memory: string): BotDraft {
     interactionMode: bot.interactionMode,
     canManageBots: bot.canManageBots,
     stayInProject: bot.stayInProject,
+    unattendedProfile: bot.unattendedProfile,
     soul,
     memory,
   };
@@ -179,6 +183,10 @@ export function draftToBotUpsertInput(
     interactionMode: draft.interactionMode,
     canManageBots: draft.canManageBots,
     stayInProject: draft.stayInProject,
+    // Only included when set, so payloads with the feature off stay unchanged.
+    ...(draft.unattendedProfile === undefined
+      ? {}
+      : { unattendedProfile: draft.unattendedProfile }),
     soul: draft.soul,
     memory: draft.memory,
   };
