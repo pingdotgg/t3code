@@ -688,12 +688,18 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")("t3-install.sh
       { env: box.env(), stdio: ["pipe", "pipe", "inherit"] },
     );
     await new Promise<void>((resolve) => heldBy.stdout.once("data", () => resolve()));
+    // The swap's own perl says when it reaches flock, which then blocks while the lock is held.
+    box.fake("perl", `echo flock-wait >&2; exec /usr/bin/perl "$@"`);
     const swap = NodeChildProcess.spawn("sh", [script, "swap", "runtime-v2"], {
       env: box.env(),
-      stdio: "ignore",
+      stdio: ["ignore", "ignore", "pipe"],
     });
     const exited = new Promise<number | null>((resolve) => swap.once("exit", resolve));
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    await new Promise<void>((resolve) =>
+      swap.stderr.on("data", (chunk: Buffer) => {
+        if (chunk.toString().includes("flock-wait")) resolve();
+      }),
+    );
 
     // Still waiting for the lock: nothing queued yet.
     expect(box.read("t3-maint/deploy.log")).not.toContain("queued");
