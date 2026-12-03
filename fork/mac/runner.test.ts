@@ -1,7 +1,6 @@
 // Run: node --test fork/mac/runner.test.ts
-// The release runner takes a v* tag of amiriteorg/invincible, of a commit on its main, running its Mac release workflow,
-// and refuses everything else before any step runs (fork/mac/runner-job-started.sh, its job-started hook). Here the
-// repository is a local one standing in for GitHub's.
+// The release runner takes only a v* tag of a commit on main running its Mac release workflow, and its hooks lock the
+// signing keychain before and after every job (fork/mac/runner-job-*.sh). A local repository stands in for GitHub's.
 import * as NodeAssert from "node:assert/strict";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
@@ -10,6 +9,7 @@ import * as NodePath from "node:path";
 import * as NodeTest from "node:test";
 
 const HOOK = NodePath.join(import.meta.dirname, "runner-job-started.sh");
+const COMPLETED = NodePath.join(import.meta.dirname, "runner-job-completed.sh");
 const REPO = "amiriteorg/invincible";
 const RELEASE = `${REPO}/.github/workflows/release-mac.yml`;
 
@@ -46,11 +46,13 @@ function hook(
   workflowRef: string,
   sha: string = ON_MAIN,
   from: string = origin,
+  userHome: string = home,
 ) {
   return NodeChildProcess.spawnSync("bash", [HOOK], {
     encoding: "utf8",
     env: {
       ...gitEnv,
+      HOME: userHome,
       // GitHub's repository, read from the local one.
       GIT_CONFIG_COUNT: "1",
       GIT_CONFIG_KEY_0: `url.file://${from}.insteadOf`,
@@ -119,3 +121,32 @@ for (const [why, args, said] of [
     NodeAssert.equal(run.status, 1);
     NodeAssert.match(run.stderr, said);
   });
+
+// A file that is no keychain stands in for one that won't lock (on Linux there is no security command at all).
+const lockless = NodePath.join(home, "lockless");
+NodeFS.mkdirSync(NodePath.join(lockless, "Library/Keychains"), { recursive: true });
+NodeFS.writeFileSync(
+  NodePath.join(lockless, "Library/Keychains/invincible-signing.keychain-db"),
+  "not a keychain",
+);
+
+NodeTest.test("a signing keychain that doesn't lock refuses the job", () => {
+  const run = hook(...TAG, ON_MAIN, origin, lockless);
+  NodeAssert.equal(run.status, 1);
+  NodeAssert.match(run.stderr, /refused: the signing keychain didn't lock/);
+});
+
+NodeTest.test(
+  "after a job, a signing keychain that doesn't lock fails it; with none there is nothing to lock",
+  () => {
+    const completed = (userHome: string) =>
+      NodeChildProcess.spawnSync("bash", [COMPLETED], {
+        encoding: "utf8",
+        env: { PATH: "/usr/bin:/bin", HOME: userHome },
+      });
+    const failed = completed(lockless);
+    NodeAssert.equal(failed.status, 1);
+    NodeAssert.match(failed.stderr, /the signing keychain didn't lock/);
+    NodeAssert.equal(completed(home).status, 0);
+  },
+);
