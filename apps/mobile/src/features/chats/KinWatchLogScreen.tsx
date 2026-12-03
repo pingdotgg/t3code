@@ -12,7 +12,6 @@ import {
   kinWatchLimitLine,
   kinWatchLogDay,
   kinWatchLogDaySummary,
-  kinWatchLogHeld,
   kinWatchLogLines,
   type KinWatchLogLine,
   kinWatchEmptyLine,
@@ -31,6 +30,7 @@ import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { useState } from "react";
+import { makeKinWatchHooks } from "@t3tools/client-runtime/kin/react/kinWatchHooks";
 import { View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -46,6 +46,7 @@ import { KinWorkFrame, KinWorkLoading } from "./components/KinWorkPieces";
 import { KinLoadFailed } from "./components/KinLoadFailed";
 import { useKinIsOwnerLevel } from "./state/kinChatOnly";
 import { kinClient } from "./state/kinClient";
+import { kinHookApp } from "./state/kinHookApp";
 import { useKinHostAt } from "./state/useKinHost";
 import { useKinWorkZone, type KinWorkTarget } from "./state/useKinWork";
 
@@ -54,7 +55,7 @@ export type KinWatchLogParams = { readonly environmentId: string; readonly orgId
 const decodeEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
 const decodeOrgId = Schema.decodeUnknownOption(KinOrgId);
 const isRecordKey = Schema.is(KinRecordKey);
-const zone = () => new Intl.DateTimeFormat().resolvedOptions().timeZone;
+const { useKinWatchLog } = makeKinWatchHooks(kinHookApp);
 
 /**
  * What Kin checked, from Settings or a watch line: today in full; Earlier adds the day before as
@@ -184,12 +185,7 @@ function KinFollowUps(props: KinWorkTarget) {
 function useKinWatchLogRead(props: KinWorkTarget & { readonly day?: string }) {
   const { environmentId, orgId } = props;
   const navigation = useNavigation();
-  const [timeZone] = useState(zone);
-  const atom = kinClient.watchLog({
-    environmentId,
-    input: { orgId, timeZone, ...(props.day === undefined ? {} : { day: props.day }) },
-  });
-  const result = useAtomValue(atom);
+  const { held, result, retry } = useKinWatchLog(props, props.day);
   const open = (look: KinWatchLogLook) => {
     const key = look.recordKey;
     if (key === null || !isRecordKey(key)) return undefined;
@@ -199,9 +195,9 @@ function useKinWatchLogRead(props: KinWorkTarget & { readonly day?: string }) {
         : navigation.navigate("KinWorkItem", { environmentId, orgId, task: key });
   };
   return {
-    held: kinWatchLogHeld(`${environmentId}/${orgId}/${props.day ?? "today"}`, result),
+    held,
     result,
-    retry: () => appAtomRegistry.refresh(atom),
+    retry,
     open,
   };
 }

@@ -8,7 +8,6 @@ import {
   kinWatchLimitLine,
   kinWatchLogDay,
   kinWatchLogDaySummary,
-  kinWatchLogHeld,
   kinWatchLogLines,
   type KinWatchLogLine,
   kinWatchEmptyLine,
@@ -26,12 +25,14 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { useState } from "react";
+import { makeKinWatchHooks } from "@t3tools/client-runtime/kin/react/kinWatchHooks";
 
 import { Button } from "../../components/ui/button";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useKinMe } from "../KinProfileSheet";
 import { kinClient } from "../kinClient";
+import { kinHookApp } from "../kinHookApp";
 import { kinRecordPlace } from "../kinPlaces";
 import { useNowMinuteMs } from "../useKinClock";
 import { useKinOwnerLevel } from "../useKinOwnerLevel";
@@ -48,7 +49,7 @@ import {
 import type { KinSettingsTarget } from "./kinSettingsTarget";
 
 const isRecordKey = Schema.is(KinRecordKey);
-const zone = () => new Intl.DateTimeFormat().resolvedOptions().timeZone;
+const { useKinWatchLog } = makeKinWatchHooks(kinHookApp);
 
 /**
  * Settings → What Kin checked: today in full; Earlier adds the day before as one counted row that
@@ -155,13 +156,7 @@ function KinFollowUps(props: KinSettingsTarget) {
 /** One day's read of the log, kept on this device, and how to open what a look was about. */
 function useKinWatchLogRead(props: KinSettingsTarget & { readonly day?: string }) {
   const { environmentId, orgId } = props;
-  const [timeZone] = useState(zone);
-  const atom = kinClient.watchLog({
-    environmentId,
-    input: { orgId, timeZone, ...(props.day === undefined ? {} : { day: props.day }) },
-  });
-  const result = useAtomValue(atom);
-  const held = kinWatchLogHeld(`${environmentId}/${orgId}/${props.day ?? "today"}`, result);
+  const { held, result, retry } = useKinWatchLog(props, props.day);
   const navigate = useNavigate();
   const open = (look: KinWatchLogLook) => {
     const key = look.recordKey;
@@ -175,7 +170,7 @@ function useKinWatchLogRead(props: KinSettingsTarget & { readonly day?: string }
   return {
     held,
     failed: AsyncResult.isFailure(result),
-    retry: () => appAtomRegistry.refresh(atom),
+    retry,
     open,
   };
 }
