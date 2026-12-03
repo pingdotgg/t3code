@@ -69,11 +69,12 @@ Names and ids are set in `fork/ids.ts`; `node --test fork/rebrand.test.ts` holds
 
 ## Upstream files edited
 
-36 files, one row each; `fork/upstream-merge.sh` fails where this table and the edits differ.
+37 files, one row each; `fork/upstream-merge.sh` fails where this table and the edits differ.
 
 | File                                                  | Why                                                                                                                                                                                         |
 | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `.github/README.md`                                   | Added: the repository's front page: what this is, unofficial, no T3 marks; the root README stays upstream's                                                                                 |
+| `.github/workflows/fork.yml`                          | Added: the fork's own checks on every pull request and on main: its tests, its table of upstream files, a bundle looked through by `fork/check-dist.mjs`                                    |
 | `.github/workflows/ci.yml`                            | Each job's `runs-on` is a GitHub-hosted runner (`ubuntu-24.04`, `macos-latest`), not upstream's Blacksmith ones; nothing else of it changes, and its task-cache step stays upstream's alone |
 | `apps/desktop/package.json`                           | Product name `Invincible` (Electron's app name and data folder)                                                                                                                             |
 | `apps/desktop/scripts/electron-launcher.mjs`          | A desktop run from source is `Invincible (Dev)`, id `sh.invincible.desk.dev.*`, not T3 Code's                                                                                               |
@@ -128,7 +129,8 @@ Names and ids are set in `fork/ids.ts`; `node --test fork/rebrand.test.ts` holds
 
 ## Taking upstream's changes
 
-`fork/upstream-merge.sh` fetches upstream and merges `upstream/main` into `inv2`. A conflict is listed with what this file
+`fork/upstream-merge.sh` fetches upstream and merges `upstream/main` into the branch it is on: `main`, the daily sync's
+`upstream-sync/*` branch, or a local `inv2`. Run again after a merge, it checks that merge. A conflict is listed with what this file
 says the fork changed there: take upstream's side and put the fork's line back. Then it checks the upstream files the
 fork edits against the table above, runs the fork's own tests (the wording's rules against upstream's new source, the
 source defaults, the test renames, the gate, signing, the phone config), and, with `INVAPP_BUILD_HOST`, builds on that

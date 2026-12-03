@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Takes upstream's latest into inv2, the routine way (FORK.md, "Taking upstream's changes"):
-#   1. fetches upstream and merges upstream/main into inv2 (never the other way, never a push);
+# Takes upstream's latest into the fork, the routine way (FORK.md, "Taking upstream's changes"):
+#   1. fetches upstream and merges upstream/main into the branch it is on (never the other way, never a push);
 #   2. on a conflict, lists the conflicting files and what FORK.md says the fork changed in each, and stops;
 #   3. checks what the fork holds to: the fork's own tests (the wording's rules against upstream's new source, the source
 #      defaults, the release gate, the Mac's signing), the upstream files the fork edits against FORK.md's table, and, with
@@ -12,15 +12,23 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 # FORK.md's table of upstream files edited, and nothing else of it.
 edited_table() { awk '/^## Upstream files edited/ {on=1; next} /^## / {on=0} on' FORK.md; }
-[ "$(git branch --show-current)" = inv2 ] || { echo "inv2 is merged into, nothing else" >&2; exit 1; }
 [ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "the tree isn't clean" >&2; exit 1; }
 
 if [ "${1:-}" != --check ]; then
+  # Into the fork's main, the daily sync's branch (upstream-sync/*), or a local inv2; never a detached head.
+  case "$(git branch --show-current)" in
+    main | inv2 | upstream-sync/*) ;;
+    *) echo "a merge goes on main, inv2 or an upstream-sync/ branch, not '$(git branch --show-current)'" >&2; exit 1 ;;
+  esac
   git fetch --no-tags upstream
   BASE=$(git merge-base HEAD upstream/main) NEW=$(git rev-parse upstream/main)
-  [ "$BASE" != "$NEW" ] || { echo "upstream/main is merged already ($NEW)"; exit 0; }
-  echo "upstream: ${BASE:0:12} -> ${NEW:0:12}, $(git rev-list --count "$BASE..$NEW") commits"
-  if ! git merge --no-ff --no-edit -m "Merge upstream/main ${NEW:0:12} into inv2" upstream/main; then
+  # Merged already (a run before stopped, or failed, after its merge): its checks below run all the same.
+  if [ "$BASE" = "$NEW" ]; then
+    echo "upstream/main is merged already (${NEW:0:12}): checking"
+  else
+    echo "upstream: ${BASE:0:12} -> ${NEW:0:12}, $(git rev-list --count "$BASE..$NEW") commits"
+  fi
+  if [ "$BASE" != "$NEW" ] && ! git merge --no-ff --no-edit -m "Merge upstream/main ${NEW:0:12}" upstream/main; then
     echo
     echo "conflicts:"
     git diff --name-only --diff-filter=U | while read -r file; do
