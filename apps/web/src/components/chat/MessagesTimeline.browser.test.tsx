@@ -671,7 +671,8 @@ describe("MessagesTimeline work rows", () => {
       );
     });
     await vi.waitFor(() => {
-      expect(fadedRowIds).toEqual(["entry-progress"]);
+      // The redesign draws the revealed work step as its own row, so it fades in too.
+      expect(fadedRowIds).toEqual(["entry-progress", "work-step"]);
       expect(viewport.querySelector("[data-fold-reveal]")).toBeNull();
     });
   });
