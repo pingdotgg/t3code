@@ -22155,5 +22155,8 @@
         "other": ["Dolda ", ["count"], ","]
       }
     ]
-  ]
+  ],
+  "755f10e03da2a11b": ["Dölj (", ["count"], ")"],
+  "c6bb7110ab508a41": ["Visa (", ["count"], ")"],
+  "6efb2a5cbcc6e70c": "Det gick inte att ångra döljningen"
 }

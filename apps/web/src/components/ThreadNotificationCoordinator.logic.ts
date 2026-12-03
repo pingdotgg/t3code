@@ -3,6 +3,8 @@ import {
   type ThreadSnoozeShell,
 } from "@t3tools/client-runtime/state/thread-settled";
 
+import type { SidebarThreadStatus } from "./Sidebar.logic";
+
 export type ThreadNotificationKind = "input" | "completion";
 
 export interface ThreadNotificationObservation {
@@ -16,6 +18,12 @@ export interface ThreadNotificationObservation {
   readonly completedAt: number | null;
   /** The latest run answers a background-work progress wake, like a Monitor line. */
   readonly backgroundWake: boolean;
+}
+
+/** A hidden thread stays silent unless a person must answer it. */
+export function notifiesAttention(status: SidebarThreadStatus, hidden: boolean): boolean {
+  if (status === "input" || status === "request" || status === "approval") return true;
+  return !hidden && (status === "failed" || status === "limited");
 }
 
 /** Matches the push relay's completion confirmation: a final wake can start right after a progress wake. */

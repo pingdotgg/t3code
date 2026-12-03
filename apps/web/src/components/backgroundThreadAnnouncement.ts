@@ -23,8 +23,10 @@ export interface BackgroundThreadSnapshot {
   readonly runStatus: OrchestrationV2RunStatus | null;
   /** The run doing work now, which can be older than a queued run cancelled while it ran. */
   readonly activeRunId: RunId | null;
-  /** A snoozed or hidden thread is out of the user's view, so it stays quiet too. */
-  readonly quiet: boolean;
+  /** A snoozed thread stays hidden until its timer, so it stays quiet too. */
+  readonly snoozed: boolean;
+  /** A hidden thread announces only requests that wait on the user. */
+  readonly hidden: boolean;
 }
 
 /** The request and its id come from the same source, so a subagent's request never takes the parent's id. */
@@ -95,7 +97,7 @@ export function nextBackgroundThreadAnnouncement(
       requestId: thread.requestId,
       settledRunId: settled ? thread.runId : (before?.settledRunId ?? null),
     });
-    if (before === undefined || thread.key === openThreadKey || thread.quiet) continue;
+    if (before === undefined || thread.key === openThreadKey || thread.snoozed) continue;
     if (
       thread.request !== null &&
       (thread.request !== before.request || thread.requestId !== before.requestId)
@@ -110,7 +112,12 @@ export function nextBackgroundThreadAnnouncement(
     // cancelled before it started) isn't the thread finishing. The shell then
     // only reports the latest run, so the working run's own ending stays quiet.
     const anotherRunWorking = thread.activeRunId !== null && thread.activeRunId !== thread.runId;
-    if (outcome !== null && thread.runId !== before.settledRunId && !anotherRunWorking) {
+    if (
+      outcome !== null &&
+      thread.runId !== before.settledRunId &&
+      !anotherRunWorking &&
+      !thread.hidden
+    ) {
       announcements.push(resolve(msg`${{ status: outcome }}: ${{ title: thread.title }}`));
     }
   }

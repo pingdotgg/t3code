@@ -746,6 +746,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       if (!threadTriagePermitted(environmentId)) return false;
       // A held key would toggle back on every repeat; act on the first press only.
       if (event.repeat || !activeThreadShell || !activeThreadRef || !serverConfigLoaded) return;
+      if (activeThreadHidden) return;
       if (activeThreadSettled) {
         void handleUnsettleActiveThread();
         return;

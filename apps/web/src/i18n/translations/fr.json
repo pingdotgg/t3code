@@ -22399,5 +22399,8 @@
         "other": [["count"], " masqués,"]
       }
     ]
-  ]
+  ],
+  "755f10e03da2a11b": ["Masquer (", ["count"], ")"],
+  "c6bb7110ab508a41": ["Afficher (", ["count"], ")"],
+  "6efb2a5cbcc6e70c": "Impossible d’annuler le masquage"
 }

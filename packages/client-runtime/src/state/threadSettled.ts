@@ -69,6 +69,25 @@ export function hasQueuedTurnStart(
   );
 }
 
+/** A hidden thread finishes out of sight, so it never reads as unread. */
+export function hasUnseenCompletion(thread: {
+  readonly latestRun?: SettlementRunLike | null | undefined;
+  readonly lastVisitedAt?: string | null | undefined;
+  readonly hiddenAt?: string | null | undefined;
+}): boolean {
+  if (thread.hiddenAt != null) return false;
+  const completedAt = thread.latestRun?.completedAt;
+  if (!completedAt) return false;
+  const status = thread.latestRun?.status;
+  if (status === "interrupted" || status === "cancelled") return false;
+  const completedAtMs = Date.parse(completedAt);
+  if (Number.isNaN(completedAtMs)) return false;
+  if (!thread.lastVisitedAt) return false;
+  const lastVisitedAtMs = Date.parse(thread.lastVisitedAt);
+  if (Number.isNaN(lastVisitedAtMs)) return true;
+  return completedAtMs > lastVisitedAtMs;
+}
+
 export interface ThreadSnoozeShell extends QueuedThreadShell {
   readonly source?: Pick<EnvironmentThreadShell["source"], "pendingRuntimeRequest">;
   readonly snoozedUntil?: string | null;
@@ -153,6 +172,23 @@ export function canSnooze(
   if ((shell.pendingGuestMessageCount ?? 0) > 0) return false;
   if (hasQueuedTurnStart(shell, options)) return false;
   return true;
+}
+
+export type ThreadPlacement = "hidden" | "snoozed" | "settled" | "pinned" | "active";
+
+/** Hidden outranks every shelf; snooze and settlement apply once the server's config is known. */
+export function resolveThreadPlacement(
+  thread: ThreadSnoozeShell & {
+    readonly hiddenAt?: string | null;
+    readonly settledOverride?: string | null;
+    readonly pinnedAt?: string | null;
+  },
+  options: { readonly now: string; readonly snooze?: boolean; readonly settlement?: boolean },
+): ThreadPlacement {
+  if (thread.hiddenAt != null) return "hidden";
+  if (options.snooze !== false && effectiveSnoozed(thread, options)) return "snoozed";
+  if (options.settlement !== false && thread.settledOverride === "settled") return "settled";
+  return thread.pinnedAt != null ? "pinned" : "active";
 }
 
 export function effectiveSnoozed(

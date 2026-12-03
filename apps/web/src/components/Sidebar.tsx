@@ -29,7 +29,7 @@ import { SortableContext } from "@dnd-kit/sortable";
 import { restrictToFirstScrollableAncestor, restrictToVerticalAxis } from "@dnd-kit/modifiers";
 import {
   canSnooze,
-  effectiveSnoozed,
+  resolveThreadPlacement,
   threadWokeAt,
 } from "@t3tools/client-runtime/state/thread-settled";
 import {
@@ -207,7 +207,6 @@ import {
   resolveSidebarSweepKeys,
   resolveSidebarDropTarget,
   resolveSidebarDropVerb,
-  resolveSidebarThreadSection,
   resolveSidebarReorderableThreadKeys,
   searchSidebarThreads,
   shouldCreateNewThreadInCurrentProject,
@@ -729,21 +728,14 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
           : { ...projected, snoozedAt: thread.snoozedAt, snoozedUntil: thread.snoozedUntil },
       );
     } else {
-      const section = resolveSidebarThreadSection({
-        hidden: thread.hiddenAt != null,
-        snoozed: configLoaded && effectiveSnoozed(thread, { now: preciseNow }),
-        settled: configLoaded && thread.settledOverride === "settled",
-        pinned: thread.pinnedAt != null,
+      const placement = resolveThreadPlacement(thread, {
+        now: preciseNow,
+        snooze: configLoaded,
+        settlement: configLoaded,
       });
-      (section === "hidden"
-        ? hidden
-        : section === "snoozed"
-          ? snoozed
-          : section === "settled"
-            ? settled
-            : section === "pinned"
-              ? pinned
-              : inbox(thread)
+      (placement === "active"
+        ? inbox(thread)
+        : { hidden, snoozed, settled, pinned }[placement]
       ).push(thread);
     }
   }
@@ -821,16 +813,7 @@ function isOptimisticDropReleased(input: {
   if (thread === undefined || thread.archivedAt !== null) {
     return true;
   }
-  const canonicalSection =
-    thread.hiddenAt != null
-      ? "hidden"
-      : effectiveSnoozed(thread, { now })
-        ? "snoozed"
-        : thread.settledOverride === "settled"
-          ? "settled"
-          : thread.pinnedAt != null
-            ? "pinned"
-            : "active";
+  const canonicalSection = resolveThreadPlacement(thread, { now });
   if (
     canonicalSection !== optimisticDrop.sourceSection &&
     canonicalSection !== optimisticDrop.section
@@ -1745,12 +1728,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const now = new Date().toISOString();
       const nextRef = nextCardRefs.find((ref) => {
         const thread = readThreadShell(ref);
-        return (
-          thread !== null &&
-          thread.hiddenAt == null &&
-          thread.settledOverride !== "settled" &&
-          !effectiveSnoozed(thread, { now })
-        );
+        const placement = thread && resolveThreadPlacement(thread, { now });
+        return placement === "active" || placement === "pinned";
       });
       if (nextRef) navigateToThread(nextRef);
       else if (shell) void handleNewThread(scopeProjectRef(shell.environmentId, shell.projectId));
@@ -1840,22 +1819,59 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       }
     })();
   };
-  const attemptHideChange = (threadRef: ScopedThreadRef, hidden: boolean) => {
+  const attemptHide = (
+    threadRef: ScopedThreadRef,
+    opts: { coHidingKeys?: ReadonlySet<string> } = {},
+  ) => {
     void (async () => {
-      const result = await (hidden ? hideThread(threadRef) : unhideThread(threadRef));
+      const threadKey = scopedThreadKey(threadRef);
+      const navigateAfterHide = planForwardNavigation(threadKey, opts.coHidingKeys);
+      if (navigateAfterHide) departRouteThread(threadKey);
+      const result = await hideThread(threadRef);
+      if (result._tag === "Failure") {
+        stayOnRouteThread(threadKey);
+        if (!isAtomCommandInterrupted(result)) {
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: gt`Failed to hide thread`,
+              description:
+                thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`An error occurred.`,
+            }),
+          );
+        }
+        return;
+      }
+      if (
+        shouldNavigateAfterThreadPark({
+          threadKey,
+          currentThreadKey: readRouteThreadKey(router),
+          action: "hide",
+          now: new Date().toISOString(),
+          thread: readThreadShell(threadRef),
+        })
+      ) {
+        navigateAfterHide?.();
+      } else {
+        stayOnRouteThread(threadKey);
+      }
+    })();
+  };
+  const attemptUnhide = (threadRef: ScopedThreadRef) => {
+    void (async () => {
+      const result = await unhideThread(threadRef);
       if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-        const error = squashAtomCommandFailure(result);
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: hidden ? gt`Failed to hide thread` : gt`Failed to unhide thread`,
-            description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
+            title: gt`Failed to unhide thread`,
+            description:
+              thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`An error occurred.`,
           }),
         );
       }
     })();
   };
-  const attemptUnhide = (threadRef: ScopedThreadRef) => attemptHideChange(threadRef, false);
   const restrictBelowPins: Modifier = (args) =>
     restrictBelowSidebarLabel(args, dragLabelOffsetRef.current);
   const dndModifiers = [
@@ -1896,7 +1912,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const isContextDrag =
     projectFolders !== null ||
     dragState?.contextDrag === true ||
-    dragState?.activeSection === "working";
+    dragState?.activeSection === "working" ||
+    dragState?.activeSection === "hidden";
   const dragTargetSection = isContextDrag ? null : (dragState?.targetSection ?? null);
   const finishThreadDrag = (started: boolean) => {
     dragSensorRef.current = null;
@@ -1984,10 +2001,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const originSection = sectionByThreadKeyRef.current.get(originKey);
       const canApply = (key: string) => {
         const thread = threadByKeyRef.current.get(key);
+        const config = thread && serverConfigs.get(thread.environmentId);
         return (
-          thread !== undefined &&
+          config !== undefined &&
           sectionByThreadKeyRef.current.get(key) === originSection &&
-          serverConfigs.has(thread.environmentId)
+          (action !== "unhide" || config.environment.capabilities.threadHide === true)
         );
       };
       let targetKey: string | null = null;
@@ -2527,8 +2545,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         return thread ? [thread] : [];
       });
       const settlingThreads = selectedThreads.filter(
-        (thread) => thread.settledOverride !== "settled",
+        (thread) => thread.settledOverride !== "settled" && thread.hiddenAt == null,
       );
+      const hideThreads = selectedThreads.filter(
+        (thread) =>
+          serverConfigs.get(thread.environmentId)?.environment.capabilities.threadHide === true,
+      );
+      const hidingThreads = hideThreads.filter((thread) => thread.hiddenAt == null);
+      const unhidingThreads = hideThreads.filter((thread) => thread.hiddenAt != null);
       const canSnoozeSelection = selectedThreads.every(
         (thread) =>
           serverConfigs.has(thread.environmentId) &&
@@ -2596,6 +2620,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   },
                 ]
               : []),
+            ...(hidingThreads.length > 0
+              ? [
+                  {
+                    id: "hide" as const,
+                    label: gt`Hide (${{ count: hidingThreads.length }})`,
+                    disabled: !canOperateThreads(hidingThreads),
+                  },
+                ]
+              : []),
+            ...(unhidingThreads.length > 0
+              ? [
+                  {
+                    id: "unhide" as const,
+                    label: gt`Unhide (${{ count: unhidingThreads.length }})`,
+                    disabled: !canOperateThreads(unhidingThreads),
+                  },
+                ]
+              : []),
             ...(titleRegenerationMenuItem
               ? [
                   {
@@ -2636,9 +2678,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   const current = threadByKeyRef.current.get(
                     scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
                   );
-                  return current && current.settledOverride !== "settled" ? [current] : [];
+                  return current &&
+                    current.settledOverride !== "settled" &&
+                    current.hiddenAt == null
+                    ? [current]
+                    : [];
                 })
-              : selectedThreads;
+              : clicked.value === "hide"
+                ? hidingThreads
+                : clicked.value === "unhide"
+                  ? unhidingThreads
+                  : selectedThreads;
       if (clicked.value === "settle" && actionTargets.length === 0) return;
       if (
         clicked.value !== "mark-unread" &&
@@ -2691,6 +2741,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               }),
             );
           }
+        }
+        return;
+      }
+      if (clicked.value === "hide" || clicked.value === "unhide") {
+        const coHidingKeys = new Set(threadKeys);
+        clearSelection();
+        for (const thread of actionTargets) {
+          const threadRef = scopeThreadRef(thread.environmentId, thread.id);
+          if (clicked.value === "hide") attemptHide(threadRef, { coHidingKeys });
+          else attemptUnhide(threadRef);
         }
         return;
       }
@@ -3017,8 +3077,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             attemptUnpin(threadRef);
             return;
           case "hide":
+            attemptHide(threadRef);
+            return;
           case "unhide":
-            attemptHideChange(threadRef, clicked.value === "hide");
+            attemptUnhide(threadRef);
             return;
           case "turn-into-project": {
             const result = await turnThreadIntoProject(threadRef);

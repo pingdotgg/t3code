@@ -1,7 +1,7 @@
 // @effect-diagnostics globalTimers:off - Shelf placement timers run in web and native clients, outside an Effect runtime.
 import { threadRuntimeIsActive, type EnvironmentThreadShell } from "./models.ts";
 import { toSortableTimestamp } from "./threadSort.ts";
-import { effectiveSnoozed } from "./threadSettled.ts";
+import { resolveThreadPlacement } from "./threadSettled.ts";
 
 type WorkingThreadInput = Pick<
   EnvironmentThreadShell,
@@ -246,10 +246,7 @@ export function createInboxReturnTracker() {
         const excluded =
           thread.archivedAt != null ||
           thread.deletedAt != null ||
-          thread.pinnedAt != null ||
-          thread.hiddenAt != null ||
-          thread.settledOverride === "settled" ||
-          effectiveSnoozed(thread, { now: observedAt });
+          resolveThreadPlacement(thread, { now: observedAt }) !== "active";
         // Only shelf placement is held: execution state and attention requests stay authoritative.
         const endedAt = toSortableTimestamp(thread.latestRun?.completedAt ?? undefined);
         // A run end already seen while the thread kept working (background subagents) is not stale.

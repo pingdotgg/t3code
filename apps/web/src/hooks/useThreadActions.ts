@@ -951,7 +951,7 @@ export function useThreadActions() {
       action: "Hidden",
       claim: action,
       undo: () => runUndoPlan(target, undoPlan),
-      failureTitle: m(msg("Failed to unhide thread")),
+      failureTitle: m(msg("Failed to undo hide")),
     });
     return result;
   };
@@ -1050,6 +1050,7 @@ export function useThreadActions() {
         ),
       );
     }
+    const undoPlan = ThreadUndo.planThreadUndo("snooze", resolved?.thread);
     ThreadUndo.invalidate("hide", scopedThreadKey(target));
     const action = ThreadUndo.begin("snooze", scopedThreadKey(target));
     const result = await snoozeThreadMutation({
@@ -1063,7 +1064,7 @@ export function useThreadActions() {
     showThreadUndoNotice({
       action: "Snoozed",
       claim: action,
-      undo: () => runUndoPlan(target, ThreadUndo.planThreadUndo("snooze")),
+      undo: () => runUndoPlan(target, undoPlan),
       failureTitle: m(msg("Failed to wake thread")),
     });
     return result;
@@ -1091,6 +1092,16 @@ export function useThreadActions() {
             return unsnoozeThread(target);
           case "unhide":
             return unhideThread(target);
+          case "hide":
+            return hideThreadMutation({
+              environmentId: target.environmentId,
+              input: { threadId: target.threadId },
+            });
+          case "settle":
+            return settleThreadMutation({
+              environmentId: target.environmentId,
+              input: { threadId: target.threadId },
+            });
           case "pin":
             return sendPin(target, step.orderKey === undefined ? {} : { orderKey: step.orderKey });
           case "reorderActive":

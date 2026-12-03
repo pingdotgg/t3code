@@ -22289,5 +22289,8 @@
         "other": ["Ocultos ", ["count"], ","]
       }
     ]
-  ]
+  ],
+  "755f10e03da2a11b": ["Ocultar (", ["count"], ")"],
+  "c6bb7110ab508a41": ["Mostrar (", ["count"], ")"],
+  "6efb2a5cbcc6e70c": "No se pudo deshacer la ocultación"
 }

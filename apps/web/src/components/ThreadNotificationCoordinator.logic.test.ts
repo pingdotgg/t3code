@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import {
   createThreadNotificationGate,
   isQuietForNotification,
+  notifiesAttention,
   RELEASED_COMPLETION_GRACE_MS,
   type ThreadNotificationObservation,
 } from "./ThreadNotificationCoordinator.logic";
@@ -249,5 +250,17 @@ describe("isQuietForNotification", () => {
     ],
   ])("a completion %s is suppressed: %s", (_name, shell, completedAt, now, expected) => {
     expect(isQuietForNotification(shell, completedAt, now)).toBe(expected);
+  });
+});
+
+describe("notifiesAttention", () => {
+  it("lets only requests that wait on a person through for a hidden thread", () => {
+    const statuses = ["approval", "input", "request", "failed", "limited"] as const;
+    expect(statuses.filter((status) => notifiesAttention(status, false))).toEqual(statuses);
+    expect(statuses.filter((status) => notifiesAttention(status, true))).toEqual([
+      "approval",
+      "input",
+      "request",
+    ]);
   });
 });

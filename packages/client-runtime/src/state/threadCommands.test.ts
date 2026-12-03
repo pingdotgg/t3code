@@ -913,6 +913,7 @@ describe("settle and snooze while the environment is offline", () => {
       { pinnedAt: NOW, pinOrderKey: "t" },
     ],
     ["the active thread was reordered", { activeOrderKey: "g" }, { activeOrderKey: "t" }],
+    ["another device hid the thread", {}, { hiddenAt: NOW }],
   ] as const)("drops a queued settle when %s on the server meanwhile", ([, before, after]) =>
     Effect.gen(function* () {
       const h = yield* makeHarness({ connected: false });
@@ -1049,6 +1050,46 @@ describe("settle and snooze while the environment is offline", () => {
       expect(request.command).toMatchObject({ type: "thread.settle", commandId: "stored-settle" });
       yield* Deferred.succeed(request.reply, { sequence: 2 });
       yield* nothingPending(h);
+    }),
+  );
+
+  it.effect.each([
+    ["sends", {}],
+    ["drops", { hiddenAt: NOW }],
+  ] as const)("%s a settle stored before hiding existed when the thread is %j", ([verb, thread]) =>
+    Effect.gen(function* () {
+      const storage = {
+        value: JSON.stringify({
+          entries: [
+            {
+              environmentId: ENVIRONMENT_ID,
+              threadId: THREAD_ID,
+              commandId: "stored-settle",
+              action: { type: "settle" },
+              queuedAt: "2026-09-12T10:00:00.000Z",
+              seen: '[null,"idle",0,null,null,null,null,null,null,null,[null,null]]',
+            },
+          ],
+        }),
+      };
+      const h = yield* makeHarness({ connected: false, storage });
+      h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), {
+        ...SNAPSHOT,
+        threads: [{ ...SNAPSHOT.threads[0]!, ...thread }],
+      });
+      yield* waitFor(h.registry, h.pendingSyncAtom, (threads) => threads.has(THREAD_ID));
+      yield* h.reconnect();
+      if (verb === "sends") {
+        const request = yield* Queue.take(h.requests);
+        expect(request.command).toMatchObject({
+          type: "thread.settle",
+          commandId: "stored-settle",
+        });
+        yield* Deferred.succeed(request.reply, { sequence: 2 });
+      }
+      yield* nothingPending(h);
+      expect(yield* queued(h)).toEqual([]);
+      if (verb === "drops") yield* expectNothingSent(h);
     }),
   );
 

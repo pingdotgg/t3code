@@ -188,7 +188,7 @@ import {
   useRightPanelStore,
 } from "../rightPanelStore";
 import { getLatestThreadForProject, sortThreads } from "@t3tools/client-runtime/state/thread-sort";
-import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
+import { resolveThreadPlacement } from "@t3tools/client-runtime/state/thread-settled";
 import {
   cn,
   getLocalFileManagerName,
@@ -961,12 +961,10 @@ function OpenCommandPaletteDialog(props: {
         )
       : null;
     const now = new Date().toISOString();
-    const openableThreads = threads.filter(
-      (thread) =>
-        thread.hiddenAt == null &&
-        thread.settledOverride !== "settled" &&
-        !effectiveSnoozed(thread, { now }),
-    );
+    const openableThreads = threads.filter((thread) => {
+      const placement = resolveThreadPlacement(thread, { now });
+      return placement === "active" || placement === "pinned";
+    });
     const latestThread = groupedProjectKeys
       ? (sortThreads(
           openableThreads.filter(

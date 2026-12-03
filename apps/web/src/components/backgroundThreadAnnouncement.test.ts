@@ -26,7 +26,8 @@ function thread(
     runId: firstRun,
     runStatus: "running",
     activeRunId: null,
-    quiet: false,
+    snoozed: false,
+    hidden: false,
     ...state,
   };
 }
@@ -143,11 +144,22 @@ describe("nextBackgroundThreadAnnouncement", () => {
   it("keeps a snoozed thread quiet, even after it wakes", () => {
     expect(
       speak([
-        { threads: [login({ quiet: true })] },
-        { threads: [login({ quiet: true, runStatus: "completed" })] },
+        { threads: [login({ snoozed: true })] },
+        { threads: [login({ snoozed: true, runStatus: "completed" })] },
         { threads: [login({ runStatus: "completed" })] },
       ]),
     ).toEqual([]);
+  });
+
+  it("speaks only requests for a hidden thread", () => {
+    expect(
+      speak([
+        { threads: [login({ hidden: true })] },
+        { threads: [login({ hidden: true, runStatus: "failed" })] },
+        { threads: [login({ hidden: true, runId: secondRun, request: "approval" })] },
+        { threads: [login({ hidden: true, runId: secondRun, runStatus: "completed" })] },
+      ]),
+    ).toEqual(["Needs approval: Fix login redirect"]);
   });
 
   it("speaks threads that change together in one announcement", () => {
