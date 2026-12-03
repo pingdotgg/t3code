@@ -1,6 +1,7 @@
 import {
   AuthStandardClientScopes,
   EnvironmentId,
+  WS_METHODS,
   type ServerConfig,
   type ServerConfigStreamEvent,
 } from "@t3tools/contracts";
@@ -195,6 +196,9 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
   readonly probe?: (attempt: number) => Effect.Effect<void, ConnectionAttemptError>;
   readonly configEvents?: Stream.Stream<ServerConfigStreamEvent> | undefined;
   readonly initialConfig?: (attempt: number) => Effect.Effect<ServerConfig, ConnectionAttemptError>;
+  readonly serverGetConfig?: (
+    attempt: number,
+  ) => Effect.Effect<ServerConfig, ConnectionAttemptError>;
   readonly checkRoute?: (route: ConnectionRoute) => Effect.Effect<ConnectionDriver.RouteCheck>;
   readonly checkHost?: (prepared: PreparedConnection) => Effect.Effect<ConnectionDriver.RouteCheck>;
   readonly preflight?: (route: ConnectionRoute) => Effect.Effect<ConnectionDriver.RoutePreflight>;
@@ -248,7 +252,11 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
 
     const session = yield* Effect.acquireRelease(
       Effect.succeed({
-        client: TEST_RPC_CLIENT,
+        client: options?.serverGetConfig
+          ? ({
+              [WS_METHODS.serverGetConfig]: () => options.serverGetConfig!(attempt),
+            } as unknown as WsRpcProtocolClient)
+          : TEST_RPC_CLIENT,
         initialConfig:
           options?.initialConfig?.(attempt) ??
           Effect.die(new Error("Initial config is not used by supervisor tests.")),
@@ -2683,46 +2691,48 @@ describe("EnvironmentSupervisor routes", () => {
     }),
   );
 
-  it.effect("checks a dead LAN route less often until the network changes", () =>
-    Effect.gen(function* () {
-      const lanReachable = yield* Ref.make(false);
-      const lanChecks = yield* Ref.make(0);
-      const harness = yield* makeHarness({
-        checkRoute: (route) =>
-          route.target._tag === "BearerConnectionTarget"
-            ? Ref.update(lanChecks, (count) => count + 1).pipe(
-                Effect.andThen(Ref.get(lanReachable)),
-                Effect.map((reachable) => (reachable ? "answered" : "silent")),
-              )
-            : Effect.succeed("unchecked"),
-        prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
-      });
-      const supervisor = yield* EnvironmentSupervisor.make(LAN_THEN_RELAY_ENTRY, {
-        initiallyDesired: true,
-      }).pipe(Effect.provide(harness.dependencies));
+  it.effect.each(["network-changed", "application-active-probe"] as const)(
+    "checks a silent LAN route again on %s",
+    (reason) =>
+      Effect.gen(function* () {
+        const lanReachable = yield* Ref.make(false);
+        const lanChecks = yield* Ref.make(0);
+        const harness = yield* makeHarness({
+          checkRoute: (route) =>
+            route.target._tag === "BearerConnectionTarget"
+              ? Ref.update(lanChecks, (count) => count + 1).pipe(
+                  Effect.andThen(Ref.get(lanReachable)),
+                  Effect.map((reachable) => (reachable ? "answered" : "silent")),
+                )
+              : Effect.succeed("unchecked"),
+          prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
+        });
+        const supervisor = yield* EnvironmentSupervisor.make(LAN_THEN_RELAY_ENTRY, {
+          initiallyDesired: true,
+        }).pipe(Effect.provide(harness.dependencies));
 
-      yield* awaitState(
-        supervisor.state,
-        (state) => state.phase === "connected" && state.generation === 1,
-      );
-      yield* Ref.set(lanChecks, 0);
+        yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "connected" && state.generation === 1,
+        );
+        yield* Ref.set(lanChecks, 0);
 
-      // Checked at 1, 3 and 7 minutes instead of every minute.
-      for (let minute = 0; minute < 10; minute += 1) {
-        yield* TestClock.adjust("60 seconds");
-      }
-      expect(yield* Ref.get(lanChecks)).toBe(3);
+        // Checked at 1, 3 and 7 minutes instead of every minute.
+        for (let minute = 0; minute < 10; minute += 1) {
+          yield* TestClock.adjust("60 seconds");
+        }
+        expect(yield* Ref.get(lanChecks)).toBe(3);
 
-      yield* Ref.set(lanReachable, true);
-      yield* harness.wake("network-changed");
-      yield* awaitState(
-        supervisor.state,
-        (state) => state.phase === "connected" && state.generation === 2,
-      );
-      expect(Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target._tag).toBe(
-        "BearerConnectionTarget",
-      );
-    }),
+        yield* Ref.set(lanReachable, true);
+        yield* harness.wake(reason);
+        yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "connected" && state.generation === 2,
+        );
+        expect(Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target._tag).toBe(
+          "BearerConnectionTarget",
+        );
+      }),
   );
 
   it.effect("keeps checking a LAN route every minute when it answers but cannot be prepared", () =>
@@ -3024,6 +3034,349 @@ describe("EnvironmentSupervisor routes", () => {
           `learned:${TARGET.environmentId}:${discovery !== "initial" ? "https://fixture.tail1234.ts.net" : "http://192.168.1.10:3773"}`,
         ]);
       }),
+  );
+
+  it.effect("switches to a ready alternate route when the live HTTP origin stops answering", () =>
+    Effect.gen(function* () {
+      const staleRoute: ConnectionRoute = {
+        target: new BearerConnectionTarget({
+          environmentId: TARGET.environmentId,
+          label: TARGET.label,
+          connectionId: "bearer:tailnet-dns",
+        }),
+        profile: Option.some(
+          new BearerConnectionProfile({
+            connectionId: "bearer:tailnet-dns",
+            environmentId: TARGET.environmentId,
+            label: TARGET.label,
+            httpBaseUrl: "https://old-host.tail1234.ts.net:4001/",
+            wsBaseUrl: "wss://old-host.tail1234.ts.net:4001/",
+            network: "tailscale",
+          }),
+        ),
+      };
+      const tailnetIpRoute: ConnectionRoute = {
+        target: new BearerConnectionTarget({
+          environmentId: TARGET.environmentId,
+          label: TARGET.label,
+          connectionId: "bearer:tailnet-ip",
+        }),
+        profile: Option.some(
+          new BearerConnectionProfile({
+            connectionId: "bearer:tailnet-ip",
+            environmentId: TARGET.environmentId,
+            label: TARGET.label,
+            httpBaseUrl: "http://100.100.1.2:3773/",
+            wsBaseUrl: "ws://100.100.1.2:3773/",
+            network: "tailscale",
+          }),
+        ),
+      };
+      const entry: ConnectionCatalogEntry = {
+        target: staleRoute.target,
+        profile: staleRoute.profile,
+        alternateRoutes: [tailnetIpRoute],
+        enabled: true,
+      };
+      const dnsAlive = yield* Ref.make(true);
+      const harness = yield* makeHarness({
+        checkRoute: (route) =>
+          connectionRouteId(route.target) === "bearer:tailnet-dns"
+            ? Ref.get(dnsAlive).pipe(Effect.map((alive) => (alive ? "answered" : "silent")))
+            : Effect.succeed("answered"),
+        checkHost: (prepared) =>
+          connectionRouteId(prepared.target) === "bearer:tailnet-dns"
+            ? Ref.get(dnsAlive).pipe(Effect.map((alive) => (alive ? "answered" : "silent")))
+            : Effect.succeed("answered"),
+        prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(entry, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+
+      yield* awaitState(
+        supervisor.state,
+        (state) => state.phase === "connected" && state.generation === 1,
+      );
+      expect(
+        connectionRouteId(
+          Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target,
+        ),
+      ).toBe("bearer:tailnet-dns");
+
+      // The host's DNS name stops resolving while the existing WebSocket stays open.
+      yield* Ref.set(dnsAlive, false);
+      yield* supervisor.checkHttpOrigin ?? Effect.fail("missing checkHttpOrigin");
+
+      yield* awaitState(
+        supervisor.state,
+        (state) => state.phase === "connected" && state.generation === 2,
+      );
+      expect(
+        connectionRouteId(
+          Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target,
+        ),
+      ).toBe("bearer:tailnet-ip");
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect(
+    "refreshes direct endpoints over the live session and switches to a renamed host when HTTP stops answering",
+    () =>
+      Effect.gen(function* () {
+        const oldRoute: ConnectionRoute = {
+          target: new BearerConnectionTarget({
+            environmentId: TARGET.environmentId,
+            label: TARGET.label,
+            connectionId: "bearer:old-dns",
+          }),
+          profile: Option.some(
+            new BearerConnectionProfile({
+              connectionId: "bearer:old-dns",
+              environmentId: TARGET.environmentId,
+              label: TARGET.label,
+              httpBaseUrl: "https://old-host.tail1234.ts.net:4001/",
+              wsBaseUrl: "wss://old-host.tail1234.ts.net:4001/",
+              network: "tailscale",
+            }),
+          ),
+        };
+        const entry: ConnectionCatalogEntry = {
+          target: oldRoute.target,
+          profile: oldRoute.profile,
+          enabled: true,
+        };
+        const renamedUrl = "https://renamed-host.tail1234.ts.net:4001/";
+        const current = yield* Ref.make(entry);
+        const oldAlive = yield* Ref.make(true);
+        const harness = yield* makeHarness({
+          initialConfig: () => Effect.succeed({ directEndpoints: [] } as unknown as ServerConfig),
+          serverGetConfig: () =>
+            Effect.sleep("6 seconds").pipe(
+              Effect.as({
+                directEndpoints: [{ kind: "tailnet", httpBaseUrl: renamedUrl }],
+              } as unknown as ServerConfig),
+            ),
+          checkRoute: (route) =>
+            connectionRouteId(route.target) === "bearer:old-dns"
+              ? Ref.get(oldAlive).pipe(Effect.map((alive) => (alive ? "answered" : "silent")))
+              : Effect.succeed("answered"),
+          checkHost: (prepared) =>
+            connectionRouteId(prepared.target) === "bearer:old-dns"
+              ? Ref.get(oldAlive).pipe(Effect.map((alive) => (alive ? "answered" : "silent")))
+              : Effect.succeed("answered"),
+          prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
+        });
+        const supervisor = yield* EnvironmentSupervisor.make(entry, {
+          initiallyDesired: true,
+          learnRoutes: ({ activeRoute, reported }) =>
+            Effect.gen(function* () {
+              const saved = yield* Ref.get(current);
+              const routes = mergeLearnedRoutes({
+                entry: saved,
+                activeRoute,
+                reported,
+                allowInsecure: false,
+              });
+              if (routes === null) return Option.none();
+              const next = entryWithRoutes(saved, routes);
+              yield* Ref.set(current, next);
+              return Option.some(next);
+            }),
+        }).pipe(Effect.provide(harness.dependencies));
+
+        yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "connected" && state.generation === 1,
+        );
+        yield* Ref.set(oldAlive, false);
+        yield* supervisor.checkHttpOrigin ?? Effect.fail("missing checkHttpOrigin");
+        yield* TestClock.adjust("6 seconds");
+
+        yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "connected" && state.generation === 2,
+        );
+        expect(
+          connectionRouteId(
+            Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target,
+          ),
+        ).toBe(
+          `learned:${TARGET.environmentId}:https://renamed-host.tail1234.ts.net:4001@bearer:old-dns`,
+        );
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect(
+    "keeps the live session when the HTTP origin still answers or no alternate route is ready, and throttles repeated checks",
+    () =>
+      Effect.gen(function* () {
+        const primaryRoute: ConnectionRoute = {
+          target: new BearerConnectionTarget({
+            environmentId: TARGET.environmentId,
+            label: TARGET.label,
+            connectionId: "bearer:primary",
+          }),
+          profile: Option.some(
+            new BearerConnectionProfile({
+              connectionId: "bearer:primary",
+              environmentId: TARGET.environmentId,
+              label: TARGET.label,
+              httpBaseUrl: "https://primary.tail1234.ts.net:4001/",
+              wsBaseUrl: "wss://primary.tail1234.ts.net:4001/",
+              network: "tailscale",
+            }),
+          ),
+        };
+        const backupRoute: ConnectionRoute = {
+          target: new BearerConnectionTarget({
+            environmentId: TARGET.environmentId,
+            label: TARGET.label,
+            connectionId: "bearer:backup",
+          }),
+          profile: Option.some(
+            new BearerConnectionProfile({
+              connectionId: "bearer:backup",
+              environmentId: TARGET.environmentId,
+              label: TARGET.label,
+              httpBaseUrl: "http://100.100.1.2:3773/",
+              wsBaseUrl: "ws://100.100.1.2:3773/",
+              network: "tailscale",
+            }),
+          ),
+        };
+        const entry: ConnectionCatalogEntry = {
+          target: primaryRoute.target,
+          profile: primaryRoute.profile,
+          alternateRoutes: [backupRoute],
+          enabled: true,
+        };
+        const hostCheck = yield* Ref.make<ConnectionDriver.RouteCheck>("answered");
+        const backupCheck = yield* Ref.make<ConnectionDriver.RouteCheck>("answered");
+        const hostCheckCount = yield* Ref.make(0);
+        const hostChecked = yield* Deferred.make<void>();
+        const harness = yield* makeHarness({
+          checkRoute: (route) =>
+            connectionRouteId(route.target) === "bearer:primary"
+              ? Effect.succeed("answered")
+              : Ref.get(backupCheck),
+          checkHost: () =>
+            Ref.updateAndGet(hostCheckCount, (count) => count + 1).pipe(
+              Effect.tap(() => Deferred.succeed(hostChecked, undefined)),
+              Effect.andThen(Ref.get(hostCheck)),
+            ),
+          prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
+        });
+        const supervisor = yield* EnvironmentSupervisor.make(entry, {
+          initiallyDesired: true,
+        }).pipe(Effect.provide(harness.dependencies));
+
+        yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "connected" && state.generation === 1,
+        );
+
+        // Active HTTP origin still answers: keep the live session and coalesce bursts.
+        yield* supervisor.checkHttpOrigin ?? Effect.fail("missing checkHttpOrigin");
+        yield* Deferred.await(hostChecked);
+        yield* supervisor.checkHttpOrigin ?? Effect.fail("missing checkHttpOrigin");
+        yield* TestClock.adjust("1 second");
+        expect(yield* Ref.get(hostCheckCount)).toBe(1);
+        expect((yield* SubscriptionRef.get(supervisor.state)).generation).toBe(1);
+
+        // After cooldown, active HTTP origin is silent AND backup is silent: still keep the live session.
+        yield* Ref.set(hostCheck, "silent");
+        yield* Ref.set(backupCheck, "silent");
+        yield* TestClock.adjust("5 seconds");
+        yield* supervisor.checkHttpOrigin ?? Effect.fail("missing checkHttpOrigin");
+        yield* TestClock.adjust("1 second");
+        expect(yield* Ref.get(hostCheckCount)).toBe(2);
+        expect((yield* SubscriptionRef.get(supervisor.state)).generation).toBe(1);
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect(
+    "keeps the live session if the active HTTP origin recovers while alternate preflight is pending",
+    () =>
+      Effect.gen(function* () {
+        const primaryRoute: ConnectionRoute = {
+          target: new BearerConnectionTarget({
+            environmentId: TARGET.environmentId,
+            label: TARGET.label,
+            connectionId: "bearer:tailnet-dns",
+          }),
+          profile: Option.some(
+            new BearerConnectionProfile({
+              connectionId: "bearer:tailnet-dns",
+              environmentId: TARGET.environmentId,
+              label: TARGET.label,
+              httpBaseUrl: "https://host.tail1234.ts.net:4001/",
+              wsBaseUrl: "wss://host.tail1234.ts.net:4001/",
+              network: "tailscale",
+            }),
+          ),
+        };
+        const backupRoute: ConnectionRoute = {
+          target: new BearerConnectionTarget({
+            environmentId: TARGET.environmentId,
+            label: TARGET.label,
+            connectionId: "bearer:tailnet-ip",
+          }),
+          profile: Option.some(
+            new BearerConnectionProfile({
+              connectionId: "bearer:tailnet-ip",
+              environmentId: TARGET.environmentId,
+              label: TARGET.label,
+              httpBaseUrl: "http://100.100.1.2:3773/",
+              wsBaseUrl: "ws://100.100.1.2:3773/",
+              network: "tailscale",
+            }),
+          ),
+        };
+        const entry: ConnectionCatalogEntry = {
+          target: primaryRoute.target,
+          profile: primaryRoute.profile,
+          alternateRoutes: [backupRoute],
+          enabled: true,
+        };
+        const originAlive = yield* Ref.make(true);
+        const preflightStarted = yield* Deferred.make<void>();
+        const finishPreflight = yield* Deferred.make<void>();
+        const harness = yield* makeHarness({
+          checkRoute: () => Effect.succeed("answered"),
+          checkHost: () =>
+            Ref.get(originAlive).pipe(Effect.map((alive) => (alive ? "answered" : "silent"))),
+          preflight: () =>
+            Deferred.succeed(preflightStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(finishPreflight)),
+              Effect.as("ready" as const),
+            ),
+          prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
+        });
+        const supervisor = yield* EnvironmentSupervisor.make(entry, {
+          initiallyDesired: true,
+        }).pipe(Effect.provide(harness.dependencies));
+
+        yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "connected" && state.generation === 1,
+        );
+        yield* Ref.set(originAlive, false);
+        yield* supervisor.checkHttpOrigin ?? Effect.fail("missing checkHttpOrigin");
+        yield* Deferred.await(preflightStarted);
+
+        // DNS recovers before preflight finishes: keep the working session.
+        yield* Ref.set(originAlive, true);
+        yield* Deferred.succeed(finishPreflight, undefined);
+        yield* TestClock.adjust("1 second");
+
+        expect((yield* SubscriptionRef.get(supervisor.state)).generation).toBe(1);
+        expect(
+          connectionRouteId(
+            Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target,
+          ),
+        ).toBe("bearer:tailnet-dns");
+      }).pipe(Effect.provide(TestClock.layer())),
   );
 });
 

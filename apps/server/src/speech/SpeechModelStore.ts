@@ -238,12 +238,18 @@ const make = Effect.gen(function* () {
 
   const link: SpeechModelStore["Service"]["link"] = Effect.fn("SpeechModelStore.link")(
     function* (models, source) {
-      const root = path.resolve(
-        yield* expandHomePath(source.trim()).pipe(
+      const resolve = (input: string) =>
+        expandHomePath(input).pipe(
+          Effect.map((expanded) => path.resolve(expanded)),
           Effect.provideService(Path.Path, path),
           Effect.provideService(HostProcess.HomeDirectory, home),
-        ),
-      );
+        );
+      const literal = yield* resolve(source);
+      // A pasted path often carries stray edge whitespace; a name that really has it wins.
+      const root =
+        (yield* statFile(literal)) || source.trim() === source
+          ? literal
+          : yield* resolve(source.trim());
       yield* fs.makeDirectory(directory, { recursive: true });
       const linked: string[] = [];
       for (const { file, size } of yield* filesUnder(root)) {
@@ -370,6 +376,7 @@ const make = Effect.gen(function* () {
       yield* fs.remove(file, { force: true });
       yield* fs.remove(`${file}.verified`, { force: true });
       yield* fs.remove(`${file}.source`, { force: true });
+      yield* fs.remove(`${file}.part`, { force: true });
     }),
   });
 });
