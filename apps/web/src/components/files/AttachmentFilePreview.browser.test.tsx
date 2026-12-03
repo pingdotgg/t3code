@@ -1119,6 +1119,45 @@ describe("large text preview recovery", () => {
     }
   });
 
+  it("decodes a GBK first screen before the worker indexes the file", async () => {
+    using _worker = stubGlobal(
+      "Worker",
+      class extends EventTarget {
+        postMessage = vi.fn();
+        terminate = vi.fn();
+      },
+    );
+    const prefix = new Uint8Array(
+      await new Blob([
+        "Name,Status\n",
+        new Uint8Array([0xd6, 0xd0, 0xce, 0xc4]),
+        ",Done\n",
+        "Other,x\n".repeat(20),
+      ]).arrayBuffer(),
+    );
+    using _fetch = stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(prefix, {
+          status: 206,
+          headers: {
+            "content-length": String(prefix.length),
+            "content-range": "bytes 0-" + (prefix.length - 1) + "/2000000",
+          },
+        }),
+      ),
+    );
+    await using screen = await render(
+      <div className="flex h-64 w-[600px]">
+        <LargeTextViewer src="blob:gbk-first-screen" name="inventory.csv" delimiter="," />
+      </div>,
+    );
+    await expect.element(screen.getByRole("cell", { name: "Done" })).toBeVisible();
+    expect(
+      screen.container.querySelector('[data-preview-row="1"] [role="cell"]')?.textContent?.trim(),
+    ).toBe("中文");
+  });
+
   it("labels rows and columns with their sheet positions when some are hidden", async () => {
     await using screen = await render(
       <div style={{ display: "flex", height: 400, width: 600 }}>
