@@ -8,18 +8,15 @@ import {
   TurnItemId,
 } from "@t3tools/contracts";
 import { UiSchema } from "effect/ui";
-import { TimestampFormat } from "@t3tools/contracts/settings";
 import {
   AssistantCitation,
   GuestMessageId,
-  ResolvedKeybindingsConfig,
   ScopedProjectRef,
   ScopedThreadRef,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 import { UploadedAttachment } from "../../model.ts";
-import { ThreadSnapshot } from "../../domain/thread/timeline.ts";
 import { PanelAsk } from "../panel/panelRequest.ts";
 
 const RuntimeMode = Schema.Literals(["full-access", "auto", "approval-required"]);
@@ -45,8 +42,10 @@ export const ThreadRequest = Schema.Struct({ seq: Schema.Number, ask: ThreadAsk 
 export type ThreadRequest = typeof ThreadRequest.Type;
 
 export const ThreadViewMessage = UiSchema.TaggedEnum({
-  ReceivedSnapshot: { snapshot: ThreadSnapshot },
-  FailedStream: { message: Schema.String },
+  /** The thread's timeline query stored a new snapshot. */
+  ReceivedSnapshot: {},
+  /** The timeline's stream failed and the reader asked for it again. */
+  PressedRetryStream: {},
   PressedRunScript: { command: Schema.String },
   ToggledDetailsCard: {},
   RequestedTitleMenu: { open: Schema.Boolean },
@@ -87,7 +86,6 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   },
   DismissedQuestion: { requestId: RuntimeRequestId },
   TickedClock: { now: Schema.Number },
-  ChangedTimestampFormat: { timestampFormat: TimestampFormat },
   PressedForkFromRun: { runId: RunId },
   SucceededForkFromRun: { threadId: ThreadId },
   RequestedRewind: {
@@ -170,7 +168,6 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   PressedToggleDiffPanel: {},
   PressedToggleTerminal: {},
   FailedAction: { message: Schema.String },
-  ReceivedKeybindings: { keybindings: ResolvedKeybindingsConfig },
   /** `editor.openFavorite` (⌘O): the details card's Open-in button acts, as apps/web's does. */
   /** The details card opened a server's preview: the right panel shows it. */
   RequestedShowPreview: { tabId: Schema.String },

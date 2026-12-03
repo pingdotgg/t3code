@@ -6,7 +6,6 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
-  ResolvedKeybindingsConfig,
   ScopedProjectRef,
   ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -21,8 +20,11 @@ import { shouldOfferResumeCompaction } from "@t3tools/client-runtime/state/conte
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
 import { EnvironmentId, RuntimeRequestId } from "@t3tools/contracts";
-import { TimestampFormat } from "@t3tools/contracts/settings";
+import type { TimestampFormat } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg, plural, part } from "gt-i18n";
@@ -55,7 +57,6 @@ import {
   UploadedAttachment,
 } from "../model.ts";
 import * as EnvironmentServices from "../services/EnvironmentServices.ts";
-import * as SettingsCoreApi from "../services/SettingsCoreApi.ts";
 import { ProjectAvatar } from "./sidebar/sidebarVisuals.ts";
 import * as FilesApi from "../services/FilesApi.ts";
 import * as T3Server from "../services/T3Server.ts";
@@ -106,12 +107,10 @@ import {
 import { clampFindIndex, findInRows, findMatchAt, stepFindIndex } from "./thread/threadFind.ts";
 import { minimapTurnAt, renderMinimap } from "./thread/TimelineRows.ts";
 import { AttachmentImage } from "./thread/AttachmentImage.ts";
-import {
-  snapshotFromDetail,
-  ThreadRow,
-  ThreadSnapshot,
-  type ThreadMeta,
-} from "../domain/thread/timeline.ts";
+import { ThreadRow, ThreadSnapshot, type ThreadMeta } from "../domain/thread/timeline.ts";
+import { LiveClientSettings } from "../queries/LiveClientSettings.ts";
+import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
+import { LiveThreadSnapshot } from "../queries/LiveThreadSnapshot.ts";
 import {
   Alert,
   Button,
@@ -129,7 +128,6 @@ import {
 } from "../ui/index.ts";
 import { resolveShortcutCommand, shortcutLabelForCommand } from "../lib/keybindings.ts";
 import { FLOATING_LAYER } from "./composer/promptEditor/typeToFocus.ts";
-import * as ServerConfig from "../services/ServerConfig.ts";
 
 export { ThreadViewMessage };
 
@@ -171,8 +169,6 @@ export const ThreadViewProps = Schema.Struct({
 export type ThreadViewProps = typeof ThreadViewProps.Type;
 
 export const ThreadViewModel = Schema.Struct({
-  snapshot: Schema.NullOr(ThreadSnapshot),
-  streamError: Schema.NullOr(Schema.String),
   actionError: Schema.NullOr(Schema.String),
   /** A minute clock while the thread is idle, for the idle-compaction offer. */
   nowMs: Schema.NullOr(Schema.Number),
@@ -202,8 +198,10 @@ export const ThreadViewModel = Schema.Struct({
       match: Schema.NullOr(ServerFindMatch),
     }),
   ),
-  /** The user's keymap from the server config; null until it arrives (defaults apply). */
-  keybindings: Schema.NullOr(ResolvedKeybindingsConfig),
+  /**
+   * The server find match whose turns are loading; it is revealed once they land in the snapshot.
+   */
+  findRevealEntryId: Schema.NullOr(Schema.String),
   /** The minimap strip under the pointer, whose turn previews beside it. */
   minimapHover: Schema.NullOr(Schema.String),
   /** The first timeline item on screen, where a new find search starts. */
@@ -224,7 +222,6 @@ export const ThreadViewModel = Schema.Struct({
   showAllQueued: Schema.Boolean,
   atBottom: Schema.Boolean,
   scrollRequest: ScrollRequest,
-  timestampFormat: TimestampFormat,
   /**
    * apps/web's citation request: the quote the location's hash names in this thread, while its
    * turns load ("loading"), once the timeline jumped to it ("revealed") and once it was highlighted
@@ -688,7 +685,7 @@ class SearchThreadFind extends Command.Service<SearchThreadFind>()("t3/thread/Se
   );
 }
 
-class LoadEarlier extends Command.Service<LoadEarlier>()("t3/thread/LoadEarlier", {
+export class LoadEarlier extends Command.Service<LoadEarlier>()("t3/thread/LoadEarlier", {
   args: {
     threadId: ThreadId,
     /** Loads the turns around this message or item instead of the next page. */
@@ -730,6 +727,30 @@ class LoadFoldWork extends Command.Service<LoadFoldWork>()("t3/thread/LoadFoldWo
     }),
   );
 }
+
+/** Reopens the thread's stream after it failed. */
+export class RetryThreadStream extends Command.Service<RetryThreadStream>()(
+  "t3/thread/RetryThreadStream",
+  {
+    args: { environmentId: EnvironmentId, threadId: ThreadId },
+    success: Component.Noop,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.succeed((args) => LiveThreadSnapshot.invalidate(args).pipe(Effect.as(Component.noop))),
+  );
+}
+
+/** The thread's snapshot: the latest, or the last one before its stream failed. */
+const snapshotOf = (
+  result: AsyncResult.AsyncResult<ThreadSnapshot, T3Server.T3ServerRequestError>,
+): ThreadSnapshot | null => Option.getOrNull(AsyncResult.value(result));
+
+/** Where a send goes: the thread's provider and model, before the snapshot arrives the fallback. */
+const sendTarget = (snapshot: ThreadSnapshot | null) => ({
+  provider: snapshot?.detail.provider ?? FALLBACK_PROVIDER,
+  model: snapshot?.detail.model ?? "showcase",
+});
 
 const scrollToEnd = ({ nonce }: ScrollRequest): ScrollRequest => ({
   rowId: null,
@@ -837,16 +858,29 @@ const ThreadViewBase = Html.component({
   message: ThreadViewMessage,
   events: ThreadViewEvents,
   reads: { i18n: { owner: I18n, optional: true } },
-  // The snapshot is the whole timeline; Back reads it again from ThreadApi's recent threads
-  // instead of encoding megabytes into history on every switch.
+  queries: {
+    // The snapshot is the whole timeline; Back reads it again from the open stream instead of
+    // encoding megabytes into history on every switch.
+    thread: {
+      query: LiveThreadSnapshot,
+      args: ({ props }) => ({ environmentId: props.environmentId, threadId: props.threadId }),
+      restore: false,
+      onChange: (result) =>
+        AsyncResult.isSuccess(result) ? ThreadViewMessage.ReceivedSnapshot() : undefined,
+    },
+    config: {
+      query: LiveServerConfig,
+      args: ({ props }) => ({ environmentId: props.environmentId }),
+      restore: false,
+    },
+    settings: { query: LiveClientSettings, args: () => ({}), restore: false },
+  },
   // A pending ask belongs to the moment it was made; Back must not repeat it.
-  restore: (model) => ({ ...model, snapshot: null, composerRequest: null, panelRequest: null }),
+  restore: (model) => ({ ...model, composerRequest: null, panelRequest: null }),
 })
   .make({
     init: ($) => {
       const step = $.set({
-        snapshot: null,
-        streamError: null,
         actionError: null,
         nowMs: null,
         isRenamingTitle: false,
@@ -862,7 +896,7 @@ const ThreadViewBase = Html.component({
         findNavigation: 0,
         findServer: null,
         minimapHover: null,
-        keybindings: null,
+        findRevealEntryId: null,
         firstVisibleRowId: null,
         composerRequest: null,
         floatingPreviewTabId: null,
@@ -874,7 +908,6 @@ const ThreadViewBase = Html.component({
         showAllQueued: false,
         atBottom: true,
         scrollRequest: { rowId: null, nonce: 0 },
-        timestampFormat: "locale",
         citationReveal: null,
         workspaceAccess: null,
         workspaceCheck: null,
@@ -883,21 +916,29 @@ const ThreadViewBase = Html.component({
       return step;
     },
     update: {
-      ReceivedSnapshot: ($, { snapshot }) => {
+      ReceivedSnapshot: ($) => {
+        const snapshot = snapshotOf($.queries.thread);
+        if (snapshot === null) return $;
         const step = revealCitation(
-          $.evolve({ snapshot, streamError: null }),
+          $,
+          snapshot,
           $.props.threadId,
           messagesFor($.reads.i18n?.locale),
         );
         // The server's match lands with its loaded turns; reveal it then.
-        const match = $.model.findOpen ? ($.model.findServer?.match ?? null) : null;
-        if (match === null) return step;
-        const landed = rowOfEntry(snapshot.rows, match.entryId);
-        return landed !== null && rowOfEntry($.model.snapshot?.rows ?? [], match.entryId) === null
-          ? step.evolve(revealFindRow($.model, landed))
-          : step;
+        const pending = step.model.findRevealEntryId;
+        const landed = pending === null ? null : rowOfEntry(snapshot.rows, pending);
+        return landed === null
+          ? step
+          : step.evolve({ findRevealEntryId: null, ...revealFindRow(step.model, landed) });
       },
-      FailedStream: ($, { message }) => $.evolve({ streamError: message }),
+      PressedRetryStream: ($) =>
+        $.run(
+          RetryThreadStream.make({
+            environmentId: $.props.environmentId,
+            threadId: $.props.threadId,
+          }),
+        ),
       ForwardedLaunchThread: ($, { project, prompt }) =>
         $.emit(ThreadViewEvents.RequestedLaunchThread({ project, prompt })),
       ForwardedOpenThread: ($, { thread }) =>
@@ -953,12 +994,13 @@ const ThreadViewBase = Html.component({
       RequestedTitleMenu: ($, { open }) =>
         $.evolve({ titleMenuOpen: open, titleSubmenu: open ? $.model.titleSubmenu : null }),
       PressedTitleMenuAt: ($, { x, y }) => {
-        const title = $.model.snapshot?.detail.title ?? "";
+        const snapshot = snapshotOf($.queries.thread);
+        const title = snapshot?.detail.title ?? "";
         const items = threadMenuEntries(
           $.props.fallbackThread ?? placeholderThread(title),
           new Date($.model.nowMs ?? Date.now()),
           messagesFor($.reads.i18n?.locale),
-          canMoveWorkspace($.model, $.props),
+          canMoveWorkspace($.model, snapshot, $.props),
         );
         return $.run(
           ...nativeMenu(items.map(nativeItem), { x, y }, (value) =>
@@ -971,6 +1013,7 @@ const ThreadViewBase = Html.component({
       OpenedTitleSubmenu: ($, { menuItemId }) => $.evolve({ titleSubmenu: menuItemId }),
       PickedThreadAction: ($, { value }) => {
         const closed = $.evolve({ titleMenuOpen: false, titleSubmenu: null });
+        const snapshot = snapshotOf($.queries.thread);
         const threadId = $.props.threadId;
         const op = (op: ThreadMenuOp) => closed.run(RunThreadMenuOp.make({ threadId, op }));
         const thread = $.props.fallbackThread;
@@ -985,7 +1028,7 @@ const ThreadViewBase = Html.component({
           case "rename":
             return closed.evolve({
               isRenamingTitle: true,
-              titleDraft: $.model.snapshot?.detail.title ?? thread?.title ?? "",
+              titleDraft: snapshot?.detail.title ?? thread?.title ?? "",
             });
           case "pin":
           case "unpin":
@@ -1002,7 +1045,7 @@ const ThreadViewBase = Html.component({
           case "auto-settle:disabled":
             return op({ _tag: "SetAutoSettle", enabled: value === "auto-settle:enabled" });
           case "copy-path": {
-            const path = $.model.snapshot?.meta.worktreePath ?? thread?.worktreePath ?? $.props.cwd;
+            const path = snapshot?.meta.worktreePath ?? thread?.worktreePath ?? $.props.cwd;
             return op({ _tag: "CopyText", text: path });
           }
           case "copy-branch":
@@ -1020,7 +1063,7 @@ const ThreadViewBase = Html.component({
               ThreadViewEvents.RequestedNewThreadOnBranch({ branch: thread?.branch ?? "" }),
             );
           case "delete": {
-            const title = $.model.snapshot?.detail.title ?? thread?.title ?? "";
+            const title = snapshot?.detail.title ?? thread?.title ?? "";
             const m = messagesFor($.reads.i18n?.locale);
             return closed.run(
               ConfirmDeleteThread.make({
@@ -1061,12 +1104,19 @@ const ThreadViewBase = Html.component({
       ToggledFind: ($) =>
         $.model.findOpen
           ? askComposer(
-              $.evolve({ findOpen: false, findQuery: "", findIndex: 0, findServer: null }),
+              $.evolve({
+                findOpen: false,
+                findQuery: "",
+                findIndex: 0,
+                findServer: null,
+                findRevealEntryId: null,
+              }),
               ComposerAsk.Focus(),
             )
           : $.evolve({ findOpen: true }),
       UpdatedFindQuery: ($, { value }) => {
-        const rows = $.model.snapshot?.rows ?? [];
+        const snapshot = snapshotOf($.queries.thread);
+        const rows = snapshot?.rows ?? [];
         const result = findInRows(rows, value);
         // As apps/web, a new search starts at the first match on screen or after it.
         const firstVisible = rows.findIndex((row) => row.id === $.model.firstVisibleRowId);
@@ -1080,9 +1130,10 @@ const ThreadViewBase = Html.component({
         const step = $.evolve({
           findQuery: value,
           findServer: null,
-          ...findSelection($.model, value, index >= result.total ? 0 : index),
+          findRevealEntryId: null,
+          ...findSelection($.model, rows, value, index >= result.total ? 0 : index),
         });
-        if (query.length === 0 || !hasUnloadedHistory($.model.snapshot)) return step;
+        if (query.length === 0 || !hasUnloadedHistory(snapshot)) return step;
         // Only history the client has not loaded needs the server: it counts from the local
         // selection, or, with none loaded, picks the newest match.
         const local = findMatchAt(result, index >= result.total ? 0 : index);
@@ -1102,18 +1153,21 @@ const ThreadViewBase = Html.component({
       },
       ReceivedFindResult: ($, { query, total, match }) => {
         if (query !== $.model.findQuery.trim()) return $;
-        const rows = $.model.snapshot?.rows ?? [];
+        const rows = snapshotOf($.queries.thread)?.rows ?? [];
         // The loaded turns hold every match: find steps through them locally.
         if (match === null || total <= findInRows(rows, query).total)
-          return $.evolve({ findServer: { query, total, failed: false, match: null } });
+          return $.evolve({
+            findServer: { query, total, failed: false, match: null },
+            findRevealEntryId: null,
+          });
         const step = $.evolve({ findServer: { query, total, failed: false, match } });
         const rowId = rowOfEntry(rows, match.entryId);
         // apps/web jumps straight to an old match: only the turns around it load.
         return rowId === null
-          ? step.run(
-              LoadEarlier.make({ threadId: $.props.threadId, throughEntryId: match.entryId }),
-            )
-          : step.evolve(revealFindRow($.model, rowId));
+          ? step
+              .evolve({ findRevealEntryId: match.entryId })
+              .run(LoadEarlier.make({ threadId: $.props.threadId, throughEntryId: match.entryId }))
+          : step.evolve({ findRevealEntryId: null, ...revealFindRow($.model, rowId) });
       },
       FailedFindSearch: ($, { query }) =>
         query !== $.model.findQuery.trim()
@@ -1122,25 +1176,24 @@ const ThreadViewBase = Html.component({
       PressedFindNext: ($) => {
         const match = serverFindMatch($.model);
         return match === null
-          ? $.evolve(findStep($.model, 1))
+          ? $.evolve(findStep($.model, snapshotOf($.queries.thread)?.rows ?? [], 1))
           : $.run(serverFindStep($.props.threadId, $.model.findQuery, match, 1));
       },
       PressedFindPrevious: ($) => {
         const match = serverFindMatch($.model);
         return match === null
-          ? $.evolve(findStep($.model, -1))
+          ? $.evolve(findStep($.model, snapshotOf($.queries.thread)?.rows ?? [], -1))
           : $.run(serverFindStep($.props.threadId, $.model.findQuery, match, -1));
       },
       ScrolledTimeline: ($, { firstRowId }) =>
         firstRowId === $.model.firstVisibleRowId ? $ : $.evolve({ firstVisibleRowId: firstRowId }),
-      DismissedErrors: ($) => $.evolve({ actionError: null, streamError: null }),
+      DismissedErrors: ($) => $.evolve({ actionError: null }),
       SubmittedComposerPrompt: ($, { text, attachments }) =>
         $.evolve({ actionError: null, scrollRequest: scrollToEnd }).run(
           SendMessage.make({
             threadId: $.props.threadId,
             text,
-            provider: $.model.snapshot?.detail.provider ?? FALLBACK_PROVIDER,
-            model: $.model.snapshot?.detail.model ?? "showcase",
+            ...sendTarget(snapshotOf($.queries.thread)),
             ...(attachments && attachments.length > 0 ? { attachments: [...attachments] } : {}),
           }),
         ),
@@ -1156,8 +1209,7 @@ const ThreadViewBase = Html.component({
             SendMessage.make({
               threadId: $.props.threadId,
               text: `${PLAN_IMPLEMENTATION_PROMPT_PREFIX}${markdown}`,
-              provider: $.model.snapshot?.detail.provider ?? FALLBACK_PROVIDER,
-              model: $.model.snapshot?.detail.model ?? "showcase",
+              ...sendTarget(snapshotOf($.queries.thread)),
             }),
           ),
       RequestedStopComposer: ($) =>
@@ -1187,9 +1239,8 @@ const ThreadViewBase = Html.component({
           DismissUserInput.make({ threadId: $.props.threadId, requestId }),
         ),
       TickedClock: ($, { now }) => $.evolve({ nowMs: now }),
-      ChangedTimestampFormat: ($, { timestampFormat }) => $.evolve({ timestampFormat }),
       PressedForkFromRun: ($, { runId }) => {
-        const title = $.model.snapshot?.detail.title;
+        const title = snapshotOf($.queries.thread)?.detail.title;
         return $.evolve({ actionError: null }).run(
           ForkFromRun.make({
             sourceThreadId: $.props.threadId,
@@ -1214,7 +1265,6 @@ const ThreadViewBase = Html.component({
         $.run(LoadEarlier.make({ threadId: $.props.threadId, gapSeamItemId: seamItemId })),
       OpenedDeferredFold: ($, { anchorIds }) =>
         $.run(LoadFoldWork.make({ threadId: $.props.threadId, anchorIds })),
-      ReceivedKeybindings: ($, { keybindings }) => $.evolve({ keybindings }),
       HoveredMinimapTurn: ($, { rowId }) =>
         rowId === $.model.minimapHover ? $ : $.evolve({ minimapHover: rowId }),
       SelectedMinimapTurn: ($, { rowId }) =>
@@ -1253,6 +1303,7 @@ const ThreadViewBase = Html.component({
               state: "pending",
             },
           }),
+          snapshotOf($.queries.thread),
           $.props.threadId,
           messagesFor($.reads.i18n?.locale),
         );
@@ -1282,9 +1333,10 @@ const ThreadViewBase = Html.component({
           UpdateQueuedRun.make({ threadId: $.props.threadId, runId, action: "cancel", text: "" }),
         ),
       PressedSendQueuedNow: ($, { runId }) => {
-        const queued = $.model.snapshot?.meta.queued.find((entry) => entry.runId === runId);
+        const snapshot = snapshotOf($.queries.thread);
+        const queued = snapshot?.meta.queued.find((entry) => entry.runId === runId);
         if (queued === undefined || queued.send === null) return $;
-        if (missingWorkspaceOf($.model, $.props) !== null) return $;
+        if (missingWorkspaceOf($.model, snapshot, $.props) !== null) return $;
         return $.run(
           UpdateQueuedRun.make({
             threadId: $.props.threadId,
@@ -1296,9 +1348,10 @@ const ThreadViewBase = Html.component({
         );
       },
       PressedSendFirstQueued: ($) => {
-        const first = $.model.snapshot?.meta.queued[0];
+        const snapshot = snapshotOf($.queries.thread);
+        const first = snapshot?.meta.queued[0];
         if (first === undefined || first.send === null) return $;
-        if (missingWorkspaceOf($.model, $.props) !== null) return $;
+        if (missingWorkspaceOf($.model, snapshot, $.props) !== null) return $;
         return $.run(
           UpdateQueuedRun.make({
             threadId: $.props.threadId,
@@ -1310,7 +1363,9 @@ const ThreadViewBase = Html.component({
         );
       },
       PressedEditNewestQueued: ($) => {
-        const newest = $.model.snapshot?.meta.queued.findLast((entry) => entry.editable);
+        const newest = snapshotOf($.queries.thread)?.meta.queued.findLast(
+          (entry) => entry.editable,
+        );
         return newest === undefined
           ? $
           : askComposer(
@@ -1340,7 +1395,7 @@ const ThreadViewBase = Html.component({
       },
       CancelledQueuedEdit: ($) => $.evolve({ editingQueuedRunId: null }),
       PressedResumeQueue: ($) =>
-        missingWorkspaceOf($.model, $.props) !== null
+        missingWorkspaceOf($.model, snapshotOf($.queries.thread), $.props) !== null
           ? $
           : $.run(
               UpdateQueuedRun.make({
@@ -1359,7 +1414,10 @@ const ThreadViewBase = Html.component({
       ChangedScrollPosition: ($, { atBottom }) => $.evolve({ atBottom }),
       PressedScrollToBottom: ($) => $.evolve({ scrollRequest: scrollToEnd }),
       PressedStartRename: ($) =>
-        $.evolve({ isRenamingTitle: true, titleDraft: $.model.snapshot?.detail.title ?? "" }),
+        $.evolve({
+          isRenamingTitle: true,
+          titleDraft: snapshotOf($.queries.thread)?.detail.title ?? "",
+        }),
       UpdatedTitleDraft: ($, { value }) => $.evolve({ titleDraft: value }),
       SubmittedRename: ($) => {
         const nextTitle = $.model.titleDraft.trim();
@@ -1385,138 +1443,108 @@ const ThreadViewBase = Html.component({
       PressedToggleTerminal: ($) => $.emit(ThreadViewEvents.RequestedToggleTerminal()),
       FailedAction: ($, { message }) => $.evolve({ actionError: message }),
     },
-    subscriptions: ({ props, model }) => [
-      Subscription.make("workspace-access", props.environmentId, (environmentId) =>
-        workspaceMoveAccess(environmentId).pipe(
-          Stream.map((access) => ThreadViewMessage.ReceivedWorkspaceAccess(access)),
-        ),
-      ),
-      workspaceCheckSubscription(model, props),
-      Subscription.make("citation-location", props.threadId, () =>
-        citationLocations.pipe(
-          Stream.map((location) => ThreadViewMessage.ReceivedCitationLocation(location)),
-        ),
-      ),
-      Subscription.make(
-        "keybindings",
-        Stream.unwrap(
-          Effect.map(ServerConfig.ServerConfig, (server) =>
-            server.config.pipe(
-              ServerConfig.selectConfig(["keybindings"], (config) =>
-                ThreadViewMessage.ReceivedKeybindings({ keybindings: config.keybindings }),
-              ),
-            ),
+    subscriptions: ({ props, model, queries }) => {
+      const snapshot = snapshotOf(queries.thread);
+      const keybindings = Option.getOrUndefined(
+        Option.map(AsyncResult.value(queries.config), (config) => config.keybindings),
+      );
+      return [
+        Subscription.make("workspace-access", props.environmentId, (environmentId) =>
+          workspaceMoveAccess(environmentId).pipe(
+            Stream.map((access) => ThreadViewMessage.ReceivedWorkspaceAccess(access)),
           ),
         ),
-      ),
-      // Kept thread views stay bound while another is shown; only the one on screen takes the keys.
-      props.onScreen !== false &&
-        HtmlSubscription.onDocument("keydown", (press) => {
-          if (press.defaultPrevented || press.repeat || press.composing) return undefined;
-          const command = resolveShortcutCommand(
-            press,
-            model.keybindings === null ? undefined : { keybindings: model.keybindings },
-          );
-          switch (command) {
-            case "threadPanel.toggle":
-              return ThreadViewMessage.ToggledDetailsCard();
-            // Bindable through the user's keymap, as in apps/web; neither has a default key.
-            case "thread.stop": {
-              // apps/web: an Escape binding first closes an open dialog or menu.
-              if (press.key === "Escape" && document.querySelector(FLOATING_LAYER) !== null) {
-                return undefined;
-              }
-              const detail = model.snapshot?.detail ?? null;
-              return detail !== null && isThreadActiveStatus(detail.status)
-                ? ThreadViewMessage.RequestedStopComposer()
-                : undefined;
-            }
-            case "thread.regenerateTitle":
-              return document.querySelector(FLOATING_LAYER) !== null
-                ? undefined
-                : ThreadViewMessage.PickedThreadAction({ value: "regenerate-title" });
-            default:
-              return undefined;
-          }
-        }),
-      model.snapshot?.meta.contextUsage?.driver === "claudeAgent" &&
-        Subscription.make("idle-clock", props.threadId, () =>
-          Stream.tick("1 minute").pipe(
-            Stream.mapEffect(() => Clock.currentTimeMillis),
-            Stream.map((now) => ThreadViewMessage.TickedClock({ now })),
+        workspaceCheckSubscription(model, snapshot, props),
+        Subscription.make("citation-location", props.threadId, () =>
+          citationLocations.pipe(
+            Stream.map((location) => ThreadViewMessage.ReceivedCitationLocation(location)),
           ),
         ),
-      Subscription.make(
-        "timestamp-format",
-        Stream.unwrap(
-          Effect.map(SettingsCoreApi.SettingsCoreApi, (api) =>
-            api.clientSettings.pipe(
-              Stream.map((settings) => settings.timestampFormat),
-              Stream.changes,
-              Stream.map((timestampFormat) =>
-                ThreadViewMessage.ChangedTimestampFormat({ timestampFormat }),
-              ),
-            ),
-          ),
-        ),
-      ),
-      props.cwd.length > 0 &&
-        Subscription.make("favicon", [props.cwd, props.projectFaviconPath ?? ""], ([cwd, path]) =>
-          Stream.unwrap(
-            Effect.map(ThreadApi.ThreadApi, (api) =>
-              api
-                .projectFavicon(cwd, path || null)
-                .pipe(Stream.map((url) => ThreadViewMessage.ReceivedFavicon({ url }))),
-            ),
-          ),
-        ),
-      // The breadcrumb names any parent; the "Context from" divider only a side chat's or subagent's.
-      model.snapshot != null &&
-        model.snapshot.meta.parentThreadId !== null &&
-        Subscription.make("parent-title", model.snapshot.meta.parentThreadId, (parentId) =>
-          Stream.unwrap(
-            Effect.map(ThreadApi.ThreadApi, (api) =>
-              api
-                .threadTitle(parentId)
-                .pipe(Stream.map((title) => ThreadViewMessage.ReceivedParentTitle({ title }))),
-            ),
-          ),
-        ),
-      Subscription.make("thread", props.threadId, (threadId) =>
-        Stream.unwrap(
-          Effect.gen(function* () {
-            const api = yield* ThreadApi.ThreadApi;
-            const server = yield* T3Server.T3Server;
-            const source = api.snapshots
-              ? api.snapshots(threadId)
-              : server.threadStream(threadId).pipe(Stream.map(snapshotFromDetail));
-            return source.pipe(
-              Stream.map((snapshot) => ThreadViewMessage.ReceivedSnapshot({ snapshot })),
-              Stream.catch((error) =>
-                Stream.succeed(
-                  ThreadViewMessage.FailedStream({ message: T3Server.t3ServerErrorText(error) }),
-                ),
-              ),
+        // Kept thread views stay bound while another is shown; only the one on screen takes the keys.
+        props.onScreen !== false &&
+          HtmlSubscription.onDocument("keydown", (press) => {
+            if (press.defaultPrevented || press.repeat || press.composing) return undefined;
+            const command = resolveShortcutCommand(
+              press,
+              keybindings === undefined ? undefined : { keybindings },
             );
+            switch (command) {
+              case "threadPanel.toggle":
+                return ThreadViewMessage.ToggledDetailsCard();
+              // Bindable through the user's keymap, as in apps/web; neither has a default key.
+              case "thread.stop": {
+                // apps/web: an Escape binding first closes an open dialog or menu.
+                if (press.key === "Escape" && document.querySelector(FLOATING_LAYER) !== null) {
+                  return undefined;
+                }
+                const detail = snapshot?.detail ?? null;
+                return detail !== null && isThreadActiveStatus(detail.status)
+                  ? ThreadViewMessage.RequestedStopComposer()
+                  : undefined;
+              }
+              case "thread.regenerateTitle":
+                return document.querySelector(FLOATING_LAYER) !== null
+                  ? undefined
+                  : ThreadViewMessage.PickedThreadAction({ value: "regenerate-title" });
+              default:
+                return undefined;
+            }
           }),
-        ),
-      ),
-      // App holds each ask until the view reports it took it, so a remount never repeats one.
-      props.request != null &&
-        Subscription.make(
-          `request:${props.request.seq}`,
-          Stream.succeed(ThreadViewMessage.ReceivedRequest(props.request)),
-        ),
-    ],
+        snapshot?.meta.contextUsage?.driver === "claudeAgent" &&
+          Subscription.make("idle-clock", props.threadId, () =>
+            Stream.tick("1 minute").pipe(
+              Stream.mapEffect(() => Clock.currentTimeMillis),
+              Stream.map((now) => ThreadViewMessage.TickedClock({ now })),
+            ),
+          ),
+        props.cwd.length > 0 &&
+          Subscription.make("favicon", [props.cwd, props.projectFaviconPath ?? ""], ([cwd, path]) =>
+            Stream.unwrap(
+              Effect.map(ThreadApi.ThreadApi, (api) =>
+                api
+                  .projectFavicon(cwd, path || null)
+                  .pipe(Stream.map((url) => ThreadViewMessage.ReceivedFavicon({ url }))),
+              ),
+            ),
+          ),
+        // The breadcrumb names any parent; the "Context from" divider only a side chat's or subagent's.
+        snapshot !== null &&
+          snapshot.meta.parentThreadId !== null &&
+          Subscription.make("parent-title", snapshot.meta.parentThreadId, (parentId) =>
+            Stream.unwrap(
+              Effect.map(ThreadApi.ThreadApi, (api) =>
+                api
+                  .threadTitle(parentId)
+                  .pipe(Stream.map((title) => ThreadViewMessage.ReceivedParentTitle({ title }))),
+              ),
+            ),
+          ),
+        // App holds each ask until the view reports it took it, so a remount never repeats one.
+        props.request != null &&
+          Subscription.make(
+            `request:${props.request.seq}`,
+            Stream.succeed(ThreadViewMessage.ReceivedRequest(props.request)),
+          ),
+      ];
+    },
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n?.locale);
-      const snapshot = model.snapshot;
+      const snapshot = snapshotOf(h.queries.thread);
+      const streamError = Option.getOrNull(AsyncResult.error(h.queries.thread));
+      const timestampFormat = Option.getOrElse(
+        Option.map(AsyncResult.value(h.queries.settings), (settings) => settings.timestampFormat),
+        (): TimestampFormat => "locale",
+      );
       const detail = snapshot?.detail ?? null;
       const meta = snapshot?.meta ?? null;
       const isRunning = detail !== null && isThreadActiveStatus(detail.status);
       const derived = snapshot === null ? EMPTY_DERIVED : derivedOf(snapshot);
 
-      const errorMessage = model.actionError ?? model.streamError ?? meta?.rollbackFailure ?? null;
+      const errorMessage =
+        model.actionError ??
+        (streamError === null ? null : T3Server.t3ServerErrorText(streamError)) ??
+        meta?.rollbackFailure ??
+        null;
       const busy = h.isRunning(RewindThread) || h.isRunning(ForkFromRun);
       const context = meta?.contextUsage ?? null;
       const { hasPendingApproval, isWorking } = derived;
@@ -1539,7 +1567,7 @@ const ThreadViewBase = Html.component({
         })
           ? context.usedTokens
           : null;
-      const find = findView(model);
+      const find = findView(model, snapshot);
       const findActive = find.active;
       const findMatch = find.match;
       const citedRowId =
@@ -1547,12 +1575,12 @@ const ThreadViewBase = Html.component({
         snapshot !== null
           ? rowOfEntry(snapshot.rows, model.citationReveal.messageId)
           : null;
-      const findSearching = findActive && find.total === 0 && findAwaitsServer(model);
+      const findSearching = findActive && find.total === 0 && findAwaitsServer(model, snapshot);
       const detailsOpen = model.detailsCardOpen && !h.props.diffPanelOpen;
       // The thread's own checkout: a worktree thread's git state is its worktree's, not the project's.
       const workspaceCwd =
         meta?.worktreePath ?? h.props.fallbackThread?.worktreePath ?? h.props.cwd;
-      const missingWorkspace = missingWorkspaceOf(model, h.props);
+      const missingWorkspace = missingWorkspaceOf(model, snapshot, h.props);
 
       return h.div.class("flex min-h-0 min-w-0 flex-1 overflow-hidden").children(
         h.section
@@ -1571,7 +1599,7 @@ const ThreadViewBase = Html.component({
                     h.props.fallbackThread ?? placeholderThread(detail?.title ?? ""),
                     new Date(model.nowMs ?? Date.now()),
                     m,
-                    canMoveWorkspace(model, h.props),
+                    canMoveWorkspace(model, snapshot, h.props),
                   )
                 : [],
               parentThreadId: meta?.parentThreadId ?? null,
@@ -1606,7 +1634,9 @@ const ThreadViewBase = Html.component({
                   belowFind: model.findOpen,
                   branch: h.props.fallbackThread?.branch ?? null,
                   worktreePath: workspaceCwd === h.props.cwd ? null : workspaceCwd,
-                  keybindings: model.keybindings,
+                  keybindings: Option.getOrNull(
+                    Option.map(AsyncResult.value(h.queries.config), (config) => config.keybindings),
+                  ),
                 },
                 onEmit: (event) => {
                   switch (event._tag) {
@@ -1706,14 +1736,21 @@ const ThreadViewBase = Html.component({
                 .class("mx-5 mb-2 flex items-center justify-between gap-2")
                 .children(
                   h.span.class("min-w-0 break-words").children(errorMessage),
-                  (model.actionError !== null || model.streamError !== null) &&
-                    Button(h, {
-                      variant: "ghost-destructive",
-                      size: "icon-micro",
-                      onPress: ThreadViewMessage.DismissedErrors(),
-                    })
-                      .attr("aria-label", m(msg("Dismiss error")))
-                      .children(Icons.x(h, 12)),
+                  model.actionError !== null
+                    ? Button(h, {
+                        variant: "ghost-destructive",
+                        size: "icon-micro",
+                        onPress: ThreadViewMessage.DismissedErrors(),
+                      })
+                        .attr("aria-label", m(msg("Dismiss error")))
+                        .children(Icons.x(h, 12))
+                    : streamError !== null &&
+                        Button(h, {
+                          variant: "ghost-destructive",
+                          size: "xs",
+                          disabled: h.isRunning(RetryThreadStream),
+                          onPress: ThreadViewMessage.PressedRetryStream(),
+                        }).children(m(msg("Try again"))),
                 ),
 
             // Keyed: the optional bars above come and go, and an unkeyed sibling after them would
@@ -1787,7 +1824,7 @@ const ThreadViewBase = Html.component({
                       )
                       .children(
                         snapshot === null
-                          ? model.streamError === null &&
+                          ? streamError === null &&
                               h.div
                                 .attr("aria-label", m(msg("Loading the thread…")))
                                 .class("flex min-h-[45vh] flex-col justify-end gap-4")
@@ -1826,7 +1863,7 @@ const ThreadViewBase = Html.component({
                                           nonce: model.citationReveal.nonce,
                                         },
                                       }),
-                                  timestampFormat: model.timestampFormat,
+                                  timestampFormat,
                                   cwd: workspaceCwd,
                                   scrollContainer: "[data-thread-timeline]",
                                 },
@@ -2076,18 +2113,25 @@ const ThreadViewBase = Html.component({
     Component.provide(RewindThread.layer),
     Component.provide(UpdateQueuedRun.layer),
     Component.provide(GuestShareAction.layer),
-    Component.provide(LoadEarlier.layer),
+    Component.provide([LoadEarlier.layer, RetryThreadStream.layer]),
     Component.provide(SearchThreadFind.layer),
     Component.provide(LoadFoldWork.layer),
     Component.provide(RunThreadAction.layer),
     Component.provide([RunThreadMenuOp.layer, ShowNativeMenu.layer]),
   );
 
-/** Every Command, query and child below runs against the thread's environment. */
+/**
+ * Every Command and child below runs against the thread's environment. The queries name their
+ * environment in their args, so their Layers are built where the root's services are.
+ */
 export const ThreadView = Component.provide(ThreadViewBase, {
   key: (props) => props.environmentId,
   layer: EnvironmentServices.environmentLayer,
-});
+}).pipe(
+  Component.provide(
+    Layer.mergeAll(LiveThreadSnapshot.layer, LiveServerConfig.layer, LiveClientSettings.layer),
+  ),
+);
 
 type H = Html.H<ThreadViewMessage>;
 
@@ -2241,9 +2285,13 @@ function askComposer<R, L>(step: ThreadViewStep<R, L>, ask: ComposerAsk) {
   return step.evolve({ requestSeq: seq, composerRequest: { seq, ask } });
 }
 
-function revealCitation<R, L>(step: ThreadViewStep<R, L>, threadId: ThreadId, m: M) {
+function revealCitation<R, L>(
+  step: ThreadViewStep<R, L>,
+  snapshot: ThreadSnapshot | null,
+  threadId: ThreadId,
+  m: M,
+) {
   const request = step.model.citationReveal;
-  const snapshot = step.model.snapshot;
   if (request === null || request.state === "revealed" || request.state === "shown") return step;
   if (snapshot === null) return step;
   const { parentLink, parentThreadId } = snapshot.meta;
@@ -2318,8 +2366,8 @@ function revealFindRow(model: ThreadViewModel, rowId: string) {
 }
 
 /** What the find bar shows: the server's selection while it has one, else the loaded matches. */
-function findView(model: ThreadViewModel) {
-  const rows = model.snapshot?.rows ?? [];
+function findView(model: ThreadViewModel, snapshot: ThreadSnapshot | null) {
+  const rows = snapshot?.rows ?? [];
   const active = model.findOpen && model.findQuery.trim().length > 0;
   const local = findInRows(rows, active ? model.findQuery : "");
   const server = serverFindMatch(model);
@@ -2336,8 +2384,13 @@ function findView(model: ThreadViewModel) {
   return { active, total: local.total, index, match: findMatchAt(local, index) };
 }
 
-function findSelection(model: ThreadViewModel, query: string, index: number) {
-  const match = findMatchAt(findInRows(model.snapshot?.rows ?? [], query), index);
+function findSelection(
+  model: ThreadViewModel,
+  rows: ReadonlyArray<ThreadRow>,
+  query: string,
+  index: number,
+) {
+  const match = findMatchAt(findInRows(rows, query), index);
   return {
     findIndex: index,
     ...(match === null
@@ -2346,11 +2399,11 @@ function findSelection(model: ThreadViewModel, query: string, index: number) {
   };
 }
 
-function findStep(model: ThreadViewModel, delta: number) {
-  const total = findInRows(model.snapshot?.rows ?? [], model.findQuery).total;
+function findStep(model: ThreadViewModel, rows: ReadonlyArray<ThreadRow>, delta: number) {
+  const total = findInRows(rows, model.findQuery).total;
   return total === 0
     ? {}
-    : findSelection(model, model.findQuery, stepFindIndex(model.findIndex, total, delta));
+    : findSelection(model, rows, model.findQuery, stepFindIndex(model.findIndex, total, delta));
 }
 
 /** apps/web GuestShareIndicator: who the thread is shared with, and the way to end it. */
@@ -2926,8 +2979,12 @@ function renderHeader(
 
 /** A thread the app's list has not delivered yet: enough for the title menu's rows. */
 /** apps/web's move menu rule: the machine allows it, and the thread is no subagent and not moving. */
-function canMoveWorkspace(model: ThreadViewModel, props: ThreadViewProps) {
-  const meta = model.snapshot?.meta;
+function canMoveWorkspace(
+  model: ThreadViewModel,
+  snapshot: ThreadSnapshot | null,
+  props: ThreadViewProps,
+) {
+  const meta = snapshot?.meta;
   return (
     model.workspaceAccess?.canMove === true &&
     (meta === undefined
@@ -2937,8 +2994,12 @@ function canMoveWorkspace(model: ThreadViewModel, props: ThreadViewProps) {
 }
 
 /** The folder check one failure needs; a new failure or Check again asks again. */
-function workspaceCheckKey(model: ThreadViewModel, props: ThreadViewProps) {
-  const meta = model.snapshot?.meta;
+function workspaceCheckKey(
+  model: ThreadViewModel,
+  snapshot: ThreadSnapshot | null,
+  props: ThreadViewProps,
+) {
+  const meta = snapshot?.meta;
   const missing = meta?.missingWorkspace ?? null;
   const path = meta?.worktreePath ?? props.fallbackThread?.worktreePath ?? props.cwd;
   return missing === null || missing.path !== path
@@ -2946,9 +3007,13 @@ function workspaceCheckKey(model: ThreadViewModel, props: ThreadViewProps) {
     : JSON.stringify([path, missing.failureKey, model.workspaceCheckNonce]);
 }
 
-function workspaceCheckSubscription(model: ThreadViewModel, props: ThreadViewProps) {
-  const key = workspaceCheckKey(model, props);
-  const path = model.snapshot?.meta.missingWorkspace?.path;
+function workspaceCheckSubscription(
+  model: ThreadViewModel,
+  snapshot: ThreadSnapshot | null,
+  props: ThreadViewProps,
+) {
+  const key = workspaceCheckKey(model, snapshot, props);
+  const path = snapshot?.meta.missingWorkspace?.path;
   return (
     key !== null &&
     path !== undefined &&
@@ -2973,9 +3038,13 @@ function workspaceCheckSubscription(model: ThreadViewModel, props: ThreadViewPro
  * apps/web ChatView's missingWorkspace: the latest failure says this thread's folder is gone and
  * the check has not found it. A failed check (no filesystem read) does not block sending.
  */
-function missingWorkspaceOf(model: ThreadViewModel, props: ThreadViewProps) {
-  const meta = model.snapshot?.meta;
-  const key = workspaceCheckKey(model, props);
+function missingWorkspaceOf(
+  model: ThreadViewModel,
+  snapshot: ThreadSnapshot | null,
+  props: ThreadViewProps,
+) {
+  const meta = snapshot?.meta;
+  const key = workspaceCheckKey(model, snapshot, props);
   if (meta === undefined || meta.missingWorkspace === null || key === null) return null;
   const check = model.workspaceCheck?.key === key ? model.workspaceCheck.state : null;
   if (check === "present" || check === "failed") return null;
@@ -2986,7 +3055,7 @@ function missingWorkspaceOf(model: ThreadViewModel, props: ThreadViewProps) {
     changeProject:
       !worktreePath &&
       !isScratchProject({ workspaceRoot: props.cwd }, model.workspaceAccess?.scratchRoot),
-    canMove: canMoveWorkspace(model, props) && !meta.archived,
+    canMove: canMoveWorkspace(model, snapshot, props) && !meta.archived,
   };
 }
 
@@ -3107,9 +3176,9 @@ function renderProviderSubagentBar(
 }
 
 /** Whether the server has yet to answer for turns the client has not loaded. */
-function findAwaitsServer(model: ThreadViewModel): boolean {
+function findAwaitsServer(model: ThreadViewModel, snapshot: ThreadSnapshot | null): boolean {
   return (
-    hasUnloadedHistory(model.snapshot) &&
+    hasUnloadedHistory(snapshot) &&
     (model.findServer === null || model.findServer.query !== model.findQuery.trim())
   );
 }
