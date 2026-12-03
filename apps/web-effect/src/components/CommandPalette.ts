@@ -1,4 +1,4 @@
-import { Command, Component, Router, Subscription, UiSchema } from "effect/ui";
+import { Command, Component, Query, Router, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 import { pickSnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import * as Clock from "effect/Clock";
@@ -9,7 +9,21 @@ import * as Stream from "effect/Stream";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
-import { getAddProjectInitialQuery } from "@t3tools/client-runtime/operations/projects";
+import {
+  getAddProjectInitialQuery,
+  getCloneDestinationForPickedFolder,
+  getDefaultCloneUrl,
+  githubIncompleteOwnerRepositoryMessage,
+} from "@t3tools/client-runtime/operations/projects";
+import {
+  hasTrailingPathSeparator,
+  isExplicitRelativeProjectPath,
+  isFilesystemBrowseQuery,
+  isUnsupportedWindowsProjectPath,
+  isWindowsPlatform,
+  resolveProjectPathForDispatch,
+} from "@t3tools/client-runtime/state/projects";
+import { isMacPlatform } from "@t3tools/shared/keybindings";
 
 import { I18n } from "../i18n/I18n.ts";
 import { messagesFor } from "../i18n/messages.ts";
@@ -21,7 +35,10 @@ import {
   ProviderInstanceId,
   ScopedProjectRef,
   ScopedThreadRef,
+  SourceControlProviderKind,
   ThreadId,
+  WS_METHODS,
+  type FilesystemBrowseResult,
 } from "@t3tools/contracts";
 import { OlderSettledCut, sameProjectRef, sameThreadRef } from "../model.ts";
 import { AppRoute } from "../routes.ts";
@@ -30,6 +47,7 @@ import * as Environments from "../services/Environments.ts";
 import * as SettingsCoreApi from "../services/SettingsCoreApi.ts";
 import * as SidebarApi from "../services/SidebarApi.ts";
 import * as DesktopHost from "../services/DesktopHost.ts";
+import * as T3Rpc from "../services/T3Rpc.ts";
 import { isElectron } from "../lib/desktop.ts";
 import { localFileManagerName } from "../lib/fileManagerName.ts";
 import {
@@ -40,6 +58,7 @@ import {
   ChartNoAxesColumn,
   ChevronRight,
   CircleDot,
+  CornerLeftUp,
   File,
   FileSearch,
   Folder,
@@ -66,6 +85,7 @@ import {
 } from "lucide";
 
 import {
+  Badge,
   Dialog,
   Kbd,
   KbdGroup,
@@ -83,17 +103,26 @@ import {
   themeModes,
 } from "../domain/settings/CoreThemes.ts";
 import type { StoredDraft } from "../domain/composer/composerSchemas.ts";
+import { BrowseFilesystem } from "../queries/BrowseFilesystem.ts";
+import { GetSourceControlDiscovery } from "../queries/GetSourceControlDiscovery.ts";
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
 import { LiveTheme } from "../queries/LiveTheme.ts";
 import {
   type KeybindingCommand,
   keybindingsOf,
   type KeyPressLike,
+  currentPlatform,
   resolveShortcutCommand,
   threadJumpIndexFromCommand,
 } from "../lib/keybindings.ts";
 import { SearchThreadMessages } from "../queries/SearchThreadMessages.ts";
 import { makeInEnvironment } from "./palette/paletteEnvironment.ts";
+import {
+  desktopBackendIdOf,
+  parseWslUncPath,
+  pickerTargetOf,
+  resolveWslFolder,
+} from "./palette/paletteWsl.ts";
 import {
   EnvironmentFeatures,
   environmentFeatures,
@@ -108,8 +137,15 @@ import {
 } from "./sidebar/sidebarVisuals.ts";
 import {
   addProjectOperation,
-  cloneStep,
+  addProjectRemoteSources,
+  browsePlatformOf,
+  cloneDestination,
+  cloneLeafName,
+  cloneUrlStep,
   copyReferenceItem,
+  NOT_BROWSING,
+  type PaletteBrowse,
+  paletteBrowse,
   NO_CAPABILITIES,
   type PaletteCapabilities,
   type PaletteInputMode,
@@ -184,6 +220,10 @@ const PaletteEnvironmentSchema = Schema.Struct({
   id: EnvironmentId,
   label: Schema.String,
   primary: Schema.Boolean,
+  /** The saved address, which tells a desktop pool backend (WSL) apart. */
+  address: Schema.optional(Schema.NullOr(Schema.String)),
+  /** A backend the desktop app runs, such as its WSL one, whose folders the native picker sees. */
+  desktopLocal: Schema.optional(Schema.Boolean),
 });
 
 const InputMode = Schema.Literals([
@@ -221,13 +261,13 @@ export const CommandPaletteModel = Schema.Struct({
   inputMode: Schema.NullOr(InputMode),
   /** The machine an add-project step puts the project on; null is the primary. */
   inputEnvironment: Schema.NullOr(EnvironmentId),
-  /** The repository a clone's destination step clones. */
+  /** The repository a clone's destination step clones, and its `owner/name` once looked up. */
   cloneSource: Schema.NullOr(
-    Schema.Struct({
-      remoteUrl: Schema.optional(Schema.String),
-      repository: Schema.optional(Schema.String),
-    }),
+    Schema.Struct({ remoteUrl: Schema.String, repository: Schema.optional(Schema.String) }),
   ),
+  /** The host a "clone-repository" step looks the repository up on, and that lookup in flight. */
+  cloneProvider: Schema.NullOr(SourceControlProviderKind),
+  cloneLookingUp: Schema.Boolean,
   /** Connected environments with display labels, for the add-project machine step. */
   environments: Schema.Array(PaletteEnvironmentSchema),
   /** The time rows are ranked and labelled at, from the clock while the palette is open. */
@@ -257,7 +297,10 @@ export type CommandPaletteModel = typeof CommandPaletteModel.Type;
 export const CommandPaletteMessage = UiSchema.TaggedEnum({
   UpdatedQuery: { value: Schema.String },
   MovedSelection: { delta: Schema.Number },
-  PressedEnter: {},
+  /** `primaryModifier` (Mod+Enter) submits a typed path over the highlighted folder row. */
+  PressedEnter: { primaryModifier: Schema.optional(Schema.Boolean) },
+  /** Tab while a path is typed: the field it completes to, or null to hold Tab while folders load. */
+  PressedTab: { query: Schema.NullOr(Schema.String) },
   PressedBack: {},
   PressedHome: {},
   PressedEnd: {},
@@ -277,7 +320,11 @@ export const CommandPaletteMessage = UiSchema.TaggedEnum({
   OpenedAddProject: {},
   /** The desktop app's "Open in Finder" on the add-project path step. */
   PressedOpenInFileManager: {},
-  PickedProjectFolder: { path: Schema.String },
+  PickedProjectFolder: { path: Schema.String, environmentId: EnvironmentId },
+  /** The native picker returned a WSL folder that no running backend's distro holds. */
+  PickedUnmatchedWslFolder: {},
+  FoundCloneRepository: { remoteUrl: Schema.String, repository: Schema.String },
+  FailedCloneLookup: { message: Schema.String },
   FoundProjectMatches: {
     query: Schema.String,
     results: Schema.Array(
@@ -431,27 +478,115 @@ export class AddPaletteProject extends Command.Service<AddPaletteProject>()(
   );
 }
 
-/** The desktop app's native folder picker; cancelling it changes nothing. */
+/**
+ * The desktop app's native folder picker, as apps/web's handleOpenProjectFromFileManager: it opens
+ * in the browsed machine's pool backend, and a WSL folder goes to the backend running that
+ * distro, at its Linux path. Cancelling it changes nothing.
+ */
 export class PickProjectFolder extends Command.Service<PickProjectFolder>()(
   "commandPalette/PickProjectFolder",
   {
-    args: { initialPath: Schema.NullOr(Schema.String) },
+    args: {
+      initialPath: Schema.NullOr(Schema.String),
+      environmentId: EnvironmentId,
+      primaryEnvironmentId: Schema.NullOr(EnvironmentId),
+      platform: Schema.String,
+      environments: Schema.Array(
+        Schema.Struct({ environmentId: EnvironmentId, address: Schema.NullOr(Schema.String) }),
+      ),
+    },
     success: Schema.Union([CommandPaletteMessage, Component.Noop]),
   },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const host = yield* DesktopHost.DesktopHost;
-      return ({ initialPath }) =>
-        host.pickFolder(initialPath === null ? undefined : { initialPath }).pipe(
-          Effect.match({
-            onSuccess: (path) =>
-              path === null ? Component.noop : CommandPaletteMessage.PickedProjectFolder({ path }),
-            onFailure: (error) =>
+      const wslState = host.wsl.getState.pipe(Effect.orElseSucceed(() => null));
+      return (input) =>
+        Effect.gen(function* () {
+          const isPrimary = input.environmentId === input.primaryEnvironmentId;
+          const address =
+            input.environments.find(
+              (environment) => environment.environmentId === input.environmentId,
+            )?.address ?? null;
+          const wsl = isPrimary && input.platform === "Linux" ? yield* wslState : null;
+          const target = pickerTargetOf({ backendId: desktopBackendIdOf(address), isPrimary, wsl });
+          const picked = yield* host.pickFolder({
+            ...(input.initialPath === null ? {} : { initialPath: input.initialPath }),
+            ...(target === null ? {} : { targetEnvironmentId: target }),
+          });
+          if (picked === null) return Component.noop;
+          if (parseWslUncPath(picked) === null) {
+            return CommandPaletteMessage.PickedProjectFolder({
+              path: picked,
+              environmentId: input.environmentId,
+            });
+          }
+          const selection = resolveWslFolder({
+            path: picked,
+            environments: input.environments,
+            primaryEnvironmentId: input.primaryEnvironmentId,
+            wsl: wsl ?? (yield* wslState),
+          });
+          return selection === null
+            ? CommandPaletteMessage.PickedUnmatchedWslFolder()
+            : CommandPaletteMessage.PickedProjectFolder({
+                path: selection.linuxPath,
+                environmentId: selection.environmentId,
+              });
+        }).pipe(
+          Effect.catch((error) =>
+            Effect.succeed(
               CommandPaletteMessage.FailedPaletteOperation({ message: error.message }),
-          }),
+            ),
+          ),
         );
     }),
+  );
+}
+
+/** apps/web's clone lookup: the host's own name and clone URL for a typed repository. */
+export class LookupCloneRepository extends Command.Service<LookupCloneRepository>()(
+  "commandPalette/LookupCloneRepository",
+  {
+    args: {
+      environmentId: EnvironmentId,
+      provider: SourceControlProviderKind,
+      repository: Schema.String,
+    },
+    success: CommandPaletteMessage,
+    mode: "switch",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      makeInEnvironment,
+      (inEnvironment) =>
+        ({ environmentId, provider, repository }) =>
+          inEnvironment(
+            environmentId,
+            Effect.gen(function* () {
+              const client = yield* Effect.flatMap(
+                Effect.service(T3Rpc.T3Rpc),
+                (rpc) => rpc.client,
+              );
+              return yield* client[WS_METHODS.sourceControlLookupRepository]({
+                provider,
+                repository,
+              });
+            }),
+          ).pipe(
+            Effect.match({
+              onSuccess: (info) =>
+                CommandPaletteMessage.FoundCloneRepository({
+                  remoteUrl: getDefaultCloneUrl(info),
+                  repository: info.nameWithOwner,
+                }),
+              onFailure: (error) =>
+                CommandPaletteMessage.FailedCloneLookup({ message: error.message }),
+            }),
+          ),
+    ),
   );
 }
 
@@ -607,6 +742,31 @@ function searchModeGroups(
       ];
 }
 
+/** apps/web's empty states while a step takes typed text: what Enter will do with it. */
+function inputEmptyState(
+  model: CommandPaletteModel,
+  browse: PaletteBrowse,
+  createsFolder: boolean,
+  m: M,
+): string | null {
+  switch (model.inputMode) {
+    case "clone-url":
+      return m(msg("Enter a Git clone URL and press Enter to continue."));
+    case "clone-repository":
+      return m(msg("Enter a repository path and press Enter to look it up."));
+    case "clone-destination":
+      return m(msg("Choose a destination path and press Enter to clone."));
+    case "new-project":
+      return m(msg("Press Enter to create the project."));
+    default:
+      return browse.relativeNeedsProject
+        ? m(msg("Relative paths require an active project."))
+        : createsFolder
+          ? m(msg("Press Enter to create this folder and add it as a project."))
+          : null;
+  }
+}
+
 /** apps/web's ProjectFilePicker and ProjectContentSearchDialog empty states. */
 function searchEmptyState(props: CommandPaletteProps, model: CommandPaletteModel, m: M): string {
   if (paletteSearchRoot(props) === null) return m(msg("Open a project to search its files."));
@@ -665,6 +825,14 @@ interface PaletteResults {
   readonly theme: AsyncResult.AsyncResult<CoreThemeState, never>;
   readonly configs: Component.KeyedResults<typeof LiveServerConfig>;
   readonly draft: AsyncResult.AsyncResult<StoredDraft | null, never>;
+  readonly browse: AsyncResult.AsyncResult<
+    FilesystemBrowseResult,
+    Query.Query.Error<typeof BrowseFilesystem>
+  >;
+  readonly discovery: AsyncResult.AsyncResult<
+    Query.Query.Success<typeof GetSourceControlDiscovery>,
+    Query.Query.Error<typeof GetSourceControlDiscovery>
+  >;
 }
 
 const NO_MATCHES = { matches: [], threads: [], pending: false, error: null } as const;
@@ -778,6 +946,96 @@ const keybindingsIn = (props: CommandPaletteProps, configs: PaletteResults["conf
   return keybindingsOf(entry?.result ?? AsyncResult.initial());
 };
 
+/** The machine a typed path browses: the folder pick's thread's, the add-project step's, else the primary. */
+function browseEnvironmentOf(props: CommandPaletteProps, model: CommandPaletteModel) {
+  if (model.inputMode === "workspace-folder") {
+    return model.workspaceFolder?.thread.environmentId ?? null;
+  }
+  return (
+    model.inputEnvironment ??
+    sourcesEnvironmentOf(props, model) ??
+    props.primaryEnvironmentId ??
+    null
+  );
+}
+
+/** The machine whose add-project sources show: the picked one, or the only one connected. */
+function sourcesEnvironmentOf(props: CommandPaletteProps, model: CommandPaletteModel) {
+  if (model.inputMode !== null) return null;
+  if (model.submenu === "add-project") {
+    return model.environments.length === 1 ? (model.environments[0]?.id ?? null) : null;
+  }
+  return (
+    model.environments.find((environment) => model.submenu === `add-project:${environment.id}`)
+      ?.id ?? null
+  );
+}
+
+const NON_PATH_MODES: ReadonlySet<string> = new Set([
+  "new-project",
+  "clone-url",
+  "clone-repository",
+]);
+
+/** What apps/web's folder browsing reads besides the field: the machine, its OS, and `./`'s folder. */
+function browseInputOf(
+  props: CommandPaletteProps,
+  model: CommandPaletteModel,
+  configs: PaletteResults["configs"],
+) {
+  const environmentId = browseEnvironmentOf(props, model);
+  const config = configIn(configs, environmentId);
+  const thread = threadIn(props, props.activeThread ?? null);
+  const cwd =
+    model.inputMode !== "workspace-folder" &&
+    thread !== undefined &&
+    thread.environmentId === environmentId
+      ? (thread.memberProject?.workspaceRoot ??
+        projectIn(props, thread.groupProject)?.workspaceRoot ??
+        null)
+      : null;
+  return {
+    environmentId,
+    config,
+    platform: browsePlatformOf(config?.environment.platform.os),
+    cwd,
+    pinned:
+      model.inputMode === "clone-destination" && model.cloneSource !== null
+        ? cloneLeafName(model.cloneSource, config?.settings ?? {})
+        : "",
+    enabled:
+      props.open &&
+      environmentId !== null &&
+      !isSearchMode(model.submenu) &&
+      (model.inputMode === null || !NON_PATH_MODES.has(model.inputMode)),
+  };
+}
+
+/** The typed path's folder rows and what Enter and Tab do with it; `highlighted` only sets Tab. */
+function browseOf(
+  props: CommandPaletteProps,
+  model: CommandPaletteModel,
+  m: M,
+  results: Pick<PaletteResults, "configs" | "browse">,
+  highlighted?: string,
+): PaletteBrowse {
+  const input = browseInputOf(props, model, results.configs);
+  if (!input.enabled) return NOT_BROWSING;
+  return paletteBrowse(
+    {
+      query: model.query,
+      enabled: true,
+      platform: input.platform,
+      cwd: input.cwd,
+      listing: Option.getOrNull(AsyncResult.value(results.browse)),
+      pending: AsyncResult.isInitial(results.browse) || results.browse.waiting,
+      pinned: input.pinned,
+      highlighted,
+    },
+    m,
+  );
+}
+
 // One update and the render after it ask for the same groups; build them once per Model.
 const builtGroups = new WeakMap<
   CommandPaletteModel,
@@ -803,7 +1061,9 @@ function groupsFor(
     built.results.messages === results.messages &&
     built.results.theme === results.theme &&
     built.results.configs === results.configs &&
-    built.results.draft === results.draft
+    built.results.draft === results.draft &&
+    built.results.browse === results.browse &&
+    built.results.discovery === results.discovery
   ) {
     return built.groups;
   }
@@ -818,6 +1078,8 @@ function buildGroups(
   m: M,
   results: PaletteResults,
 ) {
+  const browse = browseOf(props, model, m, results);
+  if (browse.browsing) return browse.groups;
   if (model.inputMode !== null) return [];
   if (isSearchMode(model.submenu)) return searchModeGroups(props, model, model.submenu, m);
   // Rows rank and label by the time, which the clock reports once the palette opens.
@@ -858,6 +1120,12 @@ function buildGroups(
           }
         : {}),
       keybindings: keybindingsIn(props, results.configs),
+      remoteSources: addProjectRemoteSources(
+        Option.getOrNull(AsyncResult.value(results.discovery)),
+        configIn(results.configs, sourcesEnvironmentOf(props, model))?.settings
+          .offeredSourceControlProviders,
+        m,
+      ),
     },
     m,
   );
@@ -870,10 +1138,12 @@ type Resolution =
   | { readonly kind: "events"; readonly events: ReadonlyArray<CommandPaletteEvents> }
   | { readonly kind: "operations"; readonly operations: ReadonlyArray<SidebarOperation> }
   | { readonly kind: "submenu"; readonly submenu: string }
+  | { readonly kind: "browse"; readonly query: string }
   | {
       readonly kind: "input";
       readonly mode: PaletteInputMode;
       readonly environmentId: EnvironmentId | null;
+      readonly provider: SourceControlProviderKind | null;
     }
   | {
       readonly kind: "restart";
@@ -1046,8 +1316,15 @@ function resolveAction(props: CommandPaletteProps, action: PaletteAction, now: s
       return { kind: "operations", operations: [action.operation] };
     case "Submenu":
       return { kind: "submenu", submenu: action.submenu };
+    case "BrowseTo":
+      return { kind: "browse", query: action.query };
     case "EnterInput":
-      return { kind: "input", mode: action.mode, environmentId: action.environmentId ?? null };
+      return {
+        kind: "input",
+        mode: action.mode,
+        environmentId: action.environmentId ?? null,
+        provider: action.provider ?? null,
+      };
     case "OpenFile":
       return events(
         CommandPaletteEvents.RequestedOpenFile({
@@ -1066,6 +1343,8 @@ const reset = {
   parentQuery: "",
   inputEnvironment: null,
   cloneSource: null,
+  cloneProvider: null,
+  cloneLookingUp: false,
   inputMode: null,
   searchResults: [],
   searchQuery: "",
@@ -1118,6 +1397,12 @@ function rowIcon(
       h,
       projects.find((project) => sameProjectRef(project.ref, action.project)),
       16,
+    );
+  }
+  if (action._tag === "BrowseTo") {
+    return LucideIcon(h, item.id === "browse:up" ? CornerLeftUp : Folder, { size: 16 }).attr(
+      "class",
+      "size-4 shrink-0 text-icon-muted",
     );
   }
   const node =
@@ -1207,6 +1492,16 @@ function PaletteRow(
               .children(RowLabel(h, item)),
         item.trailing !== undefined &&
           h.span.class("ms-auto shrink-0 text-xs text-muted-foreground/70").children(item.trailing),
+        // apps/web's Setup Required button; the row itself opens the host's settings here.
+        item.setupRequired !== undefined &&
+          h.span
+            .class("ms-auto flex shrink-0")
+            .attr("title", item.setupRequired)
+            .children(
+              Badge(h, { variant: "warning", size: "sm" }).children(
+                options.m(msg("Setup Required")),
+              ),
+            ),
         item.shortcut !== undefined &&
           h.kbd
             .attr("data-slot", "command-shortcut")
@@ -1258,6 +1553,7 @@ const CommandPaletteDef = Html.component({
           model.inputMode !== null ||
           model.submenu !== null ||
           model.query.startsWith(">") ||
+          isFilesystemBrowseQuery(query) ||
           query.length < MESSAGE_SEARCH_MIN_LENGTH
           ? []
           : model.environments.map(({ id }) => ({
@@ -1278,6 +1574,38 @@ const CommandPaletteDef = Html.component({
         const ids = new Set(model.environments.map(({ id }) => id));
         if (props.primaryEnvironmentId != null) ids.add(props.primaryEnvironmentId);
         return [...ids].map((environmentId) => ({ environmentId }));
+      },
+      restore: false,
+    },
+    // The folders under a typed path, on the machine it browses.
+    browse: {
+      query: BrowseFilesystem,
+      debounce: "100 millis",
+      // Another folder's listing would add the wrong path, so a new folder starts empty.
+      dropPrevious: true,
+      args: ({ props, model, queries }) => {
+        const input = browseInputOf(props, model, queries.configs);
+        if (!input.enabled || input.environmentId === null) return undefined;
+        const target = paletteBrowse({
+          query: model.query,
+          enabled: true,
+          platform: input.platform,
+          cwd: input.cwd,
+          listing: null,
+          pending: false,
+          pinned: input.pinned,
+          highlighted: undefined,
+        }).target;
+        return target === null ? undefined : { environmentId: input.environmentId, ...target };
+      },
+      restore: false,
+    },
+    // The add-project sources' hosts: which are installed and signed in.
+    discovery: {
+      query: GetSourceControlDiscovery,
+      args: ({ props, model }) => {
+        const environmentId = props.open ? sourcesEnvironmentOf(props, model) : null;
+        return environmentId === null ? undefined : { environmentId };
       },
       restore: false,
     },
@@ -1332,14 +1660,27 @@ const choose = (item: PaletteItem | undefined) =>
           ? step
           : step.evolve({ searching: true, activeIndex: 0 }).run(search.command);
       }
-      case "input":
+      case "browse":
+        // apps/web leaves no folder row highlighted after a browse, so Enter adds the path.
+        return $.evolve({ query: resolution.query, activeIndex: -1 }).run(
+          HtmlCommand.focus(PaletteInput, () => Component.noop),
+        );
+      case "input": {
+        const environmentId = resolution.environmentId ?? $.props.primaryEnvironmentId ?? null;
+        const settings = configIn($.queries.configs, environmentId)?.settings;
         return $.evolve({
           inputMode: resolution.mode,
           inputEnvironment: resolution.environmentId,
           cloneSource: null,
-          query: "",
-          activeIndex: 0,
+          cloneProvider: resolution.provider,
+          // A folder starts at the machine's add-project folder, as apps/web's Local folder.
+          query:
+            resolution.mode === "add-project-path"
+              ? getAddProjectInitialQuery(settings?.addProjectBaseDirectory)
+              : "",
+          activeIndex: resolution.mode === "add-project-path" ? -1 : 0,
         }).run(HtmlCommand.focus(PaletteInput, () => Component.noop));
+      }
       case "operations":
         return $.evolve(reset)
           .run(RunPaletteOperations.make({ operations: resolution.operations }))
@@ -1518,6 +1859,48 @@ const submitWorkspaceFolder = (path: string) =>
     );
   });
 
+/**
+ * apps/web's submitBrowseFolder and clone destination: the typed or picked folder for the step the
+ * palette is on, on `environmentId` (the picked folder's machine) or the browsed one.
+ */
+const submitPath = (raw: string, environmentId: EnvironmentId | null) =>
+  CommandPaletteDef.update(($) => {
+    const m = messagesFor($.reads.i18n.locale);
+    const input = browseInputOf($.props, $.model, $.queries.configs);
+    const mode = $.model.inputMode;
+    if (mode === "workspace-folder") {
+      return $.combine(
+        submitWorkspaceFolder(resolveProjectPathForDispatch(raw, input.cwd, input.platform)),
+      );
+    }
+    const trimmed = raw.trim();
+    if (trimmed.length === 0) return $.model;
+    if (isUnsupportedWindowsProjectPath(trimmed, input.platform)) {
+      return $.evolve({ error: m(msg("Windows-style paths are only supported on Windows.")) });
+    }
+    if (isExplicitRelativeProjectPath(trimmed) && input.cwd === null) {
+      return $.evolve({ error: m(msg("Relative paths require an active project.")) });
+    }
+    const path = resolveProjectPathForDispatch(trimmed, input.cwd, input.platform);
+    const target = environmentId ?? input.environmentId;
+    const on = target === $.props.primaryEnvironmentId ? null : target;
+    if (mode === "clone-destination") {
+      const operation = addProjectOperation("clone-destination", path, on, $.model.cloneSource);
+      return operation === null
+        ? $.model
+        : $.evolve(reset)
+            .run(RunPaletteOperations.make({ operations: [operation] }))
+            .emit(CommandPaletteEvents.RequestedClose());
+    }
+    const operation = addProjectOperation("add-project-path", path, on, null);
+    return operation === null
+      ? $.model
+      : $.evolve({ error: null }).run(AddPaletteProject.make({ operation }));
+  });
+
+const errorToast = (id: string, title: string, description: string) =>
+  Toast.add({ id, variant: "error", title, description });
+
 const back = CommandPaletteDef.update(($) =>
   // The folder pick opens on its own, so leaving it closes the palette.
   $.model.inputMode === "workspace-folder"
@@ -1554,8 +1937,21 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
         });
         return search.command === null ? step : step.run(search.command);
       }
-      return $.evolve({ query: value, activeIndex: 0, error: null });
+      // apps/web highlights no folder row while a path is typed, so Enter adds the path.
+      const browsing = browseOf(
+        $.props,
+        { ...$.model, query: value },
+        messagesFor($.reads.i18n.locale),
+        $.queries,
+      ).browsing;
+      return $.evolve({
+        query: value,
+        activeIndex: browsing ? -1 : 0,
+        error: null,
+        cloneLookingUp: false,
+      });
     },
+    PressedTab: ($, { query }) => (query === null ? $.model : $.evolve({ query, activeIndex: -1 })),
     Ticked: ($, { now }) => $.evolve({ now }),
     MovedSelection: ($, { delta }) => {
       const items = itemsOf($);
@@ -1573,36 +1969,66 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
       const activeIndex = Math.max(0, items.length - 1);
       return $.evolve({ activeIndex }).run(...revealRow(items[activeIndex]?.id));
     },
-    PressedEnter: ($) => {
+    PressedEnter: ($, { primaryModifier }) => {
       const mode = $.model.inputMode;
-      if (mode === "workspace-folder") return $.combine(submitWorkspaceFolder($.model.query));
-      if (mode === "clone-url" || mode === "clone-repository") {
+      const m = messagesFor($.reads.i18n.locale);
+      const environmentId = $.model.inputEnvironment ?? $.props.primaryEnvironmentId ?? null;
+      const settings = configIn($.queries.configs, environmentId)?.settings ?? {};
+      if (mode === "clone-url") {
         // The repository first, then its folder, which starts at apps/web's default.
-        const next = cloneStep(mode, $.model.query);
+        const next = cloneUrlStep($.model.query, settings);
         return next === null
           ? $.model
           : $.evolve({
               inputMode: "clone-destination",
               cloneSource: next.source,
               query: next.destination,
+              activeIndex: -1,
             });
       }
-      if (mode !== null) {
-        const operation = addProjectOperation(
-          mode,
-          $.model.query,
-          $.model.inputEnvironment,
-          $.model.cloneSource,
-        );
-        if (operation === null) return $.model;
-        if (operation._tag === "AddProject") {
-          return $.evolve({ error: null }).run(AddPaletteProject.make({ operation }));
+      if (mode === "clone-repository") {
+        const repository = $.model.query.trim();
+        const provider = $.model.cloneProvider;
+        if (
+          repository.length === 0 ||
+          provider === null ||
+          environmentId === null ||
+          $.model.cloneLookingUp
+        ) {
+          return $.model;
         }
-        return $.evolve(reset)
-          .run(RunPaletteOperations.make({ operations: [operation] }))
-          .emit(CommandPaletteEvents.RequestedClose());
+        const incomplete = githubIncompleteOwnerRepositoryMessage(provider, repository, m);
+        if (incomplete !== null) {
+          return $.send(
+            Toast.Owner,
+            errorToast("palette-clone", m(msg("Repository name incomplete")), incomplete),
+          );
+        }
+        return $.evolve({ cloneLookingUp: true, error: null }).run(
+          LookupCloneRepository.make({ environmentId, provider, repository }),
+        );
+      }
+      if (mode === "new-project") {
+        const operation = addProjectOperation(mode, $.model.query, $.model.inputEnvironment, null);
+        return operation === null
+          ? $.model
+          : $.evolve(reset)
+              .run(RunPaletteOperations.make({ operations: [operation] }))
+              .emit(CommandPaletteEvents.RequestedClose());
       }
       const items = itemsOf($);
+      const browse = browseOf($.props, $.model, m, $.queries);
+      if (browse.browsing) {
+        // A highlighted folder opens; Enter on none, or Mod+Enter, adds the typed path.
+        const highlighted = $.model.activeIndex >= 0 ? items[$.model.activeIndex] : undefined;
+        if (highlighted?.action._tag === "BrowseTo" && primaryModifier !== true) {
+          return $.combine(choose(highlighted));
+        }
+        return browse.relativeNeedsProject
+          ? $.model
+          : $.combine(submitPath(browse.resolvedPath, null));
+      }
+      if (mode !== null) return $.model;
       return $.combine(choose(items[Math.min($.model.activeIndex, items.length - 1)] ?? items[0]));
     },
     PressedItem: ($, { paletteItemId }) =>
@@ -1658,19 +2084,95 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
       $.evolve({ ...reset, submenu: "add-project", activeIndex: -1 }).run(
         HtmlCommand.focus(PaletteInput, () => Component.noop),
       ),
-    PressedOpenInFileManager: ($) =>
-      $.run(PickProjectFolder.make({ initialPath: $.model.query.trim() || null })),
-    PickedProjectFolder: ($, { path }) => {
-      if ($.model.inputMode === "workspace-folder") return $.combine(submitWorkspaceFolder(path));
-      const operation = addProjectOperation(
-        "add-project-path",
-        path,
-        $.model.inputEnvironment,
-        null,
+    PressedOpenInFileManager: ($) => {
+      const input = browseInputOf($.props, $.model, $.queries.configs);
+      if (input.environmentId === null) return $.model;
+      const browse = browseOf($.props, $.model, messagesFor($.reads.i18n.locale), $.queries);
+      // apps/web's fileManagerInitialPath: the listed folder, else the folder being typed into.
+      const initial = hasTrailingPathSeparator($.model.query)
+        ? browse.resolvedPath
+        : (browse.target?.partialPath ?? $.model.query.trim());
+      const initialPath =
+        initial.length === 0
+          ? ""
+          : resolveProjectPathForDispatch(initial, input.cwd, input.platform);
+      return $.run(
+        PickProjectFolder.make({
+          initialPath: initialPath.length === 0 ? null : initialPath,
+          environmentId: input.environmentId,
+          primaryEnvironmentId: $.props.primaryEnvironmentId ?? null,
+          platform: input.platform,
+          environments: $.model.environments.map((environment) => ({
+            environmentId: environment.id,
+            address: environment.address ?? null,
+          })),
+        }),
       );
-      return operation === null
-        ? $.model
-        : $.evolve({ error: null }).run(AddPaletteProject.make({ operation }));
+    },
+    PickedProjectFolder: ($, { path, environmentId }) => {
+      const m = messagesFor($.reads.i18n.locale);
+      if ($.model.inputMode === "workspace-folder") {
+        return environmentId === $.model.workspaceFolder?.thread.environmentId
+          ? $.combine(submitWorkspaceFolder(path))
+          : $.evolve({ error: m(msg("Choose a folder on the thread's machine.")) });
+      }
+      if ($.model.inputMode !== "clone-destination") {
+        return $.combine(submitPath(path, environmentId));
+      }
+      const input = browseInputOf($.props, $.model, $.queries.configs);
+      if (environmentId !== input.environmentId) {
+        return $.send(
+          Toast.Owner,
+          errorToast(
+            "palette-clone",
+            m(msg("Clone failed")),
+            m(msg("Choose a folder in the environment the repository is cloned into.")),
+          ),
+        );
+      }
+      return $.combine(
+        submitPath(
+          getCloneDestinationForPickedFolder({
+            pickedPath: path,
+            cloneDirectoryName: input.pinned,
+            caseSensitive: !isWindowsPlatform(input.platform),
+          }),
+          environmentId,
+        ),
+      );
+    },
+    PickedUnmatchedWslFolder: ($) => {
+      const m = messagesFor($.reads.i18n.locale);
+      return $.model.inputMode === "workspace-folder"
+        ? $.evolve({ error: m(msg("Choose a folder on the thread's machine.")) })
+        : $.send(
+            Toast.Owner,
+            errorToast(
+              "palette-wsl-folder",
+              m(msg("Could not add WSL project")),
+              m(msg("Start the matching WSL backend, then choose the folder again.")),
+            ),
+          );
+    },
+    FoundCloneRepository: ($, { remoteUrl, repository }) => {
+      if (!$.model.cloneLookingUp || $.model.inputMode !== "clone-repository") return $.model;
+      const environmentId = $.model.inputEnvironment ?? $.props.primaryEnvironmentId ?? null;
+      const source = { remoteUrl, repository };
+      return $.evolve({
+        inputMode: "clone-destination",
+        cloneSource: source,
+        cloneLookingUp: false,
+        query: cloneDestination(source, configIn($.queries.configs, environmentId)?.settings ?? {}),
+        activeIndex: -1,
+      });
+    },
+    FailedCloneLookup: ($, { message }) => {
+      if (!$.model.cloneLookingUp) return $.model;
+      const m = messagesFor($.reads.i18n.locale);
+      return $.evolve({ cloneLookingUp: false }).send(
+        Toast.Owner,
+        errorToast("palette-clone", m(msg("Repository lookup failed")), m(message)),
+      );
     },
     OpenedNewThreadPicker: ($) =>
       $.evolve({ ...reset, submenu: "new-thread-in", activeIndex: -1 }).run(
@@ -1706,13 +2208,19 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
       );
     },
     ClosedLinkPullRequest: ($) => $.evolve({ linkPullRequestThread: null }),
-    OpenedWorkspaceFolder: ($, { target }) =>
-      $.evolve({
+    OpenedWorkspaceFolder: ($, { target }) => {
+      // apps/web starts at the owner's add-project folder; a relative one has no project here.
+      const path = getAddProjectInitialQuery(
+        configIn($.queries.configs, target.thread.environmentId)?.settings.addProjectBaseDirectory,
+      );
+      return $.evolve({
         ...reset,
         inputMode: "workspace-folder",
         workspaceFolder: target,
-        query: getAddProjectInitialQuery(null),
-      }).run(HtmlCommand.focus(PaletteInput, () => Component.noop)),
+        query: isExplicitRelativeProjectPath(path) ? "~/" : path,
+        activeIndex: -1,
+      }).run(HtmlCommand.focus(PaletteInput, () => Component.noop));
+    },
     SettledWorkspaceFolder: ($, { result }) => {
       const m = messagesFor($.reads.i18n.locale);
       const target = $.model.workspaceFolder;
@@ -1761,6 +2269,8 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                     id: entry.environmentId,
                     label: Environments.environmentDisplayLabel(entry, entries),
                     primary: entry.primary,
+                    address: entry.address,
+                    desktopLocal: desktopBackendIdOf(entry.address) !== null,
                   })),
               }),
             ),
@@ -1850,19 +2360,29 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
         const indexById = new Map(items.map((item, index) => [item.id, index]));
         const title = submenuTitle(model.submenu, m);
         const searchMode = isSearchMode(model.submenu);
+        const browse = browseOf(h.props, model, m, h.queries, activeId);
+        const browseRowHighlighted = activeId?.startsWith("browse:") === true;
+        // apps/web's willCreateProjectPath: Enter makes the folder the field names.
+        const createsFolder =
+          browse.createsFolder && model.inputMode !== "workspace-folder" && !browseRowHighlighted;
+        const modifierLabel = isMacPlatform(currentPlatform()) ? "\u2318" : "Ctrl";
         const searchProject = searchMode ? searchTarget(h.props).project : undefined;
         const placeholder =
           model.inputMode !== null
-            ? inputModePlaceholder(model.inputMode, m)
-            : model.submenu === "files"
-              ? m(msg("Search files…"))
-              : model.submenu === "contents"
-                ? searchProject === undefined
-                  ? m(msg("Search project contents…"))
-                  : m(msg`Search in ${{ project: searchProject.title }}`)
-                : model.submenu !== null
-                  ? m(msg("Search..."))
-                  : m(msg("Search commands, projects, and threads..."));
+            ? inputModePlaceholder(model.inputMode, m, model.cloneProvider)
+            : browse.browsing
+              ? model.submenu === null
+                ? m(msg("Enter project path (e.g. ~/projects/my-app)"))
+                : m(msg("Enter path (e.g. ~/projects/my-app)"))
+              : model.submenu === "files"
+                ? m(msg("Search files…"))
+                : model.submenu === "contents"
+                  ? searchProject === undefined
+                    ? m(msg("Search project contents…"))
+                    : m(msg`Search in ${{ project: searchProject.title }}`)
+                  : model.submenu !== null
+                    ? m(msg("Search..."))
+                    : m(msg("Search commands, projects, and threads..."));
 
         const inSubview = model.submenu !== null || model.inputMode !== null;
         const enterLabel =
@@ -1872,13 +2392,40 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
               : m(msg("Use folder"))
             : model.inputMode === "new-project"
               ? m(msg("Create"))
-              : model.inputMode === "add-project-path"
-                ? m(msg("Add"))
-                : model.inputMode === "clone-destination"
-                  ? m(msg("Clone"))
-                  : model.inputMode === "clone-url" || model.inputMode === "clone-repository"
-                    ? m(msg("Continue"))
-                    : m(msg("Select"));
+              : model.inputMode === "clone-url"
+                ? m(msg("Continue"))
+                : model.inputMode === "clone-repository"
+                  ? model.cloneLookingUp
+                    ? m(msg("Working"))
+                    : m(msg("Lookup"))
+                  : model.inputMode === "clone-destination"
+                    ? createsFolder
+                      ? m(msg("Create & Clone"))
+                      : m(msg("Clone"))
+                    : browse.browsing || model.inputMode === "add-project-path"
+                      ? createsFolder
+                        ? m(msg("Create & Add"))
+                        : m(msg("Add"))
+                      : m(msg("Select"));
+        const browseEnvironment = model.environments.find(
+          (environment) => environment.id === browseEnvironmentOf(h.props, model),
+        );
+        const onPickerMachine =
+          browseEnvironment !== undefined &&
+          (browseEnvironment.id === h.props.primaryEnvironmentId ||
+            browseEnvironment.desktopLocal === true);
+        // apps/web's canOpenProjectFromFileManager; the native WSL picker can drop the distro
+        // name of a thread folder it converts, so a WSL primary on Windows types it instead.
+        const canPickFolder =
+          isElectron &&
+          browse.browsing &&
+          onPickerMachine &&
+          (model.inputMode !== "workspace-folder" ||
+            (!model.workspaceFolderPending &&
+              !(
+                isWindowsPlatform(currentPlatform()) &&
+                browseInputOf(h.props, model, h.queries.configs).platform === "Linux"
+              )));
         return Dialog.Content(h, dialog, {
           position: "top",
           size: "xl",
@@ -1930,7 +2477,22 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                         case "ArrowUp":
                           return CommandPaletteMessage.MovedSelection({ delta: -1 });
                         case "Enter":
-                          return CommandPaletteMessage.PressedEnter();
+                          return CommandPaletteMessage.PressedEnter({
+                            primaryModifier: isMacPlatform(currentPlatform())
+                              ? press.meta && !press.ctrl
+                              : press.ctrl && !press.meta,
+                          });
+                        case "Tab":
+                          // Claimed only when it browses, completes, or waits on the listing.
+                          return browse.tab === null ||
+                            press.meta ||
+                            press.ctrl ||
+                            press.alt ||
+                            press.shift
+                            ? undefined
+                            : CommandPaletteMessage.PressedTab({
+                                query: browse.tab._tag === "Query" ? browse.tab.query : null,
+                              });
                         case "Home":
                           return model.query.length === 0
                             ? CommandPaletteMessage.PressedHome()
@@ -1959,6 +2521,12 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                 .attr("role", "alert")
                 .class("border-y border-error/30 bg-error-surface px-4 py-2 text-xs text-error")
                 .children(model.error),
+            browse.target !== null &&
+              AsyncResult.isInitial(h.queries.browse) &&
+              h.div
+                .attr("role", "status")
+                .class("px-4 py-3 text-sm text-muted-foreground")
+                .children(m(msg("Loading folders..."))),
             h.div
               .attr("id", "command-palette-results")
               .attr("role", "listbox")
@@ -1966,59 +2534,47 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                 "max-h-[min(28rem,70vh)] min-h-0 scroll-py-2 overflow-y-auto overflow-x-hidden overscroll-y-contain rounded-t-xl not-empty:p-2",
               )
               .children(
-                // apps/web's workspace folder pick lists no rows here, only the path being typed.
-                model.inputMode === "workspace-folder"
-                  ? null
-                  : model.inputMode !== null
-                    ? h.div
-                        .class("px-2 py-4 text-sm text-muted-foreground")
+                items.length === 0
+                  ? model.inputMode !== null || browse.browsing
+                    ? inputEmptyState(model, browse, createsFolder, m) !== null &&
+                      h.div
+                        .class("px-2 py-4 text-center text-sm text-muted-foreground")
+                        .children(inputEmptyState(model, browse, createsFolder, m))
+                    : (searchMode || model.now !== "") &&
+                      h.div
+                        .class("px-2 py-4 text-center text-sm text-muted-foreground")
                         .children(
-                          model.inputMode === "add-project-path"
-                            ? m(msg("Press Enter to add the folder as a project."))
-                            : model.inputMode === "clone-url"
-                              ? m(msg("Enter a Git clone URL and press Enter to continue."))
-                              : model.inputMode === "clone-repository"
-                                ? m(msg("Enter a repository path and press Enter to look it up."))
-                                : model.inputMode === "clone-destination"
-                                  ? m(msg("Choose a destination path and press Enter to clone."))
-                                  : m(msg("Press Enter to create the project.")),
+                          searchMode
+                            ? searchEmptyState(h.props, model, m)
+                            : messageSearch.pending
+                              ? m(msg("Searching thread messages…"))
+                              : messageSearch.error !== null
+                                ? m(msg("Couldn't search thread messages."))
+                                : model.query.startsWith(">")
+                                  ? m(msg("No matching actions."))
+                                  : m(msg("No matching commands, projects, or threads.")),
                         )
-                    : items.length === 0
-                      ? (searchMode || model.now !== "") &&
-                        h.div
-                          .class("px-2 py-4 text-center text-sm text-muted-foreground")
-                          .children(
-                            searchMode
-                              ? searchEmptyState(h.props, model, m)
-                              : messageSearch.pending
-                                ? m(msg("Searching thread messages…"))
-                                : messageSearch.error !== null
-                                  ? m(msg("Couldn't search thread messages."))
-                                  : model.query.startsWith(">")
-                                    ? m(msg("No matching actions."))
-                                    : m(msg("No matching commands, projects, or threads.")),
-                          )
-                      : groups.map((group, groupIndex) =>
+                  : groups.map((group, groupIndex) =>
+                      h.div
+                        .key(group.id)
+                        .attr("role", "group")
+                        .attr("aria-label", group.label)
+                        .class("flex flex-col", groupIndex > 0 && "pt-1.5")
+                        .children(
                           h.div
-                            .key(group.id)
-                            .attr("role", "group")
-                            .attr("aria-label", group.label)
-                            .class("flex flex-col", groupIndex > 0 && "pt-1.5")
-                            .children(
-                              h.div
-                                .attr("role", "presentation")
-                                .class("px-2 py-1.5 text-xs font-medium text-muted-foreground")
-                                .children(group.label),
-                              group.items.map((item) =>
-                                PaletteRow(h, item, {
-                                  active: item.id === activeId,
-                                  index: indexById.get(item.id) ?? 0,
-                                  projects: h.props.projects,
-                                  m,
-                                }),
-                              ),
-                            ),
+                            .attr("role", "presentation")
+                            .class("px-2 py-1.5 text-xs font-medium text-muted-foreground")
+                            .children(group.label),
+                          group.items.map((item) =>
+                            PaletteRow(h, item, {
+                              active: item.id === activeId,
+                              index: indexById.get(item.id) ?? 0,
+                              projects: h.props.projects,
+                              m,
+                            }),
+                          ),
                         ),
+                    ),
               ),
             h.div
               .attr("data-slot", "command-footer")
@@ -2029,20 +2585,17 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                 h.div.class("flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5").children(
                   FooterHint(h, [ArrowUp, ArrowDown], m(msg("Navigate"))),
                   // apps/web's file and content pickers open files, and Esc backs out of them.
-                  FooterHint(h, ["Enter"], searchMode ? m(msg("Open file")) : enterLabel),
+                  FooterHint(
+                    h,
+                    browse.browsing && browseRowHighlighted ? [modifierLabel, "Enter"] : ["Enter"],
+                    searchMode ? m(msg("Open file")) : enterLabel,
+                  ),
                   inSubview && !searchMode && FooterHint(h, ["Backspace"], m(msg("Back"))),
                   searchMode
                     ? FooterHint(h, ["Esc"], m(msg("Back")))
                     : FooterHint(h, ["Esc"], m(msg("Close"))),
                 ),
-                // The native picker only sees this machine's folders.
-                isElectron &&
-                  ((model.inputMode === "add-project-path" &&
-                    (model.inputEnvironment === null ||
-                      model.inputEnvironment === h.props.primaryEnvironmentId)) ||
-                    (model.inputMode === "workspace-folder" &&
-                      !model.workspaceFolderPending &&
-                      model.workspaceFolder?.thread.environmentId === h.props.primaryEnvironmentId))
+                canPickFolder
                   ? PlainButton(h, { onPress: CommandPaletteMessage.PressedOpenInFileManager() })
                       .class(
                         "shrink-0 cursor-pointer rounded-md px-1.5 py-0.5 text-sm font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
@@ -2084,6 +2637,9 @@ export const CommandPalette = CommandPaletteNoDeps.pipe(
   Component.provide(RunPaletteOperations.layer),
   Component.provide(AddPaletteProject.layer),
   Component.provide(PickProjectFolder.layer),
+  Component.provide(LookupCloneRepository.layer),
+  Component.provide(BrowseFilesystem.layer),
+  Component.provide(GetSourceControlDiscovery.layer),
   Component.provide(RestartAgentSession.layer),
   Component.provide(SearchThreadMessages.layer),
   Component.provide(LiveTheme.layer),

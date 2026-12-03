@@ -2,14 +2,17 @@ import { HtmlCommand } from "effect/ui/html";
 import { Story } from "effect/ui/testing";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import { ProjectId } from "@t3tools/contracts";
 
 import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
 import { Toast } from "../ui/index.ts";
 import {
+  AddPaletteProject,
   CommandPaletteEvents,
   CommandPaletteMessage,
   CommandPaletteNoDeps,
 } from "./CommandPalette.ts";
+import { SidebarOperation } from "./sidebar/sidebarSchema.ts";
 
 const props = {
   open: true,
@@ -102,5 +105,65 @@ describe("CommandPalette", () => {
         CommandPaletteEvents.RequestedFocusWorkspaceArea({ backward: false }),
       );
     }),
+  );
+
+  it.effect(
+    "a typed path browses its folders; Enter opens a highlighted one, Mod+Enter adds the path",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* Story.make(CommandPaletteNoDeps, props);
+        s.keepPending("theme").keepPending("configs");
+        s.send(
+          CommandPaletteMessage.ReceivedEnvironments({
+            environments: [{ id: memoryEnvironmentId, label: "Local", primary: true }],
+          }),
+        )
+          .send(CommandPaletteMessage.Ticked({ now: NOW }))
+          .send(CommandPaletteMessage.UpdatedQuery({ value: "/work/" }));
+        assert.deepStrictEqual(s.queryInfo.find((info) => info.name === "browse")?.args, {
+          environmentId: memoryEnvironmentId,
+          partialPath: "/work/",
+          cwd: null,
+        });
+        s.loaded("browse", {
+          parentPath: "/work",
+          entries: [{ name: "app", fullPath: "/work/app" }],
+        });
+        assert.strictEqual(s.model.activeIndex, -1);
+        // The first move lands on "..", the next on the folder.
+        s.send(CommandPaletteMessage.MovedSelection({ delta: 1 }))
+          .expectExact(HtmlCommand.ScrollIntoView)
+          .resolve(HtmlCommand.ScrollIntoView, { found: true })
+          .send(CommandPaletteMessage.MovedSelection({ delta: 1 }))
+          .expectExact(HtmlCommand.ScrollIntoView)
+          .resolve(HtmlCommand.ScrollIntoView, { found: true })
+          .send(CommandPaletteMessage.PressedEnter({}))
+          .expectExact(HtmlCommand.Focus)
+          .resolve(HtmlCommand.Focus, { found: true });
+        assert.strictEqual(s.model.query, "/work/app/");
+        s.loaded("browse", { parentPath: "/work/app", entries: [] })
+          .send(CommandPaletteMessage.UpdatedQuery({ value: "/work/" }))
+          .loaded("browse", {
+            parentPath: "/work",
+            entries: [{ name: "app", fullPath: "/work/app" }],
+          })
+          .send(CommandPaletteMessage.MovedSelection({ delta: 1 }))
+          .expectExact(HtmlCommand.ScrollIntoView)
+          .resolve(HtmlCommand.ScrollIntoView, { found: true })
+          .send(CommandPaletteMessage.MovedSelection({ delta: 1 }))
+          .expectExact(HtmlCommand.ScrollIntoView)
+          .resolve(HtmlCommand.ScrollIntoView, { found: true })
+          .send(CommandPaletteMessage.PressedEnter({ primaryModifier: true }))
+          .expectExact(
+            AddPaletteProject.make({
+              operation: SidebarOperation.AddProject({ workspaceRoot: "/work", title: "work" }),
+            }),
+          );
+        const project = { environmentId: memoryEnvironmentId, projectId: ProjectId.make("work") };
+        s.resolve(AddPaletteProject, CommandPaletteMessage.AddedProject({ project })).emitted(
+          CommandPaletteEvents.RequestedCreateThread({ project }),
+          CommandPaletteEvents.RequestedClose(),
+        );
+      }),
   );
 });

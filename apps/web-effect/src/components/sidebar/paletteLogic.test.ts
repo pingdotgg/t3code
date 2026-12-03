@@ -4,8 +4,10 @@ import { assert, describe, it } from "@effect/vitest";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "../../lib/keybindings.ts";
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
 import {
+  addProjectRemoteSources,
   buildPaletteGroups,
   NO_CAPABILITIES,
+  paletteBrowse,
   type PaletteCapabilities,
   type PaletteInput,
 } from "./paletteLogic.ts";
@@ -129,5 +131,77 @@ describe("command palette rows", () => {
     const actions = groups.find((group) => group.id === "actions");
     assert.isAtMost(actions?.items.length ?? 0, 3);
     assert.isTrue(groups.some((group) => group.id === "threads"));
+  });
+});
+
+describe("command palette folder browsing", () => {
+  const browse = (query: string, overrides: Partial<Parameters<typeof paletteBrowse>[0]> = {}) =>
+    paletteBrowse({
+      query,
+      enabled: true,
+      platform: "MacIntel",
+      cwd: null,
+      listing: {
+        parentPath: "/Users/me",
+        entries: [
+          { name: "projects", fullPath: "/Users/me/projects" },
+          { name: "photos", fullPath: "/Users/me/photos" },
+          { name: ".config", fullPath: "/Users/me/.config" },
+        ],
+      },
+      pending: false,
+      pinned: "",
+      highlighted: undefined,
+      ...overrides,
+    });
+
+  it("list a typed path's folders under .., and Tab completes the one that matches", () => {
+    const listed = browse("/Users/me/");
+    assert.deepStrictEqual(listed.target, { partialPath: "/Users/me/", cwd: null });
+    assert.deepStrictEqual(
+      listed.groups.flatMap((group) => group.items.map((item) => item.label)),
+      ["..", "projects", "photos"],
+    );
+    // A trailing separator adds the listed folder itself.
+    assert.strictEqual(listed.resolvedPath, "/Users/me");
+    assert.isFalse(listed.createsFolder);
+    assert.deepStrictEqual(browse("~/pr").tab, { _tag: "Query", query: "~/projects/" });
+  });
+
+  it("offer to create a folder the listing lacks, and hold relative paths without a project", () => {
+    assert.isTrue(browse("~/new-app").createsFolder);
+    assert.strictEqual(browse("~/projects").resolvedPath, "/Users/me/projects");
+    const relative = browse("./src");
+    assert.isTrue(relative.relativeNeedsProject);
+    assert.isNull(relative.target);
+    assert.deepStrictEqual(relative.groups, []);
+    assert.isFalse(browse("projects").browsing);
+  });
+});
+
+describe("add project sources", () => {
+  it("list a Git URL and every offered host, which needs setup until discovery reports it", () => {
+    const sources = addProjectRemoteSources(null, undefined);
+    assert.deepStrictEqual(
+      sources.map((source) => [source.source, source.ready]),
+      [
+        ["url", true],
+        ["github", false],
+      ],
+    );
+    const [group] = buildPaletteGroups(
+      input({
+        submenu: "add-project",
+        environments: [{ id: memoryEnvironmentId, label: "Local", primary: true }],
+        remoteSources: sources,
+      }),
+    );
+    assert.strictEqual(group?.label, "Sources");
+    const github = group?.items.find((item) => item.id === "add:github:not-ready");
+    assert.isDefined(github?.setupRequired);
+    assert.deepStrictEqual(github?.action, {
+      _tag: "OpenSettingsSection",
+      section: "source-control",
+    });
   });
 });

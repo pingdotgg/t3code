@@ -20,20 +20,40 @@ import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { formatRelativeTimeLabel } from "../../lib/time.ts";
 import {
+  type AddProjectRemoteSource,
   addProjectRemoteSourceLabel,
   addProjectRemoteSourcePathHint,
+  buildAddProjectRemoteSourceReadiness,
   getAddProjectInitialQuery,
+  getCloneDestinationBrowsePath,
   getCloneDestinationPath,
-  getCloneDirectoryName,
+  getCloneDirectoryLeafName,
   getCloneDirectoryPath,
   normalizePastedCloneUrl,
+  type OfferedSourceControlProviders,
+  sortAddProjectProviderSources,
 } from "@t3tools/client-runtime/operations/projects";
-import { type ResolvedKeybindingsConfig, SourceControlProviderKind } from "@t3tools/contracts";
+import {
+  filterFilesystemBrowseEntries,
+  getFilesystemBrowsePath,
+  getFilesystemBrowseTabCompletion,
+} from "@t3tools/client-runtime/state/filesystem";
+import {
+  appendBrowsePathSegment,
+  hasTrailingPathSeparator,
+  isExplicitRelativeProjectPath,
+  isWindowsPlatform,
+} from "@t3tools/client-runtime/state/projects";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import type {
   EnvironmentId,
+  FilesystemBrowseEntry,
+  FilesystemBrowseResult,
   ProviderInstanceId,
   ScopedProjectRef,
   ScopedThreadRef,
+  SourceControlDiscoveryResult,
+  SourceControlProviderKind,
   ThreadId,
 } from "@t3tools/contracts";
 import { SettingsSectionId } from "../../routes.ts";
@@ -113,11 +133,15 @@ export type PaletteAction =
   | { readonly _tag: "ThreadAction"; readonly thread: ScopedThreadRef; readonly action: string }
   | { readonly _tag: "Operation"; readonly operation: SidebarOperation }
   | { readonly _tag: "Submenu"; readonly submenu: string }
+  /** A folder row or `..` while a path is typed: the field becomes `query`, and stays open. */
+  | { readonly _tag: "BrowseTo"; readonly query: string }
   | {
       readonly _tag: "EnterInput";
       readonly mode: PaletteInputMode;
       /** The machine the project goes on; absent is the primary. */
       readonly environmentId?: EnvironmentId | undefined;
+      /** The host a "clone-repository" step looks the repository up on. */
+      readonly provider?: SourceControlProviderKind | undefined;
     }
   | {
       readonly _tag: "OpenFile";
@@ -205,6 +229,8 @@ export interface PaletteItem {
   readonly projectTitle?: string;
   /** The context-menu icon of a current-thread action row. */
   readonly menuIcon?: SidebarMenuIcon;
+  /** A source whose host isn't set up; the row opens its settings, and this says why. */
+  readonly setupRequired?: string | undefined;
   /** Why a thread row matched when its title does not show it, e.g. its pull request. */
   readonly hint?: SearchMatchHint | undefined;
   /** The message a thread row is listed for, shown as "You:" or "Agent:" and the excerpt. */
@@ -256,6 +282,8 @@ export interface PaletteInput {
   readonly currentThemeId?: string | null | undefined;
   /** The keymap the rows' shortcut labels follow. */
   readonly keybindings: ResolvedKeybindingsConfig;
+  /** The add-project sources' clone hosts for the machine shown, as `addProjectRemoteSources`. */
+  readonly remoteSources?: ReadonlyArray<PaletteRemoteSource> | undefined;
 }
 
 /** The input plus the resolvers every label goes through, so search matches the shown text. */
@@ -923,51 +951,85 @@ function nestedSearchItems(
   });
 }
 
+/** A clone host the add-project sources offer, and whether it's ready to use. */
+export interface PaletteRemoteSource {
+  readonly source: AddProjectRemoteSource;
+  readonly ready: boolean;
+  readonly hint: string | null;
+}
+
+/**
+ * apps/web's add-project clone sources: a Git URL, then every offered host, ready ones first and
+ * each set by name. A host the discovery hasn't reported yet needs setup, as in apps/web.
+ */
+export function addProjectRemoteSources(
+  discovery: SourceControlDiscoveryResult | null,
+  offered: OfferedSourceControlProviders | undefined,
+  resolve: M = mFallback,
+): ReadonlyArray<PaletteRemoteSource> {
+  const readiness = buildAddProjectRemoteSourceReadiness(discovery, resolve);
+  return (["url", ...sortAddProjectProviderSources(readiness, offered)] as const).map((source) => ({
+    source,
+    ...readiness(source),
+  }));
+}
+
 /** apps/web's add-project sources for one machine: a new project, a folder, or a clone. */
 function addProjectSourceGroups(
   input: PaletteContext,
-  environmentId: EnvironmentId | undefined,
+  environmentId: EnvironmentId,
+  primary: boolean,
 ): ReadonlyArray<PaletteGroup> {
   const { m } = input;
-  const on = environmentId === undefined ? {} : { environmentId };
-  return [
+  const on = primary ? {} : { environmentId };
+  const remote = input.remoteSources ?? addProjectRemoteSources(null, undefined, m);
+  const items: Array<PaletteItem> = [
     {
-      id: "sources",
-      label: m(msg("Add project")),
-      items: [
-        {
-          id: "add:new",
-          label: m(msg("New project")),
-          description: m(msg("Start a new Git repository from a name")),
-          keywords: ["create", "repository"],
-          action: { _tag: "EnterInput", mode: "new-project", ...on },
-        },
-        {
-          id: "add:local",
-          label: m(msg("Local folder")),
-          description: m(msg("Browse a folder on disk")),
-          keywords: ["path", "directory"],
-          action: { _tag: "EnterInput", mode: "add-project-path", ...on },
-        },
-        {
-          id: "add:url",
-          label: addProjectRemoteSourceLabel("url", m),
-          description: m(msg("Clone from a remote URL")),
-          keywords: ["clone", "git", "url", "remote"],
-          action: { _tag: "EnterInput", mode: "clone-url", ...on },
-        },
-        {
-          id: "add:github",
-          label: addProjectRemoteSourceLabel(GITHUB, m),
-          description: m(
-            msg`Clone ${{ source: addProjectRemoteSourceLabel(GITHUB, m) }} ${{ hint: addProjectRemoteSourcePathHint(GITHUB, m) }}`,
-          ),
-          keywords: ["clone", "github", "repository"],
-          action: { _tag: "EnterInput", mode: "clone-repository", ...on },
-        },
-      ],
+      id: "add:local",
+      label: m(msg("Local folder")),
+      description: m(msg("Browse a folder on disk")),
+      keywords: ["local", "folder", "directory", "browse"],
+      action: { _tag: "EnterInput", mode: "add-project-path", ...on },
     },
   ];
+  if (input.caps.newProjects.includes(environmentId)) {
+    items.unshift({
+      id: "add:new",
+      label: m(msg("New project")),
+      description: m(msg("Start a new Git repository from a name")),
+      keywords: ["new project", "create", "empty", "repository", "git init"],
+      action: { _tag: "EnterInput", mode: "new-project", ...on },
+    });
+  }
+  for (const { source, ready, hint } of remote) {
+    const label = addProjectRemoteSourceLabel(source, m);
+    items.push({
+      id: ready ? `add:${source}` : `add:${source}:not-ready`,
+      label: source === "url" ? m(msg("Git URL")) : m(msg`${{ source: label }} repository`),
+      description:
+        source === "url"
+          ? m(msg("Clone from a remote URL"))
+          : m(
+              msg`Clone ${{ source: label }} ${{ hint: addProjectRemoteSourcePathHint(source, m) }}`,
+            ),
+      keywords: ["clone", "remote", "repository", "repo", "git", label],
+      ...(ready
+        ? {
+            action:
+              source === "url"
+                ? { _tag: "EnterInput", mode: "clone-url", ...on }
+                : { _tag: "EnterInput", mode: "clone-repository", provider: source, ...on },
+          }
+        : {
+            // apps/web's Setup Required button: the host's settings, since it can't clone yet.
+            action: { _tag: "OpenSettingsSection", section: "source-control" },
+            setupRequired:
+              hint ??
+              m(msg("Open Settings -> Source control & issues to configure this provider.")),
+          }),
+    });
+  }
+  return [{ id: "sources", label: m(msg("Sources")), items }];
 }
 
 const isSearchSubmenu = (submenu: string) => submenu === "files" || submenu === "contents";
@@ -1026,9 +1088,7 @@ function addProjectGroups(input: PaletteContext): ReadonlyArray<PaletteGroup> {
       },
     ];
   }
-  if (environments.length === 1) {
-    return addProjectSourceGroups(input, only.primary ? undefined : only.id);
-  }
+  if (environments.length === 1) return addProjectSourceGroups(input, only.id, only.primary);
   return [
     {
       id: "environments",
@@ -1080,7 +1140,9 @@ function submenuGroups(input: PaletteContext, submenu: string): ReadonlyArray<Pa
       if (submenu.startsWith("add-project:")) {
         const id = submenu.slice("add-project:".length);
         const environment = input.environments?.find((candidate) => candidate.id === id);
-        return environment ? addProjectSourceGroups(input, environment.id) : [];
+        return environment
+          ? addProjectSourceGroups(input, environment.id, environment.primary)
+          : [];
       }
       if (!submenu.startsWith("thread:")) return [];
       const thread = input.activeThread;
@@ -1298,53 +1360,71 @@ export function flattenPalette(groups: ReadonlyArray<PaletteGroup>): ReadonlyArr
   return groups.flatMap((group) => group.items);
 }
 
-export function inputModePlaceholder(mode: PaletteInputMode, resolve: M = mFallback): string {
+export function inputModePlaceholder(
+  mode: PaletteInputMode,
+  resolve: M = mFallback,
+  provider: SourceControlProviderKind | null = null,
+): string {
   switch (mode) {
     case "add-project-path":
+    case "clone-destination":
       return resolve(msg("Enter project path (e.g. ~/projects/my-app)"));
     case "new-project":
       return resolve(msg("Project name"));
     case "clone-url":
-      return addProjectRemoteSourcePathHint("url", resolve);
+      return resolve(msg("Enter Git clone URL"));
     case "clone-repository":
-      return addProjectRemoteSourcePathHint(GITHUB, resolve);
-    case "clone-destination":
-      return resolve(msg("Enter project path (e.g. ~/projects/my-app)"));
+      return provider === null
+        ? resolve(msg("Enter Git clone URL"))
+        : resolve(
+            msg`Enter ${{ source: addProjectRemoteSourceLabel(provider, resolve) }} repository (${{ hint: addProjectRemoteSourcePathHint(provider, resolve) }})`,
+          );
     case "workspace-folder":
       return resolve(msg("Choose a workspace folder"));
   }
 }
 
-const GITHUB = SourceControlProviderKind.make("github");
-
 /** What a clone step remembers between the repository and its destination. */
 export interface PaletteCloneSource {
-  readonly remoteUrl?: string | undefined;
+  readonly remoteUrl: string;
+  /** The looked-up `owner/name`, which names the clone's folder. */
   readonly repository?: string | undefined;
 }
 
-/**
- * The clone a repository field names, and the folder it goes in below `~/`, as apps/web's
- * getDefaultCloneDestination. Null for an empty field.
- */
-export function cloneStep(
-  mode: "clone-url" | "clone-repository",
+/** The environment settings a clone's default destination follows. */
+export interface PaletteCloneSettings {
+  readonly addProjectBaseDirectory?: string | null | undefined;
+  readonly ghqCloneLayout?: boolean | undefined;
+}
+
+/** apps/web's getDefaultCloneDestination: the add-project folder, then the clone's own folder. */
+export function cloneDestination(
+  source: PaletteCloneSource,
+  settings: PaletteCloneSettings,
+): string {
+  return getCloneDestinationPath(
+    getAddProjectInitialQuery(settings.addProjectBaseDirectory),
+    getCloneDirectoryPath(source.remoteUrl, settings.ghqCloneLayout === true, source.repository),
+  );
+}
+
+/** The folder a clone keeps at the end of its destination while folders are browsed. */
+export const cloneLeafName = (source: PaletteCloneSource, settings: PaletteCloneSettings) =>
+  getCloneDirectoryLeafName(
+    source.remoteUrl,
+    settings.ghqCloneLayout === true,
+    source.repository ?? source.remoteUrl,
+  );
+
+/** The clone a pasted URL names, as apps/web's URL source; null for an empty field. */
+export function cloneUrlStep(
   value: string,
+  settings: PaletteCloneSettings,
 ): { readonly source: PaletteCloneSource; readonly destination: string } | null {
   const trimmed = value.trim();
   if (trimmed.length === 0) return null;
-  const base = getAddProjectInitialQuery(null);
-  if (mode === "clone-repository") {
-    return {
-      source: { repository: trimmed },
-      destination: getCloneDestinationPath(base, getCloneDirectoryName(trimmed)),
-    };
-  }
-  const remoteUrl = normalizePastedCloneUrl(trimmed);
-  return {
-    source: { remoteUrl },
-    destination: getCloneDestinationPath(base, getCloneDirectoryPath(remoteUrl, false)),
-  };
+  const source = { remoteUrl: normalizePastedCloneUrl(trimmed) };
+  return { source, destination: cloneDestination(source, settings) };
 }
 
 export function addProjectOperation(
@@ -1371,9 +1451,182 @@ export function addProjectOperation(
         : SidebarOperation.CloneProject({
             title: inferProjectTitleFromPath(trimmed),
             destinationPath: trimmed,
-            ...(clone.remoteUrl ? { remoteUrl: clone.remoteUrl } : {}),
-            ...(clone.repository ? { provider: "github", repository: clone.repository } : {}),
+            remoteUrl: clone.remoteUrl,
             ...on,
           });
   }
+}
+
+/** apps/web's getEnvironmentBrowsePlatform: the server's OS as `navigator.platform` spells it. */
+export function browsePlatformOf(os: string | null | undefined): string {
+  if (os === "windows") return "Win32";
+  if (os === "darwin") return "MacIntel";
+  if (os === "linux") return "Linux";
+  return typeof navigator === "undefined" ? "" : navigator.platform;
+}
+
+/** apps/web's filterPinnedBrowseEntries: a clone's own folder name never filters the listing. */
+function filterPinnedBrowseEntries(
+  entries: ReadonlyArray<FilesystemBrowseEntry>,
+  filterQuery: string,
+  pinned: string,
+  caseSensitive: boolean,
+) {
+  const namesMatch = (left: string, right: string) =>
+    caseSensitive ? left === right : left.toLowerCase() === right.toLowerCase();
+  const { visibleEntries } = filterFilesystemBrowseEntries(
+    entries,
+    namesMatch(filterQuery, pinned) ? "" : filterQuery,
+  );
+  const normalized = filterQuery.normalize("NFC");
+  const normalizedMatches = entries.filter((entry) =>
+    namesMatch(entry.name.normalize("NFC"), normalized),
+  );
+  const exactEntry =
+    filterQuery.length > 0
+      ? (entries.find((entry) => namesMatch(entry.name, filterQuery)) ??
+        (normalizedMatches.length === 1 ? normalizedMatches[0] : null))
+      : null;
+  return { visibleEntries, exactEntry: exactEntry ?? null };
+}
+
+/** A typed path's folder browsing, as apps/web's command palette derives it from the field. */
+export interface PaletteBrowse {
+  readonly browsing: boolean;
+  /** `./` or `../` with no open project on the browsed machine to start from. */
+  readonly relativeNeedsProject: boolean;
+  /** The listing to read, or null when there is none to read. */
+  readonly target: { readonly partialPath: string; readonly cwd: string | null } | null;
+  readonly groups: ReadonlyArray<PaletteGroup>;
+  readonly entries: ReadonlyArray<FilesystemBrowseEntry>;
+  /** The folder Enter adds: the listed folder, the entry the field names, or the field itself. */
+  readonly resolvedPath: string;
+  /** Enter creates the folder: the field names no listed folder. */
+  readonly createsFolder: boolean;
+  /** What Tab does: browse into or up, complete the name, or nothing. */
+  readonly tab:
+    | { readonly _tag: "Query"; readonly query: string }
+    | { readonly _tag: "Hold" }
+    | null;
+}
+
+export const NOT_BROWSING: PaletteBrowse = {
+  browsing: false,
+  relativeNeedsProject: false,
+  target: null,
+  groups: [],
+  entries: [],
+  resolvedPath: "",
+  createsFolder: false,
+  tab: null,
+};
+
+export function paletteBrowse(
+  input: {
+    readonly query: string;
+    readonly enabled: boolean;
+    readonly platform: string;
+    /** The open project's folder on the browsed machine, which `./` starts from. */
+    readonly cwd: string | null;
+    /** The listing of `target`, once it loaded; `pending` while it loads. */
+    readonly listing: FilesystemBrowseResult | null;
+    readonly pending: boolean;
+    /** A clone's folder name, which stays at the end of the destination. */
+    readonly pinned: string;
+    /** The highlighted row's id, which Tab browses into. */
+    readonly highlighted: string | undefined;
+  },
+  resolve: M = mFallback,
+): PaletteBrowse {
+  const { query, platform, pinned } = input;
+  const path = getFilesystemBrowsePath(query, platform, input.enabled);
+  if (!path.isBrowsing) return NOT_BROWSING;
+  const relativeNeedsProject = isExplicitRelativeProjectPath(query.trim()) && input.cwd === null;
+  const caseSensitive = !isWindowsPlatform(platform);
+  const all = input.listing?.entries ?? [];
+  const { visibleEntries, exactEntry: exact } =
+    pinned.length > 0
+      ? filterPinnedBrowseEntries(all, path.filterQuery, pinned, caseSensitive)
+      : filterFilesystemBrowseEntries(all, path.filterQuery);
+  const exactEntry = exact ?? null;
+  const into = (name: string) =>
+    pinned.length > 0
+      ? getCloneDestinationBrowsePath({
+          browseDirectoryPath: path.directoryPath,
+          selectedDirectoryName: name,
+          cloneDirectoryName: pinned,
+          caseSensitive,
+        })
+      : appendBrowsePathSegment(path.directoryPath, name);
+  const up =
+    !relativeNeedsProject && path.canBrowseUp && path.parentPath !== null
+      ? getCloneDestinationPath(path.parentPath, pinned)
+      : null;
+  const items: Array<PaletteItem> = [
+    ...(up === null
+      ? []
+      : [
+          {
+            id: "browse:up",
+            label: "..",
+            keywords: [],
+            action: { _tag: "BrowseTo", query: up } as const,
+          },
+        ]),
+    ...visibleEntries.map((entry): PaletteItem => ({
+      id: `browse:${entry.fullPath}`,
+      label: entry.name,
+      keywords: [],
+      action: { _tag: "BrowseTo", query: into(entry.name) },
+    })),
+  ];
+  const listed = input.listing !== null;
+  const trailing = hasTrailingPathSeparator(query);
+  const highlighted = items.find((item) => item.id === input.highlighted);
+  const completion =
+    highlighted === undefined
+      ? getFilesystemBrowseTabCompletion(visibleEntries, path.filterQuery)
+      : null;
+  const tab: PaletteBrowse["tab"] = relativeNeedsProject
+    ? null
+    : highlighted?.action._tag === "BrowseTo"
+      ? { _tag: "Query", query: highlighted.action.query }
+      : completion?.isComplete
+        ? { _tag: "Query", query: into(completion.name) }
+        : completion !== null && pinned.length === 0
+          ? { _tag: "Query", query: `${path.directoryPath}${completion.name}` }
+          : input.pending
+            ? { _tag: "Hold" }
+            : null;
+  return {
+    browsing: true,
+    relativeNeedsProject,
+    target:
+      path.directoryPath.length > 0 && !relativeNeedsProject
+        ? { partialPath: path.directoryPath, cwd: input.cwd }
+        : null,
+    groups:
+      relativeNeedsProject || items.length === 0
+        ? []
+        : [
+            {
+              id: "directories",
+              label:
+                pinned.length > 0
+                  ? resolve(msg("Select where to clone"))
+                  : resolve(msg("Directories")),
+              items,
+            },
+          ],
+    entries: visibleEntries,
+    resolvedPath: trailing
+      ? (input.listing?.parentPath ?? query.trim())
+      : (exactEntry?.fullPath ?? query.trim()),
+    createsFolder:
+      !relativeNeedsProject &&
+      !input.pending &&
+      query.trim().length > 0 &&
+      (trailing ? !listed : exactEntry === null),
+    tab,
+  };
 }
