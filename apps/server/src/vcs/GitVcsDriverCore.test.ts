@@ -1889,6 +1889,41 @@ describe("pullCurrentBranch", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("does not fast-forward a branch switched to after the pull checked HEAD", () =>
+    Effect.gen(function* () {
+      const { cwd, updater, initialBranch } = yield* cloneBehindRemote;
+      const baseHead = yield* git(cwd, ["rev-parse", "HEAD"]);
+      yield* git(updater, ["checkout", "-b", "feature", "HEAD~1"]);
+      yield* writeTextFile(updater, "feature.txt", "feature\n");
+      yield* git(updater, ["add", "feature.txt"]);
+      yield* git(updater, ["commit", "-m", "feature commit"]);
+      yield* git(updater, ["push", "origin", "feature"]);
+      yield* git(cwd, ["fetch", "origin"]);
+      yield* git(cwd, ["branch", "feature", baseHead]);
+      yield* git(cwd, ["branch", "--set-upstream-to", "origin/feature", "feature"]);
+      const targetPath = NodeFS.realpathSync.native(cwd);
+      const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const spawner = ChildProcessSpawner.make((command) => {
+        if (
+          ChildProcess.isStandardCommand(command) &&
+          command.args.includes("pull") &&
+          String(command.options.cwd) === targetPath
+        ) {
+          NodeChildProcess.execFileSync("git", ["switch", "--quiet", "feature"], { cwd });
+        }
+        return delegate.spawn(command);
+      });
+      const driver = yield* makeGitVcsDriverCore().pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+
+      yield* Effect.result(driver.pullCurrentBranch(cwd));
+
+      assert.equal(yield* git(cwd, ["rev-parse", "feature"]), baseHead);
+      assert.equal(yield* git(cwd, ["rev-parse", initialBranch]), baseHead);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("does not scan the working tree to pull", () =>
     Effect.gen(function* () {
       const { cwd, initialBranch, remoteHead } = yield* cloneBehindRemote;
