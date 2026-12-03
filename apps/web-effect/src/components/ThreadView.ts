@@ -11,7 +11,6 @@ import {
   ScopedThreadRef,
 } from "@t3tools/contracts";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
-import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import {
   formatAssistantCitationHref,
   parseAssistantCitationHref,
@@ -138,7 +137,7 @@ import {
   type ContextChip,
   type ThreadMeta,
 } from "../domain/thread/timeline.ts";
-import { RuntimeModeValue, type ThreadMention } from "../domain/composer/composerSchemas.ts";
+import { RuntimeModeValue } from "../domain/composer/composerSchemas.ts";
 import { LiveClientSettings } from "../queries/LiveClientSettings.ts";
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
 import { ChildThreadInput, LiveChildThreadInputs } from "../queries/LiveChildThreadInputs.ts";
@@ -1182,9 +1181,8 @@ function scrollToEndSummaryOf(
   m: M,
 ): string | null {
   const awaitingUser =
-    snapshot?.rows.some(
-      (row) => row._tag === "ApprovalRequest" || row._tag === "UserInputRequest",
-    ) ?? false;
+    snapshot?.rows.some((row) => row._tag === "ApprovalRequest") === true ||
+    (snapshot?.meta.pendingQuestions.length ?? 0) > 0;
   const queued = snapshot?.meta.queued.length ?? 0;
   const parts = [
     childInputs.length === 0 || awaitingUser

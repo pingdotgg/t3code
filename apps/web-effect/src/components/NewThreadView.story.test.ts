@@ -334,6 +334,7 @@ describe("NewThreadView", () => {
         .shared(SidebarClock, AFTER_RESET)
         .loaded("config", config({}))
         .loaded("catalog", catalog(false))
+        .loaded("repositories", NO_REPOSITORIES)
         .send(submitted)
         .expectExact(LaunchThreads);
       assert.deepStrictEqual(launched(s), ["claudeAgent/haiku in plain"]);
@@ -349,6 +350,7 @@ describe("NewThreadView", () => {
         .shared(SidebarClock, AFTER_RESET)
         .loaded("config", config({}))
         .loaded("catalog", catalog(false))
+        .loaded("repositories", NO_REPOSITORIES)
         .send(submitted)
         .expectExact(LaunchThreads);
       assert.deepStrictEqual(launched(named), ["codex/gpt-5 in app"]);
@@ -446,6 +448,7 @@ describe("NewThreadView", () => {
         .shared(TerminalStore, emptyStore("terminal"))
         .loaded("catalog", catalog(false))
         .loaded("config", config({}))
+        .loaded("repositories", NO_REPOSITORIES)
         .expectExact(MintDraftThread)
         .resolve(MintDraftThread, NewThreadMessage.MintedDraftThread({ threadId }));
 
@@ -474,6 +477,7 @@ describe("NewThreadView", () => {
         .shared(SidebarClock, AFTER_RESET)
         .loaded("catalog", catalog(false))
         .loaded("config", config({}))
+        .loaded("repositories", NO_REPOSITORIES)
         .send(NewThreadMessage.RightClickedBranch({ branch: "feature/x", x: 10, y: 20 }));
       assert.deepStrictEqual(s.model.branchMenu, { branch: "feature/x", x: 10, y: 20 });
       s.send(NewThreadMessage.PickedCopyBranchName({ branch: "feature/x" }))

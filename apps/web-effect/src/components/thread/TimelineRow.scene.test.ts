@@ -5,7 +5,7 @@ import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 
 import { ThreadRow } from "../../domain/thread/timeline.ts";
-import { PlayWhileVisible } from "./mounts.ts";
+import { ObserveVisibleAnimation } from "../../lib/visibleAnimation.ts";
 import { MeasureTallEnoughToFold, TimelineRow, TimelineRowEvents } from "./TimelineRow.ts";
 
 const threadId = ThreadId.make("thread-1");
@@ -57,7 +57,7 @@ const approval = ThreadRow.ApprovalRequest({
 describe("TimelineRow", () => {
   it.effect("shimmers a compaction in progress, paused while it is off screen", () =>
     Effect.gen(function* () {
-      // apps/web's live-activity-focus: PlayWhileVisible runs the CSS shimmer only on screen.
+      // apps/web's live-activity-focus: ObserveVisibleAnimation runs the CSS shimmer only on screen.
       const compaction = yield* HtmlScene.make(TimelineRow, {
         ...base,
         row: ThreadRow.Compaction({
@@ -71,12 +71,12 @@ describe("TimelineRow", () => {
           active: true,
         }),
       });
-      compaction.expectMount(PlayWhileVisible());
+      compaction.expectMount(ObserveVisibleAnimation({}));
       const working = yield* HtmlScene.make(TimelineRow, {
         ...base,
         row: ThreadRow.Working({ id: "working-1", startedAt: "", compacting: true }),
       });
-      working.expectMount(PlayWhileVisible());
+      working.expectMount(ObserveVisibleAnimation({}));
     }),
   );
 

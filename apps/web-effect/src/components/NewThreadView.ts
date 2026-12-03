@@ -1,5 +1,5 @@
 import { Command, Component, Mount, Router, Subscription, UiSchema, type View } from "effect/ui";
-import { Html, HtmlCommand } from "effect/ui/html";
+import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 import {
   AuthFilesystemReadScope,
   AuthTerminalOperateScope,
@@ -34,12 +34,16 @@ import {
   FolderPlus,
   GitBranch,
   History,
+  Copy,
+  PanelBottom,
+  PanelRight,
   Pin,
   PinOff,
   RefreshCw,
   SquareMenu,
 } from "lucide";
 import { msg, type M as Messages } from "gt-i18n";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { projectKey } from "@t3tools/client-runtime/state/entities";
 import {
   deriveLogicalProjectKeyFromSettings,
@@ -65,8 +69,10 @@ import { DEFAULT_PROJECT_GROUPING } from "../lib/projectGroups.ts";
 import {
   type KeybindingCommand,
   keybindingsOf,
+  resolveHandledCommand,
   shortcutLabelForCommand,
 } from "../lib/keybindings.ts";
+import { isElectron } from "../lib/desktop.ts";
 import { storedJson } from "../lib/storage.ts";
 import { AppRoute, DraftId, threadRoute } from "../routes.ts";
 import * as ComposerApi from "../services/ComposerApi.ts";
@@ -86,6 +92,7 @@ import {
 import {
   Alert,
   Button,
+  ContextMenu,
   InlineButton,
   inlineButtonClass,
   Input,
@@ -112,6 +119,15 @@ import {
 } from "./newThread/newThreadWorktree.ts";
 import { WorktreeRepositoriesControl } from "./newThread/WorktreeRepositoriesControl.ts";
 import { Composer } from "./Composer.ts";
+import { RightPanelStore, TerminalStore } from "./app/appCommands.ts";
+import {
+  rightPanelOpenIn,
+  terminalOpenIn,
+  withRightPanelOpen,
+  withTerminalOpen,
+} from "./app/appState.ts";
+import { nativeMenu, ShowNativeMenu } from "./desktop/menus/nativeMenu.ts";
+import { CopyText } from "./panel/clipboard.ts";
 import { MachineIcon } from "./settings/AgentsMachineIcon.ts";
 import { ProjectAvatar } from "./sidebar/sidebarVisuals.ts";
 import { SidebarClock } from "./sidebar/sidebarClock.ts";
@@ -180,6 +196,7 @@ export const NewThreadProps = Schema.Struct({
   initialBranch: Schema.optional(Schema.String),
   /** The model a fresh draft starts on, such as from a prompt link; absent follows the project. */
   initialModel: Schema.optional(ModelChoice),
+  theme: Schema.optional(Schema.Literals(["dark", "light"])),
 });
 export type NewThreadProps = typeof NewThreadProps.Type;
 
@@ -208,6 +225,11 @@ const DraftSession = Schema.Struct({
   worktreeRepositories: Schema.NullOr(Schema.Array(Schema.String)).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
+  /**
+   * The thread id the draft starts as, minted with the session as apps/web's draft thread: its
+   * terminal and right panel are kept under it, and carry over to the thread it becomes.
+   */
+  threadId: Schema.optional(ThreadId),
 });
 type DraftSession = typeof DraftSession.Type;
 
@@ -225,6 +247,7 @@ const Picker = Schema.Literals([
   "branch",
   "repositories",
   "permissions",
+  "run-context",
 ]);
 
 // apps/web's DraftHeroProjectHeading: the heading reads as one sentence only while that
@@ -307,6 +330,12 @@ export const NewThreadModel = Schema.Struct({
   detailsPopoverOpen: Schema.Boolean,
   detailsFits: Schema.Boolean,
   detailsTall: Schema.Boolean,
+  /** The draft session's thread id; null until one is minted. */
+  draftThreadId: Schema.NullOr(ThreadId),
+  /** The branch whose "Copy branch name" menu is open at the pointer, on the web. */
+  branchMenu: Schema.NullOr(
+    Schema.Struct({ branch: Schema.String, x: Schema.Number, y: Schema.Number }),
+  ),
   /** The model last picked in any composer here (apps/web's sticky selection). */
   stickyModel: Schema.NullOr(ModelChoice),
 });
@@ -348,6 +377,14 @@ export const NewThreadMessage = UiSchema.TaggedEnum({
   SucceededLaunchThread: { threadId: ThreadId, background: Schema.Boolean },
   FailedLaunchThread: { message: Schema.String },
   MintedDraft: { draftId: DraftId },
+  MintedDraftThread: { threadId: ThreadId },
+  PressedToggleTerminal: {},
+  PressedToggleRightPanel: {},
+  RequestedOpenTerminal: {},
+  PressedPanelShortcut: { command: Schema.String },
+  RightClickedBranch: { branch: Schema.String, x: Schema.Number, y: Schema.Number },
+  DismissedBranchMenu: {},
+  PickedCopyBranchName: { branch: Schema.String },
   PressedStartWithoutProject: {},
   SucceededEnsureScratch: { projectId: ProjectId },
   ReceivedPreviousWorktree: {
@@ -385,14 +422,23 @@ export type NewThreadEvents = typeof NewThreadEvents.Type;
 
 /** Starts one thread per model; the first one opens unless started in the background. */
 export class LaunchThreads extends Command.Service<LaunchThreads>()("t3/NewThreadLaunch", {
-  args: { inputs: Schema.Array(LaunchThreadInput), background: Schema.Boolean },
+  args: {
+    inputs: Schema.Array(LaunchThreadInput),
+    background: Schema.Boolean,
+    /** The draft's thread id, which the first thread starts as. */
+    threadId: Schema.NullOr(ThreadId),
+  },
   success: NewThreadMessage,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* ComposerApi.ComposerApi;
-      return ({ inputs, background }) =>
-        Effect.forEach(inputs, (input) => api.launchThread(input)).pipe(
+      return ({ inputs, background, threadId }) =>
+        Effect.forEach(inputs, (input, index) =>
+          index === 0 && threadId !== null
+            ? api.launchThread(input, threadId)
+            : api.launchThread(input),
+        ).pipe(
           Effect.match({
             onSuccess: ([threadId]) =>
               threadId === undefined
@@ -417,9 +463,29 @@ class MintDraft extends Command.Service<MintDraft>()("t3/NewThreadMintDraft", {
     Effect.succeed(({ session }) =>
       Effect.sync(() => {
         const draftId = DraftId.make(SecureRandom.uuidV4Unsafe());
-        draftSessionStore(draftId).write(session);
+        const threadId = ThreadId.make(SecureRandom.uuidV4Unsafe());
+        draftSessionStore(draftId).write({ ...session, threadId });
         return NewThreadMessage.MintedDraft({ draftId });
       }),
+    ),
+  );
+}
+
+/** A thread id for a draft session that has none: one saved before ids, or left by its launch. */
+export class MintDraftThread extends Command.Service<MintDraftThread>()(
+  "t3/NewThreadMintDraftThread",
+  {
+    args: {},
+    success: NewThreadMessage,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.succeed(() =>
+      Effect.sync(() =>
+        NewThreadMessage.MintedDraftThread({
+          threadId: ThreadId.make(SecureRandom.uuidV4Unsafe()),
+        }),
+      ),
     ),
   );
 }
@@ -603,6 +669,14 @@ class RefreshWorktreeRepositories extends Command.Service<RefreshWorktreeReposit
     ),
   );
 }
+
+// The draft's panels load as their own chunks, as the thread view's do.
+const TerminalDrawer = Component.lazy("TerminalDrawer", () =>
+  import("./TerminalDrawer.ts").then((module) => module.TerminalDrawer),
+);
+const DiffView = Component.lazy("DiffView", () =>
+  import("./DiffView.ts").then((module) => module.DiffView),
+);
 
 const projectsIn = (props: NewThreadProps, environmentId: EnvironmentId) =>
   props.projects.filter((p) => p.environmentId === environmentId);
@@ -859,7 +933,59 @@ const sessionOf = (model: NewThreadModel): DraftSession => ({
   startFromOrigin: model.startFromOrigin,
   worktreePath: model.worktreePath,
   worktreeRepositories: model.worktreeRepositories,
+  ...(model.draftThreadId === null ? {} : { threadId: model.draftThreadId }),
 });
+
+/**
+ * The draft's terminal and right-panel key: its thread on its machine, as apps/web keys a draft's
+ * by its route thread ref. Null while the draft has no project, where neither is available.
+ */
+const draftPanelKeyOf = (model: NewThreadModel, project: ProjectItem | undefined): string | null =>
+  model.draftThreadId === null || project === undefined
+    ? null
+    : scopedThreadKey({
+        environmentId: model.selectedEnvironmentId,
+        threadId: model.draftThreadId,
+      });
+
+type PanelStoreReads = {
+  readonly rightPanelStore: Readonly<Record<string, unknown>>;
+  readonly terminalStore: Readonly<Record<string, unknown>>;
+};
+const panelStoresOf = (reads: PanelStoreReads) => ({
+  rightPanel: reads.rightPanelStore,
+  terminal: reads.terminalStore,
+});
+
+/** The write that opens, closes or toggles the draft's terminal drawer. */
+const terminalWrite = (key: string | null, reads: PanelStoreReads, open?: boolean) =>
+  key === null
+    ? null
+    : TerminalStore.set(
+        withTerminalOpen(
+          reads.terminalStore,
+          key,
+          open ?? !terminalOpenIn(panelStoresOf(reads), key),
+        ),
+      );
+
+/** The write that toggles the draft's right panel. */
+const rightPanelWrite = (key: string | null, reads: PanelStoreReads) =>
+  key === null
+    ? null
+    : RightPanelStore.set(
+        withRightPanelOpen(
+          reads.rightPanelStore,
+          key,
+          !rightPanelOpenIn(panelStoresOf(reads), key),
+        ),
+      );
+
+/** The panel shortcuts a draft handles itself, as App does a thread's. */
+const DRAFT_PANEL_SHORTCUTS: ReadonlySet<string> = new Set([
+  "terminal.toggle",
+  "rightPanel.toggle",
+]);
 
 const modelOptionsOf = (model: NewThreadModel, props: NewThreadProps, facts: EnvironmentFacts) =>
   model.selectedEnvironmentId === props.primaryEnvironmentId
@@ -1099,7 +1225,12 @@ export const NewThreadViewNoDeps = Html.component({
   model: NewThreadModel,
   message: NewThreadMessage,
   events: NewThreadEvents,
-  reads: { i18n: I18n, now: SidebarClock },
+  reads: {
+    i18n: I18n,
+    now: SidebarClock,
+    rightPanelStore: RightPanelStore,
+    terminalStore: TerminalStore,
+  },
   // The selected environment's; another environment's values never stand in while it loads.
   queries: {
     config: {
@@ -1176,6 +1307,8 @@ export const NewThreadViewNoDeps = Html.component({
       detailsPopoverOpen: false,
       detailsFits: true,
       detailsTall: true,
+      draftThreadId: session.threadId ?? null,
+      branchMenu: null,
       stickyModel: Option.getOrNull(StickyModel.read()),
       draftId,
       scratch: session.scratch,
@@ -1196,7 +1329,13 @@ export const NewThreadViewNoDeps = Html.component({
     if (draftId === null && $.props.draftRouting === true) {
       return step.run(MintDraft.make({ session }));
     }
-    return session.scratch && session.projectId === null ? step.run(EnsureScratch.make({})) : step;
+    const minted =
+      draftId !== null && session.threadId === undefined
+        ? step.run(MintDraftThread.make({}))
+        : step;
+    return session.scratch && session.projectId === null
+      ? minted.run(EnsureScratch.make({}))
+      : minted;
   },
   update: {
     SelectedEnvironment: ($, { environmentId }) => {
@@ -1311,7 +1450,11 @@ export const NewThreadViewNoDeps = Html.component({
       return pending === null
         ? $.model
         : $.evolve({ pendingLaunch: null }).run(
-            LaunchThreads.make({ inputs: pending.inputs, background: pending.background }),
+            LaunchThreads.make({
+              inputs: pending.inputs,
+              background: pending.background,
+              threadId: $.model.draftThreadId,
+            }),
           );
     },
     SucceededApproveWorktreeLayout: ($) => {
@@ -1319,7 +1462,11 @@ export const NewThreadViewNoDeps = Html.component({
       return pending === null
         ? $.model
         : $.evolve({ pendingLaunch: null }).run(
-            LaunchThreads.make({ inputs: pending.inputs, background: pending.background }),
+            LaunchThreads.make({
+              inputs: pending.inputs,
+              background: pending.background,
+              threadId: $.model.draftThreadId,
+            }),
           );
     },
     FoundUnapprovedWorktreeLayout: ($, { commands }) =>
@@ -1456,7 +1603,9 @@ export const NewThreadViewNoDeps = Html.component({
         ...extras.map((extra) => ({ ...base, ...extra, modelOptions: [] })),
       ];
       if (workspace.type !== "worktree") {
-        return $.evolve({ error: null }).run(LaunchThreads.make({ inputs, background }));
+        return $.evolve({ error: null }).run(
+          LaunchThreads.make({ inputs, background, threadId: $.model.draftThreadId }),
+        );
       }
       // The project's own worktree commands run only once a person approved their text. The
       // prompt waits here, and goes back to the composer if the send is called off.
@@ -1497,6 +1646,52 @@ export const NewThreadViewNoDeps = Html.component({
     FailedLaunchThread: ($, { message }) => $.evolve({ error: message }),
     MintedDraft: ($, { draftId }) =>
       $.run(Router.replace(AppRoute, AppRoute.Draft({ params: { draftId } })).pipe(Command.asNoop)),
+    MintedDraftThread: ($, { threadId }) => $.evolve({ draftThreadId: threadId }),
+    PressedToggleTerminal: ($) => {
+      const project = projectOf($.model, $.props, environmentFactsOf($.queries));
+      const write = terminalWrite(draftPanelKeyOf($.model, project), $.reads);
+      return write === null ? $.model : $.run(write);
+    },
+    RequestedOpenTerminal: ($) => {
+      const project = projectOf($.model, $.props, environmentFactsOf($.queries));
+      const write = terminalWrite(draftPanelKeyOf($.model, project), $.reads, true);
+      return write === null ? $.model : $.run(write);
+    },
+    PressedToggleRightPanel: ($) => {
+      const project = projectOf($.model, $.props, environmentFactsOf($.queries));
+      const write = rightPanelWrite(draftPanelKeyOf($.model, project), $.reads);
+      return write === null ? $.model : $.run(write);
+    },
+    PressedPanelShortcut: ($, { command }) => {
+      const project = projectOf($.model, $.props, environmentFactsOf($.queries));
+      const key = draftPanelKeyOf($.model, project);
+      const write =
+        command === "terminal.toggle" ? terminalWrite(key, $.reads) : rightPanelWrite(key, $.reads);
+      return write === null ? $.model : $.run(write);
+    },
+    // apps/web's branch context menu: the desktop app's is the OS one.
+    RightClickedBranch: ($, { branch, x, y }) =>
+      isElectron
+        ? $.run(
+            ...nativeMenu(
+              [
+                {
+                  id: "copy-branch-name",
+                  label: messagesFor($.reads.i18n.locale)(msg("Copy branch name")),
+                  icon: "copy",
+                },
+              ],
+              { x, y },
+              (action): NewThreadMessage =>
+                action === "copy-branch-name"
+                  ? NewThreadMessage.PickedCopyBranchName({ branch })
+                  : NewThreadMessage.DismissedBranchMenu(),
+            ),
+          )
+        : $.evolve({ branchMenu: { branch, x, y } }),
+    DismissedBranchMenu: ($) => $.evolve({ branchMenu: null }),
+    PickedCopyBranchName: ($, { branch }) =>
+      $.evolve({ branchMenu: null }).run(CopyText.make({ text: branch })),
     PressedStartWithoutProject: ($) =>
       $.evolve({
         scratch: true,
@@ -1616,6 +1811,21 @@ export const NewThreadViewNoDeps = Html.component({
   subscriptions: ({ model, props, queries }) => {
     const project = projectOf(model, props, environmentFactsOf(queries));
     return [
+      // App leaves the panel toggles to a draft, whose panels are kept under its own thread.
+      draftPanelKeyOf(model, project) !== null &&
+        HtmlSubscription.onDocument(
+          "keydown",
+          (press) => {
+            if (press.defaultPrevented || press.composing || press.repeat) return undefined;
+            const command = resolveHandledCommand(press, DRAFT_PANEL_SHORTCUTS, {
+              keybindings: keybindingsOf(queries.config),
+            });
+            return command === null
+              ? undefined
+              : NewThreadMessage.PressedPanelShortcut({ command });
+          },
+          { preventDefault: true },
+        ),
       // Refs follow the selected project's checkout; projects can arrive after the view mounts.
       project !== undefined &&
         Subscription.make("refs", project.workspaceRoot, (cwd) =>
@@ -1993,6 +2203,19 @@ export const NewThreadViewNoDeps = Html.component({
       },
     });
 
+    // apps/web's ComposerContextLabel: a narrow strip keeps only its controls' icons.
+    const stripLabel = (text: string) =>
+      h.span
+        .attr("data-composer-label", "")
+        .class("min-w-0 max-w-[240px] @max-sm/composer-surface:max-w-0")
+        .children(
+          h.span
+            .class(
+              "block w-full min-w-0 max-w-[240px] truncate transition-opacity duration-180 ease-drawer motion-reduce:transition-none @max-sm/composer-surface:opacity-0",
+            )
+            .children(text),
+        );
+
     // apps/web's locked strip rows: not a picker, but still named in a tooltip.
     const lockedRow = (
       key: string,
@@ -2006,7 +2229,7 @@ export const NewThreadViewNoDeps = Html.component({
         render: (tooltip) =>
           tooltip(h.button.attr("type", "button"))
             .class(LOCKED_ROW)
-            .children(icon, h.span.class("min-w-0 truncate").children(label)),
+            .children(icon, stripLabel(label)),
       });
 
     const environmentLabel = activeOption?.label ?? environment?.label ?? m(msg("Run on"));
@@ -2044,10 +2267,7 @@ export const NewThreadViewNoDeps = Html.component({
                       .trigger({ element: h.button.attr("type", "button") })
                       .attr("aria-label", m(msg("Run on")))
                       .class(STRIP_CONTROL, "min-w-0 max-w-full")
-                      .children(
-                        environmentIcon,
-                        h.span.class("max-w-[240px] truncate").children(environmentLabel),
-                      ),
+                      .children(environmentIcon, stripLabel(environmentLabel)),
                   ),
               }),
               Menu.Popup(h, menu)
@@ -2134,10 +2354,7 @@ export const NewThreadViewNoDeps = Html.component({
                         .trigger({ element: h.button.attr("type", "button") })
                         .attr("aria-label", m(msg("Workspace")))
                         .class(STRIP_CONTROL, "min-w-0 shrink")
-                        .children(
-                          workspaceIcon(envMode),
-                          h.span.class("max-w-[240px] truncate").children(workspaceLabel(envMode)),
-                        ),
+                        .children(workspaceIcon(envMode), stripLabel(workspaceLabel(envMode))),
                     ),
                 }),
                 Menu.Popup(h, menu)
@@ -2193,6 +2410,165 @@ export const NewThreadViewNoDeps = Html.component({
               ),
           });
 
+    // apps/web's RunContextSelector: below @xl the machine and workspace pickers are one menu.
+    const forcedWorktree = extraModels.length > 0;
+    const runContextLabel = showEnvironmentIndicator
+      ? environmentLabel
+      : m(forcedWorktree ? NEW_WORKTREE : workspaceLabel(envMode));
+    const runContextControl = Menu.Root(h, {
+      key: "run-context",
+      props: {
+        open: model.picker === "run-context",
+        side: "top",
+        align: "start",
+        items: [
+          ...(canPickEnvironment
+            ? environmentOptions.map((env) => ({
+                value: env.environmentId,
+                label: env.label,
+                checked: env.environmentId === model.selectedEnvironmentId,
+              }))
+            : []),
+          ...workspaceModes.map((mode) => ({
+            value: mode,
+            label: mode === "previous" ? m(msg("Previous worktree")) : workspaceLabel(mode),
+            checked: envMode === mode,
+            ...(mode === "local" && forcedWorktree ? { disabled: true } : {}),
+          })),
+        ],
+      },
+      onEmit: Menu.events(h, {
+        ...pickerEvents("run-context"),
+        onPick: (value) => {
+          const picked = environmentOptions.find((env) => env.environmentId === value);
+          if (picked !== undefined) {
+            return NewThreadMessage.SelectedEnvironment({ environmentId: picked.environmentId });
+          }
+          return NewThreadMessage.SelectedEnvMode({
+            envMode: value === "worktree" || value === "previous" ? value : "local",
+          });
+        },
+      }),
+      view: (menu) =>
+        h.span.class("inline-flex min-w-0 max-w-[48%] flex-initial").children(
+          Tooltip.Trigger(h, {
+            key: "run-context-tip",
+            label: runContextLabel,
+            render: (tooltip) =>
+              tooltip(
+                menu
+                  .trigger({ element: h.button.attr("type", "button") })
+                  .class(STRIP_CONTROL, "min-w-0 max-w-full justify-start")
+                  .children(
+                    showEnvironmentIndicator
+                      ? environmentIcon
+                      : workspaceIcon(forcedWorktree ? "worktree" : envMode),
+                    stripLabel(runContextLabel),
+                  ),
+              ),
+          }),
+          Menu.Popup(h, menu)
+            .class(previous === null ? "" : "w-[min(21rem,calc(100vw-2rem))]")
+            .children(
+              canPickEnvironment &&
+                menu.group({ element: h.div, group: "run-context-machine" }).children(
+                  Menu.GroupLabel(h, menu, { group: "run-context-machine" }).children(
+                    m(msg("Run on")),
+                  ),
+                  menu.radioGroup(h.div).children(
+                    environmentOptions.map((env) =>
+                      Menu.RadioItem(h, menu, { value: env.environmentId, closeOnClick: true })
+                        .key(env.environmentId)
+                        .attr("aria-label", env.label)
+                        .children(
+                          h.span
+                            .class("col-start-2 flex min-w-0 items-center gap-1.5")
+                            .children(
+                              MachineIcon(h, env.machine, 12),
+                              h.span.class("min-w-0 truncate").children(env.label),
+                            ),
+                        ),
+                    ),
+                  ),
+                ),
+              canPickEnvironment && Menu.Separator(h, menu),
+              menu.group({ element: h.div, group: "run-context-workspace" }).children(
+                Menu.GroupLabel(h, menu, { group: "run-context-workspace" }).children(
+                  m(msg("Workspace")),
+                ),
+                menu.radioGroup(h.div).children(
+                  workspaceModes.map((mode) =>
+                    Menu.RadioItem(h, menu, { value: mode, closeOnClick: true })
+                      .key(mode)
+                      .attr(
+                        "aria-label",
+                        mode === "previous" ? m(msg("Previous worktree")) : workspaceLabel(mode),
+                      )
+                      .children(
+                        mode === "previous" && previous !== null
+                          ? h.span
+                              .class("col-start-2 flex min-w-0 items-start gap-1.5")
+                              .children(
+                                h.span
+                                  .class("mt-1 inline-flex")
+                                  .children(LucideIcon(h, History, { size: 12 })),
+                                h.span
+                                  .class("flex min-w-0 flex-col")
+                                  .children(
+                                    h.span.children(m(msg("Previous worktree"))),
+                                    previous.branch &&
+                                      h.span
+                                        .class("truncate text-xs text-muted-foreground")
+                                        .children(previous.branch),
+                                  ),
+                              )
+                          : h.span
+                              .class("col-start-2 flex min-w-0 items-center gap-1.5")
+                              .children(
+                                workspaceIcon(mode === "previous" ? "local" : mode),
+                                h.span.class("min-w-0 truncate").children(workspaceLabel(mode)),
+                              ),
+                      ),
+                  ),
+                ),
+              ),
+            ),
+        ),
+    });
+
+    // apps/web's branch context menu, on the trigger and each listed ref.
+    const branchContextMenu =
+      (name: string | null) =>
+      ({ x, y }: { readonly x: number; readonly y: number }) =>
+        name === null ? undefined : NewThreadMessage.RightClickedBranch({ branch: name, x, y });
+    const branchMenu =
+      model.branchMenu !== null &&
+      Menu.Root(h, {
+        key: "branch-menu",
+        props: {
+          open: true,
+          items: [{ value: "copy-branch-name", label: m(msg("Copy branch name")) }],
+          anchor: { x: model.branchMenu.x, y: model.branchMenu.y, width: 0, height: 0 },
+          sideOffset: 0,
+          side: "bottom",
+          align: "start",
+        },
+        onEmit: Menu.events(h, {
+          onClose: () => NewThreadMessage.DismissedBranchMenu(),
+          onPick: () =>
+            model.branchMenu === null
+              ? undefined
+              : NewThreadMessage.PickedCopyBranchName({ branch: model.branchMenu.branch }),
+        }),
+        view: (menu) =>
+          ContextMenu.Popup(h, menu).children(
+            Menu.Item(h, menu, { value: "copy-branch-name" }).children(
+              LucideIcon(h, Copy, { size: 16 }),
+              m(msg("Copy branch name")),
+            ),
+          ),
+      });
+
     // apps/web's resolveBranchTriggerLabel.
     const branchLabel =
       branch === null
@@ -2212,11 +2588,9 @@ export const NewThreadViewNoDeps = Html.component({
             .trigger({ element: h.button.attr("type", "button") })
             .attr("aria-label", m(msg`Branch: ${{ branch: branchLabel }}`))
             .attr("disabled", h.isRunning(CreateRef) ? "" : undefined)
+            .on("contextmenu", branchContextMenu(branch), { preventDefault: true })
             .class(STRIP_CONTROL, "min-w-0")
-            .children(
-              LucideIcon(h, GitBranch, { size: 12 }),
-              h.span.class("max-w-[240px] truncate").children(branchLabel),
-            ),
+            .children(LucideIcon(h, GitBranch, { size: 12 }), stripLabel(branchLabel)),
           Popover.Content(h, popover, {
             padding: "none",
             popupClass: "flex w-80 flex-col",
@@ -2248,6 +2622,9 @@ export const NewThreadViewNoDeps = Html.component({
                           onPress: NewThreadMessage.PickedBranch({ branch: ref.name }),
                         })
                           .key(ref.name)
+                          .on("contextmenu", branchContextMenu(ref.name), {
+                            preventDefault: true,
+                          })
                           .class("w-full", ref.name === branch ? "bg-accent" : "")
                           .children(
                             h.span.class("truncate").children(ref.name),
@@ -2389,7 +2766,7 @@ export const NewThreadViewNoDeps = Html.component({
                   .trigger({ element: h.button.attr("type", "button") })
                   .attr("aria-label", m(msg`Permissions: ${{ label: runtimeLabel }}`))
                   .class(STRIP_CONTROL)
-                  .children(RuntimeModeIcon(h, runtimeMode, 12), h.span.children(runtimeLabel)),
+                  .children(RuntimeModeIcon(h, runtimeMode, 12), stripLabel(runtimeLabel)),
               ),
           }),
           Menu.Popup(h, menu).children(
@@ -2505,6 +2882,10 @@ export const NewThreadViewNoDeps = Html.component({
     const detailsInline = detailsAvailable && inlineMode && model.detailsOpen;
     const detailsPopover = detailsAvailable && !inlineMode && model.detailsPopoverOpen;
     const detailsOpen = inlineMode ? model.detailsOpen : model.detailsPopoverOpen;
+    const panelKey = draftPanelKeyOf(model, project);
+    const stores = panelStoresOf(h.reads);
+    const terminalOpen = panelKey !== null && terminalOpenIn(stores, panelKey);
+    const rightPanelOpen = panelKey !== null && rightPanelOpenIn(stores, panelKey);
     // apps/web's PanelLayoutControls: each toggle's tooltip below it, with its shortcut.
     const panelToggle = (
       pressed: boolean,
@@ -2512,6 +2893,7 @@ export const NewThreadViewNoDeps = Html.component({
       tip: string,
       message: NewThreadMessage,
       node: Parameters<typeof LucideIcon>[1],
+      disabled = false,
     ) =>
       Tooltip.Trigger(h, {
         key: label,
@@ -2520,6 +2902,7 @@ export const NewThreadViewNoDeps = Html.component({
         render: (tooltip) =>
           Toggle(h, {
             pressed,
+            disabled,
             variant: "ghost",
             size: "sm",
             onPressedChange: () => message,
@@ -2623,14 +3006,42 @@ export const NewThreadViewNoDeps = Html.component({
                   NewThreadMessage.PressedToggleDetails(),
                   SquareMenu,
                 ),
+                // With the right panel open, the panel draws these two, as apps/web does.
+                !rightPanelOpen &&
+                  panelToggle(
+                    terminalOpen,
+                    m(msg("Toggle terminal drawer")),
+                    panelKey === null
+                      ? m(msg("Terminal drawer is unavailable"))
+                      : toggleTip("terminal.toggle", m(msg("Toggle terminal drawer")), (keys) =>
+                          m(msg`Toggle terminal drawer (${{ shortcut: keys }})`),
+                        ),
+                    NewThreadMessage.PressedToggleTerminal(),
+                    PanelBottom,
+                    panelKey === null,
+                  ),
+                !rightPanelOpen &&
+                  panelToggle(
+                    rightPanelOpen,
+                    m(msg("Toggle right panel")),
+                    panelKey === null
+                      ? m(msg("Right panel is unavailable"))
+                      : toggleTip("rightPanel.toggle", m(msg("Toggle right panel")), (keys) =>
+                          m(msg`Toggle right panel (${{ shortcut: keys }})`),
+                        ),
+                    NewThreadMessage.PressedToggleRightPanel(),
+                    PanelRight,
+                    panelKey === null,
+                  ),
               ),
         }),
       );
 
-    return h.section
-      .class("relative flex min-h-0 flex-1 flex-col bg-background text-foreground")
+    const section = h.section
+      .class("relative flex min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground")
       .children(
         header,
+        branchMenu,
         // apps/web shows the draft's details card: the folder's workspace, git and scripts.
         (detailsInline || detailsPopover) &&
           project !== undefined &&
@@ -2777,16 +3188,25 @@ export const NewThreadViewNoDeps = Html.component({
                   }),
                   // apps/web's BranchToolbar strip: a new thread always names its permissions.
                   project &&
-                    h.div.class("-mt-5 px-5").children(
+                    h.div.class("@container/composer-surface -mt-5 px-5").children(
                       h.div
                         .attr("data-slot", "composer-context-strip")
                         .class(
                           "surface-glass relative flex w-full items-center gap-1 overflow-x-clip px-2 pt-2 text-xs font-normal text-muted-foreground",
                         )
                         .children(
+                          workspaces &&
+                            h.div
+                              .key("run-context")
+                              .class("contents @xl/composer-surface:hidden")
+                              .children(runContextControl),
                           (showEnvironmentIndicator || workspaces) &&
                             h.div
-                              .class("flex min-h-7 min-w-10 flex-1 items-center gap-1 sm:min-h-6")
+                              .key("run-context-wide")
+                              .class(
+                                "min-h-7 min-w-10 flex-1 items-center gap-1 sm:min-h-6",
+                                workspaces ? "hidden @xl/composer-surface:flex" : "flex",
+                              )
                               .children(
                                 showEnvironmentIndicator && environmentControl,
                                 showEnvironmentIndicator &&
@@ -2840,7 +3260,57 @@ export const NewThreadViewNoDeps = Html.component({
           onApprove: NewThreadMessage.PressedApproveWorktreeLayout(),
           onCancel: NewThreadMessage.PressedCancelWorktreeLayout(),
         }),
+        // apps/web's ChatTerminalDrawers on a draft: the draft's thread, in its project folder.
+        terminalOpen &&
+          project !== undefined &&
+          model.draftThreadId !== null &&
+          TerminalDrawer(h, {
+            key: `term:${model.draftThreadId}`,
+            props: {
+              threadId: model.draftThreadId,
+              cwd: project.workspaceRoot,
+              ...(h.props.theme === undefined ? {} : { theme: h.props.theme }),
+              keybindings,
+            },
+            onEmit: (event) =>
+              event._tag === "RequestedClose"
+                ? NewThreadMessage.PressedToggleTerminal()
+                : undefined,
+          }),
       );
+
+    // A draft has no turns yet: its right panel opens on the project folder, as apps/web's.
+    return h.div.class("flex min-h-0 min-w-0 flex-1 overflow-hidden").children(
+      section,
+      rightPanelOpen &&
+        project !== undefined &&
+        model.draftThreadId !== null &&
+        DiffView(h, {
+          key: `diff:${model.draftThreadId}:${project.workspaceRoot}`,
+          props: {
+            cwd: project.workspaceRoot,
+            files: [],
+            theme: h.props.theme ?? "dark",
+            threadId: model.draftThreadId,
+            turnCount: 0,
+            projectName: project.title,
+            terminalOpen,
+            environmentId: model.selectedEnvironmentId,
+          },
+          onEmit: (event) => {
+            switch (event._tag) {
+              case "RequestedClose":
+                return NewThreadMessage.PressedToggleRightPanel();
+              case "RequestedOpenTerminal":
+                return NewThreadMessage.RequestedOpenTerminal();
+              case "RequestedToggleTerminal":
+                return NewThreadMessage.PressedToggleTerminal();
+              default:
+                return undefined;
+            }
+          },
+        }),
+    );
   },
 });
 
@@ -2860,6 +3330,8 @@ export const NewThreadView = Component.provide(NewThreadViewNoDeps, {
       ApproveWorktreeLayout.layer,
       RememberWorktreeChoice.layer,
       RefreshWorktreeRepositories.layer,
+      MintDraftThread.layer,
+      CreateRef.layer,
     ).pipe(Layer.provideMerge(EnvironmentServices.environmentLayer(environmentId))),
 }).pipe(
   // Pinning reaches each project's own machine, so it runs on the root's services.
@@ -2869,6 +3341,8 @@ export const NewThreadView = Component.provide(NewThreadViewNoDeps, {
       LiveComposerCatalog.layer,
       LiveWorktreeRepositories.layer,
       PinProjectGroup.layer,
+      PinProjectGroup.layer,
+      ShowNativeMenu.layer,
     ),
   ),
 );

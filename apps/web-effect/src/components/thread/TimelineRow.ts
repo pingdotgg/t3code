@@ -97,7 +97,7 @@ import {
 } from "../../lib/time.ts";
 import { MountPierreDiff } from "../../lib/pierreDiff.ts";
 import { ChatMarkdown, ChatMarkdownEvents } from "../../lib/wordsMarkdown.ts";
-import { PlayWhileVisible } from "./mounts.ts";
+import { ObserveVisibleAnimation } from "../../lib/visibleAnimation.ts";
 import { isThreadActiveStatus } from "../../model.ts";
 import {
   Alert,
@@ -150,7 +150,6 @@ import {
 import { WorkingTimer } from "./WorkingTimer.ts";
 import { collapsedPlanPreview, planExportMarkdown, planFileName } from "./proposedPlan.ts";
 import { WorktreeSetupCard } from "./WorktreeSetupCard.ts";
-import { shimmerLabel } from "./activityShimmer.ts";
 import * as ThreadApi from "../../services/ThreadApi.ts";
 import { GetEntryDetail } from "../../queries/GetEntryDetail.ts";
 import { LiveScheduledTaskTitles } from "../../queries/LiveScheduledTaskTitles.ts";
@@ -501,6 +500,12 @@ function copyButton(
 const ACTIONS_REVEAL =
   "items-center text-xs tabular-nums opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover:opacity-100";
 const hoverActions = `flex ${ACTIONS_REVEAL}`;
+
+// apps/web's SNAP_SHOT_ATTACHMENT_FRAME_CLASS: a capture beside the message's words.
+const SNAP_SHOT_FRAME =
+  "relative h-28 w-52 max-w-full overflow-hidden rounded-lg border border-border/80";
+// apps/web's guest timeline names this environment in a copied snapshot.
+const GUEST_ENVIRONMENT_ID = EnvironmentId.make("guest");
 
 function downloadButton(h: H, m: M, file: FileRef) {
   const label = m(msg`Download ${{ label: fileLabel(file, m) }}`);
@@ -1807,7 +1812,7 @@ function liveActivityRow(
     return withShimmer(h, holder, (copy) => [line(copy === "shimmer")]);
   }
   const box = h.span.class("block", holder);
-  return (options.active ? box.onMount(PlayWhileVisible()) : box).children(line(false));
+  return (options.active ? box.onMount(ObserveVisibleAnimation({})) : box).children(line(false));
 }
 
 /** apps/web ThinkingTimelineRow. */
@@ -2556,7 +2561,7 @@ function withShimmer<R>(
 ) {
   return h.span
     .class(holderClass)
-    .onMount(PlayWhileVisible())
+    .onMount(ObserveVisibleAnimation({}))
     .children(
       ...content("label"),
       h.span

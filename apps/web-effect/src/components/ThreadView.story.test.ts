@@ -311,6 +311,7 @@ describe("ThreadView", () => {
         .keepPending("config")
         .keepPending("settings")
         .loaded("thread", snapshot([["m-1", "hello"]]))
+        .loaded("childInputs", [])
         .send(ThreadViewMessage.PickedThreadAction({ value: "snooze:custom" }));
       assert.isTrue(s.model.customSnoozeOpen);
 
@@ -338,6 +339,7 @@ describe("ThreadView", () => {
         .keepPending("config")
         .keepPending("settings")
         .loaded("thread", snapshot([["m-1", "hello"]]))
+        .loaded("childInputs", [])
         .send(ThreadViewMessage.PressedStartRename())
         .resolve(HtmlCommand.Focus, { found: true })
         .resolve(HtmlCommand.Select, { found: true })
@@ -364,6 +366,7 @@ describe("ThreadView", () => {
           ]),
         )
         .loaded("config", ServerConfigFixtures.serverConfig({ threadFind: true }))
+        .loaded("childInputs", [])
         .send(ThreadViewMessage.UpdatedFindQuery({ value: "needle" }));
       assert.strictEqual(s.model.findIndex, 0);
 

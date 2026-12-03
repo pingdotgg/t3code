@@ -132,6 +132,29 @@ export const attachmentMessage = (() => {
   ]);
 })();
 
+/** A PDF sent alone, which draws as a file card rather than a chip in the message's markdown. */
+export const fileMessage = projectWith([
+  item(0, {
+    id: "user-file",
+    type: "user_message",
+    messageId: "msg-file",
+    inputIntent: "turn_start",
+    text: reference(notes),
+    attachments: [
+      {
+        type: notes.kind,
+        id: notes.attachmentId,
+        name: notes.name,
+        mimeType: notes.mimeType,
+        sizeBytes: notes.sizeBytes,
+      },
+    ],
+    context: { version: 1, records: [notes] },
+    createdBy: "user",
+    creationSource: "web",
+  }),
+]);
+
 /** A Snap Shot capture sent alone, which shows its app and window over the image. */
 export const snapShotMessage = (() => {
   const capture = image("capture", "Finder window.png");

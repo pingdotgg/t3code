@@ -950,40 +950,4 @@ export const AnchorEndSpace = Mount.make(
       );
       return Component.noop;
     }),
-
-/**
- * apps/web observeVisibleAnimation: a live shimmer's `--visible-animation-state` reads `running`
- * only while its element is on screen, the page is visible and motion is allowed, so an
- * offscreen or hidden one costs nothing. The CSS keeps it paused until this says otherwise.
- */
-export const PlayWhileVisible = Mount.make("PlayWhileVisible", { args: {} }, (node: HTMLElement) =>
-  Effect.acquireRelease(
-    Effect.sync(() => {
-      const play = (running: boolean) => {
-        node.style.setProperty("--visible-animation-state", running ? "running" : "paused");
-        node.style.setProperty("--visible-animation-will-change", running ? "transform" : "auto");
-      };
-      play(false);
-      const doc = node.ownerDocument;
-      const view = doc.defaultView;
-      if (view === null || typeof view.IntersectionObserver !== "function") return null;
-      const reducedMotion = view.matchMedia("(prefers-reduced-motion: reduce)");
-      let intersecting = false;
-      const update = () =>
-        play(intersecting && doc.visibilityState === "visible" && !reducedMotion.matches);
-      const observer = new view.IntersectionObserver((entries) => {
-        for (const entry of entries) intersecting = entry.isIntersecting;
-        update();
-      });
-      observer.observe(node);
-      reducedMotion.addEventListener("change", update);
-      doc.addEventListener("visibilitychange", update);
-      return () => {
-        observer.disconnect();
-        reducedMotion.removeEventListener("change", update);
-        doc.removeEventListener("visibilitychange", update);
-      };
-    }),
-    (stop) => Effect.sync(() => stop?.()),
-  ).pipe(Effect.as(Component.noop)),
 );

@@ -7,7 +7,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
 import { projectThreadSnapshot } from "../../domain/thread/timeline.ts";
-import { attachmentMessage, threadId } from "../../domain/thread/timeline.test-fixtures.ts";
+import { fileMessage, threadId } from "../../domain/thread/timeline.test-fixtures.ts";
 import * as LayersFixtures from "../../services/layers.test-fixtures.ts";
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
 import * as ThreadApiFixtures from "../../services/ThreadApi.test-fixtures.ts";
@@ -46,7 +46,7 @@ const Hosted = Html.component({
 it.effect("a sent file pressed in a side chat opens in the right panel", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(Hosted, {});
-    const file = HtmlLocator.role("button", { name: "File attachment, notes.pdf, 1.2 MB" });
+    const file = HtmlLocator.role("button", { name: "Preview notes.pdf" });
     yield* play.expect(file).toExist();
     yield* play.click(file);
     yield* play.expect(Locator.text("opened:notes.pdf")).toExist();
@@ -58,7 +58,7 @@ it.effect("a sent file pressed in a side chat opens in the right panel", () =>
           Confirmations.layer,
           ImageLightbox.layer,
           ThreadApiFixtures.makeMemory({
-            snapshots: { [threadId]: projectThreadSnapshot(attachmentMessage) },
+            snapshots: { [threadId]: projectThreadSnapshot(fileMessage) },
           }),
         ),
       ),

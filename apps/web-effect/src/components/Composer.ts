@@ -60,7 +60,6 @@ import {
   File as FileIcon,
   Folder as FolderIcon,
   Image as ImageIcon,
-  Play,
   ListPlus,
   Mic,
   Minimize2,
@@ -5716,7 +5715,7 @@ export const ComposerNoDeps = ComposerDef.make({
       const replacing = $.model.replacing;
       const handled = ComposerEvents.HandledRequest({ seq });
       if (replacing === null) return $.emit(handled);
-      return endReplacement($, replacing).emit(
+      return endReplacement($, replacing, false).emit(
         ComposerEvents.CancelledReplacement({ id: replacing.id }),
         handled,
       );

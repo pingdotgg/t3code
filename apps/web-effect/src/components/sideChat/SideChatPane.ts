@@ -745,7 +745,6 @@ const SideChatPaneBase = Html.component({
               props: {
                 threadId: props.threadId,
                 environmentId: props.environmentId,
-                theme: props.theme,
                 sideChat: true,
                 ...(props.embedded === true
                   ? {}

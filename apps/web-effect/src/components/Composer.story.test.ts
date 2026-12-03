@@ -347,7 +347,10 @@ const pendingQuestion: PendingQuestion = {
 };
 
 const startAsked = () => {
-  const s = Story.start(ComposerNoDeps, { ...props, pendingQuestion });
+  const s = Story.start(ComposerNoDeps, { ...props, pendingQuestion }).shared(
+    DraftReviewComments,
+    [],
+  );
   for (const pending of s.current.pending) s.keepPending(pending.command);
   s.keepPending("settings").keepPending("catalog").keepPending("notices");
   return s.send(ComposerMessage.ArrivedQuestion({ requestId }));
@@ -380,7 +383,10 @@ describe("Composer question", () => {
     const s = startAsked();
     s.send(ComposerMessage.EditedPrompt({ value: "MySQL", cursor: 5, textChanged: true }));
     assert.strictEqual(s.current.model.draft, "");
+    // The send key asks the editor for what it shows, which answers with the typed text.
     s.send(ComposerMessage.PressedSendKey({ alternate: false }));
+    const seq = s.current.model.pendingSend?.seq ?? 0;
+    s.send(ComposerMessage.ReceivedPromptToSend({ seq, value: "MySQL", cursor: 5 }));
     assert.strictEqual(s.current.model.questionDraft?.index, 1);
     s.send(ComposerMessage.PressedPreviousQuestion());
     assert.strictEqual(s.current.model.questionDraft?.answers["db"]?.customAnswer, "MySQL");
@@ -419,7 +425,7 @@ describe("Composer question", () => {
   });
 
   it("a question that arrives while the user types waits until typing pauses", () => {
-    const s = Story.start(ComposerNoDeps, props);
+    const s = Story.start(ComposerNoDeps, props).shared(DraftReviewComments, []);
     for (const pending of s.current.pending) s.keepPending(pending.command);
     s.keepPending("settings").keepPending("catalog").keepPending("notices");
     s.send(ComposerMessage.EditedPrompt({ value: "Ship", cursor: 4, textChanged: true }))
@@ -441,7 +447,10 @@ describe("Composer question", () => {
         allowCustomAnswer: false,
       })),
     };
-    const s = Story.start(ComposerNoDeps, { ...props, pendingQuestion: choiceOnly });
+    const s = Story.start(ComposerNoDeps, { ...props, pendingQuestion: choiceOnly }).shared(
+      DraftReviewComments,
+      [],
+    );
     for (const pending of s.current.pending) s.keepPending(pending.command);
     s.keepPending("settings").keepPending("catalog").keepPending("notices");
     s.send(ComposerMessage.ArrivedQuestion({ requestId }))
@@ -481,7 +490,7 @@ describe("Composer question", () => {
 });
 
 it("a model picked in a thread's composer becomes the sticky model new drafts start on", () => {
-  const s = Story.start(ComposerNoDeps, props);
+  const s = Story.start(ComposerNoDeps, props).shared(DraftReviewComments, []);
   for (const pending of s.current.pending) s.keepPending(pending.command);
   s.keepPending("settings").keepPending("catalog").keepPending("notices");
   s.send(
@@ -499,7 +508,7 @@ it("a model picked in a thread's composer becomes the sticky model new drafts st
 
 describe("Composer linked prompt", () => {
   const start = () => {
-    const s = Story.start(ComposerNoDeps, props);
+    const s = Story.start(ComposerNoDeps, props).shared(DraftReviewComments, []);
     for (const pending of s.current.pending) s.keepPending(pending.command);
     return s.keepPending("settings").keepPending("catalog").keepPending("notices");
   };
@@ -606,12 +615,20 @@ describe("Composer linked prompt", () => {
 });
 
 it("the queue's Cancel ends a queued-message edit and brings the draft back", () => {
-  const s = Story.start(ComposerNoDeps, props);
+  const s = Story.start(ComposerNoDeps, props).shared(DraftReviewComments, []);
   for (const pending of s.current.pending) s.keepPending(pending.command);
   s.keepPending("settings").keepPending("catalog").keepPending("notices");
   s.send(ComposerMessage.UpdatedDraft({ value: "My draft" }));
   for (const pending of s.current.pending) s.keepPending(pending.command);
-  s.send(ComposerMessage.ReceivedReplaceRequest({ seq: 1, id: "run-1", text: "Queued text" }));
+  s.send(
+    ComposerMessage.ReceivedReplaceRequest({
+      seq: 1,
+      id: "run-1",
+      text: "Queued text",
+      attachments: null,
+      previews: {},
+    }),
+  );
   for (const pending of s.current.pending) s.keepPending(pending.command);
   s.emitted(ComposerEvents.HandledRequest({ seq: 1 }));
   s.send(ComposerMessage.ReceivedCancelReplacementRequest({ seq: 2 }));
@@ -624,7 +641,7 @@ it("the queue's Cancel ends a queued-message edit and brings the draft back", ()
 });
 
 it("a send while images upload is held until they land, and an edit cancels it", () => {
-  const s = Story.start(ComposerNoDeps, props);
+  const s = Story.start(ComposerNoDeps, props).shared(DraftReviewComments, []);
   for (const pending of s.current.pending) s.keepPending(pending.command);
   s.keepPending("settings").keepPending("catalog").keepPending("notices");
   s.given({ ...s.current.model, draft: "Look at this", uploading: 1 });
@@ -638,7 +655,10 @@ it("a send while images upload is held until they land, and an edit cancels it",
 });
 
 it("an empty draft on a stopped thread resumes it instead of sending", () => {
-  const s = Story.start(ComposerNoDeps, { ...props, canResume: true });
+  const s = Story.start(ComposerNoDeps, { ...props, canResume: true }).shared(
+    DraftReviewComments,
+    [],
+  );
   for (const pending of s.current.pending) s.keepPending(pending.command);
   s.keepPending("settings").keepPending("catalog").keepPending("notices");
   s.send(ComposerMessage.PressedSend({ alternate: false }));
@@ -657,7 +677,7 @@ it("a fallback model notice's Use action switches back to the default model", ()
       defaultProvider: ProviderInstanceId.make("claude"),
       defaultModel: "opus",
     },
-  });
+  }).shared(DraftReviewComments, []);
   for (const pending of s.current.pending) s.keepPending(pending.command);
   s.keepPending("settings").keepPending("catalog").keepPending("notices");
   s.send(ComposerMessage.PressedUseDefaultModel());
@@ -668,7 +688,7 @@ it("a fallback model notice's Use action switches back to the default model", ()
 });
 
 it("dictating in a quote's comment editor fills the comment, not the prompt", () => {
-  const s = Story.start(ComposerNoDeps, props);
+  const s = Story.start(ComposerNoDeps, props).shared(DraftReviewComments, []);
   const settle = () => {
     for (const pending of s.current.pending) s.keepPending(pending.command);
   };

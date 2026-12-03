@@ -117,10 +117,12 @@ it.effect("draws the agent tasks block only when it is turned on and the agent h
     const tasksBlock = HtmlLocator.role("button", { name: "Move Agent tasks" });
     s.shared(I18n, { locale: "en" })
       .keepPending("vcs")
+      .keepPending("access")
       .keepPending("config")
       .keepPending("relations")
       .keepPending("facts")
       .loaded("settings", DEFAULT_CLIENT_SETTINGS)
+      .expectMount(FitDetailsDensity({ density: "full" }))
       .expect(tasksBlock)
       .toBeAbsent();
 
