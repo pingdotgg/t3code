@@ -890,6 +890,33 @@ describe("mobile SQLite environment cache store", () => {
           expect(store.readBootSyncCursorSync?.(ENVIRONMENT_ID)?.knownConfigDigest).toBe(
             "digest-atomic-1",
           );
+
+          // Saving a shell without origin must strip any stale origin / knownProjectIdentities.
+          yield* store.saveShell(ENVIRONMENT_ID, SHELL_SNAPSHOT, {
+            serverVersion: "1.0.0",
+            databaseMigration: 42,
+            omitIdleSubagents: true,
+            omitOlderSettled: true,
+            snapshotAt: 1_700_000_000_000,
+            knownProjectIdentities: "fp-old",
+          });
+          expect(store.readBootSyncCursorSync?.(ENVIRONMENT_ID)?.origin?.snapshotAt).toBe(
+            1_700_000_000_000,
+          );
+          expect(store.readBootSyncCursorSync?.(ENVIRONMENT_ID)?.knownProjectIdentities).toBe(
+            "fp-old",
+          );
+          yield* store.saveShell(ENVIRONMENT_ID, {
+            ...SHELL_SNAPSHOT,
+            snapshotSequence: SHELL_SNAPSHOT.snapshotSequence + 1,
+          });
+          expect(store.readBootSyncCursorSync?.(ENVIRONMENT_ID)?.origin).toBeUndefined();
+          expect(
+            store.readBootSyncCursorSync?.(ENVIRONMENT_ID)?.knownProjectIdentities,
+          ).toBeUndefined();
+          expect(store.readBootSyncCursorSync?.(ENVIRONMENT_ID)?.shellSequence).toBe(
+            SHELL_SNAPSHOT.snapshotSequence + 1,
+          );
         }).pipe(Effect.provide(serviceLayer));
 
         resetBootSnapshotMemoryCacheForTests();

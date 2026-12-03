@@ -4,6 +4,7 @@ const openDatabaseSync = vi.hoisted(() => vi.fn());
 
 vi.mock("expo-sqlite", () => ({ openDatabaseSync }));
 
+import { ORCHESTRATION_CACHE_SCHEMA_VERSION } from "@t3tools/client-runtime/platform";
 import * as MobileDatabase from "./mobile-database";
 import {
   clearThreadRowHeightCache,
@@ -14,6 +15,7 @@ import {
 import {
   BOOT_SNAPSHOT_SCHEMA_VERSION,
   clearBootSnapshot,
+  clearBootSnapshotEnvironment,
   flushBootSnapshotSync,
   installBootSnapshotAppStateFlush,
   measuredRowHeightsKey,
@@ -262,5 +264,134 @@ describe("client_boot_snapshot", () => {
     expect(getCachedThreadRowHeight("env-1:t-9", 780, 16, "msg-0")).toBeUndefined();
 
     disposeAppState();
+  });
+
+  it("derives BOOT_SNAPSHOT_SCHEMA_VERSION from ORCHESTRATION_CACHE_SCHEMA_VERSION", () => {
+    expect(BOOT_SNAPSHOT_SCHEMA_VERSION).toBe(ORCHESTRATION_CACHE_SCHEMA_VERSION * 100 + 1);
+  });
+
+  it("scrubs all removed-environment surfaces from boot snapshot and flushes synchronously", async () => {
+    const { runSync } = await mountSqliteDatabase();
+
+    updateBootSnapshot({
+      syncCursors: {
+        "env-removed": { shellSequence: 10 },
+        "env-kept": { shellSequence: 20 },
+      },
+      lastConnectedRoutes: {
+        "env-removed": "route-1",
+        "env-kept": "route-2",
+      },
+      preferences: {
+        workspaceSelections: {
+          threads: { environmentId: "env-removed", threadId: "t-removed" },
+          pullRequests: {
+            environmentId: "env-kept",
+            projectId: "p-kept",
+            repository: "pingdotgg/t3code",
+            number: 42,
+          },
+        },
+      },
+      homeFirstScreen: {
+        rows: [
+          {
+            environmentId: "env-removed",
+            threadId: "t-removed",
+            projectId: "p-removed",
+            title: "Removed Thread",
+            updatedAt: "2026-01-01T00:00:00.000Z",
+          },
+          {
+            environmentId: "env-kept",
+            threadId: "t-kept",
+            projectId: "p-kept",
+            title: "Kept Thread",
+            updatedAt: "2026-01-01T00:00:00.000Z",
+          },
+        ],
+        shells: [
+          { environmentId: "env-removed", payload: { id: "t-removed" } },
+          { environmentId: "env-kept", payload: { id: "t-kept" } },
+        ],
+        projects: [
+          { environmentId: "env-removed", payload: { id: "p-removed" } },
+          { environmentId: "env-kept", payload: { id: "p-kept" } },
+        ],
+        shelfCounts: { working: 2, ready: 0, snoozed: 0, archived: 0 },
+        settlementEnvironmentIds: ["env-removed", "env-kept"],
+      },
+      activeThreadTail: {
+        environmentId: "env-removed",
+        threadId: "t-removed",
+        title: "Removed Thread",
+      },
+    });
+    flushBootSnapshotSync();
+    expect(runSync).toHaveBeenCalledTimes(1);
+
+    // Removing env-removed scrubs every surface AND flushes to SQLite synchronously.
+    clearBootSnapshotEnvironment("env-removed");
+    expect(runSync).toHaveBeenCalledTimes(2);
+
+    resetBootSnapshotMemoryCacheForTests();
+    const afterFirstRemove = readBootSnapshotSync();
+    expect(afterFirstRemove?.syncCursors).toEqual({ "env-kept": { shellSequence: 20 } });
+    expect(afterFirstRemove?.lastConnectedRoutes).toEqual({ "env-kept": "route-2" });
+    expect(afterFirstRemove?.preferences?.workspaceSelections).toEqual({
+      pullRequests: {
+        environmentId: "env-kept",
+        projectId: "p-kept",
+        repository: "pingdotgg/t3code",
+        number: 42,
+      },
+    });
+    expect(afterFirstRemove?.activeThreadTail).toBeUndefined();
+    expect(afterFirstRemove?.homeFirstScreen?.rows.map((row) => row.environmentId)).toEqual([
+      "env-kept",
+    ]);
+    expect(
+      afterFirstRemove?.homeFirstScreen?.shells?.map(
+        (entry) => (entry as { readonly environmentId: string }).environmentId,
+      ),
+    ).toEqual(["env-kept"]);
+    expect(
+      afterFirstRemove?.homeFirstScreen?.projects?.map(
+        (entry) => (entry as { readonly environmentId: string }).environmentId,
+      ),
+    ).toEqual(["env-kept"]);
+    expect(afterFirstRemove?.homeFirstScreen?.settlementEnvironmentIds).toEqual(["env-kept"]);
+    expect(afterFirstRemove?.homeFirstScreen?.shelfCounts).toBeUndefined();
+
+    // Removing the last remaining environment clears homeFirstScreen completely.
+    clearBootSnapshotEnvironment("env-kept");
+    resetBootSnapshotMemoryCacheForTests();
+    const afterSecondRemove = readBootSnapshotSync();
+    expect(afterSecondRemove?.homeFirstScreen).toBeUndefined();
+    expect(afterSecondRemove?.preferences?.workspaceSelections).toBeUndefined();
+  });
+
+  it("retains dirty state and retries flush when an earlier SQLite write fails", async () => {
+    const { runSync } = await mountSqliteDatabase();
+    let shouldFail = true;
+    const originalImpl = runSync.getMockImplementation()!;
+    runSync.mockImplementation((sql: string, ...args: Array<string | number>) => {
+      if (shouldFail) {
+        throw new Error("SQLITE_BUSY");
+      }
+      return originalImpl(sql, ...args);
+    });
+
+    updateBootSnapshot({ hasQueuedOutbox: true });
+    flushBootSnapshotSync();
+    expect(runSync).toHaveBeenCalledTimes(1);
+
+    // Next flush must retry because the previous write failed and kept dirty = true.
+    shouldFail = false;
+    flushBootSnapshotSync();
+    expect(runSync).toHaveBeenCalledTimes(2);
+
+    resetBootSnapshotMemoryCacheForTests();
+    expect(readBootSnapshotSync()?.hasQueuedOutbox).toBe(true);
   });
 });

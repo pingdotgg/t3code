@@ -77,16 +77,23 @@ export type ConnectionLayerOptions = RpcSession.RpcSessionOptions &
   };
 
 export function layerWithOptions(options: ConnectionLayerOptions) {
+  const upgradeHeadersLayer =
+    options.upgradeHeaders === undefined
+      ? Layer.empty
+      : Layer.succeed(RpcSession.WebSocketUpgradeHeaders, options.upgradeHeaders);
   const layerDriver = ConnectionDriver.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
         ConnectionResolver.layer,
         RpcSession.layer(options),
         Layer.succeed(ConnectionDriver.ConnectionRouteOrder, options.routeOrder ?? "responsive"),
+        upgradeHeadersLayer,
       ),
     ),
   );
-  const layerRegistry = EnvironmentRegistry.layer.pipe(Layer.provide(layerDriver));
+  const layerRegistry = EnvironmentRegistry.layer.pipe(
+    Layer.provide(Layer.mergeAll(layerDriver, upgradeHeadersLayer)),
+  );
   const layerOnboarding = ConnectionOnboarding.layer.pipe(Layer.provide(layerRegistry));
   const layerConnectionServices = Layer.mergeAll(
     layerRegistry,
@@ -109,12 +116,7 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
   const authLayer = RemoteEnvironmentAuthorization.layerWithOptions(
     options.directWebSocketHeaders === true ? { directWebSocketHeaders: true } : {},
   );
-  const providedAuthLayer =
-    options.upgradeHeaders === undefined
-      ? authLayer
-      : authLayer.pipe(
-          Layer.provide(Layer.succeed(RpcSession.WebSocketUpgradeHeaders, options.upgradeHeaders)),
-        );
+  const providedAuthLayer = authLayer.pipe(Layer.provide(upgradeHeadersLayer));
   return layerConnectionStartup.pipe(
     Layer.provideMerge(layerConnectionServices),
     Layer.provideMerge(providedAuthLayer),

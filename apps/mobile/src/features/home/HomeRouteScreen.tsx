@@ -135,10 +135,31 @@ export function HomeRouteScreen() {
   );
   // Hydrate Frame-1 rows synchronously from the persisted boot snapshot while SQLite shell caches
   // are still loading so the user sees their real top threads immediately without an empty flash.
-  const bootFirstScreen =
+  const rawBootFirstScreen =
     !shellCachesRead && threads.length === 0 && searchQuery.trim().length === 0
       ? readHomeBootFirstScreenSync(requestedFilterKey)
       : null;
+  const bootFirstScreen = (() => {
+    if (rawBootFirstScreen === null) return null;
+    if (catalogState.isLoadingConnections) return rawBootFirstScreen;
+    if (availableEnvironmentIds.size === 0) return null;
+    const allAllowed = rawBootFirstScreen.threads.every((thread) =>
+      availableEnvironmentIds.has(thread.environmentId),
+    );
+    if (allAllowed) return rawBootFirstScreen;
+    const allowedThreads = rawBootFirstScreen.threads.filter((thread) =>
+      availableEnvironmentIds.has(thread.environmentId),
+    );
+    if (allowedThreads.length === 0) return null;
+    const allowedProjects = rawBootFirstScreen.projects.filter((project) =>
+      availableEnvironmentIds.has(project.environmentId),
+    );
+    return {
+      ...rawBootFirstScreen,
+      threads: allowedThreads,
+      projects: allowedProjects,
+    };
+  })();
   const effectiveThreads = bootFirstScreen ? bootFirstScreen.threads : threads;
   const effectiveProjects =
     bootFirstScreen && projects.length === 0 ? bootFirstScreen.projects : projects;

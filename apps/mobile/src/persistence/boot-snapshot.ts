@@ -1,3 +1,4 @@
+import { ORCHESTRATION_CACHE_SCHEMA_VERSION } from "@t3tools/client-runtime/platform";
 import type { SQLiteDatabase } from "expo-sqlite";
 
 import {
@@ -7,7 +8,8 @@ import {
 import type { MobileFontId, MobileMonoFontId } from "../lib/fontFamilies";
 import type { MobileThemeId, MobileThemeMode } from "../lib/mobileTheme";
 
-export const BOOT_SNAPSHOT_SCHEMA_VERSION = 1;
+// Tied to the orchestration cache schema so nested shell shape changes discard old snapshots.
+export const BOOT_SNAPSHOT_SCHEMA_VERSION = ORCHESTRATION_CACHE_SCHEMA_VERSION * 100 + 1;
 
 const WRITE_DEBOUNCE_MS = 1_500;
 const MAX_HOME_PREVIEW_ROWS = 20;
@@ -335,9 +337,9 @@ export function installBootSnapshotAppStateFlush(appState: BootSnapshotAppStateL
   };
 }
 
-function writeSnapshotSync(snapshot: BootSnapshot): void {
+function writeSnapshotSync(snapshot: BootSnapshot): boolean {
   const database = getDatabaseSync();
-  if (!database || typeof database.runSync !== "function") return;
+  if (!database || typeof database.runSync !== "function") return false;
   try {
     database.runSync(
       `INSERT INTO client_boot_snapshot (singleton, schema_version, payload, updated_at)
@@ -350,8 +352,10 @@ function writeSnapshotSync(snapshot: BootSnapshot): void {
       JSON.stringify(snapshot),
       Date.now(),
     );
+    return true;
   } catch {
-    // Boot snapshot persistence is best-effort; never fail the caller.
+    // Boot snapshot persistence is best-effort; caller keeps `dirty` true for retry.
+    return false;
   }
 }
 
@@ -398,9 +402,13 @@ export function flushBootSnapshotSync(): void {
     flushTimer = null;
   }
   if (!dirty) return;
-  dirty = false;
-  if (cachedSnapshot === null) return;
-  writeSnapshotSync(cachedSnapshot);
+  if (cachedSnapshot === null) {
+    dirty = false;
+    return;
+  }
+  if (writeSnapshotSync(cachedSnapshot)) {
+    dirty = false;
+  }
 }
 
 /**
@@ -421,32 +429,146 @@ export function updateBootSnapshot(patch: Partial<BootSnapshot>): void {
   }, WRITE_DEBOUNCE_MS);
 }
 
-/** Removes persisted sync cursor and route memory for one environment. */
+function hasEnvironmentIdField(value: unknown, environmentId: string): boolean {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "environmentId" in value &&
+    (value as { readonly environmentId?: unknown }).environmentId === environmentId
+  );
+}
+
+function scrubHomeFirstScreenForEnvironment(
+  homeFirstScreen: BootSnapshotHomeFirstScreen,
+  environmentId: string,
+): { readonly changed: boolean; readonly next: BootSnapshotHomeFirstScreen | undefined } {
+  const nextRows = homeFirstScreen.rows.filter((row) => row.environmentId !== environmentId);
+  const nextShells = homeFirstScreen.shells?.filter(
+    (shell) => !hasEnvironmentIdField(shell, environmentId),
+  );
+  const nextProjects = homeFirstScreen.projects?.filter(
+    (project) => !hasEnvironmentIdField(project, environmentId),
+  );
+  const nextSettlementEnvironmentIds = homeFirstScreen.settlementEnvironmentIds?.filter(
+    (id) => id !== environmentId,
+  );
+  const changed =
+    nextRows.length !== homeFirstScreen.rows.length ||
+    (nextShells !== undefined && nextShells.length !== (homeFirstScreen.shells?.length ?? 0)) ||
+    (nextProjects !== undefined &&
+      nextProjects.length !== (homeFirstScreen.projects?.length ?? 0)) ||
+    (nextSettlementEnvironmentIds !== undefined &&
+      nextSettlementEnvironmentIds.length !==
+        (homeFirstScreen.settlementEnvironmentIds?.length ?? 0));
+  if (!changed) return { changed: false, next: homeFirstScreen };
+  if (nextRows.length === 0 && (nextShells === undefined || nextShells.length === 0)) {
+    return { changed: true, next: undefined };
+  }
+  const { shelfCounts: _staleShelfCounts, ...rest } = homeFirstScreen;
+  return {
+    changed: true,
+    next: {
+      ...rest,
+      rows: nextRows,
+      ...(nextShells !== undefined ? { shells: nextShells } : {}),
+      ...(nextProjects !== undefined ? { projects: nextProjects } : {}),
+      ...(nextSettlementEnvironmentIds !== undefined
+        ? { settlementEnvironmentIds: nextSettlementEnvironmentIds }
+        : {}),
+    },
+  };
+}
+
+function scrubWorkspaceSelectionsForEnvironment(
+  selections: BootSnapshotWorkspaceSelections,
+  environmentId: string,
+): { readonly changed: boolean; readonly next: BootSnapshotWorkspaceSelections | undefined } {
+  let changed = false;
+  const next: {
+    threads?: BootSnapshotWorkspaceSelections["threads"];
+    pullRequests?: BootSnapshotWorkspaceSelections["pullRequests"];
+    issues?: BootSnapshotWorkspaceSelections["issues"];
+    settings?: BootSnapshotWorkspaceSelections["settings"];
+    settingsKey?: BootSnapshotWorkspaceSelections["settingsKey"];
+    threadsDraft?: BootSnapshotWorkspaceSelections["threadsDraft"];
+  } = { ...selections };
+  if (next.threads?.environmentId === environmentId) {
+    delete next.threads;
+    changed = true;
+  }
+  if (next.pullRequests?.environmentId === environmentId) {
+    delete next.pullRequests;
+    changed = true;
+  }
+  if (next.issues?.environmentId === environmentId) {
+    delete next.issues;
+    changed = true;
+  }
+  return { changed, next: Object.keys(next).length > 0 ? next : undefined };
+}
+
+/**
+ * Removes all persisted boot-snapshot data (sync cursors, route memory, Home preview rows,
+ * active thread tail, and workspace selections) owned by one environment and flushes to SQLite.
+ */
 export function clearBootSnapshotEnvironment(environmentId: string): void {
   const current = cacheLoaded ? cachedSnapshot : readBootSnapshotSync();
   if (current === null) return;
   const hasCursor = current.syncCursors !== undefined && environmentId in current.syncCursors;
   const hasRoute =
     current.lastConnectedRoutes !== undefined && environmentId in current.lastConnectedRoutes;
-  if (!hasCursor && !hasRoute) return;
+  const homeScrub =
+    current.homeFirstScreen !== undefined
+      ? scrubHomeFirstScreenForEnvironment(current.homeFirstScreen, environmentId)
+      : { changed: false, next: undefined };
+  const hasActiveTail = current.activeThreadTail?.environmentId === environmentId;
+  const selectionScrub =
+    current.preferences?.workspaceSelections !== undefined
+      ? scrubWorkspaceSelectionsForEnvironment(
+          current.preferences.workspaceSelections,
+          environmentId,
+        )
+      : { changed: false, next: undefined };
+  if (!hasCursor && !hasRoute && !homeScrub.changed && !hasActiveTail && !selectionScrub.changed) {
+    return;
+  }
   const nextSyncCursors = hasCursor ? { ...current.syncCursors } : undefined;
   if (nextSyncCursors) delete nextSyncCursors[environmentId];
   const nextRoutes = hasRoute ? { ...current.lastConnectedRoutes } : undefined;
   if (nextRoutes) delete nextRoutes[environmentId];
+  const {
+    homeFirstScreen: _prevHome,
+    activeThreadTail: _prevTail,
+    preferences: prevPrefs,
+    ...restCurrent
+  } = current;
+  const nextPreferences =
+    selectionScrub.changed && prevPrefs !== undefined
+      ? (() => {
+          const { workspaceSelections: _prevSelections, ...restPrefs } = prevPrefs;
+          const merged = {
+            ...restPrefs,
+            ...(selectionScrub.next !== undefined
+              ? { workspaceSelections: selectionScrub.next }
+              : {}),
+          };
+          return Object.keys(merged).length > 0 ? merged : undefined;
+        })()
+      : prevPrefs;
   cacheLoaded = true;
   cachedSnapshot = {
-    ...current,
+    ...restCurrent,
+    ...(nextPreferences !== undefined ? { preferences: nextPreferences } : {}),
     ...(nextSyncCursors !== undefined ? { syncCursors: nextSyncCursors } : {}),
     ...(nextRoutes !== undefined ? { lastConnectedRoutes: nextRoutes } : {}),
+    ...(homeScrub.next !== undefined ? { homeFirstScreen: homeScrub.next } : {}),
+    ...(!hasActiveTail && current.activeThreadTail !== undefined
+      ? { activeThreadTail: current.activeThreadTail }
+      : {}),
   };
   dirty = true;
-  if (flushTimer !== null) {
-    clearTimeout(flushTimer);
-  }
-  flushTimer = setTimeout(() => {
-    flushTimer = null;
-    flushBootSnapshotSync();
-  }, WRITE_DEBOUNCE_MS);
+  // Flush synchronously so killing the app right after removing an environment leaves no stale rows.
+  flushBootSnapshotSync();
 }
 
 /** Clears the boot snapshot both in memory and in SQLite. */

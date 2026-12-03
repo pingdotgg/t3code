@@ -95,6 +95,8 @@ export interface NativeModule {
   setLaunchHint?(hint: string): void;
   /** Drops the saved hint when it names this environment. */
   forgetLaunchHint?(environmentId: string): void;
+  /** Drops the saved hint when it uses a relay-backed credential (e.g. cloud sign-out). */
+  forgetRelayLaunchHint?(): void;
   sendText(id: number, text: string): void;
   sendBinary(id: number, bytes: Uint8Array): void;
   close(id: number, code: number, reason: string): void;
@@ -560,6 +562,10 @@ export function setLaunchHint(hint: string): void {
 
 export function forgetLaunchHint(environmentId: string): void {
   native?.forgetLaunchHint?.(environmentId);
+}
+
+export function forgetRelayLaunchHint(): void {
+  native?.forgetRelayLaunchHint?.();
 }
 
 export function earlyConnectionStatus(): EarlyConnectionStatus | undefined {

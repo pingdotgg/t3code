@@ -2,16 +2,23 @@ diff --git a/dist/common/components/ScopedVariables/utils.js b/dist/common/compo
 index 27319adce8ce67d00cca0c19a51038069813b60d..aa3edc6d46828d9318222500efa27ec8c80978cf 100644
 --- a/dist/common/components/ScopedVariables/utils.js
 +++ b/dist/common/components/ScopedVariables/utils.js
-@@ -14,6 +14,17 @@ const validateVariables = variables => Object.fromEntries(Object.entries(variabl
+@@ -14,6 +14,24 @@ const validateVariables = variables => Object.fromEntries(Object.entries(variabl
    }
    return true;
  }));
++const MAX_VARIABLES_CACHE_KEYS = 256;
 +const variablesCacheKeyIds = /* @__PURE__ */new Map();
 +let nextVariablesCacheKeyId = 1;
 +const internVariablesCacheKey = serialized => {
 +  const existing = variablesCacheKeyIds.get(serialized);
 +  if (existing !== void 0) {
 +    return existing;
++  }
++  if (variablesCacheKeyIds.size >= MAX_VARIABLES_CACHE_KEYS) {
++    const oldest = variablesCacheKeyIds.keys().next().value;
++    if (oldest !== void 0) {
++      variablesCacheKeyIds.delete(oldest);
++    }
 +  }
 +  const id = `v${nextVariablesCacheKeyId++}`;
 +  variablesCacheKeyIds.set(serialized, id);
@@ -20,7 +27,7 @@ index 27319adce8ce67d00cca0c19a51038069813b60d..aa3edc6d46828d9318222500efa27ec8
  const buildScopedVariablesContext = (parent, variables) => {
    const mergedVariables = {
      ...parent.variables,
-@@ -21,7 +32,7 @@ const buildScopedVariablesContext = (parent, variables) => {
+@@ -21,7 +39,7 @@ const buildScopedVariablesContext = (parent, variables) => {
    };
    delete mergedVariables.__uniwindVariablesCacheKey;
    const variablesCacheKey = JSON.stringify(Object.entries(mergedVariables).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
@@ -166,16 +173,23 @@ diff --git a/dist/module/components/ScopedVariables/utils.js b/dist/module/compo
 index 05fd47f1bc069cbc3fb161e77f04bdf338297fc4..5a7bf8a30032a828e57109a5507a047558e6bac4 100644
 --- a/dist/module/components/ScopedVariables/utils.js
 +++ b/dist/module/components/ScopedVariables/utils.js
-@@ -10,6 +10,17 @@ const validateVariables = (variables) => Object.fromEntries(
+@@ -10,6 +10,24 @@ const validateVariables = (variables) => Object.fromEntries(
      return true;
    })
  );
++const MAX_VARIABLES_CACHE_KEYS = 256;
 +const variablesCacheKeyIds = /* @__PURE__ */ new Map();
 +let nextVariablesCacheKeyId = 1;
 +const internVariablesCacheKey = (serialized) => {
 +  const existing = variablesCacheKeyIds.get(serialized);
 +  if (existing !== void 0) {
 +    return existing;
++  }
++  if (variablesCacheKeyIds.size >= MAX_VARIABLES_CACHE_KEYS) {
++    const oldest = variablesCacheKeyIds.keys().next().value;
++    if (oldest !== void 0) {
++      variablesCacheKeyIds.delete(oldest);
++    }
 +  }
 +  const id = `v${nextVariablesCacheKeyId++}`;
 +  variablesCacheKeyIds.set(serialized, id);
@@ -184,7 +198,7 @@ index 05fd47f1bc069cbc3fb161e77f04bdf338297fc4..5a7bf8a30032a828e57109a5507a0475
  export const buildScopedVariablesContext = (parent, variables) => {
    const mergedVariables = {
      ...parent.variables,
-@@ -19,7 +30,7 @@ export const buildScopedVariablesContext = (parent, variables) => {
+@@ -19,7 +37,7 @@ export const buildScopedVariablesContext = (parent, variables) => {
    const variablesCacheKey = JSON.stringify(
      Object.entries(mergedVariables).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
    );
@@ -321,10 +335,11 @@ diff --git a/src/components/ScopedVariables/utils.ts b/src/components/ScopedVari
 index bff7ff59d9d3dc375b735c7ff6c39bd4dc0a8c36..c21094d4f84cafa463f8f2abcf3f88bbc507caba 100644
 --- a/src/components/ScopedVariables/utils.ts
 +++ b/src/components/ScopedVariables/utils.ts
-@@ -20,6 +20,22 @@ const validateVariables = (variables: CSSVariables) =>
+@@ -20,6 +20,30 @@ const validateVariables = (variables: CSSVariables) =>
          }),
      )
  
++const MAX_VARIABLES_CACHE_KEYS = 256
 +const variablesCacheKeyIds = new Map<string, string>()
 +let nextVariablesCacheKeyId = 1
 +
@@ -333,6 +348,13 @@ index bff7ff59d9d3dc375b735c7ff6c39bd4dc0a8c36..c21094d4f84cafa463f8f2abcf3f88bb
 +
 +    if (existing !== undefined) {
 +        return existing
++    }
++
++    if (variablesCacheKeyIds.size >= MAX_VARIABLES_CACHE_KEYS) {
++        const oldest = variablesCacheKeyIds.keys().next().value
++        if (oldest !== undefined) {
++            variablesCacheKeyIds.delete(oldest)
++        }
 +    }
 +
 +    const id = `v${nextVariablesCacheKeyId++}`
@@ -344,7 +366,7 @@ index bff7ff59d9d3dc375b735c7ff6c39bd4dc0a8c36..c21094d4f84cafa463f8f2abcf3f88bb
  export const buildScopedVariablesContext = (
      parent: UniwindContextType,
      variables: CSSVariables,
-@@ -34,7 +50,7 @@ export const buildScopedVariablesContext = (
+@@ -34,7 +58,7 @@ export const buildScopedVariablesContext = (
      const variablesCacheKey = JSON.stringify(
          Object.entries(mergedVariables).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0),
      )
