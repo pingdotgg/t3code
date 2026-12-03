@@ -101,4 +101,17 @@ describe("sidebar pointer lifecycle", () => {
     expect(drag.onEnd).not.toHaveBeenCalled();
     expect(drag.onFinish).toHaveBeenCalledExactlyOnceWith(true);
   });
+
+  it("keeps keyboard clicks after a cancelled press while suppressing its pointer click", () => {
+    using _environment = setup();
+    gesture().sensor.cancel();
+    const onClick = vi.fn();
+    document.body.addEventListener("click", onClick);
+    document.body.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 }));
+    document.body.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+    document.body.removeEventListener("click", onClick);
+
+    expect(onClick).toHaveBeenCalledOnce();
+    expect(onClick.mock.calls[0]![0]).toHaveProperty("detail", 0);
+  });
 });

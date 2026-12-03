@@ -50,7 +50,9 @@ export class SidebarPointerSensor {
     this.document.removeEventListener("click", this.suppressClick, { capture: true });
     this.document.removeEventListener("pointerdown", this.clearClickSuppression, { capture: true });
   };
-  private suppressClick = (event: Event) => {
+  private suppressClick = (event: MouseEvent) => {
+    // Keyboard activation (Enter on a list item) clicks with detail 0; only the press's own click goes.
+    if (event.detail === 0) return;
     event.stopPropagation();
     this.clearClickSuppression();
   };
