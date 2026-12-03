@@ -112,8 +112,25 @@ export const CoreSpeechStatus = Schema.Struct({
   acceleration: Schema.String,
   modelUnloadTimeout: Schema.String,
   gpuDevices: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
+  /** The reference hardware the catalog's grades and timings are for; null when unsupported. */
+  benchmarkTier: Schema.NullOr(Schema.Literals(["cpu", "accelerated"])),
+  /** The environment can use a model file already on its disk ("Use existing"). */
+  supportsModelLinking: Schema.Boolean,
 });
 export type CoreSpeechStatus = typeof CoreSpeechStatus.Type;
+
+/** Handy's reference grades per language and processing seconds per 30 s of audio. */
+export const CoreSpeechBenchmark = Schema.Struct({
+  accuracy: Schema.Record(
+    Schema.String,
+    Schema.Struct({ grade: Schema.String, errorPercent: Schema.Number }),
+  ),
+  secondsPer30s: Schema.Struct({
+    cpu: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+    accelerated: Schema.NullOr(Schema.Number),
+  }),
+});
+export type CoreSpeechBenchmark = typeof CoreSpeechBenchmark.Type;
 
 export const CoreSpeechModel = Schema.Struct({
   id: Schema.String,
@@ -127,6 +144,11 @@ export const CoreSpeechModel = Schema.Struct({
   active: Schema.Boolean,
   state: Schema.Literals(["downloadable", "downloading", "verifying", "installed"]),
   downloaded: Schema.NullOr(Schema.Number),
+  supportsStreaming: Schema.Boolean,
+  supportsTranslation: Schema.Boolean,
+  benchmark: Schema.optionalKey(CoreSpeechBenchmark),
+  /** The file outside T3 Code's model folder this model is used from. */
+  linkedFrom: Schema.optionalKey(Schema.String),
 });
 export type CoreSpeechModel = typeof CoreSpeechModel.Type;
 
@@ -143,5 +165,7 @@ export const CoreSpeechAction = Schema.Union([
   Schema.TaggedStruct("Cancel", { modelId: Schema.String }),
   Schema.TaggedStruct("Acceleration", { acceleration: Schema.String }),
   Schema.TaggedStruct("UnloadTimeout", { timeout: Schema.String }),
+  /** A model file, or a folder of them, already on the environment's disk. */
+  Schema.TaggedStruct("Link", { path: Schema.String }),
 ]);
 export type CoreSpeechAction = typeof CoreSpeechAction.Type;

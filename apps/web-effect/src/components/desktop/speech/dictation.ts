@@ -87,6 +87,8 @@ export type DictationStart =
 export const startDictation = Effect.fn("dictation.start")(function* (
   api: ComposerApi.ComposerApi["Service"],
   core: SettingsCoreApi.SettingsCoreApi["Service"],
+  /** `cleanup: false` is apps/web's model test: no correction cue, so you see what was heard. */
+  options: { readonly cleanup?: boolean } = {},
 ): Effect.fn.Return<DictationStart, ComposerApi.VoiceCaptureError> {
   const settings = yield* clientSettings(core);
   const microphones = microphoneOrder(settings);
@@ -111,7 +113,10 @@ export const startDictation = Effect.fn("dictation.start")(function* (
       ? settings.speechStreaming
       : status.supportsBufferedStreaming === true);
   yield* api.voice.start(microphones, {
-    transcription: transcriptionOptions(settings, yield* cleanupEnabled(core)),
+    transcription: transcriptionOptions(
+      settings,
+      options.cleanup === false ? false : yield* cleanupEnabled(core),
+    ),
     live,
   });
   return { _tag: "Recording" };

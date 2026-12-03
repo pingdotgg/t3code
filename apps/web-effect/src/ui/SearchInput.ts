@@ -35,10 +35,13 @@ export const SearchInput = <M>(
     readonly inputRef?: Renderer.Ref<HTMLInputElement> | undefined;
     /** Resolves this primitive's own copy; pass `messagesFor(h.reads.i18n.locale)`. */
     readonly resolve?: Messages | undefined;
+    /** The magnifier's size, where apps/web draws its 16px default instead of the field's. */
+    readonly iconSize?: number | undefined;
   },
 ) => {
   const resolve = options.resolve ?? mFallback;
-  const iconSize = options.size === "sm" ? 12 : options.size === "lg" ? 16 : 13;
+  const iconSize =
+    options.iconSize ?? (options.size === "sm" ? 12 : options.size === "lg" ? 16 : 13);
   const cleared = options.onClear ?? options.onUpdate("");
   const field = InputGroup.Input(h, {
     value: options.value,

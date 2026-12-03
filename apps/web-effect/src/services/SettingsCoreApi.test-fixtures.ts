@@ -107,7 +107,9 @@ const MEMORY_SPEECH_CATALOG: CoreSpeechCatalog = {
     languages: ["en", "de", "fr"],
     acceleration: "auto",
     modelUnloadTimeout: "min_15",
-    gpuDevices: [{ id: "gpu:0", name: "Memory GPU" }],
+    gpuDevices: [{ id: "0", name: "Memory GPU" }],
+    benchmarkTier: "accelerated",
+    supportsModelLinking: true,
   },
   models: [
     {
@@ -122,6 +124,12 @@ const MEMORY_SPEECH_CATALOG: CoreSpeechCatalog = {
       active: true,
       state: "installed",
       downloaded: null,
+      supportsStreaming: true,
+      supportsTranslation: false,
+      benchmark: {
+        accuracy: { en: { grade: "B", errorPercent: 7.5 } },
+        secondsPer30s: { cpu: 2, accelerated: 0.8 },
+      },
     },
     {
       id: "large",
@@ -135,6 +143,16 @@ const MEMORY_SPEECH_CATALOG: CoreSpeechCatalog = {
       active: false,
       state: "downloadable",
       downloaded: null,
+      supportsStreaming: false,
+      supportsTranslation: true,
+      benchmark: {
+        accuracy: {
+          en: { grade: "A", errorPercent: 3.2 },
+          de: { grade: "A-", errorPercent: 4.4 },
+          fr: { grade: "B+", errorPercent: 5.9 },
+        },
+        secondsPer30s: { cpu: 9, accelerated: 3.1 },
+      },
     },
   ],
 };
@@ -172,6 +190,8 @@ function applyMemorySpeechAction(
       return { ...catalog, status: { ...catalog.status, acceleration: action.acceleration } };
     case "UnloadTimeout":
       return { ...catalog, status: { ...catalog.status, modelUnloadTimeout: action.timeout } };
+    case "Link":
+      return catalog;
   }
 }
 

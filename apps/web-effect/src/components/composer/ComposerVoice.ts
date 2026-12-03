@@ -10,8 +10,7 @@ import type { M } from "gt-i18n";
 import { Check, CircleAlert, Mic, RefreshCw, X } from "lucide";
 
 import * as ComposerApi from "../../services/ComposerApi.ts";
-import { Button, Dialog, LucideIcon, NativeSelect, Spinner } from "../../ui/index.ts";
-import { WithTooltip } from "./ComposerControls.ts";
+import { Button, Dialog, LucideIcon, NativeSelect, Spinner, Tooltip } from "../../ui/index.ts";
 import { ComposerMessage, type VoiceSetup, type VoiceState } from "./composerState.ts";
 import { preferredMicrophoneId } from "../../domain/composer/microphones.ts";
 
@@ -104,15 +103,27 @@ export const voiceStatus = (voice: VoiceState, m: M) => {
   }
 };
 
-/** apps/web's ComposerSpeechRecordingPill, in place of the mic while dictation runs. */
-export const VoicePill = (
-  h: H,
+/**
+ * apps/web's ComposerSpeechRecordingPill, in place of the mic while dictation runs. The composer
+ * and the Voice settings' model test each pass their own messages.
+ */
+export const VoicePill = <Msg = ComposerMessage>(
+  h: Html.H<Msg>,
   options: {
     readonly voice: VoiceState;
     readonly m: M;
     readonly finishShortcut: string | null;
+    readonly onCancel: Msg;
+    readonly onFinish: Msg;
+    readonly onSkip: Msg;
   },
 ) => {
+  const withTooltip = (id: string, label: string, element: Tooltip.TriggerTarget<Msg>) =>
+    Tooltip.Trigger(h, {
+      key: `tooltip-${id}`,
+      label,
+      render: (trigger) => trigger(element),
+    });
   const { voice, m } = options;
   const status = voiceStatus(voice, m);
   const starting = voice === "starting";
@@ -126,18 +137,18 @@ export const VoicePill = (
       "flex h-9 min-w-0 max-w-fit grow-[1.5] basis-0 items-center gap-1.5 rounded-full bg-muted/48 p-0.5 ring-1 ring-border ring-inset sm:h-8",
     )
     .children(
-      WithTooltip(h, {
-        id: "voice-cancel",
-        label: `${cancelLabel} (Esc)`,
-        element: Button(h, {
+      withTooltip(
+        "voice-cancel",
+        `${cancelLabel} (Esc)`,
+        Button(h, {
           variant: "ghost",
           size: "icon-sm-pill",
-          onPress: ComposerMessage.CancelledVoice(),
+          onPress: options.onCancel,
         })
           .attr("aria-label", cancelLabel)
           .class("shrink-0")
           .children(LucideIcon(h, X, { size: 16 })),
-      }),
+      ),
       h.div
         .attr("role", "status")
         .attr("aria-live", voice === "recording" ? "off" : "polite")
@@ -167,20 +178,18 @@ export const VoicePill = (
         ? Button(h, {
             variant: "ghost",
             size: "sm-pill",
-            onPress: ComposerMessage.PressedSkipCleanup(),
+            onPress: options.onSkip,
           })
             .class("shrink-0")
             .children(m(msg({ context: "verb, skips cleaning up the transcript" })`Skip`))
         : recordingLayout
-          ? WithTooltip(h, {
-              id: "voice-finish",
-              label: options.finishShortcut
-                ? `${finishLabel} (${options.finishShortcut})`
-                : finishLabel,
-              element: Button(h, {
+          ? withTooltip(
+              "voice-finish",
+              options.finishShortcut ? `${finishLabel} (${options.finishShortcut})` : finishLabel,
+              Button(h, {
                 size: "icon-sm-pill",
                 disabled: starting,
-                onPress: ComposerMessage.PressedFinishVoice(),
+                onPress: options.onFinish,
               })
                 .attr("aria-label", finishLabel)
                 .class("shrink-0")
@@ -189,7 +198,7 @@ export const VoicePill = (
                     ? Spinner(h, { size: 14, resolve: m }).attr("aria-hidden", "true")
                     : LucideIcon(h, Check, { size: 16 }),
                 ),
-            })
+            )
           : null,
     );
 };

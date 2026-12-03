@@ -84,7 +84,15 @@ const commentEditor = (h: H, m: M, draft: string, speech: CommentVoice) => {
             speech.preview.committed,
             h.span.class("text-muted-foreground").children(speech.preview.tentative),
           ),
-      recording && VoicePill(h, { voice: speech.voice, m, finishShortcut: speech.finishShortcut }),
+      recording &&
+        VoicePill(h, {
+          voice: speech.voice,
+          m,
+          finishShortcut: speech.finishShortcut,
+          onCancel: ComposerMessage.CancelledVoice(),
+          onFinish: ComposerMessage.PressedFinishVoice(),
+          onSkip: ComposerMessage.PressedSkipCleanup(),
+        }),
       speech.voice === "idle" &&
         h.button
           .attr("type", "button")

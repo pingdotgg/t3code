@@ -590,6 +590,8 @@ function speechStatusFrom(status: EnvironmentSpeechStatus): CoreSpeechStatus {
       acceleration: "auto",
       modelUnloadTimeout: "min_15",
       gpuDevices: [],
+      benchmarkTier: null,
+      supportsModelLinking: false,
     };
   }
   return {
@@ -605,6 +607,8 @@ function speechStatusFrom(status: EnvironmentSpeechStatus): CoreSpeechStatus {
     acceleration: status.acceleration,
     modelUnloadTimeout: status.modelUnloadTimeout,
     gpuDevices: status.gpuDevices.map((device) => ({ id: device.id, name: device.name })),
+    benchmarkTier: status.benchmarkTier,
+    supportsModelLinking: status.supportsModelLinking === true,
   };
 }
 
@@ -621,6 +625,10 @@ function speechModelsFrom(models: EnvironmentSpeechModels): ReadonlyArray<CoreSp
     active: model.active,
     state: model.state,
     downloaded: model.downloaded ?? null,
+    supportsStreaming: model.supportsStreaming,
+    supportsTranslation: model.supportsTranslation,
+    ...(model.benchmark === undefined ? {} : { benchmark: model.benchmark }),
+    ...(model.linkedFrom === undefined ? {} : { linkedFrom: model.linkedFrom }),
   }));
 }
 
@@ -824,7 +832,8 @@ const make = Effect.gen(function* () {
     readTextFile,
     speechCatalog: Effect.all({
       status: speechGet("/api/voice/status", EnvironmentSpeechStatus),
-      models: speechGet("/api/voice/models", EnvironmentSpeechModels),
+      // apps/web reads Handy's benchmarks with the catalog the page shows.
+      models: speechGet("/api/voice/models?benchmarks=1", EnvironmentSpeechModels),
     }).pipe(
       Effect.map(({ status, models }) => ({
         status: speechStatusFrom(status),
@@ -863,6 +872,8 @@ const make = Effect.gen(function* () {
           return yield* speechPost("/api/voice/model-unload-timeout", {
             timeout: action.timeout,
           });
+        case "Link":
+          return yield* speechPost("/api/voice/models/link", { path: action.path });
       }
     }),
   };

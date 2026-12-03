@@ -3,7 +3,7 @@ import { Html } from "effect/ui/html";
 import { msg } from "gt-i18n";
 import type { Marked } from "@t3tools/client-runtime/errors";
 import { appleSpeechBridge } from "../desktop/speech/appleSpeech.ts";
-import type { M, Msg as GtMsg } from "gt-i18n";
+import type { M } from "gt-i18n";
 import { cloudSpeechLanguages, effectiveSpeechLanguage } from "@t3tools/shared/speech";
 import { cloudSpeechDisclosure } from "@t3tools/shared/speechCopy";
 import {
@@ -18,7 +18,6 @@ import {
   ModelSelection,
   EnvironmentId,
   ProviderInstanceId,
-  SpeechModelUnloadTimeout,
   VoiceShortcutMode,
   ClientServerSettingsPatch,
   type ClientSettings,
@@ -42,8 +41,7 @@ import {
   CoreDevicePreferencesPatch,
   type CoreMicrophone,
   type CoreServerState,
-  type CoreSpeechCatalog,
-  type CoreSpeechModel,
+  type CoreSpeechStatus,
 } from "../../domain/settings/CoreSettingsDomain.ts";
 import { DataModelPicker, DataModelOptionValue } from "./DataModelPicker.ts";
 import { DataSelectComponent, SettingsSelect } from "./DataSelect.ts";
@@ -56,14 +54,14 @@ import {
   setClient,
   setDevice,
   setServer,
-  toggleFold,
+  UpdateClientSettings,
   type CoreFormContext,
   type CoreFormH,
 } from "./CoreSettingsForm.ts";
-import { settingTitle } from "./CoreSettingsSearch.ts";
+import { VoiceModelBrowser } from "./VoiceModelBrowser.ts";
+import { withSearchFallbacks } from "./searchFallbacks.ts";
+import { languageLabel } from "./voiceModelBrowserLogic.ts";
 import {
-  Alert,
-  Badge,
   Button,
   Combobox,
   Dialog,
@@ -1170,131 +1168,29 @@ function DictionaryEditor(
   ];
 }
 
-const UNLOAD_LABELS: Record<SpeechModelUnloadTimeout, string | GtMsg> = {
-  never: msg({ context: "unload the speech model" })`Never`,
-  immediately: msg("Immediately"),
-  min_2: msg("After 2 minutes"),
-  min_5: msg("After 5 minutes"),
-  min_10: msg("After 10 minutes"),
-  min_15: msg("After 15 minutes"),
-  hour_1: msg("After 1 hour"),
-};
-
-function languageName(code: string): string {
-  try {
-    return new Intl.DisplayNames(["en"], { type: "language" }).of(code) ?? code;
-  } catch {
-    return code;
-  }
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes >= 1_000_000_000) return `${(bytes / 1_000_000_000).toFixed(1)} GB`;
-  return `${Math.max(1, Math.round(bytes / 1_000_000))} MB`;
-}
-
-function SpeechModelRow(h: CoreFormH, m: M, model: CoreSpeechModel, busy: boolean) {
-  const action =
-    model.state === "installed"
-      ? model.active
-        ? null
-        : Button(h, {
-            variant: "outline",
-            size: "xs",
-            disabled: busy,
-            onPress: CoreFormMessage.PressedSpeechAction({
-              action: { _tag: "Select", modelId: model.id },
-            }),
-          })
-            .attr("aria-label", m(msg`Use ${{ name: model.name }}`))
-            .children(m(msg("Use model")))
-      : model.state === "downloadable"
-        ? Button(h, {
-            variant: "outline",
-            size: "xs",
-            disabled: busy,
-            onPress: CoreFormMessage.PressedSpeechAction({
-              action: { _tag: "Download", modelId: model.id },
-            }),
-          })
-            .attr("aria-label", m(msg`Download ${{ name: model.name }}`))
-            .children(m(msg("Download")))
-        : Button(h, {
-            variant: "outline",
-            size: "xs",
-            onPress: CoreFormMessage.PressedSpeechAction({
-              action: { _tag: "Cancel", modelId: model.id },
-            }),
-          })
-            .attr("aria-label", m(msg`Cancel ${{ name: model.name }} download`))
-            .children(m(msg("Cancel")));
-  return h.li
-    .key(model.id)
-    .class("flex items-start gap-3 px-3 py-2.5")
-    .children(
-      h.div
-        .class("min-w-0 flex-1 space-y-0.5")
-        .children(
-          h.div
-            .class("flex flex-wrap items-center gap-1.5")
-            .children(
-              h.span.class("text-sm font-medium text-foreground").children(model.name),
-              model.active
-                ? Badge(h, { variant: "success", size: "sm" }).children(m(msg("In use")))
-                : null,
-              model.recommended
-                ? Badge(h, { variant: "info", size: "sm" }).children(m(msg("Recommended")))
-                : null,
-              model.state === "downloading" || model.state === "verifying"
-                ? Badge(h, { variant: "warning", size: "sm" }).children(
-                    model.state === "verifying" ? m(msg("Verifying…")) : m(msg("Downloading")),
-                  )
-                : null,
-            ),
-          h.p.class("text-xs text-muted-foreground").children(model.description),
-          h.p
-            .class("text-[11px] text-muted-foreground")
-            .children(
-              `${formatBytes(model.size)} · ${
-                model.languages.length === 1
-                  ? languageName(model.languages[0]!)
-                  : `${model.languages.length} languages`
-              }`,
-            ),
-        ),
-      h.div.class("flex shrink-0 items-center gap-1").children(
-        action,
-        model.state === "installed" && !model.active
-          ? Button(h, {
-              variant: "ghost-destructive",
-              size: "icon-xs",
-              disabled: busy,
-              onPress: CoreFormMessage.PressedSpeechAction({
-                action: { _tag: "Remove", modelId: model.id },
-              }),
-            })
-              .attr("aria-label", m(msg`Remove ${{ name: model.name }}`))
-              .children(Icons.trash(h, 12))
-          : null,
-      ),
-    );
-}
-
 /** The language picker, for an environment model or a cloud provider's language list. */
-function LanguageRow(
-  h: CoreFormH,
+function LanguageRow<Msg>(
+  h: Html.H<Msg>,
   m: M,
-  client: ClientSettings,
+  locale: string,
+  speechLanguage: string,
   options: {
     readonly languages: ReadonlyArray<string>;
     readonly supportsLanguageDetection: boolean;
     readonly description: string;
+    /** What "automatic" reads as in the trigger; Apple Speech says "Auto". */
+    readonly automaticLabel?: string | undefined;
+    readonly onChange: (speechLanguage: string) => Msg;
   },
 ) {
   // apps/web's SpeechLanguageSelect: the trigger names what transcription will actually use.
-  const preference = client.speechLanguage;
+  const languageName = (code: string) => languageLabel(code, locale);
+  const preference = speechLanguage;
   const resolved = effectiveSpeechLanguage(options, preference);
-  const effective = resolved === "auto" ? m(msg("Auto-detect")) : languageName(resolved);
+  const effective =
+    resolved === "auto"
+      ? (options.automaticLabel ?? m(msg("Auto-detect")))
+      : languageName(resolved);
   const unavailable =
     preference !== "auto" && preference !== resolved
       ? m(msg`${{ language: languageName(preference) }} unavailable`)
@@ -1315,46 +1211,102 @@ function LanguageRow(
       : [{ value: preference, label: preferenceLabel, menuLabel: unavailable }]),
     ...options.languages
       .map((code) => ({ value: code, label: languageName(code) }))
-      .toSorted((left, right) => left.label.localeCompare(right.label)),
+      .toSorted((left, right) => left.label.localeCompare(right.label, locale)),
   ];
   const languageValue = preference;
-  return languageOptions.length === 0
-    ? null
-    : Settings.Row(h, {
-        id: "speech-language",
-        title: m(msg("Language")),
-        description: options.description,
-        control: SettingsSelect(h, {
-          key: "speech-language",
-          label: m(msg("Transcription language")),
-          value: languageValue,
-          options: languageOptions,
-          onChange: (value) => setClient({ speechLanguage: value }),
-          width: "w-full max-w-64 sm:w-auto sm:min-w-40",
-        }),
-      });
+  return Settings.Row(h, {
+    id: "speech-language",
+    title: m(msg("Language")),
+    description: options.description,
+    control: SettingsSelect(h, {
+      key: "speech-language",
+      label: m(msg("Transcription language")),
+      value: languageValue,
+      options: languageOptions,
+      onChange: options.onChange,
+      width: "w-full max-w-64 sm:w-auto sm:min-w-40",
+    }),
+  });
 }
 
-function SpeechRows(h: CoreFormH, context: CoreFormContext, catalog: CoreSpeechCatalog) {
-  const { m } = context;
-  const { client, model } = context;
-  const status = catalog.status;
-  if (!status.supported) {
-    return [
-      Settings.Row(h, {
-        id: "speech-models",
-        title: settingTitle("speech-models", m),
-        description: m(msg`This environment can’t transcribe audio: ${{ reason: status.reason }}.`),
-      }),
-    ];
-  }
-  const accelerationOptions = [
-    { value: "auto", label: m(msg("Auto")) },
-    { value: "cpu", label: m(msg("CPU")) },
-    ...status.gpuDevices.map((device) => ({ value: device.id, label: device.name })),
-  ];
+/** The UI language, for language names; "system" follows the browser, as I18n does. */
+const uiLocale = (client: ClientSettings) =>
+  client.language === "system" && typeof navigator !== "undefined"
+    ? navigator.language
+    : client.language;
+
+/** apps/web's supportsAppleSpeechLocale: Apple Speech has a locale for this language. */
+const supportsAppleSpeechLocale = (available: ReadonlyArray<string>, locale: string) => {
+  const language = locale.toLowerCase().split("-")[0];
+  return available.some((candidate) => candidate.toLowerCase().split("-")[0] === language);
+};
+
+const AppleSpeechLanguageMessage = UiSchema.TaggedEnum({
+  LoadedLocales: { locales: Schema.Array(Schema.String) },
+  PickedLanguage: { speechLanguage: Schema.String },
+});
+
+class LoadAppleSpeechLocales extends Command.Service<LoadAppleSpeechLocales>()(
+  "settings/voice/LoadAppleSpeechLocales",
+  { success: AppleSpeechLanguageMessage },
+) {
+  static readonly layer = this.toLayer(
+    Effect.succeed(() =>
+      Effect.tryPromise({
+        try: () => appleSpeechBridge?.supportedLocales() ?? Promise.resolve([]),
+        catch: () => null,
+      }).pipe(
+        Effect.orElseSucceed((): ReadonlyArray<string> => []),
+        Effect.map((locales) => AppleSpeechLanguageMessage.LoadedLocales({ locales })),
+      ),
+    ),
+  );
+}
+
+/** apps/web's Language row for Apple Speech: the Mac's installed speech locales. */
+const AppleSpeechLanguageRow = Html.component({
+  name: "AppleSpeechLanguageRow",
+  props: Schema.Struct({ speechLanguage: Schema.String }),
+  model: Schema.Struct({ locales: Schema.Array(Schema.String) }),
+  message: AppleSpeechLanguageMessage,
+  reads: { i18n: I18n },
+})
+  .make({
+    init: ($) => $.set({ locales: [] }).run(LoadAppleSpeechLocales.make({})),
+    update: {
+      LoadedLocales: ($, { locales }) => $.evolve({ locales }),
+      PickedLanguage: ($, { speechLanguage }) =>
+        $.run(UpdateClientSettings.make({ patch: { speechLanguage } })),
+    },
+    view: (h, model) => {
+      const m = messagesFor(h.reads.i18n.locale);
+      const preference = h.props.speechLanguage;
+      const languages =
+        !model.locales.includes(preference) && supportsAppleSpeechLocale(model.locales, preference)
+          ? [...model.locales, preference]
+          : model.locales;
+      return LanguageRow(h, m, h.reads.i18n.locale, preference, {
+        languages,
+        supportsLanguageDetection: true,
+        description: m(
+          msg("Automatic uses your Mac’s language. The first use of a language downloads it."),
+        ),
+        automaticLabel: m(msg({ context: "automatic language detection" })`Auto`),
+        onChange: (speechLanguage) => AppleSpeechLanguageMessage.PickedLanguage({ speechLanguage }),
+      });
+    },
+  })
+  .pipe(
+    Component.provide(LoadAppleSpeechLocales.layer),
+    Component.provide(UpdateClientSettings.layer),
+  );
+
+/** The environment model's Language and Translate rows, before the filters as in apps/web. */
+function ModelLanguageRows(h: CoreFormH, context: CoreFormContext, status: CoreSpeechStatus) {
+  const { m, client } = context;
   return [
-    LanguageRow(h, m, client, {
+    LanguageRow(h, m, uiLocale(client), client.speechLanguage, {
+      onChange: (speechLanguage) => setClient({ speechLanguage }),
       languages: status.languages,
       supportsLanguageDetection: status.supportsLanguageDetection,
       description: status.supportsLanguageDetection
@@ -1372,91 +1324,6 @@ function SpeechRows(h: CoreFormH, context: CoreFormContext, catalog: CoreSpeechC
           }),
         })
       : null,
-    Settings.Row(h, {
-      id: "speech-models",
-      title: settingTitle("speech-models", m),
-      description: m(msg("Models run on this environment. Download one, then choose it.")),
-      control: Tooltip.Trigger(h, {
-        key: "refresh-speech",
-        label: m(msg("Refresh transcription models")),
-        render: (trigger) =>
-          Button(h, {
-            element: trigger(h.button),
-            variant: "outline",
-            size: "icon-sm",
-            disabled: model.speechBusy,
-            onPress: CoreFormMessage.PressedRefreshSpeech(),
-          })
-            .attr("aria-label", m(msg("Refresh transcription models")))
-            .children(Icons.refreshCw(h, 13)),
-      }),
-      children: [
-        h.ul
-          .attr("aria-label", m(msg("Transcription models")))
-          .class("mt-3 mb-2 divide-y divide-border rounded-lg border border-border")
-          .children(catalog.models.map((entry) => SpeechModelRow(h, m, entry, model.speechBusy))),
-      ],
-    }),
-    Settings.AdvancedFold(h, {
-      open: model.open["speech-advanced"] === true,
-      onToggle: toggleFold("speech-advanced"),
-      children: [
-        status.supportsStreaming
-          ? Settings.Row(h, {
-              id: "speech-streaming",
-              title: settingTitle("speech-streaming", m),
-              description: m(
-                msg(
-                  "Transcribe while recording. Turn off to transcribe after stopping, which may help when live transcription falls behind.",
-                ),
-              ),
-              control: Switch(h, {
-                checked: client.speechStreaming,
-                label: m(msg("Streaming transcription")),
-                onToggle: setClient({ speechStreaming: !client.speechStreaming }),
-              }),
-            })
-          : null,
-        Settings.Row(h, {
-          id: "speech-hardware",
-          title: m(msg("Hardware")),
-          description: m(msg("Auto uses the environment’s GPU when it has one.")),
-          control: SettingsSelect(h, {
-            key: "speech-hardware",
-            label: m(msg("Transcription hardware")),
-            value: accelerationOptions.some((option) => option.value === status.acceleration)
-              ? status.acceleration
-              : "auto",
-            options: accelerationOptions,
-            disabled: model.speechBusy,
-            onChange: (acceleration) =>
-              CoreFormMessage.PressedSpeechAction({
-                action: { _tag: "Acceleration", acceleration },
-              }),
-            width: "w-full sm:w-36",
-          }),
-        }),
-        Settings.Row(h, {
-          title: m(msg("Unload model")),
-          description: m(msg("Release the model’s memory on the environment after it sits idle.")),
-          control: SettingsSelect(h, {
-            key: "unload-model",
-            label: m(msg("Unload model")),
-            value: status.modelUnloadTimeout,
-            options: SpeechModelUnloadTimeout.literals.map((timeout) => ({
-              value: timeout,
-              label: m(UNLOAD_LABELS[timeout]),
-            })),
-            disabled: model.speechBusy,
-            onChange: (timeout) =>
-              CoreFormMessage.PressedSpeechAction({
-                action: { _tag: "UnloadTimeout", timeout },
-              }),
-            width: "min-w-0 @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:max-w-72",
-          }),
-        }),
-      ],
-    }),
   ];
 }
 
@@ -1525,6 +1392,12 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
     device.voiceEnvironmentId === server.environmentId &&
     !server.voiceTranscription;
   const cleanup = device.voiceCleanupEnabled;
+  const onEnvironment =
+    destination === "environment" &&
+    server !== null &&
+    device.voiceEnvironmentId === server.environmentId;
+  const speechStatus =
+    context.speech !== null && context.speech.status.supported ? context.speech.status : null;
   const prompt = client.speechPostProcessingPrompt;
   return [
     Settings.Section(h, {
@@ -1585,71 +1458,87 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
       id: "voice-transcription",
       title: m(msg("Transcription")),
       children: [
-        Settings.Row(h, {
-          id: "voice-transcription-destination",
-          title: m(msg("Transcribe with")),
-          description: unsupported
-            ? m(
-                msg`${{ label: environmentLabel }} can’t transcribe audio locally. Choose another destination.`,
-              )
-            : destinationValue === "other"
-              ? m(msg("Chosen in the T3 Code app. Pick Off or an environment to change it here."))
-              : m(msg("Where your speech is turned into text.")),
-          control: h.div
-            .class("flex w-full min-w-0 items-center gap-1.5 @min-[32rem]/settings-row:w-auto")
-            .children(
-              DataSelectComponent(h, {
-                key: "voice-transcription-destination",
-                props: {
-                  label: m(msg("Transcribe with")),
-                  value: destinationValue,
-                  choices: destinationOptions,
-                  iconSet: "voice-destination",
-                  width:
-                    "min-w-0 @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:max-w-72",
-                },
-                onEmit: {
-                  Picked: ({ value }) => {
-                    if (value === "off") {
-                      return setDevice({ voiceDestination: "off", voiceEnvironmentId: null });
-                    }
-                    if (value === "device") {
-                      return setDevice({ voiceDestination: "device", voiceEnvironmentId: null });
-                    }
-                    if (value.startsWith("environment:") && server) {
-                      return setDevice({
-                        voiceDestination: "environment",
-                        voiceEnvironmentId: server.environmentId,
-                      });
-                    }
-                    // A cloud provider needs consent (and maybe a key) before audio goes there.
-                    const provider = value.slice("cloud:".length);
-                    return value.startsWith("cloud:") && value !== destinationValue
-                      ? CoreFormMessage.UpdatedDraft({ id: "voice-cloud", value: provider })
-                      : undefined;
+        withSearchFallbacks(
+          h,
+          Settings.Row(h, {
+            id: "voice-transcription-destination",
+            title: m(msg("Transcribe with")),
+            description: unsupported
+              ? m(
+                  msg`${{ label: environmentLabel }} can’t transcribe audio locally. Choose another destination.`,
+                )
+              : destinationValue === "other"
+                ? m(msg("Chosen in the T3 Code app. Pick Off or an environment to change it here."))
+                : m(msg("Where your speech is turned into text.")),
+            control: h.div
+              .class("flex w-full min-w-0 items-center gap-1.5 @min-[32rem]/settings-row:w-auto")
+              .children(
+                DataSelectComponent(h, {
+                  key: "voice-transcription-destination",
+                  props: {
+                    label: m(msg("Transcribe with")),
+                    value: destinationValue,
+                    choices: destinationOptions,
+                    iconSet: "voice-destination",
+                    width:
+                      "min-w-0 @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:max-w-72",
                   },
-                },
-              }),
-              cloudProvider !== null && chosenHere
-                ? Tooltip.Trigger(h, {
-                    key: "manage-cloud-key",
-                    label: manageLabel,
-                    render: (trigger) =>
-                      Button(h, {
-                        element: trigger(h.button),
-                        variant: "ghost",
-                        size: "icon-sm",
-                        onPress: CoreFormMessage.UpdatedDraft({
-                          id: "voice-cloud",
-                          value: cloudProvider,
-                        }),
-                      })
-                        .attr("aria-label", manageLabel)
-                        .children(LucideIcon(h, KeyRound, { size: 16 })),
-                  })
-                : null,
-            ),
-        }),
+                  onEmit: {
+                    Picked: ({ value }) => {
+                      if (value === "off") {
+                        return setDevice({ voiceDestination: "off", voiceEnvironmentId: null });
+                      }
+                      if (value === "device") {
+                        return setDevice({ voiceDestination: "device", voiceEnvironmentId: null });
+                      }
+                      if (value.startsWith("environment:") && server) {
+                        return setDevice({
+                          voiceDestination: "environment",
+                          voiceEnvironmentId: server.environmentId,
+                        });
+                      }
+                      // A cloud provider needs consent (and maybe a key) before audio goes there.
+                      const provider = value.slice("cloud:".length);
+                      return value.startsWith("cloud:") && value !== destinationValue
+                        ? CoreFormMessage.UpdatedDraft({ id: "voice-cloud", value: provider })
+                        : undefined;
+                    },
+                  },
+                }),
+                cloudProvider !== null && chosenHere
+                  ? Tooltip.Trigger(h, {
+                      key: "manage-cloud-key",
+                      label: manageLabel,
+                      render: (trigger) =>
+                        Button(h, {
+                          element: trigger(h.button),
+                          variant: "ghost",
+                          size: "icon-sm",
+                          onPress: CoreFormMessage.UpdatedDraft({
+                            id: "voice-cloud",
+                            value: cloudProvider,
+                          }),
+                        })
+                          .attr("aria-label", manageLabel)
+                          .children(LucideIcon(h, KeyRound, { size: 16 })),
+                    })
+                  : null,
+              ),
+          }),
+          // None while the server config or the catalog is still loading: the search reveal
+          // would land here and lose its target once the real row appears.
+          server === null ||
+            (onEnvironment && context.speech === null && context.speechError === null)
+            ? []
+            : [
+                !(speechStatus !== null || cloudProvider !== null || destination === "device") &&
+                  "speech-language",
+                !onEnvironment && "speech-models",
+                !(onEnvironment && speechStatus !== null) && "speech-hardware",
+                !(onEnvironment && speechStatus !== null) && "speech-streaming",
+                !onEnvironment && "transcription-test",
+              ],
+        ),
         server !== null && isCloudSpeechProvider(pendingCloud)
           ? CloudVoiceDialog(h, {
               key: `voice-cloud-${pendingCloud}`,
@@ -1668,12 +1557,26 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
               },
             })
           : null,
+        onEnvironment && context.speech === null && context.speechError === null
+          ? Settings.Row(h, {
+              title: m(msg("Language")),
+              description: m(msg("Checking which languages the model supports…")),
+              control: Skeleton(h, { shape: "card" }).class("h-8 w-40 sm:h-7"),
+            })
+          : null,
+        destination === "device" && appleSpeechBridge
+          ? AppleSpeechLanguageRow(h, { props: { speechLanguage: client.speechLanguage } })
+          : null,
         cloudProvider !== null
-          ? LanguageRow(h, m, client, {
+          ? LanguageRow(h, m, uiLocale(client), client.speechLanguage, {
+              onChange: (speechLanguage) => setClient({ speechLanguage }),
               ...cloudSpeechLanguages,
               description: m(msg("The provider detects your language automatically.")),
             })
           : null,
+        ...(onEnvironment && speechStatus !== null
+          ? ModelLanguageRows(h, context, speechStatus)
+          : []),
         Settings.Row(h, {
           id: "speech-silence-filtering",
           title: m(msg("Silence filtering")),
@@ -1704,42 +1607,8 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
             onToggle: setClient({ speechRemoveFillerWords: !client.speechRemoveFillerWords }),
           }),
         }),
-        ...(destination === "environment" && device.voiceEnvironmentId === server?.environmentId
-          ? context.speech
-            ? SpeechRows(h, context, context.speech)
-            : context.speechError
-              ? [
-                  Settings.Row(h, {
-                    id: "speech-models",
-                    title: settingTitle("speech-models", m),
-                    description: Alert(h, { variant: "error", size: "sm" }).children(
-                      context.speechError,
-                    ),
-                    control: Button(h, {
-                      variant: "outline",
-                      size: "sm",
-                      onPress: CoreFormMessage.PressedRefreshSpeech(),
-                    }).children(m(msg("Try again"))),
-                  }),
-                ]
-              : [
-                  Settings.Row(h, {
-                    title: m(msg("Language")),
-                    description: m(msg("Checking which languages the model supports…")),
-                    control: Skeleton(h, { shape: "card" }).class("h-8 w-40 sm:h-7"),
-                  }),
-                  Settings.Row(h, {
-                    id: "speech-models",
-                    title: settingTitle("speech-models", m),
-                    description: m(msg("Checking which models this environment has…")),
-                  }),
-                ]
-          : []),
-        context.speech && context.speechError
-          ? h.div
-              .class("px-3 pb-3 sm:px-4")
-              .children(Alert(h, { variant: "error", size: "sm" }).children(context.speechError))
-          : null,
+        // apps/web's SpeechModelBrowser and AdvancedSpeechSettings, failures as toasts.
+        onEnvironment ? VoiceModelBrowser(h, {}) : null,
       ],
     }),
     Settings.Section(h, {
@@ -1768,19 +1637,23 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
       id: "speech-post-processing",
       title: m(msg("Cleanup")),
       children: [
-        Settings.Row(h, {
-          title: m(msg("Clean up transcripts")),
-          description: m(
-            msg(
-              "Off by default. Sends the transcript and nearby draft text, never audio, to the cleanup model.",
+        withSearchFallbacks(
+          h,
+          Settings.Row(h, {
+            title: m(msg("Clean up transcripts")),
+            description: m(
+              msg(
+                "Off by default. Sends the transcript and nearby draft text, never audio, to the cleanup model.",
+              ),
             ),
-          ),
-          control: Switch(h, {
-            checked: cleanup,
-            label: m(msg("Clean up transcripts")),
-            onToggle: setDevice({ voiceCleanupEnabled: !cleanup }),
+            control: Switch(h, {
+              checked: cleanup,
+              label: m(msg("Clean up transcripts")),
+              onToggle: setDevice({ voiceCleanupEnabled: !cleanup }),
+            }),
           }),
-        }),
+          [!cleanup && "speech-post-processing-model", !cleanup && "speech-correction-word"],
+        ),
         cleanup
           ? Settings.Row(h, {
               title: m(msg("Instructions")),

@@ -1985,7 +1985,14 @@ function ComposerFooter(
                     }),
                   dictating(model) &&
                     model.voiceTarget === "prompt" &&
-                    VoicePill(h, { voice: model.voice, m, finishShortcut: dictationShortcut }),
+                    VoicePill(h, {
+                      voice: model.voice,
+                      m,
+                      finishShortcut: dictationShortcut,
+                      onCancel: ComposerMessage.CancelledVoice(),
+                      onFinish: ComposerMessage.PressedFinishVoice(),
+                      onSkip: ComposerMessage.PressedSkipCleanup(),
+                    }),
                   !asking &&
                     model.voice === "idle" &&
                     WithTooltip(h, {
