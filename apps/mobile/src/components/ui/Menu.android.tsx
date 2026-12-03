@@ -16,10 +16,13 @@ export function Menu(props: MenuProps) {
       >
         {(open) =>
           cloneElement(child, {
-            onLongPress: () => {
-              void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-              open();
-            },
+            onLongPress:
+              props.actions.length === 0
+                ? child.props.onLongPress
+                : () => {
+                    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                    open();
+                  },
           })
         }
       </AndroidAnchoredMenu>

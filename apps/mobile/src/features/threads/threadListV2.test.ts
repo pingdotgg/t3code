@@ -3,7 +3,7 @@ import { createInboxReturnTracker } from "@t3tools/client-runtime/state/thread-i
 import { presentThreadShell } from "@t3tools/client-runtime/state/models";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
-import { planPinnedReorder } from "@t3tools/client-runtime/state/thread-sort";
+import { planPinnedReorder, sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
 import {
   createPendingThreadOrder,
   createThreadMovePlanner,
@@ -45,6 +45,7 @@ import {
   resolveThreadListV2RowStatus,
   resolveThreadListV2Status,
   resolveThreadListV2WokeAt,
+  selectTopSettledThreads,
   threadListV2ListItemsAreEqual,
   threadListV2RowAccessibilityLabel,
   threadListV2ShowMoreAccessibilityLabel,
@@ -2003,5 +2004,149 @@ describe("queued messages keep a settled thread active", () => {
       ["settled", "slim"],
     ]);
     expect(layout.settledCount).toBe(1);
+  });
+});
+
+describe("selectTopSettledThreads", () => {
+  it("matches full sortSettledThreads().slice(0, limit) including mixed-case id ties", () => {
+    const settled = [
+      makeThread({
+        id: ThreadId.make("b-old"),
+        title: "Old",
+        settledOverride: "settled",
+        settledAt: "2026-01-01T00:00:00.000Z",
+      }),
+      makeThread({
+        id: ThreadId.make("a-tie"),
+        title: "Lowercase tie",
+        settledOverride: "settled",
+        settledAt: "2026-05-01T00:00:00.000Z",
+      }),
+      makeThread({
+        id: ThreadId.make("Z-tie"),
+        title: "Uppercase tie",
+        settledOverride: "settled",
+        settledAt: "2026-05-01T00:00:00.000Z",
+      }),
+      makeThread({
+        id: ThreadId.make("A-tie"),
+        title: "Uppercase A tie",
+        settledOverride: "settled",
+        settledAt: "2026-05-01T00:00:00.000Z",
+      }),
+      makeThread({
+        id: ThreadId.make("newest"),
+        title: "Newest",
+        settledOverride: "settled",
+        settledAt: "2026-06-01T00:00:00.000Z",
+      }),
+      makeThread({
+        id: ThreadId.make("mid"),
+        title: "Mid",
+        settledOverride: "settled",
+        settledAt: "2026-03-01T00:00:00.000Z",
+      }),
+    ];
+
+    const full = sortSettledThreads(settled).map((thread) => thread.id);
+    for (const limit of [0, 1, 2, 3, 4, 6, 20, Number.POSITIVE_INFINITY]) {
+      expect(selectTopSettledThreads(settled, limit).map((thread) => thread.id)).toEqual(
+        full.slice(0, limit),
+      );
+    }
+  });
+
+  it("matches full sort across a large settled backlog and surfaces selected rows when collapsed", () => {
+    const baseMs = Date.parse("2026-01-01T00:00:00.000Z");
+    const threads = Array.from({ length: 500 }, (_, index) => {
+      // Deterministic non-monotonic timestamps with intentional ties.
+      const offsetHours = (index * 37) % 120;
+      const iso = new Date(baseMs + offsetHours * 3_600_000).toISOString();
+      return makeThread({
+        id: ThreadId.make(
+          `thread-${index % 2 === 0 ? "A" : "a"}-${String(index).padStart(4, "0")}`,
+        ),
+        title: `Settled ${index}`,
+        settledOverride: "settled",
+        settledAt: iso,
+      });
+    });
+
+    const expectedTop10 = sortSettledThreads(threads)
+      .slice(0, 10)
+      .map((thread) => thread.id);
+    expect(selectTopSettledThreads(threads, 10).map((thread) => thread.id)).toEqual(expectedTop10);
+
+    const collapsed = buildThreadListV2Items({
+      threads,
+      environmentId: null,
+      searchQuery: "",
+      settledLimit: 10,
+      settledShelfExpanded: false,
+      selectedThreadKey: `${environmentId}:${threads[42]!.id}`,
+      now: NOW,
+    });
+    expect(collapsed.settledCount).toBe(500);
+    expect(collapsed.items.map((item) => item.thread.id)).toEqual([threads[42]!.id]);
+
+    const expanded = buildThreadListV2Items({
+      threads,
+      environmentId: null,
+      searchQuery: "",
+      settledLimit: 10,
+      settledShelfExpanded: true,
+      now: NOW,
+    });
+    expect(expanded.items.map((item) => item.thread.id)).toEqual(expectedTop10);
+    expect(expanded.hiddenSettledCount).toBe(490);
+  });
+
+  it("caps emitted items with maxItems while matching the prefix of the full list", () => {
+    const threads = [
+      ...Array.from({ length: 12 }, (_, index) =>
+        makeThread({
+          id: ThreadId.make(`active-${index}`),
+          title: `Active ${index}`,
+          updatedAt: new Date(Date.parse(NOW) - index * 60_000).toISOString(),
+        }),
+      ),
+      ...Array.from({ length: 15 }, (_, index) =>
+        makeThread({
+          id: ThreadId.make(`settled-${index}`),
+          title: `Settled ${index}`,
+          settledOverride: "settled",
+          settledAt: new Date(Date.parse(NOW) - index * 60_000).toISOString(),
+        }),
+      ),
+    ];
+    const layout = buildThreadListV2Items({
+      threads,
+      environmentId: null,
+      searchQuery: "",
+      settledLimit: 15,
+      settledShelfExpanded: true,
+      now: NOW,
+    });
+    const full = buildThreadListV2ListItems({
+      items: layout.items,
+      pendingTasks: [],
+      settledCount: layout.settledCount,
+      settledShelfExpanded: true,
+      settledShelfHeaderIndex: layout.settledShelfHeaderIndex,
+      snoozeLabelNow: NOW,
+    });
+    const capped = buildThreadListV2ListItems({
+      items: layout.items,
+      pendingTasks: [],
+      settledCount: layout.settledCount,
+      settledShelfExpanded: true,
+      settledShelfHeaderIndex: layout.settledShelfHeaderIndex,
+      snoozeLabelNow: NOW,
+      maxItems: 20,
+    });
+    expect(capped).toHaveLength(20);
+    // Keys and item contents match the prefix; only the last item's trailing divider can differ at the cut.
+    expect(capped.map((entry) => entry.key)).toEqual(full.slice(0, 20).map((entry) => entry.key));
+    expect(capped.slice(0, 19)).toEqual(full.slice(0, 19));
   });
 });

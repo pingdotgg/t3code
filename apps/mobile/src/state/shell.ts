@@ -27,8 +27,9 @@ const EMPTY_ENVIRONMENT_SHELL_STATE_ATOM = Atom.make<EnvironmentShellState>(EMPT
 
 const shellStatus = (state: EnvironmentShellState) => state.status;
 const shellHasError = (state: EnvironmentShellState) => Option.isSome(state.error);
-// The empty placeholder stands until the environment has read its cached shell.
-const shellCacheRead = (state: EnvironmentShellState) => state !== EMPTY_SHELL_STATE;
+// The empty placeholder stands until the environment has finished reading its cached shell.
+const shellCacheRead = (state: EnvironmentShellState) =>
+  state !== EMPTY_SHELL_STATE && state.cacheHydrating !== true;
 
 const shellCacheReadAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => shellCacheRead(get(environmentShell.stateValueAtom(environmentId)))),

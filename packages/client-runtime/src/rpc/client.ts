@@ -8,14 +8,16 @@ import {
 } from "../errors/translatable.ts";
 import {
   EnvironmentAuthorizationError,
-  clientRpcRequiredScopes,
   authScopeRequiredResponse,
   type AuthEnvironmentScope,
-  type EnvironmentId,
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import {
+  clientRpcRequiredScopes,
   type ClientGuardedRpcTag,
-  ORCHESTRATION_V2_WS_METHODS,
-  WS_METHODS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/clientRpcPermissions";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -301,6 +303,40 @@ interface SubscriptionOptions<TTag extends EnvironmentSubscriptionRpcTag> {
   readonly resubscribe?: Stream.Stream<unknown, never, never>;
   /** Start subscribing while the socket is synchronizing initial config, before `session` publishes. */
   readonly includeOpeningSession?: boolean;
+  /**
+   * With `includeOpeningSession`, holds what an opening session sends until `session`
+   * publishes it. For a caller that does not check the session's config itself.
+   */
+  readonly holdUntilPublished?: boolean;
+}
+
+/**
+ * Lets nothing from an opening session through before the supervisor publishes
+ * it, so a session that fails validation never reaches cached state.
+ */
+function holdUntilPublished<A, E>(
+  published: SubscriptionRef.SubscriptionRef<Option.Option<RpcSession>>,
+  session: RpcSession,
+  stream: Stream.Stream<A, E>,
+): Stream.Stream<A, E> {
+  let held = true;
+  const isPublished = SubscriptionRef.changes(published).pipe(
+    Stream.filter((current) => Option.isSome(current) && current.value === session),
+    Stream.runHead,
+    Effect.andThen(
+      Effect.sync(() => {
+        held = false;
+      }),
+    ),
+  );
+  const release = <B>(value: B) =>
+    held ? isPublished.pipe(Effect.as(value)) : Effect.succeed(value);
+  return stream.pipe(
+    Stream.mapArrayEffect(release),
+    Stream.catchCause((cause) =>
+      Stream.fromEffect(release(cause)).pipe(Stream.flatMap(Stream.failCause)),
+    ),
+  );
 }
 
 function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
@@ -373,10 +409,13 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
                         method: tag,
                         input,
                       });
+                      const sent = Stream.suspend(() => method(input));
                       const stream = mapStream(
                         session,
                         input,
-                        Stream.suspend(() => method(input)),
+                        options?.holdUntilPublished === true
+                          ? holdUntilPublished(supervisor.session, session, sent)
+                          : sent,
                       ).pipe(
                         Stream.onFirst(() =>
                           Effect.sync(() => {

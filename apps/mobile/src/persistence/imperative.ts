@@ -23,6 +23,8 @@ const runPreferences = <A, E>(
 ) => runtime.runPromise(MobilePreferences.MobilePreferencesStore.pipe(Effect.flatMap(use)));
 
 export const loadPreferences = () => runPreferences((store) => store.load);
+export const reconcilePreferencesFallback = () =>
+  runPreferences((store) => store.reconcileFallback);
 export const savePreferencesPatch = (patch: Partial<MobilePreferences.Preferences>) =>
   runPreferences((store) => store.savePatch(patch));
 export const updatePreferences = (

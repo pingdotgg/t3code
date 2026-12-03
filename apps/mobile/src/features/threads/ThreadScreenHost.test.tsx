@@ -101,4 +101,62 @@ describe("ThreadScreenHost", () => {
     const sendOnB = screen.props!.onSendMessage as () => string;
     expect(sendOnB()).toBe("from b");
   });
+
+  it("mounts in a single commit and skips header re-renders when header element props are unchanged", () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    using _globals = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+    const onHeaderRender = vi.fn();
+    function HeaderProbe(props: { readonly title: string }) {
+      onHeaderRender(props.title);
+      return <h1>{props.title}</h1>;
+    }
+    function BindingWithHeader(props: {
+      readonly title: string;
+      readonly feed: readonly string[];
+    }) {
+      return (
+        <ThreadScreenBinding
+          header={<HeaderProbe title={props.title} />}
+          {...({
+            selectedThread: { environmentId: "env", id: "single-commit" },
+            selectedThreadFeed: props.feed,
+            onSendMessage: () => "ok",
+          } as unknown as ThreadDetailScreenProps)}
+        />
+      );
+    }
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+
+    act(() =>
+      root.render(
+        <ThreadScreenHost>
+          <BindingWithHeader title="Same" feed={["a"]} />
+        </ThreadScreenHost>,
+      ),
+    );
+    expect(onHeaderRender).toHaveBeenCalledTimes(1);
+
+    // Re-rendering with a new feed array and a freshly created identical header keeps the header un-rendered.
+    act(() =>
+      root.render(
+        <ThreadScreenHost>
+          <BindingWithHeader title="Same" feed={["a", "b"]} />
+        </ThreadScreenHost>,
+      ),
+    );
+    expect(onHeaderRender).toHaveBeenCalledTimes(1);
+
+    // Changing header props re-renders the header once.
+    act(() =>
+      root.render(
+        <ThreadScreenHost>
+          <BindingWithHeader title="Changed" feed={["a", "b"]} />
+        </ThreadScreenHost>,
+      ),
+    );
+    expect(onHeaderRender).toHaveBeenCalledTimes(2);
+    expect(container.textContent).toBe("Changed");
+  });
 });
