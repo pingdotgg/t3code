@@ -389,6 +389,7 @@ describe("kin-brand", () => {
         ["packages/shared/src/providerAuthReturnUrl.ts", "https://app.avalonflow.app"],
         ["apps/server/src/cloud/publicConfig.ts", "https://app.avalonflow.app"],
         ["apps/mobile/app.config.ts", '"app.avalonflow.app"'],
+        ["apps/mobile/src/lib/kinOnly.ts", '"kin-only:on"'],
         [
           "apps/mobile/modules/t3-composer-editor/ios/T3ComposerEditorModule.swift",
           "https://app.avalonflow.app/threads/",
