@@ -78,6 +78,7 @@ import { ThreadListV2LaterShelfHeader } from "./forkLaterShelfHeader"; // fork: 
 import { useThreadRowProviderInstanceResolver } from "./thread-provider-instance";
 import type { ThreadPrPresentation } from "../../state/thread-pr-presentation";
 import { ThreadPrDemandProvider } from "../../state/thread-pr-demand";
+import { showMoreOlderSettled } from "../../state/olderSettledShelf";
 import {
   isThreadListV2ListItem,
   threadListV2ListItemsAreEqual,
@@ -559,10 +560,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             pane="sidebar"
             hiddenCount={item.hiddenCount}
             {...(item.state === undefined ? {} : { state: item.state })}
-            onPress={() => {
-              olderSettledShelf.retry();
-              showMoreSettled();
-            }}
+            onPress={() => showMoreOlderSettled(olderSettledShelf, showMoreSettled)}
           />
         );
     }

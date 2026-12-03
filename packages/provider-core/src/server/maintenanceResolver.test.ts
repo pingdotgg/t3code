@@ -131,6 +131,10 @@ function stdoutSpawner(
       ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
         exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(exitCodeOf(args))),
+        exitStatus: Effect.succeed({
+          _tag: "Exited",
+          code: ChildProcessSpawner.ExitCode(exitCodeOf(args)),
+        }),
         isRunning: Effect.succeed(false),
         kill: () => Effect.void,
         unref: Effect.succeed(Effect.void),
@@ -192,6 +196,9 @@ function miseSpawner(
       ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
         exitCode: hang ? Effect.never : Effect.succeed(ChildProcessSpawner.ExitCode(exitCode)),
+        exitStatus: hang
+          ? Effect.never
+          : Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(exitCode) }),
         isRunning: Effect.succeed(hang),
         kill: () => Effect.void,
         unref: Effect.succeed(Effect.void),
@@ -458,6 +465,9 @@ it.layer(
             return ChildProcessSpawner.makeHandle({
               pid: ChildProcessSpawner.ProcessId(spawns),
               exitCode: Deferred.await(download).pipe(Effect.as(ChildProcessSpawner.ExitCode(0))),
+              exitStatus: Deferred.await(download).pipe(
+                Effect.as({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
+              ),
               isRunning: Effect.succeed(true),
               kill: () =>
                 Effect.sync(() => {
@@ -614,6 +624,7 @@ it.layer(
             ChildProcessSpawner.makeHandle({
               pid: ChildProcessSpawner.ProcessId(1),
               exitCode: Effect.never,
+              exitStatus: Effect.never,
               isRunning: Effect.succeed(true),
               kill: () => Effect.void,
               unref: Effect.succeed(Effect.void),
@@ -1457,6 +1468,48 @@ it.layer(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
       );
       expect(posix.update).toBeNull();
+    }),
+  );
+
+  it.effect("offers npm updates for a Windows native binary inside npm's platform package", () =>
+    Effect.gen(function* () {
+      const prefix = yield* makeTempDir("t3-npm-windows-native");
+      const packageDir = NodePath.join(prefix, "node_modules", "@example", "package-tool");
+      NodeFS.mkdirSync(packageDir, { recursive: true });
+      NodeFS.writeFileSync(NodePath.join(packageDir, "package.json"), "{}");
+      const nativeBinary = NodePath.join(
+        packageDir,
+        "node_modules",
+        "@example",
+        "package-tool-win32-x64",
+        "vendor",
+        "x86_64-pc-windows-msvc",
+        "package-tool",
+        "package-tool.exe",
+      );
+      NodeFS.mkdirSync(NodePath.dirname(nativeBinary), { recursive: true });
+      NodeFS.writeFileSync(nativeBinary, "");
+      const resolveNative = () =>
+        resolveInstall({
+          definition: {
+            provider: driver("packageTool"),
+            npmPackageName: "@example/package-tool",
+            nativeUpdate: null,
+          },
+          resolved: nativeBinary,
+          real: nativeBinary,
+        });
+
+      // Without npm's root shim this is a project dependency, not a global install.
+      expect((yield* resolveNative()).update).toBeNull();
+
+      NodeFS.writeFileSync(NodePath.join(prefix, "package-tool.cmd"), "@echo off\r\n");
+      const capabilities = yield* resolveNative();
+
+      expect(capabilities.update).toMatchObject({
+        executable: "npm",
+        args: ["install", "-g", "--prefix", prefix, expect.any(String), expect.any(String)],
+      });
     }),
   );
 
