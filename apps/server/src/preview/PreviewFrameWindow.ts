@@ -44,6 +44,7 @@ export const makePreviewFrameWindow = () => {
         latency = roundTrip;
         return "probe" as const;
       }
+      if (!Number.isFinite(latency)) return "frame" as const;
       // One frame does not decide: a late ack is not a slow link, and an empty message
       // whose ack was held up until its image arrived makes a slow link look fast.
       if (roundTrip - latency <= FRAME_INTERVAL_MS === fast) {
