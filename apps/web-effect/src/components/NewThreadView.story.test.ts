@@ -2,11 +2,13 @@ import {
   EnvironmentId,
   ProjectId,
   ProviderInstanceId,
+  RepositoryIdentity,
   type ServerConfig as ServerConfigValue,
 } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { HtmlCommand } from "effect/ui/html";
 import { type Steps, Story } from "effect/ui/testing";
 
 import { type ComposerCatalog, LaunchThreadInput } from "../domain/composer/composerSchemas.ts";
@@ -14,7 +16,12 @@ import { I18n } from "../i18n/I18n.ts";
 import type { ProjectItem } from "../model.ts";
 import * as ServerConfigFixtures from "../services/ServerConfig.test-fixtures.ts";
 import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
-import { LaunchThreads, NewThreadMessage, NewThreadViewNoDeps } from "./NewThreadView.ts";
+import {
+  EnsureScratch,
+  LaunchThreads,
+  NewThreadMessage,
+  NewThreadViewNoDeps,
+} from "./NewThreadView.ts";
 import { SidebarClock } from "./sidebar/sidebarClock.ts";
 
 const RESETS_AT = "2026-11-26T05:00:00.000Z";
@@ -39,12 +46,18 @@ const CHECKED_AT = "2026-11-01T00:00:00.000Z";
 const config = (fields: {
   readonly scratchWorkspaceRoot?: string;
   readonly codexExhaustedUntil?: string;
+  readonly defaultRuntimeMode?: "approval-required";
 }): ServerConfigValue =>
   ServerConfigFixtures.serverConfig({
     ...(fields.scratchWorkspaceRoot === undefined
       ? {}
       : { scratchWorkspaceRoot: fields.scratchWorkspaceRoot }),
-    settings: { fallbackModelSelection: { instanceId: claude, model: "haiku" } },
+    settings: {
+      fallbackModelSelection: { instanceId: claude, model: "haiku" },
+      ...(fields.defaultRuntimeMode === undefined
+        ? {}
+        : { defaultRuntimeMode: fields.defaultRuntimeMode }),
+    },
     providers: [
       {
         instanceId: codex,
@@ -134,6 +147,22 @@ const launched = (s: { readonly pending: ReadonlyArray<Steps.Pending<NewThreadMe
   const inputs = isLaunch(args) ? args.inputs : [];
   return inputs.map((input) => `${input.provider}/${input.model} in ${input.projectId}`);
 };
+const launchedRuntimeModes = (s: {
+  readonly pending: ReadonlyArray<Steps.Pending<NewThreadMessage>>;
+}) => {
+  const args = s.pending[0]?.command.args;
+  return isLaunch(args) ? args.inputs.map((input) => input.runtimeMode) : [];
+};
+
+/** The same repository on this machine and on the remote one. */
+const sameRepository = Schema.decodeSync(RepositoryIdentity)({
+  canonicalKey: "github.com/t3tools/app",
+  locator: {
+    source: "git-remote",
+    remoteName: "origin",
+    remoteUrl: "git@github.com:t3tools/app.git",
+  },
+});
 
 describe("NewThreadView", () => {
   it.effect("leaves the environment's scratch folder out of the projects it opens", () =>
@@ -239,6 +268,98 @@ describe("NewThreadView", () => {
         .expectExact(LaunchThreads);
       assert.deepStrictEqual(launched(s), ["claudeAgent/haiku in remote-app"]);
       s.resolve(LaunchThreads, NewThreadMessage.FailedLaunchThread({ message: "stop" }));
+    }),
+  );
+
+  it.effect("asks for a project when the draft's project is no longer listed", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(NewThreadViewNoDeps, {
+        ...props,
+        initialProject: { environmentId: memoryEnvironmentId, projectId: ProjectId.make("gone") },
+      });
+      s.shared(I18n, { locale: "en" })
+        .shared(SidebarClock, AFTER_RESET)
+        .loaded("catalog", catalog(false))
+        .loaded("config", config({}))
+        .send(submitted)
+        .expectNone();
+      assert.strictEqual(s.model.error, "Choose a project above to start a thread");
+    }),
+  );
+
+  it.effect("starts on the project's default permissions until others are picked", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(NewThreadViewNoDeps, {
+        ...props,
+        projects: [project("app", "/workspace/app")],
+      });
+      s.shared(I18n, { locale: "en" })
+        .shared(SidebarClock, AFTER_RESET)
+        .loaded("catalog", catalog(false))
+        .loaded("config", config({ defaultRuntimeMode: "approval-required" }))
+        .send(submitted)
+        .expectExact(LaunchThreads);
+      assert.deepStrictEqual(launchedRuntimeModes(s), ["approval-required"]);
+      s.resolve(LaunchThreads, NewThreadMessage.FailedLaunchThread({ message: "stop" }));
+
+      s.send(NewThreadMessage.SelectedComposerRuntimeMode({ runtimeMode: "auto" }))
+        .send(submitted)
+        .expectExact(LaunchThreads);
+      assert.deepStrictEqual(launchedRuntimeModes(s), ["auto"]);
+      s.resolve(LaunchThreads, NewThreadMessage.FailedLaunchThread({ message: "stop" }));
+    }),
+  );
+
+  it.effect("moving to another machine keeps the repository, on that machine's copy", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(NewThreadViewNoDeps, {
+        ...props,
+        projects: [
+          project("other", "/workspace/other"),
+          { ...project("app", "/workspace/app"), repositoryIdentity: sameRepository },
+          {
+            ...project("remote-app", "/srv/app"),
+            environmentId: remoteEnvironmentId,
+            repositoryIdentity: sameRepository,
+          },
+        ],
+        environments: [
+          { environmentId: memoryEnvironmentId, label: "Local" },
+          { environmentId: remoteEnvironmentId, label: "Build box" },
+        ],
+        initialProject: { environmentId: memoryEnvironmentId, projectId: ProjectId.make("app") },
+      });
+      s.shared(I18n, { locale: "en" })
+        .shared(SidebarClock, AFTER_RESET)
+        .loaded("catalog", catalog(false))
+        .loaded("config", config({}))
+        .send(NewThreadMessage.SelectedEnvironment({ environmentId: remoteEnvironmentId }))
+        .keepPending("catalog")
+        .keepPending("config");
+      assert.deepStrictEqual(
+        [s.model.selectedEnvironmentId, s.model.selectedProjectId],
+        [remoteEnvironmentId, ProjectId.make("remote-app")],
+      );
+    }),
+  );
+
+  it.effect("focuses the project picker once the draft starts without a project", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(NewThreadViewNoDeps, props);
+      s.shared(I18n, { locale: "en" })
+        .shared(SidebarClock, AFTER_RESET)
+        .loaded("catalog", catalog(false))
+        .loaded("config", config({ scratchWorkspaceRoot: "/scratch" }))
+        .send(NewThreadMessage.PressedStartWithoutProject())
+        .expectExact(EnsureScratch)
+        .resolve(
+          EnsureScratch,
+          NewThreadMessage.SucceededEnsureScratch({
+            projectId: ProjectId.make("scratch"),
+          }),
+        )
+        .expectExact(HtmlCommand.Focus)
+        .resolve(HtmlCommand.Focus, { found: true });
     }),
   );
 });

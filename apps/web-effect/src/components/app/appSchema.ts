@@ -165,6 +165,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   RequestedAddProject: {},
   /** "New thread on branch": a draft in that project; `null` is the primary's default. */
   RequestedNewThreadOnBranch: { project: Schema.NullOr(ScopedProjectRef), branch: Schema.String },
+  /** The thread header's project button: a draft in that project, as apps/web. */
+  RequestedNewThreadInProject: { project: Schema.NullOr(ScopedProjectRef) },
   /** F6 (forward) or Shift+F6: apps/web's workspace focus cycle. */
   PressedWorkspaceFocusKey: { backward: Schema.Boolean },
   /** Opens the thread with its right panel showing; the palette's "Show linked items". */

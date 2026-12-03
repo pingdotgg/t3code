@@ -1,8 +1,9 @@
-import { Command, Component, Router, Subscription, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import { Command, Component, Router, Subscription, UiSchema, type View } from "effect/ui";
+import { Html, HtmlCommand } from "effect/ui/html";
 import {
   DEFAULT_MODEL_BY_PROVIDER,
   defaultInstanceIdForDriver,
+  EnvironmentMachineKind,
   type ModelSelection,
   ProjectId,
   resolveProjectProviderInstanceEnabled,
@@ -14,13 +15,24 @@ import {
   ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
+import { sanitizeNewRefName } from "@t3tools/shared/git";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Folder, FolderGit2, FolderPlus, GitBranch, History, Laptop } from "lucide";
+import {
+  Folder,
+  FolderGit,
+  FolderGit2,
+  FolderPlus,
+  GitBranch,
+  History,
+  Pin,
+  PinOff,
+  SquareMenu,
+} from "lucide";
 import { msg } from "gt-i18n";
 import { projectKey } from "@t3tools/client-runtime/state/entities";
 import {
@@ -44,6 +56,11 @@ import {
   UploadedAttachment,
 } from "../model.ts";
 import { DEFAULT_PROJECT_GROUPING } from "../lib/projectGroups.ts";
+import {
+  type KeybindingCommand,
+  keybindingsOf,
+  shortcutLabelForCommand,
+} from "../lib/keybindings.ts";
 import { storedJson } from "../lib/storage.ts";
 import { AppRoute, DraftId, threadRoute } from "../routes.ts";
 import * as ComposerApi from "../services/ComposerApi.ts";
@@ -54,10 +71,25 @@ import * as ProjectFavicons from "../services/ProjectFavicons.ts";
 import * as T3Server from "../services/T3Server.ts";
 import { LiveComposerCatalog } from "../queries/LiveComposerCatalog.ts";
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
-import { Alert, Button, InlineButton, Input, LucideIcon, Menu, Popover } from "../ui/index.ts";
+import {
+  Alert,
+  Button,
+  InlineButton,
+  inlineButtonClass,
+  Input,
+  LucideIcon,
+  Menu,
+  Popover,
+  Separator,
+  Toggle,
+  Tooltip,
+} from "../ui/index.ts";
 import { Composer } from "./Composer.ts";
+import { MachineIcon } from "./settings/AgentsMachineIcon.ts";
 import { ProjectAvatar } from "./sidebar/sidebarVisuals.ts";
 import { SidebarClock } from "./sidebar/sidebarClock.ts";
+import { makeOperationRunner, operationErrorText } from "./sidebar/sidebarOperations.ts";
+import { SidebarOperation } from "./sidebar/sidebarSchema.ts";
 import {
   compatibleRuntimeModes,
   isRuntimeModeValue,
@@ -83,6 +115,8 @@ export const NewThreadEnvironment = Schema.Struct({
   label: Schema.String,
   /** Tells two environments with the same name apart, as `environmentDisplayLabel` shows. */
   address: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The machine's icon in the "Run on" picker and project badges; a server when absent. */
+  machine: Schema.optional(EnvironmentMachineKind),
 });
 export type NewThreadEnvironment = typeof NewThreadEnvironment.Type;
 
@@ -96,12 +130,12 @@ const labelledEnvironments = (environments: ReadonlyArray<NewThreadEnvironment>)
 };
 
 export const NewThreadProps = Schema.Struct({
-  /** Projects of every environment; the view lists the selected environment's. */
+  /** Projects of every environment; the picker groups them across machines. */
   projects: Schema.Array(ProjectItem),
   /** The primary environment's models; another environment's arrive from its config. */
   primaryEnvironmentId: EnvironmentId,
   modelOptions: Schema.Array(ProviderModelOption),
-  /** Connected environments to start in; the picker shows when there are several. */
+  /** Connected environments; the picker lists those that have the draft's project. */
   environments: Schema.optional(Schema.Array(NewThreadEnvironment)),
   /** The project picked in the palette's "New thread in..." page; absent opens the first. */
   initialProject: Schema.optional(ScopedProjectRef),
@@ -116,6 +150,8 @@ export const NewThreadProps = Schema.Struct({
   startWithoutProject: Schema.optional(Schema.Boolean),
   /** The branch a fresh draft starts on, such as from "New thread on <branch>". */
   initialBranch: Schema.optional(Schema.String),
+  /** The model a fresh draft starts on, such as from a prompt link; absent follows the project. */
+  initialModel: Schema.optional(ModelChoice),
 });
 export type NewThreadProps = typeof NewThreadProps.Type;
 
@@ -133,7 +169,8 @@ const DraftSession = Schema.Struct({
   pickedModel: Schema.NullOr(ModelChoice),
   extraModels: Schema.Array(ModelChoice),
   interactionMode: InteractionMode,
-  runtimeMode: RuntimeModeValue,
+  /** Null follows the project's default permissions. */
+  runtimeMode: Schema.NullOr(RuntimeModeValue),
   envMode: EnvMode,
   selectedBranch: Schema.NullOr(Schema.String),
 });
@@ -163,7 +200,8 @@ export const NewThreadModel = Schema.Struct({
   /** More models to start the same prompt on, each in its own worktree. */
   extraModels: Schema.Array(ModelChoice),
   interactionMode: InteractionMode,
-  runtimeMode: RuntimeModeValue,
+  /** The permissions the user picked, or null for the project's default. */
+  runtimeMode: Schema.NullOr(RuntimeModeValue),
   envMode: EnvMode,
   refs: Schema.Array(ComposerApi.DraftRef),
   refsCwd: Schema.NullOr(Schema.String),
@@ -173,17 +211,21 @@ export const NewThreadModel = Schema.Struct({
   scratch: Schema.Boolean,
   previousWorktree: Schema.NullOr(ComposerApi.PreviousWorktree),
   projectQuery: Schema.String,
+  /** The picker's row order when it opened: pinning a row keeps rows in place while it's open. */
+  projectOrder: Schema.Array(Schema.String),
   favicons: Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
   selectedBranch: Schema.NullOr(Schema.String),
   branchQuery: Schema.String,
   picker: Picker,
   error: Schema.NullOr(Schema.String),
+  /** The header's details toggle, kept here as ThreadView keeps its own. */
+  detailsOpen: Schema.Boolean,
 });
 export type NewThreadModel = typeof NewThreadModel.Type;
 
 export const NewThreadMessage = UiSchema.TaggedEnum({
   SelectedEnvironment: { environmentId: EnvironmentId },
-  SelectedProject: { projectId: ProjectId },
+  SelectedProject: { project: ScopedProjectRef },
   SelectedComposerModel: ModelChoice.fields,
   SelectedComposerInteractionMode: { interactionMode: InteractionMode },
   SelectedComposerRuntimeMode: { runtimeMode: RuntimeModeValue },
@@ -212,6 +254,17 @@ export const NewThreadMessage = UiSchema.TaggedEnum({
   },
   UpdatedProjectQuery: { query: Schema.String },
   PressedAddProject: {},
+  PressedNewThreadInProject: { project: ScopedProjectRef },
+  PressedToggleDetails: {},
+  PressedPinProject: {
+    project: ScopedProjectRef,
+    members: Schema.Array(ScopedProjectRef),
+    pinned: Schema.Boolean,
+  },
+  FailedPinProject: { message: Schema.String },
+  PressedCreateRef: { name: Schema.String },
+  SucceededCreateRef: { cwd: Schema.String, name: Schema.String },
+  FailedCreateRef: { message: Schema.String },
   ReceivedFavicons: { favicons: Schema.Record(Schema.String, Schema.NullOr(Schema.String)) },
   PressedComposerCommand: { command: Schema.String },
 });
@@ -221,6 +274,8 @@ export const NewThreadEvents = UiSchema.TaggedEnum({
   StartedThread: { thread: ScopedThreadRef },
   /** "Add project" in the project picker; App opens the sidebar's add-project field. */
   RequestedAddProject: {},
+  /** The header's project crumb: a fresh draft in that project, as apps/web's. */
+  RequestedNewThreadInProject: { project: ScopedProjectRef },
 });
 export type NewThreadEvents = typeof NewThreadEvents.Type;
 
@@ -265,7 +320,7 @@ class MintDraft extends Command.Service<MintDraft>()("t3/NewThreadMintDraft", {
   );
 }
 
-class EnsureScratch extends Command.Service<EnsureScratch>()("t3/NewThreadEnsureScratch", {
+export class EnsureScratch extends Command.Service<EnsureScratch>()("t3/NewThreadEnsureScratch", {
   args: {},
   success: NewThreadMessage,
 }) {
@@ -286,6 +341,49 @@ class EnsureScratch extends Command.Service<EnsureScratch>()("t3/NewThreadEnsure
   );
 }
 
+/** Creates the ref in the project's checkout and switches to it, as apps/web's "Create new ref". */
+class CreateRef extends Command.Service<CreateRef>()("t3/NewThreadCreateRef", {
+  args: { cwd: Schema.String, name: Schema.String },
+  success: NewThreadMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const server = yield* T3Server.T3Server;
+      return ({ cwd, name }) =>
+        server.createVcsRef({ cwd, refName: name }).pipe(
+          Effect.match({
+            onSuccess: () => NewThreadMessage.SucceededCreateRef({ cwd, name }),
+            onFailure: (error) =>
+              NewThreadMessage.FailedCreateRef({ message: T3Server.t3ServerErrorText(error) }),
+          }),
+        );
+    }),
+  );
+}
+
+/** Pins or unpins every project of a picker row, on each one's own machine. */
+class PinProjectGroup extends Command.Service<PinProjectGroup>()("t3/NewThreadPinProject", {
+  args: { operation: SidebarOperation },
+  success: Schema.Union([NewThreadMessage, Component.Noop]),
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const run = yield* makeOperationRunner;
+      return ({ operation }) =>
+        run(operation).pipe(
+          Effect.match({
+            onSuccess: () => Component.noop,
+            onFailure: (error) =>
+              NewThreadMessage.FailedPinProject({ message: operationErrorText(error) }),
+          }),
+        );
+    }),
+  );
+}
+
+/** The project picker's trigger; "or start without a project" moves focus to it. */
+const ProjectTriggerRef = Html.ref("NewThreadProjectTrigger", "button");
+
 const projectsIn = (props: NewThreadProps, environmentId: EnvironmentId) =>
   props.projects.filter((p) => p.environmentId === environmentId);
 
@@ -298,6 +396,7 @@ interface EnvironmentResults {
 interface EnvironmentFacts {
   /** null until the config arrives. */
   readonly config: ServerConfigValue | null;
+  readonly catalog: ComposerCatalog | null;
   /** The environment's scratch folder; null when it offers none or its config hasn't arrived. */
   readonly scratchRoot: string | null;
   readonly multipleModelsSupported: boolean;
@@ -305,22 +404,31 @@ interface EnvironmentFacts {
 
 const environmentFactsOf = (queries: EnvironmentResults): EnvironmentFacts => {
   const config = Option.getOrNull(AsyncResult.value(queries.config));
+  const catalog = Option.getOrNull(AsyncResult.value(queries.catalog));
   return {
     config,
+    catalog,
     scratchRoot: config?.scratchWorkspaceRoot ?? null,
-    multipleModelsSupported: Option.match(AsyncResult.value(queries.catalog), {
-      onNone: () => false,
-      onSome: (catalog) => catalog.multipleModelsSupported,
-    }),
+    multipleModelsSupported: catalog?.multipleModelsSupported ?? false,
   };
 };
 
+/**
+ * The draft's project. A draft opened without one starts in the first project, as apps/web's
+ * new-thread shortcut does; a project that isn't listed (removed, or not yet arrived) leaves the
+ * draft asking for one.
+ */
 const projectOf = (model: NewThreadModel, props: NewThreadProps, facts: EnvironmentFacts) => {
-  const projects = projectsIn(props, model.selectedEnvironmentId);
-  const picked = projects.find((p) => p.id === model.selectedProjectId);
+  const picked = props.projects.find(
+    (p) => p.environmentId === model.selectedEnvironmentId && p.id === model.selectedProjectId,
+  );
+  if (picked !== undefined) return picked;
   // Waiting for the scratch project: no other project stands in for it.
-  if (model.scratch && picked === undefined) return undefined;
-  return picked ?? pickableProjects(projects, facts.scratchRoot)[0]?.project;
+  if (model.scratch || model.selectedProjectId !== null) return undefined;
+  return pickableProjects(projectsIn(props, model.selectedEnvironmentId), {
+    scratchRootFor: () => facts.scratchRoot,
+    preferred: null,
+  })[0]?.target;
 };
 
 /** Extra models apply only where the environment can start several in worktrees. */
@@ -330,72 +438,184 @@ const extraModelsOf = (model: NewThreadModel, facts: EnvironmentFacts) =>
 const isScratch = (project: ProjectItem, scratchRoot: string | null) =>
   isScratchProject(project, scratchRoot);
 
+const logicalKeyOf = (project: ProjectItem) =>
+  deriveLogicalProjectKeyFromSettings(
+    {
+      environmentId: project.environmentId,
+      id: project.id,
+      workspaceRoot: project.workspaceRoot,
+      repositoryIdentity: project.repositoryIdentity ?? null,
+    },
+    DEFAULT_PROJECT_GROUPING,
+  );
+
 interface PickableProject {
-  readonly project: ProjectItem;
+  /** The repository group's key. */
+  readonly key: string;
+  /** The project a pick opens: the draft's own, else the group's on the draft's machine. */
+  readonly target: ProjectItem;
   /** The repository group's name, as apps/web's picker labels it. */
   readonly label: string;
-  /** Projects folded under this row, itself included. */
+  /** Projects folded under this row, on every machine, the target included. */
   readonly members: ReadonlyArray<ProjectItem>;
+  readonly pinned: boolean;
 }
 
 /**
- * apps/web's project picker rows (pickableProjectGroups): open projects, pinned first, one row per
- * repository group, without the scratch project, which "start without a project" opens.
+ * apps/web's project picker rows (pickableProjectGroups, buildSidebarProjectPickerEntries): open
+ * projects of every machine, one row per repository group, the draft's own first, then pinned,
+ * without scratch projects, which "start without a project" opens.
  */
 function pickableProjects(
   projects: ReadonlyArray<ProjectItem>,
-  scratchRoot: string | null,
+  options: {
+    /** A machine's scratch folder, when known. */
+    readonly scratchRootFor: (environmentId: EnvironmentId) => string | null;
+    readonly preferred: ProjectItem | null;
+  },
 ): ReadonlyArray<PickableProject> {
   const groups = new Map<string, Array<ProjectItem>>();
   for (const project of projects) {
-    if (project.archived === true || isScratch(project, scratchRoot)) continue;
-    const key = deriveLogicalProjectKeyFromSettings(
-      {
-        environmentId: project.environmentId,
-        id: project.id,
-        workspaceRoot: project.workspaceRoot,
-        repositoryIdentity: project.repositoryIdentity ?? null,
-      },
-      DEFAULT_PROJECT_GROUPING,
-    );
+    if (project.archived === true) continue;
+    if (isScratch(project, options.scratchRootFor(project.environmentId))) continue;
+    const key = logicalKeyOf(project);
     const members = groups.get(key);
     if (members === undefined) groups.set(key, [project]);
     else members.push(project);
   }
-  const rows = Array.from(groups, ([groupKey, members]): PickableProject => {
-    const groupable = members.map((member) => ({
-      ...member,
-      repositoryIdentity: member.repositoryIdentity ?? null,
-    }));
-    const representative = selectGroupDefaultProject(groupable) ?? groupable[0]!;
-    return {
-      project: members.find((member) => member.id === representative.id) ?? members[0]!,
-      label:
-        members.length === 1
-          ? representative.title
-          : deriveProjectGroupLabel({ groupKey, representative, members: groupable }),
-      members,
-    };
+  const preferred = options.preferred;
+  const groupable = (members: ReadonlyArray<ProjectItem>) =>
+    members.map((member) => ({ ...member, repositoryIdentity: member.repositoryIdentity ?? null }));
+  const rows = Array.from(groups).flatMap(([groupKey, members]): ReadonlyArray<PickableProject> => {
+    const all = groupable(members);
+    const representative = selectGroupDefaultProject(all) ?? all[0];
+    if (representative === undefined) return [];
+    const local =
+      preferred === null
+        ? undefined
+        : (all.find(
+            (member) =>
+              member.environmentId === preferred.environmentId && member.id === preferred.id,
+          ) ??
+          selectGroupDefaultProject(
+            all.filter((member) => member.environmentId === preferred.environmentId),
+          ));
+    const targetId = local ?? representative;
+    const target =
+      members.find(
+        (member) => member.environmentId === targetId.environmentId && member.id === targetId.id,
+      ) ?? members[0];
+    if (target === undefined) return [];
+    return [
+      {
+        key: groupKey,
+        target,
+        label:
+          members.length === 1
+            ? representative.title
+            : deriveProjectGroupLabel({ groupKey, representative, members: all }),
+        members,
+        pinned: members.some((member) => member.pinned === true),
+      },
+    ];
   });
-  const pinned = (row: PickableProject) => row.members.some((member) => member.pinned === true);
-  return [...rows.filter(pinned), ...rows.filter((row) => !pinned(row))];
+  const isPreferred = (row: PickableProject) =>
+    preferred !== null &&
+    row.members.some(
+      (member) => member.environmentId === preferred.environmentId && member.id === preferred.id,
+    );
+  const lead = rows.find(isPreferred);
+  const rest = rows.filter((row) => row !== lead);
+  return [
+    ...(lead === undefined ? [] : [lead]),
+    ...rest.filter((row) => row.pinned),
+    ...rest.filter((row) => !row.pinned),
+  ];
 }
 
-/** The draft moves to another environment: its first project, that environment's models. */
-const environmentSwitch = (
+/** apps/web's useLogicalProjectEnvironments: a draft's machine choices. */
+interface EnvironmentOption {
+  readonly environmentId: EnvironmentId;
+  /** The draft project's copy on this machine. */
+  readonly projectId: ProjectId;
+  readonly label: string;
+  readonly isPrimary: boolean;
+  readonly machine: EnvironmentMachineKind;
+}
+
+/** The machines this project is on, primary first; a scratch draft stays on its own machine. */
+const projectEnvironments = (
   props: NewThreadProps,
+  project: ProjectItem | undefined,
+  scratchDraft: boolean,
+): ReadonlyArray<EnvironmentOption> => {
+  if (project === undefined) return [];
+  const environments = labelledEnvironments(props.environments ?? []);
+  const key = scratchDraft ? null : logicalKeyOf(project);
+  const options = environments.flatMap((env): ReadonlyArray<EnvironmentOption> => {
+    const member =
+      env.environmentId === project.environmentId
+        ? project
+        : key === null
+          ? undefined
+          : props.projects.find(
+              (p) => p.environmentId === env.environmentId && logicalKeyOf(p) === key,
+            );
+    return member === undefined
+      ? []
+      : [
+          {
+            environmentId: env.environmentId,
+            projectId: member.id,
+            label: env.label,
+            isPrimary: env.environmentId === props.primaryEnvironmentId,
+            machine: env.machine ?? "server",
+          },
+        ];
+  });
+  return [...options].sort((a, b) =>
+    a.isPrimary !== b.isPrimary ? (a.isPrimary ? -1 : 1) : a.label.localeCompare(b.label),
+  );
+};
+
+const isScratchDraft = (
   model: NewThreadModel,
-  environmentId: EnvironmentId,
-) => ({
-  selectedEnvironmentId: environmentId,
-  selectedProjectId:
-    pickableProjects(projectsIn(props, environmentId), null)[0]?.project.id ?? null,
-  pickedModel: null,
-  extraModels: [],
+  project: ProjectItem | undefined,
+  facts: EnvironmentFacts,
+) => model.scratch || (project !== undefined && isScratch(project, facts.scratchRoot));
+
+const draftEnvironmentsOf = (
+  model: NewThreadModel,
+  props: NewThreadProps,
+  facts: EnvironmentFacts,
+) => {
+  const project = projectOf(model, props, facts);
+  return projectEnvironments(props, project, isScratchDraft(model, project, facts));
+};
+
+/** The project offers Current checkout and New worktree: apps/web's offersWorkspaceModes. */
+const offersWorkspaceModes = (
+  model: NewThreadModel,
+  project: ProjectItem | undefined,
+  facts: EnvironmentFacts,
+) =>
+  project !== undefined &&
+  !isScratchDraft(model, project, facts) &&
+  model.refsCwd === project.workspaceRoot &&
+  model.refs.length > 0;
+
+/** The draft moves to a project, on its machine; another machine brings that machine's models. */
+const retarget = (model: NewThreadModel, project: ScopedProjectRef) => ({
+  selectedEnvironmentId: project.environmentId,
+  selectedProjectId: project.projectId,
+  ...(project.environmentId === model.selectedEnvironmentId
+    ? {}
+    : { pickedModel: null, extraModels: [] }),
   refs: [],
   refsCwd: null,
   selectedBranch: null,
   picker: "none" as const,
+  projectQuery: "",
   error: null,
   scratch: false,
   previousWorktree: null,
@@ -531,18 +751,59 @@ function resolveModel(
   );
 }
 
+/**
+ * apps/web's draftSupportedRuntimeModes: the modes the model's provider offers; with several
+ * models, those any of them offers, or all when one names none.
+ */
+const runtimeModesOf = (
+  facts: EnvironmentFacts,
+  selections: ReadonlyArray<ModelChoice>,
+): ReadonlyArray<RuntimeModeValue> => {
+  const modesOf = (choice: ModelChoice) =>
+    facts.catalog?.providers.find((provider) => provider.instanceId === choice.provider)
+      ?.supportedRuntimeModes ?? [];
+  const supported = selections.map(modesOf);
+  if (supported.length <= 1) return compatibleRuntimeModes(supported[0]);
+  if (supported.some((modes) => modes.length === 0)) return compatibleRuntimeModes(undefined);
+  return compatibleRuntimeModes(undefined).filter((mode) =>
+    supported.some((modes) => modes.includes(mode)),
+  );
+};
+
+/** The picked permissions, else the project's default (apps/web ChatView's defaultRuntimeMode). */
+const runtimeModeOf = (
+  model: NewThreadModel,
+  facts: EnvironmentFacts,
+  project: ProjectItem | undefined,
+): RuntimeModeValue =>
+  model.runtimeMode ??
+  (facts.config === null
+    ? "full-access"
+    : resolveProjectSettings(facts.config.settings, project?.id ?? null).settings
+        .defaultRuntimeMode);
+
 const currentRef = (model: NewThreadModel) => model.refs.find((ref) => ref.current)?.name ?? null;
 
-const ENV_LABELS = { local: msg("Current checkout"), worktree: msg("New worktree") } as const;
+const NEW_WORKTREE = msg("New worktree");
+const CURRENT_CHECKOUT = msg("Current checkout");
+const CURRENT_WORKTREE = msg("Current worktree");
+
+/** apps/web's resolveCompatibleRuntimeMode: a mode the provider lacks shows as its first one. */
+const compatibleRuntimeMode = (
+  mode: RuntimeModeValue,
+  modes: ReadonlyArray<RuntimeModeValue>,
+): RuntimeModeValue => (modes.includes(mode) ? mode : (modes[0] ?? mode));
 
 // The project picker sits inside the sentence; translators place it with `{project}`.
 const PROJECT_SLOT = "\uE000";
 
+/** apps/web's locked strip row, such as a machine with no other to pick. */
+const LOCKED_ROW =
+  "inline-flex h-7 min-w-0 max-w-full cursor-default items-center gap-1.5 border border-transparent px-1.75 text-sm font-normal text-muted-foreground/70 outline-none sm:h-6 sm:text-xs [&_svg]:size-3 [&_svg]:shrink-0";
+
 /** apps/web's composer context strip control. */
 const STRIP_CONTROL =
   "relative inline-flex h-7 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-(--control-radius) border border-transparent px-1.75 text-sm font-normal text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-64 data-popup-open:bg-accent data-popup-open:text-foreground sm:h-6 sm:text-xs [&_svg]:size-3 [&_svg]:shrink-0";
-
-const RUNTIME_MODES_FOR_STRIP = compatibleRuntimeModes(undefined);
 
 export const NewThreadViewNoDeps = Html.component({
   name: "NewThreadView",
@@ -576,16 +837,18 @@ export const NewThreadViewNoDeps = Html.component({
     const project =
       scratch || initial === undefined
         ? undefined
-        : projectsIn($.props, environmentId).find((p) => p.id === initial.projectId);
+        : $.props.projects.find(
+            (p) => p.environmentId === environmentId && p.id === initial.projectId,
+          );
     const session: DraftSession = Option.getOrElse(stored, () => ({
       environmentId,
       // A project added a moment ago can reach the route before the shell lists it.
       projectId: project?.id ?? (scratch ? null : (initial?.projectId ?? null)),
       scratch,
-      pickedModel: null,
+      pickedModel: $.props.initialModel ?? null,
       extraModels: [],
       interactionMode: "default" as const,
-      runtimeMode: "full-access" as const,
+      runtimeMode: null,
       envMode: "local" as const,
       selectedBranch: $.props.initialBranch ?? null,
     }));
@@ -603,10 +866,12 @@ export const NewThreadViewNoDeps = Html.component({
       branchQuery: "",
       picker: "none",
       error: null,
+      detailsOpen: true,
       draftId,
       scratch: session.scratch,
       previousWorktree: null,
       projectQuery: "",
+      projectOrder: [],
       favicons: {},
     });
     if (draftId === null && $.props.draftRouting === true) {
@@ -617,22 +882,14 @@ export const NewThreadViewNoDeps = Html.component({
   update: {
     SelectedEnvironment: ($, { environmentId }) => {
       if (environmentId === $.model.selectedEnvironmentId) return $.evolve({ picker: "none" });
-      return $.evolve(environmentSwitch($.props, $.model, environmentId));
+      const option = draftEnvironmentsOf($.model, $.props, environmentFactsOf($.queries)).find(
+        (env) => env.environmentId === environmentId,
+      );
+      return option === undefined
+        ? $.evolve({ picker: "none" })
+        : $.evolve(retarget($.model, { environmentId, projectId: option.projectId }));
     },
-    SelectedProject: ($, { projectId }) => {
-      return $.evolve({
-        selectedProjectId: projectId,
-        refs: [],
-        refsCwd: null,
-        selectedBranch: null,
-        picker: "none",
-        projectQuery: "",
-        error: null,
-        scratch: false,
-        previousWorktree: null,
-        envMode: (mode) => (mode === "previous" ? "local" : mode),
-      });
-    },
+    SelectedProject: ($, { project }) => $.evolve(retarget($.model, project)),
     SelectedComposerModel: ($, { provider, model }) =>
       $.evolve({ pickedModel: { provider, model }, extraModels: [] }),
     SelectedComposerInteractionMode: ($, { interactionMode }) => $.evolve({ interactionMode }),
@@ -650,7 +907,18 @@ export const NewThreadViewNoDeps = Html.component({
       const [first, ...rest] = next;
       return first === undefined ? $.model : $.evolve({ pickedModel: first, extraModels: rest });
     },
-    RequestedOpenPicker: ($, { picker }) => $.evolve({ picker, branchQuery: "", projectQuery: "" }),
+    RequestedOpenPicker: ($, { picker }) => {
+      const facts = environmentFactsOf($.queries);
+      const projectOrder =
+        picker === "project"
+          ? pickableProjects($.props.projects, {
+              scratchRootFor: (environmentId) =>
+                environmentId === $.model.selectedEnvironmentId ? facts.scratchRoot : null,
+              preferred: projectOf($.model, $.props, facts) ?? null,
+            }).map((row) => row.key)
+          : $.model.projectOrder;
+      return $.evolve({ picker, branchQuery: "", projectQuery: "", projectOrder });
+    },
     RequestedClosePicker: ($) => $.evolve({ picker: "none", branchQuery: "", projectQuery: "" }),
     UpdatedBranchQuery: ($, { query }) => $.evolve({ branchQuery: query }),
     PickedBranch: ($, { branch }) =>
@@ -671,6 +939,7 @@ export const NewThreadViewNoDeps = Html.component({
       const branch = $.model.selectedBranch ?? currentRef($.model);
       const extras = extraModelsOf($.model, facts);
       const previous = $.model.previousWorktree;
+      const previousBranch = $.model.selectedBranch ?? previous?.branch ?? null;
       // Several models each need their own checkout of the same base.
       const worktree = ($.model.envMode === "worktree" || extras.length > 0) && branch !== null;
       // apps/web's missingWorktreeBaseBranch: a chosen New worktree never quietly runs locally.
@@ -685,7 +954,7 @@ export const NewThreadViewNoDeps = Html.component({
           ? {
               type: "existing_worktree" as const,
               worktreePath: previous.worktreePath,
-              ...(previous.branch === null ? {} : { branch: previous.branch }),
+              ...(previousBranch === null ? {} : { branch: previousBranch }),
             }
           : {
               type: "root" as const,
@@ -695,7 +964,7 @@ export const NewThreadViewNoDeps = Html.component({
             };
       const base = {
         projectId: project.id,
-        runtimeMode: $.model.runtimeMode,
+        runtimeMode: runtimeModeOf($.model, facts, project),
         interactionMode: $.model.interactionMode,
         workspace,
         text,
@@ -740,8 +1009,13 @@ export const NewThreadViewNoDeps = Html.component({
         picker: "none",
         error: null,
       }).run(EnsureScratch.make({})),
+    // apps/web moves focus to the picker, which now names the scratch draft's project.
     SucceededEnsureScratch: ($, { projectId }) =>
-      $.model.scratch ? $.evolve({ selectedProjectId: projectId }) : $.model,
+      $.model.scratch
+        ? $.evolve({ selectedProjectId: projectId }).run(
+            HtmlCommand.focus(ProjectTriggerRef, () => Component.noop),
+          )
+        : $.model,
     ReceivedPreviousWorktree: ($, { projectId, seed }) =>
       projectId !== projectOf($.model, $.props, environmentFactsOf($.queries))?.id
         ? $.model
@@ -752,23 +1026,52 @@ export const NewThreadViewNoDeps = Html.component({
     UpdatedProjectQuery: ($, { query }) => $.evolve({ projectQuery: query }),
     PressedAddProject: ($) =>
       $.evolve({ picker: "none", projectQuery: "" }).emit(NewThreadEvents.RequestedAddProject()),
+    PressedNewThreadInProject: ($, { project }) =>
+      $.emit(NewThreadEvents.RequestedNewThreadInProject({ project })),
+    PressedToggleDetails: ($) => $.evolve({ detailsOpen: (open) => !open }),
+    PressedPinProject: ($, { project, members, pinned }) =>
+      $.run(
+        PinProjectGroup.make({
+          operation: SidebarOperation.PinProject({ project, members: [...members], pinned }),
+        }),
+      ),
+    FailedPinProject: ($, { message }) => $.evolve({ error: message }),
+    PressedCreateRef: ($, { name }) => {
+      const project = projectOf($.model, $.props, environmentFactsOf($.queries));
+      return project === undefined
+        ? $.model
+        : $.evolve({ picker: "none", branchQuery: "", error: null }).run(
+            CreateRef.make({ cwd: project.workspaceRoot, name }),
+          );
+    },
+    // The new ref is checked out, so it is the checkout's current one.
+    SucceededCreateRef: ($, { cwd, name }) =>
+      cwd !== $.model.refsCwd
+        ? $.model
+        : $.evolve({
+            refs: [
+              { name, current: true, isRemote: false, worktreePath: null },
+              ...$.model.refs.map((ref) => ({ ...ref, current: false })),
+            ],
+            selectedBranch: name,
+          }),
+    FailedCreateRef: ($, { message }) => $.evolve({ error: message }),
     ReceivedFavicons: ($, { favicons }) => $.evolve({ favicons }),
     // The composer's chords for the draft's strip, as apps/web's composerShortcutCommands.
     PressedComposerCommand: ($, { command }) => {
-      const environments = $.props.environments ?? [];
+      const facts = environmentFactsOf($.queries);
+      const project = projectOf($.model, $.props, facts);
+      const workspaces = offersWorkspaceModes($.model, project, facts);
+      const environments = draftEnvironmentsOf($.model, $.props, facts);
       switch (command) {
         case "composer.workspace":
-          return $.model.refs.length > 0 &&
-            projectOf($.model, $.props, environmentFactsOf($.queries)) !== undefined
+          return workspaces && extraModelsOf($.model, facts).length === 0
             ? $.evolve({ picker: "workspace" })
             : $.model;
         case "composer.branch":
-          return $.model.refs.length > 0 &&
-            projectOf($.model, $.props, environmentFactsOf($.queries)) !== undefined
-            ? $.evolve({ picker: "branch", branchQuery: "" })
-            : $.model;
+          return workspaces ? $.evolve({ picker: "branch", branchQuery: "" }) : $.model;
         case "composer.previousWorktree":
-          return $.model.previousWorktree === null
+          return $.model.previousWorktree === null || !workspaces
             ? $.model
             : $.evolve({ envMode: "previous", picker: "none" });
         case "composer.host":
@@ -781,7 +1084,12 @@ export const NewThreadViewNoDeps = Html.component({
           const next = environments[(index + 1) % environments.length];
           return next === undefined
             ? $.model
-            : $.evolve(environmentSwitch($.props, $.model, next.environmentId));
+            : $.evolve(
+                retarget($.model, {
+                  environmentId: next.environmentId,
+                  projectId: next.projectId,
+                }),
+              );
         }
         default:
           return $.model;
@@ -829,7 +1137,7 @@ export const NewThreadViewNoDeps = Html.component({
       // Project icons for the picker rows and the heading.
       Subscription.make(
         "favicons",
-        projectsIn(props, model.selectedEnvironmentId).map((p) => `${p.id}:${p.workspaceRoot}`),
+        props.projects.map((p) => `${p.environmentId}:${p.id}:${p.workspaceRoot}`),
         () =>
           Stream.unwrap(
             // Optional: hosts without the favicon service (play tests) show monograms.
@@ -839,8 +1147,8 @@ export const NewThreadViewNoDeps = Html.component({
                 onSome: (favicons) =>
                   favicons
                     .stream(
-                      projectsIn(props, model.selectedEnvironmentId).map((p) => ({
-                        id: p.id,
+                      props.projects.map((p) => ({
+                        id: projectKey(projectRefOf(p)),
                         environmentId: p.environmentId,
                         cwd: p.workspaceRoot,
                         faviconPath: p.faviconPath ?? null,
@@ -867,77 +1175,201 @@ export const NewThreadViewNoDeps = Html.component({
   view: (h, model) => {
     const m = messagesFor(h.reads.i18n.locale);
     const facts = environmentFactsOf(h.queries);
+    const keybindings = keybindingsOf(h.queries.config);
+    const shortcut = (command: KeybindingCommand) =>
+      shortcutLabelForCommand(command, { keybindings });
+    // apps/web's control tooltips: the control's name, then its shortcut.
+    const withShortcut = (label: string, command: KeybindingCommand) => {
+      const keys = shortcut(command);
+      return keys === null ? label : `${label} · ${keys}`;
+    };
     const project = projectOf(model, h.props, facts);
+    const scratchDraft = isScratchDraft(model, project, facts);
     const modelOptions = modelOptionsOf(model, h.props, facts);
     const extraModels = extraModelsOf(model, facts);
-    const projects = projectsIn(h.props, model.selectedEnvironmentId);
     const environments = labelledEnvironments(h.props.environments ?? []);
-    const environment =
-      environments.find((env) => env.environmentId === model.selectedEnvironmentId) ??
-      environments[0];
+    const environment = environments.find(
+      (env) => env.environmentId === model.selectedEnvironmentId,
+    );
+    const environmentOptions = projectEnvironments(h.props, project, scratchDraft);
+    const activeOption = environmentOptions.find(
+      (env) => env.environmentId === model.selectedEnvironmentId,
+    );
+    const canPickEnvironment = environmentOptions.length > 1;
+    // apps/web's shouldShowEnvironmentIndicator: a choice, or a machine other than this one.
+    const showEnvironmentIndicator =
+      canPickEnvironment || (activeOption !== undefined && !activeOption.isPrimary);
     const resolved = resolveModel(model, h.props, facts, h.reads.now);
     // With no model to offer, the composer still needs a provider; nothing can be sent.
     const provider = resolved?.provider ?? DEV_REPLAY_PROVIDER;
     const modelSlug = resolved?.model ?? "";
     const primaryKey = modelKey(provider, modelSlug);
+    const runtimeModes = runtimeModesOf(facts, resolved === null ? [] : [resolved, ...extraModels]);
+    const runtimeMode = compatibleRuntimeMode(runtimeModeOf(model, facts, project), runtimeModes);
     const launching = h.isRunning(LaunchThreads);
-    const branch = model.selectedBranch ?? currentRef(model);
-    const isRepo = model.refsCwd !== null && model.refs.length > 0;
-    const branchMatches = model.refs
-      .filter((ref) => !ref.isRemote)
-      .filter((ref) => ref.name.toLowerCase().includes(model.branchQuery.trim().toLowerCase()));
+    const workspaces = offersWorkspaceModes(model, project, facts);
     const envMode = extraModels.length > 0 ? "worktree" : model.envMode;
+    const previous = model.previousWorktree;
+    const branch =
+      envMode === "previous"
+        ? (model.selectedBranch ?? previous?.branch ?? null)
+        : (model.selectedBranch ?? currentRef(model));
+    const branchQuery = model.branchQuery.trim();
+    const normalizedBranchQuery = branchQuery.toLowerCase();
+    const sanitizedBranchQuery = sanitizeNewRefName(normalizedBranchQuery);
+    const branchMatches =
+      normalizedBranchQuery.length === 0
+        ? model.refs
+        : model.refs.filter((ref) => {
+            const name = ref.name.toLowerCase();
+            return (
+              name.includes(normalizedBranchQuery) ||
+              (sanitizedBranchQuery.length > 0 && name.includes(sanitizedBranchQuery))
+            );
+          });
+    // apps/web offers a new ref while picking the checkout's branch, not a worktree's base.
+    const newRefName = sanitizeNewRefName(branchQuery);
+    const offersNewRef =
+      envMode === "local" &&
+      branchQuery.length > 0 &&
+      newRefName.length > 0 &&
+      !model.refs.some((ref) => ref.name === newRefName);
     const pickerEvents = (picker: typeof model.picker) => ({
       onOpen: () => NewThreadMessage.RequestedOpenPicker({ picker }),
       onClose: () => NewThreadMessage.RequestedClosePicker(),
     });
 
-    const rows = pickableProjects(projects, facts.scratchRoot);
-    const scratchDraft =
-      model.scratch || (project !== undefined && isScratch(project, facts.scratchRoot));
-    const projectLabel = (target: ProjectItem) =>
-      rows.find((row) => row.members.some((member) => member.id === target.id))?.label ??
-      target.title;
+    const rows = pickableProjects(h.props.projects, {
+      scratchRootFor: (environmentId) =>
+        environmentId === model.selectedEnvironmentId ? facts.scratchRoot : null,
+      preferred: project ?? null,
+    });
+    // Rows keep the order they opened with, so a pinned row stays under the pointer.
+    const rank = (row: PickableProject) => {
+      const index = model.projectOrder.indexOf(row.key);
+      return index === -1 ? model.projectOrder.length : index;
+    };
+    const orderedRows =
+      model.picker === "project" ? [...rows].sort((a, b) => rank(a) - rank(b)) : rows;
+    const showProjectEnvironments =
+      new Set(rows.flatMap((row) => row.members.map((member) => member.environmentId))).size > 1;
     const projectQuery = model.projectQuery.trim().toLowerCase();
     const rowMatches =
       projectQuery.length === 0
-        ? rows
-        : rows.filter((row) => row.label.toLowerCase().includes(projectQuery));
+        ? orderedRows
+        : orderedRows.filter((row) => row.label.toLowerCase().includes(projectQuery));
     const avatar = (target: ProjectItem) =>
       ProjectAvatar(h, {
         title: target.title,
         icon: target.icon ?? null,
-        faviconUrl: model.favicons[target.id] ?? null,
+        faviconUrl: model.favicons[projectKey(projectRefOf(target))] ?? null,
       });
+    const machineOf = (environmentId: EnvironmentId) =>
+      environments.find((env) => env.environmentId === environmentId)?.machine ?? "server";
 
+    // apps/web's ProjectEnvironmentBadge: the other machines a row's repository is on.
+    const environmentBadge = (row: PickableProject) => {
+      const remote = row.members
+        .filter((member) => member.environmentId !== h.props.primaryEnvironmentId)
+        .map((member) => ({
+          environmentId: member.environmentId,
+          label:
+            member.environmentLabel ??
+            environments.find((env) => env.environmentId === member.environmentId)?.label ??
+            m(msg({ context: "machine location" })`Remote`),
+        }))
+        .sort((a, b) => a.label.localeCompare(b.label));
+      const first = remote[0];
+      if (first === undefined) return null;
+      const labels = [...new Set(remote.map((entry) => entry.label))].join(", ");
+      const description =
+        remote.length < row.members.length
+          ? m(msg`Also on ${{ labels }}`)
+          : m(msg`On ${{ labels }}`);
+      return Tooltip.Trigger(h, {
+        key: `environments:${row.key}`,
+        label: description,
+        render: (trigger) =>
+          trigger(h.button.attr("type", "button"))
+            .attr("tabindex", "-1")
+            .attr("aria-label", description)
+            .class("inline-flex shrink-0 cursor-default items-center text-muted-foreground")
+            .children(MachineIcon(h, machineOf(first.environmentId), 14)),
+      });
+    };
+
+    // apps/web's ProjectPinButton: a pinned row always shows its pin, others while hovered.
+    const pinButton = (row: PickableProject) => {
+      const action = row.pinned
+        ? m(msg`Unpin ${{ name: row.label }}`)
+        : m(msg`Pin ${{ name: row.label }}`);
+      const keys = shortcut("thread.pin");
+      return Button(h, {
+        variant: "ghost-muted",
+        size: "icon-xs",
+        onPress: NewThreadMessage.PressedPinProject({
+          project: projectRefOf(row.target),
+          members: row.members.map(projectRefOf),
+          pinned: !row.pinned,
+        }),
+      })
+        .attr("tabindex", "-1")
+        .attr("aria-hidden", "true")
+        .attr("title", keys === null ? action : m(msg`${{ action }} (${{ shortcut: keys }})`))
+        .class(
+          "group/pin shrink-0",
+          row.pinned ? "" : "opacity-0 group-hover/row:opacity-100 pointer-coarse:opacity-100",
+        )
+        .children(
+          row.pinned
+            ? [
+                h.span
+                  .key("pin")
+                  .class("inline-flex group-hover/pin:hidden")
+                  .children(LucideIcon(h, Pin, { size: 14 })),
+                h.span
+                  .key("unpin")
+                  .class("hidden group-hover/pin:inline-flex")
+                  .children(LucideIcon(h, PinOff, { size: 14 })),
+              ]
+            : LucideIcon(h, Pin, { size: 14 }),
+        );
+    };
+
+    const projectTriggerLabel = scratchDraft
+      ? m(msg("No project"))
+      : (project?.title ?? m(msg("Choose a project")));
     const projectPicker = Popover.Root(h, {
       key: "project",
       props: { open: model.picker === "project", side: "bottom", align: "center" },
       onEmit: Popover.events(h, pickerEvents("project")),
-      view: (popover) =>
-        h.span.class("inline-flex min-w-0 max-w-full").children(
-          popover
-            .trigger({ element: h.button.attr("type", "button") })
-            .attr(
-              "aria-label",
-              m(
-                msg`Project: ${{ project: project ? projectLabel(project) : m(msg("No project")) }}`,
-              ),
-            )
-            .attr("data-draft-project-trigger", "")
-            .class(
-              "inline-flex min-w-0 max-w-full shrink-0 cursor-pointer items-center gap-1 align-baseline font-medium text-foreground decoration-from-font underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring data-popup-open:underline",
-            )
-            .children(
-              h.span
-                .class("block min-w-0 truncate text-left")
-                .children(
-                  project && !scratchDraft ? projectLabel(project) : m(msg("Choose a project")),
-                ),
-            ),
+      view: (popover) => {
+        const trigger = popover
+          .trigger({ element: h.button.attr("type", "button") })
+          .ref(ProjectTriggerRef)
+          .attr("data-draft-project-trigger", "")
+          .class(
+            inlineButtonClass({ tone: "picker" }),
+            "pointer-events-auto min-w-0 max-w-full align-baseline",
+          )
+          .children(
+            h.span
+              .attr("aria-label", projectTriggerLabel)
+              .class("block min-w-0 truncate text-left")
+              .children(projectTriggerLabel),
+          );
+        return h.span.class("inline-flex min-w-0 max-w-full").children(
+          project !== undefined && !scratchDraft
+            ? Tooltip.Trigger(h, {
+                key: "project-name",
+                label: project.title,
+                side: "top",
+                render: (tooltip) => tooltip(trigger),
+              })
+            : trigger,
           Popover.Content(h, popover, {
             padding: "none",
-            popupClass: "w-64",
+            popupClass: "w-72",
             children: [
               h.div.class("border-b border-border p-1.5").children(
                 Input(h, {
@@ -959,35 +1391,44 @@ export const NewThreadViewNoDeps = Html.component({
                     ? h.div
                         .class("px-2 py-1.5 text-xs text-muted-foreground")
                         .children(m(msg("No matching projects.")))
-                    : rowMatches.map((row) =>
-                        Button(h, {
-                          variant: "ghost",
-                          size: "sm",
-                          align: "start",
-                          gap: "md",
-                          weight: "normal",
-                          onPress: NewThreadMessage.SelectedProject({ projectId: row.project.id }),
-                        })
-                          .key(row.project.id)
-                          .attr("role", "option")
-                          .attr(
-                            "aria-selected",
-                            row.members.some((member) => member.id === project?.id)
-                              ? "true"
-                              : "false",
-                          )
-                          .attr("aria-label", row.label)
+                    : rowMatches.map((row) => {
+                        const selected =
+                          project !== undefined &&
+                          row.members.some(
+                            (member) =>
+                              member.environmentId === project.environmentId &&
+                              member.id === project.id,
+                          );
+                        return h.div
+                          .key(row.key)
+                          .attr("role", "none")
                           .class(
-                            "w-full",
-                            row.members.some((member) => member.id === project?.id)
-                              ? "bg-accent"
-                              : "",
+                            "group/row flex w-full min-w-0 items-center gap-1 rounded-sm pe-1",
+                            selected ? "bg-accent" : "",
                           )
                           .children(
-                            avatar(row.project),
-                            h.span.class("truncate").children(row.label),
-                          ),
-                      ),
+                            Button(h, {
+                              variant: "ghost",
+                              size: "sm",
+                              align: "start",
+                              gap: "md",
+                              weight: "normal",
+                              onPress: NewThreadMessage.SelectedProject({
+                                project: projectRefOf(row.target),
+                              }),
+                            })
+                              .attr("role", "option")
+                              .attr("aria-selected", selected ? "true" : "false")
+                              .attr("aria-label", row.label)
+                              .class("min-w-0 flex-1")
+                              .children(
+                                avatar(row.target),
+                                h.span.class("truncate").children(row.label),
+                              ),
+                            pinButton(row),
+                            showProjectEnvironments && environmentBadge(row),
+                          );
+                      }),
                   projectQuery.length === 0 &&
                     Button(h, {
                       variant: "ghost",
@@ -1007,187 +1448,235 @@ export const NewThreadViewNoDeps = Html.component({
                 ),
             ],
           }),
-        ),
+        );
+      },
     });
 
-    const environmentPicker =
-      environments.length > 1 &&
-      environment !== undefined &&
-      Menu.Root(h, {
-        key: "environment",
-        props: {
-          open: model.picker === "environment",
-          side: "bottom",
-          align: "start",
-          items: environments.map((env) => ({
-            value: env.environmentId,
-            label: env.label,
-            checked: env.environmentId === environment.environmentId,
-          })),
-        },
-        onEmit: Menu.events(h, {
-          ...pickerEvents("environment"),
-          onPick: (value) => {
-            const picked = environments.find((env) => env.environmentId === value);
-            return picked === undefined
-              ? undefined
-              : NewThreadMessage.SelectedEnvironment({ environmentId: picked.environmentId });
-          },
-        }),
-        view: (menu) =>
-          h.span.class("inline-flex").children(
-            menu
-              .trigger({ element: h.button.attr("type", "button") })
-              .attr("aria-label", m(msg`Environment: ${{ environment: environment.label }}`))
-              .class(STRIP_CONTROL)
-              .children(
-                LucideIcon(h, Laptop, { size: 12 }),
-                h.span.class("max-w-[240px] truncate").children(environment.label),
-              ),
-            Menu.Popup(h, menu)
-              .attr("aria-label", m(msg("Environment")))
-              .class("w-56")
-              .children(
-                menu.radioGroup(h.div).children(
-                  environments.map((env) =>
-                    Menu.RadioItem(h, menu, {
-                      value: env.environmentId,
-                      closeOnClick: true,
-                    })
-                      .key(env.environmentId)
-                      .attr("aria-label", env.label)
-                      .children(
-                        h.span
-                          .class("col-start-2 flex min-w-0 items-center gap-1.5")
-                          .children(
-                            LucideIcon(h, Laptop, { size: 12 }),
-                            h.span.class("min-w-0 truncate").children(env.label),
-                          ),
-                      ),
-                  ),
-                ),
-              ),
-          ),
+    // apps/web's locked strip rows: not a picker, but still named in a tooltip.
+    const lockedRow = (
+      key: string,
+      tip: string,
+      icon: View.Content<NewThreadMessage>,
+      label: string,
+    ) =>
+      Tooltip.Trigger(h, {
+        key,
+        label: tip,
+        render: (tooltip) =>
+          tooltip(h.button.attr("type", "button"))
+            .class(LOCKED_ROW)
+            .children(icon, h.span.class("min-w-0 truncate").children(label)),
       });
 
-    const previous = model.previousWorktree;
+    const environmentLabel = activeOption?.label ?? environment?.label ?? m(msg("Run on"));
+    const environmentIcon = MachineIcon(h, activeOption?.machine ?? "server", 12);
+    const environmentControl = canPickEnvironment
+      ? Menu.Root(h, {
+          key: "environment",
+          props: {
+            open: model.picker === "environment",
+            side: "top",
+            align: "start",
+            items: environmentOptions.map((env) => ({
+              value: env.environmentId,
+              label: env.label,
+              checked: env.environmentId === model.selectedEnvironmentId,
+            })),
+          },
+          onEmit: Menu.events(h, {
+            ...pickerEvents("environment"),
+            onPick: (value) => {
+              const picked = environmentOptions.find((env) => env.environmentId === value);
+              return picked === undefined
+                ? undefined
+                : NewThreadMessage.SelectedEnvironment({ environmentId: picked.environmentId });
+            },
+          }),
+          view: (menu) =>
+            h.span.class("inline-flex min-w-0 max-w-full").children(
+              Tooltip.Trigger(h, {
+                key: "environment-tip",
+                label: withShortcut(environmentLabel, "composer.host"),
+                render: (tooltip) =>
+                  tooltip(
+                    menu
+                      .trigger({ element: h.button.attr("type", "button") })
+                      .attr("aria-label", m(msg("Run on")))
+                      .class(STRIP_CONTROL, "min-w-0 max-w-full")
+                      .children(
+                        environmentIcon,
+                        h.span.class("max-w-[240px] truncate").children(environmentLabel),
+                      ),
+                  ),
+              }),
+              Menu.Popup(h, menu)
+                .attr("aria-label", m(msg("Run on")))
+                .children(
+                  menu.group({ element: h.div, group: "run-on" }).children(
+                    Menu.GroupLabel(h, menu, { group: "run-on" }).children(m(msg("Run on"))),
+                    menu.radioGroup(h.div).children(
+                      environmentOptions.map((env) =>
+                        Menu.RadioItem(h, menu, { value: env.environmentId, closeOnClick: true })
+                          .key(env.environmentId)
+                          .attr("aria-label", env.label)
+                          .children(
+                            h.span
+                              .class("col-start-2 flex min-w-0 items-center gap-1.5")
+                              .children(
+                                MachineIcon(h, env.machine, 12),
+                                h.span.class("min-w-0 truncate").children(env.label),
+                              ),
+                          ),
+                      ),
+                    ),
+                  ),
+                ),
+            ),
+        })
+      : lockedRow("environment-locked", environmentLabel, environmentIcon, environmentLabel);
+
     const workspaceModes: ReadonlyArray<EnvMode> =
       previous === null ? ["local", "worktree"] : ["local", "worktree", "previous"];
-    // apps/web's resolveLockedWorkspaceLabel: a reused worktree shows by its folder name.
+    const workspaceIcon = (mode: EnvMode) =>
+      LucideIcon(h, mode === "worktree" ? FolderGit2 : mode === "previous" ? FolderGit : Folder, {
+        size: 12,
+      });
+    // The previous worktree is the draft's checkout once chosen, as apps/web names it.
     const workspaceLabel = (mode: EnvMode) =>
-      mode === "previous"
-        ? (previous?.worktreePath.split(/[\\/]/).findLast(Boolean) ?? m(msg("Worktree")))
-        : m(ENV_LABELS[mode]);
-    const workspaceMenu = Menu.Root(h, {
-      key: "workspace",
-      props: {
-        open: model.picker === "workspace",
-        side: "bottom",
-        align: "start",
-        items: workspaceModes.map((mode) => ({
-          value: mode,
-          label:
-            mode === "previous" && previous !== null
-              ? previous.branch
-                ? m(msg`Previous worktree (${{ branch: previous.branch }})`)
-                : m(msg("Previous worktree"))
-              : workspaceLabel(mode),
-          checked: envMode === mode,
-        })),
-      },
-      onEmit: Menu.events(h, {
-        ...pickerEvents("workspace"),
-        onPick: (value) =>
-          NewThreadMessage.SelectedEnvMode({
-            envMode: value === "worktree" || value === "previous" ? value : "local",
-          }),
-      }),
-      view: (menu) =>
-        h.span.class("inline-flex").children(
-          menu
-            .trigger({ element: h.button.attr("type", "button") })
-            .attr("disabled", extraModels.length > 0 ? "" : undefined)
-            .class(STRIP_CONTROL, "min-w-0 shrink")
-            .attr("aria-label", m(msg("Workspace")))
-            .attr(
-              "title",
-              extraModels.length > 0
-                ? m(msg("Each model starts in its own worktree."))
-                : m(msg("Workspace")),
-            )
-            .children(
-              LucideIcon(h, envMode === "local" ? Folder : FolderGit2, { size: 12 }),
-              h.span.class("max-w-[240px] truncate").children(workspaceLabel(envMode)),
-            ),
-          Menu.Popup(h, menu)
-            .attr("aria-label", m(msg("Workspace")))
-            .class(previous === null ? "" : "w-[min(21rem,calc(100vw-2rem))]")
-            .children(
-              menu.radioGroup(h.div).children(
-                workspaceModes.map((mode) =>
+      m(
+        mode === "worktree"
+          ? NEW_WORKTREE
+          : mode === "previous"
+            ? CURRENT_WORKTREE
+            : CURRENT_CHECKOUT,
+      );
+    const workspaceControl =
+      extraModels.length > 0
+        ? lockedRow(
+            "workspace-locked",
+            m(msg("Each model starts in its own worktree.")),
+            LucideIcon(h, FolderGit2, { size: 12 }),
+            m(NEW_WORKTREE),
+          )
+        : Menu.Root(h, {
+            key: "workspace",
+            props: {
+              open: model.picker === "workspace",
+              side: "top",
+              align: "start",
+              items: workspaceModes.map((mode) => ({
+                value: mode,
+                label:
                   mode === "previous" && previous !== null
-                    ? Menu.RadioItem(h, menu, { value: mode, closeOnClick: true })
-                        .key(mode)
-                        .attr("aria-label", m(msg("Previous worktree")))
+                    ? previous.branch
+                      ? m(msg`Previous worktree (${{ branch: previous.branch }})`)
+                      : m(msg("Previous worktree"))
+                    : workspaceLabel(mode),
+                checked: envMode === mode,
+              })),
+            },
+            onEmit: Menu.events(h, {
+              ...pickerEvents("workspace"),
+              onPick: (value) =>
+                NewThreadMessage.SelectedEnvMode({
+                  envMode: value === "worktree" || value === "previous" ? value : "local",
+                }),
+            }),
+            view: (menu) =>
+              h.span.class("inline-flex min-w-0 shrink").children(
+                Tooltip.Trigger(h, {
+                  key: "workspace-tip",
+                  label: withShortcut(workspaceLabel(envMode), "composer.workspace"),
+                  render: (tooltip) =>
+                    tooltip(
+                      menu
+                        .trigger({ element: h.button.attr("type", "button") })
+                        .attr("aria-label", m(msg("Workspace")))
+                        .class(STRIP_CONTROL, "min-w-0 shrink")
                         .children(
-                          // apps/web's PreviousWorktreeItemContent.
-                          h.span
-                            .class("col-start-2 flex min-w-0 items-start gap-1.5")
-                            .children(
-                              h.span
-                                .class("mt-1 inline-flex")
-                                .children(LucideIcon(h, History, { size: 12 })),
-                              h.span
-                                .class("flex min-w-0 flex-col")
-                                .children(
-                                  h.span.children(m(msg("Previous worktree"))),
-                                  previous.branch &&
-                                    h.span
-                                      .class("truncate text-xs text-muted-foreground")
-                                      .children(previous.branch),
-                                ),
-                            ),
-                        )
-                    : Menu.RadioItem(h, menu, { value: mode, closeOnClick: true })
-                        .key(mode)
-                        .attr("aria-label", workspaceLabel(mode))
-                        .children(
-                          h.span
-                            .class("col-start-2 flex min-w-0 items-center gap-1.5")
-                            .children(
-                              LucideIcon(h, mode === "local" ? Folder : FolderGit2, { size: 12 }),
-                              h.span.class("min-w-0 truncate").children(workspaceLabel(mode)),
-                            ),
+                          workspaceIcon(envMode),
+                          h.span.class("max-w-[240px] truncate").children(workspaceLabel(envMode)),
                         ),
-                ),
+                    ),
+                }),
+                Menu.Popup(h, menu)
+                  .attr("aria-label", m(msg("Workspace")))
+                  .class(previous === null ? "" : "w-[min(21rem,calc(100vw-2rem))]")
+                  .children(
+                    menu.group({ element: h.div, group: "workspace" }).children(
+                      Menu.GroupLabel(h, menu, { group: "workspace" }).children(
+                        m(msg("Workspace")),
+                      ),
+                      menu.radioGroup(h.div).children(
+                        workspaceModes.map((mode) =>
+                          mode === "previous" && previous !== null
+                            ? Menu.RadioItem(h, menu, { value: mode, closeOnClick: true })
+                                .key(mode)
+                                .attr("aria-label", m(msg("Previous worktree")))
+                                .children(
+                                  // apps/web's PreviousWorktreeItemContent.
+                                  h.span
+                                    .class("col-start-2 flex min-w-0 items-start gap-1.5")
+                                    .children(
+                                      h.span
+                                        .class("mt-1 inline-flex")
+                                        .children(LucideIcon(h, History, { size: 12 })),
+                                      h.span
+                                        .class("flex min-w-0 flex-col")
+                                        .children(
+                                          h.span.children(m(msg("Previous worktree"))),
+                                          previous.branch &&
+                                            h.span
+                                              .class("truncate text-xs text-muted-foreground")
+                                              .children(previous.branch),
+                                        ),
+                                    ),
+                                )
+                            : Menu.RadioItem(h, menu, { value: mode, closeOnClick: true })
+                                .key(mode)
+                                .attr("aria-label", workspaceLabel(mode))
+                                .children(
+                                  h.span
+                                    .class("col-start-2 flex min-w-0 items-center gap-1.5")
+                                    .children(
+                                      workspaceIcon(mode === "previous" ? "local" : mode),
+                                      h.span
+                                        .class("min-w-0 truncate")
+                                        .children(workspaceLabel(mode)),
+                                    ),
+                                ),
+                        ),
+                      ),
+                    ),
+                  ),
               ),
-            ),
-        ),
-    });
+          });
 
+    // apps/web's resolveBranchTriggerLabel; a draft has no remote-start choice yet.
+    const branchLabel =
+      branch === null
+        ? m(msg("Select ref"))
+        : envMode === "worktree"
+          ? m(msg`From ${{ branch }}`)
+          : branch;
     const branchPicker = Popover.Root(h, {
       key: "branch",
-      props: { open: model.picker === "branch", side: "bottom", align: "start" },
+      props: { open: model.picker === "branch", side: "top", align: "end" },
       onEmit: Popover.events(h, pickerEvents("branch")),
       view: (popover) =>
-        h.span.class("inline-flex").children(
+        h.span.class("inline-flex min-w-0").children(
           popover
             .trigger({ element: h.button.attr("type", "button") })
-            .attr("aria-label", m(msg`Branch: ${{ branch: branch ?? "HEAD" }}`))
+            .attr("aria-label", m(msg`Branch: ${{ branch: branchLabel }}`))
+            .attr("disabled", h.isRunning(CreateRef) ? "" : undefined)
             .class(STRIP_CONTROL, "min-w-0")
             .children(
               LucideIcon(h, GitBranch, { size: 12 }),
-              h.span
-                .class("max-w-[240px] truncate")
-                .children(
-                  envMode === "worktree"
-                    ? m(msg`From ${{ branch: branch ?? "HEAD" }}`)
-                    : (branch ?? "HEAD"),
-                ),
+              h.span.class("max-w-[240px] truncate").children(branchLabel),
             ),
           Popover.Content(h, popover, {
             padding: "none",
-            popupClass: "w-72",
+            popupClass: "flex w-80 flex-col",
             children: [
               h.div.class("border-b border-border p-1.5").children(
                 Input(h, {
@@ -1203,7 +1692,7 @@ export const NewThreadViewNoDeps = Html.component({
               h.div
                 .class("scrollbar-gutter-stable flex max-h-56 flex-col overflow-y-auto p-1")
                 .children(
-                  branchMatches.length === 0
+                  branchMatches.length === 0 && !offersNewRef
                     ? h.div
                         .class("px-2 py-1.5 text-xs text-muted-foreground")
                         .children(m(msg("No refs found.")))
@@ -1232,11 +1721,26 @@ export const NewThreadViewNoDeps = Html.component({
                                   h.span.class("ms-auto text-xs text-muted-foreground").children(
                                     m(
                                       msg({
-                                        context: "git ref badge, checked out in another worktree",
-                                      })`worktree`,
+                                        context: "git ref badge, the checked-out branch",
+                                      })`current`,
                                     ),
                                   ),
                           ),
+                      ),
+                  offersNewRef &&
+                    Button(h, {
+                      variant: "ghost",
+                      size: "sm",
+                      align: "start",
+                      weight: "normal",
+                      onPress: NewThreadMessage.PressedCreateRef({ name: newRefName }),
+                    })
+                      .key("create-ref")
+                      .class("w-full")
+                      .children(
+                        h.span
+                          .class("truncate")
+                          .children(m(msg`Create new ref "${{ name: newRefName }}"`)),
                       ),
                 ),
             ],
@@ -1244,14 +1748,14 @@ export const NewThreadViewNoDeps = Html.component({
         ),
     });
 
-    const runtimeModes = RUNTIME_MODES_FOR_STRIP;
+    const runtimeLabel = m(RUNTIME_MODE_CONFIG[runtimeMode].label);
     const permissionsMenu = Menu.Root(h, {
       key: "permissions",
       props: {
         open: model.picker === "permissions",
-        side: "bottom",
+        side: "top",
         align: "end",
-        items: permissionItems(m, runtimeModes, model.runtimeMode),
+        items: permissionItems(m, runtimeModes, runtimeMode),
       },
       onEmit: Menu.events(h, {
         ...pickerEvents("permissions"),
@@ -1261,32 +1765,233 @@ export const NewThreadViewNoDeps = Html.component({
             : undefined,
       }),
       view: (menu) =>
-        h.span.class("inline-flex").children(
-          menu
-            .trigger({ element: h.button.attr("type", "button") })
-            .attr(
-              "aria-label",
-              m(msg`Permissions: ${{ mode: m(RUNTIME_MODE_CONFIG[model.runtimeMode].label) }}`),
-            )
-            .class(STRIP_CONTROL)
-            .children(
-              RuntimeModeIcon(h, model.runtimeMode, 12),
-              h.span.children(m(RUNTIME_MODE_CONFIG[model.runtimeMode].label)),
-            ),
+        h.span.class("ms-auto inline-flex min-w-0 shrink-0").children(
+          Tooltip.Trigger(h, {
+            key: "permissions-tip",
+            label: withShortcut(m(msg("Permissions")), "composer.mode"),
+            render: (tooltip) =>
+              tooltip(
+                menu
+                  .trigger({ element: h.button.attr("type", "button") })
+                  .attr("aria-label", m(msg`Permissions: ${{ label: runtimeLabel }}`))
+                  .class(STRIP_CONTROL)
+                  .children(RuntimeModeIcon(h, runtimeMode, 12), h.span.children(runtimeLabel)),
+              ),
+          }),
           Menu.Popup(h, menu).children(
-            PermissionsSection(h, menu, { m, mode: model.runtimeMode, modes: runtimeModes }),
+            PermissionsSection(h, menu, { m, mode: runtimeMode, modes: runtimeModes }),
           ),
         ),
     });
 
-    return h.section
+    const noProjectShortcut = shortcut("chat.newWithoutProject");
+    const startWithoutProject =
+      noProjectShortcut === null
+        ? InlineButton(h, {
+            tone: "muted",
+            onPress: NewThreadMessage.PressedStartWithoutProject(),
+          })
+            .class("pointer-events-auto")
+            .children(m(msg("or start without a project")))
+        : Tooltip.Trigger(h, {
+            key: "no-project-tip",
+            label: noProjectShortcut,
+            side: "bottom",
+            render: (tooltip) =>
+              tooltip(
+                InlineButton(h, {
+                  tone: "muted",
+                  onPress: NewThreadMessage.PressedStartWithoutProject(),
+                }),
+              )
+                .class("pointer-events-auto")
+                .children(m(msg("or start without a project"))),
+          });
+
+    // apps/web's DraftHeroProjectHeading: one sentence on a wide composer; narrower, the question
+    // above a smaller picker; a very short window keeps only the picker.
+    const projectHeading = () => {
+      const [before = "", after = ""] = m(
+        msg`What should we build in ${{ project: PROJECT_SLOT }}?`,
+      ).split(PROJECT_SLOT);
+      return h.div
+        .class("@container/draft-hero relative w-full")
+        .children(
+          h.h1
+            .class(
+              "flex w-full flex-col items-center justify-center gap-2 text-center text-2xl font-normal tracking-tight text-foreground sm:text-3xl @2xl/draft-hero:flex-row @2xl/draft-hero:items-baseline",
+            )
+            .children(
+              h.span
+                .class("max-w-full @2xl/draft-hero:shrink-0 [@media(max-height:28rem)]:sr-only")
+                .children(
+                  h.span.class("@2xl/draft-hero:hidden").children(m(msg("What should we build?"))),
+                  h.span.class("hidden @2xl/draft-hero:inline").children(before.trim()),
+                ),
+              h.span
+                .class(
+                  "flex min-w-0 max-w-full items-baseline justify-center text-base tracking-normal @2xl/draft-hero:text-3xl @2xl/draft-hero:tracking-tight",
+                )
+                .children(
+                  h.span.class("min-w-0").children(projectPicker),
+                  h.span
+                    .class(
+                      "hidden shrink-0 whitespace-pre @2xl/draft-hero:inline [@media(max-height:28rem)]:hidden!",
+                    )
+                    .children(after.trimEnd()),
+                ),
+            ),
+        );
+    };
+    const HEADLINE =
+      "w-full text-center text-2xl font-normal tracking-tight text-foreground sm:text-3xl";
+    const chooseHeading = () => {
+      const [before = "", after = ""] = m(msg`${{ project: PROJECT_SLOT }} to start`).split(
+        PROJECT_SLOT,
+      );
+      return h.h1
+        .class(HEADLINE)
+        .children(before.length > 0 && before, projectPicker, after.length > 0 && after);
+    };
+    const headline = scratchDraft
+      ? h.h1.class(HEADLINE).children(m(msg("What should we work on?")))
+      : project !== undefined
+        ? projectHeading()
+        : rows.length > 0
+          ? chooseHeading()
+          : h.h1.class(HEADLINE).children(m(msg("Add a project to start")));
+
+    const detailsOpen = model.detailsOpen;
+    // apps/web's PanelLayoutControls: each toggle's tooltip below it, with its shortcut.
+    const panelToggle = (
+      pressed: boolean,
+      label: string,
+      tip: string,
+      message: NewThreadMessage,
+      node: Parameters<typeof LucideIcon>[1],
+    ) =>
+      Tooltip.Trigger(h, {
+        key: label,
+        label: tip,
+        side: "bottom",
+        render: (tooltip) =>
+          Toggle(h, {
+            pressed,
+            variant: "ghost",
+            size: "sm",
+            onPressedChange: () => message,
+            element: tooltip(h.button),
+          })
+            .attr("aria-label", label)
+            .children(
+              LucideIcon(h, node, { size: 16 }).attr("class", "size-4 shrink-0 opacity-80"),
+            ),
+      });
+    const toggleTip = (
+      command: KeybindingCommand,
+      plain: string,
+      withKeys: (keys: string) => string,
+    ) => {
+      const keys = shortcut(command);
+      return keys === null ? plain : withKeys(keys);
+    };
+    const newThreadTitle = m(msg("New thread"));
+    // apps/web's ChatHeader on a draft: the project crumb, "New thread", and the panel toggles.
+    const header = h.header
+      .key("header")
+      .attr("data-chat-header", "true")
       .class(
-        "relative flex min-h-0 flex-1 flex-col items-center justify-center bg-background px-4 py-10 text-foreground",
+        "workspace-titlebar relative flex h-[52px] min-h-[52px] shrink-0 items-center gap-3 bg-background px-5",
       )
       .children(
+        h.nav
+          .attr("aria-label", m(msg("Thread breadcrumb")))
+          .class("min-w-0 flex-1 overflow-clip")
+          .children(
+            h.ol
+              .class("m-0 flex min-w-0 list-none items-center gap-2 p-0 text-sm sm:gap-3")
+              .children(
+                project !== undefined &&
+                  h.li
+                    .key("project")
+                    .class("flex min-w-0 shrink items-center font-medium text-muted-foreground")
+                    .children(
+                      Tooltip.Trigger(h, {
+                        key: "project-crumb",
+                        label: m(msg`New thread in ${{ project: project.title }}`),
+                        render: (tooltip) =>
+                          tooltip(h.button.attr("type", "button"))
+                            .attr("aria-label", m(msg`New thread in ${{ project: project.title }}`))
+                            .on("click", () =>
+                              NewThreadMessage.PressedNewThreadInProject({
+                                project: projectRefOf(project),
+                              }),
+                            )
+                            .class(
+                              "inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                            )
+                            .children(
+                              ProjectAvatar(
+                                h,
+                                {
+                                  title: project.title,
+                                  icon: project.icon ?? null,
+                                  faviconUrl:
+                                    model.favicons[projectKey(projectRefOf(project))] ?? null,
+                                },
+                                14,
+                              ),
+                              h.span.class("min-w-0 truncate").children(project.title),
+                            ),
+                      }),
+                    ),
+                project !== undefined &&
+                  h.li
+                    .key("separator")
+                    .attr("aria-hidden", "true")
+                    .class("flex shrink-0 items-center text-muted-foreground/60")
+                    .children(h.span.class("block py-1.5").children("/")),
+                h.li
+                  .key("title")
+                  .attr("aria-current", "page")
+                  .class("flex min-w-10 flex-1 items-center font-medium text-foreground")
+                  .children(
+                    h.h2
+                      .attr("title", newThreadTitle)
+                      .class("min-w-0 flex-1 truncate")
+                      .children(newThreadTitle),
+                  ),
+              ),
+          ),
+        Tooltip.Provider(h, {
+          key: "panel-layout-tips",
+          props: {},
+          view: () =>
+            h.div
+              .attr("data-panel-layout-controls", "true")
+              .class("flex h-full shrink-0 items-center gap-1")
+              .children(
+                panelToggle(
+                  detailsOpen,
+                  m(msg("Toggle thread details panel")),
+                  toggleTip("threadPanel.toggle", m(msg("Toggle thread details")), (keys) =>
+                    m(msg`Toggle thread details (${{ shortcut: keys }})`),
+                  ),
+                  NewThreadMessage.PressedToggleDetails(),
+                  SquareMenu,
+                ),
+              ),
+        }),
+      );
+    const showDetails = project !== undefined && !scratchDraft && detailsOpen;
+
+    return h.section
+      .class("relative flex min-h-0 flex-1 flex-col bg-background text-foreground")
+      .children(
+        header,
         // apps/web shows the draft's details card: the folder's workspace, git and scripts.
-        project &&
-          !scratchDraft &&
+        showDetails &&
+          project !== undefined &&
           h.div
             .key("details")
             .class("hidden xl:block")
@@ -1306,146 +2011,148 @@ export const NewThreadViewNoDeps = Html.component({
                 },
               }),
             ),
-        // apps/web's draft hero: the composer is centred and the heading sits above it.
-        h.div.class("relative w-full max-w-[calc(46rem+2.5rem)]").children(
-          h.div
-            .class("absolute inset-x-0 bottom-full flex flex-col items-center px-5 pb-2")
-            .children(
-              h.h1
-                .class(
-                  "flex w-full flex-wrap items-baseline justify-center gap-2 text-center text-2xl font-normal tracking-tight text-foreground sm:text-3xl",
-                )
-                .children(
-                  scratchDraft
-                    ? h.span.children(m(msg("What should we work on?")))
-                    : project
-                      ? (() => {
-                          const [before = "", after = ""] = m(
-                            msg`What should we build in ${{ project: PROJECT_SLOT }}?`,
-                          ).split(PROJECT_SLOT);
-                          return [
-                            before.trim().length > 0 &&
-                              h.span.key("before").children(before.trim()),
-                            h.span
-                              .key("project")
-                              .class("flex min-w-0 max-w-full items-baseline justify-center")
-                              .children(
-                                projectPicker,
-                                after.length > 0 &&
-                                  h.span.class("shrink-0 whitespace-pre").children(after.trimEnd()),
-                              ),
-                          ];
-                        })()
-                      : h.span.children(m(msg("Add a project to start"))),
-                ),
-              // apps/web's DraftHeroHeadline: the scratch draft names its picker below the
-              // heading; a project draft offers to start without one.
-              facts.scratchRoot !== null &&
-                h.p.class("mt-2 flex h-6 w-full items-center justify-center text-sm").children(
-                  scratchDraft
-                    ? projectPicker
-                    : InlineButton(h, {
-                        tone: "muted",
-                        onPress: NewThreadMessage.PressedStartWithoutProject(),
-                      }).children(m(msg("or start without a project"))),
-                ),
-              model.error &&
-                Alert(h, { variant: "error", size: "sm" })
-                  .class("mt-2 w-full")
-                  .children(m(model.error)),
-            ),
-          Composer(h, {
-            key:
-              model.draftId === null
-                ? `new:${model.selectedEnvironmentId}:${project?.id ?? "none"}`
-                : draftComposerKey(model.draftId),
-            props: {
-              cwd: project?.workspaceRoot ?? "",
-              isRunning: false,
-              isSending: launching,
-              provider,
-              model: modelSlug,
-              interactionMode: model.interactionMode,
-              runtimeMode: model.runtimeMode,
-              permissionsInStrip: true,
-              modelOptions,
-              ...(facts.multipleModelsSupported && isRepo
-                ? { selectedModels: [primaryKey, ...extraModels.map(choiceKey)] }
-                : {}),
-              environmentId: model.selectedEnvironmentId,
-              draftKey:
-                model.draftId === null
-                  ? `new:${project ? projectKey(projectRefOf(project)) : "none"}`
-                  : draftComposerKey(model.draftId),
-              autoFocus: true,
-              ...(project ? { projectId: project.id } : {}),
-              ...(project
-                ? {}
-                : {
-                    sendDisabledReason: msg("Choose a project above to start a thread"),
-                    placeholder: msg("Choose a project above to start a thread"),
-                  }),
-            },
-            onEmit: (event) => {
-              switch (event._tag) {
-                case "SubmittedPrompt":
-                  return NewThreadMessage.SubmittedComposerPrompt({
-                    text: event.text,
-                    attachments: [...(event.attachments ?? [])],
-                    modelOptions: [...(event.modelOptions ?? [])],
-                    threadMentions: [...(event.threadMentions ?? [])],
-                    background: event.background === true,
-                  });
-                case "PressedCommand":
-                  return NewThreadMessage.PressedComposerCommand({ command: event.command });
-                case "SelectedModel":
-                  return NewThreadMessage.SelectedComposerModel({
-                    provider: event.provider,
-                    model: event.model,
-                  });
-                case "ToggledModelSelection":
-                  return NewThreadMessage.ToggledComposerModel({
-                    provider: event.provider,
-                    model: event.model,
-                  });
-                case "SelectedInteractionMode":
-                  return NewThreadMessage.SelectedComposerInteractionMode({
-                    interactionMode: event.interactionMode,
-                  });
-                case "SelectedRuntimeMode":
-                  return NewThreadMessage.SelectedComposerRuntimeMode({
-                    runtimeMode: event.runtimeMode,
-                  });
-                case "RequestedStop":
-                  return undefined;
-              }
-            },
-          }),
-          (project || environmentPicker) &&
-            h.div.class("-mt-5 px-5").children(
-              h.div
-                .attr("data-slot", "composer-context-strip")
-                .class(
-                  "surface-glass relative flex w-full items-center gap-1 overflow-x-clip px-2 pt-2 text-xs font-normal text-muted-foreground",
-                )
-                .children(
-                  environmentPicker,
-                  !project
-                    ? null
-                    : isRepo
-                      ? workspaceMenu
-                      : h.span
-                          .class(STRIP_CONTROL, "pointer-events-none")
-                          .children(LucideIcon(h, Folder, { size: 12 }), m(ENV_LABELS.local)),
-                  h.div
-                    .class("ml-auto flex min-w-0 items-center justify-end gap-1")
-                    .children(
-                      project && isRepo && envMode !== "previous" && branchPicker,
-                      project && permissionsMenu,
+        h.div
+          .key("body")
+          .class(
+            // apps/web's draft hero: the composer sits a little above the middle, lower in short
+            // windows, and beside the details card when it shows.
+            "relative flex min-h-0 flex-1 flex-col items-center px-4 before:basis-[max(0px,calc(50%-5rem))] *:shrink-0 [@media(max-height:34rem)]:before:basis-[max(0px,calc(100%-12rem))]",
+            showDetails ? "xl:pr-[calc(var(--thread-details-panel-width)_-_32px)]" : "",
+          )
+          .children(
+            h.div
+              .key("lane")
+              .class("relative w-full max-w-[calc(46rem+2.5rem)]")
+              .children(
+                h.div.class("absolute inset-x-0 bottom-full px-5").children(
+                  h.div.class("pb-4").children(
+                    h.div.class("mx-auto flex w-full max-w-5xl flex-col items-center").children(
+                      headline,
+                      // apps/web's DraftHeroHeadline: the scratch draft names its picker below the
+                      // heading; a project draft offers to start without one.
+                      facts.scratchRoot !== null &&
+                        h.p
+                          .class("mt-2 flex h-6 w-full items-center justify-center text-sm")
+                          .children(
+                            scratchDraft
+                              ? projectPicker
+                              : (project !== undefined || rows.length > 0) && startWithoutProject,
+                          ),
                     ),
+                  ),
                 ),
-            ),
-        ),
+                h.div.class("relative").children(
+                  Composer(h, {
+                    key:
+                      model.draftId === null
+                        ? `new:${model.selectedEnvironmentId}:${project?.id ?? "none"}`
+                        : draftComposerKey(model.draftId),
+                    props: {
+                      cwd: project?.workspaceRoot ?? "",
+                      isRunning: false,
+                      isSending: launching,
+                      provider,
+                      model: modelSlug,
+                      interactionMode: model.interactionMode,
+                      runtimeMode,
+                      permissionsInStrip: true,
+                      modelOptions,
+                      ...(facts.multipleModelsSupported && workspaces
+                        ? { selectedModels: [primaryKey, ...extraModels.map(choiceKey)] }
+                        : {}),
+                      environmentId: model.selectedEnvironmentId,
+                      draftKey:
+                        model.draftId === null
+                          ? `new:${project ? projectKey(projectRefOf(project)) : "none"}`
+                          : draftComposerKey(model.draftId),
+                      autoFocus: true,
+                      ...(project ? { projectId: project.id } : {}),
+                      ...(project
+                        ? {}
+                        : {
+                            sendDisabledReason: msg("Choose a project above to start a thread"),
+                            placeholder: msg("Choose a project above to start a thread"),
+                          }),
+                    },
+                    onEmit: (event) => {
+                      switch (event._tag) {
+                        case "SubmittedPrompt":
+                          return NewThreadMessage.SubmittedComposerPrompt({
+                            text: event.text,
+                            attachments: [...(event.attachments ?? [])],
+                            modelOptions: [...(event.modelOptions ?? [])],
+                            threadMentions: [...(event.threadMentions ?? [])],
+                            background: event.background === true,
+                          });
+                        case "PressedCommand":
+                          return NewThreadMessage.PressedComposerCommand({
+                            command: event.command,
+                          });
+                        case "SelectedModel":
+                          return NewThreadMessage.SelectedComposerModel({
+                            provider: event.provider,
+                            model: event.model,
+                          });
+                        case "ToggledModelSelection":
+                          return NewThreadMessage.ToggledComposerModel({
+                            provider: event.provider,
+                            model: event.model,
+                          });
+                        case "SelectedInteractionMode":
+                          return NewThreadMessage.SelectedComposerInteractionMode({
+                            interactionMode: event.interactionMode,
+                          });
+                        case "SelectedRuntimeMode":
+                          return NewThreadMessage.SelectedComposerRuntimeMode({
+                            runtimeMode: event.runtimeMode,
+                          });
+                        case "RequestedStop":
+                          return undefined;
+                      }
+                    },
+                  }),
+                  // apps/web's BranchToolbar strip: a new thread always names its permissions.
+                  project &&
+                    h.div.class("-mt-5 px-5").children(
+                      h.div
+                        .attr("data-slot", "composer-context-strip")
+                        .class(
+                          "surface-glass relative flex w-full items-center gap-1 overflow-x-clip px-2 pt-2 text-xs font-normal text-muted-foreground",
+                        )
+                        .children(
+                          (showEnvironmentIndicator || workspaces) &&
+                            h.div
+                              .class("flex min-h-7 min-w-10 flex-1 items-center gap-1 sm:min-h-6")
+                              .children(
+                                showEnvironmentIndicator && environmentControl,
+                                showEnvironmentIndicator &&
+                                  workspaces &&
+                                  Separator(h, { orientation: "vertical" }).class("mx-0.5 h-3.5!"),
+                                workspaces && workspaceControl,
+                              ),
+                          h.div
+                            .class("ml-auto flex min-w-0 items-center justify-end gap-1")
+                            .children(workspaces && branchPicker, permissionsMenu),
+                        ),
+                    ),
+                  // apps/web's composer banners: below the composer, out of flow so the composer never
+                  // moves; short windows keep them in flow, using the space above.
+                  model.error &&
+                    h.div
+                      .class(
+                        "absolute inset-x-0 top-full flex flex-col gap-1 px-5 pt-4 [@media(max-height:34rem)]:static",
+                      )
+                      .children(
+                        Alert(h, { variant: "error", size: "sm" }).children(m(model.error)),
+                      ),
+                ),
+                h.div
+                  .attr("aria-hidden", "true")
+                  .class(
+                    "h-[calc(env(safe-area-inset-bottom)+1rem)] sm:h-[calc(env(safe-area-inset-bottom)+1.25rem)]",
+                  ),
+              ),
+          ),
       );
   },
 });
@@ -1457,7 +2164,12 @@ export const NewThreadViewNoDeps = Html.component({
 export const NewThreadView = Component.provide(NewThreadViewNoDeps, {
   key: (_props, model) => model.selectedEnvironmentId,
   layer: (environmentId: EnvironmentId) =>
-    Layer.mergeAll(LaunchThreads.layer, EnsureScratch.layer, MintDraft.layer).pipe(
+    Layer.mergeAll(LaunchThreads.layer, EnsureScratch.layer, MintDraft.layer, CreateRef.layer).pipe(
       Layer.provideMerge(EnvironmentServices.environmentLayer(environmentId)),
     ),
-}).pipe(Component.provide(Layer.mergeAll(LiveServerConfig.layer, LiveComposerCatalog.layer)));
+}).pipe(
+  // Pinning reaches each project's own machine, so it runs on the root's services.
+  Component.provide(
+    Layer.mergeAll(LiveServerConfig.layer, LiveComposerCatalog.layer, PinProjectGroup.layer),
+  ),
+);

@@ -21,6 +21,7 @@ import * as Stream from "effect/Stream";
 import { AppNoDeps, appHostLayer } from "./components/App.ts";
 import { AppMessage } from "./components/app/appSchema.ts";
 import { loadLocale } from "./i18n/messages.ts";
+import { DEFAULT_RESOLVED_KEYBINDINGS } from "./lib/keybindings.ts";
 import { TimelineItem } from "./model.ts";
 import { AppRoute } from "./routes.ts";
 import * as SettingsCoreApi from "./services/SettingsCoreApi.ts";
@@ -30,6 +31,7 @@ import {
 } from "./components/composer/promptEditor/PromptEditor.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 import * as OnboardingApiFixtures from "./services/OnboardingApi.test-fixtures.ts";
+import * as ServerConfigFixtures from "./services/ServerConfig.test-fixtures.ts";
 import * as T3ServerFixtures from "./services/T3Server.test-fixtures.ts";
 
 // TestHost runs no mounts, so the prompt editor's reports are sent as its mount would send them.
@@ -44,6 +46,19 @@ const button = (name: string) => HtmlLocator.role("button", { name });
 
 const makeTestLayer = (server?: LayersFixtures.AppTestOptions["server"], url = "/") =>
   LayersFixtures.makeTest({ server, url });
+
+// Find needs a server that advertises it, as apps/web's threadFindEnabled. A loaded config's
+// keymap replaces the defaults, so it carries them for Mod+F.
+const findEnabledLayer = (options: LayersFixtures.AppTestOptions = {}) =>
+  LayersFixtures.makeTestWith(
+    options,
+    ServerConfigFixtures.makeMemory(
+      ServerConfigFixtures.serverConfig({
+        threadFind: true,
+        keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
+      }),
+    ),
+  );
 
 it.effect("renders projects, threads, routes to thread URL, and sends a prompt", () =>
   Effect.gen(function* () {
@@ -158,9 +173,10 @@ it.effect("handles interactive approvals, agent questions, and changes diff pane
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
 
-    yield* play.expect(Locator.text("File change approval")).toExist();
+    // apps/web's inline approval row under the request's own line.
+    yield* play.expect(Locator.text("Waiting for approval")).toExist();
     yield* play.click(HtmlLocator.role("button", { name: "Approve" }));
-    yield* play.expect(Locator.text("accept")).toExist();
+    yield* play.expect(Locator.text("Waiting for approval")).toBeAbsent();
 
     yield* play.expect(Locator.text("Which database should we use?")).toExist();
     yield* play.click(HtmlLocator.role("button", { name: "SQLite" }));
@@ -457,55 +473,37 @@ it.effect("supports thread snooze/unsnooze, creating issues, settings, and PR re
 );
 
 /** The primary environment's "Try Effect UI" and a second environment's "Remote work", at `url`. */
-const twoEnvironmentLayer = (url: string) =>
-  LayersFixtures.makeTest({
-    url,
-    environments: [
-      LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT,
-      {
-        environmentId: EnvironmentId.make("remote-env"),
-        label: "Build box",
-        primary: false,
-        phase: "connected",
-        error: null,
-        address: "https://build-box.example",
-      },
-    ],
-    seeds: {
-      "remote-env": {
-        shell: {
-          projects: [
-            {
-              id: ProjectId.make("proj-1"),
-              environmentId: EnvironmentId.make("remote-env"),
-              title: "build-box-app",
-              workspaceRoot: "/srv/build-box-app",
-              defaultProvider: ProviderInstanceId.make("devReplay"),
-              defaultModel: "showcase",
-            },
-          ],
-          threads: [
-            {
-              id: ThreadId.make("thread-1"),
-              environmentId: EnvironmentId.make("remote-env"),
-              projectId: ProjectId.make("proj-1"),
-              title: "Remote work",
-              status: "idle",
-              provider: ProviderInstanceId.make("devReplay"),
-              model: "showcase",
-              interactionMode: "default",
-              runtimeMode: "full-access",
-              branch: "main",
-              updatedAt: "2026-11-25T21:00:00.000Z",
-              latestMessagePreview: null,
-              hasPendingApproval: false,
-              lastError: null,
-            },
-          ],
-        },
-        threads: {
-          "thread-1": {
-            threadId: ThreadId.make("thread-1"),
+const twoEnvironmentOptions = (url: string): LayersFixtures.AppTestOptions => ({
+  url,
+  environments: [
+    LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT,
+    {
+      environmentId: EnvironmentId.make("remote-env"),
+      label: "Build box",
+      primary: false,
+      phase: "connected",
+      error: null,
+      address: "https://build-box.example",
+    },
+  ],
+  seeds: {
+    "remote-env": {
+      shell: {
+        projects: [
+          {
+            id: ProjectId.make("proj-1"),
+            environmentId: EnvironmentId.make("remote-env"),
+            title: "build-box-app",
+            workspaceRoot: "/srv/build-box-app",
+            defaultProvider: ProviderInstanceId.make("devReplay"),
+            defaultModel: "showcase",
+          },
+        ],
+        threads: [
+          {
+            id: ThreadId.make("thread-1"),
+            environmentId: EnvironmentId.make("remote-env"),
+            projectId: ProjectId.make("proj-1"),
             title: "Remote work",
             status: "idle",
             provider: ProviderInstanceId.make("devReplay"),
@@ -513,18 +511,37 @@ const twoEnvironmentLayer = (url: string) =>
             interactionMode: "default",
             runtimeMode: "full-access",
             branch: "main",
-            items: [
-              TimelineItem.UserMessage({
-                id: TurnItemId.make("r-1"),
-                text: "Hello from the build box",
-                createdAt: "2026-11-25T21:00:00.000Z",
-              }),
-            ],
+            updatedAt: "2026-11-25T21:00:00.000Z",
+            latestMessagePreview: null,
+            hasPendingApproval: false,
+            lastError: null,
           },
+        ],
+      },
+      threads: {
+        "thread-1": {
+          threadId: ThreadId.make("thread-1"),
+          title: "Remote work",
+          status: "idle",
+          provider: ProviderInstanceId.make("devReplay"),
+          model: "showcase",
+          interactionMode: "default",
+          runtimeMode: "full-access",
+          branch: "main",
+          items: [
+            TimelineItem.UserMessage({
+              id: TurnItemId.make("r-1"),
+              text: "Hello from the build box",
+              createdAt: "2026-11-25T21:00:00.000Z",
+            }),
+          ],
         },
       },
     },
-  });
+  },
+});
+
+const twoEnvironmentLayer = (url: string) => LayersFixtures.makeTest(twoEnvironmentOptions(url));
 
 it.effect(
   "keeps two environments' threads apart, even with equal ids, and starts threads in either",
@@ -547,16 +564,18 @@ it.effect(
 
       yield* router.push(AppRoute.NewThread());
       yield* play.expect(Locator.text("codething-mvp")).toExist();
-      yield* play.click(HtmlLocator.role("button", { name: "Environment: Local" }));
-      yield* play.click(HtmlLocator.role("menuitemradio", { name: "Build box" }));
-      yield* play.expect(Locator.text("build-box-app")).toExist();
+      // As apps/web, the draft's project picker lists every machine's projects; picking another
+      // machine's moves the draft there.
+      yield* play.click(HtmlLocator.role("button", { name: "codething-mvp" }));
+      yield* play.click(HtmlLocator.role("option", { name: "build-box-app" }));
+      yield* play.expect(HtmlLocator.role("button", { name: "build-box-app" })).toExist();
       // The recent threads' composers stay mounted, hidden: this is the new thread's.
       yield* play.mounted(
-        HtmlLocator.role("textbox", { name: "Prompt" }),
+        HtmlLocator.role("textbox", { name: "Message" }),
         MountPromptEditor,
         edited("Ship it remotely"),
       );
-      yield* play.keydown(HtmlLocator.role("textbox", { name: "Prompt" }), "Enter");
+      yield* play.keydown(HtmlLocator.role("textbox", { name: "Message" }), "Enter");
       assert.match(router.location().url, /^\/remote-env\//);
     }).pipe(Effect.provide(twoEnvironmentLayer("/remote-env/thread-1"))),
 );
@@ -566,6 +585,17 @@ it.effect("Mod+Shift+O starts a thread in the only project without asking which"
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     yield* play.expect(HtmlLocator.role("button", { name: /Try Effect UI/ })).toExist();
     yield* play.press("o", { meta: true, shift: true });
+    yield* play.expect(Locator.text("What should we build in")).toExist();
+    yield* play.expect(HtmlLocator.label("Command palette search")).toBeAbsent();
+  }).pipe(Effect.provide(makeTestLayer())),
+);
+
+it.effect("the thread header's project button opens a draft in that project", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.click(HtmlLocator.role("button", { name: /Try Effect UI/ }));
+    yield* play.expect(Locator.text("How does Effect UI feel?")).toExist();
+    yield* play.click(button("New thread in codething-mvp"));
     yield* play.expect(Locator.text("What should we build in")).toExist();
     yield* play.expect(HtmlLocator.label("Command palette search")).toBeAbsent();
   }).pipe(Effect.provide(makeTestLayer())),
@@ -598,7 +628,7 @@ it.effect(
       yield* play.expect(findBox).toExist();
       assert.isTrue(panelOpen());
       assert.isNull(play.root.model()?.request);
-    }).pipe(Effect.provide(makeTestLayer())),
+    }).pipe(Effect.provide(findEnabledLayer())),
 );
 
 it.effect("a thread shown again keeps its state and does not repeat a handled ask", () =>
@@ -626,7 +656,7 @@ it.effect("a thread shown again keeps its state and does not repeat a handled as
     yield* play.click(local);
     yield* play.expect(Locator.text("How does Effect UI feel?")).toExist();
     yield* play.expect(findBox).toBeAbsent();
-  }).pipe(Effect.provide(twoEnvironmentLayer("/"))),
+  }).pipe(Effect.provide(findEnabledLayer(twoEnvironmentOptions("/")))),
 );
 
 it.effect("a right panel opened again does not reopen a file tab its ask opened before", () =>

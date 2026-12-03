@@ -662,6 +662,16 @@ export const AppNoDeps = Html.component({
             }),
           ).pipe(Command.asNoop),
         ),
+      RequestedNewThreadInProject: ($, { project }) =>
+        $.evolve({ error: null, commandPaletteOpen: false }).run(
+          Router.push(
+            AppRoute,
+            AppRoute.NewThread({
+              search:
+                project === null ? {} : { env: project.environmentId, project: project.projectId },
+            }),
+          ).pipe(Command.asNoop),
+        ),
       RequestedAddProject: ($) =>
         $.evolve({
           commandPaletteOpen: true,

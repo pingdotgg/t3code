@@ -303,7 +303,12 @@ export function AppView(
       case "RequestedOpenTerminal":
         return AppMessage.RequestedOpenTerminal();
       case "RequestedNewThreadInProject":
-        return AppMessage.RequestedNavigateWorkspace({ target: "new" });
+        return AppMessage.RequestedNewThreadInProject({
+          project:
+            refProject === null
+              ? null
+              : { environmentId: refProject.environmentId, projectId: refProject.id },
+        });
       case "RequestedNewThreadOnBranch":
         return AppMessage.RequestedNewThreadOnBranch({
           project:
@@ -808,8 +813,16 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
       },
       // No outside entry to the sidebar's add-project field yet: the palette opens on its
       // "Add project" action instead.
-      onEmit: (event) =>
-        event._tag === "RequestedAddProject" ? AppMessage.RequestedAddProject() : undefined,
+      onEmit: (event) => {
+        switch (event._tag) {
+          case "RequestedAddProject":
+            return AppMessage.RequestedAddProject();
+          case "RequestedNewThreadInProject":
+            return AppMessage.RequestedNewThreadInProject({ project: event.project });
+          default:
+            return undefined;
+        }
+      },
     });
   const none = () => null;
   return AppRoute.match(model.route, {
