@@ -1,4 +1,5 @@
 import { Command, Component, Renderer, Subscription, UiSchema } from "effect/ui";
+import { workspaceAreaAttrs } from "./app/workspaceFocus.ts";
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 import {
   type ContextMenuItem,
@@ -2124,13 +2125,29 @@ export const DiffViewNoDeps = Html.component({
         .children(body(surface));
     });
 
-    return (
+    // apps/web's RightPanelSheet: at 980px and narrower an unmaximized panel slides over the chat
+    // from the right, and a press outside it closes it, instead of squeezing the chat column.
+    // Only its classes change, so every open tab keeps its nodes across the breakpoint.
+    const sheet = model.maximized
+      ? ""
+      : "max-w-[70vw] max-[980px]:fixed max-[980px]:inset-y-0 max-[980px]:right-0 max-[980px]:z-50 max-[980px]:w-[min(42vw,28rem)]! max-[980px]:min-w-80 max-[980px]:max-w-[28rem] max-[980px]:shadow-lg/5 max-[760px]:w-[min(88vw,24rem)]! max-[760px]:min-w-0";
+    // `contents`: the wrapper takes no box, so the aside stays a flex item of the thread row.
+    return h.div.class("contents").children(
+      !model.maximized &&
+        h.div
+          .key("sheet-backdrop")
+          .attr("aria-hidden", "true")
+          .class("fixed inset-0 z-50 hidden max-[980px]:block")
+          .on("click", () => DiffViewMessage.PressedClose()),
       h.aside
+        .key("panel")
+        // apps/web PreviewPanelShell's workspace area: F6 stops here after the details card.
+        .attrs(workspaceAreaAttrs("panel", 4))
         .attr("aria-label", m(msg("Workspace panel")))
         .attr("data-maximized", model.maximized ? "" : undefined)
         .class(
           "relative flex h-full min-h-0 min-w-0 shrink-0 flex-col self-stretch border-l border-border bg-background text-foreground",
-          model.maximized ? "" : "max-w-[70vw]",
+          sheet,
         )
         // Maximized, the panel takes the whole row and the chat column shrinks to nothing.
         .style({ width: model.maximized ? "100%" : `${model.width}px` })
@@ -2188,7 +2205,7 @@ export const DiffViewNoDeps = Html.component({
                     : null,
               }).ref(SurfacePanel.at(LAUNCHER_ID)),
           ),
-        )
+        ),
     );
   },
 });
