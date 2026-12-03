@@ -385,17 +385,19 @@ function parseMarkdown(markdown: string) {
   return undefined;
 }
 
-// An HTML tag's quoted attribute may hold a backtick, which must not open a code span. As in
-// CommonMark, escapes and code are read left to right first, so only real tags are masked.
-const BACKTICK_TAG_SCAN = new RegExp(
+// An HTML tag's attribute may hold a backtick, which must not open a code span, or a thread URL,
+// which must stay literal. As in CommonMark, escapes and code are read left to right first, so
+// only real tags are masked.
+const HTML_TAG_SCAN = new RegExp(
   String.raw`${ESCAPED_CHARACTER}|${fencedCode("`", "bt")}|${fencedCode("~", "tl")}|(?<ticks>\`+)|<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][\w.:-]*(?:\s*=\s*(?:[^\s"'=<>\`]+|'[^']*'|"[^"]*"))?)*\s*\/?>`,
   "gm",
 );
 
-// Masks whole tags, attribute links included, keeping offsets and line breaks.
-function maskBacktickTags(markdown: string) {
-  if (!markdown.includes("<") || !markdown.includes("`")) return markdown;
-  const pattern = new RegExp(BACKTICK_TAG_SCAN);
+// Masks whole tags, keeping offsets and line breaks. `;` is not a URL character to `bare`, so a
+// bare URL touching a masked tag still matches.
+function maskHtmlTags(markdown: string) {
+  if (!/<[A-Za-z][A-Za-z0-9-]*\s/.test(markdown)) return markdown;
+  const pattern = new RegExp(HTML_TAG_SCAN);
   let lines: ReturnType<typeof codeSpanLines> | undefined;
   let lineIndex = 0;
   let masked = "";
@@ -408,8 +410,8 @@ function maskBacktickTags(markdown: string) {
         lineIndex++;
       const spanEnd = findCodeSpanEnd(markdown, match.index, ticks.length, lines, lineIndex);
       if (spanEnd !== -1) pattern.lastIndex = spanEnd;
-    } else if (match[0].startsWith("<") && match[0].includes("`")) {
-      masked += markdown.slice(cursor, match.index) + match[0].replace(/[^\r\n]/g, "x");
+    } else if (match[0].startsWith("<") && (match[0].includes("`") || hasThreadLinks(match[0]))) {
+      masked += markdown.slice(cursor, match.index) + match[0].replace(/[^\r\n]/g, ";");
       cursor = pattern.lastIndex;
     }
   }
@@ -417,7 +419,7 @@ function maskBacktickTags(markdown: string) {
 }
 
 function parsedLinkSource(markdown: string) {
-  const text = maskBacktickTags(markdown);
+  const text = maskHtmlTags(markdown);
   // Parse only when an indented line could be code, when a list could end an unclosed fence,
   // when a footnote or link reference definition may appear, or when a label may exceed the flat scanner.
   const scanCode =
