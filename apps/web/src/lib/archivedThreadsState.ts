@@ -10,12 +10,7 @@ import {
   makeArchivedThreadsEnvironmentKey,
   visibilityParentKey,
 } from "@t3tools/client-runtime/state/threads";
-import type {
-  EnvironmentId,
-  OrchestrationV2AppThread,
-  ScopedThreadRef,
-  ServerConfig,
-} from "@t3tools/contracts";
+import type { EnvironmentId, OrchestrationV2AppThread, ScopedThreadRef } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 
@@ -38,20 +33,47 @@ const EMPTY_THREAD_SHELL_ATOM = Atom.make<EnvironmentThreadShell | null>(null).p
 const EMPTY_HIDDEN_TAGS_ATOM = Atom.make<ReadonlyArray<string> | null>(null).pipe(
   Atom.withLabel("web-archived-visibility:empty-hidden-tags"),
 );
-const EMPTY_SERVER_CONFIG_ATOM = Atom.make<ServerConfig | null>(null).pipe(
-  Atom.withLabel("web-archived-visibility:empty-server-config"),
-);
-const EMPTY_ENVIRONMENT_ENABLED_ATOM = Atom.make(false).pipe(
-  Atom.withLabel("web-archived-visibility:empty-env-enabled"),
+const EMPTY_CONFIG_LOADED_ATOM = Atom.make(true).pipe(
+  Atom.withLabel("web-archived-visibility:empty-config-loaded"),
 );
 
-const environmentEnabledAtom = Atom.family((environmentId: EnvironmentId) =>
-  Atom.make((get) =>
-    Array.from(enabledEnvironmentIds(get(environmentCatalog.catalogValueAtom))).includes(
-      environmentId,
-    ),
-  ).pipe(Atom.withLabel(`web-archived-visibility:env-enabled:${environmentId}`)),
-);
+// Checks config readiness across the full visibility ancestry (e.g. archived subagent -> parent in A -> root in B)
+// so a child never flashes before an ancestor environment's recording-mode tags have loaded.
+const ancestryConfigLoadedAtom = Atom.family((key: string) => {
+  const [envId, initialParentKey] = JSON.parse(key) as [EnvironmentId, string | null];
+  return Atom.make((get) => {
+    if (get(serverEnvironment.configValueAtom(envId)) === null) return false;
+    if (initialParentKey === null) return true;
+    const enabled = new Set(enabledEnvironmentIds(get(environmentCatalog.catalogValueAtom)));
+    const seen = new Set<string>();
+    let cursorKey: string | null = initialParentKey;
+    while (cursorKey !== null && !seen.has(cursorKey)) {
+      seen.add(cursorKey);
+      const cursorRef = parseThreadKey(cursorKey);
+      if (cursorRef === null) break;
+      if (
+        cursorRef.environmentId !== envId &&
+        enabled.has(cursorRef.environmentId) &&
+        get(serverEnvironment.configValueAtom(cursorRef.environmentId)) === null
+      ) {
+        return false;
+      }
+      const shell = get(environmentThreadShells.quietThreadShellAtom(cursorRef));
+      if (shell === null) break;
+      cursorKey = visibilityParentKey(cursorRef.environmentId, {
+        delegatedFrom: shell.delegatedFrom ?? undefined,
+        lineage: shell.lineage,
+      });
+    }
+    return true;
+  }).pipe(
+    Atom.setIdleTTL(0),
+    Atom.withLabel(`web-archived-visibility:ancestry-config-loaded:${key}`),
+  );
+});
+
+const ancestryConfigLoadedKey = (environmentId: EnvironmentId, parentKey: string | null) =>
+  JSON.stringify([environmentId, parentKey]);
 
 function archivedSnapshotAtom(environmentId: EnvironmentId) {
   return orchestrationEnvironment.archivedShellSnapshot({
@@ -154,31 +176,14 @@ function useOffShellVisibilityState(
   thread: OffShellVisibilityThread | null,
   detailError: string | null,
 ): OffShellVisibilityResult {
-  const ownConfigLoaded =
-    useAtomValue(
-      ref === null
-        ? EMPTY_SERVER_CONFIG_ATOM
-        : serverEnvironment.configValueAtom(ref.environmentId),
-    ) !== null;
   const parentKey =
     ref !== null && thread !== null ? visibilityParentKey(ref.environmentId, thread) : null;
   const parentRef = parentKey === null ? null : parseThreadKey(parentKey);
-  const crossEnvParentId =
-    ref !== null && parentRef !== null && parentRef.environmentId !== ref.environmentId
-      ? parentRef.environmentId
-      : null;
-  const crossEnvParentEnabled = useAtomValue(
-    crossEnvParentId === null
-      ? EMPTY_ENVIRONMENT_ENABLED_ATOM
-      : environmentEnabledAtom(crossEnvParentId),
+  const configLoaded = useAtomValue(
+    ref === null
+      ? EMPTY_CONFIG_LOADED_ATOM
+      : ancestryConfigLoadedAtom(ancestryConfigLoadedKey(ref.environmentId, parentKey)),
   );
-  const crossEnvParentConfigLoaded =
-    useAtomValue(
-      crossEnvParentId !== null && crossEnvParentEnabled
-        ? serverEnvironment.configValueAtom(crossEnvParentId)
-        : EMPTY_SERVER_CONFIG_ATOM,
-    ) !== null;
-  const configLoaded = ownConfigLoaded && (!crossEnvParentEnabled || crossEnvParentConfigLoaded);
   const hidingAnywhere = useAtomValue(
     ref === null ? EMPTY_HIDING_ATOM : environmentThreadShells.anyEnvironmentHidingAtom,
   );
@@ -237,19 +242,11 @@ export function readOffShellThreadAllowed(
   detailStatus: EnvironmentThreadStatus,
   thread: OffShellVisibilityThread,
 ): boolean {
-  const ownConfigLoaded =
-    appAtomRegistry.get(serverEnvironment.configValueAtom(ref.environmentId)) !== null;
   const parentKey = visibilityParentKey(ref.environmentId, thread);
   const parentRef = parentKey === null ? null : parseThreadKey(parentKey);
-  const crossEnvParentEnabled =
-    parentRef !== null &&
-    parentRef.environmentId !== ref.environmentId &&
-    appAtomRegistry.get(environmentEnabledAtom(parentRef.environmentId));
-  const crossEnvParentConfigLoaded =
-    !crossEnvParentEnabled ||
-    (parentRef !== null &&
-      appAtomRegistry.get(serverEnvironment.configValueAtom(parentRef.environmentId)) !== null);
-  const configLoaded = ownConfigLoaded && crossEnvParentConfigLoaded;
+  const configLoaded = appAtomRegistry.get(
+    ancestryConfigLoadedAtom(ancestryConfigLoadedKey(ref.environmentId, parentKey)),
+  );
   if (!configLoaded) return false;
   const hidingAnywhere = appAtomRegistry.get(environmentThreadShells.anyEnvironmentHidingAtom);
   if (!hidingAnywhere) return true;

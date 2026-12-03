@@ -671,6 +671,7 @@ export function ThreadRelationshipsPanel(props: {
   const mergeTargetThread =
     mergeTargetThreadId === null ? undefined : graph.nodes.get(mergeTargetThreadId)?.thread;
   const canMerge =
+    currentThread?.archivedAt == null &&
     canMergeBack &&
     mergeTargetThreadId !== null &&
     latestMergeBackRun !== null &&
