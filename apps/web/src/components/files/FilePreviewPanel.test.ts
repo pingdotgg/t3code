@@ -271,9 +271,10 @@ Two\par
     expect(pages(String.raw`{\rtf1 A\par\pagebb\par\pard B\par}`)).toEqual(["A", "B"]);
     expect(pages(String.raw`{\rtf1\pard\pagebb A\par\pagebb0 B\par}`)).toEqual(["AB"]);
     // Explicit breaks still apply after tables and sections, and inside table cells.
-    expect(
-      pages(String.raw`{\rtf1 A\par\trowd\cellx2000\pard\pagebb\intbl B\cell\row}`),
-    ).toEqual(["A", "B\t"]);
+    expect(pages(String.raw`{\rtf1 A\par\trowd\cellx2000\pard\pagebb\intbl B\cell\row}`)).toEqual([
+      "A",
+      "B\t",
+    ]);
     expect(
       pages(String.raw`{\rtf1 A\par\trowd\cellx2000\pard\intbl B\cell\row\pard\pagebb C\par}`),
     ).toEqual(["AB\t", "C"]);
