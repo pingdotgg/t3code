@@ -61,6 +61,17 @@ export function availableScratchWorkspaceRoot(
     : null;
 }
 
+/** Still connecting, and no config received yet, or the last one offered a scratch root. */
+export function isScratchWorkspaceRootPending(
+  connectionPhase: EnvironmentConnectionPhase | null | undefined,
+  serverConfig: Pick<ServerConfig, "scratchWorkspaceRoot"> | null | undefined,
+): boolean {
+  return (
+    (connectionPhase === "connecting" || connectionPhase === "reconnecting") &&
+    (serverConfig == null || serverConfig.scratchWorkspaceRoot != null)
+  );
+}
+
 export interface AddProjectRemoteSourceReadinessEntry {
   readonly ready: boolean;
   readonly hint: string | null;

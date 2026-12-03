@@ -75,7 +75,12 @@ export function DraftHeroHeadline({
     draftId ? isTriagePrompt(store.getComposerDraft(draftId)?.prompt ?? "") : false,
   );
   const openAddProject = () => openCommandPalette({ open: "add-project", draftId });
-  const { scratchEnvironmentId, scratchWorkspaceRootFor, openScratchProject } = useScratchProject();
+  const {
+    scratchEnvironmentId,
+    scratchEnvironmentPending,
+    scratchWorkspaceRootFor,
+    openScratchProject,
+  } = useScratchProject();
   const openProjectDraft = useNewThreadHandler();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -131,6 +136,9 @@ export function DraftHeroHeadline({
         ) ?? null);
   const scratchTargetEnvironmentId = scratchEnvironmentId(activeProjectRef?.environmentId ?? null);
   const scratchWorkspaceRoot = scratchWorkspaceRootFor(scratchTargetEnvironmentId);
+  // Keeps the row's space while the environment connects, so the headline does not jump.
+  const scratchPending = scratchEnvironmentPending(activeProjectRef?.environmentId ?? null);
+  const showScratchRow = scratchWorkspaceRoot !== null || scratchPending;
   const isScratchDraft =
     activeProject !== null &&
     isScratchProject(activeProject, scratchWorkspaceRootFor(activeProject.environmentId));
@@ -317,13 +325,14 @@ export function DraftHeroHeadline({
 
   const noProjectShortcut = shortcutLabelForCommand(keybindings, "chat.newWithoutProject");
   const orStartWithoutProject =
-    scratchWorkspaceRoot !== null && !isScratchDraft && (hasResolvedProject || canChooseProject) ? (
+    showScratchRow && !isScratchDraft && (hasResolvedProject || canChooseProject) ? (
       <Tooltip>
         <TooltipTrigger
           render={
             <InlineButton
               tone="muted"
               className="pointer-events-auto"
+              disabled={scratchPending}
               onClick={() =>
                 void startScratch().then((started) => {
                   if (started) {
@@ -371,11 +380,11 @@ export function DraftHeroHeadline({
           )}
         </h1>
       )}
-      {scratchWorkspaceRoot === null ? null : (
+      {showScratchRow ? (
         <p className="mt-2 flex h-6 w-full items-center justify-center text-sm">
           {isScratchDraft ? projectSelector : orStartWithoutProject}
         </p>
-      )}
+      ) : null}
     </div>
   );
 }

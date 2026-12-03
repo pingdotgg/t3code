@@ -47,3 +47,29 @@ describe("scratchEnvironmentId", () => {
     expect(actions(local, null).scratchEnvironmentId(null)).toBeNull();
   });
 });
+
+describe("scratchEnvironmentPending", () => {
+  function pendingActions(phase: string, serverConfig: unknown) {
+    const environments = [{ environmentId: local, connection: { phase }, serverConfig } as never];
+    return createScratchProjectActions({
+      environments: () => environments,
+      primaryEnvironmentId: () => local,
+      registry: AtomRegistry.make(),
+      handleNewThread: async () => null,
+    });
+  }
+
+  it("is pending while the environment connects, until it reports no scratch root", () => {
+    expect(pendingActions("connecting", null).scratchEnvironmentPending(null)).toBe(true);
+    expect(
+      pendingActions("reconnecting", { scratchWorkspaceRoot: "/s" }).scratchEnvironmentPending(
+        null,
+      ),
+    ).toBe(true);
+    expect(pendingActions("reconnecting", {}).scratchEnvironmentPending(null)).toBe(false);
+    expect(pendingActions("connected", {}).scratchEnvironmentPending(null)).toBe(false);
+    expect(
+      pendingActions("connected", { scratchWorkspaceRoot: "/s" }).scratchEnvironmentPending(null),
+    ).toBe(false);
+  });
+});

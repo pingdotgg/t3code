@@ -1,7 +1,10 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { RegistryContext } from "@effect/atom-react";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
+import {
+  availableScratchWorkspaceRoot,
+  isScratchWorkspaceRootPending,
+} from "@t3tools/client-runtime/operations/projects";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -43,11 +46,16 @@ export function createScratchProjectActions(input: {
   readonly registry: AtomRegistry.AtomRegistry;
   readonly handleNewThread: NewThreadHandler;
 }) {
-  const scratchWorkspaceRootFor = (environmentId: EnvironmentId | null): string | null => {
+  const environmentFor = (environmentId: EnvironmentId | null) => {
     let environment: ScratchEnvironment | undefined;
     for (const entry of input.environments()) {
       if (entry.environmentId === environmentId) environment = entry;
     }
+    return environment;
+  };
+
+  const scratchWorkspaceRootFor = (environmentId: EnvironmentId | null): string | null => {
+    const environment = environmentFor(environmentId);
     return availableScratchWorkspaceRoot(environment?.connection.phase, environment?.serverConfig);
   };
 
@@ -61,6 +69,17 @@ export function createScratchProjectActions(input: {
     );
     return offering.length === 1 ? (offering[0]?.environmentId ?? null) : null;
   };
+
+  // No environment offers a scratch root yet, but one `scratchEnvironmentId` would pick is still connecting.
+  const scratchEnvironmentPending = (fallback: EnvironmentId | null): boolean =>
+    scratchEnvironmentId(fallback) === null &&
+    [input.primaryEnvironmentId(), fallback].some((environmentId) => {
+      const environment = environmentFor(environmentId);
+      return (
+        environment !== undefined &&
+        isScratchWorkspaceRootPending(environment.connection.phase, environment.serverConfig)
+      );
+    });
 
   const openScratchProject = async (
     environmentId: EnvironmentId,
@@ -91,7 +110,13 @@ export function createScratchProjectActions(input: {
     }
   };
 
-  return { scratchWorkspaceRootFor, scratchEnvironmentId, openScratchProject, startScratchThread };
+  return {
+    scratchWorkspaceRootFor,
+    scratchEnvironmentId,
+    scratchEnvironmentPending,
+    openScratchProject,
+    startScratchThread,
+  };
 }
 
 export function useScratchProject() {
