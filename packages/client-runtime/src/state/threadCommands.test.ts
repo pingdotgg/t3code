@@ -905,21 +905,27 @@ describe("settle and snooze while the environment is offline", () => {
     }),
   );
 
-  it.effect("drops a queued settle when the thread changed on the server meanwhile", () =>
+  it.effect.each([
+    ["new work arrived", {}, { latestRunId: RunId.make("run-2"), itemCount: 3 }],
+    [
+      "the pinned thread was reordered",
+      { pinnedAt: NOW, pinOrderKey: "g" },
+      { pinnedAt: NOW, pinOrderKey: "t" },
+    ],
+  ] as const)("drops a queued settle when %s on the server meanwhile", ([, before, after]) =>
     Effect.gen(function* () {
       const h = yield* makeHarness({ connected: false });
+      h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), {
+        ...SNAPSHOT,
+        threads: [{ ...SNAPSHOT.threads[0]!, ...before }],
+      });
       yield* Effect.exit(h.commands.settle.run(h.registry, target));
+      expect(yield* queued(h)).toHaveLength(1);
       yield* h.reconnect("synchronizing");
       const changed = {
         ...SNAPSHOT,
         snapshotSequence: 5,
-        threads: [
-          {
-            ...SNAPSHOT.threads[0]!,
-            latestRunId: RunId.make("run-2"),
-            itemCount: 3,
-          },
-        ],
+        threads: [{ ...SNAPSHOT.threads[0]!, ...after }],
       };
       h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), changed);
       h.registry.set(h.statusAtom(ENVIRONMENT_ID), "live");
