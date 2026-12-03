@@ -3,21 +3,29 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   collectDescendants,
   ewmaStep,
+  formatCommandLine,
   HALF_LIFE_30S_MS,
   HISTORY_LIMIT,
   initialHostMonitorState,
+  materializeHostMonitorSnapshot,
   parsePasswd,
   parseProcDiskstats,
+  parseProcDiskstatsBytes,
   parseProcMeminfo,
+  parseProcMeminfoBytes,
   parseProcMountinfo,
   parseProcPidStat,
+  parseProcPidStatBytes,
   parseProcPidUid,
-  formatCommandLine,
+  parseProcPidUidBytes,
   parseProcStat,
+  parseProcStatBytes,
   reduceHostMonitorSample,
-  type RawHostSample,
   type HostMonitorState,
+  type MutablePidStat,
+  type RawHostSample,
   type RawProcess,
+  type RawVitals,
 } from "./hostMonitor.logic.ts";
 
 function pidStatLine(options: {
@@ -42,15 +50,62 @@ function pidStatLine(options: {
 }
 
 describe("ewmaStep", () => {
-  it("seeds on the first value and keeps null samples null", () => {
-    expect(ewmaStep(null, 4, 3_000, HALF_LIFE_30S_MS)).toBe(4);
-    expect(ewmaStep(4, null, 3_000, HALF_LIFE_30S_MS)).toBeNull();
+  it("tracks observed interval weight and keeps null samples null", () => {
+    const first = ewmaStep(null, 4, 3_000, HALF_LIFE_30S_MS);
+    expect(first).not.toBeNull();
+    expect(first!.value).toBe(4);
+    expect(first!.weight).toBeCloseTo(1 - Math.pow(0.5, 3_000 / HALF_LIFE_30S_MS), 12);
+    expect(ewmaStep(first, null, 3_000, HALF_LIFE_30S_MS)).toBeNull();
   });
 
-  it("moves half way after one half-life of real elapsed time", () => {
-    expect(ewmaStep(0, 10, HALF_LIFE_30S_MS, HALF_LIFE_30S_MS)).toBeCloseTo(5, 10);
-    expect(ewmaStep(0, 10, 2 * HALF_LIFE_30S_MS, HALF_LIFE_30S_MS)).toBeCloseTo(7.5, 10);
-    expect(ewmaStep(3, 10, 0, HALF_LIFE_30S_MS)).toBe(10);
+  it("handles initial dt === 0 point gauges cleanly until a real interval elapses", () => {
+    const seeded = ewmaStep(null, 42, 0, HALF_LIFE_30S_MS);
+    expect(seeded).toEqual({ value: 42, weight: 0 });
+
+    const afterInterval = ewmaStep(seeded, 100, 3_000, HALF_LIFE_30S_MS);
+    expect(afterInterval!.value).toBe(100);
+    expect(afterInterval!.weight).toBeCloseTo(1 - Math.pow(0.5, 3_000 / HALF_LIFE_30S_MS), 12);
+
+    // Zero elapsed time after weight has accumulated adds zero weight.
+    expect(ewmaStep(afterInterval, 999, 0, HALF_LIFE_30S_MS)).toBe(afterInterval);
+  });
+
+  it("is unbiased for any constant signal across arbitrary variable intervals", () => {
+    const intervals = [0, 3_000, 30_000, 30_000, 12_000, 3_000, 3_000, 1_500, 45_000, 3_000];
+    let acc = ewmaStep(null, 37.5, intervals[0]!, HALF_LIFE_30S_MS);
+    expect(acc!.value).toBe(37.5);
+    for (let i = 1; i < intervals.length; i += 1) {
+      acc = ewmaStep(acc, 37.5, intervals[i]!, HALF_LIFE_30S_MS);
+      expect(acc!.value).toBe(37.5);
+    }
+  });
+
+  it("matches the exact continuous-time exponential integral across variable intervals", () => {
+    // Steady-state (weight = 1): moves halfway after one half-life.
+    expect(
+      ewmaStep({ value: 0, weight: 1 }, 10, HALF_LIFE_30S_MS, HALF_LIFE_30S_MS)!.value,
+    ).toBeCloseTo(5, 10);
+    expect(
+      ewmaStep({ value: 0, weight: 1 }, 10, 2 * HALF_LIFE_30S_MS, HALF_LIFE_30S_MS)!.value,
+    ).toBeCloseTo(7.5, 10);
+
+    // Finite history: 30s of 0 followed by 30s of 10 has weight 0.5 / (0.25 + 0.5) = 2/3.
+    const s1 = ewmaStep(null, 0, HALF_LIFE_30S_MS, HALF_LIFE_30S_MS);
+    expect(s1!.weight).toBeCloseTo(0.5, 12);
+    const s2 = ewmaStep(s1, 10, HALF_LIFE_30S_MS, HALF_LIFE_30S_MS);
+    expect(s2!.weight).toBeCloseTo(0.75, 12);
+    expect(s2!.value).toBeCloseTo(20 / 3, 10);
+
+    // 30s idle at 20 -> immediate wake at 12s with 80 -> active 3s with 80.
+    let acc = ewmaStep(null, 20, 30_000, HALF_LIFE_30S_MS);
+    acc = ewmaStep(acc, 80, 12_000, HALF_LIFE_30S_MS);
+    acc = ewmaStep(acc, 80, 3_000, HALF_LIFE_30S_MS);
+    // Exact integral over [0, 45s]: 20 on [0, 30s], 80 on [30s, 45s].
+    const totalWeight = 1 - Math.pow(0.5, 45_000 / HALF_LIFE_30S_MS);
+    const recentWeight = 1 - Math.pow(0.5, 15_000 / HALF_LIFE_30S_MS);
+    const expected = (20 * (totalWeight - recentWeight) + 80 * recentWeight) / totalWeight;
+    expect(acc!.weight).toBeCloseTo(totalWeight, 12);
+    expect(acc!.value).toBeCloseTo(expected, 10);
   });
 });
 
@@ -79,37 +134,44 @@ describe("formatCommandLine", () => {
 });
 
 describe("/proc parsers", () => {
-  it("parses overall and per-core cpu counters", () => {
-    const stat = parseProcStat(
-      [
-        "cpu  100 0 50 800 50 0 0 0 0 0",
-        "cpu0 50 0 25 400 25 0 0 0 0 0",
-        "cpu1 50 0 25 400 25 0 0 0 0 0",
-        "intr 1 2 3",
-      ].join("\n"),
-    );
-    expect(stat.overall).toEqual({ idle: 850, total: 1000 });
-    expect(stat.cores).toEqual([
-      { id: 0, idle: 425, total: 500 },
-      { id: 1, idle: 425, total: 500 },
-    ]);
+  it("parses overall and per-core cpu counters from strings and bytes", () => {
+    const text = [
+      "cpu  100 0 50 800 50 0 0 0 0 0",
+      "cpu0 50 0 25 400 25 0 0 0 0 0",
+      "cpu1 50 0 25 400 25 0 0 0 0 0",
+      "intr 1 2 3",
+    ].join("\n");
+    const expected = {
+      overall: { idle: 850, total: 1000 },
+      cores: [
+        { id: 0, idle: 425, total: 500 },
+        { id: 1, idle: 425, total: 500 },
+      ],
+    };
+    expect(parseProcStat(text)).toEqual(expected);
+    const bytes = Buffer.from(text, "utf8");
+    expect(parseProcStatBytes(bytes, bytes.length)).toEqual(expected);
   });
 
-  it("parses meminfo in bytes with cache as Cached plus Buffers", () => {
-    expect(
-      parseProcMeminfo(
-        "MemTotal: 1000 kB\nMemFree: 100 kB\nMemAvailable: 600 kB\nBuffers: 50 kB\nCached: 200 kB\nActive: 300 kB\n",
-      ),
-    ).toEqual({
+  it("parses meminfo in bytes with cache as Cached plus Buffers from strings and bytes", () => {
+    const fullText =
+      "MemTotal: 1000 kB\nMemFree: 100 kB\nMemAvailable: 600 kB\nBuffers: 50 kB\nCached: 200 kB\nActive: 300 kB\nActive(anon): 999 kB\n";
+    const expectedFull = {
       totalBytes: 1000 * 1024,
       availableBytes: 600 * 1024,
       activeBytes: 300 * 1024,
       cacheBytes: 250 * 1024,
-    });
-    expect(
-      parseProcMeminfo("MemTotal: 1000 kB\nMemFree: 100 kB\nBuffers: 50 kB\nCached: 200 kB\n")
-        .availableBytes,
-    ).toBe(350 * 1024);
+    };
+    expect(parseProcMeminfo(fullText)).toEqual(expectedFull);
+    const fullBytes = Buffer.from(fullText, "utf8");
+    expect(parseProcMeminfoBytes(fullBytes, fullBytes.length)).toEqual(expectedFull);
+
+    const fallbackText = "MemTotal: 1000 kB\nMemFree: 100 kB\nBuffers: 50 kB\nCached: 200 kB\n";
+    expect(parseProcMeminfo(fallbackText).availableBytes).toBe(350 * 1024);
+    const fallbackBytes = Buffer.from(fallbackText, "utf8");
+    expect(parseProcMeminfoBytes(fallbackBytes, fallbackBytes.length).availableBytes).toBe(
+      350 * 1024,
+    );
   });
 
   it("keeps local filesystem mounts, shortest path first", () => {
@@ -168,35 +230,36 @@ describe("/proc parsers", () => {
     ]);
   });
 
-  it("keeps whole disks only, leaving out partitions of listed disks", () => {
+  it("keeps whole disks only from strings and bytes, leaving out partitions of listed disks", () => {
     const line = (name: string, read: number, written: number) =>
       `   8       0 ${name} 10 0 ${read} 0 10 0 ${written} 0 0 0 0`;
-    const devices = parseProcDiskstats(
-      [
-        line("sda", 100, 200),
-        line("sda1", 90, 190),
-        line("nvme0n1", 10, 20),
-        line("nvme0n1p1", 10, 20),
-        line("pmem0", 4, 4),
-        line("pmem0p1", 4, 4),
-        line("mmcblk0", 2, 2),
-        line("mmcblk0p1", 2, 2),
-        // A disk name ending in a digit takes a `p` before its partition number,
-        // so `nbd10` is a disk of its own, not a partition of `nbd1`.
-        line("nbd1", 1, 1),
-        line("nbd10", 1, 1),
-        line("nbd1p1", 1, 1),
-        // A partition whose disk is not listed is the only counter for that disk.
-        line("xvda1", 1, 1),
-        line("loop0", 1_000, 1_000),
-        line("dm-0", 1_000, 1_000),
-        line("md0", 1_000, 1_000),
-        line("sr0", 1_000, 1_000),
-        line("zram0", 1_000, 1_000),
-        line("ram0", 1_000, 1_000),
-        line("bcache0", 1_000, 1_000),
-      ].join("\n"),
-    );
+    const diskstatsText = [
+      line("sda", 100, 200),
+      line("sda1", 90, 190),
+      line("nvme0n1", 10, 20),
+      line("nvme0n1p1", 10, 20),
+      line("pmem0", 4, 4),
+      line("pmem0p1", 4, 4),
+      line("mmcblk0", 2, 2),
+      line("mmcblk0p1", 2, 2),
+      // A disk name ending in a digit takes a `p` before its partition number,
+      // so `nbd10` is a disk of its own, not a partition of `nbd1`.
+      line("nbd1", 1, 1),
+      line("nbd10", 1, 1),
+      line("nbd1p1", 1, 1),
+      // A partition whose disk is not listed is the only counter for that disk.
+      line("xvda1", 1, 1),
+      line("loop0", 1_000, 1_000),
+      line("dm-0", 1_000, 1_000),
+      line("md0", 1_000, 1_000),
+      line("sr0", 1_000, 1_000),
+      line("zram0", 1_000, 1_000),
+      line("ram0", 1_000, 1_000),
+      line("bcache0", 1_000, 1_000),
+    ].join("\n");
+    const devices = parseProcDiskstats(diskstatsText);
+    const diskBytes = Buffer.from(diskstatsText, "utf8");
+    expect(parseProcDiskstatsBytes(diskBytes, diskBytes.length)).toEqual(devices);
     expect([...devices.keys()].toSorted()).toEqual([
       "mmcblk0",
       "nbd1",
@@ -210,20 +273,17 @@ describe("/proc parsers", () => {
     expect(devices.get("nvme0n1")).toEqual({ readBytes: 10 * 512, writeBytes: 20 * 512 });
   });
 
-  it("parses pid stat when comm holds spaces and parentheses", () => {
-    expect(
-      parseProcPidStat(
-        pidStatLine({
-          pid: 42,
-          comm: "my (odd) name)",
-          ppid: 7,
-          utime: 10,
-          stime: 5,
-          start: 999,
-          rss: 3,
-        }),
-      ),
-    ).toEqual({
+  it("parses pid stat from both strings and raw bytes when comm holds spaces and parentheses", () => {
+    const line = pidStatLine({
+      pid: 42,
+      comm: "my (odd) name)",
+      ppid: 7,
+      utime: 10,
+      stime: 5,
+      start: 999,
+      rss: 3,
+    });
+    expect(parseProcPidStat(line)).toEqual({
       pid: 42,
       name: "my (odd) name)",
       ppid: 7,
@@ -234,13 +294,64 @@ describe("/proc parsers", () => {
       rssPages: 3,
     });
     expect(parseProcPidStat("garbage")).toBeNull();
+
+    const buf = Buffer.from(`${line}\n`, "utf8");
+    const out: MutablePidStat = {
+      pid: 0,
+      nameStart: 0,
+      nameEnd: 0,
+      ppid: 0,
+      isKernelThread: false,
+      utime: 0,
+      stime: 0,
+      startTicksStart: 0,
+      startTicksEnd: 0,
+      rssPages: 0,
+    };
+    expect(parseProcPidStatBytes(buf, buf.length, out)).toBe(true);
+    expect(out.pid).toBe(42);
+    expect(buf.toString("utf8", out.nameStart, out.nameEnd)).toBe("my (odd) name)");
+    expect(out.ppid).toBe(7);
+    expect(out.isKernelThread).toBe(false);
+    expect(out.utime).toBe(10);
+    expect(out.stime).toBe(5);
+    expect(buf.toString("ascii", out.startTicksStart, out.startTicksEnd)).toBe("999");
+    expect(out.rssPages).toBe(3);
+
+    const garbage = Buffer.from("garbage", "utf8");
+    expect(parseProcPidStatBytes(garbage, garbage.length, out)).toBe(false);
   });
 
   it("marks kernel threads by the PF_KTHREAD flag, not by pid", () => {
-    const stat = (pid: number, ppid: number, flags: number) =>
-      parseProcPidStat(
-        pidStatLine({ pid, comm: "x", ppid, utime: 0, stime: 0, start: 1, rss: 0, flags }),
-      )!.isKernelThread;
+    const out: MutablePidStat = {
+      pid: 0,
+      nameStart: 0,
+      nameEnd: 0,
+      ppid: 0,
+      isKernelThread: false,
+      utime: 0,
+      stime: 0,
+      startTicksStart: 0,
+      startTicksEnd: 0,
+      rssPages: 0,
+    };
+    const stat = (pid: number, ppid: number, flags: number) => {
+      const line = pidStatLine({
+        pid,
+        comm: "x",
+        ppid,
+        utime: 0,
+        stime: 0,
+        start: 1,
+        rss: 0,
+        flags,
+      });
+      const fromText = parseProcPidStat(line)!.isKernelThread;
+      const buf = Buffer.from(line, "utf8");
+      expect(parseProcPidStatBytes(buf, buf.length, out)).toBe(true);
+      expect(out.isKernelThread).toBe(fromText);
+      return fromText;
+    };
     // In a pid namespace, pid 2 and its children are ordinary processes.
     expect(stat(2, 1, 0x400100)).toBe(false);
     expect(stat(3, 2, 0x400100)).toBe(false);
@@ -250,9 +361,15 @@ describe("/proc parsers", () => {
     expect(stat(9, 1, 0x80000040)).toBe(false);
   });
 
-  it("parses uid and passwd", () => {
-    expect(parseProcPidUid("Name:\tx\nUid:\t1000\t1000\t1000\t1000\n")).toBe(1000);
-    expect(parseProcPidUid("Name:\tx\n")).toBeNull();
+  it("parses uid from strings and bytes, and passwd", () => {
+    const withUid = "Name:\tx\nUid:\t1000\t1000\t1000\t1000\n";
+    const withoutUid = "Name:\tx\n";
+    expect(parseProcPidUid(withUid)).toBe(1000);
+    expect(parseProcPidUid(withoutUid)).toBeNull();
+    const withUidBytes = Buffer.from(withUid, "utf8");
+    const withoutUidBytes = Buffer.from(withoutUid, "utf8");
+    expect(parseProcPidUidBytes(withUidBytes, withUidBytes.length)).toBe(1000);
+    expect(parseProcPidUidBytes(withoutUidBytes, withoutUidBytes.length)).toBeNull();
     expect(parsePasswd("root:x:0:0::/root:/bin/sh\ndev:x:1000:1000::/home/dev:/bin/sh\n")).toEqual(
       new Map([
         [0, "root"],
@@ -277,9 +394,8 @@ function rawProcess(overrides: Partial<RawProcess> & { pid: number }): RawProces
   };
 }
 
-function rawSample(overrides: Partial<RawHostSample> = {}): RawHostSample {
+function rawVitals(overrides: Partial<RawVitals> = {}): RawVitals {
   return {
-    monoMs: 0,
     hostname: "host",
     platform: "linux",
     cpuCount: 2,
@@ -294,10 +410,37 @@ function rawSample(overrides: Partial<RawHostSample> = {}): RawHostSample {
     memoryAvailableBytes: 400,
     memoryActiveBytes: 300,
     memoryCacheBytes: 200,
-    mounts: [],
     disk: new Map([["sda", { readBytes: 0, writeBytes: 0 }]]),
-    processes: [],
     ...overrides,
+  };
+}
+
+function rawSample(
+  overrides: {
+    vitalsMonoMs?: number | null;
+    processesMonoMs?: number | null;
+    vitals?: Partial<RawVitals> | null;
+    mounts?: RawHostSample["mounts"];
+    processes?: ReadonlyArray<RawProcess> | null;
+    hasMetadata?: boolean;
+    metadataOnly?: boolean;
+  } = {},
+): RawHostSample {
+  const vitals = overrides.vitals === null ? null : rawVitals(overrides.vitals);
+  const processes = overrides.processes === undefined ? [] : overrides.processes;
+  return {
+    vitalsMonoMs: overrides.vitalsMonoMs !== undefined ? overrides.vitalsMonoMs : vitals ? 0 : null,
+    processesMonoMs:
+      overrides.processesMonoMs !== undefined
+        ? overrides.processesMonoMs
+        : processes && !overrides.metadataOnly
+          ? 0
+          : null,
+    vitals,
+    mounts: overrides.mounts === undefined ? [] : overrides.mounts,
+    processes,
+    hasMetadata: overrides.hasMetadata ?? true,
+    ...(overrides.metadataOnly ? { metadataOnly: true } : {}),
   };
 }
 
@@ -305,37 +448,43 @@ function rawSample(overrides: Partial<RawHostSample> = {}): RawHostSample {
 function reduceAt(prev: HostMonitorState, sample: RawHostSample, monoMs: number) {
   return reduceHostMonitorSample(
     prev,
-    { ...sample, monoMs },
+    {
+      ...sample,
+      vitalsMonoMs: sample.vitals !== null ? monoMs : null,
+      processesMonoMs: sample.processes !== null && !sample.metadataOnly ? monoMs : null,
+    },
     { nowEpochMs: 1_700_000_000_000 + monoMs, sampleIntervalMs: 3_000, serverPid: 10 },
   );
 }
 
 describe("reduceHostMonitorSample", () => {
-  it("warms up on the first sample, then reports rates and averages", () => {
+  it("warms up on the first sample, then materializes rates and normalized averages lazily", () => {
     const first = reduceAt(
       initialHostMonitorState,
       rawSample({ processes: [rawProcess({ pid: 20, cpuSeconds: 1 })] }),
       0,
     );
-    expect(first.snapshot).toBeNull();
+    expect(materializeHostMonitorSnapshot(first)).toBeNull();
     expect(first.history).toHaveLength(0);
 
     const second = reduceAt(
       first,
       rawSample({
-        cpu: {
-          overall: { idle: 50, total: 200 },
-          cores: [
-            { id: 0, idle: 0, total: 100 },
-            { id: 1, idle: 50, total: 100 },
-          ],
+        vitals: {
+          cpu: {
+            overall: { idle: 50, total: 200 },
+            cores: [
+              { id: 0, idle: 0, total: 100 },
+              { id: 1, idle: 50, total: 100 },
+            ],
+          },
+          disk: new Map([["sda", { readBytes: 3_000, writeBytes: 6_000 }]]),
         },
-        disk: new Map([["sda", { readBytes: 3_000, writeBytes: 6_000 }]]),
         processes: [rawProcess({ pid: 20, cpuSeconds: 2.5 })],
       }),
       3_000,
     );
-    const snapshot = second.snapshot!;
+    const snapshot = materializeHostMonitorSnapshot(second)!;
     expect(snapshot.version).toBe(2);
     expect(snapshot.cpuTotal.live).toBeCloseTo(0.75);
     expect(snapshot.cpuCores.map((core) => core.utilization.live)).toEqual([1, 0.5]);
@@ -348,31 +497,243 @@ describe("reduceHostMonitorSample", () => {
     const third = reduceAt(
       second,
       rawSample({
-        cpu: {
-          overall: { idle: 150, total: 400 },
-          cores: [
-            { id: 0, idle: 50, total: 200 },
-            { id: 1, idle: 100, total: 200 },
-          ],
+        vitals: {
+          cpu: {
+            overall: { idle: 150, total: 400 },
+            cores: [
+              { id: 0, idle: 50, total: 200 },
+              { id: 1, idle: 100, total: 200 },
+            ],
+          },
+          disk: new Map([["sda", { readBytes: 3_000, writeBytes: 6_000 }]]),
         },
-        disk: new Map([["sda", { readBytes: 3_000, writeBytes: 6_000 }]]),
         processes: [rawProcess({ pid: 20, cpuSeconds: 2.5 })],
       }),
       6_000,
     );
-    const process = third.snapshot!.processes[0]!;
+    const process = materializeHostMonitorSnapshot(third)!.processes[0]!;
     expect(process.cpuPercent.live).toBe(0);
     expect(process.cpuPercent.ewma30s).toBeGreaterThan(0);
     expect(process.cpuPercent.ewma30s).toBeLessThan(50);
+    // With normalized weights over two equal 3s intervals, 30s decays slightly faster than 5m.
     expect(process.cpuPercent.ewma5m!).toBeGreaterThan(process.cpuPercent.ewma30s!);
+  });
+
+  it("tracks vitals and processes on independent clocks across idle, wake, and active transitions", () => {
+    // Tick 1 & 2 (startup full ticks): process runs steady at 40% CPU (0.4 s/s).
+    let state = reduceAt(
+      initialHostMonitorState,
+      rawSample({
+        vitals: { cpu: { overall: { idle: 0, total: 0 }, cores: [] } },
+        processes: [rawProcess({ pid: 20, cpuSeconds: 0, rssBytes: 2_000 })],
+      }),
+      0,
+    );
+    state = reduceAt(
+      state,
+      rawSample({
+        vitals: { cpu: { overall: { idle: 150, total: 300 }, cores: [] } },
+        processes: [rawProcess({ pid: 20, cpuSeconds: 1.2, rssBytes: 2_000 })],
+      }),
+      3_000,
+    );
+
+    // 4 vitalsOnly ticks (t=6s, 9s, 12s, 15s) advance vitals & history without touching processes.
+    for (let step = 2; step <= 5; step += 1) {
+      const monoMs = step * 3_000;
+      state = reduceAt(
+        state,
+        rawSample({
+          vitals: { cpu: { overall: { idle: step * 150, total: step * 300 }, cores: [] } },
+          processes: null,
+        }),
+        monoMs,
+      );
+    }
+    expect(state.lastVitalsMonoMs).toBe(15_000);
+    expect(state.lastProcessesMonoMs).toBe(3_000);
+    expect(state.history).toHaveLength(5);
+
+    // Immediate wake (processesOnly) at t=15s (dtProcess = 12s): still steady at 40% CPU (+4.8s).
+    state = reduceAt(
+      state,
+      rawSample({
+        vitals: null,
+        processes: [rawProcess({ pid: 20, cpuSeconds: 6.0, rssBytes: 2_000 })],
+      }),
+      15_000,
+    );
+    expect(state.lastVitalsMonoMs).toBe(15_000);
+    expect(state.lastProcessesMonoMs).toBe(15_000);
+    expect(state.history).toHaveLength(5);
+
+    // Active full tick at t=18s (dtProcess = 3s, dtVitals = 3s): still steady at 40% CPU (+1.2s).
+    state = reduceAt(
+      state,
+      rawSample({
+        vitals: { cpu: { overall: { idle: 6 * 150, total: 6 * 300 }, cores: [] } },
+        processes: [rawProcess({ pid: 20, cpuSeconds: 7.2, rssBytes: 2_000 })],
+      }),
+      18_000,
+    );
+
+    const snapshot = materializeHostMonitorSnapshot(state)!;
+    // Constant 50% host CPU and constant 40% process CPU remain unbiased across all transitions.
+    expect(snapshot.cpuTotal).toEqual({ live: 0.5, ewma30s: 0.5, ewma5m: 0.5 });
+    expect(snapshot.processes[0]!.cpuPercent).toEqual({ live: 40, ewma30s: 40, ewma5m: 40 });
+    expect(snapshot.processes[0]!.rssBytes).toEqual({ live: 2_000, ewma30s: 2_000, ewma5m: 2_000 });
+  });
+
+  it("gives newly spawned processes exact normalized weights instead of overweighting their first sample", () => {
+    let state = reduceAt(initialHostMonitorState, rawSample({ processes: [] }), 0);
+    // Process first sighted after a 30s idle gap with initial rssBytes = 1000.
+    state = reduceAt(
+      state,
+      rawSample({ processes: [rawProcess({ pid: 99, cpuSeconds: 0, rssBytes: 1_000 })] }),
+      30_000,
+    );
+    // Initial rssBytes sighting must have weight 0 (no 30s phantom EWMA history).
+    const firstEntry = state.processes.get("99:100")!;
+    expect(firstEntry.rssBytes.ewma30s).toEqual({ value: 1_000, weight: 0 });
+    expect(firstEntry.rssBytes.ewma5m).toEqual({ value: 1_000, weight: 0 });
+
+    // First rate observation over 3s: 100% CPU, rssBytes jumps to 5000.
+    state = reduceAt(
+      state,
+      rawSample({ processes: [rawProcess({ pid: 99, cpuSeconds: 3, rssBytes: 5_000 })] }),
+      33_000,
+    );
+    // Because initial rssBytes had weight 0, the first timed interval sets rssBytes EWMA to 5000.
+    expect(materializeHostMonitorSnapshot(state)!.processes[0]!.rssBytes).toEqual({
+      live: 5_000,
+      ewma30s: 5_000,
+      ewma5m: 5_000,
+    });
+
+    // Second rate observation over 3s: 0% CPU.
+    state = reduceAt(
+      state,
+      rawSample({ processes: [rawProcess({ pid: 99, cpuSeconds: 3, rssBytes: 5_000 })] }),
+      36_000,
+    );
+    const proc = materializeHostMonitorSnapshot(state)!.processes[0]!;
+    const decay = Math.pow(0.5, 3_000 / HALF_LIFE_30S_MS);
+    const expected30s = (100 * decay) / (1 + decay);
+    expect(proc.cpuPercent.ewma30s).toBeCloseTo(expected30s, 1);
+  });
+
+  it("uses separate vitalsMonoMs and processesMonoMs so slow mount probes never skew process CPU", () => {
+    const first = reduceHostMonitorSample(
+      initialHostMonitorState,
+      rawSample({
+        vitalsMonoMs: 0,
+        processesMonoMs: 0,
+        vitals: { cpu: { overall: { idle: 0, total: 0 }, cores: [] } },
+        processes: [rawProcess({ pid: 20, cpuSeconds: 0 })],
+      }),
+      { nowEpochMs: 1_700_000_000_000, sampleIntervalMs: 3_000, serverPid: 10 },
+    );
+    // Vitals were read at t=3000, then a slow mount probe took 2000ms before reading processes at t=5000.
+    // The process ran at steady 50% CPU over the 5s between t=0 and t=5000 (+2.5 cpuSeconds).
+    const second = reduceHostMonitorSample(
+      first,
+      rawSample({
+        vitalsMonoMs: 3_000,
+        processesMonoMs: 5_000,
+        vitals: {
+          cpu: { overall: { idle: 150, total: 300 }, cores: [] },
+          disk: new Map([["sda", { readBytes: 3_000, writeBytes: 6_000 }]]),
+        },
+        processes: [rawProcess({ pid: 20, cpuSeconds: 2.5 })],
+      }),
+      { nowEpochMs: 1_700_000_005_000, sampleIntervalMs: 3_000, serverPid: 10 },
+    );
+    expect(second.lastVitalsMonoMs).toBe(3_000);
+    expect(second.lastProcessesMonoMs).toBe(5_000);
+    const snapshot = materializeHostMonitorSnapshot(second)!;
+    // Disk rate uses dtVitals = 3s, while process CPU uses dtProcess = 5s (50%, not inflated 83.3%).
+    expect(snapshot.diskReadBytesPerSec.live).toBe(1_000);
+    expect(snapshot.processes[0]!.cpuPercent.live).toBe(50);
+  });
+
+  it("hydrates metadataOnly samples without advancing process CPU counters or EWMA", () => {
+    let state = reduceAt(
+      initialHostMonitorState,
+      rawSample({
+        mounts: null,
+        hasMetadata: false,
+        processes: [
+          rawProcess({ pid: 20, cpuSeconds: 0, uid: null, user: null, command: "worker" }),
+        ],
+      }),
+      0,
+    );
+    state = reduceAt(
+      state,
+      rawSample({
+        mounts: null,
+        hasMetadata: false,
+        processes: [
+          rawProcess({ pid: 20, cpuSeconds: 1.5, uid: null, user: null, command: "worker" }),
+        ],
+      }),
+      3_000,
+    );
+    expect(state.processesHaveMetadata).toBe(false);
+    expect(state.lastProcessesMonoMs).toBe(3_000);
+    const beforeProc = state.processes.get("20:100")!;
+
+    // Hydrate metadata 500ms later: cpuSeconds/cpuPercent/rssBytes/lastProcessesMonoMs stay untouched.
+    const hydrated = reduceHostMonitorSample(
+      state,
+      rawSample({
+        vitals: null,
+        vitalsMonoMs: null,
+        processesMonoMs: null,
+        mounts: [
+          { mountPoint: "/", device: "/dev/sda1", totalBytes: 100, freeBytes: 50, usedBytes: 50 },
+        ],
+        processes: [
+          rawProcess({
+            pid: 20,
+            cpuSeconds: 999,
+            uid: 1000,
+            user: "dev",
+            name: "worker",
+            command: "worker --live",
+            uptimeSeconds: 42,
+          }),
+        ],
+        hasMetadata: true,
+        metadataOnly: true,
+      }),
+      { nowEpochMs: 1_700_000_003_500, sampleIntervalMs: 3_000, serverPid: 10 },
+    );
+    expect(hydrated.processesHaveMetadata).toBe(true);
+    expect(hydrated.lastProcessesMonoMs).toBe(3_000);
+    expect(hydrated.processSampleCount).toBe(2);
+    expect(hydrated.processes.get("20:100")!.cpuPercent).toEqual(beforeProc.cpuPercent);
+    expect(hydrated.processes.get("20:100")!.rssBytes).toEqual(beforeProc.rssBytes);
+    expect(hydrated.processes.get("20:100")!.cpuSeconds).toBe(beforeProc.cpuSeconds);
+    const snapshot = materializeHostMonitorSnapshot(hydrated)!;
+    expect(snapshot.mounts).toHaveLength(1);
+    expect(snapshot.processes[0]).toMatchObject({
+      uid: 1000,
+      user: "dev",
+      command: "worker --live",
+      uptimeSeconds: 42,
+      cpuPercent: { live: 50, ewma30s: 50, ewma5m: 50 },
+    });
   });
 
   it("drops rates across counter resets and forgets exited processes", () => {
     const first = reduceAt(
       initialHostMonitorState,
       rawSample({
-        cpu: { overall: { idle: 500, total: 1_000 }, cores: [] },
-        disk: new Map([["sda", { readBytes: 10_000, writeBytes: 10_000 }]]),
+        vitals: {
+          cpu: { overall: { idle: 500, total: 1_000 }, cores: [] },
+          disk: new Map([["sda", { readBytes: 10_000, writeBytes: 10_000 }]]),
+        },
         processes: [rawProcess({ pid: 20, cpuSeconds: 50 }), rawProcess({ pid: 21 })],
       }),
       0,
@@ -380,15 +741,18 @@ describe("reduceHostMonitorSample", () => {
     const second = reduceAt(
       first,
       rawSample({
-        cpu: { overall: { idle: 10, total: 20 }, cores: [] },
-        disk: new Map([["sda", { readBytes: 0, writeBytes: 0 }]]),
+        vitals: {
+          cpu: { overall: { idle: 10, total: 20 }, cores: [] },
+          disk: new Map([["sda", { readBytes: 0, writeBytes: 0 }]]),
+        },
         processes: [rawProcess({ pid: 20, cpuSeconds: 1 })],
       }),
       3_000,
     );
-    expect(second.snapshot!.cpuTotal.live).toBeNull();
-    expect(second.snapshot!.diskReadBytesPerSec.live).toBeNull();
-    expect(second.snapshot!.processes[0]!.cpuPercent.live).toBeNull();
+    const snapshot = materializeHostMonitorSnapshot(second)!;
+    expect(snapshot.cpuTotal.live).toBeNull();
+    expect(snapshot.diskReadBytesPerSec.live).toBeNull();
+    expect(snapshot.processes[0]!.cpuPercent.live).toBeNull();
     expect([...second.processes.keys()]).toEqual(["20:100"]);
   });
 
@@ -396,10 +760,12 @@ describe("reduceHostMonitorSample", () => {
     const first = reduceAt(
       initialHostMonitorState,
       rawSample({
-        disk: new Map([
-          ["sda", { readBytes: 1_000, writeBytes: 2_000 }],
-          ["sdb", { readBytes: 90_000, writeBytes: 90_000 }],
-        ]),
+        vitals: {
+          disk: new Map([
+            ["sda", { readBytes: 1_000, writeBytes: 2_000 }],
+            ["sdb", { readBytes: 90_000, writeBytes: 90_000 }],
+          ]),
+        },
       }),
       0,
     );
@@ -407,15 +773,18 @@ describe("reduceHostMonitorSample", () => {
     const second = reduceAt(
       first,
       rawSample({
-        disk: new Map([
-          ["sda", { readBytes: 4_000, writeBytes: 8_000 }],
-          ["sdc", { readBytes: 500_000, writeBytes: 500_000 }],
-        ]),
+        vitals: {
+          disk: new Map([
+            ["sda", { readBytes: 4_000, writeBytes: 8_000 }],
+            ["sdc", { readBytes: 500_000, writeBytes: 500_000 }],
+          ]),
+        },
       }),
       3_000,
     );
-    expect(second.snapshot!.diskReadBytesPerSec.live).toBe(1_000);
-    expect(second.snapshot!.diskWriteBytesPerSec.live).toBe(2_000);
+    const snapshot = materializeHostMonitorSnapshot(second)!;
+    expect(snapshot.diskReadBytesPerSec.live).toBe(1_000);
+    expect(snapshot.diskWriteBytesPerSec.live).toBe(2_000);
   });
 
   it("treats a reused pid as a new process", () => {
@@ -429,7 +798,7 @@ describe("reduceHostMonitorSample", () => {
       rawSample({ processes: [rawProcess({ pid: 20, startTimeTicks: "2", cpuSeconds: 30 })] }),
       3_000,
     );
-    expect(second.snapshot!.processes[0]!.cpuPercent.live).toBeNull();
+    expect(materializeHostMonitorSnapshot(second)!.processes[0]!.cpuPercent.live).toBeNull();
   });
 
   it("tags the server and its descendants", () => {
@@ -443,8 +812,8 @@ describe("reduceHostMonitorSample", () => {
     const first = reduceAt(initialHostMonitorState, rawSample({ processes }), 0);
     const second = reduceAt(first, rawSample({ processes }), 3_000);
     expect(
-      second
-        .snapshot!.processes.filter((process) => process.isT3Process)
+      materializeHostMonitorSnapshot(second)!
+        .processes.filter((process) => process.isT3Process)
         .map((process) => process.pid),
     ).toEqual([10, 11, 12]);
   });
@@ -469,7 +838,8 @@ describe("reduceHostMonitorSample", () => {
     for (let index = 0; index < HISTORY_LIMIT + 10; index += 1) {
       state = reduceAt(state, rawSample(), index * 3_000);
     }
+    const snapshot = materializeHostMonitorSnapshot(state)!;
     expect(state.history).toHaveLength(HISTORY_LIMIT);
-    expect(state.snapshot!.history.at(-1)!.sampledAt).toBe(state.snapshot!.sampledAt);
+    expect(snapshot.history.at(-1)!.sampledAt).toBe(snapshot.sampledAt);
   });
 });

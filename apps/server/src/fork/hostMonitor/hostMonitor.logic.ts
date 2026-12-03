@@ -10,26 +10,55 @@ export const HALF_LIFE_30S_MS = 30_000;
 const HALF_LIFE_5M_MS = 300_000;
 export const HISTORY_LIMIT = 60;
 
-const NULL_TRIPLET: HostMonitorMetricTriplet = { live: null, ewma30s: null, ewma5m: null };
+export interface EwmaAccumulator {
+  readonly value: number;
+  readonly weight: number;
+}
 
-/** One exponential-average step over the real elapsed time, so a late sample weighs more. */
+export interface MetricAccumulator {
+  readonly live: number | null;
+  readonly ewma30s: EwmaAccumulator | null;
+  readonly ewma5m: EwmaAccumulator | null;
+}
+
+const NULL_METRIC: MetricAccumulator = { live: null, ewma30s: null, ewma5m: null };
+
+/**
+ * Weight-normalized continuous-time EWMA step over `dtMs`: accumulates `W = d*W_prev + alpha`
+ * (`d = 2^(-dtMs/halfLifeMs)`, `alpha = 1 - d`) so constant signals stay unbiased across variable
+ * intervals. Point gauges at `dtMs === 0` hold `{ value: sample, weight: 0 }` until `dtMs > 0`.
+ */
 export function ewmaStep(
-  prev: number | null,
+  prev: EwmaAccumulator | null,
   sample: number | null,
   dtMs: number,
   halfLifeMs: number,
-): number | null {
+): EwmaAccumulator | null {
   if (sample === null || !Number.isFinite(sample)) return null;
-  if (prev === null) return sample;
-  const alpha = dtMs <= 0 ? 1 : 1 - Math.pow(0.5, dtMs / halfLifeMs);
-  return prev + alpha * (sample - prev);
+  if (dtMs <= 0) {
+    if (prev === null || prev.weight <= 0) return { value: sample, weight: 0 };
+    return prev;
+  }
+  const decay = Math.pow(0.5, dtMs / halfLifeMs);
+  const alpha = 1 - decay;
+  if (alpha <= 0) {
+    if (prev === null || prev.weight <= 0) return { value: sample, weight: 0 };
+    return prev;
+  }
+  const decayedWeight = prev === null ? 0 : prev.weight * decay;
+  const weight = Math.min(1, decayedWeight + alpha);
+  const value =
+    prev === null || decayedWeight <= 0
+      ? sample
+      : prev.value + (alpha / weight) * (sample - prev.value);
+  return { value, weight };
 }
 
-function stepTriplet(
-  prev: HostMonitorMetricTriplet | undefined,
+function stepMetric(
+  prev: MetricAccumulator | undefined,
   sample: number | null,
   dtMs: number,
-): HostMonitorMetricTriplet {
+): MetricAccumulator {
   return {
     live: sample,
     ewma30s: ewmaStep(prev?.ewma30s ?? null, sample, dtMs, HALF_LIFE_30S_MS),
@@ -90,6 +119,62 @@ export function parseProcStat(text: string): ProcStat {
   return { overall, cores };
 }
 
+function parseCpuTimesBytes(bytes: Uint8Array, start: number, lineEnd: number): CpuTimes | null {
+  let pos = start;
+  let count = 0;
+  let total = 0;
+  let idle = 0;
+  while (pos < lineEnd && count < 8) {
+    while (pos < lineEnd && bytes[pos]! <= 0x20) pos += 1;
+    if (pos >= lineEnd) break;
+    const tokenStart = pos;
+    while (pos < lineEnd && bytes[pos]! > 0x20) pos += 1;
+    const value = parseAsciiInt(bytes, tokenStart, pos);
+    if (!Number.isFinite(value)) return null;
+    total += value;
+    if (count === 3 || count === 4) idle += value;
+    count += 1;
+  }
+  return count >= 4 ? { idle, total } : null;
+}
+
+/** Parses `/proc/stat` directly from UTF-8 bytes, stopping once the leading `cpu*` lines end. */
+export function parseProcStatBytes(bytes: Uint8Array, length: number): ProcStat {
+  let overall: CpuTimes | null = null;
+  const cores: Array<CpuTimes & { readonly id: number }> = [];
+  let pos = 0;
+  while (pos < length) {
+    let lineEnd = pos;
+    while (lineEnd < length && bytes[lineEnd] !== 0x0a) lineEnd += 1;
+    const nextLine = lineEnd + 1;
+    if (lineEnd > pos && bytes[lineEnd - 1] === 0x0d) lineEnd -= 1;
+
+    if (
+      lineEnd - pos >= 4 &&
+      bytes[pos] === 0x63 &&
+      bytes[pos + 1] === 0x70 &&
+      bytes[pos + 2] === 0x75
+    ) {
+      let labelEnd = pos + 3;
+      while (labelEnd < lineEnd && bytes[labelEnd]! > 0x20) labelEnd += 1;
+      if (labelEnd === pos + 3) {
+        overall = parseCpuTimesBytes(bytes, labelEnd, lineEnd);
+      } else {
+        const id = parseAsciiInt(bytes, pos + 3, labelEnd);
+        const times = parseCpuTimesBytes(bytes, labelEnd, lineEnd);
+        if (Number.isInteger(id) && id >= 0 && times !== null) {
+          cores.push({ id, idle: times.idle, total: times.total });
+        }
+      }
+    } else if (overall !== null || cores.length > 0) {
+      break;
+    }
+
+    pos = nextLine;
+  }
+  return { overall, cores };
+}
+
 export interface ProcMeminfo {
   readonly totalBytes: number | null;
   readonly availableBytes: number | null;
@@ -114,6 +199,94 @@ export function parseProcMeminfo(text: string): ProcMeminfo {
     totalBytes: get("MemTotal"),
     availableBytes: available,
     activeBytes: get("Active"),
+    cacheBytes: cached !== null && buffers !== null ? cached + buffers : cached,
+  };
+}
+
+function matchesAsciiPrefix(
+  bytes: Uint8Array,
+  start: number,
+  end: number,
+  prefix: string,
+): boolean {
+  const prefixLen = prefix.length;
+  if (end - start < prefixLen) return false;
+  for (let i = 0; i < prefixLen; i += 1) {
+    if (bytes[start + i] !== prefix.charCodeAt(i)) return false;
+  }
+  return true;
+}
+
+function parseMeminfoKilobytes(bytes: Uint8Array, start: number, lineEnd: number): number | null {
+  let pos = start;
+  while (pos < lineEnd && (bytes[pos] === 0x20 || bytes[pos] === 0x09)) pos += 1;
+  const numStart = pos;
+  while (pos < lineEnd && bytes[pos]! >= 0x30 && bytes[pos]! <= 0x39) pos += 1;
+  if (pos === numStart) return null;
+  const kb = parseAsciiInt(bytes, numStart, pos);
+  return Number.isFinite(kb) ? kb * 1024 : null;
+}
+
+/** Parses `/proc/meminfo` directly from UTF-8 bytes without regexes, splitting, or a Map. */
+export function parseProcMeminfoBytes(bytes: Uint8Array, length: number): ProcMeminfo {
+  let memTotal: number | null = null;
+  let memFree: number | null = null;
+  let memAvailable: number | null = null;
+  let buffers: number | null = null;
+  let cached: number | null = null;
+  let active: number | null = null;
+  let found = 0;
+
+  let pos = 0;
+  while (pos < length && found < 6) {
+    let lineEnd = pos;
+    while (lineEnd < length && bytes[lineEnd] !== 0x0a) lineEnd += 1;
+    const nextLine = lineEnd + 1;
+    if (lineEnd > pos && bytes[lineEnd - 1] === 0x0d) lineEnd -= 1;
+
+    const first = bytes[pos];
+    if (first === 0x4d) {
+      // M: MemTotal, MemFree, MemAvailable
+      if (memTotal === null && matchesAsciiPrefix(bytes, pos, lineEnd, "MemTotal:")) {
+        memTotal = parseMeminfoKilobytes(bytes, pos + 9, lineEnd);
+        if (memTotal !== null) found += 1;
+      } else if (memFree === null && matchesAsciiPrefix(bytes, pos, lineEnd, "MemFree:")) {
+        memFree = parseMeminfoKilobytes(bytes, pos + 8, lineEnd);
+        if (memFree !== null) found += 1;
+      } else if (
+        memAvailable === null &&
+        matchesAsciiPrefix(bytes, pos, lineEnd, "MemAvailable:")
+      ) {
+        memAvailable = parseMeminfoKilobytes(bytes, pos + 13, lineEnd);
+        if (memAvailable !== null) found += 1;
+      }
+    } else if (first === 0x42) {
+      if (buffers === null && matchesAsciiPrefix(bytes, pos, lineEnd, "Buffers:")) {
+        buffers = parseMeminfoKilobytes(bytes, pos + 8, lineEnd);
+        if (buffers !== null) found += 1;
+      }
+    } else if (first === 0x43) {
+      if (cached === null && matchesAsciiPrefix(bytes, pos, lineEnd, "Cached:")) {
+        cached = parseMeminfoKilobytes(bytes, pos + 7, lineEnd);
+        if (cached !== null) found += 1;
+      }
+    } else if (first === 0x41) {
+      if (active === null && matchesAsciiPrefix(bytes, pos, lineEnd, "Active:")) {
+        active = parseMeminfoKilobytes(bytes, pos + 7, lineEnd);
+        if (active !== null) found += 1;
+      }
+    }
+
+    pos = nextLine;
+  }
+
+  const available =
+    memAvailable ??
+    (memFree !== null && buffers !== null && cached !== null ? memFree + buffers + cached : null);
+  return {
+    totalBytes: memTotal,
+    availableBytes: available,
+    activeBytes: active,
     cacheBytes: cached !== null && buffers !== null ? cached + buffers : cached,
   };
 }
@@ -195,11 +368,25 @@ export interface DiskTotals {
   readonly writeBytes: number;
 }
 
+function isAllAsciiDigits(value: string, start: number): boolean {
+  const length = value.length;
+  if (start >= length) return false;
+  for (let i = start; i < length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code < 48 || code > 57) return false;
+  }
+  return true;
+}
+
 /** The kernel names a partition after its disk, adding `p` when the disk name ends in a digit. */
 function isPartitionOf(device: string, disk: string): boolean {
-  if (!device.startsWith(disk)) return false;
-  const suffix = device.slice(disk.length);
-  return /\d$/.test(disk) ? /^p\d+$/.test(suffix) : /^\d+$/.test(suffix);
+  const diskLen = disk.length;
+  if (device.length <= diskLen || !device.startsWith(disk)) return false;
+  const lastCode = disk.charCodeAt(diskLen - 1);
+  if (lastCode >= 48 && lastCode <= 57) {
+    return device.charCodeAt(diskLen) === 112 && isAllAsciiDigits(device, diskLen + 1);
+  }
+  return isAllAsciiDigits(device, diskLen);
 }
 
 /** Keeps whole disks only, keyed by device name, so partitions and stacked devices are skipped. */
@@ -225,6 +412,99 @@ export function parseProcDiskstats(text: string): ReadonlyMap<string, DiskTotals
   return whole;
 }
 
+function isVirtualBlockDeviceBytes(bytes: Uint8Array, start: number, end: number): boolean {
+  const first = bytes[start];
+  if (first === 0x6c) return matchesAsciiPrefix(bytes, start, end, "loop");
+  if (first === 0x72) return matchesAsciiPrefix(bytes, start, end, "ram");
+  if (first === 0x64) return matchesAsciiPrefix(bytes, start, end, "dm-");
+  if (first === 0x6d) return matchesAsciiPrefix(bytes, start, end, "md");
+  if (first === 0x73) return matchesAsciiPrefix(bytes, start, end, "sr");
+  if (first === 0x7a) return matchesAsciiPrefix(bytes, start, end, "zram");
+  if (first === 0x62) return matchesAsciiPrefix(bytes, start, end, "bcache");
+  return false;
+}
+
+function asciiSlice(bytes: Uint8Array, start: number, end: number): string {
+  let out = "";
+  for (let i = start; i < end; i += 1) {
+    out += String.fromCharCode(bytes[i]!);
+  }
+  return out;
+}
+
+/** Parses `/proc/diskstats` directly from UTF-8 bytes, skipping virtual devices before allocating. */
+export function parseProcDiskstatsBytes(
+  bytes: Uint8Array,
+  length: number,
+): ReadonlyMap<string, DiskTotals> {
+  const devices = new Map<string, DiskTotals>();
+  let pos = 0;
+  while (pos < length) {
+    let lineEnd = pos;
+    while (lineEnd < length && bytes[lineEnd] !== 0x0a) lineEnd += 1;
+    const nextLine = lineEnd + 1;
+    if (lineEnd > pos && bytes[lineEnd - 1] === 0x0d) lineEnd -= 1;
+
+    let cursor = pos;
+    let fieldIndex = 0;
+    let nameStart = -1;
+    let nameEnd = -1;
+    let sectorsRead = Number.NaN;
+    let sectorsWritten = Number.NaN;
+    let skipLine = false;
+
+    while (cursor < lineEnd && fieldIndex <= 9) {
+      while (cursor < lineEnd && bytes[cursor]! <= 0x20) cursor += 1;
+      if (cursor >= lineEnd) break;
+      const tokenStart = cursor;
+      while (cursor < lineEnd && bytes[cursor]! > 0x20) cursor += 1;
+      const tokenEnd = cursor;
+
+      if (fieldIndex === 2) {
+        if (isVirtualBlockDeviceBytes(bytes, tokenStart, tokenEnd)) {
+          skipLine = true;
+          break;
+        }
+        nameStart = tokenStart;
+        nameEnd = tokenEnd;
+      } else if (fieldIndex === 5) {
+        sectorsRead = parseAsciiInt(bytes, tokenStart, tokenEnd);
+      } else if (fieldIndex === 9) {
+        sectorsWritten = parseAsciiInt(bytes, tokenStart, tokenEnd);
+      }
+      fieldIndex += 1;
+    }
+
+    if (
+      !skipLine &&
+      fieldIndex >= 10 &&
+      nameStart !== -1 &&
+      Number.isFinite(sectorsRead) &&
+      Number.isFinite(sectorsWritten)
+    ) {
+      devices.set(asciiSlice(bytes, nameStart, nameEnd), {
+        readBytes: sectorsRead * 512,
+        writeBytes: sectorsWritten * 512,
+      });
+    }
+
+    pos = nextLine;
+  }
+
+  if (devices.size <= 1) return devices;
+  const names = [...devices.keys()];
+  for (let i = 0; i < names.length; i += 1) {
+    const name = names[i]!;
+    for (let j = 0; j < names.length; j += 1) {
+      if (i !== j && isPartitionOf(name, names[j]!)) {
+        devices.delete(name);
+        break;
+      }
+    }
+  }
+  return devices;
+}
+
 export interface PidStat {
   readonly pid: number;
   readonly name: string;
@@ -236,7 +516,162 @@ export interface PidStat {
   readonly rssPages: number;
 }
 
+/** Scratch target filled by `parseProcPidStatBytes` to avoid per-PID allocations on the hot path. */
+export interface MutablePidStat {
+  pid: number;
+  nameStart: number;
+  nameEnd: number;
+  ppid: number;
+  isKernelThread: boolean;
+  utime: number;
+  stime: number;
+  startTicksStart: number;
+  startTicksEnd: number;
+  rssPages: number;
+}
+
 const PF_KTHREAD = 0x00200000;
+
+function parseAsciiInt(bytes: Uint8Array, start: number, end: number): number {
+  if (start >= end) return Number.NaN;
+  let pos = start;
+  let negative = false;
+  if (bytes[pos] === 0x2d) {
+    negative = true;
+    pos += 1;
+    if (pos >= end) return Number.NaN;
+  }
+  let value = 0;
+  for (; pos < end; pos += 1) {
+    const digit = bytes[pos]! - 0x30;
+    if (digit < 0 || digit > 9) return Number.NaN;
+    value = value * 10 + digit;
+  }
+  return negative ? -value : value;
+}
+
+function isAsciiDigits(bytes: Uint8Array, start: number, end: number): boolean {
+  if (start >= end) return false;
+  for (let pos = start; pos < end; pos += 1) {
+    const digit = bytes[pos]! - 0x30;
+    if (digit < 0 || digit > 9) return false;
+  }
+  return true;
+}
+
+/**
+ * Parses `/proc/<pid>/stat` directly from UTF-8 bytes without allocating strings or arrays.
+ * `comm` spans the first `(` to the last `)` because it may contain spaces and parentheses.
+ */
+export function parseProcPidStatBytes(
+  bytes: Uint8Array,
+  length: number,
+  out: MutablePidStat,
+): boolean {
+  let open = -1;
+  for (let i = 0; i < length; i += 1) {
+    if (bytes[i] === 0x28) {
+      open = i;
+      break;
+    }
+  }
+  if (open === -1) return false;
+
+  let close = -1;
+  for (let i = length - 1; i > open; i -= 1) {
+    if (bytes[i] === 0x29) {
+      close = i;
+      break;
+    }
+  }
+  if (close === -1) return false;
+
+  let pidStart = 0;
+  while (pidStart < open && bytes[pidStart]! <= 0x20) pidStart += 1;
+  let pidEnd = open;
+  while (pidEnd > pidStart && bytes[pidEnd - 1]! <= 0x20) pidEnd -= 1;
+  const pid = parseAsciiInt(bytes, pidStart, pidEnd);
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+
+  let ppid = Number.NaN;
+  let flags = Number.NaN;
+  let utime = Number.NaN;
+  let stime = Number.NaN;
+  let startTicksStart = -1;
+  let startTicksEnd = -1;
+  let rssPages = Number.NaN;
+
+  let pos = close + 1;
+  let fieldIndex = 0;
+  while (pos < length && fieldIndex <= 21) {
+    while (pos < length && bytes[pos]! <= 0x20) pos += 1;
+    if (pos >= length) break;
+    const tokenStart = pos;
+    while (pos < length && bytes[pos]! > 0x20) pos += 1;
+    const tokenEnd = pos;
+
+    if (fieldIndex === 1) {
+      ppid = parseAsciiInt(bytes, tokenStart, tokenEnd);
+    } else if (fieldIndex === 6) {
+      flags = parseAsciiInt(bytes, tokenStart, tokenEnd);
+      if (
+        Number.isInteger(ppid) &&
+        Number.isInteger(flags) &&
+        flags >= 0 &&
+        Math.floor(flags / PF_KTHREAD) % 2 === 1
+      ) {
+        out.pid = pid;
+        out.nameStart = open + 1;
+        out.nameEnd = close;
+        out.ppid = ppid;
+        out.isKernelThread = true;
+        out.utime = 0;
+        out.stime = 0;
+        out.startTicksStart = 0;
+        out.startTicksEnd = 0;
+        out.rssPages = 0;
+        return true;
+      }
+    } else if (fieldIndex === 11) {
+      utime = parseAsciiInt(bytes, tokenStart, tokenEnd);
+    } else if (fieldIndex === 12) {
+      stime = parseAsciiInt(bytes, tokenStart, tokenEnd);
+    } else if (fieldIndex === 19) {
+      if (!isAsciiDigits(bytes, tokenStart, tokenEnd)) return false;
+      startTicksStart = tokenStart;
+      startTicksEnd = tokenEnd;
+    } else if (fieldIndex === 21) {
+      rssPages = parseAsciiInt(bytes, tokenStart, tokenEnd);
+    }
+    fieldIndex += 1;
+  }
+
+  if (
+    fieldIndex <= 21 ||
+    !Number.isInteger(ppid) ||
+    !Number.isInteger(flags) ||
+    flags < 0 ||
+    !Number.isFinite(utime) ||
+    !Number.isFinite(stime) ||
+    startTicksStart === -1 ||
+    !Number.isFinite(rssPages)
+  ) {
+    return false;
+  }
+
+  // `flags` is an unsigned 32-bit field; division keeps the PF_KTHREAD bit test free of sign issues.
+  out.pid = pid;
+  out.nameStart = open + 1;
+  out.nameEnd = close;
+  out.ppid = ppid;
+  out.isKernelThread = Math.floor(flags / PF_KTHREAD) % 2 === 1;
+  out.utime = utime;
+  out.stime = stime;
+  out.startTicksStart = startTicksStart;
+  out.startTicksEnd = startTicksEnd;
+  out.rssPages = rssPages;
+  return true;
+}
 
 /** `comm` may hold spaces and parentheses, so it spans the first `(` to the last `)`. */
 export function parseProcPidStat(text: string): PidStat | null {
@@ -279,6 +714,36 @@ export function parseProcPidUid(statusText: string): number | null {
   return match ? Number(match[1]) : null;
 }
 
+/** Parses the real UID from `/proc/<pid>/status` bytes without allocating a string. */
+export function parseProcPidUidBytes(bytes: Uint8Array, length: number): number | null {
+  let pos = 0;
+  while (pos < length) {
+    let lineEnd = pos;
+    while (lineEnd < length && bytes[lineEnd] !== 0x0a) lineEnd += 1;
+    const nextLine = lineEnd + 1;
+    if (lineEnd > pos && bytes[lineEnd - 1] === 0x0d) lineEnd -= 1;
+
+    if (
+      lineEnd - pos >= 5 &&
+      bytes[pos] === 0x55 &&
+      bytes[pos + 1] === 0x69 &&
+      bytes[pos + 2] === 0x64 &&
+      bytes[pos + 3] === 0x3a
+    ) {
+      let cursor = pos + 4;
+      while (cursor < lineEnd && (bytes[cursor] === 0x20 || bytes[cursor] === 0x09)) cursor += 1;
+      const numStart = cursor;
+      while (cursor < lineEnd && bytes[cursor]! >= 0x30 && bytes[cursor]! <= 0x39) cursor += 1;
+      if (cursor === numStart) return null;
+      const uid = parseAsciiInt(bytes, numStart, cursor);
+      return Number.isInteger(uid) ? uid : null;
+    }
+
+    pos = nextLine;
+  }
+  return null;
+}
+
 export function parsePasswd(text: string): ReadonlyMap<number, string> {
   const users = new Map<number, string>();
   for (const line of text.split("\n")) {
@@ -288,6 +753,8 @@ export function parsePasswd(text: string): ReadonlyMap<number, string> {
   }
   return users;
 }
+
+export type HostSampleScope = "vitalsOnly" | "fullIdle" | "full" | "processesOnly" | "metadataOnly";
 
 export interface RawProcess {
   readonly pid: number;
@@ -303,9 +770,7 @@ export interface RawProcess {
   readonly rssBytes: number;
 }
 
-export interface RawHostSample {
-  /** Monotonic milliseconds when `/proc/stat` and `/proc/diskstats` were read. */
-  readonly monoMs: number;
+export interface RawVitals {
   readonly hostname: string;
   readonly platform: string;
   readonly cpuCount: number;
@@ -314,49 +779,88 @@ export interface RawHostSample {
   readonly memoryAvailableBytes: number | null;
   readonly memoryActiveBytes: number | null;
   readonly memoryCacheBytes: number | null;
-  readonly mounts: ReadonlyArray<HostMonitorMount>;
   readonly disk: ReadonlyMap<string, DiskTotals> | null;
-  readonly processes: ReadonlyArray<RawProcess>;
+}
+
+export interface RawHostSample {
+  /** Monotonic milliseconds recorded right after reading `/proc/stat` and `/proc/diskstats`. */
+  readonly vitalsMonoMs: number | null;
+  /** Monotonic milliseconds recorded right when reading `/proc/<pid>/stat`. */
+  readonly processesMonoMs: number | null;
+  /** Present on `vitalsOnly`, `fullIdle`, and `full` samples; null on `processesOnly`/`metadataOnly`. */
+  readonly vitals: RawVitals | null;
+  /** Present when mounts were freshly probed (`full`, `processesOnly`, `metadataOnly`); null otherwise. */
+  readonly mounts: ReadonlyArray<HostMonitorMount> | null;
+  /** Present on `fullIdle`, `full`, `processesOnly`, and `metadataOnly`; null on `vitalsOnly`. */
+  readonly processes: ReadonlyArray<RawProcess> | null;
+  /** True when `processes` and `mounts` include live `status`/`cmdline`/`uptime` metadata. */
+  readonly hasMetadata: boolean;
+  /**
+   * True when this sample only hydrates missing metadata (mounts, command, uid, user, uptime)
+   * for already-tracked processes without advancing process CPU counters or EWMA accumulators.
+   */
+  readonly metadataOnly?: boolean;
 }
 
 interface ProcessMemory {
+  readonly raw: RawProcess;
   readonly cpuSeconds: number;
-  readonly cpuPercent: HostMonitorMetricTriplet;
-  readonly rssBytes: HostMonitorMetricTriplet;
+  readonly cpuPercent: MetricAccumulator;
+  readonly rssBytes: MetricAccumulator;
+}
+
+interface HostSampleMetadata {
+  readonly sampledAt: number;
+  readonly sampleIntervalMs: number;
+  readonly serverPid: number;
+  readonly hostname: string;
+  readonly platform: string;
+  readonly cpuCount: number;
+  readonly memoryTotalBytes: number;
+  readonly memoryAvailableBytes: number | null;
+  readonly memoryActiveBytes: number | null;
+  readonly memoryCacheBytes: number | null;
+  readonly mounts: ReadonlyArray<HostMonitorMount>;
 }
 
 export interface HostMonitorState {
   readonly version: number;
-  readonly sampleCount: number;
-  readonly lastMonoMs: number | null;
+  readonly vitalsSampleCount: number;
+  readonly processSampleCount: number;
+  readonly processesHaveMetadata: boolean;
+  readonly lastVitalsMonoMs: number | null;
+  readonly lastProcessesMonoMs: number | null;
   readonly cpu: ProcStat | null;
   readonly disk: ReadonlyMap<string, DiskTotals> | null;
-  readonly cpuTotal: HostMonitorMetricTriplet;
-  readonly cores: ReadonlyMap<number, HostMonitorMetricTriplet>;
-  readonly memoryUsedBytes: HostMonitorMetricTriplet;
-  readonly memoryUsedFraction: HostMonitorMetricTriplet;
-  readonly diskReadBytesPerSec: HostMonitorMetricTriplet;
-  readonly diskWriteBytesPerSec: HostMonitorMetricTriplet;
+  readonly cpuTotal: MetricAccumulator;
+  readonly cores: ReadonlyMap<number, MetricAccumulator>;
+  readonly memoryUsedBytes: MetricAccumulator;
+  readonly memoryUsedFraction: MetricAccumulator;
+  readonly diskReadBytesPerSec: MetricAccumulator;
+  readonly diskWriteBytesPerSec: MetricAccumulator;
   readonly processes: ReadonlyMap<string, ProcessMemory>;
   readonly history: ReadonlyArray<HostMonitorHistoryPoint>;
-  readonly snapshot: HostMonitorSnapshot | null;
+  readonly latestMeta: HostSampleMetadata | null;
 }
 
 export const initialHostMonitorState: HostMonitorState = {
   version: 0,
-  sampleCount: 0,
-  lastMonoMs: null,
+  vitalsSampleCount: 0,
+  processSampleCount: 0,
+  processesHaveMetadata: false,
+  lastVitalsMonoMs: null,
+  lastProcessesMonoMs: null,
   cpu: null,
   disk: null,
-  cpuTotal: NULL_TRIPLET,
+  cpuTotal: NULL_METRIC,
   cores: new Map(),
-  memoryUsedBytes: NULL_TRIPLET,
-  memoryUsedFraction: NULL_TRIPLET,
-  diskReadBytesPerSec: NULL_TRIPLET,
-  diskWriteBytesPerSec: NULL_TRIPLET,
+  memoryUsedBytes: NULL_METRIC,
+  memoryUsedFraction: NULL_METRIC,
+  diskReadBytesPerSec: NULL_METRIC,
+  diskWriteBytesPerSec: NULL_METRIC,
   processes: new Map(),
   history: [],
-  snapshot: null,
+  latestMeta: null,
 };
 
 function busyFraction(prev: CpuTimes | undefined | null, next: CpuTimes): number | null {
@@ -405,11 +909,11 @@ function round(value: number | null, digits: number): number | null {
   return Math.round(value * factor) / factor;
 }
 
-function roundTriplet(triplet: HostMonitorMetricTriplet, digits: number): HostMonitorMetricTriplet {
+function toRoundedTriplet(metric: MetricAccumulator, digits: number): HostMonitorMetricTriplet {
   return {
-    live: round(triplet.live, digits),
-    ewma30s: round(triplet.ewma30s, digits),
-    ewma5m: round(triplet.ewma5m, digits),
+    live: round(metric.live, digits),
+    ewma30s: round(metric.ewma30s?.value ?? null, digits),
+    ewma5m: round(metric.ewma5m?.value ?? null, digits),
   };
 }
 
@@ -417,9 +921,24 @@ function processKey(pid: number, startTimeTicks: string): string {
   return `${pid}:${startTimeTicks}`;
 }
 
+function findPrevCore(
+  prevCores: ReadonlyArray<CpuTimes & { readonly id: number }> | undefined,
+  index: number,
+  id: number,
+): CpuTimes | undefined {
+  if (prevCores === undefined) return undefined;
+  const direct = prevCores[index];
+  if (direct !== undefined && direct.id === id) return direct;
+  for (let i = 0; i < prevCores.length; i += 1) {
+    const candidate = prevCores[i]!;
+    if (candidate.id === id) return candidate;
+  }
+  return undefined;
+}
+
 /** The server and every process below it, guarded against pid cycles. */
 export function collectDescendants(
-  processes: ReadonlyArray<{ readonly pid: number; readonly ppid: number }>,
+  processes: Iterable<{ readonly pid: number; readonly ppid: number }>,
   rootPid: number,
 ): ReadonlySet<number> {
   const children = new Map<number, number[]>();
@@ -448,61 +967,251 @@ export interface ReduceContext {
   readonly serverPid: number;
 }
 
+/**
+ * Advances internal EWMA accumulators and rolling history without allocating a snapshot payload.
+ * Call `materializeHostMonitorSnapshot` lazily when serving a client request.
+ */
 export function reduceHostMonitorSample(
   prev: HostMonitorState,
   raw: RawHostSample,
   context: ReduceContext,
 ): HostMonitorState {
-  const dtMs = prev.lastMonoMs === null ? 0 : Math.max(0, raw.monoMs - prev.lastMonoMs);
-  const dtSec = dtMs / 1000;
-  const cpuCount = Math.max(1, raw.cpuCount);
+  const sampledAt = Math.max(0, Math.round(context.nowEpochMs));
 
-  const cpuLive = raw.cpu.overall ? busyFraction(prev.cpu?.overall, raw.cpu.overall) : null;
-  const cpuTotal = stepTriplet(prev.cpuTotal, cpuLive, dtMs);
-  const prevCores = new Map(prev.cpu?.cores.map((core) => [core.id, core]) ?? []);
-  const cores = new Map<number, HostMonitorMetricTriplet>();
-  for (const core of raw.cpu.cores) {
-    cores.set(
-      core.id,
-      stepTriplet(prev.cores.get(core.id), busyFraction(prevCores.get(core.id), core), dtMs),
-    );
+  if (raw.metadataOnly === true) {
+    let nextProcesses = prev.processes;
+    if (raw.processes !== null && prev.processes.size > 0) {
+      const freshByKey = new Map<string, RawProcess>();
+      for (let i = 0; i < raw.processes.length; i += 1) {
+        const proc = raw.processes[i]!;
+        freshByKey.set(processKey(proc.pid, proc.startTimeTicks), proc);
+      }
+      const hydrated = new Map<string, ProcessMemory>();
+      for (const [key, entry] of prev.processes) {
+        const fresh = freshByKey.get(key);
+        hydrated.set(
+          key,
+          fresh === undefined
+            ? entry
+            : {
+                ...entry,
+                raw: {
+                  ...entry.raw,
+                  uid: fresh.uid,
+                  user: fresh.user,
+                  name: fresh.name,
+                  command: fresh.command,
+                  uptimeSeconds: fresh.uptimeSeconds,
+                },
+              },
+        );
+      }
+      nextProcesses = hydrated;
+    }
+
+    const nextMeta =
+      prev.latestMeta === null
+        ? null
+        : {
+            ...prev.latestMeta,
+            sampledAt,
+            sampleIntervalMs: context.sampleIntervalMs,
+            serverPid: context.serverPid,
+            mounts: raw.mounts ?? prev.latestMeta.mounts,
+          };
+
+    return {
+      ...prev,
+      version: prev.version + 1,
+      processesHaveMetadata: prev.processesHaveMetadata || raw.hasMetadata,
+      processes: nextProcesses,
+      latestMeta: nextMeta,
+    };
   }
 
-  const memoryUsed =
-    raw.memoryAvailableBytes === null
-      ? null
-      : Math.max(0, raw.memoryTotalBytes - raw.memoryAvailableBytes);
-  const memoryUsedBytes = stepTriplet(prev.memoryUsedBytes, memoryUsed, dtMs);
-  const memoryUsedFraction = stepTriplet(
-    prev.memoryUsedFraction,
-    memoryUsed === null || raw.memoryTotalBytes <= 0 ? null : memoryUsed / raw.memoryTotalBytes,
-    dtMs,
-  );
-  const diskReadBytesPerSec = stepTriplet(
-    prev.diskReadBytesPerSec,
-    diskRate(prev.disk, raw.disk, "readBytes", dtSec),
-    dtMs,
-  );
-  const diskWriteBytesPerSec = stepTriplet(
-    prev.diskWriteBytesPerSec,
-    diskRate(prev.disk, raw.disk, "writeBytes", dtSec),
-    dtMs,
-  );
+  let vitalsSampleCount = prev.vitalsSampleCount;
+  let lastVitalsMonoMs = prev.lastVitalsMonoMs;
+  let cpu = prev.cpu;
+  let disk = prev.disk;
+  let cpuTotal = prev.cpuTotal;
+  let cores = prev.cores;
+  let memoryUsedBytes = prev.memoryUsedBytes;
+  let memoryUsedFraction = prev.memoryUsedFraction;
+  let diskReadBytesPerSec = prev.diskReadBytesPerSec;
+  let diskWriteBytesPerSec = prev.diskWriteBytesPerSec;
+  let history = prev.history;
+  let latestMeta = prev.latestMeta;
 
-  const t3Pids = collectDescendants(raw.processes, context.serverPid);
-  const processMemory = new Map<string, ProcessMemory>();
-  const processes: HostMonitorProcess[] = [];
-  for (const process of raw.processes) {
-    const key = processKey(process.pid, process.startTimeTicks);
-    const before = prev.processes.get(key);
-    const perSecond = rate(before?.cpuSeconds ?? null, process.cpuSeconds, dtSec);
-    const cpuSample = perSecond === null ? null : clamp(perSecond * 100, 0, cpuCount * 100);
-    const memory: ProcessMemory = {
-      cpuSeconds: process.cpuSeconds,
-      cpuPercent: stepTriplet(before?.cpuPercent, cpuSample, dtMs),
-      rssBytes: stepTriplet(before?.rssBytes, process.rssBytes, dtMs),
+  if (raw.vitals !== null) {
+    const vitals = raw.vitals;
+    const vitalsMonoMs = raw.vitalsMonoMs ?? 0;
+    const dtVitalsMs =
+      prev.lastVitalsMonoMs === null ? 0 : Math.max(0, vitalsMonoMs - prev.lastVitalsMonoMs);
+    const dtVitalsSec = dtVitalsMs / 1000;
+
+    const cpuLive = vitals.cpu.overall ? busyFraction(prev.cpu?.overall, vitals.cpu.overall) : null;
+    cpuTotal = stepMetric(prev.cpuTotal, cpuLive, dtVitalsMs);
+
+    const nextCores = new Map<number, MetricAccumulator>();
+    const prevCoreList = prev.cpu?.cores;
+    for (let i = 0; i < vitals.cpu.cores.length; i += 1) {
+      const core = vitals.cpu.cores[i]!;
+      nextCores.set(
+        core.id,
+        stepMetric(
+          prev.cores.get(core.id),
+          busyFraction(findPrevCore(prevCoreList, i, core.id), core),
+          dtVitalsMs,
+        ),
+      );
+    }
+    cores = nextCores;
+
+    const memoryUsed =
+      vitals.memoryAvailableBytes === null
+        ? null
+        : Math.max(0, vitals.memoryTotalBytes - vitals.memoryAvailableBytes);
+    memoryUsedBytes = stepMetric(prev.memoryUsedBytes, memoryUsed, dtVitalsMs);
+    memoryUsedFraction = stepMetric(
+      prev.memoryUsedFraction,
+      memoryUsed === null || vitals.memoryTotalBytes <= 0
+        ? null
+        : memoryUsed / vitals.memoryTotalBytes,
+      dtVitalsMs,
+    );
+    diskReadBytesPerSec = stepMetric(
+      prev.diskReadBytesPerSec,
+      diskRate(prev.disk, vitals.disk, "readBytes", dtVitalsSec),
+      dtVitalsMs,
+    );
+    diskWriteBytesPerSec = stepMetric(
+      prev.diskWriteBytesPerSec,
+      diskRate(prev.disk, vitals.disk, "writeBytes", dtVitalsSec),
+      dtVitalsMs,
+    );
+
+    vitalsSampleCount = prev.vitalsSampleCount + 1;
+    lastVitalsMonoMs = vitalsMonoMs;
+    cpu = vitals.cpu;
+    disk = vitals.disk;
+
+    // The first vitals sample only seeds counters; rates exist from the second one on.
+    if (vitalsSampleCount >= 2) {
+      const point: HostMonitorHistoryPoint = {
+        sampledAt,
+        cpu: toRoundedTriplet(cpuTotal, 4),
+        memoryUsedFraction: toRoundedTriplet(memoryUsedFraction, 4),
+        diskReadBytesPerSec: toRoundedTriplet(diskReadBytesPerSec, 0),
+        diskWriteBytesPerSec: toRoundedTriplet(diskWriteBytesPerSec, 0),
+      };
+      const nextHistory =
+        prev.history.length >= HISTORY_LIMIT
+          ? prev.history.slice(prev.history.length - HISTORY_LIMIT + 1)
+          : prev.history.slice();
+      nextHistory.push(point);
+      history = nextHistory;
+    }
+
+    latestMeta = {
+      sampledAt,
+      sampleIntervalMs: context.sampleIntervalMs,
+      serverPid: context.serverPid,
+      hostname: vitals.hostname,
+      platform: vitals.platform,
+      cpuCount: vitals.cpuCount,
+      memoryTotalBytes: vitals.memoryTotalBytes,
+      memoryAvailableBytes: vitals.memoryAvailableBytes,
+      memoryActiveBytes: vitals.memoryActiveBytes,
+      memoryCacheBytes: vitals.memoryCacheBytes,
+      mounts: raw.mounts ?? prev.latestMeta?.mounts ?? [],
     };
-    processMemory.set(key, memory);
+  } else if (latestMeta !== null) {
+    latestMeta = {
+      ...latestMeta,
+      sampledAt,
+      sampleIntervalMs: context.sampleIntervalMs,
+      serverPid: context.serverPid,
+      mounts: raw.mounts ?? latestMeta.mounts,
+    };
+  }
+
+  let processes = prev.processes;
+  let processSampleCount = prev.processSampleCount;
+  let processesHaveMetadata = prev.processesHaveMetadata;
+  let lastProcessesMonoMs = prev.lastProcessesMonoMs;
+
+  if (raw.processes !== null) {
+    const processesMonoMs = raw.processesMonoMs ?? 0;
+    const dtProcessMs =
+      prev.lastProcessesMonoMs === null
+        ? 0
+        : Math.max(0, processesMonoMs - prev.lastProcessesMonoMs);
+    const dtProcessSec = dtProcessMs / 1000;
+    const cpuCount = Math.max(1, latestMeta?.cpuCount ?? 1);
+    const nextProcesses = new Map<string, ProcessMemory>();
+
+    for (let i = 0; i < raw.processes.length; i += 1) {
+      const process = raw.processes[i]!;
+      const key = processKey(process.pid, process.startTimeTicks);
+      const before = prev.processes.get(key);
+      const perSecond = rate(before?.cpuSeconds ?? null, process.cpuSeconds, dtProcessSec);
+      const cpuSample = perSecond === null ? null : clamp(perSecond * 100, 0, cpuCount * 100);
+      nextProcesses.set(key, {
+        raw: process,
+        cpuSeconds: process.cpuSeconds,
+        cpuPercent: stepMetric(before?.cpuPercent, cpuSample, dtProcessMs),
+        rssBytes: stepMetric(
+          before?.rssBytes,
+          process.rssBytes,
+          before === undefined ? 0 : dtProcessMs,
+        ),
+      });
+    }
+
+    processes = nextProcesses;
+    processSampleCount = prev.processSampleCount + 1;
+    processesHaveMetadata = raw.hasMetadata;
+    lastProcessesMonoMs = processesMonoMs;
+  }
+
+  return {
+    version: prev.version + 1,
+    vitalsSampleCount,
+    processSampleCount,
+    processesHaveMetadata,
+    lastVitalsMonoMs,
+    lastProcessesMonoMs,
+    cpu,
+    disk,
+    cpuTotal,
+    cores,
+    memoryUsedBytes,
+    memoryUsedFraction,
+    diskReadBytesPerSec,
+    diskWriteBytesPerSec,
+    processes,
+    history,
+    latestMeta,
+  };
+}
+
+/** Materializes the wire snapshot lazily from reduced state, or `null` while warming up. */
+export function materializeHostMonitorSnapshot(
+  state: HostMonitorState,
+): HostMonitorSnapshot | null {
+  if (state.vitalsSampleCount < 2 || state.processSampleCount < 2 || state.latestMeta === null) {
+    return null;
+  }
+  const meta = state.latestMeta;
+  const rawList: RawProcess[] = [];
+  for (const entry of state.processes.values()) {
+    rawList.push(entry.raw);
+  }
+  const t3Pids = collectDescendants(rawList, meta.serverPid);
+
+  const processes: HostMonitorProcess[] = [];
+  for (const entry of state.processes.values()) {
+    const process = entry.raw;
     processes.push({
       pid: process.pid,
       ppid: process.ppid,
@@ -513,68 +1222,33 @@ export function reduceHostMonitorSample(
       command: process.command,
       uptimeSeconds: process.uptimeSeconds === null ? null : Math.floor(process.uptimeSeconds),
       isT3Process: t3Pids.has(process.pid),
-      cpuPercent: roundTriplet(memory.cpuPercent, 1),
-      rssBytes: roundTriplet(memory.rssBytes, 0),
+      cpuPercent: toRoundedTriplet(entry.cpuPercent, 1),
+      rssBytes: toRoundedTriplet(entry.rssBytes, 0),
     });
   }
 
-  const sampleCount = prev.sampleCount + 1;
-  const sampledAt = Math.max(0, Math.round(context.nowEpochMs));
-  // The first sample only seeds the counters; rates exist from the second one on.
-  const history =
-    sampleCount < 2
-      ? prev.history
-      : [
-          ...prev.history,
-          {
-            sampledAt,
-            cpu: roundTriplet(cpuTotal, 4),
-            memoryUsedFraction: roundTriplet(memoryUsedFraction, 4),
-            diskReadBytesPerSec: roundTriplet(diskReadBytesPerSec, 0),
-            diskWriteBytesPerSec: roundTriplet(diskWriteBytesPerSec, 0),
-          },
-        ].slice(-HISTORY_LIMIT);
-  const version = prev.version + 1;
-  const snapshot: HostMonitorSnapshot | null =
-    sampleCount < 2
-      ? null
-      : {
-          version,
-          sampledAt,
-          sampleIntervalMs: context.sampleIntervalMs,
-          hostname: raw.hostname,
-          platform: raw.platform,
-          cpuCount: raw.cpuCount,
-          cpuTotal: roundTriplet(cpuTotal, 4),
-          cpuCores: [...cores]
-            .toSorted(([left], [right]) => left - right)
-            .map(([id, utilization]) => ({ id, utilization: roundTriplet(utilization, 4) })),
-          memoryTotalBytes: raw.memoryTotalBytes,
-          memoryUsedBytes: roundTriplet(memoryUsedBytes, 0),
-          memoryAvailableBytes: raw.memoryAvailableBytes,
-          memoryActiveBytes: raw.memoryActiveBytes,
-          memoryCacheBytes: raw.memoryCacheBytes,
-          mounts: raw.mounts,
-          diskReadBytesPerSec: roundTriplet(diskReadBytesPerSec, 0),
-          diskWriteBytesPerSec: roundTriplet(diskWriteBytesPerSec, 0),
-          history,
-          processes,
-        };
+  const cpuCores = [...state.cores]
+    .toSorted(([left], [right]) => left - right)
+    .map(([id, utilization]) => ({ id, utilization: toRoundedTriplet(utilization, 4) }));
 
   return {
-    version,
-    sampleCount,
-    lastMonoMs: raw.monoMs,
-    cpu: raw.cpu,
-    disk: raw.disk,
-    cpuTotal,
-    cores,
-    memoryUsedBytes,
-    memoryUsedFraction,
-    diskReadBytesPerSec,
-    diskWriteBytesPerSec,
-    processes: processMemory,
-    history,
-    snapshot,
+    version: state.version,
+    sampledAt: meta.sampledAt,
+    sampleIntervalMs: meta.sampleIntervalMs,
+    hostname: meta.hostname,
+    platform: meta.platform,
+    cpuCount: meta.cpuCount,
+    cpuTotal: toRoundedTriplet(state.cpuTotal, 4),
+    cpuCores,
+    memoryTotalBytes: meta.memoryTotalBytes,
+    memoryUsedBytes: toRoundedTriplet(state.memoryUsedBytes, 0),
+    memoryAvailableBytes: meta.memoryAvailableBytes,
+    memoryActiveBytes: meta.memoryActiveBytes,
+    memoryCacheBytes: meta.memoryCacheBytes,
+    mounts: meta.mounts,
+    diskReadBytesPerSec: toRoundedTriplet(state.diskReadBytesPerSec, 0),
+    diskWriteBytesPerSec: toRoundedTriplet(state.diskWriteBytesPerSec, 0),
+    history: state.history,
+    processes,
   };
 }
