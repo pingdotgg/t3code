@@ -714,7 +714,9 @@ function pastAccents(text: string, end: number): number {
 
 // Whether a word ends right before `end` in `text`, past its separate accents.
 function endsWordAt(text: string, end: number): boolean {
-  const after = pastAccents(text, end);
+  // Only a token ending on a letter walks the accents after it, so a token of marks
+  // matched at each place in a long run of marks does not walk that run each time.
+  const after = end > 0 && COMBINING_ACCENT.test(text[end - 1]!) ? end : pastAccents(text, end);
   return after >= text.length || !ALPHANUMERIC.test(text[after]!) || startsWordAt(text, after);
 }
 
