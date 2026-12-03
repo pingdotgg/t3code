@@ -86,7 +86,8 @@ export default function LargeTextViewer(props: {
   readonly wordWrap?: boolean;
 }) {
   const gt = useGT();
-  const countFormat = new Intl.NumberFormat(useFormattingLocale());
+  const locale = useFormattingLocale();
+  const countFormat = new Intl.NumberFormat(locale);
   const messages = useMessages();
   const [initial] = useState(() => {
     const cached = props.src === undefined ? undefined : recentFirstScreens.get(props.src);
@@ -360,7 +361,7 @@ export default function LargeTextViewer(props: {
                 },
               )}`}
         {meta.complete && meta.sizeBytes !== undefined
-          ? ` · ${meta.sizeBytes === 0 ? gt`0 bytes` : formatAttachmentSize(meta.sizeBytes, messages)}`
+          ? ` · ${meta.sizeBytes === 0 ? gt`0 bytes` : formatAttachmentSize(meta.sizeBytes, messages, locale)}`
           : null}
       </div>
       {!meta.complete ? (
