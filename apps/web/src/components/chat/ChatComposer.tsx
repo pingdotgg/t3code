@@ -1179,7 +1179,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const [isComposerFooterCompact, setIsComposerFooterCompact] = useState(false);
   const [isComposerPrimaryActionsCompact, setIsComposerPrimaryActionsCompact] = useState(false);
   const [isComposerModelPickerOpen, setIsComposerModelPickerOpen] = useState(false);
-  const hasStartedThread = threadHasStarted(activeThread);
+  // Treat an optimistic send or worktree bootstrap as started so the pinned models row closes
+  // on the same render the draft composer docks to the bottom, without waiting for the server shell.
+  const hasStartedThread =
+    threadHasStarted(activeThread) ||
+    promptHistoryEntries.length > 0 ||
+    isSendBusy ||
+    isPreparingWorktree;
   const composerPinModeScopeKey = `${composerDraftTargetKey}:${hasStartedThread ? "1" : "0"}:${isEditingQueuedMessage ? "edit" : "compose"}`;
   const [composerModeOverride, setComposerModeOverride] = useState<{
     scopeKey: string;
