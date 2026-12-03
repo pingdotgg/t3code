@@ -1369,7 +1369,7 @@ export const make = Effect.gen(function* () {
       );
 
   // The last ETag and body of each polled REST read, so an unchanged answer comes back as a
-  // 304, which GitHub does not charge. Keyed by the credential the request is pinned to, so a
+  // 304, which GitHub does not charge. Keyed by the credential chosen for the request, so a
   // validator never revalidates another account's body. A 304 writes the entry back, so one
   // that is still polled outlives its time to live.
   const validators = yield* Cache.make({
@@ -1382,23 +1382,26 @@ export const make = Effect.gen(function* () {
     input: RestReadInput<A>,
   ) {
     const host = normalizeHost(input.host);
-    const { token, fingerprint } = yield* api.credential(host);
+    const { token, fingerprint, source } = yield* api.credential(host);
     const key = `${fingerprint}\0${host}\0${input.path}`;
     const previous = yield* Cache.get(validators, key);
-    const response = yield* api
-      .rest({
-        host,
-        operation: input.operation,
-        path: input.path,
-        ...(Option.isSome(previous) ? { ifNoneMatch: previous.value.etag } : {}),
-      })
-      .pipe(
-        Effect.provideService(GitHubRequestPolicy.PinnedGitHubCredential, {
-          host,
-          token,
-          credentialFingerprint: fingerprint,
-        }),
-      );
+    const read = api.rest({
+      host,
+      operation: input.operation,
+      path: input.path,
+      ...(Option.isSome(previous) ? { ifNoneMatch: previous.value.etag } : {}),
+    });
+    // A pin would stop the policy handing what the app cannot see to the user's own
+    // credential; a 304 that credential answers still means the stored body is current.
+    const response = yield* source === "app"
+      ? read
+      : read.pipe(
+          Effect.provideService(GitHubRequestPolicy.PinnedGitHubCredential, {
+            host,
+            token,
+            credentialFingerprint: fingerprint,
+          }),
+        );
     if (response.status === 304 && Option.isSome(previous)) {
       yield* Cache.set(validators, key, previous);
       return yield* decodeWith(input.cwd, input.operation, input.decode, previous.value.body);
