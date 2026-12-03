@@ -37,6 +37,9 @@ const mocks = vi.hoisted(() => ({
   serverConfig: vi.fn(),
   openScratch: vi.fn(),
   prepareTriage: vi.fn(),
+  repositoryChoices: vi.fn(),
+  refreshRepositoryChoices: vi.fn(),
+  appActive: new Set<() => void>(),
 }));
 vi.mock("../../state/atom-registry", () => ({
   appAtomRegistry: {
@@ -112,6 +115,15 @@ vi.mock("../../state/workspace", () => ({
 }));
 vi.mock("../../state/shell", () => ({ useEnvironmentShellReadiness: () => ({}) }));
 vi.mock("../../lib/clock", () => ({ useNowMinuteMs: () => 0 }));
+vi.mock("../../lib/appState", () => ({
+  subscribeAppActive: (onActive: () => void) => {
+    mocks.appActive.add(onActive);
+    return () => mocks.appActive.delete(onActive);
+  },
+}));
+vi.mock("../../state/use-worktree-repository-choices", () => ({
+  useWorktreeRepositoryChoices: () => mocks.repositoryChoices(),
+}));
 
 import { NewTaskFlowProvider, useNewTaskFlow } from "./new-task-flow-provider";
 
@@ -134,6 +146,12 @@ function setup() {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.useFakeTimers();
   vi.clearAllMocks();
+  mocks.appActive.clear();
+  mocks.repositoryChoices.mockReturnValue({
+    choices: [],
+    tracksGitRepositories: false,
+    refresh: mocks.refreshRepositoryChoices,
+  });
   const registry = AtomRegistry.make();
   mocks.registry.mockReturnValue(registry);
   const projects = [project("one", "a"), project("one", "b"), project("two", "b")];
@@ -369,6 +387,20 @@ it("does not persist a provisional workspace default after releasing inactive st
   await screen.emit("/a", "main", false);
   expect(screen.snapshot(draftKey).workspaceSelection).toBeUndefined();
   expect(mocks.writeSettings).not.toHaveBeenCalled();
+});
+
+it("re-reads tracked folders while a new worktree has no repository to offer", async () => {
+  using screen = setup();
+  await screen.render(true);
+  expect(screen.current.workspaceMode).toBe("worktree");
+  expect(mocks.refreshRepositoryChoices).toHaveBeenCalledOnce();
+
+  // A repository can get its first commit while the app is in the background.
+  act(() => mocks.appActive.forEach((onActive) => onActive()));
+  expect(mocks.refreshRepositoryChoices).toHaveBeenCalledTimes(2);
+
+  act(() => screen.current.setWorkspaceMode("local"));
+  expect(mocks.appActive.size).toBe(0);
 });
 
 it("uses cached repository capability and branch defaults while offline", async () => {

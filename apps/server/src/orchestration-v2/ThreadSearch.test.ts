@@ -25,7 +25,7 @@ import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
-import { EXACT_PHRASE_GAP } from "@t3tools/shared/paletteSearch";
+import { EXACT_PHRASE_GAP, PHRASE_WORD_ACCENTS } from "@t3tools/shared/paletteSearch";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { rebuildMessageSearch } from "./messageSearchIndex.ts";
@@ -763,9 +763,10 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
       const wrapped = ThreadId.make("thread:exact-wrapped");
       const apart = ThreadId.make("thread:exact-apart");
       const apartText = `missing notes. ${"Other words. ".repeat(8)}The osprey files`;
-      // Wrapped as far apart as the matcher accepts: the index must still read it.
+      // Wrapped as far apart as the matcher accepts, with marks the index keeps: it must
+      // still read it.
       const wrappedText = ["still missing", "osprey", "files"].join(
-        `\n${" ".repeat(EXACT_PHRASE_GAP - 1)}`,
+        `${"\u0338".repeat(PHRASE_WORD_ACCENTS)}\n${" ".repeat(EXACT_PHRASE_GAP - 1)}`,
       );
       yield* createProject(project);
       yield* Effect.forEach(

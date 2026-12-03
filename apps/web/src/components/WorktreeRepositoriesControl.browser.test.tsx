@@ -9,17 +9,21 @@ import { readWorktreeBaseBranch, setWorktreeBaseBranch } from "../worktreeReposi
 import { WorktreeRepositoriesControl } from "./WorktreeRepositoriesControl";
 
 const refresh = vi.fn();
+const nineChoices = Array.from({ length: 9 }, (_, index) => ({
+  repositoryPath: `/work/repo-${index + 1}`,
+  name: `repo-${index + 1}`,
+}));
+let choices: ReadonlyArray<{ repositoryPath: string; name: string }> | null = nineChoices;
 
 vi.mock("../hooks/useWorktreeRepositoryChoices", () => ({
-  useWorktreeRepositoryChoices: () => ({
-    choices: Array.from({ length: 9 }, (_, index) => ({
-      repositoryPath: `/work/repo-${index + 1}`,
-      name: `repo-${index + 1}`,
-    })),
-    tracksGitRepositories: true,
-    refresh,
-  }),
+  useWorktreeRepositoryChoices: () => ({ choices, tracksGitRepositories: true, refresh }),
 }));
+
+function withChoices(next: typeof choices) {
+  choices = next;
+  refresh.mockClear();
+  return { [Symbol.dispose]: () => (choices = nineChoices) };
+}
 
 const project = {
   id: ProjectId.make("project"),
@@ -45,6 +49,7 @@ it("focuses the repository filter when the menu opens from the keyboard", async 
     .getByRole("button", { name: /^Repositories in the new worktree/ })
     .element()
     .focus();
+  expect(refresh).not.toHaveBeenCalled();
   await userEvent.keyboard("{Enter}");
   const filter = page.getByPlaceholder("Filter repositories");
   await expect.element(filter).toHaveFocus();
@@ -71,4 +76,31 @@ it("keeps Unicode whitespace in the base branch while trimming ASCII padding", a
   await userEvent.fill(baseBranch, "  release\u00a0  ");
   await expect.element(baseBranch).toHaveValue("release\u00a0");
   expect(readWorktreeBaseBranch(project)).toBe("release\u00a0");
+});
+
+it("re-reads the folders while no repository has a commit", async () => {
+  using _choices = withChoices(null);
+  await using screen = await render(
+    <WorktreeRepositoriesControl
+      project={project}
+      draftTarget={DraftId.make("draft")}
+      offersBaseBranch
+    />,
+  );
+  expect(refresh).not.toHaveBeenCalled();
+
+  // A read that started before the first commit can answer after the picker was offered.
+  choices = [];
+  await screen.rerender(
+    <WorktreeRepositoriesControl
+      project={{ ...project }}
+      draftTarget={DraftId.make("draft")}
+      offersBaseBranch
+    />,
+  );
+  expect(refresh).toHaveBeenCalledOnce();
+  expect(screen.container.textContent).toBe("");
+
+  window.dispatchEvent(new FocusEvent("focus"));
+  expect(refresh).toHaveBeenCalledTimes(2);
 });
