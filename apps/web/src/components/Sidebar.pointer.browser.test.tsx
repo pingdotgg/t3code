@@ -90,7 +90,7 @@ describe("sidebar pointer lifecycle", () => {
   it("claims Escape only when it cancels an active drag", () => {
     using _environment = setup();
     const escape = () =>
-      new KeyboardEvent("keydown", { code: "Escape", key: "Escape", cancelable: true });
+      new KeyboardEvent("keydown", { code: "CapsLock", key: "Escape", cancelable: true });
 
     const press = gesture();
     const pendingEscape = escape();
