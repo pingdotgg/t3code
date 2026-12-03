@@ -37,6 +37,7 @@ import {
   MOBILE_OPS_ENV,
   brandMobileConfig,
 } from "./lib/kinBrandMobileConfig.ts";
+import { decodeBrandVersion, versionGuards } from "./lib/kinBrandVersion.ts";
 
 const MARKER_FILE = ".kin-brand";
 const DRIFT_BASELINE_FILE = "drift-baseline.txt";
@@ -478,6 +479,17 @@ export const kinBrand = Effect.fn("kinBrand")(function* (options: {
       );
   const inScope = (file: string) => scope === undefined || matchesAny(file, scope.files);
 
+  const guards = (
+    options.guards ?? [
+      ...GUARDS,
+      ...versionGuards(
+        (yield* decodeBrandVersion(
+          yield* fs.readFileString(path.join(brandingDir, "version.json")),
+        )).version,
+      ),
+    ]
+  ).filter((guard) => inScope(guard.file));
+
   const assetsDir = path.join(brandingDir, "assets");
   // A scan reads the checkout in place, and an asset's own file where one replaces a path.
   const root = scan ? repoRoot : target;
@@ -497,7 +509,6 @@ export const kinBrand = Effect.fn("kinBrand")(function* (options: {
         remove: allRules.remove?.filter((entry) => hitsScope(entry.files)),
       }
     : allRules;
-  const guards = (options.guards ?? GUARDS).filter((guard) => inScope(guard.file));
   const removal = yield* removeFiles(rules, copiedFiles, root, !scan);
   const files = copiedFiles.filter((file) => !removal.removed.has(file));
   const assets = yield* copyAssets(rules, assetsDir, root, !scan, inScope, checkoutFiles);

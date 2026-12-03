@@ -20,7 +20,8 @@
 # scopes: named file sets `--scope <name>` brands alone (rules, assets, removes and guards for
 #   those files only); `--in-place` applies one to a clean checkout instead of a copy.
 # apps/mobile/app.config.ts also gets a structural edit; see scripts/lib/kinBrandMobileConfig.ts.
-# A few functions get a guard statement put first; see scripts/lib/kinBrandGuards.ts.
+# Structural guards and display version edits: see scripts/lib/kinBrandGuards.ts and
+# scripts/lib/kinBrandVersion.ts. version.json is for Avalon Flow's display and marketing version.
 # Assets: every file under assets/ next to this file replaces the same path in the copy.
 # addAssets: asset files the checkout has no path for; they are copied in and scanned like its own.
 #   An entry whose path the checkout gains fails the run, so upstream's new file gets reviewed.
@@ -1018,6 +1019,11 @@ scopes:
       - apps/web/public/apple-touch-icon.png
       - apps/web/public/icon-*.png
       - apps/web/src/branding.ts
+      - apps/web/src/routes/__root.tsx
+      - apps/web/src/lib/bootError.ts
+      - apps/web/src/components/settings/AboutVersionTitle.tsx
+      - apps/web/src/components/settings/ConnectionDiagnosisDetails.tsx
+      - apps/web/src/components/settings/EnvironmentsMapDetails.tsx
       - apps/web/src/branding.logic.ts
       - apps/web/src/components/T3Wordmark.tsx
       - apps/web/src/components/sidebar/SidebarChrome.tsx
@@ -1035,6 +1041,7 @@ scopes:
 
 # New files in branding/assets that upstream has no path for.
 addAssets:
+  - apps/mobile/src/lib/kinMobileReleaseVersion.ts
   # The iPhone icon's star is its own layer so each colour can follow light and dark mode.
   - assets/prod/app-icon.icon/Assets/star.svg
 

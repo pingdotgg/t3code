@@ -11,6 +11,7 @@ import * as TestConsole from "effect/testing/TestConsole";
 import { kinBrand } from "./kin-brand.ts";
 import { brandSource, matchesAny, parseBrandRules } from "./lib/kinBrandEngine.ts";
 import { applyGuards, GUARDS, type Guard } from "./lib/kinBrandGuards.ts";
+import { decodeBrandVersion } from "./lib/kinBrandVersion.ts";
 
 // Real git and a real filesystem, so these run on the wall clock.
 const TestLayer = Layer.mergeAll(NodeServices.layer, TestConsole.layer);
@@ -68,6 +69,7 @@ const brand = (
     readonly check?: boolean;
     readonly updateDriftBaseline?: boolean;
     readonly guards?: ReadonlyArray<Guard>;
+    readonly useDefaultGuards?: boolean;
     readonly scan?: boolean;
     readonly scope?: string;
     readonly inPlace?: boolean;
@@ -83,7 +85,7 @@ const brand = (
     check: options.check ?? false,
     updateDriftBaseline: options.updateDriftBaseline ?? false,
     skipTypecheck: true,
-    guards: options.guards ?? [],
+    ...(options.useDefaultGuards ? {} : { guards: options.guards ?? [] }),
   });
 
 const sha256 = (text: string) =>
@@ -471,6 +473,9 @@ describe("kin-brand", () => {
         "x",
       );
 
+      const { version } = yield* decodeBrandVersion(
+        yield* fs.readFileString(path.join(repo, "branding/version.json")),
+      );
       const assertBranded = Effect.fn("assertBranded")(function* () {
         // Every icon the web app ships and every one the server build copies over them is Kin's.
         const icons = (yield* fs.readDirectory(assets, { recursive: true })).filter(inScope);
@@ -492,13 +497,17 @@ describe("kin-brand", () => {
           yield* fs.readFileString(path.join(repo, "apps/web/public/manifest.webmanifest")),
           '"short_name": "Avalon Flow"',
         );
+        assert.include(
+          yield* fs.readFileString(path.join(repo, "apps/web/src/branding.ts")),
+          `export const APP_DISPLAY_VERSION = ${JSON.stringify(version)};`,
+        );
         assert.strictEqual(
           yield* fs.readFileString(path.join(repo, outside)),
           yield* fs.readFileString(path.join(checkout, outside)),
         );
       });
       // Outside the scope nothing changes, and its rules don't count as matching nothing.
-      yield* brand(repo, target, { inPlace: true, scope: "web" });
+      yield* brand(repo, target, { inPlace: true, scope: "web", useDefaultGuards: true });
       yield* assertBranded();
       assert.isFalse(yield* fs.exists(target));
       // A second run refuses the branded tree rather than branding it twice.
