@@ -25,6 +25,7 @@ import {
   decodeIssueDetailListJson,
   decodeIssueListJson,
   decodeIssueStatesJson,
+  decodeRestIssueStatesJson,
   decodeIssueNotesJson,
   withMentionReference,
   decodeLabelEventsJson,
@@ -36,6 +37,7 @@ import {
   ISSUE_AWARD_EMOJI_GRAPHQL_QUERY,
   ISSUE_STATES,
   ISSUE_STATES_GRAPHQL_QUERY,
+  isUnsupportedIssueStatesGraphql,
   PAGE_SIZE,
   type GitLabTemplateEntry,
 } from "./gitLabIssueJson.ts";
@@ -204,36 +206,40 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
     const refused = (operation: string, detail: string) =>
       new IssueTrackerError({ tracker: KIND, operation, reason: "failed", detail });
 
-    const api = (input: {
+    const executeApi = (input: {
       readonly cwd: string;
       readonly host: string;
-      readonly operation: string;
       readonly path: string;
       readonly method?: string;
       readonly body?: unknown;
       readonly includeHeaders?: boolean;
+      readonly acceptNonZeroOutput?: (stdout: string, stderr: string) => boolean;
     }) =>
-      gitlab
-        .execute({
-          cwd: input.cwd,
-          host: input.host,
-          args: [
-            "api",
-            input.path,
-            ...(input.includeHeaders === true ? ["--include"] : []),
-            ...(input.method === undefined ? [] : ["--method", input.method]),
-            // A JSON body from stdin: argv is visible in process listings, and `glab api --input`
-            // sends no Content-Type of its own, which GitLab answers with HTTP 415.
-            ...(input.body === undefined
-              ? []
-              : ["--input", "-", "--header", "Content-Type: application/json"]),
-          ],
-          ...(input.body === undefined ? {} : { stdin: encodeBody(input.body) }),
-        })
-        .pipe(
-          Effect.map((result) => result.stdout.trim()),
-          Effect.mapError(fail(input.operation)),
-        );
+      gitlab.execute({
+        cwd: input.cwd,
+        host: input.host,
+        args: [
+          "api",
+          input.path,
+          ...(input.includeHeaders === true ? ["--include"] : []),
+          ...(input.method === undefined ? [] : ["--method", input.method]),
+          // A JSON body from stdin: argv is visible in process listings, and `glab api --input`
+          // sends no Content-Type of its own, which GitLab answers with HTTP 415.
+          ...(input.body === undefined
+            ? []
+            : ["--input", "-", "--header", "Content-Type: application/json"]),
+        ],
+        ...(input.body === undefined ? {} : { stdin: encodeBody(input.body) }),
+        ...(input.acceptNonZeroOutput === undefined
+          ? {}
+          : { acceptNonZeroOutput: input.acceptNonZeroOutput }),
+      });
+
+    const api = (input: Parameters<typeof executeApi>[0] & { readonly operation: string }) =>
+      executeApi(input).pipe(
+        Effect.map((result) => result.stdout.trim()),
+        Effect.mapError(fail(input.operation)),
+      );
 
     const read = <A>(input: {
       readonly cwd: string;
@@ -491,22 +497,43 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
         );
       }),
 
-      getIssueStates: (input) => {
+      getIssueStates: Effect.fn("GitLabIssueTracker.getIssueStates")(function* (input) {
         const iids = [...new Set(input.keys.filter((key) => parseNumber(key) !== null))];
-        if (iids.length === 0) return Effect.succeed({ states: [] });
-        return read({
-          cwd: input.cwd,
-          host: input.host,
-          operation: "getIssueStates",
+        if (iids.length === 0) return { states: [] };
+        const operation = "getIssueStates";
+        const { cwd, host } = input;
+        const result = yield* executeApi({
+          cwd,
+          host,
           path: "graphql",
           method: "POST",
           body: {
             query: ISSUE_STATES_GRAPHQL_QUERY,
             variables: { fullPath: input.scope.trim(), iids, first: iids.length },
           },
-          decode: decodeIssueStatesJson,
+          // glab exits nonzero even for HTTP 200 responses containing GraphQL validation errors.
+          acceptNonZeroOutput: (stdout, stderr) =>
+            isUnsupportedIssueStatesGraphql(stdout) || /\(HTTP (404|405|501)\)/.test(stderr),
+        }).pipe(Effect.mapError(fail(operation)));
+        if (result.exitCode === 0) {
+          const decoded = decodeIssueStatesJson(result.stdout);
+          if (Result.isSuccess(decoded)) return decoded.success;
+          if (!isUnsupportedIssueStatesGraphql(result.stdout)) {
+            return yield* unreadable(operation, decoded.failure);
+          }
+        }
+        return yield* read({
+          cwd,
+          host,
+          operation,
+          path: `projects/${projectPath(input.scope)}/issues?${query([
+            ["scope", "all"],
+            ["per_page", String(iids.length)],
+            ...iids.map((iid) => ["iids[]", iid] as const),
+          ])}`,
+          decode: decodeRestIssueStatesJson,
         });
-      },
+      }),
 
       getIssue: (input) =>
         issuePath(input, "getIssue").pipe(

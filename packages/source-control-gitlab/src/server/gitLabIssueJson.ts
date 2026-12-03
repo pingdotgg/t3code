@@ -168,6 +168,7 @@ export const ISSUE_STATES_GRAPHQL_QUERY = `query($fullPath: ID!, $iids: [String!
 
 const decodeIssueStates = decodeJsonResult(
   Schema.Struct({
+    errors: Schema.optional(Schema.Array(Schema.Unknown).check(Schema.isMaxLength(0))),
     data: Schema.Struct({
       project: Schema.Struct({
         issues: Schema.Struct({
@@ -185,6 +186,21 @@ const decodeIssueStates = decodeJsonResult(
   }),
 );
 
+const decodeUnsupportedIssueStatesGraphql = decodeJsonResult(
+  Schema.Struct({
+    errors: Schema.NonEmptyArray(
+      Schema.Struct({
+        extensions: Schema.Struct({
+          code: Schema.Literals(["undefinedField", "argumentNotAccepted", "variableMismatch"]),
+        }),
+      }),
+    ),
+  }),
+);
+
+export const isUnsupportedIssueStatesGraphql = (raw: string): boolean =>
+  Result.isSuccess(decodeUnsupportedIssueStatesGraphql(raw));
+
 export function decodeIssueStatesJson(
   raw: string,
 ): Result.Result<IssueStatesResult, DecodeFailure> {
@@ -194,6 +210,30 @@ export function decodeIssueStatesJson(
       state: toIssueState(state),
       updatedAt,
       closedAt,
+    })),
+  }));
+}
+
+const decodeRestIssueStates = decodeJsonResult(
+  Schema.Array(
+    Schema.Struct({
+      iid: RawIssueSchema.fields.iid,
+      state: Schema.String,
+      updated_at: RawIssueSchema.fields.updated_at,
+      closed_at: RawIssueSchema.fields.closed_at,
+    }),
+  ),
+);
+
+export function decodeRestIssueStatesJson(
+  raw: string,
+): Result.Result<IssueStatesResult, DecodeFailure> {
+  return Result.map(decodeRestIssueStates(raw), (issues) => ({
+    states: issues.map((issue) => ({
+      key: String(issue.iid),
+      state: toIssueState(issue.state),
+      updatedAt: issue.updated_at,
+      closedAt: trimmed(issue.closed_at),
     })),
   }));
 }

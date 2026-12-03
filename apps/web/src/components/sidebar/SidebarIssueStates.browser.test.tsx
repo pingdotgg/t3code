@@ -1,5 +1,6 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
+  IssueOperationError,
   IssueTrackerKind,
   WS_METHODS,
   type IssueDetail,
@@ -82,6 +83,12 @@ it("batches GitLab badges and shares their state with on-demand details", async 
     stateBatches.push(keys);
     const opened = (key: string) => ({ key, state, updatedAt: batchUpdatedAt, closedAt: null });
     if (stateBatches.length <= 4) return Effect.succeed({ states: keys.map(opened) });
+    if (stateBatches.length === 6) {
+      return Effect.fail(
+        new IssueOperationError({ operation: "states", detail: "GitLab temporarily unavailable" }),
+      );
+    }
+    if (stateBatches.length === 7) return Effect.succeed({ states: [] });
     return Effect.promise(() => lateBatch.promise).pipe(
       Effect.as({
         states: keys.map((key) =>
@@ -97,7 +104,7 @@ it("batches GitLab badges and shares their state with on-demand details", async 
     detailReads.push(input);
     const closedAt = input.refresh ? confirmedAt : issue.linkedAt;
     return Effect.succeed({
-      ...issue,
+      ...(input.key === otherIssue.key ? otherIssue : issue),
       title: "On-demand issue title",
       state: closed,
       author: null,
@@ -199,4 +206,25 @@ it("batches GitLab badges and shares their state with on-demand details", async 
   await expect.element(closedBadge).toBeVisible();
   await expect.element(page.getByText("Closed", { exact: true })).toBeVisible();
   expect(stateBatches).toHaveLength(5);
+
+  await act(() => appAtomRegistry.refresh(issueState));
+  await vi.waitFor(() => expect(stateBatches[5]).toEqual([issue.key]));
+  await act(() => appAtomRegistry.refresh(otherState));
+  await vi.waitFor(() => expect(stateBatches[6]).toEqual([otherIssue.key]));
+  await vi.waitFor(() => expect(appAtomRegistry.get(otherState)).toBeNull());
+  await expect.element(closedBadge).toBeVisible();
+
+  const otherDetail = issueEnvironment.detail({ environmentId: ENVIRONMENT_ID, input: otherIssue });
+  using _otherDetail = { [Symbol.dispose]: appAtomRegistry.mount(otherDetail) };
+  await vi.waitFor(() =>
+    expect(appAtomRegistry.get(otherDetail)).toMatchObject({ _tag: "Success", waiting: false }),
+  );
+  expect(detailReads.at(-1)).toMatchObject({ key: otherIssue.key });
+  expect(appAtomRegistry.get(otherState)).toBeNull();
+
+  await act(() => {
+    issueEnvironment.oweDetailRefresh(appAtomRegistry, otherDetail);
+    appAtomRegistry.refresh(otherDetail);
+  });
+  await vi.waitFor(() => expect(appAtomRegistry.get(otherState)?.category).toBe("closed"));
 });

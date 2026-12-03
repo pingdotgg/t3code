@@ -447,6 +447,19 @@ describe("VcsProcess.run", () => {
     }).pipe(Effect.scoped, provideLive, Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("keeps the output of an explicitly accepted nonzero exit", () =>
+    Effect.gen(function* () {
+      const result = yield* run({
+        operation: "test.accepted-exit",
+        command: "node",
+        args: ["-e", "process.stdout.write('expected response'); process.exit(1)"],
+        cwd: process.cwd(),
+        acceptNonZeroOutput: (stdout) => stdout === "expected response",
+      });
+      expect(result).toMatchObject({ exitCode: 1, stdout: "expected response" });
+    }).pipe(provideLive, Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("classifies authentication failures without retaining stderr", () =>
     Effect.gen(function* () {
       const secretStderr = "authentication failed for token super-secret-token";
@@ -455,6 +468,7 @@ describe("VcsProcess.run", () => {
         command: "node",
         args: ["-e", "process.stderr.write(process.argv[1]); process.exit(1)", secretStderr],
         cwd: process.cwd(),
+        acceptNonZeroOutput: () => false,
       }).pipe(Effect.flip);
 
       expect(error).toBeInstanceOf(VcsProcessExitError);

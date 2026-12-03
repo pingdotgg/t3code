@@ -36,6 +36,7 @@ export interface VcsProcessInput {
   readonly onSpawn?: () => void;
   readonly env?: NodeJS.ProcessEnv;
   readonly allowNonZeroExit?: boolean;
+  readonly acceptNonZeroOutput?: SourceControlProcessInput["acceptNonZeroOutput"];
   readonly timeoutMs?: number;
   readonly maxOutputBytes?: number;
   readonly outputMode?: ProcessRunner.ProcessRunInput["outputMode"];
@@ -360,7 +361,11 @@ export const make = Effect.gen(function* () {
       return yield* new VcsProcessMissingExitCodeError(baseError);
     }
 
-    if (!input.allowNonZeroExit && result.code !== 0) {
+    if (
+      result.code !== 0 &&
+      !input.allowNonZeroExit &&
+      !input.acceptNonZeroOutput?.(result.stdout, result.stderr)
+    ) {
       const failureKind = classifyNonZeroExit(result.stderr, input.classifyFailure);
       const error = VcsProcessExitError.fromProcessExit(
         baseError,

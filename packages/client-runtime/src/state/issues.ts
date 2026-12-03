@@ -42,7 +42,7 @@ import type { RpcSession } from "../rpc/session.ts";
 type IssueStatesRequest = ReturnType<typeof requestInSession<typeof WS_METHODS.issuesStates>>;
 
 interface GitLabStateRead {
-  readonly snapshot: IssueStateSnapshot;
+  readonly snapshot: IssueStateSnapshot | null;
   readonly order: number;
   readonly mayBeCached: boolean;
 }
@@ -53,7 +53,7 @@ class IssueStateRequest extends Request.Class<
     session: RpcSession;
     supervisor: EnvironmentSupervisor.EnvironmentSupervisor["Service"];
   },
-  GitLabStateRead | null,
+  GitLabStateRead,
   Effect.Error<IssueStatesRequest>
 > {}
 
@@ -292,19 +292,19 @@ export function createIssueEnvironmentAtoms<R, E>(
     const atom = gitLabState(issueKey(target));
     const previous = registry.get(atom);
     if (previous) {
-      // GraphQL has second precision. For ties, prefer a fresh read, then the one that started last.
-      const second = Math.floor(Date.parse(snapshot.updatedAt) / 1_000);
-      const previousSecond = Math.floor(Date.parse(previous.snapshot.updatedAt) / 1_000);
-      if (second < previousSecond) return;
-      if (
-        second === previousSecond &&
-        (mayBeCached === previous.mayBeCached ? order < previous.order : mayBeCached)
-      ) {
-        return;
+      if (snapshot === null || previous.snapshot === null) {
+        // A missing issue has no timestamp. Only a later, fresh read can supersede it.
+        if (mayBeCached || order < previous.order) return;
+      } else {
+        // GraphQL has second precision. For ties, prefer a fresh read, then the one that started last.
+        const second = Math.floor(Date.parse(snapshot.updatedAt) / 1_000);
+        const previousSecond = Math.floor(Date.parse(previous.snapshot.updatedAt) / 1_000);
+        const olderRead =
+          mayBeCached === previous.mayBeCached ? order < previous.order : mayBeCached;
+        if (second < previousSecond || (second === previousSecond && olderRead)) return;
       }
     }
-    const { state, updatedAt, closedAt } = snapshot;
-    registry.set(atom, { snapshot: { state, updatedAt, closedAt }, order, mayBeCached });
+    registry.set(atom, { snapshot, order, mayBeCached });
   };
   const commandScheduler = createAtomCommandScheduler();
   const serialPerEnvironment = {
@@ -360,9 +360,13 @@ export function createIssueEnvironmentAtoms<R, E>(
         if (input.tracker !== "gitlab") return read;
         const order = ++stateReadOrder;
         return read.pipe(
-          Effect.tap((snapshot) =>
+          Effect.tap(({ state, updatedAt, closedAt }) =>
             Effect.map(AtomRegistry.AtomRegistry, (registry) => {
-              rememberGitLabState(target, { snapshot, order, mayBeCached: !refresh }, registry);
+              rememberGitLabState(
+                target,
+                { snapshot: { state, updatedAt, closedAt }, order, mayBeCached: !refresh },
+                registry,
+              );
             }),
           ),
         );
@@ -380,7 +384,7 @@ export function createIssueEnvironmentAtoms<R, E>(
     return Atom.transform(detailQuery(target, scope ?? undefined), (get, query) => {
       const detail = get(query);
       const shared = get(atom)?.snapshot;
-      return shared === undefined
+      return shared == null
         ? detail
         : AsyncResult.map(detail, (issue) =>
             issue.state.category === shared.state.category && issue.closedAt === shared.closedAt
@@ -418,14 +422,21 @@ export function createIssueEnvironmentAtoms<R, E>(
             Effect.map(
               ({ states }) =>
                 new Map(
-                  states.map((snapshot) => [snapshot.key, { snapshot, order, mayBeCached: false }]),
+                  states.map(({ key, state, updatedAt, closedAt }) => [
+                    key,
+                    { state, updatedAt, closedAt },
+                  ]),
                 ),
             ),
             Effect.exit,
           );
           for (const entry of batch) {
             entry.completeUnsafe(
-              Exit.map(result, (states) => states.get(entry.request.ref.key) ?? null),
+              Exit.map(result, (states) => ({
+                snapshot: states.get(entry.request.ref.key) ?? null,
+                order,
+                mayBeCached: false,
+              })),
             );
           }
         }),
@@ -456,7 +467,7 @@ export function createIssueEnvironmentAtoms<R, E>(
     const status = gitLabState(key);
     return Atom.transform(query, (get, source) => {
       get(source);
-      return get(status)?.snapshot.state ?? null;
+      return get(status)?.snapshot?.state ?? null;
     });
   });
   const refreshDetail =
