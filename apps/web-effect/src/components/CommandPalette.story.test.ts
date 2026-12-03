@@ -161,6 +161,10 @@ describe("CommandPalette", () => {
               operation: SidebarOperation.AddProject({ workspaceRoot: "/work", title: "work" }),
             }),
           );
+        // A held Enter submits the folder again before the add replies; it adds once.
+        s.keepPending(AddPaletteProject)
+          .send(CommandPaletteMessage.PressedEnter({ primaryModifier: true }))
+          .expectExact(AddPaletteProject);
         const project = { environmentId: memoryEnvironmentId, projectId: ProjectId.make("work") };
         s.resolve(AddPaletteProject, CommandPaletteMessage.AddedProject({ project })).emitted(
           CommandPaletteEvents.RequestedCreateThread({ project }),

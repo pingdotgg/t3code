@@ -310,6 +310,8 @@ export const CommandPaletteModel = Schema.Struct({
   /** The folder pick's thread while `inputMode` is "workspace-folder", and its move in flight. */
   workspaceFolder: Schema.NullOr(WorkspaceFolderTarget),
   workspaceFolderPending: Schema.Boolean,
+  /** The folder an add is in flight for, as `environmentId\0path`; a held Enter adds it once. */
+  addingProject: Schema.NullOr(Schema.String),
   /** The open thread's machine moves thread workspaces for this session. */
   workspaceMoves: Schema.NullOr(
     Schema.Struct({ environmentId: EnvironmentId, canMove: Schema.Boolean }),
@@ -1601,6 +1603,7 @@ const reset = {
   error: null,
   workspaceFolder: null,
   workspaceFolderPending: false,
+  addingProject: null,
 } satisfies Partial<CommandPaletteModel>;
 
 const ACTION_ICONS: Record<string, LucideIconNode> = {
@@ -2296,10 +2299,12 @@ const submitPath = (raw: string, environmentId: EnvironmentId | null) =>
             .run(RunPaletteOperations.make({ operations: [operation] }))
             .emit(CommandPaletteEvents.RequestedClose());
     }
+    const adding = `${target}\0${path}`;
+    if ($.model.addingProject === adding) return $.model;
     const operation = addProjectOperation("add-project-path", path, on, null);
     return operation === null
       ? $.model
-      : $.evolve({ error: null }).run(AddPaletteProject.make({ operation }));
+      : $.evolve({ error: null, addingProject: adding }).run(AddPaletteProject.make({ operation }));
   });
 
 const errorToast = (id: string, title: string, description: string) =>
@@ -2450,9 +2455,9 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
         : $.evolve(reset).emit(CommandPaletteEvents.RequestedClose()),
     // A closed palette shows nothing, so a failure that lands after it closed is a toast.
     FailedPaletteOperation: ($, { message }) => {
-      if ($.props.open) return $.evolve({ error: message });
+      if ($.props.open) return $.evolve({ error: message, addingProject: null });
       const m = messagesFor($.reads.i18n.locale);
-      return $.send(
+      return $.evolve({ addingProject: null }).send(
         Toast.Owner,
         Toast.add({
           id: "palette-command",
@@ -2477,9 +2482,9 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
     PressedShortcut: ($, { command }) => $.combine(pressedShortcut(command)),
     ClosedGuestShare: ($) => $.evolve({ guestShareThread: null }),
     AddedProject: ($, { project }) =>
-      $.emit(CommandPaletteEvents.RequestedCreateThread({ project })).emit(
-        CommandPaletteEvents.RequestedClose(),
-      ),
+      $.evolve({ addingProject: null })
+        .emit(CommandPaletteEvents.RequestedCreateThread({ project }))
+        .emit(CommandPaletteEvents.RequestedClose()),
     ReceivedEnvironments: ($, { environments }) => $.evolve({ environments }),
     ReceivedPortForwards: ($, { forwards }) => $.evolve({ portForwards: forwards }),
     ReceivedBrowseAccess: ($, { environmentId, readable }) =>
