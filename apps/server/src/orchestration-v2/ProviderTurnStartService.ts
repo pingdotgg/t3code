@@ -2319,11 +2319,12 @@ export const layer: Layer.Layer<
         });
         return;
       }
-      // Without native resume, a usage-limit continuation sends its stored prompt instead.
+      // Keep the stored continuation prompt when the provider cannot resume after a limit.
       const usageLimitResume =
         run.usageLimitContinuationOfRunId !== undefined &&
         attempt.reason !== "steering_restart" &&
-        session.resumeTurn !== undefined;
+        session.resumeTurn !== undefined &&
+        session.canResumeTurnAfterUsageLimit?.(run.modelSelection) !== false;
       const runningProviderThread: OrchestrationV2ProviderThread = {
         ...loadedProviderThread,
         contextUsage: handoffUsage,
