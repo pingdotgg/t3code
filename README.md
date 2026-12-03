@@ -8,7 +8,7 @@ Avalon Flow is the place where a team's people and AI agents work together. The 
 
 It runs on your team's own computer, and its agents use your team's own AI subscriptions.
 
-**Avalon Flow is an unofficial fork built on the [T3 Code](https://github.com/pingdotgg/t3code#readme) source code.** It is not affiliated with, endorsed by, or maintained by T3 Tools, Inc. Please don't take Avalon Flow's questions or problems to T3 Code.
+**Avalon Flow is an independent product built on the [T3 Code](https://github.com/pingdotgg/t3code#readme) source code.** It is not an official T3 Code product and is not affiliated with, endorsed by, or maintained by T3 Tools, Inc.; T3 Code and its name and marks belong to them. Please don't take Avalon Flow's questions or problems to T3 Code.
 
 ## What it does today
 

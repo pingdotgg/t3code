@@ -1,6 +1,6 @@
 # Contributing to Avalon Flow
 
-Avalon Flow is an unofficial fork built on the T3 Code source code. This file is about changes to
+Avalon Flow is an independent product built on the T3 Code source code; it is not an official T3 Code product. This file is about changes to
 Avalon Flow. A change to T3 Code itself belongs in T3 Code's own repository, under its own rules;
 this fork takes T3 Code's changes when it syncs (see [KIN.md](KIN.md)).
 
