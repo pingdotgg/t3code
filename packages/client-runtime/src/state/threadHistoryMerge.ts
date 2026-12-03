@@ -1,4 +1,5 @@
 import type {
+  OrchestrationV2ConversationMessage,
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2Subagent,
   OrchestrationV2ThreadHistoryPage,
@@ -6,6 +7,7 @@ import type {
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import { isOrchestrationV2TurnItemVisible } from "@t3tools/shared/orchestrationV2Timeline";
+import * as DateTime from "effect/DateTime";
 
 export type ThreadHistoryGapSeam = {
   readonly seamItemId: string;
@@ -124,6 +126,127 @@ function interleavePage(
   return merged;
 }
 
+function messageFromHistoryTurnItem(
+  item: OrchestrationV2TurnItem,
+): OrchestrationV2ConversationMessage | null {
+  if (item.type === "user_message") {
+    if (item.textOmitted === true) return null;
+    return {
+      id: item.messageId,
+      threadId: item.threadId,
+      runId: item.runId,
+      nodeId: item.nodeId,
+      role: "user",
+      text: item.text,
+      attachments: item.attachments,
+      streaming: false,
+      createdBy: item.createdBy,
+      creationSource: item.creationSource,
+      createdAt: item.startedAt ?? item.updatedAt,
+      updatedAt: item.updatedAt,
+      ...(item.context === undefined ? {} : { context: item.context }),
+      ...(item.scheduledTaskId === undefined ? {} : { scheduledTaskId: item.scheduledTaskId }),
+      ...(item.senderThreadId === undefined ? {} : { senderThreadId: item.senderThreadId }),
+      ...(item.linkedSender === undefined ? {} : { linkedSender: item.linkedSender }),
+      ...(item.idleCompaction === undefined ? {} : { idleCompaction: item.idleCompaction }),
+      ...(item.workflowScript === undefined ? {} : { workflowScript: item.workflowScript }),
+    };
+  }
+  if (item.type === "assistant_message") {
+    if (item.textOmitted === true) return null;
+    return {
+      id: item.messageId,
+      threadId: item.threadId,
+      runId: item.runId,
+      nodeId: item.nodeId,
+      role: "assistant",
+      text: item.text,
+      attachments: item.attachments ?? [],
+      streaming: item.streaming,
+      createdBy: "agent",
+      creationSource: "provider",
+      createdAt: item.startedAt ?? item.updatedAt,
+      updatedAt: item.updatedAt,
+    };
+  }
+  return null;
+}
+
+function mergeRestoredHistoryMessages(
+  projection: OrchestrationV2ThreadProjection,
+  page: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+  turnItemById: ReadonlyMap<string, OrchestrationV2TurnItem>,
+): OrchestrationV2ThreadProjection["messages"] {
+  const existingIds = new Set<string>(projection.messages.map((message) => message.id));
+  const restored: Array<{
+    readonly message: OrchestrationV2ConversationMessage;
+    readonly ordinal: number;
+  }> = [];
+  for (const row of page) {
+    if (row.visibility !== "local" && row.sourceThreadId !== projection.thread.id) continue;
+    const message = messageFromHistoryTurnItem(row.item);
+    if (message === null || existingIds.has(message.id)) continue;
+    existingIds.add(message.id);
+    restored.push({ message, ordinal: row.item.ordinal });
+  }
+  if (restored.length === 0) return projection.messages;
+
+  restored.sort(
+    (left, right) =>
+      left.ordinal - right.ordinal ||
+      DateTime.toEpochMillis(left.message.createdAt) -
+        DateTime.toEpochMillis(right.message.createdAt) ||
+      left.message.id.localeCompare(right.message.id),
+  );
+
+  const ordinalByMessageId = new Map<string, number>();
+  for (const item of turnItemById.values()) {
+    if (item.type !== "user_message" && item.type !== "assistant_message") continue;
+    const previous = ordinalByMessageId.get(item.messageId);
+    if (previous === undefined || item.ordinal < previous) {
+      ordinalByMessageId.set(item.messageId, item.ordinal);
+    }
+  }
+  const runOrdinalById = new Map(projection.runs.map((run) => [run.id, run.ordinal]));
+
+  const comesBefore = (
+    candidate: OrchestrationV2ConversationMessage,
+    candidateOrdinal: number,
+    existing: OrchestrationV2ConversationMessage,
+  ): boolean => {
+    const existingOrdinal = ordinalByMessageId.get(existing.id);
+    if (existingOrdinal !== undefined) return candidateOrdinal < existingOrdinal;
+    const delta =
+      DateTime.toEpochMillis(candidate.createdAt) - DateTime.toEpochMillis(existing.createdAt);
+    if (delta !== 0) return delta < 0;
+    const candidateRunOrdinal =
+      candidate.runId === null ? undefined : runOrdinalById.get(candidate.runId);
+    const existingRunOrdinal =
+      existing.runId === null ? undefined : runOrdinalById.get(existing.runId);
+    if (
+      candidateRunOrdinal !== undefined &&
+      existingRunOrdinal !== undefined &&
+      candidateRunOrdinal !== existingRunOrdinal
+    ) {
+      return candidateRunOrdinal < existingRunOrdinal;
+    }
+    if (existing.workflowScript === true) return false;
+    if (existing.role === "user" && candidate.role === "assistant") return false;
+    if (existing.role === "assistant" && candidate.role === "user") return true;
+    return true;
+  };
+
+  const merged = projection.messages.slice();
+  for (const { message, ordinal } of restored) {
+    let index = 0;
+    while (index < merged.length && !comesBefore(message, ordinal, merged[index]!)) {
+      index += 1;
+    }
+    merged.splice(index, 0, message);
+  }
+  return merged;
+}
+
 export function mergeOlderHistoryIntoProjection(
   projection: OrchestrationV2ThreadProjection,
   olderItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
@@ -235,13 +358,16 @@ export function mergeOlderHistoryIntoProjection(
       ? placeByOrdinal(projection.visibleTurnItems, page)
       : interleavePage(projection.visibleTurnItems, page, pageKeys);
   }
+  const messages = mergeRestoredHistoryMessages(projection, page, turnItemById);
   if (
+    messages === projection.messages &&
     visible.length === projection.visibleTurnItems.length &&
     visible.every((row, index) => row === projection.visibleTurnItems[index])
   )
     return projection;
   return {
     ...projection,
+    messages,
     turnItems: [...turnItemById.values()],
     visibleTurnItems: renumberVisible(visible),
   };

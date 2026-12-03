@@ -155,11 +155,13 @@ export const layer = HttpApiBuilder.group(
           typeof threadManagement.getThreadSnapshotWindow
         >[1]["anchorThreadId"],
         deferWork = false,
+        pruneOffWindowMessages = false,
       ) {
         return yield* threadManagement
           .getThreadSnapshotWindow(threadId, {
             rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
             deferWork,
+            pruneOffWindowMessages,
             userTurnLimit:
               anchorItemId === undefined
                 ? THREAD_HISTORY_PAGE_POLICY.maxUserTurns
@@ -253,15 +255,18 @@ export const layer = HttpApiBuilder.group(
         Effect.fn("environment.orchestration.threadBoundedSnapshot")(function* (args) {
           yield* annotateEnvironmentRequest(args.endpoint.name);
           yield* requireEnvironmentScope(AuthOrchestrationReadScope);
+          const pruneOffWindowMessages = args.query.pruneOffWindowMessages === "1";
           const snapshot = yield* loadThreadSnapshotWindow(
             args.params.threadId,
             undefined,
             undefined,
             args.query.deferWork === "1",
+            pruneOffWindowMessages,
           ).pipe(traceLocalHandlerWork);
           const bounded = buildBoundedThreadProjection({
             projection: snapshot.projection,
             snapshotSequence: snapshot.snapshotSequence,
+            pruneOffWindowMessages,
           });
           return {
             snapshotSequence: snapshot.snapshotSequence,

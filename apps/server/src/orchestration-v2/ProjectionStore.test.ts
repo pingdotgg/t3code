@@ -12864,4 +12864,499 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       }
     }),
   );
+
+  it.effect(
+    "prunes off-window running messages via indexed lookups while retaining pending-task, checkpoint, handoff, and delegated references",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const sql = yield* SqlClient.SqlClient;
+        const threadId = ThreadId.make("thread:prune-off-window-messages");
+        const projectId = ProjectId.make("project:prune-off-window-messages");
+        const driver = ProviderDriverKind.make("claudeAgent");
+        const providerInstanceId = ProviderInstanceId.make("claudeAgent");
+        const modelSelection: ModelSelection = {
+          instanceId: providerInstanceId,
+          model: "claude-sonnet-4-6",
+        };
+        const providerThreadId = ProviderThreadId.make("pt:prune-off-window-messages");
+        const settledBgRunId = RunId.make("run:prune:bg-task");
+        const checkpointRunId = RunId.make("run:prune:checkpoint");
+        const activeRunId = RunId.make("run:prune:active");
+        const bgUserId = MessageId.make("msg:prune:bg-user");
+        const bgOldAssistantId = MessageId.make("msg:prune:bg-asst-old");
+        const bgLatestAssistantId = MessageId.make("msg:prune:bg-asst-latest");
+        const cpUserId = MessageId.make("msg:prune:cp-user");
+        const cpLatestAssistantId = MessageId.make("msg:prune:cp-asst-latest");
+        const activeUserId = MessageId.make("msg:prune:active-user");
+        const steerUserId = MessageId.make("msg:prune:steer-user");
+        const delegatedId = MessageId.make("msg:prune:delegated");
+        const deliveryId = MessageId.make("msg:prune:delivery");
+        const handoffSummaryId = MessageId.make("msg:prune:handoff-summary");
+        const streamingId = MessageId.make("msg:prune:streaming");
+        const visibleAssistantId = MessageId.make("msg:prune:visible-assistant");
+        const ts = (seconds: number) => DateTime.makeUnsafe(Date.UTC(2026, 8, 29, 0, 0, seconds));
+
+        yield* store.apply({
+          id: EventId.make("ev:prune:thread"),
+          type: "thread.created",
+          threadId,
+          occurredAt: ts(0),
+          payload: {
+            id: threadId,
+            projectId,
+            title: "Prune off-window messages",
+            providerInstanceId,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            activeProviderThreadId: providerThreadId,
+            lineage: {
+              rootThreadId: threadId,
+              parentThreadId: null,
+              relationshipToParent: null,
+            },
+            forkedFrom: null,
+            createdBy: "user",
+            creationSource: "web",
+            createdAt: ts(0),
+            updatedAt: ts(0),
+            archivedAt: null,
+            settledOverride: null,
+            settledAt: null,
+            lastVisitedAt: null,
+            deletedAt: null,
+          },
+        });
+        yield* store.apply({
+          id: EventId.make("ev:prune:pt"),
+          type: "provider-thread.updated",
+          threadId,
+          driver,
+          providerInstanceId,
+          occurredAt: ts(1),
+          payload: {
+            id: providerThreadId,
+            driver,
+            providerInstanceId,
+            providerSessionId: null,
+            appThreadId: threadId,
+            ownerNodeId: null,
+            nativeThreadRef: null,
+            nativeConversationHeadRef: null,
+            status: "active",
+            firstRunOrdinal: 1,
+            lastRunOrdinal: 3,
+            handoffIds: [],
+            forkedFrom: null,
+            pendingBackgroundTasks: [
+              { kind: "command", taskId: "bg_task_1", runId: settledBgRunId },
+            ],
+            contextUsage: null,
+            nativeMetadata: null,
+            goal: null,
+            createdAt: ts(1),
+            updatedAt: ts(1),
+          },
+        });
+        const applyRun = (
+          id: RunId,
+          ordinal: number,
+          status: "completed" | "running",
+          userMessageId: MessageId,
+          at: DateTime.Utc,
+          extra?: {
+            readonly delegatedCompletion?: NonNullable<OrchestrationV2ProviderThread["goal"]>;
+          },
+        ) =>
+          store.apply({
+            id: EventId.make(`ev:prune:run:${id}`),
+            type: "run.created",
+            threadId,
+            runId: id,
+            occurredAt: at,
+            payload: {
+              id,
+              threadId,
+              ordinal,
+              providerInstanceId,
+              modelSelection,
+              providerThreadId,
+              userMessageId,
+              rootNodeId: null,
+              activeAttemptId: null,
+              status,
+              requestedAt: at,
+              startedAt: at,
+              completedAt: status === "completed" ? at : null,
+              checkpointId: null,
+              contextHandoffId: null,
+              ...(extra as Record<string, unknown>),
+            },
+          });
+        yield* applyRun(settledBgRunId, 1, "completed", bgUserId, ts(1));
+        yield* applyRun(checkpointRunId, 2, "completed", cpUserId, ts(2));
+        yield* store.apply({
+          id: EventId.make("ev:prune:run:active"),
+          type: "run.created",
+          threadId,
+          runId: activeRunId,
+          occurredAt: ts(3),
+          payload: {
+            id: activeRunId,
+            threadId,
+            ordinal: 3,
+            providerInstanceId,
+            modelSelection,
+            providerThreadId,
+            userMessageId: activeUserId,
+            rootNodeId: null,
+            activeAttemptId: null,
+            status: "running",
+            requestedAt: ts(3),
+            startedAt: ts(3),
+            completedAt: null,
+            checkpointId: null,
+            contextHandoffId: null,
+            delegatedCompletion: {
+              disposition: "open",
+              nextGeneration: 2,
+              delivery: {
+                generation: 1,
+                messageId: deliveryId,
+                taskIds: [NodeId.make("task:prune:1")],
+              },
+            },
+          },
+        });
+        const scopeId = CheckpointScopeId.make("scope:prune:1");
+        yield* store.apply({
+          id: EventId.make("ev:prune:scope"),
+          type: "checkpoint-scope.created",
+          threadId,
+          occurredAt: ts(2),
+          payload: {
+            id: scopeId,
+            threadId,
+            runId: checkpointRunId,
+            nodeId: NodeId.make("node:prune:cp"),
+            parentScopeId: null,
+            providerThreadId: null,
+            kind: "root_run",
+            ordinalWithinParent: 0,
+            advancesAppRunCount: true,
+            cwd: "/workspace",
+            createdAt: ts(2),
+          },
+        });
+        yield* store.apply({
+          id: EventId.make("ev:prune:checkpoint"),
+          type: "checkpoint.captured",
+          threadId,
+          occurredAt: ts(2),
+          payload: {
+            id: CheckpointId.make("cp:prune:1"),
+            threadId,
+            scopeId,
+            runId: checkpointRunId,
+            nodeId: NodeId.make("node:prune:cp"),
+            parentCheckpointId: null,
+            ordinalWithinScope: 1,
+            appRunOrdinal: 2,
+            ref: CheckpointRef.make("refs/t3/checkpoints/prune-1"),
+            status: "ready",
+            files: [],
+            capturedAt: ts(2),
+          },
+        });
+        yield* store.apply({
+          id: EventId.make("ev:prune:handoff"),
+          type: "context-handoff.updated",
+          threadId,
+          occurredAt: ts(3),
+          payload: {
+            id: ContextHandoffId.make("handoff:prune:1"),
+            threadId,
+            targetRunId: activeRunId,
+            fromProviderThreadIds: [],
+            toProviderThreadId: providerThreadId,
+            coveredRunOrdinals: { from: 1, to: 2 },
+            strategy: "full_thread_summary",
+            status: "ready",
+            summaryMessageId: handoffSummaryId,
+            summaryText: "Summary",
+            createdByProviderInstanceId: providerInstanceId,
+            createdAt: ts(3),
+            updatedAt: ts(3),
+          },
+        });
+
+        const applyMessage = (
+          id: MessageId,
+          role: "user" | "assistant",
+          runId: RunId | null,
+          at: DateTime.Utc,
+          extra?: {
+            readonly streaming?: boolean;
+            readonly delegatedCompletion?: {
+              readonly parentRunId: RunId;
+              readonly generation: number;
+              readonly taskIds: ReadonlyArray<NodeId>;
+            };
+          },
+        ) =>
+          store.apply({
+            id: EventId.make(`ev:prune:msg:${id}`),
+            type: "message.updated",
+            threadId,
+            ...(runId === null ? {} : { runId }),
+            occurredAt: at,
+            payload: {
+              id,
+              threadId,
+              runId,
+              nodeId: null,
+              role,
+              text: `body:${id}`,
+              attachments: [],
+              streaming: extra?.streaming === true,
+              createdBy: role === "user" ? "user" : "agent",
+              creationSource: role === "user" ? "web" : "provider",
+              createdAt: at,
+              updatedAt: at,
+              ...(extra?.delegatedCompletion === undefined
+                ? {}
+                : { delegatedCompletion: extra.delegatedCompletion }),
+            },
+          });
+
+        yield* applyMessage(bgUserId, "user", settledBgRunId, ts(1));
+        yield* applyMessage(bgOldAssistantId, "assistant", settledBgRunId, ts(2));
+        yield* applyMessage(bgLatestAssistantId, "assistant", settledBgRunId, ts(3));
+        yield* applyMessage(cpUserId, "user", checkpointRunId, ts(4));
+        yield* applyMessage(cpLatestAssistantId, "assistant", checkpointRunId, ts(5));
+        yield* applyMessage(handoffSummaryId, "assistant", null, ts(6));
+        yield* applyMessage(activeUserId, "user", activeRunId, ts(7));
+        yield* applyMessage(deliveryId, "user", null, ts(8));
+        yield* applyMessage(delegatedId, "user", null, ts(9), {
+          delegatedCompletion: {
+            parentRunId: activeRunId,
+            generation: 1,
+            taskIds: [NodeId.make("task:prune:2")],
+          },
+        });
+        yield* applyMessage(steerUserId, "user", activeRunId, ts(10));
+
+        const bgCmdId = TurnItemId.make("item:prune:bg-cmd");
+        yield* store.apply({
+          id: EventId.make("ev:prune:bg-cmd"),
+          type: "turn-item.updated",
+          threadId,
+          runId: settledBgRunId,
+          occurredAt: ts(2),
+          payload: {
+            id: bgCmdId,
+            threadId,
+            runId: settledBgRunId,
+            nodeId: null,
+            providerThreadId,
+            providerTurnId: null,
+            nativeItemRef: { driver, nativeId: "bg_task_1", strength: "strong" },
+            parentItemId: null,
+            ordinal: 1,
+            status: "completed",
+            title: "tail -f server.log",
+            type: "command_execution",
+            input: "tail -f server.log",
+            exitCode: 0,
+            startedAt: ts(2),
+            completedAt: ts(2),
+            updatedAt: ts(2),
+          },
+        });
+
+        // 100 off-window completed assistant messages on the active running turn.
+        for (let index = 0; index < 100; index += 1) {
+          const msgId = MessageId.make(`msg:prune:off-${String(index).padStart(3, "0")}`);
+          const at = ts(20 + index);
+          yield* applyMessage(msgId, "assistant", activeRunId, at);
+          yield* store.apply({
+            id: EventId.make(`ev:prune:off-item:${index}`),
+            type: "turn-item.updated",
+            threadId,
+            runId: activeRunId,
+            occurredAt: at,
+            payload: {
+              id: TurnItemId.make(`item:prune:off-${String(index).padStart(3, "0")}`),
+              threadId,
+              runId: activeRunId,
+              nodeId: null,
+              providerThreadId,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 10 + index,
+              status: "completed",
+              title: null,
+              type: "assistant_message",
+              messageId: msgId,
+              text: `Off-window step ${index}`,
+              streaming: false,
+              startedAt: at,
+              completedAt: at,
+              updatedAt: at,
+            },
+          });
+        }
+        // Streaming message without a window turn item, plus a visible in-window assistant message.
+        yield* applyMessage(streamingId, "assistant", activeRunId, ts(130), { streaming: true });
+        yield* applyMessage(visibleAssistantId, "assistant", activeRunId, ts(131));
+        yield* store.apply({
+          id: EventId.make("ev:prune:visible-item"),
+          type: "turn-item.updated",
+          threadId,
+          runId: activeRunId,
+          occurredAt: ts(131),
+          payload: {
+            id: TurnItemId.make("item:prune:visible"),
+            threadId,
+            runId: activeRunId,
+            nodeId: null,
+            providerThreadId,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 200,
+            status: "completed",
+            title: null,
+            type: "assistant_message",
+            messageId: visibleAssistantId,
+            text: "Visible reply",
+            streaming: false,
+            startedAt: ts(131),
+            completedAt: ts(131),
+            updatedAt: ts(131),
+          },
+        });
+        // Trailing commands push earlier items off the 10-row window while leaving visibleAssistantId in it.
+        for (let index = 0; index < 8; index += 1) {
+          yield* store.apply({
+            id: EventId.make(`ev:prune:tail:${index}`),
+            type: "turn-item.updated",
+            threadId,
+            runId: activeRunId,
+            occurredAt: ts(140 + index),
+            payload: {
+              id: TurnItemId.make(`item:prune:tail-${index}`),
+              threadId,
+              runId: activeRunId,
+              nodeId: null,
+              providerThreadId,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 201 + index,
+              status: "completed",
+              title: null,
+              type: "command_execution",
+              input: `echo ${index}`,
+              exitCode: 0,
+              startedAt: ts(140 + index),
+              completedAt: ts(140 + index),
+              updatedAt: ts(140 + index),
+            },
+          });
+        }
+
+        const legacy = yield* store.getThreadSnapshotWindow(threadId, {
+          rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+        });
+        assert.isAbove(legacy.projection.messages.length, 100);
+
+        const { statements, tracer } = traceSqlStatements();
+        const pruned = yield* store
+          .getThreadSnapshotWindow(threadId, {
+            rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+            pruneOffWindowMessages: true,
+          })
+          .pipe(Effect.withTracer(tracer));
+
+        const prunedIds = new Set(pruned.projection.messages.map((message) => message.id));
+        // Off-window completed assistant messages are pruned (except the 1 latest/visible).
+        assert.isFalse(prunedIds.has(MessageId.make("msg:prune:off-000")));
+        assert.isFalse(prunedIds.has(MessageId.make("msg:prune:off-020")));
+        assert.isFalse(prunedIds.has(bgOldAssistantId));
+        // Every referenced message stays intact.
+        for (const expectedId of [
+          bgUserId,
+          bgLatestAssistantId,
+          cpUserId,
+          cpLatestAssistantId,
+          handoffSummaryId,
+          activeUserId,
+          deliveryId,
+          delegatedId,
+          steerUserId,
+          streamingId,
+          visibleAssistantId,
+        ]) {
+          assert.isTrue(
+            prunedIds.has(expectedId),
+            `Expected pruned snapshot to retain ${expectedId}`,
+          );
+        }
+
+        // Verify the pruned messages query uses index seeks and never scans the full messages table.
+        const prunedMessagesQuery = statements.find(
+          (statement) =>
+            statement.includes("orchestration_v2_projection_messages_delegated_task_idx") &&
+            statement.includes("orchestration_v2_projection_messages_latest_user_idx"),
+        );
+        assert.isDefined(prunedMessagesQuery);
+        assert.notInclude(prunedMessagesQuery!, "$.workflowScript");
+        const plan = (yield* sql.unsafe<{ readonly detail: string }>(
+          `EXPLAIN QUERY PLAN ${prunedMessagesQuery}`,
+        )).map((row) => row.detail);
+        assert.isTrue(
+          plan.some((detail) =>
+            detail.includes("sqlite_autoindex_orchestration_v2_projection_messages_1"),
+          ),
+        );
+        assert.isTrue(
+          plan.some((detail) =>
+            detail.includes("orchestration_v2_projection_messages_latest_user_idx"),
+          ),
+        );
+        assert.isTrue(
+          plan.some((detail) =>
+            detail.includes("orchestration_v2_projection_messages_delegated_task_idx"),
+          ),
+        );
+        assert.isTrue(
+          plan.some((detail) =>
+            detail.includes("orchestration_v2_projection_messages_thread_created_idx"),
+          ),
+        );
+        for (const detail of plan) {
+          assert.notMatch(detail, /^SCAN orchestration_v2_projection_messages\b/);
+        }
+
+        // History paging brings back the pending background task item with nativeItemRef intact.
+        const bounded = buildBoundedThreadProjection({
+          projection: pruned.projection,
+          snapshotSequence: pruned.snapshotSequence,
+          pruneOffWindowMessages: true,
+        });
+        assert.isNotNull(bounded.historyCursor);
+        const page = yield* store.getThreadHistoryPage(threadId, bounded.historyCursor!, bgCmdId);
+        const historyBgCmd = page.items.find((row) => row.sourceItemId === bgCmdId)?.item;
+        assert.deepEqual(historyBgCmd?.nativeItemRef, {
+          driver,
+          nativeId: "bg_task_1",
+          strength: "strong",
+        });
+      }),
+  );
 });

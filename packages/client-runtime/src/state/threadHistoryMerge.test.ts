@@ -917,4 +917,273 @@ describe("threadHistoryMerge", () => {
       ),
     ).toBeNull();
   });
+
+  it("restores pruned backing messages from history pages without clobbering retained pending-task or workflow references", () => {
+    const bgRunId = "run-bg-task" as never;
+    const activeRunId = "run-active" as never;
+    const promptId = "msg-prompt" as never;
+    const bgAssistantId = "msg-bg-assistant" as never;
+    const delegatedId = "msg-delegated" as never;
+    const early1Id = "msg-early-1" as never;
+    const early2Id = "msg-early-2" as never;
+    const latestAssistantId = "msg-latest" as never;
+    const t0 = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
+    const t1 = DateTime.makeUnsafe("2026-06-20T00:00:01.000Z");
+    const t2 = DateTime.makeUnsafe("2026-06-20T00:00:02.000Z");
+    const t3 = DateTime.makeUnsafe("2026-06-20T00:00:03.000Z");
+    const t4 = DateTime.makeUnsafe("2026-06-20T00:00:04.000Z");
+    const t5 = DateTime.makeUnsafe("2026-06-20T00:00:05.000Z");
+
+    const retainedMessages = [
+      {
+        id: promptId,
+        threadId: v2ThreadId,
+        runId: bgRunId,
+        nodeId: null,
+        role: "user" as const,
+        text: "Start background task",
+        attachments: [],
+        streaming: false,
+        workflowScript: true,
+        createdBy: "user" as const,
+        creationSource: "web" as const,
+        createdAt: t0,
+        updatedAt: t0,
+      },
+      {
+        id: bgAssistantId,
+        threadId: v2ThreadId,
+        runId: bgRunId,
+        nodeId: null,
+        role: "assistant" as const,
+        text: "Running bg_task_1",
+        attachments: [],
+        streaming: false,
+        createdBy: "agent" as const,
+        creationSource: "provider" as const,
+        createdAt: t1,
+        updatedAt: t1,
+      },
+      {
+        id: delegatedId,
+        threadId: v2ThreadId,
+        runId: activeRunId,
+        nodeId: null,
+        role: "user" as const,
+        text: "Subagent done",
+        attachments: [],
+        streaming: false,
+        delegatedCompletion: { parentRunId: bgRunId, generation: 1, taskIds: ["task-1" as never] },
+        createdBy: "system" as const,
+        creationSource: "server" as const,
+        createdAt: t2,
+        updatedAt: t2,
+      },
+      {
+        id: latestAssistantId,
+        threadId: v2ThreadId,
+        runId: activeRunId,
+        nodeId: null,
+        role: "assistant" as const,
+        text: "Latest progress",
+        attachments: [],
+        streaming: false,
+        createdBy: "agent" as const,
+        creationSource: "provider" as const,
+        createdAt: t5,
+        updatedAt: t5,
+      },
+    ];
+    const recentRow = row(10);
+    const coldSnapshot: OrchestrationV2ThreadProjection = {
+      ...v2Projection,
+      runs: [
+        {
+          id: bgRunId,
+          threadId: v2ThreadId,
+          ordinal: 1,
+          providerInstanceId: v2Projection.thread.providerInstanceId,
+          modelSelection: v2Projection.thread.modelSelection,
+          providerThreadId: null,
+          userMessageId: promptId,
+          rootNodeId: null,
+          activeAttemptId: null,
+          status: "completed",
+          requestedAt: t0,
+          startedAt: t0,
+          completedAt: t1,
+          checkpointId: null,
+          contextHandoffId: null,
+        },
+        {
+          id: activeRunId,
+          threadId: v2ThreadId,
+          ordinal: 2,
+          providerInstanceId: v2Projection.thread.providerInstanceId,
+          modelSelection: v2Projection.thread.modelSelection,
+          providerThreadId: null,
+          userMessageId: delegatedId,
+          rootNodeId: null,
+          activeAttemptId: null,
+          status: "running",
+          requestedAt: t2,
+          startedAt: t2,
+          completedAt: null,
+          checkpointId: null,
+          contextHandoffId: null,
+        },
+      ],
+      providerThreads: [
+        {
+          id: "pt-active" as never,
+          driver: "claudeAgent" as never,
+          providerInstanceId: v2Projection.thread.providerInstanceId,
+          providerSessionId: null,
+          appThreadId: v2ThreadId,
+          ownerNodeId: null,
+          nativeThreadRef: null,
+          nativeConversationHeadRef: null,
+          status: "active",
+          firstRunOrdinal: 1,
+          lastRunOrdinal: 2,
+          handoffIds: [],
+          forkedFrom: null,
+          pendingBackgroundTasks: [{ kind: "command", taskId: "bg_task_1", runId: bgRunId }],
+          contextUsage: null,
+          nativeMetadata: null,
+          goal: null,
+          createdAt: t0,
+          updatedAt: t5,
+        },
+      ],
+      messages: retainedMessages,
+      turnItems: [recentRow.item],
+      visibleTurnItems: [{ ...recentRow, position: 0 }],
+    };
+
+    const bgCmdRow: OrchestrationV2ProjectedTurnItem = {
+      position: 0,
+      visibility: "local",
+      sourceThreadId: v2ThreadId,
+      sourceItemId: "item-bg-cmd" as never,
+      item: {
+        id: "item-bg-cmd" as never,
+        type: "command_execution",
+        threadId: v2ThreadId,
+        runId: bgRunId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: {
+          driver: "claudeAgent" as never,
+          nativeId: "bg_task_1",
+          strength: "strong",
+        },
+        parentItemId: null,
+        ordinal: 1,
+        status: "completed",
+        title: "tail -f dev.log",
+        input: "tail -f dev.log",
+        exitCode: 0,
+        startedAt: t1,
+        completedAt: t1,
+        updatedAt: t1,
+      },
+    };
+    const delegatedRow: OrchestrationV2ProjectedTurnItem = {
+      position: 1,
+      visibility: "local",
+      sourceThreadId: v2ThreadId,
+      sourceItemId: "item-delegated" as never,
+      item: {
+        id: "item-delegated" as never,
+        type: "user_message",
+        threadId: v2ThreadId,
+        runId: activeRunId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 2,
+        status: "completed",
+        title: null,
+        createdBy: "system",
+        creationSource: "server",
+        messageId: delegatedId,
+        inputIntent: "turn_start",
+        text: "Subagent done",
+        attachments: [],
+        startedAt: t2,
+        completedAt: t2,
+        updatedAt: t2,
+      },
+    };
+    const earlyAssistantRow = (
+      ordinal: number,
+      id: typeof early1Id,
+      text: string,
+      at: DateTime.Utc,
+    ): OrchestrationV2ProjectedTurnItem => ({
+      position: ordinal,
+      visibility: "local",
+      sourceThreadId: v2ThreadId,
+      sourceItemId: `item-${id}` as never,
+      item: {
+        id: `item-${id}` as never,
+        type: "assistant_message",
+        threadId: v2ThreadId,
+        runId: activeRunId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal,
+        status: "completed",
+        title: null,
+        messageId: id,
+        text,
+        streaming: false,
+        startedAt: at,
+        completedAt: at,
+        updatedAt: at,
+      },
+    });
+
+    // Work-only page keeps projection.messages referentially identical while preserving bg_task_1 ref.
+    const withBgCmd = mergeOlderHistoryIntoProjection(coldSnapshot, [bgCmdRow]);
+    expect(withBgCmd.messages).toBe(coldSnapshot.messages);
+    expect(
+      withBgCmd.turnItems.find((item) => item.id === bgCmdRow.item.id)?.nativeItemRef?.nativeId,
+    ).toBe("bg_task_1");
+
+    // History page with pruned assistant messages + already-retained delegated message restores
+    // missing messages in order without overwriting retained delegatedCompletion metadata.
+    const olderPage = [
+      bgCmdRow,
+      delegatedRow,
+      earlyAssistantRow(3, early1Id, "Early step 1", t3),
+      earlyAssistantRow(4, early2Id, "Early step 2", t4),
+    ];
+    const merged = mergeOlderHistoryIntoProjection(withBgCmd, olderPage);
+    expect(merged.messages.map((message) => message.id)).toEqual([
+      promptId,
+      bgAssistantId,
+      delegatedId,
+      early1Id,
+      early2Id,
+      latestAssistantId,
+    ]);
+    expect(merged.messages.find((m) => m.id === delegatedId)?.delegatedCompletion).toEqual(
+      retainedMessages[2]!.delegatedCompletion,
+    );
+    expect(merged.messages.find((m) => m.id === promptId)?.workflowScript).toBe(true);
+    expect(merged.messages.find((m) => m.id === early1Id)?.text).toBe("Early step 1");
+    expect(merged.messages.find((m) => m.id === early2Id)?.text).toBe("Early step 2");
+    expect(merged.providerThreads[0]?.pendingBackgroundTasks).toEqual([
+      { kind: "command", taskId: "bg_task_1", runId: bgRunId },
+    ]);
+    expect(mergeOlderHistoryIntoProjection(merged, olderPage)).toBe(merged);
+  });
 });
