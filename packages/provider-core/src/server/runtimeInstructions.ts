@@ -1,6 +1,7 @@
 import type { AgentFeedbackMode } from "@t3tools/contracts";
 
 import type { ProviderAdapterV2RuntimePolicy } from "./ProviderAdapter.ts";
+import { chatModeInstructions } from "./fork/chatModePrompt.ts";
 
 /** None while agent feedback is off, so users who never opt in pay no context for it. */
 export const AGENT_FEEDBACK_INSTRUCTIONS = {
@@ -24,8 +25,11 @@ export function buildRuntimeInstructions(runtime: {
   readonly reasoningEffort?: string | undefined;
   /** False when the session's system prompt already carries the linking instructions. */
   readonly pullRequestLinking?: boolean;
+  readonly chatMode?: boolean | undefined;
   /** Adds the folder list of a multi-folder thread. */
-  readonly runtimePolicy?: Pick<ProviderAdapterV2RuntimePolicy, "cwd" | "workspace"> | undefined;
+  readonly runtimePolicy?:
+    | Pick<ProviderAdapterV2RuntimePolicy, "cwd" | "workspace" | "chatMode">
+    | undefined;
 }): string {
   const harness = toSingleLine(runtime.harness);
   const model = toSingleLine(runtime.model ?? "");
@@ -44,7 +48,12 @@ export function buildRuntimeInstructions(runtime: {
     runtime.pullRequestLinking === false
       ? runtimeInfo
       : `${runtimeInfo}\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}`;
-  return [linked + feedback, ...(workspace === "" ? [] : [workspace])].join("\n\n");
+  const chatMode = chatModeInstructions(runtime.chatMode ?? runtime.runtimePolicy?.chatMode);
+  return [
+    linked + feedback,
+    ...(workspace === "" ? [] : [workspace]),
+    ...(chatMode === "" ? [] : [chatMode]),
+  ].join("\n\n");
 }
 
 function toSingleLine(value: string): string {

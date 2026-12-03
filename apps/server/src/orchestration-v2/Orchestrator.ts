@@ -16,6 +16,13 @@ import {
 } from "@t3tools/shared/orchestrationV2ThreadError";
 import { threadIssueKeysEqual } from "@t3tools/contracts";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
+import {
+  type ChatReplyCommand,
+  chatThreadCreationRejection,
+  chatThreadInitialTags,
+  planChatReplyCommand,
+  reservedChatTagRejection,
+} from "../fork/chatMode/ChatReplyCommands.ts";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import {
   normalizeThreadPullRequestKey,
@@ -785,6 +792,8 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "link_request.record":
     case "feedback_request.record":
     case "handoff_request.record":
+    case "chat.reply.publish":
+    case "chat.reply.edit":
       return command.threadId;
     case "thread.fork":
     case "thread.merge_back":
@@ -4326,6 +4335,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         threadId: command.threadId,
       });
     }
+    const chatCreationRejection = yield* chatThreadCreationRejection(command.chat);
+    if (chatCreationRejection !== undefined) {
+      return yield* new OrchestratorCommandRejectedError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: chatCreationRejection,
+      });
+    }
 
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
@@ -4342,6 +4359,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       interactionMode: command.interactionMode,
       branch: command.branch,
       worktreePath: command.worktreePath,
+      ...chatThreadInitialTags(command.chat),
       ...(command.toolOverrides === undefined ? {} : { toolOverrides: command.toolOverrides }),
       activeProviderThreadId: null,
       pullRequests: [],
@@ -4729,6 +4747,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandType: command.type,
         cause: `Thread ${command.threadId} is deleted.`,
       });
+    }
+    if (command.type === "thread.tag.set") {
+      const reservedTagRejection = reservedChatTagRejection(command.tag);
+      if (reservedTagRejection !== undefined) {
+        return yield* new OrchestratorCommandRejectedError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: reservedTagRejection,
+        });
+      }
     }
     if (
       command.type === "thread.pull-request.watch" &&
@@ -12295,6 +12323,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  const dispatchChatReply = Effect.fn("orchestrationV2.dispatch.chatReply")(function* (
+    command: ChatReplyCommand,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    const planned = yield* planChatReplyCommand({
+      command,
+      projectionStore,
+      providerTurnForRun,
+    }).pipe(
+      Effect.mapError(
+        (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+      ),
+    );
+    if (!planned.ok) {
+      return yield* new OrchestratorCommandRejectedError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: planned.reason,
+      });
+    }
+    for (const event of planned.events) {
+      yield* emit(events, command)(event);
+    }
+  });
+
   /**
    * Closes the link cards still waiting for the user. Their agent stopped
    * waiting long ago, so nobody is woken: stopping, settling or archiving the
@@ -17367,6 +17420,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "link_request.record":
         yield* dispatchLinkRequestRecord(command, events, effects);
+        break;
+      case "chat.reply.publish":
+      case "chat.reply.edit":
+        yield* dispatchChatReply(command, events);
         break;
       default:
         return yield* dispatchUnsupported(command);

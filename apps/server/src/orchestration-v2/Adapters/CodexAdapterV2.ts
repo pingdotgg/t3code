@@ -1017,6 +1017,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
               model: input.modelSelection.model,
               reasoningEffort: effort ?? undefined,
               agentFeedback: input.agentFeedback ?? "off",
+              ...(input.runtimePolicy.chatMode === true ? { chatMode: true } : {}),
             },
             {
               browser: input.browserToolsAvailable ?? true,

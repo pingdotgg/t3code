@@ -53,6 +53,12 @@ import {
   type IdleCompactionLevel,
   WHILE_IDLE_COMPACTION_ID_PREFIX,
 } from "./fork/idleCompactionLevels.ts";
+import {
+  ChatReplyEditCommand,
+  ChatReplyEditedAtFields,
+  ChatReplyPublishCommand,
+  ChatThreadCreateFields,
+} from "./fork/chatMode.ts";
 import { ThreadGuestShare } from "./guestShare.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
 import { ThreadTitleRegenerationOutcome } from "./threadTitle.ts";
@@ -1637,6 +1643,7 @@ export const OrchestrationV2ConversationMessage = Schema.Struct({
   streaming: Schema.Boolean,
   createdAt: Schema.DateTimeUtc,
   updatedAt: Schema.DateTimeUtc,
+  ...ChatReplyEditedAtFields,
   delegatedCompletion: Schema.optional(
     Schema.Struct({
       parentRunId: RunId,
@@ -2057,6 +2064,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
     textOmitted: DedupedBodyMarker,
     attachments: Schema.optional(Schema.Array(ChatAttachment)),
     streaming: Schema.Boolean,
+    ...ChatReplyEditedAtFields,
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
@@ -2974,6 +2982,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     text: Schema.String,
     attachments: Schema.optional(Schema.Array(ChatAttachment)),
     streaming: Schema.Boolean,
+    ...ChatReplyEditedAtFields,
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,
@@ -3468,6 +3477,7 @@ export const OrchestrationV2Command = Schema.Union([
     interactionMode: ProviderInteractionMode,
     branch: Schema.NullOr(GitRefName),
     worktreePath: Schema.NullOr(TrimmedNonEmptyString),
+    ...ChatThreadCreateFields,
     toolOverrides: Schema.optional(ThreadToolOverrides),
     /** Only the server sets this; a client's thread.create never carries one. */
     linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
@@ -4292,6 +4302,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
       }),
     ),
   }),
+  ChatReplyPublishCommand,
+  ChatReplyEditCommand,
 ]);
 export type OrchestrationV2InternalCommand = typeof OrchestrationV2InternalCommand.Type;
 
@@ -4379,6 +4391,7 @@ export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
   modelSelection: ModelSelection,
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
+  ...ChatThreadCreateFields,
   workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy,
   initialMessage: Schema.optional(
     Schema.Struct({

@@ -184,6 +184,7 @@ interface StartThreadBootstrap {
     readonly interactionMode: ProviderInteractionMode;
     readonly branch: string | null;
     readonly worktreePath: string | null;
+    readonly chat?: boolean;
     readonly createdAt: string;
   };
   readonly prepareWorktree?: {
@@ -875,6 +876,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       modelSelection: input.modelSelection ?? thread.modelSelection,
       runtimeMode: input.runtimeMode,
       interactionMode: input.interactionMode,
+      ...(bootstrap?.chat === undefined ? {} : { chat: bootstrap.chat }),
       workspaceStrategy,
       initialMessage: {
         messageId: input.message.messageId,

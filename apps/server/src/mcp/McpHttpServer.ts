@@ -22,6 +22,7 @@ import { HttpBody, HttpRouter, HttpServerRequest, HttpServerResponse } from "eff
 import {
   AuthSessionId,
   DeviceToolError,
+  isChatThread,
   OrchestratorMcpFailure,
   PreviewAutomationError,
   ProviderInteractionMode,
@@ -121,6 +122,7 @@ import { MessageToolkit } from "./toolkits/message/tools.ts";
 import * as MessageHandlers from "./toolkits/message/handlers.ts";
 import { HtmlPreviewTool, HtmlPreviewToolkit, HtmlRenderToolkit } from "./toolkits/html/tools.ts";
 import * as IdleWakeTools from "../fork/idleWake/IdleWakeTools.ts";
+import * as ChatReplyTools from "../fork/chatMode/ChatReplyTools.ts";
 import { MCP_HTTP_PATH } from "../httpCors.ts";
 import { requestUrl } from "../requestUrl.ts";
 import { routineSpan } from "@t3tools/shared/observability";
@@ -407,6 +409,15 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
             Effect.map(Option.getOrUndefined),
           );
     const toolExposure = parseMcpToolExposureMode(request.headers[MCP_TOOL_EXPOSURE_HEADER]);
+    const chatThread =
+      limited.thread === undefined
+        ? undefined
+        : Option.isNone(projections)
+          ? limited.chatThread
+          : yield* projections.value.getThreadShell(limited.thread.threadId).pipe(
+              Effect.map((shell) => (shell === null ? limited.chatThread : isChatThread(shell))),
+              Effect.orElseSucceed(() => limited.chatThread),
+            );
     return {
       ...limited,
       linkedEnvironments,
@@ -415,6 +426,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       origin,
       ...(forge === undefined ? {} : { forge }),
       ...(toolExposure === undefined ? {} : { toolExposure }),
+      ...(chatThread === undefined ? {} : { chatThread }),
     };
   });
   // Untraced: a span here would wrap the tool call; the HTTP server span already covers it.
@@ -1547,6 +1559,10 @@ export const layerThreadToolkit = toolkitRegistration(ThreadToolkit, ThreadHandl
 const layerWorkflowToolkit = toolkitRegistration(WorkflowToolkit, WorkflowHandlers.layer);
 
 export const layerMessageToolkit = toolkitRegistration(MessageToolkit, MessageHandlers.layer);
+export const layerChatReplyToolkit = toolkitRegistration(
+  ChatReplyTools.ChatReplyToolkit,
+  ChatReplyTools.layerHandlers,
+);
 
 const layerWorktreeToolkitRegistration = toolkitRegistration(
   WorktreeToolkit,
@@ -1654,6 +1670,7 @@ export const layerTools = Layer.mergeAll(
   layerDeviceToolkit,
   layerHtmlToolkit,
   layerMessageToolkit,
+  layerChatReplyToolkit,
   toolkitRegistration(IdleWakeTools.IdleWakeToolkit, IdleWakeTools.layerHandlers),
 );
 

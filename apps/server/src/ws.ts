@@ -2335,6 +2335,7 @@ export const layerWsRpc = (
                         modelSelection: input.modelSelection,
                         runtimeMode: input.runtimeMode,
                         interactionMode: input.interactionMode,
+                        ...(input.chat === undefined ? {} : { chat: input.chat }),
                         workspaceStrategy,
                         ...(input.initialMessage === undefined
                           ? {}
@@ -2392,7 +2393,8 @@ export const layerWsRpc = (
                       new OrchestrationV2ThreadLaunchError({
                         commandId: input.commandId,
                         projectId: input.projectId,
-                        message: "Failed to launch thread",
+                        message:
+                          userFacingDispatchErrorMessage(cause.cause) ?? "Failed to launch thread",
                         cause,
                       }),
                     ServerRuntimeStartupError: (cause) =>

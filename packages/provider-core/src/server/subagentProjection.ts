@@ -23,7 +23,11 @@ import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { derive } from "./IdAllocator.ts";
-import { isOrchestrationV2WorkActive, latestProviderTurnForAttempt } from "@t3tools/contracts";
+import {
+  isChatReplyMessageId,
+  isOrchestrationV2WorkActive,
+  latestProviderTurnForAttempt,
+} from "@t3tools/contracts";
 
 function trimmed(value: string | null | undefined): string | undefined {
   const result = value?.trim();
@@ -329,23 +333,33 @@ function resultOfRun(
   readonly messageId: OrchestrationV2ConversationMessage["id"] | null;
   readonly turnItemId: OrchestrationV2TurnItem["id"] | null;
 } {
-  const turnItem =
-    projection.turnItems
-      .filter(
-        (
-          candidate,
-        ): candidate is Extract<OrchestrationV2TurnItem, { readonly type: "assistant_message" }> =>
-          candidate.runId === run.id &&
-          candidate.type === "assistant_message" &&
-          candidate.text.trim().length > 0,
-      )
-      .toSorted((left, right) => right.ordinal - left.ordinal)[0] ?? null;
-  const messages = projection.messages.filter(
+  const assistantTurnItems = projection.turnItems.filter(
+    (
+      candidate,
+    ): candidate is Extract<OrchestrationV2TurnItem, { readonly type: "assistant_message" }> =>
+      candidate.runId === run.id &&
+      candidate.type === "assistant_message" &&
+      candidate.text.trim().length > 0,
+  );
+  const allAssistantMessages = projection.messages.filter(
     (candidate) =>
       candidate.runId === run.id &&
       candidate.role === "assistant" &&
       candidate.text.trim().length > 0,
   );
+  const publishedChatTurnItems = assistantTurnItems.filter((candidate) =>
+    isChatReplyMessageId(candidate.messageId),
+  );
+  const publishedChatMessages = allAssistantMessages.filter((candidate) =>
+    isChatReplyMessageId(candidate.id),
+  );
+  const hasPublishedChatReply =
+    publishedChatTurnItems.length > 0 || publishedChatMessages.length > 0;
+  const turnItem =
+    (hasPublishedChatReply ? publishedChatTurnItems : assistantTurnItems).toSorted(
+      (left, right) => right.ordinal - left.ordinal,
+    )[0] ?? null;
+  const messages = hasPublishedChatReply ? publishedChatMessages : allAssistantMessages;
   // Prefer turn item order; providers can finalize messages with identical timestamps.
   const message =
     messages.find((candidate) => candidate.id === turnItem?.messageId) ??

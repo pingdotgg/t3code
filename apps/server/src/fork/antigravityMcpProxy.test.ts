@@ -336,3 +336,158 @@ it.effect(
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
+
+it.effect(
+  "deferred-proxy mode exposes chat_reply and chat_reply_edit directly on t3:chat threads while staying under the 8 KB schema cap",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const chatScope: McpInvocationContext.McpThreadInvocationScope = {
+          environmentId,
+          requestNamespace: "proxyChatToken",
+          thread: {
+            threadId: ThreadId.make("thread-proxy-chat"),
+            providerSessionId: "session-proxy-chat",
+            providerInstanceId: ProviderInstanceId.make("antigravity"),
+          },
+          client: undefined,
+          capabilities: new Set(["orchestration"]),
+          issuedAt: 1,
+          chatThread: true,
+        };
+
+        const serverLayer = McpHttpServer.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              ConfigProvider.layer(
+                ConfigProvider.fromEnv({
+                  env: { [McpWebhookTransport.ALLOWED_HOSTS_ENV]: "127.0.0.1" },
+                }),
+              ),
+              Layer.mock(AnalyticsService)({}),
+              Layer.mock(AssetSigner)({}),
+              Layer.mock(DeviceService)({}),
+              Layer.mock(DocumentText)({}),
+              Layer.mock(EnvironmentThemeService)({}),
+              Layer.mock(FeedbackStore)({}),
+              Layer.mock(GitManager)({}),
+              Layer.mock(GitVcsDriver)({}),
+              Layer.mock(GitWorkflowService)({}),
+              Layer.mock(HostResources)({}),
+              Layer.mock(IssueService)({}),
+              Layer.mock(ManagedProjectFolders)({ namedProjectsRoot: "" }),
+              Layer.mock(McpProviderSessions.McpProviderSessions)({
+                toolResultEpoch: () => Effect.succeed(1),
+                recordToolResult: () => Effect.void,
+              }),
+              Layer.mock(McpSessionRegistry.McpSessionRegistry)({
+                resolve: (token) =>
+                  Effect.succeed(token === "proxyChatToken" ? chatScope : undefined),
+              }),
+              Layer.mock(MilestoneHub.MilestoneHub)({}),
+              Layer.mock(OrchestratorV2)({}),
+              Layer.mock(PeerForwarding)({}),
+              Layer.mock(PeerLinkRequests)({}),
+              Layer.mock(PeerLinks)({}),
+              Layer.mock(PreviewAutomationBroker)({}),
+              Layer.mock(PreviewBrowser)({}),
+              Layer.mock(PreviewManager)({}),
+              Layer.mock(ProjectCloneTracker)({}),
+              Layer.mock(ProjectService)({}),
+              Layer.mock(ProjectSetupScriptRunner)({}),
+              Layer.mock(ProjectionStoreV2)({ getThreadShell: () => Effect.succeed(null) }),
+              Layer.mock(ProviderAdapterRegistryV2)({}),
+              Layer.mock(ProviderRegistry)({}),
+              Layer.mock(PullRequestReviewGuideService)({}),
+              Layer.mock(PullRequestService)({}),
+              Layer.mock(RemoteDelegation)({}),
+              Layer.mock(ScheduledTaskService)({}),
+              Layer.mock(SecretRequests)({}),
+              ServerConfig.layerTest(process.cwd(), { prefix: "t3-antigravity-proxy-chat-" }),
+              Layer.mock(ServerEnvironment)({}),
+              Layer.mock(ServerSecretStore)({}),
+              ServerSettings.layerTest(),
+              Layer.mock(SessionStore.SessionStore)({
+                cookieName: "t3-session",
+                legacyCookieName: undefined,
+                awaitInvalidation: () => Effect.never,
+              }),
+              Layer.mock(SourceControlRepositoryService)({}),
+              Layer.mock(TaskFolders)({}),
+              Layer.mock(ThreadIssueService)({}),
+              Layer.mock(ThreadLaunchService)({}),
+              Layer.mock(ThreadImportService)({}),
+              HandoffTestkit.layerUnused,
+              ThreadViewers.layer,
+              McpToolAccessTestkit.liveThreadsLayer,
+              Layer.mock(ThreadSearch)({}),
+              Layer.mock(VcsStatusBroadcaster)({}),
+              Layer.mock(Workflows)({}),
+            ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+          ),
+        );
+
+        yield* HttpRouter.serve(serverLayer, {
+          disableListenLog: true,
+          disableLogger: true,
+        }).pipe(Layer.build);
+        const httpClient = yield* HttpClient.HttpClient;
+        const headers = {
+          accept: "application/json, text/event-stream",
+          authorization: "Bearer proxyChatToken",
+          "t3-tool-exposure": "deferred-proxy",
+        };
+        const init = yield* httpClient.post("/mcp", {
+          headers,
+          body: HttpBody.text(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: 1,
+              method: "initialize",
+              params: {
+                protocolVersion: "2025-06-18",
+                capabilities: {},
+                clientInfo: { name: "antigravity-client", version: "1.0.0" },
+              },
+            }),
+            "application/json",
+          ),
+        });
+        const listed = yield* httpClient.post("/mcp", {
+          headers: {
+            ...headers,
+            "mcp-session-id": init.headers["mcp-session-id"]!,
+            "mcp-protocol-version": "2025-06-18",
+          },
+          body: HttpBody.text(
+            JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }),
+            "application/json",
+          ),
+        });
+        const tools = (yield* decodeToolsList(yield* listed.json)).result.tools;
+        expect(tools.map((tool) => tool.name).sort()).toEqual([
+          "chat_reply",
+          "chat_reply_edit",
+          "delegate_task",
+          "orchestrator_capabilities",
+          "task_status",
+          "tool_call",
+          "tool_search",
+        ]);
+        const serializedBytes = tools.reduce(
+          (sum, tool) =>
+            sum +
+            Buffer.byteLength(
+              JSON.stringify({
+                name: tool.name,
+                description: tool.description ?? "",
+                parameters: tool.inputSchema,
+              }),
+              "utf8",
+            ),
+          0,
+        );
+        expect(serializedBytes).toBeLessThan(8_000);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);

@@ -18,6 +18,10 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
+import {
+  CHAT_THREAD_CREATION_DISABLED_MESSAGE,
+  isChatThreadCreationRejected,
+} from "../../../fork/chatMode/ChatReplyCommands.ts";
 import { outputRequestProblem } from "../../../orchestration-v2/runOutput.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
@@ -482,6 +486,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           modelSelection,
           runtimeMode: startedRuntimeMode,
           interactionMode,
+          ...(input.chat === undefined ? {} : { chat: input.chat }),
           // A worker gets its caller's tools as they are now; later changes stay with the caller.
           ...(caller?.toolOverrides === undefined ? {} : { toolOverrides: caller.toolOverrides }),
           workspaceStrategy: strategy ?? { type: "root" },
@@ -525,6 +530,12 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
               return new OrchestratorMcpFailure({
                 code: "invalid_request",
                 message: error.cause.message,
+              });
+            }
+            if (error._tag === "ThreadLaunchError" && isChatThreadCreationRejected(error.cause)) {
+              return new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message: CHAT_THREAD_CREATION_DISABLED_MESSAGE,
               });
             }
             return unavailable();
