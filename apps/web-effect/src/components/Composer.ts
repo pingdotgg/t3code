@@ -879,8 +879,13 @@ class DisconnectServer extends Command.Service<DisconnectServer>()("t3/ComposerD
 /** The message that acts on a parent's pending ask. */
 const requestMessage = (seq: number, ask: ComposerAsk): ComposerMessage =>
   ComposerAsk.match(ask, {
-    Insert: ({ text, thread }) =>
-      ComposerMessage.ReceivedInsert({ seq, text, ...(thread ? { thread } : {}) }),
+    Insert: ({ text, thread, attachments }) =>
+      ComposerMessage.ReceivedInsert({
+        seq,
+        text,
+        ...(thread ? { thread } : {}),
+        ...(attachments ? { attachments } : {}),
+      }),
     Replace: ({ id, text }) => ComposerMessage.ReceivedReplaceRequest({ seq, id, text }),
     Focus: () => ComposerMessage.ReceivedFocusRequest({ seq }),
     Attach: ({ files }) => ComposerMessage.ReceivedAttachRequest({ seq, files: [...files] }),
@@ -3069,7 +3074,7 @@ export const ComposerNoDeps = ComposerDef.make({
     }).run(LoadComposerState.make({ draftKey: key }));
   },
   update: {
-    ReceivedInsert: ($, { seq, text, thread }) => {
+    ReceivedInsert: ($, { seq, text, thread, attachments }) => {
       const inserted = thread === undefined ? text : threadReference($.props.environmentId, thread);
       const current = $.model.draft;
       const next =
@@ -3079,7 +3084,17 @@ export const ComposerNoDeps = ComposerDef.make({
             ? `${current.replace(/\s+$/, "")}\n\n${inserted}`
             : `${current.replace(/\s+$/, "")} ${inserted}`;
       const step = writeDraft($, next, next.length)
-        .evolve({ panel: "none" })
+        .evolve({
+          panel: "none",
+          ...(attachments === undefined
+            ? {}
+            : {
+                attachments: (current) => [
+                  ...current,
+                  ...attachments.filter((a) => !current.some((c) => c.id === a.id)),
+                ],
+              }),
+        })
         .emit(ComposerEvents.HandledRequest({ seq }));
       return thread === undefined ? step : step.evolve({ threadMentions: withMention(thread) });
     },

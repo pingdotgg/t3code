@@ -37,8 +37,15 @@ import {
 
 /** What a parent asks of the composer. */
 export const ComposerAsk = UiSchema.TaggedEnum({
-  /** Append `text`, or with `thread` link that thread as a picked `@` mention does. */
-  Insert: { text: Schema.String, thread: Schema.optional(ThreadMention) },
+  /**
+   * Append `text`, or with `thread` link that thread as a picked `@` mention does. `attachments`
+   * come back with a prompt whose send was called off.
+   */
+  Insert: {
+    text: Schema.String,
+    thread: Schema.optional(ThreadMention),
+    attachments: Schema.optional(Schema.Array(UploadedAttachment)),
+  },
   /** Load `text` to replace something, such as a queued message; sending emits `SubmittedReplacement`. */
   Replace: { id: Schema.String, text: Schema.String },
   /** Hand focus back to the prompt. */
@@ -328,6 +335,7 @@ export const ComposerMessage = UiSchema.TaggedEnum({
     seq: Schema.Number,
     text: Schema.String,
     thread: Schema.optional(ThreadMention),
+    attachments: Schema.optional(Schema.Array(UploadedAttachment)),
   },
   ReceivedFocusRequest: { seq: Schema.Number },
   ReceivedAttachRequest: { seq: Schema.Number, files: Schema.Array(Schema.instanceOf(File)) },

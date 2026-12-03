@@ -221,6 +221,8 @@ export class ComposerApi extends Context.Service<
     readonly listDraftRefs: (cwd: string) => Effect.Effect<ReadonlyArray<DraftRef>>;
     /** apps/web's resolvePreviousWorktreeSeed: the project's most recently updated worktree. */
     readonly previousWorktree: (projectId: ProjectId) => Stream.Stream<PreviousWorktree | null>;
+    /** Whether the project tracks folders, so a worktree thread can take its repositories. */
+    readonly tracksFolders: (projectId: ProjectId) => Stream.Stream<boolean>;
     /** Finds or creates the environment's scratch project, as apps/web's openScratch. */
     readonly ensureScratchProject: Effect.Effect<ProjectId, ComposerError>;
     /**
@@ -331,6 +333,7 @@ export const DraftRef = Schema.Struct({
   name: Schema.String,
   current: Schema.Boolean,
   isRemote: Schema.Boolean,
+  isDefault: Schema.Boolean,
   worktreePath: Schema.NullOr(Schema.String),
 });
 export type DraftRef = typeof DraftRef.Type;
@@ -844,6 +847,7 @@ const make = Effect.gen(function* () {
           name: ref.name,
           current: ref.current,
           isRemote: ref.isRemote ?? false,
+          isDefault: ref.isDefault,
           worktreePath: ref.worktreePath,
         })),
       ),
@@ -856,6 +860,17 @@ const make = Effect.gen(function* () {
       Stream.filterMap((state) => Result.fromOption(state.snapshot, () => undefined)),
       Stream.map((snapshot) => previousWorktreeOf(snapshot, projectId)),
       Stream.changesWith((a, b) => a?.worktreePath === b?.worktreePath && a?.branch === b?.branch),
+    );
+
+  const tracksFolders = (projectId: ProjectId) =>
+    Stream.unwrap(Effect.map(rpc.environmentId, shells.changes)).pipe(
+      Stream.filterMap((state) => Result.fromOption(state.snapshot, () => undefined)),
+      Stream.map(
+        (snapshot) =>
+          (snapshot.projects.find((project) => project.id === projectId)?.trackedFolders?.length ??
+            0) > 0,
+      ),
+      Stream.changes,
     );
 
   const ensureScratchProject = rpc.client.pipe(
@@ -1389,6 +1404,7 @@ const make = Effect.gen(function* () {
     launchThread,
     listDraftRefs,
     previousWorktree,
+    tracksFolders,
     ensureScratchProject,
     setRuntimeMode,
   } satisfies ComposerApi["Service"];

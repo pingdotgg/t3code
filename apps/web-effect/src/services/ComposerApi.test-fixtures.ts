@@ -15,7 +15,13 @@ import {
   type SendPromptInput,
 } from "../domain/composer/composerSchemas.ts";
 import * as T3Server from "./T3Server.ts";
-import { ComposerRequestError, IDLE_ACTIVITY, ComposerApi, makeStashEntry } from "./ComposerApi.ts";
+import {
+  ComposerRequestError,
+  type DraftRef,
+  IDLE_ACTIVITY,
+  ComposerApi,
+  makeStashEntry,
+} from "./ComposerApi.ts";
 
 const NO_NOTICES: ComposerEnvironmentNotices = { connection: null, serverUpdate: null };
 
@@ -89,6 +95,8 @@ export interface ComposerApiMemoryOptions {
   /** The banner stack's environment state, so a test can drive offline and update notices. */
   readonly notices?: Stream.Stream<ComposerEnvironmentNotices>;
   readonly onRetryConnection?: (environmentId: EnvironmentId) => void;
+  readonly refs?: ReadonlyArray<DraftRef>;
+  readonly tracksFolders?: boolean;
   /** Dictation in place of the microphone and transcriber, which tests never touch. */
   readonly voice?: Partial<ComposerApi["Service"]["voice"]>;
 }
@@ -145,8 +153,9 @@ export const makeMemory = (options?: ComposerApiMemoryOptions) =>
             launched += 1;
             return threadId ?? ThreadId.make(`thread-launched-${launched}`);
           }),
-        listDraftRefs: () => Effect.succeed([]),
+        listDraftRefs: () => Effect.succeed(options?.refs ?? []),
         previousWorktree: () => Stream.succeed(null),
+        tracksFolders: () => Stream.succeed(options?.tracksFolders ?? false),
         ensureScratchProject: Effect.fail(
           new ComposerRequestError({ operation: "ensureScratch", cause: "no scratch project" }),
         ),

@@ -1,7 +1,11 @@
 import { Command, Component, Mount, Router, Subscription, UiSchema, type View } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 import {
+  AuthFilesystemReadScope,
+  AuthTerminalOperateScope,
   DEFAULT_MODEL_BY_PROVIDER,
+  managedCapabilityDenial,
+  WorktreeLayoutCommand,
   defaultInstanceIdForDriver,
   EnvironmentMachineKind,
   type ModelSelection,
@@ -16,7 +20,8 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { sanitizeNewRefName } from "@t3tools/shared/git";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { resolveProjectSettings, resolveSendEnvMode } from "@t3tools/shared/projectSettings";
+import { resolveWorktreeRepositorySelection } from "@t3tools/client-runtime/state/thread-repositories";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -31,9 +36,10 @@ import {
   History,
   Pin,
   PinOff,
+  RefreshCw,
   SquareMenu,
 } from "lucide";
-import { msg } from "gt-i18n";
+import { msg, type M as Messages } from "gt-i18n";
 import { projectKey } from "@t3tools/client-runtime/state/entities";
 import {
   deriveLogicalProjectKeyFromSettings,
@@ -65,6 +71,7 @@ import { storedJson } from "../lib/storage.ts";
 import { AppRoute, DraftId, threadRoute } from "../routes.ts";
 import * as ComposerApi from "../services/ComposerApi.ts";
 import * as Environments from "../services/Environments.ts";
+import * as SettingsDataApi from "../services/SettingsDataApi.ts";
 import { ThreadDetailsCard } from "./thread/ThreadDetailsCard.ts";
 import { DismissDetailsPopover, TrackChatCanvas } from "./thread/mounts.ts";
 import * as EnvironmentServices from "../services/EnvironmentServices.ts";
@@ -72,6 +79,10 @@ import * as ProjectFavicons from "../services/ProjectFavicons.ts";
 import * as T3Server from "../services/T3Server.ts";
 import { LiveComposerCatalog } from "../queries/LiveComposerCatalog.ts";
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
+import {
+  LiveWorktreeRepositories,
+  type WorktreeRepositories,
+} from "../queries/LiveWorktreeRepositories.ts";
 import {
   Alert,
   Button,
@@ -82,9 +93,24 @@ import {
   Menu,
   Popover,
   Separator,
+  Switch,
   Toggle,
   Tooltip,
 } from "../ui/index.ts";
+import { ComposerAsk, ComposerRequest } from "./composer/composerState.ts";
+import {
+  LayoutApproval,
+  WorktreeLayoutApprovalDialog,
+} from "./newThread/WorktreeLayoutApprovalDialog.ts";
+import {
+  RememberedWorktreeChoice,
+  rememberChoice,
+  rememberedChoiceOf,
+  worktreeAfterBranchPick,
+  worktreeChoiceKey,
+  worktreeChoicesStore,
+} from "./newThread/newThreadWorktree.ts";
+import { WorktreeRepositoriesControl } from "./newThread/WorktreeRepositoriesControl.ts";
 import { Composer } from "./Composer.ts";
 import { MachineIcon } from "./settings/AgentsMachineIcon.ts";
 import { ProjectAvatar } from "./sidebar/sidebarVisuals.ts";
@@ -174,6 +200,13 @@ const DraftSession = Schema.Struct({
   runtimeMode: Schema.NullOr(RuntimeModeValue),
   envMode: EnvMode,
   selectedBranch: Schema.NullOr(Schema.String),
+  startFromOrigin: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** A branch checked out in another worktree moved the draft into that worktree. */
+  worktreePath: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
+  /** This draft's choice of tracked repositories; null follows the project's last choice. */
+  worktreeRepositories: Schema.NullOr(Schema.Array(Schema.String)).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
 });
 type DraftSession = typeof DraftSession.Type;
 
@@ -189,6 +222,7 @@ const Picker = Schema.Literals([
   "project",
   "workspace",
   "branch",
+  "repositories",
   "permissions",
 ]);
 
@@ -239,6 +273,31 @@ export const NewThreadModel = Schema.Struct({
   favicons: Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
   selectedBranch: Schema.NullOr(Schema.String),
   branchQuery: Schema.String,
+  /** A New worktree starts from the base branch's remote commit. */
+  startFromOrigin: Schema.Boolean,
+  /** The existing worktree a picked branch moved the draft into; null runs in the project's checkout. */
+  worktreePath: Schema.NullOr(Schema.String),
+  /** This draft's choice of tracked repositories; null follows `remembered`. */
+  worktreeRepositories: Schema.NullOr(Schema.Array(Schema.String)),
+  /** The selected project's last choice on this device, under its `worktreeChoiceKey`. */
+  remembered: Schema.NullOr(
+    Schema.Struct({ key: Schema.String, choice: RememberedWorktreeChoice }),
+  ),
+  repositoryFilter: Schema.String,
+  /** A worktree send held while its project's layout commands wait for approval. */
+  pendingLaunch: Schema.NullOr(
+    Schema.Struct({
+      inputs: Schema.Array(LaunchThreadInput),
+      background: Schema.Boolean,
+      project: ScopedProjectRef,
+      projectTitle: Schema.String,
+      text: Schema.String,
+    }),
+  ),
+  layoutApproval: Schema.NullOr(LayoutApproval),
+  /** Hands a held prompt back to the composer when its send is called off. */
+  composerRequest: Schema.NullOr(ComposerRequest),
+  requestSeq: Schema.Number,
   picker: Picker,
   error: Schema.NullOr(Schema.String),
   /** The header's details toggle, kept here as ThreadView keeps its own. */
@@ -261,6 +320,19 @@ export const NewThreadMessage = UiSchema.TaggedEnum({
   RequestedClosePicker: {},
   UpdatedBranchQuery: { query: Schema.String },
   PickedBranch: { branch: Schema.String },
+  ToggledStartFromOrigin: { startFromOrigin: Schema.Boolean },
+  ChoseWorktreeRepositories: { repositories: Schema.Array(Schema.String) },
+  UpdatedRepositoryFilter: { filter: Schema.String },
+  UpdatedWorktreeBaseBranch: { branch: Schema.String },
+  RecalledWorktreeChoice: { key: Schema.String, choice: RememberedWorktreeChoice },
+  ClearedWorktreeLayout: {},
+  FoundUnapprovedWorktreeLayout: { commands: Schema.Array(WorktreeLayoutCommand) },
+  BlockedWorktreeLayout: { message: Schema.String },
+  PressedApproveWorktreeLayout: {},
+  PressedCancelWorktreeLayout: {},
+  SucceededApproveWorktreeLayout: {},
+  FailedApproveWorktreeLayout: { message: Schema.String },
+  HandledComposerRequest: { seq: Schema.Number },
   LoadedRefs: { cwd: Schema.String, refs: Schema.Array(ComposerApi.DraftRef) },
   SubmittedComposerPrompt: {
     text: Schema.String,
@@ -389,6 +461,82 @@ class CreateRef extends Command.Service<CreateRef>()("t3/NewThreadCreateRef", {
   );
 }
 
+/**
+ * apps/web's ensureWorktreeLayoutApproved, up to the question: a project may set up worktrees with
+ * its own commands, which run only once a person approved their text. The server refuses
+ * unapproved commands either way, so a read that fails here lets the send go on to that answer.
+ */
+export class CheckWorktreeLayout extends Command.Service<CheckWorktreeLayout>()(
+  "t3/NewThreadCheckWorktreeLayout",
+  {
+    args: { project: ScopedProjectRef, policyDenies: Schema.Boolean },
+    success: NewThreadMessage,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const environments = yield* Environments.Environments;
+      const data = yield* SettingsDataApi.SettingsDataApi;
+      return ({ project, policyDenies }) =>
+        Effect.gen(function* () {
+          const grants = yield* environments
+            .sessionGrants(project.environmentId)
+            .pipe(Effect.option);
+          const scopes: ReadonlyArray<string> = Option.match(grants, {
+            onNone: () => [],
+            onSome: (granted) => granted.scopes,
+          });
+          if (!scopes.includes(AuthFilesystemReadScope)) {
+            return NewThreadMessage.ClearedWorktreeLayout();
+          }
+          const read = yield* data.layoutCommands(project).pipe(Effect.option);
+          const commands = Option.match(read, {
+            onNone: () => [],
+            onSome: (all) => all.filter((command) => !command.approved),
+          });
+          // An approval would change nothing; the server's refusal names the policy.
+          if (commands.length === 0 || policyDenies)
+            return NewThreadMessage.ClearedWorktreeLayout();
+          if (!scopes.includes(AuthTerminalOperateScope)) {
+            return NewThreadMessage.BlockedWorktreeLayout({
+              message: msg(
+                "This project sets up worktrees with its own command, which nobody has approved as it is written now. This connection cannot approve it: approve it from a client that can use the terminal.",
+              ),
+            });
+          }
+          return NewThreadMessage.FoundUnapprovedWorktreeLayout({ commands });
+        });
+    }),
+  );
+}
+
+/** Approves the commands as the dialog showed them, so a file that changed since is not approved unseen. */
+export class ApproveWorktreeLayout extends Command.Service<ApproveWorktreeLayout>()(
+  "t3/NewThreadApproveWorktreeLayout",
+  {
+    args: { project: ScopedProjectRef, commands: Schema.Array(WorktreeLayoutCommand) },
+    success: NewThreadMessage,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const data = yield* SettingsDataApi.SettingsDataApi;
+      return ({ project, commands }) =>
+        Effect.forEach(commands, ({ kind, command }) =>
+          data.approveLayoutCommand({ project, kind, command }),
+        ).pipe(
+          Effect.match({
+            onSuccess: () => NewThreadMessage.SucceededApproveWorktreeLayout(),
+            onFailure: (error) =>
+              NewThreadMessage.FailedApproveWorktreeLayout({
+                message: SettingsDataApi.dataErrorText(error),
+              }),
+          }),
+        );
+    }),
+  );
+}
+
 /** Pins or unpins every project of a picker row, on each one's own machine. */
 class PinProjectGroup extends Command.Service<PinProjectGroup>()("t3/NewThreadPinProject", {
   args: { operation: SidebarOperation },
@@ -412,11 +560,52 @@ class PinProjectGroup extends Command.Service<PinProjectGroup>()("t3/NewThreadPi
 /** The project picker's trigger; "or start without a project" moves focus to it. */
 const ProjectTriggerRef = Html.ref("NewThreadProjectTrigger", "button");
 
+export class RememberWorktreeChoice extends Command.Service<RememberWorktreeChoice>()(
+  "t3/NewThreadRememberWorktreeChoice",
+  {
+    args: {
+      key: Schema.String,
+      repositories: Schema.optional(Schema.Array(Schema.String)),
+      baseBranch: Schema.optional(Schema.String),
+    },
+    success: Component.Noop,
+    mode: "queue",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.succeed(({ key, repositories, baseBranch }) =>
+      worktreeChoicesStore.get.pipe(
+        Effect.flatMap((current) =>
+          worktreeChoicesStore.set(
+            rememberChoice(Option.getOrUndefined(current), key, {
+              ...(repositories === undefined ? {} : { repositories }),
+              ...(baseBranch === undefined ? {} : { baseBranch }),
+            }),
+          ),
+        ),
+        Effect.as(Component.noop),
+      ),
+    ),
+  );
+}
+
+class RefreshWorktreeRepositories extends Command.Service<RefreshWorktreeRepositories>()(
+  "t3/NewThreadRefreshWorktreeRepositories",
+  { args: LiveWorktreeRepositories.args, success: Component.Noop },
+) {
+  static readonly layer = this.toLayer(
+    Effect.succeed((args) =>
+      LiveWorktreeRepositories.invalidate(args).pipe(Effect.as(Component.noop)),
+    ),
+  );
+}
+
 const projectsIn = (props: NewThreadProps, environmentId: EnvironmentId) =>
   props.projects.filter((p) => p.environmentId === environmentId);
 
 interface EnvironmentResults {
   readonly config: AsyncResult.AsyncResult<ServerConfigValue, unknown>;
+  readonly repositories?: AsyncResult.AsyncResult<WorktreeRepositories, never> | undefined;
   readonly catalog: AsyncResult.AsyncResult<ComposerCatalog, unknown>;
 }
 
@@ -626,11 +815,11 @@ const offersWorkspaceModes = (
   model: NewThreadModel,
   project: ProjectItem | undefined,
   facts: EnvironmentFacts,
+  tracksGitRepositories: boolean,
 ) =>
   project !== undefined &&
   !isScratchDraft(model, project, facts) &&
-  model.refsCwd === project.workspaceRoot &&
-  model.refs.length > 0;
+  ((model.refsCwd === project.workspaceRoot && model.refs.length > 0) || tracksGitRepositories);
 
 /** The draft moves to a project, on its machine; another machine brings that machine's models. */
 const retarget = (model: NewThreadModel, project: ScopedProjectRef) => ({
@@ -647,6 +836,9 @@ const retarget = (model: NewThreadModel, project: ScopedProjectRef) => ({
   error: null,
   scratch: false,
   previousWorktree: null,
+  worktreePath: null,
+  worktreeRepositories: null,
+  repositoryFilter: "",
   envMode: model.envMode === "previous" ? ("local" as const) : model.envMode,
 });
 
@@ -660,6 +852,9 @@ const sessionOf = (model: NewThreadModel): DraftSession => ({
   runtimeMode: model.runtimeMode,
   envMode: model.envMode,
   selectedBranch: model.selectedBranch,
+  startFromOrigin: model.startFromOrigin,
+  worktreePath: model.worktreePath,
+  worktreeRepositories: model.worktreeRepositories,
 });
 
 const modelOptionsOf = (model: NewThreadModel, props: NewThreadProps, facts: EnvironmentFacts) =>
@@ -822,6 +1017,61 @@ const compatibleRuntimeMode = (
   modes: ReadonlyArray<RuntimeModeValue>,
 ): RuntimeModeValue => (modes.includes(mode) ? mode : (modes[0] ?? mode));
 
+const isRepoOf = (model: NewThreadModel) => model.refsCwd !== null && model.refs.length > 0;
+
+const NO_REPOSITORIES: WorktreeRepositories = { choices: [], tracksGitRepositories: false };
+
+const repositoriesOf = (
+  result: AsyncResult.AsyncResult<WorktreeRepositories, never> | undefined,
+): WorktreeRepositories =>
+  result === undefined
+    ? NO_REPOSITORIES
+    : Option.getOrElse(AsyncResult.value(result), () => NO_REPOSITORIES);
+
+/** The project's remembered choice, once it is read for this very project. */
+const rememberedFor = (model: NewThreadModel, project: ProjectItem | undefined) =>
+  project !== undefined && model.remembered?.key === worktreeChoiceKey(project)
+    ? model.remembered.choice
+    : { baseBranch: "" };
+
+/** apps/web's worktreeRepositories: the draft's choice, else the project's last one. */
+const repositorySelection = (
+  model: NewThreadModel,
+  project: ProjectItem | undefined,
+  repositories: WorktreeRepositories,
+  m?: Messages,
+) =>
+  resolveWorktreeRepositorySelection(
+    {
+      choices: repositories.choices,
+      chosen: model.worktreeRepositories ?? rememberedFor(model, project).repositories,
+    },
+    m,
+  );
+
+/** apps/web's resolveNewDraftStartFromOrigin: Settings → Worktrees, as the project overrides it. */
+const startsFromOriginByDefault = (facts: EnvironmentFacts, project: ProjectItem | undefined) =>
+  facts.config === null
+    ? false
+    : resolveProjectSettings(facts.config.settings, project?.id ?? null).settings
+        .newWorktreesStartFromOrigin;
+
+/** Hands a held send's prompt and attachments back to the composer, whose send took them. */
+const restoredPrompt = (model: NewThreadModel) => {
+  const pending = model.pendingLaunch;
+  const text = pending?.text ?? "";
+  const attachments = pending?.inputs[0]?.attachments ?? [];
+  if (text.length === 0 && attachments.length === 0) return {};
+  const seq = model.requestSeq + 1;
+  return {
+    requestSeq: seq,
+    composerRequest: {
+      seq,
+      ask: ComposerAsk.Insert({ text, ...(attachments.length > 0 ? { attachments } : {}) }),
+    },
+  };
+};
+
 // The project picker sits inside the sentence; translators place it with `{project}`.
 const PROJECT_SLOT = "\uE000";
 
@@ -854,6 +1104,21 @@ export const NewThreadViewNoDeps = Html.component({
       restore: false,
       dropPrevious: true,
     },
+    repositories: {
+      query: LiveWorktreeRepositories,
+      args: ({ model, props, queries }) => {
+        const project = projectOf(model, props, environmentFactsOf(queries));
+        return project === undefined
+          ? undefined
+          : {
+              environmentId: model.selectedEnvironmentId,
+              projectId: project.id,
+              workspaceRoot: project.workspaceRoot,
+            };
+      },
+      restore: false,
+      dropPrevious: true,
+    },
   },
 }).make({
   init: ($) => {
@@ -879,6 +1144,9 @@ export const NewThreadViewNoDeps = Html.component({
       runtimeMode: null,
       envMode: "local" as const,
       selectedBranch: $.props.initialBranch ?? null,
+      startFromOrigin: false,
+      worktreePath: null,
+      worktreeRepositories: null,
     }));
     const step = $.set({
       selectedEnvironmentId: session.environmentId,
@@ -903,6 +1171,15 @@ export const NewThreadViewNoDeps = Html.component({
       projectQuery: "",
       projectOrder: [],
       favicons: {},
+      startFromOrigin: session.startFromOrigin,
+      worktreePath: session.worktreePath,
+      worktreeRepositories: session.worktreeRepositories,
+      remembered: null,
+      repositoryFilter: "",
+      pendingLaunch: null,
+      layoutApproval: null,
+      composerRequest: null,
+      requestSeq: 0,
     });
     if (draftId === null && $.props.draftRouting === true) {
       return step.run(MintDraft.make({ session }));
@@ -924,7 +1201,18 @@ export const NewThreadViewNoDeps = Html.component({
       $.evolve({ pickedModel: { provider, model }, extraModels: [] }),
     SelectedComposerInteractionMode: ($, { interactionMode }) => $.evolve({ interactionMode }),
     SelectedComposerRuntimeMode: ($, { runtimeMode }) => $.evolve({ runtimeMode }),
-    SelectedEnvMode: ($, { envMode }) => $.evolve({ envMode, picker: "none" }),
+    SelectedEnvMode: ($, { envMode }) =>
+      $.evolve({
+        envMode,
+        picker: "none",
+        worktreePath: null,
+        startFromOrigin:
+          envMode === "worktree" &&
+          startsFromOriginByDefault(
+            environmentFactsOf($.queries),
+            projectOf($.model, $.props, environmentFactsOf($.queries)),
+          ),
+      }),
     // apps/web's ComposerModelPicker toggleModel: the first remaining model stays the primary.
     ToggledComposerModel: ($, { provider, model }) => {
       const key = modelKey(provider, model);
@@ -939,20 +1227,134 @@ export const NewThreadViewNoDeps = Html.component({
     },
     RequestedOpenPicker: ($, { picker }) => {
       const facts = environmentFactsOf($.queries);
+      const project = projectOf($.model, $.props, facts);
       const projectOrder =
         picker === "project"
           ? pickableProjects($.props.projects, {
               scratchRootFor: (environmentId) =>
                 environmentId === $.model.selectedEnvironmentId ? facts.scratchRoot : null,
-              preferred: projectOf($.model, $.props, facts) ?? null,
+              preferred: project ?? null,
             }).map((row) => row.key)
           : $.model.projectOrder;
-      return $.evolve({ picker, branchQuery: "", projectQuery: "", projectOrder });
+      const opened = $.evolve({
+        picker,
+        branchQuery: "",
+        projectQuery: "",
+        repositoryFilter: "",
+        projectOrder,
+      });
+      // A repository can get its first commit outside the app, so the list is read again.
+      return picker === "repositories" && project !== undefined
+        ? opened.run(
+            RefreshWorktreeRepositories.make({
+              environmentId: $.model.selectedEnvironmentId,
+              projectId: project.id,
+              workspaceRoot: project.workspaceRoot,
+            }),
+          )
+        : opened;
     },
-    RequestedClosePicker: ($) => $.evolve({ picker: "none", branchQuery: "", projectQuery: "" }),
+    RequestedClosePicker: ($) =>
+      $.evolve({ picker: "none", branchQuery: "", projectQuery: "", repositoryFilter: "" }),
     UpdatedBranchQuery: ($, { query }) => $.evolve({ branchQuery: query }),
-    PickedBranch: ($, { branch }) =>
-      $.evolve({ selectedBranch: branch, picker: "none", branchQuery: "" }),
+    PickedBranch: ($, { branch }) => {
+      const picked = $.evolve({ selectedBranch: branch, picker: "none", branchQuery: "" });
+      const ref = $.model.refs.find((candidate) => candidate.name === branch);
+      const project = projectOf($.model, $.props, environmentFactsOf($.queries));
+      // A New worktree's base stays a base; only a checkout follows the branch to its worktree.
+      if (ref === undefined || project === undefined || $.model.envMode !== "local") return picked;
+      return picked.evolve({
+        worktreePath: worktreeAfterBranchPick({
+          projectCwd: project.workspaceRoot,
+          activeWorktreePath: $.model.worktreePath,
+          ref,
+        }),
+      });
+    },
+    ToggledStartFromOrigin: ($, { startFromOrigin }) => $.evolve({ startFromOrigin }),
+    ChoseWorktreeRepositories: ($, { repositories }) => {
+      const project = projectOf($.model, $.props, environmentFactsOf($.queries));
+      if (project === undefined) return $.model;
+      const key = worktreeChoiceKey(project);
+      return $.evolve({
+        worktreeRepositories: repositories,
+        remembered: { key, choice: { ...rememberedFor($.model, project), repositories } },
+      }).run(RememberWorktreeChoice.make({ key, repositories }));
+    },
+    UpdatedRepositoryFilter: ($, { filter }) => $.evolve({ repositoryFilter: filter }),
+    UpdatedWorktreeBaseBranch: ($, { branch }) => {
+      const project = projectOf($.model, $.props, environmentFactsOf($.queries));
+      if (project === undefined) return $.model;
+      const key = worktreeChoiceKey(project);
+      const baseBranch = branch.trim();
+      return $.evolve({
+        remembered: { key, choice: { ...rememberedFor($.model, project), baseBranch } },
+      }).run(RememberWorktreeChoice.make({ key, baseBranch }));
+    },
+    RecalledWorktreeChoice: ($, { key, choice }) => $.evolve({ remembered: { key, choice } }),
+    ClearedWorktreeLayout: ($) => {
+      const pending = $.model.pendingLaunch;
+      return pending === null
+        ? $.model
+        : $.evolve({ pendingLaunch: null }).run(
+            LaunchThreads.make({ inputs: pending.inputs, background: pending.background }),
+          );
+    },
+    SucceededApproveWorktreeLayout: ($) => {
+      const pending = $.model.pendingLaunch;
+      return pending === null
+        ? $.model
+        : $.evolve({ pendingLaunch: null }).run(
+            LaunchThreads.make({ inputs: pending.inputs, background: pending.background }),
+          );
+    },
+    FoundUnapprovedWorktreeLayout: ($, { commands }) =>
+      $.model.pendingLaunch === null
+        ? $.model
+        : $.evolve({
+            layoutApproval: {
+              open: true,
+              projectTitle: $.model.pendingLaunch.projectTitle,
+              commands,
+            },
+          }),
+    BlockedWorktreeLayout: ($, { message }) => {
+      const approval = $.model.layoutApproval;
+      return $.evolve({
+        ...restoredPrompt($.model),
+        pendingLaunch: null,
+        layoutApproval: approval === null ? null : { ...approval, open: false },
+        error: message,
+      });
+    },
+    FailedApproveWorktreeLayout: ($, { message }) => {
+      const approval = $.model.layoutApproval;
+      return $.evolve({
+        ...restoredPrompt($.model),
+        pendingLaunch: null,
+        layoutApproval: approval === null ? null : { ...approval, open: false },
+        error: message || msg("Could not approve the worktree layout command."),
+      });
+    },
+    PressedApproveWorktreeLayout: ($) => {
+      const approval = $.model.layoutApproval;
+      const pending = $.model.pendingLaunch;
+      if (approval === null || !approval.open || pending === null) return $.model;
+      return $.evolve({ layoutApproval: { ...approval, open: false } }).run(
+        ApproveWorktreeLayout.make({ project: pending.project, commands: approval.commands }),
+      );
+    },
+    PressedCancelWorktreeLayout: ($) => {
+      const approval = $.model.layoutApproval;
+      if (approval === null || !approval.open) return $.model;
+      return $.evolve({
+        ...restoredPrompt($.model),
+        pendingLaunch: null,
+        layoutApproval: { ...approval, open: false },
+      });
+    },
+    HandledComposerRequest: ($, { seq }) =>
+      $.model.composerRequest?.seq === seq ? $.evolve({ composerRequest: null }) : $.model,
     LoadedRefs: ($, { cwd, refs }) =>
       cwd === projectOf($.model, $.props, environmentFactsOf($.queries))?.workspaceRoot
         ? $.evolve({ refs, refsCwd: cwd })
@@ -970,28 +1372,62 @@ export const NewThreadViewNoDeps = Html.component({
       const extras = extraModelsOf($.model, facts);
       const previous = $.model.previousWorktree;
       const previousBranch = $.model.selectedBranch ?? previous?.branch ?? null;
+      const isRepo = isRepoOf($.model);
+      const repositories = repositoriesOf($.queries.repositories);
+      // A plain folder that tracks repositories still gets worktrees, one per repository.
+      const offersWorktree =
+        resolveSendEnvMode({
+          requestedEnvMode: "worktree",
+          isGitRepo: isRepo,
+          tracksGitRepositories: repositories.tracksGitRepositories,
+        }) === "worktree";
       // Several models each need their own checkout of the same base.
-      const worktree = ($.model.envMode === "worktree" || extras.length > 0) && branch !== null;
+      const wantsWorktree =
+        ($.model.envMode === "worktree" || extras.length > 0) && $.model.worktreePath === null;
       // apps/web's missingWorktreeBaseBranch: a chosen New worktree never quietly runs locally.
-      if ($.model.envMode === "worktree" && branch === null && !$.model.scratch) {
+      if ($.model.envMode === "worktree" && isRepo && branch === null && !$.model.scratch) {
         return $.evolve({
           error: msg("Select a base branch before sending in New worktree mode."),
         });
       }
-      const workspace = worktree
-        ? { type: "worktree" as const, baseRef: branch }
-        : $.model.envMode === "previous" && previous !== null
+      // The launch needs a base; `HEAD` leaves each repository on its own default branch.
+      const baseRef = isRepo
+        ? branch
+        : offersWorktree
+          ? rememberedFor($.model, project).baseBranch || "HEAD"
+          : null;
+      const strategyRepositories = repositorySelection(
+        $.model,
+        project,
+        repositories,
+      ).strategyRepositories;
+      const workspace =
+        wantsWorktree && baseRef !== null
           ? {
-              type: "existing_worktree" as const,
-              worktreePath: previous.worktreePath,
-              ...(previousBranch === null ? {} : { branch: previousBranch }),
+              type: "worktree" as const,
+              baseRef,
+              ...($.model.startFromOrigin ? { startFromOrigin: true } : {}),
+              ...(strategyRepositories === undefined ? {} : { repositories: strategyRepositories }),
             }
-          : {
-              type: "root" as const,
-              ...($.model.selectedBranch !== null && $.model.selectedBranch !== currentRef($.model)
-                ? { branch: $.model.selectedBranch }
-                : {}),
-            };
+          : $.model.worktreePath !== null
+            ? {
+                type: "existing_worktree" as const,
+                worktreePath: $.model.worktreePath,
+                ...($.model.selectedBranch === null ? {} : { branch: $.model.selectedBranch }),
+              }
+            : $.model.envMode === "previous" && previous !== null
+              ? {
+                  type: "existing_worktree" as const,
+                  worktreePath: previous.worktreePath,
+                  ...(previousBranch === null ? {} : { branch: previousBranch }),
+                }
+              : {
+                  type: "root" as const,
+                  ...($.model.selectedBranch !== null &&
+                  $.model.selectedBranch !== currentRef($.model)
+                    ? { branch: $.model.selectedBranch }
+                    : {}),
+                };
       const base = {
         projectId: project.id,
         runtimeMode: runtimeModeOf($.model, facts, project),
@@ -1001,13 +1437,33 @@ export const NewThreadViewNoDeps = Html.component({
         attachments,
         threadMentions,
       };
-      return $.evolve({ error: null }).run(
-        LaunchThreads.make({
-          inputs: [
-            { ...base, ...primary, modelOptions },
-            ...extras.map((extra) => ({ ...base, ...extra, modelOptions: [] })),
-          ],
+      const inputs = [
+        { ...base, ...primary, modelOptions },
+        ...extras.map((extra) => ({ ...base, ...extra, modelOptions: [] })),
+      ];
+      if (workspace.type !== "worktree") {
+        return $.evolve({ error: null }).run(LaunchThreads.make({ inputs, background }));
+      }
+      // The project's own worktree commands run only once a person approved their text. The
+      // prompt waits here, and goes back to the composer if the send is called off.
+      const projectRef = projectRefOf(project);
+      return $.evolve({
+        error: null,
+        pendingLaunch: {
+          inputs,
           background,
+          project: projectRef,
+          projectTitle: project.title,
+          text,
+        },
+      }).run(
+        CheckWorktreeLayout.make({
+          project: projectRef,
+          policyDenies:
+            managedCapabilityDenial(
+              facts.config?.managedPolicy ?? undefined,
+              "worktreeLayoutCommands",
+            ) !== undefined,
         }),
       );
     },
@@ -1035,6 +1491,8 @@ export const NewThreadViewNoDeps = Html.component({
         refsCwd: null,
         selectedBranch: null,
         previousWorktree: null,
+        worktreePath: null,
+        worktreeRepositories: null,
         envMode: "local",
         picker: "none",
         error: null,
@@ -1088,7 +1546,7 @@ export const NewThreadViewNoDeps = Html.component({
         ? $.model
         : $.evolve({
             refs: [
-              { name, current: true, isRemote: false, worktreePath: null },
+              { name, current: true, isRemote: false, isDefault: false, worktreePath: null },
               ...$.model.refs.map((ref) => ({ ...ref, current: false })),
             ],
             selectedBranch: name,
@@ -1099,7 +1557,12 @@ export const NewThreadViewNoDeps = Html.component({
     PressedComposerCommand: ($, { command }) => {
       const facts = environmentFactsOf($.queries);
       const project = projectOf($.model, $.props, facts);
-      const workspaces = offersWorkspaceModes($.model, project, facts);
+      const workspaces = offersWorkspaceModes(
+        $.model,
+        project,
+        facts,
+        repositoriesOf($.queries.repositories).tracksGitRepositories,
+      );
       const environments = draftEnvironmentsOf($.model, $.props, facts);
       switch (command) {
         case "composer.workspace":
@@ -1107,7 +1570,9 @@ export const NewThreadViewNoDeps = Html.component({
             ? $.evolve({ picker: "workspace" })
             : $.model;
         case "composer.branch":
-          return workspaces ? $.evolve({ picker: "branch", branchQuery: "" }) : $.model;
+          return workspaces && isRepoOf($.model)
+            ? $.evolve({ picker: "branch", branchQuery: "" })
+            : $.model;
         case "composer.previousWorktree":
           return $.model.previousWorktree === null || !workspaces
             ? $.model
@@ -1152,9 +1617,23 @@ export const NewThreadViewNoDeps = Html.component({
               ).pipe(Effect.orElseSucceed(() => []));
               return NewThreadMessage.LoadedRefs({
                 cwd,
-                refs: plain.map((ref) => ({ ...ref, worktreePath: null })),
+                refs: plain.map((ref) => ({ ...ref, isDefault: false, worktreePath: null })),
               });
             }),
+          ),
+        ),
+      // This device's last choice of the project's repositories and base branch.
+      project !== undefined &&
+        Subscription.make("worktree-choice", worktreeChoiceKey(project), (key) =>
+          Stream.fromEffect(
+            worktreeChoicesStore.get.pipe(
+              Effect.map((stored) =>
+                NewThreadMessage.RecalledWorktreeChoice({
+                  key,
+                  choice: rememberedChoiceOf(Option.getOrUndefined(stored), key),
+                }),
+              ),
+            ),
           ),
         ),
       project !== undefined &&
@@ -1244,9 +1723,18 @@ export const NewThreadViewNoDeps = Html.component({
     const primaryKey = modelKey(provider, modelSlug);
     const runtimeModes = runtimeModesOf(facts, resolved === null ? [] : [resolved, ...extraModels]);
     const runtimeMode = compatibleRuntimeMode(runtimeModeOf(model, facts, project), runtimeModes);
-    const launching = h.isRunning(LaunchThreads);
-    const workspaces = offersWorkspaceModes(model, project, facts);
+    // Reading and approving the worktree commands is part of the send, so it shows as sending.
+    const launching = h.isRunning(LaunchThreads) || model.pendingLaunch !== null;
+    const isRepo = isRepoOf(model);
+    const repositories = repositoriesOf(h.queries.repositories);
+    const workspaces = offersWorkspaceModes(
+      model,
+      project,
+      facts,
+      repositories.tracksGitRepositories,
+    );
     const envMode = extraModels.length > 0 ? "worktree" : model.envMode;
+    const startsNewWorktree = envMode === "worktree" && model.worktreePath === null;
     const previous = model.previousWorktree;
     const branch =
       envMode === "previous"
@@ -1272,6 +1760,7 @@ export const NewThreadViewNoDeps = Html.component({
       branchQuery.length > 0 &&
       newRefName.length > 0 &&
       !model.refs.some((ref) => ref.name === newRefName);
+    const selectedRef = model.refs.find((ref) => ref.name === branch);
     const pickerEvents = (picker: typeof model.picker) => ({
       onOpen: () => NewThreadMessage.RequestedOpenPicker({ picker }),
       onClose: () => NewThreadMessage.RequestedClosePicker(),
@@ -1584,7 +2073,7 @@ export const NewThreadViewNoDeps = Html.component({
       m(
         mode === "worktree"
           ? NEW_WORKTREE
-          : mode === "previous"
+          : mode === "previous" || model.worktreePath !== null
             ? CURRENT_WORKTREE
             : CURRENT_CHECKOUT,
       );
@@ -1690,13 +2179,15 @@ export const NewThreadViewNoDeps = Html.component({
               ),
           });
 
-    // apps/web's resolveBranchTriggerLabel; a draft has no remote-start choice yet.
+    // apps/web's resolveBranchTriggerLabel.
     const branchLabel =
       branch === null
         ? m(msg("Select ref"))
-        : envMode === "worktree"
-          ? m(msg`From ${{ branch }}`)
-          : branch;
+        : !startsNewWorktree
+          ? branch
+          : model.startFromOrigin && selectedRef?.isRemote === false
+            ? m(msg`From ${{ branch }} (remote)`)
+            : m(msg`From ${{ branch }}`);
     const branchPicker = Popover.Root(h, {
       key: "branch",
       props: { open: model.picker === "branch", side: "top", align: "end" },
@@ -1746,23 +2237,37 @@ export const NewThreadViewNoDeps = Html.component({
                           .class("w-full", ref.name === branch ? "bg-accent" : "")
                           .children(
                             h.span.class("truncate").children(ref.name),
-                            ref.current
-                              ? h.span.class("ms-auto text-xs text-muted-foreground").children(
-                                  m(
+                            (() => {
+                              // apps/web's BranchPicker badge.
+                              const badge = ref.current
+                                ? m(
                                     msg({
                                       context: "git ref badge, the checked-out branch",
                                     })`current`,
-                                  ),
-                                )
-                              : ref.worktreePath !== null &&
-                                  ref.worktreePath !== project?.workspaceRoot &&
-                                  h.span.class("ms-auto text-xs text-muted-foreground").children(
-                                    m(
+                                  )
+                                : ref.worktreePath !== null &&
+                                    ref.worktreePath !== project?.workspaceRoot
+                                  ? m(
                                       msg({
-                                        context: "git ref badge, the checked-out branch",
-                                      })`current`,
-                                    ),
-                                  ),
+                                        context: "git ref badge, checked out in another worktree",
+                                      })`worktree`,
+                                    )
+                                  : ref.isRemote
+                                    ? m(msg({ context: "git ref badge, a remote branch" })`remote`)
+                                    : ref.isDefault
+                                      ? m(
+                                          msg({
+                                            context: "git ref badge, the default branch",
+                                          })`default`,
+                                        )
+                                      : null;
+                              return (
+                                badge !== null &&
+                                h.span
+                                  .class("ms-auto text-xs text-muted-foreground")
+                                  .children(badge)
+                              );
+                            })(),
                           ),
                       ),
                   offersNewRef &&
@@ -1781,10 +2286,56 @@ export const NewThreadViewNoDeps = Html.component({
                           .children(m(msg`Create new ref "${{ name: newRefName }}"`)),
                       ),
                 ),
+              startsNewWorktree &&
+                h.label
+                  .class(
+                    "flex cursor-pointer items-center justify-between gap-3 border-t border-border/60 px-3 py-2 text-xs",
+                  )
+                  .children(
+                    h.span
+                      .class("flex min-w-0 items-center gap-1.5 font-medium text-muted-foreground")
+                      .children(
+                        LucideIcon(h, RefreshCw, { size: 12 }).attr("class", "size-3 shrink-0"),
+                        h.span.class("truncate").children(m(msg("Start from remote"))),
+                      ),
+                    Switch(h, {
+                      checked: model.startFromOrigin,
+                      size: "sm",
+                      label: m(msg("Start worktree from remote")),
+                      onCheckedChange: (startFromOrigin) =>
+                        NewThreadMessage.ToggledStartFromOrigin({ startFromOrigin }),
+                    }),
+                  ),
             ],
           }),
         ),
     });
+
+    const repositorySelectionNow = repositorySelection(model, project, repositories, m);
+    const repositoryChoices = repositories.choices;
+    const repositoriesControl =
+      project !== undefined &&
+      startsNewWorktree &&
+      repositoryChoices !== null &&
+      repositoryChoices.length > 0 &&
+      WorktreeRepositoriesControl(h, {
+        m,
+        triggerClass: STRIP_CONTROL,
+        open: model.picker === "repositories",
+        choices: repositoryChoices,
+        selection: repositorySelectionNow,
+        chosen:
+          (model.worktreeRepositories ?? rememberedFor(model, project).repositories) !== undefined,
+        filter: model.repositoryFilter,
+        baseBranch: isRepo ? null : rememberedFor(model, project).baseBranch,
+        onOpen: NewThreadMessage.RequestedOpenPicker({ picker: "repositories" }),
+        onClose: NewThreadMessage.RequestedClosePicker(),
+        onFilter: (filter) => NewThreadMessage.UpdatedRepositoryFilter({ filter }),
+        onChoose: (paths) =>
+          NewThreadMessage.ChoseWorktreeRepositories({ repositories: [...paths] }),
+        onBaseBranch: (branch) => NewThreadMessage.UpdatedWorktreeBaseBranch({ branch }),
+      });
+    const plainBaseBranch = rememberedFor(model, project).baseBranch;
 
     const runtimeLabel = m(RUNTIME_MODE_CONFIG[runtimeMode].label);
     const permissionsMenu = Menu.Root(h, {
@@ -2079,7 +2630,7 @@ export const NewThreadViewNoDeps = Html.component({
                 belowFind: false,
                 ...(detailsPopover ? { popover: true } : {}),
                 branch: model.selectedBranch,
-                worktreePath: null,
+                worktreePath: model.worktreePath,
               },
             }),
           ),
@@ -2145,6 +2696,7 @@ export const NewThreadViewNoDeps = Html.component({
                           ? `new:${project ? projectKey(projectRefOf(project)) : "none"}`
                           : draftComposerKey(model.draftId),
                       autoFocus: true,
+                      request: model.composerRequest,
                       ...(project ? { projectId: project.id } : {}),
                       ...(project
                         ? {}
@@ -2185,6 +2737,8 @@ export const NewThreadViewNoDeps = Html.component({
                           return NewThreadMessage.SelectedComposerRuntimeMode({
                             runtimeMode: event.runtimeMode,
                           });
+                        case "HandledRequest":
+                          return NewThreadMessage.HandledComposerRequest({ seq: event.seq });
                         case "RequestedStop":
                           return undefined;
                       }
@@ -2208,10 +2762,27 @@ export const NewThreadViewNoDeps = Html.component({
                                   workspaces &&
                                   Separator(h, { orientation: "vertical" }).class("mx-0.5 h-3.5!"),
                                 workspaces && workspaceControl,
+                                repositoriesControl,
                               ),
                           h.div
                             .class("ml-auto flex min-w-0 items-center justify-end gap-1")
-                            .children(workspaces && branchPicker, permissionsMenu),
+                            .children(
+                              workspaces && isRepo && branchPicker,
+                              // A plain folder has no branch of its own; its repositories start from theirs.
+                              workspaces &&
+                                !isRepo &&
+                                startsNewWorktree &&
+                                h.span
+                                  .class("min-w-0 truncate px-1.75")
+                                  .children(
+                                    plainBaseBranch === ""
+                                      ? m(msg("Each repository starts from its own default branch"))
+                                      : m(
+                                          msg`Repositories start from ${{ branch: plainBaseBranch }} where they have it`,
+                                        ),
+                                  ),
+                              permissionsMenu,
+                            ),
                         ),
                     ),
                   // apps/web's composer banners: below the composer, out of flow so the composer never
@@ -2232,6 +2803,12 @@ export const NewThreadViewNoDeps = Html.component({
                   ),
               ),
           ),
+        WorktreeLayoutApprovalDialog(h, {
+          m,
+          state: model.layoutApproval,
+          onApprove: NewThreadMessage.PressedApproveWorktreeLayout(),
+          onCancel: NewThreadMessage.PressedCancelWorktreeLayout(),
+        }),
       );
   },
 });
@@ -2243,12 +2820,24 @@ export const NewThreadViewNoDeps = Html.component({
 export const NewThreadView = Component.provide(NewThreadViewNoDeps, {
   key: (_props, model) => model.selectedEnvironmentId,
   layer: (environmentId: EnvironmentId) =>
-    Layer.mergeAll(LaunchThreads.layer, EnsureScratch.layer, MintDraft.layer, CreateRef.layer).pipe(
-      Layer.provideMerge(EnvironmentServices.environmentLayer(environmentId)),
-    ),
+    Layer.mergeAll(
+      LaunchThreads.layer,
+      EnsureScratch.layer,
+      MintDraft.layer,
+      CreateRef.layer,
+      CheckWorktreeLayout.layer,
+      ApproveWorktreeLayout.layer,
+      RememberWorktreeChoice.layer,
+      RefreshWorktreeRepositories.layer,
+    ).pipe(Layer.provideMerge(EnvironmentServices.environmentLayer(environmentId))),
 }).pipe(
   // Pinning reaches each project's own machine, so it runs on the root's services.
   Component.provide(
-    Layer.mergeAll(LiveServerConfig.layer, LiveComposerCatalog.layer, PinProjectGroup.layer),
+    Layer.mergeAll(
+      LiveServerConfig.layer,
+      LiveComposerCatalog.layer,
+      LiveWorktreeRepositories.layer,
+      PinProjectGroup.layer,
+    ),
   ),
 );

@@ -8,19 +8,25 @@ import {
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { Component } from "effect/ui";
 import { HtmlCommand } from "effect/ui/html";
 import { type Steps, Story } from "effect/ui/testing";
 
 import { type ComposerCatalog, LaunchThreadInput } from "../domain/composer/composerSchemas.ts";
 import { I18n } from "../i18n/I18n.ts";
+import type { WorktreeRepositories } from "../queries/LiveWorktreeRepositories.ts";
 import type { ProjectItem } from "../model.ts";
 import * as ServerConfigFixtures from "../services/ServerConfig.test-fixtures.ts";
 import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
+import type { DraftRef } from "../services/ComposerApi.ts";
 import {
+  ApproveWorktreeLayout,
+  CheckWorktreeLayout,
   EnsureScratch,
   LaunchThreads,
   NewThreadMessage,
   NewThreadViewNoDeps,
+  RememberWorktreeChoice,
 } from "./NewThreadView.ts";
 import { SidebarClock } from "./sidebar/sidebarClock.ts";
 
@@ -131,6 +137,26 @@ const props = {
   modelOptions,
 };
 
+const NO_REPOSITORIES = { choices: [], tracksGitRepositories: false };
+
+const ref = (name: string, fields: Partial<DraftRef> = {}): DraftRef => ({
+  name,
+  current: false,
+  isRemote: false,
+  isDefault: false,
+  worktreePath: null,
+  ...fields,
+});
+
+const appRefs = NewThreadMessage.LoadedRefs({
+  cwd: "/workspace/app",
+  refs: [
+    ref("main", { current: true, isDefault: true }),
+    ref("origin/main", { isRemote: true }),
+    ref("feature", { worktreePath: "/worktrees/feature" }),
+  ],
+});
+
 const submitted = NewThreadMessage.SubmittedComposerPrompt({
   text: "Ship it",
   attachments: [],
@@ -141,6 +167,12 @@ const submitted = NewThreadMessage.SubmittedComposerPrompt({
 
 /** The threads the pending launch starts, as `provider/model` in `project`. */
 const isLaunch = Schema.is(Schema.Struct({ inputs: Schema.Array(LaunchThreadInput) }));
+const launchedInputs = (s: {
+  readonly pending: ReadonlyArray<Steps.Pending<NewThreadMessage>>;
+}) => {
+  const args = s.pending[0]?.command.args;
+  return isLaunch(args) ? args.inputs : [];
+};
 const launched = (s: { readonly pending: ReadonlyArray<Steps.Pending<NewThreadMessage>> }) => {
   const args = s.pending[0]?.command.args;
   assert.isTrue(isLaunch(args));
@@ -172,6 +204,7 @@ describe("NewThreadView", () => {
         .shared(SidebarClock, AFTER_RESET)
         .loaded("catalog", catalog(false))
         .loaded("config", config({ scratchWorkspaceRoot: "/scratch" }))
+        .loaded("repositories", NO_REPOSITORIES)
         .send(submitted)
         .expectExact(LaunchThreads);
       assert.deepStrictEqual(launched(s), ["codex/gpt-5 in app"]);
@@ -191,6 +224,7 @@ describe("NewThreadView", () => {
           .shared(SidebarClock, BEFORE_RESET)
           .loaded("catalog", catalog(false))
           .loaded("config", config({ codexExhaustedUntil: RESETS_AT }))
+          .loaded("repositories", NO_REPOSITORIES)
           .send(submitted)
           .expectExact(LaunchThreads);
         // Codex is out of usage: the server's fallback stands in.
@@ -213,6 +247,7 @@ describe("NewThreadView", () => {
         .shared(SidebarClock, AFTER_RESET)
         .loaded("config", config({}))
         .loaded("catalog", catalog(true))
+        .loaded("repositories", NO_REPOSITORIES)
         .send(NewThreadMessage.ToggledComposerModel({ provider: claude, model: "haiku" }))
         .send(submitted)
         .expectExact(LaunchThreads);
@@ -237,6 +272,9 @@ describe("NewThreadView", () => {
           .shared(SidebarClock, AFTER_RESET)
           .loaded("catalog", catalog(false))
           .loaded("config", config({}))
+          .loaded("repositories", NO_REPOSITORIES)
+          // A detached HEAD: a repository with no current branch.
+          .send(NewThreadMessage.LoadedRefs({ cwd: "/workspace/app", refs: [ref("main")] }))
           .send(NewThreadMessage.SelectedEnvMode({ envMode: "worktree" }))
           .send(submitted)
           .expectNone();
@@ -263,6 +301,7 @@ describe("NewThreadView", () => {
         .shared(SidebarClock, AFTER_RESET)
         .loaded("catalog", catalog(false))
         .loaded("config", config({}))
+        .loaded("repositories", NO_REPOSITORIES)
         .send(NewThreadMessage.SelectedComposerModel({ provider: claude, model: "haiku" }))
         .send(submitted)
         .expectExact(LaunchThreads);
@@ -297,6 +336,7 @@ describe("NewThreadView", () => {
         .shared(SidebarClock, AFTER_RESET)
         .loaded("catalog", catalog(false))
         .loaded("config", config({ defaultRuntimeMode: "approval-required" }))
+        .loaded("repositories", NO_REPOSITORIES)
         .send(submitted)
         .expectExact(LaunchThreads);
       assert.deepStrictEqual(launchedRuntimeModes(s), ["approval-required"]);
@@ -333,9 +373,11 @@ describe("NewThreadView", () => {
         .shared(SidebarClock, AFTER_RESET)
         .loaded("catalog", catalog(false))
         .loaded("config", config({}))
+        .loaded("repositories", NO_REPOSITORIES)
         .send(NewThreadMessage.SelectedEnvironment({ environmentId: remoteEnvironmentId }))
         .keepPending("catalog")
-        .keepPending("config");
+        .keepPending("config")
+        .keepPending("repositories");
       assert.deepStrictEqual(
         [s.model.selectedEnvironmentId, s.model.selectedProjectId],
         [remoteEnvironmentId, ProjectId.make("remote-app")],
@@ -350,6 +392,7 @@ describe("NewThreadView", () => {
         .shared(SidebarClock, AFTER_RESET)
         .loaded("catalog", catalog(false))
         .loaded("config", config({ scratchWorkspaceRoot: "/scratch" }))
+        .loaded("repositories", NO_REPOSITORIES)
         .send(NewThreadMessage.PressedStartWithoutProject())
         .expectExact(EnsureScratch)
         .resolve(
@@ -359,7 +402,141 @@ describe("NewThreadView", () => {
           }),
         )
         .expectExact(HtmlCommand.Focus)
-        .resolve(HtmlCommand.Focus, { found: true });
+        .resolve(HtmlCommand.Focus, { found: true })
+        .loaded("repositories", NO_REPOSITORIES);
+    }),
+  );
+
+  const worktreeStory = (fields: { readonly repositories?: WorktreeRepositories } = {}) =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(NewThreadViewNoDeps, {
+        ...props,
+        projects: [project("app", "/workspace/app")],
+      });
+      s.shared(I18n, { locale: "en" })
+        .shared(SidebarClock, AFTER_RESET)
+        .loaded("catalog", catalog(false))
+        .loaded("config", config({}))
+        .loaded("repositories", fields.repositories ?? NO_REPOSITORIES);
+      return s;
+    });
+
+  it.effect("asks before a project's worktree commands run, then starts the thread", () =>
+    Effect.gen(function* () {
+      const s = yield* worktreeStory();
+      s.send(appRefs)
+        .send(NewThreadMessage.SelectedEnvMode({ envMode: "worktree" }))
+        .send(submitted)
+        .expectExact(CheckWorktreeLayout)
+        .resolve(
+          CheckWorktreeLayout,
+          NewThreadMessage.FoundUnapprovedWorktreeLayout({
+            commands: [{ kind: "create", command: "./setup.sh", approved: false }],
+          }),
+        )
+        .expectNone();
+      assert.strictEqual(s.model.layoutApproval?.open, true);
+      s.send(NewThreadMessage.PressedApproveWorktreeLayout())
+        .expectExact(ApproveWorktreeLayout)
+        .resolve(ApproveWorktreeLayout, NewThreadMessage.SucceededApproveWorktreeLayout())
+        .expectExact(LaunchThreads);
+      assert.deepStrictEqual(launched(s), ["codex/gpt-5 in app"]);
+      s.resolve(LaunchThreads, NewThreadMessage.FailedLaunchThread({ message: "stop" }));
+    }),
+  );
+
+  it.effect("a cancelled or blocked approval hands the prompt back to the composer", () =>
+    Effect.gen(function* () {
+      const s = yield* worktreeStory();
+      s.send(appRefs)
+        .send(NewThreadMessage.SelectedEnvMode({ envMode: "worktree" }))
+        .send(submitted)
+        .resolve(
+          CheckWorktreeLayout,
+          NewThreadMessage.FoundUnapprovedWorktreeLayout({
+            commands: [{ kind: "create", command: "./setup.sh", approved: false }],
+          }),
+        )
+        .send(NewThreadMessage.PressedCancelWorktreeLayout())
+        .expectNone();
+      assert.strictEqual(s.model.pendingLaunch, null);
+      assert.deepStrictEqual(s.model.composerRequest?.ask, { _tag: "Insert", text: "Ship it" });
+
+      s.send(submitted)
+        .resolve(CheckWorktreeLayout, NewThreadMessage.BlockedWorktreeLayout({ message: "nope" }))
+        .expectNone();
+      assert.strictEqual(s.model.error, "nope");
+      assert.strictEqual(s.model.composerRequest?.seq, 2);
+    }),
+  );
+
+  it.effect("a New worktree starts from remote as Settings says, and can switch it off", () =>
+    Effect.gen(function* () {
+      const s = yield* worktreeStory();
+      s.send(appRefs)
+        .send(NewThreadMessage.SelectedEnvMode({ envMode: "worktree" }))
+        .send(NewThreadMessage.PickedBranch({ branch: "origin/main" }))
+        .send(submitted)
+        .resolve(CheckWorktreeLayout, NewThreadMessage.ClearedWorktreeLayout())
+        .expectExact(LaunchThreads);
+      assert.deepStrictEqual(launchedInputs(s)[0]?.workspace, {
+        type: "worktree",
+        baseRef: "origin/main",
+        startFromOrigin: true,
+      });
+      s.resolve(LaunchThreads, NewThreadMessage.FailedLaunchThread({ message: "stop" }))
+        .send(NewThreadMessage.ToggledStartFromOrigin({ startFromOrigin: false }))
+        .send(submitted)
+        .resolve(CheckWorktreeLayout, NewThreadMessage.ClearedWorktreeLayout())
+        .expectExact(LaunchThreads);
+      assert.deepStrictEqual(launchedInputs(s)[0]?.workspace, {
+        type: "worktree",
+        baseRef: "origin/main",
+      });
+      s.resolve(LaunchThreads, NewThreadMessage.FailedLaunchThread({ message: "stop" }));
+    }),
+  );
+
+  it.effect("a branch checked out in another worktree moves the draft into it", () =>
+    Effect.gen(function* () {
+      const s = yield* worktreeStory();
+      s.send(appRefs)
+        .send(NewThreadMessage.PickedBranch({ branch: "feature" }))
+        .send(submitted)
+        .expectExact(LaunchThreads);
+      assert.deepStrictEqual(launchedInputs(s)[0]?.workspace, {
+        type: "existing_worktree",
+        worktreePath: "/worktrees/feature",
+        branch: "feature",
+      });
+      s.resolve(LaunchThreads, NewThreadMessage.FailedLaunchThread({ message: "stop" }));
+    }),
+  );
+
+  it.effect("a plain folder's worktree takes the chosen repositories from their own branches", () =>
+    Effect.gen(function* () {
+      const s = yield* worktreeStory({
+        repositories: {
+          choices: [
+            { repositoryPath: "/workspace/app/api", name: "api", relativePath: "api" },
+            { repositoryPath: "/workspace/app/web", name: "web", relativePath: "web" },
+          ],
+          tracksGitRepositories: true,
+        },
+      });
+      s.send(NewThreadMessage.SelectedEnvMode({ envMode: "worktree" }))
+        .send(NewThreadMessage.ChoseWorktreeRepositories({ repositories: ["/workspace/app/web"] }))
+        .resolve(RememberWorktreeChoice, Component.noop)
+        .send(submitted)
+        .resolve(CheckWorktreeLayout, NewThreadMessage.ClearedWorktreeLayout())
+        .expectExact(LaunchThreads);
+      assert.deepStrictEqual(launchedInputs(s)[0]?.workspace, {
+        type: "worktree",
+        baseRef: "HEAD",
+        startFromOrigin: true,
+        repositories: [{ path: "/workspace/app/web" }],
+      });
+      s.resolve(LaunchThreads, NewThreadMessage.FailedLaunchThread({ message: "stop" }));
     }),
   );
 });

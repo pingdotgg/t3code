@@ -207,6 +207,10 @@ export const WorkspaceStrategy = Schema.Union([
     type: Schema.Literal("worktree"),
     baseRef: Schema.String,
     branch: Schema.optional(Schema.String),
+    /** Start from the base branch's remote commit. */
+    startFromOrigin: Schema.optional(Schema.Boolean),
+    /** Tracked repositories to give a worktree; absent leaves the choice to the server. */
+    repositories: Schema.optional(Schema.Array(Schema.Struct({ path: Schema.String }))),
   }),
 ]);
 export type WorkspaceStrategy = typeof WorkspaceStrategy.Type;
