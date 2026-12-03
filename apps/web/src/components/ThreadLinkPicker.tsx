@@ -8,6 +8,7 @@ import { useThreadSearch } from "~/state/queries";
 
 import { threadLinkMatcher } from "./ThreadLinkPicker.logic";
 import { Command, CommandInput, CommandItem, CommandList } from "./ui/command";
+import { PickerRowContent } from "./ui/picker-row-content";
 
 type ThreadShell = ReturnType<typeof useVisibleThreadShells>[number];
 
@@ -54,6 +55,7 @@ export function ThreadLinkPicker({
         ) : (
           candidates.map((thread) => {
             const linked = isLinked(thread);
+            const projectName = projectNames.get(thread.projectId);
             return (
               <CommandItem
                 key={thread.id}
@@ -61,13 +63,15 @@ export function ThreadLinkPicker({
                 disabled={pending || linked}
                 onClick={() => onSelect(thread.id)}
               >
-                <MessageSquareIcon aria-hidden className="size-4 shrink-0" />
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate">{thread.title || gt`Untitled thread`}</span>
-                  <span className="truncate text-xs text-muted-foreground">
-                    {projectNames.get(thread.projectId)}
-                  </span>
-                </span>
+                <PickerRowContent
+                  icon={<MessageSquareIcon aria-hidden className="size-4 shrink-0" />}
+                  title={<span className="truncate">{thread.title || gt`Untitled thread`}</span>}
+                  description={
+                    projectName ? (
+                      <span className="truncate text-xs text-muted-foreground">{projectName}</span>
+                    ) : null
+                  }
+                />
                 {linked ? (
                   <>
                     <CheckIcon aria-hidden className="size-3.5" />
