@@ -141,3 +141,83 @@ it("keeps focus in the search box when a click picks a search result", async () 
   // A focused result would take focus from the search box, and its recovery scrolls the list.
   await expect.element(search).toHaveFocus();
 });
+
+it.each([
+  { label: "no results", queries: ["no matching title", "Thread current"] },
+  { label: "other results", queries: ["Thread current"] },
+])("ends a search result drag when its result is replaced by $label", async ({ queries }) => {
+  await page.viewport(1400, 900);
+  const [current, target] = [
+    threadWithHistory("current", 1),
+    threadWithHistory("search-target", 1),
+  ];
+  using _environment = installFakeEnvironment([current, target]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${current.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const editor = await vi.waitFor(() => {
+    const element = document.querySelector("[data-thread-context-drop] .tiptap");
+    expect(element).not.toBeNull();
+    return element!;
+  });
+  const search = page.getByRole("combobox", { name: "Search threads" });
+  await userEvent.fill(search, "search-target");
+  const result = page.getByRole("option", { name: /Thread search-target/ });
+  await expect.element(result).toBeVisible();
+  const bounds = result.element().getBoundingClientRect();
+  const dropTarget = editor.closest("[data-thread-context-drop]");
+  // The test document does not clip the chat column, so the composer can start below the viewport.
+  editor.scrollIntoView({ block: "center" });
+  const dropBounds = editor.getBoundingClientRect();
+  const over = { x: dropBounds.x + dropBounds.width / 2, y: dropBounds.y + dropBounds.height / 2 };
+  const pointer = (type: string, x: number, y: number) =>
+    new PointerEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      pointerId: 1,
+      isPrimary: true,
+      button: 0,
+      buttons: type === "pointerup" ? 0 : 1,
+      clientX: x,
+      clientY: y,
+    });
+  using _release = {
+    [Symbol.dispose]: () => document.dispatchEvent(pointer("pointerup", -100, 100)),
+  };
+  const ghostTitle = () =>
+    document.querySelector('body > div[aria-hidden="true"].pointer-events-none')?.textContent ??
+    null;
+  await act(() => {
+    result.element().dispatchEvent(pointer("pointerdown", bounds.x + 10, bounds.y + 10));
+    document.dispatchEvent(pointer("pointermove", bounds.x + 30, bounds.y + 10));
+  });
+  await vi.waitFor(() => {
+    expect(ghostTitle()).toBe(target.title);
+  });
+  await act(() => document.dispatchEvent(pointer("pointermove", over.x, over.y)));
+  await vi.waitFor(() => {
+    expect(dropTarget?.hasAttribute("data-thread-context-over")).toBe(true);
+  });
+
+  for (const query of queries) {
+    await userEvent.fill(search, query);
+    if (query === "no matching title") {
+      await expect
+        .element(page.getByRole("listbox", { name: "Thread search results" }))
+        .not.toBeInTheDocument();
+      expect(ghostTitle()).toBeNull();
+    }
+  }
+  await expect.element(page.getByRole("option", { name: /Thread current/ })).toBeInTheDocument();
+  await act(() => document.dispatchEvent(pointer("pointermove", over.x + 1, over.y)));
+  expect(ghostTitle()).toBeNull();
+
+  await act(() => document.dispatchEvent(pointer("pointerup", over.x + 1, over.y)));
+  expect(dropTarget?.textContent).not.toContain(target.title);
+});
