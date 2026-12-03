@@ -6,7 +6,11 @@ import { page } from "vite-plus/test/browser";
 
 import { act, render, stubGlobal } from "../../test/render";
 
-const state = vi.hoisted(() => ({ preview: vi.fn(), openLink: vi.fn() }));
+const state = vi.hoisted(() => ({
+  preview: vi.fn(),
+  openLink: vi.fn(),
+  projects: undefined as ReadonlyArray<unknown> | undefined,
+}));
 vi.mock("../state/use-atom-query-runner", () => ({ useAtomQueryRunner: () => state.preview }));
 vi.mock("../browser/useOpenLink", () => ({ useOpenLink: () => state.openLink }));
 vi.mock(import("../state/environments"), async (original) => ({
@@ -15,7 +19,7 @@ vi.mock(import("../state/environments"), async (original) => ({
 }));
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
-  readProjects: () => [project],
+  readProjects: () => state.projects ?? [project],
   useProjects: () => [project],
   readProject: () => project,
   readThreadShell: () => ({ projectId: "project", worktreePath: null }),
@@ -34,7 +38,10 @@ import { ToastProvider } from "../components/ui/toast";
 import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
 import { ISSUES_PANEL_REF, useRightPanelStore } from "../rightPanelStore";
 import { useDiffPanelStore } from "../diffPanelStore";
-import { useOpenChangeRequestLink } from "./openPullRequestLink";
+import {
+  startDeferredChangeRequestLinkOpen,
+  useOpenChangeRequestLink,
+} from "./openPullRequestLink";
 
 const environmentId = EnvironmentId.make("local");
 const threadRef = scopeThreadRef(environmentId, ThreadId.make("thread"));
@@ -78,7 +85,29 @@ function IssuesPagePullRequestLink() {
   );
 }
 
+function ThreadPullRequestLink() {
+  const open = useOpenChangeRequestLink(threadRef);
+  return (
+    <a href={pullRequestUrl} onClick={(event) => open(event, pullRequestUrl)}>
+      Pull request
+    </a>
+  );
+}
+
+function DeferredThreadLink({
+  label,
+  onStart,
+}: {
+  label: string;
+  onStart: (isCurrent: () => boolean) => void;
+}) {
+  return (
+    <button onClick={() => onStart(startDeferredChangeRequestLinkOpen(threadRef))}>{label}</button>
+  );
+}
+
 function setup() {
+  state.projects = undefined;
   state.preview.mockReset().mockResolvedValue(AsyncResult.success({ sources: [] }));
   state.openLink.mockReset().mockResolvedValue(undefined);
   __setClientSettingsForTests({
@@ -99,6 +128,8 @@ it.each([
   ["shiftKey", pullRequestCommitUrl],
   ["shiftKey", `${pullRequestCommitUrl}#diff-abcR5`],
   ["altKey", `${pullRequestCommitUrl}#diff-abcR5`],
+  ["shiftKey", pullRequestUrl],
+  ["altKey", pullRequestUrl],
 ] as const)("keeps %s clicks on %s native", async (modifier, url) => {
   setup();
   await using screen = await render(
@@ -184,4 +215,89 @@ it("opens a pull request linked on the Issues page beside its issues", async () 
     useRightPanelStore.getState().byThreadKey[scopedThreadKey(ISSUES_PANEL_REF)],
   ).toMatchObject({ isOpen: true, surfaces: [{ kind: "pull-request", number: 86 }] });
   expect(screen.router?.state.location.pathname).toBe("/issues");
+});
+
+it("opens a thread's pull request beside it when its project is a folder with no remote", async () => {
+  setup();
+  state.projects = [{ ...project, repositoryIdentity: null }];
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <ThreadPullRequestLink />
+    </AppAtomRegistryProvider>,
+  );
+  await screen.getByRole("link", { name: "Pull request" }).click();
+  expect(useRightPanelStore.getState().byThreadKey[scopedThreadKey(threadRef)]).toMatchObject({
+    isOpen: true,
+    surfaces: [{ kind: "pull-request", projectId: "project", number: 86 }],
+  });
+  expect(state.openLink).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["nothing else happens", async () => {}, true],
+  [
+    "a newer slow link starts",
+    () => page.getByRole("button", { name: "Newer slow reference" }).click(),
+    false,
+  ],
+  ["a newer pull request link opens", () => page.getByRole("link").click(), false],
+  ["the panel closes", () => act(() => useRightPanelStore.getState().close(threadRef)), false],
+] as const)("lets a slow link open only when %s", async (_case, newer, expected) => {
+  setup();
+  let isCurrent = () => true;
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <DeferredThreadLink label="Slow reference" onStart={(check) => (isCurrent = check)} />
+      <DeferredThreadLink label="Newer slow reference" onStart={() => {}} />
+      <ThreadPullRequestLink />
+    </AppAtomRegistryProvider>,
+  );
+  await screen.getByRole("button", { name: "Slow reference", exact: true }).click();
+  await newer();
+  expect(isCurrent()).toBe(expected);
+});
+
+it("lets a slow link clicked after a slow commit link open when the commit resolves first", async () => {
+  setup();
+  const commitLookup = Promise.withResolvers<unknown>();
+  state.preview.mockReturnValue(commitLookup.promise);
+  let isCurrent = () => false;
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <CommitLink />
+      <DeferredThreadLink label="Slow reference" onStart={(check) => (isCurrent = check)} />
+    </AppAtomRegistryProvider>,
+  );
+  await screen.getByRole("link", { name: "Commit" }).click();
+  await screen.getByRole("button", { name: "Slow reference" }).click();
+  await act(async () =>
+    commitLookup.resolve(
+      AsyncResult.success({ sources: [{ kind: "commit", headRef: "a".repeat(40) }] }),
+    ),
+  );
+  expect(useDiffPanelStore.getState().byThreadKey).toEqual({});
+  expect(isCurrent()).toBe(true);
+});
+
+it("drops a slow commit link once the user leaves its thread, even after returning", async () => {
+  setup();
+  const commitLookup = Promise.withResolvers<unknown>();
+  state.preview.mockReturnValue(commitLookup.promise);
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <CommitLink />
+    </AppAtomRegistryProvider>,
+    { router: "/local/thread" },
+  );
+  await screen.getByRole("link", { name: "Commit" }).click();
+  expect(state.preview).toHaveBeenCalledOnce();
+  await act(() => screen.router?.history.push("/local/another-thread"));
+  await act(() => screen.router?.history.push("/local/thread"));
+  await act(async () =>
+    commitLookup.resolve(
+      AsyncResult.success({ sources: [{ kind: "commit", headRef: "a".repeat(40) }] }),
+    ),
+  );
+  expect(useDiffPanelStore.getState().byThreadKey).toEqual({});
+  expect(useRightPanelStore.getState().byThreadKey).toEqual({});
 });

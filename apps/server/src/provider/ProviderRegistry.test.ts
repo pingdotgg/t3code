@@ -55,7 +55,7 @@ import {
   type CodexAppServerProviderSnapshot,
 } from "./CodexProvider.ts";
 import { BUNDLED_CLAUDE_MODEL_CATALOG } from "./ClaudeModelCatalog.ts";
-import { checkClaudeProviderStatus } from "./ClaudeProvider.ts";
+import { checkClaudeProviderStatus, probeClaudeWorkspaceSnapshot } from "./ClaudeProvider.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as AntigravityInstallation from "./AntigravityInstallation.ts";
 import * as ModelManifest from "./ModelManifest.ts";
@@ -347,6 +347,7 @@ function mockHandle(result: { stdout: string; stderr: string; code: number }) {
   return ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(1),
     exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(result.code)),
+    exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(result.code) }),
     isRunning: Effect.succeed(false),
     kill: () => Effect.void,
     unref: Effect.succeed(Effect.void),
@@ -457,6 +458,7 @@ function makeMutableServerSettingsService(
           yield* PubSub.publish(changes, next);
           return next;
         }),
+      updateProjectMcpServer: () => Effect.die("Unexpected MCP server update"),
       withSettingsSnapshot: (use) => Ref.get(settingsRef).pipe(Effect.flatMap(use)),
       get streamChanges() {
         return Stream.fromPubSub(changes);
@@ -914,6 +916,7 @@ it.layer(
             return ChildProcessSpawner.makeHandle({
               ...mockHandle({ stdout: "", stderr: "", code: 0 }),
               exitCode: Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)),
+              exitStatus: Effect.never,
             });
           }),
         );
@@ -989,6 +992,7 @@ it.layer(
             return ChildProcessSpawner.makeHandle({
               ...mockHandle({ stdout: "", stderr: "", code: 0 }),
               exitCode: Effect.never,
+              exitStatus: Effect.never,
               isRunning: Effect.succeed(true),
               stdin: Sink.forEach((chunk: Uint8Array) => {
                 buffered += decoder.decode(chunk, { stream: true });
@@ -1427,7 +1431,6 @@ it.layer(
     });
 
     it.each([
-      ["grok", "warning"],
       ["cursor", "error"],
       ["muse", "error"],
       ["fx", "warning"],
@@ -2522,6 +2525,7 @@ it.layer(
               slashCommands: [],
               skills: [],
             } as const satisfies ServerProvider;
+            const snapshotRef = yield* Ref.make<ServerProvider>(provider);
             const invalidations = yield* Ref.make(0);
             const probes = yield* Ref.make(0);
             const maintenanceReads = yield* Ref.make<ReadonlyArray<boolean | "afterUpdate">>([]);
@@ -2544,8 +2548,14 @@ it.layer(
                       }),
                     ),
                   ),
-                getSnapshot: Effect.succeed(provider),
-                refresh: Ref.update(probes, (count) => count + 1).pipe(Effect.as(provider)),
+                getSnapshot: Ref.get(snapshotRef),
+                refresh: Ref.update(probes, (count) => count + 1).pipe(
+                  Effect.andThen(Ref.get(snapshotRef)),
+                ),
+                refreshUsage: Ref.update(snapshotRef, (current) => ({
+                  ...current,
+                  usageLimits: { checkedAt: "2026-06-10T00:05:00.000Z", windows: [] },
+                })),
                 streamChanges: Stream.empty,
                 applyUsageLimits: () => Effect.void,
               },
@@ -2655,6 +2665,17 @@ it.layer(
           assert.strictEqual(yield* Ref.get(second.probes), probesBefore + 1);
           // A changed manifest also rechecks latest CLI versions.
           assert.strictEqual(yield* readCachedVersion("codex_second-package", "3.0.0"), "3.0.0");
+
+          // A limits refresh updates limits directly and skips full probes and maintenance checks.
+          const probesBeforeLimits = yield* Ref.get(first.probes);
+          yield* first.takeMaintenanceReads;
+          yield* registry.refreshUsageLimits();
+          assert.strictEqual(yield* Ref.get(first.probes), probesBeforeLimits);
+          assert.deepStrictEqual(yield* first.takeMaintenanceReads, []);
+          const refreshedFirst = (yield* registry.getProviders).find(
+            (entry) => entry.instanceId === first.instance.instanceId,
+          );
+          assert.strictEqual(refreshedFirst?.usageLimits?.checkedAt, "2026-06-10T00:05:00.000Z");
 
           yield* first.takeMaintenanceReads;
           yield* Ref.set(updateEvents, []);
@@ -3516,8 +3537,11 @@ it.layer(
           skills: [],
         } as const satisfies ServerProvider;
         const refreshCalls = yield* Ref.make(0);
+        const latestSnapshot = yield* Ref.make<ServerProvider>(provider);
         const probeStarted = yield* Deferred.make<void>();
         const releaseProbe = yield* Deferred.make<void>();
+        const stalePassStarted = yield* Deferred.make<void>();
+        const releaseStalePass = yield* Deferred.make<void>();
         const instances = [
           {
             instanceId,
@@ -3533,12 +3557,19 @@ it.layer(
                     packageName: null,
                   }),
                 ),
-              getSnapshot: Effect.succeed(provider),
+              getSnapshot: Ref.get(latestSnapshot),
               refresh: Effect.gen(function* () {
-                yield* Ref.update(refreshCalls, (count) => count + 1);
-                yield* Deferred.succeed(probeStarted, undefined);
-                yield* Deferred.await(releaseProbe);
-                return provider;
+                const call = yield* Ref.updateAndGet(refreshCalls, (count) => count + 1);
+                if (call === 1) {
+                  yield* Deferred.succeed(probeStarted, undefined);
+                  yield* Deferred.await(releaseProbe);
+                } else if (call === 3) {
+                  yield* Deferred.succeed(stalePassStarted, undefined);
+                  yield* Deferred.await(releaseStalePass);
+                }
+                const next = { ...provider, version: `1.0.${call}` };
+                yield* Ref.set(latestSnapshot, next);
+                return next;
               }),
               streamChanges: Stream.empty,
               applyUsageLimits: () => Effect.void,
@@ -3558,11 +3589,19 @@ it.layer(
             subscribeChanges: Effect.flatMap(PubSub.unbounded<void>(), PubSub.subscribe),
           },
         );
+        const layerModelManifest = Layer.succeed(ModelManifest.ModelManifest, {
+          current: Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
+          refresh: Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
+          forceRefresh: Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
+          refreshOnDemand: Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
+          refreshInBackground: Effect.void,
+        });
         const scope = yield* Scope.make();
         yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
         const runtimeServices = yield* Layer.build(
           ProviderRegistry.layer.pipe(
             Layer.provide(layerUnusedMutator),
+            Layer.provide(layerModelManifest),
             Layer.provideMerge(instanceRegistryLayer),
             Layer.provideMerge(
               ServerConfig.layerTest(process.cwd(), {
@@ -3581,12 +3620,33 @@ it.layer(
           yield* Effect.yieldNow;
           assert.strictEqual(yield* Ref.get(refreshCalls), 1);
           yield* Deferred.succeed(releaseProbe, undefined);
-          expect(yield* Fiber.join(first)).toEqual([expect.objectContaining(provider)]);
-          expect(yield* Fiber.join(second)).toEqual([expect.objectContaining(provider)]);
+          expect(yield* Fiber.join(first)).toEqual([
+            expect.objectContaining({ ...provider, version: "1.0.1" }),
+          ]);
+          expect(yield* Fiber.join(second)).toEqual([
+            expect.objectContaining({ ...provider, version: "1.0.1" }),
+          ]);
           assert.strictEqual(yield* Ref.get(refreshCalls), 1);
 
           yield* registry.refresh();
           assert.strictEqual(yield* Ref.get(refreshCalls), 2);
+
+          // A refresh requested after `invalidateModelCaches` must not return a pass started before invalidation.
+          const preInvalidation = yield* registry.refresh().pipe(Effect.forkChild);
+          yield* Deferred.await(stalePassStarted);
+          yield* registry.invalidateModelCaches({});
+          const postInvalidation = yield* registry.refresh().pipe(Effect.forkChild);
+          yield* Effect.yieldNow;
+          assert.strictEqual(yield* Ref.get(refreshCalls), 3);
+
+          yield* Deferred.succeed(releaseStalePass, undefined);
+          expect(yield* Fiber.join(preInvalidation)).toEqual([
+            expect.objectContaining({ ...provider, version: "1.0.3" }),
+          ]);
+          expect(yield* Fiber.join(postInvalidation)).toEqual([
+            expect.objectContaining({ ...provider, version: "1.0.4" }),
+          ]);
+          assert.strictEqual(yield* Ref.get(refreshCalls), 4);
         }).pipe(Effect.provide(runtimeServices));
       }),
     );
@@ -4088,7 +4148,7 @@ it.layer(
               "Update command completed, but T3 Code still detects an outdated provider version.",
           } as const;
           yield* registry.setProviderMaintenanceActionState({
-            instanceId: claudeInstanceId,
+            instanceIds: [claudeInstanceId],
             action: "update",
             state: running,
           });
@@ -4110,7 +4170,7 @@ it.layer(
           yield* PubSub.publish(changes, verifyingProvider);
           yield* Deferred.await(writeStarted);
           yield* registry.setProviderMaintenanceActionState({
-            instanceId: claudeInstanceId,
+            instanceIds: [claudeInstanceId],
             action: "update",
             state: unchanged,
           });
@@ -4378,7 +4438,7 @@ it.layer(
               const registry = yield* ProviderRegistry.ProviderRegistry;
               const state = makeUpdateState(status);
               yield* registry.setProviderMaintenanceActionState({
-                instanceId,
+                instanceIds: [instanceId],
                 action: "update",
                 state,
               });
@@ -4401,7 +4461,7 @@ it.layer(
               const registry = yield* ProviderRegistry.ProviderRegistry;
               const state = makeUpdateState(status);
               const input = {
-                instanceId,
+                instanceIds: [instanceId],
                 action: "update" as const,
                 state,
                 targetVersion: "0.9.0",
@@ -4559,7 +4619,8 @@ it.layer(
           decodeServerSettings(
             deepMerge(encodedDefaultServerSettings, {
               providerInstances: {
-                ...disabledDefaultSlots("codex", "claudeAgent", "cursor", "grok", "opencode"),
+                ...disabledDefaultSlots("codex", "claudeAgent", "cursor", "opencode"),
+                grok_work: { driver: "grok", enabled: true, config: { binaryPath: "/opt/grok" } },
                 ghost_main: {
                   driver: "ghostDriver",
                   displayName: "A fork-only driver we don't ship",
@@ -4625,6 +4686,22 @@ it.layer(
           assert.strictEqual(ghost?.availability, "unavailable");
           assert.strictEqual(Object.hasOwn(ghost ?? {}, "setup"), false);
           assert.match(ghost?.unavailableReason ?? "", /ghostDriver/);
+          assert.isFalse(providers.some((provider) => provider.instanceId === "grok"));
+          assert.include(
+            providers.find((provider) => provider.instanceId === "grok_work"),
+            {
+              driver: ProviderDriverKind.make("grok"),
+              enabled: false,
+              availability: "unavailable",
+            },
+          );
+          assert.include(
+            providers.find((provider) => provider.instanceId === "cursor"),
+            {
+              driver: ProviderDriverKind.make("cursor"),
+              displayName: "Grok Build",
+            },
+          );
         }).pipe(Effect.provide(runtimeServices));
       }),
     );
@@ -4939,6 +5016,44 @@ it.layer(
         );
         assert.isNull(status.version, "mise's own version is not Claude's");
       }),
+    );
+
+    it.effect("leaves skills unscanned until a project's composer asks for them", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const homePath = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-home-" });
+        yield* fs.makeDirectory(path.join(homePath, "skills", "review"), { recursive: true });
+        yield* fs.writeFileString(
+          path.join(homePath, "skills", "review", "SKILL.md"),
+          "---\nname: review\ndescription: Review a change\n---\n",
+        );
+        const settings = { ...defaultClaudeSettings, homePath };
+
+        const status = yield* checkClaudeProviderStatus(settings, claudeCapabilities(), {
+          ANTHROPIC_BASE_URL: "",
+        });
+        assert.deepStrictEqual(status.skills, []);
+
+        const workspace = yield* probeClaudeWorkspaceSnapshot(
+          settings,
+          status as ServerProvider,
+          path.join(homePath, "missing-project"),
+          { ANTHROPIC_BASE_URL: "" },
+        );
+        assert.deepStrictEqual(
+          workspace.skills.map((skill) => skill.name),
+          ["review"],
+        );
+      }).pipe(
+        Effect.provide(
+          layerMockSpawner((args) => {
+            const joined = args.join(" ");
+            if (joined === "--version") return { stdout: "1.0.0\n", stderr: "", code: 0 };
+            throw new Error(`Unexpected args: ${joined}`);
+          }),
+        ),
+      ),
     );
 
     it.effect("reports a logged-out CLI as unauthenticated", () =>
