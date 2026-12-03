@@ -14241,6 +14241,121 @@ describe("AcpAdapterV2", () => {
         assert.deepEqual(promptRuntimes, [1, 1, 2]);
       }).pipe(Effect.provide(layerTest)),
   );
+
+  it.effect(
+    "preserves cached snapshot history across a same-session resume that emits no replay",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const selfInvocation = yield* resolveSelfInvocation();
+        const mockAgentPath = yield* bundledMockAgentPath;
+        const instanceId = ProviderInstanceId.make("acp-test-resume-no-replay-snapshot");
+        const threadId = ThreadId.make("thread-acp-resume-no-replay-snapshot");
+        const promptRuntimes: Array<number> = [];
+        const baseMakeRuntime = makeMockRuntime({
+          childProcessSpawner,
+          mockAgentPath,
+          wrapRuntime: (runtime, runtimeOrdinal) => {
+            let onUpdate: Parameters<typeof runtime.handleSessionUpdate>[0] | undefined;
+            return {
+              ...runtime,
+              // Simulate a same-session session/resume that sends no replay updates even
+              // though the agent advertises both loadSession and sessionCapabilities.resume.
+              handleSessionUpdate: (handler) =>
+                Effect.sync(() => {
+                  onUpdate = handler;
+                }).pipe(
+                  Effect.andThen(
+                    runtime.handleSessionUpdate((notification) =>
+                      runtimeOrdinal > 1 ? Effect.void : handler(notification),
+                    ),
+                  ),
+                ),
+              prompt: (_payload, promptOptions) =>
+                Effect.gen(function* () {
+                  promptRuntimes.push(runtimeOrdinal);
+                  if (promptOptions?.dispatched !== undefined) {
+                    yield* Deferred.succeed(promptOptions.dispatched, undefined);
+                  }
+                  if (onUpdate !== undefined) {
+                    yield* onUpdate({
+                      sessionId: "mock-session-1",
+                      update: {
+                        sessionUpdate: "agent_message_chunk",
+                        content: { type: "text", text: `reply-runtime-${runtimeOrdinal}` },
+                      },
+                    });
+                  }
+                  return { stopReason: "end_turn" as const };
+                }),
+            };
+          },
+        });
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          selfInvocation,
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            maxRuntimeAgeBeforeTurn: "45 minutes",
+            makeRuntime: baseMakeRuntime,
+          },
+        });
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const session = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-acp-resume-no-replay"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThread = yield* session.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const runTurn = (ordinal: number) =>
+          Effect.gen(function* () {
+            yield* session.startTurn(
+              makeTurnInput({
+                threadId,
+                providerThread,
+                instanceId,
+                runtimePolicy,
+                now: yield* DateTime.now,
+                ordinal,
+              }),
+            );
+            const events = Array.from(
+              yield* session.events.pipe(
+                Stream.takeUntil((event) => event.type === "turn.terminal"),
+                Stream.runCollect,
+              ),
+            );
+            const terminal = events.at(-1);
+            assert.equal(terminal?.type === "turn.terminal" ? terminal.status : null, "completed");
+          });
+
+        yield* runTurn(1);
+        yield* TestClock.adjust("50 minutes");
+        yield* runTurn(2);
+        assert.deepEqual(promptRuntimes, [1, 2]);
+
+        const snapshotAfterRecycle = yield* session.readThreadSnapshot({ providerThread });
+        assert.isTrue(
+          snapshotAfterRecycle.messages.some((message) => message.text.includes("reply-runtime-1")),
+          "expected prior turn reply to remain cached when resume emits no replay",
+        );
+        assert.isTrue(
+          snapshotAfterRecycle.messages.some((message) => message.text.includes("reply-runtime-2")),
+          "expected post-recycle reply to appear in snapshot",
+        );
+      }).pipe(Effect.provide(layerTest)),
+  );
 });
 
 describe("acpPostSettleContinuationOfferEvidence", () => {

@@ -10781,16 +10781,26 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             }
             const mcpContext = yield* readMcpContext(threadId);
             prepareTerminalEnvironment(mcpContext, resumeSessionId);
-            // Clear before start when load will replay or switching sessions; keep cached
-            // history on same-session resume when no replay will arrive.
-            if ((yield* Ref.get(activeSessionId)) !== resumeSessionId || canLoadSession) {
-              yield* Ref.set(snapshot, emptySnapshotState());
-            }
+            const previousSnapshot =
+              (yield* Ref.get(activeSessionId)) === resumeSessionId
+                ? yield* Ref.get(snapshot)
+                : undefined;
+            // Clear before start so a load-capable resume starts from a clean replay slate;
+            // if a same-session resume sends no replay (e.g. resumeMethod: "resume"), restore
+            // the cached snapshot afterward.
+            yield* Ref.set(snapshot, emptySnapshotState());
             yield* reportStartupPhase("launch");
             yield* reportStartupPhase("resume");
             const activated = yield* startAcpRuntime(threadId, resumeSessionId).pipe(
               Effect.onError(() => reportStartupPhase(undefined)),
             );
+            if (
+              previousSnapshot !== undefined &&
+              activated.sessionId === resumeSessionId &&
+              (yield* Ref.get(snapshot)).order.length === 0
+            ) {
+              yield* Ref.set(snapshot, previousSnapshot);
+            }
             yield* Ref.set(runtimeRestartRequired, false);
             yield* reportStartupPhase(undefined);
             yield* Ref.set(activeSessionId, activated.sessionId);
