@@ -4,6 +4,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -323,6 +324,17 @@ const importClerk = (config: CloudPublicConfig) =>
     catch: (cause) => new CloudAuthLoadError({ cause }),
   });
 
+/** Each Clerk resource change, until the scope closes and the listener is removed. */
+const clerkChanges = (clerk: Clerk) =>
+  Stream.callback<void>(
+    (queue) =>
+      Effect.acquireRelease(
+        Effect.sync(() => clerk.addListener(() => Queue.offerUnsafe(queue, undefined))),
+        (unsubscribe) => Effect.sync(unsubscribe),
+      ),
+    { bufferSize: 1, strategy: "sliding" },
+  );
+
 const make = Effect.gen(function* () {
   const config = hasCloudPublicConfig() ? resolveCloudPublicConfig() : null;
   const state = yield* SubscriptionRef.make(config === null ? DISABLED : LOADING);
@@ -334,14 +346,15 @@ const make = Effect.gen(function* () {
       : yield* Effect.cached(
           importClerk(config).pipe(
             Effect.tap((clerk) =>
-              Effect.flatMap(Effect.context<never>(), (context) =>
-                Effect.sync(() => {
-                  const publish = () =>
-                    Effect.runSyncWith(context)(SubscriptionRef.set(state, stateOf(clerk)));
-                  publish();
-                  // The listener lives as long as the page; Clerk owns the instance's lifetime.
-                  clerk.addListener(publish);
-                }),
+              SubscriptionRef.set(state, stateOf(clerk)).pipe(
+                Effect.andThen(
+                  Effect.forkIn(
+                    clerkChanges(clerk).pipe(
+                      Stream.runForEach(() => SubscriptionRef.set(state, stateOf(clerk))),
+                    ),
+                    scope,
+                  ),
+                ),
               ),
             ),
             Effect.tapError((error) =>
