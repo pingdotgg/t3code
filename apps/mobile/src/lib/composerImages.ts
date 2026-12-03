@@ -426,8 +426,12 @@ export async function pickComposerImages(input: { readonly existingCount: number
   };
 }
 
+export type ComposerMediaSource = "library" | "camera";
+
 export async function pickComposerMedia(input: {
   readonly existingCount: number;
+  /** The camera takes one photo; only the library offers videos and multiple selection. */
+  readonly source?: ComposerMediaSource;
   readonly maxVideoBytes?: number;
   readonly acceptSelection?: () => boolean;
 }): Promise<{
@@ -454,23 +458,46 @@ export async function pickComposerMedia(input: {
     };
   }
 
+  const fromCamera = input.source === "camera";
   // Android pickers report background state; guard against deferred restarts mid-pick.
   const endHandoff = beginForegroundHandoff();
   let result: Awaited<ReturnType<typeof imagePicker.launchImageLibraryAsync>>;
   try {
-    result = await imagePicker.launchImageLibraryAsync({
-      mediaTypes: input.maxVideoBytes === undefined ? ["images"] : ["images", "videos"],
-      allowsMultipleSelection: true,
-      selectionLimit: remainingSlots,
-      // Base64 makes iOS decode all full-size photos and stalls JS with large strings; read bytes only as needed.
-      base64: false,
-      quality: 1,
-      shouldDownloadFromNetwork: true,
-    });
+    if (fromCamera) {
+      // iOS ends the app, instead of rejecting, when it opens a camera the device lacks
+      // (the simulator). Android emulators have a virtual camera.
+      const device = await import("expo-device");
+      if (!device.isDevice && device.osName !== "Android") {
+        return { attachments: [], error: m(msg("This device has no camera.")) };
+      }
+      // launchCameraAsync rejects instead of prompting when camera access hasn't been granted.
+      const permission = await imagePicker.requestCameraPermissionsAsync();
+      if (!permission.granted) {
+        return {
+          attachments: [],
+          error: m(msg("Turn on camera access in Settings to take a photo.")),
+        };
+      }
+    }
+    result = fromCamera
+      ? await imagePicker.launchCameraAsync({ mediaTypes: ["images"], base64: false, quality: 1 })
+      : await imagePicker.launchImageLibraryAsync({
+          mediaTypes: input.maxVideoBytes === undefined ? ["images"] : ["images", "videos"],
+          allowsMultipleSelection: true,
+          selectionLimit: remainingSlots,
+          // Base64 makes iOS decode all full-size photos and stalls JS with large strings; read bytes only as needed.
+          base64: false,
+          quality: 1,
+          shouldDownloadFromNetwork: true,
+        });
   } catch (error) {
     return {
       attachments: [],
-      error: errorDisplayMessage(error, m) ?? m(msg("Could not open the photo library.")),
+      error:
+        errorDisplayMessage(error, m) ??
+        m(
+          fromCamera ? msg("Could not open the camera.") : msg("Could not open the photo library."),
+        ),
     };
   } finally {
     endHandoff();

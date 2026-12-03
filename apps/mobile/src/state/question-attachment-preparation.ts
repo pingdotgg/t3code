@@ -83,7 +83,7 @@ interface QuestionAttachmentScope {
 export async function pickQuestionAttachments(
   input: QuestionAttachmentScope & {
     readonly key: string;
-    readonly kind: "media" | "files";
+    readonly kind: "media" | "camera" | "files";
     readonly maxUploadBytes?: number | undefined;
   },
 ): Promise<{ error: string | null; rejected: number }> {
@@ -100,6 +100,7 @@ export async function pickQuestionAttachments(
           })
         : await pickComposerMedia({
             existingCount,
+            source: input.kind === "camera" ? "camera" : "library",
             maxVideoBytes: input.maxUploadBytes,
             acceptSelection,
           });
