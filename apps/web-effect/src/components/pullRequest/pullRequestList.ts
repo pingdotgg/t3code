@@ -1,5 +1,6 @@
 import { Router } from "effect/ui";
 import { parsePullRequestQuery } from "@t3tools/client-runtime/pull-request-query";
+import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 import {
   PullRequestInvolvement as Involvement,
   PullRequestListState,
@@ -186,7 +187,9 @@ function matchesLocalFilters(
       (filters.review === "none"
         ? entry.reviewDecision === undefined
         : entry.reviewDecision === filters.review)) &&
-    (filters.checks === undefined || entry.checksState === filters.checks) &&
+    (filters.checks === undefined ||
+      entry.checksState === undefined ||
+      entry.checksState === filters.checks) &&
     (filters.labels === undefined || filters.labels.every((group) => group.some(holds))) &&
     (filters.excludedLabels === undefined || !filters.excludedLabels.some(holds)) &&
     (filters.author === undefined ||
@@ -195,12 +198,14 @@ function matchesLocalFilters(
   );
 }
 
+/** apps/web's matchesPullRequestQuery: every word, ignoring case and accents. */
 function matchesText(entry: SourceControlApi.ListedPullRequest, text: string): boolean {
-  const needle = text.trim().toLowerCase();
-  if (needle.length === 0) return true;
-  return `#${entry.number} ${entry.title} ${entry.repository} ${entry.headBranch} ${entry.author?.login ?? ""}`
-    .toLowerCase()
-    .includes(needle);
+  const query = foldPullRequestCompletionSearch(text.trim());
+  if (query.length === 0) return true;
+  const haystack = foldPullRequestCompletionSearch(
+    `#${entry.number} ${entry.title} ${entry.repository} ${entry.headBranch} ${entry.author?.login ?? ""}`,
+  );
+  return query.split(/\s+/u).every((term) => haystack.includes(term));
 }
 
 const GROUP_LABEL = {
