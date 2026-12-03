@@ -95,15 +95,7 @@ async function waitForActiveServiceWorker(
     return registration;
   }
   const worker = registration.installing ?? registration.waiting;
-  if (!worker) {
-    if (!readyPromise) return null;
-    try {
-      const ready = await readyPromise;
-      return hasActiveServiceWorker(ready) ? ready : null;
-    } catch {
-      return null;
-    }
-  }
+  if (!worker) return null;
   if (worker.state === "activated") return registration;
   if (worker.state === "redundant") {
     return hasActiveServiceWorker(registration) ? registration : null;

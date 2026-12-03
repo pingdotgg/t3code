@@ -1200,6 +1200,48 @@ it("counts every eligible unread thread when Windows browser alerts queue togeth
   expect(mockBanner.close).not.toHaveBeenCalled();
 });
 
+it("falls back to web notifications when the service-worker registration resolves without a worker", async () => {
+  const registration = {
+    active: null,
+    installing: null,
+    waiting: null,
+    showNotification: vi.fn(async () => undefined),
+    getNotifications: vi.fn(async () => []),
+  };
+  const sw = createFakeServiceWorkerContainer({
+    register: vi.fn(async () => registration),
+  });
+
+  await using app = setup({
+    platform: "Win32",
+    isSecureContext: true,
+    serviceWorker: sw.container,
+  });
+  state.shells.set("one", shell({ id: "thread-a", title: "Alpha" }));
+  app.start();
+  await vi.advanceTimersByTimeAsync(0);
+
+  state.shells.set(
+    "one",
+    shell({ id: "thread-a", title: "Alpha", hasPendingApprovals: true, pendingRequestId: "r1" }),
+  );
+  await vi.advanceTimersByTimeAsync(0);
+
+  // The workerless registration never activates; the alert must still reach the fallback.
+  expect(registration.showNotification).not.toHaveBeenCalled();
+  expect(TestNotification.sent).toHaveLength(1);
+  expect(TestNotification.sent[0]!.options).toEqual({
+    body: "Alpha",
+    tag: WINDOWS_THREAD_NOTIFICATION_TAG,
+    silent: true,
+    renotify: true,
+    requireInteraction: true,
+  });
+  expect(state.badge).toHaveBeenLastCalledWith(1);
+  // The failed registration is not cached: the alert retried registration once.
+  expect(sw.register).toHaveBeenCalledTimes(2);
+});
+
 it("falls back to single-tag Notification with identity-guarded close when Windows browser lacks SW or secure context", async () => {
   await using app = setup({
     platform: "Win32",
