@@ -1,10 +1,11 @@
-import { ProviderInstanceId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProviderInstanceId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
 import { describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 
 import { ThreadRow } from "../../domain/thread/timeline.ts";
+import * as ServerConfigFixtures from "../../services/ServerConfig.test-fixtures.ts";
 import type { WorkflowMember } from "../../domain/thread/workflowOpening.ts";
 import { ObserveVisibleAnimation } from "../../lib/visibleAnimation.ts";
 import {
@@ -238,6 +239,35 @@ describe("TimelineRow", () => {
     }),
   );
 
+  it.effect("a task on a linked machine opens there, as apps/web's remote subagent row", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(TimelineRow, {
+        ...base,
+        environmentId: EnvironmentId.make("here"),
+        row: ThreadRow.Subagent({
+          id: "sub-1",
+          foldId: null,
+          members: [
+            {
+              ...member("sub-1", "Check the tests", null),
+              remoteLabel: "Studio",
+              remote: { environmentId: EnvironmentId.make("studio"), threadId: ThreadId.make("t") },
+            },
+          ],
+        }),
+      });
+      s.loaded(
+        "subagentProviders",
+        { environmentId: EnvironmentId.make("studio") },
+        ServerConfigFixtures.serverConfig(),
+      )
+        .expect(Locator.text("on Studio"))
+        .toExist()
+        .expect(HtmlLocator.role("button", { name: "Open Check the tests" }))
+        .toExist();
+    }),
+  );
+
   it.effect("groups subagents launched together and lists them when opened", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(TimelineRow, {
@@ -332,5 +362,10 @@ function member(id: string, title: string, childThreadId: ThreadId | null) {
     completedAt: null,
     childThreadId,
     remoteLabel: null,
+    remote: null,
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    origin: "provider_native" as const,
+    model: null,
+    modelSelection: null,
   };
 }

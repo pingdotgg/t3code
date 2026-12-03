@@ -1,4 +1,4 @@
-import { Command, Component, Mount, UiSchema, type View } from "effect/ui";
+import { Command, Component, Mount, Router, UiSchema, type View } from "effect/ui";
 import { Html, HtmlFiles } from "effect/ui/html";
 import {
   GUEST_RENDER_ROUTE,
@@ -174,6 +174,17 @@ import { ProviderIcon } from "../composer/providerIcons.ts";
 import { LightboxGallery, ShowLightbox } from "../../ui/ImageLightbox.ts";
 import { GetViewedImageUrl } from "../../queries/GetViewedImageUrl.ts";
 import { LiveThreadTitle } from "../../queries/LiveThreadTitle.ts";
+import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
+import { AppRoute } from "../../routes.ts";
+import {
+  driverBrand,
+  providersOf,
+  type SubagentBrand,
+  SubagentHoverCard,
+  subagentBrand,
+  subagentMark,
+  subagentStatusText,
+} from "./SubagentHoverCard.ts";
 import { WorkingTimer } from "./WorkingTimer.ts";
 import { collapsedPlanPreview, planExportMarkdown, planFileName } from "./proposedPlan.ts";
 import { WorktreeSetupCard } from "./WorktreeSetupCard.ts";
@@ -248,6 +259,8 @@ export const TimelineRowMessage = UiSchema.TaggedEnum({
   DismissedApprovalMenu: {},
   PressedApproval: { requestId: RuntimeRequestId, decision: ApprovalDecision },
   PressedOpenThread: { threadId: ThreadId },
+  /** A remote task's thread: it opens on its machine, or read-only through this one's link. */
+  PressedOpenLinkedThread: { environmentId: EnvironmentId, threadId: ThreadId },
   PressedImage: { attachmentId: Schema.String },
   ResolvedImageUrl: { attachmentId: Schema.String, url: Schema.String },
   PressedVideo: { attachmentId: Schema.String, name: Schema.String },
@@ -383,6 +396,8 @@ type Model = typeof TimelineRowModel.Type & {
   readonly threadTitles: Readonly<Record<string, string>>;
   /** Minted URLs of the images the row's reads opened, by path; null when unavailable. */
   readonly viewedImageUrls: Readonly<Record<string, string | null>>;
+  /** A subagent row's provider branding, by member id, from its machine's providers. */
+  readonly subagentBrands: Readonly<Record<string, SubagentBrand>>;
 };
 
 const TimelineRowModel = Schema.Struct({
@@ -2509,10 +2524,14 @@ function subagentStatusLabel(m: M, status: OrchestrationV2TurnItemStatus) {
   }
 }
 
-/** apps/web SubagentAvatar: the provider's mark in a ring, with a status dot when given. */
+/**
+ * apps/web SubagentAvatar: the provider instance's mark in a ring, branded as its machine names
+ * it, with a status dot when given (at the top when some instance there shows a badge).
+ */
 function subagentAvatar(
   h: H,
-  member: Pick<SubagentMember, "id" | "driver" | "remoteLabel" | "status">,
+  member: Pick<SubagentMember, "id" | "status">,
+  brand: SubagentBrand,
   withStatus: boolean,
 ) {
   return h.span
@@ -2522,17 +2541,20 @@ function subagentAvatar(
       "relative inline-flex size-6 shrink-0 items-center justify-center rounded-full border border-border/70 bg-muted ring-2 ring-background",
     )
     .children(
-      // A task on a linked environment runs a provider there; its driver here is only a label.
-      member.driver && member.remoteLabel === null
-        ? ProviderIcon(h, { driver: member.driver, displayName: member.driver, size: 14 })
-        : h.span.class("flex text-muted-foreground").children(ThreadIcons.bot(h, 14)),
+      subagentMark(h, brand, { size: 14, badge: "initials" }),
       withStatus &&
         h.span.class(
-          "absolute -right-px -bottom-px size-2 rounded-full ring-2 ring-background",
+          "absolute -right-px size-2 rounded-full ring-2 ring-background",
+          brand.anyInstanceBadge ? "-top-px" : "-bottom-px",
           subagentStatusDot(member.status),
         ),
     );
 }
+
+/** A member's brand, from its machine's providers once they arrive. */
+const brandOf = (model: Pick<Model, "subagentBrands">, member: SubagentMember) =>
+  model.subagentBrands[member.id] ??
+  driverBrand(member.remote === null ? member.driver || null : null);
 
 const SETTLED_SUBAGENT = new Set<OrchestrationV2TurnItemStatus>([
   "completed",
@@ -2541,17 +2563,33 @@ const SETTLED_SUBAGENT = new Set<OrchestrationV2TurnItemStatus>([
   "interrupted",
 ]);
 
-/** apps/web SubagentTimelineLink: one agent, which opens its thread. */
-function subagentLink(h: H, m: M, member: SubagentMember, props: TimelineRowProps) {
+/**
+ * apps/web SubagentTimelineLink: one agent, which opens its thread (a remote task's opens on its
+ * machine or through the link), with the agent's hover card.
+ */
+function subagentLink(
+  h: H,
+  m: M,
+  member: SubagentMember,
+  props: TimelineRowProps,
+  brand: SubagentBrand,
+) {
   const settled = SETTLED_SUBAGENT.has(member.status);
   const detail = subagentCardDetail(
     settled ? member.result || member.progress : member.progress || member.result,
   );
   const failed = member.status === "failed";
   const statusLabel = subagentStatusLabel(m, member.status);
-  const threadId = props.readOnly ? null : member.childThreadId;
+  const environmentId = props.environmentId;
+  const open: TimelineRowMessage | null = props.readOnly
+    ? null
+    : member.childThreadId !== null
+      ? TimelineRowMessage.PressedOpenThread({ threadId: member.childThreadId })
+      : member.remote !== null && environmentId !== undefined
+        ? TimelineRowMessage.PressedOpenLinkedThread(member.remote)
+        : null;
   const content = [
-    subagentAvatar(h, member, true),
+    subagentAvatar(h, member, brand, true),
     h.span
       .class("min-w-0 flex-1")
       .children(
@@ -2588,7 +2626,7 @@ function subagentLink(h: H, m: M, member: SubagentMember, props: TimelineRowProp
         },
       }),
     ),
-    threadId !== null &&
+    open !== null &&
       h.span
         .attr("aria-hidden", "true")
         .class(
@@ -2598,23 +2636,54 @@ function subagentLink(h: H, m: M, member: SubagentMember, props: TimelineRowProp
   ];
   const className =
     "group/subagent flex w-full min-w-0 items-center gap-2.5 rounded-md px-2 py-1.5 text-left";
-  return threadId === null
-    ? h.div
-        .key(member.id)
-        .attr("data-v2-item-type", "subagent")
-        .attr("aria-description", statusLabel)
-        .class(className)
-        .children(...content)
-    : PlainButton(h, { onPress: TimelineRowMessage.PressedOpenThread({ threadId }) })
-        .key(member.id)
-        .attr("data-v2-item-type", "subagent")
-        .attr("aria-label", m(msg`Open ${{ title: member.title }}`))
-        .attr("aria-description", statusLabel)
-        .class(
-          className,
-          "cursor-pointer transition-colors hover:bg-accent/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
-        )
-        .children(...content);
+  if (open === null) {
+    return h.div
+      .key(member.id)
+      .attr("data-v2-item-type", "subagent")
+      .attr("aria-description", statusLabel)
+      .class(className)
+      .children(...content);
+  }
+  const linkClass = [
+    className,
+    "cursor-pointer transition-colors hover:bg-accent/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+  ];
+  const label = m(msg`Open ${{ title: member.title }}`);
+  // The hover card reads the thread's machine; the guest page has none to read.
+  if (environmentId === undefined) {
+    return PlainButton(h, { onPress: open })
+      .key(member.id)
+      .attr("data-v2-item-type", "subagent")
+      .attr("aria-label", label)
+      .attr("aria-description", statusLabel)
+      .class(...linkClass)
+      .children(...content);
+  }
+  // Tooltip.Self, not Tooltip.Trigger: the row and its card hold AgentElapsed, which reads I18n.
+  return Tooltip.Self(h, {
+    key: `subagent:${member.id}`,
+    props: { side: "top", align: "start" },
+    view: (tooltip) =>
+      h.span.class("contents").children(
+        tooltip
+          .trigger(PlainButton(h, { onPress: open }))
+          .attr("data-v2-item-type", "subagent")
+          .attr("aria-label", label)
+          .attr("aria-description", statusLabel)
+          .class(...linkClass)
+          .children(...content),
+        Tooltip.Content(h, tooltip, {
+          variant: "glass",
+          keep: tooltip.kept,
+          children: [
+            SubagentHoverCard(h, {
+              key: `subagent-card:${member.id}`,
+              props: { member, environmentId, threadId: props.threadId },
+            }),
+          ],
+        }),
+      ),
+  });
 }
 
 /** apps/web subagentGroupTiming: from the first start to the last finish, live while any runs. */
@@ -2637,28 +2706,6 @@ function workflowScriptMarkdown(script: string) {
   const longestRun = Math.max(2, ...(script.match(/`+/g) ?? []).map((run) => run.length));
   const fence = "`".repeat(longestRun + 1);
   return `${fence}javascript\n${script.trimEnd()}\n${fence}`;
-}
-
-// apps/web SubagentTooltipContent's status line.
-function workflowStatusText(m: M, status: OrchestrationV2TurnItemStatus) {
-  switch (status) {
-    case "idle":
-      return m(msg({ context: "subagent status" })`idle`);
-    case "pending":
-      return m(msg({ context: "subagent status" })`pending`);
-    case "running":
-      return m(msg({ context: "subagent status" })`running`);
-    case "waiting":
-      return m(msg({ context: "subagent status" })`waiting`);
-    case "completed":
-      return m(msg({ context: "subagent status" })`completed`);
-    case "failed":
-      return m(msg({ context: "subagent status" })`failed`);
-    case "cancelled":
-      return m(msg({ context: "subagent status" })`cancelled`);
-    case "interrupted":
-      return m(msg({ context: "subagent status" })`interrupted`);
-  }
 }
 
 /** apps/web SubagentTooltipContent for a workflow agent: its model, status and result. */
@@ -2700,7 +2747,7 @@ function workflowMemberTooltip(h: H, m: M, member: WorkflowMember, driver: strin
           )
           .children(
             icon(failed ? CircleX : member.status === "completed" ? Check : CircleDashed),
-            workflowStatusText(m, member.status),
+            subagentStatusText(m, member.status),
           ),
         AgentElapsed(h, {
           key: `tooltip-elapsed:${member.id}`,
@@ -2732,11 +2779,7 @@ function workflowMemberRow(
   const className =
     "group/subagent flex w-full min-w-0 items-center gap-2.5 rounded-md px-2 py-1.5 text-left";
   const content = [
-    subagentAvatar(
-      h,
-      { id: member.id, driver: opening.driver ?? "", remoteLabel: null, status: member.status },
-      true,
-    ),
+    subagentAvatar(h, member, driverBrand(opening.driver), true),
     h.span
       .class("min-w-0 flex-1")
       .children(
@@ -2928,7 +2971,9 @@ function renderSubagent(
   const [first] = row.members;
   if (first === undefined) return null;
   if (row.members.length === 1) {
-    return h.div.attr("data-timeline-row", "subagent").children(subagentLink(h, m, first, props));
+    return h.div
+      .attr("data-timeline-row", "subagent")
+      .children(subagentLink(h, m, first, props, brandOf(model, first)));
   }
   // apps/web V2SubagentGroup.
   const state = toggle(model, "subagents", false);
@@ -2957,7 +3002,9 @@ function renderSubagent(
             .attr("aria-hidden", "true")
             .class("flex shrink-0 items-center -space-x-1.5")
             .children(
-              row.members.slice(0, 3).map((member) => subagentAvatar(h, member, false)),
+              row.members
+                .slice(0, 3)
+                .map((member) => subagentAvatar(h, member, brandOf(model, member), false)),
               count > 3 &&
                 h.span
                   .class(
@@ -2992,7 +3039,9 @@ function renderSubagent(
       state.open &&
         h.div
           .class("mt-1 mb-1 rounded-lg border border-border/60 bg-card/30 p-1")
-          .children(row.members.map((member) => subagentLink(h, m, member, props))),
+          .children(
+            row.members.map((member) => subagentLink(h, m, member, props, brandOf(model, member))),
+          ),
     );
 }
 
@@ -3731,6 +3780,15 @@ export const TimelineRow = Html.component({
       },
       restore: false,
     },
+    // apps/web EnvironmentSubagentAvatar: each agent branded by its machine's providers.
+    subagentProviders: {
+      queryMany: LiveServerConfig,
+      args: ({ props }) =>
+        subagentProviderEnvironments(props).map((environmentId) => ({
+          environmentId,
+        })),
+      restore: false,
+    },
     // apps/web useScheduledTaskTitle: only an automation's message reads its task's title.
     taskTitles: {
       query: LiveScheduledTaskTitles,
@@ -4007,6 +4065,22 @@ export const TimelineRow = Html.component({
       ToggledCitedPlan: ($, { open }) => $.emit(TimelineRowEvents.RequestedCitedPlanOpen({ open })),
       PressedOpenThread: ($, { threadId }) =>
         $.emit(TimelineRowEvents.RequestedOpenThread({ threadId })),
+      // App opens it in place when this client reaches that machine, else read-only over the link.
+      PressedOpenLinkedThread: ($, { environmentId, threadId }) =>
+        $.props.environmentId === undefined
+          ? $.model
+          : $.run(
+              Router.push(
+                AppRoute,
+                AppRoute.LinkedThread({
+                  params: {
+                    viaEnvironmentId: $.props.environmentId,
+                    linkedEnvironmentId: environmentId,
+                    linkedThreadId: threadId,
+                  },
+                }),
+              ).pipe(Command.asNoop),
+            ),
       PressedStatusAction: ($, { action }) =>
         $.emit(TimelineRowEvents.RequestedStatusAction({ action })),
       PressedRetryWorkspacePreparation: ($, { runId }) =>
@@ -4028,6 +4102,7 @@ export const TimelineRow = Html.component({
             : null,
           threadTitles: threadTitlesOf(h.props, h.queries.threadTitles),
           viewedImageUrls: viewedImageUrlsOf(h.props, h.queries.viewedImages),
+          subagentBrands: subagentBrandsOf(h.props, h.queries.subagentProviders),
         },
         h.reads.i18n.locale,
       ) ?? h.div,
@@ -4038,12 +4113,38 @@ export const TimelineRow = Html.component({
       LiveScheduledTaskTitles.layer,
       GetTaskFolderProjectIsWorktree.layer,
       LiveThreadTitle.layer,
+      LiveServerConfig.layer,
       GetViewedImageUrl.layer,
       ShowLightbox.layer,
       ExpandImages.layer,
       OpenAttachment.layer,
     ]),
   );
+
+/** The machines a subagent row's agents run on: this thread's, or a remote task's own. */
+function subagentProviderEnvironments(props: TimelineRowProps): ReadonlyArray<EnvironmentId> {
+  const environmentId = props.environmentId;
+  if (environmentId === undefined || props.row._tag !== "Subagent") return [];
+  return [
+    ...new Set(props.row.members.map((member) => member.remote?.environmentId ?? environmentId)),
+  ];
+}
+
+function subagentBrandsOf(
+  props: TimelineRowProps,
+  results: Component.KeyedResults<typeof LiveServerConfig>,
+): Readonly<Record<string, SubagentBrand>> {
+  const brands: Record<string, SubagentBrand> = {};
+  const environmentId = props.environmentId;
+  if (environmentId === undefined || props.row._tag !== "Subagent") return brands;
+  for (const member of props.row.members) {
+    const found = results.get({ environmentId: member.remote?.environmentId ?? environmentId });
+    if (Option.isSome(found) && AsyncResult.isSuccess(found.value.result)) {
+      brands[member.id] = subagentBrand(providersOf(found.value.result.value), member);
+    }
+  }
+  return brands;
+}
 
 function threadTitlesOf(
   props: TimelineRowProps,

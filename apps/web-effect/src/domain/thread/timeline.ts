@@ -70,7 +70,7 @@ import {
   idleCompactionOf,
   isCompactionCommandMessage,
   isThreadMoveMessage,
-  type ModelSelection,
+  ModelSelection,
   missingWorkspacePath,
   type OrchestrationV2IdleCompaction,
   type OrchestrationV2ThreadProjection,
@@ -296,6 +296,13 @@ export const SubagentMember = Schema.Struct({
   childThreadId: Schema.NullOr(ThreadId),
   /** The linked environment a remote task runs on. */
   remoteLabel: Schema.NullOr(Schema.String),
+  /** The task's thread on that linked environment, which opens there or through the link. */
+  remote: Schema.NullOr(Schema.Struct({ environmentId: EnvironmentId, threadId: ThreadId })),
+  /** The provider instance that runs it, which the avatar and hover card brand it by. */
+  providerInstanceId: ProviderInstanceId,
+  origin: Schema.Literals(["provider_native", "app_owned"]),
+  model: Schema.NullOr(Schema.String),
+  modelSelection: Schema.NullOr(ModelSelection),
 });
 export type SubagentMember = typeof SubagentMember.Type;
 
@@ -2542,6 +2549,7 @@ export function projectThreadSnapshot(
       case "subagent": {
         // apps/web reads the agent's live state from the projection's subagents.
         const live = liveSubagents.get(item.subagentId);
+        const remoteChild = item.remoteChild ?? live?.remoteChild;
         const member: SubagentMember = {
           id: item.id,
           title: formatSubagentDisplayTitle(item.title ?? msg("Subagent")),
@@ -2552,7 +2560,15 @@ export function projectThreadSnapshot(
           startedAt: iso(live?.startedAt ?? item.startedAt) || null,
           completedAt: iso(live?.completedAt ?? item.completedAt) || null,
           childThreadId: item.childThreadId,
-          remoteLabel: (item.remoteChild ?? live?.remoteChild)?.label ?? null,
+          remoteLabel: remoteChild?.label ?? null,
+          remote:
+            remoteChild === undefined
+              ? null
+              : { environmentId: remoteChild.environmentId, threadId: remoteChild.threadId },
+          providerInstanceId: item.providerInstanceId,
+          origin: item.origin,
+          model: live?.model ?? null,
+          modelSelection: live?.modelSelection ?? null,
         };
         card("card", JSON.stringify(member), () =>
           ThreadRow.Subagent({ id: item.id, foldId: null, members: [member] }),
