@@ -171,11 +171,13 @@ final class T3EarlySocket: NSObject, URLSessionWebSocketDelegate {
   private var task: URLSessionWebSocketTask?
   private var target: SocketTarget?
   private var environmentId = ""
+  private var credentialStore = ""
   private var protocols: [String] = []
   private var authorization = ""
   private var bootstrapFrames: [String] = []
   private var outcome = "none"
   private var starting = false
+  private var relayForgotten = false
   private var jsBooted = false
   private var isOpen = false
   private var isClosed = false
@@ -213,8 +215,8 @@ final class T3EarlySocket: NSObject, URLSessionWebSocketDelegate {
   static func forgetRelayHint() {
     if let hint = readHint(), hint.credential.store == "remoteDpopTokens" {
       UserDefaults.standard.removeObject(forKey: hintKey)
-      shared.giveUpIfEnvironment(hint.environmentId, reason: "forgotten")
     }
+    shared.giveUpRelay(reason: "forgotten")
   }
 
   private static func readHint() -> LaunchHint? {
@@ -262,10 +264,14 @@ final class T3EarlySocket: NSObject, URLSessionWebSocketDelegate {
     let started = withLock { () -> Bool in
       starting = false
       guard !jsBooted, outcome == "none" else { return false }
+      if hint.credential.store == "remoteDpopTokens", relayForgotten {
+        return false
+      }
       self.session = session
       self.task = task
       self.target = target
       self.environmentId = hint.environmentId
+      self.credentialStore = hint.credential.store
       self.protocols = hint.protocols
       self.authorization = request.value(forHTTPHeaderField: "authorization") ?? ""
       self.bootstrapFrames = validatedBootstrapFrames
@@ -614,6 +620,17 @@ final class T3EarlySocket: NSObject, URLSessionWebSocketDelegate {
     ended?.1?.finishTasksAndInvalidate()
   }
 
+  func giveUpRelay(reason: String) {
+    let ended = withLock { () -> (URLSessionWebSocketTask?, URLSession?)? in
+      relayForgotten = true
+      guard outcome == "pending", credentialStore == "remoteDpopTokens" else { return nil }
+      outcome = reason
+      return clearResourcesLocked()
+    }
+    ended?.0?.cancel(with: .goingAway, reason: nil)
+    ended?.1?.finishTasksAndInvalidate()
+  }
+
   /// Tears down any pending or claimed early socket when the Expo module is destroyed.
   func invalidateOnModuleDestroy() {
     let ended = withLock { () -> (URLSessionWebSocketTask?, URLSession?) in
@@ -631,6 +648,7 @@ final class T3EarlySocket: NSObject, URLSessionWebSocketDelegate {
     task = nil
     session = nil
     sink = nil
+    credentialStore = ""
     authorization = ""
     bootstrapFrames = []
     sentBootstrapFramePayloads = []

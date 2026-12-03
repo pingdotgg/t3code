@@ -657,7 +657,8 @@ export const make = Effect.gen(function* () {
             const compatibilityError = orchestrationProtocolCompatibilityError(descriptor.value);
             if (compatibilityError !== null) return yield* compatibilityError;
           }
-        } else if (
+        }
+        if (
           Result.isFailure(opened) &&
           isUpgradeRefusal(prepared, opened.failure) &&
           remote.setUpgradeHeadersRefused !== undefined

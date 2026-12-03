@@ -84,6 +84,7 @@ vi.mock("../../../persistence/boot-snapshot", () => ({
 }));
 vi.mock("../../../persistence/imperative", () => ({
   loadPreferences: () => mocks.loadPreferences(),
+  registerWorkspaceSelectionEnvironmentClearedListener: () => () => {},
   savePreferencesPatch: async () => undefined,
 }));
 // A full-screen iPad: the first layout metrics never come, and the launch must not wait for them.
@@ -120,6 +121,7 @@ vi.mock("../../../state/threads", () => ({
 }));
 
 import {
+  clearLiveWorkspaceSelectionsForEnvironment,
   currentWorkspaceSelections,
   hydrateWorkspaceSelections,
   launchURLNow,
@@ -327,6 +329,41 @@ describe("workspace-selection-store", () => {
         key: "thread-2",
       },
       settings: { page: "SettingsKeyboard" },
+    });
+  });
+
+  it("clears removed-environment selections from live state and prevents in-flight hydration from restoring them", async () => {
+    let resolvePreferences!: (value: {
+      readonly workspaceSelections?: {
+        readonly threads?: { readonly environmentId: string; readonly threadId: string };
+        readonly settings?: { readonly page: string };
+      };
+    }) => void;
+    mocks.loadPreferences.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolvePreferences = resolve;
+      }),
+    );
+
+    const hydration = hydrateWorkspaceSelections();
+    clearLiveWorkspaceSelectionsForEnvironment(ENVIRONMENT_ID);
+
+    resolvePreferences({
+      workspaceSelections: {
+        threads: { environmentId: ENVIRONMENT_ID, threadId: MCP_THREAD_ID },
+        settings: { page: "SettingsAppearance" },
+      },
+    });
+    await hydration;
+
+    expect(currentWorkspaceSelections()).toEqual({
+      settings: { page: "SettingsAppearance" },
+    });
+    expect(mocks.startOpeningEnvironmentThread).not.toHaveBeenCalled();
+    expect(mocks.updateBootSnapshot).toHaveBeenCalledWith({
+      preferences: {
+        workspaceSelections: { settings: { page: "SettingsAppearance" } },
+      },
     });
   });
 });

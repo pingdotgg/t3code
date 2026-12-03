@@ -23,7 +23,11 @@ import {
   readBootSnapshotSync,
   updateBootSnapshot,
 } from "../../../persistence/boot-snapshot";
-import { loadPreferences, savePreferencesPatch } from "../../../persistence/imperative";
+import {
+  loadPreferences,
+  registerWorkspaceSelectionEnvironmentClearedListener,
+  savePreferencesPatch,
+} from "../../../persistence/imperative";
 import type { WorkspaceSelections } from "../../../persistence/mobile-preferences";
 import { appAtomRegistry } from "../../../state/atom-registry";
 import { environmentPresentations } from "../../../state/presentation";
@@ -55,6 +59,63 @@ let appStateSubscriptionInstalled = false;
 let startedOpeningLaunchThreadKey: string | null = null;
 let launchLink: Promise<string | null> | null = null;
 let launchLinkRead: { readonly url: string | null } | null = null;
+const removedEnvironmentIds = new Set<string>();
+
+function stripEnvironmentFromSelections(
+  current: WorkspaceSelections,
+  environmentId: string,
+): { readonly changed: boolean; readonly next: WorkspaceSelections } {
+  const next: {
+    threads?: WorkspaceSelections["threads"];
+    pullRequests?: WorkspaceSelections["pullRequests"];
+    issues?: WorkspaceSelections["issues"];
+    settings?: WorkspaceSelections["settings"];
+    settingsKey?: WorkspaceSelections["settingsKey"];
+    threadsDraft?: WorkspaceSelections["threadsDraft"];
+  } = { ...current };
+  let changed = false;
+  if (next.threads?.environmentId === environmentId) {
+    delete next.threads;
+    changed = true;
+  }
+  if (next.pullRequests?.environmentId === environmentId) {
+    delete next.pullRequests;
+    changed = true;
+  }
+  if (next.issues?.environmentId === environmentId) {
+    delete next.issues;
+    changed = true;
+  }
+  return { changed, next };
+}
+
+function stripRemovedEnvironments(input: WorkspaceSelections): WorkspaceSelections {
+  let next = input;
+  for (const environmentId of removedEnvironmentIds) {
+    const stripped = stripEnvironmentFromSelections(next, environmentId);
+    if (stripped.changed) next = stripped.next;
+  }
+  return next;
+}
+
+/** Clears live workspace selections belonging to a removed environment so they are never re-persisted. */
+export function clearLiveWorkspaceSelectionsForEnvironment(environmentId: string): void {
+  removedEnvironmentIds.add(environmentId);
+  if (startedOpeningLaunchThreadKey?.startsWith(`${environmentId}:`)) {
+    startedOpeningLaunchThreadKey = null;
+  }
+  const nextSession = stripEnvironmentFromSelections(sessionSelections, environmentId);
+  if (nextSession.changed) {
+    sessionSelections = nextSession.next;
+  }
+  const nextSelections = stripEnvironmentFromSelections(selections, environmentId);
+  if (nextSelections.changed) {
+    selections = nextSelections.next;
+    saved = nextSelections.next;
+  }
+}
+
+registerWorkspaceSelectionEnvironmentClearedListener?.(clearLiveWorkspaceSelectionsForEnvironment);
 
 function windowColumnsBeforeMetrics(): boolean | undefined {
   return windowHasColumnsBeforeMetrics({
@@ -165,7 +226,9 @@ export function hydrateWorkspaceSelections() {
   }
   hydration ??= loadPreferences()
     .then((preferences) => {
-      const authoritative = withoutRouteKeys(preferences.workspaceSelections);
+      const authoritative = stripRemovedEnvironments(
+        withoutRouteKeys(preferences.workspaceSelections),
+      );
       const next = { ...authoritative, ...sessionSelections };
       selections = next;
       saved = Object.keys(sessionSelections).length === 0 ? next : authoritative;
@@ -198,6 +261,13 @@ export function recordWorkspaceSelections(state: NavigationState | undefined) {
   const nextSession = workspaceSelectionsIn(routes, sessionSelections);
   const next = workspaceSelectionsIn(routes, selections);
   if (nextSession === sessionSelections && next === selections) return;
+  for (const environmentId of [
+    nextSession.threads?.environmentId,
+    nextSession.pullRequests?.environmentId,
+    nextSession.issues?.environmentId,
+  ]) {
+    if (environmentId !== undefined) removedEnvironmentIds.delete(environmentId);
+  }
   sessionSelections = nextSession;
   selections = next;
   updateBootSnapshot({
@@ -341,4 +411,5 @@ export function resetWorkspaceSelectionStoreForTests(): void {
   startedOpeningLaunchThreadKey = null;
   launchLink = null;
   launchLinkRead = null;
+  removedEnvironmentIds.clear();
 }

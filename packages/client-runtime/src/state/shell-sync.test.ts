@@ -2509,6 +2509,97 @@ describe("environment shell cold start", () => {
   );
 
   it.effect(
+    "forces a full reload when hydrated SQLite shell has a missing or mismatched origin vs boot cursor",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW);
+        const originWithIdentities: Persistence.ShellCacheOrigin = {
+          ...RECENT_ORIGIN,
+          ...FAMILY_FLAGS,
+          knownProjectIdentities: "fp-1",
+        };
+        const subs = yield* Queue.unbounded<{
+          readonly input: unknown;
+          readonly events: Queue.Queue<OrchestrationV2ShellStreamItem>;
+        }>();
+        const releaseCache = yield* Deferred.make<Option.Option<Persistence.CachedShellSnapshot>>();
+        const client = {
+          [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: (input: unknown) =>
+            Stream.unwrap(
+              Effect.gen(function* () {
+                const events = yield* Queue.unbounded<OrchestrationV2ShellStreamItem>();
+                yield* Queue.offer(subs, { input, events });
+                return Stream.fromQueue(events);
+              }),
+            ),
+        } as unknown as WsRpcProtocolClient;
+        const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+          target: TARGET,
+          state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
+          session: yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(
+            Option.some({
+              ...session(client),
+              initialConfig: Effect.succeed(
+                FAMILY_CONFIG,
+              ) as unknown as RpcSession.RpcSession["initialConfig"],
+            }),
+          ),
+          prepared: yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(
+            Option.some({ ...PREPARED, descriptor: FAMILY_DESCRIPTOR }),
+          ),
+          connect: Effect.void,
+          disconnect: Effect.void,
+          retryNow: Effect.void,
+        });
+
+        const shellState = yield* makeEnvironmentShellState().pipe(
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          Effect.provideService(
+            Persistence.EnvironmentCacheStore,
+            Persistence.EnvironmentCacheStore.of({
+              loadShell: () => Deferred.await(releaseCache),
+              saveShell: () => Effect.void,
+              loadThread: () => Effect.succeedNone,
+              saveThread: () => Effect.void,
+              removeThread: () => Effect.void,
+              loadServerConfig: () => Effect.succeedNone,
+              saveServerConfig: () => Effect.void,
+              loadVcsRefs: () => Effect.succeedNone,
+              saveVcsRefs: () => Effect.void,
+              removeVcsRefs: () => Effect.void,
+              clearVcsRefs: () => Effect.void,
+              clear: () => Effect.void,
+              readBootSyncCursorSync: () => ({
+                shellSequence: CACHED_SEQUENCE,
+                origin: originWithIdentities,
+              }),
+            }),
+          ),
+          Effect.provideService(
+            ShellSnapshotLoader.ShellSnapshotLoader,
+            ShellSnapshotLoader.ShellSnapshotLoader.of({ load: () => Effect.succeedNone }),
+          ),
+        );
+
+        const initialBootSub = yield* Queue.take(subs);
+        expect(initialBootSub.input).toMatchObject({ afterSequence: CACHED_SEQUENCE });
+        yield* Queue.offer(initialBootSub.events, { kind: "synchronized" });
+
+        // Hydrated SQLite row has matching sequence but NO origin (saved before debounced boot snapshot cleared).
+        yield* Deferred.succeed(
+          releaseCache,
+          Option.some({
+            ...v2ShellSnapshot,
+            snapshotSequence: CACHED_SEQUENCE,
+          }),
+        );
+        const selfHealSub = yield* Queue.take(subs);
+        expect(selfHealSub.input).not.toHaveProperty("afterSequence");
+        expect((yield* SubscriptionRef.get(shellState)).status).not.toBe("live");
+      }),
+  );
+
+  it.effect(
     "pipelines subscribeShell on openingSession for a relay route with a valid cached DPoP token",
     () =>
       Effect.gen(function* () {
