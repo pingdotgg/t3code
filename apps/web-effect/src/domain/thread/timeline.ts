@@ -313,6 +313,11 @@ export const ThreadRow = UiSchema.TaggedEnum({
     canFork: Schema.Boolean,
     /** The subagents whose results it reported on, which a reply to it names. */
     replySubagents: Schema.optional(Schema.Array(ResponseSubagent)),
+    /**
+     * apps/web's showAssistantMeta: only a run's last reply carries the copy, fork and reply row,
+     * and not while that run still answers. Absent counts as shown.
+     */
+    showMeta: Schema.optional(Schema.Boolean),
   },
   WorkGroup: {
     id: Schema.String,
@@ -2475,7 +2480,7 @@ export function projectThreadSnapshot(
 
   return {
     detail,
-    rows,
+    rows: withAssistantMeta(rows, projection),
     meta: {
       queued: queuedMessages(projection),
       guestShare: projection.thread.guestShare ?? null,
@@ -2535,6 +2540,37 @@ export function projectThreadSnapshot(
       ),
     },
   };
+}
+
+/**
+ * apps/web deriveTerminalAssistantMessageIds + showAssistantMeta: the meta row belongs to each
+ * response's last reply (a run's, or the replies between two user messages without one), and not
+ * while its run is still active.
+ */
+function withAssistantMeta(
+  rows: ReadonlyArray<ThreadRow>,
+  projection: OrchestrationV2ThreadProjection,
+): ReadonlyArray<ThreadRow> {
+  const activeRuns = new Set<string>(
+    projection.runs.filter((run) => isThreadActiveStatus(run.status)).map((run) => run.id),
+  );
+  const lastByResponse = new Map<string, string>();
+  let unkeyed = 0;
+  for (const row of rows) {
+    if (row._tag === "UserMessage") unkeyed += 1;
+    if (row._tag === "AssistantMessage") {
+      lastByResponse.set(row.runId === null ? `unkeyed:${unkeyed}` : `run:${row.runId}`, row.id);
+    }
+  }
+  const terminal = new Set(lastByResponse.values());
+  return rows.map((row) =>
+    row._tag === "AssistantMessage"
+      ? ThreadRow.AssistantMessage({
+          ...row,
+          showMeta: terminal.has(row.id) && (row.runId === null || !activeRuns.has(row.runId)),
+        })
+      : row,
+  );
 }
 
 /** apps/web MessagesTimeline's gap rows: each before the first row at or past its seam. */

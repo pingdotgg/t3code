@@ -377,3 +377,36 @@ it("a context handoff names the models it moved from and to, as apps/web's", () 
   const failed = handoff("failed");
   assert.isTrue(failed?._tag === "Divider" && failed.failed === true);
 });
+
+it("gives the meta row only to a run's last reply, and none while the run still answers", () => {
+  const replies = (status: "completed" | "running") =>
+    projectThreadSnapshot({
+      ...projection,
+      runs: [run("run-1", 1, status, "msg-user")],
+      visibleTurnItems: [
+        item(0, {
+          id: "early-1",
+          type: "assistant_message",
+          messageId: "msg-early",
+          text: "Looking at the module.",
+          streaming: false,
+        }),
+        item(1, { id: "cmd-1", type: "command_execution", input: "ls", output: "", exitCode: 0 }),
+        item(2, {
+          id: "answer-1",
+          type: "assistant_message",
+          messageId: "msg-answer",
+          text: "Done.",
+          streaming: false,
+        }),
+      ],
+    }).rows.flatMap((row) => (row._tag === "AssistantMessage" ? [[row.text, row.showMeta]] : []));
+  assert.deepStrictEqual(replies("completed"), [
+    ["Looking at the module.", false],
+    ["Done.", true],
+  ]);
+  assert.deepStrictEqual(replies("running"), [
+    ["Looking at the module.", false],
+    ["Done.", false],
+  ]);
+});

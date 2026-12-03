@@ -121,7 +121,7 @@ import {
 } from "../../ui/index.ts";
 import { FileTypeIcon } from "../panel/panelIcons.ts";
 import { AttachmentTarget } from "../panel/panelRequest.ts";
-import { ExpandImages, guestAttachmentUrl, OpenAttachment } from "./attachmentCommands.ts";
+import { ExpandImages, OpenAttachment } from "./attachmentCommands.ts";
 import {
   BUBBLE_CHIP_INK,
   fileExtension,
@@ -1326,7 +1326,7 @@ function renderAssistantMessage(
       ? m(msg`(empty response)`)
       : row.text;
   // As apps/web, only a turn's answer carries the meta row, not the messages its fold hides.
-  const meta = row.foldId === null && !row.streaming;
+  const meta = row.foldId === null && !row.streaming && row.showMeta !== false;
   return h.div
     .attr("data-timeline-row", "assistant")
     .attr("data-timeline-row-id", row.id)
