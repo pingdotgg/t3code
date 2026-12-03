@@ -9,6 +9,7 @@ import {
   ProjectId,
   ScopedProjectRef,
   ScopedThreadRef,
+  ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -84,6 +85,7 @@ import {
   SaveViewDialog,
   savedViewSchema,
   type FilterGroup,
+  listPanelShortcuts,
 } from "./pullRequest/listShared.ts";
 import {
   ActorAvatar,
@@ -137,6 +139,8 @@ export const IssuesProps = Schema.Struct({
   route: Schema.optional(IssuesRoutes),
   /** The shell's pending find, by `seq`: the page focuses its search and emits `HandledFindRequest`. */
   findRequest: Schema.optional(Schema.NullOr(Schema.Number)),
+  /** The primary server's keymap, for the right-panel keys this page owns. */
+  keybindings: Schema.optional(ResolvedKeybindingsConfig),
 });
 export type IssuesProps = typeof IssuesProps.Type;
 
@@ -490,7 +494,14 @@ export const IssuesView = Html.component({
       RequestedOpenThreadFromDetail: ($, { thread }) =>
         $.emit(IssuesEvents.RequestedOpenThread({ thread })),
     },
-    subscriptions: ({ props }) => [
+    subscriptions: ({ props, model }) => [
+      listPanelShortcuts({
+        keybindings: props.keybindings,
+        picked: selectedOf(routeOf({ props, model }).search) !== null,
+        panelShows: selectedOf(routeOf({ props, model }).search) !== null && model.panelOpen,
+        toggled: IssuesMessage.ToggledRightPanel(),
+        closed: IssuesMessage.ClosedPanelTab(),
+      }),
       props.findRequest != null &&
         Subscription.make(
           `find:${props.findRequest}`,

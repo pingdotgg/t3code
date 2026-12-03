@@ -8,6 +8,7 @@ import {
   ScopedProjectRef,
   ScopedThreadRef,
   EnvironmentId,
+  ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -66,6 +67,7 @@ import {
   SaveViewDialog,
   savedViewSchema,
   type FilterGroup,
+  listPanelShortcuts,
 } from "./pullRequest/listShared.ts";
 import { SORT_OPTIONS } from "./pullRequest/listSort.ts";
 import { PullRequestDetailPanel } from "./pullRequest/PullRequestDetailPanel.ts";
@@ -179,6 +181,8 @@ export const PullRequestsProps = Schema.Struct({
   route: Schema.optional(PullRequestsRoutes),
   /** The shell's pending find, by `seq`: the page focuses its search and emits `HandledFindRequest`. */
   findRequest: Schema.optional(Schema.NullOr(Schema.Number)),
+  /** The primary server's keymap, for the right-panel keys this page owns. */
+  keybindings: Schema.optional(ResolvedKeybindingsConfig),
   /** The projects' repository hosts, which the host menu offers until the hosts answer. */
   expectedHosts: Schema.optional(
     Schema.Array(Schema.Struct({ host: Schema.String, kind: Schema.String })),
@@ -726,7 +730,14 @@ export const PullRequestsView = Html.component({
       RequestedCheckoutFromDetail: ($, input) =>
         $.emit(PullRequestsEvents.RequestedCheckoutThread(input)),
     },
-    subscriptions: ({ props }) => [
+    subscriptions: ({ props, model }) => [
+      listPanelShortcuts({
+        keybindings: props.keybindings,
+        picked: selectedOf(routeOf({ props, model }).search) !== null,
+        panelShows: selectedOf(routeOf({ props, model }).search) !== null && model.panelOpen,
+        toggled: PullRequestsMessage.ToggledRightPanel(),
+        closed: PullRequestsMessage.ClosedPanelTab(),
+      }),
       props.findRequest != null &&
         Subscription.make(
           `find:${props.findRequest}`,

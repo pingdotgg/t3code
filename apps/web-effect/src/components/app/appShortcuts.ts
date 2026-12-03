@@ -23,16 +23,18 @@ const ALL = new Set(APP_COMMANDS);
 const WITHOUT_FIND = new Set(APP_COMMANDS.filter((command) => command !== "chat.find"));
 // The Workflows page's right panel holds its run, so the page owns the toggle there.
 const WORKFLOWS = new Set([...WITHOUT_FIND].filter((command) => command !== "rightPanel.toggle"));
+// The pull request and issue lists' right panel holds the picked row; the page owns its toggle.
+const LISTS = new Set([...ALL].filter((command) => command !== "rightPanel.toggle"));
 
 /** Find belongs to a thread or the PR and issue lists; elsewhere the browser's own find runs. */
 const handledOn = (model: AppState): ReadonlySet<string> =>
-  activeThreadOf(model) !== null ||
-  model.route._tag === "PullRequests" ||
-  model.route._tag === "Issues"
+  activeThreadOf(model) !== null
     ? ALL
-    : model.route._tag === "Workflows"
-      ? WORKFLOWS
-      : WITHOUT_FIND;
+    : model.route._tag === "PullRequests" || model.route._tag === "Issues"
+      ? LISTS
+      : model.route._tag === "Workflows"
+        ? WORKFLOWS
+        : WITHOUT_FIND;
 
 type Press = HtmlSubscription.GlobalPayload<Html.KeyPayload>;
 

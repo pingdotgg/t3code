@@ -340,6 +340,7 @@ export function AppView(
     connectedEnvironments,
     draftEnvironments,
     listFind,
+    keybindings: model.keybindings,
     workflowsEnvironmentOf,
     launchMessage: (project, prompt) => {
       const proj = projectOf(project);
@@ -668,6 +669,7 @@ interface PageContext {
     readonly address: EnvironmentEntry["address"];
   }>;
   readonly listFind: (page: "PullRequests" | "Issues") => number | null;
+  readonly keybindings: ResolvedKeybindingsConfig;
   readonly workflowsEnvironmentOf: (
     environmentId: EnvironmentId | undefined,
   ) => EnvironmentId | null;
@@ -825,6 +827,7 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
             })),
           expectedHosts: expectedPullRequestHosts(model.projects),
           findRequest: page.listFind("PullRequests"),
+          keybindings: page.keybindings,
         },
         onEmit: (event) => {
           switch (event._tag) {
@@ -854,6 +857,7 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
           projects: model.projects,
           labelEnvironments: page.connectedEnvironments.length > 1,
           findRequest: page.listFind("Issues"),
+          keybindings: page.keybindings,
         },
         onEmit: (event) => {
           switch (event._tag) {

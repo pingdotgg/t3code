@@ -1,6 +1,7 @@
 import { Command, Component } from "effect/ui";
 import type { View } from "effect/ui";
-import type { Html } from "effect/ui/html";
+import { type Html, HtmlSubscription } from "effect/ui/html";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { msg, select } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
@@ -32,6 +33,8 @@ import {
 } from "../../ui/index.ts";
 import { ResizeHandle } from "../panel/resize.ts";
 import { AvatarMark, MUTED } from "./presentation.ts";
+import { DEFAULT_RESOLVED_KEYBINDINGS, resolveHandledCommand } from "../../lib/keybindings.ts";
+import { isShortcutBlockedByOpenLayer } from "../composer/promptEditor/typeToFocus.ts";
 import { isElectron } from "../../lib/desktop.ts";
 import { nativeMenu } from "../desktop/menus/nativeMenu.ts";
 
@@ -657,3 +660,34 @@ export function ListPanel<M, C extends View.Children<M>>(
       input.children,
     );
 }
+/**
+ * apps/web's list-page right-panel keys: `rightPanel.toggle` hides or shows the picked row's
+ * panel, and `rightPanel.close` closes it only while it shows, so the key keeps its browser default
+ * otherwise. App leaves both to these pages.
+ */
+export const listPanelShortcuts = <Toggled, Closed>(input: {
+  readonly keybindings: ResolvedKeybindingsConfig | undefined;
+  /** A row is picked, so there is a panel to toggle. */
+  readonly picked: boolean;
+  readonly panelShows: boolean;
+  readonly toggled: Toggled;
+  readonly closed: Closed;
+}) => {
+  if (!input.picked) return false;
+  const handled: ReadonlySet<string> = new Set(
+    input.panelShows ? ["rightPanel.toggle", "rightPanel.close"] : ["rightPanel.toggle"],
+  );
+  return HtmlSubscription.onDocument(
+    "keydown",
+    (press) => {
+      if (press.defaultPrevented || press.composing || press.repeat) return undefined;
+      const command = resolveHandledCommand(press, handled, {
+        keybindings: input.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
+        context: { rightPanelOpen: input.panelShows },
+      });
+      if (command === null || isShortcutBlockedByOpenLayer(command)) return undefined;
+      return command === "rightPanel.close" ? (input.closed as Toggled | Closed) : input.toggled;
+    },
+    { preventDefault: true },
+  );
+};
