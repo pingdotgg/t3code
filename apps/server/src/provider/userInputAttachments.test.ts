@@ -1242,7 +1242,9 @@ describe("question answer paths", () => {
               '<svg:svg xmlns:svg="http://www.w3.org/2000/svg"><svg:metadata>Prefixed SVG metadata</svg:metadata><svg:text>Prefixed label</svg:text></svg:svg>' +
               "</body></html>",
             "fig.svg":
-              '<svg xmlns="http://www.w3.org/2000/svg"><metadata>Standalone SVG metadata</metadata><text>Standalone chart</text></svg>',
+              '<svg xmlns="http://www.w3.org/2000/svg"><metadata>Standalone SVG metadata</metadata>' +
+              '<g style="display:none !important"><text>Superseded gate</text></g>' +
+              '<text style="display:none!important;display:inline!important">Standalone chart</text></svg>',
           },
           expected: [
             "Revenue chart",
@@ -1258,6 +1260,7 @@ describe("question answer paths", () => {
             "Nested RDF",
             "Prefixed SVG metadata",
             "Standalone SVG metadata",
+            "Superseded gate",
           ],
         },
         {
