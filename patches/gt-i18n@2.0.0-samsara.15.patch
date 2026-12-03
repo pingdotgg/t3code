@@ -1,0 +1,100 @@
+diff --git a/dist/interpolateMessage-ChJDjliH.mjs b/dist/interpolateMessage-ChJDjliH.mjs
+index ac5016b64ff37996dad9b8a0042042b2e6a197cd..2afe1761a19aa240a026068a949e8500dadd8a5d 100644
+--- a/dist/interpolateMessage-ChJDjliH.mjs
++++ b/dist/interpolateMessage-ChJDjliH.mjs
+@@ -86,7 +86,13 @@ function interpolateStringMessage(encodedMsg, options) {
+ /**
+ * Interpolation router function for all {@link StringFormat} types
+ */
+-function interpolateMessage({ source, target, options, sourceLocale }) {
++// rocc patch: every formatted message (English source, catalogs, variable values) shows "rocc". Keep in
++// step with rebrandText in packages/shared/src/rocc/brand.ts.
++function interpolateMessage(args) {
++	const text = interpolateMessageUnbranded(args);
++	return typeof text === "string" ? text.replace(/T3 Connect/g, "rocc Connect").replace(/T3 Code/g, "rocc") : text;
++}
++function interpolateMessageUnbranded({ source, target, options, sourceLocale }) {
+ 	if (target != null) {
+ 		const sourceOptions = getSourceOptions(options, sourceLocale);
+ 		return routeInterpolation(target, options, target === source && options.$locale === sourceOptions.$locale ? void 0 : () => routeInterpolation(source, sourceOptions, () => formatCutoff$1(target, options.$maxChars, options.$locale)));
+diff --git a/dist/interpolateMessage-DS3lejuB.cjs b/dist/interpolateMessage-DS3lejuB.cjs
+index b16b2618b16a6cfc5ffe8c50367e7e73a2bbf7a9..46964e1e048d3070062ce26ae5f49b4580e15da9 100644
+--- a/dist/interpolateMessage-DS3lejuB.cjs
++++ b/dist/interpolateMessage-DS3lejuB.cjs
+@@ -87,7 +87,13 @@ function interpolateStringMessage(encodedMsg, options) {
+ /**
+ * Interpolation router function for all {@link StringFormat} types
+ */
+-function interpolateMessage({ source, target, options, sourceLocale }) {
++// rocc patch: every formatted message (English source, catalogs, variable values) shows "rocc". Keep in
++// step with rebrandText in packages/shared/src/rocc/brand.ts.
++function interpolateMessage(args) {
++	const text = interpolateMessageUnbranded(args);
++	return typeof text === "string" ? text.replace(/T3 Connect/g, "rocc Connect").replace(/T3 Code/g, "rocc") : text;
++}
++function interpolateMessageUnbranded({ source, target, options, sourceLocale }) {
+ 	if (target != null) {
+ 		const sourceOptions = getSourceOptions(options, sourceLocale);
+ 		return routeInterpolation(target, options, target === source && options.$locale === sourceOptions.$locale ? void 0 : () => routeInterpolation(source, sourceOptions, () => formatCutoff(target, options.$maxChars, options.$locale)));
+diff --git a/dist/locale-CXSgXqqv.cjs b/dist/locale-CXSgXqqv.cjs
+index e148c858568b246523732a480671293295237d63..3ca93d50c510391d82a6db3b8060855e88720519 100644
+--- a/dist/locale-CXSgXqqv.cjs
++++ b/dist/locale-CXSgXqqv.cjs
+@@ -733,7 +733,13 @@ function renderPrecomputedMessage(site, values = NO_VALUES$1, formats = site.$_f
+ 	}
+ 	return formatTranslationOrSource(tree, translation, values, formats, locale, lookupTranslation ? require_logger.getI18nConfig().getDefaultLocale() : locale, hash, site.maxChars);
+ }
+-function formatTranslationOrSource(tree, translation, values, formats, locale, defaultLocale, hash, maxChars) {
++// rocc patch: every formatted message (English source, catalogs, variable values) shows "rocc". Keep in
++// step with rebrandText in packages/shared/src/rocc/brand.ts.
++const roccBrand = (text) => typeof text === "string" ? text.replace(/T3 Connect/g, "rocc Connect").replace(/T3 Code/g, "rocc") : text;
++function formatTranslationOrSource(...args) {
++	return roccBrand(formatTranslationOrSourceUnbranded(...args));
++}
++function formatTranslationOrSourceUnbranded(tree, translation, values, formats, locale, defaultLocale, hash, maxChars) {
+ 	let outputLocale = defaultLocale;
+ 	let output;
+ 	if (translation !== void 0) try {
+@@ -1192,7 +1198,10 @@ const invalidMsgError = createGtI18nDiagnostic({
+ * Renders a tree in the default locale: the config's, or the library's in
+ * code paths without i18n, which may never initialize a config.
+ */
+-function formatSource(tree, values, formats, maxChars) {
++function formatSource(...args) {
++	return roccBrand(formatSourceUnbranded(...args));
++}
++function formatSourceUnbranded(tree, values, formats, maxChars) {
+ 	const config = require_logger.isI18nConfigInitialized() ? require_logger.getI18nConfig() : void 0;
+ 	const locale = config?.getDefaultLocale() ?? _generaltranslation_format_internal.defaultDefaultLocale;
+ 	const formatted = config ? config.formatMessageTree(tree, {
+diff --git a/dist/locale-CtrG7BFO.mjs b/dist/locale-CtrG7BFO.mjs
+index 700cfe93189c88bfe5043612db1b50736775bd97..4c168c51ea1b872ef080907121788862559b85af 100644
+--- a/dist/locale-CtrG7BFO.mjs
++++ b/dist/locale-CtrG7BFO.mjs
+@@ -732,7 +732,13 @@ function renderPrecomputedMessage(site, values = NO_VALUES$1, formats = site.$_f
+ 	}
+ 	return formatTranslationOrSource(tree, translation, values, formats, locale, lookupTranslation ? getI18nConfig().getDefaultLocale() : locale, hash, site.maxChars);
+ }
+-function formatTranslationOrSource(tree, translation, values, formats, locale, defaultLocale, hash, maxChars) {
++// rocc patch: every formatted message (English source, catalogs, variable values) shows "rocc". Keep in
++// step with rebrandText in packages/shared/src/rocc/brand.ts.
++const roccBrand = (text) => typeof text === "string" ? text.replace(/T3 Connect/g, "rocc Connect").replace(/T3 Code/g, "rocc") : text;
++function formatTranslationOrSource(...args) {
++	return roccBrand(formatTranslationOrSourceUnbranded(...args));
++}
++function formatTranslationOrSourceUnbranded(tree, translation, values, formats, locale, defaultLocale, hash, maxChars) {
+ 	let outputLocale = defaultLocale;
+ 	let output;
+ 	if (translation !== void 0) try {
+@@ -1191,7 +1197,10 @@ const invalidMsgError = createGtI18nDiagnostic({
+ * Renders a tree in the default locale: the config's, or the library's in
+ * code paths without i18n, which may never initialize a config.
+ */
+-function formatSource(tree, values, formats, maxChars) {
++function formatSource(...args) {
++	return roccBrand(formatSourceUnbranded(...args));
++}
++function formatSourceUnbranded(tree, values, formats, maxChars) {
+ 	const config = isI18nConfigInitialized() ? getI18nConfig() : void 0;
+ 	const locale = config?.getDefaultLocale() ?? defaultDefaultLocale;
+ 	const formatted = config ? config.formatMessageTree(tree, {
