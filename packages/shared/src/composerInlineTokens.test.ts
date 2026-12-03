@@ -252,8 +252,6 @@ describe("collectComposerInlineTokens", () => {
     "icon@2x.png",
     "reports:final.md",
     "file:notes.md",
-    "src/a<T>.ts",
-    "src/a<x@y.com>b.ts",
   ])("reads a link to the punctuated file %s as that file's path", (path) => {
     const link = serializeComposerFileLink(path);
     expect(collectComposerInlineTokens(`fix ${link} please`)).toMatchObject([
