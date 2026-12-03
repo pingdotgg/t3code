@@ -34,6 +34,7 @@ import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { currentSession, request, requestInSession, runStreamInSession } from "../rpc/client.ts";
 
+// Both RPC paths already have their own spans, so this dispatch helper stays untraced.
 const readFirstIssues = Effect.fnUntraced(function* (
   input: IssueListInput,
   emit: (result: IssueListResult) => Effect.Effect<void>,

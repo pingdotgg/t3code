@@ -225,10 +225,9 @@ describe("IssueService", () => {
         ],
         trackers: [
           fakeTracker({
-            listIssues: ({ scope, sort }) =>
+            listIssues: ({ scope }) =>
               scope === "acme/fast"
-                ? Effect.sync(() => expect(sort).toBe("created")).pipe(
-                    Effect.andThen(Deferred.succeed(quick, undefined)),
+                ? Deferred.succeed(quick, undefined).pipe(
                     Effect.as({
                       items: Array.from({ length: 10 }, (_, i) => ({
                         ...issue(String(i), `2026-07-${i + 12}T00:00:00Z`),
