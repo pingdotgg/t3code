@@ -8,7 +8,7 @@ import {
   assistantCitationsToPlainText,
   collectAssistantCitations,
 } from "@t3tools/shared/assistantCitations";
-import { withoutCardAnswerTag, withoutShownOptions } from "@t3tools/shared/quizCard";
+import { cardAnswerDisplayText } from "@t3tools/shared/quizCard";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import {
   isAttachmentOnlyBootstrapPrompt,
@@ -298,7 +298,7 @@ export function QueuedRunsControl({
             ? ""
             : composerFileLinksToPlainText(
                 replaceComposerContextReferences(
-                  withoutShownOptions(withoutCardAnswerTag(item.text)),
+                  cardAnswerDisplayText(item.text),
                   (reference) => reference.label,
                 ),
               ).trim();

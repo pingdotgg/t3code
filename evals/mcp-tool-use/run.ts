@@ -56,6 +56,7 @@ import { projectComposerContextForProvider } from "@t3tools/shared/composerConte
 import {
   type CardPurpose,
   cardAnswerVerdictLength,
+  cardAnswerGraded,
   cardReplyProblem,
   explainBackClaimsProblem,
   foldCardReply,
@@ -65,6 +66,7 @@ import {
   quizCardProblem,
   readQuestionCard,
   readQuizCard,
+  withCardGradeNote,
   withoutCardAnswerTag,
   withTermMeanings,
 } from "@t3tools/shared/quizCard";
@@ -227,7 +229,7 @@ const PriorToolCall = Schema.Struct({
   input: Schema.Unknown,
   /**
    * For a device tool or t3_background_wait, `"default"` runs the call on the world's devices or
-   * background tasks for T3's result.
+   * background tasks for T3's result; for quiz_card or question_card it is T3's card result.
    */
   result: Schema.Unknown,
   /** Repository-relative file whose current contents supply this tool result. */
@@ -1427,14 +1429,21 @@ export const buildMessages = (sample: Sample) => {
     // One call per step, as most real turns run them.
     for (const { id, name, input, result, tool, prior } of calls) {
       push("assistant", { type: "tool_use", id, name, input });
+      const toolName = normalizeToolName(tool.name);
       const replayed =
-        normalizeToolName(tool.name) === "orchestrator_capabilities"
+        toolName === "orchestrator_capabilities"
           ? capabilities(sample, result)
-          : (sample.priorResults.get(prior) ?? result);
+          : result === "default" &&
+              isRecord(input) &&
+              (toolName === "quiz_card" || toolName === "question_card")
+            ? t3Default(sample, toolName, input)
+            : (sample.priorResults.get(prior) ?? result);
       const answer = toolResult(id, replayed);
       push("user", sample.priorErrors.has(prior) ? { ...answer, is_error: true } : answer);
     }
-    if (turn.text) push(turn.role, text(turn.text));
+    // T3 notes a card-graded answer's grade the same way when it reaches the provider.
+    if (turn.text)
+      push(turn.role, text(turn.role === "user" ? withCardGradeNote(turn.text) : turn.text));
   }
   const { lessonCreate } = testCase.setup;
   const casePrompt = testCase.setup.lessonNudge
@@ -1449,8 +1458,11 @@ export const buildMessages = (sample: Sample) => {
         : makePrepBrief(testCase.setup.prepBrief);
   const userText =
     testCase.promptContext === undefined
-      ? casePrompt
-      : projectComposerContextForProvider({ text: casePrompt, ...testCase.promptContext });
+      ? withCardGradeNote(casePrompt)
+      : projectComposerContextForProvider({
+          text: withCardGradeNote(casePrompt),
+          ...testCase.promptContext,
+        });
   const prompt =
     testCase.setup.sideChatOpening !== undefined
       ? withInlineContext(lessonSideChatOpening(testCase.setup.sideChatOpening), userText)
@@ -2673,6 +2685,9 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
         shownBefore: sample.shownSinceLastUser,
         shownText: sample.shownTextSinceLastUser,
         answeredCard: withoutCardAnswerTag(testCase.prompt) !== testCase.prompt,
+        cardGraded:
+          withoutCardAnswerTag(testCase.prompt) !== testCase.prompt &&
+          cardAnswerGraded(testCase.prompt),
         visibleSinceAnswer: sample.visibleSinceAnswer,
         ...(typeof input.verdict === "string" ? { verdict: input.verdict } : {}),
         answers: lessonCardAnswers(quiz ?? question!),
