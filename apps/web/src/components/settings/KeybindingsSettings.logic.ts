@@ -552,6 +552,7 @@ const USAGE_COMMAND_LABELS: Record<
 };
 
 const LATE_COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
+  "kin.switchList": msg("Switch to Avalon Flow chats"),
   "view.reopenClosed": msg("Reopen Closed Tab"),
   "preview.focusUrl": msg("Preview: Focus URL"),
   "preview.find": msg("Preview: Find on Page"),

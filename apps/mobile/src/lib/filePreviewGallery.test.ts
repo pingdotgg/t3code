@@ -166,8 +166,8 @@ describe("filePreviewName", () => {
     },
   );
 
-  it("still replaces the dots of a caption", () => {
+  it("keeps the dots of a caption, as stored", () => {
     const caption = { kind: "image", name: "Figure 1. Overview", uri: "https://x.test/a" } as const;
-    expect(filePreviewName(caption)).toBe("Figure 1_ Overview");
+    expect(filePreviewName(caption)).toBe("Figure 1. Overview");
   });
 });
