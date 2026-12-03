@@ -335,6 +335,8 @@ const PARTIAL_DROPPED = new Set([
   "row",
   "tr",
   "table-row",
+  "footnote",
+  "endnote",
 ]);
 
 function xml(
@@ -1888,14 +1890,9 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         const notePath = noteTarget && NodePath.posix.resolve(dir, noteTarget).slice(1);
         if (!notePath || !has(notePath)) continue;
         const bodies = new Map<string, string>();
-        // A cut part keeps the notes before the limit; the last one may be incomplete.
-        const notePart = readText(notePath, styleRunHidden);
-        const notes = [...all(notePart, kind)];
-        if (notePart.truncated) {
-          notesCut = true;
-          notes.pop();
-        }
-        for (const note of notes) {
+        const notes = readText(notePath, styleRunHidden);
+        notesCut ||= notes.truncated === true;
+        for (const note of all(notes, kind)) {
           const body = Array.from(wordNoteParagraphs(note), (paragraph) =>
             [...text(paragraph)].filter((part) => typeof part === "string").join(""),
           )
