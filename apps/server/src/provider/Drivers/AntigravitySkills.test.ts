@@ -1,10 +1,11 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { discoverAntigravitySkills } from "./AntigravitySkills.ts";
+import { discoverAntigravitySkills, readAntigravityPlugins } from "./AntigravitySkills.ts";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 
 const writeSkill = Effect.fn("writeSkill")(function* (directory: string, contents: string) {
@@ -207,6 +208,66 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
             ["profile-shadowed", "user", "shadowed:profile-shadowed"],
             ["re-enabled", "user", "re-enabled:re-enabled"],
           ],
+        );
+      }),
+  );
+
+  it.effect.skipIf(!symlinksSupported)(
+    "ignores an old link from the profile's plugins folder to the user's",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const input = yield* makeWorkspace();
+        const config = path.join(input.userHome, ".gemini", "config");
+        for (const plugin of ["on", "off"]) {
+          yield* fileSystem.makeDirectory(path.join(config, "plugins", plugin), {
+            recursive: true,
+          });
+          yield* fileSystem.writeFileString(
+            path.join(config, "plugins", plugin, "plugin.json"),
+            "{}",
+          );
+        }
+        yield* fileSystem.writeFileString(
+          path.join(config, "config.json"),
+          JSON.stringify({ plugins: { off: { enabled: false } } }),
+        );
+        yield* fileSystem.makeDirectory(path.join(input.profileDirectory, "config"), {
+          recursive: true,
+        });
+        yield* fileSystem.symlink(
+          path.join(config, "plugins"),
+          path.join(input.profileDirectory, "config", "plugins"),
+        );
+
+        assert.deepEqual(
+          (yield* readAntigravityPlugins(input)).map(({ name }) => name),
+          ["on"],
+        );
+      }),
+  );
+
+  it.effect.each(["linux", "darwin"] as const)(
+    "shadows user plugins by profile folder name on %s",
+    (platform) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const input = yield* makeWorkspace();
+        for (const [plugins, plugin] of [
+          [path.join(input.userHome, ".gemini", "config", "plugins"), "Foo"],
+          [path.join(input.profileDirectory, "config", "plugins"), "foo"],
+        ] as const) {
+          yield* fileSystem.makeDirectory(path.join(plugins, plugin), { recursive: true });
+          yield* fileSystem.writeFileString(path.join(plugins, plugin, "plugin.json"), "{}");
+        }
+
+        assert.deepEqual(
+          (yield* readAntigravityPlugins(input).pipe(
+            Effect.provideService(HostProcess.Platform, platform),
+          )).map(({ name }) => name),
+          platform === "linux" ? ["Foo", "foo"] : ["foo"],
         );
       }),
   );

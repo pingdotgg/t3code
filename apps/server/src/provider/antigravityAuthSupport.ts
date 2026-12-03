@@ -22,6 +22,7 @@ import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStr
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
   antigravityUserSkillDirectories,
+  isAntigravityUserPluginsLink,
   readAntigravityBoundedFile,
   readAntigravityUserPluginLinkTarget,
   readAntigravityUserPlugins,
@@ -398,7 +399,9 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
 const UnknownRecord = Schema.Record(Schema.String, Schema.Unknown);
 const ProfileConfigJson = Schema.fromJsonString(
   Schema.StructWithRest(
-    Schema.Struct({ plugins: Schema.optional(Schema.Record(Schema.String, UnknownRecord)) }),
+    Schema.Struct({
+      plugins: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, UnknownRecord))),
+    }),
     [UnknownRecord],
   ),
 );
@@ -408,7 +411,7 @@ const encodeProfileConfig = Schema.encodeSync(ProfileConfigJson);
 /** agy reads plugin overrides only from the profile's config.json, and an explicit profile value wins. */
 const enableAntigravityProfilePlugins = Effect.fn("enableAntigravityProfilePlugins")(
   function* (configPath: string, names: ReadonlyArray<string>) {
-    const raw = (yield* readAntigravityBoundedFile(configPath))?.replace(/^\uFEFF/, "");
+    const raw = yield* readAntigravityBoundedFile(configPath);
     const config = yield* decodeProfileConfig(
       raw === undefined || raw.trim().length === 0 ? "{}" : raw,
     );
@@ -448,6 +451,10 @@ const linkAntigravityUserPlugins = Effect.fn("linkAntigravityUserPlugins")(
     const samePath = (left: string, right: string) =>
       input.platform === "win32" ? left.toLowerCase() === right.toLowerCase() : left === right;
     const enabled = yield* readAntigravityUserPlugins(input.userHome);
+    // An old workaround linked the whole folder, so new links would land in the user's plugins.
+    if (yield* isAntigravityUserPluginsLink(profilePlugins, userPlugins)) {
+      yield* fs.remove(profilePlugins);
+    }
     const entries = yield* fs
       .readDirectory(profilePlugins)
       .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed([])));

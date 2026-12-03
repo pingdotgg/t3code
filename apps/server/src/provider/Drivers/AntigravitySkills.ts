@@ -1,4 +1,5 @@
 import type { ServerProviderSkill } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -213,6 +214,19 @@ export const readAntigravityUserPluginLinkTarget = Effect.fn("readAntigravityUse
   },
 );
 
+/** Whether `link` points at the user's plugins folder itself, as an old workaround did. */
+export const isAntigravityUserPluginsLink = Effect.fn("isAntigravityUserPluginsLink")(function* (
+  link: string,
+  userPluginsDirectory: string,
+) {
+  const path = yield* Path.Path;
+  const target = yield* readAntigravityUserPluginLinkTarget(
+    link,
+    path.dirname(path.resolve(userPluginsDirectory)),
+  );
+  return target !== undefined && path.basename(target) === path.basename(userPluginsDirectory);
+});
+
 interface AntigravityPluginEntry {
   readonly directory: string;
   readonly disabledByDefault: boolean;
@@ -229,6 +243,9 @@ const readAntigravityPluginsFromConfig = Effect.fn("readAntigravityPluginsFromCo
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const platform = yield* HostProcess.Platform;
+  const normalizeName = (name: string) =>
+    platform === "win32" || platform === "darwin" ? name.toLowerCase() : name;
   const resolvedConfigDir = path.resolve(configDirectory);
   const pluginsDirectory = path.join(resolvedConfigDir, "plugins");
   const plugins = new Map<string, AntigravityPluginEntry>();
@@ -247,7 +264,12 @@ const readAntigravityPluginsFromConfig = Effect.fn("readAntigravityPluginsFromCo
       }
     }
   }
-  const names = yield* readIfPresent(fileSystem.readDirectory(pluginsDirectory), pluginsDirectory);
+  // The profile linker replaces this link with a folder before agy launches.
+  const names =
+    options?.skipLinksInto !== undefined &&
+    (yield* isAntigravityUserPluginsLink(pluginsDirectory, options.skipLinksInto))
+      ? undefined
+      : yield* readIfPresent(fileSystem.readDirectory(pluginsDirectory), pluginsDirectory);
   for (const name of names?.toSorted() ?? []) {
     const directory = path.join(pluginsDirectory, name);
     if (
@@ -256,24 +278,19 @@ const readAntigravityPluginsFromConfig = Effect.fn("readAntigravityPluginsFromCo
     ) {
       continue;
     }
-    const info = yield* readIfPresent(fileSystem.stat(directory), directory);
-    if (info?.type !== "Directory") {
-      plugins.delete(name);
-      continue;
+    // Like the profile linker, a profile entry shadows a user plugin whose name differs in case.
+    for (const inherited of plugins.keys()) {
+      if (normalizeName(inherited) === normalizeName(name)) plugins.delete(inherited);
     }
+    const info = yield* readIfPresent(fileSystem.stat(directory), directory);
+    if (info?.type !== "Directory") continue;
     preferences ??= yield* readAntigravityPluginPreferences(
       path.join(resolvedConfigDir, "config.json"),
     );
     const enabled = preferences.get(name);
-    if (enabled === false) {
-      plugins.delete(name);
-      continue;
-    }
+    if (enabled === false) continue;
     const manifest = yield* readAntigravityPluginManifest(directory, budget);
-    if (manifest === undefined || !isAntigravityPluginEnabled(manifest.disabled, enabled)) {
-      plugins.delete(name);
-      continue;
-    }
+    if (manifest === undefined || !isAntigravityPluginEnabled(manifest.disabled, enabled)) continue;
     plugins.set(name, {
       directory,
       disabledByDefault: manifest.disabled,
@@ -294,6 +311,16 @@ export const readAntigravityUserPlugins = Effect.fn("readAntigravityUserPlugins"
     undefined,
     budget,
   );
+});
+
+/** Plugins agy loads from the profile as it is on disk now. */
+export const readAntigravityProfilePlugins = Effect.fn("readAntigravityProfilePlugins")(function* (
+  profileDirectory: string,
+) {
+  const path = yield* Path.Path;
+  return [
+    ...(yield* readAntigravityPluginsFromConfig(path.resolve(profileDirectory, "config"))).values(),
+  ];
 });
 
 /** Plugins agy loads from the profile once its next launch relinks the enabled user plugins. */

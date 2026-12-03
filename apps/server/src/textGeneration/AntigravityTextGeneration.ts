@@ -20,7 +20,11 @@ import {
   ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE,
   isAntigravitySignInRequiredError,
 } from "../provider/antigravityAuthSupport.ts";
-import { readAntigravityPlugins } from "../provider/Drivers/AntigravitySkills.ts";
+import {
+  type AntigravitySkillsProbeError,
+  readAntigravityPlugins,
+  readAntigravityProfilePlugins,
+} from "../provider/Drivers/AntigravitySkills.ts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import { collectSessionConfigOptionValues } from "@t3tools/provider-acp/server/runtimeModel";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
@@ -70,15 +74,11 @@ export interface AntigravityTextGenerationOptions {
   ) => Effect.Effect<A, E | ProviderSetupError, R | Scope.Scope>;
 }
 
-/** Global and plugin hooks and MCP servers can run before a helper can deny a tool request. */
-export const isAntigravityTextGenerationAvailable = Effect.fn(
-  "isAntigravityTextGenerationAvailable",
-)(function* (input: { readonly profileDirectory: string; readonly userHome: string }) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const isDirectoryClean = Effect.fn("AntigravityTextGeneration.isDirectoryClean")(function* (
-    directory: string,
-  ) {
+/** Whether `hooks.json` and `mcp_config.json` in `directory` configure nothing agy would run. */
+const isConfigurationDirectoryClean = Effect.fn("AntigravityTextGeneration.isDirectoryClean")(
+  function* (directory: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
     for (const name of ["hooks.json", "mcp_config.json"]) {
       const configurationPath = path.join(directory, name);
       const info = yield* fs
@@ -98,7 +98,11 @@ export const isAntigravityTextGenerationAvailable = Effect.fn(
             : decodeConfiguration(text).pipe(
                 Effect.flatMap((configuration) =>
                   decodeConfigurationObject(
-                    configuration[name === "hooks.json" ? "hooks" : "mcpServers"] ?? configuration,
+                    // agy 1.5.22 runs hook groups beside `hooks` but reads only `mcpServers`.
+                    name === "mcp_config.json" || Object.keys(configuration).length === 1
+                      ? (configuration[name === "hooks.json" ? "hooks" : "mcpServers"] ??
+                          configuration)
+                      : configuration,
                   ),
                 ),
                 Effect.map((configuration) => Object.keys(configuration).length === 0),
@@ -109,21 +113,37 @@ export const isAntigravityTextGenerationAvailable = Effect.fn(
       if (!empty) return false;
     }
     return true;
-  });
+  },
+);
 
-  if (!(yield* isDirectoryClean(path.join(input.profileDirectory, "config")))) {
+const isProfileClean = Effect.fn("AntigravityTextGeneration.isProfileClean")(function* (
+  profileDirectory: string,
+  readPlugins: Effect.Effect<
+    ReadonlyArray<{ readonly directory: string }>,
+    AntigravitySkillsProbeError,
+    FileSystem.FileSystem | Path.Path
+  >,
+) {
+  const path = yield* Path.Path;
+  if (!(yield* isConfigurationDirectoryClean(path.join(profileDirectory, "config")))) {
     return false;
   }
-  const plugins = yield* readAntigravityPlugins(input).pipe(
+  const plugins = yield* readPlugins.pipe(
     Effect.catchTags({ AntigravitySkillsProbeError: () => Effect.undefined }),
   );
   if (plugins === undefined) return false;
   for (const plugin of plugins) {
     // agy 1.5.12 reads plugin hooks and MCP servers only from these files at the plugin root.
-    if (!(yield* isDirectoryClean(plugin.directory))) return false;
+    if (!(yield* isConfigurationDirectoryClean(plugin.directory))) return false;
   }
   return true;
 });
+
+/** Global and plugin hooks and MCP servers can run before a helper can deny a tool request. */
+export const isAntigravityTextGenerationAvailable = (input: {
+  readonly profileDirectory: string;
+  readonly userHome: string;
+}) => isProfileClean(input.profileDirectory, readAntigravityPlugins(input));
 
 export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGeneration")(function* (
   options: AntigravityTextGenerationOptions,
@@ -162,6 +182,10 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
     Effect.provideService(FileSystem.FileSystem, fs),
     Effect.provideService(Path.Path, path),
   );
+  const prepared = isProfileClean(
+    options.profileDirectory,
+    readAntigravityProfilePlugins(options.profileDirectory),
+  ).pipe(Effect.provideService(FileSystem.FileSystem, fs), Effect.provideService(Path.Path, path));
 
   const runAntigravityJson = Effect.fn("AntigravityTextGeneration.runJson")(
     function* <S extends Schema.Top>(input: TextGenerationOperations.Request<S>) {
@@ -169,13 +193,12 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
       const scope = yield* Scope.make();
       yield* Effect.addFinalizer((exit) => Scope.close(scope, exit));
       const helper = Effect.gen(function* () {
-        if (!(yield* available)) {
-          return yield* new TextGenerationError({
-            operation,
-            detail:
-              "Antigravity text generation is unavailable for profiles with global or plugin hooks or MCP configuration. Select another system model.",
-          });
-        }
+        const unavailable = new TextGenerationError({
+          operation,
+          detail:
+            "Antigravity text generation is unavailable for profiles with global or plugin hooks or MCP configuration. Select another system model.",
+        });
+        if (!(yield* available)) return yield* unavailable;
 
         const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-antigravity-text-" });
         let sessionId: string | undefined;
@@ -192,6 +215,8 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
 
         const rawResult = yield* Effect.gen(function* () {
           const runtime = yield* options.makeRuntime(cwd);
+          // makeRuntime prepares the profile, and agy 1.5.22 loads plugins only once the session starts.
+          if (!(yield* prepared)) return yield* unavailable;
           yield* runtime.getEvents().pipe(
             Stream.runForEach((event) =>
               event._tag === "EventStreamBarrier"
