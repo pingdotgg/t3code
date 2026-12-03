@@ -3983,6 +3983,123 @@ describe("EnvironmentSupervisor routes", () => {
         ).toBe(renamedId);
       }).pipe(Effect.provide(TestClock.layer())),
   );
+
+  it.effect(
+    "preserves a pending HTTP recovery check when a later config snapshot supersedes a failed immediate save",
+    () =>
+      Effect.gen(function* () {
+        const oldRoute: ConnectionRoute = {
+          target: new BearerConnectionTarget({
+            environmentId: TARGET.environmentId,
+            label: TARGET.label,
+            connectionId: "bearer:old-dns",
+          }),
+          profile: Option.some(
+            new BearerConnectionProfile({
+              connectionId: "bearer:old-dns",
+              environmentId: TARGET.environmentId,
+              label: TARGET.label,
+              httpBaseUrl: "https://old-host.tail1234.ts.net:4001/",
+              wsBaseUrl: "wss://old-host.tail1234.ts.net:4001/",
+              network: "tailscale",
+            }),
+          ),
+        };
+        const entry: ConnectionCatalogEntry = {
+          target: oldRoute.target,
+          profile: oldRoute.profile,
+          enabled: true,
+        };
+        const renamedUrl = "https://renamed-host.tail1234.ts.net:4001/";
+        const renamedId = `learned:${TARGET.environmentId}:https://renamed-host.tail1234.ts.net:4001@bearer:old-dns`;
+        const current = yield* Ref.make(entry);
+        const oldAlive = yield* Ref.make(true);
+        const immediateSaveFailed = yield* Deferred.make<void>();
+        const emitLaterSnapshot = yield* Deferred.make<void>();
+        const saveCalls = yield* Ref.make(0);
+        const harness = yield* makeHarness({
+          configEvents: Stream.concat(
+            Stream.fromEffect(
+              Deferred.await(emitLaterSnapshot).pipe(
+                Effect.as({
+                  version: 1 as const,
+                  type: "snapshot" as const,
+                  config: {
+                    directEndpoints: [{ kind: "tailnet", httpBaseUrl: renamedUrl }],
+                  } as unknown as ServerConfig,
+                }),
+              ),
+            ),
+            Stream.never,
+          ),
+          serverGetConfig: () =>
+            Effect.succeed({
+              directEndpoints: [{ kind: "tailnet", httpBaseUrl: renamedUrl }],
+            } as unknown as ServerConfig),
+          checkRoute: (route) =>
+            connectionRouteId(route.target) === "bearer:old-dns"
+              ? Ref.get(oldAlive).pipe(Effect.map((alive) => (alive ? "answered" : "silent")))
+              : Effect.succeed("answered"),
+          checkHost: (prepared) =>
+            connectionRouteId(prepared.target) === "bearer:old-dns"
+              ? Ref.get(oldAlive).pipe(Effect.map((alive) => (alive ? "answered" : "silent")))
+              : Effect.succeed("answered"),
+          preflight: (route) =>
+            Effect.succeed(
+              connectionRouteId(route.target) === renamedId
+                ? ("ready" as const)
+                : ("silent" as const),
+            ),
+          prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
+        });
+        const supervisor = yield* EnvironmentSupervisor.make(entry, {
+          initiallyDesired: true,
+          learnRoutes: ({ activeRoute, reported }) =>
+            Effect.gen(function* () {
+              const call = yield* Ref.updateAndGet(saveCalls, (count) => count + 1);
+              if (call === 1) {
+                yield* Deferred.succeed(immediateSaveFailed, undefined);
+                return yield* transient("Temporary storage failure.");
+              }
+              const saved = yield* Ref.get(current);
+              const routes = mergeLearnedRoutes({
+                entry: saved,
+                activeRoute,
+                reported,
+                allowInsecure: false,
+              });
+              if (routes === null) return Option.none();
+              const next = entryWithRoutes(saved, routes);
+              yield* Ref.set(current, next);
+              return Option.some(next);
+            }),
+        }).pipe(Effect.provide(harness.dependencies));
+
+        yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "connected" && state.generation === 1,
+        );
+
+        // Immediate HTTP recovery save fails and arms a deferred retry with requestHttpOriginCheck.
+        yield* Ref.set(oldAlive, false);
+        yield* supervisor.checkHttpOrigin ?? Effect.fail("missing checkHttpOrigin");
+        yield* Deferred.await(immediateSaveFailed);
+        yield* TestClock.adjust(0);
+
+        // A later config snapshot supersedes the pending retry and saves successfully before the retry timer fires.
+        yield* Deferred.succeed(emitLaterSnapshot, undefined);
+
+        yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "connected" && state.generation === 2,
+        );
+        expect(
+          connectionRouteId(
+            Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target,
+          ),
+        ).toBe(renamedId);
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
 });
 
 describe("EnvironmentSupervisor background fibers", () => {

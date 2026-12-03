@@ -428,11 +428,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       },
     ) {
       let retryRequestUpgrade = options.requestUpgrade;
-      let retryRequestHttpOriginCheck = options.requestHttpOriginCheck;
+      let pendingHttpOriginCheck = false;
       if (pendingRetry !== undefined) {
         retryRequestUpgrade = retryRequestUpgrade || pendingRetry.requestUpgrade;
-        retryRequestHttpOriginCheck =
-          retryRequestHttpOriginCheck || pendingRetry.requestHttpOriginCheck;
+        pendingHttpOriginCheck = pendingRetry.requestHttpOriginCheck;
         // Cancel the delay, or wait for an in-flight save without adopting its interruption.
         yield* Deferred.succeed(pendingRetry.cancel, undefined);
         yield* Fiber.await(pendingRetry.fiber);
@@ -442,8 +441,19 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       const fingerprint = reported
         .map((endpoint) => `${endpoint.kind ?? ""}\0${endpoint.httpBaseUrl}`)
         .join("\n");
-      if (fingerprint === handled) return;
-      if (yield* save(reported, fingerprint, options.requestUpgrade)) return;
+      if (fingerprint === handled) {
+        if (pendingHttpOriginCheck && !options.requestHttpOriginCheck) {
+          yield* retryHttpOriginCheck(lease);
+        }
+        return;
+      }
+      if (yield* save(reported, fingerprint, retryRequestUpgrade)) {
+        if (pendingHttpOriginCheck && !options.requestHttpOriginCheck) {
+          yield* retryHttpOriginCheck(lease);
+        }
+        return;
+      }
+      const retryRequestHttpOriginCheck = options.requestHttpOriginCheck || pendingHttpOriginCheck;
       const cancel = yield* Deferred.make<void>();
       const fiber = yield* Effect.gen(function* () {
         let delay = LEARNED_ROUTE_SAVE_RETRY_DELAY_MS;
