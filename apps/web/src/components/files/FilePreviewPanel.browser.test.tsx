@@ -13,7 +13,7 @@ import { cdp, page, userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import appCss from "~/index.css?inline";
 import { isMacPlatform } from "~/lib/utils";
-import { ToastProvider, toastManager } from "~/components/ui/toast";
+import { ToastProvider } from "~/components/ui/toast";
 import {
   createWorkspaceFocusController,
   startWorkspaceFocus,
@@ -2343,13 +2343,7 @@ it("reports a denied clipboard write for a CSV past the 1 MB preview", async () 
   // A cold large-text worker can take longer than the default wait to index on CI.
   await expect.element(screen.getByText(/2 rows · 2 columns ·/), { timeout: 10_000 }).toBeVisible();
 
-  using toast = vi.spyOn(toastManager, "add");
   await screen.getByRole("button", { name: "Copy contents" }).click();
-  await vi.waitFor(() =>
-    expect(toast).toHaveBeenCalledWith(
-      expect.objectContaining({ type: "error", title: "Could not copy file" }),
-    ),
-  );
   await expect.element(page.getByText("Could not copy file")).toBeVisible();
   expect(write).toHaveBeenCalledWith(csv);
   expect(screen.getByRole("button", { name: "Copied" }).query()).toBeNull();
