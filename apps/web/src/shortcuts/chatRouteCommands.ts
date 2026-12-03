@@ -214,6 +214,7 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
       },
       onKeyDown: (event) => {
         if (event.key !== "Escape") return false;
+        if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return false;
         const selection = useThreadSelectionStore.getState();
         if (selection.selectedThreadKeys.size === 0) return false;
         event.preventDefault();
