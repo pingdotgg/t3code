@@ -163,6 +163,7 @@ function piLaunchSessionDir(launchArgs: string): string | undefined {
   return sessionDir;
 }
 
+// Mirrors Pi's normalizePath, which decodes only a lowercase `file://` prefix.
 function expandPiPath(value: string, home: string): string {
   if (value.startsWith("file://")) {
     try {
