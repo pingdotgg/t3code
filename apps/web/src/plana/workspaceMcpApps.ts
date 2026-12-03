@@ -1,6 +1,7 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 
 import { usePrimarySettings } from "../hooks/useSettings";
+import { subscribeWorkspaceMcpEvents, workspaceMcpFetch } from "./workspaceMcpHttp";
 
 export interface WorkspaceMcpAppPage {
   readonly slug: string;
@@ -80,10 +81,18 @@ const unconfiguredState: WorkspaceMcpAppsState = {
   error: null,
 };
 
+// Shown while the store has not yet followed a changed endpoint, instead of the old endpoint's pages.
+const followingState: WorkspaceMcpAppsState = {
+  ...unconfiguredState,
+  loading: true,
+  loaded: false,
+};
+
 let state: WorkspaceMcpAppsState = unconfiguredState;
 
 const listeners = new Set<() => void>();
 let inFlightFetch: Promise<void> | null = null;
+let latestFetch = 0;
 let eventsSubscribed = false;
 
 function setState(updater: (prev: WorkspaceMcpAppsState) => WorkspaceMcpAppsState) {
@@ -111,25 +120,25 @@ function ensureEventsSubscribed() {
     return;
   }
   eventsSubscribed = true;
-  const source = new EventSource("/api/workspace-mcp-apps/events");
-  source.addEventListener("open", () => {
-    setState((prev) => (prev.eventsConnected ? prev : { ...prev, eventsConnected: true }));
-  });
-  source.addEventListener("error", () => {
-    setState((prev) => (prev.eventsConnected ? { ...prev, eventsConnected: false } : prev));
-  });
-  source.addEventListener("message", (event) => {
-    try {
-      const parsed = JSON.parse(event.data as string) as { type?: string };
-      if (parsed.type === "connected") {
-        setState((prev) => (prev.eventsConnected ? prev : { ...prev, eventsConnected: true }));
-      } else if (parsed.type === "resources_changed") {
-        void fetchWorkspaceMcpApps(true);
+  subscribeWorkspaceMcpEvents(
+    (data) => {
+      try {
+        const parsed = JSON.parse(data) as { type?: string };
+        if (parsed.type === "connected") {
+          setState((prev) => (prev.eventsConnected ? prev : { ...prev, eventsConnected: true }));
+          // Changes made before this stream connected were never announced to it.
+          void fetchWorkspaceMcpApps(true);
+        } else if (parsed.type === "resources_changed") {
+          void fetchWorkspaceMcpApps(true);
+        }
+      } catch {
+        // Ignore malformed SSE payload.
       }
-    } catch {
-      // Ignore malformed SSE payload.
-    }
-  });
+    },
+    () => {
+      setState((prev) => (prev.eventsConnected ? { ...prev, eventsConnected: false } : prev));
+    },
+  );
 }
 
 /** Rediscovers when the endpoint setting changes, so a policy update reaches the sidebar live. */
@@ -145,19 +154,23 @@ function followEndpoint(endpoint: string): void {
 export async function fetchWorkspaceMcpApps(refresh = false): Promise<void> {
   if (inFlightFetch && !refresh) return inFlightFetch;
   const endpoint = state.endpoint;
+  // Two refreshes can resolve out of order; only the latest one started may land.
+  const fetchId = ++latestFetch;
+  const isStale = () => fetchId !== latestFetch || state.endpoint !== endpoint;
   setState((prev) => ({ ...prev, loading: true, error: null }));
   const req = (async () => {
     try {
-      const res = await fetch(`/api/workspace-mcp-apps/pages${refresh ? "?refresh=1" : ""}`, {
-        cache: "no-store",
-      });
+      const res = await workspaceMcpFetch(
+        `/api/workspace-mcp-apps/pages${refresh ? "?refresh=1" : ""}`,
+        { cache: "no-store" },
+      );
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = (await res.json()) as {
         pages: Array<WorkspaceMcpAppPage>;
         sidebarItemsBySlug: Record<string, Array<WorkspaceMcpAppSidebarItem>>;
         status: WorkspaceMcpAppsStatus;
       };
-      if (state.endpoint !== endpoint) return;
+      if (isStale()) return;
       if (data.status.configured) {
         ensureEventsSubscribed();
       }
@@ -190,7 +203,7 @@ export async function fetchWorkspaceMcpApps(refresh = false): Promise<void> {
         };
       });
     } catch (err) {
-      if (state.endpoint !== endpoint) return;
+      if (isStale()) return;
       setState((prev) => ({
         ...prev,
         loading: false,
@@ -231,6 +244,8 @@ export function clearActiveWorkspaceMcpItem(): void {
 export function useWorkspaceMcpAppsState(): WorkspaceMcpAppsState {
   const endpoint = usePrimarySettings((settings) => settings.workspaceMcp.url);
   const snap = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  if (typeof window !== "undefined") followEndpoint(endpoint);
-  return endpoint === "" ? unconfiguredState : snap;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- points the shared module store at the configured endpoint after commit, since publishing during render warns
+  useEffect(() => followEndpoint(endpoint), [endpoint]);
+  if (endpoint === "") return unconfiguredState;
+  return snap.endpoint === endpoint ? snap : followingState;
 }

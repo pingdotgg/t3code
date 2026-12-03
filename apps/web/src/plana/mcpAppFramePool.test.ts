@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { keepAliveFrameKeys, nextFramePool, type PooledMcpAppFrame } from "./mcpAppFramePool";
+import {
+  keepAliveFrameKeys,
+  nextFramePool,
+  visibleWorkspaceMcpPage,
+  type PooledMcpAppFrame,
+} from "./mcpAppFramePool";
 import type { WorkspaceMcpAppPage } from "./workspaceMcpApps";
 
 const page = (slug: string, version: string | null = "dpl_1", workspace = "w1") =>
@@ -53,6 +58,14 @@ describe("mcpAppFramePool", () => {
     const [a, b] = [page("a"), page("b")];
     const pool = visit([a, b]);
     expect(slugs(nextFramePool(pool, b, keepAliveFrameKeys([a, b], ["a"])))).toEqual(["b"]);
+  });
+
+  it("opens no page for a hidden app, so its frame leaves the pool", () => {
+    const [a, b] = [page("a"), page("b")];
+    expect(visibleWorkspaceMcpPage([a, b], "a", [])).toBe(a);
+    const hiddenA = visibleWorkspaceMcpPage([a, b], "a", ["a"]);
+    expect(hiddenA).toBeUndefined();
+    expect(nextFramePool(visit([a]), hiddenA, keepAliveFrameKeys([a, b], ["a"]))).toEqual([]);
   });
 
   it("drops every frame when the workspace URL changes", () => {

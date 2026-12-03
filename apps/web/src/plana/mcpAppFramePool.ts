@@ -12,6 +12,15 @@ export interface PooledMcpAppFrame {
   readonly lastUsed: number;
 }
 
+/** The page a route opens. A hidden app resolves to none, so it neither renders nor calls tools. */
+export function visibleWorkspaceMcpPage(
+  pages: ReadonlyArray<WorkspaceMcpAppPage>,
+  slug: string,
+  hiddenSlugs: ReadonlyArray<string>,
+): WorkspaceMcpAppPage | undefined {
+  return hiddenSlugs.includes(slug) ? undefined : pages.find((page) => page.slug === slug);
+}
+
 /** Frames that may stay mounted in the background: listed, not hidden, and with a versioned UI. */
 export function keepAliveFrameKeys(
   pages: ReadonlyArray<WorkspaceMcpAppPage>,
