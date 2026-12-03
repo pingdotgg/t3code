@@ -28,6 +28,33 @@ func document(_ value: String, revision: Int, resetGeneration: Int = 0, isNative
   return String(data: try! JSONSerialization.data(withJSONObject: payload), encoding: .utf8)!
 }
 
+do {
+  let view = T3ComposerEditorView()
+  view.frame = CGRect(x: 0, y: 0, width: 350, height: 200)
+  let firstLine = "Review בבקשה בדוק את התיקון.\n"
+  let text = firstLine + "English stays left.\n"
+  let boundary = firstLine.utf16.count
+  let length = text.utf16.count
+  let payload: [String: Any] = [
+    "value": text, "tokensJson": "[]", "mostRecentEventCount": 0, "isNativeEcho": false,
+    "resetGeneration": 0, "selection": ["start": length, "end": length],
+    "paragraphDirections": [
+      ["start": 0, "end": boundary, "direction": "rtl"],
+      ["start": boundary, "end": length, "direction": "ltr"],
+      ["start": length, "end": length, "direction": "ltr"],
+    ],
+  ]
+  view.setControlledDocumentJson(String(data: try! JSONSerialization.data(withJSONObject: payload), encoding: .utf8)!)
+  let input = view.editor
+  let rtl = input.textStorage.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as! NSParagraphStyle
+  let ltr = input.textStorage.attribute(.paragraphStyle, at: boundary, effectiveRange: nil) as! NSParagraphStyle
+  check(rtl.alignment == .right && rtl.baseWritingDirection == .rightToLeft, "The Hebrew paragraph must align and read RTL")
+  check(ltr.alignment == .left && ltr.baseWritingDirection == .leftToRight, "The English paragraph must align and read LTR")
+  check(view.text == text && input.selectedRange.location == length, "Paragraph styling changed the draft or caret")
+  let typingStyle = input.typingAttributes[.paragraphStyle] as? NSParagraphStyle
+  check(typingStyle?.baseWritingDirection == .leftToRight, "The empty trailing paragraph must inherit English")
+}
+
 func replace(_ view: T3ComposerEditorView, _ target: String, with replacement: String) {
   let editor = view.editor
   let location = (editor.text as NSString).range(of: target).location
