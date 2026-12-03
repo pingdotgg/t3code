@@ -293,14 +293,34 @@ export function effectiveProps(props: SidebarProps, model: SidebarModel): Sideba
   };
 }
 
-type MessageSearch = AsyncResult.AsyncResult<
-  SidebarApi.ThreadSearchResults,
-  SidebarApi.SidebarError
->;
+type MessageSearch = ReadonlyArray<{
+  readonly result: AsyncResult.AsyncResult<SidebarApi.ThreadSearchResults, SidebarApi.SidebarError>;
+}>;
 
-/** The server's answer for the search as typed now: a result kept while new args load is stale. */
-const answered = (result: MessageSearch) =>
-  AsyncResult.isSuccess(result) && !result.waiting ? result.value : null;
+/**
+ * The machines' answers for the search as typed now, merged: what fast machines returned shows
+ * without waiting for a slow one (apps/web's useThreadSearch). A result kept while new args load
+ * is stale and left out.
+ */
+export const answered = (results: MessageSearch): SidebarApi.ThreadSearchResults | null => {
+  const fresh = results.flatMap(({ result }) =>
+    AsyncResult.isSuccess(result) && !result.waiting ? [result.value] : [],
+  );
+  return fresh.length === 0
+    ? null
+    : {
+        matches: fresh.flatMap((answer) => answer.matches),
+        threads: fresh.flatMap((answer) => answer.threads),
+      };
+};
+
+/** Some machine is still answering the search. */
+export const messageSearchWaiting = (results: MessageSearch) =>
+  results.some(({ result }) => AsyncResult.isWaiting(result) || AsyncResult.isInitial(result));
+
+/** No machine could run the search, so an empty result is not "no matches". */
+export const messageSearchFailed = (results: MessageSearch) =>
+  results.length > 0 && results.every(({ result }) => AsyncResult.isFailure(result));
 
 /** The sidebar's reads and query, from `$` in update or `h` in view. */
 interface Inputs {

@@ -4,7 +4,6 @@ import { Component } from "effect/ui";
 import { HtmlCommand } from "effect/ui/html";
 import { Story } from "effect/ui/testing";
 import { assert, describe, it } from "@effect/vitest";
-import { AsyncResult } from "effect/reactivity";
 
 import { I18n } from "../i18n/I18n.ts";
 import { PersistStoredValue } from "../lib/storage.ts";
@@ -24,7 +23,9 @@ import {
 import { sidebarProjectOf, sidebarThreadOf } from "./sidebar/sidebarLogic.ts";
 import { shelfKeyOf, ThreadRowRef, TreeButtonRef } from "./sidebar/sidebarTree.ts";
 import {
+  answered,
   ctxOf,
+  messageSearchFailed,
   LoadOlderSettled,
   DiscardDraft,
   menuItemsFor,
@@ -105,6 +106,17 @@ const story = () =>
     .shared(StoredWorkingShelf, false)
     .keepPending("config")
     .keepPending("configs");
+
+type SearchArgs = {
+  readonly environmentId: EnvironmentId;
+  readonly query: string;
+  readonly projectIds: ReadonlyArray<ProjectId>;
+};
+
+/** The message search's args, one per machine it asks, for the search as typed now. */
+const searchArgs = (cursor: ReturnType<typeof story>) =>
+  (cursor.queryInfo.find((info) => info.name === "messageSearch")?.args ??
+    []) as ReadonlyArray<SearchArgs>;
 
 describe("Sidebar", () => {
   it("opens the thread on its running terminal from the row's terminal badge", () => {
@@ -417,9 +429,8 @@ describe("Sidebar", () => {
       ],
       threads: [],
     };
-    story()
-      .send(SidebarMessage.UpdatedSearch({ value: "sidebars" }))
-      .loaded("messageSearch", results)
+    const s = story().send(SidebarMessage.UpdatedSearch({ value: "sidebars" }));
+    s.loaded("messageSearch", searchArgs(s)[0]!, results)
       .send(
         SidebarMessage.ClickedThread({
           thread: first!.ref,
@@ -522,23 +533,69 @@ describe("Sidebar", () => {
         queries: cursor.queries,
       }).derived;
     // One letter searches titles only: the query is disabled.
-    assert.throws(() =>
-      story()
-        .send(SidebarMessage.UpdatedSearch({ value: "s" }))
-        .loaded("messageSearch", results),
+    assert.deepStrictEqual(
+      searchArgs(story().send(SidebarMessage.UpdatedSearch({ value: "s" }))),
+      [],
     );
-    const s = story()
-      .send(SidebarMessage.UpdatedSearch({ value: "sidebar" }))
-      .loaded("messageSearch", results);
+    const s = story().send(SidebarMessage.UpdatedSearch({ value: "sidebar" }));
+    s.loaded("messageSearch", searchArgs(s)[0]!, results);
     assert.deepStrictEqual(
       derived(s).messageResults.map((result) => result.thread.ref),
       [first!.ref],
       "a thread whose title already matched is listed once",
     );
-    s.send(SidebarMessage.UpdatedSearch({ value: "sidebar port" })).loadFailed(
+    s.send(SidebarMessage.UpdatedSearch({ value: "sidebar port" }));
+    s.loadFailed(
       "messageSearch",
+      searchArgs(s)[0]!,
       new SidebarRequestError({ operation: "searchThreadMessages", cause: "offline" }),
     );
-    assert.isTrue(AsyncResult.isFailure(s.queries.messageSearch));
+    assert.isTrue(messageSearchFailed(s.queries.messageSearch));
+  });
+
+  it("searches every machine with projects and shows what answered, as apps/web", () => {
+    const remote = EnvironmentId.make("remote");
+    const remoteProject: ProjectItem = {
+      ...projects[0]!,
+      id: ProjectId.make("remote-project"),
+      environmentId: remote,
+    };
+    const remoteThread = {
+      ...threads[0]!,
+      ref: { environmentId: remote, threadId: ThreadId.make("remote-thread") },
+    };
+    const s = Story.start(SidebarNoDeps, {
+      ...props,
+      projects: [...projects, sidebarProjectOf(remoteProject)],
+      threads: [...threads, remoteThread],
+    })
+      .shared(I18n, { locale: "en" })
+      .shared(SidebarClock, NOW)
+      .shared(StoredSidebarWidth, 256)
+      .shared(StoredSettledShelf, false)
+      .shared(StoredSnoozedShelf, false)
+      .shared(StoredWorkingShelf, false)
+      .keepPending("config")
+      .keepPending("configs")
+      .send(SidebarMessage.UpdatedSearch({ value: "zebra" }));
+    const asked = searchArgs(s);
+    assert.deepStrictEqual(
+      asked.map((args) => args.environmentId).toSorted(),
+      [memoryEnvironmentId, remote].toSorted(),
+    );
+    const own = asked.find((args) => args.environmentId === memoryEnvironmentId)!;
+    const theirs = asked.find((args) => args.environmentId === remote)!;
+    s.loaded("messageSearch", theirs, {
+      matches: [{ thread: remoteThread.ref, snippet: "a zebra", source: "user" as const }],
+      threads: [],
+    });
+    // The remote machine answered while the other is still searching.
+    assert.deepStrictEqual(answered(s.queries.messageSearch)?.matches.length, 1);
+    s.loadFailed(
+      "messageSearch",
+      own,
+      new SidebarRequestError({ operation: "searchThreadMessages", cause: "offline" }),
+    );
+    assert.isFalse(messageSearchFailed(s.queries.messageSearch), "one machine still answered");
   });
 });

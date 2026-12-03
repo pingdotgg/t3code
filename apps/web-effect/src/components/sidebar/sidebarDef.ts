@@ -34,24 +34,33 @@ export const SidebarDef = Html.component({
     workingExpanded: StoredWorkingShelf,
   },
   queries: {
-    // Older settled threads search on the primary (with none, the first machine), as they page
-    // in from it.
+    // apps/web's useThreadSearch: every machine with projects searches, each from its own older
+    // settled cut and with the picked projects that are on it.
     messageSearch: {
-      query: SearchThreadMessages,
+      queryMany: SearchThreadMessages,
       debounce: "200 millis",
       args: ({ model, props }) => {
         const query = model.search.trim();
-        const environmentId = props.homeEnvironmentId ?? props.primaryEnvironmentId;
-        return query.length < MESSAGE_SEARCH_MIN_LENGTH || environmentId === null
-          ? undefined
-          : {
+        if (query.length < MESSAGE_SEARCH_MIN_LENGTH) return [];
+        const home = props.homeEnvironmentId ?? props.primaryEnvironmentId;
+        const ids = new Set(props.projects.map((project) => project.environmentId));
+        if (home !== null) ids.add(home);
+        return [...ids].flatMap((environmentId) => {
+          const scoped = model.projectScope.filter((ref) => ref.environmentId === environmentId);
+          if (model.projectScope.length > 0 && scoped.length === 0) return [];
+          const cut =
+            props.olderSettledCuts?.find((entry) => entry.environmentId === environmentId)?.cut ??
+            (environmentId === props.primaryEnvironmentId ? props.olderSettled : null) ??
+            null;
+          return [
+            {
               environmentId,
               query,
-              ...(props.olderSettled == null
-                ? {}
-                : { olderSettledBefore: props.olderSettled.before }),
-              projectIds: model.projectScope.map((ref) => ref.projectId),
-            };
+              ...(cut === null ? {} : { olderSettledBefore: cut.before }),
+              projectIds: scoped.map((ref) => ref.projectId),
+            },
+          ];
+        });
       },
     },
     // The primary server's keymap, which the sidebar's shortcuts and their labels follow.
