@@ -36,4 +36,33 @@ describe("withSocketHeartbeat", () => {
       assert.strictEqual(written.length, 2);
     }),
   );
+
+  it.effect("defers heartbeats while outbound frames are written and resumes when idle", () =>
+    Effect.gen(function* () {
+      const written: Array<string | Uint8Array | Socket.CloseEvent> = [];
+      const socket = withSocketHeartbeat(
+        Socket.make({
+          reader: Effect.never,
+          writer: Effect.succeed({
+            write: (chunk) => Effect.sync(() => void written.push(chunk)),
+            writeAll: (chunks) => Effect.sync(() => void written.push(...chunks)),
+          }),
+        }),
+      );
+      const scope = yield* Scope.make();
+      const writer = yield* Scope.provide(socket.writer, scope);
+
+      yield* TestClock.adjust("15 seconds");
+      yield* writer.write("frame-1");
+      yield* TestClock.adjust("15 seconds");
+      yield* writer.writeAll(["frame-2", "frame-3"]);
+      yield* TestClock.adjust("15 seconds");
+      assert.deepStrictEqual(written, ["frame-1", "frame-2", "frame-3"]);
+
+      yield* TestClock.adjust("5 seconds");
+      assert.deepStrictEqual(written, ["frame-1", "frame-2", "frame-3", SOCKET_HEARTBEAT_FRAME]);
+
+      yield* Scope.close(scope, Exit.void);
+    }),
+  );
 });
