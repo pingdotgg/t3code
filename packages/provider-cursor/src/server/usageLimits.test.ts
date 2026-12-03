@@ -111,9 +111,9 @@ describe("Cursor usage limits", () => {
       unavailable: {
         reason: "unsupported",
         message:
-          "Cursor doesn't report a personal spend limit for this account. Open Cursor's dashboard with the same account to see its usage.",
+          "Grok Build doesn't report a personal spend limit for this account. Open the Cursor dashboard with the same account to see its usage.",
       },
-      externalUsage: { label: "Cursor usage", url: "https://cursor.com/dashboard?tab=usage" },
+      externalUsage: { label: "Grok Build usage", url: "https://cursor.com/dashboard?tab=usage" },
     };
     expect(cursorUsageResponseToLimits({ planUsage: {} }, checkedAt)).toEqual(linkOnly);
     // Real Enterprise (token-based contract) response: no planUsage at all.
