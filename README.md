@@ -1,4 +1,5 @@
 > **rocc is an unofficial fork based on the T3 Code source code. It is not affiliated with, endorsed by, or maintained by T3 Tools, Inc.**
+> How the fork is maintained: [docs/rocc-fork.md](./docs/rocc-fork.md).
 
 <p align="center">
   <a href="https://t3.codes">
