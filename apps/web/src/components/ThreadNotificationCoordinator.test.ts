@@ -1135,6 +1135,71 @@ it("uses the Windows browser Service Worker with Open thread action, activation 
   expect(mockBanner.close).toHaveBeenCalledTimes(1);
 });
 
+it("counts every eligible unread thread when Windows browser alerts queue together", async () => {
+  const { registration } = createFakeSwRegistration("activated");
+  const mockBanner = { close: vi.fn() };
+  registration.getNotifications.mockImplementation(async () => [mockBanner]);
+  const sw = createFakeServiceWorkerContainer({
+    register: vi.fn(async () => registration),
+  });
+
+  await using app = setup({
+    platform: "Win32",
+    isSecureContext: true,
+    serviceWorker: sw.container,
+  });
+  state.shells.set(
+    "one",
+    shell({ id: "thread-a", title: "Alpha" }, { id: "thread-b", title: "Beta" }),
+  );
+  app.start();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(sw.register).toHaveBeenCalledWith(WINDOWS_THREAD_NOTIFICATION_SW_PATH, { scope: "/" });
+
+  // Both threads alert in one snapshot update, so both queue before either runs.
+  state.shells.set(
+    "one",
+    shell(
+      { id: "thread-a", title: "Alpha", hasPendingApprovals: true, pendingRequestId: "r1" },
+      { id: "thread-b", title: "Beta", hasPendingUserInput: true, pendingRequestId: "r2" },
+    ),
+  );
+  await vi.advanceTimersByTimeAsync(0);
+  // Only the newest banner is shown…
+  expect(registration.showNotification).toHaveBeenCalledTimes(1);
+  expect(registration.showNotification).toHaveBeenLastCalledWith(
+    "Input needed",
+    expect.objectContaining({ body: "Beta", tag: WINDOWS_THREAD_NOTIFICATION_TAG }),
+  );
+  // …but every eligible unread thread counts.
+  expect(state.badge).toHaveBeenLastCalledWith(2);
+
+  // Focus still clears the whole count.
+  window.dispatchEvent(new Event("focus"));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(state.badge).toHaveBeenLastCalledWith(0);
+
+  // Hiding the superseded thread drops only its count; the newer banner survives.
+  registration.showNotification.mockClear();
+  mockBanner.close.mockClear();
+  state.shells.set(
+    "one",
+    shell(
+      { id: "thread-a", title: "Alpha", hasPendingApprovals: true, pendingRequestId: "r3" },
+      { id: "thread-b", title: "Beta", hasPendingUserInput: true, pendingRequestId: "r4" },
+    ),
+  );
+  await vi.advanceTimersByTimeAsync(0);
+  expect(state.badge).toHaveBeenLastCalledWith(2);
+  app.setHiddenThreadKeys(
+    new Set([
+      threadKey({ environmentId: EnvironmentId.make("one"), threadId: ThreadId.make("thread-a") }),
+    ]),
+  );
+  expect(state.badge).toHaveBeenLastCalledWith(1);
+  expect(mockBanner.close).not.toHaveBeenCalled();
+});
+
 it("falls back to single-tag Notification with identity-guarded close when Windows browser lacks SW or secure context", async () => {
   await using app = setup({
     platform: "Win32",

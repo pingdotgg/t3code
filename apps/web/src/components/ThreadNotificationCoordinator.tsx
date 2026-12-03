@@ -348,6 +348,14 @@ export function startThreadNotifications(
       Notification.permission === "granted" &&
       !isThreadHiddenOrRemoved(environmentId, threadId);
 
+    const canCountUnread = () =>
+      !disposed &&
+      clearGeneration === windowsClearGeneration &&
+      hasDesktopNotifications(getClientSettings().notificationMode) &&
+      typeof Notification !== "undefined" &&
+      Notification.permission === "granted" &&
+      !isThreadHiddenOrRemoved(environmentId, threadId);
+
     const fallbackToWebNotification = () => {
       windowsSwTarget = null;
       if (windowsSwRegistration) {
@@ -446,7 +454,13 @@ export function startThreadNotifications(
 
     enqueueWindowsSwOperation(async () => {
       const registration = await ensureWindowsSwRegistration();
-      if (!canPresent()) return;
+      if (!canPresent()) {
+        if (showGeneration !== windowsShowGeneration && canCountUnread()) {
+          const count = windowsTracker.record({ environmentId, threadId }, { updateBanner: false });
+          setNotificationBadge(count);
+        }
+        return;
+      }
       if (registration) {
         if (activeWindowsWebNotification !== null) {
           activeWindowsWebNotification.notification.close();
