@@ -37,6 +37,7 @@ import { writeCopiedSelectionComposerContext } from "./selectionCopyComposerCont
 import { copyTextWithHaptic } from "../lib/copyTextWithHaptic";
 import type { HighlightScheme } from "../lib/highlights";
 import {
+  enrichedSkillLinkRegex,
   enrichedTextLinkRegex,
   enrichedModelDetails,
   enrichedModelReference,
@@ -315,7 +316,15 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     ? [...new Set([...parsedLinkUrls, ...textLinkKey.split("\n")])]
     : parsedLinkUrls;
   const { linkVariants, linkPillContent } = useEnrichedLinkVariants(linkUrls, props, fileHrefs);
-  const linkRecognition = useMemo(() => ({ text: textLinkRegex ?? undefined }), [textLinkRegex]);
+  const linkRecognition = useMemo(
+    () => ({
+      text: textLinkRegex ?? undefined,
+      inlineCode: props.userMessage
+        ? undefined
+        : (enrichedSkillLinkRegex(props.skills, true) ?? undefined),
+    }),
+    [textLinkRegex, props.userMessage, props.skills],
+  );
   const [activeMenu, setActiveMenu] = useState<{
     url: string;
     menu: NonNullable<ReturnType<NonNullable<typeof props.fileContextMenu>>>;

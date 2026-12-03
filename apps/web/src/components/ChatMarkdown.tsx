@@ -105,7 +105,12 @@ import {
   decodeMarkdownLinkEscapes,
   renderCodexInlineDirectivesAsMarkdown,
 } from "../markdown/markdownText";
-import { renderSkillInlineMarkdownChildren } from "./chat/SkillInlineText";
+import {
+  renderSkillInlineMarkdownChildren,
+  SkillChipPopover,
+  skillInstructionsOpener,
+  skillPopoverDescription,
+} from "./chat/SkillInlineText";
 import {
   resolveMarkdownMediaPreview,
   type ExpandedImagePreview,
@@ -228,7 +233,11 @@ import {
   withProperties,
 } from "./chat/markdownIslands";
 import type { Element as HastElement } from "hast";
-import { matchInlineSkills } from "@t3tools/shared/inlineSkills";
+import {
+  formatProviderSkillDisplayName,
+  matchInlineCodeSkill,
+  matchInlineSkills,
+} from "@t3tools/shared/inlineSkills";
 import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
 import { splitMarkdownStreamBlocks, type MarkdownStreamBlocks } from "./chat/markdownStreamBlocks";
 import { MarkdownMermaidCodeBlock } from "./chat/MarkdownMermaidCodeBlock";
@@ -774,6 +783,7 @@ function useChatMarkdownState(
     headingLevelOffset = 0,
     sourceControlMedia = false,
     sourceControlMediaRepository,
+    extensions,
   }: ChatMarkdownProps,
   streamingBlocks: MarkdownStreamBlocks | null | undefined,
 ) {
@@ -1377,6 +1387,7 @@ function useChatMarkdownState(
     workspaceMutationId,
     inlineCodeFileLinkMetaByText,
     inline,
+    isUserMessage: extensions?.userMessage === true,
     mathEnabled,
     isStreaming,
     previewMarkdownFences,
@@ -1459,6 +1470,9 @@ function MarkdownCode({
     inlineCodeFileLinkMetaByText,
     fileLinkChip,
     windowsDrivePaths,
+    isUserMessage,
+    skills,
+    threadRef,
   } = use(ChatMarkdownRendererContext);
   if (node?.properties?.dataInlineCode != null) {
     const codeText = nodeToPlainText(children);
@@ -1476,6 +1490,17 @@ function MarkdownCode({
         `\`${codeText}\``,
         true,
         inlineCodeFilePathCandidate(codeText) ?? codeText.trim(),
+      );
+    }
+    const skill = isUserMessage ? undefined : matchInlineCodeSkill(codeText, skills);
+    if (skill) {
+      return (
+        <SkillChipPopover
+          label={formatProviderSkillDisplayName(skill)}
+          description={skillPopoverDescription(skill)}
+          copyMarkdown={`\`${codeText}\``}
+          onViewInstructions={skillInstructionsOpener(threadRef, skill)}
+        />
       );
     }
   }
@@ -2432,6 +2457,7 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
     homeDirectory,
     imageBaseDir,
     inlineCodeFileLinkMetaByText,
+    isUserMessage,
     onTaskListChange,
     skills,
   } = state;
@@ -2439,7 +2465,14 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
     components: CHAT_MARKDOWN_COMPONENTS,
     variant: String(headingLevelOffset),
     // The inline code map only holds spans the resolver below accepts, so it cannot change an island.
-    islandInputs: [skills, cwd, imageBaseDir ?? cwd, homeDirectory, onTaskListChange !== undefined],
+    islandInputs: [
+      skills,
+      isUserMessage,
+      cwd,
+      imageBaseDir ?? cwd,
+      homeDirectory,
+      onTaskListChange !== undefined,
+    ],
     isIsland: (node) => {
       switch (node.tagName) {
         case "a":
@@ -2460,7 +2493,8 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
           return (
             (inlineCodeFileLinkMetaByText.get(codeText.trim()) ??
               resolveInlineCodeFileLinkMeta(codeText, cwd, imageBaseDir ?? cwd, homeDirectory)) !=
-            null
+              null ||
+            (!isUserMessage && matchInlineCodeSkill(codeText, skills) != null)
           );
         }
         case "p":
@@ -2600,7 +2634,7 @@ function ChatMarkdown({
   const streamingBlocks = canSplitStreamingBlocks ? splitMarkdownStreamBlocks(text) : null;
   const { componentState, handleCopy, markdownRef, localMediaPreview, closeLocalMediaPreview } =
     useChatMarkdownState(
-      { text, inline, ...props },
+      { text, inline, extensions, ...props },
       canSplitStreamingBlocks ? streamingBlocks : undefined,
     );
   const Root = inline ? "span" : "div";
