@@ -471,6 +471,11 @@ export function WorkflowRunFeed({
     (row) => row.kind === "quick" && `quick:${row.steps[0]?.name}` === shown,
   );
 
+  const withoutSteps =
+    Boolean(detail.error) ||
+    feed === null ||
+    (feed.length === 0 && run.status === "paused" && loose.length === 0);
+
   return (
     <AnswerDrafts.Provider value={answerDrafts}>
       <article aria-label={run.title} className="flex w-full min-w-0 flex-col px-5 pt-5 pb-10">
@@ -554,9 +559,7 @@ export function WorkflowRunFeed({
           )}
         </header>
 
-        {detail.error ||
-        feed === null ||
-        (feed.length === 0 && run.status === "paused" && loose.length === 0) ? (
+        {withoutSteps ? (
           <>
             {detail.error ? (
               <p className="mt-4 text-xs text-destructive">{detail.error}</p>
@@ -571,93 +574,85 @@ export function WorkflowRunFeed({
                 <div className="max-w-2xl">{pause(null, run.pauses, run.detail)}</div>
               </div>
             ) : null}
-            {node.questions.map((question) => (
-              <div key={question.name} className="mt-4 max-w-3xl">
-                <WorkflowQuestionCard
-                  environmentId={environmentId}
-                  question={question}
-                  onOpenThread={onOpenThread}
-                />
-              </div>
-            ))}
           </>
-        ) : (
-          <>
-            {/* Above the steps, so a waiting question is read at full width without scrolling to it. */}
-            {node.questions.map((question) => (
-              <div key={question.name} className="mt-4 max-w-3xl">
-                <WorkflowQuestionCard
-                  environmentId={environmentId}
-                  question={question}
-                  onOpenThread={onOpenThread}
-                />
-              </div>
-            ))}
-            <div className="mt-4 flex flex-col gap-4 @2xl/feed:flex-row @2xl/feed:items-start">
-              <WorkflowTimeline
-                environmentId={environmentId}
-                rows={feed}
-                node={node}
-                nowMs={nowMs}
-                // Only a step someone picked is marked; what the panel follows on its own is not.
-                focus={picked !== null && keys.has(picked) ? picked : null}
-                current={shown}
-                onPick={pick}
-                loose={loose}
-                paused={pausedApart}
-                end={ended ? endWord : null}
-                openedAtMs={openedAtMs}
-              />
-              <section
-                ref={panel}
-                aria-label={gt`What happened`}
-                className="min-w-0 flex-1 border-t border-border pt-4 @2xl/feed:sticky @2xl/feed:top-4 @2xl/feed:self-stretch @2xl/feed:border-t-0 @2xl/feed:border-s @2xl/feed:ps-6 @2xl/feed:pt-1"
-              >
-                {shownBeat !== undefined ? (
-                  // Keyed by the step: a reason typed for one question must not follow to the next.
-                  <div key={shownBeat.name} data-step={shownBeat.name}>
-                    {beatCard(shownBeat)}
-                    {(() => {
-                      // With one reference, the header already says it.
-                      const touched =
-                        references.length > 1
-                          ? workflowStepReferences(references, shownBeat.name)
-                          : [];
-                      return touched.length === 0 ? null : (
-                        <div className="mt-4 flex flex-wrap gap-1.5">
-                          {touched.map((reference) => chip(reference, true))}
-                        </div>
-                      );
-                    })()}
-                  </div>
-                ) : shownQuick !== undefined && shownQuick.kind === "quick" ? (
-                  <WorkflowQuickStepsCard row={shownQuick} />
-                ) : asking ? null : focus === "pause" ? (
-                  pause(null, run.pauses, run.detail)
-                ) : focus === "end" ? (
-                  <FeedCard tone={run.status === "completed" ? "done" : "plain"}>
-                    <CardHead
-                      mark={
-                        run.status === "completed" ? (
-                          <CheckIcon className="size-3.5 text-success-foreground" />
-                        ) : null
-                      }
-                      name={endWord}
-                      sub={<RelativeLabel value={run.endedAt ?? run.updatedAt} />}
-                    />
-                    {run.status !== "completed" && run.detail ? (
-                      <p className="mt-3 text-sm break-words whitespace-pre-wrap">{run.detail}</p>
-                    ) : null}
-                    <ResultLines lines={resultLines} />
-                  </FeedCard>
-                ) : (
-                  <p className="text-xs text-muted-foreground">
-                    <T>Nothing yet.</T>
-                  </p>
-                )}
-              </section>
-            </div>
-          </>
+        ) : null}
+        {/* Above the steps, so a waiting question is read at full width without scrolling to it.
+            One element whether or not the steps are there: a card made again when they arrive
+            loses focus and forgets an answer it is still sending. */}
+        {node.questions.map((question) => (
+          <div key={question.name} className="mt-4 max-w-3xl">
+            <WorkflowQuestionCard
+              environmentId={environmentId}
+              question={question}
+              onOpenThread={onOpenThread}
+            />
+          </div>
+        ))}
+        {withoutSteps ? null : (
+          <div className="mt-4 flex flex-col gap-4 @2xl/feed:flex-row @2xl/feed:items-start">
+            <WorkflowTimeline
+              environmentId={environmentId}
+              rows={feed}
+              node={node}
+              nowMs={nowMs}
+              // Only a step someone picked is marked; what the panel follows on its own is not.
+              focus={picked !== null && keys.has(picked) ? picked : null}
+              current={shown}
+              onPick={pick}
+              loose={loose}
+              paused={pausedApart}
+              end={ended ? endWord : null}
+              openedAtMs={openedAtMs}
+            />
+            <section
+              ref={panel}
+              aria-label={gt`What happened`}
+              className="min-w-0 flex-1 border-t border-border pt-4 @2xl/feed:sticky @2xl/feed:top-4 @2xl/feed:self-stretch @2xl/feed:border-t-0 @2xl/feed:border-s @2xl/feed:ps-6 @2xl/feed:pt-1"
+            >
+              {shownBeat !== undefined ? (
+                // Keyed by the step: a reason typed for one question must not follow to the next.
+                <div key={shownBeat.name} data-step={shownBeat.name}>
+                  {beatCard(shownBeat)}
+                  {(() => {
+                    // With one reference, the header already says it.
+                    const touched =
+                      references.length > 1
+                        ? workflowStepReferences(references, shownBeat.name)
+                        : [];
+                    return touched.length === 0 ? null : (
+                      <div className="mt-4 flex flex-wrap gap-1.5">
+                        {touched.map((reference) => chip(reference, true))}
+                      </div>
+                    );
+                  })()}
+                </div>
+              ) : shownQuick !== undefined && shownQuick.kind === "quick" ? (
+                <WorkflowQuickStepsCard row={shownQuick} />
+              ) : asking ? null : focus === "pause" ? (
+                pause(null, run.pauses, run.detail)
+              ) : focus === "end" ? (
+                <FeedCard tone={run.status === "completed" ? "done" : "plain"}>
+                  <CardHead
+                    mark={
+                      run.status === "completed" ? (
+                        <CheckIcon className="size-3.5 text-success-foreground" />
+                      ) : null
+                    }
+                    name={endWord}
+                    sub={<RelativeLabel value={run.endedAt ?? run.updatedAt} />}
+                  />
+                  {run.status !== "completed" && run.detail ? (
+                    <p className="mt-3 text-sm break-words whitespace-pre-wrap">{run.detail}</p>
+                  ) : null}
+                  <ResultLines lines={resultLines} />
+                </FeedCard>
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  <T>Nothing yet.</T>
+                </p>
+              )}
+            </section>
+          </div>
         )}
       </article>
     </AnswerDrafts.Provider>
