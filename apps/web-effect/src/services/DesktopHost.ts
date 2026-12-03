@@ -75,6 +75,13 @@ export class DesktopHost extends Context.Service<
     /** How many local backends this app runs, and whether its Local environment is on. */
     readonly localBackends: Call<{ readonly count: number; readonly enabled: boolean }>;
     readonly openExternal: (url: string) => Call<boolean>;
+    /**
+     * Opens a provider's sign-in page in the system browser and catches its redirect on this
+     * computer, returning the callback URL the provider's flow completes with.
+     */
+    readonly receiveProviderAuthCallback: (authorizationUrl: string) => Call<string>;
+    /** Stops catching the redirect for a sign-in page this client no longer waits on. */
+    readonly cancelProviderAuthCallback: (authorizationUrl: string) => Call<void>;
     readonly cliCommand: {
       readonly getState: Call<DesktopCliCommandState>;
       readonly install: Call<DesktopCliCommandState>;
@@ -180,6 +187,20 @@ const makeFor = (bridge: DesktopBridge | undefined) => {
     })),
     openExternal: Effect.fn("DesktopHost.openExternal")(function* (url: string) {
       return yield* call("open the link", (b) => b.openExternal(url));
+    }),
+    receiveProviderAuthCallback: Effect.fn("DesktopHost.receiveProviderAuthCallback")(function* (
+      authorizationUrl: string,
+    ) {
+      return yield* call("finish signing in", (b) =>
+        b.receiveProviderAuthCallback(authorizationUrl),
+      );
+    }),
+    cancelProviderAuthCallback: Effect.fn("DesktopHost.cancelProviderAuthCallback")(function* (
+      authorizationUrl: string,
+    ) {
+      return yield* call("cancel signing in", (b) =>
+        b.cancelProviderAuthCallback(authorizationUrl),
+      );
     }),
     cliCommand: {
       getState: call("read the t3 command", (b) => b.cliCommand.getState()),

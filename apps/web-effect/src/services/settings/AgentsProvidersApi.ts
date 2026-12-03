@@ -6,7 +6,11 @@ import {
   ProjectId,
   ProviderInstanceId,
   WS_METHODS,
+  type ChatGptHandoffInput,
+  type ChatGptReconnectProfile,
+  type ChatGptTransferredProfile,
   type ClientServerSettingsPatch,
+  type EnvironmentId,
   type ProviderAuthResponse,
   type ProviderAuthState,
   type ProviderInstallState,
@@ -21,6 +25,7 @@ import { msg } from "gt-i18n";
 
 import * as Environments from "../Environments.ts";
 import { desktopBridge } from "../../lib/desktop.ts";
+import { isLoopbackHost } from "@t3tools/shared/preview";
 import * as ServerConfig from "../ServerConfig.ts";
 import * as T3Rpc from "../T3Rpc.ts";
 import { agentsErrorText, type AgentsAuthState } from "../../domain/settings/AgentsModel.ts";
@@ -35,8 +40,10 @@ import type {
   AgentsAcpSessions,
   AgentsAcpConfigurableProvider,
   AgentsAcpImportResult,
+  AgentsChatGptHandoff,
   AgentsInstallState,
   AgentsProviderSettings,
+  AgentsSignInRouting,
   AgentsTextGeneratorModel,
 } from "../../domain/settings/AgentsProvidersModel.ts";
 
@@ -64,6 +71,9 @@ const PROVIDERS_REQUEST_LABELS = {
   logoutAcp: msg("Could not log out of ACP agent"),
   listTextGeneratorModels: msg("The model list couldn't load"),
   testTextGeneratorModel: msg("The environment request failed."),
+  chatGptReconnectProfile: msg("Provider sign-in failed"),
+  chatGptImportProfile: msg("Could not finish sign-in"),
+  chatGptHandoffUpdates: msg("Could not read sign-in state"),
 } as const;
 
 export class AgentsProvidersRequestError extends Schema.TaggedError<AgentsProvidersRequestError>()(
@@ -91,6 +101,9 @@ export class AgentsProvidersRequestError extends Schema.TaggedError<AgentsProvid
       "logoutAcp",
       "listTextGeneratorModels",
       "testTextGeneratorModel",
+      "chatGptReconnectProfile",
+      "chatGptImportProfile",
+      "chatGptHandoffUpdates",
     ]),
     cause: Schema.Defect(),
   },
@@ -124,8 +137,23 @@ export interface AgentsProvidersApi {
     /** `client` when the server can't receive the callback itself (a remote environment). */
     readonly callbackMode?: "client" | "server" | undefined;
   }) => Effect.Effect<AgentsAuthState, AgentsProvidersError>;
-  /** The environment's HTTP address, which decides how a browser sign-in returns. */
-  readonly environmentAddress: Effect.Effect<string | null>;
+  /** How a ChatGPT sign-in for this environment returns, read when it starts (apps/web's readSignInRouting). */
+  readonly signInRouting: Effect.Effect<AgentsSignInRouting>;
+  /** The instance's saved ChatGPT registration, for the primary environment to sign in with. */
+  readonly chatGptReconnectProfile: (input: {
+    readonly instanceId: ProviderInstanceId;
+    readonly methodId: string;
+  }) => Effect.Effect<ChatGptReconnectProfile | null, AgentsProvidersError>;
+  /** Hands a profile the primary environment signed in to over to this instance. */
+  readonly chatGptImportProfile: (input: {
+    readonly instanceId: ProviderInstanceId;
+    readonly profile: ChatGptTransferredProfile;
+  }) => Effect.Effect<AgentsAuthState, AgentsProvidersError>;
+  /** The primary environment's sign-in for another environment's instance, then its profile. */
+  readonly chatGptHandoffUpdates: (
+    primaryEnvironmentId: EnvironmentId,
+    input: ChatGptHandoffInput,
+  ) => Stream.Stream<AgentsChatGptHandoff, AgentsProvidersError>;
   /** This page's URL for a sign-in to return to, pointing back at `instanceId`'s settings. */
   readonly signInReturnUrl: (instanceId: ProviderInstanceId) => Effect.Effect<string>;
   /** Opens a provider's sign-in page: the system browser on desktop, a new tab otherwise. */
@@ -341,15 +369,64 @@ export const make = Effect.gen(function* () {
         ? Effect.sync(() => window.open(url, "_blank", "noopener,noreferrer") !== null)
         : Effect.promise(() => bridge.openExternal(url).catch(() => false));
     },
-    environmentAddress: Effect.gen(function* () {
+    signInRouting: Effect.gen(function* () {
       const environmentId = yield* rpc.environmentId;
-      const entries = yield* Stream.runHead(environments.entries);
-      return Option.match(entries, {
-        onNone: () => null,
-        onSome: (list) =>
-          list.find((entry) => entry.environmentId === environmentId)?.address ?? null,
-      });
+      const entries = Option.getOrElse(
+        yield* Stream.runHead(environments.entries),
+        (): ReadonlyArray<Environments.EnvironmentEntry> => [],
+      );
+      const loopback = (address: string | null) =>
+        address !== null && isLoopbackHost(new URL(address).hostname);
+      const target = entries.find((entry) => entry.environmentId === environmentId);
+      // The primary connection is same-origin and saves no address; it is local to this page.
+      const local = target === undefined || target.primary || loopback(target.address);
+      const desktop = desktopBridge !== undefined;
+      const clientCallback = !local || desktop;
+      const primary = entries.find((entry) => entry.primary);
+      const pageLocal =
+        desktop || (typeof window !== "undefined" && isLoopbackHost(window.location.hostname));
+      return {
+        environmentId,
+        clientCallback,
+        remoteWeb: clientCallback && !desktop,
+        primaryAuthEnvironmentId:
+          !local &&
+          primary !== undefined &&
+          primary.environmentId !== environmentId &&
+          primary.phase === "connected" &&
+          (primary.address === null || loopback(primary.address)) &&
+          pageLocal
+            ? primary.environmentId
+            : null,
+      };
     }),
+    chatGptReconnectProfile: (input) =>
+      call("chatGptReconnectProfile", (client) =>
+        client[WS_METHODS.chatGptReconnectProfile](input),
+      ),
+    chatGptImportProfile: (input) =>
+      call("chatGptImportProfile", (client) =>
+        client[WS_METHODS.chatGptImportProfile](input).pipe(Effect.map(projectAuthState)),
+      ),
+    chatGptHandoffUpdates: (primaryEnvironmentId, input) =>
+      Stream.unwrap(
+        environments.rpc(primaryEnvironmentId).client.pipe(
+          Effect.mapError((cause) => new AgentsConnectionError({ source: "rpc", cause })),
+          Effect.map((client) =>
+            client[WS_METHODS.chatGptHandoffSubscribe](input).pipe(
+              Stream.map((state): AgentsChatGptHandoff =>
+                state.phase === "auth"
+                  ? { phase: "auth", state: projectAuthState(state.state) }
+                  : state,
+              ),
+              Stream.mapError(
+                (cause) =>
+                  new AgentsProvidersRequestError({ operation: "chatGptHandoffUpdates", cause }),
+              ),
+            ),
+          ),
+        ),
+      ),
     respondProviderAuth: ({ instanceId, flowId, interactionId, response }) =>
       call("respondProviderAuth", (client) =>
         client[WS_METHODS.providerAuthRespond]({

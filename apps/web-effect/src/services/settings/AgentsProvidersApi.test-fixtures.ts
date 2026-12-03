@@ -1,5 +1,6 @@
 import {
   DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
   ProviderInstanceId,
   ThreadId,
   type ServerSettings,
@@ -107,7 +108,16 @@ export const makeMemory = Effect.gen(function* () {
     completeProviderAuth: ({ instanceId }) =>
       Effect.succeed({ ...idle(instanceId), phase: "succeeded" }),
     removeProviderAuthMethod: ({ instanceId }) => Effect.succeed(idle(instanceId)),
-    environmentAddress: Effect.succeed(null),
+    signInRouting: Effect.succeed({
+      environmentId: EnvironmentId.make("env-memory"),
+      clientCallback: false,
+      remoteWeb: false,
+      primaryAuthEnvironmentId: null,
+    }),
+    chatGptReconnectProfile: () => Effect.succeed(null),
+    chatGptImportProfile: ({ instanceId }) =>
+      Effect.succeed({ ...idle(instanceId), phase: "succeeded" }),
+    chatGptHandoffUpdates: () => Stream.empty,
     signInReturnUrl: (instanceId) =>
       Effect.succeed(`http://localhost:3773/settings/providers?instanceId=${instanceId}`),
     openSignInPage: () => Effect.succeed(true),

@@ -1,10 +1,15 @@
-import { Command, Component, Query, UiSchema } from "effect/ui";
+import { Command, Component, Query, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
+import {
+  ChatGptHandoffInput,
+  ChatGptTransferredProfile,
+  EnvironmentId,
+  ProviderInstanceId,
+} from "@t3tools/contracts";
 import { codexAuthHandoffUrl } from "@t3tools/shared/codexAuthHandoff";
-import { isLoopbackHost } from "@t3tools/shared/preview";
 import { providerAuthReturnUrl } from "@t3tools/shared/providerAuthReturnUrl";
 import { CHATGPT_USAGE_URL } from "@t3tools/shared/usageLimits";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -15,9 +20,13 @@ import type { M } from "gt-i18n";
 import { ChevronRight, ExternalLink } from "lucide";
 
 import { AgentsAuthState, AgentsEnvironmentTag } from "../../domain/settings/AgentsModel.ts";
-import { AgentsInstallState } from "../../domain/settings/AgentsProvidersModel.ts";
+import {
+  AgentsChatGptHandoff,
+  AgentsInstallState,
+} from "../../domain/settings/AgentsProvidersModel.ts";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
+import * as DesktopHost from "../../services/DesktopHost.ts";
 import * as SettingsAgentsApi from "../../services/SettingsAgentsApi.ts";
 import { ProviderIcon } from "../composer/providerIcons.ts";
 import {
@@ -105,17 +114,25 @@ class CancelCodexInstall extends Command.Service<CancelCodexInstall>()(
   );
 }
 
-const StartedSignIn = Schema.Struct({
-  state: AgentsAuthState,
-  /** A browser away from the environment can't receive the callback; the user pastes it. */
-  remoteWeb: Schema.Boolean,
-  returnUrl: Schema.String,
-});
+const StartedSignIn = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("flow"),
+    state: AgentsAuthState,
+    /** The server can't receive the redirect; this client (the desktop app or the user) does. */
+    clientCallback: Schema.Boolean,
+    /** A browser away from the environment can't receive the callback; the user pastes it. */
+    remoteWeb: Schema.Boolean,
+    returnUrl: Schema.String,
+  }),
+  // A local primary environment signs in for this remote one and hands the profile over.
+  Schema.Struct({
+    kind: Schema.Literal("handoff"),
+    primaryEnvironmentId: EnvironmentId,
+    input: ChatGptHandoffInput,
+  }),
+]);
 
-/**
- * apps/web's signIn routing: a loopback environment receives the provider's callback itself;
- * any other one asks for a client callback, which this browser completes by hand.
- */
+/** apps/web's signIn, routed as its readSignInRouting decides when the sign-in starts. */
 class StartCodexSignIn extends Command.Service<StartCodexSignIn>()(
   "settings/AgentsCodexSetup/StartCodexSignIn",
   {
@@ -127,18 +144,111 @@ class StartCodexSignIn extends Command.Service<StartCodexSignIn>()(
   static readonly layer = this.toLayer(
     Effect.map(SettingsAgentsApi.SettingsAgentsApi, (api) =>
       Effect.fn("AgentsCodexSetup.startSignIn")(function* ({ instanceId, methodId }) {
-        const address = yield* api.environmentAddress;
-        const local = address === null || isLoopbackHost(new URL(address).hostname);
+        const routing = yield* api.signInRouting;
         const returnUrl = yield* api.signInReturnUrl(instanceId);
+        if (routing.primaryAuthEnvironmentId !== null) {
+          const profile = yield* api.chatGptReconnectProfile({ instanceId, methodId });
+          const attemptId = yield* Effect.sync(() => SecureRandom.uuidV4Unsafe());
+          return {
+            kind: "handoff" as const,
+            primaryEnvironmentId: routing.primaryAuthEnvironmentId,
+            input: {
+              instanceId,
+              environmentId: routing.environmentId,
+              attemptId,
+              returnUrl,
+              profile,
+            },
+          };
+        }
         const state = yield* api.startProviderAuthMethod({
           instanceId,
           methodId,
           returnUrl,
-          callbackMode: local ? "server" : "client",
+          callbackMode: routing.clientCallback ? "client" : "server",
         });
-        return { state, remoteWeb: !local, returnUrl };
+        return {
+          kind: "flow" as const,
+          state,
+          clientCallback: routing.clientCallback,
+          remoteWeb: routing.remoteWeb,
+          returnUrl,
+        };
       }),
     ),
+  );
+}
+
+/** Hands the profile the primary environment signed in to over to this instance. */
+class ImportCodexProfile extends Command.Service<ImportCodexProfile>()(
+  "settings/AgentsCodexSetup/ImportCodexProfile",
+  {
+    args: {
+      instanceId: ProviderInstanceId,
+      profile: ChatGptTransferredProfile,
+    },
+    success: Schema.Void,
+    error: Failure,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      SettingsAgentsApi.SettingsAgentsApi,
+      (api) => (input) => api.chatGptImportProfile(input).pipe(Effect.asVoid),
+    ),
+  );
+}
+
+type CaughtCallback = typeof CaughtCallback.Type;
+const CaughtCallback = Schema.Union([
+  /** No desktop bridge: the page opened like any other link. */
+  Schema.Struct({ kind: Schema.Literal("opened"), opened: Schema.Boolean }),
+  Schema.Struct({ kind: Schema.Literal("completed"), error: Schema.NullOr(Schema.String) }),
+  Schema.Struct({ kind: Schema.Literal("failed") }),
+]);
+
+/**
+ * apps/web's openPage on desktop: the app opens the page and catches the provider's redirect
+ * itself, then completes the flow. `switch`: a new page stops catching the previous one, and
+ * an interrupted catch tells the bridge to let go of its page.
+ */
+class CatchCodexCallback extends Command.Service<CatchCodexCallback>()(
+  "settings/AgentsCodexSetup/CatchCodexCallback",
+  {
+    args: { instanceId: ProviderInstanceId, flowId: Schema.String, url: Schema.String },
+    success: CaughtCallback,
+    mode: "switch",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsAgentsApi.SettingsAgentsApi;
+      const host = yield* DesktopHost.DesktopHost;
+      const opened = (url: string): Effect.Effect<CaughtCallback> =>
+        Effect.map(api.openSignInPage(url), (ok) => ({ kind: "opened", opened: ok }));
+      const complete = (input: {
+        readonly instanceId: ProviderInstanceId;
+        readonly flowId: string;
+        readonly callbackUrl: string;
+      }): Effect.Effect<CaughtCallback> =>
+        api.completeProviderAuth(input).pipe(
+          Effect.match({
+            onFailure: (error): CaughtCallback => ({ kind: "completed", error: errorText(error) }),
+            onSuccess: (): CaughtCallback => ({ kind: "completed", error: null }),
+          }),
+        );
+      return ({ instanceId, flowId, url }) =>
+        host.receiveProviderAuthCallback(url).pipe(
+          Effect.onInterrupt(() => Effect.ignore(host.cancelProviderAuthCallback(url))),
+          Effect.matchEffect({
+            onFailure: (error): Effect.Effect<CaughtCallback> =>
+              error._tag === "DesktopHostUnavailableError"
+                ? opened(url)
+                : Effect.succeed({ kind: "failed" }),
+            onSuccess: (callbackUrl) => complete({ instanceId, flowId, callbackUrl }),
+          }),
+        );
+    }),
   );
 }
 
@@ -316,6 +426,11 @@ const CodexSetupMessage = UiSchema.TaggedEnum({
   CompletedCallback: { flowId: Schema.String, error: Schema.NullOr(Schema.String) },
   CompletedRun: { error: Schema.NullOr(Schema.String) },
   OpenedPage: { opened: Schema.Boolean },
+  CaughtCallback: { url: Schema.String, result: CaughtCallback },
+  ReceivedHandoff: { state: AgentsChatGptHandoff },
+  FailedHandoff: {},
+  PressedRetryTransfer: {},
+  CompletedImport: { error: Schema.NullOr(Schema.String) },
 });
 type CodexSetupMessage = typeof CodexSetupMessage.Type;
 const Msg = CodexSetupMessage;
@@ -323,8 +438,8 @@ const Msg = CodexSetupMessage;
 const CodexSetupModel = Schema.Struct({
   pending: Schema.Boolean,
   error: Schema.NullOr(Schema.String),
-  /** This client started a sign-in and waits for the provider to report it. */
-  awaiting: Schema.Boolean,
+  /** This client started a sign-in (or a handoff) and waits for the provider to report it. */
+  awaiting: Schema.NullOr(Schema.Literals(["sign-in", "handoff"])),
   pickerOpen: Schema.Boolean,
   pickerSelection: Schema.NullOr(Schema.String),
   requestedMethodId: Schema.String,
@@ -333,7 +448,19 @@ const CodexSetupModel = Schema.Struct({
   callbackDraft: Schema.Struct({ flowId: Schema.String, value: Schema.String }),
   autoStartHandled: Schema.Boolean,
   remoteWeb: Schema.Boolean,
+  clientCallback: Schema.Boolean,
   returnUrl: Schema.NullOr(Schema.String),
+  /** The primary environment's sign-in running for this instance. */
+  handoff: Schema.NullOr(
+    Schema.Struct({ primaryEnvironmentId: EnvironmentId, input: ChatGptHandoffInput }),
+  ),
+  /** What the handoff last reported; a finished one carries credentials, so `restore` clears it. */
+  handoffState: Schema.NullOr(AgentsChatGptHandoff),
+  handoffOpened: Schema.Boolean,
+  importedAttempt: Schema.NullOr(Schema.String),
+  transferFailed: Schema.Boolean,
+  /** The sign-in page whose redirect the desktop app is catching. */
+  receiving: Schema.NullOr(Schema.String),
   /** An install this client started, to sign in with `methodId` once it lands. */
   afterInstall: Schema.NullOr(
     Schema.Struct({ started: AgentsInstallState, methodId: Schema.String }),
@@ -390,6 +517,9 @@ const CodexSetupDefinition = Html.component({
     pending: false,
     afterInstall: null,
     openFlow: null,
+    handoff: null,
+    handoffState: null,
+    receiving: null,
   }),
 });
 
@@ -402,7 +532,9 @@ function derive(
     readonly install: AsyncResult.AsyncResult<AgentsInstallState, unknown>;
   },
 ) {
-  const auth = authOf(queries.auth);
+  // A handoff's own sign-in stands in for this instance's until the profile arrives.
+  const auth =
+    model.handoffState?.phase === "auth" ? model.handoffState.state : authOf(queries.auth);
   const installation = installOf(queries.install);
   const authenticated = props.provider?.authenticated === true;
   const installed = installation?.installedVersion != null;
@@ -412,13 +544,18 @@ function derive(
     installation?.version != null &&
     installation.version !== installation.installedVersion;
   const awaiting =
-    model.awaiting && !authenticated && auth?.phase !== "failed" && auth?.phase !== "cancelled";
-  const finishingSignIn = awaiting && auth?.phase === "succeeded";
+    model.awaiting !== null &&
+    !authenticated &&
+    auth?.phase !== "failed" &&
+    auth?.phase !== "cancelled";
+  const finishingSignIn = awaiting && (auth?.phase === "succeeded" || model.awaiting === "handoff");
   const startingAutomatically = props.autoStart && !model.autoStartHandled;
-  const waitingForAuthState = awaiting && (auth === null || auth.phase === "idle");
+  const waitingForAuthState =
+    awaiting && model.awaiting === "sign-in" && (auth === null || auth.phase === "idle");
   const authInProgress =
     finishingSignIn ||
     waitingForAuthState ||
+    model.handoff !== null ||
     auth?.phase === "starting" ||
     auth?.phase === "waiting" ||
     auth?.phase === "verifying";
@@ -457,8 +594,45 @@ type Step = Component.Update<
   typeof CodexSetupProps.Type
 >;
 
-const openPage = (url: string) =>
+const openPlain = (url: string) =>
   OpenCodexSignInPage.make({ url }).pipe(Command.map((opened) => Msg.OpenedPage({ opened })));
+
+/**
+ * apps/web's openPage: with a client callback the desktop app catches the redirect (a second
+ * press while it waits only reopens the page); otherwise the page opens like a link.
+ */
+const openPage = (
+  $: Step,
+  url: string,
+  flowId: string | null,
+  viaClientCallback: boolean,
+  patch: Partial<CodexSetupModel> = {},
+) =>
+  viaClientCallback && flowId !== null && $.model.receiving !== url
+    ? $.evolve({ ...patch, receiving: url }).run(
+        CatchCodexCallback.make({ instanceId: $.props.instanceId, flowId, url }).pipe(
+          Command.map((result) => Msg.CaughtCallback({ url, result })),
+        ),
+      )
+    : $.evolve(patch).run(openPlain(url));
+
+/** apps/web's transferProfile: import the handoff's profile into this instance. */
+const transfer = (
+  $: Step,
+  profile: ChatGptTransferredProfile,
+  patch: Partial<CodexSetupModel> = {},
+) =>
+  $.model.pending
+    ? $.evolve(patch)
+    : $.evolve({ ...patch, pending: true, error: null }).run(
+        ImportCodexProfile.make({ instanceId: $.props.instanceId, profile }).pipe(
+          Command.match({
+            onSuccess: () => Msg.CompletedImport({ error: null }),
+            onFailure: (error: SettingsAgentsApi.SettingsAgentsError) =>
+              Msg.CompletedImport({ error: errorText(error) }),
+          }),
+        ),
+      );
 
 const signIn = ($: Step, methodId: string, patch: Partial<CodexSetupModel>) =>
   $.evolve({ ...patch, pending: true, error: null, requestedMethodId: methodId }).run(
@@ -495,7 +669,7 @@ const CodexSetupNoDeps = CodexSetupDefinition.make({
   init: () => ({
     pending: false,
     error: null,
-    awaiting: false,
+    awaiting: null,
     pickerOpen: false,
     pickerSelection: null,
     requestedMethodId: "chatgpt",
@@ -503,7 +677,14 @@ const CodexSetupNoDeps = CodexSetupDefinition.make({
     callbackDraft: { flowId: "", value: "" },
     autoStartHandled: false,
     remoteWeb: false,
+    clientCallback: false,
     returnUrl: null,
+    handoff: null,
+    handoffState: null,
+    handoffOpened: false,
+    importedAttempt: null,
+    transferFailed: false,
+    receiving: null,
     afterInstall: null,
     openFlow: null,
     refreshedFlow: null,
@@ -511,26 +692,28 @@ const CodexSetupNoDeps = CodexSetupDefinition.make({
   update: {
     ReceivedAuth: ($, { state }) => {
       const failed = state.phase === "failed" || state.phase === "cancelled";
-      const awaiting = $.model.awaiting && !failed;
+      const awaiting = failed ? null : $.model.awaiting;
       const refresh =
-        awaiting && state.phase === "succeeded" && state.flowId !== $.model.refreshedFlow;
+        awaiting !== null && state.phase === "succeeded" && state.flowId !== $.model.refreshedFlow;
       const page =
         $.model.openFlow === null ? undefined : settleAuthorizationPage(state, $.model.openFlow);
-      return $.evolve({
+      const patch = {
         awaiting,
         refreshedFlow: refresh ? state.flowId : $.model.refreshedFlow,
         openFlow: page === undefined ? $.model.openFlow : null,
-      }).run(
-        ...(refresh
-          ? [
-              // apps/web fires this refresh and moves on; the pushed provider shows the result.
-              RefreshCodexProvider.make({ instanceId: $.props.instanceId }).pipe(
-                Command.match({ onSuccess: () => Component.noop, onFailure: () => Component.noop }),
-              ),
-            ]
-          : []),
-        ...(typeof page === "string" ? [openPage(page)] : []),
-      );
+      };
+      const next =
+        typeof page === "string"
+          ? openPage($, page, state.flowId, $.model.clientCallback, patch)
+          : $.evolve(patch);
+      // apps/web fires this refresh and moves on; the pushed provider shows the result.
+      return refresh
+        ? next.run(
+            RefreshCodexProvider.make({ instanceId: $.props.instanceId }).pipe(
+              Command.match({ onSuccess: () => Component.noop, onFailure: () => Component.noop }),
+            ),
+          )
+        : next;
     },
     ReceivedInstall: ($, { state }) => {
       const after = $.model.afterInstall;
@@ -591,16 +774,29 @@ const CodexSetupNoDeps = CodexSetupDefinition.make({
             StartCodexInstall.make({ instanceId: $.props.instanceId }).pipe(toRun),
           ),
     PressedCancelSignIn: ($) => {
+      if ($.model.handoff !== null) {
+        return $.evolve({
+          awaiting: null,
+          handoff: null,
+          handoffState: null,
+          afterInstall: null,
+          openFlow: null,
+        }).emit(CodexSetupEvents.CancelledSignIn());
+      }
       const flowId = authOf($.queries.auth)?.flowId;
       if (!flowId || $.model.pending) return $.model;
       return $.evolve({
-        awaiting: false,
+        awaiting: null,
         afterInstall: null,
         openFlow: null,
+        receiving: null,
         pending: true,
         error: null,
       })
-        .run(CancelCodexSignIn.make({ instanceId: $.props.instanceId, flowId }).pipe(toRun))
+        .run(
+          Command.interrupt(CatchCodexCallback),
+          CancelCodexSignIn.make({ instanceId: $.props.instanceId, flowId }).pipe(toRun),
+        )
         .emit(CodexSetupEvents.CancelledSignIn());
     },
     PressedCancelInstall: ($) => {
@@ -611,8 +807,10 @@ const CodexSetupNoDeps = CodexSetupDefinition.make({
       );
     },
     PressedOpenPage: ($) => {
-      const url = authOf($.queries.auth)?.url;
-      return url ? $.run(openPage(url)) : $.model;
+      const auth = derive($.props, $.model, $.queries).auth;
+      return auth?.url
+        ? openPage($, auth.url, auth.flowId, $.model.handoff === null && $.model.clientCallback)
+        : $.model;
     },
     ToggledCallbackHelp: ($) => $.evolve({ callbackHelpOpen: !$.model.callbackHelpOpen }),
     ChangedCallbackUrl: ($, { value }) =>
@@ -647,19 +845,91 @@ const CodexSetupNoDeps = CodexSetupDefinition.make({
     },
     StartedSignIn: ($, { started, error }) => {
       if (started === null) return $.evolve({ pending: false, error });
+      if (started.kind === "handoff") {
+        return $.evolve({
+          pending: false,
+          transferFailed: false,
+          handoff: { primaryEnvironmentId: started.primaryEnvironmentId, input: started.input },
+          handoffState: null,
+          handoffOpened: false,
+          returnUrl: started.input.returnUrl,
+        });
+      }
       const flowId = started.state.flowId;
       // A remote browser can't receive the callback, so the user opens the page from the card.
       const page =
         started.remoteWeb || flowId === null
           ? null
           : settleAuthorizationPage(started.state, flowId);
-      return $.evolve({
+      const patch = {
         pending: false,
-        awaiting: true,
+        awaiting: "sign-in" as const,
+        transferFailed: false,
         remoteWeb: started.remoteWeb,
+        clientCallback: started.clientCallback,
         returnUrl: started.returnUrl,
         openFlow: page === undefined ? flowId : null,
-      }).run(...(typeof page === "string" ? [openPage(page)] : []));
+      };
+      return typeof page === "string"
+        ? openPage($, page, flowId, started.clientCallback, patch)
+        : $.evolve(patch);
+    },
+    ReceivedHandoff: ($, { state }) => {
+      const handoff = $.model.handoff;
+      if (handoff === null) return $.model;
+      if (state.phase === "finished") {
+        const attemptId = handoff.input.attemptId;
+        if ($.model.importedAttempt === attemptId) return $.evolve({ handoffState: state });
+        return transfer($, state.profile, { handoffState: state, importedAttempt: attemptId });
+      }
+      if (state.state.phase === "failed" || state.state.phase === "cancelled") {
+        return $.evolve({
+          handoff: null,
+          handoffState: null,
+          error:
+            state.state.message ??
+            messagesFor($.reads.i18n.locale)(msg("ChatGPT sign-in could not finish. Try again.")),
+        });
+      }
+      const page = settleAuthorizationPage(state.state, null);
+      return typeof page === "string" && !$.model.handoffOpened
+        ? $.evolve({ handoffState: state, handoffOpened: true }).run(openPlain(page))
+        : $.evolve({ handoffState: state });
+    },
+    FailedHandoff: ($) =>
+      $.model.handoff === null
+        ? $.model
+        : $.evolve({
+            handoff: null,
+            handoffState: null,
+            error: messagesFor($.reads.i18n.locale)(
+              msg("ChatGPT sign-in on the primary environment was interrupted. Try again."),
+            ),
+          }),
+    PressedRetryTransfer: ($) =>
+      $.model.handoffState?.phase === "finished" && $.model.transferFailed
+        ? transfer($, $.model.handoffState.profile)
+        : $.model,
+    CompletedImport: ($, { error }) =>
+      error === null
+        ? $.evolve({
+            pending: false,
+            awaiting: "handoff",
+            handoff: null,
+            handoffState: null,
+            transferFailed: false,
+          })
+        : $.evolve({ pending: false, error, transferFailed: true }),
+    CaughtCallback: ($, { url, result }) => {
+      const receiving = $.model.receiving === url ? null : $.model.receiving;
+      const failed = messagesFor($.reads.i18n.locale)(
+        msg("Could not finish sign-in on this computer. Try again."),
+      );
+      return result.kind === "opened"
+        ? $.evolve({ receiving, error: result.opened ? $.model.error : failed })
+        : result.kind === "failed"
+          ? $.evolve({ receiving, error: failed })
+          : $.evolve({ receiving, error: result.error ?? $.model.error });
     },
     CompletedCallback: ($, { flowId, error }) =>
       $.evolve({
@@ -676,6 +946,26 @@ const CodexSetupNoDeps = CodexSetupDefinition.make({
               msg("Could not finish sign-in on this computer. Try again."),
             ),
           }),
+  },
+  // The primary environment's sign-in runs while a handoff is open; OAuth isn't replayed, so the
+  // subscription lives only as long as its attempt.
+  subscriptions: ({ model }) => {
+    const handoff = model.handoff;
+    return [
+      handoff === null
+        ? null
+        : Subscription.make(
+            `chatgpt-handoff:${handoff.input.attemptId}`,
+            Stream.unwrap(
+              Effect.map(SettingsAgentsApi.SettingsAgentsApi, (api) =>
+                api.chatGptHandoffUpdates(handoff.primaryEnvironmentId, handoff.input).pipe(
+                  Stream.map((state) => Msg.ReceivedHandoff({ state })),
+                  Stream.catch(() => Stream.make(Msg.FailedHandoff())),
+                ),
+              ),
+            ),
+          ),
+    ];
   },
   view: (h, model) => {
     const m = messagesFor(h.reads.i18n.locale);
@@ -721,23 +1011,33 @@ const CodexSetupNoDeps = CodexSetupDefinition.make({
               : m(msg("Signed in with ChatGPT."))
             : (view.reconnectEmail ?? m(msg("Use your ChatGPT subscription.")));
 
-    const waitingControl = LinkButton(h, {
-      href: url ?? "#",
-      size: "sm",
-      variant: model.remoteWeb ? "default" : "outline",
-    })
-      .attr("aria-disabled", !url || auth?.phase !== "waiting" ? "true" : undefined)
-      .class(!url || auth?.phase !== "waiting" ? "pointer-events-none opacity-64" : "")
-      .on("click", Msg.PressedOpenPage(), { preventDefault: true })
-      .children(
-        view.finishingSignIn
-          ? m(msg("Finishing sign-in..."))
-          : auth?.phase === "waiting"
-            ? model.remoteWeb
-              ? m(msg("Open ChatGPT sign-in"))
-              : m(msg("Open sign-in page"))
-            : m(msg("Signing in...")),
-      );
+    const handoffFinished = model.handoffState?.phase === "finished";
+    const waitingControl = handoffFinished
+      ? Button(h, {
+          size: "sm",
+          variant: model.remoteWeb ? "default" : "outline",
+          disabled: model.pending || !model.transferFailed,
+          onPress: Msg.PressedRetryTransfer(),
+        }).children(
+          model.transferFailed ? m(msg("Retry connection")) : m(msg("Finishing sign-in...")),
+        )
+      : LinkButton(h, {
+          href: url ?? "#",
+          size: "sm",
+          variant: model.remoteWeb ? "default" : "outline",
+        })
+          .attr("aria-disabled", !url || auth?.phase !== "waiting" ? "true" : undefined)
+          .class(!url || auth?.phase !== "waiting" ? "pointer-events-none opacity-64" : "")
+          .on("click", Msg.PressedOpenPage(), { preventDefault: true })
+          .children(
+            view.finishingSignIn
+              ? m(msg("Finishing sign-in..."))
+              : auth?.phase === "waiting"
+                ? model.remoteWeb
+                  ? m(msg("Open ChatGPT sign-in"))
+                  : m(msg("Open sign-in page"))
+                : m(msg("Signing in...")),
+          );
 
     const callbackUrl =
       model.callbackDraft.flowId === auth?.flowId ? model.callbackDraft.value : "";
@@ -761,7 +1061,7 @@ const CodexSetupNoDeps = CodexSetupDefinition.make({
           )
         : null;
     const callbackCompletion =
-      auth?.phase === "waiting" && url
+      model.handoff === null && auth?.phase === "waiting" && url
         ? h.div
             .class("flex w-full flex-col gap-3 text-xs leading-relaxed text-muted-foreground")
             .children(
@@ -1102,6 +1402,8 @@ export const CodexSetupLayers = Layer.mergeAll(
   RemoveCodexAccount.layer,
   RefreshCodexProvider.layer,
   OpenCodexSignInPage.layer,
+  ImportCodexProfile.layer,
+  CatchCodexCallback.layer,
 );
 
 export const CodexSetup = CodexSetupNoDeps.pipe(Component.provide(CodexSetupLayers));

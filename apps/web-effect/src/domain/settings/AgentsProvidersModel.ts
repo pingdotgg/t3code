@@ -1,10 +1,14 @@
 import {
   AcpRegistryDistribution,
+  ChatGptTransferredProfile,
+  EnvironmentId,
   ManagedPolicySummary,
   ServerSettings,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+
+import { AgentsAuthState } from "./AgentsModel.ts";
 
 /** The raw settings the Providers page's sub-sections read and patch. */
 export const AgentsProviderSettings = Schema.Struct({
@@ -94,3 +98,23 @@ export type AgentsAcpConfigurableProvider = typeof AgentsAcpConfigurableProvider
 
 export const AgentsTextGeneratorModel = Schema.Struct({ id: Schema.String, name: Schema.String });
 export type AgentsTextGeneratorModel = typeof AgentsTextGeneratorModel.Type;
+
+/** How a ChatGPT sign-in for this environment reaches the provider, as apps/web routes it. */
+export const AgentsSignInRouting = Schema.Struct({
+  /** The environment the sign-in is for, which a handoff names to the primary one. */
+  environmentId: EnvironmentId,
+  /** The server can't receive the provider's redirect itself, so this client completes it. */
+  clientCallback: Schema.Boolean,
+  /** A browser away from the environment; the user opens the page and pastes the redirect. */
+  remoteWeb: Schema.Boolean,
+  /** A local primary environment that signs in for this remote one and hands the profile over. */
+  primaryAuthEnvironmentId: Schema.NullOr(EnvironmentId),
+});
+export type AgentsSignInRouting = typeof AgentsSignInRouting.Type;
+
+/** The primary environment's ChatGPT sign-in for another environment, then its profile. */
+export const AgentsChatGptHandoff = Schema.Union([
+  Schema.Struct({ phase: Schema.Literal("auth"), state: AgentsAuthState }),
+  Schema.Struct({ phase: Schema.Literal("finished"), profile: ChatGptTransferredProfile }),
+]);
+export type AgentsChatGptHandoff = typeof AgentsChatGptHandoff.Type;
