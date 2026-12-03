@@ -6880,7 +6880,12 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         );
       }).pipe(
         // As server.ts wires it.
-        Effect.provide(DelegatedTaskHoldReactor.layer.pipe(Layer.provide(ProjectionStore.layer))),
+        Effect.provide(
+          DelegatedTaskHoldReactor.layer.pipe(
+            Layer.provide(ProjectionStore.layer),
+            Layer.provide(NodeCrypto.layer),
+          ),
+        ),
       ),
     );
 
