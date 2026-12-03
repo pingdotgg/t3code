@@ -21,6 +21,7 @@ import {
   Blocks,
   Check,
   ChevronUp,
+  Ellipsis,
   File,
   Folder,
   GitPullRequest,
@@ -66,7 +67,6 @@ import type {
 } from "../../domain/composer/composerSchemas.ts";
 import { Icons } from "../Icons.ts";
 import { ComposerMessage } from "./composerState.ts";
-import { ComposerIcons } from "./composerIcons.ts";
 import { describeEffort, splitDescriptors, visibleModelRows } from "./modelOptions.ts";
 import { ProviderIcon } from "./providerIcons.ts";
 import { PullRequestStateGlyph } from "../pullRequest/presentation.ts";
@@ -284,6 +284,9 @@ const HighlightedDescription = (h: H, id: string, description: string) =>
  * The `@`, `/`, `$` and `#` suggestions: apps/web's command menu, a drawer attached to the top of
  * the composer. The prompt keeps focus and drives the highlight, so it is a plain listbox.
  */
+/** The model picker rail's selected provider, which Left or Shift+Tab in the search focuses. */
+export const ModelPickerRailRef = Html.ref("ComposerModelPickerRail", "button");
+
 export const SuggestionDrawer = (
   h: H,
   options: {
@@ -515,10 +518,15 @@ export const PermissionsChip = (
     readonly open: boolean;
     readonly mode: RuntimeModeValue;
     readonly modes: ReadonlyArray<RuntimeModeValue>;
+    /**
+     * apps/web's CompactComposerControlsMenu: where the footer is too narrow for the chip, an
+     * ellipsis menu holds the permissions instead. The view shows one or the other by width.
+     */
+    readonly overflow?: boolean;
   },
 ) =>
   Menu.Root(h, {
-    key: "permissions",
+    key: options.overflow === true ? "overflow" : "permissions",
     props: {
       open: options.open,
       side: "top",
@@ -526,31 +534,40 @@ export const PermissionsChip = (
       items: permissionItems(options.m, options.modes, options.mode),
     },
     onEmit: Menu.events(h, {
-      onOpen: () => ComposerMessage.RequestedOpenPanel({ panel: "runtime" }),
+      onOpen: () =>
+        ComposerMessage.RequestedOpenPanel({
+          panel: options.overflow === true ? "overflow" : "runtime",
+        }),
       onClose: () => ComposerMessage.DismissedPanels(),
       onPick: pickRuntimeMode,
     }),
     view: (menu) =>
       h.div.class("contents").children(
-        WithTooltip(h, {
-          id: "permissions",
-          label: options.m(
-            msg`Permissions: ${{ mode: options.m(RUNTIME_MODE_CONFIG[options.mode].label) }}. ${{ description: options.m(RUNTIME_MODE_CONFIG[options.mode].description) }}`,
-          ),
-          element: menu
-            .trigger({ element: h.button.attr("type", "button") })
-            .attr(
-              "aria-label",
-              options.m(
-                msg`Permissions: ${{ mode: options.m(RUNTIME_MODE_CONFIG[options.mode].label) }}`,
+        options.overflow === true
+          ? menu
+              .trigger({ element: h.button.attr("type", "button") })
+              .attr("aria-label", options.m(msg("More composer controls")))
+              .class(COMPOSER_ICON_BUTTON, "shrink-0")
+              .children(LucideIcon(h, Ellipsis, { size: 16 }))
+          : WithTooltip(h, {
+              id: "permissions",
+              label: options.m(
+                msg`Permissions: ${{ mode: options.m(RUNTIME_MODE_CONFIG[options.mode].label) }}. ${{ description: options.m(RUNTIME_MODE_CONFIG[options.mode].description) }}`,
               ),
-            )
-            .class(COMPOSER_CONTROL, "ps-1.5")
-            .children(
-              RuntimeModeIcon(h, options.mode, 16),
-              h.span.children(options.m(RUNTIME_MODE_CONFIG[options.mode].label)),
-            ),
-        }),
+              element: menu
+                .trigger({ element: h.button.attr("type", "button") })
+                .attr(
+                  "aria-label",
+                  options.m(
+                    msg`Permissions: ${{ mode: options.m(RUNTIME_MODE_CONFIG[options.mode].label) }}`,
+                  ),
+                )
+                .class(COMPOSER_CONTROL, "ps-1.5")
+                .children(
+                  RuntimeModeIcon(h, options.mode, 16),
+                  h.span.children(options.m(RUNTIME_MODE_CONFIG[options.mode].label)),
+                ),
+            }),
         Menu.Popup(h, menu).children(PermissionsSection(h, menu, options)),
       ),
   });
@@ -599,7 +616,7 @@ const ProviderRail = (
               label: entry.label,
               side: "left",
               sideOffset: 8,
-              element: h.button
+              element: (index === selectedIndex ? h.button.ref(ModelPickerRailRef) : h.button)
                 .attr("type", "button")
                 .attr("aria-label", entry.label)
                 .attr("aria-pressed", entry.id === options.selected ? "true" : "false")
@@ -927,6 +944,8 @@ interface ModelPickerOptions {
   readonly currentDriver: string;
   readonly effort: ReturnType<typeof describeEffort>;
   readonly modelOptions: ReadonlyArray<ProviderModelOption>;
+  /** The selected model's key when its provider no longer lists it (apps/web "Unavailable"). */
+  readonly unavailableModel?: string | null;
   readonly providers: ReadonlyArray<ComposerCatalogProvider>;
   readonly pickerProvider: PickerTab;
   readonly favorites: ReadonlyArray<ModelFavorite>;
@@ -1081,7 +1100,8 @@ const ModelPickerContent = (h: H, popover: Popover.PopoverParts, options: ModelP
   const legacyProvider = options.pickerProvider === "favorites" ? null : options.pickerProvider;
   const highlighted =
     rows.length === 0 || options.highlight < 0 ? -1 : Math.min(options.highlight, rows.length - 1);
-  const enterRow = rows[Math.max(highlighted, 0)];
+  // apps/web: Enter picks only a highlighted row.
+  const enterRow = highlighted < 0 ? undefined : rows[highlighted];
   const providerOf = (instanceId: string) =>
     options.providers.find((provider) => provider.instanceId === instanceId);
   const selectedKeys = new Set(
@@ -1143,16 +1163,24 @@ const ModelPickerContent = (h: H, popover: Popover.PopoverParts, options: ModelP
                           .attr("autofocus", "")
                           .on(
                             "keydown",
-                            ({ key, shift }) =>
-                              key === "ArrowDown" || key === "ArrowUp"
-                                ? ComposerMessage.MovedModelHighlight({
-                                    delta: key === "ArrowDown" ? 1 : -1,
-                                  })
-                                : key === "Enter" && enterRow
-                                  ? pick(enterRow, shift)
-                                  : key === "Escape"
-                                    ? ComposerMessage.PressedModelSearchEscape()
-                                    : undefined,
+                            ({ key, shift, alt, ctrl, meta }) =>
+                              // apps/web: Left in an empty search, or Shift+Tab, goes to the rail.
+                              !searching &&
+                              !alt &&
+                              !ctrl &&
+                              !meta &&
+                              ((key === "ArrowLeft" && !shift && options.query.length === 0) ||
+                                (key === "Tab" && shift))
+                                ? ComposerMessage.PressedModelSearchRailKey()
+                                : key === "ArrowDown" || key === "ArrowUp"
+                                  ? ComposerMessage.MovedModelHighlight({
+                                      delta: key === "ArrowDown" ? 1 : -1,
+                                    })
+                                  : key === "Enter" && enterRow
+                                    ? pick(enterRow, shift)
+                                    : key === "Escape"
+                                      ? ComposerMessage.PressedModelSearchEscape()
+                                      : undefined,
                             { preventDefault: true },
                           ),
                       ),
@@ -1224,7 +1252,8 @@ const ModelPickerContent = (h: H, popover: Popover.PopoverParts, options: ModelP
                                               msg({ context: "badge on a newly added model" })`New`,
                                             ),
                                           ),
-                                      catalogModel?.isUnavailable === true &&
+                                      (catalogModel?.isUnavailable === true ||
+                                        key === options.unavailableModel) &&
                                         Badge(h, { variant: "outline", size: "sm" }).children(
                                           options.m(
                                             msg({
@@ -1376,101 +1405,75 @@ const PickerPermissionsMenu = (
       ),
   });
 
-export const StashPopover = (
+/**
+ * apps/web's ComposerStashMenu placement: the stash opens over the prompt, where the command menu
+ * does, from the badge in the banner dock.
+ */
+export const StashDrawer = (
   h: H,
   options: {
     readonly m: Messages;
-    readonly open: boolean;
     readonly entries: ReadonlyArray<StashEntry>;
     readonly mod: string;
   },
 ) =>
-  Popover.Root(h, {
-    key: "stash",
-    props: { open: options.open, side: "top", align: "start", sideOffset: 4 },
-    onEmit: Popover.events(h, {
-      onOpen: () => ComposerMessage.RequestedOpenPanel({ panel: "stash" }),
-      onClose: () => ComposerMessage.DismissedPanels(),
-    }),
-    view: (popover) =>
-      h.div.class("contents").children(
-        popover
-          .trigger({ element: h.button.attr("type", "button") })
-          .attr(
-            "aria-label",
-            options.m(msg`Stashed prompts: ${{ count: options.entries.length }}. Open stash.`),
-          )
-          .class(COMPOSER_CONTROL)
-          .children(
-            ComposerIcons.listPlus(h, 14),
-            h.span.children(
-              options.m(msg({ context: "noun, saved prompts set aside for later" })`Stash`),
-            ),
-            h.span.class("tabular-nums").children(String(options.entries.length)),
-          ),
-        Popover.Content(h, popover, {
-          padding: "none",
-          popupClass: "w-80",
-          children: [
-            h.div
-              .class("px-2 pt-2 pb-1 text-xs font-medium text-muted-foreground")
-              .children(
-                options.m(msg({ context: "noun, saved prompts set aside for later" })`Stash`),
-              ),
-            h.ul
-              .attr("aria-label", options.m(msg("Stashed prompts")))
-              .class("flex max-h-56 flex-col gap-0.5 overflow-y-auto p-1")
-              .children(
-                options.entries.length === 0
-                  ? h.li
-                      .class("px-2 py-1.5 text-xs text-muted-foreground")
+  h.div
+    .attr("data-slot", "composer-stash-menu")
+    .class(
+      "absolute inset-x-[22px] bottom-[calc(100%-1rem-1px)] z-0 flex max-h-72 flex-col overflow-hidden rounded-t-2xl border border-border bg-surface-raised/65 pb-[calc(1rem+1px)] shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)] backdrop-blur-xl",
+    )
+    .children(
+      h.div
+        .class("px-2 pt-2 pb-1 text-xs font-medium text-muted-foreground")
+        .children(options.m(msg({ context: "noun, saved prompts set aside for later" })`Stash`)),
+      h.ul
+        .attr("aria-label", options.m(msg("Stashed prompts")))
+        .class("flex max-h-56 flex-col gap-0.5 overflow-y-auto p-1")
+        .children(
+          options.entries.length === 0
+            ? h.li
+                .class("px-2 py-1.5 text-xs text-muted-foreground")
+                .children(
+                  `${options.m(msg("Nothing stashed yet."))} ${options.m(
+                    msg`Press ${{ shortcut: `${options.mod}+S` }} with a prompt in the composer to stash it.`,
+                  )}`,
+                )
+            : options.entries.map((entry) => {
+                const snippet =
+                  entry.text.trim().split("\n")[0]?.slice(0, 80) || options.m(msg("(empty)"));
+                return h.li
+                  .key(entry.id)
+                  .class("flex items-center gap-1")
+                  .children(
+                    Button(h, {
+                      variant: "ghost",
+                      size: "sm",
+                      align: "start",
+                      weight: "normal",
+                      flex: "grow",
+                      onPress: ComposerMessage.RestoredStash({ id: entry.id }),
+                    })
+                      .attr("aria-label", options.m(msg`Restore stashed prompt: ${{ snippet }}`))
+                      .class("min-w-0")
                       .children(
-                        `${options.m(msg("Nothing stashed yet."))} ${options.m(
-                          msg`Press ${{ shortcut: `${options.mod}+S` }} with a prompt in the composer to stash it.`,
-                        )}`,
-                      )
-                  : options.entries.map((entry) => {
-                      const snippet =
-                        entry.text.trim().split("\n")[0]?.slice(0, 80) || options.m(msg("(empty)"));
-                      return h.li
-                        .key(entry.id)
-                        .class("flex items-center gap-1")
-                        .children(
-                          Button(h, {
-                            variant: "ghost",
-                            size: "sm",
-                            align: "start",
-                            weight: "normal",
-                            flex: "grow",
-                            onPress: ComposerMessage.RestoredStash({ id: entry.id }),
-                          })
-                            .attr(
-                              "aria-label",
-                              options.m(msg`Restore stashed prompt: ${{ snippet }}`),
-                            )
-                            .class("min-w-0")
+                        h.span.class("truncate").children(snippet),
+                        entry.attachments.length > 0 &&
+                          h.span
+                            .class("shrink-0 text-xs text-muted-foreground")
                             .children(
-                              h.span.class("truncate").children(snippet),
-                              entry.attachments.length > 0 &&
-                                h.span
-                                  .class("shrink-0 text-xs text-muted-foreground")
-                                  .children(
-                                    options.m(
-                                      msg`${plural({ count: entry.attachments.length }, { one: gtPart`(${{ count: entry.attachments.length }} attachment)`, other: gtPart`(${{ count: entry.attachments.length }} attachments)` })}`,
-                                    ),
-                                  ),
+                              options.m(
+                                msg`${plural({ count: entry.attachments.length }, { one: gtPart`(${{ count: entry.attachments.length }} attachment)`, other: gtPart`(${{ count: entry.attachments.length }} attachments)` })}`,
+                              ),
                             ),
-                          Button(h, {
-                            variant: "ghost-destructive",
-                            size: "icon-micro",
-                            onPress: ComposerMessage.DeletedStash({ id: entry.id }),
-                          })
-                            .attr("aria-label", options.m(msg("Delete stashed prompt")))
-                            .children(Icons.trash(h, 11)),
-                        );
-                    }),
-              ),
-          ],
-        }),
-      ),
-  });
+                      ),
+                    Button(h, {
+                      variant: "ghost-destructive",
+                      size: "icon-micro",
+                      onPress: ComposerMessage.DeletedStash({ id: entry.id }),
+                    })
+                      .attr("aria-label", options.m(msg("Delete stashed prompt")))
+                      .children(Icons.trash(h, 11)),
+                  );
+              }),
+        ),
+    );

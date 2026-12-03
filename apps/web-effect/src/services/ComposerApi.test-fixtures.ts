@@ -91,6 +91,9 @@ export interface ComposerApiMemoryOptions {
   readonly threads?: ReadonlyArray<ThreadMention>;
   readonly suggestion?: string;
   readonly onSend?: (input: SendPromptInput) => void;
+  /** Every send fails, as a dropped connection would. */
+  readonly failSend?: boolean;
+  readonly onDiscardSideChat?: (threadId: ThreadId) => void;
   readonly onLaunch?: (input: LaunchThreadInput) => void;
   /** The banner stack's environment state, so a test can drive offline and update notices. */
   readonly notices?: Stream.Stream<ComposerEnvironmentNotices>;
@@ -136,6 +139,13 @@ export const makeMemory = (options?: ComposerApiMemoryOptions) =>
         removeStash: (id) => Ref.updateAndGet(stash, (list) => list.filter((e) => e.id !== id)),
         sendPrompt: (input) =>
           Effect.sync(() => options?.onSend?.(input)).pipe(
+            Effect.andThen(
+              options?.failSend === true
+                ? Effect.fail(
+                    new ComposerRequestError({ operation: "sendPrompt", cause: "offline" }),
+                  )
+                : Effect.void,
+            ),
             Effect.andThen(
               Option.match(server, {
                 onNone: () => Effect.void,
@@ -186,6 +196,7 @@ export const makeMemory = (options?: ComposerApiMemoryOptions) =>
         promptSuggestion: () =>
           options?.suggestion === undefined ? Stream.empty : Stream.succeed(options.suggestion),
         forkSideChat: () => Effect.succeed(ThreadId.make("thread-side-1")),
+        discardSideChat: (threadId) => Effect.sync(() => options?.onDiscardSideChat?.(threadId)),
         restartAgentSession: () => Effect.void,
         notices: () => options?.notices ?? Stream.succeed(NO_NOTICES),
         retryConnection: (environmentId) =>

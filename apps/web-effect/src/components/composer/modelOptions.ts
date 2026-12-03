@@ -8,6 +8,7 @@ import {
 import { rankModelPickerSearch } from "@t3tools/client-runtime/model-search";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import {
+  DEFAULT_MODEL_BY_PROVIDER,
   isProviderDriverKind,
   type ProviderInstanceId,
   type ProviderOptionDescriptor,
@@ -130,22 +131,33 @@ export function splitDescriptors(descriptors: ReadonlyArray<ProviderOptionDescri
 export function describeEffort(
   descriptors: ReadonlyArray<ProviderOptionDescriptor>,
   resolve: M = mFallback,
+  /** The prompt asks for Ultrathink (shared isClaudeUltrathinkPrompt). */
+  promptUltrathink = false,
 ) {
   if (descriptors.length === 0) return null;
   const reasoning = descriptors.find(isReasoningSelect);
+  // apps/web's ultrathinkPromptControlled: a model whose effort the prompt can raise says so.
+  const ultrathink =
+    promptUltrathink &&
+    reasoning !== undefined &&
+    reasoning.type === "select" &&
+    (reasoning.promptInjectedValues?.length ?? 0) > 0;
   const display = buildTraitsTriggerDisplay({
     descriptors,
     primarySelectDescriptorId: reasoning?.id ?? null,
-    ultrathinkPromptControlled: false,
+    ultrathinkPromptControlled: ultrathink,
   });
   const { effort } = splitDescriptors(descriptors);
   const word = !effort
     ? null
-    : effort.type === "boolean"
-      ? effort.currentValue === true
-        ? resolve(msg`${{ option: effort.label }} On`)
-        : resolve(msg`${{ option: effort.label }} Off`)
-      : (getProviderOptionCurrentLabel(effort) ?? (effort.id === "thinking" ? effort.label : null));
+    : ultrathink && effort === reasoning
+      ? "Ultrathink"
+      : effort.type === "boolean"
+        ? effort.currentValue === true
+          ? resolve(msg`${{ option: effort.label }} On`)
+          : resolve(msg`${{ option: effort.label }} Off`)
+        : (getProviderOptionCurrentLabel(effort) ??
+          (effort.id === "thinking" ? effort.label : null));
   // Agent options such as modes live in the picker; the trigger adds only the context window.
   const contextWindowDescriptor = descriptors.find(
     (descriptor) => descriptor.type === "select" && descriptor.id === "contextWindow",
@@ -282,4 +294,53 @@ export function visibleModelRows(
   const rows =
     legacy.length === 0 || legacyExpanded ? ranked : ranked.filter((row) => !legacy.includes(row));
   return { rows, legacy, legacyExpanded, searching, favoriteKeys };
+}
+
+// apps/web's RUNTIME_MODEL_CATALOG_DRIVERS: these discover models at runtime, so a refresh can
+// briefly omit the model the user chose.
+const RUNTIME_MODEL_CATALOG_DRIVERS: ReadonlySet<string> = new Set([
+  "codex",
+  "opencode",
+  "antigravity",
+  "cursor",
+  "pi",
+  "acpRegistry",
+]);
+
+/**
+ * apps/web's appendUnavailableDynamicModelSelection: the selected model of a runtime-catalog
+ * provider that no longer lists it stays in the picker, marked unavailable, rather than vanishing.
+ */
+export function withUnavailableSelection(
+  options: ReadonlyArray<ProviderModelOption>,
+  catalog: ComposerCatalog | null,
+  provider: ProviderInstanceId,
+  model: string,
+): { readonly options: ReadonlyArray<ProviderModelOption>; readonly unavailable: string | null } {
+  const entry = catalog?.providers.find((candidate) => candidate.instanceId === provider);
+  const slug = model.trim();
+  if (entry === undefined || slug.length === 0) return { options, unavailable: null };
+  const driver = entry.driver;
+  if (!RUNTIME_MODEL_CATALOG_DRIVERS.has(driver)) return { options, unavailable: null };
+  // These markers follow the session's current model rather than naming a missing one.
+  if (
+    (driver === "antigravity" || driver === "acpRegistry") &&
+    isProviderDriverKind(driver) &&
+    slug === DEFAULT_MODEL_BY_PROVIDER[driver]
+  ) {
+    return { options, unavailable: null };
+  }
+  if (
+    entry.models.some((candidate) => candidate.slug === slug) ||
+    options.some((option) => option.provider === provider && option.model === slug)
+  ) {
+    return { options, unavailable: null };
+  }
+  return {
+    options: [
+      ...options,
+      { provider, providerLabel: entry.displayName, model: slug, modelLabel: slug },
+    ],
+    unavailable: `${provider}::${slug}`,
+  };
 }

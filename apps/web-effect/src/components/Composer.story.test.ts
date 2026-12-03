@@ -1,4 +1,11 @@
-import { ChatAttachmentId, ProjectId, ProviderInstanceId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
+import {
+  ChatAttachmentId,
+  MessageId,
+  ProjectId,
+  ProviderInstanceId,
+  RuntimeRequestId,
+  ThreadId,
+} from "@t3tools/contracts";
 import { Story } from "effect/ui/testing";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -11,6 +18,7 @@ import {
   promptEditorRecords,
 } from "./Composer.ts";
 import { DismissedProviderStatuses } from "./composer/composerState.ts";
+import { Toast } from "../ui/index.ts";
 import { DraftReviewComments } from "./composer/reviewComments.ts";
 import type { ProviderStatusNotice, StoredDraft } from "../domain/composer/composerSchemas.ts";
 import {
@@ -342,7 +350,7 @@ const startAsked = () => {
   const s = Story.start(ComposerNoDeps, { ...props, pendingQuestion });
   for (const pending of s.current.pending) s.keepPending(pending.command);
   s.keepPending("settings").keepPending("catalog").keepPending("notices");
-  return s;
+  return s.send(ComposerMessage.ArrivedQuestion({ requestId }));
 };
 
 describe("Composer question", () => {
@@ -390,9 +398,308 @@ describe("Composer question", () => {
     });
   });
 
+  it("undoing an option back to the typed text takes that text out of the draft again", () => {
+    const s = startAsked();
+    s.send(ComposerMessage.EditedPrompt({ value: "Maybe both?", cursor: 11, textChanged: true }));
+    s.send(ComposerMessage.PickedQuestionOption({ value: "Postgres" })).sent(
+      Toast.Owner,
+      Toast.add({
+        id: "composer-question-set-aside",
+        variant: "info",
+        title: "Your typed text was set aside",
+        description: "It will be back in the composer once the question is answered.",
+      }),
+    );
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    // The editor's undo brings the typed answer back.
+    s.send(ComposerMessage.EditedPrompt({ value: "Maybe both?", cursor: 11, textChanged: true }));
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    assert.strictEqual(s.current.model.draft, "");
+    assert.strictEqual(s.current.model.questionDraft?.answers["db"]?.customAnswer, "Maybe both?");
+  });
+
+  it("a question that arrives while the user types waits until typing pauses", () => {
+    const s = Story.start(ComposerNoDeps, props);
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.keepPending("settings").keepPending("catalog").keepPending("notices");
+    s.send(ComposerMessage.EditedPrompt({ value: "Ship", cursor: 4, textChanged: true }))
+      .props({ ...props, pendingQuestion })
+      .send(ComposerMessage.ArrivedQuestion({ requestId }))
+      // The next keys still go to the draft, not to the question's answer.
+      .send(ComposerMessage.EditedPrompt({ value: "Ship it", cursor: 7, textChanged: true }));
+    assert.strictEqual(s.current.model.draft, "Ship it");
+    assert.strictEqual(s.current.model.questionDraft, null);
+    s.send(ComposerMessage.ElapsedTypingIdle());
+    assert.strictEqual(s.current.model.shownQuestion, requestId);
+  });
+
+  it("a quote cited while a choice-only question is open is refused with a toast", () => {
+    const choiceOnly: PendingQuestion = {
+      ...pendingQuestion,
+      questions: pendingQuestion.questions.map((question) => ({
+        ...question,
+        allowCustomAnswer: false,
+      })),
+    };
+    const s = Story.start(ComposerNoDeps, { ...props, pendingQuestion: choiceOnly });
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.keepPending("settings").keepPending("catalog").keepPending("notices");
+    s.send(ComposerMessage.ArrivedQuestion({ requestId }))
+      .send(
+        ComposerMessage.ReceivedCitation({
+          citation: {
+            version: 1,
+            environmentId: memoryEnvironmentId,
+            threadId: ThreadId.make("thread-1"),
+            messageId: MessageId.make("msg-answer"),
+            text: "clamp",
+            start: 6,
+            end: 11,
+            prefix: "Added ",
+            suffix: ".",
+          },
+        }),
+      )
+      .sent(
+        Toast.Owner,
+        Toast.add({
+          id: "composer-not-ready",
+          variant: "warning",
+          title: "The composer is not ready",
+          description:
+            "Try citing the selection after the connection or pending input is resolved.",
+        }),
+      );
+    assert.strictEqual(s.current.model.draft, "");
+  });
+
   it("dismisses a dismissible question without an answer", () => {
     const s = startAsked();
     s.send(ComposerMessage.PressedDismissQuestion());
     s.emitted(ComposerEvents.DismissedQuestion({ requestId }));
   });
+});
+
+it("a model picked in a thread's composer becomes the sticky model new drafts start on", () => {
+  const s = Story.start(ComposerNoDeps, props);
+  for (const pending of s.current.pending) s.keepPending(pending.command);
+  s.keepPending("settings").keepPending("catalog").keepPending("notices");
+  s.send(
+    ComposerMessage.PickedModel({ provider: ProviderInstanceId.make("claude"), model: "opus" }),
+  );
+  const saved = s.current.pending.find((pending) => pending.command.name === "PersistStoredValue");
+  assert.deepStrictEqual(saved?.command.args, {
+    key: "t3code.effect.composer.stickyModel",
+    value: JSON.stringify({ provider: "claude", model: "opus" }),
+  });
+  s.emitted(
+    ComposerEvents.SelectedModel({ provider: ProviderInstanceId.make("claude"), model: "opus" }),
+  );
+});
+
+describe("Composer linked prompt", () => {
+  const start = () => {
+    const s = Story.start(ComposerNoDeps, props);
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    return s.keepPending("settings").keepPending("catalog").keepPending("notices");
+  };
+  const settle = (s: ReturnType<typeof start>) => {
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    return s;
+  };
+
+  it("fills an empty draft, warning first about the hidden characters it lost", () => {
+    const s = start().send(
+      ComposerMessage.ReceivedPlacePromptRequest({
+        seq: 1,
+        text: "Review the diff",
+        hiddenCharacters: 2,
+        replace: false,
+      }),
+    );
+    s.sent(
+      Toast.Owner,
+      Toast.add({
+        id: "composer-linked-prompt-hidden",
+        variant: "warning",
+        title: "This prompt had hidden characters, it may be malicious",
+        description: "T3 Code removed 2 hidden characters. Read the prompt before you send it.",
+        timeout: 0,
+      }),
+    )
+      .sent(Toast.Owner, Toast.close("composer-linked-prompt-ready"))
+      .sent(
+        Toast.Owner,
+        Toast.add({
+          id: "composer-linked-prompt-added",
+          variant: "info",
+          title: "Prompt added from a link",
+          description: "Read it before you send.",
+        }),
+      )
+      .emitted(ComposerEvents.HandledRequest({ seq: 1 }));
+    settle(s);
+    assert.strictEqual(s.current.model.draft, "Review the diff");
+  });
+
+  it("asks before replacing a draft, and its Replace action places the prompt", () => {
+    const s = start().send(ComposerMessage.UpdatedDraft({ value: "My notes" }));
+    settle(s);
+    s.send(
+      ComposerMessage.ReceivedPlacePromptRequest({
+        seq: 1,
+        text: "Review the diff",
+        hiddenCharacters: 0,
+        replace: false,
+      }),
+    )
+      .sent(
+        Toast.Owner,
+        Toast.add({
+          id: "composer-linked-prompt-ready",
+          variant: "info",
+          title: "Linked prompt ready",
+          description: "This thread already has a draft. Replace it with the linked prompt?",
+          timeout: 0,
+        }),
+      )
+      .emitted(ComposerEvents.HandledRequest({ seq: 1 }));
+    assert.strictEqual(s.current.model.draft, "My notes");
+    s.send(
+      ComposerMessage.ReceivedPlacePromptRequest({
+        seq: 2,
+        text: "Review the diff",
+        hiddenCharacters: 0,
+        replace: true,
+      }),
+    )
+      .sent(Toast.Owner, Toast.close("composer-linked-prompt-ready"))
+      .sent(
+        Toast.Owner,
+        Toast.add({
+          id: "composer-linked-prompt-added",
+          variant: "info",
+          title: "Prompt added from a link",
+          description: "Read it before you send.",
+        }),
+      )
+      .emitted(ComposerEvents.HandledRequest({ seq: 2 }));
+    settle(s);
+    assert.strictEqual(s.current.model.draft, "Review the diff");
+  });
+
+  it("a link that failed to open says why and leaves the draft", () => {
+    const s = start().send(
+      ComposerMessage.ReceivedLinkedPromptFailure({ seq: 1, message: "The link expired." }),
+    );
+    s.sent(
+      Toast.Owner,
+      Toast.add({
+        id: "composer-linked-prompt-failed",
+        variant: "error",
+        title: "Could not open the linked prompt",
+        description: "The link expired.",
+      }),
+    ).emitted(ComposerEvents.HandledRequest({ seq: 1 }));
+    assert.strictEqual(s.current.model.draft, "");
+  });
+});
+
+it("the queue's Cancel ends a queued-message edit and brings the draft back", () => {
+  const s = Story.start(ComposerNoDeps, props);
+  for (const pending of s.current.pending) s.keepPending(pending.command);
+  s.keepPending("settings").keepPending("catalog").keepPending("notices");
+  s.send(ComposerMessage.UpdatedDraft({ value: "My draft" }));
+  for (const pending of s.current.pending) s.keepPending(pending.command);
+  s.send(ComposerMessage.ReceivedReplaceRequest({ seq: 1, id: "run-1", text: "Queued text" }));
+  for (const pending of s.current.pending) s.keepPending(pending.command);
+  s.emitted(ComposerEvents.HandledRequest({ seq: 1 }));
+  s.send(ComposerMessage.ReceivedCancelReplacementRequest({ seq: 2 }));
+  for (const pending of s.current.pending) s.keepPending(pending.command);
+  s.emitted(
+    ComposerEvents.CancelledReplacement({ id: "run-1" }),
+    ComposerEvents.HandledRequest({ seq: 2 }),
+  );
+  assert.strictEqual(s.current.model.draft, "My draft");
+});
+
+it("a send while images upload is held until they land, and an edit cancels it", () => {
+  const s = Story.start(ComposerNoDeps, props);
+  for (const pending of s.current.pending) s.keepPending(pending.command);
+  s.keepPending("settings").keepPending("catalog").keepPending("notices");
+  s.given({ ...s.current.model, draft: "Look at this", uploading: 1 });
+  s.keepPending("settings").keepPending("catalog").keepPending("notices");
+  s.send(ComposerMessage.PressedSend({ alternate: false }));
+  assert.isTrue(s.current.model.sendAfterUpload);
+  assert.strictEqual(s.current.model.draft, "Look at this");
+  s.send(ComposerMessage.EditedPrompt({ value: "Look at these", cursor: 13, textChanged: true }));
+  for (const pending of s.current.pending) s.keepPending(pending.command);
+  assert.isFalse(s.current.model.sendAfterUpload);
+});
+
+it("an empty draft on a stopped thread resumes it instead of sending", () => {
+  const s = Story.start(ComposerNoDeps, { ...props, canResume: true });
+  for (const pending of s.current.pending) s.keepPending(pending.command);
+  s.keepPending("settings").keepPending("catalog").keepPending("notices");
+  s.send(ComposerMessage.PressedSend({ alternate: false }));
+  s.emitted(ComposerEvents.RequestedResume());
+});
+
+it("a fallback model notice's Use action switches back to the default model", () => {
+  const s = Story.start(ComposerNoDeps, {
+    ...props,
+    modelFallback: {
+      key: "claude:2026-12-04T00:00:00Z",
+      fallbackModelName: "GPT-5",
+      defaultProviderName: "Claude",
+      defaultModelName: "Opus",
+      resetsAt: null,
+      defaultProvider: ProviderInstanceId.make("claude"),
+      defaultModel: "opus",
+    },
+  });
+  for (const pending of s.current.pending) s.keepPending(pending.command);
+  s.keepPending("settings").keepPending("catalog").keepPending("notices");
+  s.send(ComposerMessage.PressedUseDefaultModel());
+  for (const pending of s.current.pending) s.keepPending(pending.command);
+  s.emitted(
+    ComposerEvents.SelectedModel({ provider: ProviderInstanceId.make("claude"), model: "opus" }),
+  );
+});
+
+it("dictating in a quote's comment editor fills the comment, not the prompt", () => {
+  const s = Story.start(ComposerNoDeps, props);
+  const settle = () => {
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+  };
+  settle();
+  s.keepPending("settings").keepPending("catalog").keepPending("notices");
+  s.send(
+    ComposerMessage.CompletedLoadComposerState({ draft: null, stash: [], voiceAvailable: true }),
+  );
+  s.send(
+    ComposerMessage.ReceivedCitation({
+      citation: {
+        version: 1,
+        environmentId: memoryEnvironmentId,
+        threadId: ThreadId.make("thread-1"),
+        messageId: MessageId.make("msg-answer"),
+        text: "clamp",
+        start: 6,
+        end: 11,
+        prefix: "Added ",
+        suffix: ".",
+      },
+    }),
+  );
+  settle();
+  const prompt = s.current.model.draft;
+  s.send(ComposerMessage.PressedCommentVoice());
+  settle();
+  s.send(ComposerMessage.StartedVoice()).send(ComposerMessage.PressedCommentVoice());
+  settle();
+  s.send(ComposerMessage.SucceededStopVoice({ text: "Why here?", cleanUp: false }));
+  settle();
+  assert.strictEqual(s.current.model.citationComment?.draft, "Why here?");
+  assert.strictEqual(s.current.model.draft, prompt);
 });

@@ -124,3 +124,33 @@ export function carryDisplacedAnswer(prompt: string, displaced: string): string 
   if (prompt.trim().length === 0) return text;
   return `${prompt.trimEnd()}${DISPLACED_ANSWER_SEPARATOR}${text}`;
 }
+
+/** Typed text an option set aside, by the question it was typed for, in the order set aside. */
+export const SetAsideAnswer = Schema.Struct({
+  requestId: RuntimeRequestId,
+  questionId: Schema.String,
+  text: Schema.String,
+});
+export type SetAsideAnswer = typeof SetAsideAnswer.Type;
+
+/**
+ * apps/web withdrawDisplacedCustomAnswerFromPrompt: undo put set-aside text back into the answer,
+ * so it leaves the draft's end again, keeping any set aside after it; otherwise it would be sent
+ * twice. The draft is unchanged when its end no longer holds that text.
+ */
+export function withdrawDisplacedAnswer(
+  prompt: string,
+  displaced: string,
+  laterDisplaced: ReadonlyArray<string> = [],
+): string {
+  const text = displaced.trim();
+  if (text.length === 0) return prompt;
+  const later = laterDisplaced.map((entry) => entry.trim()).filter((entry) => entry.length > 0);
+  const suffix = [text, ...later].join(DISPLACED_ANSWER_SEPARATOR);
+  if (!prompt.endsWith(suffix)) return prompt;
+  const before = prompt.slice(0, prompt.length - suffix.length);
+  const after = later.join(DISPLACED_ANSWER_SEPARATOR);
+  if (before.length === 0) return after;
+  if (!before.endsWith(DISPLACED_ANSWER_SEPARATOR)) return prompt;
+  return after.length === 0 ? before.slice(0, -DISPLACED_ANSWER_SEPARATOR.length) : before + after;
+}

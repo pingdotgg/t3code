@@ -1,4 +1,5 @@
 import { projectCloneProgressSummary } from "@t3tools/client-runtime/contract-labels";
+import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
 import { limitRecoveryOwnsSnooze } from "@t3tools/client-runtime/state/thread-execution";
 import { projectCloneDisplayName, type EnvironmentId } from "@t3tools/contracts";
 import {
@@ -7,19 +8,37 @@ import {
 } from "@t3tools/shared/usageLimits";
 import type { View } from "effect/ui";
 import type { Html } from "effect/ui/html";
-import { msg } from "gt-i18n";
+import { msg, part, plural } from "gt-i18n";
 import type { M } from "gt-i18n";
-import { CircleAlert, Download, Eraser, Gauge, Info, PenLine, RefreshCw, WifiOff, X } from "lucide";
+import {
+  ArrowUpRight,
+  Bookmark,
+  Building,
+  CircleAlert,
+  GitBranch,
+  MonitorUp,
+  TriangleAlert,
+  Download,
+  Eraser,
+  Gauge,
+  Info,
+  PenLine,
+  RefreshCw,
+  Reply,
+  WifiOff,
+  X,
+} from "lucide";
 
 import { formatUpcomingTimestamp } from "../../lib/time.ts";
-import { Button, InlineButton, LucideIcon } from "../../ui/index.ts";
+import { Button, InlineButton, LucideIcon, Spinner } from "../../ui/index.ts";
 import type {
   ComposerEnvironmentNotices,
   LimitRecoveryNotice,
   ProjectCloneNotice,
   ProviderStatusNotice,
 } from "../../domain/composer/composerSchemas.ts";
-import { ComposerMessage, type ComposerView } from "./composerState.ts";
+import { RUNTIME_MODE_CONFIG } from "../../domain/composer/composerLogic.ts";
+import { ComposerMessage, type ComposerProps, type ComposerView } from "./composerState.ts";
 
 type H = Html.H<ComposerMessage>;
 
@@ -35,6 +54,8 @@ export interface ComposerBannerItem {
   readonly icon: View.Content<ComposerMessage>;
   readonly title: string;
   readonly description?: string | null;
+  /** Makes the description a button, as apps/web's reply banner links to the quoted response. */
+  readonly descriptionPress?: ComposerMessage;
   readonly actions?: View.Children<ComposerMessage, never>;
   readonly dismiss?: { readonly label: string; readonly message: ComposerMessage };
 }
@@ -145,9 +166,19 @@ const NoticeCard = (h: H, item: ComposerBannerItem) => {
                 h.span
                   .class("contents")
                   .children(
-                    h.span
-                      .class("w-0 min-w-0 grow truncate text-muted-foreground @max-[400px]:sr-only")
-                      .children(item.description),
+                    item.descriptionPress === undefined
+                      ? h.span
+                          .class(
+                            "w-0 min-w-0 grow truncate text-muted-foreground @max-[400px]:sr-only",
+                          )
+                          .children(item.description)
+                      : h.button
+                          .attr("type", "button")
+                          .on("click", item.descriptionPress)
+                          .class(
+                            "w-0 min-w-0 grow cursor-pointer truncate text-start text-muted-foreground hover:text-foreground @max-[400px]:sr-only",
+                          )
+                          .children(item.description),
                   ),
             ),
           hasActions &&
@@ -174,8 +205,10 @@ export const ComposerBannerStack = <R = never>(
   items: ReadonlyArray<ComposerBannerItem>,
   /** apps/web's top drawer, such as an open question: the last card, against the composer. */
   drawer: View.Content<ComposerMessage, R> | null = null,
+  /** apps/web's shoulder tab beside the cards, such as the stash badge. */
+  shoulder: View.Content<ComposerMessage> | null = null,
 ) => {
-  if (items.length === 0 && !drawer) return null;
+  if (items.length === 0 && !drawer && !shoulder) return null;
   const ordered = GROUPS.flatMap((group) =>
     items.filter((item) => (item.group ?? "attention") === group),
   );
@@ -199,8 +232,70 @@ export const ComposerBannerStack = <R = never>(
             .class(ATTACHMENT)
             .children(drawer),
       ),
+      shoulder,
     );
 };
+
+/**
+ * apps/web's ComposerStashBadge: a shoulder tab at the dock's end naming the stash and its count,
+ * which opens the stash over the prompt.
+ */
+export const StashBadge = (
+  h: H,
+  options: { readonly m: M; readonly count: number; readonly open: boolean },
+) =>
+  options.count === 0
+    ? null
+    : h.div
+        .key("stash-badge")
+        .attr("data-slot", "composer-banner")
+        .attr("data-composer-banner-surface", "attached")
+        .attr("data-composer-banner-width", "content")
+        .attr("data-composer-shoulder-tab", "")
+        .attr("data-variant", "default")
+        .class(bannerRootClass("default", "comfortable"), "ml-auto w-fit shrink-0")
+        .children(
+          h.button
+            .attr("type", "button")
+            .attr("data-composer-banner-row", "true")
+            .attr("data-prompt-stash-badge", "true")
+            .attr(
+              "aria-label",
+              options.m(msg`Stashed prompts: ${{ count: options.count }}. Open stash.`),
+            )
+            .attr("aria-expanded", options.open ? "true" : "false")
+            .class(
+              ROW,
+              "transition-colors duration-200",
+              options.open
+                ? "pointer-events-none text-foreground"
+                : "cursor-pointer text-muted-foreground hover:text-foreground",
+            )
+            .on("click", ComposerMessage.ToggledStash())
+            .children(
+              h.span
+                .attr("aria-hidden", "true")
+                .attr("data-slot", "composer-banner-icon")
+                .class(ICON)
+                .children(LucideIcon(h, Bookmark, { size: 12 })),
+              h.span
+                .attr("data-slot", "composer-banner-content")
+                .class(CONTENT)
+                .children(
+                  options.m(msg({ context: "noun, saved prompts set aside for later" })`Stash`),
+                ),
+              h.span
+                .attr("data-slot", "composer-banner-actions")
+                .class(ACTIONS)
+                .children(
+                  h.span
+                    .class(
+                      "inline-flex min-w-(--composer-banner-icon-column,1em) flex-none justify-center font-medium text-muted-foreground tabular-nums",
+                    )
+                    .children(String(options.count)),
+                ),
+            ),
+        );
 
 /** apps/web's ghost `xs` banner action. */
 export const BannerAction = (h: H, label: string, onPress: ComposerMessage) =>
@@ -430,6 +525,171 @@ const projectCloneItem = (h: H, clone: ProjectCloneNotice, m: M): ComposerBanner
   };
 };
 
+type Defined<T> = Exclude<T, null | undefined>;
+
+/** apps/web's modelFallbackBannerItem. */
+const modelFallbackItem = (
+  h: H,
+  model: ComposerView,
+  fallback: Defined<ComposerProps["modelFallback"]>,
+  m: M,
+): ComposerBannerItem => {
+  const provider = fallback.defaultProviderName;
+  return {
+    id: "fallback-model",
+    variant: "info",
+    icon: LucideIcon(h, Gauge, { size: 12 }),
+    title: m(msg`Using ${{ model: fallback.fallbackModelName }}`),
+    description:
+      fallback.resetsAt === null
+        ? m(msg`${{ provider }} is out of usage`)
+        : m(
+            msg`${{ provider }} is out of usage · resets ${{
+              time: formatUpcomingTimestamp(
+                fallback.resetsAt,
+                model.settings.timestampFormat,
+                undefined,
+                undefined,
+                m,
+              ),
+            }}`,
+          ),
+    actions: [
+      BannerAction(
+        h,
+        m(msg`Use ${{ model: fallback.defaultModelName }}`),
+        ComposerMessage.PressedUseDefaultModel(),
+      ),
+    ],
+    dismiss: {
+      label: m(msg("Dismiss fallback model notice")),
+      message: ComposerMessage.DismissedModelFallback({ key: fallback.key }),
+    },
+  };
+};
+
+/** apps/web's branchMismatchBannerItem, without the branch name's tooltip. */
+const branchMismatchItem = (
+  h: H,
+  mismatch: Defined<ComposerProps["branchMismatch"]>,
+  m: M,
+): ComposerBannerItem => ({
+  id: `branch-mismatch:${mismatch.key}`,
+  variant: "info",
+  icon: LucideIcon(h, GitBranch, { size: 12 }),
+  title: m(msg`Branch changed from ${{ branch: mismatch.threadBranch }}`),
+  actions: [
+    Button(h, {
+      size: "xs",
+      variant: "ghost",
+      disabled: mismatch.restoreDisabled,
+      onPress: ComposerMessage.PressedRestoreBranch(),
+    }).children(mismatch.restoring ? m(msg("Restoring...")) : m(msg("Restore branch"))),
+  ],
+  dismiss: {
+    label: m(msg("Dismiss branch change notice")),
+    message: ComposerMessage.DismissedBranchMismatch({ key: mismatch.key }),
+  },
+});
+
+/** apps/web's useThreadHandoffBannerItem. */
+const handoffItem = (
+  h: H,
+  handoff: Defined<ComposerProps["handoff"]>,
+  m: M,
+): ComposerBannerItem => {
+  const machine = handoff.machine;
+  const icon = LucideIcon(h, MonitorUp, { size: 12 });
+  const id = `thread-handoff:${handoff.handoffId}:${handoff.state}`;
+  const action = (label: string, action: "cancel" | "adopt" | "open" | "retry", disabled = false) =>
+    Button(h, {
+      size: "xs",
+      variant: "ghost",
+      disabled,
+      onPress: ComposerMessage.PressedHandoffAction({ action }),
+    }).children(label);
+  switch (handoff.state) {
+    case "adopt":
+      return {
+        id,
+        variant: "info",
+        icon,
+        title: m(msg("This thread was moved here over a limited link")),
+        description: m(
+          msg`Its agent can change only what ${{ origin: handoff.origin }} started here and cannot use this machine's links, until you make it a normal thread.`,
+        ),
+        ...(handoff.canAdopt
+          ? { actions: [action(m(msg("Make it a normal thread")), "adopt", handoff.busy)] }
+          : {}),
+      };
+    case "pending":
+      return {
+        id,
+        variant: "info",
+        icon,
+        title: m(msg`Moving to ${{ machine }} when this turn ends`),
+        description: m(msg("Sending a message keeps it here instead.")),
+        actions: [action(m(msg("Keep it here")), "cancel", handoff.busy || !handoff.canMove)],
+      };
+    case "departing":
+      return { id, variant: "info", icon, title: m(msg`Moving to ${{ machine }}…`) };
+    case "departed":
+      return {
+        id,
+        variant: "info",
+        icon,
+        title: m(msg`This thread continues on ${{ machine }}`),
+        description: m(msg("This copy is read-only.")),
+        actions: [
+          Button(h, {
+            size: "xs",
+            variant: "ghost",
+            onPress: ComposerMessage.PressedHandoffAction({ action: "open" }),
+          }).children(m(msg`Open on ${{ machine }}`), LucideIcon(h, ArrowUpRight, { size: 14 })),
+        ],
+      };
+    case "failed":
+      return {
+        id,
+        variant: "error",
+        icon: LucideIcon(h, TriangleAlert, { size: 12 }),
+        title: m(msg`Could not move to ${{ machine }}`),
+        description: handoff.error,
+        ...(handoff.canMove ? { actions: [action(m(msg("Try again")), "retry")] } : {}),
+        dismiss: {
+          label: m(msg("Dismiss")),
+          message: ComposerMessage.DismissedHandoff({ handoffId: handoff.handoffId }),
+        },
+      };
+  }
+};
+
+/** apps/web's heldComposerSendBannerItem: a send waiting for its images. */
+const heldSendItem = (h: H, model: ComposerView, m: M): ComposerBannerItem => {
+  const preparing = model.pending.filter(
+    (entry) => entry.type === "image" && entry.status === "uploading",
+  ).length;
+  return {
+    id: "held-composer-send",
+    variant: "info",
+    icon: Spinner(h, { size: 12, resolve: m }).attr("aria-hidden", "true"),
+    title:
+      preparing > 0
+        ? m(
+            msg`${plural(
+              { count: preparing },
+              {
+                one: "Sending once image is ready",
+                other: part`Sending once ${{ count: preparing }} images are ready`,
+              },
+            )}`,
+          )
+        : m(msg("Sending message")),
+    description: m(msg("Edit or press Esc to cancel")),
+    actions: [BannerAction(h, m(msg("Cancel")), ComposerMessage.CancelledHeldSend())],
+  };
+};
+
 /**
  * apps/web's system and composer banners this composer can know about: the environment going
  * offline or reconnecting, a running or failed server update, and an armed fresh session.
@@ -444,12 +704,38 @@ export const composerBannerItems = (
     readonly onThread: boolean;
     /** A disconnect is on its way, so its action is disabled. */
     readonly disconnecting: boolean;
+    readonly extensionStatuses: ReadonlyArray<string>;
+    readonly props: ComposerProps;
     readonly m: M;
   },
 ): ReadonlyArray<ComposerBannerItem> => {
-  const { model, m } = input;
+  const { model, m, props } = input;
   const items: Array<ComposerBannerItem> = [];
+  const fallback = props.modelFallback ?? null;
+  if (fallback !== null && model.dismissedFallback !== fallback.key) {
+    items.push(modelFallbackItem(h, model, fallback, m));
+  }
   const { connection, serverUpdate } = model.notices;
+  const denial = props.runtimeModeDenial ?? null;
+  if (denial !== null) {
+    items.push({
+      id: "managed-runtime-mode",
+      variant: "warning",
+      icon: LucideIcon(h, Building, { size: 12 }),
+      title: denial.title,
+      ...(denial.fallback === null
+        ? {}
+        : {
+            actions: [
+              BannerAction(
+                h,
+                m(msg`Switch to ${{ mode: m(RUNTIME_MODE_CONFIG[denial.fallback].label) }}`),
+                ComposerMessage.PickedRuntimeMode({ runtimeMode: denial.fallback }),
+              ),
+            ],
+          }),
+    });
+  }
   if (model.replacing !== null) {
     items.push({
       id: "replacing",
@@ -571,12 +857,40 @@ export const composerBannerItems = (
     });
   }
   if (model.limitRecovery !== null) items.push(limitRecoveryItem(h, model, model.limitRecovery, m));
+  if (model.sendAfterUpload && model.uploading > 0) items.push(heldSendItem(h, model, m));
+  if (input.extensionStatuses.length > 0) {
+    items.push({
+      id: "pi-extension-status",
+      variant: "default",
+      icon: h.span.children("▸"),
+      title: `Pi · ${input.extensionStatuses.join(" · ")}`,
+    });
+  }
   if (model.projectClone !== null) items.push(projectCloneItem(h, model.projectClone, m));
   if (
     model.providerStatus !== null &&
     !input.dismissedProviderStatus.includes(model.providerStatus.key)
   ) {
     items.push(providerStatusItem(h, model, model.providerStatus, m));
+  }
+  const handoff = props.handoff ?? null;
+  if (handoff !== null) items.push(handoffItem(h, handoff, m));
+  const mismatch = props.branchMismatch ?? null;
+  if (mismatch !== null) items.push(branchMismatchItem(h, mismatch, m));
+  // apps/web adds the reply after the thread's own notices.
+  if (model.replyTo !== null) {
+    const { subagents, citation } = model.replyTo;
+    items.push({
+      id: "reply-to",
+      variant: "default",
+      icon: LucideIcon(h, Reply, { size: 12 }),
+      title: subagents
+        ? m(msg`Replying to ${{ titles: subagents.map((subagent) => subagent.title).join(", ") }}`)
+        : m(msg("Replying to")),
+      description: assistantCitationLabel(citation),
+      descriptionPress: ComposerMessage.PressedReplySource(),
+      dismiss: { label: m(msg("Cancel reply")), message: ComposerMessage.CancelledReply() },
+    });
   }
   return items;
 };

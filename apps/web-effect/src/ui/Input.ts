@@ -73,7 +73,8 @@ export const Input = <M>(
         mergeClasses(
           inputClass(options),
           options.appearance === "bare"
-            ? "h-6.5 rounded-none border-0 bg-transparent! ps-5 shadow-none focus-visible:ring-0"
+            ? // apps/web's ComboboxSearchInput: 26px at every width, so `sm:h-7` must not win.
+              "h-6.5 rounded-none border-0 bg-transparent! ps-5 font-sans text-sm leading-6.5 shadow-none focus-visible:ring-0 sm:h-6.5"
             : null,
           options.monospace ? "font-mono" : null,
         ),

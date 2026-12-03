@@ -22,6 +22,7 @@ import {
   type ServerProvider,
   type VoiceMicrophoneEntry,
   type OrchestrationV2LimitRecoveryUpdate,
+  type ResponseContextRecord,
 } from "@t3tools/contracts";
 import {
   collectComposerContextReferences,
@@ -89,6 +90,7 @@ import { storedJson, storedString } from "../lib/storage.ts";
 import type { UploadedAttachment } from "../model.ts";
 import * as Environments from "./Environments.ts";
 import * as T3Rpc from "./T3Rpc.ts";
+import { discardUnusedSideChat } from "../components/sideChat/sideChatApi.ts";
 
 const COMPOSER_FAILURES = {
   compact: "Compaction failed",
@@ -194,6 +196,9 @@ export const composerErrorText = (error: { readonly _tag: string; readonly messa
   }
 };
 
+/** apps/web's waitForThreadShell timeout for a forked side chat to reach this client. */
+const SIDE_CHAT_ARRIVAL = "5 seconds";
+
 export class ComposerApi extends Context.Service<
   ComposerApi,
   {
@@ -273,6 +278,8 @@ export class ComposerApi extends Context.Service<
       sourceThreadId: ThreadId,
       runtimeMode: RuntimeModeValue | null,
     ) => Effect.Effect<ThreadId, ComposerError>;
+    /** Deletes a side chat that got no message or run, after its start failed past the fork. */
+    readonly discardSideChat: (threadId: ThreadId) => Effect.Effect<void>;
     /** apps/web's usage-limit recovery state for a thread whose latest run hit a limit. */
     readonly limitRecovery: (threadId: ThreadId) => Stream.Stream<LimitRecoveryNotice | null>;
     readonly updateLimitRecovery: (input: {
@@ -605,8 +612,16 @@ export function messageContext(
   mentions: ReadonlyArray<ThreadMention>,
   attachments: ReadonlyArray<UploadedAttachment> = [],
   annotations: ReadonlyArray<CitedContextRecord> = [],
+  replyTo?: ResponseContextRecord,
 ) {
-  if (mentions.length === 0 && attachments.length === 0 && annotations.length === 0) return {};
+  if (
+    mentions.length === 0 &&
+    attachments.length === 0 &&
+    annotations.length === 0 &&
+    replyTo === undefined
+  ) {
+    return {};
+  }
   const linked = new Set(collectComposerContextReferences(text).map((ref) => ref.contextId));
   const records = [
     ...mentions
@@ -630,6 +645,8 @@ export function messageContext(
       ),
     ),
     ...annotations.filter((record) => linked.has(record.contextId)),
+    // apps/web's buildMessageContext: the reply travels without a reference in the text.
+    ...(replyTo === undefined ? [] : [replyTo]),
   ];
   return records.length > 0 ? { context: { version: 1 as const, records } } : {};
 }
@@ -814,6 +831,7 @@ const make = Effect.gen(function* () {
         input.threadMentions,
         input.attachments,
         input.annotations,
+        input.replyTo,
       ),
       type: "message.dispatch",
       commandId,
@@ -1054,6 +1072,9 @@ const make = Effect.gen(function* () {
     readonly commandId: CommandId;
   } | null>(null);
 
+  const discardSideChat = (threadId: ThreadId) =>
+    discardUnusedSideChat(threadId).pipe(Effect.provideService(T3Rpc.T3Rpc, rpc), Effect.ignore);
+
   const forkSideChat = Effect.fn("ComposerApi.forkSideChat")(function* (
     sourceThreadId: ThreadId,
     runtimeMode: RuntimeModeValue | null,
@@ -1083,8 +1104,34 @@ const make = Effect.gen(function* () {
         ),
         Effect.mapError((cause) => new ComposerRequestError({ operation: "forkSideChat", cause })),
       );
-    if (runtimeMode !== null) {
-      yield* setRuntimeMode({ threadId: fork.targetThreadId, runtimeMode });
+    // apps/web's useSideChat: a start that fails after the fork drops the empty side chat.
+    const discard = discardSideChat(fork.targetThreadId);
+    const environmentId = yield* rpc.environmentId;
+    const arrived = yield* shells.changes(environmentId).pipe(
+      Stream.filterMap((state) => Result.fromOption(state.snapshot, () => undefined)),
+      Stream.filterMap((snapshot) =>
+        Result.fromOption(
+          Option.fromUndefinedOr(
+            snapshot.threads.find((thread) => thread.id === fork.targetThreadId),
+          ),
+          () => undefined,
+        ),
+      ),
+      Stream.runHead,
+      Effect.timeoutOption(SIDE_CHAT_ARRIVAL),
+      Effect.map(Option.flatten),
+    );
+    if (Option.isNone(arrived)) {
+      yield* discard;
+      return yield* new ComposerRequestError({
+        operation: "forkSideChat",
+        cause: msg("The side chat was created, but it did not reach this client."),
+      });
+    }
+    if (runtimeMode !== null && runtimeMode !== arrived.value.runtimeMode) {
+      yield* setRuntimeMode({ threadId: fork.targetThreadId, runtimeMode }).pipe(
+        Effect.tapError(() => discard),
+      );
     }
     return fork.targetThreadId;
   });
@@ -1417,6 +1464,7 @@ const make = Effect.gen(function* () {
         ),
       ),
     forkSideChat,
+    discardSideChat,
     restartAgentSession,
     notices,
     retryConnection: (environmentId) => environments.retry(environmentId),

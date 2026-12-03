@@ -10,8 +10,10 @@ import {
   SnapShotSource,
   SpeechBenchmarkTier,
   SpeechStreamText,
+  ResponseContextRecord,
   TerminalContextRecord,
   ThreadId,
+  TurnItemId,
   VoiceMicrophoneEntry,
 } from "@t3tools/contracts";
 import { UiAtom, UiSchema } from "effect/ui";
@@ -25,7 +27,7 @@ import {
   QuestionAnswers,
   UploadedAttachment,
 } from "../../model.ts";
-import { QuestionDraft } from "../../domain/composer/pendingQuestion.ts";
+import { QuestionDraft, SetAsideAnswer } from "../../domain/composer/pendingQuestion.ts";
 import { ReviewCommentContext } from "../panel/reviewCommentContext.ts";
 import {
   CitedContextRecord,
@@ -79,12 +81,51 @@ export const ComposerAsk = UiSchema.TaggedEnum({
   },
   /** apps/web's rewind checks: whether the draft has room for `count` more attachments now. */
   CheckRoom: { count: Schema.Number },
+  /**
+   * Cancel a queued-message edit loaded with `Replace`, as the queue's inline Cancel does: the
+   * set-aside draft comes back and the composer emits `CancelledReplacement`.
+   */
+  CancelReplacement: {},
   /** Hand focus back to the prompt. */
   Focus: {},
   /** Files dropped on the chat around the composer, attached as a drop on it would be. */
   Attach: { files: Schema.Array(Schema.instanceOf(File)) },
   /** apps/web's pasteTextAtEnd: a paste made with focus outside the prompt, added at its end. */
   PasteAtEnd: { text: Schema.String, asText: Schema.Boolean },
+  /**
+   * apps/web's placeLinkedPrompt: a prompt from a link replaces an empty draft (or one equal to
+   * it); otherwise a toast offers "Replace draft". `hiddenCharacters` were stripped from it and
+   * warn. `replace` is that toast's action, sent back by the owner of the Toast provider: place
+   * the prompt without asking or warning again.
+   */
+  PlacePrompt: {
+    text: Schema.String,
+    hiddenCharacters: Schema.Number,
+    replace: Schema.optional(Schema.Boolean),
+  },
+  /** A linked prompt could not be read; the draft stays as it is. */
+  LinkedPromptFailed: { message: Schema.String },
+  /**
+   * apps/web's sendAppMessage: `text` sent as a user message queued after the active turn, on the
+   * thread's model, as an MCP app's message. The draft is left alone.
+   */
+  SendQueued: { text: Schema.String },
+  /**
+   * apps/web's replyToResponse: the next message replies to this response, named in a banner and
+   * sent as a response context record. Refused, with a toast, while a question is open.
+   */
+  ReplyTo: {
+    citation: AssistantCitation,
+    itemId: TurnItemId,
+    /** The subagents whose results the response reported on. */
+    subagents: Schema.Array(
+      Schema.Struct({
+        threadId: ThreadId,
+        title: Schema.String,
+        environmentId: Schema.optional(EnvironmentId),
+      }),
+    ),
+  },
 });
 export type ComposerAsk = typeof ComposerAsk.Type;
 
@@ -112,7 +153,7 @@ export const ComposerProps = Schema.Struct({
   modelSelectionOptions: Schema.optional(Schema.Array(ModelOptionSelection)),
   interactionMode: Schema.String,
   modelOptions: Schema.Array(ProviderModelOption),
-  /** The app's appearance, for the file preview a staged file opens in. */
+  /** The app's appearance, for a staged file's preview and the question's markdown. */
   theme: Schema.optional(Schema.Literals(["dark", "light"])),
   /** Shows the permissions control; with a `threadId` the composer applies changes itself. */
   runtimeMode: Schema.optional(Schema.String),
@@ -166,10 +207,92 @@ export const ComposerProps = Schema.Struct({
   pendingQuestion: Schema.optional(Schema.NullOr(PendingQuestion)),
   /** The answer, or a dismissal, is on its way. */
   answeringQuestion: Schema.optional(Schema.Boolean),
+  /**
+   * apps/web's extensionStatusBannerItem: the texts of the selected provider's live session
+   * extension statuses (client-runtime deriveProviderExtensionStatuses), shown as one banner.
+   */
+  extensionStatuses: Schema.optional(Schema.Array(Schema.String)),
+  /**
+   * apps/web's canResume (already false for a missing workspace): the thread stopped and can go
+   * on. An empty draft then offers "Resume thread", and pressing it emits `RequestedResume`.
+   */
+  canResume: Schema.optional(Schema.Boolean),
+  /**
+   * apps/web's modelFallbackBannerItem, for a draft started on a fallback model because the
+   * default provider is out of usage. `key` names the fallback window a dismissal hides.
+   */
+  modelFallback: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        key: Schema.String,
+        fallbackModelName: Schema.String,
+        defaultProviderName: Schema.String,
+        defaultModelName: Schema.String,
+        /** ISO time the default provider's usage resets, when known. */
+        resetsAt: Schema.NullOr(Schema.String),
+        defaultProvider: ProviderInstanceId,
+        defaultModel: Schema.String,
+      }),
+    ),
+  ),
+  /**
+   * apps/web's branchMismatchBannerItem: the local checkout is on another branch than the thread
+   * last ran on, and the user has not dismissed it (`key`) this session.
+   */
+  branchMismatch: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        key: Schema.String,
+        threadBranch: Schema.String,
+        currentBranch: Schema.String,
+        restoreDisabled: Schema.Boolean,
+        restoring: Schema.Boolean,
+      }),
+    ),
+  ),
+  /**
+   * apps/web's useThreadHandoffBannerItem: `adopt` for a thread moved here over a limited link
+   * (`origin` names where from), else the move's state toward `machine`. A failed move the user
+   * dismissed is not passed.
+   */
+  handoff: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        state: Schema.Literals(["adopt", "pending", "departing", "departed", "failed"]),
+        handoffId: Schema.String,
+        machine: Schema.String,
+        origin: Schema.String,
+        error: Schema.NullOr(Schema.String),
+        /** canMoveThreadsAtom: Keep it here and Try again are offered. */
+        canMove: Schema.Boolean,
+        /** The adopt command's permission. */
+        canAdopt: Schema.Boolean,
+        /** A cancel or adopt is on its way, which disables its button. */
+        busy: Schema.Boolean,
+      }),
+    ),
+  ),
+  /**
+   * apps/web's managed-runtime-mode banner: why the policy blocks the current permission mode,
+   * and the mode "Switch to {mode}" picks, when there is one.
+   */
+  runtimeModeDenial: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({ title: Schema.String, fallback: Schema.NullOr(RuntimeModeValue) }),
+    ),
+  ),
 });
 export type ComposerProps = typeof ComposerProps.Type;
 
-export const ComposerPanel = Schema.Literals(["none", "model", "runtime", "stash", "attach"]);
+/** `overflow` is the narrow footer's "More composer controls" menu, holding permissions. */
+export const ComposerPanel = Schema.Literals([
+  "none",
+  "model",
+  "runtime",
+  "overflow",
+  "stash",
+  "attach",
+]);
 export type ComposerPanel = typeof ComposerPanel.Type;
 
 /** apps/web's dictation phases; `cleaning` is transcript cleanup, which the user can skip. */
@@ -337,6 +460,8 @@ export const ComposerModel = Schema.Struct({
   voice: VoiceState,
   /** The live transcript while the environment streams the recording. */
   voicePreview: Schema.NullOr(SpeechStreamText),
+  /** Where the transcript goes: the prompt, or the open citation comment. */
+  voiceTarget: Schema.Literals(["prompt", "comment"]),
   /** The transcript waiting on cleanup, which Skip inserts as it is. */
   voiceTranscript: Schema.NullOr(Schema.String),
   /** Finish was asked for while the recording was still starting. */
@@ -392,6 +517,24 @@ export const ComposerModel = Schema.Struct({
   alternateHeld: Schema.Boolean,
   /** The answers being given to `pendingQuestion`, while the thread's own draft waits. */
   questionDraft: Schema.NullOr(QuestionDraft),
+  /**
+   * apps/web's composer typing guard: prompt edits typed since the last 1.5 s pause, a send or
+   * leaving the prompt. A question that arrives meanwhile is held back, so keys meant for the
+   * draft do not land in its answer.
+   */
+  typingEdits: Schema.Number,
+  /** The question shown above the prompt; one that has not arrived yet waits a beat to be seen. */
+  shownQuestion: Schema.NullOr(RuntimeRequestId),
+  /** The question held back while typing, shown once typing pauses. */
+  heldQuestion: Schema.NullOr(RuntimeRequestId),
+  /** Typed answers an option set aside into the draft, which undo can take back out. */
+  setAsideAnswers: Schema.Array(SetAsideAnswer),
+  /** The model fallback windows dismissed in this composer (apps/web's dismissedFallbackWindow). */
+  dismissedFallback: Schema.NullOr(Schema.String),
+  /** apps/web's draft replyTo: the response the next message replies to. */
+  replyTo: Schema.NullOr(ResponseContextRecord),
+  /** Workspaces (`provider\u0000cwd`) whose skill scan finished, found or not. */
+  scannedWorkspaces: Schema.Array(Schema.String),
 });
 export type ComposerModel = typeof ComposerModel.Type;
 
@@ -419,6 +562,21 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   ReceivedFocusRequest: { seq: Schema.Number },
   ReceivedAttachRequest: { seq: Schema.Number, files: Schema.Array(Schema.instanceOf(File)) },
   ReceivedPasteRequest: { seq: Schema.Number, text: Schema.String, asText: Schema.Boolean },
+  ReceivedSendQueuedRequest: { seq: Schema.Number, text: Schema.String },
+  ReceivedCancelReplacementRequest: { seq: Schema.Number },
+  ReceivedPlacePromptRequest: {
+    seq: Schema.Number,
+    text: Schema.String,
+    hiddenCharacters: Schema.Number,
+    replace: Schema.Boolean,
+  },
+  ReceivedLinkedPromptFailure: { seq: Schema.Number, message: Schema.String },
+  FailedSendQueued: { message: Schema.String },
+  ReceivedReplyRequest: { seq: Schema.Number, response: ResponseContextRecord },
+  CancelledReply: {},
+  PressedReplySource: {},
+  /** The provider was asked for this workspace's skills, and answered or failed. */
+  FinishedWorkspaceScan: { key: Schema.String },
   MovedCaret: { cursor: Schema.Number },
   /** The prompt editor's text and caret after an edit or a caret move. */
   EditedPrompt: { value: Schema.String, cursor: Schema.Number, textChanged: Schema.Boolean },
@@ -565,6 +723,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   },
   ToggledModelPicker: {},
   UpdatedModelQuery: { query: Schema.String },
+  /** Left in an empty model search, or Shift+Tab, as apps/web moves focus to the provider rail. */
+  PressedModelSearchRailKey: {},
   SelectedPickerProvider: { provider: PickerTab },
   MovedModelHighlight: { delta: Schema.Number },
   HoveredModelRow: { index: Schema.Number },
@@ -608,6 +768,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
     voiceAvailable: Schema.Boolean,
   },
   PressedVoice: {},
+  /** The citation comment editor's own dictation (apps/web's TextFieldSpeechControls). */
+  PressedCommentVoice: {},
   PressedFinishVoice: {},
   CancelledVoice: {},
   StartedVoice: {},
@@ -687,6 +849,18 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   },
   SucceededDisconnectServer: {},
   FailedDisconnectServer: { message: Schema.String },
+  PressedUseDefaultModel: {},
+  DismissedModelFallback: { key: Schema.String },
+  PressedRestoreBranch: {},
+  DismissedBranchMismatch: { key: Schema.String },
+  PressedHandoffAction: { action: Schema.Literals(["cancel", "adopt", "open", "retry"]) },
+  DismissedHandoff: { handoffId: Schema.String },
+  /** The held send's Cancel, Escape in the prompt, or an edit: the message is not sent. */
+  CancelledHeldSend: {},
+  /** A pending question reached the composer, which shows it unless typing holds it back. */
+  ArrivedQuestion: { requestId: RuntimeRequestId },
+  /** Prompt typing paused for apps/web's COMPOSER_TYPING_IDLE_MS. */
+  ElapsedTypingIdle: {},
   /** An option of the open question, pressed or picked by its number key. */
   PickedQuestionOption: { value: Schema.String },
   /** A single choice was shown picked for a moment, so the question moves on. */
@@ -736,6 +910,19 @@ export const ComposerEvents = UiSchema.TaggedEnum({
   CheckedRoom: { error: Schema.NullOr(Schema.String) },
   CancelledReplacement: { id: Schema.String },
   RequestedStop: {},
+  /** "Resume thread", or Enter in an empty draft, on a thread that `canResume`. */
+  RequestedResume: {},
+  /** "Restore branch" on the branch-change banner. */
+  RequestedRestoreBranch: {},
+  /** The branch-change banner was dismissed; apps/web keeps that for the session. */
+  DismissedBranchMismatch: { key: Schema.String },
+  /**
+   * A handoff banner action: cancel ("Keep it here"), adopt ("Make it a normal thread"), open
+   * ("Open on {machine}") or retry ("Try again", which opens the handoff dialog).
+   */
+  RequestedHandoff: { action: Schema.Literals(["cancel", "adopt", "open", "retry"]) },
+  /** A failed handoff's notice was dismissed; apps/web keeps that in dismissedThreadHandoffsAtom. */
+  DismissedHandoff: { handoffId: Schema.String },
   /** ArrowUp went past the oldest loaded prompt; load `promptHistoryEarlier`. */
   RequestedEarlierPrompts: {},
   SelectedModel: { provider: ProviderInstanceId, model: Schema.String },

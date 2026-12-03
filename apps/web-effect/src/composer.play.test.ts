@@ -9,6 +9,7 @@ import {
   ProviderInstanceId,
   RuntimeRequestId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import { Component, Router } from "effect/ui";
 import { Html } from "effect/ui/html";
@@ -52,9 +53,10 @@ import { THREAD_DRAG_TYPE } from "./components/sidebar/SidebarRows.ts";
 import * as ComposerApi from "./services/ComposerApi.ts";
 import * as T3Server from "./services/T3Server.ts";
 import { Toast } from "./ui/index.ts";
+import { Confirmations } from "./ui/Confirmations.ts";
+import { ImageLightbox } from "./ui/ImageLightbox.ts";
 import * as SettingsCoreApi from "./services/SettingsCoreApi.ts";
 import { I18n } from "./i18n/I18n.ts";
-import { ImageLightbox } from "./ui/ImageLightbox.ts";
 import * as ComposerApiFixtures from "./services/ComposerApi.test-fixtures.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 import * as LinkedEnvironmentsFixtures from "./services/LinkedEnvironments.test-fixtures.ts";
@@ -83,7 +85,7 @@ const HostedComposer = Html.component({
           }),
       }),
   })
-  .pipe(Component.provide(ImageLightbox.layer));
+  .pipe(Component.provide([Confirmations.layer, ImageLightbox.layer]));
 
 // TestHost runs no mounts, so the prompt editor's reports are sent as its mount would send them.
 const edited = (value: string): PromptEditorEvent => ({
@@ -142,7 +144,7 @@ const HostedNewThreadView = Html.component({
           }),
       }),
   })
-  .pipe(Component.provide(ImageLightbox.layer));
+  .pipe(Component.provide([Confirmations.layer, ImageLightbox.layer]));
 
 const modelOptions = [
   {
@@ -957,5 +959,149 @@ it.effect("a digit key picks the open question's option, unless typed into a fie
     yield* play.press("2");
     yield* play.expect(e2e).toHaveAttribute("aria-pressed", "true");
     yield* play.expect(HtmlLocator.role("button", { name: "Submit" })).toExist();
+  }).pipe(Effect.provide(composerLayers({}))),
+);
+
+it.effect("a slash query the provider's finished workspace scan has no match for says so", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.mounted(MountPromptEditor, edited("/@src"));
+    yield* play.expect(Locator.text("No matching command.")).toExist();
+    yield* play.expect(Locator.text("Searching workspace skills...")).toBeAbsent();
+  }).pipe(Effect.provide(composerLayers({}))),
+);
+
+it.effect(
+  "an app's message is queued after the turn on the thread's model, leaving the draft",
+  () => {
+    const sent: Array<SendPromptInput> = [];
+    return Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, {
+        ...threadComposerProps,
+        isRunning: true,
+        request: { seq: 1, ask: ComposerAsk.SendQueued({ text: "From the app" }) },
+      });
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+      assert.strictEqual(sent.length, 1);
+      assert.strictEqual(sent[0]?.text, "From the app");
+      assert.strictEqual(sent[0]?.dispatchMode, "queue");
+      assert.strictEqual(sent[0]?.model, "gpt-5");
+      yield* expectDraft(play, "");
+    }).pipe(Effect.provide(composerLayers({ onSend: (input) => sent.push(input) })));
+  },
+);
+
+const repliedCitation: AssistantCitation = {
+  version: 1,
+  environmentId: memoryEnvironmentId,
+  threadId: ThreadId.make("thread-1"),
+  messageId: MessageId.make("msg-answer"),
+  text: "Added clamp to src/math.ts.",
+  start: 0,
+  end: 27,
+  prefix: "",
+  suffix: "",
+};
+
+it.effect("a reply names the response in a banner and sends it as context", () => {
+  const sent: Array<SendPromptInput> = [];
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, {
+      ...threadComposerProps,
+      request: {
+        seq: 1,
+        ask: ComposerAsk.ReplyTo({
+          citation: repliedCitation,
+          itemId: TurnItemId.make("item-answer"),
+          subagents: [],
+        }),
+      },
+    });
+    yield* play.expect(Locator.text("Replying to")).toExist();
+    yield* play.mounted(MountPromptEditor, edited("Why there?"));
+    yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+    yield* expectDraft(play, "");
+    assert.strictEqual(sent[0]?.replyTo?.kind, "response");
+    assert.strictEqual(sent[0]?.replyTo?.citation.messageId, "msg-answer");
+    yield* play.expect(Locator.text("Replying to")).toBeAbsent();
+  }).pipe(Effect.provide(composerLayers({ onSend: (input) => sent.push(input) })));
+});
+
+it.effect("a narrow footer's More composer controls menu holds the permissions", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, {
+      ...threadComposerProps,
+      runtimeMode: "approval-required",
+    });
+    yield* play.click(HtmlLocator.role("button", { name: "More composer controls" }));
+    yield* play.click(HtmlLocator.role("menuitemradio", { name: /^Full access/ }));
+    // Back on the default mode, neither the chip nor its overflow has anything to show.
+    yield* play.expect(HtmlLocator.role("button", { name: "More composer controls" })).toBeAbsent();
+  }).pipe(Effect.provide(composerLayers({}))),
+);
+
+it.effect("a thread whose provider the server no longer offers points to provider settings", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, {
+      ...threadComposerProps,
+      provider: ProviderInstanceId.make("retired"),
+    });
+    yield* play.expect(HtmlLocator.role("button", { name: "Open provider settings" })).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: /^GPT-5/ })).toBeAbsent();
+  }).pipe(Effect.provide(composerLayers({}))),
+);
+
+it.effect("thread notices from the parent show above the composer, as apps/web's", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, {
+      ...threadComposerProps,
+      handoff: {
+        state: "pending",
+        handoffId: "handoff-1",
+        machine: "nucbox",
+        origin: "",
+        error: null,
+        canMove: true,
+        canAdopt: false,
+        busy: false,
+      },
+      branchMismatch: {
+        key: "thread-1:main",
+        threadBranch: "feature/x",
+        currentBranch: "main",
+        restoreDisabled: false,
+        restoring: false,
+      },
+      runtimeModeDenial: {
+        title: "Your organization does not allow Full access",
+        fallback: "auto",
+      },
+    });
+    yield* play.expect(Locator.text("Moving to nucbox when this turn ends")).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: "Keep it here" })).toExist();
+    yield* play.expect(Locator.text("Branch changed from feature/x")).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: /^Switch to / })).toExist();
+  }).pipe(Effect.provide(composerLayers({}))),
+);
+
+it.effect("the stash badge sits in the banner dock and opens the stash over the prompt", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.mounted(MountPromptEditor, edited("Park this idea"));
+    yield* play.press("s", { meta: true });
+    const badge = HtmlLocator.role("button", { name: "Stashed prompts: 1. Open stash." });
+    yield* play.click(badge);
+    yield* play
+      .expect(HtmlLocator.role("button", { name: "Restore stashed prompt: Park this idea" }))
+      .toExist();
+  }).pipe(Effect.provide(composerLayers({}))),
+);
+
+it.effect("Left in an empty model search moves focus to the provider rail", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.click(HtmlLocator.role("button", { name: /^GPT-5/ }));
+    yield* play.keydown(HtmlLocator.label("Search models"), "ArrowLeft");
+    yield* play.expect(HtmlLocator.role("button", { name: "Codex" })).toBeFocused();
   }).pipe(Effect.provide(composerLayers({}))),
 );

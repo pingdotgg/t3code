@@ -3,9 +3,14 @@ import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-import { Button, Popover } from "../../ui/index.ts";
+import type { SpeechStreamText } from "@t3tools/contracts";
+import { Mic } from "lucide";
+
+import { Button, LucideIcon, Popover } from "../../ui/index.ts";
+import { COMPOSER_ICON_BUTTON } from "./ComposerControls.ts";
+import { VoicePill } from "./ComposerVoice.ts";
 import { citationCommentAnchorId } from "./promptEditor/citationAnchor.ts";
-import type { ComposerModel } from "./composerState.ts";
+import type { ComposerModel, VoiceState } from "./composerState.ts";
 import { ComposerMessage } from "./composerState.ts";
 
 // apps/web's AssistantCitationCommentEditor. The quote's chip is drawn inline by the prompt editor.
@@ -15,8 +20,19 @@ type H = Html.H<ComposerMessage>;
 /** The comment field, which takes focus with the caret at its end when its popover opens. */
 export const CitationCommentRef = Html.ref("ComposerCitationComment", "textarea");
 
-const commentEditor = (h: H, m: M, draft: string) => {
+/** The composer's dictation, which the comment editor can take, as apps/web's text fields do. */
+export interface CommentVoice {
+  readonly voice: VoiceState;
+  /** The recording now running fills this comment, not the prompt. */
+  readonly dictatingHere: boolean;
+  readonly preview: SpeechStreamText | null;
+  readonly finishShortcut: string | null;
+}
+
+const commentEditor = (h: H, m: M, draft: string, speech: CommentVoice) => {
   const tooLong = draft.length > ASSISTANT_CITATION_MAX_COMMENT_LENGTH;
+  const recording = speech.dictatingHere && speech.voice !== "idle";
+  const voiceLabel = m(msg("Start voice input"));
   return h.div.attr("data-citation-comment-editor", "true").children(
     h.textarea
       .attr("aria-label", m(msg("Comment on selected text")))
@@ -36,6 +52,7 @@ const commentEditor = (h: H, m: M, draft: string) => {
         "field-sizing-content block max-h-40 min-h-16 w-full resize-none bg-transparent px-1 py-1.5 text-base outline-none placeholder:text-muted-foreground sm:text-sm",
       )
       .ref(CitationCommentRef)
+      .attr("readonly", recording ? "" : undefined)
       .value(draft)
       .on("input", ({ value }) => ComposerMessage.ChangedCitationComment({ draft: value }))
       .on(
@@ -56,6 +73,32 @@ const commentEditor = (h: H, m: M, draft: string) => {
           ),
         ),
     h.div.class("mt-2 flex flex-wrap items-center justify-end gap-2").children(
+      recording &&
+        speech.preview !== null &&
+        h.p
+          .attr("role", "status")
+          .class(
+            "order-first max-h-24 w-full overflow-y-auto rounded-lg border border-border/60 bg-muted/30 px-2.5 py-1.5 text-sm break-words whitespace-pre-wrap",
+          )
+          .children(
+            speech.preview.committed,
+            h.span.class("text-muted-foreground").children(speech.preview.tentative),
+          ),
+      recording && VoicePill(h, { voice: speech.voice, m, finishShortcut: speech.finishShortcut }),
+      speech.voice === "idle" &&
+        h.button
+          .attr("type", "button")
+          .attr("aria-label", voiceLabel)
+          .attr(
+            "title",
+            speech.finishShortcut ? `${voiceLabel} (${speech.finishShortcut})` : voiceLabel,
+          )
+          .class(COMPOSER_ICON_BUTTON)
+          .on("pointerdown", () => undefined, { preventDefault: "always" })
+          .on("click", ComposerMessage.PressedCommentVoice())
+          .children(
+            LucideIcon(h, Mic, { size: 16 }).attr("class", "pointer-events-none size-4 shrink-0"),
+          ),
       // Wrap as a pair so Save never lands alone on a new row under Cancel.
       h.div.class("flex gap-2").children(
         Button(h, {
@@ -92,6 +135,7 @@ export const CitationCommentPopover = (
   m: M,
   open: ComposerModel["citationComment"],
   draftKey: string | null,
+  speech: CommentVoice,
 ) =>
   open === null
     ? null
@@ -115,7 +159,7 @@ export const CitationCommentPopover = (
             Popover.Content(h, popover, {
               padding: "none",
               popupClass: "w-80 px-3 py-2",
-              children: [commentEditor(h, m, open.draft)],
+              children: [commentEditor(h, m, open.draft, speech)],
             }),
           ),
       });

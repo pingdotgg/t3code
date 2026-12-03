@@ -13,8 +13,10 @@ import {
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH, type AssistantCitation } from "@t3tools/contracts";
 import type {
+  EnvironmentId,
   FileContextRecord,
   ImageContextRecord,
+  ResponseContextRecord,
   ServerProviderSkill,
   ServerProviderSlashCommand,
 } from "@t3tools/contracts";
@@ -857,4 +859,39 @@ export function citationCommentDismissal(
   if (draft.trim() === (savedComment ?? "").trim()) return "close";
   if (draft.length > ASSISTANT_CITATION_MAX_COMMENT_LENGTH) return "keep-open";
   return "commit";
+}
+
+const RESPONSE_LABEL_MAX_CHARS = 64;
+
+/** apps/web's responseContextRecord: one record per response, so a second reply reuses it. */
+export function responseContextRecord(
+  input: Pick<ResponseContextRecord, "citation" | "itemId"> & {
+    readonly subagents: ReadonlyArray<{
+      readonly threadId: ThreadId;
+      readonly title: string;
+      readonly environmentId?: EnvironmentId | undefined;
+    }>;
+  },
+): ResponseContextRecord {
+  const text = input.citation.text;
+  const last = text.charCodeAt(RESPONSE_LABEL_MAX_CHARS - 1);
+  const end =
+    last >= 0xd800 && last <= 0xdbff ? RESPONSE_LABEL_MAX_CHARS - 1 : RESPONSE_LABEL_MAX_CHARS;
+  return {
+    version: 1,
+    kind: "response",
+    contextId: toKindScopedComposerContextId("response", input.citation.messageId),
+    label: sanitizeComposerContextLabel(text.slice(0, end), "response"),
+    citation: input.citation,
+    itemId: input.itemId,
+    ...(input.subagents.length > 0
+      ? {
+          subagents: input.subagents.slice(0, 20).map(({ title, environmentId, threadId }) => ({
+            threadId,
+            title: sanitizeComposerContextLabel(title, "response"),
+            ...(environmentId === undefined ? {} : { environmentId }),
+          })),
+        }
+      : {}),
+  };
 }

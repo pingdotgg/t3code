@@ -7,18 +7,20 @@ import {
 } from "@t3tools/client-runtime/connection";
 import type { RpcSession, WsRpcProtocolClient } from "@t3tools/client-runtime/rpc";
 import { EnvironmentServers } from "@t3tools/client-runtime/state/server";
-import { EnvironmentShells } from "@t3tools/client-runtime/state/shell";
+import { EMPTY_SHELL_STATE, EnvironmentShells } from "@t3tools/client-runtime/state/shell";
 import { ThreadOpens } from "@t3tools/client-runtime/state/thread-search";
 import {
   ORCHESTRATION_V2_WS_METHODS,
   ThreadId,
   type OrchestrationV2Command,
+  type OrchestrationV2ShellSnapshot,
 } from "@t3tools/contracts";
 import { assert, expect, it } from "@effect/vitest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { RpcClientError } from "effect/rpc";
 
@@ -112,7 +114,19 @@ const makeComposer = Effect.fn("ComposerApiTest.makeComposer")(function* (
         Layer.provide([
           rpc,
           EnvironmentsFixtures.makeMemory([]),
-          Layer.mock(EnvironmentShells.EnvironmentShells, {}),
+          // Each fork's side chat reaches this client at once, as its shell row arrives.
+          Layer.mock(EnvironmentShells.EnvironmentShells, {
+            changes: () =>
+              Stream.sync(() => ({
+                ...EMPTY_SHELL_STATE,
+                snapshot: Option.some({
+                  threads: forks.map((fork) => ({
+                    id: fork.targetThreadId,
+                    runtimeMode: "full-access",
+                  })),
+                } as unknown as OrchestrationV2ShellSnapshot),
+              })),
+          }),
           Layer.mock(EnvironmentServers.EnvironmentServers, { subscription: {} }),
           ThreadOpens.layer,
         ]),

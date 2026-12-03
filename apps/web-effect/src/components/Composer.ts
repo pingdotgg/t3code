@@ -1,6 +1,6 @@
 import { Command, Component, Mount, Router, Subscription, type View } from "effect/ui";
 import { Html, HtmlCommand, HtmlFiles, HtmlSubscription } from "effect/ui/html";
-import { mFallback, msg } from "gt-i18n";
+import { mFallback, msg, part, plural } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 import { collectComposerPromptInlineTokens } from "@t3tools/client-runtime/composer-editor/mentions";
 import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
@@ -45,6 +45,7 @@ import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens"
 import { videoMimeType } from "@t3tools/shared/video";
 import { parseSideChatCommand, serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
+import { isClaudeUltrathinkPrompt } from "@t3tools/shared/model";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import { isProviderSkillUserInvocable } from "@t3tools/client-runtime/providerSkills";
 import * as Clock from "effect/Clock";
@@ -54,6 +55,7 @@ import {
   Check,
   CircleAlert,
   ChevronLeft,
+  CircleAlert,
   CornerUpRight,
   File as FileIcon,
   Folder as FolderIcon,
@@ -63,6 +65,7 @@ import {
   Mic,
   Minimize2,
   Paperclip,
+  Play,
   RefreshCw,
   X,
 } from "lucide";
@@ -130,18 +133,22 @@ import {
 import {
   awaitingReconnectGrace,
   ComposerBannerStack,
+  StashBadge,
   composerBannerItems,
   limitRecoveryView,
   projectCloneSendBlockReason,
   recoveryDeadlines,
 } from "./composer/ComposerBanner.ts";
 import { composerOwnsPress } from "./composer/shortcutOwner.ts";
+import { StickyModel } from "./composer/stickyModel.ts";
 import {
+  COMPOSER_CONTROL,
   COMPOSER_ICON_BUTTON,
   ModelPicker,
+  ModelPickerRailRef,
   PermissionModeRef,
   PermissionsChip,
-  StashPopover,
+  StashDrawer,
   SuggestionDrawer,
   WithTooltip,
 } from "./composer/ComposerControls.ts";
@@ -168,6 +175,7 @@ import {
   pullRequestLink,
   removeAttachmentReference,
   replaceRange,
+  responseContextRecord,
   sendIntentForKey,
   triggerKey,
   triggerStateAfterCaretMove,
@@ -180,7 +188,7 @@ import {
 import { CitationCommentPopover, CitationCommentRef } from "./composer/ComposerCitations.ts";
 import { MountPromptEditor, type PromptEditorEvent } from "./composer/promptEditor/PromptEditor.ts";
 import { shouldTypeToFocusComposer } from "./composer/promptEditor/typeToFocus.ts";
-import { OpenCitationSource } from "../lib/markdown/citations.ts";
+import { citationPath, OpenCitationSource } from "../lib/markdown/citations.ts";
 import {
   type ComposerCatalog,
   type ComposerCatalogProvider,
@@ -221,6 +229,7 @@ import { LiveTranscript, VoicePill, VoiceSetupDialog } from "./composer/Composer
 import { ComposerQuestionPanel } from "./composer/ComposerQuestionPanel.ts";
 import {
   carryDisplacedAnswer,
+  withdrawDisplacedAnswer,
   moveToQuestion,
   pickOption,
   type QuestionProgress,
@@ -251,6 +260,7 @@ import {
   triggerModelName,
   visibleModelRows,
   withSelection,
+  withUnavailableSelection,
 } from "./composer/modelOptions.ts";
 
 export { ComposerEvents, ComposerMessage, ComposerModel, ComposerProps };
@@ -528,8 +538,32 @@ export class SendPrompt extends Command.Service<SendPrompt>()("t3/ComposerSendPr
   );
 }
 
+/** apps/web's sendAppMessage: an MCP app's message, queued after the active turn. */
+class SendQueuedMessage extends Command.Service<SendQueuedMessage>()(
+  "t3/ComposerSendQueuedMessage",
+  {
+    args: { input: SendPromptInput },
+    success: Schema.Union([ComposerMessage, Component.Noop]),
+    mode: "queue",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ComposerApi.ComposerApi;
+      return ({ input }) =>
+        api.sendPrompt(input).pipe(
+          Effect.match({
+            onSuccess: () => Component.noop,
+            onFailure: (error) =>
+              ComposerMessage.FailedSendQueued({ message: ComposerApi.composerErrorText(error) }),
+          }),
+        );
+    }),
+  );
+}
+
 /** `/side`: forks a side chat, sends the question there when there is one, and opens it. */
-class StartSideChat extends Command.Service<StartSideChat>()("t3/ComposerStartSideChat", {
+export class StartSideChat extends Command.Service<StartSideChat>()("t3/ComposerStartSideChat", {
   args: {
     input: SendPromptInput,
     runtimeMode: Schema.NullOr(RuntimeModeValue),
@@ -545,7 +579,10 @@ class StartSideChat extends Command.Service<StartSideChat>()("t3/ComposerStartSi
         api.forkSideChat(input.threadId, runtimeMode).pipe(
           Effect.tap((threadId) =>
             input.text.length > 0 || input.attachments.length > 0
-              ? api.sendPrompt({ ...input, threadId })
+              ? api
+                  .sendPrompt({ ...input, threadId })
+                  // apps/web drops the side chat its message never reached.
+                  .pipe(Effect.tapError(() => api.discardSideChat(threadId)))
               : Effect.void,
           ),
           Effect.match({
@@ -971,6 +1008,22 @@ const requestMessage = (seq: number, ask: ComposerAsk): ComposerMessage =>
     Focus: () => ComposerMessage.ReceivedFocusRequest({ seq }),
     Attach: ({ files }) => ComposerMessage.ReceivedAttachRequest({ seq, files: [...files] }),
     PasteAtEnd: ({ text, asText }) => ComposerMessage.ReceivedPasteRequest({ seq, text, asText }),
+    SendQueued: ({ text }) => ComposerMessage.ReceivedSendQueuedRequest({ seq, text }),
+    CancelReplacement: () => ComposerMessage.ReceivedCancelReplacementRequest({ seq }),
+    PlacePrompt: ({ text, hiddenCharacters, replace }) =>
+      ComposerMessage.ReceivedPlacePromptRequest({
+        seq,
+        text,
+        hiddenCharacters,
+        replace: replace === true,
+      }),
+    LinkedPromptFailed: ({ message }) =>
+      ComposerMessage.ReceivedLinkedPromptFailure({ seq, message }),
+    ReplyTo: ({ citation, itemId, subagents }) =>
+      ComposerMessage.ReceivedReplyRequest({
+        seq,
+        response: responseContextRecord({ citation, itemId, subagents }),
+      }),
   });
 
 // Nothing reads whether the prompt was rendered, so these send no message.
@@ -1099,10 +1152,19 @@ function pullRequestMatches(
   }));
 }
 
-/** apps/web's workspace skill scan: the provider has not listed this workspace's skills yet. */
-const scanningWorkspace = (model: Pick<ComposerView, "catalog">, props: ComposerProps) =>
+const workspaceScanKey = (props: ComposerProps) => `${props.provider}\u0000${props.cwd}`;
+
+/**
+ * apps/web's workspace skill scan: the provider has not listed this workspace's skills yet, and
+ * the scan asking it to has not finished. One that finishes without them ends the wait.
+ */
+const scanningWorkspace = (
+  model: Pick<ComposerView, "catalog" | "scannedWorkspaces">,
+  props: ComposerProps,
+) =>
   props.cwd.length > 0 &&
   model.catalog !== null &&
+  !model.scannedWorkspaces.includes(workspaceScanKey(props)) &&
   findCatalogProvider(model.catalog, props.provider)?.workspaces?.some(
     (entry) => entry.cwd === props.cwd,
   ) === false;
@@ -1334,9 +1396,27 @@ const questionPlaceholder = (progress: QuestionProgress) =>
       ? msg("Type your answer")
       : msg("Type your own answer, or leave this blank to use the selected option");
 
-/** The agent's open question, which the prompt answers while it is there. */
-const openQuestion = (model: Pick<ComposerModel, "questionDraft">, props: ComposerProps) =>
-  questionProgress(props.pendingQuestion, model.questionDraft);
+/**
+ * The agent's open question, which the prompt answers while it is there. One that arrived while
+ * the user was typing waits until typing pauses (apps/web's typing guard).
+ */
+const openQuestion = (
+  model: Pick<ComposerModel, "questionDraft" | "shownQuestion">,
+  props: ComposerProps,
+) =>
+  props.pendingQuestion != null && props.pendingQuestion.requestId === model.shownQuestion
+    ? questionProgress(props.pendingQuestion, model.questionDraft)
+    : null;
+
+/** apps/web's COMPOSER_TYPING_IDLE_MS. */
+const TYPING_IDLE = "1500 millis";
+
+/** Typing stopped: a sent prompt, a pause, or leaving the prompt shows any held question. */
+const typingStopped = (model: Pick<ComposerModel, "heldQuestion" | "shownQuestion">) => ({
+  typingEdits: 0,
+  heldQuestion: null,
+  shownQuestion: model.heldQuestion ?? model.shownQuestion,
+});
 
 /** apps/web: a choice-only question takes no typing, and nothing is typed while it is sent. */
 const answerTyping = (progress: QuestionProgress, props: ComposerProps) =>
@@ -1416,7 +1496,7 @@ const questionOptionForKey = (
   press: Pick<Html.KeyPayload, "key" | "meta" | "ctrl" | "alt" | "editable"> & {
     readonly modal: boolean;
   },
-  model: Pick<ComposerModel, "questionDraft">,
+  model: Pick<ComposerModel, "questionDraft" | "shownQuestion">,
   props: ComposerProps,
 ): string | null => {
   if (press.meta || press.ctrl || press.alt || press.editable || press.modal) return null;
@@ -1494,6 +1574,10 @@ const FOOTER_FIELDS = [
   "stopPhase",
   "alternateHeld",
   "folderPickable",
+  "scannedWorkspaces",
+  "sendAfterUpload",
+  "notices",
+  "voiceTarget",
 ] as const satisfies ReadonlyArray<keyof ComposerView>;
 
 /** Everything in the Model the footer shows: the prompt text is not in it. */
@@ -1602,6 +1686,8 @@ function ComposerFooter(
   questionIndex: number,
   lastQuestion: boolean,
   questionReady: boolean,
+  /** The prompt asks for Ultrathink, which the effort label then names. */
+  promptUltrathink: boolean,
   ...inputs: ReadonlyArray<unknown>
 ) {
   const model = footerModelFrom(inputs);
@@ -1615,9 +1701,26 @@ function ComposerFooter(
   const modelName = catalogModel?.name ?? currentOption?.modelLabel ?? props.model;
   const catalogProvider = findCatalogProvider(model.catalog, props.provider);
   const descriptors = currentDescriptors(catalogModel, optionsFor(model, props));
+  const pickerOptions = pickerModelOptions(model, props);
+  // apps/web's showProviderUnavailable: the catalog is known and has no entry for this provider.
+  const noProvider =
+    model.catalog !== null && catalogProvider === undefined && props.selectedModels === undefined;
+  // Settings can enable a provider when the catalog lists any; with none, there is nothing to set up.
+  const setupAvailable = noProvider && (model.catalog?.providers.length ?? 0) > 0;
   const runtimeMode = effectiveRuntimeMode(model, props);
   const sendBlock = sendBlockReason(model, props, reattachCount);
-  const canSend = hasContent && !props.isSending && model.uploading === 0 && sendBlock === null;
+  // apps/web: the environment's connection is down, so nothing can be sent.
+  const environmentUnavailable = model.notices.connection !== null;
+  // apps/web holds a send while its images are prepared.
+  const held = model.sendAfterUpload && model.uploading > 0;
+  const showResume =
+    props.canResume === true && !hasContent && model.uploading === 0 && model.replacing === null;
+  const canSend =
+    (hasContent || showResume) &&
+    !props.isSending &&
+    !held &&
+    !environmentUnavailable &&
+    sendBlock === null;
   const editingQueued = model.replacing !== null;
   const stopWaiting = model.stopPhase === "pending" || model.stopPhase === "timedOut";
   // apps/web: Stop takes Send's place while a turn can be stopped and there is nothing to send.
@@ -1648,7 +1751,7 @@ function ComposerFooter(
       : shortcutLabelForCommand("composer.dictation", { keybindings: model.catalog.keybindings });
   const voiceLabel = m(msg("Start voice input"));
   const compactsBeforeSend = compactTokens !== null && !model.keepFullHistory;
-  const sendBusy = props.isSending || model.uploading > 0;
+  const sendBusy = props.isSending || held;
   // apps/web paints the send button with the stage's artwork when the sidebar shows one.
   const stage =
     model.catalog === null
@@ -1657,24 +1760,28 @@ function ComposerFooter(
           resolveStageLabel(model.catalog.serverVersion),
           model.settings.identificationMode,
         );
-  const sendLabel = editingQueued
-    ? m(msg("Update queued message"))
-    : compactsBeforeSend
-      ? m(msg("Compact and send"))
-      : queuing
-        ? m(msg("Queue message"))
-        : props.isRunning
-          ? m(msg("Steer message"))
-          : m(msg("Submit message"));
-  const sendStatus = sendBlock
-    ? m(sendBlock)
-    : model.uploading > 0
-      ? m(msg("Uploading attachments"))
-      : props.isSending
-        ? editingQueued
-          ? m(msg("Updating queued message"))
-          : m(msg("Submitting message"))
-        : null;
+  const sendLabel = showResume
+    ? m(msg("Resume thread"))
+    : editingQueued
+      ? m(msg("Update queued message"))
+      : compactsBeforeSend
+        ? m(msg("Compact and send"))
+        : queuing
+          ? m(msg("Queue message"))
+          : props.isRunning
+            ? m(msg("Steer message"))
+            : m(msg("Submit message"));
+  const sendStatus = environmentUnavailable
+    ? m(msg("Environment disconnected"))
+    : held
+      ? m(msg("Sending when ready"))
+      : sendBlock
+        ? m(sendBlock)
+        : props.isSending
+          ? editingQueued
+            ? m(msg("Updating queued message"))
+            : m(msg("Submitting message"))
+          : null;
   // apps/web names the alternate of the user's default, whichever modifier is held.
   const dispatchTitle =
     dispatchModeFor({ running: true, alternate: true, followUpBehavior }) === "queue"
@@ -1749,48 +1856,78 @@ function ComposerFooter(
                 .attr("data-chat-composer-controls", "footer")
                 .class("relative flex min-w-0 flex-1 items-center justify-end gap-0.5", takesFooter)
                 .children(
-                  model.stash.length > 0 &&
-                    StashPopover(h, {
-                      m,
-                      open: model.panel === "stash",
-                      entries: model.stash,
-                      mod,
-                    }),
-                  ModelPicker(h, {
-                    m,
-                    open: model.panel === "model",
-                    query: model.modelQuery,
-                    current: currentKey,
-                    currentLabel: modelName,
-                    triggerLabel: catalogModel
-                      ? triggerModelName(catalogModel, catalogProvider?.driver ?? "")
-                      : modelName,
-                    currentDriver: catalogProvider?.driver ?? props.provider,
-                    effort: describeEffort(descriptors, m),
-                    modelOptions: props.modelOptions,
-                    providers,
-                    pickerProvider,
-                    favorites: model.favorites,
-                    highlight: model.modelIndex,
-                    descriptors,
-                    runtimeMode,
-                    runtimeModes,
-                    permissionsOpen: model.pickerPermissionsOpen,
-                    expandedLegacy: model.expandedLegacy,
-                    multiSelect: props.selectedModels !== undefined,
-                    selectedModels: props.selectedModels ?? [],
-                    keybindings: model.catalog?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
-                    scanning: scanningWorkspace(model, props),
-                  }),
+                  noProvider
+                    ? h.button
+                        .key("provider-unavailable")
+                        .attr("type", "button")
+                        .attr("data-chat-provider-unavailable", "true")
+                        .attr("disabled", setupAvailable ? undefined : "")
+                        .class(COMPOSER_CONTROL, "shrink-0")
+                        .on("click", ComposerMessage.PressedOpenProviderSetup())
+                        .children(
+                          LucideIcon(h, CircleAlert, { size: 16 }).attr("class", "size-4"),
+                          setupAvailable
+                            ? m(msg("Open provider settings"))
+                            : m(msg("No provider available")),
+                        )
+                    : ModelPicker(h, {
+                        m,
+                        open: model.panel === "model",
+                        query: model.modelQuery,
+                        current: currentKey,
+                        currentLabel: modelName,
+                        triggerLabel: catalogModel
+                          ? triggerModelName(catalogModel, catalogProvider?.driver ?? "")
+                          : modelName,
+                        currentDriver: catalogProvider?.driver ?? props.provider,
+                        effort: describeEffort(descriptors, m, promptUltrathink),
+                        modelOptions: pickerOptions.options,
+                        unavailableModel: pickerOptions.unavailable,
+                        providers,
+                        pickerProvider,
+                        favorites: model.favorites,
+                        highlight: model.modelIndex,
+                        descriptors,
+                        runtimeMode,
+                        runtimeModes,
+                        permissionsOpen: model.pickerPermissionsOpen,
+                        expandedLegacy: model.expandedLegacy,
+                        multiSelect: props.selectedModels !== undefined,
+                        selectedModels: props.selectedModels ?? [],
+                        keybindings: model.catalog?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
+                        scanning: scanningWorkspace(model, props),
+                      }),
                   runtimeMode !== null &&
                     runtimeMode !== model.defaultRuntimeMode &&
                     props.permissionsInStrip !== true &&
-                    PermissionsChip(h, {
-                      m,
-                      open: model.panel === "runtime",
-                      mode: runtimeMode,
-                      modes: runtimeModes,
-                    }),
+                    // apps/web moves the chip into an overflow menu when the footer runs out of
+                    // room; a container query stands in for its measurement at the 620px footer.
+                    h.div
+                      .key("permissions-chip")
+                      .class("contents @max-[620px]/composer-surface:hidden")
+                      .children(
+                        PermissionsChip(h, {
+                          m,
+                          open: model.panel === "runtime",
+                          mode: runtimeMode,
+                          modes: runtimeModes,
+                        }),
+                      ),
+                  runtimeMode !== null &&
+                    runtimeMode !== model.defaultRuntimeMode &&
+                    props.permissionsInStrip !== true &&
+                    h.div
+                      .key("permissions-overflow")
+                      .class("hidden @max-[620px]/composer-surface:contents")
+                      .children(
+                        PermissionsChip(h, {
+                          m,
+                          open: model.panel === "overflow",
+                          mode: runtimeMode,
+                          modes: runtimeModes,
+                          overflow: true,
+                        }),
+                      ),
                 ),
               h.div
                 .attr("data-chat-composer-compact-send", compactShown ? "true" : undefined)
@@ -1847,6 +1984,7 @@ function ComposerFooter(
                         ),
                     }),
                   dictating(model) &&
+                    model.voiceTarget === "prompt" &&
                     VoicePill(h, { voice: model.voice, m, finishShortcut: dictationShortcut }),
                   !asking &&
                     model.voice === "idle" &&
@@ -1926,13 +2064,18 @@ function ComposerFooter(
                                   .children(StageBackdrop(h, stage)),
                               sendBusy
                                 ? Spinner(h, { size: 14, resolve: m }).attr("aria-hidden", "true")
-                                : editingQueued
-                                  ? LucideIcon(h, Check, { size: 16 })
-                                  : queuing
-                                    ? LucideIcon(h, ListPlus, { size: 16 })
-                                    : props.isRunning
-                                      ? LucideIcon(h, CornerUpRight, { size: 16 })
-                                      : SendArrow(h),
+                                : showResume
+                                  ? LucideIcon(h, Play, { size: 16 }).attr(
+                                      "class",
+                                      "size-4 fill-current",
+                                    )
+                                  : editingQueued
+                                    ? LucideIcon(h, Check, { size: 16 })
+                                    : queuing
+                                      ? LucideIcon(h, ListPlus, { size: 16 })
+                                      : props.isRunning
+                                        ? LucideIcon(h, CornerUpRight, { size: 16 })
+                                        : SendArrow(h),
                             ),
                         }),
                   // Keeps the clicked target at the right edge if typing changes the action.
@@ -2757,6 +2900,8 @@ const writeDraft = (
     draft: text,
     cursor,
     unsavedEdits: typed ? $.model.unsavedEdits + 1 : 0,
+    // apps/web: editing the draft cancels a send held for its images.
+    ...(typed ? { typingEdits: $.model.typingEdits + 1, sendAfterUpload: false } : {}),
     menuIndex: 0,
     dismissedTrigger: null,
     caretClosedTrigger: null,
@@ -3520,6 +3665,73 @@ const blockedSideChat = ($: ComposerStep) =>
 
 type SendVariant = "background" | "newThread" | undefined;
 
+/** The "Linked prompt ready" toast; the Toast provider's owner gives it the Replace draft action. */
+export const LINKED_PROMPT_READY_TOAST_ID = "composer-linked-prompt-ready";
+
+/**
+ * apps/web's placeLinkedPrompt and warnAboutHiddenCharacters. The draft's text becomes the prompt
+ * without moving focus or the caret.
+ */
+const placeLinkedPrompt = ($: ComposerStep, m: Messages, text: string, replace: boolean) => {
+  const existing = $.model.draft;
+  if (!replace && existing.trim().length > 0 && existing !== text) {
+    return $.send(
+      Toast.Owner,
+      Toast.add({
+        id: LINKED_PROMPT_READY_TOAST_ID,
+        variant: "info",
+        title: m(msg("Linked prompt ready")),
+        description: m(msg("This thread already has a draft. Replace it with the linked prompt?")),
+        timeout: 0,
+      }),
+    );
+  }
+  return writeDraft($, text, Math.min($.model.cursor ?? text.length, text.length))
+    .send(Toast.Owner, Toast.close(LINKED_PROMPT_READY_TOAST_ID))
+    .send(
+      Toast.Owner,
+      Toast.add({
+        id: "composer-linked-prompt-added",
+        variant: "info",
+        title: m(msg("Prompt added from a link")),
+        description: m(msg("Read it before you send.")),
+      }),
+    );
+};
+
+/** apps/web's warnAboutHiddenCharacters. */
+const hiddenCharactersWarning = (m: Messages, count: number) =>
+  Toast.add({
+    id: "composer-linked-prompt-hidden",
+    variant: "warning",
+    title: m(msg("This prompt had hidden characters, it may be malicious")),
+    description: m(
+      msg`${plural(
+        { count },
+        {
+          one: part`T3 Code removed ${{ count }} hidden character. Read the prompt before you send it.`,
+          other: part`T3 Code removed ${{ count }} hidden characters. Read the prompt before you send it.`,
+        },
+      )}`,
+    ),
+    timeout: 0,
+  });
+
+/** apps/web throws these to the app; here they toast, as nothing else would show them. */
+const appMessageFailed = ($: ComposerStep, m: Messages, message: string | null) =>
+  $.send(
+    Toast.Owner,
+    Toast.add({
+      id: "composer-app-message",
+      variant: "error",
+      title:
+        message === null
+          ? m(msg("Messages from apps need a started thread."))
+          : m(msg("Could not send the app's message.")),
+      ...(message === null ? {} : { description: message }),
+    }),
+  );
+
 /** apps/web's onAdvanceActivePendingUserInput: the next question, or the answers once all have one. */
 const advanceQuestion = ($: ComposerStep, progress: QuestionProgress) => {
   if (!progress.pending.canRespond || $.props.answeringQuestion === true) return $.model;
@@ -3538,6 +3750,35 @@ const advanceQuestion = ($: ComposerStep, progress: QuestionProgress) => {
       );
 };
 
+/**
+ * apps/web's withdrawRestoredAnswer: an answer typed (or undone) back to text an option set aside
+ * takes that text out of the draft again, so it is not sent twice.
+ */
+const withdrawRestoredAnswer = (
+  $: ComposerStep,
+  progress: QuestionProgress,
+  value: string,
+  cursor: number,
+) => {
+  const questionDraft = typeAnswer(progress, value, cursor);
+  const entries = $.model.setAsideAnswers;
+  const index = entries.findLastIndex(
+    (entry) =>
+      entry.requestId === progress.pending.requestId &&
+      entry.questionId === progress.question.id &&
+      entry.text.trim() === value.trim(),
+  );
+  const displaced = entries[index];
+  if (displaced === undefined) return $.evolve({ questionDraft });
+  const later = entries.slice(index + 1).map((entry) => entry.text);
+  const next = withdrawDisplacedAnswer($.model.draft, displaced.text, later);
+  const fields = {
+    questionDraft,
+    setAsideAnswers: entries.filter((entry) => entry !== displaced),
+  };
+  return next === $.model.draft ? $.evolve(fields) : writeDraft($, next, null).evolve(fields);
+};
+
 /** apps/web: picking an option replaces typed text, which goes back to the thread's draft. */
 const pickQuestionOption = (
   $: ComposerStep,
@@ -3551,7 +3792,17 @@ const pickQuestionOption = (
     displaced.trim().length === 0
       ? $.evolve(picked)
       : writeDraft($, carryDisplacedAnswer($.model.draft, displaced), null)
-          .evolve(picked)
+          .evolve({
+            ...picked,
+            setAsideAnswers: [
+              ...$.model.setAsideAnswers,
+              {
+                requestId: progress.pending.requestId,
+                questionId: progress.question.id,
+                text: displaced,
+              },
+            ],
+          })
           .send(
             Toast.Owner,
             Toast.add({
@@ -3574,6 +3825,18 @@ const pickQuestionOption = (
 const sendOrWarn = ($: ComposerStep, alternate: boolean, m: Messages, variant?: SendVariant) => {
   const question = openQuestion($.model, $.props);
   if (question !== null) return advanceQuestion($, question);
+  // apps/web: with nothing to send, Enter (and the button) resume a thread that can go on.
+  if (
+    $.props.canResume === true &&
+    $.model.replacing === null &&
+    $.model.draft.trim().length === 0 &&
+    $.model.attachments.length === 0 &&
+    $.model.uploading === 0
+  ) {
+    return $.props.isSending || viewOf($).notices.connection !== null
+      ? $.model
+      : $.emit(ComposerEvents.RequestedResume());
+  }
   const reason = blockedSideChat($);
   return reason === null
     ? submit($, alternate, variant)
@@ -3732,11 +3995,9 @@ const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
     return annotation === undefined || linked.has(annotation);
   });
   if ((text.length === 0 && attachments.length === 0) || $.props.isSending) return $.model;
-  if (
-    $.model.uploading > 0 ||
-    sendBlockReason($.model, $.props, lostFiles($.model).length) !== null
-  )
-    return $.model;
+  if (sendBlockReason($.model, $.props, lostFiles($.model).length) !== null) return $.model;
+  // apps/web holds a send while images are still being prepared, and sends once they are.
+  if ($.model.uploading > 0) return $.evolve({ sendAfterUpload: true });
   // apps/web: sending retries failed uploads first, once.
   const failed = $.model.pending.filter((entry) => entry.status === "failed");
   if (failed.length > 0 && !$.model.sendAfterUpload) {
@@ -3787,6 +4048,8 @@ const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
     threadMentions: [],
     annotations: [],
     citationComment: null,
+    replyTo: null,
+    ...typingStopped($.model),
   });
   const key = storageKeyOf($.props);
   const clearStored =
@@ -3805,6 +4068,7 @@ const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
       freshContext: side ? false : $.model.freshSession,
       threadMentions,
       annotations: [...annotations, ...$.reads.reviewComments.map(reviewCommentContextRecord)],
+      ...($.model.replyTo === null || side ? {} : { replyTo: $.model.replyTo }),
       compactFirst:
         side === null && $.props.compactBeforeSendTokens !== undefined && !$.model.keepFullHistory,
     };
@@ -3909,12 +4173,16 @@ const RECONNECT_WARNING_GRACE = "2 seconds";
 const COMPACT_TOGGLE =
   "flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-(--control-radius) px-2 font-medium text-base text-foreground/80 tabular-nums outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-64 sm:text-sm aria-pressed:bg-accent/60 aria-pressed:text-foreground [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:text-muted-foreground";
 
-/** apps/web's model picker opens on the current model, so arrows step from it. */
+/** The picker's rows: the thread's options, plus its selected model when the provider dropped it. */
+const pickerModelOptions = (model: Pick<ComposerView, "catalog">, props: ComposerProps) =>
+  withUnavailableSelection(props.modelOptions, model.catalog, props.provider, props.model);
+
+/** The current model's row; apps/web's first arrow press lands there. */
 const currentModelIndex = ($: ComposerStep) => {
   const current = modelKey($.props.provider, $.props.model);
-  const { rows } = visibleModelRows($.props.modelOptions, {
+  const { rows } = visibleModelRows(pickerModelOptions(viewOf($), $.props).options, {
     query: "",
-    provider: pickerTabOf({ ...viewOf($), pickerProvider: null }, $.props),
+    provider: pickerTabOf(viewOf($), $.props),
     favorites: viewOf($).favorites,
     expandedLegacy: $.model.expandedLegacy,
     current,
@@ -3926,7 +4194,8 @@ const toggleModelPicker = ($: ComposerStep) =>
   $.evolve({
     panel: $.model.panel === "model" ? "none" : "model",
     modelQuery: "",
-    modelIndex: $.model.panel === "model" ? -1 : currentModelIndex($),
+    // apps/web highlights no row until the pointer or an arrow key moves to one.
+    modelIndex: -1,
     pickerProvider: null,
     pickerPermissionsOpen: false,
   });
@@ -3935,7 +4204,9 @@ const pickModel = ($: ComposerStep, provider: ProviderInstanceId, model: string)
   const step = $.evolve({ panel: "none", modelQuery: "", modelIndex: -1 }).run(focusPrompt());
   return provider === $.props.provider && model === $.props.model
     ? step
-    : step.emit(ComposerEvents.SelectedModel({ provider, model }));
+    : step
+        .run(StickyModel.save({ provider, model }))
+        .emit(ComposerEvents.SelectedModel({ provider, model }));
 };
 
 const selectModelOption = ($: ComposerStep, id: string, value: string | boolean) => {
@@ -3997,6 +4268,7 @@ const toggleVoice = ($: ComposerStep) => {
 
 const VOICE_IDLE = {
   voice: "idle",
+  voiceTarget: "prompt",
   voicePreview: null,
   voiceTranscript: null,
   voicePress: null,
@@ -4017,6 +4289,14 @@ const cancelVoice = ($: ComposerStep) =>
 /** Adds a transcript at the caret, after a space when the caret sits against a word. */
 const insertTranscript = ($: ComposerStep, text: string) => {
   if (text.length === 0) return $.evolve(VOICE_IDLE);
+  const comment = $.model.citationComment;
+  if ($.model.voiceTarget === "comment" && comment !== null) {
+    const spacer = comment.draft.length > 0 && !/\s$/.test(comment.draft) ? " " : "";
+    return $.evolve({
+      ...VOICE_IDLE,
+      citationComment: { ...comment, draft: `${comment.draft}${spacer}${text}` },
+    });
+  }
   const cursor = $.model.cursor ?? $.model.draft.length;
   const before = $.model.draft.slice(0, cursor);
   const spacer = before.length > 0 && !/\s$/.test(before) ? " " : "";
@@ -4097,7 +4377,7 @@ const runShortcut = ($: ComposerStep, command: string) => {
   }
   const jump = MODEL_JUMP_COMMANDS.indexOf(command);
   if (jump >= 0) {
-    const { rows } = visibleModelRows($.props.modelOptions, {
+    const { rows } = visibleModelRows(pickerModelOptions(viewOf($), $.props).options, {
       query: $.model.modelQuery,
       provider: pickerTabOf(viewOf($), $.props),
       favorites: viewOf($).favorites,
@@ -4184,6 +4464,14 @@ export const ComposerNoDeps = ComposerDef.make({
       stopPhase: null,
       alternateHeld: false,
       questionDraft: null,
+      replyTo: null,
+      voiceTarget: "prompt",
+      dismissedFallback: null,
+      scannedWorkspaces: [],
+      typingEdits: 0,
+      shownQuestion: null,
+      heldQuestion: null,
+      setAsideAnswers: [],
     }).run(
       LoadComposerState.make({ draftKey: key }),
       CheckFolderPicking.make({ environmentId: $.props.environmentId }),
@@ -4255,6 +4543,83 @@ export const ComposerNoDeps = ComposerDef.make({
             }).pipe(Command.map((drop) => ComposerMessage.ResolvedDrop(drop))),
           ),
       ),
+    ReceivedSendQueuedRequest: ($, { seq, text }) => {
+      const handled = ComposerEvents.HandledRequest({ seq });
+      if (!canSendDirectly($.props))
+        return appMessageFailed($, messagesFor($.reads.i18n.locale), null).emit(handled);
+      return $.emit(handled).run(
+        SendQueuedMessage.make({
+          input: {
+            threadId: $.props.threadId,
+            text,
+            provider: $.props.provider,
+            model: $.props.model,
+            modelOptions: [
+              ...explicitSelections(
+                findCatalogModel(viewOf($).catalog, $.props.provider, $.props.model),
+                optionsFor($.model, $.props),
+              ),
+            ],
+            attachments: [],
+            dispatchMode: "queue",
+            freshContext: false,
+            threadMentions: [],
+            compactFirst: false,
+          },
+        }),
+      );
+    },
+    ReceivedPlacePromptRequest: ($, { seq, text, hiddenCharacters, replace }) => {
+      const m = messagesFor($.reads.i18n.locale);
+      // The Replace action comes after the link already warned.
+      return hiddenCharacters === 0 || replace
+        ? placeLinkedPrompt($, m, text, replace).emit(ComposerEvents.HandledRequest({ seq }))
+        : $.combine(
+            ($) => $.send(Toast.Owner, hiddenCharactersWarning(m, hiddenCharacters)),
+            ($) => placeLinkedPrompt($, m, text, replace),
+            ($) => $.emit(ComposerEvents.HandledRequest({ seq })),
+          );
+    },
+    ReceivedLinkedPromptFailure: ($, { seq, message }) => {
+      const m = messagesFor($.reads.i18n.locale);
+      return $.send(
+        Toast.Owner,
+        Toast.add({
+          id: "composer-linked-prompt-failed",
+          variant: "error",
+          title: m(msg("Could not open the linked prompt")),
+          description: message,
+        }),
+      ).emit(ComposerEvents.HandledRequest({ seq }));
+    },
+    FailedSendQueued: ($, { message }) =>
+      appMessageFailed($, messagesFor($.reads.i18n.locale), message),
+    ReceivedReplyRequest: ($, { seq, response }) => {
+      const handled = $.emit(ComposerEvents.HandledRequest({ seq }));
+      // apps/web: an open question owns the composer, and its answer would not carry the reply.
+      if (openQuestion($.model, $.props) !== null) {
+        const m = messagesFor($.reads.i18n.locale);
+        return handled.send(
+          Toast.Owner,
+          Toast.add({
+            id: "composer-not-ready",
+            variant: "warning",
+            title: m(msg("The composer is not ready")),
+            description: m(msg("Try replying after the connection or pending input is resolved.")),
+          }),
+        );
+      }
+      return handled.evolve({ replyTo: response }).run(focusPrompt());
+    },
+    CancelledReply: ($) => $.evolve({ replyTo: null }),
+    PressedReplySource: ($) =>
+      $.model.replyTo === null
+        ? $.model
+        : $.run(OpenCitationSource.make({ path: citationPath($.model.replyTo.citation) })),
+    FinishedWorkspaceScan: ($, { key }) =>
+      $.model.scannedWorkspaces.includes(key)
+        ? $.model
+        : $.evolve({ scannedWorkspaces: [...$.model.scannedWorkspaces, key] }),
     ReceivedPasteRequest: ($, { seq, text, asText }) =>
       $.combine(
         ($) => $.emit(ComposerEvents.HandledRequest({ seq })),
@@ -4296,11 +4661,9 @@ export const ComposerNoDeps = ComposerDef.make({
       const question = openQuestion($.model, $.props);
       if (question !== null) {
         if (!answerTyping(question, $.props)) return $.model;
-        return $.evolve({
-          questionDraft: textChanged
-            ? typeAnswer(question, value, cursor)
-            : { ...question.draft, cursor },
-        });
+        return textChanged
+          ? withdrawRestoredAnswer($, question, value, cursor)
+          : $.evolve({ questionDraft: { ...question.draft, cursor } });
       }
       if (!textChanged) return moveCaret($, cursor);
       // Typing in the prompt returns focus from any open panel.
@@ -4444,12 +4807,12 @@ export const ComposerNoDeps = ComposerDef.make({
     HoveredMenuItem: ($, { index }) =>
       index === $.model.menuIndex ? $.model : $.evolve({ menuIndex: index }),
     RequestedOpenPanel: ($, { panel }) =>
-      panel === "runtime" && $.props.runtimeMode === undefined
+      (panel === "runtime" || panel === "overflow") && $.props.runtimeMode === undefined
         ? $.model
         : $.evolve({
             panel,
             modelQuery: "",
-            modelIndex: panel === "model" ? currentModelIndex($) : -1,
+            modelIndex: -1,
             pickerProvider: null,
           }),
     ChoseFiles: ($, { files }) => uploadFiles($, messagesFor($.reads.i18n.locale), files),
@@ -4843,10 +5206,16 @@ export const ComposerNoDeps = ComposerDef.make({
         : $.model,
     ToggledModelPicker: ($) => toggleModelPicker($),
     UpdatedModelQuery: ($, { query }) => $.evolve({ modelQuery: query, modelIndex: 0 }),
+    PressedModelSearchRailKey: ($) => $.run(HtmlCommand.focus(ModelPickerRailRef, silent)),
     SelectedPickerProvider: ($, { provider }) =>
       $.evolve({ pickerProvider: provider, modelQuery: "", modelIndex: -1 }),
     MovedModelHighlight: ($, { delta }) =>
-      $.evolve({ modelIndex: (index) => Math.max(0, index + delta) }),
+      $.evolve({
+        modelIndex: (index) =>
+          index < 0 && $.model.modelQuery === ""
+            ? Math.max(0, currentModelIndex($))
+            : Math.max(0, index + delta),
+      }),
     HoveredModelRow: ($, { index }) =>
       index === $.model.modelIndex ? $.model : $.evolve({ modelIndex: index }),
     ToggledFavorite: ($, { provider, model }) => $.run(ToggleFavorite.make({ provider, model })),
@@ -4891,10 +5260,31 @@ export const ComposerNoDeps = ComposerDef.make({
     // Leaving the prompt, such as for another thread, saves what the autosave was waiting on.
     LeftPrompt: ($) => {
       const save = pendingDraftSave($);
+      const stopped = $.model.typingEdits > 0 ? $.evolve(typingStopped($.model)) : $;
       return save === null && $.model.historyLoading === null
-        ? $.model
-        : $.evolve({ historyLoading: null, unsavedEdits: 0 }).run(...(save === null ? [] : [save]));
+        ? stopped
+        : stopped
+            .evolve({ historyLoading: null, unsavedEdits: 0 })
+            .run(...(save === null ? [] : [save]));
     },
+    ArrivedQuestion: ($, { requestId }) =>
+      $.model.typingEdits > 0
+        ? $.evolve({ heldQuestion: requestId })
+        : $.evolve({ shownQuestion: requestId, heldQuestion: null }),
+    ElapsedTypingIdle: ($) => $.evolve(typingStopped($.model)),
+    CancelledHeldSend: ($) => $.evolve({ sendAfterUpload: false }),
+    PressedUseDefaultModel: ($) => {
+      const fallback = $.props.modelFallback;
+      return fallback == null
+        ? $.model
+        : pickModel($, fallback.defaultProvider, fallback.defaultModel);
+    },
+    DismissedModelFallback: ($, { key }) => $.evolve({ dismissedFallback: key }),
+    PressedRestoreBranch: ($) => $.emit(ComposerEvents.RequestedRestoreBranch()),
+    DismissedBranchMismatch: ($, { key }) =>
+      $.emit(ComposerEvents.DismissedBranchMismatch({ key })),
+    PressedHandoffAction: ($, { action }) => $.emit(ComposerEvents.RequestedHandoff({ action })),
+    DismissedHandoff: ($, { handoffId }) => $.emit(ComposerEvents.DismissedHandoff({ handoffId })),
     ToggledRuntimeMenu: ($) =>
       $.props.runtimeMode === undefined
         ? $.model
@@ -4997,6 +5387,8 @@ export const ComposerNoDeps = ComposerDef.make({
     DeletedStash: ($, { id }) => $.run(RemoveStash.make({ id })),
     StoredStash: ($, { entries }) => $.evolve({ stash: entries }),
     PressedVoice: ($) => toggleVoice($),
+    PressedCommentVoice: ($) =>
+      $.model.voice === "idle" ? startVoice($).evolve({ voiceTarget: "comment" }) : toggleVoice($),
     PressedFinishVoice: ($) => toggleVoice($),
     CancelledVoice: ($) => cancelVoice($),
     StartedVoice: ($) =>
@@ -5025,9 +5417,11 @@ export const ComposerNoDeps = ComposerDef.make({
     SucceededStopVoice: ($, { text, cleanUp }) => {
       if ($.model.voice !== "transcribing") return $.model;
       if (!cleanUp) return insertTranscript($, text);
-      const cursor = $.model.cursor ?? $.model.draft.length;
+      const comment = $.model.voiceTarget === "comment" ? $.model.citationComment : null;
+      const draft = comment?.draft ?? $.model.draft;
+      const cursor = comment !== null ? draft.length : ($.model.cursor ?? draft.length);
       return $.evolve({ voice: "cleaning", voiceTranscript: text }).run(
-        CleanUpVoice.make({ transcript: text, draft: $.model.draft, start: cursor, end: cursor }),
+        CleanUpVoice.make({ transcript: text, draft, start: cursor, end: cursor }),
       );
     },
     SucceededCleanUpVoice: ($, { text }) =>
@@ -5172,6 +5566,23 @@ export const ComposerNoDeps = ComposerDef.make({
       });
     },
     ReceivedCitation: ($, { citation }) => {
+      // apps/web's canInsertComposerText: a choice-only or answered question, or dictation,
+      // leaves nowhere to put the quote.
+      const question = openQuestion($.model, $.props);
+      if ((question !== null && !answerTyping(question, $.props)) || dictating($.model)) {
+        const m = messagesFor($.reads.i18n.locale);
+        return $.send(
+          Toast.Owner,
+          Toast.add({
+            id: "composer-not-ready",
+            variant: "warning",
+            title: m(msg("The composer is not ready")),
+            description: m(
+              msg("Try citing the selection after the connection or pending input is resolved."),
+            ),
+          }),
+        );
+      }
       const next = insertCitation($.model.draft, $.model.cursor ?? $.model.draft.length, citation);
       return writeDraft($, next.text, next.cursor).evolve({
         panel: "none",
@@ -5299,6 +5710,15 @@ export const ComposerNoDeps = ComposerDef.make({
       if (replacing === null) return $.model;
       return endReplacement($, replacing, false).emit(
         ComposerEvents.CancelledReplacement({ id: replacing.id }),
+      );
+    },
+    ReceivedCancelReplacementRequest: ($, { seq }) => {
+      const replacing = $.model.replacing;
+      const handled = ComposerEvents.HandledRequest({ seq });
+      if (replacing === null) return $.emit(handled);
+      return endReplacement($, replacing).emit(
+        ComposerEvents.CancelledReplacement({ id: replacing.id }),
+        handled,
       );
     },
     ReceivedLimitRecovery: ($, { notice }) => $.evolve({ limitRecovery: notice }),
@@ -5446,6 +5866,18 @@ export const ComposerNoDeps = ComposerDef.make({
         Subscription.make("earlier-prompts", model.historyLoading.page, () =>
           Stream.succeed(ComposerMessage.ReceivedEarlierPrompts()),
         ),
+      props.pendingQuestion != null &&
+        props.pendingQuestion.requestId !== model.shownQuestion &&
+        props.pendingQuestion.requestId !== model.heldQuestion &&
+        Subscription.make("question-arrival", props.pendingQuestion.requestId, (requestId) =>
+          Stream.succeed(ComposerMessage.ArrivedQuestion({ requestId })),
+        ),
+      model.typingEdits > 0 &&
+        Subscription.make("typing-idle", String(model.typingEdits), () =>
+          Stream.fromEffect(
+            Effect.sleep(TYPING_IDLE).pipe(Effect.as(ComposerMessage.ElapsedTypingIdle())),
+          ),
+        ),
       props.request != null &&
         Subscription.make(
           `request:${props.request.seq}`,
@@ -5464,9 +5896,8 @@ export const ComposerNoDeps = ComposerDef.make({
             ),
           ),
       ),
-      // apps/web's SnapShotCoordinator: desktop window captures land in the main draft, not a side chat's.
-      props.sideChatDisabledReason === undefined &&
-        Subscription.make("snap-shots", snapShotMessages),
+      // apps/web's SnapShotCoordinator: desktop window captures land in the main draft, not a side chat pane's.
+      props.sideChat !== true && Subscription.make("snap-shots", snapShotMessages),
       props.threadId !== undefined &&
         Subscription.make("preview-deliveries", props.threadId, (threadId) =>
           Stream.unwrap(
@@ -5524,12 +5955,14 @@ export const ComposerNoDeps = ComposerDef.make({
           ),
         ),
       scanningWorkspace(model, props) &&
-        Subscription.make("composer-workspace-catalog", `${props.provider}\u0000${props.cwd}`, () =>
+        Subscription.make("composer-workspace-catalog", workspaceScanKey(props), (key) =>
           Stream.unwrap(
             Effect.map(ComposerApi.ComposerApi, (api) =>
               Stream.fromEffect(
-                api.refreshWorkspace({ instanceId: props.provider, cwd: props.cwd }),
-              ).pipe(Stream.drain),
+                api
+                  .refreshWorkspace({ instanceId: props.provider, cwd: props.cwd })
+                  .pipe(Effect.as(ComposerMessage.FinishedWorkspaceScan({ key }))),
+              ),
             ),
           ),
         ),
@@ -5779,6 +6212,9 @@ export const ComposerNoDeps = ComposerDef.make({
       }
       if (p.key === "Escape") {
         if (model.panel !== "none") return ComposerMessage.DismissedPanels();
+        if (model.sendAfterUpload && model.uploading > 0) {
+          return ComposerMessage.CancelledHeldSend();
+        }
         if (menuOpen) return ComposerMessage.DismissedMenu();
         if (suggestion !== null) return ComposerMessage.DismissedPromptSuggestion();
         return undefined;
@@ -5862,13 +6298,18 @@ export const ComposerNoDeps = ComposerDef.make({
                 dismissedProviderStatus: h.reads.dismissedProviderStatus,
                 onThread: props.threadId !== undefined,
                 disconnecting: h.isRunning(DisconnectServer),
+                extensionStatuses: props.extensionStatuses ?? [],
+                props,
                 m,
               }),
               question === null
                 ? null
                 : ComposerQuestionPanel(h, m, question, {
                     busy: props.answeringQuestion === true,
+                    theme: props.theme ?? "light",
+                    cwd: props.cwd,
                   }),
+              StashBadge(h, { m, count: model.stash.length, open: model.panel === "stash" }),
             )?.key("banners"),
             h.div
               .key("surface")
@@ -5982,7 +6423,12 @@ export const ComposerNoDeps = ComposerDef.make({
                       .key("citation-comment")
                       .class("contents")
                       .children(
-                        CitationCommentPopover(h, m, model.citationComment, storageKeyOf(props)),
+                        CitationCommentPopover(h, m, model.citationComment, storageKeyOf(props), {
+                          voice: model.voice,
+                          dictatingHere: model.voiceTarget === "comment",
+                          preview: model.voiceTarget === "comment" ? model.voicePreview : null,
+                          finishShortcut: DICTATION_SHORTCUT,
+                        }),
                       ),
                 ),
                 model.voicePreview !== null &&
@@ -6000,6 +6446,7 @@ export const ComposerNoDeps = ComposerDef.make({
                   question !== null &&
                     question.pending.canRespond &&
                     (question.isLast ? question.answers !== null : question.canAdvance),
+                  isClaudeUltrathinkPrompt(model.draft),
                   ...footerInputs(model),
                 ),
               ),
@@ -6011,6 +6458,9 @@ export const ComposerNoDeps = ComposerDef.make({
                 locale: h.reads.i18n.locale ?? "en",
                 microphones: model.settings.microphones,
               }),
+            !menuOpen &&
+              model.panel === "stash" &&
+              StashDrawer(h, { m, entries: model.stash, mod: MOD_LABEL }).key("stash"),
             menuOpen &&
               SuggestionDrawer(h, {
                 m,
@@ -6048,6 +6498,7 @@ export const Composer = ComposerNoDeps.pipe(
       RefreshProviderStatus.layer,
       RunProjectCloneAction.layer,
       SendPrompt.layer,
+      SendQueuedMessage.layer,
       StartSideChat.layer,
       StartVoice.layer,
       StopVoice.layer,

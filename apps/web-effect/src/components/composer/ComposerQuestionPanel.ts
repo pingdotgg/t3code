@@ -5,6 +5,7 @@ import type { M } from "gt-i18n";
 import { ChevronDown, X } from "lucide";
 
 import type { QuestionProgress } from "../../domain/composer/pendingQuestion.ts";
+import { ChatMarkdown } from "../../lib/wordsMarkdown.ts";
 import { Button, Kbd, LucideIcon } from "../../ui/index.ts";
 import { bannerRootClass } from "./ComposerBanner.ts";
 import { ComposerMessage } from "./composerState.ts";
@@ -64,6 +65,29 @@ const CheckboxMark = (h: H, checked: boolean) =>
           ),
     );
 
+interface QuestionPanelOptions {
+  readonly busy: boolean;
+  readonly theme: "dark" | "light";
+  readonly cwd: string;
+}
+
+/** apps/web draws the question and each option's preview with ChatMarkdown, as the timeline does. */
+const questionMarkdown = (
+  h: H,
+  options: QuestionPanelOptions,
+  input: { readonly key: string; readonly markdown: string; readonly className: string },
+) =>
+  ChatMarkdown(h, {
+    key: input.key,
+    props: {
+      markdown: input.markdown,
+      theme: options.theme,
+      className: `t3-words-markdown t3-chat-markdown ${input.className}`,
+      findText: false,
+      ...(options.cwd.length > 0 ? { cwd: options.cwd } : {}),
+    },
+  });
+
 /**
  * apps/web's ComposerPendingUserInputPanel: the open question above the prompt, its header
  * folding the options away, each option a numbered row its digit key also picks.
@@ -72,9 +96,7 @@ export function ComposerQuestionPanel(
   h: H,
   m: M,
   progress: QuestionProgress,
-  options: {
-    readonly busy: boolean;
-  },
+  options: QuestionPanelOptions,
 ) {
   const { pending, question, draft } = progress;
   const collapsed = draft.collapsed === question.id;
@@ -167,12 +189,11 @@ export function ComposerQuestionPanel(
           .class("max-h-[min(24rem,40dvh)] overflow-y-auto")
           .children(
             h.div.class("min-w-0 ps-6 pe-4 pb-1 wrap-anywhere sm:ps-5.5").children(
-              // apps/web draws the question as markdown; the composer has no markdown host, so it
-              // keeps the text's own line breaks.
-              h.p
-                .attr("dir", markdownProseDirection(question.question))
-                .class("whitespace-pre-line pt-0.5 text-sm text-foreground/85", align)
-                .children(question.question),
+              questionMarkdown(h, options, {
+                key: "question",
+                markdown: question.question,
+                className: `pt-0.5 text-foreground/85 ${align}`,
+              }),
               // Rows span the header's width, so the marks align with the question text and the
               // number keys sit under the dismiss button.
               h.div.class("-ms-2 mt-1.5 sm:-ms-1.5").children(
@@ -222,11 +243,11 @@ export function ComposerQuestionPanel(
                     // The preview sits outside the button: it can hold links.
                     option.preview !== undefined &&
                       option.preview.length > 0 &&
-                      h.div
-                        .class(
-                          "whitespace-pre-line ps-9 pe-2 pb-1.5 text-xs text-foreground/70 sm:ps-8",
-                        )
-                        .children(option.preview),
+                      questionMarkdown(h, options, {
+                        key: "preview",
+                        markdown: option.preview,
+                        className: "ps-9 pe-2 pb-1.5 text-xs text-foreground/70 sm:ps-8",
+                      }),
                   );
                 }),
               ),

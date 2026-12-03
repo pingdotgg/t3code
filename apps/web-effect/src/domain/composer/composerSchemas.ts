@@ -9,6 +9,7 @@ import {
   ProviderInstanceId,
   ProviderOptionDescriptor,
   ResolvedKeybindingsConfig,
+  ResponseContextRecord,
   ReviewCommentContextRecord,
   TerminalContextRecord,
   ThreadId,
@@ -266,6 +267,8 @@ export const SendPromptInput = Schema.Struct({
   threadMentions: Schema.Array(ThreadMention),
   /** Preview annotations and terminal excerpts the text cites. */
   annotations: Schema.optionalKey(Schema.Array(CitedContextRecord)),
+  /** The response this message replies to. */
+  replyTo: Schema.optionalKey(ResponseContextRecord),
   /** Send `/compact` first so the message starts from summarized history. */
   compactFirst: Schema.Boolean,
 });
