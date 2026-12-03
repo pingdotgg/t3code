@@ -1,0 +1,39 @@
+import { mergeWithDefaultKeybindings, parseKeybindingShortcut } from "@t3tools/shared/keybindings";
+import { assert, describe, it } from "@effect/vitest";
+
+import {
+  buildKeybindingRows,
+  filterKeybindingRows,
+  groupKeybindingRows,
+  shortcutKeyCaps,
+} from "./CoreKeybindingsLogic.ts";
+
+const MAC = "MacIntel";
+const rows = buildKeybindingRows(mergeWithDefaultKeybindings([]), MAC);
+
+const caps = (key: string, platform = MAC) => {
+  const shortcut = parseKeybindingShortcut(key);
+  assert.isNotNull(shortcut);
+  return shortcut === null ? [] : shortcutKeyCaps(shortcut, platform);
+};
+
+describe("keybinding rows match apps/web", () => {
+  it("draws key caps in the platform's modifier order with readable key names", () => {
+    assert.deepStrictEqual(caps("mod+shift+f"), ["⇧", "⌘", "F"]);
+    assert.deepStrictEqual(caps("mod+alt+arrowup"), ["⌥", "⌘", "Up"]);
+    assert.deepStrictEqual(caps("mod+shift+enter"), ["⇧", "⌘", "Enter"]);
+    assert.deepStrictEqual(caps("mod+shift+f", "Win32"), ["Ctrl", "Shift", "F"]);
+  });
+
+  it("files Navigation: Back and Forward under Navigation", () => {
+    const navigation = groupKeybindingRows(rows).find((group) => group.id === "navigation");
+    const commands = navigation?.rows.map((row) => row.command) ?? [];
+    assert.include(commands, "navigation.back");
+    assert.include(commands, "navigation.forward");
+  });
+
+  it("finds a row by the shortcut it shows, not only the stored key", () => {
+    const found = filterKeybindingRows(rows, "⌘K", undefined, MAC).map((row) => row.command);
+    assert.include(found, "commandPalette.toggle");
+  });
+});

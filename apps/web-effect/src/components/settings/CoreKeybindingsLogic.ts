@@ -432,6 +432,7 @@ export function filterKeybindingRows(
   rows: ReadonlyArray<KeybindingRow>,
   query: string,
   resolve: M = mFallback,
+  platform: string = currentPlatform(),
 ): ReadonlyArray<KeybindingRow> {
   const normalized = query.trim().toLowerCase();
   if (normalized.length === 0) return rows;
@@ -440,16 +441,33 @@ export function filterKeybindingRows(
       row.command.toLowerCase().includes(normalized) ||
       commandLabel(row.command, resolve).toLowerCase().includes(normalized) ||
       row.key.toLowerCase().includes(normalized) ||
+      // The row shows the platform label ("Ctrl+K"), not the stored "mod+k".
+      formatShortcutLabel(row.binding.shortcut, platform).toLowerCase().includes(normalized) ||
       row.when.toLowerCase().includes(normalized) ||
-      row.source.toLowerCase().includes(normalized),
+      row.source.toLowerCase().includes(normalized) ||
+      (row.source !== "Default" &&
+        resolve(KEYBINDING_SOURCE_LABELS[row.source]).toLowerCase().includes(normalized)),
   );
 }
+
+export const KEYBINDING_SOURCE_LABELS = {
+  Custom: msg({ context: "keybinding source badge" })`Custom`,
+  Project: msg({ context: "keybinding source badge" })`Project`,
+};
 
 const KEYBINDING_GROUPS = [
   {
     id: "navigation",
     title: msg("Navigation"),
-    prefixes: ["sidebar", "rightPanel", "commandPalette", "filePicker", "projectSearch", "editor"],
+    prefixes: [
+      "navigation",
+      "sidebar",
+      "rightPanel",
+      "commandPalette",
+      "filePicker",
+      "projectSearch",
+      "editor",
+    ],
   },
   { id: "threads", title: msg("Threads"), prefixes: ["thread", "chat", "pullRequest"] },
   { id: "composer", title: msg("Composer"), prefixes: ["composer", "modelPicker"] },
@@ -687,18 +705,4 @@ export function whenVariableOptions(): ReadonlyArray<string> {
       }
       return left.localeCompare(right);
     });
-}
-
-/** The key caps apps/web's KeybindingPill draws: modifiers in binding order, then the key. */
-export function keybindingPillCaps(shortcut: KeybindingShortcut, platform: string): string[] {
-  const mac = isMacPlatform(platform);
-  const caps: string[] = [];
-  if (shortcut.modKey) caps.push(mac ? "⌘" : "Ctrl");
-  if (shortcut.metaKey) caps.push("meta");
-  if (shortcut.ctrlKey) caps.push("⌃");
-  if (shortcut.altKey) caps.push(mac ? "⌥" : "Alt");
-  if (shortcut.shiftKey) caps.push("⇧");
-  const key = shortcut.key === " " ? "space" : shortcut.key === "escape" ? "esc" : shortcut.key;
-  caps.push(key.length === 1 ? key.toUpperCase() : key);
-  return caps;
 }

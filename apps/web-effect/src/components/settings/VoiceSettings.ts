@@ -1082,7 +1082,7 @@ function DictionaryEditor(
   return [
     h.div.class("flex items-start gap-2").children(
       // One line while empty, so a wrapped placeholder never makes the field taller than Add.
-      h.div.class("min-w-0 flex-1 [&_textarea]:placeholder-shown:whitespace-nowrap").children(
+      h.div.class("flex min-w-0 flex-1 [&_textarea]:placeholder-shown:whitespace-nowrap").children(
         Textarea(h, { autosize: true })
           .attr("rows", "1")
           .attr("maxlength", "5100")

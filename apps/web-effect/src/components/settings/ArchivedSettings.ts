@@ -24,6 +24,7 @@ import {
   Menu,
   Settings,
   Spinner,
+  Toast,
   VirtualList,
 } from "../../ui/index.ts";
 import { Icons } from "../Icons.ts";
@@ -84,13 +85,17 @@ export const ArchivedSettingsMessage = UiSchema.TaggedEnum({
   DismissedRowMenu: {},
   PickedRowMenuItem: { value: Schema.String },
   SucceededRunArchivedThreadAction: { thread: ScopedThreadRef },
-  FailedRunArchivedThreadAction: { thread: ScopedThreadRef, message: Schema.String },
+  FailedRunArchivedThreadAction: {
+    thread: ScopedThreadRef,
+    action: ThreadAction,
+    message: Schema.String,
+  },
   PressedConfirmDelete: {},
   CancelledDelete: {},
 });
 export type ArchivedSettingsMessage = typeof ArchivedSettingsMessage.Type;
 
-class FetchArchive extends Command.Service<FetchArchive>()("settingsData/FetchArchive", {
+export class FetchArchive extends Command.Service<FetchArchive>()("settingsData/FetchArchive", {
   args: ArchiveSnapshotArgs,
   success: ArchivedSettingsMessage,
   mode: "switch",
@@ -155,6 +160,7 @@ class RunArchivedThreadAction extends Command.Service<RunArchivedThreadAction>()
             onFailure: (error) =>
               ArchivedSettingsMessage.FailedRunArchivedThreadAction({
                 thread,
+                action,
                 message: SettingsDataApi.dataErrorText(error),
               }),
           }),
@@ -318,11 +324,24 @@ export const ArchivedSettings = Html.component({
                   ),
                 },
         }).run(FetchArchive.make(archiveSnapshotArgs($.props, true))),
-      FailedRunArchivedThreadAction: ($, { thread, message }) =>
-        $.evolve({
+      // apps/web reports a failed unarchive or delete as an error toast, not on the page.
+      FailedRunArchivedThreadAction: ($, { thread, action, message }) => {
+        const m = messagesFor($.reads.i18n.locale);
+        return $.evolve({
           pending: (pending) => pending.filter((key) => key !== threadKey(thread)),
-          error: messagesFor($.reads.i18n.locale)(message),
-        }),
+        }).send(
+          Toast.Owner,
+          Toast.add({
+            id: `archived-thread-action-${thread.environmentId}:${thread.threadId}`,
+            variant: "error",
+            title:
+              action === "unarchive"
+                ? m(msg("Failed to unarchive thread"))
+                : m(msg("Failed to delete thread")),
+            description: m(message),
+          }),
+        );
+      },
       PressedConfirmDelete: ($) => {
         const confirming = $.model.confirming;
         if (confirming === null || !confirming.open) return $.model;

@@ -135,6 +135,7 @@ export const DiagnosticsSettingsMessage = UiSchema.TaggedEnum({
   PressedRefreshTrace: {},
   SelectedHistoryWindow: { windowMs: Schema.Number },
   PressedRefreshHistory: {},
+  TickedHistory: {},
   SucceededFetchResourceHistory: { history: SettingsDataApi.DataResourceHistory },
   FailedFetchResourceHistory: { message: Schema.String },
   ReceivedLogsFolder: {
@@ -149,7 +150,7 @@ export type DiagnosticsSettingsMessage = typeof DiagnosticsSettingsMessage.Type;
 
 const DiagnosticsKind = Schema.Literals(["processes", "trace"]);
 
-class FetchDiagnostics extends Command.Service<FetchDiagnostics>()(
+export class FetchDiagnostics extends Command.Service<FetchDiagnostics>()(
   "settingsData/FetchDiagnostics",
   { args: { kind: DiagnosticsKind }, success: DiagnosticsSettingsMessage },
 ) {
@@ -210,7 +211,7 @@ class SignalProcess extends Command.Service<SignalProcess>()("settingsData/Signa
   );
 }
 
-class FetchTimeline extends Command.Service<FetchTimeline>()("settingsData/FetchTimeline", {
+export class FetchTimeline extends Command.Service<FetchTimeline>()("settingsData/FetchTimeline", {
   args: { windowMs: Schema.Number, bucketMs: Schema.Number },
   success: DiagnosticsSettingsMessage,
   mode: "switch",
@@ -293,7 +294,7 @@ const HISTORY_WINDOWS = [
 ] as const;
 const DEFAULT_WINDOW_MS = 15 * 60_000;
 
-class FetchResourceHistory extends Command.Service<FetchResourceHistory>()(
+export class FetchResourceHistory extends Command.Service<FetchResourceHistory>()(
   "settingsData/FetchResourceHistory",
   {
     args: { windowMs: Schema.Number, bucketMs: Schema.Number },
@@ -788,6 +789,7 @@ export const DiagnosticsSettings = Html.component({
         $.evolve({ historyWindowMs: windowMs, loadingHistory: true }).run(fetchHistory(windowMs)),
       PressedRefreshHistory: ($) =>
         $.evolve({ loadingHistory: true }).run(fetchHistory($.model.historyWindowMs)),
+      TickedHistory: ($) => $.run(fetchHistory($.model.historyWindowMs)),
       ReceivedLogsFolder: ($, { folder }) => $.evolve({ logsFolder: folder }),
       PressedOpenLogsFolder: ($) => {
         const folder = $.model.logsFolder;
@@ -838,6 +840,14 @@ export const DiagnosticsSettings = Html.component({
               Stream.catch(() => Stream.empty),
             ),
           ),
+        ),
+      ),
+      // apps/web refetches every 5 s; the server samples processes only while someone reads them.
+      Subscription.make(
+        "resource-history-poll",
+        Stream.tick("5 seconds").pipe(
+          Stream.drop(1),
+          Stream.map(() => DiagnosticsSettingsMessage.TickedHistory()),
         ),
       ),
       Subscription.make(
@@ -1625,9 +1635,12 @@ export const DiagnosticsSettings = Html.component({
                 ),
           ],
         }),
-        DiagnosticsTelemetryExport(h, {
-          props: { environmentId: h.props.environmentId },
-        }),
+        // As in apps/web, the export form waits for the first reads so search targets settle.
+        processesInitialLoading || historyInitialLoading || traceInitialLoading
+          ? null
+          : DiagnosticsTelemetryExport(h, {
+              props: { environmentId: h.props.environmentId },
+            }),
         ConfirmDialog.Root(h, {
           m,
           state: model.confirming,

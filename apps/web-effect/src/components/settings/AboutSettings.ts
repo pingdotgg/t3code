@@ -23,6 +23,9 @@ import { Button, LinkButton, Popover, QrCode, Settings, Tooltip } from "../../ui
 
 const PRIVACY_POLICY_URL = "https://t3.codes/privacy-policy";
 
+/** apps/web's APP_VERSION: this client's build, which can differ from a remote server's. */
+const APP_VERSION: string = import.meta.env.APP_VERSION || "0.0.0";
+
 // apps/web/src/components/Icons.tsx AppleIcon and AndroidIcon.
 const APPLE_PATHS: ReadonlyArray<Record<string, string>> = [
   {
@@ -127,31 +130,29 @@ function StoreButton(
   });
 }
 
-function VersionTitle(h: CoreFormH, m: Messages, version: string | null) {
+function VersionTitle(h: CoreFormH, m: Messages, version: string) {
   return h.span.class("inline-flex items-baseline gap-2").children(
     m(msg("Version")),
-    version
-      ? h.code.class("text-[11px] font-medium").children(
-          Tooltip.Trigger(h, {
-            key: "copy-version",
-            label: m(msg("Copy version")),
-            render: (trigger) =>
-              Button(h, {
-                element: trigger(h.button),
-                variant: "link",
-                size: "micro",
-                padding: "none",
-                onPress: CoreFormMessage.PressedCopy({
-                  text: version,
-                  label: asText(msg({ context: "the app version, as in Copied version" })`version`),
-                }),
-              })
-                .attr("aria-label", m(msg`Copy version ${{ version }}`))
-                .class("font-mono text-muted-foreground hover:text-foreground")
-                .children(version),
-          }),
-        )
-      : null,
+    h.code.class("text-[11px] font-medium").children(
+      Tooltip.Trigger(h, {
+        key: "copy-version",
+        label: m(msg("Copy version")),
+        render: (trigger) =>
+          Button(h, {
+            element: trigger(h.button),
+            variant: "link",
+            size: "micro",
+            padding: "none",
+            onPress: CoreFormMessage.PressedCopy({
+              text: version,
+              label: asText(msg({ context: "the app version, as in Copied version" })`version`),
+            }),
+          })
+            .attr("aria-label", m(msg`Copy version ${{ version }}`))
+            .class("font-mono text-muted-foreground hover:text-foreground")
+            .children(version),
+      }),
+    ),
   );
 }
 
@@ -186,7 +187,7 @@ function AboutSettingsView(h: CoreFormH, { m, model, server }: CoreFormContext) 
               .children(
                 h.h3
                   .class("text-sm font-medium text-foreground")
-                  .children(VersionTitle(h, m, server?.serverVersion ?? null)),
+                  .children(VersionTitle(h, m, APP_VERSION)),
                 h.p
                   .class("mt-1 text-xs text-muted-foreground")
                   .children(m(msg("Current version of the application."))),

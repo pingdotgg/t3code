@@ -57,21 +57,16 @@ export const DataRetentionControl = <M>(
                   NumberField.Group(h, numberField, {
                     label: options.m(msg`${{ label: options.label }} in days`),
                     size: "sm",
-                    width: "w-28",
                     resolve: options.m,
                     ref: RetentionInput.at(options.key),
-                  }),
-                  h.span
-                    .class("text-xs")
-                    .attr("aria-hidden", "true")
-                    .children(
-                      options.m(
-                        msg`${plural(
-                          { count: options.draft ?? options.value ?? 0 },
-                          { one: "day", other: "days" },
-                        )}`,
-                      ),
+                    // apps/web draws the unit inside the stepper, between the input and +.
+                    suffix: options.m(
+                      msg`${plural(
+                        { count: options.draft ?? options.value ?? 0 },
+                        { one: "day", other: "days" },
+                      )}`,
                     ),
+                  }),
                 ),
             }),
           )

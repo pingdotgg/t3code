@@ -25,7 +25,7 @@ import {
   keybindingConflictLabels,
   keybindingFromKeyPress,
   rowKeybindingTarget,
-  keybindingPillCaps,
+  shortcutKeyCaps,
   formatShortcutLabel,
   buildWhenExpressionGroup,
   defaultWhenCondition,
@@ -305,7 +305,7 @@ type Msg = KeybindingsSettingsMessage;
 
 function ShortcutPill(h: H, row: KeybindingRow) {
   return KbdGroup(h).children(
-    keybindingPillCaps(row.binding.shortcut, currentPlatform()).map((cap, index) =>
+    shortcutKeyCaps(row.binding.shortcut, currentPlatform()).map((cap, index) =>
       Kbd(h, { tone: "foreground", size: "small" }).key(`${cap}-${index}`).children(cap),
     ),
   );
@@ -635,12 +635,17 @@ function ConflictWarning(h: H, m: M, labels: ReadonlyArray<string>) {
         ? m(msg`Conflicts with ${{ commands: labels.slice(0, 3).join(", ") }}, and more.`)
         : m(msg`Conflicts with ${{ commands: labels.join(", ") }}.`);
   const message = `${description} ${m(msg("The most recent matching binding wins when both conditions can apply."))}`;
-  return h.span
-    .attr("role", "img")
-    .attr("aria-label", message)
-    .attr("title", message)
-    .class("inline-flex size-6 items-center justify-center text-warning")
-    .children(CoreIcon(h, "triangleAlert", 14));
+  return Tooltip.Trigger(h, {
+    key: `conflict-${labels.join(",")}`,
+    label: message,
+    render: (trigger) =>
+      trigger(h.button.attr("type", "button"))
+        .attr("aria-label", description)
+        .class(
+          "inline-flex size-5 shrink-0 items-center justify-center rounded-sm text-warning outline-none transition-colors hover:bg-warning/10 focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-warning/25",
+        )
+        .children(CoreIcon(h, "triangleAlert", 14)),
+  });
 }
 
 /** The when clause as a button that opens its editor; the draft's `editingWhen` opens it. */
