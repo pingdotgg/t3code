@@ -1109,6 +1109,15 @@ describe("chunked Markdown footnotes", () => {
     ["lazy header inside a list item", "- intro\n| a |\n  | --- |\n  x | [^1]", []],
     ["prose outside a list table", "- intro\n  | a |\n    | --- |\nx | [^1]", ["1"]],
     ["overindented list table header", "- intro\n      | a |\n    | --- |\n  x | [^1]", ["1"]],
+    ["quoted header cells", "> | `l | [^1] | r` |\n> | --- | --- | --- |", ["1"]],
+    ["quoted table after prose", "> intro\n> | `l | [^1] | r` |\n> | - | - | - |", ["1"]],
+    ["nested quoted table", "> > | `l | [^1] | r` |\n> > | - | - | - |", ["1"]],
+    ["quoted table rows", "> | a | b |\n> | - | - |\n> | `l | [^1] |\n> | x | ` |", ["1"]],
+    ["quoted delimiter with a different width", "> | `l | [^1] | r` |\n> | - | - |", []],
+    ["unquoted delimiter under a quote", "> | `l | [^1] | r` |\n| - | - | - |", []],
+    ["prose after a quoted table", "> | a |\n> | - |\n\n`l | [^1] | r`", []],
+    ["lazy line after a quoted table", "> | a | b |\n> | - | - |\n`l | [^1] | r`", []],
+    ["quoted list after a quoted table", "> | a | b |\n> | - | - |\n> - `l | [^1] | r`", []],
   ])("matches GFM footnotes around a table boundary: %s", (_name, block, refs) => {
     const filler = "filler paragraph text.\n\n".repeat(10);
     const text = `${filler}${block}\n\n${filler}[^1]: note\n`;
