@@ -86,9 +86,7 @@ export const WorktreeRepositoriesControl = memo(function WorktreeRepositoriesCon
     return subscribeDocumentReturn(() => refreshFolders());
   }, [noChoice, props.project.environmentId, props.project.id]);
 
-  // A base that leaves nothing to choose keeps its field, so it can be changed back.
-  if (choices === null || (choices.length === 0 && !(props.offersBaseBranch && baseBranch !== "")))
-    return null;
+  if (choices === null || choices.length === 0) return null;
 
   const selection = resolveWorktreeRepositorySelection({ choices, chosen: effective }, messages);
   const selected = new Set(selection.selected);
