@@ -51,7 +51,16 @@ import * as SettingsCoreApi from "../services/SettingsCoreApi.ts";
 import * as Environments from "../services/Environments.ts";
 import * as SidebarApi from "../services/SidebarApi.ts";
 import * as T3Server from "../services/T3Server.ts";
-import { Badge, Button, ListRow, LucideIcon, Popover, Spinner, Tooltip } from "../ui/index.ts";
+import {
+  Badge,
+  Button,
+  ListRow,
+  LucideIcon,
+  PlainButton,
+  Popover,
+  Spinner,
+  Tooltip,
+} from "../ui/index.ts";
 import { Icons } from "./Icons.ts";
 import { SidebarUpdateArchitectureWarning } from "./desktop/updates/SidebarUpdateArchitectureWarning.ts";
 import { SidebarUpdatePill } from "./desktop/updates/SidebarUpdatePill.ts";
@@ -661,6 +670,10 @@ const openedDraftMenu = (draft: string, x: number, y: number) =>
 
 const nav = (target: Parameters<typeof SidebarEvents.RequestedNavigate>[0]["target"]) =>
   SidebarEvents.RequestedNavigate({ target });
+
+// apps/web's chip in the empty list, lighter than an outline button.
+const EMPTY_LIST_CHIP =
+  "inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-2.5 py-1 text-2xs font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground";
 
 export const SidebarNoDeps = SidebarDef.make({
   init: () => {
@@ -1399,19 +1412,16 @@ export const SidebarNoDeps = SidebarDef.make({
             ? h.li
                 .key("empty")
                 .class(
-                  "flex list-none flex-col items-center gap-2 px-2 py-6 text-center text-xs text-sidebar-muted-foreground",
+                  "flex list-none flex-col items-center gap-2 px-2 py-6 text-center text-xs text-muted-foreground/60",
                 )
                 .children(
                   h.props.projects.length === 0
                     ? [
                         h.span.key("t").children(m(msg("No projects yet"))),
-                        Button(h, {
-                          variant: "outline",
-                          size: "micro",
-                          onPress: SidebarMessage.PressedAddProject(),
-                        })
+                        PlainButton(h, { onPress: SidebarMessage.PressedAddProject() })
                           .key("b")
-                          .children(Icons.plus(h, 11), m(msg("Add project"))),
+                          .class(EMPTY_LIST_CHIP)
+                          .children(Icons.plus(h, 12).class("-mx-0.5"), m(msg("Add project"))),
                       ]
                     : scoped.length > 0
                       ? [
@@ -1426,12 +1436,11 @@ export const SidebarNoDeps = SidebarDef.make({
                                   ? m(msg("No threads in these projects yet"))
                                   : m(msg`No threads in ${{ project: scoped[0]!.title }} yet`),
                             ),
-                          Button(h, {
-                            variant: "outline",
-                            size: "micro",
+                          PlainButton(h, {
                             onPress: SidebarMessage.SelectedProjectFilter({ project: null }),
                           })
                             .key("b")
+                            .class(EMPTY_LIST_CHIP)
                             .children(m(msg("Show all projects"))),
                         ]
                       : [h.span.key("t").children(m(msg("No threads yet")))],
@@ -1479,14 +1488,17 @@ export const SidebarNoDeps = SidebarDef.make({
           ...derived.shownSnoozed.map((thread) =>
             SlimRow(h, rows, thread, "snoozed", jumpOf(thread.ref)),
           ),
-          SectionHeader(h, rows, {
-            section: "settled",
-            label: m(msg({ context: "sidebar section" })`Settled`),
-            count: derived.settledCount,
-            expanded: h.reads.settledExpanded,
-            onToggle: SidebarMessage.ToggledSettled(),
-            pinToBottom: partition.working.length === 0 && partition.snoozed.length === 0,
-          }),
+          // apps/web lists no sections at all while there is no thread to put in one.
+          derived.folders === null && nothingActive && derived.settledCount === 0
+            ? null
+            : SectionHeader(h, rows, {
+                section: "settled",
+                label: m(msg({ context: "sidebar section" })`Settled`),
+                count: derived.settledCount,
+                expanded: h.reads.settledExpanded,
+                onToggle: SidebarMessage.ToggledSettled(),
+                pinToBottom: partition.working.length === 0 && partition.snoozed.length === 0,
+              }),
           ...derived.shownSettled.map((thread) =>
             SlimRow(h, rows, thread, "settled", jumpOf(thread.ref)),
           ),
