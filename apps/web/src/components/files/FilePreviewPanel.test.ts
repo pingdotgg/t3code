@@ -240,6 +240,26 @@ describe("document preview contents", () => {
       "FirstSame",
       "Second",
     ]);
+    const pages = (source: string) => {
+      const inherited = openRtf(bytes(source));
+      if (inherited.type !== "document") throw new Error("Expected document");
+      return inherited.pages.map((page) => page.html.replaceAll(/<[^>]*>/g, ""));
+    };
+    // The property lasts until \pard, so later paragraphs also start new pages.
+    expect(
+      pages(String.raw`{\rtf1\pard\pagebb One\par Two\par{\b Three}\par\pard Close\par}`),
+    ).toEqual(["One", "Two", "ThreeClose"]);
+    // An inherited break comes before the paragraph's soft breaks, footnote marks and empty lines.
+    expect(pages(String.raw`{\rtf1\pard\pagebb A\par\line B\par\par\pard C\par}`)).toEqual([
+      "A",
+      "B",
+      "C",
+    ]);
+    expect(pages(String.raw`{\rtf1\pard\pagebb A\par\chftn{\footnote\pard N}B\par}`)).toEqual([
+      "A",
+      "1BN",
+    ]);
+    expect(pages(String.raw`{\rtf1\pard\pagebb A\par\pagebb0 B\par}`)).toEqual(["AB"]);
     const footnote = openRtf(bytes(String.raw`{\rtf1 A{\footnote Note\par\pard\pagebb More}B}`));
     if (footnote.type !== "document") throw new Error("Expected document");
     expect(footnote.pages.map((page) => page.html)).toEqual([
