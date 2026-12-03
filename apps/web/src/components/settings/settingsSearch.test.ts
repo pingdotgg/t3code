@@ -338,8 +338,6 @@ describe("searchSettings", () => {
     "finds source control by the Japanese heading %s",
     (query) => {
       const japanese: Record<string, string> = {
-        "Source control": ja["c3b53d05717c10dd"],
-        "Source control & issues": ja["d539069ef50b4453"],
         "Version Control": ja["6cfcdea92cfd773f"],
         "Server environment": ja["92a25b63cc3bf98d"],
       };
