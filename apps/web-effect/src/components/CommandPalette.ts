@@ -1,5 +1,6 @@
 import { Command, Component, Query, Router, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
+import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { pickSnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -424,6 +425,8 @@ export const CommandPaletteEvents = UiSchema.TaggedEnum({
   RequestedShowLinkedItems: { thread: ScopedThreadRef },
   /** "Move to project…" on the open thread. */
   RequestedMoveThreadWorkspace: { thread: ScopedThreadRef },
+  /** "Continue on another machine…" on the open thread. */
+  RequestedThreadHandoff: { thread: ScopedThreadRef },
   /** A file picked in file or content search; `line` is 1-based, or 0 for the top. */
   RequestedOpenFile: { cwd: Schema.String, path: Schema.String, line: Schema.Number },
   /** F6's "Focus Next/Previous Workspace Area", once the palette has closed. */
@@ -1051,6 +1054,7 @@ function capabilitiesOf(
       thread.settings.guestSharingEnabled &&
       managedCapabilityDenial(thread.managedPolicy, "connect") === undefined,
     threadFind: thread?.threadFind === true,
+    threadMoves: offersLinkedEnvironments(thread),
   };
 }
 
@@ -1453,6 +1457,8 @@ function resolveThreadAction(
       return events(CommandPaletteEvents.RequestedArchiveThread({ thread: ref }));
     case "move-workspace":
       return events(CommandPaletteEvents.RequestedMoveThreadWorkspace({ thread: ref }));
+    case "continue-elsewhere":
+      return events(CommandPaletteEvents.RequestedThreadHandoff({ thread: ref }));
     case "delete":
       return events(CommandPaletteEvents.RequestedDeleteThread({ thread: ref }));
     default:

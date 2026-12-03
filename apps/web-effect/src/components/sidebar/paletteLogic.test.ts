@@ -132,6 +132,22 @@ describe("command palette rows", () => {
     );
   });
 
+  it("offer Continue on another machine for the open thread when its machine offers links", () => {
+    const open = thread("A");
+    const activeThread = open.ref;
+    const rows = (threadMoves: boolean, handoffActive = false) =>
+      ids(
+        input({
+          activeThread,
+          threads: [{ ...open, handoffActive }],
+          capabilities: capabilities({ threadMoves }),
+        }),
+      );
+    assert.notInclude(rows(false), "thread-action:continue-elsewhere");
+    assert.include(rows(true), "thread-action:continue-elsewhere");
+    assert.notInclude(rows(true, true), "thread-action:continue-elsewhere");
+  });
+
   it("list forwarded ports with their actions, and forward a thread's server or a typed port", () => {
     assert.notInclude(ids(input()), "action:port-forwards");
     const remote = EnvironmentId.make("devbox");

@@ -230,6 +230,8 @@ export interface PaletteCapabilities {
   /** The open thread's environment: guest links are on, and it searches its threads. */
   readonly guestSharing: boolean;
   readonly threadFind: boolean;
+  /** The open thread's environment offers linked machines to move threads to. */
+  readonly threadMoves: boolean;
 }
 
 export const NO_CAPABILITIES: PaletteCapabilities = {
@@ -242,6 +244,7 @@ export const NO_CAPABILITIES: PaletteCapabilities = {
   scratchRoots: [],
   guestSharing: false,
   threadFind: false,
+  threadMoves: false,
 };
 
 export interface PaletteItem {
@@ -708,6 +711,7 @@ function currentThreadMenu(input: PaletteContext): ReadonlyArray<SidebarMenuItem
       canRename: false,
       snoozePresets: currentSnoozePresets(new Date(input.now), input.m),
       canMoveWorkspace: input.workspaceMovesAvailable === true && thread.handoffActive !== true,
+      canContinueElsewhere: input.caps.threadMoves && thread.handoffActive !== true,
     },
     input.m,
   ).filter((item) => item.id !== "rename" && item.id !== "project-settings");

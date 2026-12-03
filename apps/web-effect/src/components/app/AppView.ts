@@ -754,6 +754,8 @@ export function AppView(
                   thread: event.thread,
                   mode: "project",
                 });
+              case "RequestedThreadHandoff":
+                return AppMessage.RequestedThreadHandoff({ thread: event.thread });
             }
           },
         }),
