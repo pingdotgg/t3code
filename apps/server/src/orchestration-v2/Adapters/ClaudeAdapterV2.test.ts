@@ -17619,10 +17619,16 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     }) as unknown as SDKMessage;
 
   const refusedStartCases = [
-    { name: "a new turn, then exits", resumeTurn: false, staysOpen: false },
-    { name: "a new turn, then stays open", resumeTurn: false, staysOpen: true },
-    { name: "a resumed turn, then exits", resumeTurn: true, staysOpen: false },
-    { name: "a resumed turn, then stays open", resumeTurn: true, staysOpen: true },
+    { name: "a new turn, then exits", resumeTurn: false, staysOpen: false, padding: 0 },
+    { name: "a new turn, then stays open", resumeTurn: false, staysOpen: true, padding: 0 },
+    { name: "a resumed turn, then exits", resumeTurn: true, staysOpen: false, padding: 0 },
+    { name: "a resumed turn, then stays open", resumeTurn: true, staysOpen: true, padding: 0 },
+    {
+      name: "a new turn at length, then exits",
+      resumeTurn: false,
+      staysOpen: false,
+      padding: 3_000,
+    },
   ];
 
   const startRefusableTurn = (
@@ -17637,10 +17643,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
 
   it.effect.each(refusedStartCases)(
     "reports why Claude refused to start when it says so before $name",
-    ({ name, resumeTurn, staysOpen }) =>
+    ({ name, resumeTurn, staysOpen, padding }) =>
       Effect.gen(function* () {
-        const refusal =
-          "Failed to resume session: This session was started in Code Mode (experimental).";
+        const refusal = `Failed to resume session: This session was started in Code Mode (experimental).${"x".repeat(padding)}`;
         const harness = yield* openAdapterWhoseFirstQueryEndsBeforeItsFirstFrame(
           `claude-refuses-${name.replace(/\W+/g, "-")}`,
           Stream.make(claudeStartRefusalResult(refusal)),
@@ -17651,7 +17656,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         if (Exit.isFailure(started)) {
           assert.strictEqual(
             makeProviderFailure({ cause: started.cause, class: "transport_error" }).message,
-            refusal,
+            refusal.length <= 2_000 ? refusal : `${refusal.slice(0, 2_000)}…`,
           );
         }
         // Held as background work, the refusal would block every later provider switch.
