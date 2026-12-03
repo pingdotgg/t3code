@@ -1839,6 +1839,50 @@ describe("question answer paths", () => {
             "The north region[Note: Inspect the seals.\nDo not reopen.] is ready. The south region[Note: Check power.] is ready.",
         },
         {
+          ext: "docx",
+          bounded: true,
+          parts: {
+            "word/document.xml":
+              '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' +
+              "<w:p><w:r><w:t>Findings at a glance.</w:t></w:r></w:p>" +
+              '<w:p><w:r><w:t>See the survey results.</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>' +
+              "</w:body></w:document>",
+            "word/_rels/document.xml.rels":
+              '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+              '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes" Target="footnotes.xml"/>' +
+              "</Relationships>",
+            "word/footnotes.xml":
+              '<w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:footnote w:id="1">' +
+              (
+                "<w:p>" +
+                '<w:r><w:rPr><w:b/></w:rPr><w:t>Sample</w:t></w:r><w:r><w:t xml:space="preserve"> recorded.</w:t></w:r>'.repeat(
+                  5,
+                ) +
+                "</w:p>"
+              ).repeat(6_500) +
+              "</w:footnote></w:footnotes>",
+          },
+          expected: [
+            "Findings at a glance.\nSee the survey results.",
+            "[Extracted text truncated at document extraction limits.]",
+          ],
+        },
+        {
+          ext: "docx",
+          bounded: true,
+          parts: {
+            "word/document.xml":
+              '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Survey closed.</w:t></w:r><w:r><w:endnoteReference w:id="1"/></w:r></w:p><w:p><w:r><w:t>Results follow.</w:t></w:r><w:r><w:endnoteReference w:id="2"/></w:r></w:p></w:body></w:document>',
+            "word/_rels/document.xml.rels":
+              '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/endnotes" Target="endnotes.xml"/></Relationships>',
+            "word/endnotes.xml": `<w:endnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:endnote w:id="1"><w:p><w:r><w:t>Held in May.</w:t></w:r></w:p>${"<w:p/>".repeat(199_995)}</w:endnote><w:endnote w:id="2"><w:p><w:r><w:t>Sample.</w:t></w:r></w:p></w:endnote></w:endnotes>`,
+          },
+          expected: [
+            "Survey closed.[Note: Held in May.]\nResults follow.\n",
+            "[Extracted text truncated",
+          ],
+        },
+        {
           ext: "odt",
           parts: {
             "content.xml":
