@@ -6,6 +6,7 @@ import { Rolldown } from "vite-plus/pack";
 
 import { isDesktopRuntimeExternalDependency } from "../../scripts/lib/desktop-external-packages.ts";
 import { rebranded } from "../../fork/rebrand.ts";
+import { testNamesPlugin } from "../../fork/test-names.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
 
 const repoEnv = loadRepoEnv();
@@ -51,6 +52,7 @@ const pageWorldFunction = (): Rolldown.Plugin => ({
 });
 
 export default defineConfig({
+  plugins: [testNamesPlugin()],
   run: {
     tasks: {
       build: {

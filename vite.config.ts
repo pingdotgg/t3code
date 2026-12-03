@@ -4,6 +4,7 @@ import * as NodeURL from "node:url";
 import { remoteCacheUrl } from "./infra/task-cache/src/remoteCache.ts";
 import { cachedTestTasks } from "./scripts/lib/cached-tests.ts";
 import { cliTestFiles } from "./scripts/lib/cli-test-files.ts";
+import { testNamesPlugin } from "./fork/test-names.ts";
 
 const TEST_EXCLUDE = [
   "**/.repos/**",
@@ -123,6 +124,7 @@ export default defineConfig({
       "~": NodeURL.fileURLToPath(new URL("./apps/web/src", import.meta.url)),
     },
   },
+  plugins: [testNamesPlugin()],
   test: {
     environment: "node",
     // Fixture subprocesses must not inherit the outer task runner’s cache policy.
