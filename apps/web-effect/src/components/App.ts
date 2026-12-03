@@ -62,6 +62,7 @@ import {
   UpdateTheme,
 } from "./app/appCommands.ts";
 import { AppMessage, AppModel, AppProps, type AppRequest, PageAsk } from "./app/appSchema.ts";
+import { CloseAppModal } from "./app/appModalReturn.ts";
 import { promptLinkSearch } from "./promptLinks/promptLinkSearch.ts";
 import { ThreadAsk } from "./thread/messages.ts";
 import { parseLinkedPromptReadyToastId } from "./composer/composerState.ts";
@@ -1211,14 +1212,19 @@ export const AppNoDeps = Html.component({
             Command.asNoop,
           ),
         ),
-      RequestedSettingsSection: ($, { section, targetId }) =>
-        $.evolve({
+      RequestedSettingsSection: ($, { section, targetId }) => {
+        const route = AppRoute.SettingsSection({ params: { section } });
+        // Moving between sections replaces the entry, as apps/web's settings nav: Back leaves Settings.
+        const inSettings =
+          $.model.route._tag === "Settings" || $.model.route._tag === "SettingsSection";
+        return $.evolve({
           ...(targetId === undefined ? {} : ask($.model, PageAsk.JumpToSetting({ targetId }))),
         }).run(
-          Router.push(AppRoute, AppRoute.SettingsSection({ params: { section } })).pipe(
+          (inSettings ? Router.replace(AppRoute, route) : Router.push(AppRoute, route)).pipe(
             Command.asNoop,
           ),
-        ),
+        );
+      },
       RequestedNavigateWorkspace: ($, { target }) => {
         if (target === "new") {
           return $.evolve({
@@ -1248,6 +1254,7 @@ export const AppNoDeps = Html.component({
         $.run(
           Router.replace(AppRoute, homeRoute(stateOf($.model, $.queries))).pipe(Command.asNoop),
         ),
+      RequestedCloseAppModal: ($) => $.run(CloseAppModal.make({})),
       SucceededCreateThread: ($, { thread }) =>
         $.run(Router.push(AppRoute, threadRoute(thread)).pipe(Command.asNoop)),
       FailedCommand: ($, { message }) => $.evolve({ error: message }),
@@ -1513,7 +1520,7 @@ export const AppNoDeps = Html.component({
   })
   .pipe(
     Component.provide(CheckAuth.layer),
-    Component.provide(OpenWelcomeOnFirstRun.layer),
+    Component.provide([OpenWelcomeOnFirstRun.layer, CloseAppModal.layer]),
     Component.provide(MoveWorkspaceFocus.layer.pipe(Layer.provideMerge(WorkspaceFocus.layer))),
     Component.provide(CreateThread.layer),
     Component.provide([RunThreadAction.layer, DeleteThread.layer]),

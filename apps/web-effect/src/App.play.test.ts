@@ -96,6 +96,56 @@ it.effect("renders projects, threads, routes to thread URL, and sends a prompt",
   }).pipe(Effect.provide(makeTestLayer())),
 );
 
+it.effect("closing Settings steps back to the page it opened over, adding no Back stop", () => {
+  const history = Router.memoryHistory("/");
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const router = yield* Router.Router;
+    yield* play.click(HtmlLocator.role("button", { name: /^Try Effect UI/ }));
+    assert.strictEqual(router.location().url, "/local/thread-1");
+
+    yield* play.click(HtmlLocator.role("button", { name: "Settings" }));
+    yield* play.click(button("Archive"));
+    // Picking a section replaces Settings' entry, as apps/web's settings nav.
+    assert.deepStrictEqual(history.entries().slice(1), ["/local/thread-1", "/settings/archived"]);
+    yield* play.click(button("Close settings"));
+    // TestHost runs no mounts, so the dialog never reports its exit: App hears what it would send.
+    play.root.send(AppMessage.RequestedCloseAppModal());
+    yield* play.expect(button("Close settings")).toBeAbsent();
+    assert.strictEqual(router.location().url, "/local/thread-1");
+    // The thread is pushed again over the entry before it, which drops the Settings entries.
+    assert.strictEqual(history.index(), 1);
+    assert.match(history.entries()[0] ?? "", /^\/draft\//);
+    assert.deepStrictEqual(history.entries().slice(1), ["/local/thread-1"]);
+  }).pipe(Effect.provide(LayersFixtures.makeTest({ history })));
+});
+
+it.effect(
+  "closing Settings on the document's first entry leaves it a Forward stop that stays closed",
+  () => {
+    const history = Router.memoryHistory("/local/thread-1");
+    return Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const router = yield* Router.Router;
+      yield* play.expect(Locator.text("How does Effect UI feel?")).toExist();
+
+      yield* router.push(AppRoute.SettingsSection({ params: { section: "general" } }));
+      yield* play.click(button("Close settings"));
+      // TestHost runs no mounts, so the dialog never reports its exit: App hears what it would send.
+      play.root.send(AppMessage.RequestedCloseAppModal());
+      yield* play.expect(button("Close settings")).toBeAbsent();
+      // Back to the thread's own entry; stepping before it would leave this document.
+      assert.strictEqual(router.location().url, "/local/thread-1");
+      assert.strictEqual(history.index(), 0);
+
+      yield* router.forward;
+      assert.strictEqual(router.location().url, "/local/thread-1");
+      assert.strictEqual(history.index(), 0);
+      yield* play.expect(button("Close settings")).toBeAbsent();
+    }).pipe(Effect.provide(LayersFixtures.makeTest({ history })));
+  },
+);
+
 it.effect("an empty workspace after Welcome asks what to work on, as apps/web", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));

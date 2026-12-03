@@ -250,6 +250,8 @@ export const AppMessage = UiSchema.TaggedEnum({
     target: Schema.Literals(["new", "pull-requests", "issues", "workflows", "usage"]),
   },
   RequestedGoHome: {},
+  /** Leaves Settings or Usage for the page that opened it. */
+  RequestedCloseAppModal: {},
   /** The empty workspace's "Start without a project": a draft in the scratch project. */
   PressedStartWithoutProject: {},
   PressedEscapeOnPullRequests: {},

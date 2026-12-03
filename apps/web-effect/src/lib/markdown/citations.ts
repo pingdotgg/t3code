@@ -52,6 +52,10 @@ export const citationPath = (
 ) =>
   `/${encodeURIComponent(citation.environmentId)}/${encodeURIComponent(routeThreadId)}#${CITATION_HASH_PREFIX}${Base64Url.encode(formatAssistantCitationHref(citation))}`;
 
+/** apps/web's withoutAssistantCitationHash, for a `#hash`: empty when it reveals a quote. */
+export const withoutCitationHash = (hash: string) =>
+  hash.startsWith(`#${CITATION_HASH_PREFIX}`) ? "" : hash;
+
 /** apps/web's assistantCitationFromLocation, from `location.hash`. */
 export const citationFromHash = (hash: string): AssistantCitation | null => {
   const value = hash.startsWith("#") ? hash.slice(1) : hash;

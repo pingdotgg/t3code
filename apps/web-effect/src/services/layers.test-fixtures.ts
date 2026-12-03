@@ -121,6 +121,8 @@ export interface AppTestOptions {
   readonly sidebarApi?: Parameters<typeof makeMemory>[2];
   /** Where `Router.memory` starts; `/` when omitted. */
   readonly url?: string;
+  /** The memory Router's history, for a Play that checks its entries. */
+  readonly history?: ReturnType<typeof Router.memoryHistory>;
 }
 
 // `TestHtmlHost` follows focus, so a Play can read what `HtmlCommand.focus` focused.
@@ -129,7 +131,13 @@ const testHost = Layer.merge(TestHost.layer(), TestHtmlHost.layer());
 const appServices = (options: AppTestOptions) =>
   makeMemory(options.environments, options.seeds, options.sidebarApi).pipe(
     Layer.provideMerge(T3ServerFixtures.makeMemory(options.server)),
-    Layer.merge(Router.memory({ routes: AppRoute, url: options.url ?? "/" })),
+    Layer.merge(
+      Router.memory({
+        routes: AppRoute,
+        url: options.url ?? "/",
+        ...(options.history === undefined ? {} : { history: options.history }),
+      }),
+    ),
   );
 
 /**

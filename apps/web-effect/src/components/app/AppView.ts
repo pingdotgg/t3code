@@ -858,7 +858,7 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
           case "ToggledInAppNotifications":
             return undefined;
           case "RequestedBack":
-            return AppMessage.RequestedGoHome();
+            return AppMessage.RequestedCloseAppModal();
           case "SelectedEnvironment":
             return AppMessage.RequestedSettingsEnvironment({
               environmentId: event.environmentId,
@@ -1018,7 +1018,7 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
             },
             onEmit: (event) =>
               event._tag === "RequestedClose"
-                ? AppMessage.RequestedGoHome()
+                ? AppMessage.RequestedCloseAppModal()
                 : AppMessage.RequestedUsageEnvironments({ environmentIds: event.environmentIds }),
           }),
     Workflows: (route) => {
