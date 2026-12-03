@@ -17,16 +17,21 @@ import { GH_PROCESS_CONCURRENCY } from "./GitHubCredentials.ts";
 // undici is external to the CLI bundle; Node single-executables can load it from disk only with require.
 const requireUndici = NodeModule.createRequire(import.meta.url);
 
+/** An authority without `:port`, checked before `URL` drops a default port such as `:80`. */
+const PORTLESS_AUTHORITY = /^[a-z][\w+.-]*:\/\/(?:[^@/?#]*@)?(?:\[[^\]]*\]|[^:/?#]*)(?:[/?#]|$)/iu;
+
 /**
  * git's `http.<url>.proxy` value as the URL undici dials, or null when undici cannot. git reads a
- * bare `host:port` as HTTP; `socks5h` (DNS at the proxy) is what undici's SOCKS5 agent always does.
+ * bare `host:port` as HTTP, `socks://` as SOCKS4, and leaves a missing port to libcurl's 1080
+ * (443 for an HTTPS proxy). `socks5h` (DNS at the proxy) is what undici's SOCKS5 agent always does.
  */
 export function proxyUrl(configured: string): URL | null {
+  const withScheme = configured.includes("://") ? configured : `http://${configured}`;
   try {
-    const url = new URL(configured.includes("://") ? configured : `http://${configured}`);
-    if (url.protocol === "socks5h:")
-      return new URL(`socks5:${configured.slice("socks5h:".length)}`);
-    return ["http:", "https:", "socks5:", "socks:"].includes(url.protocol) ? url : null;
+    const url = new URL(withScheme.replace(/^socks5h:/iu, "socks5:"));
+    if (!["http:", "https:", "socks5:"].includes(url.protocol)) return null;
+    if (url.protocol !== "https:" && PORTLESS_AUTHORITY.test(withScheme)) url.port = "1080";
+    return url;
   } catch {
     return null;
   }
