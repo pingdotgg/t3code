@@ -844,7 +844,7 @@ it.effect("a launch binds only an existing checkout that is one of the project's
       yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-launch-worktree-" }),
     );
     const repo = path.join(root, "repo");
-    const worktree = path.join(root, "feature");
+    const worktree = path.join(root, "feature\u00a0");
     const outside = path.join(root, "outside");
     const alias = path.join(root, "alias");
     yield* fileSystem.makeDirectory(repo);
@@ -917,13 +917,13 @@ it.effect("a launch binds only an existing checkout that is one of the project's
         source: {
           environmentId: EnvironmentId.make("elsewhere"),
           threadId: ThreadId.make("thread-there"),
-          handoffId: "handoff-alias",
+          handoffId: "handoff-worktree",
         },
         projectId,
         title: "Moved",
         modelSelection,
         messages: [],
-        worktreePath: alias,
+        worktreePath: worktree,
       })
       .pipe(
         Stream.unwrap,

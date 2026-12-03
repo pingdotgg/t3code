@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Schema from "effect/Schema";
 
+import { OrchestrationV2AppThreadJson, OrchestrationV2ThreadShellJson } from "./orchestrationV2.ts";
 import {
   OrchestratorMcpDelegateTaskInput,
   OrchestratorMcpDelegateTaskResult,
@@ -33,6 +34,35 @@ describe("orchestrator MCP contracts", () => {
     const unicodeWhitespaceOnly = { branch: "\u00a0" };
     expect(Schema.encodeSync(schema)(unicodeWhitespaceOnly)).toEqual(unicodeWhitespaceOnly);
     expect(Schema.decodeSync(schema)(unicodeWhitespaceOnly)).toEqual(unicodeWhitespaceOnly);
+  });
+
+  it("preserves literal edge whitespace in thread import worktree paths", () => {
+    const decode = Schema.decodeUnknownSync(OrchestratorMcpThreadImportInput);
+    const encode = Schema.encodeSync(OrchestratorMcpThreadImportInput);
+    const request = {
+      source: { environmentId: "env1", threadId: "t1", handoffId: "h1" },
+      projectId: "p1",
+      title: "Test",
+      modelSelection: { instanceId: "claudeAgent", model: "claude-sonnet-4-6" },
+      worktreePath: "/tmp/wt ",
+      messages: [],
+    };
+
+    const decoded = decode(request);
+    expect(decoded.worktreePath).toBe(request.worktreePath);
+    expect(encode(decoded).worktreePath).toBe(request.worktreePath);
+    const spacePrefixed = { ...request, worktreePath: " /tmp/wt" };
+    expect(encode(decode(spacePrefixed)).worktreePath).toBe(spacePrefixed.worktreePath);
+    expect(() => decode({ ...request, worktreePath: " \t" })).toThrow();
+    expect(() => encode({ ...decoded, worktreePath: " \t" })).toThrow();
+
+    for (const schema of [
+      OrchestrationV2AppThreadJson.fields.worktreePath,
+      OrchestrationV2ThreadShellJson.fields.worktreePath,
+    ]) {
+      expect(Schema.encodeSync(schema)(request.worktreePath)).toBe(request.worktreePath);
+      expect(Schema.decodeSync(schema)(request.worktreePath)).toBe(request.worktreePath);
+    }
   });
 
   it("decodes cross-provider delegated task requests and durable results", () => {
