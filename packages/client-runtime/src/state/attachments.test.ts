@@ -152,7 +152,7 @@ describe("formatAttachmentSize", () => {
     [1_048_575, "1.0 MB"],
     [1_048_576, "1.0 MB"],
   ])("formats %d bytes as %s", (sizeBytes, label) => {
-    expect(formatAttachmentSize(sizeBytes)).toBe(label);
+    expect(formatAttachmentSize(sizeBytes, undefined, "en-US")).toBe(label);
   });
 
   it.each([
@@ -163,5 +163,10 @@ describe("formatAttachmentSize", () => {
     ["de", 1_536, "2 KB"],
   ])("formats sizes in %s: %d bytes as %s", (locale, sizeBytes, label) => {
     expect(formatAttachmentSize(sizeBytes, undefined, locale)).toBe(label);
+  });
+
+  it("formats megabytes in the host locale when the app follows the system language", () => {
+    const decimal = new Intl.NumberFormat(undefined, { minimumFractionDigits: 1 }).format(1.5);
+    expect(formatAttachmentSize(1_572_864)).toBe(`${decimal} MB`);
   });
 });

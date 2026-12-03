@@ -206,22 +206,28 @@ export function clampFileAttachmentUploadBytes(advertisedMaxUploadBytes: number)
   return Math.min(advertisedMaxUploadBytes, PROVIDER_SEND_TURN_MAX_FILE_BYTES);
 }
 
+const megabyteFormats = new Map<string | undefined, Intl.NumberFormat>();
+
+/** `locale` is the formatting locale; `undefined` follows the host's regional locale, like `Intl`. */
 export function formatAttachmentSize(
   sizeBytes: number,
   resolve: M = mFallback,
-  locale: string = "en-US",
+  locale?: string,
 ): string {
   if (sizeBytes === 0) return resolve(msg("0 bytes"));
   const kilobytes = Math.max(1, Math.ceil(sizeBytes / 1024));
-  const megabytes = new Intl.NumberFormat(locale, {
-    minimumFractionDigits: 1,
-    maximumFractionDigits: 1,
-    useGrouping: false,
-  });
   // Pick the unit after rounding, so 1023.5 KB reads "1.0 MB", not "1024 KB".
-  return kilobytes >= 1024
-    ? resolve(msg`${{ size: megabytes.format(sizeBytes / (1024 * 1024)) }} MB`)
-    : resolve(msg`${{ size: kilobytes }} KB`);
+  if (kilobytes < 1024) return resolve(msg`${{ size: kilobytes }} KB`);
+  let format = megabyteFormats.get(locale);
+  if (!format) {
+    format = new Intl.NumberFormat(locale, {
+      minimumFractionDigits: 1,
+      maximumFractionDigits: 1,
+      useGrouping: false,
+    });
+    megabyteFormats.set(locale, format);
+  }
+  return resolve(msg`${{ size: format.format(sizeBytes / (1024 * 1024)) }} MB`);
 }
 
 export function fileAttachmentTooLargeMessage(
