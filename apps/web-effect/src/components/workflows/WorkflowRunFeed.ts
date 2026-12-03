@@ -380,6 +380,11 @@ export const WorkflowRunFeed = Html.component({
       const loose = node.questions.filter(
         (question) => !beats.some((beat) => questionOf(beat) === question),
       );
+      const failed = detailError !== null && detail === null;
+      const withoutSteps =
+        failed ||
+        feed === null ||
+        (feed.length === 0 && run.status === "paused" && loose.length === 0);
       const pausedAt = feed === null ? null : workflowPausedBeat(feed, run.status);
       const pausedApart = run.status === "paused" && pausedAt === null;
       const resultLines = workflowResultLines(run.result);
@@ -413,12 +418,14 @@ export const WorkflowRunFeed = Html.component({
           answered !== null &&
           resultLines[0]?.value === answered.choice
         );
-      const lastAgent = beats
-        .filter((beat) => beat.kind === "agent" && beat.status === "completed")
-        .reduce<WorkflowBeat | undefined>(
+      const latest = (found: ReadonlyArray<WorkflowBeat>) =>
+        found.reduce<WorkflowBeat | undefined>(
           (best, beat) => (best === undefined || beat.endMs >= best.endMs ? beat : best),
           undefined,
         );
+      const lastAgent = latest(
+        beats.filter((beat) => beat.kind === "agent" && beat.status === "completed"),
+      );
       const finishedFocus =
         run.status !== "completed" || resultSaysMore || lastAgent === undefined
           ? "end"
@@ -436,12 +443,46 @@ export const WorkflowRunFeed = Html.component({
                   ended,
                   questions: node.questions.map((question) => question.name),
                 });
-      const shownBeat = beats.find((beat) => `step:${beat.name}` === focus);
+      // A waiting question stands above the steps, so the panel shows what led up to it.
+      const asking =
+        focus !== null &&
+        (focus.startsWith("question:") ||
+          beats.some(
+            (beat) =>
+              `step:${beat.name}` === focus &&
+              // Answered, its question is gone a moment before the step itself says it is done.
+              (questionOf(beat) !== null || (beat.kind === "ask" && beat.status === "running")),
+          ));
+      // The latest agent's reply is what a person weighs before answering; failing that, the last
+      // step that left something behind. A sleep or a wait has nothing to say.
+      const before = asking
+        ? (latest(beats.filter((beat) => beat.kind === "agent" && beat.status !== "running")) ??
+          beats.findLast(
+            (beat) =>
+              beat.status !== "running" &&
+              beat.kind !== "ask" &&
+              beat.kind !== "sleep" &&
+              beat.kind !== "wait" &&
+              beat.kind !== "queue",
+          ) ??
+          null)
+        : null;
+      const quickBefore =
+        asking && before === null
+          ? (feed ?? []).findLast((row) => row.kind === "quick")
+          : undefined;
+      const shown = asking
+        ? before !== null
+          ? `step:${before.name}`
+          : quickBefore?.kind === "quick"
+            ? `quick:${quickBefore.steps[0]?.name}`
+            : null
+        : focus;
+      const shownBeat = beats.find((beat) => `step:${beat.name}` === shown);
       const shownQuick = (feed ?? []).find(
         (row): row is WorkflowQuickSteps =>
-          row.kind === "quick" && `quick:${row.steps[0]?.name}` === focus,
+          row.kind === "quick" && `quick:${row.steps[0]?.name}` === shown,
       );
-      const shownQuestion = loose.find((question) => `question:${question.name}` === focus);
 
       const Facts = (facts: ReadonlyArray<{ readonly label: string; readonly value: string }>) =>
         h.dl
@@ -810,8 +851,6 @@ export const WorkflowRunFeed = Html.component({
           case "agent":
             return AgentCard(beat);
           case "ask": {
-            const asked = questionOf(beat);
-            if (asked !== null) return QuestionCard(asked, false);
             const answer = workflowAnswer(beat.result);
             const withdrawal = answer === null ? workflowWithdrawal(beat.result) : null;
             if (withdrawal !== null) {
@@ -1118,7 +1157,7 @@ export const WorkflowRunFeed = Html.component({
             ),
           );
         }
-        if (shownQuestion !== undefined) return QuestionCard(shownQuestion, false);
+        if (asking) return null;
         if (focus === "pause") return PauseCard(null, run.pauses, run.detail);
         if (focus === "end") {
           return h.section
@@ -1253,34 +1292,39 @@ export const WorkflowRunFeed = Html.component({
               ? Alert(h, { variant: "error", size: "sm" }).class("mt-1").children(model.actionError)
               : null,
           ),
-          detailError !== null && detail === null
-            ? h.p.class("mt-4 text-xs text-destructive").children(detailError)
-            : feed === null || (feed.length === 0 && run.status === "paused" && loose.length === 0)
-              ? h.div.children(
-                  feed === null
+          withoutSteps
+            ? h.div.children(
+                failed
+                  ? h.p.class("mt-4 text-xs text-destructive").children(detailError)
+                  : feed === null
                     ? h.p
                         .attr("role", "status")
                         .class("mt-4 text-xs text-muted-foreground")
                         .children(m(msg("Loading steps…")))
                     : null,
-                  run.status === "paused"
-                    ? h.div
-                        .class("mt-4 max-w-2xl border-t border-border pt-4")
-                        .children(PauseCard(null, run.pauses, run.detail))
-                    : null,
-                  node.questions.map((question) =>
-                    h.div.key(question.name).class("mt-4").children(QuestionCard(question, false)),
-                  ),
-                )
-              : h.div.class("mt-4 flex flex-col gap-4 lg:flex-row lg:items-start").children(
-                  Timeline(feed),
-                  h.section
-                    .attr("aria-label", m(msg("What happened")))
-                    .class(
-                      "min-w-0 flex-1 border-t border-border pt-4 lg:sticky lg:top-4 lg:border-t-0 lg:border-s lg:ps-6 lg:pt-1",
-                    )
-                    .children(Panel()),
-                ),
+                run.status === "paused"
+                  ? h.div
+                      .class("mt-4 max-w-2xl border-t border-border pt-4")
+                      .children(PauseCard(null, run.pauses, run.detail))
+                  : null,
+              )
+            : null,
+          // Above the steps, and the same element whether or not they are there: a card made
+          // again when they arrive loses focus.
+          node.questions.map((question) =>
+            h.div.key(question.name).class("mt-4").children(QuestionCard(question, false)),
+          ),
+          withoutSteps || feed === null
+            ? null
+            : h.div.class("mt-4 flex flex-col gap-4 lg:flex-row lg:items-start").children(
+                Timeline(feed),
+                h.section
+                  .attr("aria-label", m(msg("What happened")))
+                  .class(
+                    "min-w-0 flex-1 border-t border-border pt-4 lg:sticky lg:top-4 lg:border-t-0 lg:border-s lg:ps-6 lg:pt-1",
+                  )
+                  .children(Panel()),
+              ),
         );
     },
   })

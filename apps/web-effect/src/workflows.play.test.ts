@@ -8,7 +8,9 @@ import {
   ServerProvider,
   type ProviderUsageAccess,
 } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { TestClock } from "effect/testing";
@@ -18,6 +20,7 @@ import { ConnectAgentView } from "./components/auth/ConnectAgentView.ts";
 import { PairingScreen } from "./components/PairingScreen.ts";
 import { AppRoute } from "./routes.ts";
 import * as OnboardingApiFixtures from "./services/OnboardingApi.test-fixtures.ts";
+import * as WorkflowsApi from "./services/WorkflowsApi.ts";
 import * as WorkflowsApiFixtures from "./services/WorkflowsApi.test-fixtures.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 import { underI18n } from "./i18n/I18n.test-fixtures.ts";
@@ -42,6 +45,35 @@ it.effect("answers a workflow question that requires a reason, then lists the ru
     yield* play.click(HtmlLocator.role("button", { name: /Nightly PR triage/ }));
     yield* play.expect(Locator.text("Posted review summaries on all 4 PRs.")).toExist();
   }).pipe(Effect.provide(makeTestLayer("/workflows"))),
+);
+
+it.effect("a waiting question keeps focus and its typed reason when the run's steps load", () =>
+  Effect.gen(function* () {
+    const stepsLoaded = yield* Deferred.make<void>();
+    // The run's steps arrive only once the test lets them.
+    const heldSteps = Layer.effect(
+      WorkflowsApi.WorkflowsApi,
+      Effect.map(WorkflowsApi.WorkflowsApi, (api) => ({
+        ...api,
+        getRun: (runId: string) =>
+          Deferred.await(stepsLoaded).pipe(Effect.andThen(api.getRun(runId))),
+      })),
+    ).pipe(Layer.provide(WorkflowsApiFixtures.layerMemory));
+    yield* Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(Locator.text("Loading steps…")).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Add a reason" }));
+      yield* play.type(HtmlLocator.label("Reason for Ship release 2.0.1?"), "Waiting on QA");
+      yield* play.focus(HtmlLocator.role("button", { name: "Hold" }));
+
+      yield* Deferred.succeed(stepsLoaded, undefined);
+      yield* play.expect(HtmlLocator.role("navigation", { name: "Steps so far" })).toExist();
+      yield* play.expect(HtmlLocator.role("button", { name: "Hold" })).toBeFocused();
+      yield* play
+        .expect(HtmlLocator.label("Reason for Ship release 2.0.1?"))
+        .toHaveValue("Waiting on QA");
+    }).pipe(Effect.provide(LayersFixtures.makeTestWith({ url: "/workflows" }, heldSteps)));
+  }),
 );
 
 it.effect("opens a run's transcript and pull request in tabs beside it, in the address", () =>
