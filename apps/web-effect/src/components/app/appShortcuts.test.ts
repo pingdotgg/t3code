@@ -5,7 +5,7 @@ import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "../../lib/keybindings.ts";
-import { AppRoute } from "../../routes.ts";
+import { AppRoute, DraftId } from "../../routes.ts";
 import { AppNoDeps } from "../App.ts";
 import { CheckAuth } from "./appCommands.ts";
 import { AppMessage, type AppModel } from "./appSchema.ts";
@@ -110,6 +110,18 @@ describe("App shortcuts", () => {
         shortcut(s.model, press("Escape"), "bubble"),
         AppMessage.PressedEscapeOnPullRequests(),
       );
+    }),
+  );
+
+  it.effect("leaves the terminal and right panel toggles to a draft, which keeps its own", () =>
+    Effect.gen(function* () {
+      const home = yield* appStory(AppRoute.Home());
+      assert.deepStrictEqual(
+        shortcut(home.model, press("j", { meta: true }), "bubble"),
+        AppMessage.PressedShortcut({ command: "terminal.toggle" }),
+      );
+      const draft = yield* appStory(AppRoute.Draft({ params: { draftId: DraftId.make("d1") } }));
+      assert.isUndefined(shortcut(draft.model, press("j", { meta: true }), "bubble"));
     }),
   );
 });

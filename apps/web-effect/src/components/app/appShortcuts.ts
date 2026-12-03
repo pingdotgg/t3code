@@ -25,6 +25,12 @@ const WITHOUT_FIND = new Set(APP_COMMANDS.filter((command) => command !== "chat.
 const WORKFLOWS = new Set([...WITHOUT_FIND].filter((command) => command !== "rightPanel.toggle"));
 // The pull request and issue lists' right panel holds the picked row; the page owns its toggle.
 const LISTS = new Set([...ALL].filter((command) => command !== "rightPanel.toggle"));
+// A draft keeps its terminal and right panel under its own thread, so it owns their toggles.
+const DRAFTS = new Set(
+  [...WITHOUT_FIND].filter(
+    (command) => command !== "rightPanel.toggle" && command !== "terminal.toggle",
+  ),
+);
 
 /** Find belongs to a thread or the PR and issue lists; elsewhere the browser's own find runs. */
 const handledOn = (model: AppState): ReadonlySet<string> =>
@@ -34,7 +40,9 @@ const handledOn = (model: AppState): ReadonlySet<string> =>
       ? LISTS
       : model.route._tag === "Workflows"
         ? WORKFLOWS
-        : WITHOUT_FIND;
+        : model.route._tag === "Draft" || model.route._tag === "NewThread"
+          ? DRAFTS
+          : WITHOUT_FIND;
 
 type Press = HtmlSubscription.GlobalPayload<Html.KeyPayload>;
 

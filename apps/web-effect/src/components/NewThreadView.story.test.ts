@@ -1,6 +1,8 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   EnvironmentId,
   ProjectId,
+  ThreadId,
   ProviderInstanceId,
   RepositoryIdentity,
   type ServerConfig as ServerConfigValue,
@@ -19,12 +21,17 @@ import { PersistStoredValue } from "../lib/storage.ts";
 import type { ProjectItem } from "../model.ts";
 import * as ServerConfigFixtures from "../services/ServerConfig.test-fixtures.ts";
 import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
+import { DraftId } from "../routes.ts";
+import { RightPanelStore, TerminalStore } from "./app/appCommands.ts";
+import { emptyStore } from "./app/appState.ts";
+import { CopyText } from "./panel/clipboard.ts";
 import type { DraftRef } from "../services/ComposerApi.ts";
 import {
   ApproveWorktreeLayout,
   CheckWorktreeLayout,
   EnsureScratch,
   LaunchThreads,
+  MintDraftThread,
   NewThreadMessage,
   NewThreadViewNoDeps,
   RememberWorktreeChoice,
@@ -167,7 +174,12 @@ const submitted = NewThreadMessage.SubmittedComposerPrompt({
 });
 
 /** The threads the pending launch starts, as `provider/model` in `project`. */
-const isLaunch = Schema.is(Schema.Struct({ inputs: Schema.Array(LaunchThreadInput) }));
+const isLaunch = Schema.is(
+  Schema.Struct({
+    inputs: Schema.Array(LaunchThreadInput),
+    threadId: Schema.NullOr(Schema.String),
+  }),
+);
 const launchedInputs = (s: {
   readonly pending: ReadonlyArray<Steps.Pending<NewThreadMessage>>;
 }) => {
@@ -416,6 +428,58 @@ describe("NewThreadView", () => {
         [s.model.selectedEnvironmentId, s.model.selectedProjectId],
         [remoteEnvironmentId, ProjectId.make("remote-app")],
       );
+    }),
+  );
+
+  it.effect("keeps a draft's terminal and right panel under its thread, which it starts as", () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("draft-thread");
+      const key = scopedThreadKey({ environmentId: memoryEnvironmentId, threadId });
+      const s = yield* Story.make(NewThreadViewNoDeps, {
+        ...props,
+        projects: [project("app", "/workspace/app")],
+        draftId: DraftId.make("never-saved"),
+      });
+      s.shared(I18n, { locale: "en" })
+        .shared(SidebarClock, AFTER_RESET)
+        .shared(RightPanelStore, emptyStore("rightPanel"))
+        .shared(TerminalStore, emptyStore("terminal"))
+        .loaded("catalog", catalog(false))
+        .loaded("config", config({}))
+        .expectExact(MintDraftThread)
+        .resolve(MintDraftThread, NewThreadMessage.MintedDraftThread({ threadId }));
+
+      const opened = TerminalStore.set({
+        state: { terminalUiStateByThreadKey: { [key]: { terminalOpen: true } } },
+        version: 4,
+      });
+      s.send(NewThreadMessage.PressedToggleTerminal())
+        .expectExact(opened)
+        .resolve(opened, Component.noop);
+
+      s.send(submitted).expectExact(LaunchThreads);
+      const args = s.pending[0]?.command.args;
+      assert.strictEqual(isLaunch(args) ? args.threadId : null, threadId);
+      s.resolve(LaunchThreads, NewThreadMessage.FailedLaunchThread({ message: "stop" }));
+    }),
+  );
+
+  it.effect("copies a branch's name from its context menu", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(NewThreadViewNoDeps, {
+        ...props,
+        projects: [project("app", "/workspace/app")],
+      });
+      s.shared(I18n, { locale: "en" })
+        .shared(SidebarClock, AFTER_RESET)
+        .loaded("catalog", catalog(false))
+        .loaded("config", config({}))
+        .send(NewThreadMessage.RightClickedBranch({ branch: "feature/x", x: 10, y: 20 }));
+      assert.deepStrictEqual(s.model.branchMenu, { branch: "feature/x", x: 10, y: 20 });
+      s.send(NewThreadMessage.PickedCopyBranchName({ branch: "feature/x" }))
+        .expectExact(CopyText.make({ text: "feature/x" }))
+        .resolve(CopyText, Component.noop);
+      assert.isNull(s.model.branchMenu);
     }),
   );
 

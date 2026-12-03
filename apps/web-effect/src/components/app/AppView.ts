@@ -5,6 +5,7 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type {
   EnvironmentId,
+  EnvironmentMachineKind,
   ResolvedKeybindingsConfig,
   ScopedProjectRef,
   ScopedThreadRef,
@@ -223,7 +224,15 @@ export function AppView(
   // The new-thread picker tells two same-named environments apart by their address.
   const draftEnvironments = model.environments
     .filter((env) => env.primary || env.phase === "connected")
-    .map((env) => ({ environmentId: env.environmentId, label: env.label, address: env.address }));
+    .map((env) => {
+      const machine = model.environmentMachines.get(env.environmentId);
+      return {
+        environmentId: env.environmentId,
+        label: env.label,
+        address: env.address,
+        ...(machine === undefined ? {} : { machine }),
+      };
+    });
   // Sidebar and palette show one row per project group, so a repository on two machines is one.
   const { rows } = groupedShells(model.shells, model.projectGrouping, primaryId);
   const modelOptionsFor = (environmentId: EnvironmentId) =>
@@ -733,6 +742,7 @@ interface PageContext {
     readonly environmentId: EnvironmentId;
     readonly label: string;
     readonly address: EnvironmentEntry["address"];
+    readonly machine?: EnvironmentMachineKind;
   }>;
   readonly listFind: (page: "PullRequests" | "Issues") => number | null;
   readonly keybindings: ResolvedKeybindingsConfig;
@@ -839,6 +849,7 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
         primaryEnvironmentId: primary,
         environments: page.draftEnvironments,
         draftRouting: true,
+        theme: model.theme,
         ...(route._tag === "Draft"
           ? { draftId: route.params.draftId }
           : {

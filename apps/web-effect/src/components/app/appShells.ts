@@ -1,5 +1,10 @@
 import type { ProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
-import type { EnvironmentId, ServerConfig } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  type EnvironmentMachineKind,
+  resolveEnvironmentMachineKind,
+  type ServerConfig,
+} from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import type { Component } from "effect/ui";
 
@@ -76,6 +81,8 @@ export interface ServerConfigs {
   readonly serverSummary: ServerSummary | null;
   /** Each other environment's model options. */
   readonly environmentModels: ReadonlyMap<EnvironmentId, ReadonlyArray<ProviderModelOption>>;
+  /** Each loaded environment's machine icon, as apps/web's resolveEnvironmentMachineKind. */
+  readonly environmentMachines: ReadonlyMap<EnvironmentId, EnvironmentMachineKind>;
   /**
    * apps/web's useScratchProject `scratchEnvironmentId`: the primary when it has a scratch root,
    * else the only environment that has one.
@@ -135,6 +142,19 @@ export function serverConfigsOf(
           : null,
     modelOptions: own?.models ?? NO_MODELS,
     serverSummary: own?.summary ?? null,
+    environmentMachines: new Map(
+      [primary, ...others.map((entry) => entry.result)].flatMap(
+        (result): ReadonlyArray<readonly [EnvironmentId, EnvironmentMachineKind]> =>
+          AsyncResult.isSuccess(result)
+            ? [
+                [
+                  result.value.environment.environmentId,
+                  resolveEnvironmentMachineKind(result.value),
+                ],
+              ]
+            : [],
+      ),
+    ),
     environmentModels: new Map(
       others.flatMap(
         (entry): ReadonlyArray<readonly [EnvironmentId, ReadonlyArray<ProviderModelOption>]> =>
