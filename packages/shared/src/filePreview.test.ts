@@ -32,7 +32,6 @@ describe("workspace file previews", () => {
     const split = new URL(epubPreviewUrl(source, `${prefix}📚.epub`)!);
     const fits = new URL(epubPreviewUrl(source, `${prefix.slice(1)}📚.epub`)!);
 
-    expect(epubPreviewRequest(split)?.name.isWellFormed()).toBe(true);
     expect(epubPreviewRequest(split)?.name).toBe(prefix);
     expect(epubPreviewRequest(fits)?.name).toBe(`${prefix.slice(1)}📚`);
   });
