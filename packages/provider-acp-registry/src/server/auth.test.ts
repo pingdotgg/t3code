@@ -540,4 +540,13 @@ it("formatFailureDetail handles all cause types and formatting edge cases cleanl
     formatFailureDetail(baseWithPeriod, endingError),
     `The ACP agent could not complete sign-in. ${"A".repeat(498)}🔑…`,
   );
+  const flagError = new AcpRequestError({
+    method: "authenticate",
+    code: -32000,
+    errorMessage: `${"A".repeat(498)}🇧🇪 Try again.`,
+  });
+  assert.strictEqual(
+    formatFailureDetail(baseWithPeriod, flagError),
+    `The ACP agent could not complete sign-in. ${"A".repeat(498)}…`,
+  );
 });
