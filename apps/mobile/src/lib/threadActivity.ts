@@ -1714,7 +1714,9 @@ function activityGroupForVisibility(
   const activities = entry.activities.filter((activity) =>
     visibility === "zen"
       ? zenKeepsActivity(activity)
-      : !workEntryHiddenByToolCallVisibility(activity.workEntry, visibility),
+      : !workEntryHiddenByToolCallVisibility(activity.workEntry, visibility) ||
+        // Keep deferred-turn anchors so their fold stays reachable even when tool calls are hidden.
+        activity.projectedItem.item.deferredWork?.deferredTurn === true,
   );
   const group =
     activities.length === 0
@@ -2049,31 +2051,49 @@ export function deriveThreadFeedPresentation(
       continue;
     }
     if (!collapsedEntryIds.has(entry.id)) {
+      let visibleEntry: typeof entry | null = entry;
       if (
-        entry.type === "activity-group" &&
-        entry.runId !== null &&
-        failedRunIds.has(entry.runId)
+        visibleEntry.type === "activity-group" &&
+        toolCallVisibility !== "showAll" &&
+        toolCallVisibility !== "zen"
       ) {
-        let rows = failedActivityGroupsCache.get(entry);
+        const activities = visibleEntry.activities.filter(
+          (activity) =>
+            !workEntryHiddenByToolCallVisibility(activity.workEntry, toolCallVisibility),
+        );
+        visibleEntry =
+          activities.length === 0
+            ? null
+            : activities.length === visibleEntry.activities.length
+              ? visibleEntry
+              : { ...visibleEntry, activities };
+      }
+      if (visibleEntry === null) continue;
+      if (
+        visibleEntry.type === "activity-group" &&
+        visibleEntry.runId !== null &&
+        failedRunIds.has(visibleEntry.runId)
+      ) {
+        let rows = failedActivityGroupsCache.get(visibleEntry);
         if (!rows) {
           rows =
-            entry.activities.length === 1
-              ? [entry]
-              : entry.activities.map((activity) => ({
+            visibleEntry.activities.length === 1
+              ? [visibleEntry]
+              : visibleEntry.activities.map((activity) => ({
                   type: "activity-group" as const,
                   id: activity.id,
                   createdAt: activity.createdAt,
                   runId: activity.runId,
                   activities: [activity],
                 }));
-          failedActivityGroupsCache.set(entry, rows);
+          failedActivityGroupsCache.set(visibleEntry, rows);
         }
         result.push(...rows);
         continue;
       }
       appendPresentedFeedEntry(
         result,
-        entry,
+        visibleEntry,
         expandedWorkGroupIds,
         activeRunId,
         isWorking,

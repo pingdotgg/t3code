@@ -24,6 +24,7 @@ import {
   selectHistoryPageFromCursor,
   selectDeferredWorkPage,
   selectRecentTimelineWindow,
+  type SelectTimelinePageResult,
   THREAD_HISTORY_PAGE_POLICY,
 } from "./threadHistoryPaging.ts";
 import { projectThreadProjectionForWire } from "./WireProjection.ts";
@@ -1160,5 +1161,337 @@ describe("threadHistoryPaging", () => {
     });
     expect(steerPage2.items.some((row) => row.sourceItemId === "item-31")).toBe(true);
     expect(steerPage2.hasEarlierUserMessage).toBeUndefined();
+  });
+
+  it("defers completed full folded turns under mode=turn while keeping mode=work legacy behavior", () => {
+    const workItem = (index: number) => {
+      const base = makeRow(index);
+      return {
+        ...base,
+        item: {
+          ...base.item,
+          runId: RUN,
+          runStatus: "completed",
+        },
+      };
+    };
+    const userMsg = (index: number, intent: "turn_start" | "steer", text: string) => {
+      const base = makeRow(index);
+      return {
+        ...base,
+        item: {
+          ...base.item,
+          type: "user_message" as const,
+          runId: RUN,
+          runStatus: "completed",
+          createdBy: "user" as const,
+          creationSource: "web" as const,
+          inputIntent: intent,
+          messageId: MessageId.make(`msg-user-${index}`),
+          text,
+          attachments: [],
+        },
+      };
+    };
+    const assistantMsg = (
+      index: number,
+      text: string,
+      extra: { readonly phase?: "commentary" | "final_answer" } = {},
+    ) => {
+      const base = makeRow(index);
+      return {
+        ...base,
+        item: {
+          ...base.item,
+          type: "assistant_message" as const,
+          runId: RUN,
+          runStatus: "completed",
+          messageId: MessageId.make(`msg-assistant-${index}`),
+          text,
+          streaming: false,
+          ...extra,
+        },
+      };
+    };
+    const subagentRow = (index: number, status: "completed" | "running") => {
+      const base = makeRow(index);
+      return {
+        ...base,
+        item: {
+          ...base.item,
+          type: "subagent" as const,
+          runId: RUN,
+          runStatus: "completed",
+          status,
+          subagentId: NodeId.make(`subagent-${index}`),
+        },
+      };
+    };
+    const checkpointRow = (index: number) => {
+      const base = makeRow(index);
+      return {
+        ...base,
+        item: {
+          ...base.item,
+          type: "checkpoint" as const,
+          runId: RUN,
+          runStatus: "completed",
+        },
+      };
+    };
+
+    const timeline = [
+      userMsg(0, "turn_start", "Implement the refactor"),
+      assistantMsg(1, "Pre-anchor narration before any tool runs"),
+      ...Array.from({ length: 80 }, (_, offset) => workItem(2 + offset)),
+      assistantMsg(82, "Intermediate progress update 1"),
+      subagentRow(83, "completed"),
+      checkpointRow(84),
+      ...Array.from({ length: 80 }, (_, offset) => workItem(85 + offset)),
+      assistantMsg(
+        165,
+        "Completed the initial refactor across all shared adapters and verified that legacy snapshot contracts keep their exact response shapes before moving on.",
+      ),
+      userMsg(166, "steer", "Also check edge case B"),
+      assistantMsg(167, "Explicit final answer mid-run", { phase: "final_answer" }),
+      assistantMsg(168, "Intermediate progress update 2 after steer"),
+      ...Array.from({ length: 155 }, (_, offset) => workItem(169 + offset)),
+      assistantMsg(
+        324,
+        "Final summary with full verification details across server, contracts, client-runtime, web, and mobile surfaces after verifying edge case B and checking all backward compatibility paths.",
+      ),
+    ];
+
+    // Legacy deferWork=1 (`mode: "work"`) keeps every assistant_message, subagent, and checkpoint.
+    const legacy = deferWorkHistoryRows(timeline, undefined, undefined, "work");
+    const legacyIds = new Set(legacy.map((row) => String(row.sourceItemId)));
+    expect(legacyIds.has("item-82")).toBe(true);
+    expect(legacyIds.has("item-83")).toBe(true);
+    expect(legacyIds.has("item-84")).toBe(true);
+    expect(legacyIds.has("item-168")).toBe(true);
+    const legacyAnchors = legacy.filter((row) => row.item.deferredWork !== undefined);
+    expect(legacyAnchors).toHaveLength(2);
+    for (const anchor of legacyAnchors) {
+      expect(decodeThreadHistoryCursor(anchor.item.deferredWork!.cursor).dt).toBeUndefined();
+      expect(anchor.item.deferredWork!.deferredTurn).toBeUndefined();
+    }
+
+    // Opt-in deferWork=2 (`mode: "turn"`) defers intermediate replies, completed subagents, and checkpoints.
+    const folded = deferWorkHistoryRows(timeline, undefined, undefined, "turn");
+    const foldedIds = new Set(folded.map((row) => String(row.sourceItemId)));
+    // Pre-anchor narration, pre-steer retained reply, steer, phase=final_answer, and terminal reply stay visible.
+    expect(foldedIds.has("item-0")).toBe(true);
+    expect(foldedIds.has("item-1")).toBe(true);
+    expect(foldedIds.has("item-2")).toBe(true);
+    expect(foldedIds.has("item-165")).toBe(true);
+    expect(foldedIds.has("item-166")).toBe(true);
+    expect(foldedIds.has("item-167")).toBe(true);
+    expect(foldedIds.has("item-169")).toBe(true);
+    expect(foldedIds.has("item-324")).toBe(true);
+    // Intermediate progress updates, completed subagent, and mid-turn checkpoint are deferred.
+    expect(foldedIds.has("item-82")).toBe(false);
+    expect(foldedIds.has("item-83")).toBe(false);
+    expect(foldedIds.has("item-84")).toBe(false);
+    // item-168 precedes the post-steer work anchor (item-169), so it is not deferred across an earlier boundary.
+    expect(foldedIds.has("item-168")).toBe(true);
+
+    const firstAnchor = folded.find((row) => row.sourceItemId === "item-2")!;
+    expect(firstAnchor.item.deferredWork).toBeDefined();
+    expect(firstAnchor.item.deferredWork!.deferredTurn).toBe(true);
+    expect(decodeThreadHistoryCursor(firstAnchor.item.deferredWork!.cursor).dt).toBe(true);
+    expect(firstAnchor.item.deferredWork!.itemCount).toBe(163);
+
+    // Search/anchor jump retains a deferred assistant message by either item ID or messageId.
+    const retainedByMessage = deferWorkHistoryRows(timeline, undefined, "msg-assistant-82", "turn");
+    expect(retainedByMessage.some((row) => row.sourceItemId === "item-82")).toBe(true);
+
+    // Multi-page view=work expansion restores every deferred item (work + assistant + subagent + checkpoint)
+    // and keeps dt=true across intermediate pages.
+    const expanded: Array<string> = [];
+    let cursor: string | null = firstAnchor.item.deferredWork!.cursor;
+    let pages = 0;
+    while (cursor !== null) {
+      pages += 1;
+      const page: SelectTimelinePageResult<(typeof timeline)[number]> = selectDeferredWorkPage({
+        items: timeline,
+        cursor,
+        throughEntryId: firstAnchor.sourceItemId,
+        snapshotSequence: 9,
+      });
+      expanded.unshift(...page.items.map((row) => String(row.sourceItemId)));
+      if (page.nextCursor !== null) {
+        expect(decodeThreadHistoryCursor(page.nextCursor).dt).toBe(true);
+      }
+      cursor = page.nextCursor;
+    }
+    expect(pages).toBeGreaterThan(1);
+    expect(expanded).toHaveLength(163);
+    expect(expanded).toContain("item-2");
+    expect(expanded).toContain("item-82");
+    expect(expanded).toContain("item-83");
+    expect(expanded).toContain("item-84");
+    expect(expanded).not.toContain("item-165");
+    expect(expanded).not.toContain("item-324");
+
+    // Any live subagent in the run keeps all subagents in that run visible.
+    const withLiveSubagent = timeline.map((row) =>
+      row.sourceItemId === "item-83" ? subagentRow(83, "running") : row,
+    );
+    const liveSubagentFolded = deferWorkHistoryRows(withLiveSubagent, undefined, undefined, "turn");
+    expect(liveSubagentFolded.some((row) => row.sourceItemId === "item-83")).toBe(true);
+    expect(liveSubagentFolded.some((row) => row.sourceItemId === "item-82")).toBe(false);
+
+    // A running turn never defers anything under mode=turn.
+    const runningTurn = timeline.map((row) => ({
+      ...row,
+      item: { ...row.item, runStatus: "running" },
+    }));
+    expect(deferWorkHistoryRows(runningTurn, undefined, undefined, "turn")).toHaveLength(
+      runningTurn.length,
+    );
+  });
+
+  it("retains zen steer answers, ignores non-work fold blockers, and marks deferredTurn only for user-visible turn rows", () => {
+    const baseRow = (ordinal: number) => {
+      const base = makeRow(ordinal);
+      return {
+        ...base,
+        item: {
+          ...base.item,
+          runId: RUN,
+          runStatus: "completed",
+        },
+      };
+    };
+    const userRow = (ordinal: number, inputIntent: "turn_start" | "steer", messageId: string) => {
+      const row = baseRow(ordinal);
+      return {
+        ...row,
+        item: {
+          ...row.item,
+          type: "user_message" as const,
+          createdBy: "user" as const,
+          creationSource: "web" as const,
+          inputIntent,
+          messageId: MessageId.make(messageId),
+          text: messageId,
+          attachments: [],
+        },
+      };
+    };
+    const assistantRow = (ordinal: number, messageId: string, text: string) => {
+      const row = baseRow(ordinal);
+      return {
+        ...row,
+        item: {
+          ...row.item,
+          type: "assistant_message" as const,
+          messageId: MessageId.make(messageId),
+          text,
+          streaming: false,
+        },
+      };
+    };
+    const cmdRow = (ordinal: number, input?: string) => {
+      const row = baseRow(ordinal);
+      return {
+        ...row,
+        item: {
+          ...row.item,
+          type: "command_execution" as const,
+          ...(input === undefined ? {} : { input }),
+        },
+      };
+    };
+    const typedRow = (
+      ordinal: number,
+      type: "system_notice" | "todo_list" | "checkpoint" | "proposed_plan",
+    ) => {
+      const row = baseRow(ordinal);
+      return {
+        ...row,
+        item: {
+          ...row.item,
+          type,
+        },
+      };
+    };
+
+    // 1. system_notice, todo_list, and workspace-preparation command_execution must not block
+    //    selectRetainedTurnFoldAssistantIds from retaining the substantive pre-steer reply, and
+    //    a zen steer answer plus its immediately-following confirming reply both stay retained
+    //    even when a non-deferred item (e.g. proposed_plan) follows before the terminal reply.
+    const parityTimeline = [
+      userRow(0, "turn_start", "msg-u0"),
+      ...Array.from({ length: 155 }, (_, i) => cmdRow(1 + i)),
+      assistantRow(
+        156,
+        "msg-pre-steer",
+        "Finished the full implementation across server, contracts, and client-runtime layers and verified that legacy wire behavior remains completely unchanged.",
+      ),
+      typedRow(157, "system_notice"),
+      typedRow(158, "todo_list"),
+      cmdRow(159, "Preparing workspace"),
+      userRow(160, "steer", "msg-steer"),
+      cmdRow(161),
+      assistantRow(162, "msg-zen-steer-answer", "Yes, checking that now."),
+      assistantRow(163, "msg-after-steer-answer", "Running the remaining checks."),
+      typedRow(164, "proposed_plan"),
+      ...Array.from({ length: 80 }, (_, i) => cmdRow(165 + i)),
+      assistantRow(245, "msg-mid-deferred", "Still checking intermediate output."),
+      ...Array.from({ length: 80 }, (_, i) => cmdRow(246 + i)),
+      assistantRow(326, "msg-terminal", "Everything is complete and verified."),
+    ];
+
+    const foldedParity = deferWorkHistoryRows(parityTimeline, undefined, undefined, "turn");
+    const parityIds = new Set(foldedParity.map((row) => String(row.sourceItemId)));
+    // Substantive pre-steer reply survived system_notice / todo_list / workspace preparation.
+    expect(parityIds.has("item-156")).toBe(true);
+    // Zen steer answer and its confirming reply both stay retained across the proposed_plan.
+    expect(parityIds.has("item-162")).toBe(true);
+    expect(parityIds.has("item-163")).toBe(true);
+    expect(parityIds.has("item-164")).toBe(true);
+    // Ordinary non-retained assistant reply later in the post-steer work range is still deferred.
+    expect(parityIds.has("item-245")).toBe(false);
+    expect(parityIds.has("item-326")).toBe(true);
+
+    // 2. A deferred range that only hides work + mid-turn checkpoints sets cursor.dt=true for
+    //    view=work restoration, but omits deferredWork.deferredTurn so hideAll/find/citations do
+    //    not trigger unnecessary work loads when no assistant message or subagent was deferred.
+    const checkpointOnlyTimeline = [
+      userRow(0, "turn_start", "msg-cp-u0"),
+      ...Array.from({ length: 80 }, (_, i) => cmdRow(1 + i)),
+      typedRow(81, "checkpoint"),
+      ...Array.from({ length: 80 }, (_, i) => cmdRow(82 + i)),
+      assistantRow(162, "msg-cp-final", "Done."),
+    ];
+    const foldedCheckpointOnly = deferWorkHistoryRows(
+      checkpointOnlyTimeline,
+      undefined,
+      undefined,
+      "turn",
+    );
+    const cpAnchor = foldedCheckpointOnly.find((row) => row.item.deferredWork !== undefined);
+    expect(cpAnchor?.item.deferredWork).toBeDefined();
+    expect(decodeThreadHistoryCursor(cpAnchor!.item.deferredWork!.cursor).dt).toBe(true);
+    expect(cpAnchor!.item.deferredWork!.deferredTurn).toBeUndefined();
+
+    // 3. When retainEntryId keeps the sole deferred assistant message inline, deferredTurn is omitted.
+    const singleReplyTimeline = [
+      userRow(0, "turn_start", "msg-sr-u0"),
+      ...Array.from({ length: 80 }, (_, i) => cmdRow(1 + i)),
+      assistantRow(81, "msg-sr-mid", "Working on it..."),
+      ...Array.from({ length: 80 }, (_, i) => cmdRow(82 + i)),
+      assistantRow(162, "msg-sr-final", "All finished."),
+    ];
+    const retainedOnlyReply = deferWorkHistoryRows(
+      singleReplyTimeline,
+      undefined,
+      "msg-sr-mid",
+      "turn",
+    );
+    const retainedAnchor = retainedOnlyReply.find((row) => row.item.deferredWork !== undefined);
+    expect(retainedAnchor?.item.deferredWork).toBeDefined();
+    expect(retainedAnchor!.item.deferredWork!.deferredTurn).toBeUndefined();
   });
 });

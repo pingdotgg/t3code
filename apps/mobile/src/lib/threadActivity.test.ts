@@ -2467,3 +2467,90 @@ it("caps live thought previews while preserving reasoning detail", () => {
   expect(JSON.parse(activity.getFullDetail()!).item).toMatchObject({ text });
   expect(activity.getCopyText()).toContain(text);
 });
+
+it.each(["hideAll", "hideSuccessful"] as const)(
+  "keeps a deferredTurn run-fold reachable under %s without leaking the hidden tool row",
+  (toolCallVisibility) => {
+    const makeFeed = (deferredTurn: boolean) => {
+      const cmd: OrchestrationV2TurnItem = {
+        ...command(),
+        id: TurnItemId.make("cmd-anchor"),
+        ordinal: 2,
+        deferredWork: {
+          cursor: "cursor-v2",
+          itemCount: 160,
+          lastOrdinal: 161,
+          ...(deferredTurn ? { deferredTurn: true as const } : {}),
+        },
+      };
+      const answer: OrchestrationV2TurnItem = {
+        ...assistantMessage(),
+        ordinal: 162,
+      };
+      return buildThreadFeed([
+        projected(userMessage(), 0),
+        projected(cmd, 1),
+        projected(answer, 2),
+      ]);
+    };
+
+    const latestRun: ThreadFeedLatestRun = {
+      runId,
+      status: "completed",
+      startedAt: "2026-06-20T00:00:00.000Z",
+      completedAt: "2026-06-20T00:00:10.000Z",
+    };
+
+    const collapsed = deriveThreadFeedPresentation(
+      makeFeed(true),
+      latestRun,
+      new Set(),
+      new Set(),
+      null,
+      false,
+      undefined,
+      { toolCallVisibility, revealedMessageId: null },
+    );
+    expect(collapsed.find((row) => row.type === "run-fold")).toMatchObject({
+      type: "run-fold",
+      runId,
+      expanded: false,
+      deferredWorkItemIds: ["cmd-anchor"],
+    });
+    expect(
+      collapsed.some((row) => row.type === "activity-group" || row.type === "work-toggle"),
+    ).toBe(false);
+
+    const expanded = deriveThreadFeedPresentation(
+      makeFeed(true),
+      latestRun,
+      new Set([runId]),
+      new Set(),
+      null,
+      false,
+      undefined,
+      { toolCallVisibility, revealedMessageId: null },
+    );
+    expect(expanded.find((row) => row.type === "run-fold")).toMatchObject({
+      type: "run-fold",
+      runId,
+      expanded: true,
+      deferredWorkItemIds: ["cmd-anchor"],
+    });
+    expect(
+      expanded.some((row) => row.type === "activity-group" || row.type === "work-toggle"),
+    ).toBe(false);
+
+    const legacyCollapsed = deriveThreadFeedPresentation(
+      makeFeed(false),
+      latestRun,
+      new Set(),
+      new Set(),
+      null,
+      false,
+      undefined,
+      { toolCallVisibility, revealedMessageId: null },
+    );
+    expect(legacyCollapsed.some((row) => row.type === "run-fold")).toBe(false);
+  },
+);

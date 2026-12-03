@@ -975,10 +975,17 @@ function ThreadDetailBody(
   const loadEarlierForJump = useEffectEvent(() => {
     if (jumpMessageId !== null) historyForJump?.onLoadThrough(jumpMessageId);
   });
-  // A message the feed lacks is above its top or in a gap an earlier jump left.
+  const hasDeferredTurnWork = selectedThreadFeed.some(
+    (entry) =>
+      entry.type === "activity-group" &&
+      entry.activities.some(
+        (activity) => activity.projectedItem.item.deferredWork?.deferredTurn === true,
+      ),
+  );
+  // A message the feed lacks is above its top, in a gap an earlier jump left, or inside a deferred turn.
   const jumpHistoryUnloaded =
     historyForJump !== undefined &&
-    (historyForJump.hasMoreHistory || historyForJump.gaps.length > 0);
+    (historyForJump.hasMoreHistory || historyForJump.gaps.length > 0 || hasDeferredTurnWork);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- requests earlier history from the server until the jump target message loads, or ends the jump
   useEffect(() => {
     if (jumpMessageId === null || jumpMessageLoaded || contentPresentationKind !== "ready") return;

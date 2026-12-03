@@ -1,4 +1,5 @@
 import type {
+  OrchestrationV2ConversationMessage,
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2Subagent,
   OrchestrationV2ThreadHistoryPage,
@@ -6,6 +7,7 @@ import type {
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import { isOrchestrationV2TurnItemVisible } from "@t3tools/shared/orchestrationV2Timeline";
+import * as DateTime from "effect/DateTime";
 
 export type ThreadHistoryGapSeam = {
   readonly seamItemId: string;
@@ -256,6 +258,68 @@ export function mergeOlderSubagentsIntoProjection(
   const added = olderSubagents?.filter((agent) => !held.has(agent.id)) ?? [];
   if (added.length === 0) return projection;
   return { ...projection, subagents: [...added, ...projection.subagents] };
+}
+
+/** Adds deferred/older messages in turn-item ordinal order; a record already held stays. */
+export function mergeOlderMessagesIntoProjection(
+  projection: OrchestrationV2ThreadProjection,
+  olderMessages: ReadonlyArray<OrchestrationV2ConversationMessage> | undefined,
+): OrchestrationV2ThreadProjection {
+  if (olderMessages === undefined || olderMessages.length === 0) return projection;
+  const rolledBackRuns = new Set(
+    projection.runs.filter((run) => run.status === "rolled_back").map((run) => run.id),
+  );
+  const held = new Set(projection.messages.map((message) => message.id));
+  const added: OrchestrationV2ConversationMessage[] = [];
+  for (const message of olderMessages) {
+    if (held.has(message.id)) continue;
+    if (message.runId !== null && rolledBackRuns.has(message.runId)) continue;
+    held.add(message.id);
+    added.push(message);
+  }
+  if (added.length === 0) return projection;
+  const ordinalByMessageId = new Map<string, number>();
+  for (const row of projection.visibleTurnItems) {
+    if (
+      (row.item.type === "user_message" || row.item.type === "assistant_message") &&
+      !ordinalByMessageId.has(row.item.messageId)
+    ) {
+      ordinalByMessageId.set(row.item.messageId, row.item.ordinal);
+    }
+  }
+  const withoutOrdinal: OrchestrationV2ConversationMessage[] = [];
+  const withOrdinal: Array<{
+    readonly message: OrchestrationV2ConversationMessage;
+    readonly ordinal: number;
+  }> = [];
+  for (const message of added) {
+    const ordinal = ordinalByMessageId.get(message.id);
+    if (ordinal === undefined) withoutOrdinal.push(message);
+    else withOrdinal.push({ message, ordinal });
+  }
+  withOrdinal.sort((left, right) => {
+    if (left.ordinal !== right.ordinal) return left.ordinal - right.ordinal;
+    const createdDelta =
+      DateTime.toEpochMillis(left.message.createdAt) -
+      DateTime.toEpochMillis(right.message.createdAt);
+    if (createdDelta !== 0) return createdDelta;
+    return left.message.id < right.message.id ? -1 : left.message.id > right.message.id ? 1 : 0;
+  });
+  const merged: OrchestrationV2ConversationMessage[] = [...withoutOrdinal];
+  let next = 0;
+  for (const existing of projection.messages) {
+    const existingOrdinal = ordinalByMessageId.get(existing.id);
+    if (existingOrdinal !== undefined) {
+      while (next < withOrdinal.length && withOrdinal[next]!.ordinal < existingOrdinal) {
+        merged.push(withOrdinal[next++]!.message);
+      }
+    }
+    merged.push(existing);
+  }
+  while (next < withOrdinal.length) {
+    merged.push(withOrdinal[next++]!.message);
+  }
+  return { ...projection, messages: merged };
 }
 
 export function applyHistoryPageMeta(

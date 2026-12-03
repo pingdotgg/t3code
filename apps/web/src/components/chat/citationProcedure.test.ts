@@ -129,6 +129,47 @@ describe("citedThreadSnapshot", () => {
       title: "Could not load the cited response",
     });
   });
+
+  it("treats loaded deferredTurn anchors as unloaded history for missing cited messages", () => {
+    const threadWithAnchor = (deferredTurn: boolean) =>
+      ({
+        projection: {
+          visibleTurnItems: [
+            {
+              position: 0,
+              visibility: "local",
+              sourceThreadId: "thread-1",
+              sourceItemId: "item-work-1",
+              item: {
+                id: "item-work-1",
+                type: "command_execution",
+                deferredWork: {
+                  cursor: "work-cursor",
+                  itemCount: 160,
+                  lastOrdinal: 161,
+                  ...(deferredTurn ? { deferredTurn: true as const } : {}),
+                },
+              },
+            },
+          ],
+        },
+      }) as unknown as NonNullable<Parameters<typeof citedThreadSnapshot>[0]["thread"]>;
+
+    expect(
+      citedThreadSnapshot({
+        ...unloaded,
+        status: "live",
+        thread: threadWithAnchor(true),
+      }),
+    ).toEqual({ message: null, hasMoreHistory: true });
+    expect(
+      citedThreadSnapshot({
+        ...unloaded,
+        status: "live",
+        thread: threadWithAnchor(false),
+      }),
+    ).toEqual({ message: null, hasMoreHistory: false });
+  });
 });
 
 describe("resolveCitationPhase", () => {

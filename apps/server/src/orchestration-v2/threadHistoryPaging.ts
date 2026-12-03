@@ -5,6 +5,10 @@ import type {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import {
+  selectRetainedTurnFoldAssistantIds,
+  type TurnFoldReplyEntry,
+} from "@t3tools/shared/turnFoldReplies";
 import * as Schema from "effect/Schema";
 
 /**
@@ -68,6 +72,16 @@ export type ThreadHistoryPagePolicy = {
   readonly trimUnmatchedTurn?: boolean | undefined;
 };
 
+export type DeferredWorkMode = "work" | "turn";
+
+export function normalizeDeferredWorkMode(
+  deferWork: boolean | DeferredWorkMode | undefined,
+): DeferredWorkMode | undefined {
+  if (deferWork === true || deferWork === "work") return "work";
+  if (deferWork === "turn") return "turn";
+  return undefined;
+}
+
 export type ThreadHistoryCursorPayload = {
   readonly v: 1;
   readonly seq: number;
@@ -76,7 +90,13 @@ export type ThreadHistoryCursorPayload = {
   readonly p: number;
   readonly o?: number;
   readonly inclusive?: boolean;
+  readonly dt?: boolean;
 };
+
+type AssistantMessagePhase = Extract<
+  OrchestrationV2TurnItem,
+  { readonly type: "assistant_message" }
+>["phase"];
 
 type HistoryRow = Pick<
   OrchestrationV2ProjectedTurnItem,
@@ -96,6 +116,16 @@ type HistoryRow = Pick<
     readonly attemptStatus?: string | null | undefined;
     readonly persistentOutput?: boolean;
     readonly deferredWork?: OrchestrationV2TurnItem["deferredWork"];
+    readonly text?: string | undefined;
+    readonly phase?: AssistantMessagePhase | undefined;
+    readonly streaming?: boolean | undefined;
+    readonly attachments?: ReadonlyArray<unknown> | undefined;
+    readonly hasAttachments?: boolean | undefined;
+    readonly toolName?: string | null | undefined;
+    readonly questionAnswer?: unknown;
+    readonly hasQuestionAnswer?: boolean | undefined;
+    readonly input?: unknown;
+    readonly isWorkspacePreparation?: boolean | undefined;
   };
 };
 /** What a caller that passes only the newest part of a history knows about the rows it left out. */
@@ -170,6 +200,7 @@ export function encodeThreadHistoryCursor(input: {
   readonly position: number;
   readonly ordinal?: number | undefined;
   readonly inclusive?: boolean;
+  readonly deferredTurn?: boolean;
 }): string {
   return encodeCursorPayload({
     v: 1,
@@ -179,6 +210,7 @@ export function encodeThreadHistoryCursor(input: {
     p: input.position,
     ...(input.ordinal === undefined ? {} : { o: input.ordinal }),
     ...(input.inclusive ? { inclusive: true } : {}),
+    ...(input.deferredTurn ? { dt: true } : {}),
   });
 }
 
@@ -214,7 +246,8 @@ export function decodeThreadHistoryCursor(cursor: string): ThreadHistoryCursorPa
     parsed.p < 0 ||
     ("o" in parsed &&
       (typeof parsed.o !== "number" || !Number.isInteger(parsed.o) || parsed.o < 0)) ||
-    ("inclusive" in parsed && typeof parsed.inclusive !== "boolean")
+    ("inclusive" in parsed && typeof parsed.inclusive !== "boolean") ||
+    ("dt" in parsed && typeof parsed.dt !== "boolean")
   ) {
     throw new InvalidThreadHistoryCursorError();
   }
@@ -254,42 +287,319 @@ export function isFoldableWorkItem(item: HistoryRow["item"]): boolean {
   );
 }
 
-export function deferWorkHistoryRows<Row extends HistoryRow>(
+/** A turn row beyond work items that v2 deferral can fold inside a completed run. */
+export function isFoldableTurnItemCandidate(item: HistoryRow["item"]): boolean {
+  return (
+    item.runId != null &&
+    item.runStatus === "completed" &&
+    item.attemptStatus !== "superseded" &&
+    (item.type === "assistant_message" || item.type === "subagent" || item.type === "checkpoint")
+  );
+}
+
+const INTERACTIVE_REQUEST_ITEM_TYPES: ReadonlySet<string> = new Set([
+  "user_input_request",
+  "approval_request",
+  "secret_request",
+  "link_request",
+  "feedback_request",
+  "handoff_request",
+]);
+
+function isTerminalSubagentStatus(status: OrchestrationV2TurnItem["status"] | undefined): boolean {
+  return (
+    status === "completed" ||
+    status === "failed" ||
+    status === "cancelled" ||
+    status === "interrupted"
+  );
+}
+
+function itemHasAttachments(item: HistoryRow["item"]): boolean {
+  return item.hasAttachments === true || (item.attachments?.length ?? 0) > 0;
+}
+
+function isBlankSettledAssistantItem(item: HistoryRow["item"]): boolean {
+  return (
+    item.type === "assistant_message" &&
+    item.streaming !== true &&
+    !itemHasAttachments(item) &&
+    !/\S/.test(item.text ?? "")
+  );
+}
+
+function isWithdrawnAssistantItem(item: HistoryRow["item"]): boolean {
+  return (
+    item.type === "assistant_message" &&
+    item.status === "cancelled" &&
+    (item.text?.length ?? 0) === 0 &&
+    !itemHasAttachments(item)
+  );
+}
+
+const WORKSPACE_PREPARATION_INPUT = "Preparing workspace";
+
+function isWorkspacePreparationItem(item: HistoryRow["item"]): boolean {
+  return (
+    item.isWorkspacePreparation === true ||
+    (item.type === "command_execution" && item.input === WORKSPACE_PREPARATION_INPUT)
+  );
+}
+
+function rowToTurnFoldReplyEntry(row: HistoryRow): TurnFoldReplyEntry | null {
+  const { item } = row;
+  if (item.type === "user_message") {
+    return item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer"
+      ? { kind: "steer" }
+      : null;
+  }
+  if (item.type === "assistant_message") {
+    if (isWithdrawnAssistantItem(item) || isBlankSettledAssistantItem(item)) return null;
+    return {
+      kind: "assistant",
+      id: String(row.sourceItemId),
+      text: item.text ?? "",
+      ...(item.phase === undefined ? {} : { phase: item.phase }),
+    };
+  }
+  if (
+    item.type === "checkpoint" ||
+    item.type === "system_notice" ||
+    item.type === "todo_list" ||
+    isWorkspacePreparationItem(item)
+  ) {
+    return null;
+  }
+  if (item.type === "user_input_request") {
+    return item.hasQuestionAnswer === true || item.questionAnswer !== undefined
+      ? { kind: "question-answer" }
+      : { kind: "interactive-pause" };
+  }
+  if (item.type === "reasoning") return { kind: "reasoning" };
+  if (INTERACTIVE_REQUEST_ITEM_TYPES.has(item.type)) return { kind: "interactive-pause" };
+  return {
+    kind: "work",
+    toolName: item.type === "dynamic_tool" ? (item.toolName ?? undefined) : undefined,
+  };
+}
+
+export type DeferredWorkGroup<Row extends HistoryRow> = {
+  readonly anchor: Row;
+  readonly rows: ReadonlyArray<Row>;
+  readonly deferredTurn: boolean;
+  readonly hasDeferredTurnContent: boolean;
+};
+
+type CompletedRunTurnFoldInfo<Row extends HistoryRow> = {
+  readonly indexByRow: ReadonlyMap<Row, number>;
+  readonly hasStreamingAssistant: boolean;
+  readonly hasLiveSubagent: boolean;
+  readonly terminalAssistantIndex: number;
+  readonly retainedAssistantIds: ReadonlySet<string>;
+};
+
+function computeCompletedRunTurnFoldInfo<Row extends HistoryRow>(
   items: ReadonlyArray<Row>,
-  inlineLimit = THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT,
-  retainEntryId?: string,
-): Row[] {
+  blocked: ReadonlySet<string>,
+): ReadonlyMap<string, CompletedRunTurnFoldInfo<Row>> {
+  const rowsByRunKey = new Map<string, Row[]>();
+  for (const row of items) {
+    const { item } = row;
+    if (item.runId == null || item.runStatus !== "completed" || blocked.has(item.runId)) continue;
+    const key = `${row.sourceThreadId}:${item.runId}`;
+    const list = rowsByRunKey.get(key);
+    if (list) list.push(row);
+    else rowsByRunKey.set(key, [row]);
+  }
+  const infoByRunKey = new Map<string, CompletedRunTurnFoldInfo<Row>>();
+  for (const [key, runRows] of rowsByRunKey) {
+    const indexByRow = new Map<Row, number>();
+    let hasStreamingAssistant = false;
+    let hasLiveSubagent = false;
+    let terminalNonBlankIndex = -1;
+    let terminalFallbackIndex = -1;
+    const replyEntries: TurnFoldReplyEntry[] = [];
+    const finalAnswerIds: string[] = [];
+    const steerAnswerIds: string[] = [];
+    let awaitingSteerReply = false;
+    let steerReplyCandidate: string | null = null;
+    for (let index = 0; index < runRows.length; index += 1) {
+      const row = runRows[index]!;
+      const { item } = row;
+      indexByRow.set(row, index);
+      if (item.type === "assistant_message") {
+        if (item.streaming === true) hasStreamingAssistant = true;
+        if (item.phase === "final_answer") finalAnswerIds.push(String(row.sourceItemId));
+        if (!isWithdrawnAssistantItem(item)) {
+          terminalFallbackIndex = index;
+          if (!isBlankSettledAssistantItem(item)) terminalNonBlankIndex = index;
+        }
+      } else if (item.type === "subagent" && !isTerminalSubagentStatus(item.status)) {
+        hasLiveSubagent = true;
+      }
+      // Match Web `deriveInFlightSteerAnswerIds` / Mobile `zenAnswerMessageIds` so zen mode
+      // keeps steer answers visible without expanding deferred turns.
+      if (
+        item.type !== "reasoning" &&
+        item.type !== "checkpoint" &&
+        item.type !== "system_notice" &&
+        item.type !== "todo_list" &&
+        !isWorkspacePreparationItem(item) &&
+        !(
+          item.type === "assistant_message" &&
+          (isWithdrawnAssistantItem(item) || isBlankSettledAssistantItem(item))
+        )
+      ) {
+        const isAssistantReply = item.type === "assistant_message";
+        if (steerReplyCandidate !== null && isAssistantReply) {
+          // Retain the confirming reply too so client zen derivation keeps the steer answer even
+          // when a non-deferred item follows before the terminal reply.
+          steerAnswerIds.push(steerReplyCandidate, String(row.sourceItemId));
+        }
+        steerReplyCandidate = null;
+        if (
+          item.type === "user_message" &&
+          (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")
+        ) {
+          awaitingSteerReply = true;
+        } else if (item.type === "user_message") {
+          awaitingSteerReply = false;
+        } else if (isAssistantReply && awaitingSteerReply) {
+          steerReplyCandidate = String(row.sourceItemId);
+          awaitingSteerReply = false;
+        }
+      }
+      const replyEntry = rowToTurnFoldReplyEntry(row);
+      if (replyEntry !== null) replyEntries.push(replyEntry);
+    }
+    const terminalAssistantIndex =
+      terminalNonBlankIndex >= 0
+        ? terminalNonBlankIndex
+        : terminalFallbackIndex >= 0
+          ? terminalFallbackIndex
+          : runRows.length;
+    const retainedAssistantIds = new Set(selectRetainedTurnFoldAssistantIds(replyEntries));
+    if (terminalAssistantIndex < runRows.length) {
+      retainedAssistantIds.add(String(runRows[terminalAssistantIndex]!.sourceItemId));
+    }
+    for (const id of finalAnswerIds) retainedAssistantIds.add(id);
+    for (const id of steerAnswerIds) retainedAssistantIds.add(id);
+    infoByRunKey.set(key, {
+      indexByRow,
+      hasStreamingAssistant,
+      hasLiveSubagent,
+      terminalAssistantIndex,
+      retainedAssistantIds,
+    });
+  }
+  return infoByRunKey;
+}
+
+export function planDeferredWorkGroups<Row extends HistoryRow>(
+  items: ReadonlyArray<Row>,
+  options?: {
+    readonly inlineLimit?: number | undefined;
+    readonly mode?: DeferredWorkMode | undefined;
+  },
+): ReadonlyArray<DeferredWorkGroup<Row>> {
+  const inlineLimit = options?.inlineLimit ?? THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT;
+  const mode = options?.mode ?? "work";
   const blocked = new Set(
     items.flatMap(({ item }) =>
       item.runId != null &&
-      (item.type === "run_interrupt_request" ||
-        item.type === "run_interrupt_result" ||
+      (((item.type === "run_interrupt_request" || item.type === "run_interrupt_result") &&
+        item.status !== "cancelled") ||
         (item.type === "error" && item.status === "failed" && item.parentItemId == null))
         ? [item.runId]
         : [],
     ),
   );
+  const runInfoByKey =
+    mode === "turn" ? computeCompletedRunTurnFoldInfo(items, blocked) : undefined;
   const segments = new Map<string, number>();
   const groups = new Map<string, Row[]>();
   for (const row of items) {
     const item = row.item;
     if (item.runId == null) continue;
-    if (item.type === "user_message") segments.set(item.runId, (segments.get(item.runId) ?? 0) + 1);
-    if (blocked.has(item.runId) || !isFoldableWorkItem(item)) continue;
-    const key = `${row.sourceThreadId}:${item.runId}:${segments.get(item.runId) ?? 0}:${item.attemptId ?? ""}`;
+    const runKey = `${row.sourceThreadId}:${item.runId}`;
+    if (item.type === "user_message") segments.set(runKey, (segments.get(runKey) ?? 0) + 1);
+    if (blocked.has(item.runId)) continue;
+    let eligible = isFoldableWorkItem(item);
+    if (!eligible && mode === "turn" && item.attemptStatus !== "superseded") {
+      const runInfo = runInfoByKey?.get(runKey);
+      const rowIndex = runInfo?.indexByRow.get(row);
+      if (
+        runInfo !== undefined &&
+        !runInfo.hasStreamingAssistant &&
+        rowIndex !== undefined &&
+        rowIndex < runInfo.terminalAssistantIndex
+      ) {
+        if (item.type === "assistant_message") {
+          eligible =
+            item.status === "completed" &&
+            item.streaming !== true &&
+            !runInfo.retainedAssistantIds.has(String(row.sourceItemId));
+        } else if (item.type === "subagent") {
+          eligible = !runInfo.hasLiveSubagent && isTerminalSubagentStatus(item.status);
+        } else if (item.type === "checkpoint") {
+          eligible = true;
+        }
+      }
+    }
+    if (!eligible) continue;
+    const key = `${runKey}:${segments.get(runKey) ?? 0}:${item.attemptId ?? ""}`;
     const group = groups.get(key) ?? [];
     group.push(row);
     groups.set(key, group);
   }
+  const planned: DeferredWorkGroup<Row>[] = [];
+  for (const group of groups.values()) {
+    // Clients only detect `deferredWork` on work-item anchors and merge within `[anchor.ordinal, lastOrdinal]`.
+    const anchorIndex = group.findIndex((row) => isFoldableWorkItem(row.item));
+    if (anchorIndex < 0) continue;
+    const rows = anchorIndex === 0 ? group : group.slice(anchorIndex);
+    if (rows.length <= inlineLimit) continue;
+    planned.push({
+      anchor: rows[0]!,
+      rows,
+      deferredTurn: mode === "turn" && rows.some((row) => !isDeferrableWorkItem(row.item)),
+      hasDeferredTurnContent:
+        mode === "turn" &&
+        rows.some((row) => row.item.type === "assistant_message" || row.item.type === "subagent"),
+    });
+  }
+  return planned;
+}
+
+export function deferWorkHistoryRows<Row extends HistoryRow>(
+  items: ReadonlyArray<Row>,
+  inlineLimit = THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT,
+  retainEntryId?: string,
+  mode: DeferredWorkMode = "work",
+): Row[] {
+  const groups = planDeferredWorkGroups(items, { inlineLimit, mode });
+  if (groups.length === 0) return [...items];
   const omitted = new Set<Row>();
   const anchors = new Map<Row, Row>();
-  for (const group of groups.values()) {
-    if (group.length <= inlineLimit) continue;
-    const first = group[0]!;
-    const last = group.at(-1)!;
-    for (const row of group.slice(1)) {
-      if (row.sourceItemId !== retainEntryId) omitted.add(row);
+  for (const { anchor: first, rows, deferredTurn, hasDeferredTurnContent } of groups) {
+    const last = rows.at(-1)!;
+    for (const row of rows.slice(1)) {
+      if (
+        retainEntryId === undefined ||
+        (row.sourceItemId !== retainEntryId && row.item.messageId !== retainEntryId)
+      ) {
+        omitted.add(row);
+      }
     }
+    const deferredTurnMarker =
+      hasDeferredTurnContent &&
+      rows
+        .slice(1)
+        .some(
+          (row) =>
+            omitted.has(row) &&
+            (row.item.type === "assistant_message" || row.item.type === "subagent"),
+        );
     anchors.set(first, {
       ...first,
       item: {
@@ -301,9 +611,11 @@ export function deferWorkHistoryRows<Row extends HistoryRow>(
             sourceItemId: last.sourceItemId,
             position: last.item.ordinal ?? last.position,
             inclusive: true,
+            ...(deferredTurn ? { deferredTurn: true } : {}),
           }),
-          itemCount: group.length,
+          itemCount: rows.length,
           lastOrdinal: last.item.ordinal ?? last.position,
+          ...(deferredTurnMarker ? { deferredTurn: true as const } : {}),
         },
       },
     });
@@ -323,21 +635,34 @@ export function selectDeferredWorkPage<Row extends HistoryRow>(input: {
   const start = input.items.findIndex((row) => row.sourceItemId === input.throughEntryId);
   if (start < 0 || start >= end) throw new InvalidThreadHistoryCursorError();
   const anchor = input.items[start]!;
-  const items = input.items
-    .slice(start, end)
-    .filter(
-      (row) =>
-        row.sourceThreadId === anchor.sourceThreadId &&
-        row.item.runId === anchor.item.runId &&
-        row.item.attemptId === anchor.item.attemptId &&
-        isDeferrableWorkItem(row.item),
+  let items: ReadonlyArray<Row>;
+  if (cursor.dt === true) {
+    const group = planDeferredWorkGroups(input.items, { mode: "turn", inlineLimit: 0 }).find(
+      (candidate) =>
+        candidate.anchor.sourceThreadId === anchor.sourceThreadId &&
+        candidate.anchor.sourceItemId === anchor.sourceItemId,
     );
+    if (group === undefined) throw new InvalidThreadHistoryCursorError();
+    const allowed = new Set(group.rows);
+    items = input.items.slice(start, end).filter((row) => allowed.has(row));
+  } else {
+    items = input.items
+      .slice(start, end)
+      .filter(
+        (row) =>
+          row.sourceThreadId === anchor.sourceThreadId &&
+          row.item.runId === anchor.item.runId &&
+          row.item.attemptId === anchor.item.attemptId &&
+          isDeferrableWorkItem(row.item),
+      );
+  }
   return selectOlderTimelinePage({
     items,
     exclusiveEndIndex: items.length,
     snapshotSequence: input.snapshotSequence,
     rowEncodedBytes: input.rowEncodedBytes,
     policy: OLDER_THREAD_HISTORY_PAGE_POLICY,
+    ...(cursor.dt === true ? { deferredTurn: true } : {}),
   });
 }
 
@@ -375,6 +700,7 @@ function selectOlderTimelinePage<Row extends HistoryRow>(input: {
   readonly policy?: ThreadHistoryPagePolicy | undefined;
   readonly rowEncodedBytes?: ((row: Row) => number) | undefined;
   readonly prefix?: ThreadHistoryPrefix | undefined;
+  readonly deferredTurn?: boolean | undefined;
 }): SelectTimelinePageResult<Row> {
   const policy: ThreadHistoryPagePolicy = input.policy ?? THREAD_HISTORY_PAGE_POLICY;
   const rowCost = input.rowEncodedBytes ?? projectedRowEncodedBytes;
@@ -452,6 +778,7 @@ function selectOlderTimelinePage<Row extends HistoryRow>(input: {
           sourceItemId: oldest.sourceItemId,
           position: oldest.position,
           ordinal: oldest.visibility === "local" ? oldest.item.ordinal : undefined,
+          ...(input.deferredTurn === true ? { deferredTurn: true } : {}),
         })
       : null;
 
@@ -470,6 +797,7 @@ export function selectRecentTimelineWindow(input: {
   readonly policy?: ThreadHistoryPagePolicy | undefined;
   readonly rowEncodedBytes?: ((row: OrchestrationV2ProjectedTurnItem) => number) | undefined;
   readonly prefix?: ThreadHistoryPrefix | undefined;
+  readonly deferredTurn?: boolean | undefined;
 }): SelectTimelinePageResult {
   return selectOlderTimelinePage({
     items: input.items,
@@ -478,6 +806,7 @@ export function selectRecentTimelineWindow(input: {
     ...(input.policy === undefined ? {} : { policy: input.policy }),
     ...(input.rowEncodedBytes === undefined ? {} : { rowEncodedBytes: input.rowEncodedBytes }),
     ...(input.prefix === undefined ? {} : { prefix: input.prefix }),
+    ...(input.deferredTurn === true ? { deferredTurn: true } : {}),
   });
 }
 
