@@ -475,6 +475,7 @@ let pendingDispatches: Array<{
 let pendingAssetUrls: Array<Deferred.Deferred<AssetCreateUrlResult>> = [];
 let sequence = 1;
 let configGate: Deferred.Deferred<void> | null = null;
+let hiddenTagsDirty = false;
 const awaitConfig = Effect.suspend(() =>
   configGate === null ? Effect.void : Deferred.await(configGate),
 );
@@ -772,6 +773,7 @@ export function installFakeEnvironment(
 ): Disposable {
   threads = fixtures;
   configGate = options?.holdConfig === true ? Deferred.makeUnsafe<void>() : null;
+  hiddenTagsDirty = options?.hiddenThreadTags !== undefined;
   baseServerConfig = {
     ...makeServerConfig(
       options?.providers ?? [CODEX_PROVIDER],
@@ -817,13 +819,16 @@ export function installFakeEnvironment(
     return realFetch(input, init);
   };
   releaseFirstDiscovery();
-  if (configGate === null) pushServerConfigSnapshot();
+  if (configGate === null && hiddenTagsDirty) pushServerConfigSnapshot();
   return {
     [Symbol.dispose]: () => {
       globalThis.fetch = realFetch;
       threads = [];
       baseServerConfig = makeServerConfig([CODEX_PROVIDER]);
-      pushServerConfigSnapshot();
+      if (hiddenTagsDirty) {
+        hiddenTagsDirty = false;
+        pushServerConfigSnapshot();
+      }
       dispatched = [];
       acceptCommands = false;
       projects = [project];
@@ -837,6 +842,7 @@ export function installFakeEnvironment(
 
 /** Updates the active hidden-thread tag filter on the fake server config stream. */
 export function setFakeHiddenThreadTags(hiddenThreadTags: ReadonlyArray<string> | null): void {
+  hiddenTagsDirty = true;
   baseServerConfig = {
     ...baseServerConfig,
     settings: {
