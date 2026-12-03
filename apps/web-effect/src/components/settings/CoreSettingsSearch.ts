@@ -1,6 +1,7 @@
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 
 import { isElectron } from "../../lib/desktop.ts";
+import { hostedAppChannel } from "../../lib/hostedApp.ts";
 import { STATIC_KEYBINDING_COMMANDS } from "@t3tools/contracts";
 import { mFallback, msg } from "gt-i18n";
 import type { Marked } from "@t3tools/client-runtime/errors";
@@ -93,8 +94,10 @@ function requirementHolds(requirement: SettingsRequirement, availability: Settin
       return availability.cloud === true;
     case "managedTunnelOnly":
       return availability.managedTunnel === true;
-    case "localBackendManagementOnly":
     case "releaseChannelOnly":
+      // The hosted app (app.t3.codes) has an update track too, not only desktop.
+      return isElectron || hostedAppChannel() !== null;
+    case "localBackendManagementOnly":
     case "desktopOnly":
       return isElectron;
     case "wslAvailableOnly":

@@ -17,5 +17,16 @@ export const SettingsSectionProps = Schema.Struct({
   searchTarget: Schema.optional(Schema.String),
   /** The scoped environment's machine kind, for its icon. */
   machine: Schema.optional(Schema.NullOr(EnvironmentMachineKind)),
+  /** The environments a page needing one can offer, as SettingsView's scope picker lists them. */
+  environments: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        environmentId: EnvironmentId,
+        label: Schema.String,
+        machine: EnvironmentMachineKind,
+        address: Schema.String,
+      }),
+    ),
+  ),
 });
 export type SettingsSectionProps = typeof SettingsSectionProps.Type;

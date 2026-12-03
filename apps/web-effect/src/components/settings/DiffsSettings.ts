@@ -15,18 +15,6 @@ import { Settings, Switch } from "../../ui/index.ts";
 
 const DEFAULTS = DEFAULT_CLIENT_SETTINGS;
 
-function DiffColorSwatch(h: CoreFormH, scheme: "red-green" | "blue-orange") {
-  const [deletion, addition] =
-    scheme === "blue-orange" ? ["#f59e0b", "#3b82f6"] : ["#ef4444", "#22c55e"];
-  return h.span
-    .attr("aria-hidden", "true")
-    .class("flex shrink-0 gap-1")
-    .children(
-      h.span.class("size-2 rounded-full").style({ backgroundColor: deletion }),
-      h.span.class("size-2 rounded-full").style({ backgroundColor: addition }),
-    );
-}
-
 function DiffsSettingsView(h: CoreFormH, { m, client }: CoreFormContext) {
   return [
     Settings.Section(h, {
@@ -125,27 +113,25 @@ function DiffsSettingsView(h: CoreFormH, { m, client }: CoreFormContext) {
                   onPress: setClient({ diffColorScheme: DEFAULTS.diffColorScheme }),
                 })
               : null,
-          control: h.div.class("flex w-full items-center gap-2 sm:w-auto").children(
-            DiffColorSwatch(h, client.diffColorScheme),
-            SettingsSelect(h, {
-              key: "diff-color-scheme",
-              value: client.diffColorScheme,
-              label: m(msg("Diff colors")),
-              options: [
-                {
-                  value: "red-green",
-                  label: m(msg("Red & green")),
-                  menuLabel: m(msg("Red & green (default)")),
-                },
-                { value: "blue-orange", label: m(msg("Blue & orange")) },
-              ],
-              onChange: (value) =>
-                value === "red-green" || value === "blue-orange"
-                  ? setClient({ diffColorScheme: value })
-                  : undefined,
-              width: "w-full sm:w-40",
-            }),
-          ),
+          control: SettingsSelect(h, {
+            key: "diff-color-scheme",
+            value: client.diffColorScheme,
+            label: m(msg("Diff colors")),
+            options: [
+              {
+                value: "red-green",
+                label: m(msg("Red & green")),
+                menuLabel: m(msg("Red & green (default)")),
+              },
+              { value: "blue-orange", label: m(msg("Blue & orange")) },
+            ],
+            onChange: (value) =>
+              value === "red-green" || value === "blue-orange"
+                ? setClient({ diffColorScheme: value })
+                : undefined,
+            width: "w-full sm:w-40",
+            iconSet: "diff-color-scheme",
+          }),
         }),
       ],
     }),

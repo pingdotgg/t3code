@@ -3,6 +3,7 @@ import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
   EditorId,
+  EnvironmentId,
   ResourceTelemetryHistory,
   ResourceTelemetrySnapshot,
   type ServerProcessSignal,
@@ -136,6 +137,8 @@ export const DiagnosticsSettingsMessage = UiSchema.TaggedEnum({
   SelectedHistoryWindow: { windowMs: Schema.Number },
   PressedRefreshHistory: {},
   TickedHistory: {},
+  /** The export's scope notice picked an environment; the settings shell scopes to it. */
+  PickedEnvironment: { environmentId: EnvironmentId },
   SucceededFetchResourceHistory: { history: SettingsDataApi.DataResourceHistory },
   FailedFetchResourceHistory: { message: Schema.String },
   ReceivedLogsFolder: {
@@ -612,11 +615,17 @@ const loadingAll = [
   fetchTimeline(DEFAULT_WINDOW_MS),
 ] as const;
 
+/** apps/web's scope notice changes the settings scope; the shell owns it. */
+export const DiagnosticsSettingsEvents = UiSchema.TaggedEnum({
+  SelectedEnvironment: { environmentId: EnvironmentId },
+});
+
 export const DiagnosticsSettings = Html.component({
   name: "DiagnosticsSettings",
   props: SettingsSectionProps,
   model: DiagnosticsSettingsModel,
   message: DiagnosticsSettingsMessage,
+  events: DiagnosticsSettingsEvents,
   reads: { i18n: I18n },
   // A SIGKILL confirm open when the page left history doesn't come back with it.
   restore: (model) =>
@@ -790,6 +799,8 @@ export const DiagnosticsSettings = Html.component({
       PressedRefreshHistory: ($) =>
         $.evolve({ loadingHistory: true }).run(fetchHistory($.model.historyWindowMs)),
       TickedHistory: ($) => $.run(fetchHistory($.model.historyWindowMs)),
+      PickedEnvironment: ($, { environmentId }) =>
+        $.emit(DiagnosticsSettingsEvents.SelectedEnvironment({ environmentId })),
       ReceivedLogsFolder: ($, { folder }) => $.evolve({ logsFolder: folder }),
       PressedOpenLogsFolder: ($) => {
         const folder = $.model.logsFolder;
@@ -1639,7 +1650,12 @@ export const DiagnosticsSettings = Html.component({
         processesInitialLoading || historyInitialLoading || traceInitialLoading
           ? null
           : DiagnosticsTelemetryExport(h, {
-              props: { environmentId: h.props.environmentId },
+              props: {
+                environmentId: h.props.environmentId,
+                environments: h.props.environments,
+              },
+              onEmit: ({ environmentId }) =>
+                DiagnosticsSettingsMessage.PickedEnvironment({ environmentId }),
             }),
         ConfirmDialog.Root(h, {
           m,

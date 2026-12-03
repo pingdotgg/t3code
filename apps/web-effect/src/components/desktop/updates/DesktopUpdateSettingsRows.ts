@@ -1,11 +1,16 @@
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
+import type { View } from "effect/ui";
 import {
   type DesktopUpdateChannel,
   DesktopUpdateChannelSchema,
   DesktopUpdateStateSchema,
   EnvironmentId,
 } from "@t3tools/contracts";
+import {
+  managedUpdatesDenial,
+  managedUpdatesMessage,
+} from "@t3tools/client-runtime/contract-labels";
 import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import * as Schema from "effect/Schema";
@@ -20,13 +25,13 @@ import {
   AlertDescription,
   AlertTitle,
   Button,
-  CopyButton,
   LucideIcon,
   NativeSelect,
   Settings,
   Tooltip,
 } from "../../../ui/index.ts";
 import * as ConfirmDialog from "../../../ui/ConfirmDialog.ts";
+import * as Dialog from "../../../ui/Dialog.ts";
 import * as Toast from "../../../ui/Toast.ts";
 import {
   CheckForDesktopUpdate,
@@ -64,6 +69,13 @@ import {
   nothingToMove,
 } from "../../../domain/updates/updateEverything.logic.ts";
 import { UpdateEverythingDialog } from "./UpdateEverythingDialog.ts";
+import {
+  CopyVersion,
+  CopyVersionFailure,
+  copyVersionFailedToast,
+  versionTitle,
+} from "../../settings/AboutVersionTitle.ts";
+import type { FleetMachine } from "../../../services/desktop/UpdateFleet.ts";
 import { FleetMachinesSchema, planUpdateEverything } from "./updatePlan.ts";
 
 // Settings → About in the desktop app: apps/web's AboutVersionSection version row (check,
@@ -83,7 +95,7 @@ export const DesktopUpdateSettingsRowsProps = Schema.Struct({
   fallbackVersion: Schema.NullOr(Schema.String),
 });
 
-const DesktopUpdateSettingsRowsMessage = UiSchema.TaggedEnum({
+export const DesktopUpdateSettingsRowsMessage = UiSchema.TaggedEnum({
   ReceivedUpdateState: { state: DesktopUpdateStateSchema },
   PressedUpdateButton: {},
   ConfirmedInstall: {},
@@ -92,12 +104,15 @@ const DesktopUpdateSettingsRowsMessage = UiSchema.TaggedEnum({
   PickedUpdateTrack: { channel: DesktopUpdateChannelSchema },
   CompletedUpdateAction: { outcome: UpdateOutcome },
   ReceivedMachines: { machines: FleetMachinesSchema },
+  PressedCopyVersion: { version: Schema.String },
+  CompletedCopyVersion: { failure: CopyVersionFailure },
   ChangedRunActive: { active: Schema.Boolean },
   PlannedTrackSwitch: { plan: TrackSwitchPlan, restarting: RestartIds },
   FailedTrackSwitch: { title: Schema.String, reason: Schema.String },
   CountedRunningThreads: { stopped: Schema.Number, continuing: Schema.Number },
   PressedConfirmSwitch: {},
   PressedCancelSwitch: {},
+  PressedCancelCheckTrack: {},
   StartedTrackSwitch: {
     failure: Schema.NullOr(Schema.Struct({ title: Schema.String, description: Schema.String })),
   },
@@ -170,6 +185,29 @@ function TrackSwitchDialog(
   });
 }
 
+/** The desktop updates this machine, whose policy the primary environment (listed first) reports. */
+const primaryPolicy = (machines: ReadonlyArray<FleetMachine>) =>
+  machines[0]?.serverConfig?.managedPolicy;
+
+/**
+ * apps/web's SettingsRow `managed`: the control stays visible but inert, and its focusable
+ * wrapper names the policy. The src/ui Tooltip takes only a <button> trigger, so this uses `title`.
+ */
+const ManagedControl = <M>(h: Html.H<M>, control: View.Input<M>, message: string) =>
+  h.span
+    .attr("tabindex", "0")
+    .attr("title", message)
+    .attr("aria-label", message)
+    .class(
+      "flex w-full items-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @min-[32rem]/settings-row:w-auto",
+    )
+    .children(
+      h.div
+        .attr("inert", "")
+        .class("flex w-full items-center gap-2 opacity-50 @min-[32rem]/settings-row:w-auto")
+        .children(control),
+    );
+
 export const DesktopUpdateSettingsRows = Html.component({
   name: "DesktopUpdateSettingsRows",
   props: DesktopUpdateSettingsRowsProps,
@@ -189,6 +227,13 @@ export const DesktopUpdateSettingsRows = Html.component({
       }),
     ),
     confirmingInstall: ConfirmDialog.State(Schema.Null),
+    /** apps/web's UpdateTrackSwitchDialog before its plan: the release check, then why it failed. */
+    checkingTrack: Schema.NullOr(
+      Schema.Struct({
+        channel: DesktopUpdateChannelSchema,
+        failure: Schema.NullOr(Schema.String),
+      }),
+    ),
   }),
   message: DesktopUpdateSettingsRowsMessage,
   reads: { i18n: I18n },
@@ -203,6 +248,7 @@ export const DesktopUpdateSettingsRows = Html.component({
       runActive: false,
       switching: null,
       confirmingInstall: null,
+      checkingTrack: null,
     }),
     subscriptions: () => [
       updateStateSubscription("desktop-update-state", (state) =>
@@ -242,7 +288,12 @@ export const DesktopUpdateSettingsRows = Html.component({
           });
         }
         if (!canCheckForUpdate(state)) return $.model;
-        return started.run(CheckForDesktopUpdate.make({ locale }).pipe(Command.map(completed)));
+        const denial = managedUpdatesDenial(primaryPolicy($.model.machines), messagesFor(locale));
+        return started.run(
+          CheckForDesktopUpdate.make({ locale, denial: denial ?? null }).pipe(
+            Command.map(completed),
+          ),
+        );
       },
       ConfirmedInstall: ($) =>
         $.evolve({ confirmingInstall: ConfirmDialog.closed, pending: true }).run(
@@ -267,7 +318,7 @@ export const DesktopUpdateSettingsRows = Html.component({
         const locale = $.reads.i18n.locale;
         const appVersion = BUILD_VERSION ?? state.currentVersion;
         const machines = $.model.machines;
-        return $.evolve({ pending: true }).run(
+        return $.evolve({ pending: true, checkingTrack: { channel, failure: null } }).run(
           PlanTrackSwitch.make({ locale, channel, state, appVersion }).pipe(
             Command.map((result) => {
               if (result._tag === "Failed") {
@@ -296,18 +347,40 @@ export const DesktopUpdateSettingsRows = Html.component({
         );
       },
       ReceivedMachines: ($, { machines }) => $.evolve({ machines }),
+      PressedCopyVersion: ($, { version }) =>
+        $.run(
+          CopyVersion.make({ version }).pipe(
+            Command.map((failure) =>
+              DesktopUpdateSettingsRowsMessage.CompletedCopyVersion({ failure }),
+            ),
+          ),
+        ),
+      CompletedCopyVersion: ($, { failure }) =>
+        failure === null
+          ? $.model
+          : $.send(Toast.Owner, copyVersionFailedToast(messagesFor($.reads.i18n.locale), failure)),
       ChangedRunActive: ($, { active }) => $.evolve({ runActive: active }),
       PlannedTrackSwitch: ($, { plan, restarting }) =>
-        $.evolve({ pending: false, switching: { plan, running: null, busy: false } }).run(
+        $.evolve({
+          pending: false,
+          checkingTrack: null,
+          switching: { plan, running: null, busy: false },
+        }).run(
           CountRunningThreads.make(restarting).pipe(
             Command.map((counts) => DesktopUpdateSettingsRowsMessage.CountedRunningThreads(counts)),
           ),
         ),
+      // As apps/web, the release check's failure is said in its dialog, not a toast.
       FailedTrackSwitch: ($, { title, reason }) =>
-        $.evolve({ pending: false }).send(
-          Toast.Owner,
-          Toast.add({ id: "desktop-update", variant: "error", title, description: reason }),
-        ),
+        $.model.checkingTrack !== null
+          ? $.evolve({
+              pending: false,
+              checkingTrack: { channel: $.model.checkingTrack.channel, failure: reason },
+            })
+          : $.evolve({ pending: false }).send(
+              Toast.Owner,
+              Toast.add({ id: "desktop-update", variant: "error", title, description: reason }),
+            ),
       CountedRunningThreads: ($, counts) =>
         $.evolve({
           switching: (switching) => switching && { ...switching, running: counts },
@@ -324,6 +397,8 @@ export const DesktopUpdateSettingsRows = Html.component({
           ),
         );
       },
+      PressedCancelCheckTrack: ($) =>
+        $.evolve({ pending: false, checkingTrack: null }).run(Command.interrupt(PlanTrackSwitch)),
       PressedCancelSwitch: ($) =>
         $.model.switching?.busy === true ? $.model : $.evolve({ switching: null }),
       StartedTrackSwitch: ($, { failure }) => {
@@ -357,6 +432,13 @@ export const DesktopUpdateSettingsRows = Html.component({
         state.enabled !== false &&
         desktopUpdateChannelOf(BUILD_VERSION ?? state.currentVersion) !== state.channel;
       const savedChannel = state?.channel ?? "latest";
+      const checkingTrack = model.checkingTrack;
+      const policy = primaryPolicy(model.machines);
+      const updatesDenial = managedUpdatesDenial(policy, m);
+      const nightlyDeniedBy =
+        policy?.limits?.updates?.allowNightly === false ? policy.organization : undefined;
+      const managed = (control: View.Input<typeof DesktopUpdateSettingsRowsMessage.Type>) =>
+        updatesDenial === undefined ? control : ManagedControl(h, control, updatesDenial);
       // A switch that failed part way also leaves connected machines on the other track.
       const unswitchedMachines =
         (appOffTrack ? 1 : 0) +
@@ -383,7 +465,9 @@ export const DesktopUpdateSettingsRows = Html.component({
       const description =
         action !== "none"
           ? m(msg("Update available."))
-          : (updateDisabledReason(state, m) ?? m(msg("Current version of the application.")));
+          : (updatesDenial ??
+            updateDisabledReason(state, m) ??
+            m(msg("Current version of the application.")));
       const releaseUrl =
         state !== null && action !== "none" ? releaseUrlOf(downloadedVersionOf(state)) : null;
       const tooltip = state === null ? null : updateTooltip(state, m);
@@ -397,48 +481,39 @@ export const DesktopUpdateSettingsRows = Html.component({
       return h.div.class("contents").children(
         Settings.Row(h, {
           id: "app-version",
-          title: h.span.class("inline-flex items-center gap-2").children(
-            m(msg("Version")),
-            version
-              ? h.span.class("inline-flex items-center gap-0.5").children(
-                  h.code
-                    .class("font-mono text-[11px] font-medium text-muted-foreground")
-                    .children(version),
-                  CopyButton(h, {
-                    key: "copy-version",
-                    text: version,
-                    label: m(msg`Copy version ${{ version }}`),
-                    tooltip: m(msg("Copy version")),
-                    variant: "ghost-muted",
-                    size: "icon-micro",
-                    iconOnly: true,
-                  }),
-                )
-              : null,
-          ),
+          title: version
+            ? versionTitle(
+                h,
+                m,
+                version,
+                DesktopUpdateSettingsRowsMessage.PressedCopyVersion({ version }),
+              )
+            : h.span.children(m(msg("Version"))),
           description,
-          control: h.div.class("flex items-center gap-2").children(
-            releaseUrl === null
-              ? null
-              : Button(h, {
-                  size: "sm",
-                  variant: "ghost",
-                  onPress: DesktopUpdateSettingsRowsMessage.PressedReleaseNotes({
-                    url: releaseUrl,
+          control: managed(
+            h.div.class("flex items-center gap-2").children(
+              releaseUrl === null
+                ? null
+                : Button(h, {
+                    size: "sm",
+                    variant: "ghost",
+                    onPress: DesktopUpdateSettingsRowsMessage.PressedReleaseNotes({
+                      url: releaseUrl,
+                    }),
+                  }).children(m(msg("Release notes"))),
+              tooltip === null
+                ? Button(h, update).children(buttonLabel)
+                : Tooltip.Trigger(h, {
+                    key: "update-button",
+                    label: tooltip,
+                    render: (trigger) =>
+                      Button(h, {
+                        ...update,
+                        focusableWhenDisabled: true,
+                        element: trigger(h.button),
+                      }).children(buttonLabel),
                   }),
-                }).children(m(msg("Release notes"))),
-            tooltip === null
-              ? Button(h, update).children(buttonLabel)
-              : Tooltip.Trigger(h, {
-                  key: "update-button",
-                  label: tooltip,
-                  render: (trigger) =>
-                    Button(h, {
-                      ...update,
-                      focusableWhenDisabled: true,
-                      element: trigger(h.button),
-                    }).children(buttonLabel),
-                }),
+            ),
           ),
         }),
         state === null
@@ -447,57 +522,71 @@ export const DesktopUpdateSettingsRows = Html.component({
               id: "update-track",
               title: m(msg("Update track")),
               description:
-                unswitchedMachines > 0
-                  ? h.span.children(
-                      m(
-                        msg`${plural(
-                          { count: unswitchedMachines },
-                          {
-                            one: gtPart`${{ count: unswitchedMachines }} machine still runs ${{
-                              track: channelLabel(
-                                state.channel === "nightly" ? "latest" : "nightly",
-                                m,
-                              ),
-                            }}.`,
-                            other: gtPart`${{ count: unswitchedMachines }} machines still run ${{
-                              track: channelLabel(
-                                state.channel === "nightly" ? "latest" : "nightly",
-                                m,
-                              ),
-                            }}.`,
-                          },
-                        )}`,
+                nightlyDeniedBy !== undefined
+                  ? state.channel === "nightly"
+                    ? m(
+                        msg`${{ policy: managedUpdatesMessage(nightlyDeniedBy, m) }} Nightly builds are not available; switch to Stable to keep getting updates.`,
+                      )
+                    : m(
+                        msg`${{ policy: managedUpdatesMessage(nightlyDeniedBy, m) }} Nightly builds are not available.`,
+                      )
+                  : unswitchedMachines > 0
+                    ? h.span.children(
+                        m(
+                          msg`${plural(
+                            { count: unswitchedMachines },
+                            {
+                              one: gtPart`${{ count: unswitchedMachines }} machine still runs ${{
+                                track: channelLabel(
+                                  state.channel === "nightly" ? "latest" : "nightly",
+                                  m,
+                                ),
+                              }}.`,
+                              other: gtPart`${{ count: unswitchedMachines }} machines still run ${{
+                                track: channelLabel(
+                                  state.channel === "nightly" ? "latest" : "nightly",
+                                  m,
+                                ),
+                              }}.`,
+                            },
+                          )}`,
+                        ),
+                        " ",
+                        Button(h, {
+                          size: "xs",
+                          variant: "link",
+                          disabled: pending || model.runActive,
+                          onPress: DesktopUpdateSettingsRowsMessage.PickedUpdateTrack({
+                            channel: state.channel,
+                          }),
+                        }).children(m(msg("Review"))),
+                      )
+                    : m(
+                        msg(
+                          "Switches this app and every connected machine whose database the target release supports.",
+                        ),
                       ),
-                      " ",
-                      Button(h, {
-                        size: "xs",
-                        variant: "link",
-                        disabled: pending || model.runActive,
-                        onPress: DesktopUpdateSettingsRowsMessage.PickedUpdateTrack({
-                          channel: state.channel,
-                        }),
-                      }).children(m(msg("Review"))),
-                    )
-                  : m(
-                      msg(
-                        "Switches this app and every connected machine whose database the target release supports.",
-                      ),
-                    ),
-              control: NativeSelect(h, {
-                label: m(msg("Update track")),
-                value: state.channel as DesktopUpdateChannel,
-                size: "sm",
-                width: "w-full sm:w-40",
-                disabled: pending || model.runActive,
-                options: [
-                  { value: "latest", label: channelLabel("latest", m) },
-                  { value: "nightly", label: channelLabel("nightly", m) },
-                ],
-                onChange: (channel) =>
-                  channel === state.channel
-                    ? undefined
-                    : DesktopUpdateSettingsRowsMessage.PickedUpdateTrack({ channel }),
-              }),
+              control: managed(
+                NativeSelect(h, {
+                  label: m(msg("Update track")),
+                  value: state.channel as DesktopUpdateChannel,
+                  size: "sm",
+                  width: "w-full sm:w-40",
+                  disabled: pending || model.runActive,
+                  options: [
+                    { value: "latest", label: channelLabel("latest", m) },
+                    {
+                      value: "nightly",
+                      label: channelLabel("nightly", m),
+                      disabled: nightlyDeniedBy !== undefined && state.channel !== "nightly",
+                    },
+                  ],
+                  onChange: (channel) =>
+                    channel === state.channel
+                      ? undefined
+                      : DesktopUpdateSettingsRowsMessage.PickedUpdateTrack({ channel }),
+                }),
+              ),
             }),
         state !== null && showsArm64IntelWarning(state)
           ? h.div
@@ -511,6 +600,36 @@ export const DesktopUpdateSettingsRows = Html.component({
               )
           : null,
         TrackSwitchDialog(h, model, m, BUILD_VERSION ?? state?.currentVersion ?? ""),
+        checkingTrack === null
+          ? null
+          : Dialog.AlertRoot(h, {
+              key: "checking-track",
+              props: { open: true },
+              onEmit: Dialog.events(h, {
+                onClose: () => DesktopUpdateSettingsRowsMessage.PressedCancelCheckTrack(),
+              }),
+              view: (dialog) =>
+                Dialog.AlertContent(h, dialog, {
+                  size: "md",
+                  children: [
+                    Dialog.Header(h).children(
+                      Dialog.Title(h, dialog).children(
+                        m(msg`Switch to ${{ label: channelLabel(checkingTrack.channel, m) }}`),
+                      ),
+                      Dialog.Description(h, dialog).children(
+                        checkingTrack.failure ?? m(msg("Checking releases…")),
+                      ),
+                    ),
+                    Dialog.Footer(h).children(
+                      Button(h, {
+                        variant: "outline",
+                        size: "sm",
+                        onPress: DesktopUpdateSettingsRowsMessage.PressedCancelCheckTrack(),
+                      }).children(m(msg("Cancel"))),
+                    ),
+                  ],
+                }),
+            }),
         ConfirmDialog.Root(h, {
           key: "confirm-install",
           m,
@@ -521,4 +640,4 @@ export const DesktopUpdateSettingsRows = Html.component({
       );
     },
   })
-  .pipe(Component.provide([...updateCommandLayers, ...everythingCommandLayers]));
+  .pipe(Component.provide([...updateCommandLayers, ...everythingCommandLayers, CopyVersion.layer]));

@@ -25,17 +25,18 @@ export const Textarea = <M>(
     readonly monospace?: boolean | undefined;
   } = {},
 ) =>
-  h.textarea
-    .attr("data-slot", "textarea")
-    .class(
-      mergeClasses(
-        FIELD,
-        "resize-y",
-        options.size === "sm"
-          ? "min-h-16.5 max-sm:min-h-19.5 rounded-md px-[calc(--spacing(2.5)-1px)] py-[calc(--spacing(1)+1px)] text-xs"
-          : "min-h-17.5 max-sm:min-h-20.5 px-[calc(--spacing(3)-1px)] py-[calc(--spacing(1.5)-1px)] text-base sm:text-sm",
-        APPEARANCES[options.appearance ?? "field"],
-        options.autosize ? "field-sizing-content max-h-64 min-h-0 max-sm:min-h-0" : null,
-        options.monospace ? "font-mono text-xs" : null,
-      ),
-    );
+  h.textarea.attr("data-slot", "textarea").class(
+    mergeClasses(
+      FIELD,
+      // apps/web wraps the textarea in an inline-flex span; a bare inline textarea would sit on
+      // the text baseline and leave a descender gap under it. Its min-heights exclude the
+      // wrapper's 1px borders, which this textarea draws itself, so each is 2px taller here.
+      "block resize-y",
+      options.size === "sm"
+        ? "min-h-17.5 max-sm:min-h-20.5 rounded-md px-[calc(--spacing(2.5)-1px)] py-[calc(--spacing(1)+1px)] text-xs"
+        : "min-h-18 max-sm:min-h-21 px-[calc(--spacing(3)-1px)] py-[calc(--spacing(1.5)-1px)] text-base sm:text-sm",
+      APPEARANCES[options.appearance ?? "field"],
+      options.autosize ? "field-sizing-content max-h-64 min-h-0 max-sm:min-h-0" : null,
+      options.monospace ? "font-mono text-xs" : null,
+    ),
+  );

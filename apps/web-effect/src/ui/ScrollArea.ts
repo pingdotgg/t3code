@@ -31,6 +31,13 @@ export const Viewport = <M>(h: Html.H<M>, scrollArea: Pick<ScrollAreaParts, "vie
       ),
   );
 
+/**
+ * apps/web's `scrollFade`: the viewport's edges fade where more content is scrolled away, from the
+ * kit's `--scroll-area-overflow-*` lengths. Add it to `Viewport`.
+ */
+export const FADE =
+  "mask-t-from-[calc(100%-min(var(--fade-size),var(--scroll-area-overflow-y-start)))] mask-b-from-[calc(100%-min(var(--fade-size),var(--scroll-area-overflow-y-end)))] scroll-p-[var(--fade-size)] focus-visible:mask-none [--fade-size:1.5rem]";
+
 export const Content = <M>(h: Html.H<M>, scrollArea: Pick<ScrollAreaParts, "content">) =>
   scrollArea.content(
     h.div.attr("data-slot", "scroll-area-content").class(mergeClasses("min-w-full")),

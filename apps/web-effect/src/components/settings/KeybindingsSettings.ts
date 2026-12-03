@@ -3,9 +3,17 @@ import { asText, messagesFor } from "../../i18n/messages.ts";
 import type { M } from "gt-i18n";
 import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { EditorId, KeybindingCommand, type KeybindingWhenNode } from "@t3tools/contracts";
+import {
+  type ClientSettings,
+  DEFAULT_CLIENT_SETTINGS,
+  EditorId,
+  KeybindingCommand,
+  type KeybindingWhenNode,
+} from "@t3tools/contracts";
 import { mergeWithDefaultKeybindings, parseKeybindingShortcut } from "@t3tools/shared/keybindings";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { CircleX, Minus } from "lucide";
@@ -13,6 +21,7 @@ import { CircleX, Minus } from "lucide";
 import { I18n } from "../../i18n/I18n.ts";
 import { isElectron } from "../../lib/desktop.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
+import { LiveClientSettings } from "../../queries/LiveClientSettings.ts";
 import { Icons } from "../Icons.ts";
 import {
   buildKeybindingRows,
@@ -54,6 +63,7 @@ import {
   Button,
   Empty,
   Input,
+  InputGroup,
   Kbd,
   KbdGroup,
   LucideIcon,
@@ -63,6 +73,7 @@ import {
   Toggle,
   Tooltip,
   SearchInput,
+  ScrollArea,
 } from "../../ui/index.ts";
 
 // Port of apps/web/src/components/settings/KeybindingsSettings.tsx: search, grouped rows, record a
@@ -576,21 +587,20 @@ function WhenEditor(h: H, m: M, label: string, draft: KeybindingDraft) {
           .children(...AddWhenButtons(h, m, addCondition, addGroup)),
       ),
     h.div.class("space-y-1.5").children(
-      h.div.class("relative flex items-center").children(
-        Input(h, {
+      // apps/web's InputGroup around a compact input: 28px of input inside the group's border.
+      InputGroup.Root(h, { size: "compact", height: "compactInput" }).children(
+        InputGroup.Input(h, {
           value: draft.whenDraft,
           onUpdate: (next) => KeybindingsSettingsMessage.UpdatedWhenDraft({ value: next }),
-          size: "compact",
-          monospace: true,
           invalid: Boolean(error),
         })
           .attr("type", "text")
           .attr("aria-label", label)
           .attr("placeholder", m(msg("Always")))
           .attr("spellcheck", "false")
-          .class(unknown.length > 0 ? "pe-8" : ""),
+          .class("font-mono text-xs tabular-nums"),
         unknown.length > 0
-          ? h.span.class("absolute end-2 flex").children(UnknownWhenWarning(h, m, unknown))
+          ? InputGroup.Addon(h, { align: "end" }).children(UnknownWhenWarning(h, m, unknown))
           : null,
       ),
       error
@@ -861,9 +871,15 @@ function KeybindingRowView(
 }
 
 /** apps/web's NewKeybindingCommandSelect: a searchable command list with each one's shortcuts. */
-function CommandPicker(h: H, m: M, model: KeybindingsSettingsModel, draft: KeybindingDraft) {
+function CommandPicker(
+  h: H,
+  m: M,
+  model: KeybindingsSettingsModel,
+  draft: KeybindingDraft,
+  sendShortcut: ClientSettings["sendShortcut"],
+) {
   const keybindings = mergeWithDefaultKeybindings(model.server?.keybindings ?? []);
-  const shortcuts = keybindingCommandShortcuts(keybindings, currentPlatform());
+  const shortcuts = keybindingCommandShortcuts(keybindings, currentPlatform(), sendShortcut);
   const query = model.commandQuery.trim().toLowerCase();
   const commands = keybindingCommandOptions(keybindings, m)
     .map((command) => ({ value: command, label: commandLabel(command, m) }))
@@ -946,28 +962,45 @@ function CommandPicker(h: H, m: M, model: KeybindingsSettingsModel, draft: Keybi
                   .class("p-2 text-center text-base text-muted-foreground sm:text-sm")
                   .children(m(msg("No results found.")))
               : null,
-            menu.list(h.div.class("min-h-0 flex-1 overflow-y-auto p-1")).children(
-              commands.map((command) => {
-                const keys = shortcuts.get(command.value);
-                return Menu.Item(h, menu, { value: command.value })
-                  .key(command.value)
+            ScrollArea.Root(h, {
+              key: "command-picker-scroll",
+              view: (scrollArea) =>
+                ScrollArea.Area(h, scrollArea)
+                  .class("flex min-h-0 flex-1 flex-col")
                   .children(
-                    h.div.class("flex min-w-0 flex-1 items-center justify-between gap-3").children(
-                      h.span.children(command.label),
-                      keys === undefined
-                        ? null
-                        : h.span.class("flex shrink-0 flex-col items-end gap-1").children(
-                            keys.map((shortcut) =>
-                              Kbd(h)
-                                .key(shortcut.id)
-                                .attr("title", shortcut.when || undefined)
-                                .children(shortcut.label),
-                            ),
-                          ),
-                    ),
-                  );
-              }),
-            ),
+                    ScrollArea.Viewport(h, scrollArea)
+                      .class(`min-h-0 flex-1 ${ScrollArea.FADE}`)
+                      .children(
+                        menu.list(h.div.class("p-1")).children(
+                          commands.map((command) => {
+                            const keys = shortcuts.get(command.value);
+                            return Menu.Item(h, menu, { value: command.value })
+                              .key(command.value)
+                              .children(
+                                h.div
+                                  .class("flex min-w-0 flex-1 items-center justify-between gap-3")
+                                  .children(
+                                    h.span.children(command.label),
+                                    keys === undefined
+                                      ? null
+                                      : h.span
+                                          .class("flex shrink-0 flex-col items-end gap-1")
+                                          .children(
+                                            keys.map((shortcut) =>
+                                              Kbd(h)
+                                                .key(shortcut.id)
+                                                .attr("title", shortcut.when || undefined)
+                                                .children(shortcut.label),
+                                            ),
+                                          ),
+                                  ),
+                              );
+                          }),
+                        ),
+                      ),
+                    ScrollArea.Scrollbar(h, scrollArea),
+                  ),
+            }),
           ),
       ),
   });
@@ -979,6 +1012,7 @@ function NewKeybindingRow(
   model: KeybindingsSettingsModel,
   rows: ReadonlyArray<KeybindingRow>,
   draft: KeybindingDraft,
+  sendShortcut: ClientSettings["sendShortcut"],
 ) {
   const label = draft.command ? commandLabel(draft.command, m) : null;
   const conflicts = keybindingConflictLabels(
@@ -1014,7 +1048,7 @@ function NewKeybindingRow(
           }),
         ),
         control: h.div.class("flex flex-wrap items-center gap-2").children(
-          CommandPicker(h, m, model, draft),
+          CommandPicker(h, m, model, draft, sendShortcut),
           ConflictWarning(h, m, conflicts),
           KeyRecorder(
             h,
@@ -1067,6 +1101,7 @@ export const KeybindingsSettings = Html.component({
   message: KeybindingsSettingsMessage,
   // Optional so a page renders English when mounted without App, as in its tests.
   reads: { i18n: I18n },
+  queries: { client: { query: LiveClientSettings, args: () => ({}) } },
 })
   .make({
     init: () => initialModel,
@@ -1243,6 +1278,10 @@ export const KeybindingsSettings = Html.component({
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
       const rows = allRows(model.server, m);
+      const sendShortcut = Option.match(AsyncResult.value(h.queries.client), {
+        onNone: () => DEFAULT_CLIENT_SETTINGS.sendShortcut,
+        onSome: (settings) => settings.sendShortcut,
+      });
       const filtered = filterKeybindingRows(rows, model.query, m);
       const groups = groupKeybindingRows(filtered);
       const anchors = new Map<string, string>();
@@ -1315,7 +1354,7 @@ export const KeybindingsSettings = Html.component({
           : null,
         h.div.class("flex flex-col gap-8").children(
           model.draft?.rowId === NEW_ROW_ID
-            ? NewKeybindingRow(h, m, model, rows, model.draft)
+            ? NewKeybindingRow(h, m, model, rows, model.draft, sendShortcut)
             : null,
           groups.length > 0
             ? groups.map((group) =>
@@ -1340,4 +1379,5 @@ export const KeybindingsSettings = Html.component({
     Component.provide(SaveKeybinding.layer),
     Component.provide(RemoveKeybinding.layer),
     Component.provide(OpenKeybindingsFile.layer),
+    Component.provide(LiveClientSettings.layer),
   );

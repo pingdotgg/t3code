@@ -79,6 +79,7 @@ export const MEMORY_CORE_SERVER_STATE: CoreServerState = {
   textGenerators: true,
   managedOrganization: null,
   managedSupportUrl: null,
+  managedTelemetryOff: false,
 };
 
 const checkFontFamilyMemory = (input: { readonly family: string; readonly monospace: boolean }) =>

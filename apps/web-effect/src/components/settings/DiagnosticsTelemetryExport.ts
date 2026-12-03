@@ -19,6 +19,8 @@ import { messagesFor } from "../../i18n/messages.ts";
 import * as ServerConfig from "../../services/ServerConfig.ts";
 import * as T3Rpc from "../../services/T3Rpc.ts";
 import { Button, Input, Settings } from "../../ui/index.ts";
+import { EnvironmentScopeNotice } from "./SettingsScopeNotice.ts";
+import { SettingsSectionProps } from "./SettingsSectionProps.ts";
 
 // apps/web's TelemetryExportSettings.tsx: OTLP endpoints saved on the scoped environment.
 
@@ -60,6 +62,11 @@ const isHttpUrl = (url: string) => /^https?:\/\/./i.test(url);
 
 export const TelemetryExportProps = Schema.Struct({
   environmentId: Schema.NullOr(EnvironmentId),
+  environments: SettingsSectionProps.fields.environments,
+});
+
+export const TelemetryExportEvents = UiSchema.TaggedEnum({
+  SelectedEnvironment: { environmentId: EnvironmentId },
 });
 
 const TelemetryExportModel = Schema.Struct({
@@ -76,7 +83,8 @@ const TelemetryExportModel = Schema.Struct({
 });
 type TelemetryExportModel = typeof TelemetryExportModel.Type;
 
-const TelemetryExportMessage = UiSchema.TaggedEnum({
+export const TelemetryExportMessage = UiSchema.TaggedEnum({
+  PickedEnvironment: { environmentId: EnvironmentId },
   ReceivedConfig: {
     saved: ObservabilitySettings,
     running: ServerObservability,
@@ -211,6 +219,7 @@ export const DiagnosticsTelemetryExport = Html.component({
   props: TelemetryExportProps,
   model: TelemetryExportModel,
   message: TelemetryExportMessage,
+  events: TelemetryExportEvents,
   reads: { i18n: I18n },
 })
   .make({
@@ -226,6 +235,8 @@ export const DiagnosticsTelemetryExport = Html.component({
       error: null,
     }),
     update: {
+      PickedEnvironment: ($, { environmentId }) =>
+        $.emit(TelemetryExportEvents.SelectedEnvironment({ environmentId })),
       ReceivedConfig: ($, { saved, running, canCheck }) => {
         const step = $.evolve({ saved, running, canCheck });
         if ($.model.checkedInitial || !canCheck) return step;
@@ -341,9 +352,12 @@ export const DiagnosticsTelemetryExport = Html.component({
           title,
           id: "telemetry-export",
           children: [
-            h.p
-              .class("px-4 py-3 text-xs text-muted-foreground sm:px-5")
-              .children(m(msg("Choose one environment to configure its telemetry exports."))),
+            EnvironmentScopeNotice(h, {
+              message: m(msg("Choose one environment to configure its telemetry exports.")),
+              environments: h.props.environments ?? [],
+              onPick: (environmentId) =>
+                TelemetryExportMessage.PickedEnvironment({ environmentId }),
+            }),
           ],
         });
       }

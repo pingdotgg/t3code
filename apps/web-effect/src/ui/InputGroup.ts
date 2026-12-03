@@ -46,11 +46,13 @@ const GROUP_SIZES: Record<InputSize, string> = {
 
 /**
  * Heights other than the size's: `toolbar` lines up with a list toolbar's 38/34px menu buttons;
- * `fit` lets the group take its input's height.
+ * `fit` lets the group take its input's height; `compactInput` wraps a 28px input.
  */
 const GROUP_HEIGHTS = {
   toolbar: "h-9.5 sm:h-8.5",
   fit: "h-auto sm:h-auto **:[input]:h-9 sm:**:[input]:h-8",
+  /** A compact input's 28px plus the border, as apps/web's group around `size="compact"`. */
+  compactInput: "h-7.5 sm:h-7.5",
 } as const;
 
 export type InputGroupHeight = keyof typeof GROUP_HEIGHTS;

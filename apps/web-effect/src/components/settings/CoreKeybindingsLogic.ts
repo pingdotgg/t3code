@@ -1,5 +1,6 @@
 import {
   STATIC_KEYBINDING_COMMANDS,
+  type ClientSettings,
   type KeybindingCommand,
   type KeybindingShortcut,
   type KeybindingWhenNode,
@@ -519,25 +520,57 @@ export interface CommandShortcut {
 }
 
 /**
+ * apps/web's `shortcutForContext`: with Mod+Enter sending, a saved Mod+Enter for the opposite or
+ * background send works as Shift+Mod+Enter, without rewriting the saved shortcut.
+ */
+function shortcutForContext(
+  binding: ResolvedKeybindingRule,
+  composerRequiresModifier: boolean,
+): KeybindingShortcut {
+  const shortcut = binding.shortcut;
+  if (
+    composerRequiresModifier &&
+    (binding.command === "composer.sendAlternate" ||
+      binding.command === "composer.sendBackground") &&
+    shortcut.key === "enter" &&
+    shortcut.modKey &&
+    !shortcut.metaKey &&
+    !shortcut.ctrlKey &&
+    !shortcut.altKey &&
+    !shortcut.shiftKey
+  ) {
+    return { ...shortcut, shiftKey: true };
+  }
+  return shortcut;
+}
+
+/**
  * apps/web's row `previewLabels` by command: each binding's shortcut unless a later binding of
- * the same keys, with no condition or the same one, shadows it. Assumes Enter sends.
+ * the same keys, with no condition or the same one, shadows it, for the user's send shortcut.
  */
 export function keybindingCommandShortcuts(
   keybindings: ResolvedKeybindingsConfig,
   platform: string,
+  sendShortcut: ClientSettings["sendShortcut"] = "enter",
 ): ReadonlyMap<KeybindingCommand, ReadonlyArray<CommandShortcut>> {
+  // Multiline sending can use either shortcut; settings have no active composer prompt.
+  const modifierModes =
+    sendShortcut === "mod-enter-multiline" ? [false, true] : [sendShortcut === "mod-enter"];
   const labels = keybindings.map(() => new Set<string>());
-  const later = new Set<string>();
-  for (let index = keybindings.length - 1; index >= 0; index--) {
-    const binding = keybindings[index]!;
-    const when = whenAstToExpression(binding.whenAst);
-    if (when === "false") continue;
-    const key = shortcutConflictKey(binding.shortcut, platform);
-    const condition = `${key}:${when === "true" ? "" : when}`;
-    if (!later.has(`${key}:`) && !later.has(condition)) {
-      labels[index]!.add(formatShortcutLabel(binding.shortcut, platform));
+  for (const composerRequiresModifier of modifierModes) {
+    const later = new Set<string>();
+    for (let index = keybindings.length - 1; index >= 0; index--) {
+      const binding = keybindings[index]!;
+      const when = whenAstToExpression(binding.whenAst);
+      if (when === "false") continue;
+      const shortcut = shortcutForContext(binding, composerRequiresModifier);
+      const key = shortcutConflictKey(shortcut, platform);
+      const condition = `${key}:${when === "true" ? "" : when}`;
+      if (!later.has(`${key}:`) && !later.has(condition)) {
+        labels[index]!.add(formatShortcutLabel(shortcut, platform));
+      }
+      later.add(condition);
     }
-    later.add(condition);
   }
   const rows = new Map<string, { command: KeybindingCommand; when: string; labels: Set<string> }>();
   for (const [index, binding] of keybindings.entries()) {

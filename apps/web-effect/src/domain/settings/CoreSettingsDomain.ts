@@ -28,6 +28,8 @@ export const CoreServerState = Schema.Struct({
   textGenerators: Schema.Boolean,
   managedOrganization: Schema.NullOr(Schema.String),
   managedSupportUrl: Schema.NullOr(Schema.String),
+  /** The managed policy turns off product usage data, as apps/web's managedTelemetryOffMessage. */
+  managedTelemetryOff: Schema.Boolean,
 });
 export type CoreServerState = typeof CoreServerState.Type;
 

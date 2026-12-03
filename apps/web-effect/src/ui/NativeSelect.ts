@@ -7,6 +7,7 @@ import { mergeClasses } from "./internal.ts";
 export interface NativeSelectOption<V extends string = string> {
   readonly value: V;
   readonly label: string;
+  readonly disabled?: boolean | undefined;
 }
 
 // apps/web's select trigger sizes. `appearance-none` keeps the browser from drawing the value
@@ -57,6 +58,10 @@ export const NativeSelect = <M, V extends string>(
     })
     .children(
       options.options.map((option) =>
-        h.option.key(option.value).attr("value", option.value).children(option.label),
+        h.option
+          .key(option.value)
+          .attr("value", option.value)
+          .attr("disabled", option.disabled ? "" : undefined)
+          .children(option.label),
       ),
     );

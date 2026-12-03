@@ -71,6 +71,7 @@ export function coreServerStateFromConfig(config: ServerConfigValue): CoreServer
     textGenerators: config.managedPolicy?.limits?.providers?.allowedDrivers === undefined,
     managedOrganization: config.managedPolicy?.organization ?? null,
     managedSupportUrl: config.managedPolicy?.supportUrl ?? null,
+    managedTelemetryOff: config.managedPolicy?.limits?.telemetry === false,
   };
 }
 

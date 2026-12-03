@@ -1,5 +1,4 @@
 import { msg } from "gt-i18n";
-import { asText } from "../../i18n/messages.ts";
 import type { M as Messages } from "gt-i18n";
 
 import {
@@ -11,10 +10,13 @@ import {
 } from "./CoreSettingsForm.ts";
 import { settingTitle } from "./CoreSettingsSearch.ts";
 import { WELCOME_SECTION } from "./sections.ts";
+import { AboutHostedRows } from "./AboutHostedRows.ts";
+import { hostedAppChannel } from "../../lib/hostedApp.ts";
+import { AboutVersionTitle } from "./AboutVersionTitle.ts";
 import { DesktopCliCommandRow } from "./DesktopCliCommandRow.ts";
 import { DesktopUpdateSettingsRows } from "../desktop/updates/DesktopUpdateSettingsRows.ts";
 import { isElectron } from "../../lib/desktop.ts";
-import { Button, LinkButton, Popover, QrCode, Settings, Tooltip } from "../../ui/index.ts";
+import { Button, LinkButton, Popover, QrCode, Settings } from "../../ui/index.ts";
 
 /** Not a settings page: the shell leaves settings for the /welcome route. */
 
@@ -130,33 +132,8 @@ function StoreButton(
   });
 }
 
-function VersionTitle(h: CoreFormH, m: Messages, version: string) {
-  return h.span.class("inline-flex items-baseline gap-2").children(
-    m(msg("Version")),
-    h.code.class("text-[11px] font-medium").children(
-      Tooltip.Trigger(h, {
-        key: "copy-version",
-        label: m(msg("Copy version")),
-        render: (trigger) =>
-          Button(h, {
-            element: trigger(h.button),
-            variant: "link",
-            size: "micro",
-            padding: "none",
-            onPress: CoreFormMessage.PressedCopy({
-              text: version,
-              label: asText(msg({ context: "the app version, as in Copied version" })`version`),
-            }),
-          })
-            .attr("aria-label", m(msg`Copy version ${{ version }}`))
-            .class("font-mono text-muted-foreground hover:text-foreground")
-            .children(version),
-      }),
-    ),
-  );
-}
-
 function AboutSettingsView(h: CoreFormH, { m, model, server }: CoreFormContext) {
+  const hostedChannel = hostedAppChannel();
   return [
     Settings.Section(h, {
       id: "about",
@@ -181,17 +158,19 @@ function AboutSettingsView(h: CoreFormH, { m, model, server }: CoreFormContext) 
           ? DesktopUpdateSettingsRows(h, {
               props: { fallbackVersion: server?.serverVersion ?? null },
             })
-          : h.div
-              .attr("id", "app-version")
-              .class("px-3 py-3 sm:px-4")
-              .children(
-                h.h3
-                  .class("text-sm font-medium text-foreground")
-                  .children(VersionTitle(h, m, APP_VERSION)),
-                h.p
-                  .class("mt-1 text-xs text-muted-foreground")
-                  .children(m(msg("Current version of the application."))),
-              ),
+          : hostedChannel !== null
+            ? AboutHostedRows(h, { props: { version: APP_VERSION, channel: hostedChannel } })
+            : h.div
+                .attr("id", "app-version")
+                .class("px-3 py-3 sm:px-4")
+                .children(
+                  h.h3
+                    .class("text-sm font-medium text-foreground")
+                    .children(AboutVersionTitle(h, { props: { version: APP_VERSION } })),
+                  h.p
+                    .class("mt-1 text-xs text-muted-foreground")
+                    .children(m(msg("Current version of the application."))),
+                ),
         isElectron ? DesktopCliCommandRow(h, {}) : null,
         Settings.Row(h, {
           id: "mobile-app",
@@ -222,11 +201,20 @@ function AboutSettingsView(h: CoreFormH, { m, model, server }: CoreFormContext) 
         Settings.Row(h, {
           id: "privacy-policy",
           title: settingTitle("privacy-policy", m),
-          description: m(
-            msg(
-              "How we handle your data, including the pseudonymous product usage data T3 Code collects.",
-            ),
-          ),
+          description:
+            server?.managedTelemetryOff && server.managedOrganization
+              ? m(
+                  msg`How we handle your data. ${{
+                    telemetryOff: m(
+                      msg`${{ organization: server.managedOrganization }} turned off product usage data.`,
+                    ),
+                  }}`,
+                )
+              : m(
+                  msg(
+                    "How we handle your data, including the pseudonymous product usage data T3 Code collects.",
+                  ),
+                ),
           control: LinkButton(h, {
             href: PRIVACY_POLICY_URL,
             variant: "outline",

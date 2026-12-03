@@ -5,6 +5,7 @@ import {
   buildKeybindingRows,
   filterKeybindingRows,
   groupKeybindingRows,
+  keybindingCommandShortcuts,
   shortcutKeyCaps,
 } from "./CoreKeybindingsLogic.ts";
 
@@ -35,5 +36,16 @@ describe("keybinding rows match apps/web", () => {
   it("finds a row by the shortcut it shows, not only the stored key", () => {
     const found = filterKeybindingRows(rows, "⌘K", undefined, MAC).map((row) => row.command);
     assert.include(found, "commandPalette.toggle");
+  });
+
+  it("previews the opposite send with Shift when Mod+Enter sends", () => {
+    const keybindings = mergeWithDefaultKeybindings([]);
+    const labels = (sendShortcut: "enter" | "mod-enter") =>
+      (
+        keybindingCommandShortcuts(keybindings, MAC, sendShortcut).get("composer.sendAlternate") ??
+        []
+      ).map((shortcut) => shortcut.label);
+    assert.include(labels("enter"), "⌘Enter");
+    assert.include(labels("mod-enter"), "⇧⌘Enter");
   });
 });

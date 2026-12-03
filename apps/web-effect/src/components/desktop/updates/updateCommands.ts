@@ -51,12 +51,20 @@ export const updateStateSubscription = <M>(
 
 export class CheckForDesktopUpdate extends Command.Service<CheckForDesktopUpdate>()(
   "desktop-updates/CheckForDesktopUpdate",
-  { args: { locale: Schema.String }, success: UpdateOutcome, mode: "queue" },
+  {
+    args: {
+      locale: Schema.String,
+      /** A managed policy's reason updates are off, which apps/web names first. */
+      denial: Schema.optional(Schema.NullOr(Schema.String)),
+    },
+    success: UpdateOutcome,
+    mode: "queue",
+  },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const host = yield* DesktopHost.DesktopHost;
-      return ({ locale }) => {
+      return ({ locale, denial }) => {
         const m = messagesFor(locale);
         const title = m(msg("Could not check for updates"));
         return host.checkForUpdate.pipe(
@@ -65,7 +73,8 @@ export class CheckForDesktopUpdate extends Command.Service<CheckForDesktopUpdate
               ? OK
               : fail(
                   title,
-                  result.state.message ??
+                  denial ??
+                    result.state.message ??
                     m(msg("Automatic updates are not available in this build.")),
                 ),
           ),

@@ -8,6 +8,7 @@ import { Icons } from "../components/Icons.ts";
 import { inputClass, type InputSize } from "./Input.ts";
 import { CONTROL, groupClass } from "./InputGroup.ts";
 import { POPUP_SURFACE, POPUP_TRANSITION, POSITIONER_SLOT, mergeClasses } from "./internal.ts";
+import * as ScrollArea from "./ScrollArea.ts";
 
 // apps/web's combobox.tsx look over ui-kit's `Combobox`, which owns filtering, highlight, ARIA
 // and the form value. In the kit `view`: `Input` (or `Trigger`), then `Content` of `Item`s.
@@ -147,7 +148,7 @@ export const Content = <M, C extends View.Children<M>>(
               mergeClasses(
                 POPUP_SURFACE,
                 POPUP_TRANSITION,
-                "min-w-(--anchor-width) max-h-(--available-height) scrollbar-gutter-stable overflow-y-auto p-1",
+                "flex min-w-(--anchor-width) max-h-(--available-height) flex-col overflow-hidden",
               ),
             ),
         )
@@ -155,7 +156,20 @@ export const Content = <M, C extends View.Children<M>>(
           Empty(h, combobox).children(
             options.empty ?? (options.resolve ?? mFallback)(msg("No results found.")),
           ),
-          combobox.list(h.div).children(options.children),
+          // apps/web's ComboboxList: a scroll area whose edges fade over hidden options.
+          ScrollArea.Root(h, {
+            view: (scrollArea) =>
+              ScrollArea.Area(h, scrollArea)
+                .class("flex min-h-0 flex-1 flex-col")
+                .children(
+                  ScrollArea.Viewport(h, scrollArea)
+                    .class(`min-h-0 flex-1 scrollbar-gutter-stable ${ScrollArea.FADE}`)
+                    .children(
+                      combobox.list(h.div.class("not-empty:p-1")).children(options.children),
+                    ),
+                  ScrollArea.Scrollbar(h, scrollArea),
+                ),
+          }),
         ),
     );
 

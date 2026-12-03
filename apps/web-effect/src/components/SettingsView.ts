@@ -65,6 +65,7 @@ import * as EnvironmentServices from "../services/EnvironmentServices.ts";
 import * as SettingsDataAcrossEnvironments from "../services/SettingsDataAcrossEnvironments.ts";
 import * as SettingsDataApi from "../services/SettingsDataApi.ts";
 import { CoreScopeSentence, scopeProjectKey } from "./settings/CoreScopeSentence.ts";
+import { AccessEnvironmentPicker } from "./settings/AccessEnvironmentPicker.ts";
 import * as ProjectFavicons from "../services/ProjectFavicons.ts";
 import { faviconTargetsKey } from "./settings/DataProjectFavicon.ts";
 import { projectKey } from "@t3tools/client-runtime/state/entities";
@@ -180,6 +181,8 @@ const DEVICE_ONLY_SECTIONS = new Set([
   "diffs",
   "snap-shot",
   "connections",
+  // Sharing & access picks its environment on the page itself ("Showing access for").
+  "access",
   "about",
 ]);
 
@@ -192,6 +195,8 @@ const SettingsAvailabilityModel = Schema.Struct({
 });
 
 export const SettingsModel = Schema.Struct({
+  /** Whether Sharing & access's "Showing access for" picker is open. */
+  accessPickerOpen: Schema.Boolean,
   /** The open scope menu in the "Applying settings for" sentence. */
   scopeMenu: Schema.NullOr(Schema.Literals(["project", "environment", "checkout"])),
   /** The filter typed into a long scope menu. */
@@ -216,6 +221,8 @@ export const SettingsMessage = UiSchema.TaggedEnum({
   ReceivedJump: { seq: Schema.Number, targetId: Schema.String },
   SelectedEnvironment: { environmentId: Schema.NullOr(EnvironmentId) },
   OpenedScopeMenu: { menu: Schema.Literals(["project", "environment", "checkout"]) },
+  OpenedAccessPicker: {},
+  ClosedAccessPicker: {},
   ClosedScopeMenu: {},
   UpdatedScopeQuery: { query: Schema.String },
   PickedScopeProject: { project: Schema.NullOr(Schema.String) },
@@ -509,6 +516,7 @@ const jumpToSearchResult = (picked: CoreSettingsSearchEntry) =>
 const SettingsViewBase = SettingsDef.make({
   init: ($) => {
     const step = $.set({
+      accessPickerOpen: false,
       scopeMenu: null,
       scopeQuery: "",
       checkoutScope: null,
@@ -536,8 +544,12 @@ const SettingsViewBase = SettingsDef.make({
         );
   },
   update: {
+    OpenedAccessPicker: ($) => $.evolve({ accessPickerOpen: true }),
+    ClosedAccessPicker: ($) => $.evolve({ accessPickerOpen: false }),
     SelectedEnvironment: ($, { environmentId }) =>
-      $.evolve({ scopeMenu: null }).emit(SettingsEvents.SelectedEnvironment({ environmentId })),
+      $.evolve({ scopeMenu: null, accessPickerOpen: false }).emit(
+        SettingsEvents.SelectedEnvironment({ environmentId }),
+      ),
     OpenedScopeMenu: ($, { menu }) => $.evolve({ scopeMenu: menu, scopeQuery: "" }),
     ClosedScopeMenu: ($) => $.evolve({ scopeMenu: null, scopeQuery: "" }),
     UpdatedScopeQuery: ($, { query }) => $.evolve({ scopeQuery: query }),
@@ -619,7 +631,24 @@ const SettingsViewBase = SettingsDef.make({
             error: null,
             scrollTarget: "",
           }).emit(SettingsEvents.SelectedSection({ section })),
-    ReceivedAvailability: ($, { availability }) => $.evolve({ availability }),
+    ReceivedAvailability: ($, { availability }) => {
+      const next = $.evolve({ availability });
+      // apps/web's secrets route sends a server without secret providers to General once it
+      // has reported.
+      return availability.hasEnvironment &&
+        !availability.secretProviders &&
+        resolveActiveSection($.props.section) === "secrets"
+        ? next.run(
+            Router.replace(
+              AppRoute,
+              AppRoute.SettingsSection({
+                params: { section: "general" },
+                search: { project: $.props.projectScope ?? undefined },
+              }),
+            ).pipe(Command.asNoop),
+          )
+        : next;
+    },
     SelectedTheme: ($, { theme }) => $.emit(SettingsEvents.SelectedTheme({ theme })),
     SelectedPalette: ($, { palette }) => $.emit(SettingsEvents.SelectedPalette({ palette })),
     ToggledInAppNotifications: ($) => $.emit(SettingsEvents.ToggledInAppNotifications()),
@@ -727,6 +756,33 @@ const SettingsViewBase = SettingsDef.make({
     });
     const config = loaded(h.queries.config);
     const machine = config === null ? null : resolveEnvironmentMachineKind(config);
+    // Only the primary's server config reaches this page; others read as servers.
+    const scopeEnvironments = (h.props.environments ?? []).map((env) => ({
+      ...env,
+      machine: (env.primary ? machine : null) ?? ("server" as const),
+      address:
+        env.address ?? (env.primary ? globalThis.location?.host : undefined) ?? env.environmentId,
+    }));
+    const accessCandidates = scopeEnvironments.map((env) => ({
+      environmentId: env.environmentId,
+      label: env.label,
+      machine: env.machine,
+      address: env.address,
+      // The shell lists only the primary and connected environments.
+      connected: true,
+    }));
+    const accessEnvironment = scopedEnvironmentOf(h.props);
+    const accessPicker =
+      activeSection === "access" && accessCandidates.length > 1 && accessEnvironment !== null
+        ? AccessEnvironmentPicker(h, m, {
+            candidates: accessCandidates,
+            selected: accessEnvironment,
+            open: model.accessPickerOpen,
+            onOpen: () => SettingsMessage.OpenedAccessPicker(),
+            onClose: () => SettingsMessage.ClosedAccessPicker(),
+            onPick: (environmentId) => SettingsMessage.SelectedEnvironment({ environmentId }),
+          })
+        : null;
     const formProps: CoreFormProps = {
       serverSummary: summary,
       projects: h.props.projects,
@@ -739,7 +795,15 @@ const SettingsViewBase = SettingsDef.make({
       inAppNotifications: h.props.inAppNotifications,
     };
     const section = renderSettingsSection(h, activeSection, {
+      onSelectEnvironment: (environmentId) =>
+        SettingsMessage.SelectedEnvironment({ environmentId }),
       props: {
+        environments: scopeEnvironments.map(({ environmentId, label, machine, address }) => ({
+          environmentId,
+          label,
+          machine,
+          address,
+        })),
         serverSummary: summary,
         projects: h.props.projects,
         projectScope: h.props.projectScope ?? null,
@@ -992,11 +1056,12 @@ const SettingsViewBase = SettingsDef.make({
           )
           .children(
             h.div.class("flex w-full flex-col").children(
-              showScope || model.error || model.statusMessage
+              showScope || accessPicker !== null || model.error || model.statusMessage
                 ? Settings.Page(h, {
                     width: settingsSectionWidth(activeSection),
                     ...settingsScopeSpacing(activeSection, (h.props.projectScope ?? null) !== null),
                   }).children(
+                    accessPicker,
                     !showScope
                       ? null
                       : CoreScopeSentence(h, m, {
@@ -1004,15 +1069,7 @@ const SettingsViewBase = SettingsDef.make({
                           project: h.props.projectScope ?? null,
                           checkout: model.checkoutScope,
                           favicons: model.favicons,
-                          // Only the primary's server config reaches this page; others read as servers.
-                          environments: (h.props.environments ?? []).map((env) => ({
-                            ...env,
-                            machine: (env.primary ? machine : null) ?? "server",
-                            address:
-                              env.address ??
-                              (env.primary ? globalThis.location?.host : undefined) ??
-                              env.environmentId,
-                          })),
+                          environments: scopeEnvironments,
                           primaryEnvironmentId:
                             (h.props.environments ?? []).find((env) => env.primary)
                               ?.environmentId ??

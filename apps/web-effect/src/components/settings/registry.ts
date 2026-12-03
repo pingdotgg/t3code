@@ -1,3 +1,4 @@
+import type { EnvironmentId } from "@t3tools/contracts";
 import { Component } from "effect/ui";
 import type { Html } from "effect/ui/html";
 
@@ -89,9 +90,11 @@ export function renderSettingsSection<Msg>(
     /** The props of the core pages, which also follow the app's theme and notifications. */
     readonly formProps: CoreFormProps;
     readonly onCoreEvent: (event: CoreFormEvents) => Msg;
+    /** A page that picks its own environment, as Diagnostics' scope notice rows do. */
+    readonly onSelectEnvironment: (environmentId: EnvironmentId) => Msg;
   },
 ) {
-  const { props, formProps, onCoreEvent } = options;
+  const { props, formProps, onCoreEvent, onSelectEnvironment } = options;
   const core = { props: formProps, onEmit: onCoreEvent };
   switch (id) {
     case "general":
@@ -141,7 +144,10 @@ export function renderSettingsSection<Msg>(
     case "scheduled-tasks":
       return ScheduledTasksSettings(h, { props });
     case "diagnostics":
-      return DiagnosticsSettings(h, { props });
+      return DiagnosticsSettings(h, {
+        props,
+        onEmit: ({ environmentId }) => onSelectEnvironment(environmentId),
+      });
     default:
       return null;
   }
