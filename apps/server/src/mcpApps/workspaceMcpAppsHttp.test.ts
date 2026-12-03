@@ -130,12 +130,16 @@ interface McpCall {
   readonly authorization: string | undefined;
 }
 
-const fakeExecutor = (calls: Array<McpCall>) =>
+const fakeExecutor = (calls: Array<McpCall>, answerToolCall?: (attempt: number) => Response) =>
   HttpClient.make((request) => {
     const body =
       request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "";
     const method = body === "" ? request.method : (JSON.parse(body) as { method: string }).method;
     calls.push({ url: request.url, method, authorization: request.headers.authorization });
+    if (method === "tools/call" && answerToolCall) {
+      const attempt = calls.filter((call) => call.method === "tools/call").length;
+      return Effect.succeed(HttpClientResponse.fromWeb(request, answerToolCall(attempt)));
+    }
     const result =
       method === "resources/list"
         ? {
@@ -382,6 +386,54 @@ effectIt.layer(NodeServices.layer)("workspace MCP app access", (it) => {
       const listed = calls.length;
       assert.equal((yield* readOnly("/api/workspace-mcp-apps/call-tool", callTool)).status, 403);
       assert.equal(calls.length, listed, "a refused tool call never reaches the workspace server");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("sends a tool call that the workspace server rejected only once", () =>
+    Effect.gen(function* () {
+      const calls: Array<McpCall> = [];
+      const request = yield* workspaceRoutes(
+        workspaceMcp,
+        {},
+        fakeExecutor(calls, () =>
+          Response.json({ jsonrpc: "2.0", id: 1, error: { code: -32000, message: "boom" } }),
+        ),
+      );
+      const response = yield* request("/api/workspace-mcp-apps/call-tool", callTool);
+      const outcome = (yield* Effect.promise(() => response.json())) as { isError?: boolean };
+      assert.isTrue(outcome.isError);
+      assert.deepEqual(
+        calls.map((call) => call.method),
+        ["initialize", "resources/list", "tools/call"],
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("re-initializes and retries once when the server forgot the session", () =>
+    Effect.gen(function* () {
+      const calls: Array<McpCall> = [];
+      const request = yield* workspaceRoutes(
+        workspaceMcp,
+        {},
+        fakeExecutor(calls, (attempt) =>
+          attempt === 1
+            ? new Response("", { status: 404 })
+            : Response.json({
+                jsonrpc: "2.0",
+                id: 1,
+                result: { structuredContent: { execution: { value: [{ ok: true, value: 7 }] } } },
+              }),
+        ),
+      );
+      const response = yield* request("/api/workspace-mcp-apps/call-tool", callTool);
+      const outcome = (yield* Effect.promise(() => response.json())) as {
+        structuredContent?: unknown;
+      };
+      assert.equal(outcome.structuredContent, 7);
+      assert.deepEqual(
+        calls.map((call) => call.method),
+        ["initialize", "resources/list", "tools/call", "initialize", "tools/call"],
+      );
     }).pipe(Effect.scoped),
   );
 });

@@ -133,7 +133,8 @@ interface McpEndpointConfig {
 
 class WorkspaceMcpRequestError extends Schema.TaggedError<WorkspaceMcpRequestError>()(
   "WorkspaceMcpRequestError",
-  { message: Schema.String },
+  // Set when the server no longer knows the session the request carried.
+  { message: Schema.String, sessionExpired: Schema.optional(Schema.Boolean) },
 ) {}
 
 const decodeUnknownJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
@@ -457,6 +458,7 @@ const routes = HttpRouter.use((router) =>
       if (res.status < 200 || res.status >= 300) {
         return yield* new WorkspaceMcpRequestError({
           message: `MCP HTTP ${res.status} on ${method}`,
+          sessionExpired: res.status === 404 && sessionId !== null,
         });
       }
       const nextSid = res.headers["mcp-session-id"] ?? sessionId;
@@ -526,9 +528,10 @@ const routes = HttpRouter.use((router) =>
         }
         return (json.result as Record<string, unknown>) ?? {};
       });
+      // Only a request the server never ran is safe to repeat, so a tool call never runs twice.
       return yield* attempt.pipe(
         Effect.catch((err) => {
-          if (!retry) return Effect.fail(err);
+          if (!retry || err.sessionExpired !== true) return Effect.fail(err);
           cachedSession = null;
           return mcpRequest(cfg, method, params, false);
         }),
