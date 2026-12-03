@@ -267,10 +267,21 @@ describe("ChatFilter", () => {
       requestId: RuntimeRequestId.make("req:2"),
       questions: [],
     };
+    const userInputCompleted: OrchestrationV2TurnItem = {
+      ...userInputPending,
+      status: "completed",
+      questionAnswer: {
+        requestId: "req:2",
+        answers: { q1: "Option A" },
+        attachmentsByQuestionId: {},
+      },
+    };
     assert.isTrue(isChatVisibleTurnItem(userInputPending));
-    assert.isFalse(isChatVisibleTurnItem({ ...userInputPending, status: "completed" }));
+    assert.isTrue(isChatVisibleTurnItem(userInputCompleted));
+    assert.isTrue(isChatVisibleTurnItem(userInputCompleted, { forLive: true }));
+    assert.isFalse(isChatVisibleTurnItem({ ...userInputPending, status: "cancelled" }));
     assert.isTrue(
-      isChatVisibleTurnItem({ ...userInputPending, status: "completed" }, { forLive: true }),
+      isChatVisibleTurnItem({ ...userInputPending, status: "cancelled" }, { forLive: true }),
     );
 
     const secretWaiting: OrchestrationV2TurnItem = {
