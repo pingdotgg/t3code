@@ -446,9 +446,18 @@ it.layer(layerTest)("MuseDriver usage", (it) => {
   );
 
   it.effect.each([
-    { name: "signs out", account: { state: "loggedOut", credentialRequired: true } },
-    { name: "switches to an API key", account: { state: "apiKey" } },
-  ])("drops and ignores subscription limits after the host $name", ({ account }) =>
+    {
+      name: "signs out",
+      account: { state: "loggedOut", credentialRequired: true },
+      status: "error",
+    },
+    {
+      name: "signs out on a keyless host",
+      account: { state: "loggedOut", credentialRequired: false },
+      status: "ready",
+    },
+    { name: "switches to an API key", account: { state: "apiKey" }, status: "ready" },
+  ])("drops and ignores subscription limits after the host $name", ({ account, status }) =>
     Effect.gen(function* () {
       using fake = yield* fakeMuse();
       fake.muse.account = accountLogin("alice@meta.com");
@@ -460,6 +469,8 @@ it.layer(layerTest)("MuseDriver usage", (it) => {
       const refreshed = yield* instance.snapshot.refresh;
       yield* publish(session, reading(1791447762610, 20, "tier-2"));
 
+      expect(refreshed.status).toBe(status);
+      expect(refreshed.auth.email).toBeUndefined();
       expect(refreshed.usageLimits).toBeUndefined();
       expect((yield* instance.snapshot.getSnapshot).usageLimits).toBeUndefined();
     }),

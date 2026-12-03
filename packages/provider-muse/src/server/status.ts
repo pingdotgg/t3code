@@ -82,13 +82,15 @@ export const makePendingMuseProvider = Effect.fn("makePendingMuseProvider")(func
   });
 });
 
-export const checkMuseProviderStatus = Effect.fn("checkMuseProviderStatus")(function* (
+export const checkMuseProviderProbe = Effect.fn("checkMuseProviderProbe")(function* (
   settings: MuseSettings,
   environment?: NodeJS.ProcessEnv,
   cwd?: string,
   createHost: typeof createMuseSdkHost = createMuseSdkHost,
 ) {
-  if (!settings.enabled) return yield* makePendingMuseProvider(settings);
+  if (!settings.enabled) {
+    return { provider: yield* makePendingMuseProvider(settings), account: undefined };
+  }
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
   const museEnvironment = providerProbeEnvironment(environment ?? makeMuseEnvironment());
   const snapshot = (probe: ProviderProbeResult, models: ReadonlyArray<ServerProviderModel> = []) =>
@@ -121,39 +123,48 @@ export const checkMuseProviderStatus = Effect.fn("checkMuseProviderStatus")(func
 
   if (Result.isFailure(versionResult)) {
     const missing = isCommandMissingCause(versionResult.failure);
-    return snapshot({
-      installed: !missing,
-      version: null,
-      status: "error",
-      auth: { status: "unknown" },
-      message: missing
-        ? "Muse Code CLI (`muse`) was not found. Install Muse Code and run `muse login` on this T3 server host."
-        : "Failed to execute Muse Code CLI. Check its binary path on this T3 server host.",
-    });
+    return {
+      provider: snapshot({
+        installed: !missing,
+        version: null,
+        status: "error",
+        auth: { status: "unknown" },
+        message: missing
+          ? "Muse Code CLI (`muse`) was not found. Install Muse Code and run `muse login` on this T3 server host."
+          : "Failed to execute Muse Code CLI. Check its binary path on this T3 server host.",
+      }),
+      account: undefined,
+    };
   }
   if (Option.isNone(versionResult.success)) {
-    return snapshot({
-      installed: true,
-      version: null,
-      status: "error",
-      auth: { status: "unknown" },
-      message: "Muse Code CLI version check timed out.",
-    });
+    return {
+      provider: snapshot({
+        installed: true,
+        version: null,
+        status: "error",
+        auth: { status: "unknown" },
+        message: "Muse Code CLI version check timed out.",
+      }),
+      account: undefined,
+    };
   }
   const versionOutput = versionResult.success.value;
   const version = parseCliVersionResult(versionOutput, parseMuseVersion);
   if (versionOutput.code !== 0) {
-    return snapshot({
-      installed: true,
-      version,
-      status: "error",
-      auth: { status: "unknown" },
-      // T3 runs Muse with MUSE_NO_AUTO_UPDATE=1, so a launcher whose runtime was never fetched
-      // (common after a mise upgrade) refuses to install it; a manual run completes setup.
-      message: versionOutput.stderr.includes("installed binary is missing")
-        ? "Muse Code has not finished installing. Run `muse --version` on this T3 server host, then refresh its status."
-        : "Muse Code CLI is installed but failed to run.",
-    });
+    return {
+      provider: snapshot({
+        installed: true,
+        version,
+        status: "error",
+        auth: { status: "unknown" },
+        // T3 runs Muse with MUSE_NO_AUTO_UPDATE=1, so a launcher whose runtime was never fetched
+        // (common after a mise upgrade) refuses to install it; a manual run completes setup.
+        message: versionOutput.stderr.includes("installed binary is missing")
+          ? "Muse Code has not finished installing. Run `muse --version` on this T3 server host, then refresh its status."
+          : "Muse Code CLI is installed but failed to run.",
+      }),
+      account: undefined,
+    };
   }
 
   const probe = yield* probeMuseHost(settings, museEnvironment, cwd, createHost).pipe(
@@ -163,43 +174,61 @@ export const checkMuseProviderStatus = Effect.fn("checkMuseProviderStatus")(func
     Effect.result,
   );
   if (Result.isFailure(probe) || Option.isNone(probe.success)) {
-    return snapshot({
-      installed: true,
-      version,
-      status: "error",
-      auth: { status: "unknown" },
-      message:
-        "Muse Code SDK could not read the model catalog. Check your Muse installation and run `muse login` on this T3 server host.",
-    });
+    return {
+      provider: snapshot({
+        installed: true,
+        version,
+        status: "error",
+        auth: { status: "unknown" },
+        message:
+          "Muse Code SDK could not read the model catalog. Check your Muse installation and run `muse login` on this T3 server host.",
+      }),
+      account: undefined,
+    };
   }
   const { models, account } = probe.success.value;
   // Hosts without account/read serve cached models while logged out; failures then surface on first turn.
   const auth = museAccountAuth(account);
   if (auth.status === "unauthenticated") {
-    return snapshot(
+    return {
+      provider: snapshot(
+        {
+          installed: true,
+          version,
+          status: "error",
+          auth,
+          message: "Muse Code is not signed in. Run `muse login` on this T3 server host.",
+        },
+        models,
+      ),
+      account,
+    };
+  }
+  return {
+    provider: snapshot(
       {
         installed: true,
         version,
-        status: "error",
         auth,
-        message: "Muse Code is not signed in. Run `muse login` on this T3 server host.",
+        ...(models.length > 0
+          ? { status: "ready" }
+          : {
+              status: "warning",
+              message:
+                "Muse Code returned no models. Run `muse login` on this T3 server host and refresh its status.",
+            }),
       },
       models,
-    );
-  }
-  return snapshot(
-    {
-      installed: true,
-      version,
-      auth,
-      ...(models.length > 0
-        ? { status: "ready" }
-        : {
-            status: "warning",
-            message:
-              "Muse Code returned no models. Run `muse login` on this T3 server host and refresh its status.",
-          }),
-    },
-    models,
-  );
+    ),
+    account,
+  };
+});
+
+export const checkMuseProviderStatus = Effect.fn("checkMuseProviderStatus")(function* (
+  settings: MuseSettings,
+  environment?: NodeJS.ProcessEnv,
+  cwd?: string,
+  createHost: typeof createMuseSdkHost = createMuseSdkHost,
+) {
+  return (yield* checkMuseProviderProbe(settings, environment, cwd, createHost)).provider;
 });

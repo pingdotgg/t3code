@@ -20,7 +20,8 @@ import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import { makeMuseAdapterV2 } from "./adapter.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import { checkMuseProviderStatus, makePendingMuseProvider } from "./status.ts";
+import { checkMuseProviderProbe, makePendingMuseProvider } from "./status.ts";
+import type { MuseAccountState } from "./protocol.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
 import type { ProviderUsageLimitsReport } from "@t3tools/provider-core/server/snapshot";
@@ -52,13 +53,10 @@ const textEncoder = new TextEncoder();
 
 interface MuseProbedAccount {
   readonly auth: ServerProvider["auth"];
+  readonly noSubscription: boolean;
   readonly identity?: string;
   readonly credentialFingerprint?: string;
 }
-
-// Subscription usage belongs to an account login, never to an API key or a signed-out host.
-const hasNoSubscription = (account: MuseProbedAccount | undefined) =>
-  account?.auth.status === "unauthenticated" || account?.auth.type === "apiKey";
 
 export type MuseDriverEnv =
   | IdAllocator.IdAllocatorV2
@@ -129,6 +127,7 @@ export const MuseDriver: ProviderDriver<
     const usagePermit = yield* Semaphore.make(1);
     const readProbedAccount = Effect.fn("MuseDriver.readProbedAccount")(function* (
       auth: ServerProvider["auth"],
+      accountState: MuseAccountState | undefined,
     ) {
       const email = auth.email?.trim().toLowerCase();
       const label = auth.type === "accountLogin" ? auth.label?.trim().toLowerCase() : undefined;
@@ -141,32 +140,47 @@ export const MuseDriver: ProviderDriver<
             )}`
           : undefined;
       const identity = email ? `email:${email}` : label ? `label:${label}` : undefined;
+      // Subscription usage belongs to an account login, never to an API key or a signed-out host.
+      const noSubscription =
+        auth.status === "unauthenticated" ||
+        auth.type === "apiKey" ||
+        accountState?.state === "loggedOut";
       return {
         auth,
+        noSubscription,
         ...(identity ? { identity } : {}),
         ...(credentialFingerprint ? { credentialFingerprint } : {}),
       } satisfies MuseProbedAccount;
     });
     // Reads the probe's own auth, before a usage report's plan replaces its label.
-    const withLatestUsage = (provider: ServerProvider) =>
+    const withLatestUsage = ({
+      provider,
+      account: rawAccount,
+    }: {
+      readonly provider: ServerProvider;
+      readonly account: MuseAccountState | undefined;
+    }) =>
       usagePermit.withPermits(1)(
         Effect.gen(function* () {
           const previous = yield* Ref.get(probedAccount);
-          // A probe that could not read the account keeps the last one it read.
-          const account =
-            provider.auth.status === "unknown" ? previous : yield* readProbedAccount(provider.auth);
+          // Keep the last account only when account/read was unavailable or unrecognized; a known logout clears it.
+          const keepPrevious =
+            provider.auth.status === "unknown" && rawAccount?.state !== "loggedOut";
+          const account = keepPrevious
+            ? previous
+            : yield* readProbedAccount(provider.auth, rawAccount);
           if (account !== previous) {
             const switched =
               previous?.identity !== undefined &&
               account?.identity !== undefined &&
               previous.identity !== account.identity;
-            if (switched || hasNoSubscription(account)) yield* Ref.set(latestUsage, undefined);
+            if (switched || account?.noSubscription) yield* Ref.set(latestUsage, undefined);
             yield* Ref.set(probedAccount, account);
           }
           const report = yield* Ref.get(latestUsage);
           if (!report) return provider;
           // The usage belongs to the last account read, so keep its email for pooling across hosts.
-          const email = provider.auth.status === "unknown" ? account?.auth.email : undefined;
+          const email = keepPrevious ? account?.auth.email : undefined;
           return {
             ...provider,
             auth:
@@ -230,8 +244,8 @@ export const MuseDriver: ProviderDriver<
       haveSettingsChanged: haveProviderSnapshotSettingsChanged,
       initialSnapshot: (settings) =>
         makePendingMuseProvider(settings.provider).pipe(Effect.map(stampIdentity)),
-      checkProvider: checkMuseProviderStatus(effectiveConfig, processEnvironment, cwd).pipe(
-        Effect.map(stampIdentity),
+      checkProvider: checkMuseProviderProbe(effectiveConfig, processEnvironment, cwd).pipe(
+        Effect.map(({ provider, account }) => ({ provider: stampIdentity(provider), account })),
         Effect.flatMap(withLatestUsage),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -275,7 +289,7 @@ export const MuseDriver: ProviderDriver<
         usagePermit.withPermits(1)(
           Effect.gen(function* () {
             const account = yield* Ref.get(probedAccount);
-            if (hasNoSubscription(account)) return;
+            if (account?.noSubscription) return;
             const previous = yield* Ref.get(latestUsage);
             if (previous && Date.parse(report.checkedAt) < Date.parse(previous.checkedAt)) return;
             yield* Ref.set(latestUsage, report);
