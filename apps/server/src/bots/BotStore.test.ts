@@ -35,7 +35,11 @@ const profile = (id: string, name = "Night Watch"): BotProfile =>
   });
 
 const withStore = <A, E>(
-  body: Effect.Effect<A, E, BotStore.BotStore | FileSystem.FileSystem | Path.Path | Scope.Scope>,
+  body: Effect.Effect<
+    A,
+    E,
+    BotStore.BotStore | FileSystem.FileSystem | Path.Path | ServerConfig.ServerConfig | Scope.Scope
+  >,
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -524,4 +528,44 @@ it.effect.skipIf(!symlinksSupported)("rejects a skill containing a symbolic link
       ),
     );
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("writeMemory banks the previous text as a timestamped backup before overwriting", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* BotStore.BotStore;
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      yield* store.write(profile("night-watch"), undefined, "first memory");
+      yield* store.writeMemory(BotId.make("night-watch"), "second memory");
+      const entries = yield* fs.readDirectory(path.join(config.botsDir, "night-watch"));
+      const backups = entries.filter((entry) => entry.startsWith("MEMORY.backup-"));
+      expect(backups).toHaveLength(1);
+      const backupText = yield* fs.readFileString(
+        path.join(config.botsDir, "night-watch", backups[0]!),
+      );
+      expect(backupText).toBe("first memory");
+      expect((yield* store.get(BotId.make("night-watch"))).memory).toBe("second memory");
+    }),
+  ),
+);
+
+it.effect("memory backups prune to the newest five", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* BotStore.BotStore;
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      yield* store.write(profile("night-watch"), undefined, "v0");
+      for (let index = 1; index <= 7; index++) {
+        yield* store.writeMemory(BotId.make("night-watch"), "v" + index);
+      }
+      const entries = yield* fs.readDirectory(path.join(config.botsDir, "night-watch"));
+      const backups = entries.filter((entry) => entry.startsWith("MEMORY.backup-"));
+      expect(backups.length).toBeLessThanOrEqual(5);
+      expect((yield* store.get(BotId.make("night-watch"))).memory).toBe("v7");
+    }),
+  ),
 );

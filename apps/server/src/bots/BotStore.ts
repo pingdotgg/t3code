@@ -6,6 +6,7 @@ import {
   Bot,
   BOT_MEMORY_MAX_BYTES,
   BOT_SOUL_MAX_BYTES,
+  BOT_USER_MAX_BYTES,
   BotError,
   BotId,
   BotProfile,
@@ -18,6 +19,7 @@ import {
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -36,6 +38,9 @@ const WATCH_SETTLE = Duration.millis(100);
 const PROFILE_FILE = "bot.json";
 const SOUL_FILE = "SOUL.md";
 const MEMORY_FILE = "MEMORY.md";
+const USER_FILE = "USER.md";
+const MEMORY_BACKUP_PREFIX = "MEMORY.backup-";
+const MEMORY_BACKUP_KEEP = 5;
 const SKILLS_DIR = "skills";
 const SKILL_FILE = "SKILL.md";
 const SKILL_MAX_FILES = 200;
@@ -60,10 +65,21 @@ export interface BotInstalledSkill extends BotSkill {
   readonly path: string;
 }
 
+// Byte-exact truncation that never splits a multi-byte character: the cap is
+// a byte budget, and mismatched units already shipped as a bug once.
+const truncateToBytes = (text: string, maxBytes: number): string => {
+  const bytes = Buffer.from(text, "utf8");
+  if (bytes.length <= maxBytes) return text;
+  let end = maxBytes;
+  while (end > 0 && ((bytes[end] ?? 0) & 0xc0) === 0x80) end -= 1;
+  return bytes.subarray(0, end).toString("utf8");
+};
+
 interface BotState {
   readonly bots: ReadonlyMap<BotId, Bot>;
   readonly souls: ReadonlyMap<BotId, string>;
   readonly memories: ReadonlyMap<BotId, string>;
+  readonly users: ReadonlyMap<BotId, string>;
   readonly skills: ReadonlyMap<BotId, ReadonlyArray<BotInstalledSkill>>;
   readonly loadErrors: ReadonlyArray<BotLoadError>;
 }
@@ -72,6 +88,7 @@ const EMPTY: BotState = {
   bots: new Map(),
   souls: new Map(),
   memories: new Map(),
+  users: new Map(),
   skills: new Map(),
   loadErrors: [],
 };
@@ -138,6 +155,7 @@ export class BotStore extends Context.Service<
         bot: Bot;
         soul: string;
         memory: string;
+        user: string;
         skills: ReadonlyArray<BotInstalledSkill>;
         skillsDir: string;
       },
@@ -198,10 +216,14 @@ export const layer = Layer.effect(
     const memoryPath = (id: string) => path.join(directory, id, MEMORY_FILE);
     const skillsDir = (id: string) => path.join(directory, id, SKILLS_DIR);
 
-    const readFolder = Effect.fnUntraced(function* (
-      folder: string,
-    ): Effect.fn.Return<
-      | { bot: Bot; soul: string; memory: string; skills: ReadonlyArray<BotInstalledSkill> }
+    const readFolder = Effect.fnUntraced(function* (folder: string): Effect.fn.Return<
+      | {
+          bot: Bot;
+          soul: string;
+          memory: string;
+          user: string;
+          skills: ReadonlyArray<BotInstalledSkill>;
+        }
       | BotLoadError
       | undefined,
       never
@@ -243,6 +265,11 @@ export const layer = Layer.effect(
       const memoryFull = Result.isSuccess(memoryRaw) ? memoryRaw.success : "";
       const memoryBytes = Buffer.byteLength(memoryFull, "utf8");
       const memory = truncateMemoryToLimit(memoryFull);
+      const userRaw = yield* fileSystem
+        .readFileString(path.join(directory, folder, USER_FILE))
+        .pipe(Effect.result);
+      const userFull = Result.isSuccess(userRaw) ? userRaw.success : "";
+      const user = truncateToBytes(userFull, BOT_USER_MAX_BYTES);
       const skills: Array<BotInstalledSkill> = [];
       const skillEntries = yield* fileSystem
         .readDirectory(path.join(directory, folder, SKILLS_DIR))
@@ -275,6 +302,7 @@ export const layer = Layer.effect(
         },
         soul,
         memory,
+        user,
         skills,
       };
     });
@@ -289,6 +317,7 @@ export const layer = Layer.effect(
       const bots = new Map<BotId, Bot>();
       const souls = new Map<BotId, string>();
       const memories = new Map<BotId, string>();
+      const users = new Map<BotId, string>();
       const skills = new Map<BotId, ReadonlyArray<BotInstalledSkill>>();
       const loadErrors: Array<BotLoadError> = [];
       for (const folder of entries.success) {
@@ -301,9 +330,10 @@ export const layer = Layer.effect(
         bots.set(read.bot.id, read.bot);
         souls.set(read.bot.id, read.soul);
         memories.set(read.bot.id, read.memory);
+        users.set(read.bot.id, read.user);
         skills.set(read.bot.id, read.skills);
       }
-      return { bots, souls, memories, skills, loadErrors };
+      return { bots, souls, memories, users, skills, loadErrors };
     });
 
     const reload = Effect.suspend(() =>
@@ -361,6 +391,7 @@ export const layer = Layer.effect(
         bot,
         soul: current.souls.get(id) ?? "",
         memory: current.memories.get(id) ?? "",
+        user: current.users.get(id) ?? "",
         skills: current.skills.get(id) ?? [],
         skillsDir: skillsDir(id),
       };
@@ -426,6 +457,35 @@ export const layer = Layer.effect(
         const current = yield* SubscriptionRef.get(state);
         if (!current.bots.has(id)) {
           return yield* botError("Bot not found.", { botId: id });
+        }
+        // Every overwrite or delete first banks the previous text as a
+        // timestamped sibling file, so no memory write is ever irreversible;
+        // the dreaming consolidation relies on this for its direct writes.
+        const priorRaw = yield* fileSystem.readFileString(memoryPath(id)).pipe(Effect.result);
+        if (Result.isSuccess(priorRaw) && priorRaw.success.length > 0) {
+          const stamp = DateTime.formatIso(yield* DateTime.now).replace(/[:.]/g, "-");
+          const backupFile = path.join(directory, id, `${MEMORY_BACKUP_PREFIX}${stamp}.md`);
+          yield* writeFileAtomic(backupFile, priorRaw.success).pipe(
+            Effect.mapError((cause) =>
+              botError("Could not back up the bot memory before overwriting it.", {
+                botId: id,
+                cause,
+              }),
+            ),
+          );
+          const dirEntries = yield* fileSystem
+            .readDirectory(path.join(directory, id))
+            .pipe(Effect.result);
+          if (Result.isSuccess(dirEntries)) {
+            const stale = dirEntries.success
+              .filter((entry) => entry.startsWith(MEMORY_BACKUP_PREFIX))
+              .toSorted()
+              .reverse()
+              .slice(MEMORY_BACKUP_KEEP);
+            for (const entry of stale) {
+              yield* fileSystem.remove(path.join(directory, id, entry)).pipe(Effect.ignore);
+            }
+          }
         }
         if (memory.length === 0) {
           yield* fileSystem.remove(memoryPath(id)).pipe(Effect.ignore);

@@ -32,6 +32,8 @@ const clipSkillDescription = (description: string): string => {
 export function botInstructions(input: {
   readonly soul: string;
   readonly memory: string;
+  /** USER.md: stable facts about the person the bot serves. Omitted when empty. */
+  readonly user?: string;
   readonly skills: BotInstructionsSkills;
   /** The bot's `skills/` folder; printed once so the agent can list it. */
   readonly skillsDir: string;
@@ -50,9 +52,13 @@ export function botInstructions(input: {
       (input.memoryReviewEnabled === true
         ? " Memory updates are reviewed by a human before they land here, so a note you save does not appear in MEMORY.md right away - do not save it again, just continue your work."
         : "") +
+      " Small observations worth keeping go in your daily notes with the remember tool; read_memory_notes finds them later." +
       "\n\n" +
       (input.memory.length > 0 ? input.memory : "(empty)"),
   );
+  if (input.user !== undefined && input.user.length > 0) {
+    sections.push(`## About the user\n${input.user}`);
+  }
   if (input.skills.length > 0) {
     let skillsSection =
       "## Your skills\n" +

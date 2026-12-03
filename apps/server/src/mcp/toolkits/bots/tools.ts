@@ -19,6 +19,10 @@ import {
   BotsMcpSaveTeamResult,
   BotsMcpUpdateBotInput,
   BotsMcpUpdateBotResult,
+  BotsMcpReadMemoryNotesInput,
+  BotsMcpReadMemoryNotesResult,
+  BotsMcpRememberInput,
+  BotsMcpRememberResult,
   BotsMcpUpdateMemoryInput,
   BotsMcpUpdateMemoryResult,
   OrchestratorMcpFailure,
@@ -28,6 +32,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import { BotService } from "../../../bots/BotService.ts";
 import { BotStore } from "../../../bots/BotStore.ts";
+import { MemoryNotesService } from "../../../bots/MemoryNotesService.ts";
 import { PipelineService } from "../../../bots/PipelineService.ts";
 import { TeamService } from "../../../bots/TeamService.ts";
 import { TeamStore } from "../../../bots/TeamStore.ts";
@@ -44,6 +49,7 @@ const dependencies = [
   OrchestratorMcpService.OrchestratorMcpService,
   BotStore,
   BotService,
+  MemoryNotesService,
   TeamStore,
   TeamService,
   PipelineService,
@@ -93,6 +99,38 @@ const UpdateBotMemoryTool = Tool.make("update_bot_memory", {
   .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+const RememberTool = Tool.make("remember", {
+  description:
+    "Save one short durable note to your daily memory log: a user preference, a correction, or a lesson worth keeping across runs. Never a transcript, a one-off detail, or something already in MEMORY.md. Notes are consolidated into long-term memory by the nightly consolidation run. Use update_bot_memory instead when you need to change long-term memory directly. Only works when you are running as a bot.",
+  parameters: BotsMcpRememberInput,
+  success: BotsMcpRememberResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Remember a note")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+const ReadMemoryNotesTool = Tool.make("read_memory_notes", {
+  description:
+    "Read your recent memory notes - the daily logs written with `remember`. Without `query` returns the newest lines day by day; with `query` only lines containing it. `days` defaults to 7. Only works when you are running as a bot.",
+  parameters: BotsMcpReadMemoryNotesInput,
+  success: BotsMcpReadMemoryNotesResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Read memory notes")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
@@ -228,6 +266,8 @@ export const BotsToolkit = Toolkit.make(
   ListBotsTool,
   DelegateToBotTool,
   UpdateBotMemoryTool,
+  RememberTool,
+  ReadMemoryNotesTool,
   GetBotTool,
   CreateBotTool,
   UpdateBotTool,

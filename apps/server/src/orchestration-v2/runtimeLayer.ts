@@ -36,6 +36,8 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as BotStore from "../bots/BotStore.ts";
+import * as DreamingService from "../bots/DreamingService.ts";
+import * as MemoryNotesService from "../bots/MemoryNotesService.ts";
 import * as MemoryProvenanceService from "../bots/MemoryProvenanceService.ts";
 import * as BotService from "../bots/BotService.ts";
 import * as DeliverableService from "../bots/DeliverableService.ts";
@@ -485,6 +487,14 @@ const layerDeliverableServiceProvided = DeliverableService.layer;
 const layerEventConnectorProvided = EventConnectorService.layer.pipe(
   Layer.provide(Layer.mergeAll(layerBotStoreProvided, layerScheduledTaskProvided)),
 );
+const layerMemoryNotesProvided = MemoryNotesService.layer.pipe(
+  Layer.provide(layerBotStoreProvided),
+);
+// ServerSettings is ambient like for the event connector; the reconcile
+// only reads it and never writes.
+const layerDreamingProvided = DreamingService.layer.pipe(
+  Layer.provide(Layer.mergeAll(layerBotStoreProvided, layerScheduledTaskProvided)),
+);
 const layerScratchThreadPromotionProvided = ScratchThreadPromotion.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -592,6 +602,8 @@ export const layerProduction = Layer.mergeAll(
   layerBotImportProvided,
   layerDeliverableServiceProvided,
   layerEventConnectorProvided,
+  layerMemoryNotesProvided,
+  layerDreamingProvided,
   layerUnattendedBudgetProvided,
   layerDowntimeRecoveryProvided,
   layerWorkflowsProvided,

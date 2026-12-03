@@ -107,6 +107,7 @@ export const botHookLayer = Layer.unwrap(
       const base = botInstructions({
         soul: entry.success.soul,
         memory: entry.success.memory,
+        user: entry.success.user,
         skills: entry.success.skills,
         skillsDir: entry.success.skillsDir,
         teams: yield* teamsLedBy(store, teamStore, task.botId),
@@ -469,7 +470,7 @@ export const layer = Layer.effect(
 
     const runNow: BotService["Service"]["runNow"] = Effect.fn("BotService.runNow")(
       function* (input) {
-        const { bot, soul, memory, skills, skillsDir } = yield* store.get(input.id);
+        const { bot, soul, memory, user, skills, skillsDir } = yield* store.get(input.id);
         if (!bot.enabled) return yield* botError("Bot is disabled.", { botId: input.id });
         yield* requireProject(bot.projectId, input.id);
         const featureOn = Option.isSome(settingsOption)
@@ -513,6 +514,7 @@ export const layer = Layer.effect(
         const baseInstructions = botInstructions({
           soul,
           memory,
+          user,
           skills,
           skillsDir,
           teams: yield* teamsLedBy(store, teamStore, input.id),

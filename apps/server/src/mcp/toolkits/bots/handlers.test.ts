@@ -25,6 +25,7 @@ import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { McpSchema, McpServer } from "effect/ai";
 
 import { BotService } from "../../../bots/BotService.ts";
+import { MemoryNotesService } from "../../../bots/MemoryNotesService.ts";
 import { MemoryProvenanceService } from "../../../bots/MemoryProvenanceService.ts";
 import { ServerSettingsService } from "../../../serverSettings.ts";
 import { BotStore } from "../../../bots/BotStore.ts";
@@ -196,6 +197,7 @@ const layerToolkit = (input: {
             bot,
             soul: input.souls?.get(id) ?? "",
             memory: storedMemories.get(id) ?? "",
+            user: "",
             skills: [],
             skillsDir: `/bots/${id}/skills`,
           });
@@ -242,6 +244,26 @@ const layerToolkit = (input: {
         : Effect.succeed({
             bot: { ...bot, skills: [{ name: BotSkillName.make("installed-skill") }] },
           });
+    },
+  });
+  const storedNotes = new Map<BotId, Array<{ date: string; line: string }>>();
+  const noteCalls: Array<{ botId: BotId; untrusted: boolean }> = [];
+  const layerNotes = Layer.mock(MemoryNotesService)({
+    append: ({ botId, text, untrusted }) => {
+      noteCalls.push({ botId, untrusted });
+      const line = `- 03:00Z${untrusted ? " [untrusted-input]" : ""} ${text.trim()}`;
+      const list = storedNotes.get(botId) ?? [];
+      list.push({ date: "2026-01-02", line });
+      storedNotes.set(botId, list);
+      return Effect.succeed({ date: "2026-01-02" });
+    },
+    read: ({ botId, query }) => {
+      const all = storedNotes.get(botId) ?? [];
+      const filtered =
+        query === undefined
+          ? all
+          : all.filter((note) => note.line.toLowerCase().includes(query.toLowerCase()));
+      return Effect.succeed({ notes: filtered, truncated: false });
     },
   });
   const layerTeamService = Layer.mock(TeamService)({
@@ -336,6 +358,7 @@ const layerToolkit = (input: {
   });
   return {
     calls,
+    noteCalls,
     layer: McpHttpServer.toolkitRegistration(BotsToolkit, BotsHandlers.layer).pipe(
       Layer.provide(layerStore),
       Layer.provide(
@@ -344,6 +367,7 @@ const layerToolkit = (input: {
         }),
       ),
       Layer.provide(layerBotService),
+      Layer.provide(layerNotes),
       Layer.provide(layerTeamService),
       Layer.provide(layerPipelineService),
       Layer.provide(layerProviders),
@@ -1411,3 +1435,42 @@ it.effect("save_team and save_pipeline refuse a bot above the caller's approval"
     ).toHaveLength(0);
   }),
 );
+
+it.effect("remember saves a note in a bot thread and read_memory_notes returns it", () => {
+  const { layer, noteCalls } = layerToolkit({
+    bots: [plannerBot()],
+    callerTags: [botThreadTag(BotId.make("planner"))],
+  });
+  return Effect.gen(function* () {
+    const saved = yield* callTool("remember", { text: "prefers terse answers" });
+    expect(saved.isError).not.toBe(true);
+    expect(saved.structuredContent).toMatchObject({ botId: "planner", date: "2026-01-02" });
+    expect(noteCalls).toEqual([{ botId: "planner", untrusted: false }]);
+    const read = yield* callTool("read_memory_notes", {});
+    expect(read.isError).not.toBe(true);
+    const notes = (read.structuredContent as { notes: Array<{ line: string }> }).notes;
+    expect(notes).toHaveLength(1);
+    expect(notes[0]?.line).toContain("prefers terse answers");
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("remember marks webhook-originated notes as untrusted", () => {
+  const { layer, noteCalls } = layerToolkit({
+    bots: [plannerBot()],
+    callerTags: [botThreadTag(BotId.make("planner")), "untrusted-input"],
+  });
+  return Effect.gen(function* () {
+    yield* callTool("remember", { text: "webhook observation" });
+    expect(noteCalls).toEqual([{ botId: "planner", untrusted: true }]);
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("remember and read_memory_notes refuse non-bot threads", () => {
+  const { layer } = layerToolkit({ bots: [plannerBot()] });
+  return Effect.gen(function* () {
+    const saved = yield* callTool("remember", { text: "hi" });
+    expect(saved.isError).toBe(true);
+    const read = yield* callTool("read_memory_notes", {});
+    expect(read.isError).toBe(true);
+  }).pipe(Effect.provide(layer));
+});

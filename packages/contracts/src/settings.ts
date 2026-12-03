@@ -1558,6 +1558,8 @@ export const ServerSettings = Schema.Struct({
   botMemoryProvenanceEnabled: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
+  /** Beta: every night each bot consolidates its memory notes into MEMORY.md. */
+  botMemoryDreamingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   botUnattendedProfileEnabled: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
@@ -2030,6 +2032,7 @@ export const ServerSettingsPatch = Schema.Struct({
   botDeliverablesEnabled: Schema.optionalKey(Schema.Boolean),
   botEventConnectorEnabled: Schema.optionalKey(Schema.Boolean),
   botMemoryProvenanceEnabled: Schema.optionalKey(Schema.Boolean),
+  botMemoryDreamingEnabled: Schema.optionalKey(Schema.Boolean),
   botUnattendedProfileEnabled: Schema.optionalKey(Schema.Boolean),
   promptSuggestionsEnabled: Schema.optionalKey(Schema.Boolean),
   backgroundActivity: Schema.optionalKey(

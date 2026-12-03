@@ -1,4 +1,5 @@
 import {
+  BOT_MEMORY_NOTES_DAYS,
   type Bot,
   BotId,
   BOT_MEMORY_MAX_BYTES,
@@ -23,6 +24,7 @@ import { botDelegateTaskInput } from "../../../bots/botDelegation.ts";
 import * as BotManagerPolicy from "../../../bots/botManagerPolicy.ts";
 import { BotService } from "../../../bots/BotService.ts";
 import { BotStore } from "../../../bots/BotStore.ts";
+import { MemoryNotesService } from "../../../bots/MemoryNotesService.ts";
 import { MemoryProvenanceService } from "../../../bots/MemoryProvenanceService.ts";
 import { ServerSettingsService } from "../../../serverSettings.ts";
 import { teamsLedBy } from "../../../bots/botTeams.ts";
@@ -306,6 +308,47 @@ const handlers = {
         .writeMemory(botId, next)
         .pipe(Effect.mapError((error) => invalidRequest(error.message)));
       return { botId, memoryBytes: writtenBytes };
+    }),
+  ),
+  remember: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const notes = yield* MemoryNotesService;
+      const { caller } = yield* loadCaller();
+      const selfBotId = caller === undefined ? null : botIdFromTags(caller.tags);
+      if (caller === undefined || selfBotId === null) {
+        return yield* invalidRequest("remember only works in a bot's own thread.");
+      }
+      const botId = BotId.make(selfBotId);
+      const result = yield* notes
+        .append({
+          botId,
+          text: input.text,
+          untrusted:
+            hasUntrustedInputThreadTag(caller.tags) ||
+            (caller.creationSource as string) === "webhook" ||
+            (caller.issues?.length ?? 0) > 0,
+        })
+        .pipe(Effect.mapError((error) => invalidRequest(error.message)));
+      return { botId, date: result.date };
+    }),
+  ),
+  read_memory_notes: McpToolAccess.readsAsCaller((input) =>
+    Effect.gen(function* () {
+      const notes = yield* MemoryNotesService;
+      const { caller } = yield* loadCaller();
+      const selfBotId = caller === undefined ? null : botIdFromTags(caller.tags);
+      if (caller === undefined || selfBotId === null) {
+        return yield* invalidRequest("read_memory_notes only works in a bot's own thread.");
+      }
+      const botId = BotId.make(selfBotId);
+      const result = yield* notes
+        .read({
+          botId,
+          days: input.days ?? BOT_MEMORY_NOTES_DAYS,
+          ...(input.query === undefined ? {} : { query: input.query }),
+        })
+        .pipe(Effect.mapError((error) => invalidRequest(error.message)));
+      return { botId, notes: result.notes, truncated: result.truncated };
     }),
   ),
   get_bot: McpToolAccess.readsAsCaller((input) =>

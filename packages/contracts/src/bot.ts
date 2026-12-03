@@ -50,6 +50,11 @@ export function normalizeBotSkillName(value: string): BotSkillName | undefined {
 
 export const BOT_SOUL_MAX_BYTES = 24_000;
 export const BOT_MEMORY_MAX_BYTES = 16_000;
+export const BOT_USER_MAX_BYTES = 8_000;
+/** One memory note is a single short lesson; measured in characters, not bytes. */
+export const BOT_MEMORY_NOTE_MAX_CHARS = 280;
+/** Logs older than this are input to the nightly consolidation and otherwise left alone. */
+export const BOT_MEMORY_NOTES_DAYS = 7;
 
 export const BotApprovalMode = Schema.Literals(["ask", "auto-safe", "full"]);
 export type BotApprovalMode = typeof BotApprovalMode.Type;
@@ -590,6 +595,38 @@ export const BotsMcpUpdateMemoryResult = Schema.Struct({
   ),
 });
 export type BotsMcpUpdateMemoryResult = typeof BotsMcpUpdateMemoryResult.Type;
+
+export const BotsMcpRememberInput = Schema.Struct({
+  text: Schema.String.check(Schema.isMaxLength(BOT_MEMORY_NOTE_MAX_CHARS)),
+});
+export type BotsMcpRememberInput = typeof BotsMcpRememberInput.Type;
+
+export const BotsMcpRememberResult = Schema.Struct({
+  botId: BotId,
+  /** UTC date of the daily log the note landed in, as YYYY-MM-DD. */
+  date: TrimmedNonEmptyString,
+});
+export type BotsMcpRememberResult = typeof BotsMcpRememberResult.Type;
+
+export const BotsMcpReadMemoryNotesInput = Schema.Struct({
+  days: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 30 }))),
+  query: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type BotsMcpReadMemoryNotesInput = typeof BotsMcpReadMemoryNotesInput.Type;
+
+export const BotsMcpMemoryNoteLine = Schema.Struct({
+  date: TrimmedNonEmptyString,
+  line: Schema.String,
+});
+export type BotsMcpMemoryNoteLine = typeof BotsMcpMemoryNoteLine.Type;
+
+export const BotsMcpReadMemoryNotesResult = Schema.Struct({
+  botId: BotId,
+  notes: Schema.Array(BotsMcpMemoryNoteLine),
+  /** True when the byte cap cut older or further lines out of the answer. */
+  truncated: Schema.Boolean,
+});
+export type BotsMcpReadMemoryNotesResult = typeof BotsMcpReadMemoryNotesResult.Type;
 
 /** The bot-management tools take `{ providerInstanceId, model }`, like the list_bots shape. */
 const BotsMcpModelPick = Schema.Struct({
