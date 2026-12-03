@@ -8,9 +8,10 @@ import { markdownProseDirection } from "@t3tools/shared/textDirection";
 import type { Html } from "effect/ui/html";
 import { msg, part, plural } from "gt-i18n";
 import type { M } from "gt-i18n";
-import { ArrowUp, CalendarClock, MessagesSquare } from "lucide";
+import { ArrowUp, CalendarClock, Clock3, MessagesSquare } from "lucide";
 
-import type { ThreadMeta } from "../../domain/thread/timeline.ts";
+import type { ImageRef, ThreadMeta } from "../../domain/thread/timeline.ts";
+import type { PendingQueuedSend } from "../composer/pendingQueuedSends.ts";
 import { Button, InlineButton, LucideIcon } from "../../ui/index.ts";
 import { Icons } from "../Icons.ts";
 import { AttachmentImage } from "./AttachmentImage.ts";
@@ -67,6 +68,66 @@ function queuedSendLabel(
   }
 }
 
+/** A queued message where it will land: dashed and unfilled, a turn that has not been sent yet. */
+function QueuedBubble<Msg>(
+  h: Html.H<Msg>,
+  options: {
+    readonly tone: "editing" | "guest" | "default";
+    readonly fold: { readonly icon: typeof CalendarClock; readonly label: string } | null;
+    readonly images: ReadonlyArray<ImageRef>;
+    readonly files: ReadonlyArray<string>;
+    readonly preview: string;
+  },
+) {
+  const { images, files, preview, fold } = options;
+  return h.div
+    .class(
+      "flex min-w-0 max-w-[80%] flex-col gap-2 rounded-2xl border border-dashed px-3 py-2 text-sm",
+      options.tone === "editing"
+        ? "border-primary/60 text-foreground"
+        : options.tone === "guest"
+          ? "border-guest/50 text-muted-foreground"
+          : "border-muted-foreground/40 text-muted-foreground",
+    )
+    .children(
+      fold !== null &&
+        h.span
+          .class("flex min-w-0 items-center gap-1.5 text-muted-foreground")
+          .children(
+            LucideIcon(h, fold.icon, { size: 14 }),
+            h.span.class("min-w-0 truncate").children(fold.label),
+          ),
+      images.length > 0 &&
+        // apps/web QueuedRunsControl: small thumbnails that open the lightbox.
+        h.span.class("flex flex-wrap items-center gap-1").children(
+          images.map((image) =>
+            h.span
+              .key(image.attachmentId)
+              .class("size-8 overflow-hidden rounded-md border border-border/70 bg-background")
+              .children(
+                AttachmentImage(h, {
+                  key: image.attachmentId,
+                  props: { ...image, guestShareId: null, fit: "cover", gallery: images },
+                }),
+              ),
+          ),
+        ),
+      files.length > 0 &&
+        h.span
+          .class("flex flex-wrap gap-1 text-xs")
+          .children(
+            files.map((name, fileIndex) =>
+              h.span.key(`${fileIndex}:${name}`).class("truncate").children(name),
+            ),
+          ),
+      preview &&
+        h.p
+          .class("whitespace-pre-wrap break-words")
+          .attr("dir", markdownProseDirection(preview))
+          .children(preview),
+    );
+}
+
 /**
  * apps/web QueuedRunsControl: the queue at the end of the timeline, each message in a dashed
  * bubble where it will land, with Send now, edit and remove under it. Past three, the rest fold.
@@ -84,14 +145,18 @@ export function QueuedMessages<Msg>(
     readonly editShortcut: string | null;
     /** apps/web queuedRunEditBlockedReason: why no queued message opens in the composer now. */
     readonly editBlockedReason: string | null;
+    /** Sends queued from this client the server has not answered yet, shown as "Saving". */
+    readonly pending?: ReadonlyArray<PendingQueuedSend>;
     readonly on: QueuedMessageHandlers<Msg>;
   },
 ) {
   const { meta, workspaceMissing, on } = options;
-  const total = meta.queued.length;
+  const pending = options.pending ?? [];
+  const total = meta.queued.length + pending.length;
   const collapsible = total > QUEUE_VISIBLE_ROWS;
-  const visible =
-    collapsible && !options.showAll ? meta.queued.slice(0, QUEUE_VISIBLE_ROWS - 1) : meta.queued;
+  const shown = collapsible && !options.showAll ? QUEUE_VISIBLE_ROWS - 1 : total;
+  const visible = meta.queued.slice(0, shown);
+  const visiblePending = pending.slice(0, Math.max(0, shown - meta.queued.length));
   return h.section
     .key("queued")
     .attr(
@@ -154,60 +219,13 @@ export function QueuedMessages<Msg>(
                   h.p
                     .class("me-1 text-[11px] text-muted-foreground")
                     .children(m(msg`${{ name: queued.sender }} (guest)`)),
-                // Dashed and unfilled: a turn that has not been sent yet.
-                h.div
-                  .class(
-                    "flex min-w-0 max-w-[80%] flex-col gap-2 rounded-2xl border border-dashed px-3 py-2 text-sm",
-                    editing
-                      ? "border-primary/60 text-foreground"
-                      : queued.attribution === "guest"
-                        ? "border-guest/50 text-muted-foreground"
-                        : "border-muted-foreground/40 text-muted-foreground",
-                  )
-                  .children(
-                    fold !== null &&
-                      h.span
-                        .class("flex min-w-0 items-center gap-1.5 text-muted-foreground")
-                        .children(
-                          LucideIcon(h, fold.icon, { size: 14 }),
-                          h.span.class("min-w-0 truncate").children(fold.label),
-                        ),
-                    queued.images.length > 0 &&
-                      // apps/web QueuedRunsControl: small thumbnails that open the lightbox.
-                      h.span.class("flex flex-wrap items-center gap-1").children(
-                        queued.images.map((image) =>
-                          h.span
-                            .key(image.attachmentId)
-                            .class(
-                              "size-8 overflow-hidden rounded-md border border-border/70 bg-background",
-                            )
-                            .children(
-                              AttachmentImage(h, {
-                                key: image.attachmentId,
-                                props: {
-                                  ...image,
-                                  guestShareId: null,
-                                  fit: "cover",
-                                  gallery: queued.images,
-                                },
-                              }),
-                            ),
-                        ),
-                      ),
-                    queued.files.length > 0 &&
-                      h.span
-                        .class("flex flex-wrap gap-1 text-xs")
-                        .children(
-                          queued.files.map((name, fileIndex) =>
-                            h.span.key(`${fileIndex}:${name}`).class("truncate").children(name),
-                          ),
-                        ),
-                    preview &&
-                      h.p
-                        .class("whitespace-pre-wrap break-words")
-                        .attr("dir", markdownProseDirection(preview))
-                        .children(preview),
-                  ),
+                QueuedBubble(h, {
+                  tone: editing ? "editing" : queued.attribution === "guest" ? "guest" : "default",
+                  fold,
+                  images: queued.images,
+                  files: queued.files,
+                  preview,
+                }),
                 h.div
                   .class("flex items-center gap-0.5 pe-1 text-xs text-muted-foreground")
                   .children(
@@ -247,7 +265,7 @@ export function QueuedMessages<Msg>(
                             .attr(
                               "title",
                               options.editBlockedReason ??
-                                (index === total - 1 && options.editShortcut !== null
+                                (index === meta.queued.length - 1 && options.editShortcut !== null
                                   ? m(
                                       msg`Edit in the composer (${{ shortcut: options.editShortcut }})`,
                                     )
@@ -273,6 +291,39 @@ export function QueuedMessages<Msg>(
                             .attr("title", m(msg("Remove from queue")))
                             .children(Icons.x(h, 11)),
                         ],
+                  ),
+              );
+          }),
+          visiblePending.map((entry, index) => {
+            const position = meta.queued.length + index + 1;
+            return h.li
+              .key(`pending:${entry.id}`)
+              .attr("aria-label", m(msg`Queued message ${{ position }} of ${{ total }}, not sent`))
+              .attr("data-queued-pending", "true")
+              .class("group/queued flex w-full flex-col items-end gap-1")
+              .children(
+                QueuedBubble(h, {
+                  tone: "default",
+                  fold: null,
+                  images: entry.images,
+                  files: entry.files,
+                  preview: queuedPreviewText(entry.text),
+                }),
+                // apps/web: the server has not answered yet, so the row offers nothing to press.
+                h.div
+                  .class("flex items-center gap-0.5 pe-1 text-xs text-muted-foreground")
+                  .children(
+                    h.span
+                      .class("flex items-center gap-1 px-1")
+                      .children(LucideIcon(h, Clock3, { size: 12 }), m(msg("Saving"))),
+                    Button(h, { variant: "ghost-muted", size: "icon-micro", disabled: true })
+                      .key("edit")
+                      .attr("aria-label", m(msg("Edit queued message")))
+                      .children(ThreadIcons.pencil(h, 11)),
+                    Button(h, { variant: "ghost-muted", size: "icon-micro", disabled: true })
+                      .key("remove")
+                      .attr("aria-label", m(msg("Remove queued message")))
+                      .children(Icons.x(h, 11)),
                   ),
               );
           }),

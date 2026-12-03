@@ -15,7 +15,8 @@ import type { M } from "gt-i18n";
 import { Gauge, TrendingDown, TrendingUp } from "lucide";
 
 import { formatUpcomingTimestamp } from "../../lib/time.ts";
-import { LinkButton, LucideIcon, ScrollArea, Tooltip } from "../../ui/index.ts";
+import { Button, Dialog, LinkButton, LucideIcon, ScrollArea, Tooltip } from "../../ui/index.ts";
+import type { ResetCreditChoiceView } from "../../domain/usage/usageModel.ts";
 import { redactedPlaceholder } from "../settings/AgentsSourceControlLogic.ts";
 import { driverColor } from "../usage/usagePresentation.ts";
 import type { ComposerBannerItem } from "./ComposerBanner.ts";
@@ -31,6 +32,12 @@ export interface UsageLimitsBanner {
   readonly report: UsageLimitsReport;
   /** Account labels the reader revealed; apps/web blurs an email until clicked. */
   readonly revealed: ReadonlyArray<string>;
+  /** apps/web's canManageProviders: whether "Use" can spend a reset credit here. */
+  readonly canRedeem: boolean;
+  readonly redeeming: boolean;
+  /** The last redemption's outcome, under the account it was for. */
+  readonly creditStatus: { readonly account: string; readonly text: string } | null;
+  readonly confirmingCredit: ResetCreditChoiceView | null;
 }
 
 const PACE: Record<LimitPace, { readonly label: string; readonly icon: typeof Gauge }> = {
@@ -230,27 +237,71 @@ const LimitWindows = (
     );
 };
 
-/**
- * apps/web's ResetCredits, without its Use button: redeeming a credit from the composer is not
- * ported, so the banner names what is banked and the Usage page spends it.
- */
-const ResetCredits = (h: H, m: M, account: Account, now: number) => {
+/** apps/web's ResetCredits: what is banked, each with a "Use" that asks before spending it. */
+const ResetCredits = (h: H, m: M, account: Account, now: number, banner: UsageLimitsBanner) => {
   const input =
     account.resetCreditInput ??
     (account.instanceId ? { instanceId: account.instanceId } : undefined);
   const credits = account.limits.resetCredits;
-  if (input === undefined || credits === undefined || credits.availableCount === 0) return null;
-  return h.div
-    .class("flex flex-col gap-1 text-xs text-muted-foreground")
-    .children(
-      resetCreditChoices(credits, input, now, false, m).map((choice) =>
-        h.div
-          .key(choice.key)
-          .class("flex flex-wrap items-center gap-x-3 gap-y-1")
-          .children(h.span.class("tabular-nums").children(choice.summary)),
-      ),
-    );
+  const status = banner.creditStatus?.account === account.id ? banner.creditStatus.text : null;
+  if (input === undefined || credits === undefined) return null;
+  if (credits.availableCount === 0 && status === null) return null;
+  return h.div.class("flex flex-col gap-1 text-xs text-muted-foreground").children(
+    resetCreditChoices(credits, input, now, false, m).map((choice) =>
+      h.div
+        .key(choice.key)
+        .class("flex flex-wrap items-center gap-x-3 gap-y-1")
+        .children(
+          h.span.class("tabular-nums").children(choice.summary),
+          choice.availableCount > 0 &&
+            Button(h, {
+              size: "xs",
+              variant: "outline",
+              disabled: banner.redeeming || !banner.canRedeem,
+              onPress: ComposerMessage.PressedUseCredit({
+                account: account.id,
+                choice: {
+                  key: choice.key,
+                  summary: choice.summary,
+                  actionLabel: choice.actionLabel,
+                  confirmDescription: choice.confirmDescription,
+                  availableCount: choice.availableCount,
+                  input: choice.input,
+                },
+              }),
+            }).children(banner.redeeming ? m(msg("Using…")) : choice.actionLabel),
+        ),
+    ),
+    status !== null && h.span.class("text-foreground").children(status),
+  );
 };
+
+/** apps/web's ResetCreditDialog: redemption spends a credit, so it asks first. */
+const ResetCreditDialog = (h: H, m: M, choice: ResetCreditChoiceView, canRedeem: boolean) =>
+  Dialog.AlertRoot(h, {
+    key: "reset-credit",
+    props: { open: true },
+    onEmit: Dialog.events(h, { onClose: () => ComposerMessage.ClosedCreditDialog() }),
+    view: (dialog) =>
+      Dialog.AlertContent(h, dialog, {
+        children: [
+          Dialog.Header(h).children(
+            Dialog.Title(h, dialog).children(m(msg("Use a reset credit?"))),
+            Dialog.Description(h, dialog).children(choice.confirmDescription),
+          ),
+          Dialog.Footer(h).children(
+            Button(h, {
+              variant: "outline",
+              onPress: ComposerMessage.ClosedCreditDialog(),
+            }).children(m(msg("Cancel"))),
+            Button(h, {
+              disabled: !canRedeem,
+              onPress: ComposerMessage.PressedConfirmCredit(),
+            }).children(m(msg("Use credit"))),
+          ),
+        ],
+      }),
+  });
 
 const UsageLimitsBody = (
   h: H,
@@ -288,12 +339,14 @@ const UsageLimitsBody = (
                           LinkButton(h, { href: externalUsage.url, variant: "link", size: "sm" })
                             .class("self-start")
                             .children(m(msg("Manage usage"))),
-                        ResetCredits(h, m, account, now),
+                        ResetCredits(h, m, account, now, banner),
                       );
                   }),
                   report.notices.map((notice) =>
                     h.span.key(notice).class("text-xs text-muted-foreground").children(notice),
                   ),
+                  banner.confirmingCredit !== null &&
+                    ResetCreditDialog(h, m, banner.confirmingCredit, banner.canRedeem),
                 ),
               ),
             ),

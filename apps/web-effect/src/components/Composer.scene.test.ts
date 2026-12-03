@@ -9,7 +9,9 @@ import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
 import { ComposerNoDeps } from "./Composer.ts";
 import { DismissedPromptSuggestions, DismissedProviderStatuses } from "./composer/composerState.ts";
 import { MountPromptEditor } from "./composer/promptEditor/PromptEditor.ts";
+import { MeasurePermissionsFit } from "./composer/permissionsFit.ts";
 import { DraftReviewComments } from "./composer/reviewComments.ts";
+import { CodexFeedbackSubmissions } from "./composer/codexFeedback.ts";
 
 const props = {
   threadId: ThreadId.make("thread-1"),
@@ -37,13 +39,16 @@ const restingScene = () => {
   for (const pending of s.current.pending) s.keepPending(pending.command);
   return s
     .shared(DraftReviewComments, [])
+    .shared(CodexFeedbackSubmissions, [])
     .shared(DismissedProviderStatuses, [])
     .shared(DismissedPromptSuggestions, [])
     .keepPending("settings")
     .keepPending("catalog")
     .keepPending("notices")
     .mounted(prompt, MountPromptEditor, { _tag: "Left" })
-    .mediaQuery("(width < 40rem)", true);
+    .expectMount(MeasurePermissionsFit({ host: "self" }))
+    .mediaQuery("(width < 40rem)", true)
+    .expectMount(MeasurePermissionsFit({ host: "parent" }));
 };
 
 describe("Composer on a phone", () => {
@@ -52,9 +57,11 @@ describe("Composer on a phone", () => {
   it("rests as one row once focus leaves the prompt", () => {
     restingScene()
       .fire(prompt, "focusin", { within: false })
+      .expectMount(MeasurePermissionsFit({ host: "self" }))
       .expect(surface)
       .toHaveAttributes({ "data-chat-composer-mobile-collapsed": false })
       .fire(prompt, "focusout", { within: false, disabled: false })
+      .expectMount(MeasurePermissionsFit({ host: "parent" }))
       .expect(surface)
       .toHaveAttributes({ "data-chat-composer-mobile-collapsed": "true" });
   });

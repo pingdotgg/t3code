@@ -41,6 +41,7 @@ import {
   type PromptEditorEvent,
 } from "./components/composer/promptEditor/PromptEditor.ts";
 import { TrackHighlightedDescription } from "./components/composer/ComposerControls.ts";
+import { MeasurePermissionsFit } from "./components/composer/permissionsFit.ts";
 import { PreviewComposerInbox } from "./components/preview/PreviewComposerInbox.ts";
 import { terminalContextRecord } from "./components/terminal/terminalContext.ts";
 import type {
@@ -1047,12 +1048,17 @@ it.effect("a reply names the response in a banner and sends it as context", () =
   }).pipe(Effect.provide(composerLayers({ onSend: (input) => sent.push(input) })));
 });
 
+// apps/web measures the footer: the chip moves into the menu once it no longer fits.
 it.effect("a narrow footer's More composer controls menu holds the permissions", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, {
       ...threadComposerProps,
       runtimeMode: "approval-required",
     });
+    yield* play.expect(HtmlLocator.role("button", { name: "More composer controls" })).toBeAbsent();
+    yield* play.expect(HtmlLocator.role("button", { name: /^Permissions:/ })).toExist();
+    yield* play.mounted(MeasurePermissionsFit, true);
+    yield* play.expect(HtmlLocator.role("button", { name: /^Permissions:/ })).toBeAbsent();
     yield* play.click(HtmlLocator.role("button", { name: "More composer controls" }));
     yield* play.click(HtmlLocator.role("menuitemradio", { name: /^Full access/ }));
     // Back on the default mode, neither the chip nor its overflow has anything to show.
@@ -1276,7 +1282,7 @@ it.effect(
 );
 
 // apps/web's /usage-limits: the selected provider's limits open in the banner dock.
-const codexWithLimits = (usageLimits: boolean) =>
+const codexWithLimits = (usageLimits: boolean, resetCredits = 0) =>
   ServerConfigFixtures.serverConfig({
     providers: [
       {
@@ -1303,6 +1309,7 @@ const codexWithLimits = (usageLimits: boolean) =>
                     windowDurationMins: 300,
                   },
                 ],
+                ...(resetCredits > 0 ? { resetCredits: { availableCount: resetCredits } } : {}),
               },
             }
           : {}),
@@ -1310,14 +1317,29 @@ const codexWithLimits = (usageLimits: boolean) =>
     ],
   });
 
-const usageLimitsLayers = (usageLimits: boolean, sent: Array<SendPromptInput>) =>
+const usageLimitsLayers = (usageLimits: boolean, sent: Array<SendPromptInput>, resetCredits = 0) =>
   LayersFixtures.makeTestWith(
     { url: "/threads/thread-1" },
     Layer.merge(
       ComposerApiFixtures.makeMemory({ onSend: (input) => sent.push(input) }),
-      ServerConfigFixtures.makeMemory(codexWithLimits(usageLimits)),
+      ServerConfigFixtures.makeMemory(codexWithLimits(usageLimits, resetCredits)),
     ),
   );
+
+// apps/web's ResetCredits: "Use reset" asks first, then says how the redemption went.
+it.effect("a banked reset credit is spent from the usage limits after confirming", () => {
+  const sent: Array<SendPromptInput> = [];
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.mounted(MountPromptEditor, edited("/usage-limits"));
+    yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+    yield* play.expect(Locator.text("1 reset credit banked")).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Use reset" }));
+    yield* play.expect(Locator.text("Use a reset credit?")).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Use credit" }));
+    yield* play.expect(Locator.text("Reset applied. Your windows have cleared.")).toExist();
+  }).pipe(Effect.provide(usageLimitsLayers(true, sent, 1)));
+});
 
 it.effect("sending /usage-limits opens the provider's usage limits, which Dismiss closes", () => {
   const sent: Array<SendPromptInput> = [];
@@ -1357,4 +1379,30 @@ it.effect("/usage-limits goes to a provider that reports no limits", () => {
     assert.strictEqual(sent[0]?.text, "/usage-limits");
     yield* play.expect(Locator.text("Usage limits")).toBeAbsent();
   }).pipe(Effect.provide(usageLimitsLayers(false, sent)));
+});
+
+// apps/web's /feedback on Codex: the session goes to OpenAI instead of the agent, and a banner
+// reports it with the thread id to copy.
+it.effect("/feedback on Codex uploads the session and shows the feedback thread id", () => {
+  const sent: Array<SendPromptInput> = [];
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.mounted(MountPromptEditor, edited("/feedback flaky tests"));
+    yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+    yield* play.expect(Locator.text("Feedback sent to OpenAI")).toExist();
+    yield* play.expect(Locator.text("Thread ID: feedback-1")).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: "Copy ID" })).toExist();
+    yield* expectDraft(play, "");
+    assert.strictEqual(sent.length, 0);
+
+    yield* play.click(HtmlLocator.role("button", { name: "Dismiss feedback notice" }));
+    yield* play.expect(Locator.text("Feedback sent to OpenAI")).toBeAbsent();
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        { url: "/threads/thread-1" },
+        ComposerApiFixtures.makeMemory({ onSend: (input) => sent.push(input) }),
+      ),
+    ),
+  );
 });

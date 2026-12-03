@@ -1,4 +1,8 @@
 import { projectCloneProgressSummary } from "@t3tools/client-runtime/contract-labels";
+import {
+  codexFeedbackNotice,
+  type CodexFeedbackSubmission,
+} from "@t3tools/client-runtime/state/threads";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
 import { limitRecoveryOwnsSnooze } from "@t3tools/client-runtime/state/thread-execution";
 import { projectCloneDisplayName, type EnvironmentId } from "@t3tools/contracts";
@@ -22,6 +26,7 @@ import {
   Eraser,
   Gauge,
   Info,
+  MessageSquare,
   PenLine,
   RefreshCw,
   Reply,
@@ -685,6 +690,43 @@ const handoffItem = (
   }
 };
 
+/** apps/web's feedbackBannerItem: a Codex `/feedback` upload, sent, or failed. */
+const feedbackItem = (
+  h: H,
+  submission: CodexFeedbackSubmission,
+  m: M,
+): ComposerBannerItem | null => {
+  const notice = codexFeedbackNotice(submission, m);
+  if (notice === null) return null;
+  return {
+    id: `feedback:${submission.id}`,
+    variant:
+      submission.status === "failed" ? "error" : submission.status === "sent" ? "success" : "info",
+    icon: LucideIcon(h, MessageSquare, { size: 12 }),
+    title: notice.title,
+    description: notice.description ?? null,
+    ...(submission.status === "sent"
+      ? {
+          actions: [
+            BannerAction(
+              h,
+              m(msg("Copy ID")),
+              ComposerMessage.PressedCopyFeedbackId({ feedbackId: submission.feedbackId }),
+            ),
+          ],
+        }
+      : {}),
+    ...(submission.status === "uploading"
+      ? {}
+      : {
+          dismiss: {
+            label: m(msg("Dismiss feedback notice")),
+            message: ComposerMessage.DismissedFeedback({ id: submission.id }),
+          },
+        }),
+  };
+};
+
 /** apps/web's heldComposerSendBannerItem: a send waiting for its images. */
 const heldSendItem = (h: H, model: ComposerView, m: M): ComposerBannerItem => {
   const preparing = model.pending.filter(
@@ -728,12 +770,17 @@ export const composerBannerItems = (
     readonly extensionStatuses: ReadonlyArray<string>;
     /** apps/web's opened usage limits panel, with the report its server config gives. */
     readonly usageLimits: UsageLimitsBanner | null;
+    /** This thread's Codex `/feedback` submissions, which apps/web lists first. */
+    readonly feedback: ReadonlyArray<CodexFeedbackSubmission>;
     readonly props: ComposerProps;
     readonly m: M;
   },
 ): ReadonlyArray<ComposerBannerItem> => {
   const { model, m, props } = input;
-  const items: Array<ComposerBannerItem> = [];
+  const items: Array<ComposerBannerItem> = input.feedback.flatMap((submission) => {
+    const item = feedbackItem(h, submission, m);
+    return item === null ? [] : [item];
+  });
   const fallback = props.modelFallback ?? null;
   if (fallback !== null && model.dismissedFallback !== fallback.key) {
     items.push(modelFallbackItem(h, model, fallback, m));

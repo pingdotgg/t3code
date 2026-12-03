@@ -108,6 +108,9 @@ export interface ComposerApiMemoryOptions {
   readonly onRetryConnection?: (environmentId: EnvironmentId) => void;
   readonly refs?: ReadonlyArray<DraftRef>;
   readonly tracksFolders?: boolean;
+  /** Codex `/feedback`: whether the thread has a provider session, and what the upload answers. */
+  readonly providerThreadStarted?: boolean;
+  readonly feedback?: Effect.Effect<string, ComposerRequestError>;
   /** Dictation in place of the microphone and transcriber, which tests never touch. */
   readonly voice?: Partial<ComposerApi["Service"]["voice"]>;
 }
@@ -186,6 +189,10 @@ export const makeMemory = (options?: ComposerApiMemoryOptions) =>
         ),
         setRuntimeMode: () => Effect.void,
         refreshWorkspace: () => Effect.void,
+        canManageProviders: Effect.succeed(true),
+        consumeResetCredit: () => Effect.succeed({ outcome: "reset" }),
+        providerThreadStarted: () => Effect.succeed(options?.providerThreadStarted ?? true),
+        uploadFeedback: () => options?.feedback ?? Effect.succeed("feedback-1"),
         limitRecovery: () => Stream.succeed(null),
         updateLimitRecovery: () => Effect.void,
         providerStatus: () => Stream.succeed(null),

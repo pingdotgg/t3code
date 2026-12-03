@@ -29,6 +29,7 @@ import {
 } from "../../model.ts";
 import { QuestionDraft, SetAsideAnswer } from "../../domain/composer/pendingQuestion.ts";
 import { ReviewCommentContext } from "../panel/reviewCommentContext.ts";
+import { ResetCreditChoiceView } from "../../domain/usage/usageModel.ts";
 import {
   CitedContextRecord,
   ComposerCatalog,
@@ -553,6 +554,8 @@ export const ComposerModel = Schema.Struct({
   dismissedFallback: Schema.NullOr(Schema.String),
   /** apps/web's draft replyTo: the response the next message replies to. */
   replyTo: Schema.NullOr(ResponseContextRecord),
+  /** apps/web's measured controls row: the permissions chip no longer fits beside the picker. */
+  permissionsOverflow: Schema.Boolean,
   /** Workspaces (`provider\u0000cwd`) whose skill scan finished, found or not. */
   scannedWorkspaces: Schema.Array(Schema.String),
   /**
@@ -566,6 +569,14 @@ export const ComposerModel = Schema.Struct({
       running: Schema.Boolean,
       /** Account labels the reader revealed. */
       revealed: Schema.Array(Schema.String),
+      /** apps/web's canManageProviders: this session may spend a reset credit. */
+      canRedeem: Schema.Boolean,
+      /** The reset credit whose confirmation is open, by account id. */
+      confirmingCredit: Schema.NullOr(
+        Schema.Struct({ account: Schema.String, choice: ResetCreditChoiceView }),
+      ),
+      /** The last redemption's outcome, under the account it was for. */
+      creditStatus: Schema.NullOr(Schema.Struct({ account: Schema.String, text: Schema.String })),
     }),
   ),
 });
@@ -789,6 +800,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   /** apps/web's expandMobileComposer: the resting row was pressed. */
   PressedRestingPrompt: {},
   ToggledRuntimeMenu: {},
+  /** The controls row measured whether the permissions chip still fits. */
+  ChangedPermissionsFit: { overflow: Schema.Boolean },
   PickedRuntimeMode: { runtimeMode: RuntimeModeValue },
   FailedSetThreadRuntimeMode: { message: Schema.String },
   FailedSend: {
@@ -902,11 +915,28 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   PressedUseDefaultModel: {},
   DismissedModelFallback: { key: Schema.String },
   /** `/usage-limits` found a report; the panel opens as of the clock read then. */
-  OpenedUsageLimits: { nowMs: Schema.Number },
+  OpenedUsageLimits: { nowMs: Schema.Number, canRedeem: Schema.Boolean },
+  /** A reset credit's "Use" in the usage limits panel, which asks first. */
+  PressedUseCredit: { account: Schema.String, choice: ResetCreditChoiceView },
+  ClosedCreditDialog: {},
+  PressedConfirmCredit: {},
+  CompletedRedeemCredit: { account: Schema.String, status: Schema.String },
   DismissedUsageLimits: {},
   /** The panel's key or the running turn changed while it was open. */
   ChangedUsageLimitsScope: { key: Schema.String, running: Schema.Boolean },
   ToggledUsageLimitsAccount: { account: Schema.String },
+  /**
+   * Codex `/feedback` found whether the thread has a provider session to report on; with one,
+   * the upload starts and the draft clears.
+   */
+  CheckedCodexFeedback: {
+    started: Schema.Boolean,
+    command: Schema.String,
+    reason: Schema.optional(Schema.String),
+  },
+  PressedCopyFeedbackId: { feedbackId: Schema.String },
+  FailedCopyFeedbackId: { message: Schema.String },
+  DismissedFeedback: { id: Schema.String },
   PressedRestoreBranch: {},
   DismissedBranchMismatch: { key: Schema.String },
   PressedHandoffAction: { action: Schema.Literals(["cancel", "adopt", "open", "retry"]) },

@@ -18,6 +18,7 @@ import {
   type EnvironmentSpeechModel,
   MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
   OrchestrationV2LimitRecoveryUpdate,
+  ProviderConsumeResetCreditInput,
   ChatAttachmentId,
   type PreviewAnnotationContextRecord,
   ProjectId,
@@ -56,8 +57,9 @@ import { isClaudeUltrathinkPrompt } from "@t3tools/shared/model";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import { isProviderSkillUserInvocable } from "@t3tools/client-runtime/providerSkills";
 import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, AtomRegistry } from "effect/reactivity";
 import {
   Check,
   CircleAlert,
@@ -250,6 +252,15 @@ import { LiveComposerCatalog } from "../queries/LiveComposerCatalog.ts";
 import { LiveComposerNotices } from "../queries/LiveComposerNotices.ts";
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
 import { DraftReviewComments, ReviewCommentInbox } from "./composer/reviewComments.ts";
+import { CodexFeedbackSubmissions, upsertSubmission } from "./composer/codexFeedback.ts";
+import {
+  type CodexFeedbackSubmission,
+  parseCodexFeedbackCommand,
+} from "@t3tools/client-runtime/state/threads";
+import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { nextId, nextMessageId } from "../lib/clientIds.ts";
+import { PendingQueuedSends, pendingQueuedSendOf } from "./composer/pendingQueuedSends.ts";
+import { MeasurePermissionsFit } from "./composer/permissionsFit.ts";
 import {
   reviewCommentContextId,
   reviewCommentContextLabel,
@@ -528,17 +539,23 @@ class RemoveStash extends Command.Service<RemoveStash>()("t3/ComposerRemoveStash
 const DraftPreviews = Schema.Record(Schema.String, Schema.String);
 
 export class SendPrompt extends Command.Service<SendPrompt>()("t3/ComposerSendPrompt", {
-  args: { input: SendPromptInput, previews: Schema.optional(DraftPreviews) },
+  args: {
+    input: SendPromptInput,
+    previews: Schema.optional(DraftPreviews),
+    /** A send queued behind the running turn shows as "Saving" in this thread key's queue. */
+    queuedKey: Schema.optional(Schema.String),
+  },
   success: Schema.Union([ComposerMessage, Component.Noop]),
   mode: "queue",
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* ComposerApi.ComposerApi;
-      return ({ input, previews }) =>
-        api.sendPrompt(input).pipe(
+      const registry = yield* AtomRegistry.AtomRegistry;
+      return Effect.fn("SendPrompt")(function* ({ input, previews, queuedKey }) {
+        const send = api.sendPrompt(input).pipe(
           Effect.match({
-            onSuccess: () => Component.noop,
+            onSuccess: (): ComposerMessage | Component.Noop => Component.noop,
             onFailure: (error) =>
               ComposerMessage.FailedSend({
                 message: ComposerApi.composerErrorText(error),
@@ -548,6 +565,19 @@ export class SendPrompt extends Command.Service<SendPrompt>()("t3/ComposerSendPr
               }),
           }),
         );
+        if (queuedKey === undefined) return yield* send;
+        const atom = PendingQueuedSends.family(queuedKey);
+        const entry = pendingQueuedSendOf(yield* nextId("queued"), input.text, input.attachments);
+        registry.update(atom, (list) => [...list, entry]);
+        // The server's answer ends the row, and a failure rolls it back with the draft restored.
+        return yield* send.pipe(
+          Effect.ensuring(
+            Effect.sync(() =>
+              registry.update(atom, (list) => list.filter((pending) => pending.id !== entry.id)),
+            ),
+          ),
+        );
+      });
     }),
   );
 }
@@ -908,6 +938,106 @@ class RetryConnection extends Command.Service<RetryConnection>()("t3/ComposerRet
   );
 }
 
+/** Codex `/feedback`'s first step: a thread with no provider session has nothing to report on. */
+class CheckCodexFeedback extends Command.Service<CheckCodexFeedback>()(
+  "t3/ComposerCheckCodexFeedback",
+  {
+    args: { threadId: ThreadId, command: Schema.String, reason: Schema.optional(Schema.String) },
+    success: ComposerMessage,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ComposerApi.ComposerApi;
+      return ({ threadId, command, reason }) =>
+        api.providerThreadStarted(threadId).pipe(
+          Effect.map((started) =>
+            ComposerMessage.CheckedCodexFeedback({
+              started,
+              command,
+              ...(reason === undefined ? {} : { reason }),
+            }),
+          ),
+        );
+    }),
+  );
+}
+
+/**
+ * apps/web's submitCodexFeedback: the submission shows as uploading, then sent or failed. It
+ * writes the thread's shared submissions itself, so a composer that unmounts meanwhile loses none.
+ */
+export class UploadCodexFeedback extends Command.Service<UploadCodexFeedback>()(
+  "t3/ComposerUploadCodexFeedback",
+  {
+    args: {
+      key: Schema.String,
+      threadId: ThreadId,
+      command: Schema.String,
+      reason: Schema.optional(Schema.String),
+    },
+    success: Component.Noop,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ComposerApi.ComposerApi;
+      const registry = yield* AtomRegistry.AtomRegistry;
+      return Effect.fn("UploadCodexFeedback")(function* ({ key, threadId, command, reason }) {
+        const submission = {
+          id: yield* nextMessageId,
+          command,
+          createdAt: DateTime.formatIso(yield* DateTime.now),
+        };
+        const write = (next: Parameters<typeof upsertSubmission>[1]) =>
+          Effect.sync(() =>
+            registry.update(CodexFeedbackSubmissions.family(key), (list) =>
+              upsertSubmission(list, next),
+            ),
+          );
+        yield* write({ ...submission, status: "uploading" });
+        yield* api.uploadFeedback({ threadId, ...(reason === undefined ? {} : { reason }) }).pipe(
+          Effect.matchEffect({
+            onSuccess: (feedbackId) => write({ ...submission, status: "sent", feedbackId }),
+            onFailure: (error) =>
+              write({
+                ...submission,
+                status: "failed",
+                errorMessage:
+                  (error._tag === "ComposerRequestError" && error.cause instanceof Error
+                    ? thrownErrorMessage(error.cause)
+                    : null) ?? error.message,
+              }),
+          }),
+          Effect.onInterrupt(() => write({ ...submission, status: "interrupted" })),
+        );
+        return Component.noop;
+      });
+    }),
+  );
+}
+
+/** apps/web's "Copy ID" on a sent feedback notice. */
+class CopyFeedbackId extends Command.Service<CopyFeedbackId>()("t3/ComposerCopyFeedbackId", {
+  args: { feedbackId: Schema.String },
+  success: Schema.Union([ComposerMessage, Component.Noop]),
+  mode: "switch",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.succeed(({ feedbackId }) =>
+      Effect.tryPromise({
+        try: () => navigator.clipboard.writeText(feedbackId),
+        catch: (cause) => (cause instanceof Error ? cause.message : null),
+      }).pipe(
+        Effect.match({
+          onSuccess: () => Component.noop,
+          onFailure: (message) => ComposerMessage.FailedCopyFeedbackId({ message: message ?? "" }),
+        }),
+      ),
+    ),
+  );
+}
+
 const RecoveryAction = Schema.Literals(["resume", "snooze"]);
 
 class UpdateLimitRecovery extends Command.Service<UpdateLimitRecovery>()(
@@ -1131,6 +1261,12 @@ const storageKeyOf = (props: ComposerProps): string | null =>
   props.threadId !== undefined
     ? threadKey({ environmentId: props.environmentId, threadId: props.threadId })
     : (props.draftKey ?? null);
+
+/** The key a thread's `/feedback` submissions and pending queued sends are kept under; "" without one. */
+const threadKeyOf = (props: ComposerProps) =>
+  props.threadId === undefined
+    ? ""
+    : threadKey({ environmentId: props.environmentId, threadId: props.threadId });
 
 const canSendDirectly = (props: ComposerProps): props is ComposerProps & { threadId: ThreadId } =>
   props.sendsDirectly === true && props.threadId !== undefined;
@@ -1602,6 +1738,7 @@ const FOOTER_FIELDS = [
   "alternateHeld",
   "folderPickable",
   "scannedWorkspaces",
+  "permissionsOverflow",
   "sendAfterUpload",
   "notices",
   "voiceTarget",
@@ -1842,6 +1979,23 @@ const StopButton = (h: Html.H<ComposerMessage>, m: Messages, stopping: boolean) 
  * The composer's footer: attach, pickers, voice and send. Built through `h.lazy` from everything
  * but the prompt text, so a keystroke reuses it instead of rebuilding the pickers and tooltips.
  */
+const permissionsFit = (host: "self" | "parent") =>
+  MeasurePermissionsFit({ host }).pipe(
+    Mount.map((overflow) => ComposerMessage.ChangedPermissionsFit({ overflow })),
+  );
+
+/**
+ * Where the permissions chip or its overflow menu sits in a controls row. The one not shown stays
+ * in the row, out of flow and unreachable, so the row's measurement still knows its width.
+ */
+const PermissionsSlot = (h: Html.H<ComposerMessage>, slot: "chip" | "overflow", shown: boolean) =>
+  h.div
+    .key(slot === "chip" ? "permissions-chip" : "permissions-overflow")
+    .attr(slot === "chip" ? "data-permissions-chip" : "data-permissions-overflow", "true")
+    .attr("aria-hidden", shown ? undefined : "true")
+    .attr("inert", shown ? undefined : "")
+    .class("flex shrink-0 items-center", !shown && "pointer-events-none invisible absolute end-0");
+
 function ComposerFooter(
   h: Html.H<ComposerMessage>,
   props: ComposerProps,
@@ -2039,6 +2193,7 @@ function ComposerFooter(
               .class(
                 "relative flex w-max min-w-0 max-w-full items-center gap-1 text-muted-foreground/70 [&_button]:text-xs!",
               )
+              .onMount(permissionsFit("parent"))
               // apps/web's isInsideRestingComposerControlScope: focus here, or in a menu opened
               // from here, leaves the composer resting. The innermost handler takes the event.
               .on("focusin", () => undefined)
@@ -2048,33 +2203,26 @@ function ComposerFooter(
                 !noProvider &&
                   showPermissions &&
                   runtimeMode !== null && [
-                    // apps/web moves the chip into an overflow menu when the row runs out of room;
-                    // a container query stands in for its measurement, as in the footer.
-                    h.div
-                      .key("permissions-chip")
-                      .class("contents @max-[20rem]/composer-surface:hidden")
-                      .children(
-                        PermissionsChip(h, {
-                          m,
-                          open: model.panel === "runtime",
-                          mode: runtimeMode,
-                          modes: runtimeModes,
-                          iconOnly: true,
-                          emphasized: true,
-                        }),
-                      ),
-                    h.div
-                      .key("permissions-overflow")
-                      .class("hidden @max-[20rem]/composer-surface:contents")
-                      .children(
-                        PermissionsChip(h, {
-                          m,
-                          open: model.panel === "overflow",
-                          mode: runtimeMode,
-                          modes: runtimeModes,
-                          overflow: true,
-                        }),
-                      ),
+                    // apps/web moves the chip into an overflow menu when the row runs out of room.
+                    PermissionsSlot(h, "chip", !model.permissionsOverflow).children(
+                      PermissionsChip(h, {
+                        m,
+                        open: model.panel === "runtime",
+                        mode: runtimeMode,
+                        modes: runtimeModes,
+                        iconOnly: true,
+                        emphasized: true,
+                      }),
+                    ),
+                    PermissionsSlot(h, "overflow", model.permissionsOverflow).children(
+                      PermissionsChip(h, {
+                        m,
+                        open: model.panel === "overflow",
+                        mode: runtimeMode,
+                        modes: runtimeModes,
+                        overflow: true,
+                      }),
+                    ),
                   ],
               ),
           ),
@@ -2102,37 +2250,31 @@ function ComposerFooter(
               h.div
                 .attr("data-chat-composer-controls", "footer")
                 .class("relative flex min-w-0 flex-1 items-center justify-end gap-0.5", takesFooter)
+                .onMount(permissionsFit("self"))
                 .children(
                   leadingControl,
                   showPermissions &&
                     runtimeMode !== null &&
-                    // apps/web moves the chip into an overflow menu when the footer runs out of
-                    // room; a container query stands in for its measurement at the 620px footer.
-                    h.div
-                      .key("permissions-chip")
-                      .class("contents @max-[620px]/composer-surface:hidden")
-                      .children(
-                        PermissionsChip(h, {
-                          m,
-                          open: model.panel === "runtime",
-                          mode: runtimeMode,
-                          modes: runtimeModes,
-                        }),
-                      ),
+                    // apps/web moves the chip into an overflow menu when the footer runs out of room.
+                    PermissionsSlot(h, "chip", !model.permissionsOverflow).children(
+                      PermissionsChip(h, {
+                        m,
+                        open: model.panel === "runtime",
+                        mode: runtimeMode,
+                        modes: runtimeModes,
+                      }),
+                    ),
                   showPermissions &&
                     runtimeMode !== null &&
-                    h.div
-                      .key("permissions-overflow")
-                      .class("hidden @max-[620px]/composer-surface:contents")
-                      .children(
-                        PermissionsChip(h, {
-                          m,
-                          open: model.panel === "overflow",
-                          mode: runtimeMode,
-                          modes: runtimeModes,
-                          overflow: true,
-                        }),
-                      ),
+                    PermissionsSlot(h, "overflow", model.permissionsOverflow).children(
+                      PermissionsChip(h, {
+                        m,
+                        open: model.panel === "overflow",
+                        mode: runtimeMode,
+                        modes: runtimeModes,
+                        overflow: true,
+                      }),
+                    ),
                 ),
               h.div
                 .attr("data-chat-composer-compact-send", compactShown ? "true" : undefined)
@@ -2948,6 +3090,7 @@ type ComposerStep = Component.Update<
   readonly queries: ComposerDataResults;
   readonly reads: {
     readonly reviewComments: ReadonlyArray<ReviewCommentContext>;
+    readonly feedback: ReadonlyArray<CodexFeedbackSubmission>;
     readonly i18n: { readonly locale: string };
   };
 };
@@ -2962,6 +3105,11 @@ const ComposerDef = Html.component({
     i18n: I18n,
     dismissedProviderStatus: DismissedProviderStatuses,
     dismissedPromptSuggestions: DismissedPromptSuggestions,
+    // A draft without a thread has no feedback; "" is that empty member.
+    feedback: {
+      owner: CodexFeedbackSubmissions,
+      select: (_model, props) => threadKeyOf(props),
+    },
     // A draft without a storage key holds no comments; "" is that empty member.
     reviewComments: {
       owner: DraftReviewComments,
@@ -3377,9 +3525,57 @@ class ReadUsageLimitsClock extends Command.Service<ReadUsageLimitsClock>()(
   { args: {}, success: ComposerMessage },
 ) {
   static readonly layer = this.toLayer(
-    Effect.succeed(() =>
-      Effect.map(Clock.currentTimeMillis, (nowMs) => ComposerMessage.OpenedUsageLimits({ nowMs })),
-    ),
+    Effect.gen(function* () {
+      const api = yield* ComposerApi.ComposerApi;
+      return () =>
+        Effect.all({ nowMs: Clock.currentTimeMillis, canRedeem: api.canManageProviders }).pipe(
+          Effect.map(ComposerMessage.OpenedUsageLimits),
+        );
+    }),
+  );
+}
+
+const CREDIT_OUTCOME_TEXT = {
+  reset: msg("Reset applied. Your windows have cleared."),
+  nothingToReset: msg("Nothing to reset right now."),
+  noCredit: msg("No reset credit left."),
+  alreadyRedeemed: msg("That credit was already redeemed."),
+} as const;
+
+/** apps/web's useResetCredit redeem: spends the credit and says how it went. */
+class RedeemResetCredit extends Command.Service<RedeemResetCredit>()(
+  "t3/ComposerRedeemResetCredit",
+  {
+    args: {
+      account: Schema.String,
+      input: ProviderConsumeResetCreditInput,
+      locale: Schema.optional(Schema.String),
+    },
+    success: ComposerMessage,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ComposerApi.ComposerApi;
+      return ({ account, input, locale }) => {
+        const m = messagesFor(locale);
+        return api.consumeResetCredit(input).pipe(
+          Effect.match({
+            onSuccess: (result) =>
+              ComposerMessage.CompletedRedeemCredit({
+                account,
+                status: result.warning ?? m(CREDIT_OUTCOME_TEXT[result.outcome]),
+              }),
+            onFailure: (error) =>
+              ComposerMessage.CompletedRedeemCredit({
+                account,
+                status:
+                  errorDisplayMessage(error.cause, m) ?? m(msg("Could not use the reset credit.")),
+              }),
+          }),
+        );
+      };
+    }),
   );
 }
 
@@ -3430,6 +3626,7 @@ const usageLimitsBanner = (
   model: ComposerModel,
   props: ComposerProps,
   serverConfig: AsyncResult.AsyncResult<ServerConfig, unknown>,
+  redeeming: boolean,
 ) => {
   const panel = model.usageLimits;
   if (
@@ -3447,7 +3644,15 @@ const usageLimitsBanner = (
   // A fresh id per opening: the stack keeps the last dismissed id as "exiting".
   return report === null
     ? null
-    : { id: `usage-limits:${panel.key}:${panel.nowMs}`, report, revealed: panel.revealed };
+    : {
+        id: `usage-limits:${panel.key}:${panel.nowMs}`,
+        report,
+        revealed: panel.revealed,
+        canRedeem: panel.canRedeem,
+        redeeming,
+        creditStatus: panel.creditStatus,
+        confirmingCredit: panel.confirmingCredit?.choice ?? null,
+      };
 };
 
 const usageLimitsUnavailable = (m: Messages) =>
@@ -4317,6 +4522,28 @@ const openAttachment = ($: ComposerStep, id: string) => {
 const retryUpload = (entry: PendingAttachment) =>
   UploadFile.make({ file: entry.file, pendingId: entry.id });
 
+/**
+ * apps/web's codexFeedbackOffered: on a Codex model, alone and with nothing but the prompt in the
+ * draft, `/feedback [reason]` reports the session to OpenAI instead of sending. A reply stays.
+ */
+const codexFeedbackCommand = ($: ComposerStep, text: string) =>
+  findCatalogProvider(viewOf($).catalog, $.props.provider)?.driver === "codex" &&
+  ($.props.selectedModels?.length ?? 0) <= 1 &&
+  $.model.pending.length === 0 &&
+  $.model.annotations.length === 0 &&
+  $.model.threadMentions.length === 0 &&
+  $.reads.reviewComments.length === 0
+    ? parseCodexFeedbackCommand(text)
+    : null;
+
+const codexThreadNeeded = (m: Messages) =>
+  Toast.add({
+    id: "composer-codex-feedback",
+    variant: "warning",
+    title: m(msg("Start a Codex thread first")),
+    description: m(msg("Send a message before you submit feedback.")),
+  });
+
 const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
   const replacing = $.model.replacing;
   if (replacing !== null) return submitReplacement($, replacing);
@@ -4330,6 +4557,20 @@ const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
     return annotation === undefined || linked.has(annotation);
   });
   if ((text.length === 0 && attachments.length === 0) || $.props.isSending) return $.model;
+  // apps/web holds every send while a `/feedback` upload is on its way.
+  if ($.reads.feedback.some((submission) => submission.status === "uploading")) return $.model;
+  const feedback = attachments.length === 0 ? codexFeedbackCommand($, text) : null;
+  if (feedback !== null) {
+    return $.props.threadId === undefined
+      ? $.send(Toast.Owner, codexThreadNeeded(messagesFor($.reads.i18n.locale)))
+      : $.run(
+          CheckCodexFeedback.make({
+            threadId: $.props.threadId,
+            command: text,
+            ...(feedback.reason === undefined ? {} : { reason: feedback.reason }),
+          }),
+        );
+  }
   if (sendBlockReason($.model, $.props, lostFiles($.model).length) !== null) return $.model;
   // apps/web holds a send while images are still being prepared, and sends once they are.
   if ($.model.uploading > 0) return $.evolve({ sendAfterUpload: true });
@@ -4423,7 +4664,11 @@ const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
             runtimeMode: effectiveRuntimeMode($.model, $.props),
             previews,
           })
-        : SendPrompt.make({ input, previews }),
+        : SendPrompt.make({
+            input,
+            previews,
+            ...(input.dispatchMode === "queue" ? { queuedKey: threadKeyOf($.props) } : {}),
+          }),
     );
     return variant === "newThread" && side === null
       ? sent.run(
@@ -4862,6 +5107,7 @@ export const ComposerNoDeps = ComposerDef.make({
       voiceTarget: "prompt",
       dismissedFallback: null,
       scannedWorkspaces: [],
+      permissionsOverflow: false,
       usageLimits: null,
       typingEdits: 0,
       shownQuestion: null,
@@ -5723,15 +5969,51 @@ export const ComposerNoDeps = ComposerDef.make({
         : pickModel($, fallback.defaultProvider, fallback.defaultModel);
     },
     DismissedModelFallback: ($, { key }) => $.evolve({ dismissedFallback: key }),
-    OpenedUsageLimits: ($, { nowMs }) =>
+    OpenedUsageLimits: ($, { nowMs, canRedeem }) =>
       $.evolve({
         usageLimits: {
           key: usageLimitsKey($.props),
           nowMs,
           running: $.props.isRunning,
           revealed: [],
+          canRedeem,
+          confirmingCredit: null,
+          creditStatus: null,
         },
       }),
+    PressedUseCredit: ($, { account, choice }) => {
+      const panel = $.model.usageLimits;
+      return panel === null || !panel.canRedeem
+        ? $.model
+        : $.evolve({ usageLimits: { ...panel, confirmingCredit: { account, choice } } });
+    },
+    ClosedCreditDialog: ($) => {
+      const panel = $.model.usageLimits;
+      return panel === null
+        ? $.model
+        : $.evolve({ usageLimits: { ...panel, confirmingCredit: null } });
+    },
+    PressedConfirmCredit: ($) => {
+      const panel = $.model.usageLimits;
+      const confirming = panel?.confirmingCredit ?? null;
+      return panel === null || confirming === null
+        ? $.model
+        : $.evolve({
+            usageLimits: { ...panel, confirmingCredit: null, creditStatus: null },
+          }).run(
+            RedeemResetCredit.make({
+              account: confirming.account,
+              input: confirming.choice.input,
+              locale: $.reads.i18n.locale,
+            }),
+          );
+    },
+    CompletedRedeemCredit: ($, { account, status }) => {
+      const panel = $.model.usageLimits;
+      return panel === null
+        ? $.model
+        : $.evolve({ usageLimits: { ...panel, creditStatus: { account, text: status } } });
+    },
     DismissedUsageLimits: ($) => $.evolve({ usageLimits: null }),
     ChangedUsageLimitsScope: ($, { key, running }) => {
       const panel = $.model.usageLimits;
@@ -5759,6 +6041,7 @@ export const ComposerNoDeps = ComposerDef.make({
       $.emit(ComposerEvents.DismissedBranchMismatch({ key })),
     PressedHandoffAction: ($, { action }) => $.emit(ComposerEvents.RequestedHandoff({ action })),
     DismissedHandoff: ($, { handoffId }) => $.emit(ComposerEvents.DismissedHandoff({ handoffId })),
+    ChangedPermissionsFit: ($, { overflow }) => $.evolve({ permissionsOverflow: overflow }),
     ToggledRuntimeMenu: ($) =>
       $.props.runtimeMode === undefined
         ? $.model
@@ -6280,6 +6563,42 @@ export const ComposerNoDeps = ComposerDef.make({
           );
     },
     CompletedRefreshProviderStatus: ($) => $.evolve({ providerRefreshing: false }),
+    CheckedCodexFeedback: ($, { started, command, reason }) => {
+      const key = threadKeyOf($.props);
+      if (!started || $.props.threadId === undefined) {
+        return $.send(Toast.Owner, codexThreadNeeded(messagesFor($.reads.i18n.locale)));
+      }
+      const upload = UploadCodexFeedback.make({
+        key,
+        threadId: $.props.threadId,
+        command,
+        ...(reason === undefined ? {} : { reason }),
+      });
+      // The draft clears as the upload starts, unless it was edited meanwhile; a reply stays.
+      return $.model.draft.trim() === command
+        ? writeDraft($, "", 0).evolve(typingStopped($.model)).run(upload)
+        : $.run(upload);
+    },
+    PressedCopyFeedbackId: ($, { feedbackId }) => $.run(CopyFeedbackId.make({ feedbackId })),
+    FailedCopyFeedbackId: ($, { message }) => {
+      const m = messagesFor($.reads.i18n.locale);
+      return $.send(
+        Toast.Owner,
+        Toast.add({
+          id: "composer-copy-feedback-id",
+          variant: "error",
+          title: m(msg("Could not copy thread ID")),
+          description: message === "" ? m(msg("An error occurred.")) : message,
+        }),
+      );
+    },
+    DismissedFeedback: ($, { id }) =>
+      $.run(
+        CodexFeedbackSubmissions.set(
+          threadKeyOf($.props),
+          $.reads.feedback.filter((submission) => submission.id !== id),
+        ),
+      ),
     DismissedProviderStatus: ($, { key }) =>
       $.run(DismissedProviderStatuses.set([...$.reads.dismissedProviderStatus, key])),
     PressedOpenProviderSetup: ($) =>
@@ -6832,7 +7151,13 @@ export const ComposerNoDeps = ComposerDef.make({
                 onThread: props.threadId !== undefined,
                 disconnecting: h.isRunning(DisconnectServer),
                 extensionStatuses: props.extensionStatuses ?? [],
-                usageLimits: usageLimitsBanner(model, props, h.queries.serverConfig),
+                usageLimits: usageLimitsBanner(
+                  model,
+                  props,
+                  h.queries.serverConfig,
+                  h.isRunning(RedeemResetCredit),
+                ),
+                feedback: h.reads.feedback,
                 props,
                 m,
               }),
@@ -7057,6 +7382,9 @@ export const Composer = ComposerNoDeps.pipe(
       RemoveStash.layer,
       SetThreadRuntimeMode.layer,
       UpdateLimitRecovery.layer,
+      CheckCodexFeedback.layer,
+      UploadCodexFeedback.layer,
+      CopyFeedbackId.layer,
       RefreshProviderStatus.layer,
       RunProjectCloneAction.layer,
       SendPrompt.layer,
@@ -7085,6 +7413,7 @@ export const Composer = ComposerNoDeps.pipe(
       LiveComposerNotices.layer,
       LiveServerConfig.layer,
       ReadUsageLimitsClock.layer,
+      RedeemResetCredit.layer,
     ),
   ),
 );

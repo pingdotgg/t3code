@@ -1,4 +1,7 @@
 import {
+  AuthProvidersManageScope,
+  type ProviderConsumeResetCreditInput,
+  type ProviderConsumeResetCreditResult,
   DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
   EnvironmentId,
   CommandId,
@@ -110,6 +113,8 @@ const COMPOSER_FAILURES = {
   forkSideChat: "Side chat failed",
   promptSuggestion: "Prompt suggestion failed",
   ensureScratch: "Could not start without a project",
+  uploadFeedback: "Could not send feedback to OpenAI",
+  consumeResetCredit: "Could not use the reset credit.",
 } as const;
 
 export class ComposerRequestError extends Schema.TaggedError<ComposerRequestError>()(
@@ -126,6 +131,8 @@ export class ComposerRequestError extends Schema.TaggedError<ComposerRequestErro
       "ensureScratch",
       "limitRecovery",
       "projectClone",
+      "uploadFeedback",
+      "consumeResetCredit",
     ]),
     cause: Schema.Defect(),
   },
@@ -200,6 +207,10 @@ export const composerErrorText = (error: { readonly _tag: string; readonly messa
       return withDetail(msg("Could not change auto-resume"), cause);
     case "projectClone":
       return asText(msg`Project clone action failed: ${{ error: cause }}`);
+    case "uploadFeedback":
+      return withDetail(msg("Could not send feedback to OpenAI"), cause);
+    case "consumeResetCredit":
+      return withDetail(msg("Could not use the reset credit."), cause);
   }
 };
 
@@ -287,6 +298,19 @@ export class ComposerApi extends Context.Service<
     ) => Effect.Effect<ThreadId, ComposerError>;
     /** Deletes a side chat that got no message or run, after its start failed past the fork. */
     readonly discardSideChat: (threadId: ThreadId) => Effect.Effect<void>;
+    /** Whether the thread has a provider session, which Codex `/feedback` reports on. */
+    readonly providerThreadStarted: (threadId: ThreadId) => Effect.Effect<boolean>;
+    /** Codex `/feedback`: uploads the thread's session logs; answers the feedback thread id. */
+    readonly uploadFeedback: (input: {
+      readonly threadId: ThreadId;
+      readonly reason?: string;
+    }) => Effect.Effect<string, ComposerError>;
+    /** apps/web's AuthProvidersManageScope: this session may spend the provider's reset credits. */
+    readonly canManageProviders: Effect.Effect<boolean>;
+    /** Spends a provider account's banked usage reset. */
+    readonly consumeResetCredit: (
+      input: ProviderConsumeResetCreditInput,
+    ) => Effect.Effect<ProviderConsumeResetCreditResult, ComposerError>;
     /** apps/web's usage-limit recovery state for a thread whose latest run hit a limit. */
     readonly limitRecovery: (threadId: ThreadId) => Stream.Stream<LimitRecoveryNotice | null>;
     readonly updateLimitRecovery: (input: {
@@ -1491,6 +1515,48 @@ const make = Effect.gen(function* () {
       Stream.changesWith((a, b) => JSON.stringify(a) === JSON.stringify(b)),
     );
 
+  const providerThreadStarted = Effect.fn("ComposerApi.providerThreadStarted")(function* (
+    threadId: ThreadId,
+  ) {
+    const environmentId = yield* rpc.environmentId;
+    const snapshot = Option.flatMap(
+      yield* Stream.runHead(shells.changes(environmentId)),
+      (state) => state.snapshot,
+    );
+    if (Option.isNone(snapshot)) return false;
+    const thread = snapshot.value.threads.find((candidate) => candidate.id === threadId);
+    return (thread?.activeProviderThreadId ?? null) !== null;
+  });
+
+  const uploadFeedback = Effect.fn("ComposerApi.uploadFeedback")(
+    function* (input: { readonly threadId: ThreadId; readonly reason?: string }) {
+      const client = yield* rpc.client;
+      const result = yield* client[WS_METHODS.providerUploadFeedback]({
+        threadId: input.threadId,
+        ...(input.reason === undefined ? {} : { reason: input.reason }),
+      });
+      return result.feedbackId;
+    },
+    Effect.mapError((cause) => new ComposerRequestError({ operation: "uploadFeedback", cause })),
+  );
+
+  const canManageProviders = rpc.environmentId.pipe(
+    Effect.flatMap(environments.sessionGrants),
+    Effect.map((grants) => grants.scopes.includes(AuthProvidersManageScope)),
+    Effect.orElseSucceed(() => false),
+    Effect.withSpan("ComposerApi.canManageProviders"),
+  );
+
+  const consumeResetCredit = Effect.fn("ComposerApi.consumeResetCredit")(
+    function* (input: ProviderConsumeResetCreditInput) {
+      const client = yield* rpc.client;
+      return yield* client[WS_METHODS.providerConsumeResetCredit](input);
+    },
+    Effect.mapError(
+      (cause) => new ComposerRequestError({ operation: "consumeResetCredit", cause }),
+    ),
+  );
+
   const updateLimitRecovery = Effect.fn("ComposerApi.updateLimitRecovery")(function* (input: {
     readonly threadId: ThreadId;
     readonly limitRecovery: OrchestrationV2LimitRecoveryUpdate;
@@ -1550,6 +1616,10 @@ const make = Effect.gen(function* () {
 
   return {
     catalog,
+    providerThreadStarted,
+    uploadFeedback,
+    canManageProviders,
+    consumeResetCredit,
     limitRecovery,
     updateLimitRecovery,
     providerStatus,
