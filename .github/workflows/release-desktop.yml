@@ -36,6 +36,10 @@ on:
       AZURE_TRUSTED_SIGNING_PUBLISHER_NAME:
         required: false
     inputs:
+      download_dependency_verification:
+        required: false
+        default: true
+        type: boolean
       label:
         required: true
         type: string
@@ -170,6 +174,7 @@ jobs:
       # pnpm checks the lockfile and policy before reusing this result. A missing
       # artifact leaves the cache empty, so installation runs the checks again.
       - name: Download dependency verification
+        if: inputs.download_dependency_verification
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -423,7 +428,14 @@ jobs:
           security unlock-keychain -p "$keychain_password" "$keychain"
           security import "$cert_path" -k "$keychain" -P "$CSC_KEY_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" >/dev/null
-          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          existing_keychains="$(security list-keychains -d user)"
+          keychain_search_list=("$keychain")
+          while IFS= read -r entry; do
+            if [[ "$entry" =~ ^[[:space:]]*\"(.*)\"$ ]]; then
+              keychain_search_list+=("${BASH_REMATCH[1]}")
+            fi
+          done <<< "$existing_keychains"
+          security list-keychains -d user -s "${keychain_search_list[@]}"
           identity="$(security find-identity -v -p codesigning "$keychain" | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -n 1)"
           if [[ -z "$identity" ]]; then
             echo "No Developer ID Application identity found in CSC_LINK." >&2

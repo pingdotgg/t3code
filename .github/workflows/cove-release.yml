@@ -19,14 +19,16 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       channel: ${{ steps.version.outputs.channel }}
+      dependency_verification_uploaded: ${{ steps.dependency_verification.outputs.artifact-id != '' }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          fetch-depth: 0
-          sparse-checkout: |
-            /*
-            !/.repos/
-          sparse-checkout-cone-mode: false
+      # The vendored gitlinks have no .gitmodules entries for checkout's auth cleanup.
+      - name: Checkout release and branch history
+        run: |
+          git init .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags --filter=blob:none origin "$GITHUB_SHA" refs/heads/covecode:refs/remotes/origin/covecode
+          git sparse-checkout set --no-cone '/*' '!/.repos/'
+          git checkout --detach "$GITHUB_SHA"
       - id: version
         name: Verify release tag and select channel
         run: |
@@ -44,6 +46,15 @@ jobs:
           echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
           echo "channel=$channel" >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/setup-ci-deps
+      - name: Upload dependency verification
+        id: dependency_verification
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release-dependency-verification
+          path: ${{ runner.temp }}/pnpm-metadata/lockfile-verified.jsonl
+          if-no-files-found: ignore
+          retention-days: 1
       - run: node scripts/update-release-package-versions.ts "${GITHUB_REF_NAME#v}"
       - run: vp run build:desktop:bundle
       # Upload only the expected hidden file, without opting all build outputs into hidden uploads.
@@ -140,6 +151,7 @@ jobs:
       version: ${{ needs.bundle.outputs.version }}
       ref: ${{ github.sha }}
       release_channel: ${{ needs.bundle.outputs.channel }}
+      download_dependency_verification: ${{ needs.bundle.outputs.dependency_verification_uploaded == 'true' }}
       relay_client_tracing: false
       relay_url: ""
       clerk_publishable_key: ""
@@ -170,12 +182,13 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          sparse-checkout: |
-            /*
-            !/.repos/
-          sparse-checkout-cone-mode: false
+      - name: Checkout
+        run: |
+          git init .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags --depth=1 --filter=blob:none origin "$GITHUB_SHA"
+          git sparse-checkout set --no-cone '/*' '!/.repos/'
+          git checkout --detach FETCH_HEAD
       - uses: ./.github/actions/setup-ci-deps
         with:
           install-args: --filter=@t3tools/scripts...
