@@ -1013,10 +1013,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       // \intbl is a paragraph property, so it lasts until \pard resets the paragraph.
       else if (word === "intbl" || word === "pard") {
         state.inTable = word === "intbl";
-        if (word === "pard") {
-          state.pageBreakBefore = false;
-          if (noteDepth === undefined) pageBreakDue = false;
-        }
+        if (word === "pard") state.pageBreakBefore = false;
       } else if (word === "plain")
         state = {
           ...state,
@@ -1054,7 +1051,6 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       // and inside a footnote html holds the note, not the page.
       else if (word === "pagebb" && noteDepth === undefined) {
         state.pageBreakBefore = arg !== 0;
-        pageBreakDue = false;
         if (!hidden() && arg !== 0 && html) finishPage();
       } else if (word === "cell" || word === "nestcell") emit("\t", state.skip);
       else if (word === "nestrow" && (!state.skip || state.nestedTableProperties)) {
