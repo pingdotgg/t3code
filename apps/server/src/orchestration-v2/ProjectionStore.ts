@@ -232,6 +232,7 @@ export type ProjectionSettlementCandidate = Pick<
   | "branch"
   | "worktreePath"
   | "lineage"
+  | "delegatedFrom"
   | "pullRequests"
   | "linkedPullRequest"
   | "branchPullRequest"
@@ -9425,7 +9426,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ON r.run_id = ${presentedShellRunId(sql.literal("t.thread_id"))}
             LEFT JOIN orchestration_v2_projection_runs blocked
               ON blocked.run_id = ${latestExecutedRunId(sql.literal("t.thread_id"))}
-              AND blocked.status = 'failed'
+              AND blocked.status = 'failed' AND r.status IS NOT 'queued'
             WHERE t.deleted_at IS NULL${threadId === undefined ? sql`` : sql` AND t.thread_id = ${threadId}`}
               AND json_extract(t.payload_json, '$.archivedAt') IS NULL
               AND json_extract(t.payload_json, '$.settledOverride') IS NULL

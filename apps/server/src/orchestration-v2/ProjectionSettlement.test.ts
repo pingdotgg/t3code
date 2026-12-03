@@ -84,7 +84,6 @@ const createRun = Effect.fn(function* (
   status: OrchestrationV2Run["status"] = "completed",
   ordinal = 1,
   at = old,
-  queueHeld = false,
 ) {
   const store = yield* ProjectionStore.ProjectionStoreV2;
   const runId = RunId.make(`run:${threadId}:${ordinal}`);
@@ -104,7 +103,6 @@ const createRun = Effect.fn(function* (
       rootNodeId: null,
       activeAttemptId: null,
       status,
-      queueHeld,
       requestedAt: at,
       startedAt: status === "queued" ? null : at,
       completedAt: ["completed", "rolled_back", "failed"].includes(status) ? at : null,
@@ -240,20 +238,31 @@ it.effect("sql: a failed latest run blocks merge settlement until a successful f
       });
     });
     assert.isNull(yield* resolve);
-    const queuedRunId = yield* createRun(threadId, "queued", 2, now, true);
+    const queuedRunId = yield* createRun(threadId, "queued", 2, now);
+    const [queuedCandidate] = yield* store.getSettlementCandidates(threadId);
+    assert.equal(queuedCandidate?.status, "queued");
+    assert.isNull(yield* resolve);
+    const queuedRun = yield* store.getRun(threadId, queuedRunId);
+    assert.isDefined(queuedRun);
+    const heldRun = { ...queuedRun!, queueHeld: true };
+    yield* store.apply({
+      id: EventId.make("event:failed-after-merge:queued-held"),
+      type: "run.updated",
+      threadId,
+      occurredAt: now,
+      payload: heldRun,
+    });
     const [heldCandidate] = yield* store.getSettlementCandidates(threadId);
     assert.equal(heldCandidate?.latestRunId, failedRunId);
     assert.equal(heldCandidate?.status, "failed");
     assert.isNull(yield* resolve);
-    const queuedRun = yield* store.getRun(threadId, queuedRunId);
-    assert.isDefined(queuedRun);
     // Cancelling the held message later does not resolve the failure.
     yield* store.apply({
       id: EventId.make("event:failed-after-merge:queued-cancelled"),
       type: "run.updated",
       threadId,
       occurredAt: now,
-      payload: { ...queuedRun!, status: "cancelled", queuePosition: null, completedAt: now },
+      payload: { ...heldRun, status: "cancelled", queuePosition: null, completedAt: now },
     });
     const [cancelledCandidate] = yield* store.getSettlementCandidates(threadId);
     assert.equal(cancelledCandidate?.latestRunId, failedRunId);
