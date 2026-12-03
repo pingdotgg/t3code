@@ -36,9 +36,11 @@ import {
   resolveAssistantMessageCopyState,
   resolveTimelineMinimapHitStrip,
   type MessagesTimelineRow,
+  type MessagesTimelineRowsInput,
   workEntryDisplayLabel,
   workEntryReadOutput,
 } from "./MessagesTimeline.logic";
+import { scheduledTimelineTestFixture } from "./scheduledTimeline.test-fixtures";
 import { workEntryIconName } from "./TimelineWorkEntryRow.logic";
 
 describe("resolveTimelineMinimapHitStrip", () => {
@@ -75,6 +77,106 @@ describe("resolveAssistantMessageCopyState", () => {
 });
 
 describe("deriveMessagesTimelineRows", () => {
+  describe("scheduled finals", () => {
+    const { fx, run, prompt, scheduled, commentary, final, entries } =
+      scheduledTimelineTestFixture();
+    const rows = (
+      timelineEntries: TimelineEntry[],
+      runs: NonNullable<MessagesTimelineRowsInput["runs"]> = [run],
+      toolCallVisibility?: "zen",
+    ) =>
+      deriveMessagesTimelineRows({
+        timelineEntries,
+        runs,
+        isWorking: false,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+        ...(toolCallVisibility ? { toolCallVisibility } : {}),
+      });
+    const turn = entries(scheduled, commentary, final);
+    it.each([
+      ["interactive prompt", entries(prompt, final), [run]],
+      [
+        "human steer",
+        entries(
+          scheduled,
+          commentary,
+          {
+            ...prompt,
+            ...fx.base("steer", run.id, 2),
+            messageId: MessageId.make("steer"),
+            inputIntent: "steer",
+          },
+          final,
+        ),
+        [run],
+      ],
+      ["different starting message", turn, [{ ...run, userMessageId: MessageId.make("other") }]],
+      ["failed run", turn, [{ ...run, status: "failed" }]],
+      ["interrupted run", turn, [{ ...run, status: "interrupted" }]],
+      ["nonfinal phase", entries(scheduled, commentary, { ...final, phase: "commentary" }), [run]],
+      ["unfinished final", entries(scheduled, commentary, { ...final, status: "running" }), [run]],
+      ["async delivery", entries(scheduled, commentary, { ...final, delivery: "async" }), [run]],
+      ["omitted text", entries(scheduled, commentary, { ...final, textOmitted: true }), [run]],
+      [
+        "attachment",
+        entries(scheduled, commentary, {
+          ...final,
+          attachments: [
+            { type: "file", id: "file", name: "report.txt", mimeType: "text/plain", sizeBytes: 8 },
+          ],
+        }),
+        [run],
+      ],
+      [
+        "written report",
+        entries(scheduled, commentary, { ...final, text: "The fixture changed." }),
+        [run],
+      ],
+    ] as const)("keeps the final for %s", (_label, timelineEntries, runs) => {
+      expect(
+        rows(timelineEntries, runs).some(
+          (row) => row.kind === "message" && row.id === final.messageId,
+        ),
+      ).toBe(true);
+    });
+
+    it("keeps a prior real answer but folds scheduled commentary before a whitespace-only final", () => {
+      const blank = { ...final, text: " \n\t" };
+      expect(rows(entries(scheduled, commentary, blank)).map((row) => row.id)).toEqual([
+        prompt.messageId,
+        `turn-fold:${run.id}`,
+      ]);
+      const real = {
+        ...commentary,
+        phase: "final_answer" as const,
+        text: "There were two failures.",
+      };
+      expect(rows(entries(scheduled, real, blank)).map((row) => row.id)).toEqual([
+        prompt.messageId,
+        real.messageId,
+      ]);
+    });
+
+    it("keeps the empty final even when zen hides a completed error", () => {
+      const error = {
+        ...fx.base("error", run.id, 2),
+        type: "error" as const,
+        retry: { attempt: 1, maxAttempts: 3, retryDelayMs: null },
+        failure: {
+          class: "transport_error" as const,
+          message: "Interrupted",
+          code: null,
+          retryable: true,
+        },
+      };
+      const ids = rows(entries(scheduled, commentary, error, final), [run], "zen").map(
+        (row) => row.id,
+      );
+      expect(ids).toEqual([scheduled.messageId, final.messageId]);
+    });
+  });
+
   it.each([
     ["html-render", "reply-run", true],
     ["mcp-app", "reply-run", true],

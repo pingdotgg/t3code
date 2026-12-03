@@ -64,6 +64,7 @@ import {
   type OrchestrationV2IdleCompaction,
   type WorktreeSetupSnapshot,
   type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2Run,
   type RunAttemptId,
   type RuntimeRequestId,
   RunId,
@@ -1053,16 +1054,19 @@ function deriveActiveVisualResponseRunIds(input: {
   return runIds;
 }
 
-function timelineEntryFailedItem(entry: TimelineEntry) {
+function timelineEntryErrorItem(entry: TimelineEntry) {
   const item =
     entry.kind === "event"
       ? entry.projectedItem.item
       : entry.kind === "work"
         ? entry.entry.projectedItem?.item
         : null;
-  return item?.type === "error" && item.status === "failed" && item.parentItemId === null
-    ? item
-    : null;
+  return item?.type === "error" ? item : null;
+}
+
+function timelineEntryFailedItem(entry: TimelineEntry) {
+  const item = timelineEntryErrorItem(entry);
+  return item?.status === "failed" && item.parentItemId === null ? item : null;
 }
 
 function failedTimelineRunIds(
@@ -1106,22 +1110,77 @@ function isBlankSettledReply(message: ChatMessage): boolean {
   );
 }
 
-/** A settled empty reply says nothing once its run has a real one. */
-function withoutSupersededBlankReplies(
-  timelineEntries: ReadonlyArray<TimelineEntry>,
-): ReadonlyArray<TimelineEntry> {
+/** Decide blanks before filtering work: a hidden diagnostic or embedded result still counts. */
+function classifyBlankReplies({
+  timelineEntries,
+  runs,
+}: Pick<MessagesTimelineRowsInput, "timelineEntries" | "runs">) {
+  const quietMessageIds = new Set<MessageId>();
+  const diagnosticRunIds = new Set<RunId>();
   const isBlank = (entry: TimelineEntry) =>
     entry.kind === "message" && isBlankSettledReply(entry.message);
-  if (!timelineEntries.some(isBlank)) return timelineEntries;
+  if (!timelineEntries.some(isBlank))
+    return { entries: timelineEntries, quietMessageIds, diagnosticRunIds };
+
   const answeredRunIds = new Set<RunId>();
+  const scheduledPromptByRun = new Map<RunId, MessageId | null>();
+  const emptyFinalByRun = new Map<RunId, MessageId>();
+  const errorRunIds = new Set<RunId>();
+  const embeddedRunIds = new Set<RunId>();
   for (const entry of timelineEntries) {
+    if (entry.kind !== "message") {
+      if ((entry.kind === "html-render" || entry.kind === "mcp-app") && entry.runId !== null) {
+        embeddedRunIds.add(entry.runId);
+      }
+      const errorRunId = timelineEntryErrorItem(entry)?.runId;
+      if (errorRunId) errorRunIds.add(errorRunId);
+      continue;
+    }
+    const { role, runId, id, scheduledTaskId } = entry.message;
+    if (runId === null) continue;
+    if (role === "user") {
+      if (scheduledTaskId !== undefined) scheduledPromptByRun.set(runId, id);
+      // A later human steer needs an answer even if automation started the run.
+      else if (scheduledPromptByRun.has(runId)) scheduledPromptByRun.set(runId, null);
+      continue;
+    }
+    if (role !== "assistant") continue;
+    const item = entry.projectedItem?.item;
+    const scheduled = scheduledPromptByRun.has(runId);
+    const blank = isBlankSettledReply(entry.message);
+    // Scheduled progress belongs under Worked; it cannot supersede the final reply.
     if (
-      entry.kind === "message" &&
-      entry.message.role === "assistant" &&
-      entry.message.runId != null &&
-      !isBlank(entry)
+      !blank &&
+      !(scheduled && item?.type === "assistant_message" && item.phase === "commentary")
     ) {
-      answeredRunIds.add(entry.message.runId);
+      answeredRunIds.add(runId);
+    }
+    if (!scheduled) continue;
+    if (
+      blank &&
+      item?.type === "assistant_message" &&
+      item.phase === "final_answer" &&
+      item.status === "completed" &&
+      item.delivery !== "async" &&
+      !item.textOmitted
+    ) {
+      emptyFinalByRun.set(runId, id);
+    } else {
+      // Only the run's last assistant message can be its quiet final.
+      emptyFinalByRun.delete(runId);
+    }
+  }
+  if (emptyFinalByRun.size && runs) {
+    for (const run of runs) {
+      const finalId = emptyFinalByRun.get(run.id);
+      if (
+        !finalId ||
+        run.status !== "completed" ||
+        scheduledPromptByRun.get(run.id) !== run.userMessageId
+      )
+        continue;
+      if (errorRunIds.has(run.id)) diagnosticRunIds.add(run.id);
+      else if (!embeddedRunIds.has(run.id)) quietMessageIds.add(finalId);
     }
   }
   const kept = timelineEntries.filter(
@@ -1131,7 +1190,11 @@ function withoutSupersededBlankReplies(
       !answeredRunIds.has(entry.message.runId) ||
       !isBlank(entry),
   );
-  return kept.length === timelineEntries.length ? timelineEntries : kept;
+  return {
+    entries: kept.length === timelineEntries.length ? timelineEntries : kept,
+    quietMessageIds,
+    diagnosticRunIds,
+  };
 }
 
 function timelineEntryToTurnFoldReplyEntry(entry: TimelineEntry): TurnFoldReplyEntry | null {
@@ -1666,6 +1729,7 @@ function timelineRowEntries(
     MessagesTimelineRowsInput,
     | "timelineEntries"
     | "toolCallVisibility"
+    | "runs"
     | "revealedMessageId"
     | "isWorking"
     | "latestRun"
@@ -1674,7 +1738,7 @@ function timelineRowEntries(
   >,
 ) {
   const visibility = input.toolCallVisibility ?? "showAll";
-  const entries = withoutSupersededBlankReplies(input.timelineEntries);
+  const { entries, quietMessageIds, diagnosticRunIds } = classifyBlankReplies(input);
   let shown = entries;
   if (visibility === "zen") {
     const answering = input.isWorking && input.latestRun?.turnEnded !== true;
@@ -1707,13 +1771,18 @@ function timelineRowEntries(
         entry.kind !== "work" || !workEntryHiddenByToolCallVisibility(entry.entry, visibility),
     );
   }
-  return withoutSubagentDelegationRows(settleSupersededReasoning(shown));
+  return {
+    timelineEntries: withoutSubagentDelegationRows(settleSupersededReasoning(shown)),
+    quietMessageIds,
+    diagnosticRunIds,
+  };
 }
 
 function deriveTimelineTurnFolds(
   input: Pick<
     MessagesTimelineRowsInput,
     | "timelineEntries"
+    | "runs"
     | "latestRun"
     | "isWorking"
     | "runlessWorkActive"
@@ -1723,7 +1792,7 @@ function deriveTimelineTurnFolds(
   >,
 ) {
   if (input.toolCallVisibility === "zen") return new Map<string, TurnFold>();
-  const timelineEntries = timelineRowEntries(input);
+  const { timelineEntries, diagnosticRunIds } = timelineRowEntries(input);
   const unsettledRunId = deriveUnsettledRunId(input.latestRun ?? null, input.runningRunId ?? null);
   const failedRunIds = failedTimelineRunIds(timelineEntries, input.latestRun ?? null);
   const activeVisualResponseRunIds = deriveActiveVisualResponseRunIds({
@@ -1731,11 +1800,12 @@ function deriveTimelineTurnFolds(
     unsettledRunId,
     isWorking: input.isWorking,
   });
+  const terminalAssistantMessageIds = deriveTerminalAssistantMessageIds(timelineEntries);
   return deriveTurnFolds({
     timelineEntries,
-    terminalAssistantMessageIds: deriveTerminalAssistantMessageIds(timelineEntries),
+    terminalAssistantMessageIds,
     latestRun: input.latestRun ?? null,
-    unfoldedRunIds: new Set([...activeVisualResponseRunIds, ...failedRunIds]),
+    unfoldedRunIds: new Set([...activeVisualResponseRunIds, ...failedRunIds, ...diagnosticRunIds]),
     runlessWorkActive: input.isWorking && input.runlessWorkActive === true,
     liveSubagentEntryIds: liveSubagentCardEntryIds(timelineEntries),
     retainedAssistantReplyEntryIds: new Set([
@@ -1750,6 +1820,7 @@ export function deriveMessagesTimelineRows(
   input: {
     timelineEntries: ReadonlyArray<TimelineEntry>;
     pendingApprovalRequestIds?: ReadonlySet<RuntimeRequestId>;
+    runs?: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "status" | "userMessageId">>;
     latestRun?: TimelineLatestRun | null;
     /** The usage-limited run whose failure row the recovery notice replaces. */
     usageLimitRunId?: RunId | null;
@@ -1772,7 +1843,7 @@ export function deriveMessagesTimelineRows(
   },
   resolve: MessageResolver = m,
 ): MessagesTimelineRow[] {
-  const timelineEntries = timelineRowEntries(input);
+  const { timelineEntries, quietMessageIds, diagnosticRunIds } = timelineRowEntries(input);
   const embeddedResultRunIds = new Set<RunId>();
   for (const entry of timelineEntries) {
     if ((entry.kind === "html-render" || entry.kind === "mcp-app") && entry.runId !== null) {
@@ -1829,7 +1900,11 @@ export function deriveMessagesTimelineRows(
           timelineEntries: timelineEntries,
           terminalAssistantMessageIds,
           latestRun: input.latestRun ?? null,
-          unfoldedRunIds: new Set([...activeVisualResponseRunIds, ...failedRunIds]),
+          unfoldedRunIds: new Set([
+            ...activeVisualResponseRunIds,
+            ...failedRunIds,
+            ...diagnosticRunIds,
+          ]),
           runlessWorkActive,
           liveSubagentEntryIds,
           retainedAssistantReplyEntryIds: new Set([
@@ -2474,6 +2549,16 @@ export function deriveMessagesTimelineRows(
       terminalAssistantMessageIds.has(timelineEntry.message.id) &&
       !assistantResponseStillInProgress;
 
+    if (
+      showAssistantMeta &&
+      quietMessageIds.has(timelineEntry.message.id) &&
+      timelineEntry.message.runId !== null &&
+      !failedRunIds.has(timelineEntry.message.runId)
+    ) {
+      // Keep this terminal item in the fold calculation so commentary stays work history.
+      continue;
+    }
+
     nextRows.push({
       kind: "message",
       id: timelineEntry.id,
@@ -2715,6 +2800,7 @@ export function timelineTurnFoldRunIdsByEntryId(
   input: Pick<
     MessagesTimelineRowsInput,
     | "timelineEntries"
+    | "runs"
     | "latestRun"
     | "isWorking"
     | "runlessWorkActive"

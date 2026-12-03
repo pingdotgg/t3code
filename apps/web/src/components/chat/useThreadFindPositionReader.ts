@@ -5,6 +5,7 @@ import type { TimelineEntry } from "../../session-logic";
 import {
   timelineTurnFoldRunIdsByEntryId,
   type MessagesTimelineRow,
+  type MessagesTimelineRowsInput,
   type TimelineLatestRun,
 } from "./MessagesTimeline.logic";
 import type { ThreadFindPositionReader } from "./threadFind";
@@ -18,6 +19,7 @@ export function useThreadFindPositionReader({
   timelineViewportElement,
   findFoldRunIds,
   timelineEntries,
+  runs,
   latestRun,
   runningRunId,
   isWorking,
@@ -30,6 +32,7 @@ export function useThreadFindPositionReader({
   readonly navigate: () => void;
   readonly timelineViewportElement: HTMLDivElement | null;
   readonly findFoldRunIds: ReadonlyMap<string, RunId> | null;
+  readonly runs: NonNullable<MessagesTimelineRowsInput["runs"]>;
   readonly timelineEntries: ReadonlyArray<TimelineEntry>;
   readonly latestRun: TimelineLatestRun | null;
   readonly runningRunId: RunId | null;
@@ -48,6 +51,7 @@ export function useThreadFindPositionReader({
         findFoldRunIds ??
         timelineTurnFoldRunIdsByEntryId({
           timelineEntries,
+          runs,
           latestRun,
           runningRunId,
           isWorking,
@@ -101,6 +105,7 @@ export function useThreadFindPositionReader({
     rows,
     runlessWorkActive,
     runningRunId,
+    runs,
     timelineEntries,
     timelineViewportElement,
     toolCallVisibility,
