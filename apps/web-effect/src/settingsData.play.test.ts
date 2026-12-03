@@ -24,7 +24,6 @@ import { WorktreesSettings } from "./components/settings/WorktreesSettings.ts";
 import { AppRoute } from "./routes.ts";
 import * as SettingsDataApi from "./services/SettingsDataApi.ts";
 import * as SettingsCoreApi from "./services/SettingsCoreApi.ts";
-import { Confirm } from "./ui/index.ts";
 import * as Toast from "./ui/Toast.ts";
 import * as DesktopHost from "./services/DesktopHost.ts";
 import * as DesktopShell from "./services/desktop/DesktopShell.ts";
@@ -71,7 +70,7 @@ const HostedArchivedSettings = Html.component({
   update: ($) => $.model,
   view: (h) =>
     Toast.Provider(h, {
-      children: [h.div.children(ArchivedSettings(h, { props: h.props }), Confirm.Host(h))],
+      children: [h.div.children(ArchivedSettings(h, { props: h.props }))],
     }),
 });
 
@@ -192,9 +191,14 @@ it.effect("archived threads unarchive and confirm before deleting", () =>
     yield* play.click(HtmlLocator.role("button", { name: "Unarchive Old spike" }));
     yield* play.expect(Locator.text("Old spike")).toBeAbsent();
 
+    // Cancelling keeps the thread and lets the delete be asked again.
     yield* play.click(HtmlLocator.role("button", { name: "Delete Refactor auth" }));
     yield* play.expect(Locator.text('Delete thread "Refactor auth"?')).toExist();
-    yield* play.click(Locator.text("Confirm"));
+    yield* play.click(HtmlLocator.role("button", { name: "Cancel" }));
+    yield* play.expect(Locator.text("Refactor auth")).toExist();
+
+    yield* play.click(HtmlLocator.role("button", { name: "Delete Refactor auth" }));
+    yield* play.click(HtmlLocator.role("button", { name: "Confirm" }));
     yield* play.expect(Locator.text("No archived threads")).toExist();
   }).pipe(
     Effect.provide(

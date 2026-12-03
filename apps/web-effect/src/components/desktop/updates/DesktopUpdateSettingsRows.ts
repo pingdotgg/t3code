@@ -26,11 +26,13 @@ import {
   Settings,
   Tooltip,
 } from "../../../ui/index.ts";
+import * as ConfirmDialog from "../../../ui/ConfirmDialog.ts";
 import * as Toast from "../../../ui/Toast.ts";
 import {
   CheckForDesktopUpdate,
   DownloadDesktopUpdate,
   InstallDesktopUpdate,
+  installQuestion,
   OpenReleaseNotes,
   outcomeToast,
   UpdateOutcome,
@@ -84,6 +86,8 @@ export const DesktopUpdateSettingsRowsProps = Schema.Struct({
 const DesktopUpdateSettingsRowsMessage = UiSchema.TaggedEnum({
   ReceivedUpdateState: { state: DesktopUpdateStateSchema },
   PressedUpdateButton: {},
+  ConfirmedInstall: {},
+  CancelledInstall: {},
   PressedReleaseNotes: { url: Schema.String },
   PickedUpdateTrack: { channel: DesktopUpdateChannelSchema },
   CompletedUpdateAction: { outcome: UpdateOutcome },
@@ -184,6 +188,7 @@ export const DesktopUpdateSettingsRows = Html.component({
         busy: Schema.Boolean,
       }),
     ),
+    confirmingInstall: ConfirmDialog.State(Schema.Null),
   }),
   message: DesktopUpdateSettingsRowsMessage,
   reads: { i18n: I18n },
@@ -191,7 +196,14 @@ export const DesktopUpdateSettingsRows = Html.component({
   restore: false,
 })
   .make({
-    init: () => ({ state: null, pending: false, machines: [], runActive: false, switching: null }),
+    init: () => ({
+      state: null,
+      pending: false,
+      machines: [],
+      runActive: false,
+      switching: null,
+      confirmingInstall: null,
+    }),
     subscriptions: () => [
       updateStateSubscription("desktop-update-state", (state) =>
         DesktopUpdateSettingsRowsMessage.ReceivedUpdateState({ state }),
@@ -222,13 +234,25 @@ export const DesktopUpdateSettingsRows = Html.component({
           );
         }
         if (action === "install") {
-          return started.run(
-            InstallDesktopUpdate.make({ locale, state }).pipe(Command.map(completed)),
-          );
+          return $.evolve({
+            confirmingInstall: ConfirmDialog.opened(
+              installQuestion(state, messagesFor(locale)),
+              null,
+            ),
+          });
         }
         if (!canCheckForUpdate(state)) return $.model;
         return started.run(CheckForDesktopUpdate.make({ locale }).pipe(Command.map(completed)));
       },
+      ConfirmedInstall: ($) =>
+        $.evolve({ confirmingInstall: ConfirmDialog.closed, pending: true }).run(
+          InstallDesktopUpdate.make({ locale: $.reads.i18n.locale }).pipe(
+            Command.map((outcome) =>
+              DesktopUpdateSettingsRowsMessage.CompletedUpdateAction({ outcome }),
+            ),
+          ),
+        ),
+      CancelledInstall: ($) => $.evolve({ confirmingInstall: ConfirmDialog.closed }),
       PressedReleaseNotes: ($, { url }) =>
         $.run(
           OpenReleaseNotes.make({ url, locale: $.reads.i18n.locale }).pipe(
@@ -483,6 +507,13 @@ export const DesktopUpdateSettingsRows = Html.component({
               )
           : null,
         TrackSwitchDialog(h, model, m, BUILD_VERSION ?? state?.currentVersion ?? ""),
+        ConfirmDialog.Root(h, {
+          key: "confirm-install",
+          m,
+          state: model.confirmingInstall,
+          onConfirm: DesktopUpdateSettingsRowsMessage.ConfirmedInstall(),
+          onCancel: DesktopUpdateSettingsRowsMessage.CancelledInstall(),
+        }),
       );
     },
   })

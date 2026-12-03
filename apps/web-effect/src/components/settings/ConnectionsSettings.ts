@@ -89,7 +89,7 @@ import {
   AlertTitle,
   Badge,
   Button,
-  Confirm,
+  ConfirmDialog,
   Dialog,
   Empty,
   Input,
@@ -175,16 +175,11 @@ class SetEnvironmentEnabled extends Command.Service<SetEnvironmentEnabled>()(
   );
 }
 
-/** apps/web's route removal: asks first, with the route and its address as the question. */
+/** apps/web's route removal; the page asks first, with the route and its address as the question. */
 class RemoveEnvironmentRoute extends Command.Service<RemoveEnvironmentRoute>()(
   "settings/ConnectionsSettings/RemoveEnvironmentRoute",
   {
-    args: {
-      environmentId: EnvironmentId,
-      routeId: Schema.String,
-      question: Schema.String,
-      confirmLabel: Schema.String,
-    },
+    args: { environmentId: EnvironmentId, routeId: Schema.String },
     success: Schema.Void,
     error: ConnectionActionError,
   },
@@ -192,16 +187,10 @@ class RemoveEnvironmentRoute extends Command.Service<RemoveEnvironmentRoute>()(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const environments = yield* Environments.Environments;
-      return ({ environmentId, routeId, question, confirmLabel }) =>
-        Confirm.ask({ title: question, confirmLabel, destructive: true }).pipe(
-          Effect.flatMap((confirmed) =>
-            confirmed
-              ? environments
-                  .removeRoute(environmentId, routeId)
-                  .pipe(Effect.asVoid, Effect.mapError(actionError))
-              : Effect.void,
-          ),
-        );
+      return ({ environmentId, routeId }) =>
+        environments
+          .removeRoute(environmentId, routeId)
+          .pipe(Effect.asVoid, Effect.mapError(actionError));
     }),
   );
 }
@@ -330,6 +319,11 @@ class UnlinkPeer extends Command.Service<UnlinkPeer>()("settings/ConnectionsSett
   );
 }
 
+const ConfirmSubject = Schema.Union([
+  Schema.TaggedStruct("RemoveRoute", { environmentId: EnvironmentId, routeId: Schema.String }),
+  Schema.TaggedStruct("ToggleLocalEnvironment", { enabled: Schema.Boolean }),
+]);
+
 const ConnectionsSettingsMessage = UiSchema.TaggedEnum({
   ChangedEnvironments: { environments: Schema.Array(Environments.EnvironmentEntry) },
   ReceivedPrimaryMachine: {
@@ -359,6 +353,8 @@ const ConnectionsSettingsMessage = UiSchema.TaggedEnum({
   CompletedDiscoverSshHosts: { result: SshHostsResult },
   CompletedConnectSsh: { outcome: SshConnectOutcome },
   PressedToggleLocalEnvironment: {},
+  PressedConfirmDialog: {},
+  CancelledConfirmDialog: {},
   CompletedToggleLocalEnvironment: { error: Schema.NullOr(Schema.String) },
   RequestedOpenRowMenu: { environmentId: EnvironmentId },
   RequestedCloseRowMenu: {},
@@ -490,35 +486,26 @@ class RetrySavedEnvironment extends Command.Service<RetrySavedEnvironment>()(
 }
 
 /**
- * apps/web's LocalEnvironmentSetting: confirms, then has the desktop app relaunch with or
- * without its own server. Null when cancelled or once the relaunch starts.
+ * apps/web's LocalEnvironmentSetting, once the page has confirmed: has the desktop app relaunch
+ * with or without its own server. Null once the relaunch starts.
  */
 class ToggleLocalEnvironment extends Command.Service<ToggleLocalEnvironment>()(
   "t3/ToggleLocalEnvironment",
   {
-    args: {
-      enabled: Schema.Boolean,
-      title: Schema.String,
-      description: Schema.String,
-      confirmLabel: Schema.String,
-      fallbackError: Schema.String,
-    },
+    args: { enabled: Schema.Boolean, fallbackError: Schema.String },
     success: Schema.NullOr(Schema.String),
   },
 ) {
   static readonly layer = this.toLayer(
-    Effect.succeed(({ enabled, title, description, confirmLabel, fallbackError }) =>
-      Confirm.ask({ title, description, confirmLabel, destructive: !enabled }).pipe(
-        Effect.flatMap((confirmed) =>
-          !confirmed || desktopBridge === undefined
-            ? Effect.succeed(null)
-            : Effect.tryPromise({
-                try: () => desktopBridge!.setLocalEnvironmentEnabled(enabled),
-                catch: (cause) => thrownErrorMessage(cause) ?? fallbackError,
-              }).pipe(Effect.as(null), Effect.catch(Effect.succeed)),
-        ),
-      ),
-    ),
+    Effect.succeed(({ enabled, fallbackError }) => {
+      const bridge = desktopBridge;
+      return bridge === undefined
+        ? Effect.succeed(null)
+        : Effect.tryPromise({
+            try: () => bridge.setLocalEnvironmentEnabled(enabled),
+            catch: (cause) => thrownErrorMessage(cause) ?? fallbackError,
+          }).pipe(Effect.as(null), Effect.catch(Effect.succeed));
+    }),
   );
 }
 
@@ -1290,6 +1277,8 @@ export const ConnectionsSettings = Html.component({
     pendingT3ConnectRemoval: Schema.NullOr(
       Schema.Struct({ environmentId: EnvironmentId, label: Schema.String }),
     ),
+    /** A route removal or local-environment relaunch waiting on the confirm dialog. */
+    confirming: ConfirmDialog.State(ConfirmSubject),
   }),
   message: ConnectionsSettingsMessage,
   reads: { i18n: I18n },
@@ -1311,6 +1300,7 @@ export const ConnectionsSettings = Html.component({
     busy: null,
     savingRouting: false,
     helpOpen: false,
+    confirming: null,
   }),
 })
   .make({
@@ -1358,6 +1348,7 @@ export const ConnectionsSettings = Html.component({
       linkMintable: {},
       relayManaged: [],
       pendingT3ConnectRemoval: null,
+      confirming: null,
     }),
     subscriptions: ({ model }) => [
       ...(hasCloudPublicConfig()
@@ -1643,20 +1634,46 @@ export const ConnectionsSettings = Html.component({
         if ($.model.togglingLocalEnvironment) return $.model;
         const m = messagesFor($.reads.i18n.locale);
         const enabled = $.model.localEnvironmentEnabled;
-        return $.evolve({ togglingLocalEnvironment: true, error: null }).run(
-          ToggleLocalEnvironment.make({
+        const question = {
+          title: enabled
+            ? m(msg("Turn off local environment?"))
+            : m(msg("Turn on local environment?")),
+          description: enabled
+            ? m(
+                msg(
+                  "T3 Code will restart without running a server on this computer. Any agents and terminals running here will stop, and other devices will no longer be able to connect to this computer. Your projects, history, and remote environments are unaffected.",
+                ),
+              )
+            : m(msg("T3 Code will restart and start running a server on this computer again.")),
+          confirmLabel: enabled ? m(msg("Restart and turn off")) : m(msg("Restart and turn on")),
+          destructive: enabled,
+        };
+        return $.evolve({
+          togglingLocalEnvironment: true,
+          error: null,
+          confirming: ConfirmDialog.opened(question, {
+            _tag: "ToggleLocalEnvironment",
             enabled: !enabled,
-            title: enabled
-              ? m(msg("Turn off local environment?"))
-              : m(msg("Turn on local environment?")),
-            description: enabled
-              ? m(
-                  msg(
-                    "T3 Code will restart without running a server on this computer. Any agents and terminals running here will stop, and other devices will no longer be able to connect to this computer. Your projects, history, and remote environments are unaffected.",
-                  ),
-                )
-              : m(msg("T3 Code will restart and start running a server on this computer again.")),
-            confirmLabel: enabled ? m(msg("Restart and turn off")) : m(msg("Restart and turn on")),
+          }),
+        });
+      },
+      PressedConfirmDialog: ($) => {
+        const confirming = $.model.confirming;
+        if (confirming === null || !confirming.open) return $.model;
+        const closed = $.evolve({ confirming: ConfirmDialog.closed });
+        const subject = confirming.subject;
+        if (subject._tag === "RemoveRoute") {
+          return closed.run(
+            RemoveEnvironmentRoute.make({
+              environmentId: subject.environmentId,
+              routeId: subject.routeId,
+            }).pipe(actionResult((error) => ConnectionsSettingsMessage.CompletedAction({ error }))),
+          );
+        }
+        const m = messagesFor($.reads.i18n.locale);
+        return closed.run(
+          ToggleLocalEnvironment.make({
+            enabled: subject.enabled,
             fallbackError: m(msg("Couldn't change this setting.")),
           }).pipe(
             Command.map((error) =>
@@ -1664,6 +1681,13 @@ export const ConnectionsSettings = Html.component({
             ),
           ),
         );
+      },
+      CancelledConfirmDialog: ($) => {
+        const confirming = $.model.confirming;
+        if (confirming === null || !confirming.open) return $.model;
+        return confirming.subject._tag === "RemoveRoute"
+          ? $.evolve({ confirming: ConfirmDialog.closed, busy: null, error: null })
+          : $.evolve({ confirming: ConfirmDialog.closed, togglingLocalEnvironment: false });
       },
       CompletedToggleLocalEnvironment: ($, { error }) =>
         $.evolve({ togglingLocalEnvironment: false, error }),
@@ -1771,14 +1795,12 @@ export const ConnectionsSettings = Html.component({
         $.evolve({ addDraft: emptyAddDraft({ environmentId, label }), addError: null }),
       PressedRemoveRoute: ($, { environmentId, routeId, question }) => {
         const m = messagesFor($.reads.i18n.locale);
-        return $.run(
-          RemoveEnvironmentRoute.make({
-            environmentId,
-            routeId,
-            question,
-            confirmLabel: m(msg("Remove")),
-          }).pipe(actionResult((error) => ConnectionsSettingsMessage.CompletedAction({ error }))),
-        );
+        return $.evolve({
+          confirming: ConfirmDialog.opened(
+            { title: question, confirmLabel: m(msg("Remove")), destructive: true },
+            { _tag: "RemoveRoute", environmentId, routeId },
+          ),
+        });
       },
       RequestedIconMenu: ($, { environmentId }) => $.evolve({ iconMenu: environmentId }),
       PickedIcon: ($, { environmentId, value }) => {
@@ -2370,6 +2392,12 @@ export const ConnectionsSettings = Html.component({
               },
               m,
             ),
+        ConfirmDialog.Root(h, {
+          m,
+          state: model.confirming,
+          onConfirm: ConnectionsSettingsMessage.PressedConfirmDialog(),
+          onCancel: ConnectionsSettingsMessage.CancelledConfirmDialog(),
+        }),
       );
     },
   })

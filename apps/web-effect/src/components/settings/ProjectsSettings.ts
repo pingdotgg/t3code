@@ -14,7 +14,7 @@ import { messagesFor } from "../../i18n/messages.ts";
 import { AppRoute } from "../../routes.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
 import * as SettingsDataApi from "../../services/SettingsDataApi.ts";
-import { Alert, Confirm, LucideIcon, PlainButton, Settings } from "../../ui/index.ts";
+import { Alert, ConfirmDialog, LucideIcon, PlainButton, Settings } from "../../ui/index.ts";
 import { ProjectDetail } from "./DataProjectDetail.ts";
 import * as ProjectFavicons from "../../services/ProjectFavicons.ts";
 import { projectFavicon } from "./DataProjectFavicon.ts";
@@ -146,9 +146,6 @@ class ChangeProjects extends Command.Service<ChangeProjects>()("settingsData/Cha
 class RemoveProjects extends Command.Service<RemoveProjects>()("settingsData/RemoveProjects", {
   args: {
     projects: Schema.Array(ScopedProjectRef),
-    title: Schema.String,
-    description: Schema.String,
-    confirmLabel: Schema.String,
     leftGroup: Schema.Boolean,
   },
   success: ProjectsSettingsMessage,
@@ -156,27 +153,18 @@ class RemoveProjects extends Command.Service<RemoveProjects>()("settingsData/Rem
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SettingsDataApi.SettingsDataApi;
-      return ({ projects, title, description, confirmLabel, leftGroup }) =>
-        Effect.gen(function* () {
-          const confirmed = yield* Confirm.ask({
-            title,
-            description,
-            confirmLabel,
-            destructive: true,
-          });
-          if (!confirmed) return ProjectsSettingsMessage.DeclinedRemoveMembers();
-          return yield* Effect.forEach(projects, (project) => api.deleteProject(project), {
-            discard: true,
-          }).pipe(
-            Effect.match({
-              onSuccess: () => ProjectsSettingsMessage.SucceededRemoveMembers({ leftGroup }),
-              onFailure: (error) =>
-                ProjectsSettingsMessage.FailedProjectChange({
-                  message: SettingsDataApi.dataErrorText(error),
-                }),
-            }),
-          );
-        });
+      return ({ projects, leftGroup }) =>
+        Effect.forEach(projects, (project) => api.deleteProject(project), {
+          discard: true,
+        }).pipe(
+          Effect.match({
+            onSuccess: () => ProjectsSettingsMessage.SucceededRemoveMembers({ leftGroup }),
+            onFailure: (error) =>
+              ProjectsSettingsMessage.FailedProjectChange({
+                message: SettingsDataApi.dataErrorText(error),
+              }),
+          }),
+        );
     }),
   );
 }
@@ -335,6 +323,11 @@ export const ProjectsSettings = Html.component({
   model: ProjectsSettingsModel,
   message: ProjectsSettingsMessage,
   reads: { i18n: { owner: I18n, optional: true } },
+  // A removal confirm open when the page left history doesn't come back with it.
+  restore: (model) =>
+    model.confirming?.open === true
+      ? { ...model, confirming: null, busy: false }
+      : { ...model, confirming: null },
 })
   .make({
     init: ($) =>
@@ -349,6 +342,7 @@ export const ProjectsSettings = Html.component({
         busy: false,
         error: null,
         followMembers: [],
+        confirming: null,
       }).run(FetchProjects.make(archiveSnapshotArgs($.props, false)), FetchProjectModels.make({})),
     update: {
       SucceededFetchProjects: ($, { archive }) => {
@@ -443,20 +437,36 @@ export const ProjectsSettings = Html.component({
           m,
         );
         const [title = "", ...rest] = confirmationMessage.split("\n");
-        return $.evolve({ busy: true, error: null }).run(
-          RemoveProjects.make({
-            projects: members.map((member) => ({
-              environmentId: member.environmentId,
-              projectId: member.id,
-            })),
-            title,
-            description: rest.join("\n"),
-            confirmLabel: m(msg({ context: "verb, removes a checkout" })`Remove`),
-            leftGroup: isWholeGroup,
-          }),
+        const question = {
+          title,
+          description: rest.join("\n"),
+          confirmLabel: m(msg({ context: "verb, removes a checkout" })`Remove`),
+          destructive: true,
+        };
+        const removal = {
+          projects: members.map((member) => ({
+            environmentId: member.environmentId,
+            projectId: member.id,
+          })),
+          leftGroup: isWholeGroup,
+        };
+        return $.evolve({
+          busy: true,
+          error: null,
+          confirming: ConfirmDialog.opened(question, removal),
+        });
+      },
+      PressedConfirmRemoveMembers: ($) => {
+        const confirming = $.model.confirming;
+        if (confirming === null || !confirming.open) return $.model;
+        return $.evolve({ confirming: ConfirmDialog.closed }).run(
+          RemoveProjects.make(confirming.subject),
         );
       },
-      DeclinedRemoveMembers: ($) => $.evolve({ busy: false }),
+      CancelledRemoveMembers: ($) =>
+        $.model.confirming?.open === true
+          ? $.evolve({ confirming: ConfirmDialog.closed, busy: false })
+          : $.model,
       SucceededRemoveMembers: ($, { leftGroup }) => {
         const step = $.evolve({ busy: false }).run(
           FetchProjects.make(archiveSnapshotArgs($.props, true)),
@@ -514,7 +524,16 @@ export const ProjectsSettings = Html.component({
       if (group !== null) {
         return Settings.Page(h)
           .class("gap-6")
-          .children(errorAlert, ProjectDetail(h, m, model, group, h.props));
+          .children(
+            errorAlert,
+            ProjectDetail(h, m, model, group, h.props),
+            ConfirmDialog.Root(h, {
+              m,
+              state: model.confirming,
+              onConfirm: ProjectsSettingsMessage.PressedConfirmRemoveMembers(),
+              onCancel: ProjectsSettingsMessage.CancelledRemoveMembers(),
+            }),
+          );
       }
       const groups = groupsOf(model, h.props);
       if ((h.props.projectScope ?? null) !== null) {

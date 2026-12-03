@@ -19,7 +19,7 @@ import * as SettingsDataApi from "../../services/SettingsDataApi.ts";
 import {
   Alert,
   Button,
-  Confirm,
+  ConfirmDialog,
   LucideIcon,
   Menu,
   Settings,
@@ -69,6 +69,8 @@ export const ArchivedSettingsModel = Schema.Struct({
   rowMenu: Schema.NullOr(
     Schema.Struct({ thread: ScopedThreadRef, x: Schema.Number, y: Schema.Number }),
   ),
+  /** The thread whose delete is waiting on the confirm dialog. */
+  confirming: ConfirmDialog.State(ScopedThreadRef),
 });
 export type ArchivedSettingsModel = typeof ArchivedSettingsModel.Type;
 
@@ -83,7 +85,8 @@ export const ArchivedSettingsMessage = UiSchema.TaggedEnum({
   PickedRowMenuItem: { value: Schema.String },
   SucceededRunArchivedThreadAction: { thread: ScopedThreadRef },
   FailedRunArchivedThreadAction: { thread: ScopedThreadRef, message: Schema.String },
-  DeclinedDelete: { thread: ScopedThreadRef },
+  PressedConfirmDelete: {},
+  CancelledDelete: {},
 });
 export type ArchivedSettingsMessage = typeof ArchivedSettingsMessage.Type;
 
@@ -135,8 +138,6 @@ class RunArchivedThreadAction extends Command.Service<RunArchivedThreadAction>()
     args: {
       thread: ScopedThreadRef,
       action: ThreadAction,
-      /** The delete question, already in the reader's language; null deletes without asking. */
-      confirm: Schema.NullOr(Schema.Struct({ title: Schema.String, description: Schema.String })),
     },
     success: ArchivedSettingsMessage,
   },
@@ -144,25 +145,17 @@ class RunArchivedThreadAction extends Command.Service<RunArchivedThreadAction>()
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SettingsDataApi.SettingsDataApi;
-      return ({ thread, action, confirm }) =>
-        Effect.gen(function* () {
-          if (confirm !== null) {
-            const confirmed = yield* Confirm.ask({ ...confirm, destructive: true });
-            if (!confirmed) return ArchivedSettingsMessage.DeclinedDelete({ thread });
-          }
-          return yield* (
-            action === "unarchive" ? api.unarchiveThread(thread) : api.deleteThread(thread)
-          ).pipe(
-            Effect.match({
-              onSuccess: () => ArchivedSettingsMessage.SucceededRunArchivedThreadAction({ thread }),
-              onFailure: (error) =>
-                ArchivedSettingsMessage.FailedRunArchivedThreadAction({
-                  thread,
-                  message: SettingsDataApi.dataErrorText(error),
-                }),
-            }),
-          );
-        });
+      return ({ thread, action }) =>
+        (action === "unarchive" ? api.unarchiveThread(thread) : api.deleteThread(thread)).pipe(
+          Effect.match({
+            onSuccess: () => ArchivedSettingsMessage.SucceededRunArchivedThreadAction({ thread }),
+            onFailure: (error) =>
+              ArchivedSettingsMessage.FailedRunArchivedThreadAction({
+                thread,
+                message: SettingsDataApi.dataErrorText(error),
+              }),
+          }),
+        );
     }),
   );
 }
@@ -214,23 +207,19 @@ const startAction = (
   );
   if (row === undefined) return null;
   const title = row.title;
-  const confirm =
-    action === "delete" && model.confirmDelete
-      ? {
-          title: title
-            ? m(msg`Delete thread "${{ title }}"?`)
-            : m(msg('Delete thread "this thread"?')),
-          description: m(msg("This permanently clears conversation history for this thread.")),
-        }
-      : null;
-  return {
-    model: { ...model, error: null, pending: [...model.pending, key] },
-    command: RunArchivedThreadAction.make({
-      thread,
-      action,
-      confirm,
-    }),
-  };
+  const pending = { ...model, error: null, pending: [...model.pending, key] };
+  if (action === "delete" && model.confirmDelete) {
+    const question = {
+      title: title ? m(msg`Delete thread "${{ title }}"?`) : m(msg('Delete thread "this thread"?')),
+      description: m(msg("This permanently clears conversation history for this thread.")),
+      destructive: true,
+    };
+    return {
+      model: { ...pending, confirming: ConfirmDialog.opened(question, thread) },
+      command: null,
+    };
+  }
+  return { model: pending, command: RunArchivedThreadAction.make({ thread, action }) };
 };
 
 export const ArchivedSettings = Html.component({
@@ -239,6 +228,15 @@ export const ArchivedSettings = Html.component({
   model: ArchivedSettingsModel,
   message: ArchivedSettingsMessage,
   reads: { i18n: { owner: I18n, optional: true } },
+  // A confirm that was open when the page left history doesn't come back with it.
+  restore: (model) => {
+    const asked = model.confirming?.open === true ? threadKey(model.confirming.subject) : null;
+    return {
+      ...model,
+      confirming: null,
+      pending: asked === null ? model.pending : model.pending.filter((key) => key !== asked),
+    };
+  },
 })
   .make({
     init: ($) =>
@@ -249,6 +247,7 @@ export const ArchivedSettings = Html.component({
         confirmDelete: true,
         favicons: {},
         rowMenu: null,
+        confirming: null,
       }).run(FetchArchive.make(archiveSnapshotArgs($.props, false))),
     update: {
       SucceededFetchArchive: ($, { archive }) => {
@@ -270,7 +269,9 @@ export const ArchivedSettings = Html.component({
       ReceivedConfirmThreadDelete: ($, { confirm }) => $.evolve({ confirmDelete: confirm }),
       PressedThreadAction: ($, { thread, action }) => {
         const started = startAction($.model, $.reads.i18n?.locale, thread, action);
-        return started === null ? $.model : $.set(started.model).run(started.command);
+        if (started === null) return $.model;
+        const step = $.set(started.model);
+        return started.command === null ? step : step.run(started.command);
       },
       OpenedRowMenu: ($, rowMenu) =>
         $.model.pending.includes(threadKey(rowMenu.thread))
@@ -297,7 +298,9 @@ export const ArchivedSettings = Html.component({
           menu === null || !isThreadAction(value)
             ? null
             : startAction(closed, $.reads.i18n?.locale, menu.thread, value);
-        return started === null ? $.set(closed) : $.set(started.model).run(started.command);
+        if (started === null) return $.set(closed);
+        const step = $.set(started.model);
+        return started.command === null ? step : step.run(started.command);
       },
       SucceededRunArchivedThreadAction: ($, { thread }) =>
         $.evolve({
@@ -317,8 +320,21 @@ export const ArchivedSettings = Html.component({
           pending: (pending) => pending.filter((key) => key !== threadKey(thread)),
           error: messagesFor($.reads.i18n?.locale)(message),
         }),
-      DeclinedDelete: ($, { thread }) =>
-        $.evolve({ pending: (pending) => pending.filter((key) => key !== threadKey(thread)) }),
+      PressedConfirmDelete: ($) => {
+        const confirming = $.model.confirming;
+        if (confirming === null || !confirming.open) return $.model;
+        return $.evolve({ confirming: ConfirmDialog.closed }).run(
+          RunArchivedThreadAction.make({ thread: confirming.subject, action: "delete" }),
+        );
+      },
+      CancelledDelete: ($) => {
+        const confirming = $.model.confirming;
+        if (confirming === null || !confirming.open) return $.model;
+        return $.evolve({
+          confirming: ConfirmDialog.closed,
+          pending: (pending) => pending.filter((key) => key !== threadKey(confirming.subject)),
+        });
+      },
     },
     subscriptions: () => [
       Subscription.make(
@@ -467,6 +483,12 @@ export const ArchivedSettings = Html.component({
                 ),
             })
           : null,
+        ConfirmDialog.Root(h, {
+          m,
+          state: model.confirming,
+          onConfirm: ArchivedSettingsMessage.PressedConfirmDelete(),
+          onCancel: ArchivedSettingsMessage.CancelledDelete(),
+        }),
       );
     },
   })

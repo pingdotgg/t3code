@@ -16,6 +16,7 @@ import { Toast } from "./ui/index.ts";
 import * as ThreadApiFixtures from "./services/ThreadApi.test-fixtures.ts";
 import * as T3ServerFixtures from "./services/T3Server.test-fixtures.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
+import { Confirmations } from "./ui/Confirmations.ts";
 
 const rect = { x: 0, y: 0, width: 0, height: 0, top: 0, right: 0, bottom: 0, left: 0 };
 const FakeHtmlHost = Layer.succeed(Html.Host, {
@@ -57,6 +58,7 @@ const testLayer = Layer.mergeAll(
     },
   }),
   FakeHtmlHost,
+  Confirmations.layer,
   Router.memory({ routes: AppRoute, url: "/" }),
 ).pipe(Layer.provideMerge(TestHost.layer()));
 

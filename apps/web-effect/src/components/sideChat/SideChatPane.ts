@@ -12,7 +12,6 @@ import { AsyncResult } from "effect/reactivity";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 import { Trash2, X } from "lucide";
 
@@ -23,12 +22,12 @@ import {
   isThreadActiveStatus,
   type ProviderModelOption,
 } from "../../model.ts";
+import { LiveClientSettings } from "../../queries/LiveClientSettings.ts";
 import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
 import { LiveThreadSnapshot } from "../../queries/LiveThreadSnapshot.ts";
-import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
 import * as T3Server from "../../services/T3Server.ts";
 import * as ThreadApi from "../../services/ThreadApi.ts";
-import { Button, Confirm, LucideIcon } from "../../ui/index.ts";
+import { Button, ConfirmDialog, LucideIcon } from "../../ui/index.ts";
 import { Composer } from "../Composer.ts";
 import { closedTooltip, IconButton, OpenTooltip, type Tips, WithTooltip } from "../panel/chrome.ts";
 import { DeliverCitation } from "../preview/PreviewComposerInbox.ts";
@@ -70,6 +69,7 @@ const SideChatPaneModel = Schema.Struct({
   actionError: Schema.NullOr(Schema.String),
   scrollRequest: ScrollRequest,
   tooltip: OpenTooltip,
+  confirmingDelete: ConfirmDialog.State(Schema.Null),
 });
 
 const SideChatPaneMessage = UiSchema.TaggedEnum({
@@ -89,6 +89,8 @@ const SideChatPaneMessage = UiSchema.TaggedEnum({
   PressedLoadEarlier: {},
   PressedAddToChat: {},
   PressedDelete: {},
+  ConfirmedDelete: {},
+  CancelledDelete: {},
   SucceededDelete: {},
   PressedClose: {},
   FailedAction: { message: Schema.String },
@@ -188,31 +190,20 @@ class LoadEarlier extends Command.Service<LoadEarlier>()("t3/sideChat/LoadEarlie
 }
 
 class DeleteSideChat extends Command.Service<DeleteSideChat>()("t3/sideChat/Delete", {
-  args: { threadId: ThreadId, title: Schema.String, description: Schema.String },
-  success: Schema.Union([SideChatPaneMessage, Component.Noop]),
+  args: { threadId: ThreadId },
+  success: SideChatPaneMessage,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
-      const settings = yield* SettingsCoreApi.SettingsCoreApi;
       const server = yield* T3Server.T3Server;
-      return ({ threadId, title, description }) =>
-        Effect.gen(function* () {
-          const client = yield* Stream.runHead(settings.clientSettings);
-          const confirm = Option.match(client, {
-            onNone: () => true,
-            onSome: (value) => value.confirmThreadDelete,
-          });
-          if (confirm && !(yield* Confirm.ask({ title, description, destructive: true }))) {
-            return Component.noop;
-          }
-          return yield* server.deleteThread(threadId).pipe(
-            Effect.match({
-              onSuccess: () => SideChatPaneMessage.SucceededDelete(),
-              onFailure: (error) =>
-                SideChatPaneMessage.FailedAction({ message: T3Server.t3ServerErrorText(error) }),
-            }),
-          );
-        });
+      return ({ threadId }) =>
+        server.deleteThread(threadId).pipe(
+          Effect.match({
+            onSuccess: () => SideChatPaneMessage.SucceededDelete(),
+            onFailure: (error) =>
+              SideChatPaneMessage.FailedAction({ message: T3Server.t3ServerErrorText(error) }),
+          }),
+        );
     }),
   );
 }
@@ -270,6 +261,7 @@ const SideChatPaneBase = Html.component({
       args: ({ props }) => ({ environmentId: props.environmentId }),
       restore: false,
     },
+    client: { query: LiveClientSettings, args: () => ({}), restore: false },
   },
 }).make({
   init: () => ({
@@ -277,6 +269,7 @@ const SideChatPaneBase = Html.component({
     actionError: null,
     scrollRequest: { rowId: null, nonce: 0 },
     tooltip: null,
+    confirmingDelete: null,
   }),
   update: {
     ReceivedSnapshot: ($) => {
@@ -341,16 +334,34 @@ const SideChatPaneBase = Html.component({
         : $;
     },
     PressedDelete: ($) => {
+      const confirm = Option.match(AsyncResult.value($.queries.client), {
+        onNone: () => true,
+        onSome: (client) => client.confirmThreadDelete,
+      });
+      if (!confirm) {
+        return $.evolve({ actionError: null }).run(
+          DeleteSideChat.make({ threadId: $.props.threadId }),
+        );
+      }
       const m = messagesFor($.reads.i18n.locale);
       const title = snapshotOf($.queries.thread)?.detail.title ?? m(msg("Side chat"));
-      return $.evolve({ actionError: null }).run(
-        DeleteSideChat.make({
-          threadId: $.props.threadId,
-          title: m(msg`Delete side chat "${{ title }}"?`),
-          description: m(msg("This permanently clears its conversation history.")),
-        }),
-      );
+      return $.evolve({
+        actionError: null,
+        confirmingDelete: ConfirmDialog.opened(
+          {
+            title: m(msg`Delete side chat "${{ title }}"?`),
+            description: m(msg("This permanently clears its conversation history.")),
+            destructive: true,
+          },
+          null,
+        ),
+      });
     },
+    ConfirmedDelete: ($) =>
+      $.evolve({ confirmingDelete: ConfirmDialog.closed }).run(
+        DeleteSideChat.make({ threadId: $.props.threadId }),
+      ),
+    CancelledDelete: ($) => $.evolve({ confirmingDelete: ConfirmDialog.closed }),
     SucceededDelete: ($) => $.emit(SideChatPaneEvents.Deleted()),
     PressedClose: ($) => $.emit(SideChatPaneEvents.RequestedClose()),
     FailedAction: ($, { message }) => $.evolve({ actionError: message }),
@@ -440,6 +451,12 @@ const SideChatPaneBase = Html.component({
       .class("flex h-full min-h-0 min-w-0 flex-1 flex-col")
       .children(
         props.embedded === true ? null : header,
+        ConfirmDialog.Root(h, {
+          m,
+          state: model.confirmingDelete,
+          onConfirm: SideChatPaneMessage.ConfirmedDelete(),
+          onCancel: SideChatPaneMessage.CancelledDelete(),
+        }),
         model.actionError !== null &&
           h.div
             .attr("role", "alert")
@@ -548,5 +565,5 @@ export const SideChatPane = SideChatPaneBase.pipe(
   Component.provide(LoadEarlier.layer),
   Component.provide(Configure.layer),
   Component.provide(DeleteSideChat.layer),
-  Component.provide([LiveThreadSnapshot.layer, LiveServerConfig.layer]),
+  Component.provide([LiveThreadSnapshot.layer, LiveServerConfig.layer, LiveClientSettings.layer]),
 );

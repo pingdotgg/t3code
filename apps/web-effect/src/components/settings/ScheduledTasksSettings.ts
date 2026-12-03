@@ -29,7 +29,7 @@ import {
   Alert,
   Badge,
   Button,
-  Confirm,
+  ConfirmDialog,
   Dialog,
   Input,
   Label,
@@ -118,6 +118,8 @@ export const ScheduledTasksSettingsModel = Schema.Struct({
   threadQuery: Schema.String,
   threadHits: Schema.Array(SettingsDataApi.DataThreadHit),
   deepLinkTaskId: Schema.NullOr(ScheduledTaskId),
+  /** The task whose delete is waiting on the confirm dialog. */
+  confirming: ConfirmDialog.State(ScheduledTaskId),
 });
 export type ScheduledTasksSettingsModel = typeof ScheduledTasksSettingsModel.Type;
 
@@ -167,7 +169,8 @@ export const ScheduledTasksSettingsMessage = UiSchema.TaggedEnum({
   RequestedOpenTaskActions: { id: ScheduledTaskId },
   RequestedCloseTaskActions: {},
   PickedTaskActionsItem: { id: ScheduledTaskId, item: Schema.String },
-  ConfirmedDeleteTask: { id: ScheduledTaskId },
+  PressedConfirmDeleteTask: {},
+  CancelledDeleteTask: {},
   SucceededRunTaskAction: { id: ScheduledTaskId, action: TaskAction },
   FailedRunTaskAction: { id: ScheduledTaskId, message: Schema.String },
   PressedOpenThread: { threadId: ThreadId },
@@ -376,17 +379,6 @@ class ReadTaskDeepLink extends Command.Service<ReadTaskDeepLink>()(
   );
 }
 
-const ConfirmDeleteTask = Command.make(
-  "ConfirmDeleteTask",
-  { args: { id: ScheduledTaskId, title: Schema.String, description: Schema.String } },
-  ({ id, title, description }) =>
-    Confirm.ask({ title, description, destructive: true }).pipe(
-      Effect.map((confirmed) =>
-        confirmed ? ScheduledTasksSettingsMessage.ConfirmedDeleteTask({ id }) : Component.noop,
-      ),
-    ),
-);
-
 const THREAD_MODE_CHOICES: ReadonlyArray<{
   readonly value: ScheduledTaskThreadMode;
   readonly label: string;
@@ -475,6 +467,8 @@ export const ScheduledTasksSettings = Html.component({
   model: ScheduledTasksSettingsModel,
   message: ScheduledTasksSettingsMessage,
   reads: { i18n: { owner: I18n, optional: true } },
+  // A delete confirm open when the page left history doesn't come back with it.
+  restore: (model) => ({ ...model, confirming: null }),
 })
   .make({
     init: ($) =>
@@ -493,6 +487,7 @@ export const ScheduledTasksSettings = Html.component({
         threadQuery: "",
         threadHits: [],
         deepLinkTaskId: null,
+        confirming: null,
       }).run(FetchProviderModels.make({}), ReadTaskDeepLink.make({})),
     update: {
       SucceededFetchProviderModels: ($, { models }) => $.evolve({ models }),
@@ -758,26 +753,30 @@ export const ScheduledTasksSettings = Html.component({
                   .run(RunTaskAction.make({ task: ref, action: "run" }));
           case "delete": {
             const m = messagesFor($.reads.i18n?.locale);
-            return closed.run(
-              ConfirmDeleteTask.make({
-                id,
-                title: m(msg`Delete "${{ title: task.title }}"?`),
-                description: m(msg("This cannot be undone.")),
-              }),
-            );
+            const question = {
+              title: m(msg`Delete "${{ title: task.title }}"?`),
+              description: m(msg("This cannot be undone.")),
+              destructive: true,
+            };
+            return closed.evolve({ confirming: ConfirmDialog.opened(question, id) });
           }
           default:
             return closed;
         }
       },
-      ConfirmedDeleteTask: ($, { id }) => {
+      PressedConfirmDeleteTask: ($) => {
+        const confirming = $.model.confirming;
+        if (confirming === null || !confirming.open) return $.model;
+        const id = confirming.subject;
+        const closed = $.evolve({ confirming: ConfirmDialog.closed });
         const task = taskRefOf($.model, id);
         return task === null || $.model.pending.includes(id)
-          ? $.model
-          : $.evolve({ pending: (pending) => [...pending, id], error: null }).run(
-              RunTaskAction.make({ task, action: "delete" }),
-            );
+          ? closed
+          : closed
+              .evolve({ pending: (pending) => [...pending, id], error: null })
+              .run(RunTaskAction.make({ task, action: "delete" }));
       },
+      CancelledDeleteTask: ($) => $.evolve({ confirming: ConfirmDialog.closed }),
       SucceededRunTaskAction: ($, { id, action }) =>
         $.evolve({
           pending: (pending) => pending.filter((candidate) => candidate !== id),
@@ -1908,6 +1907,12 @@ export const ScheduledTasksSettings = Html.component({
                     }),
                   ]
                 : tasks.tasks.map(taskRow),
+        }),
+        ConfirmDialog.Root(h, {
+          m,
+          state: model.confirming,
+          onConfirm: ScheduledTasksSettingsMessage.PressedConfirmDeleteTask(),
+          onCancel: ScheduledTasksSettingsMessage.CancelledDeleteTask(),
         }),
       );
     },

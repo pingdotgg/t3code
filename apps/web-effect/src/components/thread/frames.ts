@@ -45,7 +45,7 @@ import { msg } from "gt-i18n";
 import { messagesFor } from "../../i18n/messages.ts";
 
 import * as ThreadApi from "../../services/ThreadApi.ts";
-import { Confirm } from "../../ui/index.ts";
+import { Confirmations } from "../../ui/Confirmations.ts";
 
 const decodeJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
 
@@ -195,6 +195,7 @@ function attachDocumentLink(
  * row goes, a tool call or confirm still in flight is interrupted and its promise rejects.
  */
 export const makeHostCallbacks = Effect.gen(function* () {
+  const confirmations = yield* Confirmations;
   const runPromise = yield* FiberSet.makeRuntimePromise();
   const run = <A, E extends { readonly _tag: string; readonly message: string }>(
     effect: Effect.Effect<A, E>,
@@ -209,7 +210,7 @@ export const makeHostCallbacks = Effect.gen(function* () {
   // apps/web asks through its in-app confirm dialog: the question is the title, the rest
   // (a tool's arguments) the description, with the default variant.
   const confirm = async (title: string, description?: string) => {
-    const approved = await runPromise(Confirm.ask({ title, description }));
+    const approved = await runPromise(confirmations.ask({ title, description }));
     if (!approved) throw new McpAppHostRefusal({ message: "Declined by the user." });
   };
   return { run, confirm };

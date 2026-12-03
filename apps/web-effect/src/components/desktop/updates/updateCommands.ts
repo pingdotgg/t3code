@@ -1,6 +1,6 @@
 import { Command, Subscription } from "effect/ui";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { DesktopUpdateStateSchema } from "@t3tools/contracts";
+import { DesktopUpdateStateSchema, type DesktopUpdateState } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -9,7 +9,7 @@ import type { M as Messages } from "gt-i18n";
 
 import { messagesFor } from "../../../i18n/messages.ts";
 import * as DesktopHost from "../../../services/DesktopHost.ts";
-import * as Confirm from "../../../ui/Confirm.ts";
+import type * as ConfirmDialog from "../../../ui/ConfirmDialog.ts";
 import * as Toast from "../../../ui/Toast.ts";
 import { installConfirmationText } from "../../../domain/updates/updateLogic.ts";
 
@@ -108,11 +108,21 @@ export class DownloadDesktopUpdate extends Command.Service<DownloadDesktopUpdate
   );
 }
 
-/** Asks first, as apps/web does: installing quits T3 Code and interrupts running tasks. */
+/** apps/web's question before installing: it quits T3 Code and interrupts running tasks. */
+export const installQuestion = (state: DesktopUpdateState, m: Messages): ConfirmDialog.Question => {
+  const [title, ...rest] = installConfirmationText(state, m).split("\n\n");
+  return {
+    title: title ?? "",
+    description: rest.length > 0 ? rest.join("\n\n") : undefined,
+    confirmLabel: m(msg("Install")),
+  };
+};
+
+/** Installs once the caller's `installQuestion` was confirmed. */
 export class InstallDesktopUpdate extends Command.Service<InstallDesktopUpdate>()(
   "desktop-updates/InstallDesktopUpdate",
   {
-    args: { locale: Schema.String, state: DesktopUpdateStateSchema },
+    args: { locale: Schema.String },
     success: UpdateOutcome,
     mode: "queue",
   },
@@ -120,16 +130,9 @@ export class InstallDesktopUpdate extends Command.Service<InstallDesktopUpdate>(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const host = yield* DesktopHost.DesktopHost;
-      return ({ locale, state }) =>
+      return ({ locale }) =>
         Effect.gen(function* () {
           const m = messagesFor(locale);
-          const [title, ...rest] = installConfirmationText(state, m).split("\n\n");
-          const confirmed = yield* Confirm.ask({
-            title: title ?? "",
-            description: rest.length > 0 ? rest.join("\n\n") : undefined,
-            confirmLabel: m(msg("Install")),
-          });
-          if (!confirmed) return OK;
           return yield* host.installUpdate().pipe(
             Effect.map((result): UpdateOutcome => {
               // Refused (another build is pending): point at the update button, as apps/web does.

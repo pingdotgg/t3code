@@ -25,7 +25,6 @@ import * as UpdateTracks from "./services/desktop/UpdateTracks.ts";
 import { I18n } from "./i18n/I18n.ts";
 import { AppRoute } from "./routes.ts";
 import * as DesktopHost from "./services/DesktopHost.ts";
-import { Confirm } from "./ui/index.ts";
 import * as Toast from "./ui/Toast.ts";
 import * as SettingsCoreApiFixtures from "./services/SettingsCoreApi.test-fixtures.ts";
 import * as T3ServerFixtures from "./services/T3Server.test-fixtures.ts";
@@ -67,7 +66,6 @@ const UpdatesHarness = Html.component({
           children: [
             DesktopUpdateSettingsRows(h, { props: { fallbackVersion: null } }),
             SidebarUpdatePill(h, {}),
-            Confirm.Host(h),
           ],
         }),
     }),

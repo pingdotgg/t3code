@@ -5,7 +5,13 @@ import { Component } from "effect/ui";
 import { Story } from "effect/ui/testing";
 
 import { DEFAULT_CORE_DEVICE_PREFERENCES } from "../domain/settings/CoreSettingsDomain.ts";
-import { ConfirmCloseTerminal, TerminalDrawer, TerminalDrawerMessage } from "./TerminalDrawer.ts";
+import { PersistStoredValue } from "../lib/storage.ts";
+import {
+  ControlTerminal,
+  TerminalDrawer,
+  TerminalDrawerEvents,
+  TerminalDrawerMessage,
+} from "./TerminalDrawer.ts";
 
 const props = { threadId: ThreadId.make("thread-1"), cwd: "/workspace/codething-mvp" };
 
@@ -17,23 +23,49 @@ const closeWith = (confirmTerminalClose: boolean) =>
       .send(TerminalDrawerMessage.PressedCloseTerminal({ terminalId: DEFAULT_TERMINAL_ID })),
   );
 
+const question = {
+  title: 'Close terminal "Terminal 1"?',
+  description: "This stops the running process and clears its history.",
+  confirmLabel: "Confirm",
+  destructive: true,
+};
+
 it.effect("closing a terminal asks first, as the client setting says", () =>
   Effect.gen(function* () {
-    for (const [setting, ask] of [
-      [true, true],
-      [false, false],
-    ] as const) {
-      const s = yield* closeWith(setting);
-      const confirm = s.pending.find((pending) => pending.command.name === "ConfirmCloseTerminal");
-      assert.deepStrictEqual(confirm?.command.args, {
-        terminalId: DEFAULT_TERMINAL_ID,
-        ask,
-        title: 'Close terminal "Terminal 1"?',
-        description: "This stops the running process and clears its history.",
-        confirmLabel: "Confirm",
-      });
-      // Declined: closing is the drawer's next step, not what this covers.
-      s.resolve(ConfirmCloseTerminal, Component.noop);
-    }
+    const asked = yield* closeWith(true);
+    assert.deepStrictEqual(asked.model.confirmingClose, {
+      open: true,
+      question,
+      subject: DEFAULT_TERMINAL_ID,
+    });
+    asked.expectNone();
+
+    const unasked = yield* closeWith(false);
+    assert.isNull(unasked.model.confirmingClose);
+    unasked
+      // The only terminal: closing it closes the drawer.
+      .emitted(TerminalDrawerEvents.RequestedClose())
+      .resolve(ControlTerminal, Component.noop)
+      .resolve(PersistStoredValue, Component.noop);
+  }),
+);
+
+it.effect("cancelling keeps the terminal; confirming closes it", () =>
+  Effect.gen(function* () {
+    const cancelled = (yield* closeWith(true)).send(TerminalDrawerMessage.CancelledCloseTerminal());
+    // Closed but kept, so the dialog's exit transition still has its text.
+    assert.deepStrictEqual(cancelled.model.confirmingClose, {
+      open: false,
+      question,
+      subject: DEFAULT_TERMINAL_ID,
+    });
+    cancelled.expectNone();
+
+    const confirmed = (yield* closeWith(true)).send(TerminalDrawerMessage.ConfirmedCloseTerminal());
+    assert.isFalse(confirmed.model.confirmingClose?.open);
+    confirmed
+      .emitted(TerminalDrawerEvents.RequestedClose())
+      .resolve(ControlTerminal, Component.noop)
+      .resolve(PersistStoredValue, Component.noop);
   }),
 );

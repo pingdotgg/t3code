@@ -12,12 +12,13 @@ import { Check, CircleArrowUp, Download, RefreshCw, RotateCw } from "lucide";
 import { I18n } from "../../../i18n/I18n.ts";
 import { messagesFor } from "../../../i18n/messages.ts";
 import { isElectron } from "../../../lib/desktop.ts";
-import { Button, LucideIcon, PlainButton, Tooltip } from "../../../ui/index.ts";
+import { Button, ConfirmDialog, LucideIcon, PlainButton, Tooltip } from "../../../ui/index.ts";
 import * as Toast from "../../../ui/Toast.ts";
 import {
   CheckForDesktopUpdate,
   DownloadDesktopUpdate,
   InstallDesktopUpdate,
+  installQuestion,
   outcomeToast,
   UpdateOutcome,
   updateCommandLayers,
@@ -64,6 +65,8 @@ import { FleetMachinesSchema, planUpdateEverything, UpdateRunSchema } from "./up
 const SidebarUpdatePillMessage = UiSchema.TaggedEnum({
   ReceivedUpdateState: { state: DesktopUpdateStateSchema },
   PressedUpdate: {},
+  ConfirmedInstall: {},
+  CancelledInstall: {},
   CompletedUpdateAction: { outcome: UpdateOutcome },
   ReceivedMachines: { machines: FleetMachinesSchema },
   ReceivedRun: { run: UpdateRunSchema, now: Schema.Number },
@@ -247,6 +250,7 @@ const PillModel = Schema.Struct({
   machines: FleetMachinesSchema,
   run: UpdateRunSchema,
   confirming: Schema.Boolean,
+  confirmingInstall: ConfirmDialog.State(Schema.Null),
   checkingProviders: Schema.Boolean,
   running: Schema.NullOr(Schema.Struct({ stopped: Schema.Number, continuing: Schema.Number })),
   now: Schema.Number,
@@ -433,6 +437,7 @@ export const SidebarUpdatePill = Html.component({
       machines: [],
       run: null,
       confirming: false,
+      confirmingInstall: null,
       checkingProviders: false,
       running: null,
       now: 0,
@@ -522,15 +527,25 @@ export const SidebarUpdatePill = Html.component({
           return started.run(DownloadDesktopUpdate.make({ locale }).pipe(Command.map(completed)));
         }
         if (action === "install") {
-          return started.run(
-            InstallDesktopUpdate.make({ locale, state }).pipe(Command.map(completed)),
-          );
+          return $.evolve({
+            confirmingInstall: ConfirmDialog.opened(
+              installQuestion(state, messagesFor(locale)),
+              null,
+            ),
+          });
         }
         // A check also looks for provider updates, as apps/web's does.
         return started
           .run(CheckForDesktopUpdate.make({ locale }).pipe(Command.map(completed)))
           .run(RefreshProviderUpdates.make({}).pipe(Command.asNoop));
       },
+      ConfirmedInstall: ($) =>
+        $.evolve({ confirmingInstall: ConfirmDialog.closed, pending: true }).run(
+          InstallDesktopUpdate.make({ locale: $.reads.i18n.locale }).pipe(
+            Command.map((outcome) => SidebarUpdatePillMessage.CompletedUpdateAction({ outcome })),
+          ),
+        ),
+      CancelledInstall: ($) => $.evolve({ confirmingInstall: ConfirmDialog.closed }),
       CompletedUpdateAction: ($, { outcome }) => {
         const toast = outcomeToast(outcome, messagesFor($.reads.i18n.locale));
         const step = $.evolve({ pending: false });
@@ -588,7 +603,7 @@ export const SidebarUpdatePill = Html.component({
       const everything = everythingOf(model, m);
       const { runsEverything } = everything;
       // An open confirmation outlives the control, so a refresh that drops every update keeps it.
-      const dialog = UpdateEverythingDialog(h, {
+      const everythingDialog = UpdateEverythingDialog(h, {
         key: "update-everything",
         open: model.confirming,
         m,
@@ -600,6 +615,16 @@ export const SidebarUpdatePill = Html.component({
         onConfirm: SidebarUpdatePillMessage.PressedConfirmEverything(),
         onClose: SidebarUpdatePillMessage.PressedCancelEverything(),
       });
+      const dialog = [
+        everythingDialog,
+        ConfirmDialog.Root(h, {
+          key: "confirm-install",
+          m,
+          state: model.confirmingInstall,
+          onConfirm: SidebarUpdatePillMessage.ConfirmedInstall(),
+          onCancel: SidebarUpdatePillMessage.CancelledInstall(),
+        }),
+      ];
       if (!isElectron && !runsEverything && model.run === null) {
         return h.span.class("contents").children(dialog);
       }

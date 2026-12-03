@@ -54,6 +54,7 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   PickedThreadAction: { value: Schema.String },
   OpenedTitleSubmenu: { menuItemId: Schema.NullOr(Schema.String) },
   ConfirmedDeleteThread: {},
+  CancelledDeleteThread: {},
   UpdatedCustomSnoozeAmount: { value: Schema.String },
   SelectedCustomSnoozeUnit: { value: Schema.String },
   SubmittedCustomSnooze: {},

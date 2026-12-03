@@ -6,6 +6,7 @@ import {
   SidebarProjectGroupingMode,
   EnvironmentId,
   ProjectId,
+  ScopedProjectRef,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
@@ -24,6 +25,7 @@ import {
 import type { DataModelOptionValue } from "./DataModelPicker.ts";
 import { projectScopeMembers, scopedDataSettings } from "./DataProjectScope.ts";
 import type { SettingsSectionProps } from "./SettingsSectionProps.ts";
+import { ConfirmDialog } from "../../ui/index.ts";
 
 // The Projects page's state: apps/web's ProjectsSettings chooser and ProjectSettingsPanel share it.
 
@@ -69,6 +71,10 @@ export const ProjectsSettingsModel = Schema.Struct({
    * folder), so the page follows them to their new group as apps/web's ProjectSettingsPanel does.
    */
   followMembers: Schema.Array(ProjectId),
+  /** Checkouts whose removal is waiting on the confirm dialog. */
+  confirming: ConfirmDialog.State(
+    Schema.Struct({ projects: Schema.Array(ScopedProjectRef), leftGroup: Schema.Boolean }),
+  ),
 });
 export type ProjectsSettingsModel = typeof ProjectsSettingsModel.Type;
 
@@ -103,7 +109,8 @@ export const ProjectsSettingsMessage = UiSchema.TaggedEnum({
   PressedResetIcon: {},
   SelectedGroupingRule: { overrideKey: Schema.String, selection: GroupingSelection },
   PressedRemoveMembers: { memberIds: Schema.Array(ProjectId) },
-  DeclinedRemoveMembers: {},
+  PressedConfirmRemoveMembers: {},
+  CancelledRemoveMembers: {},
   SucceededRemoveMembers: { leftGroup: Schema.Boolean },
   SucceededProjectChange: {},
   FollowedRegroupedProject: { scopeKey: Schema.String },

@@ -17,7 +17,8 @@ import {
   threadRefOf,
 } from "../../model.ts";
 
-import { Button, Confirm, Spinner, Tooltip } from "../../ui/index.ts";
+import { Button, Spinner, Tooltip } from "../../ui/index.ts";
+import { ConfirmationsRelay } from "../../ui/Confirmations.ts";
 import { ConnectionBanner } from "../auth/ConnectionBanner.ts";
 import { PairingScreen } from "../PairingScreen.ts";
 import { Sidebar } from "../Sidebar.ts";
@@ -533,7 +534,7 @@ export function AppView(
         : null,
       ConnectDeviceNotices(h, { key: "connect-device-notices" }),
 
-      Confirm.Host(h),
+      ConfirmationsRelay(h, {}),
       threadWorkspaceDialog(h, model),
       isElectron && SshPasswordPromptDialog(h, { props: {} }),
 

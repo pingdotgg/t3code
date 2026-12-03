@@ -3,6 +3,8 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
 
+import { Confirmations } from "../../ui/Confirmations.ts";
+
 import { makeHostCallbacks } from "./frames.ts";
 
 it.effect("interrupts an MCP app's call in flight when its mount scope closes", () =>
@@ -23,5 +25,5 @@ it.effect("interrupts an MCP app's call in flight when its mount scope closes", 
       ),
     );
     expect(settled).toBe("rejected");
-  }),
+  }).pipe(Effect.provide(Confirmations.layer)),
 );

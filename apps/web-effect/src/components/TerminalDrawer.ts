@@ -34,7 +34,7 @@ import { LiveClientSettings } from "../queries/LiveClientSettings.ts";
 import { LiveDevicePreferences } from "../queries/LiveDevicePreferences.ts";
 import type { CoreDevicePreferences } from "../domain/settings/CoreSettingsDomain.ts";
 import { isElectron } from "../lib/desktop.ts";
-import { Button, Confirm, LucideIcon, type LucideIconNode, Menu } from "../ui/index.ts";
+import { Button, ConfirmDialog, LucideIcon, type LucideIconNode, Menu } from "../ui/index.ts";
 import { nativeMenu, ShowNativeMenu } from "./desktop/menus/nativeMenu.ts";
 import { closedTooltip, OpenTooltip, type Tips, WithTooltip } from "./panel/chrome.ts";
 import { ResizeHandle } from "./panel/resize.ts";
@@ -139,6 +139,8 @@ export const TerminalDrawerModel = Schema.Struct({
   ),
   /** The last `seq` given to a menu action. */
   menuSeq: Schema.Number,
+  /** apps/web's terminalCloseConfirm: the terminal waiting on its close question. */
+  confirmingClose: ConfirmDialog.State(Schema.String),
 });
 export type TerminalDrawerModel = typeof TerminalDrawerModel.Type;
 
@@ -149,7 +151,8 @@ export const TerminalDrawerMessage = UiSchema.TaggedEnum({
   PressedSplit: { direction: SplitDirection },
   SelectedTerminal: { terminalId: Schema.String },
   PressedCloseTerminal: { terminalId: Schema.String },
-  ConfirmedCloseTerminal: { terminalId: Schema.String },
+  ConfirmedCloseTerminal: {},
+  CancelledCloseTerminal: {},
   PressedRestart: { terminalId: Schema.String },
   ResizedDrawer: { height: Schema.Number },
   FailedTerminalCommand: { message: Schema.String },
@@ -185,11 +188,14 @@ const connecting = (attempt: number): SessionState => ({
   attempt,
 });
 
-class ControlTerminal extends Command.Service<ControlTerminal>()("t3/terminal/ControlTerminal", {
-  args: { threadId: ThreadId, terminalId: Schema.String },
-  success: Schema.Union([TerminalDrawerMessage, Component.Noop]),
-  mode: "queue",
-}) {
+export class ControlTerminal extends Command.Service<ControlTerminal>()(
+  "t3/terminal/ControlTerminal",
+  {
+    args: { threadId: ThreadId, terminalId: Schema.String },
+    success: Schema.Union([TerminalDrawerMessage, Component.Noop]),
+    mode: "queue",
+  },
+) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const files = yield* FilesApi.FilesApi;
@@ -231,28 +237,39 @@ const DeliverTerminalContext = Command.make(
     }),
 );
 
-// apps/web's terminalCloseConfirm: its in-app confirm dialog, destructive, default focus.
-export const ConfirmCloseTerminal = Command.make(
-  "ConfirmCloseTerminal",
-  {
-    args: {
-      terminalId: Schema.String,
-      ask: Schema.Boolean,
-      title: Schema.String,
-      description: Schema.String,
-      confirmLabel: Schema.String,
-    },
-  },
-  ({ terminalId, ask, title, description, confirmLabel }) =>
-    (ask
-      ? Confirm.ask({ title, description, confirmLabel, destructive: true })
-      : Effect.succeed(true)
-    ).pipe(
-      Effect.map((confirmed) =>
-        confirmed ? TerminalDrawerMessage.ConfirmedCloseTerminal({ terminalId }) : Component.noop,
-      ),
-    ),
-);
+type TerminalDrawerUpdate = Component.Update<
+  TerminalDrawerModel,
+  TerminalDrawerMessage,
+  TerminalDrawerEvents,
+  TerminalDrawerProps
+>;
+
+const closeTerminal = ($: TerminalDrawerUpdate, terminalId: string) => {
+  const close = ControlTerminal.make({ threadId: $.props.threadId, terminalId });
+  const order = $.model.groups.flatMap((group) => group.terminalIds);
+  const groups = $.model.groups
+    .map((group) => ({
+      ...group,
+      terminalIds: group.terminalIds.filter((id) => id !== terminalId),
+    }))
+    .filter((group) => group.terminalIds.length > 0);
+  // Closing the last terminal closes the drawer; it reopens with a fresh shell.
+  if (groups.length === 0) {
+    return $.run(
+      close,
+      persistGroups($.props.threadId, [single(DEFAULT_TERMINAL_ID)], DEFAULT_TERMINAL_ID),
+    ).emit(TerminalDrawerEvents.RequestedClose());
+  }
+  const remaining = groups.flatMap((group) => group.terminalIds);
+  const activeId =
+    $.model.activeId === terminalId
+      ? remaining[Math.min(order.indexOf(terminalId), remaining.length - 1)]!
+      : $.model.activeId;
+  return $.evolve({ groups, activeId }).run(
+    close,
+    persistGroups($.props.threadId, groups, activeId),
+  );
+};
 
 const persistGroups = (
   threadId: ThreadId,
@@ -340,6 +357,7 @@ export const TerminalDrawer = Html.component({
         menu: null,
         menuAction: null,
         menuSeq: 0,
+        confirmingClose: null,
       };
     },
     update: {
@@ -434,44 +452,29 @@ export const TerminalDrawer = Html.component({
           persistGroups($.props.threadId, $.model.groups, terminalId),
         ),
       PressedCloseTerminal: ($, { terminalId }) => {
+        if (!terminalSettingsOf($.queries).confirmClose) return closeTerminal($, terminalId);
         const m = messagesFor($.reads.i18n.locale);
         const label = terminalLabel(terminalId, $.model.sessions[terminalId], m);
-        return $.run(
-          ConfirmCloseTerminal.make({
+        return $.evolve({
+          confirmingClose: ConfirmDialog.opened(
+            {
+              title: m(msg`Close terminal "${{ label }}"?`),
+              description: m(msg("This stops the running process and clears its history.")),
+              confirmLabel: m(msg("Confirm")),
+              destructive: true,
+            },
             terminalId,
-            ask: terminalSettingsOf($.queries).confirmClose,
-            title: m(msg`Close terminal "${{ label }}"?`),
-            description: m(msg("This stops the running process and clears its history.")),
-            confirmLabel: m(msg("Confirm")),
-          }),
-        );
+          ),
+        });
       },
-      ConfirmedCloseTerminal: ($, { terminalId }) => {
-        const close = ControlTerminal.make({ threadId: $.props.threadId, terminalId });
-        const order = $.model.groups.flatMap((group) => group.terminalIds);
-        const groups = $.model.groups
-          .map((group) => ({
-            ...group,
-            terminalIds: group.terminalIds.filter((id) => id !== terminalId),
-          }))
-          .filter((group) => group.terminalIds.length > 0);
-        // Closing the last terminal closes the drawer; it reopens with a fresh shell.
-        if (groups.length === 0) {
-          return $.run(
-            close,
-            persistGroups($.props.threadId, [single(DEFAULT_TERMINAL_ID)], DEFAULT_TERMINAL_ID),
-          ).emit(TerminalDrawerEvents.RequestedClose());
-        }
-        const remaining = groups.flatMap((group) => group.terminalIds);
-        const activeId =
-          $.model.activeId === terminalId
-            ? remaining[Math.min(order.indexOf(terminalId), remaining.length - 1)]!
-            : $.model.activeId;
-        return $.evolve({ groups, activeId }).run(
-          close,
-          persistGroups($.props.threadId, groups, activeId),
-        );
+      ConfirmedCloseTerminal: ($) => {
+        const confirming = $.model.confirmingClose;
+        if (confirming === null || !confirming.open) return $.model;
+        return closeTerminal($, confirming.subject).evolve({
+          confirmingClose: ConfirmDialog.closed,
+        });
       },
+      CancelledCloseTerminal: ($) => $.evolve({ confirmingClose: ConfirmDialog.closed }),
       PressedRestart: ($, { terminalId }) => {
         const session = $.model.sessions[terminalId] ?? connecting(0);
         return $.evolve({
@@ -891,6 +894,12 @@ export const TerminalDrawer = Html.component({
                 ),
             ),
             contextMenu,
+            ConfirmDialog.Root(h, {
+              m,
+              state: model.confirmingClose,
+              onConfirm: TerminalDrawerMessage.ConfirmedCloseTerminal(),
+              onCancel: TerminalDrawerMessage.CancelledCloseTerminal(),
+            }),
           )
       );
     },

@@ -38,6 +38,7 @@ it.effect("tells its tab what changed in the side chat, once per change", () =>
   Effect.gen(function* () {
     const s = yield* Story.make(SideChatPane, props);
     s.keepPending("config")
+      .keepPending("client")
       .loaded("thread", snapshot("Side chat", []))
       .emitted(SideChatPaneEvents.ChangedTab({ title: "Side chat", state: null, used: false }))
       // A new snapshot that changes nothing the tab shows is not reported again.

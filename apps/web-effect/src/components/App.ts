@@ -94,6 +94,7 @@ import * as DesktopShell from "../services/desktop/DesktopShell.ts";
 // The prefix of ConnectDeviceNotices' toast ids; that module stays its own chunk.
 const CONNECT_DEVICE_TOAST_PREFIX = "t3-connect-device:";
 import { Toast } from "../ui/index.ts";
+import { Confirmations } from "../ui/Confirmations.ts";
 import { applyCoreAppearance } from "../domain/settings/CoreAppearance.ts";
 import { resolveCoreTheme, STANDARD_THEME_ID } from "../domain/settings/CoreThemes.ts";
 
@@ -1270,6 +1271,7 @@ export const AppNoDeps = Html.component({
     Component.provide(OpenLocalWorkspace.layer),
     Component.provide(Router.Back.layer),
     Component.provide(Router.Forward.layer),
+    Component.provide(Confirmations.layer),
     Component.provide(
       Layer.mergeAll(LiveShells.layer, LiveServerConfig.layer, LiveClientSettings.layer),
     ),

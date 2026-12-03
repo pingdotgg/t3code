@@ -33,7 +33,7 @@ import {
 import { isThreadActiveStatus, threadPath, type ThreadItem } from "../../model.ts";
 import * as SidebarApi from "../../services/SidebarApi.ts";
 import * as T3Server from "../../services/T3Server.ts";
-import { Confirm, LucideIcon, Menu } from "../../ui/index.ts";
+import { LucideIcon, Menu } from "../../ui/index.ts";
 import { canSnoozeNow, isSnoozedNow } from "../sidebar/sidebarLogic.ts";
 import {
   buildThreadMenuItems,
@@ -293,15 +293,3 @@ export class RunThreadMenuOp extends Command.Service<RunThreadMenuOp>()(
     }),
   );
 }
-
-/** apps/web's delete confirmation, then the delete itself goes up to App. */
-export const ConfirmDeleteThread = Command.make(
-  "t3/thread/ConfirmDeleteThread",
-  { args: { title: Schema.String, description: Schema.String, confirmLabel: Schema.String } },
-  ({ title, description, confirmLabel }) =>
-    Confirm.ask({ title, description, confirmLabel, destructive: true }).pipe(
-      Effect.map((confirmed) =>
-        confirmed ? ThreadViewMessage.ConfirmedDeleteThread() : Component.noop,
-      ),
-    ),
-);

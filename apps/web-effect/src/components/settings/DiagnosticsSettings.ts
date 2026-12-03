@@ -23,7 +23,7 @@ import * as SettingsDataApi from "../../services/SettingsDataApi.ts";
 import {
   Alert,
   Button,
-  Confirm,
+  ConfirmDialog,
   CopyButton,
   InlineButton,
   SegmentedControl,
@@ -61,6 +61,13 @@ const Notice = Schema.Struct({
   description: Schema.String,
 });
 
+const SignalTarget = Schema.Struct({
+  source: SignalSource,
+  pid: Schema.Number,
+  startTimeMs: Schema.Number,
+  signal: Signal,
+});
+
 export const DiagnosticsSettingsModel = Schema.Struct({
   snapshot: Schema.NullOr(ResourceTelemetrySnapshot),
   telemetryError: Schema.NullOr(Schema.String),
@@ -84,6 +91,8 @@ export const DiagnosticsSettingsModel = Schema.Struct({
   traceError: Schema.NullOr(Schema.String),
   loadingTrace: Schema.Boolean,
   signalingKey: Schema.NullOr(Schema.String),
+  /** A SIGKILL waiting on the confirm dialog. */
+  confirming: ConfirmDialog.State(SignalTarget),
   notice: Schema.NullOr(Notice),
   logsFolder: Schema.NullOr(
     Schema.Struct({ path: Schema.String, editors: Schema.Array(EditorId) }),
@@ -107,17 +116,13 @@ export const DiagnosticsSettingsMessage = UiSchema.TaggedEnum({
   FailedFetchTimeline: { message: Schema.String },
   ToggledTelemetryProcess: { key: Schema.String },
   ToggledProcess: { pid: Schema.Number },
-  PressedSignal: {
-    source: SignalSource,
-    pid: Schema.Number,
-    startTimeMs: Schema.Number,
-    signal: Signal,
-  },
+  PressedSignal: SignalTarget.fields,
+  PressedConfirmSignal: {},
+  CancelledSignal: {},
   CompletedSignal: {
     source: SignalSource,
     signal: Signal,
     pid: Schema.Number,
-    confirmed: Schema.Boolean,
     signaled: Schema.Boolean,
     message: Schema.NullOr(Schema.String),
     error: Schema.NullOr(Schema.String),
@@ -179,49 +184,28 @@ class FetchDiagnostics extends Command.Service<FetchDiagnostics>()(
 }
 
 class SignalProcess extends Command.Service<SignalProcess>()("settingsData/SignalProcess", {
-  args: {
-    source: SignalSource,
-    pid: Schema.Number,
-    startTimeMs: Schema.Number,
-    signal: Signal,
-    /** The SIGKILL question, already in the reader's language; null asks nothing. */
-    confirmTitle: Schema.NullOr(Schema.String),
-  },
+  args: SignalTarget.fields,
   success: DiagnosticsSettingsMessage,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SettingsDataApi.SettingsDataApi;
-      return ({ source, pid, startTimeMs, signal, confirmTitle }) =>
-        Effect.gen(function* () {
-          const settled = { source, signal, pid, signaled: false, message: null, error: null };
-          const confirmed =
-            confirmTitle === null
-              ? true
-              : yield* Confirm.ask({ title: confirmTitle, destructive: true });
-          if (!confirmed) {
-            return DiagnosticsSettingsMessage.CompletedSignal({ ...settled, confirmed: false });
-          }
-          // The server rejects a pid whose start time no longer matches, so a process that
-          // exited during confirmation is never signaled by mistake.
-          return yield* api.sendProcessSignal({ pid, startTimeMs, signal }).pipe(
-            Effect.match({
-              onSuccess: ({ signaled, message }) =>
-                DiagnosticsSettingsMessage.CompletedSignal({
-                  ...settled,
-                  confirmed: true,
-                  signaled,
-                  message,
-                }),
-              onFailure: (error) =>
-                DiagnosticsSettingsMessage.CompletedSignal({
-                  ...settled,
-                  confirmed: true,
-                  error: SettingsDataApi.dataErrorText(error),
-                }),
-            }),
-          );
-        });
+      return ({ source, pid, startTimeMs, signal }) => {
+        const settled = { source, signal, pid, signaled: false, message: null, error: null };
+        // The server rejects a pid whose start time no longer matches, so a process that
+        // exited during confirmation is never signaled by mistake.
+        return api.sendProcessSignal({ pid, startTimeMs, signal }).pipe(
+          Effect.match({
+            onSuccess: ({ signaled, message }) =>
+              DiagnosticsSettingsMessage.CompletedSignal({ ...settled, signaled, message }),
+            onFailure: (error) =>
+              DiagnosticsSettingsMessage.CompletedSignal({
+                ...settled,
+                error: SettingsDataApi.dataErrorText(error),
+              }),
+          }),
+        );
+      };
     }),
   );
 }
@@ -633,6 +617,11 @@ export const DiagnosticsSettings = Html.component({
   model: DiagnosticsSettingsModel,
   message: DiagnosticsSettingsMessage,
   reads: { i18n: { owner: I18n, optional: true } },
+  // A SIGKILL confirm open when the page left history doesn't come back with it.
+  restore: (model) =>
+    model.confirming?.open === true
+      ? { ...model, confirming: null, signalingKey: null }
+      : { ...model, confirming: null },
 })
   .make({
     init: ($) =>
@@ -658,6 +647,7 @@ export const DiagnosticsSettings = Html.component({
         traceError: null,
         loadingTrace: true,
         signalingKey: null,
+        confirming: null,
         notice: null,
         logsFolder: null,
         openingLogsFolder: false,
@@ -709,26 +699,39 @@ export const DiagnosticsSettings = Html.component({
           collapsedPids: (pids) =>
             pids.includes(pid) ? pids.filter((entry) => entry !== pid) : [...pids, pid],
         }),
-      PressedSignal: ($, { source, pid, startTimeMs, signal }) => {
+      PressedSignal: ($, target) => {
         if ($.model.signalingKey !== null) return $.model;
         const m = messagesFor($.reads.i18n?.locale);
-        return $.evolve({ signalingKey: `${source}:${pid}:${startTimeMs}`, notice: null }).run(
-          SignalProcess.make({
-            source,
-            pid,
-            startTimeMs,
-            signal,
-            confirmTitle:
-              signal === "SIGKILL"
-                ? m(msg`Send SIGKILL to process ${{ pid }}? This cannot be handled by the process.`)
-                : null,
-          }),
+        const { source, pid, startTimeMs, signal } = target;
+        const signaling = $.evolve({
+          signalingKey: `${source}:${pid}:${startTimeMs}`,
+          notice: null,
+        });
+        if (signal !== "SIGKILL") {
+          return signaling.run(SignalProcess.make({ source, pid, startTimeMs, signal }));
+        }
+        const question = {
+          title: m(msg`Send SIGKILL to process ${{ pid }}? This cannot be handled by the process.`),
+          destructive: true,
+        };
+        return signaling.evolve({
+          confirming: ConfirmDialog.opened(question, { source, pid, startTimeMs, signal }),
+        });
+      },
+      PressedConfirmSignal: ($) => {
+        const confirming = $.model.confirming;
+        if (confirming === null || !confirming.open) return $.model;
+        return $.evolve({ confirming: ConfirmDialog.closed }).run(
+          SignalProcess.make(confirming.subject),
         );
       },
-      CompletedSignal: ($, { source, signal, pid, confirmed, signaled, message, error }) => {
+      CancelledSignal: ($) =>
+        $.model.confirming?.open === true
+          ? $.evolve({ confirming: ConfirmDialog.closed, signalingKey: null })
+          : $.model,
+      CompletedSignal: ($, { source, signal, pid, signaled, message, error }) => {
         const m = messagesFor($.reads.i18n?.locale);
         const settled = $.evolve({ signalingKey: null });
-        if (!confirmed) return settled;
         const refresh =
           source === "processes"
             ? [FetchDiagnostics.make({ kind: "processes" })]
@@ -1643,6 +1646,12 @@ export const DiagnosticsSettings = Html.component({
           }),
           DiagnosticsTelemetryExport(h, {
             props: { environmentId: h.props.environmentId },
+          }),
+          ConfirmDialog.Root(h, {
+            m,
+            state: model.confirming,
+            onConfirm: DiagnosticsSettingsMessage.PressedConfirmSignal(),
+            onCancel: DiagnosticsSettingsMessage.CancelledSignal(),
           }),
         );
     },

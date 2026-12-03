@@ -15,8 +15,7 @@ import type { M } from "gt-i18n";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import * as DesktopHost from "../../services/DesktopHost.ts";
-import * as Confirm from "../../ui/Confirm.ts";
-import { Settings, Switch } from "../../ui/index.ts";
+import { ConfirmDialog, Settings, Switch } from "../../ui/index.ts";
 import * as Toast from "../../ui/Toast.ts";
 
 // apps/web's desktop rows on the Access page: the local backend's network exposure and its
@@ -31,11 +30,23 @@ type NetworkAccess = typeof NetworkAccess.Type;
 
 const Failure = Schema.Struct({ title: Schema.String, description: Schema.String });
 
+const Change = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("exposure"), mode: DesktopServerExposureModeSchema }),
+  Schema.Struct({
+    kind: Schema.Literal("tailscale"),
+    enabled: Schema.Boolean,
+    port: Schema.Number,
+  }),
+]);
+type Change = typeof Change.Type;
+
 const DesktopNetworkAccessRowsMessage = UiSchema.TaggedEnum({
   ReceivedNetworkAccess: { access: NetworkAccess },
   FailedLoadNetworkAccess: { error: Schema.String },
   ToggledNetworkAccess: { enabled: Schema.Boolean },
   ToggledTailscaleHttps: { enabled: Schema.Boolean },
+  PressedConfirmChange: {},
+  CancelledChange: {},
   SucceededChangeNetworkAccess: { access: Schema.NullOr(NetworkAccess) },
   FailedChangeNetworkAccess: { failure: Failure },
 });
@@ -52,21 +63,47 @@ const loadAccess = Effect.gen(function* () {
   return yield* host.networkAccess;
 });
 
-/** Asks, applies, then rereads; a declined question ends with `access: null`. */
+/** What a change asks first: both restart the backend. */
+function questionFor(change: Change, m: M): ConfirmDialog.Question {
+  if (change.kind === "exposure") {
+    const enabling = change.mode === "network-accessible";
+    return {
+      title: enabling ? m(msg("Enable network access?")) : m(msg("Disable network access?")),
+      description: enabling
+        ? m(
+            msg(
+              "Let your other devices connect to T3 Code over the network. Pair devices to give them access. T3 Code will restart.",
+            ),
+          )
+        : m(
+            msg(
+              "Devices connected over your local network will disconnect. Existing tunnels, such as T3 Connect or Tailscale HTTPS, keep working. T3 Code will restart.",
+            ),
+          ),
+      destructive: !enabling,
+    };
+  }
+  return change.enabled
+    ? {
+        title: m(msg("Set up Tailscale HTTPS?")),
+        description: m(
+          msg(
+            "T3 Code will restart the local backend with Tailscale Serve enabled and ask Tailscale to proxy HTTPS traffic to this backend.",
+          ),
+        ),
+      }
+    : {
+        title: m(msg("Disable Tailscale HTTPS?")),
+        description: m(msg("T3 Code will restart the local backend without Tailscale Serve.")),
+        destructive: true,
+      };
+}
+
+/** Applies a confirmed change, then rereads. */
 class ChangeNetworkAccess extends Command.Service<ChangeNetworkAccess>()(
   "desktop-network/ChangeNetworkAccess",
   {
-    args: {
-      change: Schema.Union([
-        Schema.Struct({ kind: Schema.Literal("exposure"), mode: DesktopServerExposureModeSchema }),
-        Schema.Struct({
-          kind: Schema.Literal("tailscale"),
-          enabled: Schema.Boolean,
-          port: Schema.Number,
-        }),
-      ]),
-      locale: Schema.String,
-    },
+    args: { change: Change, locale: Schema.String },
     success: DesktopNetworkAccessRowsMessage,
     mode: "queue",
   },
@@ -78,26 +115,6 @@ class ChangeNetworkAccess extends Command.Service<ChangeNetworkAccess>()(
         Effect.gen(function* () {
           const m = messagesFor(locale);
           if (change.kind === "exposure") {
-            const enabling = change.mode === "network-accessible";
-            const confirmed = yield* Confirm.ask({
-              title: enabling
-                ? m(msg("Enable network access?"))
-                : m(msg("Disable network access?")),
-              description: enabling
-                ? m(
-                    msg(
-                      "Let your other devices connect to T3 Code over the network. Pair devices to give them access. T3 Code will restart.",
-                    ),
-                  )
-                : m(
-                    msg(
-                      "Devices connected over your local network will disconnect. Existing tunnels, such as T3 Connect or Tailscale HTTPS, keep working. T3 Code will restart.",
-                    ),
-                  ),
-              destructive: !enabling,
-            });
-            if (!confirmed)
-              return DesktopNetworkAccessRowsMessage.SucceededChangeNetworkAccess({ access: null });
             const failed = yield* host.setServerExposureMode(change.mode).pipe(
               Effect.as(null),
               Effect.catch((error) =>
@@ -111,26 +128,6 @@ class ChangeNetworkAccess extends Command.Service<ChangeNetworkAccess>()(
               return DesktopNetworkAccessRowsMessage.FailedChangeNetworkAccess({ failure: failed });
             }
           } else {
-            const confirmed = yield* Confirm.ask(
-              change.enabled
-                ? {
-                    title: m(msg("Set up Tailscale HTTPS?")),
-                    description: m(
-                      msg(
-                        "T3 Code will restart the local backend with Tailscale Serve enabled and ask Tailscale to proxy HTTPS traffic to this backend.",
-                      ),
-                    ),
-                  }
-                : {
-                    title: m(msg("Disable Tailscale HTTPS?")),
-                    description: m(
-                      msg("T3 Code will restart the local backend without Tailscale Serve."),
-                    ),
-                    destructive: true,
-                  },
-            );
-            if (!confirmed)
-              return DesktopNetworkAccessRowsMessage.SucceededChangeNetworkAccess({ access: null });
             const failed = yield* host
               .setTailscaleServe({ enabled: change.enabled, port: change.port })
               .pipe(
@@ -168,6 +165,12 @@ class ChangeNetworkAccess extends Command.Service<ChangeNetworkAccess>()(
   );
 }
 
+const asking = (locale: string, change: Change) => ({
+  busy: true,
+  error: null,
+  confirming: ConfirmDialog.opened(questionFor(change, messagesFor(locale)), change),
+});
+
 function networkDescription(access: NetworkAccess | null, m: M): string {
   if (access === null) return m(msg("Loading…"));
   const { exposure, endpoints } = access;
@@ -196,12 +199,19 @@ export const DesktopNetworkAccessRows = Html.component({
     access: Schema.NullOr(NetworkAccess),
     error: Schema.NullOr(Schema.String),
     busy: Schema.Boolean,
+    /** A change waiting on the confirm dialog. */
+    confirming: ConfirmDialog.State(Change),
   }),
   message: DesktopNetworkAccessRowsMessage,
   reads: { i18n: I18n },
+  // A confirm open when the page left history doesn't come back with it.
+  restore: (model) =>
+    model.confirming?.open === true
+      ? { ...model, confirming: null, busy: false }
+      : { ...model, confirming: null },
 })
   .make({
-    init: () => ({ access: null, error: null, busy: false }),
+    init: () => ({ access: null, error: null, busy: false, confirming: null }),
     subscriptions: () => [
       Subscription.make(
         "desktop-network-access",
@@ -223,25 +233,33 @@ export const DesktopNetworkAccessRows = Html.component({
       ToggledNetworkAccess: ($, { enabled }) =>
         $.model.busy || $.model.access === null
           ? $.model
-          : $.evolve({ busy: true, error: null }).run(
-              ChangeNetworkAccess.make({
-                change: { kind: "exposure", mode: enabled ? "network-accessible" : "local-only" },
-                locale: $.reads.i18n.locale,
+          : $.evolve(
+              asking($.reads.i18n.locale, {
+                kind: "exposure",
+                mode: enabled ? "network-accessible" : "local-only",
               }),
             ),
       ToggledTailscaleHttps: ($, { enabled }) =>
         $.model.busy || $.model.access === null
           ? $.model
-          : $.evolve({ busy: true, error: null }).run(
-              ChangeNetworkAccess.make({
-                change: {
-                  kind: "tailscale",
-                  enabled,
-                  port: $.model.access.exposure.tailscaleServePort,
-                },
-                locale: $.reads.i18n.locale,
+          : $.evolve(
+              asking($.reads.i18n.locale, {
+                kind: "tailscale",
+                enabled,
+                port: $.model.access.exposure.tailscaleServePort,
               }),
             ),
+      PressedConfirmChange: ($) => {
+        const confirming = $.model.confirming;
+        if (confirming === null || !confirming.open) return $.model;
+        return $.evolve({ confirming: ConfirmDialog.closed }).run(
+          ChangeNetworkAccess.make({ change: confirming.subject, locale: $.reads.i18n.locale }),
+        );
+      },
+      CancelledChange: ($) =>
+        $.model.confirming?.open === true
+          ? $.evolve({ confirming: ConfirmDialog.closed, busy: false })
+          : $.model,
       SucceededChangeNetworkAccess: ($, { access }) =>
         $.evolve({ busy: false, access: (current) => access ?? current }),
       FailedChangeNetworkAccess: ($, { failure }) =>
@@ -255,7 +273,7 @@ export const DesktopNetworkAccessRows = Html.component({
           }),
         ),
     },
-    view: (h, { access, error, busy }) => {
+    view: (h, { access, error, busy, confirming }) => {
       const m = messagesFor(h.reads.i18n.locale);
       const tailscale = access?.endpoints.find(isTailscaleHttps) ?? null;
       return h.div.class("contents").children(
@@ -302,6 +320,12 @@ export const DesktopNetworkAccessRows = Html.component({
                         DesktopNetworkAccessRowsMessage.ToggledTailscaleHttps({ enabled }),
                     }),
             }),
+        ConfirmDialog.Root(h, {
+          m,
+          state: confirming,
+          onConfirm: DesktopNetworkAccessRowsMessage.PressedConfirmChange(),
+          onCancel: DesktopNetworkAccessRowsMessage.CancelledChange(),
+        }),
       );
     },
   })

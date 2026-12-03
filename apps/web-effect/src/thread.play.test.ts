@@ -47,6 +47,7 @@ import * as OnboardingApiFixtures from "./services/OnboardingApi.test-fixtures.t
 import * as ComposerApiFixtures from "./services/ComposerApi.test-fixtures.ts";
 import * as T3ServerFixtures from "./services/T3Server.test-fixtures.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
+import { Confirmations } from "./ui/Confirmations.ts";
 
 // ThreadView's panels read the UI locale from the I18n owner App puts above them.
 const HostedThreadView = Html.component({
@@ -78,6 +79,7 @@ const HostedTimeline = Html.component({
 
 const testLayer = Layer.mergeAll(
   LayersFixtures.layerMemory.pipe(Layer.provideMerge(T3ServerFixtures.makeMemory())),
+  Confirmations.layer,
   Router.memory({ routes: AppRoute, url: "/" }),
 ).pipe(Layer.provideMerge(TestHost.layer()));
 

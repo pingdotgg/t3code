@@ -79,7 +79,6 @@ import {
 } from "../lib/markdown/citations.ts";
 import { ThreadIcons } from "./thread/threadIcons.ts";
 import {
-  ConfirmDeleteThread,
   kitItems,
   RunThreadMenuOp,
   threadMenuEntries,
@@ -108,6 +107,7 @@ import { LiveThreadSnapshot } from "../queries/LiveThreadSnapshot.ts";
 import {
   Alert,
   Button,
+  ConfirmDialog,
   Dialog,
   InlineButton,
   Input,
@@ -175,6 +175,7 @@ export const ThreadViewModel = Schema.Struct({
   customSnooze: Schema.NullOr(
     Schema.Struct({ amount: Schema.String, unit: Schema.Literals(["minutes", "hours", "days"]) }),
   ),
+  confirmingDelete: ConfirmDialog.State(Schema.Null),
   findOpen: Schema.Boolean,
   findQuery: Schema.String,
   findIndex: Schema.Number,
@@ -873,7 +874,12 @@ const ThreadViewBase = Html.component({
     settings: { query: LiveClientSettings, args: () => ({}), restore: false },
   },
   // A pending ask belongs to the moment it was made; Back must not repeat it.
-  restore: (model) => ({ ...model, composerRequest: null, panelRequest: null }),
+  restore: (model) => ({
+    ...model,
+    composerRequest: null,
+    panelRequest: null,
+    confirmingDelete: null,
+  }),
 })
   .make({
     init: ($) => {
@@ -887,6 +893,7 @@ const ThreadViewBase = Html.component({
         titleMenuOpen: false,
         titleSubmenu: null,
         customSnooze: null,
+        confirmingDelete: null,
         findOpen: false,
         findQuery: "",
         findIndex: 0,
@@ -1059,21 +1066,29 @@ const ThreadViewBase = Html.component({
           case "delete": {
             const title = snapshot?.detail.title ?? thread?.title ?? "";
             const m = messagesFor($.reads.i18n?.locale);
-            return closed.run(
-              ConfirmDeleteThread.make({
-                title: m(msg`Delete thread "${{ title }}"?`),
-                description: m(
-                  msg("This permanently clears conversation history for this thread."),
-                ),
-                confirmLabel: m(msg({ context: "verb, delete the thread" })`Delete`),
-              }),
-            );
+            return closed.evolve({
+              confirmingDelete: ConfirmDialog.opened(
+                {
+                  title: m(msg`Delete thread "${{ title }}"?`),
+                  description: m(
+                    msg("This permanently clears conversation history for this thread."),
+                  ),
+                  confirmLabel: m(msg({ context: "verb, delete the thread" })`Delete`),
+                  destructive: true,
+                },
+                null,
+              ),
+            });
           }
           default:
             return closed;
         }
       },
-      ConfirmedDeleteThread: ($) => $.emit(ThreadViewEvents.RequestedDeleteThread()),
+      ConfirmedDeleteThread: ($) =>
+        $.evolve({ confirmingDelete: ConfirmDialog.closed }).emit(
+          ThreadViewEvents.RequestedDeleteThread(),
+        ),
+      CancelledDeleteThread: ($) => $.evolve({ confirmingDelete: ConfirmDialog.closed }),
       UpdatedCustomSnoozeAmount: ($, { value }) =>
         $.model.customSnooze === null
           ? $
@@ -1619,6 +1634,12 @@ const ThreadViewBase = Html.component({
               nowMs: model.nowMs ?? Date.now(),
             }),
             model.customSnooze !== null && renderCustomSnooze(h, m, model.customSnooze),
+            ConfirmDialog.Root(h, {
+              m,
+              state: model.confirmingDelete,
+              onConfirm: ThreadViewMessage.ConfirmedDeleteThread(),
+              onCancel: ThreadViewMessage.CancelledDeleteThread(),
+            }),
             snapshot !== null &&
               renderMinimap(h, snapshot.rows, m, {
                 hoverRowId: model.minimapHover,

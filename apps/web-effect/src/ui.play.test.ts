@@ -1,4 +1,4 @@
-import { Command, UiSchema } from "effect/ui";
+import { Command, Component, UiSchema } from "effect/ui";
 import { Html, HtmlServer } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "effect/ui/html/testing";
 import { Locator, TestHost } from "effect/ui/testing";
@@ -12,7 +12,6 @@ import {
   Button,
   Collapsible,
   Combobox,
-  Confirm,
   CopyButton,
   Dialog,
   ListRow,
@@ -29,6 +28,8 @@ import {
   Tooltip,
   PlainButton,
 } from "./ui/index.ts";
+import { Confirmations, ConfirmationsRelay } from "./ui/Confirmations.ts";
+import { I18n } from "./i18n/I18n.ts";
 
 const actions = [
   { value: "rename", label: "Rename" },
@@ -373,11 +374,21 @@ const Wave3Msg = UiSchema.TaggedEnum({
   AnsweredDelete: { ok: Schema.Boolean },
 });
 
-const AskDelete = Command.make("AskDelete", { args: {} }, () =>
-  Confirm.ask({ title: "Delete thread?", destructive: true, confirmLabel: "Yes, remove" }).pipe(
-    Effect.map((ok) => Wave3Msg.AnsweredDelete({ ok })),
-  ),
-);
+// A question asked from outside an update, answered through the app's relay.
+class AskDelete extends Command.Service<AskDelete>()("ui.play/AskDelete", {
+  args: {},
+  success: Wave3Msg,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const confirmations = yield* Confirmations;
+      return () =>
+        confirmations
+          .ask({ title: "Delete thread?", destructive: true, confirmLabel: "Yes, remove" })
+          .pipe(Effect.map((ok) => Wave3Msg.AnsweredDelete({ ok })));
+    }),
+  );
+}
 
 const Wave3 = Html.component({
   name: "Wave3",
@@ -387,38 +398,46 @@ const Wave3 = Html.component({
     answer: Schema.String,
   }),
   message: Wave3Msg,
-}).make({
-  init: () => ({ order: ["a", "b", "c"], active: "a", answer: "none" }),
-  update: {
-    SelectedStripTab: ($, { id }) => $.evolve({ active: id }),
-    ClosedStripTab: ($, { id }) =>
-      $.evolve({ order: (order) => order.filter((tab) => tab !== id) }),
-    ReorderedStripTab: ($, { id, to }) =>
-      $.evolve({
-        order: (order) => {
-          const rest = order.filter((tab) => tab !== id);
-          return [...rest.slice(0, to), id, ...rest.slice(to)];
-        },
+})
+  .make({
+    init: () => ({ order: ["a", "b", "c"], active: "a", answer: "none" }),
+    update: {
+      SelectedStripTab: ($, { id }) => $.evolve({ active: id }),
+      ClosedStripTab: ($, { id }) =>
+        $.evolve({ order: (order) => order.filter((tab) => tab !== id) }),
+      ReorderedStripTab: ($, { id, to }) =>
+        $.evolve({
+          order: (order) => {
+            const rest = order.filter((tab) => tab !== id);
+            return [...rest.slice(0, to), id, ...rest.slice(to)];
+          },
+        }),
+      PressedDelete: ($) => $.run(AskDelete.make({})),
+      AnsweredDelete: ($, { ok }) => $.evolve({ answer: ok ? "yes" : "no" }),
+    },
+    view: (h, model) =>
+      I18n(h, {
+        props: {},
+        view: () =>
+          h.div(
+            h.p.children(
+              `Order ${model.order.join("")} active ${model.active} answer ${model.answer}`,
+            ),
+            TabStrip(h, {
+              label: "Terminals",
+              tabs: model.order.map((id) => ({ id, title: `Tab ${id}`, closable: true })),
+              activeId: model.active,
+              onSelect: (id) => Wave3Msg.SelectedStripTab({ id }),
+              onClose: (id) => Wave3Msg.ClosedStripTab({ id }),
+              onReorder: (id, to) => Wave3Msg.ReorderedStripTab({ id, to }),
+            }),
+            CopyButton(h, { text: "npx t3", label: "Copy command" }),
+            Button(h, { onPress: Wave3Msg.PressedDelete() }).children("Delete it"),
+            ConfirmationsRelay(h, {}),
+          ),
       }),
-    PressedDelete: ($) => $.run(AskDelete.make({})),
-    AnsweredDelete: ($, { ok }) => $.evolve({ answer: ok ? "yes" : "no" }),
-  },
-  view: (h, model) =>
-    h.div(
-      h.p.children(`Order ${model.order.join("")} active ${model.active} answer ${model.answer}`),
-      TabStrip(h, {
-        label: "Terminals",
-        tabs: model.order.map((id) => ({ id, title: `Tab ${id}`, closable: true })),
-        activeId: model.active,
-        onSelect: (id) => Wave3Msg.SelectedStripTab({ id }),
-        onClose: (id) => Wave3Msg.ClosedStripTab({ id }),
-        onReorder: (id, to) => Wave3Msg.ReorderedStripTab({ id, to }),
-      }),
-      CopyButton(h, { text: "npx t3", label: "Copy command" }),
-      Button(h, { onPress: Wave3Msg.PressedDelete() }).children("Delete it"),
-      Confirm.Host(h),
-    ),
-});
+  })
+  .pipe(Component.provide(AskDelete.layer.pipe(Layer.provideMerge(Confirmations.layer))));
 
 it.effect("covers tab strips, copy buttons and confirm prompts", () =>
   Effect.gen(function* () {
@@ -447,6 +466,10 @@ it.effect("covers tab strips, copy buttons and confirm prompts", () =>
     yield* play.expect(Locator.text("Delete thread?")).toExist();
     yield* play.click(Locator.text("Yes, remove"));
     yield* play.expect(Locator.text("Order ab active b answer yes")).toExist();
+
+    yield* play.click(HtmlLocator.role("button", { name: "Delete it" }));
+    yield* play.click(HtmlLocator.role("button", { name: "Cancel" }));
+    yield* play.expect(Locator.text("Order ab active b answer no")).toExist();
   }).pipe(Effect.provide(testLayer)),
 );
 

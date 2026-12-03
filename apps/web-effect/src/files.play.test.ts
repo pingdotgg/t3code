@@ -1,5 +1,5 @@
 import { ThreadId } from "@t3tools/contracts";
-import { Router } from "effect/ui";
+import { Component, Router } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
 import { Locator, TestHost } from "effect/ui/testing";
@@ -17,7 +17,8 @@ import { previewKindOf } from "./components/files/FilePreview.ts";
 import { TerminalDrawer, TerminalDrawerProps } from "./components/TerminalDrawer.ts";
 import { I18n } from "./i18n/I18n.ts";
 import { AppRoute } from "./routes.ts";
-import { Confirm, Toast } from "./ui/index.ts";
+import { Toast } from "./ui/index.ts";
+import { Confirmations } from "./ui/Confirmations.ts";
 import * as FilesApi from "./services/FilesApi.ts";
 import { PanelAsk } from "./components/panel/panelRequest.ts";
 import * as ServerConfigFixtures from "./services/ServerConfig.test-fixtures.ts";
@@ -52,16 +53,18 @@ const HostedDiffView = Html.component({
   props: DiffViewProps,
   model: Schema.Null,
   message: Schema.Never,
-}).make({
-  init: () => null,
-  update: ($) => $.model,
-  view: (h) =>
-    I18n(h, {
-      props: {},
-      // A side chat's composer posts its errors as toasts.
-      view: () => Toast.Provider(h, { children: [DiffView(h, { props: h.props })] }),
-    }),
-});
+})
+  .make({
+    init: () => null,
+    update: ($) => $.model,
+    view: (h) =>
+      I18n(h, {
+        props: {},
+        // A side chat's composer posts its errors as toasts.
+        view: () => Toast.Provider(h, { children: [DiffView(h, { props: h.props })] }),
+      }),
+  })
+  .pipe(Component.provide(Confirmations.layer));
 
 const HostedTerminalDrawer = Html.component({
   name: "HostedTerminalDrawer",
@@ -74,7 +77,7 @@ const HostedTerminalDrawer = Html.component({
   view: (h) =>
     I18n(h, {
       props: {},
-      view: () => h.div.children(TerminalDrawer(h, { props: h.props }), Confirm.Host(h)),
+      view: () => TerminalDrawer(h, { props: h.props }),
     }),
 });
 
