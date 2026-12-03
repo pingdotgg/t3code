@@ -156,3 +156,62 @@ it.effect("a removed entity stays removed after concurrent mutations settle", ()
     }),
   ),
 );
+
+it.effect("update applies the function to the current record inside the lock", () =>
+  withStore((store) =>
+    Effect.gen(function* () {
+      yield* store.write(entry("target", "before"));
+      const applied = yield* store.update("target", (current) => ({
+        ...current,
+        note: "after",
+      }));
+      expect(applied).toBe(true);
+      expect((yield* store.find("target"))?.note).toBe("after");
+    }),
+  ),
+);
+
+it.effect("update returns false and writes nothing when the record is gone", () =>
+  withStore((store, { fs, directory }) =>
+    Effect.gen(function* () {
+      yield* store.write(entry("doomed"));
+      yield* store.remove("doomed");
+      const applied = yield* store.update("doomed", (current) => current);
+      expect(applied).toBe(false);
+      expect(yield* store.find("doomed")).toBeUndefined();
+      const names = yield* fs.readDirectory(directory);
+      expect(names).not.toContain("doomed.json");
+    }),
+  ),
+);
+
+it.effect("returning undefined from the update function skips the write", () =>
+  withStore((store) =>
+    Effect.gen(function* () {
+      yield* store.write(entry("stable", "original"));
+      const applied = yield* store.update("stable", () => undefined);
+      expect(applied).toBe(false);
+      expect((yield* store.find("stable"))?.note).toBe("original");
+    }),
+  ),
+);
+
+it.effect("a remove racing an update never leaves the record behind", () =>
+  withStore((store, { fs, directory }) =>
+    Effect.gen(function* () {
+      yield* store.write(entry("contended"));
+      // Either ordering is consistent: update-then-remove deletes the fresh
+      // write, remove-then-update finds nothing and skips.
+      yield* Effect.all(
+        [
+          store.remove("contended"),
+          store.update("contended", (current) => ({ ...current, note: "raced" })),
+        ],
+        { concurrency: "unbounded" },
+      );
+      expect(yield* store.find("contended")).toBeUndefined();
+      const names = yield* fs.readDirectory(directory);
+      expect(names).not.toContain("contended.json");
+    }),
+  ),
+);

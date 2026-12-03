@@ -153,26 +153,31 @@ export const layer = Layer.effect(
       readonly body: string;
     }) {
       const items = yield* store.items().pipe(Effect.orElseSucceed(() => []));
-      const connector = items.find((candidate) => candidate.scheduledTaskId === recorded.taskId);
-      if (connector === undefined) return;
-      const event = recorded.headers["x-github-event"] ?? connector.events[0] ?? "issues";
-      const action = githubActionOf(recorded.body);
+      const hint = items.find((candidate) => candidate.scheduledTaskId === recorded.taskId);
+      if (hint === undefined) return;
       const mapped = outcomeFor(recorded.outcome);
       const now = DateTime.formatIso(yield* DateTime.now);
+      // The list read above is only a hint: update re-validates inside the
+      // store's mutation lock, so a connector edited or deleted while this
+      // receipt was in flight is never overwritten or resurrected.
       yield* store
-        .write({
-          ...connector,
-          lastDelivery: {
-            deliveryId: recorded.deliveryId as never,
-            event,
-            action,
-            receivedAt: recorded.receivedAt as never,
-            outcome: mapped.outcome,
-            summary: mapped.summary,
-            isTestEvent: false,
-          },
-          updatedAt: now,
-        })
+        .update(hint.id, (current) =>
+          current.scheduledTaskId !== recorded.taskId
+            ? undefined
+            : {
+                ...current,
+                lastDelivery: {
+                  deliveryId: recorded.deliveryId as never,
+                  event: recorded.headers["x-github-event"] ?? current.events[0] ?? "issues",
+                  action: githubActionOf(recorded.body),
+                  receivedAt: recorded.receivedAt as never,
+                  outcome: mapped.outcome,
+                  summary: mapped.summary,
+                  isTestEvent: false,
+                },
+                updatedAt: now,
+              },
+        )
         .pipe(Effect.ignore);
     });
 
@@ -304,24 +309,30 @@ export const layer = Layer.effect(
           ? describeFailedWebhookFilter(failedFilter)
           : `Test ${event} delivery would reach the bot.`;
         const now = DateTime.formatIso(yield* DateTime.now);
-        const connector: GitHubEventConnector = {
-          ...existing,
-          lastDelivery: {
-            deliveryId: deliveryId as GitHubEventConnector["id"],
-            event,
-            action: sample.action,
-            receivedAt: now,
-            outcome,
-            summary,
-            isTestEvent: true,
-          },
-          updatedAt: now,
-        };
-        yield* store
-          .write(connector)
+        let written: GitHubEventConnector | undefined;
+        const applied = yield* store
+          .update(input.id, (current) => {
+            written = {
+              ...current,
+              lastDelivery: {
+                deliveryId: deliveryId as GitHubEventConnector["id"],
+                event,
+                action: sample.action,
+                receivedAt: now,
+                outcome,
+                summary,
+                isTestEvent: true,
+              },
+              updatedAt: now,
+            };
+            return written;
+          })
           .pipe(Effect.mapError((error) => connectorError(error.message)));
+        if (!applied || written === undefined) {
+          return yield* connectorError("Event connector not found.", input.id);
+        }
         return {
-          connector,
+          connector: written,
           outcome,
           renderedPromptPreview: rendered.prompt,
           filteredReason: failedFilter ? describeFailedWebhookFilter(failedFilter) : null,
