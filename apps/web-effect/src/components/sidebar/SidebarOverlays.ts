@@ -353,9 +353,14 @@ export function ProjectScopePopover(
                     ? SidebarMessage.ToggledProjectInFilter({ project: project.ref })
                     : SidebarMessage.SelectedProjectFilter({ project: project.ref }),
                 )
+                // apps/web: a right-click on a filter row opens the project's settings.
                 .on(
                   "contextmenu",
-                  ({ x, y }) => SidebarMessage.RightClickedProject({ project: project.ref, x, y }),
+                  () =>
+                    SidebarMessage.PressedProjectRowAction({
+                      project: project.ref,
+                      menuItemId: "project-settings",
+                    }),
                   { preventDefault: true },
                 )
                 .children(
@@ -564,6 +569,8 @@ const UNDO_SUMMARY = {
     msg`${plural({ count }, { "=1": "Snoozed,", other: gtPart`Snoozed ${{ count }},` })}`,
   Unpinned: ({ count }: { readonly count: number }) =>
     msg`${plural({ count }, { "=1": "Unpinned,", other: gtPart`Unpinned ${{ count }},` })}`,
+  Archived: ({ count }: { readonly count: number }) =>
+    msg`${plural({ count }, { "=1": "Archived,", other: gtPart`Archived ${{ count }},` })}`,
 } satisfies Record<
   NonNullable<SidebarModel["undo"]>["action"],
   (values: { readonly count: number }) => unknown
@@ -577,6 +584,8 @@ const UNDO_ANNOUNCEMENT = {
     msg`Snoozed ${plural({ count }, { one: gtPart`${{ count }} thread`, other: gtPart`${{ count }} threads` })}`,
   Unpinned: ({ count }: { readonly count: number }) =>
     msg`Unpinned ${plural({ count }, { one: gtPart`${{ count }} thread`, other: gtPart`${{ count }} threads` })}`,
+  Archived: ({ count }: { readonly count: number }) =>
+    msg`Archived ${plural({ count }, { one: gtPart`${{ count }} thread`, other: gtPart`${{ count }} threads` })}`,
 } satisfies Record<
   NonNullable<SidebarModel["undo"]>["action"],
   (values: { readonly count: number }) => unknown

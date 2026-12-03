@@ -49,7 +49,7 @@ export const SidebarProps = Schema.Struct({
 export type SidebarProps = typeof SidebarProps.Type;
 
 export const UndoStep = Schema.Struct({
-  action: Schema.Literals(["unsettle", "unsnooze", "pin", "reorderActive", "snooze"]),
+  action: Schema.Literals(["unsettle", "unsnooze", "pin", "reorderActive", "snooze", "unarchive"]),
   orderKey: Schema.optional(Schema.String),
   snoozedUntil: Schema.optional(Schema.String),
   restoreUnsettledAt: Schema.optional(Schema.NullOr(Schema.String)),
@@ -136,6 +136,8 @@ export const SidebarModel = Schema.Struct({
   projectScope: Schema.Array(ScopedProjectRef),
   addProjectPath: Schema.NullOr(Schema.String),
   collapsedFolders: Schema.Array(ScopedProjectRef),
+  /** Open folders listing every row, past the first six ("Show more"). */
+  foldersShowingAll: Schema.Array(ScopedProjectRef),
   menu: Schema.NullOr(SidebarMenu),
   renaming: Schema.NullOr(
     Schema.Union([
@@ -177,7 +179,7 @@ export const SidebarModel = Schema.Struct({
   undo: Schema.NullOr(
     Schema.Struct({
       token: Schema.Number,
-      action: Schema.Literals(["Settled", "Snoozed", "Unpinned"]),
+      action: Schema.Literals(["Settled", "Snoozed", "Unpinned", "Archived"]),
       count: Schema.Number,
       entries: Schema.Array(
         Schema.Struct({ thread: ScopedThreadRef, steps: Schema.Array(UndoStep) }),
@@ -193,6 +195,13 @@ export const SidebarModel = Schema.Struct({
   environment: SidebarEnvironment,
   /** Environments whose guest links are on; "Share with guest" follows the thread's own. */
   guestSharingEnvironments: Schema.Array(Schema.String),
+  /** Environments whose session lacks the operate scope; their threads' actions are disabled. */
+  readOnlyEnvironments: Schema.Array(Schema.String),
+  /** Environments that are down, by id; their running threads say so. */
+  environmentConnections: Schema.Record(
+    Schema.String,
+    Schema.Literals(["connecting", "reconnecting", "offline"]),
+  ),
   /** Environments that move thread workspaces for this session ("Move to project…"). */
   workspaceMoveEnvironments: Schema.Array(Schema.String),
   drafts: Schema.Array(UnsentDraft),
@@ -250,6 +259,7 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   SubmittedAddProject: {},
   CancelledAddProject: {},
   ToggledProjectFolder: { project: ScopedProjectRef },
+  PressedFolderShowMore: { project: ScopedProjectRef },
   ClickedThread: {
     thread: ScopedThreadRef,
     meta: Schema.Boolean,
@@ -316,6 +326,13 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   ChangedClientSettings: { settings: SidebarSettings },
   ChangedEnvironment: { environment: SidebarEnvironment },
   ChangedGuestSharingEnvironments: { environmentIds: Schema.Array(Schema.String) },
+  ChangedReadOnlyEnvironments: { environmentIds: Schema.Array(Schema.String) },
+  ChangedEnvironmentConnections: {
+    connections: Schema.Record(
+      Schema.String,
+      Schema.Literals(["connecting", "reconnecting", "offline"]),
+    ),
+  },
   ChangedWorkspaceMoveEnvironments: { environmentIds: Schema.Array(Schema.String) },
   FoundUnsentDrafts: { drafts: Schema.Array(UnsentDraft) },
   PressedDiscardDraft: { key: Schema.String },
@@ -438,6 +455,8 @@ export const SidebarOperation = UiSchema.TaggedEnum({
 export type SidebarOperation = typeof SidebarOperation.Type;
 
 export const SETTLED_INITIAL_COUNT = 10;
+
+export const EMPTY_OLDER_SETTLED = { threads: [], remaining: null, loading: false, failed: false };
 export const SETTLED_PAGE_COUNT = 25;
 export const SIDEBAR_DEFAULT_WIDTH = 256;
 export const SIDEBAR_MIN_WIDTH = 220;

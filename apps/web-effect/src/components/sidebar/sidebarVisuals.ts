@@ -117,10 +117,12 @@ export function SidebarIconButton(
     readonly element?: NonNullable<Parameters<typeof PlainButton<SidebarMessage>>[1]>["element"];
     readonly size?: 7 | 8;
     readonly active?: boolean;
+    readonly disabled?: boolean;
   },
 ) {
   return PlainButton(h, {
     ...(options.onPress ? { onPress: options.onPress } : {}),
+    ...(options.disabled ? { disabled: true } : {}),
     ...(options.element ? { element: options.element } : {}),
   })
     .attr("aria-label", options.label)

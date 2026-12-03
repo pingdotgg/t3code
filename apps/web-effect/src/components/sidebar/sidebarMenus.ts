@@ -43,6 +43,8 @@ export interface SidebarMenuItem {
 }
 
 export interface ThreadMenuState {
+  /** False when the thread's host answered without the operate scope. */
+  readonly canOperate?: boolean;
   readonly branch: string | null;
   readonly projectFilter: { readonly label: string; readonly isActive: boolean } | null;
   readonly isPinned: boolean;
@@ -72,11 +74,42 @@ export function currentSnoozePresets(
   return resolveSnoozePresets(now, {}, resolve);
 }
 
+/** apps/web's `threadActionRequiresOperate`: navigation, read markers and copying stay open. */
+const READ_ONLY_ACTIONS: ReadonlySet<string> = new Set([
+  "new-thread-on-branch",
+  "project-settings",
+  "mark-unread",
+  "share-guest",
+  "copy",
+  "copy-path",
+  "copy-branch",
+  "copy-thread",
+  "copy-thread-id",
+]);
+
+/** `items` with every action a read-only session can't run disabled, submenus included. */
+function readOnly(items: ReadonlyArray<SidebarMenuItem>): ReadonlyArray<SidebarMenuItem> {
+  return items.map((item) =>
+    READ_ONLY_ACTIONS.has(item.id)
+      ? item
+      : {
+          ...item,
+          disabled: true,
+          ...(item.children ? { children: readOnly(item.children) } : {}),
+        },
+  );
+}
+
 /** The thread context menu, in the order and wording of the web app's menu. */
 export function buildThreadMenuItems(
   state: ThreadMenuState,
   resolve: M = mFallback,
 ): ReadonlyArray<SidebarMenuItem> {
+  const items = threadMenuItems(state, resolve);
+  return state.canOperate === false ? readOnly(items) : items;
+}
+
+function threadMenuItems(state: ThreadMenuState, resolve: M): ReadonlyArray<SidebarMenuItem> {
   return [
     ...(state.branch
       ? [
@@ -231,18 +264,26 @@ export function buildThreadMenuItems(
   ];
 }
 
+/** apps/web's selection menu: each count is the threads that action would change. */
 export function buildBulkMenuItems(
   input: {
     readonly count: number;
+    /** Selected threads not yet settled. */
+    readonly settleCount: number;
+    /** Every selected thread can snooze now. */
     readonly canSnooze: boolean;
     readonly pinnedCount: number;
+    /** Selected threads whose latest run finished, which can be marked unread. */
+    readonly markUnreadCount: number;
+    /** False when a selected thread's host answered without the operate scope. */
+    readonly canOperate: boolean;
     /** Selected threads whose server can regenerate titles, and those not already regenerating. */
     readonly titleRegeneration: { readonly supported: number; readonly actionable: number };
     readonly snoozePresets: ReadonlyArray<SnoozePreset>;
   },
   resolve: M = mFallback,
 ): ReadonlyArray<SidebarMenuItem> {
-  const { count, titleRegeneration } = input;
+  const { count, titleRegeneration, canOperate } = input;
   return [
     ...(input.pinnedCount > 0
       ? [
@@ -250,28 +291,40 @@ export function buildBulkMenuItems(
             id: "unpin",
             label: resolve(msg`Unpin (${{ count: input.pinnedCount }})`),
             icon: "pin-off" as const,
+            disabled: !canOperate,
           },
         ]
       : []),
-    { id: "settle", label: resolve(msg`Settle (${{ count }})`), icon: "check" },
     {
-      id: "snooze",
-      label: resolve(msg`Snooze (${{ count }})`),
-      icon: "clock",
-      disabled: !input.canSnooze,
-      children: [
-        ...input.snoozePresets.map((preset) => ({
-          id: `snooze:${preset.id}`,
-          label: preset.label,
-          detail: preset.whenLabel,
-        })),
-        {
-          id: "snooze:custom",
-          label: resolve(msg("Custom…")),
-          separatorBefore: input.snoozePresets.length > 0,
-        },
-      ],
+      id: "settle",
+      label: resolve(msg`Settle (${{ count: input.settleCount }})`),
+      icon: "check",
+      disabled: input.settleCount === 0 || !canOperate,
     },
+    ...(input.canSnooze
+      ? [
+          {
+            id: "snooze",
+            label: resolve(msg`Snooze (${{ count }})`),
+            icon: "clock" as const,
+            disabled: !canOperate,
+            children: [
+              ...input.snoozePresets.map((preset) => ({
+                id: `snooze:${preset.id}`,
+                label: preset.label,
+                detail: preset.whenLabel,
+                disabled: !canOperate,
+              })),
+              {
+                id: "snooze:custom",
+                label: resolve(msg("Custom…")),
+                separatorBefore: input.snoozePresets.length > 0,
+                disabled: !canOperate,
+              },
+            ],
+          },
+        ]
+      : []),
     ...(titleRegeneration.supported === 0
       ? []
       : titleRegeneration.actionable === 0
@@ -288,40 +341,47 @@ export function buildBulkMenuItems(
               id: "regenerate-title",
               label: resolve(msg`Regenerate titles (${{ count: titleRegeneration.actionable }})`),
               icon: "refresh" as const,
+              disabled: !canOperate,
             },
           ]),
-    { id: "mark-unread", label: resolve(msg`Mark unread (${{ count }})`), icon: "mail" },
+    ...(input.markUnreadCount > 0
+      ? [
+          {
+            id: "mark-unread",
+            label: resolve(msg`Mark unread (${{ count: input.markUnreadCount }})`),
+            icon: "mail" as const,
+          },
+        ]
+      : []),
     {
       id: "delete",
       label: resolve(msg`Delete (${{ count }})`),
       icon: "trash",
       destructive: true,
-      separatorBefore: true,
+      disabled: !canOperate,
     },
   ];
 }
 
+/** apps/web's project folder menu. */
 export function buildProjectMenuItems(
   input: {
     readonly pinned: boolean;
+    readonly canPin: boolean;
   },
   resolve: M = mFallback,
 ): ReadonlyArray<SidebarMenuItem> {
   return [
     { id: "new-thread", label: resolve(msg("New thread")), icon: "plus" },
-    { id: "rename", label: resolve(msg("Rename project")), icon: "pencil" },
     { id: "copy-path", label: resolve(msg("Copy path")), icon: "copy" },
-    input.pinned
-      ? { id: "unpin", label: resolve(msg("Unpin project")), icon: "pin-off" }
-      : { id: "pin", label: resolve(msg("Pin project")), icon: "pin" },
+    ...(input.canPin
+      ? [
+          input.pinned
+            ? { id: "unpin", label: resolve(msg("Unpin project")), icon: "pin-off" as const }
+            : { id: "pin", label: resolve(msg("Pin project")), icon: "pin" as const },
+        ]
+      : []),
     { id: "project-settings", label: resolve(msg("Project settings")), icon: "settings" },
-    {
-      id: "archive",
-      label: resolve(msg("Archive project")),
-      icon: "archive",
-      separatorBefore: true,
-    },
-    { id: "remove", label: resolve(msg("Remove project")), icon: "trash", destructive: true },
   ];
 }
 

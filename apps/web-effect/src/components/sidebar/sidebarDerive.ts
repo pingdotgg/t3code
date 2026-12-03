@@ -9,7 +9,8 @@ import {
   inProjectScope,
   includesProject,
   partitionThreads,
-  type ProjectFolder,
+  type FolderPage,
+  folderPage,
   searchThreads,
   type SidebarPartition,
   type SidebarProject,
@@ -27,7 +28,7 @@ export interface SidebarDerived {
   /** By `threadKey`; `threadOf` reads it. */
   readonly threadByKey: ReadonlyMap<string, SidebarThread>;
   readonly partition: SidebarPartition;
-  readonly folders: ReadonlyArray<ProjectFolder> | null;
+  readonly folders: ReadonlyArray<FolderPage> | null;
   /** Each shelf's rows on screen: all of them while open, else only the open thread. */
   readonly shownSettled: ReadonlyArray<SidebarThread>;
   readonly shownWorking: ReadonlyArray<SidebarThread>;
@@ -90,11 +91,17 @@ export function deriveSidebar(
     projectFolders: props.projectFolders === true,
     now,
   });
+  const selected = props.selectedThread;
   const folders =
     props.projectFolders === true
-      ? groupThreadsByProject(orderedProjects, partition.active, model.projectScope)
+      ? groupThreadsByProject(orderedProjects, partition.active, model.projectScope).map((folder) =>
+          folderPage(folder, {
+            collapsed: includesProject(model.collapsedFolders, folder.project.ref),
+            showAll: includesProject(model.foldersShowingAll, folder.project.ref),
+            selected,
+          }),
+        )
       : null;
-  const selected = props.selectedThread;
   const isSelected = (thread: SidebarThread) => sameThreadRef(thread.ref, selected);
   // apps/web docks the open thread under its shelf's header while the shelf is closed.
   const shelfRows = (rows: ReadonlyArray<SidebarThread>, expanded: boolean) =>
@@ -147,13 +154,7 @@ export function deriveSidebar(
   const activeThreads =
     folders === null
       ? partition.active.map(refOf)
-      : folders.flatMap((folder) =>
-          includesProject(model.collapsedFolders, folder.project.ref)
-            ? folder.threads
-                .filter((thread) => sameThreadRef(thread.ref, props.selectedThread))
-                .map(refOf)
-            : folder.threads.map(refOf),
-        );
+      : folders.flatMap((folder) => folder.shown.map(refOf));
   const visibleThreads = searching
     ? [...searchResults, ...messageResults.map((result) => result.thread)].map(refOf)
     : [

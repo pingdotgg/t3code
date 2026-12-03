@@ -2,6 +2,7 @@ import { Command, Component, Mount, Router, Subscription } from "effect/ui";
 import { Html, HtmlCommand, HtmlFiles, HtmlSubscription } from "effect/ui/html";
 import { parseProjectKey, projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import {
+  AuthOrchestrationOperateScope,
   DEFAULT_CLIENT_SETTINGS,
   type ClientSettings,
   type ScopedProjectRef,
@@ -38,6 +39,7 @@ import {
 import { openFloatingLayer } from "./composer/promptEditor/typeToFocus.ts";
 import { unsentDraftSummary } from "./sidebar/draftPreview.ts";
 import { startWithoutProject } from "./sidebar/sidebarNavigation.ts";
+import { workspaceAreaAttrs } from "./app/workspaceFocus.ts";
 import { AppRoute } from "../routes.ts";
 import { draftIdOfComposerKey, listDraftSessions } from "./sidebar/draftSessions.ts";
 import { messagesFor } from "../i18n/messages.ts";
@@ -72,10 +74,10 @@ import { currentSnoozePresets } from "./sidebar/sidebarMenus.ts";
 import { sameProjectRef, sameThreadRef } from "../model.ts";
 import { projectOf, threadOf } from "./sidebar/sidebarDerive.ts";
 import {
+  environmentConnectionOf,
   includesProject,
   filterProjectsByQuery,
   includesThread,
-  type SidebarProject,
 } from "./sidebar/sidebarLogic.ts";
 import {
   ConfirmDialog,
@@ -94,6 +96,7 @@ import {
 import {
   DragBoundary,
   FolderHeader,
+  FolderShowMore,
   ProjectBadge,
   type RowContext,
   SectionHeader,
@@ -102,6 +105,7 @@ import {
   avatarProject,
 } from "./sidebar/SidebarRows.ts";
 import {
+  EMPTY_OLDER_SETTLED,
   SETTLED_INITIAL_COUNT,
   SidebarEvents,
   SidebarMessage,
@@ -112,7 +116,12 @@ import {
   type UnsentDraft,
 } from "./sidebar/sidebarSchema.ts";
 import { SidebarDef } from "./sidebar/sidebarDef.ts";
-import { clampWidth, StoredSidebarWidth } from "./sidebar/sidebarStored.ts";
+import {
+  clampWidth,
+  StoredCollapsedFolders,
+  StoredProjectScope,
+  StoredSidebarWidth,
+} from "./sidebar/sidebarStored.ts";
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
 import { SearchThreadMessages } from "../queries/SearchThreadMessages.ts";
 import {
@@ -137,6 +146,7 @@ import {
   resizeByKey,
   RunSidebarOperations,
   runUndo,
+  scopedTo,
   settleThreads,
   showMoreSettled,
   snoozeDefault,
@@ -146,6 +156,7 @@ import {
   submitCustomSnooze,
   threadMenuOf,
   togglePin,
+  toggledFolder,
   toggledShelf,
 } from "./sidebar/sidebarUpdate.ts";
 import { workspaceMoveEnvironments } from "./thread/threadWorkspace.ts";
@@ -184,6 +195,59 @@ const guestSharingEnvironments = Stream.unwrap(
     );
   }),
 ).pipe(Stream.catchCause(() => Stream.empty));
+
+/** The environments that are down, as apps/web's rows read each thread's connection phase. */
+const environmentConnections = Stream.unwrap(
+  Effect.map(Environments.Environments, (environments) => environments.entries),
+).pipe(
+  Stream.map((entries) =>
+    Object.fromEntries(
+      entries.flatMap((entry) => {
+        const connection = environmentConnectionOf(entry);
+        return connection === null ? [] : [[entry.environmentId, connection] as const];
+      }),
+    ),
+  ),
+  Stream.changesWith(
+    (a, b) =>
+      Object.keys(a).length === Object.keys(b).length &&
+      Object.entries(a).every(([id, connection]) => b[id] === connection),
+  ),
+  Stream.map((connections) => SidebarMessage.ChangedEnvironmentConnections({ connections })),
+);
+
+/**
+ * The connected environments whose session was answered without the operate scope, as apps/web's
+ * menus read `orchestration:operate`; the host stays the authority on every action.
+ */
+const readOnlyEnvironments = Stream.unwrap(
+  Effect.map(Environments.Environments, (environments) =>
+    environments.entries.pipe(
+      Stream.map((entries) =>
+        entries.flatMap((entry) => (entry.phase === "connected" ? [entry.environmentId] : [])),
+      ),
+      Stream.changesWith((a, b) => a.length === b.length && a.every((id, i) => id === b[i])),
+      Stream.switchMap((ids) =>
+        Stream.fromEffect(
+          Effect.forEach(ids, (id) =>
+            environments.sessionGrants(id).pipe(
+              Effect.map((grants) =>
+                grants.authenticated && grants.scopes.includes(AuthOrchestrationOperateScope)
+                  ? []
+                  : [id],
+              ),
+              // An unanswered session leaves the actions to the host, which refuses them itself.
+              Effect.orElseSucceed(() => []),
+            ),
+          ),
+        ),
+      ),
+      Stream.map((denied) =>
+        SidebarMessage.ChangedReadOnlyEnvironments({ environmentIds: denied.flat() }),
+      ),
+    ),
+  ),
+);
 
 /** Uploads dropped files and adds them to the thread's composer draft. */
 export class AttachDroppedFiles extends Command.Service<AttachDroppedFiles>()(
@@ -288,6 +352,9 @@ const unsentDraftProjectKey = (draft: UnsentDraft) =>
   draft.projectKey ?? (draft.key.startsWith("new:") ? draft.key.slice("new:".length) : undefined);
 
 const THREAD_TRAVERSAL_COMMANDS: ReadonlySet<string> = new Set(["thread.previous", "thread.next"]);
+
+/** How long the undo notice stays, as apps/web's `showThreadUndoNotice`. */
+const UNDO_LIFETIME = "5 seconds";
 
 /** apps/web's INTENT_DELAY_MS: a pointer passing over rows prefetches nothing. */
 const INTENT_DELAY = "150 millis";
@@ -457,9 +524,10 @@ export const SidebarNoDeps = SidebarDef.make({
       projectFilterOpen: false,
       projectQuery: "",
       projectActive: null,
-      projectScope: [],
+      projectScope: StoredProjectScope.readOr([]),
       addProjectPath: null,
-      collapsedFolders: [],
+      collapsedFolders: StoredCollapsedFolders.readOr([]),
+      foldersShowingAll: [],
       menu: null,
       renaming: null,
       selection: [],
@@ -475,6 +543,8 @@ export const SidebarNoDeps = SidebarDef.make({
       settings: { ...settingsOf(DEFAULT_CLIENT_SETTINGS), identificationMode: "none" },
       environment: SidebarApi.DEFAULT_ENVIRONMENT_INFO,
       guestSharingEnvironments: [],
+      environmentConnections: {},
+      readOnlyEnvironments: [],
       workspaceMoveEnvironments: [],
       drafts: [],
       previewThread: null,
@@ -482,7 +552,7 @@ export const SidebarNoDeps = SidebarDef.make({
       snoozeMenuThread: null,
       attaching: [],
       guestShare: null,
-      olderSettled: { threads: [], remaining: null, loading: false, failed: false },
+      olderSettled: EMPTY_OLDER_SETTLED,
       favicons: {},
     };
   },
@@ -515,13 +585,12 @@ export const SidebarNoDeps = SidebarDef.make({
       $.combine(projectMenuAction(project, menuItemId)),
     UpdatedProjectQuery: ($, { value }) => $.evolve({ projectQuery: value, projectActive: null }),
     SelectedProjectFilter: ($, { project }) =>
-      $.evolve({
-        projectScope: project === null ? [] : [project],
+      $.combine(scopedTo(project === null ? [] : [project])).evolve({
         projectFilterOpen: false,
         projectQuery: "",
       }),
     ToggledProjectInFilter: ($, { project }) =>
-      $.evolve({ projectScope: (scope) => toggledProject(scope, project) }),
+      $.combine(scopedTo(toggledProject($.model.projectScope, project))),
     PressedProjectQueryKey: ($, { key, shift }) => {
       if (key === "Escape") {
         return $.evolve({ projectFilterOpen: false, projectQuery: "", projectActive: null });
@@ -555,9 +624,8 @@ export const SidebarNoDeps = SidebarDef.make({
         );
       if (!picked) return $.model;
       return shift
-        ? $.evolve({ projectScope: (scope) => toggledProject(scope, picked.ref) })
-        : $.evolve({
-            projectScope: [picked.ref],
+        ? $.combine(scopedTo(toggledProject($.model.projectScope, picked.ref)))
+        : $.combine(scopedTo([picked.ref])).evolve({
             projectFilterOpen: false,
             projectQuery: "",
             projectActive: null,
@@ -571,8 +639,9 @@ export const SidebarNoDeps = SidebarDef.make({
     UpdatedAddProjectPath: ($, { value }) => $.evolve({ addProjectPath: value }),
     SubmittedAddProject: ($) => $.combine(submitAddProject),
     CancelledAddProject: ($) => $.evolve({ addProjectPath: null }),
-    ToggledProjectFolder: ($, { project }) =>
-      $.evolve({ collapsedFolders: (folders) => toggledProject(folders, project) }),
+    ToggledProjectFolder: ($, { project }) => $.combine(toggledFolder(project)),
+    PressedFolderShowMore: ($, { project }) =>
+      $.evolve({ foldersShowingAll: (refs) => toggledProject(refs, project) }),
     ClickedThread: ($, input) => $.combine(clickedThread(input)),
     PressedThreadKey: ($, { thread, key, shift }) => {
       if (key === "F2") return $.combine(startRename(thread));
@@ -672,6 +741,10 @@ export const SidebarNoDeps = SidebarDef.make({
     ChangedEnvironment: ($, { environment }) => $.evolve({ environment }),
     ChangedGuestSharingEnvironments: ($, { environmentIds }) =>
       $.evolve({ guestSharingEnvironments: environmentIds }),
+    ChangedReadOnlyEnvironments: ($, { environmentIds }) =>
+      $.evolve({ readOnlyEnvironments: environmentIds }),
+    ChangedEnvironmentConnections: ($, { connections }) =>
+      $.evolve({ environmentConnections: connections }),
     ChangedWorkspaceMoveEnvironments: ($, { environmentIds }) =>
       $.evolve({ workspaceMoveEnvironments: environmentIds }),
     FoundUnsentDrafts: ($, { drafts }) => $.evolve({ drafts }),
@@ -824,6 +897,13 @@ export const SidebarNoDeps = SidebarDef.make({
         ? null
         : (props.threads.find((thread) => sameThreadRef(thread.ref, intentRef)) ?? null);
     return [
+      // Each new or grown notice gets its own token, so its five seconds start again, as in apps/web.
+      model.undo !== null &&
+        Subscription.make("undoExpiry", model.undo.token, (token) =>
+          Stream.fromEffect(
+            Effect.as(Effect.sleep(UNDO_LIFETIME), SidebarMessage.ExpiredUndo({ token })),
+          ),
+        ),
       intent !== null &&
         Subscription.make("threadIntent", threadKey(intent.ref), () => prefetchThread(intent.ref)),
       Subscription.make(
@@ -852,6 +932,8 @@ export const SidebarNoDeps = SidebarDef.make({
       ),
       // Guest links are a per-environment setting, so each environment's config says.
       Subscription.make("guestSharingEnvironments", guestSharingEnvironments),
+      Subscription.make("environmentConnections", environmentConnections),
+      Subscription.make("readOnlyEnvironments", readOnlyEnvironments),
       Subscription.make(
         "workspaceMoveEnvironments",
         workspaceMoveEnvironments.pipe(
@@ -949,8 +1031,6 @@ export const SidebarNoDeps = SidebarDef.make({
     // Visible rows are the rows' own refs, so identity finds each row's place.
     const jumpIndex = new Map(derived.visibleThreads.map((ref, index) => [ref, index]));
     const jumpOf = (ref: ScopedThreadRef) => jumpIndex.get(ref) ?? -1;
-    const isCollapsed = (project: SidebarProject) =>
-      includesProject(model.collapsedFolders, project.ref);
     const scoped = derived.scopedProjects;
     const nothingActive =
       partition.pinned.length +
@@ -981,7 +1061,13 @@ export const SidebarNoDeps = SidebarDef.make({
                 .key("search-empty")
                 .attr("role", "status")
                 .class("list-none px-2 py-6 text-center text-xs text-sidebar-muted-foreground")
-                .children(m(msg("No threads found")))
+                .children(
+                  AsyncResult.isWaiting(h.queries.messageSearch)
+                    ? m(msg("Searching thread messages…"))
+                    : AsyncResult.isFailure(h.queries.messageSearch)
+                      ? m(msg("Couldn't search thread messages"))
+                      : m(msg("No threads found")),
+                )
             : null,
           ...derived.searchResults.map((thread) =>
             SlimRow(h, rows, thread, "search", jumpOf(thread.ref)),
@@ -1002,12 +1088,13 @@ export const SidebarNoDeps = SidebarDef.make({
             }),
           ),
           // Titles still match locally; only the server's message search is missing.
-          AsyncResult.isFailure(h.queries.messageSearch)
+          AsyncResult.isFailure(h.queries.messageSearch) &&
+          derived.searchResults.length + derived.messageResults.length > 0
             ? h.li
                 .key("search-failed")
                 .attr("role", "status")
                 .class("list-none px-2.5 pt-3 text-xs text-sidebar-muted-foreground")
-                .children(m(msg("Search failed")))
+                .children(m(msg("Couldn't search thread messages")))
             : null,
         ]
       : [
@@ -1024,6 +1111,7 @@ export const SidebarNoDeps = SidebarDef.make({
             derived.projectByKey,
             m,
           ),
+          derived.folders === null &&
           nothingActive &&
           !model.drafts.some(
             (draft) => draft.key.startsWith("new:") || draft.key.startsWith("draft:"),
@@ -1067,18 +1155,7 @@ export const SidebarNoDeps = SidebarDef.make({
                             .key("b")
                             .children(m(msg("Show all projects"))),
                         ]
-                      : [
-                          h.span.key("t").children(m(msg("No active threads"))),
-                          ...h.props.projects.slice(0, 4).map((project) =>
-                            Button(h, {
-                              variant: "outline",
-                              size: "micro",
-                              onPress: SidebarMessage.PressedNewThread({ project: project.ref }),
-                            })
-                              .key(projectKey(project.ref))
-                              .children(m(msg`New in ${{ project: project.title }}`)),
-                          ),
-                        ],
+                      : [h.span.key("t").children(m(msg("No threads yet")))],
                 )
             : null,
           partition.pinned.length > 0
@@ -1090,26 +1167,13 @@ export const SidebarNoDeps = SidebarDef.make({
             : null,
           ...(derived.folders === null
             ? partition.active.map((thread) => ThreadCard(h, rows, thread, jumpOf(thread.ref)))
-            : derived.folders.flatMap((folder) => {
-                const collapsed = isCollapsed(folder.project);
-                // A closed folder still shows the open thread, and counts the rest.
-                const shown = collapsed
-                  ? folder.threads.filter((thread) =>
-                      sameThreadRef(thread.ref, h.props.selectedThread),
-                    )
-                  : folder.threads;
-                return [
-                  FolderHeader(
-                    h,
-                    m,
-                    folder.project,
-                    folder.threads.length,
-                    folder.threads.length - shown.length,
-                    collapsed,
-                  ),
-                  ...shown.map((thread) => SlimRow(h, rows, thread, "active", jumpOf(thread.ref))),
-                ];
-              })),
+            : derived.folders.flatMap((folder) => [
+                FolderHeader(h, m, folder),
+                ...folder.shown.map((thread) =>
+                  SlimRow(h, rows, thread, "active", jumpOf(thread.ref)),
+                ),
+                FolderShowMore(h, m, folder),
+              ])),
           partition.working.length > 0
             ? SectionHeader(h, rows, {
                 section: "working",
@@ -1174,366 +1238,373 @@ export const SidebarNoDeps = SidebarDef.make({
             : null,
         ];
 
-    return h.aside
-      .attr("aria-label", m(msg("Sidebar")))
-      .attr("data-app-sidebar", "")
-      .attr("style", `width:min(${width}px, 85vw)`)
-      .class(
-        "relative flex h-full shrink-0 flex-col overflow-hidden border-r border-sidebar-border bg-sidebar text-sidebar-foreground",
-        // At phone width the sidebar opens over the page, terminal drawer included, as apps/web's
-        // sheet, instead of squeezing the main column.
-        "max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-50 max-md:shadow-xl",
-      )
-      .children(
-        h.div
-          .class(
-            "relative flex h-[52px] shrink-0 flex-row items-center gap-2 pr-3",
-            // The desktop window's title bar: drag it by the header, clear of the traffic lights.
-            isElectron ? "drag-region" : "",
-          )
-          .children(
-            stage !== null && StageBackdrop(h, stage),
-            h.div
-              .class(
-                "relative z-10 ml-[calc(var(--workspace-controls-left)+1px)] flex shrink-0 items-center",
-              )
-              .children(
-                sidebarTip(h, {
-                  id: "toggle",
-                  label: sidebarToggleTitle(m, keybindings),
-                  side: "bottom",
-                  element: SidebarToggle(h, {
-                    label: m(msg("Toggle main sidebar")),
-                    open: true,
-                    onBackdrop: stage !== null,
-                    onPress: SidebarMessage.PressedToggleSidebar(),
-                  }),
-                }),
-              ),
-            h.div
-              .class(
-                "relative z-10 flex h-8 min-w-0 flex-1 flex-wrap content-start items-center gap-x-2 overflow-hidden py-0.5",
-              )
-              .children(
-                h.a
-                  .attr("href", "/")
-                  .attr("aria-label", m(msg("T3 Code home")))
-                  .class(
-                    "relative z-10 ml-[3px] flex h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-md outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset",
-                    stage !== null ? "text-white" : "text-foreground",
-                  )
-                  .on("click", () => SidebarMessage.PressedHome(), {
-                    preventDefault: true,
-                  })
-                  .children(
-                    h.span
-                      .class(
-                        "inline-flex min-w-0 items-baseline gap-1 text-sm font-medium tracking-tight",
-                      )
-                      .children(
-                        Icons.wordmark(h, 10),
-                        h.span
-                          .class(
-                            "truncate [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-1",
-                            stage !== null ? "text-white/70" : "text-muted-foreground",
-                          )
-                          // oxlint-disable-next-line t3code/no-untranslated-copy -- the second half of the "T3 Code" wordmark
-                          .children("Code"),
-                      ),
-                  ),
-                isElectron &&
-                  h.div
-                    .class("flex items-center max-md:hidden")
-                    .children(
-                      historyButton(h, stage !== null, "back", m(msg("Go back"))),
-                      historyButton(h, stage !== null, "forward", m(msg("Go forward"))),
-                    ),
-                pill !== null &&
-                  h.div
-                    .class("ml-1 flex h-7 items-center")
-                    .children(
-                      Badge(h, { size: "sm", variant: "secondary" })
-                        .attr("data-environment-identification", "pill")
-                        .children(pill),
-                    ),
-              ),
-          ),
-
-        h.div.class("relative z-10 shrink-0 px-2 pt-2").children(
-          h.div.class("flex items-center gap-1").children(
-            h.div
-              .class(
-                "flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-within:bg-sidebar-row-hover focus-within:text-sidebar-foreground focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/70",
-              )
-              .children(
-                LucideIcon(h, Search, { size: 16 }),
-                h.input
-                  .attr("type", "search")
-                  .attr("placeholder", m(msg({ context: "search field placeholder" })`Search`))
-                  .attr("aria-label", m(msg("Search threads")))
-                  .attr("role", "combobox")
-                  .attr("aria-autocomplete", "list")
-                  .attr("aria-expanded", derived.searching ? "true" : "false")
-                  .attr("aria-controls", "sidebar-thread-list")
-                  .class(
-                    "h-auto min-w-0 flex-1 bg-transparent p-0 text-sm font-medium leading-normal text-sidebar-foreground outline-none placeholder:text-sidebar-muted-foreground [&::-webkit-search-cancel-button]:hidden",
-                  )
-                  .value(model.search)
-                  .on("input", ({ value }) => SidebarMessage.UpdatedSearch({ value }))
-                  .on(
-                    "keydown",
-                    ({ key, composing }) =>
-                      !composing &&
-                      (key === "ArrowDown" ||
-                        key === "ArrowUp" ||
-                        key === "Enter" ||
-                        key === "Escape")
-                        ? SidebarMessage.PressedSearchKey({ key })
-                        : undefined,
-                    { preventDefault: true },
-                  ),
-                derived.searching &&
-                  Button(h, {
-                    variant: "ghost-muted",
-                    size: "icon-micro",
-                    onPress: SidebarMessage.PressedClearSearch(),
-                  })
-                    .attr("aria-label", m(msg("Clear thread search")))
-                    .class("shrink-0")
-                    .children(LucideIcon(h, X, { size: 12 })),
-              ),
-            h.div.class("relative flex shrink-0 items-center").children(
-              h.props.projects.length > 0 &&
-                Popover.Root(h, {
-                  key: "project-scope",
-                  props: {
-                    open: model.projectFilterOpen,
+    return (
+      h.aside
+        .attr("aria-label", m(msg("Sidebar")))
+        .attr("data-app-sidebar", "")
+        // F6 stops here first, as apps/web's AppSidebarLayout marks it.
+        .attrs(workspaceAreaAttrs("sidebar", 0))
+        .attr("style", `width:min(${width}px, 85vw)`)
+        .class(
+          "relative flex h-full shrink-0 flex-col overflow-hidden border-r border-sidebar-border bg-sidebar text-sidebar-foreground",
+          // At phone width the sidebar opens over the page, terminal drawer included, as apps/web's
+          // sheet, instead of squeezing the main column.
+          "max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-50 max-md:shadow-xl",
+        )
+        .children(
+          h.div
+            .class(
+              "relative flex h-[52px] shrink-0 flex-row items-center gap-2 pr-3",
+              // The desktop window's title bar: drag it by the header, clear of the traffic lights.
+              isElectron ? "drag-region" : "",
+            )
+            .children(
+              stage !== null && StageBackdrop(h, stage),
+              h.div
+                .class(
+                  "relative z-10 ml-[calc(var(--workspace-controls-left)+1px)] flex shrink-0 items-center",
+                )
+                .children(
+                  sidebarTip(h, {
+                    id: "toggle",
+                    label: sidebarToggleTitle(m, keybindings),
                     side: "bottom",
-                    align: "start",
-                    sideOffset: 4,
-                    collisionAvoidance: { side: "flip", align: "shift" },
-                  },
-                  onEmit: Popover.events(h, {
-                    onOpen: () =>
-                      model.projectFilterOpen ? undefined : SidebarMessage.ToggledProjectFilter(),
-                    onClose: () => SidebarMessage.ClosedProjectFilter(),
+                    element: SidebarToggle(h, {
+                      label: m(msg("Toggle main sidebar")),
+                      open: true,
+                      onBackdrop: stage !== null,
+                      onPress: SidebarMessage.PressedToggleSidebar(),
+                    }),
                   }),
-                  view: (popover) => {
-                    const projectScopeLabel =
-                      scoped.length > 0
-                        ? m(
-                            msg`Projects: ${{ projects: scoped.map((project) => project.title).join(", ") }}`,
-                          )
-                        : m(msg("Projects"));
-                    return h.div.class("contents").children(
-                      sidebarTip(h, {
-                        id: "project-scope",
-                        label: projectScopeLabel,
-                        element: SidebarIconButton(h, {
-                          label: projectScopeLabel,
-                          element: popover.trigger({ element: h.button }),
-                          size: 7,
-                          active: model.projectFilterOpen,
-                        }).children(
-                          scoped.length > 1
-                            ? h.span
-                                .class("flex shrink-0")
-                                .children(
-                                  ProjectBadge(h, scoped[0], "sm"),
-                                  h.span
-                                    .class(
-                                      "-ml-1 flex rounded-[25%] bg-sidebar ring-2 ring-sidebar",
-                                    )
-                                    .children(ProjectBadge(h, scoped[1], "sm")),
-                                )
-                            : scoped[0]
-                              ? ProjectBadge(h, scoped[0])
-                              : LucideIcon(h, Folder, { size: 16 }),
-                        ),
-                      }),
-                      popover.mounted &&
-                        ProjectScopePopover(h, m, model, derived.orderedProjects, popover),
-                    );
-                  },
-                }),
-              sidebarTip(h, {
-                id: "new-thread",
-                label: shortcutLabelForCommand("chat.new", { keybindings })
-                  ? m(
-                      msg`New thread (${{ shortcut: shortcutLabelForCommand("chat.new", { keybindings }) }})`,
+                ),
+              h.div
+                .class(
+                  "relative z-10 flex h-8 min-w-0 flex-1 flex-wrap content-start items-center gap-x-2 overflow-hidden py-0.5",
+                )
+                .children(
+                  h.a
+                    .attr("href", "/")
+                    .attr("aria-label", m(msg("T3 Code home")))
+                    .class(
+                      "relative z-10 ml-[3px] flex h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-md outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset",
+                      stage !== null ? "text-white" : "text-foreground",
                     )
-                  : m(msg("New thread")),
-                element: SidebarIconButton(h, {
-                  label: m(msg("New thread")),
-                  onPress: SidebarMessage.PressedNavigate({ target: "new" }),
-                  size: 7,
-                }).children(LucideIcon(h, SquarePen, { size: 16 })),
-              }),
+                    .on("click", () => SidebarMessage.PressedHome(), {
+                      preventDefault: true,
+                    })
+                    .children(
+                      h.span
+                        .class(
+                          "inline-flex min-w-0 items-baseline gap-1 text-sm font-medium tracking-tight",
+                        )
+                        .children(
+                          Icons.wordmark(h, 10),
+                          h.span
+                            .class(
+                              "truncate [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-1",
+                              stage !== null ? "text-white/70" : "text-muted-foreground",
+                            )
+                            // oxlint-disable-next-line t3code/no-untranslated-copy -- the second half of the "T3 Code" wordmark
+                            .children("Code"),
+                        ),
+                    ),
+                  isElectron &&
+                    h.div
+                      .class("flex items-center max-md:hidden")
+                      .children(
+                        historyButton(h, stage !== null, "back", m(msg("Go back"))),
+                        historyButton(h, stage !== null, "forward", m(msg("Go forward"))),
+                      ),
+                  pill !== null &&
+                    h.div
+                      .class("ml-1 flex h-7 items-center")
+                      .children(
+                        Badge(h, { size: "sm", variant: "secondary" })
+                          .attr("data-environment-identification", "pill")
+                          .children(pill),
+                      ),
+                ),
+            ),
+
+          h.div.class("relative z-10 shrink-0 px-2 pt-2").children(
+            h.div.class("flex items-center gap-1").children(
+              h.div
+                .class(
+                  "flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-within:bg-sidebar-row-hover focus-within:text-sidebar-foreground focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/70",
+                )
+                .children(
+                  LucideIcon(h, Search, { size: 16 }),
+                  h.input
+                    .attr("type", "search")
+                    .attr("placeholder", m(msg({ context: "search field placeholder" })`Search`))
+                    .attr("aria-label", m(msg("Search threads")))
+                    .attr("role", "combobox")
+                    .attr("aria-autocomplete", "list")
+                    .attr("aria-expanded", derived.searching ? "true" : "false")
+                    .attr("aria-controls", "sidebar-thread-list")
+                    .class(
+                      "h-auto min-w-0 flex-1 bg-transparent p-0 text-sm font-medium leading-normal text-sidebar-foreground outline-none placeholder:text-sidebar-muted-foreground [&::-webkit-search-cancel-button]:hidden",
+                    )
+                    .value(model.search)
+                    .on("input", ({ value }) => SidebarMessage.UpdatedSearch({ value }))
+                    .on(
+                      "keydown",
+                      ({ key, composing }) =>
+                        !composing &&
+                        (key === "ArrowDown" ||
+                          key === "ArrowUp" ||
+                          key === "Enter" ||
+                          key === "Escape")
+                          ? SidebarMessage.PressedSearchKey({ key })
+                          : undefined,
+                      { preventDefault: true },
+                    ),
+                  derived.searching &&
+                    Button(h, {
+                      variant: "ghost-muted",
+                      size: "icon-micro",
+                      onPress: SidebarMessage.PressedClearSearch(),
+                    })
+                      .attr("aria-label", m(msg("Clear thread search")))
+                      .class("shrink-0")
+                      .children(LucideIcon(h, X, { size: 12 })),
+                ),
+              h.div.class("relative flex shrink-0 items-center").children(
+                h.props.projects.length > 0 &&
+                  Popover.Root(h, {
+                    key: "project-scope",
+                    props: {
+                      open: model.projectFilterOpen,
+                      side: "bottom",
+                      align: "start",
+                      sideOffset: 4,
+                      collisionAvoidance: { side: "flip", align: "shift" },
+                    },
+                    onEmit: Popover.events(h, {
+                      onOpen: () =>
+                        model.projectFilterOpen ? undefined : SidebarMessage.ToggledProjectFilter(),
+                      onClose: () => SidebarMessage.ClosedProjectFilter(),
+                    }),
+                    view: (popover) => {
+                      const projectScopeLabel =
+                        scoped.length > 0
+                          ? m(
+                              msg`Projects: ${{ projects: scoped.map((project) => project.title).join(", ") }}`,
+                            )
+                          : m(msg("Projects"));
+                      return h.div.class("contents").children(
+                        sidebarTip(h, {
+                          id: "project-scope",
+                          label: projectScopeLabel,
+                          element: SidebarIconButton(h, {
+                            label: projectScopeLabel,
+                            element: popover.trigger({ element: h.button }),
+                            size: 7,
+                            active: model.projectFilterOpen,
+                          }).children(
+                            scoped.length > 1
+                              ? h.span
+                                  .class("flex shrink-0")
+                                  .children(
+                                    ProjectBadge(h, scoped[0], "sm"),
+                                    h.span
+                                      .class(
+                                        "-ml-1 flex rounded-[25%] bg-sidebar ring-2 ring-sidebar",
+                                      )
+                                      .children(ProjectBadge(h, scoped[1], "sm")),
+                                  )
+                              : scoped[0]
+                                ? ProjectBadge(h, scoped[0])
+                                : LucideIcon(h, Folder, { size: 16 }),
+                          ),
+                        }),
+                        popover.mounted &&
+                          ProjectScopePopover(h, m, model, derived.orderedProjects, popover),
+                      );
+                    },
+                  }),
+                sidebarTip(h, {
+                  id: "new-thread",
+                  label: shortcutLabelForCommand("chat.new", { keybindings })
+                    ? m(
+                        msg`New thread (${{ shortcut: shortcutLabelForCommand("chat.new", { keybindings }) }})`,
+                      )
+                    : m(msg("New thread")),
+                  element: SidebarIconButton(h, {
+                    label: m(msg("New thread")),
+                    onPress: SidebarMessage.PressedNavigate({ target: "new" }),
+                    // apps/web: a new thread needs a project to start in.
+                    disabled: h.props.projects.length === 0,
+                    size: 7,
+                  }).children(LucideIcon(h, SquarePen, { size: 16 })),
+                }),
+              ),
             ),
           ),
-        ),
 
-        // Folders dropped from the OS file manager open as projects; rows take file drops first.
-        h.div
-          .class("relative z-10 flex min-h-0 flex-1 flex-col")
-          .dropTarget({ accepts: ["Files"], dropEffect: "copy" })
-          .on("drop", ({ files }) =>
-            files.length === 0
-              ? undefined
-              : SidebarMessage.DroppedOnThreadList({ files: [...files] }),
-          )
-          .on("dragenter", SidebarMessage.EnteredFolderDropZone())
-          .on("dragleave", SidebarMessage.LeftFolderDropZone())
-          .children(
-            h.ul
-              .attr("id", "sidebar-thread-list")
-              .attr("role", derived.searching ? "listbox" : "presentation")
-              .attr("aria-label", derived.searching ? m(msg("Thread search results")) : undefined)
-              .class("relative flex min-h-0 flex-1 flex-col gap-px overflow-y-auto p-2")
-              .children(listChildren),
-            model.folderDropActive === true &&
-              FolderDropOverlay(
-                h,
-                isElectron
-                  ? m(msg("Drop folders to add projects"))
-                  : m(msg("Dropping folders needs the desktop app")),
-              ),
-          ),
+          // Folders dropped from the OS file manager open as projects; rows take file drops first.
+          h.div
+            .class("relative z-10 flex min-h-0 flex-1 flex-col")
+            .dropTarget({ accepts: ["Files"], dropEffect: "copy" })
+            .on("drop", ({ files }) =>
+              files.length === 0
+                ? undefined
+                : SidebarMessage.DroppedOnThreadList({ files: [...files] }),
+            )
+            .on("dragenter", SidebarMessage.EnteredFolderDropZone())
+            .on("dragleave", SidebarMessage.LeftFolderDropZone())
+            .children(
+              h.ul
+                .attr("id", "sidebar-thread-list")
+                .attr("role", derived.searching ? "listbox" : "presentation")
+                .attr("aria-label", derived.searching ? m(msg("Thread search results")) : undefined)
+                .class("relative flex min-h-0 flex-1 flex-col gap-px overflow-y-auto p-2")
+                .children(listChildren),
+              model.folderDropActive === true &&
+                FolderDropOverlay(
+                  h,
+                  isElectron
+                    ? m(msg("Drop folders to add projects"))
+                    : m(msg("Dropping folders needs the desktop app")),
+                ),
+            ),
 
-        model.error !== null && ErrorNotice(h, m, model.error),
+          model.error !== null && ErrorNotice(h, m, model.error),
 
-        h.div.class("relative z-10 flex shrink-0 flex-col gap-2 px-2 pt-1 pb-2").children(
-          // One tooltip group, so moving along the footer opens each tooltip at once.
-          Tooltip.Provider(h, {
-            key: "footer-tips",
-            props: {},
-            view: () =>
-              h.div.class("flex w-full min-w-0 flex-row items-center gap-1").children(
-                sidebarTip(h, {
-                  id: "settings",
-                  label: m(msg("Settings")),
-                  element: SidebarIconButton(h, {
+          h.div.class("relative z-10 flex shrink-0 flex-col gap-2 px-2 pt-1 pb-2").children(
+            // One tooltip group, so moving along the footer opens each tooltip at once.
+            Tooltip.Provider(h, {
+              key: "footer-tips",
+              props: {},
+              view: () =>
+                h.div.class("flex w-full min-w-0 flex-row items-center gap-1").children(
+                  sidebarTip(h, {
+                    id: "settings",
                     label: m(msg("Settings")),
-                    onPress: SidebarMessage.PressedOpenSettings(),
-                    active:
-                      h.props.activeRouteTag === "Settings" ||
-                      h.props.activeRouteTag === "SettingsSection",
-                  }).children(LucideIcon(h, Settings, { size: 16 })),
-                }),
-                sidebarTip(h, {
-                  id: "pull-requests",
-                  label: m(msg("Pull requests")),
-                  element: SidebarIconButton(h, {
+                    element: SidebarIconButton(h, {
+                      label: m(msg("Settings")),
+                      onPress: SidebarMessage.PressedOpenSettings(),
+                      active:
+                        h.props.activeRouteTag === "Settings" ||
+                        h.props.activeRouteTag === "SettingsSection",
+                    }).children(LucideIcon(h, Settings, { size: 16 })),
+                  }),
+                  sidebarTip(h, {
+                    id: "pull-requests",
                     label: m(msg("Pull requests")),
-                    onPress: SidebarMessage.PressedNavigate({ target: "pull-requests" }),
-                    active: h.props.activeRouteTag === "PullRequests",
-                  }).children(LucideIcon(h, GitPullRequestArrow, { size: 16 })),
-                }),
-                sidebarTip(h, {
-                  id: "issues",
-                  label: m(msg({ context: "sidebar link to the list of issues" })`Issues`),
-                  element: SidebarIconButton(h, {
+                    element: SidebarIconButton(h, {
+                      label: m(msg("Pull requests")),
+                      onPress: SidebarMessage.PressedNavigate({ target: "pull-requests" }),
+                      active: h.props.activeRouteTag === "PullRequests",
+                    }).children(LucideIcon(h, GitPullRequestArrow, { size: 16 })),
+                  }),
+                  sidebarTip(h, {
+                    id: "issues",
                     label: m(msg({ context: "sidebar link to the list of issues" })`Issues`),
-                    onPress: SidebarMessage.PressedNavigate({ target: "issues" }),
-                    active: h.props.activeRouteTag === "Issues",
-                  }).children(LucideIcon(h, CircleDot, { size: 16 })),
-                }),
-                sidebarTip(h, {
-                  id: "usage",
-                  label: m(msg("Usage")),
-                  element: SidebarIconButton(h, {
+                    element: SidebarIconButton(h, {
+                      label: m(msg({ context: "sidebar link to the list of issues" })`Issues`),
+                      onPress: SidebarMessage.PressedNavigate({ target: "issues" }),
+                      active: h.props.activeRouteTag === "Issues",
+                    }).children(LucideIcon(h, CircleDot, { size: 16 })),
+                  }),
+                  sidebarTip(h, {
+                    id: "usage",
                     label: m(msg("Usage")),
-                    onPress: SidebarMessage.PressedNavigate({ target: "usage" }),
-                    active: h.props.activeRouteTag === "Usage",
-                  }).children(LucideIcon(h, ChartNoAxesColumn, { size: 16 })),
-                }),
-                model.undo !== null ? UndoNotice(h, m, model.undo, undoShortcut) : null,
-                // In a browser it shows only while connected machines or providers can update.
-                SidebarUpdatePill(h, {}),
-              ),
-          }),
-        ),
+                    element: SidebarIconButton(h, {
+                      label: m(msg("Usage")),
+                      onPress: SidebarMessage.PressedNavigate({ target: "usage" }),
+                      active: h.props.activeRouteTag === "Usage",
+                    }).children(LucideIcon(h, ChartNoAxesColumn, { size: 16 })),
+                  }),
+                  model.undo !== null ? UndoNotice(h, m, model.undo, undoShortcut) : null,
+                  // In a browser it shows only while connected machines or providers can update.
+                  SidebarUpdatePill(h, {}),
+                ),
+            }),
+          ),
 
-        h.div
-          .attr("role", "separator")
-          .attr("aria-orientation", "vertical")
-          .attr("aria-label", m(msg("Resize Sidebar")))
-          .attr("aria-valuenow", String(width))
-          .attr("tabindex", "0")
-          .class(
-            "absolute inset-y-0 right-0 z-20 w-1 cursor-col-resize transition-colors hover:bg-sidebar-border focus-visible:bg-sidebar-border focus-visible:outline-none",
-          )
-          .on(
-            "keydown",
-            ({ key }) =>
-              key === "ArrowLeft" || key === "ArrowRight"
-                ? SidebarMessage.PressedResizeKey({ key })
-                : undefined,
-            { preventDefault: true },
-          )
-          .onMount(
-            TrackSidebarResize().pipe(
-              Mount.map(({ width, released }) =>
-                released
-                  ? SidebarMessage.ReleasedSidebarResize({ width })
-                  : SidebarMessage.ResizedSidebar({ width }),
+          h.div
+            .attr("role", "separator")
+            .attr("aria-orientation", "vertical")
+            .attr("aria-label", m(msg("Resize Sidebar")))
+            .attr("aria-valuenow", String(width))
+            .attr("tabindex", "0")
+            .class(
+              "absolute inset-y-0 right-0 z-20 w-1 cursor-col-resize transition-colors hover:bg-sidebar-border focus-visible:bg-sidebar-border focus-visible:outline-none",
+            )
+            .on(
+              "keydown",
+              ({ key }) =>
+                key === "ArrowLeft" || key === "ArrowRight"
+                  ? SidebarMessage.PressedResizeKey({ key })
+                  : undefined,
+              { preventDefault: true },
+            )
+            .onMount(
+              TrackSidebarResize().pipe(
+                Mount.map(({ width, released }) =>
+                  released
+                    ? SidebarMessage.ReleasedSidebarResize({ width })
+                    : SidebarMessage.ResizedSidebar({ width }),
+                ),
               ),
             ),
-          ),
 
-        model.menu !== null &&
-          menuItems.length > 0 &&
-          // The desktop shows it as a native menu.
-          !isElectron &&
-          SidebarContextMenu(
-            h,
-            model.menu,
-            menuItems,
-            model.menu.target === "project"
-              ? m(msg("Project actions"))
-              : model.menu.target === "bulk"
-                ? m(msg("Selected threads"))
-                : m(msg("Thread actions")),
-          ),
-        previewThread !== undefined || model.previewThread === null
-          ? ThreadPreviewCard(h, m, {
-              thread: previewThread,
-              project: previewThread
-                ? avatarProject(
-                    previewThread,
-                    projectOf(derived, previewThread.groupProject),
-                    previewThread.memberProject === undefined
-                      ? null
-                      : (model.favicons[projectKey(previewThread.memberProject.ref)] ?? null),
-                  )
-                : undefined,
-              projectLabel: previewThread
-                ? (projectOf(derived, previewThread.groupProject)?.repoName ??
-                  projectOf(derived, previewThread.groupProject)?.title ??
-                  null)
-                : null,
-              environmentLabel: previewThread?.environmentLabel ?? h.props.environmentLabel ?? null,
-              driver: previewProvider?.driver,
-              modelLabel: previewThread
-                ? (previewProvider?.models.find((entry) => entry.slug === previewThread.model)
-                    ?.name ?? previewThread.model)
-                : "",
-              dark: h.props.theme === "dark",
-              titleOffset:
-                previewThread !== undefined &&
-                previewThread.settled !== true &&
-                !previewThread.snoozedUntil
-                  ? 32
-                  : 0,
-            })
-          : null,
-        snoozeThread !== undefined &&
-          SnoozePresetMenu(h, m, snoozeThread, currentSnoozePresets(new Date(derived.now), m)),
-        model.guestShare !== null && GuestShareDialog(h, m, model.guestShare),
-        model.confirm !== null && ConfirmDialog(h, m, model.confirm),
-        model.customSnooze !== null && CustomSnoozeDialog(h, m, model.customSnooze),
-        model.renaming?.target === "project" && RenameProjectDialog(h, m, model.renaming.title),
-      );
+          model.menu !== null &&
+            menuItems.length > 0 &&
+            // The desktop shows it as a native menu.
+            !isElectron &&
+            SidebarContextMenu(
+              h,
+              model.menu,
+              menuItems,
+              model.menu.target === "project"
+                ? m(msg("Project actions"))
+                : model.menu.target === "bulk"
+                  ? m(msg("Selected threads"))
+                  : m(msg("Thread actions")),
+            ),
+          previewThread !== undefined || model.previewThread === null
+            ? ThreadPreviewCard(h, m, {
+                thread: previewThread,
+                project: previewThread
+                  ? avatarProject(
+                      previewThread,
+                      projectOf(derived, previewThread.groupProject),
+                      previewThread.memberProject === undefined
+                        ? null
+                        : (model.favicons[projectKey(previewThread.memberProject.ref)] ?? null),
+                    )
+                  : undefined,
+                projectLabel: previewThread
+                  ? (projectOf(derived, previewThread.groupProject)?.repoName ??
+                    projectOf(derived, previewThread.groupProject)?.title ??
+                    null)
+                  : null,
+                environmentLabel:
+                  previewThread?.environmentLabel ?? h.props.environmentLabel ?? null,
+                driver: previewProvider?.driver,
+                modelLabel: previewThread
+                  ? (previewProvider?.models.find((entry) => entry.slug === previewThread.model)
+                      ?.name ?? previewThread.model)
+                  : "",
+                dark: h.props.theme === "dark",
+                titleOffset:
+                  previewThread !== undefined &&
+                  previewThread.settled !== true &&
+                  !previewThread.snoozedUntil
+                    ? 32
+                    : 0,
+              })
+            : null,
+          snoozeThread !== undefined &&
+            SnoozePresetMenu(h, m, snoozeThread, currentSnoozePresets(new Date(derived.now), m)),
+          model.guestShare !== null && GuestShareDialog(h, m, model.guestShare),
+          model.confirm !== null && ConfirmDialog(h, m, model.confirm),
+          model.customSnooze !== null && CustomSnoozeDialog(h, m, model.customSnooze),
+          model.renaming?.target === "project" && RenameProjectDialog(h, m, model.renaming.title),
+        )
+    );
   },
 });
 

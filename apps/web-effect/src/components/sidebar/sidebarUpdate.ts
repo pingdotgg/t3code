@@ -54,6 +54,8 @@ import { CustomSnoozeInput } from "./SidebarOverlays.ts";
 import { RenameInput } from "./SidebarRows.ts";
 import {
   clampWidth,
+  StoredCollapsedFolders,
+  StoredProjectScope,
   StoredSettledShelf,
   StoredSidebarWidth,
   StoredSnoozedShelf,
@@ -61,6 +63,8 @@ import {
   storedWidthOf,
 } from "./sidebarStored.ts";
 import {
+  EMPTY_OLDER_SETTLED,
+  SETTLED_INITIAL_COUNT,
   SETTLED_PAGE_COUNT,
   SidebarEvents,
   type SidebarMenu,
@@ -288,29 +292,84 @@ function threadsOf(ctx: Ctx, refs: ReadonlyArray<ScopedThreadRef>): ReadonlyArra
   });
 }
 
+/** apps/web: only a finished run can be marked unread; the server marks against its completion. */
+const canMarkUnread = (thread: SidebarThread) =>
+  thread.latestRunCompletedAt != null && !isThreadActiveStatus(thread.status);
+
+/**
+ * Filters the list to `scope` and saves it. The settled tail starts over, as apps/web's does,
+ * because its count and the older pages were for the last filter.
+ */
+export const scopedTo = (scope: ReadonlyArray<ScopedProjectRef>) =>
+  SidebarDef.update(($) => {
+    const current = $.model.projectScope;
+    if (scope.length === current.length && scope.every((ref) => includesProject(current, ref))) {
+      return $.model;
+    }
+    return $.evolve({
+      projectScope: scope,
+      settledVisibleCount: SETTLED_INITIAL_COUNT,
+      olderSettled: EMPTY_OLDER_SETTLED,
+    }).run(StoredProjectScope.save(scope));
+  });
+
+/** Opens or closes a project's folder and saves which are closed. */
+export const toggledFolder = (project: ScopedProjectRef) =>
+  SidebarDef.update(($) => {
+    const folders = includesProject($.model.collapsedFolders, project)
+      ? $.model.collapsedFolders.filter((ref) => !sameProjectRef(ref, project))
+      : [...$.model.collapsedFolders, project];
+    return $.evolve({ collapsedFolders: folders }).run(StoredCollapsedFolders.save(folders));
+  });
+
 /** The projects grouped under a project row, itself included. */
 const membersOf = (project: SidebarProject): ReadonlyArray<ScopedProjectRef> =>
   project.groupMembers ?? [project.ref];
 
 const isSelected = (ctx: Ctx, ref: ScopedThreadRef) => sameThreadRef(ctx.props.selectedThread, ref);
 
-/** The undo notice for `threads`, replacing the last one. */
+type UndoNotice = NonNullable<SidebarModel["undo"]>;
+
+/** The undo notice for `entries`; a live notice of the same action grows by them, as apps/web's does. */
+function noticeWith(
+  current: SidebarModel["undo"],
+  summary: UndoNotice["action"],
+  entries: UndoNotice["entries"],
+): UndoNotice {
+  const merged = current !== null && current.action === summary;
+  return {
+    token: (current?.token ?? 0) + 1,
+    action: summary,
+    count: (merged ? current.count : 0) + entries.length,
+    entries: merged ? [...current.entries, ...entries] : entries,
+  };
+}
+
 function undoOf(
   ctx: Ctx,
   action: "settle" | "snooze" | "unpin",
   threads: ReadonlyArray<SidebarThread>,
   summary: "Settled" | "Snoozed" | "Unpinned",
-): NonNullable<SidebarModel["undo"]> {
-  return {
-    token: (ctx.model.undo?.token ?? 0) + 1,
-    action: summary,
-    count: threads.length,
-    entries: threads.map((thread) => ({
+): UndoNotice {
+  return noticeWith(
+    ctx.model.undo,
+    summary,
+    threads.map((thread) => ({
       thread: thread.ref,
       steps: toUndoSteps(planThreadUndo(action, undoInput(thread, ctx.derived.now))),
     })),
-  };
+  );
 }
+
+/** Archives `threads`, with an undo that brings them back. */
+const archiveNow = (undo: SidebarModel["undo"], threads: ReadonlyArray<ScopedThreadRef>) => ({
+  undo: noticeWith(
+    undo,
+    "Archived",
+    threads.map((thread) => ({ thread, steps: [{ action: "unarchive" as const }] })),
+  ),
+  events: threads.map((thread) => SidebarEvents.RequestedArchiveThread({ thread })),
+});
 
 /** Settles threads, opening the next row when the open thread goes. */
 export const settleThreads = (refs: ReadonlyArray<ScopedThreadRef>) =>
@@ -436,6 +495,9 @@ export const runUndo = SidebarDef.update(($) => {
           break;
         case "unsnooze":
           events.push(SidebarEvents.RequestedUnsnoozeThread({ thread: entry.thread }));
+          break;
+        case "unarchive":
+          events.push(SidebarEvents.RequestedUnarchiveThread({ thread: entry.thread }));
           break;
         case "pin":
           operations.push(
@@ -570,9 +632,17 @@ export const openThreadMenu = (menu: SidebarMenu) =>
 export function menuItemsFor(ctx: Ctx, menu: SidebarMenu): ReadonlyArray<SidebarMenuItem> {
   const presets = currentSnoozePresets(new Date(ctx.derived.now), ctx.m);
   if (menu.target === "project") {
+    const project = projectOf(ctx.derived, menu.project);
     return buildProjectMenuItems(
       {
-        pinned: projectOf(ctx.derived, menu.project)?.pinned === true,
+        pinned: project?.pinned === true,
+        // apps/web's `canPinProjectGroup`: every member on a host this session may change.
+        canPin:
+          project !== undefined &&
+          project.archived !== true &&
+          membersOf(project).every(
+            (member) => !ctx.model.readOnlyEnvironments.includes(member.environmentId),
+          ),
       },
       ctx.m,
     );
@@ -582,8 +652,13 @@ export function menuItemsFor(ctx: Ctx, menu: SidebarMenu): ReadonlyArray<Sidebar
     return buildBulkMenuItems(
       {
         count: threads.length,
-        canSnooze: threads.some((thread) => canSnoozeNow(thread, ctx.derived.now)),
+        settleCount: threads.filter((thread) => thread.settled !== true).length,
+        canSnooze: threads.every((thread) => canSnoozeNow(thread, ctx.derived.now)),
         pinnedCount: threads.filter((thread) => thread.pinned === true).length,
+        markUnreadCount: threads.filter(canMarkUnread).length,
+        canOperate: threads.every(
+          (thread) => !ctx.model.readOnlyEnvironments.includes(thread.ref.environmentId),
+        ),
         titleRegeneration: {
           supported: threads.length,
           actionable: threads.filter((thread) => thread.titleRegenerating !== true).length,
@@ -598,10 +673,13 @@ export function menuItemsFor(ctx: Ctx, menu: SidebarMenu): ReadonlyArray<Sidebar
   const project = projectOf(ctx.derived, thread.groupProject);
   return buildThreadMenuItems(
     {
+      canOperate: !ctx.model.readOnlyEnvironments.includes(thread.ref.environmentId),
       branch: thread.branch,
-      projectFilter: project
-        ? { label: project.title, isActive: includesProject(ctx.model.projectScope, project.ref) }
-        : null,
+      // An archived project is not a filter choice.
+      projectFilter:
+        project && project.archived !== true
+          ? { label: project.title, isActive: includesProject(ctx.model.projectScope, project.ref) }
+          : null,
       isPinned: thread.pinned === true,
       isSettled: thread.settled === true,
       isSnoozed: isSnoozedNow(thread, ctx.derived.now),
@@ -609,7 +687,7 @@ export function menuItemsFor(ctx: Ctx, menu: SidebarMenu): ReadonlyArray<Sidebar
       autoSettleEnabled: thread.autoSettleDisabled !== true,
       isRegeneratingTitle: thread.titleRegenerating === true,
       isRunning: isThreadActiveStatus(thread.status),
-      hasCompletedRun: thread.latestRunCompletedAt != null,
+      hasCompletedRun: canMarkUnread(thread),
       canRename: true,
       snoozePresets: presets,
       canShareWithGuest: ctx.model.guestSharingEnvironments.includes(thread.ref.environmentId),
@@ -687,7 +765,9 @@ export const pressedMenuItem = (menuItemId: string, menu?: SidebarMenu) =>
           );
         case "mark-unread":
           return $.evolve({ menu: null, selection: [] }).emit(
-            ...refs.map((thread) => SidebarEvents.RequestedMarkThreadUnread({ thread })),
+            ...threadsOf(ctx, refs)
+              .filter(canMarkUnread)
+              .map((thread) => SidebarEvents.RequestedMarkThreadUnread({ thread: thread.ref })),
           );
         case "delete":
           return $.combine(deleteThreads(refs));
@@ -732,12 +812,11 @@ export const pressedMenuItem = (menuItemId: string, menu?: SidebarMenu) =>
       case "fork":
         return $.combine(closeAndEmit(SidebarEvents.RequestedForkThread({ thread: ref })));
       case "filter-by-project":
-        return $.evolve({
-          menu: null,
-          projectScope: includesProject($.model.projectScope, thread.groupProject)
-            ? []
-            : [thread.groupProject],
-        });
+        return $.combine(
+          scopedTo(
+            includesProject($.model.projectScope, thread.groupProject) ? [] : [thread.groupProject],
+          ),
+        ).evolve({ menu: null });
       case "auto-settle:enabled":
       case "auto-settle:disabled":
         return $.combine(
@@ -798,11 +877,6 @@ export const projectMenuAction = (ref: ScopedProjectRef, menuItemId: string) =>
     switch (menuItemId) {
       case "new-thread":
         return $.combine(closeAndEmit(SidebarEvents.RequestedCreateThread({ project: ref })));
-      case "rename":
-        return $.evolve({
-          menu: null,
-          renaming: { target: "project", project: ref, title: project.title },
-        }).run(...focusRename());
       case "copy-path":
         return $.combine(closeAndRun([SidebarOperation.CopyText({ text: project.workspaceRoot })]));
       case "pin":
@@ -820,20 +894,6 @@ export const projectMenuAction = (ref: ScopedProjectRef, menuItemId: string) =>
         return $.combine(
           closeAndEmit(SidebarEvents.RequestedOpenProjectSettings({ project: ref })),
         );
-      case "archive":
-        return $.evolve({
-          menu: null,
-          projectScope: (scope) => scope.filter((scoped) => !sameProjectRef(scoped, ref)),
-        }).run(
-          ...operationsRun([
-            SidebarOperation.ArchiveProject({ project: ref, members: membersOf(project) }),
-          ]),
-        );
-      case "remove":
-        return $.evolve({
-          menu: null,
-          confirm: { kind: "remove-project", projects: [ref], title: project.title },
-        });
       default:
         return $.evolve({ menu: null });
     }
@@ -843,19 +903,19 @@ export const confirmDialog = SidebarDef.update(($) => {
   const confirm = $.model.confirm;
   if (confirm === null) return $.model;
   if (confirm.kind === "remove-project") {
-    return $.evolve({
-      confirm: null,
-      projectScope: (scope) => scope.filter((scoped) => !includesProject(confirm.projects, scoped)),
-    }).run(
-      ...operationsRun(
-        confirm.projects.map((project) => SidebarOperation.RemoveProject({ project })),
-      ),
-    );
+    return $.combine(
+      scopedTo($.model.projectScope.filter((scoped) => !includesProject(confirm.projects, scoped))),
+    )
+      .evolve({ confirm: null })
+      .run(
+        ...operationsRun(
+          confirm.projects.map((project) => SidebarOperation.RemoveProject({ project })),
+        ),
+      );
   }
   if (confirm.kind === "archive-thread") {
-    return $.evolve({ confirm: null }).emit(
-      ...confirm.threads.map((thread) => SidebarEvents.RequestedArchiveThread({ thread })),
-    );
+    const archived = archiveNow($.model.undo, confirm.threads);
+    return $.evolve({ confirm: null, undo: archived.undo }).emit(...archived.events);
   }
   return $.evolve({ confirm: null, selection: [] }).emit(
     ...confirm.threads.map((thread) => SidebarEvents.RequestedDeleteThread({ thread })),
@@ -868,12 +928,14 @@ export const archiveThread = (ref: ScopedThreadRef) =>
     const ctx = ctxFor($);
     const thread = threadOf(ctx.derived, ref);
     if (!thread) return $.evolve({ menu: null });
-    return ctx.props.confirmThreadArchive === true
-      ? $.evolve({
-          menu: null,
-          confirm: { kind: "archive-thread", threads: [ref], title: thread.title },
-        })
-      : $.evolve({ menu: null }).emit(SidebarEvents.RequestedArchiveThread({ thread: ref }));
+    if (ctx.props.confirmThreadArchive === true) {
+      return $.evolve({
+        menu: null,
+        confirm: { kind: "archive-thread", threads: [ref], title: thread.title },
+      });
+    }
+    const archived = archiveNow($.model.undo, [ref]);
+    return $.evolve({ menu: null, undo: archived.undo }).emit(...archived.events);
   });
 
 /** A snooze preset picked from a row's clock menu. */

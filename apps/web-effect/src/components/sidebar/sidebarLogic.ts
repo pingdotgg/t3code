@@ -247,7 +247,29 @@ export type TopStatusIcon =
   | "approval"
   | "failed"
   | "done"
-  | "woke";
+  | "woke"
+  | "connection";
+
+/** Why an environment can't report on its running threads, as apps/web's row says it. */
+export type EnvironmentConnection = "connecting" | "reconnecting" | "offline";
+
+/** apps/web's `presentConnectionState` phase, narrowed to the states a row reports. */
+export function environmentConnectionOf(entry: {
+  readonly phase: string;
+  readonly attempt?: number | undefined;
+  readonly error: string | null;
+}): EnvironmentConnection | null {
+  switch (entry.phase) {
+    case "connected":
+      return null;
+    case "connecting":
+      return (entry.attempt ?? 0) <= 1 && entry.error === null ? "connecting" : "reconnecting";
+    case "backoff":
+      return "reconnecting";
+    default:
+      return "offline";
+  }
+}
 
 export interface TopStatus {
   readonly label: string;
@@ -260,9 +282,25 @@ export function resolveTopStatus(input: {
   readonly status: SidebarThreadStatus;
   readonly isUnread: boolean;
   readonly isWoke: boolean;
+  /** The thread's environment is down; a running thread says so instead of its run. */
+  readonly connection?: EnvironmentConnection | null;
   readonly resolve?: M;
 }): TopStatus | null {
   const m = input.resolve ?? mFallback;
+  const running =
+    input.status === "preparing" || input.status === "working" || input.status === "waiting";
+  if (running && input.connection != null) {
+    return {
+      label:
+        input.connection === "connecting"
+          ? m(msg("Connecting"))
+          : input.connection === "reconnecting"
+            ? m(msg("Reconnecting"))
+            : m(msg("Offline")),
+      icon: "connection",
+      className: "text-muted-foreground",
+    };
+  }
   switch (input.status) {
     case "preparing":
       return {
@@ -603,6 +641,71 @@ export function shortAge(iso: string | null, nowMs: number, resolve: M = mFallba
 export interface ProjectFolder {
   readonly project: SidebarProject;
   readonly threads: ReadonlyArray<SidebarThread>;
+}
+
+/** apps/web's FOLDER_PREVIEW_COUNT: an open folder lists this many before "Show more". */
+export const FOLDER_PREVIEW_COUNT = 6;
+
+/** A folder as the list draws it. */
+export interface FolderPage extends ProjectFolder {
+  readonly collapsed: boolean;
+  /** The rows it lists: a preview, or all of them, and always the open thread. */
+  readonly shown: ReadonlyArray<SidebarThread>;
+  /** The rows it leaves out, which its count and status dot stand for. */
+  readonly hidden: ReadonlyArray<SidebarThread>;
+  /** Every row shows only because the user asked for them, so "Show less" can fold them. */
+  readonly canShowLess: boolean;
+}
+
+/** apps/web's folder paging: a closed folder previews nothing, an open one six rows. */
+export function folderPage(
+  folder: ProjectFolder,
+  input: {
+    readonly collapsed: boolean;
+    readonly showAll: boolean;
+    readonly selected: ScopedThreadRef | null;
+  },
+): FolderPage {
+  const previewCount = input.collapsed ? 0 : FOLDER_PREVIEW_COUNT;
+  const showAll = !input.collapsed && input.showAll;
+  const isSelected = (thread: SidebarThread) => sameThreadRef(thread.ref, input.selected);
+  const tail = folder.threads.slice(previewCount);
+  const hidden = tail.filter((thread) => !isSelected(thread));
+  const listsAll = showAll || hidden.length === 0;
+  return {
+    ...folder,
+    collapsed: input.collapsed,
+    shown: listsAll
+      ? folder.threads
+      : [...folder.threads.slice(0, previewCount), ...tail.filter(isSelected)],
+    hidden: listsAll ? [] : hidden,
+    canShowLess: showAll && hidden.length > 0,
+  };
+}
+
+/**
+ * apps/web's `resolveSidebarFolderDot`: the most urgent state among a folder's hidden rows.
+ * Waiting threads stay quiet, like their rows.
+ */
+export function resolveFolderDot(
+  threads: ReadonlyArray<SidebarThread>,
+): "attention" | "failed" | "unread" | "working" | null {
+  const statuses = new Set(threads.map(resolveThreadStatus));
+  if (
+    statuses.has("input") ||
+    statuses.has("approval") ||
+    statuses.has("request") ||
+    statuses.has("limited")
+  ) {
+    return "attention";
+  }
+  if (statuses.has("failed")) return "failed";
+  // Rows show Done only for ready threads, so the dot follows the same rule.
+  if (threads.some((thread) => resolveThreadStatus(thread) === "ready" && isUnreadThread(thread))) {
+    return "unread";
+  }
+  if (statuses.has("working") || statuses.has("preparing")) return "working";
+  return null;
 }
 
 /** Active threads grouped under their projects, pinned projects first, empty ones kept. */

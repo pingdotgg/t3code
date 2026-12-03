@@ -25,6 +25,7 @@ import {
   PinOff,
   ShieldQuestion,
   Undo2,
+  Unplug,
   UserRound,
 } from "lucide";
 
@@ -48,6 +49,9 @@ import {
   type SidebarSection,
   type SidebarThread,
   threadActivityTimestamp,
+  type EnvironmentConnection,
+  type FolderPage,
+  resolveFolderDot,
   type TopStatusIcon,
   wokeAtUnseen,
 } from "./sidebarLogic.ts";
@@ -198,6 +202,8 @@ export interface RowView {
   readonly preview: boolean;
   readonly dragged: boolean;
   readonly woke: boolean;
+  /** The thread's environment is down. */
+  readonly connection: EnvironmentConnection | null;
   readonly canSnooze: boolean;
   readonly age: string;
   /** The row the thread shows under, as the props list it, and its icon file. */
@@ -234,6 +240,7 @@ export function rowViewOf(ctx: RowContext, thread: SidebarThread, jumpIndex: num
     preview: sameThreadRef(model.previewThread, thread.ref),
     dragged: model.dragging !== null && sameThreadRef(model.dragging.thread, thread.ref),
     woke: !isActive && wokeAtUnseen(thread, derived.now) !== null,
+    connection: model.environmentConnections[thread.ref.environmentId] ?? null,
     canSnooze: canSnoozeNow(thread, derived.now),
     age: shortAge(threadActivityTimestamp(thread), ctx.nowMs, ctx.m),
     project: derived.projectRowByKey.get(groupKey),
@@ -267,7 +274,9 @@ export function StatusIcon(h: H, icon: TopStatusIcon, size = 16) {
                 ? CircleAlert
                 : icon === "done"
                   ? CircleCheck
-                  : AlarmClock;
+                  : icon === "connection"
+                    ? Unplug
+                    : AlarmClock;
   return LucideIcon(h, node, { size });
 }
 
@@ -387,7 +396,14 @@ interface RowState {
 function rowState(view: RowView, thread: SidebarThread): RowState {
   const status = resolveThreadStatus(thread);
   const isUnread = !view.isActive && isUnreadThread(thread);
-  const top = resolveTopStatus({ thread, status, isUnread, isWoke: view.woke, resolve: view.m });
+  const top = resolveTopStatus({
+    thread,
+    status,
+    isUnread,
+    isWoke: view.woke,
+    connection: view.connection,
+    resolve: view.m,
+  });
   const project =
     view.favicon && view.project ? { ...view.project, faviconUrl: view.favicon } : view.project;
   return {
@@ -490,7 +506,14 @@ function JumpBadge(h: H, label: string) {
 function TopStatusLabel(h: H, view: RowView, thread: SidebarThread, iconSize = 16) {
   const status = resolveThreadStatus(thread);
   const isUnread = !view.isActive && isUnreadThread(thread);
-  const top = resolveTopStatus({ thread, status, isUnread, isWoke: view.woke, resolve: view.m });
+  const top = resolveTopStatus({
+    thread,
+    status,
+    isUnread,
+    isWoke: view.woke,
+    connection: view.connection,
+    resolve: view.m,
+  });
   if (top === null) {
     return h.span.class("tabular-nums text-secondary-label").children(view.age);
   }
@@ -541,6 +564,7 @@ export function ThreadCard(h: H, ctx: RowContext, thread: SidebarThread, jumpInd
     view.preview,
     view.dragged,
     view.woke,
+    view.connection,
     view.canSnooze,
     view.age,
     view.project,
@@ -567,6 +591,7 @@ function drawCard(
   preview: boolean,
   dragged: boolean,
   woke: boolean,
+  connection: EnvironmentConnection | null,
   canSnooze: boolean,
   age: string,
   project: SidebarProject | undefined,
@@ -589,6 +614,7 @@ function drawCard(
     preview,
     dragged,
     woke,
+    connection,
     canSnooze,
     age,
     project,
@@ -955,14 +981,24 @@ export function DragBoundary(h: H, ctx: RowContext, section: "pinned" | "active"
     );
 }
 
-export function FolderHeader(
-  h: H,
-  m: M,
-  project: SidebarProject,
-  count: number,
-  hiddenCount: number,
-  collapsed: boolean,
-) {
+const FOLDER_DOT_CLASS = {
+  attention: "bg-warning",
+  failed: "bg-error",
+  unread: "bg-success",
+  working: "bg-info",
+} as const;
+
+const FOLDER_DOT_LABEL = {
+  attention: msg({ context: "project folder status, read after its name" })`, needs you`,
+  failed: msg({ context: "project folder status, read after its name" })`, failed`,
+  unread: msg({ context: "project folder status, read after its name" })`, done`,
+  working: msg({ context: "project folder status, read after its name" })`, working`,
+} as const;
+
+export function FolderHeader(h: H, m: M, folder: FolderPage) {
+  const { project, collapsed, hidden } = folder;
+  const count = folder.threads.length;
+  const dot = hidden.length > 0 ? resolveFolderDot(hidden) : null;
   return h.li
     .key(`folder:${projectKey(project.ref)}`)
     .class("group/project-folder relative mt-2 list-none first:mt-0")
@@ -984,13 +1020,17 @@ export function FolderHeader(
           h.span
             .class("min-w-0 flex-1 truncate text-sm font-medium text-sidebar-foreground/90")
             .children(project.title),
+          dot !== null &&
+            h.span
+              .class("size-1.5 shrink-0 rounded-full", FOLDER_DOT_CLASS[dot])
+              .children(h.span.class("sr-only").children(m(FOLDER_DOT_LABEL[dot]))),
           collapsed &&
-            hiddenCount > 0 &&
+            hidden.length > 0 &&
             h.span
               .class(
                 "shrink-0 text-xs tabular-nums text-sidebar-muted-foreground group-hover/project-folder:invisible",
               )
-              .children(String(hiddenCount)),
+              .children(String(hidden.length)),
           h.span
             .class(
               "shrink-0 text-sidebar-muted-foreground transition-transform",
@@ -1011,6 +1051,35 @@ export function FolderHeader(
           })
             .attr("aria-label", m(msg`New thread in ${{ project: project.title }}`))
             .children(Icons.plus(h, 14)),
+        ),
+    );
+}
+
+/** apps/web's "Show N more" / "Show less" row under an open folder's preview. */
+export function FolderShowMore(h: H, m: M, folder: FolderPage) {
+  const showMore = !folder.collapsed && folder.hidden.length > 0;
+  if (!showMore && !folder.canShowLess) return null;
+  const count = folder.hidden.length;
+  return h.li
+    .key(`folder-more:${projectKey(folder.project.ref)}`)
+    .class("list-none")
+    .children(
+      PlainButton(h, {
+        onPress: SidebarMessage.PressedFolderShowMore({ project: folder.project.ref }),
+      })
+        .attr("data-sidebar-row", `folder:${projectKey(folder.project.ref)}:more`)
+        .class(
+          "flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-left text-sm text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+        )
+        .children(
+          h.span
+            .class("shrink-0", !showMore && "rotate-180")
+            .children(LucideIcon(h, ChevronDown, { size: 16 })),
+          showMore
+            ? m(
+                msg`${plural({ count }, { one: gtPart`Show ${{ count }} more`, other: gtPart`Show ${{ count }} more` })}`,
+              )
+            : m(msg("Show less")),
         ),
     );
 }

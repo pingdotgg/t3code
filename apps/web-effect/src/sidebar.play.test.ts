@@ -4,6 +4,7 @@ import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "effect/ui/html/testing"
 import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as TestClock from "effect/testing/TestClock";
 import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
 
 import { AppNoDeps } from "./components/App.ts";
@@ -88,6 +89,9 @@ it.effect("renames from the context menu, settles with undo, and bulk-settles a 
     yield* play.expect(row("Wire keybindings")).toBeAbsent();
     yield* play.expect(row("Port the Effect sidebar")).toBeAbsent();
     yield* play.expect(Locator.text("Settled 2,")).toExist();
+    // The notice leaves after five seconds, as in apps/web.
+    yield* TestClock.adjust("5 seconds");
+    yield* play.expect(Locator.text("Settled 2,")).toBeAbsent();
   }).pipe(Effect.provide(testLayer)),
 );
 
