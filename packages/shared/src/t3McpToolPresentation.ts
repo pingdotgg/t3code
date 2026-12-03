@@ -131,6 +131,7 @@ const PULL_REQUEST_SEARCH = tool(
 const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   quiz_card: tool(["Ask", "Asking", "Asked", "a quiz"], "quiz-card"),
   question_card: tool(["Ask", "Asking", "Asked", "a question"], "question-card"),
+  lesson_create: tool(["Start", "Starting", "Started", "a lesson"], "thread-create"),
   link_pull_request: tool(
     ["Link", "Linking", "Linked", "a pull request"],
     "link-pr",

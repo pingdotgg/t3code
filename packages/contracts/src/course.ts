@@ -58,6 +58,8 @@ export const Course = Schema.Struct({
   solutionLeads: Schema.optional(Schema.Array(Schema.String)),
   position: Schema.optional(CoursePosition),
   prepThreadIds: Schema.Array(ThreadId),
+  /** Prep threads of courses this one replaced: still redacted, never reused for new prep. */
+  retiredPrepThreadIds: Schema.optional(Schema.Array(ThreadId)),
 });
 export type Course = typeof Course.Type;
 
