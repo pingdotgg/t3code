@@ -17,7 +17,8 @@ import {
   SettingsIcon,
   SquarePenIcon,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
+import { useShallow } from "zustand/react/shallow";
 
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -33,12 +34,18 @@ import {
   SidebarTrigger,
   useSidebarMobile,
 } from "../components/ui/sidebar";
+import { useComposerDraftStore, type DraftId } from "../composerDraftStore";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useVisibleThreadShells } from "../state/entities";
 import { usePrimaryEnvironmentId } from "../state/environments";
-import { buildThreadRouteParams, isThreadRoutePathname } from "../threadRoutes";
+import {
+  buildDraftThreadRouteParams,
+  buildThreadRouteParams,
+  isThreadRoutePathname,
+} from "../threadRoutes";
 import { PlanaLogo } from "./PlanaLogo";
+import { populatedDraftIds } from "./planaDrafts";
 import { useActiveProperty } from "./useActiveProperty";
 import { useOpenPropertyOverview } from "./useOpenPropertyOverview";
 
@@ -63,7 +70,99 @@ function SectionHeader({
   );
 }
 
+const CONVERSATION_ROW_LIMIT = 20;
+
+type SidebarThread = ReturnType<typeof useVisibleThreadShells>[number];
+
 /* oxlint-disable t3code/no-untranslated-copy -- Plana Swedish domain labels */
+function DraftRow({
+  draftId,
+  active,
+  onOpen,
+}: {
+  draftId: DraftId;
+  active: boolean;
+  onOpen: (draftId: DraftId) => void;
+}): ReactNode {
+  const prompt = useComposerDraftStore((store) => store.draftsByThreadKey[draftId]?.prompt ?? "");
+  const title = prompt.trim().split("\n")[0] || "Utkast";
+  return (
+    <SidebarMenuItem>
+      <SidebarMenuButton isActive={active} onClick={() => onOpen(draftId)}>
+        <SquarePenIcon className="size-4" />
+        <span className="flex-1 truncate">{title}</span>
+        <Badge size="sm" variant="outline">
+          Utkast
+        </Badge>
+      </SidebarMenuButton>
+    </SidebarMenuItem>
+  );
+}
+
+function ConversationList({
+  threads,
+  draftIds,
+  pathname,
+  emptyLabel,
+  onOpenThread,
+  onOpenDraft,
+}: {
+  threads: ReadonlyArray<SidebarThread>;
+  draftIds: ReadonlyArray<DraftId>;
+  pathname: string;
+  emptyLabel?: string;
+  onOpenThread: (thread: SidebarThread) => void;
+  onOpenDraft: (draftId: DraftId) => void;
+}): ReactNode {
+  const [expanded, setExpanded] = useState(false);
+  if (threads.length === 0 && draftIds.length === 0) {
+    return emptyLabel ? (
+      <p className="px-2 py-1 text-xs text-muted-foreground">{emptyLabel}</p>
+    ) : null;
+  }
+  const visibleThreads = expanded ? threads : threads.slice(0, CONVERSATION_ROW_LIMIT);
+  return (
+    <>
+      {draftIds.map((draftId) => (
+        <DraftRow
+          active={pathname === `/draft/${draftId}`}
+          draftId={draftId}
+          key={draftId}
+          onOpen={onOpenDraft}
+        />
+      ))}
+      {visibleThreads.map((thread) => {
+        const ref = scopeThreadRef(thread.environmentId, thread.id);
+        return (
+          <SidebarMenuItem key={`${thread.environmentId}:${thread.id}`}>
+            <SidebarMenuButton
+              isActive={isThreadRoutePathname(pathname, ref)}
+              onClick={() => onOpenThread(thread)}
+            >
+              <MessageSquareIcon className="size-4" />
+              <span className="flex-1 truncate">{thread.title || "Nytt samtal"}</span>
+              {isThreadWorking(thread) ? (
+                <Badge size="sm" variant="info">
+                  Pågår
+                </Badge>
+              ) : null}
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        );
+      })}
+      {threads.length > CONVERSATION_ROW_LIMIT ? (
+        <SidebarMenuItem>
+          <SidebarMenuButton onClick={() => setExpanded((value) => !value)}>
+            <span className="flex-1 truncate text-muted-foreground">
+              {expanded ? "Visa färre" : `Visa alla (${threads.length})`}
+            </span>
+          </SidebarMenuButton>
+        </SidebarMenuItem>
+      ) : null}
+    </>
+  );
+}
+
 export function PlanaSidebar(): ReactNode {
   const gt = useGT();
   const navigate = useNavigate();
@@ -129,7 +228,31 @@ export function PlanaSidebar(): ReactNode {
           .toSorted((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
       : [];
 
+  const draftProjectKeys = activeProperty
+    ? new Set([scopedProjectKey(scopeProjectRef(activeProperty.environmentId, activeProperty.id))])
+    : scratchProjectKeys;
+  const draftIds = useComposerDraftStore(
+    useShallow((store) => populatedDraftIds(store, draftProjectKeys)),
+  );
+
+  const openThread = (thread: SidebarThread) => {
+    closeMobileSidebar();
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id)),
+    });
+  };
+
+  const openDraft = (draftId: DraftId) => {
+    closeMobileSidebar();
+    void navigate({ to: "/draft/$draftId", params: buildDraftThreadRouteParams(draftId) });
+  };
+
   const isPortfolioHome = pathname === "/";
+  const listedDraftActive = draftIds.some((draftId) => pathname === `/draft/${draftId}`);
+  const activePropertyKey = activeProperty
+    ? scopedProjectKey(scopeProjectRef(activeProperty.environmentId, activeProperty.id))
+    : null;
 
   return (
     <>
@@ -207,7 +330,7 @@ export function PlanaSidebar(): ReactNode {
             <SidebarMenu>
               <SidebarMenuItem>
                 <SidebarMenuButton
-                  isActive={isPropertyOverview}
+                  isActive={isPropertyOverview && !listedDraftActive}
                   onClick={() => openPropertyOverview(activeProperty)}
                 >
                   <LayoutDashboardIcon className="size-4" />
@@ -225,37 +348,15 @@ export function PlanaSidebar(): ReactNode {
             <SidebarGroup>
               <SectionHeader addLabel="Nytt samtal" onAdd={startNewPropertyThread} title="Samtal" />
               <SidebarMenu>
-                {propertyThreads.length === 0 ? (
-                  <p className="px-2 py-1 text-xs text-muted-foreground">Inga samtal ännu</p>
-                ) : (
-                  propertyThreads.slice(0, 20).map((thread) => {
-                    const ref = scopeThreadRef(thread.environmentId, thread.id);
-                    const active = isThreadRoutePathname(pathname, ref);
-                    const working = isThreadWorking(thread);
-                    return (
-                      <SidebarMenuItem key={`${thread.environmentId}:${thread.id}`}>
-                        <SidebarMenuButton
-                          isActive={active}
-                          onClick={() => {
-                            closeMobileSidebar();
-                            void navigate({
-                              to: "/$environmentId/$threadId",
-                              params: buildThreadRouteParams(ref),
-                            });
-                          }}
-                        >
-                          <MessageSquareIcon className="size-4" />
-                          <span className="flex-1 truncate">{thread.title || "Nytt samtal"}</span>
-                          {working ? (
-                            <Badge size="sm" variant="info">
-                              Pågår
-                            </Badge>
-                          ) : null}
-                        </SidebarMenuButton>
-                      </SidebarMenuItem>
-                    );
-                  })
-                )}
+                <ConversationList
+                  draftIds={draftIds}
+                  emptyLabel="Inga samtal ännu"
+                  key={activePropertyKey}
+                  onOpenDraft={openDraft}
+                  onOpenThread={openThread}
+                  pathname={pathname}
+                  threads={propertyThreads}
+                />
               </SidebarMenu>
             </SidebarGroup>
           </SidebarContent>
@@ -273,7 +374,7 @@ export function PlanaSidebar(): ReactNode {
               {scratchTargetEnvironmentId !== null ? (
                 <SidebarMenuItem>
                   <SidebarMenuButton
-                    isActive={pathname.startsWith("/draft/")}
+                    isActive={pathname.startsWith("/draft/") && !listedDraftActive}
                     onClick={startGeneralConversation}
                   >
                     <SquarePenIcon className="size-4" />
@@ -310,7 +411,7 @@ export function PlanaSidebar(): ReactNode {
               </SidebarGroup>
             ) : null}
 
-            {generalThreads.length > 0 ? (
+            {generalThreads.length > 0 || draftIds.length > 0 ? (
               <SidebarGroup>
                 <SectionHeader
                   {...(scratchTargetEnvironmentId !== null
@@ -319,33 +420,13 @@ export function PlanaSidebar(): ReactNode {
                   title="Konversationer"
                 />
                 <SidebarMenu>
-                  {generalThreads.slice(0, 20).map((thread) => {
-                    const ref = scopeThreadRef(thread.environmentId, thread.id);
-                    const active = isThreadRoutePathname(pathname, ref);
-                    const working = isThreadWorking(thread);
-                    return (
-                      <SidebarMenuItem key={`${thread.environmentId}:${thread.id}`}>
-                        <SidebarMenuButton
-                          isActive={active}
-                          onClick={() => {
-                            closeMobileSidebar();
-                            void navigate({
-                              to: "/$environmentId/$threadId",
-                              params: buildThreadRouteParams(ref),
-                            });
-                          }}
-                        >
-                          <MessageSquareIcon className="size-4" />
-                          <span className="flex-1 truncate">{thread.title || "Nytt samtal"}</span>
-                          {working ? (
-                            <Badge size="sm" variant="info">
-                              Pågår
-                            </Badge>
-                          ) : null}
-                        </SidebarMenuButton>
-                      </SidebarMenuItem>
-                    );
-                  })}
+                  <ConversationList
+                    draftIds={draftIds}
+                    onOpenDraft={openDraft}
+                    onOpenThread={openThread}
+                    pathname={pathname}
+                    threads={generalThreads}
+                  />
                 </SidebarMenu>
               </SidebarGroup>
             ) : null}

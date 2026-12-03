@@ -28,6 +28,7 @@ import { SettingsScopeNotice } from "../components/settings/SettingsScopeNotice"
 import { SETTINGS_DEVICE_ONLY_PATHS } from "../components/settings/SettingsScopeSentence";
 import { SettingsPageContainer } from "../components/settings/settingsLayout";
 import { useRenderedSettingsPathname } from "../components/settings/useRenderedSettingsPathname";
+import { useHasSecretProvidersEnvironment } from "../components/settings/useAvailableSettingsSearchItems";
 import {
   retainSettingsScope,
   validateSettingsRouteSearch,
@@ -37,7 +38,7 @@ import {
   getThreadAutoSettlementSearchAvailability,
   isSettingsSearchScopeAvailable,
   movedSettingsPath,
-  SETTINGS_SECTION_LABELS,
+  settingsNavGroups,
 } from "../components/settings/settingsSearch";
 
 function RestoreDeviceDefaultsButton({ onRestored }: { onRestored: () => void }) {
@@ -159,16 +160,18 @@ function SettingsContentLayout() {
       : JSON.stringify(search);
   const [restoreSignal, setRestoreSignal] = useState(0);
   const { settingsSectionVisible } = usePrimaryUiSurfaces();
+  const hasSecretProvidersEnvironment = useHasSecretProvidersEnvironment();
   const allowedSections = useAtomValue(globalUiPolicyAtom)?.settingsSections;
   if (
     allowedSections !== undefined &&
     navPathname.startsWith("/settings") &&
     !settingsSectionVisible(navPathname)
   ) {
-    // An allowlist entry that names no page would redirect forever.
+    // Only pages the nav offers: an unknown or unavailable page (secrets) would redirect forever.
     const target =
-      allowedSections.find((section) => Object.hasOwn(SETTINGS_SECTION_LABELS, section)) ??
-      "/settings/general";
+      settingsNavGroups(hasSecretProvidersEnvironment)
+        .flatMap((group) => group.paths)
+        .find((path) => allowedSections.includes(path)) ?? "/settings/general";
     if (target !== navPathname) return <Navigate replace to={target} />;
   }
 

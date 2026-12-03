@@ -6,7 +6,7 @@ import { composerDraftHasUserContent, useComposerDraftStore } from "../composerD
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { buildDraftThreadRouteParams } from "../threadRoutes";
 
-/** Opens a property's overview, resuming its unsent draft: Plana lists no draft rows to find it by. */
+/** Opens a property's overview, resuming its latest unsent draft instead of starting a blank one. */
 export function useOpenPropertyOverview() {
   const navigate = useNavigate();
   const handleNewThread = useNewThreadHandler();
