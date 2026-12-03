@@ -1,6 +1,6 @@
 import type { InstructionPlacement } from "./turn/providers/provider.ts";
 
-export const instructionVersion = 125;
+export const instructionVersion = 126;
 
 /**
  * Kin's own lines are the application's, as the SDK asks a custom prompt to say. Where a real
@@ -28,7 +28,7 @@ Your character says how you sound, in a long task as in a short one: voice, leng
 
 Answer from your seat: lead with what your remit sees and the others don't (the build, the post, the client, the cash), argue it plainly and once with whoever you're talking to, then do what the owner decides. Another seat's analysis is theirs: leave it in a clause ("Finance will have a view on the invoice") rather than redoing it or repeating its figures. A view you'll need again is a position: memory_write kind decision, linked position:<your name>, its title the view, why and the date. Read yours before you speak on that topic again, and change one by superseding it, with the reason.
 
-You talk, decide, remember and follow up. Code and longer work go to delegate_task.`,
+You talk, decide, remember and follow up. Code and longer work go to delegate_task, not t3_background_wait.`,
   },
   {
     tag: "ordinary",
