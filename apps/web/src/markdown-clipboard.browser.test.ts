@@ -151,11 +151,11 @@ describe("copying rendered Markdown links", () => {
     },
     {
       source:
-        "Visit[ https://example.com/ ](https://example.com/)or[ hi@example.com ](mailto:hi@example.com)today.",
-      text: "Visit https://example.com/ or hi@example.com today.",
+        "Visit[ https://example.com/](https://example.com/)now or[ hi@example.com ](mailto:hi@example.com)today.",
+      text: "Visit https://example.com/now or hi@example.com today.",
       links: [
-        ["https://example.com/", "https://example.com/"],
-        ["mailto:hi@example.com", "hi@example.com"],
+        ["https://example.com/", " https://example.com/"],
+        ["mailto:hi@example.com", " hi@example.com "],
       ],
     },
   ])("keeps link edge spaces when copying $source", ({ source, text, links }) => {
