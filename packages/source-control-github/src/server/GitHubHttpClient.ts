@@ -5,6 +5,7 @@ import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cache from "effect/Cache";
+import * as Config from "effect/Config";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -38,6 +39,26 @@ export function proxyUrl(configured: string): URL | null {
 }
 
 /**
+ * Whether curl's NO_PROXY list, which git applies on top of `http.proxy`, sends `hostname` direct:
+ * `*` matches every host, other entries match the host and its subdomains (a leading `.` is optional).
+ */
+export function bypassesProxy(noProxy: string, hostname: string): boolean {
+  const host = hostname.replace(/^\[|\]$/gu, "").toLowerCase();
+  return noProxy
+    .split(/[\s,]+/u)
+    .map((entry) => entry.replace(/^\./u, "").toLowerCase())
+    .some(
+      (entry) => entry === "*" || (entry !== "" && (host === entry || host.endsWith(`.${entry}`))),
+    );
+}
+
+// git reads NO_PROXY before no_proxy and hands it to curl, so a host listed there skips http.proxy.
+const NoProxyConfig = Config.String("NO_PROXY").pipe(
+  Config.orElse(() => Config.String("no_proxy")),
+  Config.withDefault(""),
+);
+
+/**
  * Requests take the proxy git is configured to use for their origin. A GitHub Enterprise host that
  * is only reachable through a proxy is otherwise unreachable here while `git` and `gh` reach it.
  */
@@ -46,6 +67,7 @@ const withGitProxy = Effect.fn("GitHubHttpClient.withGitProxy")(function* (
 ) {
   const host = yield* SourceControlHost.SourceControlHost;
   const cwd = yield* HostProcess.WorkingDirectory;
+  const noProxy = yield* Effect.suspend(() => NoProxyConfig).pipe(Effect.orDie);
   const agents = new Map<
     string,
     { readonly agent: Undici.Dispatcher; readonly fetch: typeof fetch }
@@ -75,6 +97,7 @@ const withGitProxy = Effect.fn("GitHubHttpClient.withGitProxy")(function* (
   // `git config --get-urlmatch` falls back to plain `http.proxy` and exits 1 when nothing is set.
   const proxies = yield* Cache.makeWith(
     Effect.fn("GitHubHttpClient.proxy")(function* (origin: string) {
+      if (bypassesProxy(noProxy, new URL(origin).hostname)) return null;
       const configured = yield* host.process
         .run({
           operation: "GitHubHttpClient.proxy",
