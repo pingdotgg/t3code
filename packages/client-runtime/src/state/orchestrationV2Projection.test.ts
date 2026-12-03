@@ -866,8 +866,11 @@ describe("provider-thread.updated", () => {
       updatedAt: now,
       ...overrides,
     }) as OrchestrationV2ProviderThread;
-  const apply = (payload: unknown) =>
-    applyOrchestrationV2ProjectionEvent(emptyProjection, {
+  const apply = (
+    payload: unknown,
+    projection: OrchestrationV2ThreadProjection | null = emptyProjection,
+  ) =>
+    applyOrchestrationV2ProjectionEvent(projection, {
       id: "event-provider-thread",
       type: "provider-thread.updated",
       threadId,
@@ -915,25 +918,16 @@ describe("provider-thread.updated", () => {
     expect(foreign?.providerThreads.map((thread) => thread.id)).toEqual([
       ProviderThreadId.make("provider-thread-foreign"),
     ]);
+  });
 
-    const update = (
-      projection: OrchestrationV2ThreadProjection | null,
-      payload: OrchestrationV2ProviderThread,
-    ) =>
-      applyOrchestrationV2ProjectionEvent(projection, {
-        id: `event-${payload.id}`,
-        type: "provider-thread.updated",
-        threadId,
-        occurredAt: now,
-        payload,
-      } as OrchestrationV2DomainEvent);
+  it("keeps the provider thread that ran last when an earlier one updates", () => {
     const earlier = providerThread("provider-thread-earlier", { lastRunOrdinal: 1 });
-    const latest = update(
-      update(emptyProjection, earlier),
+    const latest = apply(
       providerThread("provider-thread-latest", { lastRunOrdinal: 2 }),
+      apply(earlier),
     );
     expect(
-      update(latest, { ...earlier, pendingBackgroundTasks: [] })?.thread.activeProviderThreadId,
+      apply({ ...earlier, pendingBackgroundTasks: [] }, latest)?.thread.activeProviderThreadId,
     ).toBe(ProviderThreadId.make("provider-thread-latest"));
   });
 });
