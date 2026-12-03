@@ -21,7 +21,28 @@ import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 const DEFAULT_MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
 /** Added to the answer, never sent: names the credential an errored answer was given to. */
 const CREDENTIAL_SOURCE_HEADER = "x-t3code-credential-source";
+const CREDENTIAL_ACCOUNT_HEADER = "x-t3code-credential-account";
 const isCredentialSource = Schema.is(GitHubCredentials.GitHubCredentialSource);
+
+/** The credential a refused answer was given to, as the not-found error records it. */
+export const refusedCredential = (
+  error: GraphQLClientError.GraphQLClientError,
+): {
+  readonly credential?: GitHubCredentials.GitHubCredentialSource;
+  readonly account?: string;
+} => {
+  const headers =
+    (error.reason._tag === "ResponseError" ? error.reason.headers : undefined) ?? Headers.empty;
+  const credential = Option.filter(
+    Headers.get(headers, CREDENTIAL_SOURCE_HEADER),
+    isCredentialSource,
+  );
+  const account = Headers.get(headers, CREDENTIAL_ACCOUNT_HEADER);
+  return {
+    ...(Option.isSome(credential) ? { credential: credential.value } : {}),
+    ...(Option.isSome(account) ? { account: account.value } : {}),
+  };
+};
 
 /** One client serves all hosts; each call must supply its target. */
 export class GitHubGraphQlTarget extends Context.Service<
@@ -96,7 +117,7 @@ export class GitHubGraphQlAuth extends GraphQLMiddleware.Service<
               resource: "graphql",
               allowReserve: target.allowReserve ?? (yield* SourceControlRateLimit.Interactive),
             },
-            (headers, source) =>
+            (headers, held) =>
               next({ ...request, headers: Headers.setAll(request.headers, headers) }).pipe(
                 Effect.map((answer) => {
                   const status = answer.status;
@@ -113,13 +134,23 @@ export class GitHubGraphQlAuth extends GraphQLMiddleware.Service<
                     ? { _tag: "RateLimited" as const, status, headers: responseHeaders }
                     : {
                         _tag: "Ok" as const,
-                        // The source is local; never trust one GitHub's answer carries.
+                        // The origin is local; never trust one GitHub's answer carries.
                         value: {
                           ...answer,
-                          headers:
-                            source === undefined
-                              ? Headers.remove(responseHeaders, CREDENTIAL_SOURCE_HEADER)
-                              : Headers.set(responseHeaders, CREDENTIAL_SOURCE_HEADER, source),
+                          headers: Headers.setAll(
+                            Headers.remove(
+                              Headers.remove(responseHeaders, CREDENTIAL_SOURCE_HEADER),
+                              CREDENTIAL_ACCOUNT_HEADER,
+                            ),
+                            {
+                              ...(held.source === undefined
+                                ? {}
+                                : { [CREDENTIAL_SOURCE_HEADER]: held.source }),
+                              ...(held.account === undefined
+                                ? {}
+                                : { [CREDENTIAL_ACCOUNT_HEADER]: held.account }),
+                            },
+                          ),
                         },
                         withheld,
                         status,
@@ -258,15 +289,8 @@ const fromClientError = (
     operation: target.operation,
     githubErrors: describeErrors(error),
   };
-  const credential = Option.filter(
-    Headers.get(reason.headers ?? Headers.empty, CREDENTIAL_SOURCE_HEADER),
-    isCredentialSource,
-  );
   return isNotFoundOnly(error)
-    ? new GitHubRequestPolicy.GitHubApiNotFoundError({
-        ...context,
-        ...(Option.isSome(credential) ? { credential: credential.value } : {}),
-      })
+    ? new GitHubRequestPolicy.GitHubApiNotFoundError({ ...context, ...refusedCredential(error) })
     : new GitHubRequestPolicy.GitHubApiResponseError({
         ...context,
         status: reason.status ?? 200,

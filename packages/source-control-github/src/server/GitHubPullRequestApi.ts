@@ -1108,11 +1108,19 @@ export const make = Effect.gen(function* () {
       const unavailable = () => new GitHubViewerLoginUnavailableError({ cwd: input.cwd });
       const host = input.host.toLowerCase();
       // A pinned credential is never handed on to another, so pick one that reaches the repository.
-      const { token, fingerprint: key } =
-        input.repository === undefined
-          ? yield* api.credential(host)
-          : yield* appAccess.credentialFor(host, input.repository);
-      const credential = { host, token, credentialFingerprint: key };
+      const {
+        token,
+        fingerprint: key,
+        source,
+      } = input.repository === undefined
+        ? yield* api.credential(host)
+        : yield* appAccess.credentialFor(host, input.repository);
+      const credential = {
+        host,
+        token,
+        credentialFingerprint: key,
+        ...(source === undefined ? {} : { source }),
+      };
       return yield* Effect.acquireUseRelease(
         Effect.sync(() => {
           const lock = identityLocks.get(key) ?? { gate: Semaphore.makeUnsafe(1), users: 0 };
@@ -1177,13 +1185,16 @@ export const make = Effect.gen(function* () {
     use,
   ) =>
     captureVerifiedCredential(input).pipe(
-      Effect.flatMap(({ host, token, accountId, viewer, credentialFingerprint }) =>
+      Effect.flatMap(({ host, token, source, accountId, viewer, credentialFingerprint }) =>
         use({ accountId, viewer, credentialFingerprint }).pipe(
           Effect.provideService(SourceControlRateLimit.CredentialScope, credentialFingerprint),
           Effect.provideService(GitHubRequestPolicy.PinnedGitHubCredential, {
             host,
             token,
             credentialFingerprint,
+            ...(source === undefined ? {} : { source }),
+            // Verified above, so a not-found under this pin can name the account exactly.
+            account: viewer,
           }),
         ),
       ),
@@ -1895,6 +1906,7 @@ export const make = Effect.gen(function* () {
                 host: input.host,
                 operation: input.operation,
                 githubErrors: GitHubGraphQlClient.describeErrors(error),
+                ...GitHubGraphQlClient.refusedCredential(error),
               })
             : readError(input.cwd, input.operation, error),
       ),
@@ -2116,7 +2128,7 @@ export const make = Effect.gen(function* () {
       // read, so a token changed mid-read does not split it; the app keeps the policy's fallback.
       const host = normalizeHost(input.host);
       return api.credential(host).pipe(
-        Effect.flatMap(({ token, fingerprint, source }) =>
+        Effect.flatMap(({ token, fingerprint, source, account }) =>
           source === undefined || source === "app"
             ? listed
             : listed.pipe(
@@ -2125,6 +2137,7 @@ export const make = Effect.gen(function* () {
                   token,
                   credentialFingerprint: fingerprint,
                   source,
+                  ...(account === undefined ? {} : { account }),
                 }),
               ),
         ),
