@@ -839,7 +839,9 @@ const wordLike = (term: string) =>
 // Plurals share a stem (logits, logit). Symbols match after kΩ's k or 10's 0, never inside μF.
 const termAt = (term: string) => {
   if (term === "<" || term === ">")
-    return `(?<=[\\p{L}\\p{N}_)}][ \\t]*)${term}(?!-)(?=[ \\t]*[-+−]?[\\p{L}\\p{N}_(])`;
+    return `(?<=[\\p{L}\\p{N}_)}][ \\t]+)${term}(?=[ \\t]+[-+−]?[\\p{L}\\p{N}_(])`;
+  if (term === "°") return "°(?![CFK])";
+  if (term === "exp") return "(?<![\\p{L}\\p{N}_./\\\\-])exp(?=\\s*(?:\\\\left\\s*)?[({])";
   const stem = term.replace(/(?<=\p{L}{3})(?<![siu])s$/u, "");
   const escaped = stem.replace(/[\\^$.*+?()[\]{}|/]/gu, "\\$&");
   return wordLike(stem)
@@ -849,7 +851,7 @@ const termAt = (term: string) => {
 const definedAt = (at: string, flags: string, text: string, meaning: string) => {
   if (
     new RegExp(
-      `${at}(?:\\s+\\p{L}+)?${MARKS}\\s*(?:(?:is|are)\\s+(?:an?|the|one|how|what|when|where|any|each|every)\\s|means\\s|refers?\\s+to\\s|[\\u2013\\u2014]\\s|,\\s+(?:an?|the|which|meaning|i\\.e\\.)\\s(?!(?:and|or)\\s))` +
+      `${at}(?:\\s+\\p{L}+)?${MARKS}\\s*(?:(?:is|are)\\s+(?:an?|the|one|how|what|when|where|any|each|every)\\s|means\\s|refers?\\s+to\\s|,\\s+(?:an?|the|which|meaning|i\\.e\\.)\\s(?!(?:and|or)\\s))` +
         `|\\(\\s*(?:the|an?|its|called)?\\s*${MARKS}${at}${MARKS}\\s*\\)` +
         `|(?:called|known\\s+as|named)\\s+(?:the\\s+|an?\\s+|its\\s+)?${MARKS}${at}`,
       flags,
@@ -858,7 +860,8 @@ const definedAt = (at: string, flags: string, text: string, meaning: string) => 
     return true;
   const wanted = stems(meaning);
   const labels = new RegExp(
-    `${at}(?:\\s+\\p{L}+)?${MARKS}\\s*(?:\\(([^)\\n]{0,200})\\)|:\\s*([^.!?\\n]{0,200}))`,
+    // exp(x): … defines exp; the short argument sits between the term and its colon.
+    `${at}(?:\\([^)\\n]{0,20}\\)${MARKS}(?=\\s*[:\\u2013\\u2014]))?(?:\\s+\\p{L}+)?${MARKS}\\s*(?:\\(([^)\\n]{0,200})\\)|[:\\u2013\\u2014]\\s*([^.!?\\n]{0,200}))`,
     `g${flags}`,
   );
   return [...text.matchAll(labels)].some((match) =>
@@ -900,7 +903,7 @@ const asRead = (text: string) =>
 const MATH = /\$\$[^]*?\$\$|\\\[[^]*?\\\]|\\\([^]*?\\\)|\$[^$\n]+?\$/gu;
 
 // Symbols an empty map leaves unexplained (walk r15), glossed once per lesson.
-const SYMBOL_TERMS: ReadonlyArray<CardTerm> = [
+const SYMBOL_TERMS: ReadonlyArray<CardTerm & { readonly when?: RegExp }> = [
   { term: "≈", meaning: "about equal to" },
   { term: "±", meaning: "plus or minus" },
   { term: "Ω", meaning: "ohms, the unit of electrical resistance; kΩ is a thousand ohms" },
@@ -911,7 +914,11 @@ const SYMBOL_TERMS: ReadonlyArray<CardTerm> = [
     term: "logarithm",
     meaning: "the power you raise a base to, to get a number: log₁₀ 1000 = 3 because 10³ = 1000",
   },
-  { term: "right angle", meaning: "a square corner, exactly 90°" },
+  {
+    term: "right angle",
+    meaning: "a square corner, exactly 90°",
+    when: /90|°|degree|triangle|perpendicular|corner/iu,
+  },
   {
     term: "exp",
     meaning:
@@ -920,13 +927,25 @@ const SYMBOL_TERMS: ReadonlyArray<CardTerm> = [
   {
     term: "distribution",
     meaning: "the full list of chances, one for each possible outcome, adding up to 1",
+    when: /probabilit|chance|likel|softmax|token/iu,
   },
-  { term: "the update", meaning: "the training step that changes the model's weights" },
+  {
+    term: "the update",
+    meaning: "the training step that changes the model's weights",
+    when: /train|rollout|reward|gradient|weight|policy/iu,
+  },
 ];
+
+const SENTENCE_END = /[.;!?\n](?!\d)/gu;
+const sentenceAt = (text: string, index: number) => {
+  const ends = [...text.matchAll(SENTENCE_END)].map((end) => end.index);
+  const start = ends.findLast((end) => end < index) ?? -1;
+  return text.slice(start + 1, ends.find((end) => end >= index) ?? text.length);
+};
 
 const withoutCodeOrTags = (text: string) =>
   text.replace(
-    /(`+)[^]*?\1|(~{3,})[^]*?\2|<(?:pre|code)\b[^>]*>[^]*?<\/(?:pre|code)>|^(?: {4}|\t)[^\n]*|<!--[\s\S]*?-->|<\/?[A-Za-z][\w:-]*(?:\s+(?:"[^"]*"|'[^']*'|[^<>"'])*)?\s*\/?>/gmu,
+    /(`+)[^]*?\1|(~{3,})[^]*?\2|<(?:pre|code)\b[^>]*>[^]*?<\/(?:pre|code)>|<!--[\s\S]*?-->|<\/?[A-Za-z][\w:-]*(?:\s[^<>]*)?>/gu,
     (span) => span.replace(/[^\n]/g, " "),
   );
 
@@ -947,11 +966,12 @@ export function withTermMeanings(input: {
   const shown = asRead(withoutCodeOrTags(`${input.around}\n${input.reply}`));
   const symbols = SYMBOL_TERMS.filter(
     (symbol) =>
-      new RegExp(termAt(symbol.term), wordLike(symbol.term) ? "iu" : "u").test(shown) &&
-      (symbol.term !== "distribution" || /probabilit/iu.test(shown)) &&
-      (symbol.term !== "the update" ||
-        /\b(?:training|rollouts?|rewards?|gradients?|weights?)\b/iu.test(shown)) &&
-      !input.terms.some((listed) => lower(listed.term) === lower(symbol.term)),
+      // A sense word counts only with its sense's words nearby ("power distribution" is not a probability one).
+      [
+        ...shown.matchAll(new RegExp(termAt(symbol.term), wordLike(symbol.term) ? "giu" : "gu")),
+      ].some(
+        ({ index }) => symbol.when === undefined || symbol.when.test(sentenceAt(shown, index)),
+      ) && !input.terms.some((listed) => lower(listed.term) === lower(symbol.term)),
   );
   const above = asRead(`${input.earlier ?? ""}\n${input.around}`);
   const replyProse = withoutCodeOrTags(input.reply);
@@ -985,7 +1005,7 @@ export function withTermMeanings(input: {
       use === null ? "" : text.slice(Math.max(0, use.index - 100), use.index + use[0].length + 150);
     const nearbyWithoutTerm = nearby.replace(new RegExp(at, `g${flags}`), " ");
     if (
-      definedAt(name === "<" || name === ">" ? name : at, flags, text, plain) ||
+      definedAt(at, flags, text, plain) ||
       (builtIn && (text.includes(`${name}: ${plain}.`) || text.includes(`${name} (${plain})`))) ||
       new RegExp(`\\*{1,2}${at}\\*{1,2}`, flags).test(above) ||
       (!builtIn && replyCoverage(plain, nearbyWithoutTerm) >= 0.5)
@@ -998,10 +1018,17 @@ export function withTermMeanings(input: {
     const inMath = [...reply.matchAll(MATH)].some(
       (math) => end > math.index && end < math.index + math[0].length,
     );
-    if (first === null || inCode || inMath || before.split("(").length > before.split(")").length) {
+    if (
+      first === null ||
+      inCode ||
+      inMath ||
+      before.split("(").length > before.split(")").length ||
+      /^\s*\(/u.test(input.reply.slice(end))
+    ) {
       lines.push(`${name}: ${plain}.`);
       continue;
     }
+    if (insertions.some((insertion) => insertion.at === end)) continue;
     insertions.push({ at: end, text: ` (${plain})` });
   }
   for (const insertion of insertions.sort((left, right) => right.at - left.at)) {

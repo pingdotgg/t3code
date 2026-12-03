@@ -1073,8 +1073,17 @@ The full recipe for a block sliding down a ramp:
     ] as const) {
       expect(
         withTermMeanings({ reply, terms: [{ term, meaning }], around: "", answers: [] }),
-      ).toContain(`(${meaning})`);
+      ).toContain(meaning);
     }
+    const expReply = String.raw`$\exp(x)$: $e \approx 2.718$ raised to the power $x$`;
+    expect(
+      withTermMeanings({
+        reply: expReply,
+        terms: [{ term: "exp", meaning: "e, about 2.718, raised to the power x" }],
+        around: "",
+        answers: [],
+      }),
+    ).toBe(`${expReply}\n\n≈: about equal to.`);
     for (const reply of ["logits (raw scores)", "logits: raw scores"]) {
       expect(
         withTermMeanings({
@@ -1086,6 +1095,54 @@ The full recipe for a block sliding down a ramp:
       ).toBe(reply);
     }
   });
+  it("built-in meanings skip look-alikes and never stack", () => {
+    const gloss = (reply: string, terms: ReadonlyArray<CardTerm> = [], earlier = "") =>
+      withTermMeanings({ reply, terms, around: "", answers: [], earlier });
+    for (const reply of [
+      "The chip runs at 85°C.",
+      "See <https://example.com> or <bob@example.com>.",
+      "A Map<K, V> holds pairs.",
+      "In Exp. 2 we doubled the rate.",
+      "Come at this from the right angle.",
+      "Check the power distribution network; the probability of a short is low.",
+    ])
+      expect(gloss(reply)).toBe(reply);
+    expect(gloss("Compute exp(2).")).toBe(
+      "Compute exp(2).\n\nexp: a calculator button: e (about 2.718) raised to the power of the number in brackets; each +1 in that number multiplies the result by about 2.72.",
+    );
+    expect(gloss("Here a > b holds.", [], "> Note: read this first.\ninput -> output")).toContain(
+      "(greater than)",
+    );
+    expect(gloss("    - check that p < q holds")).toContain("(less than)");
+    expect(
+      gloss("`shorts` — 1, passed", [{ term: "shorts", meaning: "unwanted copper links" }]),
+    ).toContain("unwanted copper links");
+    expect(
+      gloss("Draw a right angle at the corner.", [
+        { term: "angle", meaning: "the opening between two lines" },
+      ]).match(/\(/gu)?.length,
+    ).toBe(1);
+    expect(
+      gloss("Read the logits.", [
+        { term: "logit", meaning: "a raw score" },
+        { term: "logits", meaning: "raw scores" },
+      ]).match(/\(/gu)?.length,
+    ).toBe(1);
+  });
+
+  // The old tag pattern took 212 s on 10,000 spaces; a linear one takes about 5 ms.
+  it("strips tags from a long lesson in linear time", () => {
+    expect(
+      withTermMeanings({
+        reply: "a < b",
+        terms: [],
+        around: "",
+        answers: [],
+        earlier: `<a${" ".repeat(10_000)}`,
+      }),
+    ).toContain("(less than)");
+  });
+
   it("the app's own gloss doesn't count as the card defining the next term", () => {
     const ideal = {
       term: "ideal",
@@ -1123,7 +1180,11 @@ The full recipe for a block sliding down a ramp:
         "Use a logarithm.",
         "the power you raise a base to, to get a number: log₁₀ 1000 = 3 because 10³ = 1000",
       ],
-      ["right angle", "Make a right angle.", "a square corner, exactly 90°"],
+      [
+        "right angle",
+        "The walls meet at a right angle, like a corner.",
+        "a square corner, exactly 90°",
+      ],
       [
         "exp",
         String.raw`$\exp(z)$ is $e$ (about 2.718) raised to the power $z$`,
@@ -1161,7 +1222,6 @@ The full recipe for a block sliding down a ramp:
       "`x < 1; x > 0; exp(z)`",
       "```js\nx < 1; x > 0; exp(z)\n```",
       "~~~js\nx < 1; x > 0; exp(z)\n~~~",
-      "    x > 0",
       "<code>x > 0</code>",
       "<pre>x < 1</pre>",
       '<i title="x > 0">hello</i>',
