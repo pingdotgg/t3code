@@ -3819,7 +3819,7 @@
   "21e44f6a07aa6e47": "Inställning för hela miljön. Välj Alla projekt för att ändra den.",
   "795b85ddb2ad68aa": "Sök efter nyare versioner av installerade leverantörs-CLI:er och hämta uppdateringar av modellkatalogen. När det är avstängt visas nya modeller kanske inte.",
   "38ad2a29247279dd": "Fortsätt efter omstart",
-  "36a43717ed18c17f": "Återuppta avbrutna trådar efter en uppdatering eller omstart.",
+  "b4bb3ad55099a7a0": "Återuppta avbrutna trådar efter en uppdatering, omstart eller förlorad internetanslutning.",
   "d24e3cd7bcf08490": "Håll vaken medan agenter arbetar",
   "ab4c7ddbe60d1ddc": "Hindra datorn från att gå i viloläge medan agenter arbetar. Att stänga locket på en bärbar dator försätter den ändå i viloläge.",
   "bb906952ffdf6ae4": "Valda projektutcheckningar använder olika värden",

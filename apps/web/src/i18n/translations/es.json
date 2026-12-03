@@ -10384,7 +10384,7 @@
   "e6267e91cd042010": "Busca versiones más recientes de las CLI de proveedores instaladas y descarga las actualizaciones del catálogo de modelos. Si está desactivado, puede que no aparezcan modelos nuevos.",
   "2bc0086d479dff21": "Restablecer la comprobación de actualizaciones de proveedores al valor predeterminado",
   "615928bec4a7836f": "Comprobar versiones de proveedores",
-  "4cae745392800cef": "Reanuda automáticamente los hilos interrumpidos tras una actualización, un fallo o un reinicio de la máquina en los entornos seleccionados.",
+  "6373351e537291ad": "Reanuda automáticamente los hilos interrumpidos tras una actualización, un fallo, un reinicio de la máquina o una pérdida de la conexión a internet en los entornos seleccionados.",
   "cba23f294948120b": "Todos los entornos conectados seleccionados deben admitir la continuación tras reinicios.",
   "6febe9cf5aaf097b": "Restablecer continuar hilos tras reiniciar al valor predeterminado",
   "8d8e7e07dbcf1f8d": "Evita que el equipo entre en reposo mientras los agentes trabajan y deja que lo haga cuando terminen. Cerrar la tapa de un portátil lo pone en reposo igualmente.",

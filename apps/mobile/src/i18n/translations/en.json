@@ -3820,7 +3820,7 @@
   "21e44f6a07aa6e47": "Environment-wide setting. Select All projects to change it.",
   "795b85ddb2ad68aa": "Check installed provider CLIs for newer versions and fetch model catalog updates. When off, new models may not appear.",
   "38ad2a29247279dd": "Continue after restart",
-  "36a43717ed18c17f": "Resume interrupted threads after an update or restart.",
+  "b4bb3ad55099a7a0": "Resume interrupted threads after an update, restart, or lost internet connection.",
   "d24e3cd7bcf08490": "Keep awake while agents work",
   "ab4c7ddbe60d1ddc": "Stop the computer from sleeping while agents work. Closing a laptop lid still sleeps it.",
   "bb906952ffdf6ae4": "Selected project checkouts use different values",

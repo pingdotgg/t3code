@@ -3818,7 +3818,7 @@
   "21e44f6a07aa6e47": "Umgebungsweite Einstellung. Wähle „Alle Projekte“, um sie zu ändern.",
   "795b85ddb2ad68aa": "Installierte Anbieter-CLIs auf neuere Versionen prüfen und Aktualisierungen des Modellkatalogs abrufen. Wenn aus, erscheinen neue Modelle eventuell nicht.",
   "38ad2a29247279dd": "Nach Neustart fortsetzen",
-  "36a43717ed18c17f": "Unterbrochene Threads nach einem Update oder Neustart fortsetzen.",
+  "b4bb3ad55099a7a0": "Unterbrochene Threads nach einem Update, Neustart oder Verlust der Internetverbindung fortsetzen.",
   "d24e3cd7bcf08490": "Wach halten, während Agenten arbeiten",
   "ab4c7ddbe60d1ddc": "Verhindern, dass der Computer in den Ruhezustand wechselt, während Agenten arbeiten. Das Zuklappen eines Laptops versetzt ihn trotzdem in den Ruhezustand.",
   "bb906952ffdf6ae4": "Ausgewählte Projekt-Checkouts verwenden unterschiedliche Werte",

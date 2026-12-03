@@ -10387,7 +10387,7 @@
   "e6267e91cd042010": "Installierte Anbieter-CLIs auf neuere Versionen prüfen und Aktualisierungen des Modellkatalogs abrufen. Wenn aus, erscheinen neue Modelle eventuell nicht.",
   "2bc0086d479dff21": "Update-Prüfung für Anbieter auf Standard zurücksetzen",
   "615928bec4a7836f": "Anbieterversionen prüfen",
-  "4cae745392800cef": "Unterbrochene Threads nach einem Update, Absturz oder Neustart des Rechners in den ausgewählten Umgebungen automatisch fortsetzen.",
+  "6373351e537291ad": "Unterbrochene Threads nach einem Update, Absturz, Neustart des Rechners oder Verlust der Internetverbindung in den ausgewählten Umgebungen automatisch fortsetzen.",
   "cba23f294948120b": "Alle ausgewählten verbundenen Umgebungen müssen das Fortsetzen nach Neustarts unterstützen.",
   "6febe9cf5aaf097b": "Threads nach Neustarts fortsetzen auf Standard zurücksetzen",
   "8d8e7e07dbcf1f8d": "Verhindern, dass der Computer in den Ruhezustand wechselt, während Agenten arbeiten, und ihn danach wieder schlafen lassen. Das Zuklappen eines Laptops versetzt ihn trotzdem in den Ruhezustand.",

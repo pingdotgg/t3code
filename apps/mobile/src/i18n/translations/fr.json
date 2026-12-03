@@ -3813,7 +3813,7 @@
   "21e44f6a07aa6e47": "Paramètre propre à l’environnement. Sélectionnez Tous les projets pour le modifier.",
   "795b85ddb2ad68aa": "Vérifie si des versions plus récentes des CLI de fournisseurs installées sont disponibles et récupère les mises à jour du catalogue de modèles. Désactivé, les nouveaux modèles peuvent ne pas apparaître.",
   "38ad2a29247279dd": "Poursuivre après un redémarrage",
-  "36a43717ed18c17f": "Reprend les fils interrompus après une mise à jour ou un redémarrage.",
+  "b4bb3ad55099a7a0": "Reprend les fils interrompus après une mise à jour, un redémarrage ou une perte de connexion internet.",
   "d24e3cd7bcf08490": "Empêcher la mise en veille pendant que les agents travaillent",
   "ab4c7ddbe60d1ddc": "Empêche l’ordinateur de se mettre en veille pendant que les agents travaillent. Fermer le capot d’un portable le met quand même en veille.",
   "bb906952ffdf6ae4": "Les checkouts de projet sélectionnés utilisent des valeurs différentes",
