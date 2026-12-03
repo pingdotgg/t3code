@@ -7,7 +7,7 @@ export const RTL_LETTER =
 export const LETTER = /\p{L}/u;
 const SENTENCE_END =
   /(?<=[.!?؟．！？])(?<!\b(?:e[.．]g|i[.．]e)[.．])[\s\u200B]+|(?<=。)[\s\u200B]*|\n+/i;
-const WORD_SEPARATOR = /[\s\u200B\u2014。]+/;
+const WORD_SEPARATOR = /[\s\u200B\u2013\u2014。]+/;
 
 function majority(
   units: Iterable<TextDirection | undefined>,
