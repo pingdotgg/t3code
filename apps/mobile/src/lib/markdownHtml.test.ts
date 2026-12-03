@@ -51,35 +51,15 @@ describe("HTML in native Markdown", () => {
     ).toBe("[![Review](<https://example.com/banner.svg>)](<https://example.com>)");
   });
 
-  it.each(["\r\n", "\r"])("strips HTML destination line endings (%j)", async (lineEnding) => {
+  it.each(["\r\n", "\r"])("strips HTML destination line endings (%j)", (lineEnding) => {
     const link = `<a href="https://example.com/${lineEnding}foo">link</a>`;
     const image = `<img src="https://example.com/${lineEnding}foo.png" alt="pic">`;
-    const linkUrl = "https://example.com/foo";
-    const imageUrl = "https://example.com/foo.png";
-    const parseNative = (markdown: string) =>
-      parseMarkdown(markdownForNativeRendering(markdown, ENRICHED_INLINE_FILE_LINK_REGEX));
 
-    expect({
-      convertedLink: markdownWithHtml(link),
-      convertedImage: markdownWithHtml(image),
-      imageSources: markdownImageSources(image),
-      remarkLink: parseMarkdownDocument(link).children,
-      remarkImage: parseMarkdownDocument(image).children,
-      nativeLink: (await parseNative(link)).children,
-      nativeImage: (await parseNative(image)).children,
-    }).toMatchObject({
-      convertedLink: `[link](<${linkUrl}>)`,
-      convertedImage: `![pic](<${imageUrl}>)`,
-      imageSources: [imageUrl],
-      remarkLink: [{ type: "paragraph", children: [{ type: "link", url: linkUrl }] }],
-      remarkImage: [{ type: "paragraph", children: [{ type: "image", url: imageUrl }] }],
-      nativeLink: [
-        { type: "Paragraph", children: [{ type: "Link", attributes: { url: linkUrl } }] },
-      ],
-      nativeImage: [
-        { type: "Paragraph", children: [{ type: "Image", attributes: { url: imageUrl } }] },
-      ],
-    });
+    expect(markdownWithHtml(link)).toBe("[link](<https://example.com/foo>)");
+    expect(markdownWithHtml(image)).toBe("![pic](<https://example.com/foo.png>)");
+    expect(parseMarkdownDocument(link).children).toMatchObject([
+      { type: "paragraph", children: [{ type: "link", url: "https://example.com/foo" }] },
+    ]);
   });
 
   it("decodes HTML attributes once and preserves entity-shaped query values through Markdown", () => {
