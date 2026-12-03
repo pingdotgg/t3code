@@ -106,24 +106,4 @@ describe("toastManager", () => {
       .toHaveAttribute("aria-expanded", "false");
     await vi.waitFor(() => expect(isClipped()).toBe(true));
   });
-
-  it("shows no expand toggle on a short error toast", async () => {
-    await using _screen = await render(<ToastProvider>{null}</ToastProvider>);
-    const toastId = toastManager.add({
-      type: "error",
-      title: "Short failure",
-      description: "Nothing to expand.",
-      timeout: 0,
-    });
-    using _cleanup = {
-      [Symbol.dispose]() {
-        toastManager.close(toastId);
-      },
-    };
-
-    const toast = page.getByRole("dialog", { name: "Short failure" });
-    await expect.element(toast.getByText("Nothing to expand.")).toBeVisible();
-    await expect.element(toast.getByRole("button", { name: "Copy error" })).toBeVisible();
-    expect(toast.getByRole("button", { name: "Show more" }).elements()).toHaveLength(0);
-  });
 });

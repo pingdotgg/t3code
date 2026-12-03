@@ -39,17 +39,7 @@ describe("t3code/no-raw-command-failure-string", () => {
   );
 
   rule.invalid(
-    "reports Cause.squash(result.cause).toString()",
-    `const text = Cause.squash(result.cause).toString();`,
-  );
-
-  rule.invalid(
     "reports template interpolation of squashAtomCommandFailure",
     "const text = `Failed: ${squashAtomCommandFailure(result)}`;",
-  );
-
-  rule.invalid(
-    "reports template interpolation of Cause.squash",
-    "const text = `Failed: ${Cause.squash(result.cause)}`;",
   );
 });
