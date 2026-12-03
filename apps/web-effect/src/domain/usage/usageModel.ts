@@ -9,11 +9,8 @@ import {
   UsageModelPriceOverride,
   UsageLimitSourceSnapshots,
   UsageProviderKind,
-  UsageSummary,
-  UsageSummaryInput,
   EnvironmentId,
 } from "@t3tools/contracts";
-import { TimestampFormat } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
 
 import { storedJson } from "../../lib/storage.ts";
@@ -133,18 +130,6 @@ export const PriceDialog = Schema.Struct({
 });
 export type PriceDialog = typeof PriceDialog.Type;
 
-const Answer = Schema.Struct({
-  summary: Schema.NullOr(UsageSummary),
-  loading: Schema.Boolean,
-  error: Schema.NullOr(Schema.String),
-});
-
-const LimitsAnswer = Schema.Struct({
-  source: Schema.NullOr(LimitSource),
-  loading: Schema.Boolean,
-  error: Schema.NullOr(Schema.String),
-});
-
 export const UsageModel = Schema.Struct({
   days: UsageWindowDays,
   metric: UsageMetric,
@@ -155,25 +140,16 @@ export const UsageModel = Schema.Struct({
   headerSelect: Schema.NullOr(Schema.Literals(["period", "metric"])),
   breakdown: Breakdown,
   selectedModel: Schema.NullOr(Schema.String),
-  environment: Schema.NullOr(UsageEnvironment),
-  timestampFormat: TimestampFormat,
-  /** Bumped by Refresh, so each summary stream starts over and skips its kept answer. */
-  refreshes: Schema.Number,
-  window: Schema.NullOr(UsageSummaryInput),
-  /** Each selected environment's answer for the window. */
-  answers: Schema.Record(EnvironmentId, Answer),
-  /** Bumped by Refresh on the Limits tab, so each environment re-reads its providers. */
-  limitsRefreshes: Schema.Number,
-  limits: Schema.Record(EnvironmentId, LimitsAnswer),
-  limitsNow: Schema.Number,
+  /** Refresh was pressed: summaries skip their kept answer from then on. */
+  refreshed: Schema.Boolean,
+  /** The Limits tab has asked each provider to read its limits again. */
+  limitsRefreshed: Schema.Boolean,
   openSegment: Schema.NullOr(Schema.String),
   priceDialog: Schema.NullOr(PriceDialog),
   confirmingCredit: Schema.NullOr(
     Schema.Struct({ account: Schema.String, choice: ResetCreditChoiceView }),
   ),
   creditStatus: Schema.NullOr(Schema.Struct({ account: Schema.String, text: Schema.String })),
-  /** Each selected environment's usage access context. */
-  access: Schema.Record(EnvironmentId, UsageAccessContext),
   /** Agents switched off in the usage access question, by prompt key. */
   accessDeclined: Schema.Array(Schema.String),
 });
@@ -196,14 +172,6 @@ export const UsageMessage = UiSchema.TaggedEnum({
   PressedRefresh: {},
   PressedClose: {},
   PressedShortcut: { command: Schema.String },
-  ChangedTimestampFormat: { timestampFormat: TimestampFormat },
-  SucceededFetchEnvironment: { environment: UsageEnvironment },
-  StartedSummary: { key: EnvironmentId },
-  LoadedSummary: { key: EnvironmentId, summary: UsageSummary, window: UsageSummaryInput },
-  FailedSummary: { key: EnvironmentId, message: Schema.String, window: UsageSummaryInput },
-  SettledSummary: { key: EnvironmentId },
-  LoadedLimits: { key: EnvironmentId, source: LimitSource, now: Schema.NullOr(Schema.Number) },
-  FailedLimits: { key: EnvironmentId, message: Schema.String, now: Schema.Number },
   RequestedOpenSegment: { key: Schema.String },
   RequestedCloseSegment: {},
   PressedSetModelPrice: { model: Schema.String },
@@ -223,7 +191,6 @@ export const UsageMessage = UiSchema.TaggedEnum({
   RequestedCloseCreditDialog: {},
   PressedConfirmCredit: {},
   CompletedRedeemCredit: { account: Schema.String, status: Schema.String },
-  LoadedAccess: { key: EnvironmentId, context: UsageAccessContext },
   ToggledAccess: { key: Schema.String, checked: Schema.Boolean },
   PressedAnswerAccess: { allow: Schema.Boolean },
   SucceededSaveAccess: {},

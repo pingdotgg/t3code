@@ -1,4 +1,4 @@
-import { Command, Component, Subscription } from "effect/ui";
+import { Command, Component } from "effect/ui";
 import { Html, HtmlSubscription } from "effect/ui/html";
 import { unansweredUsageAccessRequests } from "@t3tools/client-runtime/state/usage-access";
 import type { EnvironmentUsageStatus } from "@t3tools/client-runtime/state/usage-selection";
@@ -14,14 +14,18 @@ import {
   USAGE_CONTRACT_VERSION,
   UsageModelPriceOverride,
   type UsageProviderKind,
+  type UsageSummary,
+  type UsageSummaryInput,
 } from "@t3tools/contracts";
-import { formatDateTimeShort, formatDayShort, makeWindow } from "@t3tools/shared/usageFormat";
+import type { TimestampFormat } from "@t3tools/contracts/settings";
+import { formatDateTimeShort, formatDayShort } from "@t3tools/shared/usageFormat";
 import { formatUsageContractMismatch, usageSourceMessages } from "@t3tools/shared/usageFormatCopy";
 import { isCompatibleUsageContractVersion } from "@t3tools/shared/usageMerge";
-import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
 import { msg, plural, part } from "gt-i18n";
 import { RefreshCw, X } from "lucide";
 
@@ -29,10 +33,14 @@ import { I18n } from "../i18n/I18n.ts";
 import { messagesFor } from "../i18n/messages.ts";
 import { resolveShortcutCommand } from "../lib/keybindings.ts";
 import { resolveHour12 } from "../lib/time.ts";
+import { LiveClientSettings } from "../queries/LiveClientSettings.ts";
+import { GetUsageEnvironment } from "../queries/usage/GetUsageEnvironment.ts";
+import { LiveUsageAccess } from "../queries/usage/LiveUsageAccess.ts";
+import { LiveUsageLimits, type UsageLimitsAnswer } from "../queries/usage/LiveUsageLimits.ts";
+import { LiveUsageSummary, type UsageSummaryAnswer } from "../queries/usage/LiveUsageSummary.ts";
 import * as EnvironmentServices from "../services/EnvironmentServices.ts";
-import * as SettingsCoreApi from "../services/SettingsCoreApi.ts";
 import * as WorkflowsApi from "../services/WorkflowsApi.ts";
-import { Button, LucideIcon, ScrollArea, Select, Toast } from "../ui/index.ts";
+import { Button, Dialog, LucideIcon, ScrollArea, Select, Toast } from "../ui/index.ts";
 import { SegmentedControl } from "../ui/ToggleGroup.ts";
 import {
   ALL_ENVIRONMENTS,
@@ -46,7 +54,7 @@ import {
   usageAccessAnswers,
   type UsageAccessPrompt,
 } from "./usage/UsageAccess.ts";
-import { usageErrorText } from "../services/UsageApi.ts";
+import { type UsageError, type UsageRequestError, usageErrorText } from "../services/UsageApi.ts";
 import { limitPresentations, ResetCreditDialog, UsageLimits } from "./usage/UsageLimits.ts";
 import {
   DEFAULT_USAGE_PREFERENCES,
@@ -59,7 +67,10 @@ import {
   UsageProps,
   UsageWindowDays,
   PriceTarget,
+  type LimitSource,
   type PriceDialog,
+  type UsageAccessContext,
+  type UsageEnvironment,
 } from "../domain/usage/usageModel.ts";
 import { UsageModelDialog } from "./usage/UsageModelDialog.ts";
 import { SEGMENTED_CLASS, UsageOverview, UsageSkeleton } from "./usage/UsageOverview.ts";
@@ -89,24 +100,6 @@ const OUTCOME_TEXT: Record<string, string> = {
   alreadyRedeemed: msg("That credit was already redeemed."),
 };
 
-class FetchUsageEnvironment extends Command.Service<FetchUsageEnvironment>()(
-  "usage/FetchUsageEnvironment",
-  { args: {}, success: Schema.Union([UsageMessage, Component.Noop]) },
-) {
-  static readonly layer = this.toLayer(
-    Effect.map(
-      WorkflowsApi.WorkflowsApi,
-      (api) => () =>
-        api.usage.environment.pipe(
-          Effect.match({
-            onSuccess: (environment) => UsageMessage.SucceededFetchEnvironment({ environment }),
-            onFailure: () => Component.noop,
-          }),
-        ),
-    ),
-  );
-}
-
 /** Runs `effect` against `environmentId`'s services; the primary's are the component's own. */
 const inEnvironmentEffect =
   (environmentId: EnvironmentId) =>
@@ -126,6 +119,8 @@ class SaveUsagePrices extends Command.Service<SaveUsagePrices>()("usage/SaveUsag
   },
   success: UsageMessage,
   mode: "concurrent",
+  // The page's own environment shows its saved prices in the dialog it opens next.
+  invalidates: ({ environmentId }) => [GetUsageEnvironment.entry({ environmentId })],
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
@@ -232,71 +227,146 @@ class RedeemResetCredit extends Command.Service<RedeemResetCredit>()("usage/Rede
   );
 }
 
-/** A window's summaries: a kept or saved answer first, then fresher ones as they arrive. */
-const usageSummaryStream = (key: EnvironmentId, days: number, fresh: boolean) =>
-  Stream.unwrap(
-    Effect.gen(function* () {
-      const api = yield* WorkflowsApi.WorkflowsApi;
-      const window = yield* Effect.sync(() =>
-        makeWindow(days, undefined, days === 1 ? "hour" : "day"),
-      );
-      return api.usage.summary(window, fresh).pipe(
-        Stream.map((summary) => UsageMessage.LoadedSummary({ key, summary, window })),
-        Stream.prepend([UsageMessage.StartedSummary({ key })]),
-        Stream.catch((error) =>
-          Stream.make(UsageMessage.FailedSummary({ key, message: usageErrorText(error), window })),
-        ),
-        // apps/web's query stops waiting here even when a slow source still reports refreshing.
-        Stream.concat(Stream.make(UsageMessage.SettledSummary({ key }))),
-      );
+/** Reads each environment's summary again past its kept answer, once Refresh already skips it. */
+class RefreshUsageSummaries extends Command.Service<RefreshUsageSummaries>()(
+  "usage/RefreshUsageSummaries",
+  {
+    args: { environmentIds: Schema.Array(EnvironmentId), days: UsageWindowDays },
+    success: Component.Noop,
+    invalidates: ({ environmentIds, days }) =>
+      environmentIds.map((environmentId) =>
+        LiveUsageSummary.entry({ environmentId, days, fresh: true }),
+      ),
+  },
+) {
+  static readonly layer = this.toLayer(Effect.succeed(() => Effect.succeed(Component.noop)));
+}
+
+/** Asks each environment's providers for their limits again, once the tab already does. */
+class RefreshUsageLimits extends Command.Service<RefreshUsageLimits>()("usage/RefreshUsageLimits", {
+  args: { environmentIds: Schema.Array(EnvironmentId) },
+  success: Component.Noop,
+  invalidates: ({ environmentIds }) =>
+    environmentIds.map((environmentId) => LiveUsageLimits.entry({ environmentId, refresh: true })),
+}) {
+  static readonly layer = this.toLayer(Effect.succeed(() => Effect.succeed(Component.noop)));
+}
+
+interface Answer {
+  readonly summary: UsageSummary | null;
+  readonly loading: boolean;
+  readonly error: string | null;
+}
+
+interface LimitsAnswer {
+  readonly source: LimitSource | null;
+  readonly loading: boolean;
+  readonly error: string | null;
+}
+
+interface Each<Args, A, E> {
+  readonly args: Args;
+  readonly result: AsyncResult.AsyncResult<A, E>;
+}
+
+/** What the queries hold, in the shape the page reads. */
+interface UsageData {
+  readonly environment: UsageEnvironment | null;
+  readonly timestampFormat: TimestampFormat;
+  readonly window: UsageSummaryInput | null;
+  readonly answers: Readonly<Record<EnvironmentId, Answer>>;
+  readonly limits: Readonly<Record<EnvironmentId, LimitsAnswer>>;
+  readonly limitsNow: number;
+  readonly access: Readonly<Record<EnvironmentId, UsageAccessContext>>;
+}
+
+const errorText = <E extends UsageError>(result: AsyncResult.AsyncResult<unknown, E>) =>
+  Option.getOrNull(Option.map(AsyncResult.error(result), usageErrorText));
+
+const usageData = (
+  queries: {
+    readonly environment: AsyncResult.AsyncResult<UsageEnvironment, UsageError>;
+    readonly clientSettings: AsyncResult.AsyncResult<
+      { readonly timestampFormat: TimestampFormat },
+      never
+    >;
+    readonly summaries: ReadonlyArray<
+      Each<
+        { readonly environmentId: EnvironmentId; readonly days: number },
+        UsageSummaryAnswer,
+        UsageError
+      >
+    >;
+    readonly limits: ReadonlyArray<
+      Each<{ readonly environmentId: EnvironmentId }, UsageLimitsAnswer, UsageRequestError>
+    >;
+    readonly access: ReadonlyArray<
+      Each<{ readonly environmentId: EnvironmentId }, UsageAccessContext, never>
+    >;
+  },
+  days: number,
+): UsageData => {
+  const shown = queries.summaries.flatMap(({ result }) =>
+    Option.toArray(AsyncResult.value(result)),
+  );
+  const answers: Record<EnvironmentId, Answer> = {};
+  for (const { args, result } of queries.summaries) {
+    const value = Option.getOrNull(AsyncResult.value(result));
+    const failed = AsyncResult.isFailure(result);
+    answers[args.environmentId] = {
+      // A failed refresh keeps its figures; a failed new period drops the previous one's.
+      summary: value === null || (failed && value.days !== args.days) ? null : value.summary,
+      loading: failed
+        ? false
+        : value === null ||
+          result.waiting ||
+          (!value.settled && value.summary.sources.some((source) => source.refreshing === true)),
+      error: errorText(result),
+    };
+  }
+  const limits: Record<EnvironmentId, LimitsAnswer> = {};
+  let limitsNow = 0;
+  for (const { args, result } of queries.limits) {
+    const value = Option.getOrNull(AsyncResult.value(result));
+    if (value === null && !AsyncResult.isFailure(result)) continue;
+    limitsNow = Math.max(limitsNow, value?.now ?? 0);
+    limits[args.environmentId] = {
+      source: value?.source ?? null,
+      loading: false,
+      error: errorText(result),
+    };
+  }
+  const access: Record<EnvironmentId, UsageAccessContext> = {};
+  for (const { args, result } of queries.access) {
+    const value = Option.getOrNull(AsyncResult.value(result));
+    if (value !== null) access[args.environmentId] = value;
+  }
+  return {
+    environment: Option.getOrNull(AsyncResult.value(queries.environment)),
+    timestampFormat: Option.match(AsyncResult.value(queries.clientSettings), {
+      onNone: () => "locale" as const,
+      onSome: (settings) => settings.timestampFormat,
     }),
-  );
-
-/**
- * One environment's providers for the Limits tab, live; `refresh` re-reads them on the server
- * first. Only the first answer moves the clock, as apps/web's limitsNow avoids ticking repaints.
- */
-const limitSourceStream = (key: EnvironmentId, refresh: boolean) =>
-  Stream.unwrap(
-    Effect.map(WorkflowsApi.WorkflowsApi, (api) =>
-      api.usage.limitSource(refresh).pipe(
-        Stream.zipWithIndex,
-        Stream.mapEffect(([source, index]) =>
-          Effect.map(Clock.currentTimeMillis, (now) =>
-            UsageMessage.LoadedLimits({ key, source, now: index === 0 ? now : null }),
-          ),
-        ),
-        Stream.catch((error) =>
-          Stream.fromEffect(
-            Effect.map(Clock.currentTimeMillis, (now) =>
-              UsageMessage.FailedLimits({ key, message: usageErrorText(error), now }),
-            ),
-          ),
-        ),
-      ),
-    ),
-  );
-
-const accessStream = (key: EnvironmentId) =>
-  Stream.unwrap(
-    Effect.map(WorkflowsApi.WorkflowsApi, (api) =>
-      api.usage.accessContext.pipe(
-        Stream.map((context) => UsageMessage.LoadedAccess({ key, context })),
-      ),
-    ),
-  );
+    window: (shown.find((answer) => answer.days === days) ?? shown[0])?.window ?? null,
+    answers,
+    limits,
+    limitsNow,
+    access,
+  };
+};
 
 /** The agents still waiting for a usage access answer that this session may save. */
 const accessPromptsOf = (
   model: UsageModel,
+  data: UsageData,
   keys: ReadonlyArray<EnvironmentId>,
   labelOf: (key: EnvironmentId) => string,
 ): ReadonlyArray<UsageAccessPrompt> =>
   keys.flatMap((key) => {
-    const context = model.access[key];
+    const context = data.access[key];
     return unansweredUsageAccessRequests({
       canAnswer: context?.canAnswer === true,
-      summary: model.answers[key]?.summary ?? null,
+      summary: data.answers[key]?.summary ?? null,
       config: context ?? null,
     }).map((request) => ({
       environmentId: key,
@@ -307,16 +377,11 @@ const accessPromptsOf = (
   });
 
 const environmentLabelOf =
-  (props: UsageProps, model: UsageModel, fallback: string) => (key: EnvironmentId) =>
+  (props: UsageProps, environment: UsageEnvironment | null, fallback: string) =>
+  (key: EnvironmentId) =>
     (props.environments ?? []).find((env) => env.environmentId === key)?.label ??
-    model.environment?.label ??
+    environment?.label ??
     fallback;
-
-const inEnvironment = <A, E>(
-  key: EnvironmentId,
-  stream: Stream.Stream<A, E, WorkflowsApi.WorkflowsApi>,
-): Stream.Stream<A, E, WorkflowsApi.WorkflowsApi | EnvironmentServices.EnvironmentServices> =>
-  stream.pipe(EnvironmentServices.streamInEnvironment(key));
 
 const SHORTCUT_COMMANDS = new Set<string>([
   ...METRIC_OPTIONS.map((option) => option.command),
@@ -357,7 +422,7 @@ const withSavedRows = (dialog: PriceDialog): PriceDialog => {
 /** apps/web's UsagePriceOverrides opens on the page's environments and loads each one's prices. */
 const openPriceDialog = (
   props: UsageProps,
-  model: UsageModel,
+  environment: UsageEnvironment | null,
   locale: string | undefined,
   initialModel?: string,
 ) => {
@@ -368,16 +433,16 @@ const openPriceDialog = (
       : [
           {
             environmentId: props.primaryEnvironmentId,
-            label: model.environment?.label ?? resolve(msg("This environment")),
+            label: environment?.label ?? resolve(msg("This environment")),
           },
         ];
   // Known prices still wait on the session's permissions, as apps/web's do.
   const targets: ReadonlyArray<PriceTarget> = choices.map((choice) =>
-    model.environment?.environmentId === choice.environmentId
+    environment?.environmentId === choice.environmentId
       ? {
           ...choice,
-          prices: model.environment.prices,
-          aliases: model.environment.aliases,
+          prices: environment.prices,
+          aliases: environment.aliases,
           unavailable: resolve(msg("Checking permissions…")),
         }
       : { ...choice, prices: null, aliases: {}, unavailable: resolve(msg("Prices not loaded")) },
@@ -415,6 +480,37 @@ const UsageViewBase = Html.component({
   message: UsageMessage,
   events: UsageEvents,
   reads: { i18n: { owner: I18n, optional: true } },
+  queries: {
+    environment: {
+      query: GetUsageEnvironment,
+      args: ({ props }) => ({ environmentId: props.primaryEnvironmentId }),
+    },
+    clientSettings: { query: LiveClientSettings, args: () => ({}) },
+    // apps/web reads the summary on every tab, so Cost and Tokens are ready when picked.
+    summaries: {
+      queryMany: LiveUsageSummary,
+      args: ({ props, model }) =>
+        selectedKeys(props).map((environmentId) => ({
+          environmentId,
+          days: model.days,
+          fresh: model.refreshed,
+        })),
+    },
+    limits: {
+      queryMany: LiveUsageLimits,
+      args: ({ props, model }) =>
+        model.metric === "limits"
+          ? selectedKeys(props).map((environmentId) => ({
+              environmentId,
+              refresh: model.limitsRefreshed,
+            }))
+          : [],
+    },
+    access: {
+      queryMany: LiveUsageAccess,
+      args: ({ props }) => selectedKeys(props).map((environmentId) => ({ environmentId })),
+    },
+  },
   restore: (model) => ({
     ...model,
     providerMenuOpen: false,
@@ -436,21 +532,15 @@ const UsageViewBase = Html.component({
         headerSelect: null,
         breakdown: "model",
         selectedModel: null,
-        environment: null,
-        timestampFormat: "locale",
-        refreshes: 0,
-        window: null,
-        answers: {},
-        limitsRefreshes: preferences.metric === "limits" ? 1 : 0,
-        limits: {},
-        limitsNow: 0,
+        refreshed: false,
+        // apps/web reads every provider's limits again when the tab first opens.
+        limitsRefreshed: preferences.metric === "limits",
         openSegment: null,
         priceDialog: null,
         confirmingCredit: null,
         creditStatus: null,
-        access: {},
         accessDeclined: [],
-      }).run(FetchUsageEnvironment.make({}));
+      });
     },
     update: {
       PickedPeriod: ($, { days }) =>
@@ -469,9 +559,7 @@ const UsageViewBase = Html.component({
           : $.evolve({
               metric,
               headerSelect: null,
-              // apps/web reads every provider's limits again when the tab first opens.
-              limitsRefreshes: (count) =>
-                metric === "limits" && Object.keys($.model.limits).length === 0 ? count + 1 : count,
+              limitsRefreshed: $.model.limitsRefreshed || metric === "limits",
             }).run(
               usagePreferences.save({
                 metric,
@@ -505,7 +593,11 @@ const UsageViewBase = Html.component({
       RequestedCloseEnvironmentMenu: ($) => $.evolve({ environmentMenuOpen: false }),
       PickedEnvironmentMenuItem: ($, { value }) => {
         if (value === MODEL_PRICES) {
-          const { dialog, loads } = openPriceDialog($.props, $.model, $.reads.i18n?.locale);
+          const { dialog, loads } = openPriceDialog(
+            $.props,
+            Option.getOrNull(AsyncResult.value($.queries.environment)),
+            $.reads.i18n?.locale,
+          );
           return $.evolve({ environmentMenuOpen: false, priceDialog: dialog }).run(...loads);
         }
         if (value === ALL_ENVIRONMENTS) {
@@ -534,8 +626,17 @@ const UsageViewBase = Html.component({
       RequestedCloseModelDialog: ($) => $.evolve({ selectedModel: null }),
       PressedRefresh: ($) =>
         $.model.metric === "limits"
-          ? $.evolve({ limitsRefreshes: (count) => count + 1 })
-          : $.evolve({ refreshes: (count) => count + 1 }),
+          ? $.model.limitsRefreshed
+            ? $.run(RefreshUsageLimits.make({ environmentIds: selectedKeys($.props) }))
+            : $.evolve({ limitsRefreshed: true })
+          : $.model.refreshed
+            ? $.run(
+                RefreshUsageSummaries.make({
+                  environmentIds: selectedKeys($.props),
+                  days: $.model.days,
+                }),
+              )
+            : $.evolve({ refreshed: true }),
       PressedClose: ($) => $.emit(UsageEvents.RequestedClose()),
       PressedShortcut: ($, { command }) => {
         if (command === "usage.open") return $.emit(UsageEvents.RequestedClose());
@@ -545,10 +646,7 @@ const UsageViewBase = Html.component({
             ? $.model
             : $.evolve({
                 metric,
-                limitsRefreshes: (count) =>
-                  metric === "limits" && Object.keys($.model.limits).length === 0
-                    ? count + 1
-                    : count,
+                limitsRefreshed: $.model.limitsRefreshed || metric === "limits",
               }).run(
                 usagePreferences.save({
                   metric,
@@ -568,69 +666,15 @@ const UsageViewBase = Html.component({
               }),
             );
       },
-      ChangedTimestampFormat: ($, { timestampFormat }) => $.evolve({ timestampFormat }),
-      SucceededFetchEnvironment: ($, { environment }) => $.evolve({ environment }),
-      LoadedSummary: ($, { key, summary, window }) =>
-        $.evolve({
-          window,
-          answers: (answers) => ({
-            ...answers,
-            [key]: {
-              summary,
-              loading: summary.sources.some((source) => source.refreshing === true),
-              error: null,
-            },
-          }),
-        }),
-      FailedSummary: ($, { key, message, window }) => {
-        // A failed refresh keeps its figures; a failed new period drops the previous one's.
-        const samePeriod =
-          $.model.window?.sinceDay === window.sinceDay &&
-          $.model.window.resolution === window.resolution;
-        return $.evolve({
-          answers: (answers) => ({
-            ...answers,
-            [key]: {
-              summary: samePeriod ? (answers[key]?.summary ?? null) : null,
-              loading: false,
-              error: message,
-            },
-          }),
-        });
-      },
-      StartedSummary: ($, { key }) => {
-        const answer = $.model.answers[key];
-        return answer === undefined || answer.loading
-          ? $.model
-          : $.evolve({
-              answers: (answers) => ({ ...answers, [key]: { ...answer, loading: true } }),
-            });
-      },
-      SettledSummary: ($, { key }) => {
-        const answer = $.model.answers[key];
-        return answer === undefined || !answer.loading
-          ? $.model
-          : $.evolve({
-              answers: (answers) => ({ ...answers, [key]: { ...answer, loading: false } }),
-            });
-      },
-      LoadedLimits: ($, { key, source, now }) =>
-        $.evolve({
-          limitsNow: (current) => now ?? current,
-          limits: (limits) => ({ ...limits, [key]: { source, loading: false, error: null } }),
-        }),
-      FailedLimits: ($, { key, message, now }) =>
-        $.evolve({
-          limitsNow: now,
-          limits: (limits) => ({
-            ...limits,
-            [key]: { source: limits[key]?.source ?? null, loading: false, error: message },
-          }),
-        }),
       RequestedOpenSegment: ($, { key }) => $.evolve({ openSegment: key }),
       RequestedCloseSegment: ($) => $.evolve({ openSegment: null }),
       PressedSetModelPrice: ($, { model }) => {
-        const { dialog, loads } = openPriceDialog($.props, $.model, $.reads.i18n?.locale, model);
+        const { dialog, loads } = openPriceDialog(
+          $.props,
+          Option.getOrNull(AsyncResult.value($.queries.environment)),
+          $.reads.i18n?.locale,
+          model,
+        );
         return $.evolve({ selectedModel: null, priceDialog: dialog }).run(...loads);
       },
       RequestedClosePriceDialog: ($) => $.evolve({ priceDialog: null }),
@@ -803,7 +847,7 @@ const UsageViewBase = Html.component({
                       : result,
                   ),
                 },
-          refreshes: (count) => count + 1,
+          refreshed: true,
         }).run(
           ...(target === undefined
             ? []
@@ -814,8 +858,13 @@ const UsageViewBase = Html.component({
                   locale: $.reads.i18n?.locale,
                 }),
               ]),
-          ...(environmentId === $.model.environment?.environmentId
-            ? [FetchUsageEnvironment.make({})]
+          ...($.model.refreshed
+            ? [
+                RefreshUsageSummaries.make({
+                  environmentIds: selectedKeys($.props),
+                  days: $.model.days,
+                }),
+              ]
             : []),
         );
       },
@@ -855,12 +904,11 @@ const UsageViewBase = Html.component({
             );
       },
       CompletedRedeemCredit: ($, { account, status }) =>
-        $.evolve({
-          creditStatus: { account, text: status },
-          limitsRefreshes: (count) => count + 1,
-        }),
-      LoadedAccess: ($, { key, context }) =>
-        $.evolve({ access: (access) => ({ ...access, [key]: context }) }),
+        $.evolve({ creditStatus: { account, text: status }, limitsRefreshed: true }).run(
+          ...($.model.limitsRefreshed
+            ? [RefreshUsageLimits.make({ environmentIds: selectedKeys($.props) })]
+            : []),
+        ),
       ToggledAccess: ($, { key, checked }) =>
         $.evolve({
           accessDeclined: (declined) =>
@@ -870,10 +918,12 @@ const UsageViewBase = Html.component({
         }),
       PressedAnswerAccess: ($, { allow }) => {
         const m = messagesFor($.reads.i18n?.locale);
+        const data = usageData($.queries, $.model.days);
         const prompts = accessPromptsOf(
           $.model,
+          data,
           selectedKeys($.props),
-          environmentLabelOf($.props, $.model, m(msg("This environment"))),
+          environmentLabelOf($.props, data.environment, m(msg("This environment"))),
         );
         return prompts.length === 0
           ? $.model
@@ -890,7 +940,17 @@ const UsageViewBase = Html.component({
             );
       },
       // Newly allowed agents are read only by a fresh scan.
-      SucceededSaveAccess: ($) => $.evolve({ accessDeclined: [], refreshes: (count) => count + 1 }),
+      SucceededSaveAccess: ($) =>
+        $.evolve({ accessDeclined: [], refreshed: true }).run(
+          ...($.model.refreshed
+            ? [
+                RefreshUsageSummaries.make({
+                  environmentIds: selectedKeys($.props),
+                  days: $.model.days,
+                }),
+              ]
+            : []),
+        ),
       FailedSaveAccess: ($, { message }) =>
         $.send(
           Toast.Owner,
@@ -902,44 +962,19 @@ const UsageViewBase = Html.component({
           }),
         ),
     },
-    subscriptions: ({ model, props }) => {
-      const keys = selectedKeys(props);
+    subscriptions: ({ model, queries }) => {
+      const keybindings = Option.getOrUndefined(
+        Option.map(
+          AsyncResult.value(queries.environment),
+          (environment) => environment.keybindings,
+        ),
+      );
       return [
-        Subscription.make(
-          "timestamp-format",
-          Stream.unwrap(
-            Effect.map(SettingsCoreApi.SettingsCoreApi, (api) =>
-              api.clientSettings.pipe(
-                Stream.map((settings) => settings.timestampFormat),
-                Stream.changes,
-                Stream.map((timestampFormat) =>
-                  UsageMessage.ChangedTimestampFormat({ timestampFormat }),
-                ),
-              ),
-            ),
-          ),
-        ),
-        ...keys.map((key) =>
-          Subscription.make(`usage-access:${key}`, inEnvironment(key, accessStream(key))),
-        ),
-        // apps/web reads the summary on every tab, so Cost and Tokens are ready when picked.
-        ...keys.map((key) =>
-          Subscription.make(
-            `usage-summary:${key}`,
-            [model.days, model.refreshes],
-            ([days, refreshes]) => inEnvironment(key, usageSummaryStream(key, days, refreshes > 0)),
-          ),
-        ),
-        ...(model.metric === "limits"
-          ? keys.map((key) =>
-              Subscription.make(`usage-limits:${key}`, [model.limitsRefreshes], ([refreshes]) =>
-                inEnvironment(key, limitSourceStream(key, refreshes > 0)),
-              ),
-            )
-          : []),
         HtmlSubscription.onDocument("keydown", (press) => {
-          if (press.defaultPrevented || press.repeat || press.composing) return undefined;
-          // A dialog, menu or popover over the page takes its own Escape and shortcuts.
+          if (press.defaultPrevented || press.repeat || press.composing || press.editable) {
+            return undefined;
+          }
+          // A dialog, menu or popover over the page takes its own shortcuts; Escape is the Dialog's.
           if (
             model.priceDialog !== null ||
             model.selectedModel !== null ||
@@ -951,10 +986,8 @@ const UsageViewBase = Html.component({
           ) {
             return undefined;
           }
-          if (press.key === "Escape") return UsageMessage.PressedClose();
-          if (press.editable) return undefined;
           const command = resolveShortcutCommand(press, {
-            ...(model.environment === null ? {} : { keybindings: model.environment.keybindings }),
+            ...(keybindings === undefined ? {} : { keybindings }),
             context: { usagePageOpen: true },
           });
           return command !== null && SHORTCUT_COMMANDS.has(command)
@@ -966,26 +999,27 @@ const UsageViewBase = Html.component({
     view: (h, model) => {
       const locale = h.reads.i18n?.locale;
       const m = messagesFor(locale);
-      const hour12 = resolveHour12(model.timestampFormat);
+      const data = usageData(h.queries, model.days);
+      const hour12 = resolveHour12(data.timestampFormat);
       const hidden = new Set<UsageProviderKind>(model.hiddenProviders);
       const showingLimits = model.metric === "limits";
       const chartMetric = model.metric === "tokens" ? "tokens" : "cost";
       const environments = h.props.environments ?? [];
       const keys = selectedKeys(h.props);
-      const primaryLabel = model.environment?.label ?? m(msg("This environment"));
-      const labelOf = environmentLabelOf(h.props, model, primaryLabel);
-      const accessPrompts = accessPromptsOf(model, keys, labelOf);
+      const primaryLabel = data.environment?.label ?? m(msg("This environment"));
+      const labelOf = environmentLabelOf(h.props, data.environment, primaryLabel);
+      const accessPrompts = accessPromptsOf(model, data, keys, labelOf);
       const statusOf = (key: EnvironmentId): EnvironmentUsageStatus => {
-        const answer = model.answers[key] ?? { summary: null, loading: true, error: null };
+        const answer = data.answers[key] ?? { summary: null, loading: true, error: null };
         return {
           environmentId: key,
           label: labelOf(key),
           isPending: answer.loading,
           canReadDiagnostics: true,
           accessRequests: unansweredUsageAccessRequests({
-            canAnswer: model.access[key]?.canAnswer === true,
+            canAnswer: data.access[key]?.canAnswer === true,
             summary: answer.summary,
-            config: model.access[key] ?? null,
+            config: data.access[key] ?? null,
           }),
           isConnected: true,
           error: answer.error,
@@ -998,11 +1032,11 @@ const UsageViewBase = Html.component({
         ? mergeAnsweredUsage(statuses, (bucket) => !hidden.has(bucket.provider))
         : null;
       const isPartial = statuses.length > 1 && statuses.some((status) => status.isPending);
-      const limitAnswers = keys.map((key) => model.limits[key]);
+      const limitAnswers = keys.map((key) => data.limits[key]);
       const busy = showingLimits
         ? limitAnswers.some((answer) => answer === undefined || answer.loading)
         : statuses.some((status) => status.isPending);
-      const window = model.window;
+      const window = data.window;
 
       const environmentRows = environments.map((env) => {
         const key = env.environmentId;
@@ -1259,7 +1293,7 @@ const UsageViewBase = Html.component({
           ? UsageAccessQuestion(h, {
               m,
               prompts: accessPrompts,
-              contexts: model.access,
+              contexts: data.access,
               declined: model.accessDeclined,
               saving: h.isRunning(SaveUsageAccess),
               onToggle: (key, checked) => UsageMessage.ToggledAccess({ key, checked }),
@@ -1284,10 +1318,10 @@ const UsageViewBase = Html.component({
                     h,
                     {
                       m,
-                      now: model.limitsNow,
-                      timestampFormat: model.timestampFormat,
+                      now: data.limitsNow,
+                      timestampFormat: data.timestampFormat,
                       openSegment: model.openSegment,
-                      primaryEnvironmentId: model.environment?.environmentId ?? null,
+                      primaryEnvironmentId: data.environment?.environmentId ?? null,
                       redeeming: h.isRunning(RedeemResetCredit),
                       creditStatus: model.creditStatus,
                     },
@@ -1329,7 +1363,7 @@ const UsageViewBase = Html.component({
                       m,
                     ),
                     showChatGptSharing:
-                      model.environment?.chatGptSharing === true && !hidden.has("codex"),
+                      data.environment?.chatGptSharing === true && !hidden.has("codex"),
                   });
 
       const selectedModel =
@@ -1339,86 +1373,119 @@ const UsageViewBase = Html.component({
               (entry) => `${entry.provider}:${entry.model}` === model.selectedModel,
             ) ?? null);
 
-      // apps/web's AppRouteModal: a press on the backdrop closes the page, as Esc does.
-      return h.div
-        .attr("data-app-modal", "")
-        .class("fixed inset-0 z-50 flex items-center justify-center sm:p-6 lg:p-10")
-        .children(
-          h.div
-            .attr("aria-hidden", "true")
-            .attr("data-slot", "dialog-backdrop")
-            .class("absolute inset-0 bg-background/60 backdrop-blur-[4px] dark:bg-background/64")
-            .on("click", UsageMessage.PressedClose()),
-          h.section
-            .attr("role", "dialog")
-            .attr("aria-label", m(msg("Usage")))
-            .attr("data-slot", "dialog-popup")
-            .class(
-              "relative flex size-full min-h-0 min-w-0 flex-col overflow-hidden bg-background text-foreground outline-none sm:max-h-[60rem] sm:max-w-[80rem] sm:rounded-2xl sm:border sm:border-border sm:shadow-2xl/40",
-            )
-            .children(
-              header,
-              ScrollArea.Root(h, {
-                view: (scrollArea) =>
-                  ScrollArea.Area(h, scrollArea)
-                    .class("min-h-0 flex-1")
+      // apps/web's AppRouteModal: a press on the backdrop closes the page, as Esc does. Dialogs,
+      // menus and popovers drawn inside take Escape first.
+      return Dialog.Root(h, {
+        key: "usage",
+        props: { open: true },
+        onEmit: Dialog.events(h, { onClose: () => UsageMessage.PressedClose() }),
+        view: (dialog) =>
+          h.div.class("contents").children(
+            dialog.portal(h.div)?.children(
+              dialog.backdrop(
+                h.div
+                  .attr("data-slot", "dialog-backdrop")
+                  .class(
+                    "fixed inset-0 z-50 bg-background/60 backdrop-blur-[4px] dark:bg-background/64",
+                  ),
+              ) ?? null,
+              dialog
+                .viewport(
+                  h.div
+                    .attr("data-slot", "dialog-viewport")
+                    .class("fixed inset-0 z-50 flex items-center justify-center sm:p-6 lg:p-10"),
+                )
+                .children(
+                  dialog
+                    .popup(
+                      h.div
+                        .attr("aria-label", m(msg("Usage")))
+                        .attr("data-slot", "dialog-popup")
+                        .attr("data-app-modal", "")
+                        .class(
+                          "relative flex size-full min-h-0 min-w-0 flex-col overflow-hidden bg-background text-foreground outline-none sm:max-h-[60rem] sm:max-w-[80rem] sm:rounded-2xl sm:border sm:border-border sm:shadow-2xl/40",
+                        ),
+                    )
                     .children(
-                      ScrollArea.Viewport(h, scrollArea).children(
-                        // apps/web's observed content overrides Base UI's fit-content minimum, so a
-                        // long model name wraps the table instead of widening the page on phones.
-                        ScrollArea.Content(h, scrollArea)
-                          .attr("style", "min-width:0")
-                          .children(
-                            h.div
-                              .class(
-                                "mx-auto flex w-full max-w-5xl flex-col gap-6 px-5 pt-6 pb-12 sm:px-6",
-                              )
-                              .children(body),
-                          ),
-                      ),
-                      ScrollArea.Scrollbar(h, scrollArea),
+                      header,
+                      ScrollArea.Root(h, {
+                        view: (scrollArea) =>
+                          ScrollArea.Area(h, scrollArea)
+                            .class("min-h-0 flex-1")
+                            .children(
+                              ScrollArea.Viewport(h, scrollArea).children(
+                                // apps/web's observed content overrides Base UI's fit-content minimum, so a
+                                // long model name wraps the table instead of widening the page on phones.
+                                ScrollArea.Content(h, scrollArea)
+                                  .attr("style", "min-width:0")
+                                  .children(
+                                    h.div
+                                      .class(
+                                        "mx-auto flex w-full max-w-5xl flex-col gap-6 px-5 pt-6 pb-12 sm:px-6",
+                                      )
+                                      .children(body),
+                                  ),
+                              ),
+                              ScrollArea.Scrollbar(h, scrollArea),
+                            ),
+                      }),
+                      selectedModel === null || window === null
+                        ? null
+                        : UsageModelDialog(h, {
+                            m,
+                            locale,
+                            hour12,
+                            model: selectedModel,
+                            statuses,
+                            metric: chartMetric,
+                            input: window,
+                          }),
+                      model.priceDialog === null
+                        ? null
+                        : UsagePriceDialog(h, {
+                            m,
+                            dialog: model.priceDialog,
+                            selected: pricedTargets(model.priceDialog),
+                            changed: priceDialogChanged(model.priceDialog),
+                            saving: h.isRunning(SaveUsagePrices),
+                            usageModels: pricedTargets(model.priceDialog).flatMap(
+                              (target) =>
+                                data.answers[target.environmentId]?.summary?.buckets.map(
+                                  (bucket) => bucket.model,
+                                ) ?? [],
+                            ),
+                          }),
+                      model.confirmingCredit === null
+                        ? null
+                        : ResetCreditDialog(h, m, model.confirmingCredit.choice),
                     ),
-              }),
-              selectedModel === null || window === null
-                ? null
-                : UsageModelDialog(h, {
-                    m,
-                    locale,
-                    hour12,
-                    model: selectedModel,
-                    statuses,
-                    metric: chartMetric,
-                    input: window,
-                  }),
-              model.priceDialog === null
-                ? null
-                : UsagePriceDialog(h, {
-                    m,
-                    dialog: model.priceDialog,
-                    selected: pricedTargets(model.priceDialog),
-                    changed: priceDialogChanged(model.priceDialog),
-                    saving: h.isRunning(SaveUsagePrices),
-                    usageModels: pricedTargets(model.priceDialog).flatMap(
-                      (target) =>
-                        model.answers[target.environmentId]?.summary?.buckets.map(
-                          (bucket) => bucket.model,
-                        ) ?? [],
-                    ),
-                  }),
-              model.confirmingCredit === null
-                ? null
-                : ResetCreditDialog(h, m, model.confirmingCredit.choice),
-            ),
-        );
+                ),
+            ) ?? null,
+          ),
+      });
     },
   })
   .pipe(
-    Component.provide(FetchUsageEnvironment.layer),
+    Component.provide(RefreshUsageSummaries.layer),
+    Component.provide(RefreshUsageLimits.layer),
     Component.provide(SaveUsagePrices.layer),
     Component.provide(LoadPriceTarget.layer),
     Component.provide(RedeemResetCredit.layer),
     Component.provide(SaveUsageAccess.layer),
   );
 
-/** Summaries, limits and prices come from every selected environment; credits are the primary's. */
-export const UsageView = UsageViewBase;
+/**
+ * Summaries, limits and prices come from every selected environment; credits are the primary's.
+ * The queries name their environment in their args, so one Layer serves them all.
+ */
+export const UsageView = UsageViewBase.pipe(
+  Component.provide(
+    Layer.mergeAll(
+      GetUsageEnvironment.layer,
+      LiveClientSettings.layer,
+      LiveUsageSummary.layer,
+      LiveUsageLimits.layer,
+      LiveUsageAccess.layer,
+    ),
+  ),
+);

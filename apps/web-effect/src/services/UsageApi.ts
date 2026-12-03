@@ -30,7 +30,7 @@ import {
   UsageEnvironment,
 } from "../domain/usage/usageModel.ts";
 
-class UsageConfigMissingError extends Schema.TaggedError<UsageConfigMissingError>()(
+export class UsageConfigMissingError extends Schema.TaggedError<UsageConfigMissingError>()(
   "UsageConfigMissingError",
   {},
 ) {
@@ -39,23 +39,27 @@ class UsageConfigMissingError extends Schema.TaggedError<UsageConfigMissingError
   }
 }
 
-class UsageRequestError extends Schema.TaggedError<UsageRequestError>()("UsageRequestError", {
-  operation: Schema.Literals([
-    "readConfig",
-    "summary",
-    "refreshProviders",
-    "consumeResetCredit",
-    "savePrices",
-    "saveAccess",
-  ]),
-  cause: Schema.Defect(),
-}) {
+export class UsageRequestError extends Schema.TaggedError<UsageRequestError>()(
+  "UsageRequestError",
+  {
+    operation: Schema.Literals([
+      "readConfig",
+      "summary",
+      "refreshProviders",
+      "consumeResetCredit",
+      "savePrices",
+      "saveAccess",
+    ]),
+    cause: Schema.Defect(),
+  },
+) {
   override get message(): string {
     return `Usage request '${this.operation}' failed.`;
   }
 }
 
-type UsageError = UsageConfigMissingError | UsageRequestError;
+export const UsageError = Schema.Union([UsageConfigMissingError, UsageRequestError]);
+export type UsageError = typeof UsageError.Type;
 
 /** What the Usage page shows for a failure: the server's own reason, as apps/web shows it. */
 export const usageErrorText = (error: UsageError): string => {
