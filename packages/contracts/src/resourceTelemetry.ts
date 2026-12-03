@@ -252,6 +252,8 @@ export const ResourceMonitorMemoryPressureCommand = Schema.Struct({
   type: Schema.Literal("memoryPressure"),
   requestId: TrimmedNonEmptyString,
   sampleHost: Schema.optionalKey(Schema.Boolean),
+  sampleCpu: Schema.optionalKey(Schema.Boolean),
+  cpuAncestors: Schema.optionalKey(Schema.Boolean),
   agentSlice: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type ResourceMonitorMemoryPressureCommand = typeof ResourceMonitorMemoryPressureCommand.Type;
@@ -334,6 +336,22 @@ export const ResourceMonitorMemoryPressureEvent = Schema.Struct({
   /** macOS `kern.memorystatus_vm_pressure_level`: 1 normal, 2 warning, 4 critical. */
   level: Schema.NullOr(PositiveInt),
   availableMemoryBytes: Schema.optionalKey(NonNegativeInt),
+  linuxCpu: Schema.optionalKey(
+    Schema.Struct({
+      idle: NonNegativeInt,
+      total: NonNegativeInt,
+      count: PositiveInt,
+      quota: Schema.NullOr(Schema.Number),
+      usage: Schema.NullOr(NonNegativeInt),
+      ancestors: Schema.Record(
+        Schema.String,
+        Schema.Struct({
+          quota: Schema.NullOr(Schema.Number),
+          usage: Schema.NullOr(NonNegativeInt),
+        }),
+      ),
+    }),
+  ),
   linux: Schema.optionalKey(
     Schema.Struct({
       cpuSomeAvg60: Schema.NullOr(Schema.Number),

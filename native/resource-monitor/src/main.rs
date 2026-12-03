@@ -1,4 +1,6 @@
 mod host_resources;
+#[cfg(target_os = "linux")]
+mod linux_cpu;
 
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -92,6 +94,12 @@ enum Command {
         sample_host: bool,
         #[cfg(target_os = "linux")]
         #[serde(default)]
+        sample_cpu: bool,
+        #[cfg(target_os = "linux")]
+        #[serde(default)]
+        cpu_ancestors: bool,
+        #[cfg(target_os = "linux")]
+        #[serde(default)]
         agent_slice: Option<String>,
     },
     Shutdown {
@@ -145,6 +153,9 @@ struct MemoryPressureEvent<'a> {
     #[cfg(target_os = "linux")]
     #[serde(skip_serializing_if = "Option::is_none")]
     linux: Option<host_resources::LinuxHostResources>,
+    #[cfg(target_os = "linux")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    linux_cpu: Option<linux_cpu::LinuxCpu>,
     #[cfg(target_os = "macos")]
     #[serde(skip_serializing_if = "Option::is_none")]
     available_memory_bytes: Option<u64>,
@@ -1342,6 +1353,10 @@ fn main() -> io::Result<()> {
                         request_id,
                         sample_host,
                         #[cfg(target_os = "linux")]
+                        sample_cpu,
+                        #[cfg(target_os = "linux")]
+                        cpu_ancestors,
+                        #[cfg(target_os = "linux")]
                         agent_slice,
                         ..
                     } => {
@@ -1362,6 +1377,15 @@ fn main() -> io::Result<()> {
                                         agent_slice.as_deref(),
                                     )
                                 }),
+                                #[cfg(target_os = "linux")]
+                                linux_cpu: if sample_cpu {
+                                    linux_cpu::LinuxCpu::read(
+                                        config.as_ref().map(|settings| settings.root_pid),
+                                        cpu_ancestors,
+                                    )
+                                } else {
+                                    None
+                                },
                                 #[cfg(target_os = "macos")]
                                 available_memory_bytes: if sample_host && level.unwrap_or(0) < 4 {
                                     host_resources::available_memory_bytes()

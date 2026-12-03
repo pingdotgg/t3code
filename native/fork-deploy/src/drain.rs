@@ -321,7 +321,7 @@ mod tests {
         sync::mpsc,
     };
 
-    const RUNS: &str = "CREATE TABLE orchestration_v2_projection_threads(thread_id TEXT, title TEXT, archived_at TEXT, deleted_at TEXT, payload_json TEXT); CREATE TABLE orchestration_v2_projection_runs(thread_id TEXT, status TEXT, payload_json TEXT);";
+    const RUNS: &str = "CREATE TABLE orchestration_v2_projection_threads(thread_id TEXT, title TEXT, archived_at TEXT, deleted_at TEXT, payload_json TEXT); CREATE TABLE orchestration_v2_projection_runs(run_id TEXT, thread_id TEXT, status TEXT, payload_json TEXT);";
 
     struct FakeHost {
         name: &'static str,
@@ -546,7 +546,7 @@ mod tests {
         let mut stdin = writer.stdin.take().unwrap();
         writeln!(
             stdin,
-            "BEGIN IMMEDIATE; INSERT INTO orchestration_v2_projection_runs VALUES ('t', 'starting', '{{}}'); SELECT 'ready';"
+            "BEGIN IMMEDIATE; INSERT INTO orchestration_v2_projection_runs VALUES ('run-1', 't', 'starting', '{{}}'); SELECT 'ready';"
         )
         .unwrap();
         stdin.flush().unwrap();
@@ -585,7 +585,7 @@ mod tests {
             &[
                 crate::s(&db),
                 &format!(
-                    "PRAGMA journal_mode=WAL; {RUNS} INSERT INTO orchestration_v2_projection_runs VALUES ('t', 'running', '{{}}'), ('asks', 'waiting', '{{}}');"
+                    "PRAGMA journal_mode=WAL; {RUNS} INSERT INTO orchestration_v2_projection_runs VALUES ('run-1', 't', 'running', '{{}}'), ('run-2', 'asks', 'waiting', '{{}}');"
                 ),
             ],
         )

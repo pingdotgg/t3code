@@ -208,10 +208,10 @@ function pressureMeasurements(gt: GT, kind: HostPressureKind, pressure: HostPres
   }
 }
 
-function ElapsedSince(props: {
+export function HostActivityElapsed(props: {
   readonly environmentId: EnvironmentId;
   readonly since: number | null;
-  readonly kind: "pressure" | "agent";
+  readonly kind: "pressure" | "agent" | "request";
 }) {
   const gt = useGT();
   const locale = useLocale();
@@ -229,7 +229,9 @@ function ElapsedSince(props: {
     <time dateTime={date.toISOString()}>
       {props.kind === "pressure"
         ? gt`Severe since ${{ started }} · ${{ duration }}`
-        : gt`Started ${{ started }} · ${{ duration }}`}
+        : props.kind === "request"
+          ? gt`Requested ${{ started }} · ${{ duration }}`
+          : gt`Started ${{ started }} · ${{ duration }}`}
     </time>
   );
 }
@@ -256,7 +258,7 @@ function PressureDetails(props: { readonly strained: ReadonlyArray<Strained> }) 
                     <div>
                       {readings.length ? readings.join(" · ") : gt`Measurement unavailable`}
                     </div>
-                    <ElapsedSince
+                    <HostActivityElapsed
                       environmentId={entry.environmentId}
                       since={entry.pressure.severeSince?.[kind] ?? null}
                       kind="pressure"
@@ -422,7 +424,7 @@ function HostPressureAgentRow(props: {
       </div>
       {props.started !== undefined ? (
         <div className="text-2xs text-muted-foreground">
-          <ElapsedSince
+          <HostActivityElapsed
             environmentId={props.environmentId}
             since={props.started.since}
             kind="agent"

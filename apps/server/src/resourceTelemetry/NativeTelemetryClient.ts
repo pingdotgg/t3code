@@ -177,6 +177,13 @@ export interface NativeTelemetryClientHealth {
   readonly sampleIntervalMs: number;
 }
 
+interface HostResourceRequest {
+  readonly agentSlice?: string | undefined;
+  readonly sampleHost?: boolean;
+  readonly sampleCpu?: boolean;
+  readonly cpuAncestors?: boolean;
+}
+
 export interface NativeTelemetrySnapshot {
   readonly generation: number;
   readonly snapshot: ResourceMonitorSnapshotEvent;
@@ -206,7 +213,7 @@ export class NativeTelemetryClient extends Context.Service<
       NativeTelemetryClientError
     >;
     readonly readHostResources: (
-      agentSlice?: string,
+      request?: HostResourceRequest,
     ) => Effect.Effect<ResourceMonitorMemoryPressureEvent | null, NativeTelemetryClientError>;
     readonly retry: Effect.Effect<boolean>;
     readonly health: Effect.Effect<NativeTelemetryClientHealth>;
@@ -1074,7 +1081,7 @@ export const make = Effect.fn("resourceTelemetry.nativeTelemetryClient.make")(fu
   });
 
   const readHostResources = Effect.fn("NativeTelemetryClient.readHostResources")(function* (
-    agentSlice?: string,
+    request: HostResourceRequest = {},
   ) {
     const current = yield* Ref.get(state);
     if (!canCommandNativeTelemetrySidecar(current.status, Option.isSome(current.handle))) {
@@ -1099,8 +1106,10 @@ export const make = Effect.fn("resourceTelemetry.nativeTelemetryClient.make")(fu
       version: RESOURCE_MONITOR_PROTOCOL_VERSION,
       type: "memoryPressure",
       requestId,
-      sampleHost: true,
-      ...(agentSlice === undefined ? {} : { agentSlice }),
+      sampleHost: request.sampleHost ?? true,
+      sampleCpu: request.sampleCpu ?? false,
+      cpuAncestors: request.cpuAncestors ?? false,
+      ...(request.agentSlice === undefined ? {} : { agentSlice: request.agentSlice }),
     }).pipe(
       Effect.andThen(Deferred.await(deferred)),
       Effect.timeoutOrElse({

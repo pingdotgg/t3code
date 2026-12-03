@@ -4,7 +4,7 @@ mod linux {
     use std::fs;
     use std::path::{Component, Path};
 
-    const CGROUP_ROOT: &str = "/sys/fs/cgroup";
+    pub const CGROUP_ROOT: &str = "/sys/fs/cgroup";
 
     #[derive(Debug, Default, Serialize)]
     #[serde(rename_all = "camelCase")]
@@ -53,6 +53,15 @@ mod linux {
             .then_some(relative)
     }
 
+    pub fn process_cgroup(server_pid: Option<u32>) -> Option<std::path::PathBuf> {
+        let process = server_pid.map_or_else(|| "self".into(), |pid| pid.to_string());
+        let cgroup = fs::read_to_string(format!("/proc/{process}/cgroup")).ok()?;
+        cgroup
+            .lines()
+            .find_map(|line| cgroup_relative_path(line.strip_prefix("0::")?))
+            .map(Path::to_path_buf)
+    }
+
     fn cgroup_memory(max: &str, current: &str, stat: &str) -> Option<(u64, u64)> {
         let max: u64 = max.trim().parse().ok()?;
         let current: u64 = current.trim().parse().ok()?;
@@ -81,25 +90,18 @@ mod linux {
                     .ok()?;
                     psi_average(&text, "full", "avg10")
                 });
-            let cgroup = server_pid.map_or_else(
-                || read("/proc/self/cgroup"),
-                |pid| fs::read_to_string(format!("/proc/{pid}/cgroup")).unwrap_or_default(),
-            );
-            let cgroup_memory = cgroup
-                .lines()
-                .find_map(|line| cgroup_relative_path(line.strip_prefix("0::")?))
-                .and_then(|path| {
-                    let path = Path::new(CGROUP_ROOT).join(path);
-                    let max = fs::read_to_string(path.join("memory.max")).ok()?;
-                    if max.trim() == "max" {
-                        return None;
-                    }
-                    cgroup_memory(
-                        &max,
-                        &fs::read_to_string(path.join("memory.current")).ok()?,
-                        &fs::read_to_string(path.join("memory.stat")).unwrap_or_default(),
-                    )
-                });
+            let cgroup_memory = process_cgroup(server_pid).and_then(|path| {
+                let path = Path::new(CGROUP_ROOT).join(path);
+                let max = fs::read_to_string(path.join("memory.max")).ok()?;
+                if max.trim() == "max" {
+                    return None;
+                }
+                cgroup_memory(
+                    &max,
+                    &fs::read_to_string(path.join("memory.current")).ok()?,
+                    &fs::read_to_string(path.join("memory.stat")).unwrap_or_default(),
+                )
+            });
             Self {
                 cpu_some_avg60: psi_average(&cpu, "some", "avg60"),
                 memory_full_avg60: psi_average(&memory, "full", "avg60"),
@@ -168,7 +170,7 @@ mod linux {
 }
 
 #[cfg(target_os = "linux")]
-pub use linux::LinuxHostResources;
+pub use linux::{CGROUP_ROOT, LinuxHostResources, process_cgroup};
 
 #[cfg(target_os = "macos")]
 pub fn available_memory_bytes() -> Option<u64> {

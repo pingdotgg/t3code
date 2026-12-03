@@ -363,7 +363,7 @@ const make = Effect.fn("makeHostResources")(function* () {
     lookup: Effect.fn("HostResources.readLinuxKernel")(function* (_key: "host") {
       const agents = yield* agentScope.controlGroups;
       const native = yield* nativeTelemetry
-        .readHostResources(agents?.slice)
+        .readHostResources({ agentSlice: agents?.slice })
         .pipe(Effect.orElseSucceed(() => null));
       if (native?.linux !== undefined) {
         return {
@@ -424,6 +424,23 @@ const make = Effect.fn("makeHostResources")(function* () {
     cgroup: string | null,
     options?: { readonly ancestors: boolean },
   ) {
+    if (platform === "linux") {
+      const reading = yield* nativeTelemetry
+        .readHostResources({
+          sampleHost: false,
+          sampleCpu: true,
+          cpuAncestors: options?.ancestors ?? false,
+        })
+        .pipe(Effect.orElseSucceed(() => null));
+      if (reading?.linuxCpu !== undefined) {
+        const { ancestors, ...cpu } = reading.linuxCpu;
+        return {
+          ...cpu,
+          ancestors: new Map(Object.entries(ancestors)),
+          at: yield* Clock.currentTimeMillis,
+        } satisfies CpuReading;
+      }
+    }
     // Affinity (cpuset) pins the server to some CPUs; idle CPUs outside it are of no use.
     const allowedCpus =
       platform === "linux"

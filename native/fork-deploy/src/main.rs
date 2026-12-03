@@ -255,7 +255,9 @@ fn active_runs(db: &Path) -> Result<Vec<Value>> {
         return Ok(Vec::new());
     }
     let open = sqlite_read_args(db);
-    let query = "SELECT r.thread_id AS threadId, t.title AS title, r.status AS status, \
+    let query = "SELECT r.run_id AS runId, r.thread_id AS threadId, t.title AS title, r.status AS status, \
+         json_extract(r.payload_json, '$.startedAt') AS startedAt, \
+         json_extract(r.payload_json, '$.requestedAt') AS requestedAt, \
          json_extract(t.payload_json, '$.lineage.parentThreadId') AS parentThreadId \
          FROM orchestration_v2_projection_runs AS r \
          LEFT JOIN orchestration_v2_projection_threads AS t ON t.thread_id = r.thread_id \
@@ -1765,7 +1767,10 @@ mod tests {
         assert!(idle_at(&db).is_err());
         run(
             "sqlite3",
-            &[s(&db), "DELETE FROM orchestration_v2_projection_runtime_requests;"],
+            &[
+                s(&db),
+                "DELETE FROM orchestration_v2_projection_runtime_requests;",
+            ],
         )
         .unwrap();
         idle_at(&db).unwrap();
@@ -1813,13 +1818,13 @@ mod tests {
     }
     fn run_database(dir: &Path) -> PathBuf {
         let db = dir.join("statev2.sqlite");
-        run("sqlite3", &[s(&db), "CREATE TABLE orchestration_v2_projection_threads(thread_id TEXT, title TEXT, archived_at TEXT, deleted_at TEXT, payload_json TEXT); CREATE TABLE orchestration_v2_projection_runs(thread_id TEXT, status TEXT, payload_json TEXT); INSERT INTO orchestration_v2_projection_threads VALUES ('t', 'Title', NULL, NULL, '{}'), ('old', 'Archived', 'then', NULL, '{}'); INSERT INTO orchestration_v2_projection_runs VALUES ('t', 'completed', '{}');"]).unwrap();
+        run("sqlite3", &[s(&db), "CREATE TABLE orchestration_v2_projection_threads(thread_id TEXT, title TEXT, archived_at TEXT, deleted_at TEXT, payload_json TEXT); CREATE TABLE orchestration_v2_projection_runs(run_id TEXT, thread_id TEXT, status TEXT, payload_json TEXT); INSERT INTO orchestration_v2_projection_threads VALUES ('t', 'Title', NULL, NULL, '{}'), ('old', 'Archived', 'then', NULL, '{}'); INSERT INTO orchestration_v2_projection_runs VALUES ('run-1', 't', 'completed', '{}');"]).unwrap();
         db
     }
     fn set_run(db: &Path, thread: &str, status: &str, payload: &str) {
         run(
             "sqlite3",
-            &[s(db), &format!("DELETE FROM orchestration_v2_projection_runs; INSERT INTO orchestration_v2_projection_runs VALUES ('{thread}', '{status}', '{payload}');")],
+            &[s(db), &format!("DELETE FROM orchestration_v2_projection_runs; INSERT INTO orchestration_v2_projection_runs VALUES ('run-1', '{thread}', '{status}', '{payload}');")],
         )
         .unwrap();
     }
@@ -1832,9 +1837,17 @@ mod tests {
             set_run(&db, "t", status, "{}");
             assert!(idle_at(&db).is_err(), "{status}");
         }
+        set_run(
+            &db,
+            "t",
+            "waiting",
+            r#"{"startedAt":"2026-12-03T19:00:00Z"}"#,
+        );
         let runs = active_runs(&db).unwrap();
+        assert_eq!(runs[0]["runId"], "run-1");
         assert_eq!(runs[0]["threadId"], "t");
         assert_eq!(runs[0]["title"], "Title");
+        assert_eq!(runs[0]["startedAt"], "2026-12-03T19:00:00Z");
         for (thread, payload) in [("t", r#"{"queueHeld":true}"#), ("old", "{}")] {
             set_run(&db, thread, "queued", payload);
             idle_at(&db).unwrap();

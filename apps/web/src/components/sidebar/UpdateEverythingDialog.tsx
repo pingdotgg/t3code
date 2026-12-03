@@ -19,6 +19,7 @@ import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { ScrollArea } from "../ui/scroll-area";
+import { FleetHostRows } from "./SidebarHostStats";
 import type { RestartingMachine, UpdateEverythingRow } from "./updateEverything.logic";
 
 const isRunning = (status: string) =>
@@ -60,6 +61,7 @@ interface UpdateEverythingDialogProps {
   readonly busy?: boolean;
   /** Machines are still looking for provider updates, so more rows can appear. */
   readonly checking?: boolean;
+  readonly showFleetReadiness?: boolean;
 }
 
 type UpdateEverythingDialogContentProps = Omit<
@@ -67,6 +69,7 @@ type UpdateEverythingDialogContentProps = Omit<
   "open" | "onOpenChange"
 > & {
   readonly cancelRef: RefObject<HTMLButtonElement | null>;
+  readonly close: () => void;
 };
 
 export function UpdateEverythingDialog({
@@ -83,7 +86,11 @@ export function UpdateEverythingDialog({
         initialFocus={cancelRef}
         finalFocus={(closeType) => closeType === "keyboard"}
       >
-        <UpdateEverythingDialogContent {...content} cancelRef={cancelRef} />
+        <UpdateEverythingDialogContent
+          {...content}
+          cancelRef={cancelRef}
+          close={() => onOpenChange(false)}
+        />
       </AlertDialogPopup>
     </AlertDialog>
   );
@@ -109,6 +116,8 @@ function UpdateEverythingDialogContent({
   disabledReason = null,
   busy = false,
   checking = false,
+  showFleetReadiness = false,
+  close,
 }: UpdateEverythingDialogContentProps) {
   const gt = useGT();
   const m = useMessages();
@@ -133,7 +142,8 @@ function UpdateEverythingDialogContent({
   const updating = rows.filter((row) => row.app !== null || row.providers.length > 0);
   const skipped = rows.filter((row) => row.skipped !== null);
   const hasNothingToUpdate = title === undefined && updating.length === 0;
-  const hasBody = notes.length > 0 || updating.length > 0 || skipped.length > 0;
+  const hasBody =
+    notes.length > 0 || updating.length > 0 || skipped.length > 0 || showFleetReadiness;
 
   return (
     <>
@@ -193,6 +203,16 @@ function UpdateEverythingDialogContent({
                 {note}
               </p>
             ))}
+            {showFleetReadiness ? (
+              <Collapsible>
+                <CollapsibleTrigger render={<Button variant="ghost" />}>
+                  <T>Fleet update readiness</T>
+                </CollapsibleTrigger>
+                <CollapsiblePanel>
+                  <FleetHostRows onNavigate={close} />
+                </CollapsiblePanel>
+              </Collapsible>
+            ) : null}
             {/* Machine names truncate first. Provider lists wrap between names, never inside one. */}
             {updating.length > 0 ? (
               <div

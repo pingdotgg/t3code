@@ -4,6 +4,7 @@ import { RESOURCE_MONITOR_PROTOCOL_VERSION } from "@t3tools/contracts";
 import type * as NodeOS from "node:os";
 import * as AgentScope from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -175,7 +176,7 @@ describe("HostResources.layer", () => {
     );
   });
 
-  it.effect("prefers native Linux memory and PSI, including the server cgroup cap", () => {
+  it.effect("prefers native Linux CPU, memory and PSI, including the server cgroup caps", () => {
     const reads = new Map<string, number>();
     const nativeReading = {
       version: RESOURCE_MONITOR_PROTOCOL_VERSION,
@@ -201,6 +202,8 @@ describe("HostResources.layer", () => {
       const request = yield* Effect.forkChild(hostResources.observe);
       yield* TestClock.adjust("200 millis");
       const observation = yield* Fiber.join(request);
+      expect(observation.resources.cpuCount).toBe(2);
+      expect(observation.resources.cpuUtilization).toBeCloseTo(0.5);
       expect(observation.resources.availableMemoryBytes).toBe(500 * MiB);
       expect(observation.resources.totalMemoryBytes).toBe(GiB);
       expect(observation.linux).toMatchObject({
@@ -209,10 +212,39 @@ describe("HostResources.layer", () => {
         memoryAvailableBytes: 2 * GiB,
         memoryTotalBytes: 4 * GiB,
       });
-      for (const path of ["/proc/meminfo", "/proc/pressure/cpu", `${cgroup}/memory.max`]) {
+      for (const path of [
+        "/proc/stat",
+        "/proc/meminfo",
+        "/proc/pressure/cpu",
+        `${cgroup}/cpu.max`,
+        `${cgroup}/memory.max`,
+      ]) {
         expect(reads.has(path)).toBe(false);
       }
-    }).pipe(Effect.provide(linuxHost(unlimitedCgroup, reads, () => Effect.succeed(nativeReading))));
+    }).pipe(
+      Effect.provide(
+        linuxHost(unlimitedCgroup, reads, (request) =>
+          Effect.gen(function* () {
+            if (!request?.sampleCpu) return nativeReading;
+            const at = yield* Clock.currentTimeMillis;
+            return {
+              version: RESOURCE_MONITOR_PROTOCOL_VERSION,
+              type: "memoryPressure" as const,
+              requestId: "test",
+              level: null,
+              linuxCpu: {
+                count: 4,
+                quota: 2,
+                usage: 1000 * at,
+                idle: 100 + at,
+                total: 200 + 2 * at,
+                ancestors: {},
+              },
+            };
+          }),
+        ),
+      ),
+    );
   });
 
   it.effect("reports the CPU quota and usage of the server's cgroup", () =>

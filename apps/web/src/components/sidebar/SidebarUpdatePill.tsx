@@ -427,6 +427,7 @@ function SidebarUpdateControl() {
   const confirmDialog = (
     <UpdateEverythingDialog
       open={isConfirmingEverything}
+      showFleetReadiness
       onOpenChange={setIsConfirmingEverything}
       version={everything.version}
       serversOnly={localUpdateVersion === null}

@@ -52,6 +52,7 @@ import {
   IsoDateTime,
   NonNegativeInt,
   ProjectId,
+  RunId,
   ThreadId,
   TrimmedNonEmptyString,
   TurnItemId,
@@ -650,6 +651,7 @@ export const WS_METHODS = {
   serverLogoutAcpRegistry: "server.logoutAcpRegistry",
   serverGetTraceDiagnostics: "server.getTraceDiagnostics",
   serverGetProcessDiagnostics: "server.getProcessDiagnostics",
+  serverGetFleetRolloutBlockers: "server.getFleetRolloutBlockers",
   serverGetHostResources: "server.getHostResources",
   serverGetProcessResourceHistory: "server.getProcessResourceHistory",
   serverGetResourceTelemetryHistory: "server.getResourceTelemetryHistory",
@@ -1224,6 +1226,24 @@ const WsServerGetTraceDiagnosticsRpc = Rpc.make(WS_METHODS.serverGetTraceDiagnos
 const WsServerGetProcessDiagnosticsRpc = Rpc.make(WS_METHODS.serverGetProcessDiagnostics, {
   payload: Schema.Struct({}),
   success: ServerProcessDiagnosticsResult,
+  error: EnvironmentAuthorizationError,
+});
+
+export const FleetRolloutBlockers = Schema.Array(
+  Schema.Struct({
+    runId: RunId,
+    threadId: ThreadId,
+    title: Schema.NullOr(Schema.String),
+    startedAt: Schema.NullOr(IsoDateTime),
+    requestedAt: Schema.NullOr(IsoDateTime),
+    status: Schema.Literals(["preparing", "starting", "running", "waiting", "queued"]),
+  }),
+);
+export type FleetRolloutBlockers = typeof FleetRolloutBlockers.Type;
+
+const WsServerGetFleetRolloutBlockersRpc = Rpc.make(WS_METHODS.serverGetFleetRolloutBlockers, {
+  payload: Schema.Struct({}),
+  success: Schema.NullOr(FleetRolloutBlockers),
   error: EnvironmentAuthorizationError,
 });
 
@@ -2682,6 +2702,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerLogoutAcpRegistryRpc,
   WsServerGetTraceDiagnosticsRpc,
   WsServerGetProcessDiagnosticsRpc,
+  WsServerGetFleetRolloutBlockersRpc,
   WsServerGetHostResourcesRpc,
   WsServerGetProcessResourceHistoryRpc,
   WsServerGetResourceTelemetryHistoryRpc,

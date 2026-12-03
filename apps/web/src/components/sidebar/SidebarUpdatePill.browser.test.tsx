@@ -168,6 +168,9 @@ describe("SidebarUpdatePill update everything", () => {
     await userEvent.click(button);
     const cancel = page.getByRole("button", { name: "Cancel" });
     await expect.element(cancel).toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "Fleet update readiness" }))
+      .toBeVisible();
 
     await userEvent.click(cancel);
     await vi.waitFor(() => expect(document.querySelector('[role="alertdialog"]')).toBeNull());
