@@ -37,12 +37,10 @@ Run `ops/kin/hosted-app/publish.sh --build-only` to prepare the static output in
 
 ## CI on the fork
 
-Upstream's CI runs on Blacksmith runners that only `pingdotgg` has, so on this fork those jobs would wait forever. Avalon Flow changes two things:
+Upstream's CI runs on Blacksmith runners. The Questili organization has Blacksmith too, so `ci.yml`'s Linux jobs use the same runners as upstream. Avalon Flow changes two things:
 
-- `ci.yml` and `mobile-fingerprint-check.yml` run on GitHub-hosted runners instead (`ubuntu-24.04`, `macos-26`). They're free for public repos. If a merge from upstream conflicts on a `runs-on:` line, keep the GitHub-hosted one; the `sed` in the sync steps below puts back any that upstream re-adds.
-- Workflows that only make sense for upstream (releases, deploys, preview builds, AUR, the contributor vouch list, issue triage, Windows tests) are turned off in the fork's Actions settings, not deleted, so the files still merge cleanly. Turn one back on with `gh workflow enable <file> --repo GLDRoger/t3code`.
-
-Test Web has a 20-minute timeout for slower GitHub-hosted runners; keep that headroom when syncing upstream.
+- The macOS job in `ci.yml` and `mobile-fingerprint-check.yml` run on GitHub-hosted runners (`macos-26`, `ubuntu-24.04`), which are free for public repos. If a merge from upstream conflicts on one of those `runs-on:` lines, keep the GitHub-hosted one; the `sed` in the sync steps below puts back any that upstream re-adds.
+- Workflows that only make sense for upstream (releases, deploys, preview builds, AUR, the contributor vouch list, issue triage, Windows tests) are turned off in the fork's Actions settings, not deleted, so the files still merge cleanly. Turn one back on with `gh workflow enable <file> --repo Questili/avalon-flow`.
 
 No upstream secrets exist here. CI's task cache token is optional, so CI runs without it, just slower.
 
@@ -55,7 +53,7 @@ git switch kin
 git fetch upstream
 git branch -f main upstream/main
 git merge upstream/main -m "Merge upstream/main into kin" -m "Sync-upstream: $(git rev-parse --short upstream/main)"
-sed -i.bak -E 's/runs-on: blacksmith-[0-9]+vcpu-ubuntu-2404/runs-on: ubuntu-24.04/; s/runs-on: blacksmith-[0-9]+vcpu-macos-26/runs-on: macos-26/' .github/workflows/ci.yml .github/workflows/mobile-fingerprint-check.yml && rm .github/workflows/*.bak
+sed -i.bak -E 's/runs-on: blacksmith-[0-9]+vcpu-macos-[0-9]+/runs-on: macos-26/' .github/workflows/ci.yml .github/workflows/mobile-fingerprint-check.yml && sed -i.bak -E 's/runs-on: blacksmith-[0-9]+vcpu-ubuntu-2404/runs-on: ubuntu-24.04/' .github/workflows/mobile-fingerprint-check.yml && rm .github/workflows/*.bak
 vp i
 vp run check:changed upstream/main
 (cd apps/server && vp test run kin-contract)
