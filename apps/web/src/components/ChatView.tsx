@@ -102,6 +102,7 @@ import {
   deriveProviderExtensionStatuses,
   deriveReportedModelSelection,
   deriveResumableRunId,
+  threadResumesActiveGoal,
   formatModelSelectionEffort,
   deriveRunlessWorkStartedAt,
   deriveThreadActivityRun,
@@ -2763,6 +2764,7 @@ export default function ChatView(props: ChatViewProps) {
     limitRecoveryHoldsSnooze,
     activeProjectCwd,
     serverConfig,
+    resumesActiveGoal: threadResumesActiveGoal(serverProjection),
     runtimeMode,
     isWorking,
     // A waiting run is checkpoint drain; Stop there reaches its background work.

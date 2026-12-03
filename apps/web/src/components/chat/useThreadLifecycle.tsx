@@ -117,6 +117,7 @@ interface ThreadLifecycleInput {
   readonly activeLatestRun: EnvironmentThreadShell["latestRun"];
   readonly activeProjectCwd: string | null;
   readonly serverConfig: EnvironmentServerConfig | null;
+  readonly resumesActiveGoal: boolean;
   readonly runtimeMode: RuntimeMode;
   readonly isWorking: boolean;
   /** Also true while the server prepares, starts, or queues a run this client did not send. */
@@ -171,6 +172,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     limitRecoveryHoldsSnooze,
     activeProjectCwd,
     serverConfig,
+    resumesActiveGoal,
     runtimeMode,
     isWorking,
     runIsLive,
@@ -606,21 +608,13 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
   };
   const sendStandaloneCommandStable = useStableCallback(sendStandaloneCommand);
   const activeGoal = activeThreadShell?.goal ?? null;
-  const goalInstanceId = activeGoal === null ? undefined : activeThread?.modelSelection.instanceId;
-  const goalDriver = useAtomValue(
-    serverEnvironment.providersValueAtom(environmentId),
-    (providers) =>
-      goalInstanceId === undefined
-        ? undefined
-        : providers?.find((provider) => provider.instanceId === goalInstanceId)?.driver,
-  );
   const goalNow =
     activeThread && activeGoal !== null
       ? goalNowItem(
           {
             threadId: activeThread.id,
             goal: activeGoal,
-            driver: goalDriver,
+            resumesActiveGoal,
             isWorking,
             onSendCommand: sendStandaloneCommandStable,
           },

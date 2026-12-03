@@ -40,6 +40,7 @@ import {
   isBackgroundWorkStopPending,
   presentPendingBackgroundWork,
   presentProviderGoal,
+  threadResumesActiveGoal,
   presentRunStop,
   readSelectedEffortValue,
   threadRuntimeHasInterruptibleRun,
@@ -1008,6 +1009,24 @@ describe("isBackgroundWorkStopPending", () => {
   it("only applies to the thread that sent the Stop", () => {
     expect(isBackgroundWorkStopPending(null, "env:thread", tasks, false)).toBe(false);
     expect(isBackgroundWorkStopPending(sent, "env:other", tasks, false)).toBe(false);
+  });
+});
+
+describe("threadResumesActiveGoal", () => {
+  it("reads the capability from the thread's provider session, whatever its status", () => {
+    const session = (resumesActiveGoal: boolean | undefined) => ({
+      ...v2Projection,
+      providerSessions: [
+        {
+          providerInstanceId: v2Projection.thread.providerInstanceId,
+          status: "error",
+          capabilities: { turns: { resumesActiveGoal } },
+        },
+      ] as never,
+    });
+    expect(threadResumesActiveGoal(session(true))).toBe(true);
+    expect(threadResumesActiveGoal(session(undefined))).toBe(false);
+    expect(threadResumesActiveGoal(v2Projection)).toBe(false);
   });
 });
 

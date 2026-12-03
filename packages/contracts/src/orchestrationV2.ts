@@ -367,6 +367,8 @@ export type OrchestrationV2ThreadCapabilities = typeof OrchestrationV2ThreadCapa
 
 export const OrchestrationV2TurnCapabilities = Schema.Struct({
   supportsNativeGoals: Schema.optional(Schema.Boolean),
+  // Resume restarts a goal still marked active after its turn ended, as when the provider died.
+  resumesActiveGoal: Schema.optional(Schema.Boolean),
   exposesNativeTurnId: Schema.Boolean,
   emitsTurnStarted: Schema.Boolean,
   emitsTurnCompleted: Schema.Boolean,

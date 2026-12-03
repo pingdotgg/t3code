@@ -932,6 +932,17 @@ function formatGoalTokens(tokens: number): string {
   return `${(tokens / 1_000_000).toFixed(1).replace(/\.0$/, "")}m`;
 }
 
+/** Whether the thread's provider can resume a goal left active once its turn ended. */
+export function threadResumesActiveGoal(
+  projection: Pick<ThreadStructure, "thread" | "providerSessions"> | null | undefined,
+): boolean {
+  return (
+    projection?.providerSessions.findLast(
+      (session) => session.providerInstanceId === projection.thread.providerInstanceId,
+    )?.capabilities.turns.resumesActiveGoal === true
+  );
+}
+
 export function presentProviderGoal(
   goal: OrchestrationV2ProviderGoal,
   working: boolean,

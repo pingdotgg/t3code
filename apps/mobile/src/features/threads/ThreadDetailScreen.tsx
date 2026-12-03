@@ -288,6 +288,7 @@ export interface ThreadDetailScreenProps {
   readonly connectionStateLabel: EnvironmentConnectionPhase;
   readonly historyControls?: ThreadFeedHistoryControls;
   readonly activeThreadBusy: boolean;
+  readonly resumesActiveGoal?: boolean;
   readonly canStopThread: boolean;
   readonly queuedRunEdit: QueuedRunEdit | null;
   readonly composerDraftKey: string | null;
@@ -936,7 +937,10 @@ function ThreadDetailBody(
         goalDriver === "antigravity"
           ? []
           : [
-              ...(goal.canResume && goalDriver !== "claudeAgent" && !props.activeThreadBusy
+              ...(goal.canResume &&
+              goalDriver !== "claudeAgent" &&
+              !props.activeThreadBusy &&
+              (props.selectedThread.goal.status !== "active" || props.resumesActiveGoal === true)
                 ? [goalAction(gt`Resume`, gt`Resume goal`, "/goal resume")]
                 : []),
               goalAction(gt`Clear`, gt`Clear goal`, "/goal clear"),
