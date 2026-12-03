@@ -23,21 +23,26 @@ const others = Effect.gen(function* () {
   const services = yield* Effect.serviceOption(EnvironmentServices.EnvironmentServices);
   if (Option.isNone(environments) || Option.isNone(services)) return [];
   const entries = yield* environments.value.entries.pipe(Stream.runHead);
-  const ids: ReadonlyArray<EnvironmentId> = Option.match(entries, {
+  const connected: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly label: string;
+  }> = Option.match(entries, {
     onNone: () => [],
-    onSome: (list) =>
-      list
-        .filter((entry) => !entry.primary && entry.phase === "connected")
-        .map((entry) => entry.environmentId),
+    onSome: (list) => list.filter((entry) => !entry.primary && entry.phase === "connected"),
   });
-  return ids.map((environmentId) => ({ environmentId, layer: services.value.get(environmentId) }));
+  return connected.map(({ environmentId, label }) => ({
+    environmentId,
+    label,
+    layer: services.value.get(environmentId),
+  }));
 });
 
 const readOthers = Effect.flatMap(others, (targets) =>
   Effect.forEach(
     targets,
-    ({ layer }) =>
+    ({ label, layer }) =>
       Effect.flatMap(SettingsAgentsApi.SettingsAgentsApi, (api) => api.sourceControlSettings).pipe(
+        Effect.map((settings) => ({ label, settings })),
         Effect.provide(layer),
         // An environment that can't answer drops out, as apps/web's offline targets do.
         Effect.option,
@@ -46,10 +51,17 @@ const readOthers = Effect.flatMap(others, (targets) =>
   ),
 ).pipe(Effect.map((answers) => answers.flatMap((answer) => Option.toArray(answer))));
 
+/** Another connected environment's settings and the name it shows. */
+export const OtherEnvironment = Schema.Struct({
+  label: Schema.String,
+  settings: AgentsSourceControlSettings,
+});
+export type OtherEnvironment = typeof OtherEnvironment.Type;
+
 /** Reads the other connected environments' Source control settings. */
 export class ReadOtherEnvironments extends Command.Service<ReadOtherEnvironments>()(
   "settings/SourceControlSettings/ReadOtherEnvironments",
-  { args: {}, success: Schema.Array(AgentsSourceControlSettings) },
+  { args: {}, success: Schema.Array(OtherEnvironment) },
 ) {
   static readonly layer = this.toLayer(Effect.succeed(() => readOthers));
 }
@@ -59,7 +71,7 @@ export class SaveOtherEnvironments extends Command.Service<SaveOtherEnvironments
   "settings/SourceControlSettings/SaveOtherEnvironments",
   {
     args: { patch: AgentsSourceControlPatch },
-    success: Schema.Array(AgentsSourceControlSettings),
+    success: Schema.Array(OtherEnvironment),
     mode: "queue",
   },
 ) {

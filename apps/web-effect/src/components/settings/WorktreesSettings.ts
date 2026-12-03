@@ -84,6 +84,8 @@ export const WorktreesSettingsModel = Schema.Struct({
   canWrite: Schema.Boolean,
   /** An environment of "All environments" is offline, so a write here won't reach it. */
   someOffline: Schema.Boolean,
+  /** The environment's settings could not be read; rows show defaults, inert. */
+  settingsUnreachable: Schema.Boolean,
 });
 export type WorktreesSettingsModel = typeof WorktreesSettingsModel.Type;
 
@@ -277,6 +279,7 @@ export const WorktreesSettings = Html.component({
         managedPolicy: null,
         canWrite: true,
         someOffline: false,
+        settingsUnreachable: false,
       }).run(
         LoadSettingsWriteGrant.make({
           environmentId: $.props.environmentId ?? $.props.serverSummary?.environmentId ?? null,
@@ -285,7 +288,7 @@ export const WorktreesSettings = Html.component({
         ),
       ),
     update: {
-      ReceivedSettings: ($, { settings }) => $.evolve({ settings }),
+      ReceivedSettings: ($, { settings }) => $.evolve({ settings, settingsUnreachable: false }),
       ReceivedProjectCleanupSupport: ($, { supported }) =>
         $.evolve({ projectCleanupSupported: supported }),
       ReceivedWorktreesDirectorySupport: ($, { supported }) =>
@@ -305,8 +308,11 @@ export const WorktreesSettings = Html.component({
         const patch = clearOverridePatch($.model.settings, members, key);
         return $.set(withPatch($.model, patch)).run(saveSettings(patch));
       },
+      // apps/web keeps the rows while the environment's settings can't be read, inert.
       FailedSettings: ($, { message }) =>
-        $.evolve({ error: messagesFor($.reads.i18n.locale)(message) }),
+        $.model.settings === null
+          ? $.evolve({ settingsUnreachable: true })
+          : $.evolve({ error: messagesFor($.reads.i18n.locale)(message) }),
       ChangedSetting: ($, { patch }) =>
         scopedWrite(
           $.model.settings,
@@ -495,7 +501,11 @@ export const WorktreesSettings = Html.component({
       const environmentWide =
         projectScopeMembers(h.props).length > 0 || (h.props.projectScope ?? null) !== null;
       const settings =
-        model.settings && scopedDataSettings(model.settings, projectScopeMembers(h.props));
+        model.settings === null
+          ? model.settingsUnreachable
+            ? DEFAULT_DATA_SETTINGS
+            : null
+          : scopedDataSettings(model.settings, projectScopeMembers(h.props));
       const layers = (key: Exclude<keyof DataServerSettings, "projectSettingsOverrides">) =>
         InheritanceBadge(h, m, h.props, model.settings, key);
       if (settings === null) {
@@ -518,6 +528,9 @@ export const WorktreesSettings = Html.component({
       const cleanupPath = (rule: keyof WorktreeCleanupRules) =>
         environmentWide ? "worktreeCleanup" : `storageCleanup.${rule}`;
       const lockReason = (path: string): string | null => {
+        if (model.settings === null) {
+          return m(msg("Reconnect the selected environment to change this setting."));
+        }
         const policy = model.managedPolicy;
         if (policy !== null && isManagedSettingPath(policy, path)) {
           return m(msg`Managed by ${{ organization: policy.organization }}.`);

@@ -95,7 +95,11 @@ import {
 import { SettingsSelect } from "./DataSelect.ts";
 import { SecretSourceInput } from "./SecretSourceInput.ts";
 import { LoadSettingsWriteGrant } from "./SettingsWriteGrant.ts";
-import { ReadOtherEnvironments, SaveOtherEnvironments } from "./SourceControlOtherEnvironments.ts";
+import {
+  OtherEnvironment,
+  ReadOtherEnvironments,
+  SaveOtherEnvironments,
+} from "./SourceControlOtherEnvironments.ts";
 import { DataModelOptionValue, DataModelPicker } from "./DataModelPicker.ts";
 import * as SettingsDataApi from "../../services/SettingsDataApi.ts";
 import { ENVIRONMENT_WIDE_NOTE, projectScopeMembers } from "./DataProjectScope.ts";
@@ -105,6 +109,7 @@ import {
   type ProjectOverrideRow,
   projectSourceControlPatch,
   scopedSourceControl,
+  UNREACHABLE_SOURCE_CONTROL_SETTINGS,
 } from "./SourceControlProjectScope.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
 import { formatShortTimestamp } from "../../lib/time.ts";
@@ -373,7 +378,7 @@ const SourceControlSettingsMessage = UiSchema.TaggedEnum({
   },
   SucceededFetchProviderModels: { models: Schema.Array(SettingsDataApi.DataModelOption) },
   ReceivedWriteGrant: { canWrite: Schema.Boolean },
-  ReceivedOtherEnvironments: { settings: Schema.Array(AgentsSourceControlSettings) },
+  ReceivedOtherEnvironments: { settings: Schema.Array(OtherEnvironment) },
   PressedWriteInstructionsForAll: {},
   ChangedInstructionsForAll: { value: Schema.String },
   PressedApplyInstructionsToAll: {},
@@ -420,7 +425,7 @@ const SourceControlSettingsModel = Schema.Struct({
   /** This connection holds the settings-write scope (apps/web's permissionAtom); true until known. */
   canWrite: Schema.Boolean,
   /** With "All environments", the other connected environments' settings, to show Mixed. */
-  otherEnvironments: Schema.Array(AgentsSourceControlSettings),
+  otherEnvironments: Schema.Array(OtherEnvironment),
   /** apps/web's "Write custom instructions for all" draft; null until something is typed. */
   editingAllInstructions: Schema.Boolean,
   allInstructions: Schema.NullOr(Schema.String),
@@ -462,6 +467,18 @@ const connectTracker = (key: string, input: IssueTrackerConnectInput) =>
         }),
     }),
   );
+
+/** The environment in scope can't be reached (apps/web: no connected target). */
+const unreachable = <A>(
+  result: AsyncResult.AsyncResult<A, SettingsAgentsApi.SettingsAgentsError>,
+) =>
+  AsyncResult.isFailure(result) &&
+  Option.match(Cause.findErrorOption(result.cause), {
+    onNone: () => false,
+    onSome: (error) =>
+      error._tag === "AgentsSettingsUnavailableError" ||
+      (error._tag === "AgentsConnectionError" && error.source === "serverConfig"),
+  });
 
 const PROJECT_SCOPED_KEYS: ReadonlySet<string> = new Set(PROJECT_SCOPED_SERVER_SETTING_KEYS);
 
@@ -530,6 +547,14 @@ function withNodes<N>(text: string, nodes: ReadonlyArray<N>): ReadonlyArray<stri
 }
 
 const SENTINEL_1 = String.fromCharCode(1);
+
+/** The text either side of a resolved message's first sentinel. */
+const splitAround = (text: string) => {
+  const at = text.indexOf(SENTINEL_1);
+  return at < 0
+    ? { before: text, after: "" }
+    : { before: text.slice(0, at), after: text.slice(at + 1) };
+};
 const SENTINEL_2 = String.fromCharCode(2);
 
 /** apps/web's RedactedSensitiveText: the account blurred until clicked. */
@@ -1158,7 +1183,6 @@ const AccountChoices = (
   if (!definition || !credentials || item.status !== "available") return null;
   const hosts = settings.credentials[item.kind]?.hosts ?? {};
   const groups = groupHostAccounts(item.accounts ?? []);
-  const shown = (account: string) => (revealed ? account : "••••••");
   if (groups.length === 0) {
     return h.p
       .class("text-xs text-muted-foreground")
@@ -1240,15 +1264,35 @@ const AccountChoices = (
                   options: [
                     {
                       value: "",
-                      label: group.activeAccount
-                        ? m(
-                            msg`Active ${{ cliName: credentials.cliName }} account (${{ account: shown(group.activeAccount) }})`,
-                          )
-                        : m(msg`Active ${{ cliName: credentials.cliName }} account`),
+                      label: m(msg`Active ${{ cliName: credentials.cliName }} account`),
+                      ...(group.activeAccount
+                        ? {
+                            // apps/web: "Active gh account (" + the blurred login + ")".
+                            redaction: {
+                              ...splitAround(
+                                m(
+                                  msg`Active ${{ cliName: credentials.cliName }} account (${{ account: SENTINEL_1 }})`,
+                                ),
+                              ),
+                              secret: group.activeAccount,
+                              placeholder: redactedPlaceholder(group.activeAccount),
+                              hidden: !revealed,
+                              hiddenLabel: m(msg("Hidden account")),
+                            },
+                          }
+                        : {}),
                     },
                     ...group.selectable.map((account, index) => ({
                       value: account,
                       label: revealed ? account : m(msg`Account ${{ number: index + 1 }}`),
+                      redaction: {
+                        before: "",
+                        after: "",
+                        secret: account,
+                        placeholder: redactedPlaceholder(account),
+                        hidden: !revealed,
+                        hiddenLabel: m(msg`Account ${{ number: index + 1 }}`),
+                      },
                     })),
                   ],
                   onChange: (account) =>
@@ -1882,6 +1926,8 @@ const ModelPicker = (
   field: "writer" | "reviewGuide",
   label: string,
   mixed = false,
+  /** apps/web's getModelDisabledReason: listed models a target in scope can't use. */
+  unavailable: (instanceId: ProviderInstanceId, model: string) => string | null = () => null,
 ) => {
   const value = field === "writer" ? settings.writerModel : settings.reviewGuideModel;
   const models = pickerModels(settings, providerModels, field);
@@ -1897,6 +1943,12 @@ const ModelPicker = (
               ? { triggerLabel: m(msg({ context: "values differ across targets" })`Mixed`) }
               : {}),
             models,
+            disabledModels: models.flatMap((option) => {
+              const reason = unavailable(option.provider, option.model);
+              return reason === null
+                ? []
+                : [{ instanceId: option.provider, model: option.model, reason }];
+            }),
             optionValues: value.options ?? [],
             showOptions: true,
             optionsLabel: m(
@@ -1972,6 +2024,7 @@ const WritingSection = (
   resetFor: ResetFor,
   guarded: Guarded,
   mixed: ReadonlySet<string>,
+  unavailable: (instanceId: ProviderInstanceId, model: string) => string | null,
 ) => {
   const mode =
     WRITING_MODES.find((entry) => entry.value === settings.writingMode) ?? WRITING_MODES[0]!;
@@ -2099,6 +2152,7 @@ const WritingSection = (
               "reviewGuide",
               m(msg("Review guide model")),
               mixed.has("reviewGuideModelSelection"),
+              unavailable,
             ),
           })
         : null,
@@ -2185,6 +2239,7 @@ const WritingSection = (
               "writer",
               m(msg("Source control writer model")),
               mixed.has("sourceControlWriterModelSelection"),
+              unavailable,
             ),
           }),
         ],
@@ -2971,7 +3026,14 @@ export const SourceControlSettings = Html.component({
       const settings = settingsOf(h.queries.settings);
       const members = projectScopeMembers(h.props);
       const projectScoped = members.length > 0;
-      const scoped = settings === null ? null : scopedSourceControl(settings, members);
+      // apps/web keeps the rows while the environment is unreachable, inert, at their defaults.
+      const settingsUnreachable = settings === null && unreachable(h.queries.settings);
+      const scoped =
+        settings === null
+          ? settingsUnreachable
+            ? UNREACHABLE_SOURCE_CONTROL_SETTINGS
+            : null
+          : scopedSourceControl(settings, members);
       const resetFor: ResetFor = (
         row,
         environmentChanged,
@@ -2993,6 +3055,9 @@ export const SourceControlSettings = Html.component({
             : null;
       const environmentLabel = h.props.serverSummary?.environmentLabel ?? null;
       const lockReason = (key: string): string | null => {
+        if (settingsUnreachable) {
+          return m(msg("Reconnect the selected environment to change this setting."));
+        }
         const organization = settings?.managedBy[key];
         if (organization !== undefined) return m(msg`Managed by ${{ organization }}.`);
         if (!model.canWrite) {
@@ -3024,7 +3089,12 @@ export const SourceControlSettings = Html.component({
           ? []
           : projectScoped
             ? members.map((member) => scopedSourceControl(settings, [member]))
-            : [settings, ...(h.props.environmentId === null ? model.otherEnvironments : [])];
+            : [
+                settings,
+                ...(h.props.environmentId === null
+                  ? model.otherEnvironments.map((other) => other.settings)
+                  : []),
+              ];
       const differs = (read: (target: AgentsSourceControlSettings) => unknown) =>
         targets.length > 1 &&
         targets.some(
@@ -3050,6 +3120,35 @@ export const SourceControlSettings = Html.component({
           ? ["sourceControlWritingStyle"]
           : []),
       ]);
+      // apps/web's useScopedModelDisabledReason: a model one of the targets can't use is listed
+      // but not pickable, and says which environment to pick to choose it there.
+      const unavailableOn = (environment: string | undefined) =>
+        environment === undefined
+          ? m(
+              msg(
+                "This model is unavailable on a selected environment. Select that environment to choose its model separately.",
+              ),
+            )
+          : m(
+              msg`This model is unavailable on ${{ environment }}. Select that environment to choose its model separately.`,
+            );
+      const unavailable = (instanceId: ProviderInstanceId, modelSlug: string): string | null => {
+        if (settings === null) return null;
+        const turnedOff = members.some(
+          (member) =>
+            settings.inheritance.projectSettingsOverrides[member]?.providerInstances?.[instanceId]
+              ?.enabled === false,
+        );
+        if (turnedOff) return unavailableOn(h.props.serverSummary?.environmentLabel);
+        if (projectScoped || h.props.environmentId !== null) return null;
+        const missing = model.otherEnvironments.find(
+          (other) =>
+            !other.settings.models.some(
+              (option) => option.instanceId === instanceId && option.model === modelSlug,
+            ),
+        );
+        return missing === undefined ? null : unavailableOn(missing.label);
+      };
       const layers: Layers = (key, row) =>
         InheritanceBadge(h, m, h.props, settings?.inheritance, key, row, mixed.has(key));
       const offered = AsyncResult.isSuccess(h.queries.environment)
@@ -3091,14 +3190,7 @@ export const SourceControlSettings = Html.component({
           ],
         });
       // apps/web's state with no connected environment: discovery and trackers have nothing to read.
-      const disconnected =
-        AsyncResult.isFailure(discovery) &&
-        Option.match(Cause.findErrorOption(discovery.cause), {
-          onNone: () => false,
-          onSome: (error) =>
-            error._tag === "AgentsSettingsUnavailableError" ||
-            (error._tag === "AgentsConnectionError" && error.source === "serverConfig"),
-        });
+      const disconnected = unreachable(discovery);
       return Settings.Page(h).children(
         scoped === null
           ? null
@@ -3212,7 +3304,7 @@ export const SourceControlSettings = Html.component({
             ),
         scoped === null
           ? null
-          : WritingSection(h, m, scoped, model, layers, resetFor, guarded, mixed),
+          : WritingSection(h, m, scoped, model, layers, resetFor, guarded, mixed, unavailable),
         model.error === null
           ? null
           : AgentsBanner(h, {

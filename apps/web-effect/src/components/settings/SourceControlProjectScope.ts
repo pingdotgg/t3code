@@ -1,10 +1,16 @@
-import type { ClientServerSettingsPatch, ModelSelection, ProjectId } from "@t3tools/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  type ClientServerSettingsPatch,
+  type ModelSelection,
+  type ProjectId,
+} from "@t3tools/contracts";
 import * as Struct from "effect/Struct";
 
-import type {
-  AgentsModelChoice,
-  AgentsSourceControlPatch,
-  AgentsSourceControlSettings,
+import {
+  SOURCE_CONTROL_INHERITANCE_KEYS,
+  type AgentsModelChoice,
+  type AgentsSourceControlPatch,
+  type AgentsSourceControlSettings,
 } from "../../domain/settings/AgentsSourceControlModel.ts";
 
 // apps/web's project scope on Source control & issues: with a project picked, the Repositories
@@ -170,3 +176,29 @@ export function clearProjectOverridesPatch(
     ),
   };
 }
+
+/**
+ * What the page shows while the environment in scope can't be reached: the built-in defaults,
+ * drawn inert, as apps/web's rows read without a connected target.
+ */
+export const UNREACHABLE_SOURCE_CONTROL_SETTINGS: AgentsSourceControlSettings = {
+  inheritance: Struct.pick(DEFAULT_SERVER_SETTINGS, SOURCE_CONTROL_INHERITANCE_KEYS),
+  writingMode: DEFAULT_SERVER_SETTINGS.sourceControlWritingStyle.mode,
+  customInstructions: DEFAULT_SERVER_SETTINGS.sourceControlWritingStyle.customInstructions,
+  followChangeRequestTemplates:
+    DEFAULT_SERVER_SETTINGS.sourceControlWritingStyle.followChangeRequestTemplates,
+  reviewGuidesEnabled: DEFAULT_SERVER_SETTINGS.reviewGuidesEnabled,
+  reviewGuideInstructions: DEFAULT_SERVER_SETTINGS.reviewGuideInstructions,
+  writerModel: null,
+  reviewGuideModel: null,
+  textGenerationModel: null,
+  models: [],
+  textGeneratorIds: [],
+  defaultAutoPull: DEFAULT_SERVER_SETTINGS.defaultAutoPull,
+  removeAgentCreditsOnMerge: DEFAULT_SERVER_SETTINGS.removeAgentCreditsOnMerge,
+  pullRequestMergeMethod: DEFAULT_SERVER_SETTINGS.pullRequestMergeMethod,
+  credentials: {},
+  hostSettings: {},
+  issueTrackerAccounts: false,
+  managedBy: {},
+};

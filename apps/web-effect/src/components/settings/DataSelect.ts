@@ -28,8 +28,44 @@ const Choice = Schema.Struct({
   group: Schema.optional(Schema.String),
   /** Shown but not pickable, as apps/web's `SelectItem disabled`. */
   disabled: Schema.optional(Schema.Boolean),
+  /**
+   * Text with a sensitive part, as apps/web's blurred logins: `before`, then `secret` (blurred to
+   * `placeholder` while `hidden`, read as `hiddenLabel`), then `after`. `label` stays plain text
+   * for typeahead, so it shouldn't contain the secret while hidden.
+   */
+  redaction: Schema.optional(
+    Schema.Struct({
+      before: Schema.String,
+      secret: Schema.String,
+      placeholder: Schema.String,
+      after: Schema.String,
+      hidden: Schema.Boolean,
+      hiddenLabel: Schema.String,
+    }),
+  ),
 });
 type Choice = typeof Choice.Type;
+export type Redaction = NonNullable<Choice["redaction"]>;
+
+/** A choice's text with its secret blurred, as apps/web's RedactedLogin inside a select. */
+const redactedText = <M>(h: Html.H<M>, redaction: Redaction) =>
+  h.span
+    .class("flex min-w-0 items-center gap-1")
+    .children(
+      redaction.before === "" ? null : h.span.class("shrink-0").children(redaction.before),
+      redaction.hidden
+        ? h.span
+            .class("min-w-0 truncate font-mono text-2xs")
+            .children(
+              h.span
+                .attr("aria-hidden", "true")
+                .class("select-none blur-xs")
+                .children(redaction.placeholder),
+              h.span.class("sr-only").children(redaction.hiddenLabel),
+            )
+        : h.span.class("min-w-0 truncate font-mono text-2xs").children(redaction.secret),
+      redaction.after === "" ? null : h.span.class("shrink-0").children(redaction.after),
+    );
 
 export const DataSelectProps = Schema.Struct({
   label: Schema.String,
@@ -139,8 +175,11 @@ export const DataSelectComponent = Html.component({
         ? $.model
         : $.evolve({ open: false }).emit(DataSelectEvents.Picked({ value })),
   },
-  view: (h, model) =>
-    Select.Root(h, {
+  view: (h, model) => {
+    const pickedRedaction = h.props.choices.find(
+      (choice) => choice.value === h.props.value,
+    )?.redaction;
+    return Select.Root(h, {
       props: {
         open: model.open,
         items: h.props.choices,
@@ -157,98 +196,132 @@ export const DataSelectComponent = Html.component({
       }),
       view: (select) =>
         h.div.class("contents").children(
-          h.props.iconSet !== "runtime-mode"
-            ? Select.Trigger(h, select, {
-                size: "sm",
-                width: h.props.width ?? "w-full sm:w-auto sm:min-w-40",
-                icon:
-                  h.props.iconSet !== undefined && h.props.value !== null
-                    ? triggerIcon(h, h.props.iconSet, h.props.value)
-                    : null,
-              })
-                .attr("aria-label", h.props.label)
-                .class(h.props.placeholderAsValue ? "[&_[data-placeholder]]:text-foreground" : "")
-            : select
+          pickedRedaction !== undefined
+            ? select
                 .trigger(
-                  h.button.class(
-                    inputClass({ size: "sm" }),
-                    h.props.width ?? "w-full sm:w-auto sm:min-w-40",
-                    "inline-flex cursor-pointer items-center justify-between gap-2 text-left data-disabled:pointer-events-none data-popup-open:border-ring",
-                  ),
+                  h.button
+                    .attr("data-slot", "select-trigger")
+                    .class(
+                      inputClass({ size: "sm" }),
+                      h.props.width ?? "w-full sm:w-auto sm:min-w-40",
+                      "inline-flex cursor-pointer items-center justify-between gap-2 text-left data-disabled:pointer-events-none data-disabled:opacity-64 data-popup-open:border-ring",
+                    ),
                 )
                 .attr("aria-label", h.props.label)
                 .children(
-                  h.props.value !== null && isRuntimeModeValue(h.props.value)
-                    ? h.span
-                        .class("inline-flex shrink-0 text-muted-foreground")
-                        .children(RuntimeModeIcon(h, h.props.value, 14))
-                    : null,
-                  select.value(h.span.class("min-w-0 flex-1 truncate")),
+                  h.span.class("min-w-0 flex-1").children(redactedText(h, pickedRedaction)),
                   select
                     .icon(h.span.class("inline-flex shrink-0 opacity-70"))
                     .children(Icons.chevronDown(h, 12)),
-                ),
+                )
+            : h.props.iconSet !== "runtime-mode"
+              ? Select.Trigger(h, select, {
+                  size: "sm",
+                  width: h.props.width ?? "w-full sm:w-auto sm:min-w-40",
+                  icon:
+                    h.props.iconSet !== undefined && h.props.value !== null
+                      ? triggerIcon(h, h.props.iconSet, h.props.value)
+                      : null,
+                })
+                  .attr("aria-label", h.props.label)
+                  .class(h.props.placeholderAsValue ? "[&_[data-placeholder]]:text-foreground" : "")
+              : select
+                  .trigger(
+                    h.button.class(
+                      inputClass({ size: "sm" }),
+                      h.props.width ?? "w-full sm:w-auto sm:min-w-40",
+                      "inline-flex cursor-pointer items-center justify-between gap-2 text-left data-disabled:pointer-events-none data-popup-open:border-ring",
+                    ),
+                  )
+                  .attr("aria-label", h.props.label)
+                  .children(
+                    h.props.value !== null && isRuntimeModeValue(h.props.value)
+                      ? h.span
+                          .class("inline-flex shrink-0 text-muted-foreground")
+                          .children(RuntimeModeIcon(h, h.props.value, 14))
+                      : null,
+                    select.value(h.span.class("min-w-0 flex-1 truncate")),
+                    select
+                      .icon(h.span.class("inline-flex shrink-0 opacity-70"))
+                      .children(Icons.chevronDown(h, 12)),
+                  ),
           Select.Content(h, select, {
             children: choiceRuns(h.props.choices).map((run, runIndex) => {
               const items = run.choices.map((choice) =>
-                h.props.iconSet === "voice-destination" || h.props.iconSet === "environment"
+                choice.redaction !== undefined
                   ? select
                       .item({
-                        element: h.div.class(
-                          "flex min-h-8 cursor-pointer select-none items-center gap-2 rounded-sm py-1 ps-2 pe-4 text-base text-foreground outline-none data-disabled:pointer-events-none data-disabled:opacity-64 data-highlighted:bg-accent data-highlighted:text-accent-foreground data-selected:bg-foreground/[0.08] sm:min-h-7 sm:text-sm",
-                        ),
+                        element: h.div
+                          .attr("data-slot", "select-item")
+                          .class(
+                            "flex min-h-8 cursor-pointer select-none items-center rounded-sm px-2 py-1 text-base outline-none data-selected:bg-foreground/[0.08] data-disabled:pointer-events-none data-disabled:cursor-not-allowed data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:opacity-64 sm:min-h-7 sm:text-sm",
+                          ),
                         value: choice.value,
                       })
                       .key(choice.value)
                       .children(
-                        choiceIcon(h, h.props.iconSet, choice.value),
                         select
-                          .itemText(h.div.class("min-w-0 truncate"))
-                          .children(choice.menuLabel ?? choice.label),
+                          .itemText(h.div.class("min-w-0 flex-1"))
+                          .children(redactedText(h, choice.redaction)),
                       )
-                  : choice.detail !== undefined
-                    ? Select.Item(h, select, {
-                        value: choice.value,
-                        label: choice.menuLabel ?? choice.label,
-                        trailing: h.span
-                          .class("ms-5 text-xs tabular-nums text-muted-foreground")
-                          .children(choice.detail),
-                      }).key(choice.value)
-                    : choice.description === undefined
+                  : h.props.iconSet === "voice-destination" || h.props.iconSet === "environment"
+                    ? select
+                        .item({
+                          element: h.div.class(
+                            "flex min-h-8 cursor-pointer select-none items-center gap-2 rounded-sm py-1 ps-2 pe-4 text-base text-foreground outline-none data-disabled:pointer-events-none data-disabled:opacity-64 data-highlighted:bg-accent data-highlighted:text-accent-foreground data-selected:bg-foreground/[0.08] sm:min-h-7 sm:text-sm",
+                          ),
+                          value: choice.value,
+                        })
+                        .key(choice.value)
+                        .children(
+                          choiceIcon(h, h.props.iconSet, choice.value),
+                          select
+                            .itemText(h.div.class("min-w-0 truncate"))
+                            .children(choice.menuLabel ?? choice.label),
+                        )
+                    : choice.detail !== undefined
                       ? Select.Item(h, select, {
                           value: choice.value,
                           label: choice.menuLabel ?? choice.label,
+                          trailing: h.span
+                            .class("ms-5 text-xs tabular-nums text-muted-foreground")
+                            .children(choice.detail),
                         }).key(choice.value)
-                      : select
-                          .item({
-                            element: h.div.class(
-                              "flex min-h-8 min-w-64 cursor-pointer select-none items-center rounded-sm px-2 py-1 text-sm text-foreground outline-none data-disabled:pointer-events-none data-disabled:opacity-64 data-highlighted:bg-accent data-highlighted:text-accent-foreground data-selected:bg-foreground/[0.08]",
-                            ),
+                      : choice.description === undefined
+                        ? Select.Item(h, select, {
                             value: choice.value,
-                          })
-                          .key(choice.value)
-                          .children(
-                            h.div
-                              .class("grid gap-0.5")
-                              .children(
-                                h.span
-                                  .class("inline-flex items-center gap-1.5 font-medium")
-                                  .children(
-                                    h.props.iconSet === "runtime-mode" &&
-                                      isRuntimeModeValue(choice.value)
-                                      ? h.span
-                                          .class("inline-flex shrink-0 text-muted-foreground")
-                                          .children(RuntimeModeIcon(h, choice.value, 14))
-                                      : null,
-                                    select
-                                      .itemText(h.div.class("min-w-0 truncate"))
-                                      .children(choice.menuLabel ?? choice.label),
-                                  ),
-                                h.span
-                                  .class("text-xs leading-4 text-muted-foreground")
-                                  .children(choice.description),
+                            label: choice.menuLabel ?? choice.label,
+                          }).key(choice.value)
+                        : select
+                            .item({
+                              element: h.div.class(
+                                "flex min-h-8 min-w-64 cursor-pointer select-none items-center rounded-sm px-2 py-1 text-sm text-foreground outline-none data-disabled:pointer-events-none data-disabled:opacity-64 data-highlighted:bg-accent data-highlighted:text-accent-foreground data-selected:bg-foreground/[0.08]",
                               ),
-                          ),
+                              value: choice.value,
+                            })
+                            .key(choice.value)
+                            .children(
+                              h.div
+                                .class("grid gap-0.5")
+                                .children(
+                                  h.span
+                                    .class("inline-flex items-center gap-1.5 font-medium")
+                                    .children(
+                                      h.props.iconSet === "runtime-mode" &&
+                                        isRuntimeModeValue(choice.value)
+                                        ? h.span
+                                            .class("inline-flex shrink-0 text-muted-foreground")
+                                            .children(RuntimeModeIcon(h, choice.value, 14))
+                                        : null,
+                                      select
+                                        .itemText(h.div.class("min-w-0 truncate"))
+                                        .children(choice.menuLabel ?? choice.label),
+                                    ),
+                                  h.span
+                                    .class("text-xs leading-4 text-muted-foreground")
+                                    .children(choice.description),
+                                ),
+                            ),
               );
               return run.group === undefined
                 ? h.div.key(`run-${runIndex}`).class("contents").children(items)
@@ -269,7 +342,8 @@ export const DataSelectComponent = Html.component({
             }),
           }),
         ),
-    }),
+    });
+  },
 });
 
 /**
@@ -289,6 +363,8 @@ export const SettingsSelect = <M, V extends string>(
       readonly description?: string | undefined;
       readonly detail?: string | undefined;
       readonly disabled?: boolean | undefined;
+      /** A sensitive part drawn blurred, as apps/web's RedactedLogin. */
+      readonly redaction?: Redaction | undefined;
     }>;
     readonly onChange: (value: V) => M | undefined;
     readonly placeholder?: string | undefined;
@@ -312,6 +388,7 @@ export const SettingsSelect = <M, V extends string>(
         ...(option.description === undefined ? {} : { description: option.description }),
         ...(option.detail === undefined ? {} : { detail: option.detail }),
         ...(option.disabled === undefined ? {} : { disabled: option.disabled }),
+        ...(option.redaction === undefined ? {} : { redaction: option.redaction }),
       })),
       ...(options.iconSet === undefined ? {} : { iconSet: options.iconSet }),
       ...(options.placeholder === undefined ? {} : { placeholder: options.placeholder }),
