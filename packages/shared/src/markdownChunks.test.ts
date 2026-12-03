@@ -871,6 +871,7 @@ describe("chunked Markdown footnotes", () => {
   it.each([
     { firstLabel: "ς", secondLabel: "Σ", definitionLabel: "σ" },
     { firstLabel: "ß", secondLabel: "ẞ", definitionLabel: "ss" },
+    { firstLabel: "ı", secondLabel: "I", definitionLabel: "i" },
   ])(
     "matches footnote citations $firstLabel and $secondLabel to $definitionLabel across chunks",
     ({ firstLabel, secondLabel, definitionLabel }) => {
@@ -886,18 +887,6 @@ describe("chunked Markdown footnotes", () => {
       expect(findFootnoteRefChunkIndex(footnotes!, 1, 2)).toBe(1);
     },
   );
-
-  it("keeps dotless ı and ASCII I as distinct footnotes across chunks", () => {
-    const source = `First[^ı] ${"lead ".repeat(900).trimEnd()}\n\n# Second\n\nAgain[^I].\n\n[^ı]: Dotless note\n\n[^i]: ASCII note`;
-    const { definitions, footnotes } = splitMarkdown(source);
-    expect(footnotes?.stubs).toBe("[^ı]: .\n[^i]: .");
-    expect(buildMarkdownFootnotesSection(definitions, footnotes)?.text).toBe(
-      "[^ı] [^I]\n\n[^ı]: Dotless note\n\n[^i]: ASCII note",
-    );
-    expect(findFootnoteRefChunkIndex(footnotes!, 1, 1)).toBe(0);
-    expect(findFootnoteRefChunkIndex(footnotes!, 2, 1)).toBe(1);
-    expect(findFootnoteRefChunkIndex(footnotes!, 1, 2)).toBeNull();
-  });
 
   it.each([" \t", "  \t", "   \t"])(
     "keeps a footnote paragraph indented with %j as a continuation",

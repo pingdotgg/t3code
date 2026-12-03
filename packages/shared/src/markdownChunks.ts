@@ -363,14 +363,9 @@ function linkDestinationEnd(text: string, start: number): number {
   return -1;
 }
 
+// Mirrors micromark's normalizeIdentifier so chunks match footnotes exactly as one render would.
 function footnoteLabelKey(label: string): string {
-  const lower = label.toLowerCase();
-  return lower.includes("ı")
-    ? lower
-        .split("ı")
-        .map((part) => part.toUpperCase())
-        .join("ı")
-    : lower.toUpperCase();
+  return label.toLowerCase().toUpperCase();
 }
 
 /** Finds matching footnote references in body prose, skipping escapes, code spans, inline math, HTML tags and comments, and link destinations. */
