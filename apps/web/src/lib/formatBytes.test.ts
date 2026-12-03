@@ -1,6 +1,13 @@
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { formatBytes } from "./formatBytes";
+
+const runtime = vi.hoisted(() => ({ formattingLocale: "en" as string | undefined }));
+vi.mock("../i18n/runtime", () => ({ getFormattingLocale: () => runtime.formattingLocale }));
+
+afterEach(() => {
+  runtime.formattingLocale = "en";
+});
 
 describe("formatBytes", () => {
   it.each([
@@ -23,6 +30,17 @@ describe("formatBytes", () => {
     [1_048_100, "1.00 MB"],
     [1_073_217_536, "1.00 GB"],
   ])("moves %d bytes to the next unit when rounding reaches 1024", (value, label) => {
+    expect(formatBytes(value)).toBe(label);
+  });
+
+  it.each([
+    ["de", 1_288_490_189, "1,20 GB"],
+    ["de", 10_235, "10,0 KB"],
+    ["de", 1_048_100, "1,00 MB"],
+    ["de", 2_048 * 1_024 ** 4, "2048 TB"],
+    ["en", 1_288_490_189, "1.20 GB"],
+  ])("uses the %s app language's decimal separator for %d bytes", (locale, value, label) => {
+    runtime.formattingLocale = locale;
     expect(formatBytes(value)).toBe(label);
   });
 });
