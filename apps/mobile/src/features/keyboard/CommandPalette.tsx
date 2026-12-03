@@ -56,6 +56,7 @@ import { useThreadSearch } from "../../state/queries";
 import { requestThreadMessageJump } from "../threads/threadMessageJump";
 import { useCanShareWithGuest } from "../threads/useCanShareWithGuest";
 import { useCanMoveThreads } from "../../state/threadHandoff";
+import { useCanMoveThreadWorkspace } from "../threads/useThreadWorkspace";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { threadEnvironment } from "../../state/threads";
@@ -90,9 +91,7 @@ const PALETTE_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [
   "palettePrevious",
   ...THREAD_JUMP_KEYBINDING_COMMANDS,
 ];
-const ROW_HEIGHT = 50;
-// The "In messages" label above the first message match; server results always come last.
-const SECTION_LABEL_HEIGHT = 26;
+const ROW_MIN_HEIGHT = 50;
 
 const ACTION_ICONS: Record<string, AppSymbolName> = {
   newTask: "square.and.pencil",
@@ -129,93 +128,100 @@ function PaletteRow(props: {
     ? "text-thread-selected-foreground-muted"
     : "text-foreground-muted";
   const m = useMessages();
+  const detail = props.searchMatch ? (
+    <ThreadSearchMatchExcerpt
+      match={props.searchMatch}
+      query={props.searchQuery}
+      selected={props.selected}
+      compact
+    />
+  ) : props.item.matchHint ? (
+    <Text numberOfLines={1} className={cn("text-sm", mutedForegroundClassName)}>
+      {searchMatchHintLabel(props.item.matchHint.field, m)}:{" "}
+      {splitSearchText(props.item.matchHint.text, props.item.matchHint.ranges).map((part) => (
+        <Text key={part.start} className={cn("text-sm", part.highlighted && "font-t3-bold")}>
+          {part.text}
+        </Text>
+      ))}
+    </Text>
+  ) : props.item.detail ? (
+    <Text numberOfLines={1} className={cn("text-sm", mutedForegroundClassName)}>
+      {props.item.detail}
+    </Text>
+  ) : null;
+
   return (
     <RowPressable
       accessibilityRole="button"
       interactionOpacity={props.selected ? 0 : 1}
       accessibilityState={{ selected: props.selected }}
       onPress={props.onSelect}
-      className={
-        props.selected
-          ? "mx-2 flex-row items-center gap-3 rounded-xl bg-thread-selected px-3"
-          : "mx-2 flex-row items-center gap-3 rounded-xl px-3"
-      }
-      style={{ height: ROW_HEIGHT }}
+      className={cn(
+        "mx-2 flex-row items-center gap-3 rounded-xl px-3 py-1",
+        props.selected && "bg-thread-selected",
+      )}
+      style={{ minHeight: ROW_MIN_HEIGHT }}
     >
-      <View className="w-7 items-center">
-        {props.item.project ? (
-          <ProjectFavicon
-            environmentId={props.item.project.environmentId}
-            faviconPath={props.item.project.faviconPath}
-            projectIcon={props.item.project.projectIcon}
-            projectTitle={props.item.project.title}
-            size={20}
-            workspaceRoot={props.item.project.workspaceRoot}
-          />
-        ) : (
-          <SymbolView
-            name={itemIcon(props.item)}
-            size={20}
-            tintColorClassName={
-              props.selected ? "accent-thread-selected-foreground" : "accent-icon"
-            }
-          />
-        )}
-      </View>
-      <View className="flex-1">
-        <View className="flex-row items-baseline gap-2">
-          <Text numberOfLines={1} className={cn("shrink text-base", foregroundClassName)}>
-            {props.item.titleRanges?.length
-              ? splitSearchText(props.item.title, props.item.titleRanges).map((part) => (
-                  <Text
-                    key={part.start}
-                    className={cn("text-base", part.highlighted && "font-t3-bold")}
-                  >
-                    {part.text}
-                  </Text>
-                ))
-              : props.item.title}
-          </Text>
-          {/* The second line shows the snippet or hint, so keep where the thread
-              lives, unless the hint already names it. */}
-          {(props.searchMatch ||
-            (props.item.matchHint &&
-              props.item.matchHint.field !== "project" &&
-              props.item.matchHint.field !== "environment")) &&
-          props.item.detail ? (
-            <Text
-              numberOfLines={1}
-              className={cn("max-w-[45%] shrink-0 text-sm", mutedForegroundClassName)}
-            >
-              {props.item.detail}
+      <View className="min-w-0 flex-1">
+        <View className="flex-row items-center">
+          <View className="w-10 shrink-0 items-center pe-3">
+            {props.item.project ? (
+              <ProjectFavicon
+                environmentId={props.item.project.environmentId}
+                faviconPath={props.item.project.faviconPath}
+                projectIcon={props.item.project.projectIcon}
+                projectTitle={props.item.project.title}
+                size={20}
+                workspaceRoot={props.item.project.workspaceRoot}
+              />
+            ) : (
+              <SymbolView
+                name={itemIcon(props.item)}
+                size={20}
+                tintColorClassName={
+                  props.selected ? "accent-thread-selected-foreground" : "accent-icon"
+                }
+              />
+            )}
+          </View>
+          <View className="min-w-0 flex-1 flex-row items-baseline gap-2">
+            <Text numberOfLines={1} className={cn("shrink text-base", foregroundClassName)}>
+              {props.item.titleRanges?.length
+                ? splitSearchText(props.item.title, props.item.titleRanges).map((part) => (
+                    <Text
+                      key={part.start}
+                      className={cn("text-base", part.highlighted && "font-t3-bold")}
+                    >
+                      {part.text}
+                    </Text>
+                  ))
+                : props.item.title}
             </Text>
-          ) : null}
-        </View>
-        {props.searchMatch ? (
-          <ThreadSearchMatchExcerpt
-            match={props.searchMatch}
-            query={props.searchQuery}
-            selected={props.selected}
-            compact
-          />
-        ) : props.item.matchHint ? (
-          <Text numberOfLines={1} className={cn("text-sm", mutedForegroundClassName)}>
-            {searchMatchHintLabel(props.item.matchHint.field, m)}:{" "}
-            {splitSearchText(props.item.matchHint.text, props.item.matchHint.ranges).map((part) => (
-              <Text key={part.start} className={cn("text-sm", part.highlighted && "font-t3-bold")}>
-                {part.text}
+            {/* The second line shows the snippet or hint, so keep where the thread
+              lives, unless the hint already names it. */}
+            {(props.searchMatch ||
+              (props.item.matchHint &&
+                props.item.matchHint.field !== "project" &&
+                props.item.matchHint.field !== "environment")) &&
+            props.item.detail ? (
+              <Text
+                numberOfLines={1}
+                className={cn("max-w-[45%] shrink-0 text-sm", mutedForegroundClassName)}
+              >
+                {props.item.detail}
               </Text>
-            ))}
-          </Text>
-        ) : props.item.detail ? (
-          <Text numberOfLines={1} className={cn("text-sm", mutedForegroundClassName)}>
-            {props.item.detail}
-          </Text>
-        ) : null}
+            ) : null}
+          </View>
+        </View>
+        {detail ? <View className="ps-10">{detail}</View> : null}
       </View>
       {props.index < 9 ? (
         <NativeText
-          className={cn("w-8 shrink-0 text-right text-sm tabular-nums", mutedForegroundClassName)}
+          numberOfLines={1}
+          className={cn(
+            "min-w-8 shrink-0 text-right text-sm tabular-nums",
+            mutedForegroundClassName,
+          )}
         >
           ⌘{props.index + 1}
         </NativeText>
@@ -257,7 +263,8 @@ export function CommandPalette(props: {
   const { width, height } = useWindowDimensions();
   // The palette floats above every column, so it keeps itself inside the window's side insets
   // and to one side of a book fold.
-  const bounds = deriveBottomControlInsets(useNativeLayoutMetrics());
+  const layout = useNativeLayoutMetrics();
+  const bounds = deriveBottomControlInsets(layout);
   const searchEnvironmentIds = useMemo(
     () =>
       environments
@@ -298,6 +305,7 @@ export function CommandPalette(props: {
     serverConfigs.get(triageEnvironmentId)?.environment.capabilities.triage === true;
   const canShareWithGuest = useCanShareWithGuest(activeThreadRef?.environmentId ?? null);
   const canMoveThreads = useCanMoveThreads(activeThreadRef?.environmentId ?? null);
+  const canMoveWorkspace = useCanMoveThreadWorkspace(activeThreadRef?.environmentId ?? null);
   const contentMatchByKey = new Map(
     search.matches
       .filter((match) => match.source === "user" || match.source === "assistant")
@@ -429,6 +437,22 @@ export function CommandPalette(props: {
         });
       }
       if (
+        canMoveWorkspace &&
+        activeThread != null &&
+        activeThread.lineage.relationshipToParent !== "subagent" &&
+        threadCanStartHandoff(activeThread.handoff) &&
+        threadRuntimeCanArchive(activeThread.runtime)
+      ) {
+        actions.push({
+          key: "moveWorkspace",
+          kind: "action",
+          title: gt`Move to project…`,
+          searchTerms: ["move", "project", "workspace", "folder"],
+          run: () =>
+            navigation.navigate("ThreadWorkspace", { ...activeThreadRef, mode: "project" }),
+        });
+      }
+      if (
         canMoveThreads &&
         activeThread != null &&
         threadCanStartHandoff(activeThread.handoff) &&
@@ -516,6 +540,7 @@ export function CommandPalette(props: {
     canTriage,
     canShareWithGuest,
     canMoveThreads,
+    canMoveWorkspace,
     navigation,
     projects,
     sidebarOrderedProjects,
@@ -664,7 +689,11 @@ export function CommandPalette(props: {
           <KeyboardAvoidingView
             behavior="padding"
             className="flex-1 items-center justify-center py-4"
-            style={{ paddingLeft: 16 + bounds.left, paddingRight: 16 + bounds.right }}
+            style={{
+              paddingTop: Math.max(16, layout?.safeArea.top ?? 0),
+              paddingLeft: 16 + bounds.left,
+              paddingRight: 16 + bounds.right,
+            }}
           >
             <Pressable
               className="absolute inset-0 bg-backdrop"
@@ -679,11 +708,12 @@ export function CommandPalette(props: {
               style={{
                 width: Math.min(600, width - 32 - bounds.left - bounds.right),
                 height: Math.min(520, height - 80),
+                flexShrink: 1,
                 borderRadius: 20,
               }}
             >
               <View className="px-3 pb-2.5 pt-3.5">
-                <View className="h-[38px] flex-row items-center gap-1.5 pr-2.5 pl-[11px]">
+                <View className="min-h-[38px] flex-row items-center gap-1.5 pr-2.5 pl-[11px]">
                   <SymbolView
                     name="magnifyingglass"
                     size={15}
@@ -698,7 +728,7 @@ export function CommandPalette(props: {
                     autoCorrect={false}
                     autoCapitalize="none"
                     clearButtonMode="while-editing"
-                    className="h-[34px] flex-1 px-0 py-0 font-sans text-base text-foreground"
+                    className="min-h-[34px] flex-1 px-0 py-0 font-sans text-base text-foreground"
                     value={query}
                     onChangeText={(value) => {
                       setQuery(value);
@@ -728,9 +758,7 @@ export function CommandPalette(props: {
                 }}
                 keyboardShouldPersistTaps="handled"
                 keyExtractor={(item) => item.key}
-                getFixedItemSize={(_, index) =>
-                  ROW_HEIGHT + (index === firstMessageIndex ? SECTION_LABEL_HEIGHT : 0)
-                }
+                estimatedItemSize={ROW_MIN_HEIGHT}
                 recycleItems
                 contentContainerStyle={{ paddingBottom: 8 }}
                 ListEmptyComponent={
@@ -755,7 +783,7 @@ export function CommandPalette(props: {
                     {index === firstMessageIndex ? (
                       <Text
                         className="px-5 pt-2 text-xs text-foreground-muted"
-                        style={{ height: SECTION_LABEL_HEIGHT }}
+                        style={{ minHeight: 26 }}
                       >
                         <T>In messages</T>
                       </Text>
