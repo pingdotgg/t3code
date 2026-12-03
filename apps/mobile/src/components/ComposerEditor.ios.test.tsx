@@ -1,4 +1,6 @@
 import { RegistryContext } from "@effect/atom-react";
+import { GTProvider } from "gt-react-native";
+import { initializeGT } from "gt-react-native/testing";
 import {
   act,
   createRef,
@@ -151,6 +153,7 @@ vi.mock("@t3tools/client-runtime/state/runtime", () => ({
   squashAtomCommandFailure: vi.fn(),
 }));
 
+import deTranslations from "../i18n/translations/de.json";
 import { appAtomRegistry } from "../state/atom-registry";
 import {
   clearComposerDraftContent,
@@ -313,4 +316,29 @@ it("does not flush past a paste whose event has not reached JS", async () => {
   expect(getComposerDraftSnapshot(DRAFT_KEY).text).toBe("Before pasted");
   await act(async () => native.deliver!(caretMove));
   expect(getComposerDraftSnapshot(DRAFT_KEY).text).toBe("Before pasted");
+});
+
+it("translates the unavailable suffix on a missing context chip in the active language", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  initializeGT({ defaultLocale: "en", locale: "de", translations: { de: deTranslations } });
+  using _gt = { [Symbol.dispose]: () => initializeGT() };
+  const draftKey = "missing-context-chip:de";
+  const root = createRoot(document.createElement("div"));
+  await using _root = { [Symbol.asyncDispose]: async () => act(() => root.unmount()) };
+  await act(async () =>
+    root.render(
+      <GTProvider locale="de">
+        <RegistryContext.Provider value={appAtomRegistry}>
+          <ThreadComposer draftKey={draftKey} />
+        </RegistryContext.Provider>
+      </GTProvider>,
+    ),
+  );
+
+  await act(async () => emit("[Notes](t3-context://v1/file/missing-id)"));
+  const documentPayload = JSON.parse(native.props!.controlledDocumentJson) as {
+    tokensJson: string;
+  };
+  const tokens = JSON.parse(documentPayload.tokensJson) as Array<{ label: string }>;
+  expect(tokens).toEqual([expect.objectContaining({ label: "Notes · nicht verfügbar" })]);
 });
