@@ -325,15 +325,15 @@ mise() {
     "node scripts/kin-served-brand.ts"*) shift && "${process.execPath}" "$@" || return ;;
   esac
 }
-TITLE=Kin SHORT_NAME=Kin FAVICON="${repoRoot}/branding/assets/apps/web/public/favicon.ico"
+TITLE="Avalon Flow" SHORT_NAME="Avalon Flow" FAVICON="${repoRoot}/branding/assets/apps/web/public/favicon.ico"
 package() {
   local client=apps/server/dist/client
   mkdir -p "$client" apps/server/dist/visual-lib
   touch apps/server/dist/bin.mjs apps/server/dist/visual-lib/{echarts,mermaid,d3}.js
-  cp "${repoRoot}"/branding/assets/apps/web/public/* "$client"
+  cp -R "${repoRoot}"/branding/assets/apps/web/public/. "$client"
   cp "$FAVICON" "$client/favicon.ico"
   printf '<!doctype html><html><head><title>%s</title><link rel="icon" href="/favicon.ico"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="manifest" href="/manifest.webmanifest"></head></html>' "$TITLE" >"$client/index.html"
-  printf '{ "name": "Kin", "short_name": "%s", "icons": [{ "src": "/icon-192x192.png" }] }' "$SHORT_NAME" >"$client/manifest.webmanifest"
+  printf '{ "name": "Avalon Flow", "short_name": "%s", "icons": [{ "src": "/icon-192x192.png" }] }' "$SHORT_NAME" >"$client/manifest.webmanifest"
 }
 ${packaged}
 (main "$SHA"); echo "status $?"
@@ -342,15 +342,15 @@ echo "stops $(grep -c 'stop kin-server' "$HOME/calls")"`);
 
     const good = update("");
     expect(good.out, good.said).toEqual([
-      expect.stringMatching(/apps\/server\/dist\/client is named Kin and has Kin's icons$/),
+      expect.stringMatching(/apps\/server\/dist\/client is named Avalon Flow and has Kin's icons$/),
       "status 0",
       `current ${"c".repeat(40)}`,
       "stops 1",
     ]);
     expect(good.said).toContain("origin/kin has moved on to dddddddddddd; deploying cccccccccccc");
     for (const [packaged, problem] of [
-      ['TITLE="T3 Code (Beta)"', 'index.html: <title> is "T3 Code (Beta)", not "Kin"'],
-      ["SHORT_NAME=T3", 'manifest.webmanifest: short_name is "T3", not "Kin"'],
+      ['TITLE="T3 Code (Beta)"', 'index.html: <title> is "T3 Code (Beta)", not "Avalon Flow"'],
+      ["SHORT_NAME=T3", 'manifest.webmanifest: short_name is "T3", not "Avalon Flow"'],
       // What the server build's development icon override copies over the client.
       [
         `FAVICON="${repoRoot}/assets/dev/blueprint-web-favicon.ico"`,

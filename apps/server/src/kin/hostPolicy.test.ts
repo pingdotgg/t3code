@@ -86,7 +86,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layer))("Kin's managed polic
             ),
           ),
         );
-        assert.equal(ManagedPolicy.deniedBy(policy, "telemetry"), "Kin");
+        assert.equal(ManagedPolicy.deniedBy(policy, "telemetry"), "Avalon Flow");
         assert.deepEqual(policy.summary?.limits, KIN_HOST_POLICY.limits);
       }),
   );
