@@ -2134,7 +2134,12 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const browser = yield* ServerBrowser.ServerBrowser;
-      const requested = Effect.fnUntraced(function* (scopes: ReadonlyArray<AuthEnvironmentScope>) {
+      const { worktreesDir } = yield* ServerConfigModule.ServerConfig;
+      const managedWorktree = `${worktreesDir}/repo/feature`;
+      const requested = Effect.fnUntraced(function* (
+        scopes: ReadonlyArray<AuthEnvironmentScope>,
+        removePath = managedWorktree,
+      ) {
         const seen: TaskFolders.ProjectCommandsNow[] = [];
         const exits = yield* Queue.unbounded<string>();
         const services = Layer.mergeAll(
@@ -2192,25 +2197,29 @@ it.effect(
           _tag: "Request",
           id: RpcMessage.RequestId("remove"),
           tag: WS_METHODS.vcsRemoveWorktree,
-          payload: { cwd: "/repo", path: "/repo-worktrees/feature" },
+          payload: { cwd: "/repo", path: removePath, force: true },
           headers: Headers.empty,
         });
-        assert.equal(yield* Queue.take(exits), "Success");
-        return seen;
+        return { seen, removed: yield* Queue.take(exits) };
       }, Effect.scoped);
 
-      assert.deepEqual(yield* requested([AuthSourceControlWriteScope]), [
-        "request-not-permitted",
-        "request-not-permitted",
-      ]);
+      assert.deepEqual(yield* requested([AuthSourceControlWriteScope]), {
+        seen: ["request-not-permitted", "request-not-permitted"],
+        removed: "Success",
+      });
       assert.deepEqual(
         yield* requested([AuthSourceControlWriteScope, AuthOrchestrationOperateScope]),
-        ["permitted", "permitted"],
+        { seen: ["permitted", "permitted"], removed: "Success" },
       );
-      assert.deepEqual(yield* requested([AuthSourceControlWriteScope, AuthTerminalOperateScope]), [
-        "permitted",
-        "permitted",
-      ]);
+      assert.deepEqual(yield* requested([AuthSourceControlWriteScope, AuthTerminalOperateScope]), {
+        seen: ["permitted", "permitted"],
+        removed: "Success",
+      });
+      // A worktree the user made outside T3 Code's folder is never removed.
+      assert.deepEqual(
+        yield* requested([AuthSourceControlWriteScope, AuthTerminalOperateScope], "/repo-feature"),
+        { seen: ["permitted"], removed: "Failure" },
+      );
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
