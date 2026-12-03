@@ -1,4 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import type { ServerUpdateState } from "@t3tools/client-runtime/state/server";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -64,6 +65,21 @@ export function releaseCheckValue(
   result: AsyncResult.AsyncResult<EnvironmentReleaseCheck, Error>,
 ): EnvironmentReleaseCheck | null {
   return AsyncResult.getOrElse(result, () => null);
+}
+
+/**
+ * The release to show for the version the server runs now. The check is dropped with the
+ * screen, so a running update stands in for it: it still names both versions.
+ */
+export function releaseForServerVersion(
+  release: EnvironmentReleaseCheck | null,
+  updateState: ServerUpdateState,
+  serverVersion: string | undefined,
+): EnvironmentReleaseCheck | null {
+  if (release?.fromVersion === serverVersion) return release;
+  return updateState.status === "running" && updateState.fromVersion === serverVersion
+    ? { fromVersion: updateState.fromVersion, targetVersion: updateState.targetVersion }
+    : null;
 }
 
 export function releaseCheckError(
