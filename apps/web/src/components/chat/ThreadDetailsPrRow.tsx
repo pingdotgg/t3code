@@ -569,8 +569,9 @@ export function ThreadDetailsPrRow({
   );
 
   const showChecks = detail !== null && checksRollup !== null && !conflicting && !detail.isDraft;
-  const checksPending = detail === null && detailPending && pr?.isDraft !== true;
-  const stacked = detail !== null || detailPending || Boolean(title);
+  const checksPending = supportsChecks && detail === null && detailPending && pr?.isDraft !== true;
+  // Rows that load details take their loaded shape up front so loading does not shift the panel.
+  const stacked = detailAtom !== null && (detail !== null || detailPending || Boolean(title));
 
   return (
     <>
