@@ -509,7 +509,12 @@ export function layerWithRegistry<Error>(
         Layer.mock(ProviderRegistry.ProviderRegistry)({
           getProviders: Effect.succeed(options.providers ?? []),
         }),
-        Layer.mock(ThreadWorktreeRestore)({ takeRecreated: () => Effect.undefined }),
+        Layer.mock(ThreadWorktreeRestore)({
+          markSetupPending: () => Effect.void,
+          pendingSetup: () => Effect.undefined,
+          setupDone: () => Effect.void,
+          runSetupOnce: (_worktreePath, setup) => setup,
+        }),
       ),
     ),
   );
