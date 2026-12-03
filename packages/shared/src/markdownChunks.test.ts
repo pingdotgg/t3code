@@ -1118,6 +1118,15 @@ describe("chunked Markdown footnotes", () => {
     ["prose after a quoted table", "> | a |\n> | - |\n\n`l | [^1] | r`", []],
     ["lazy line after a quoted table", "> | a | b |\n> | - | - |\n`l | [^1] | r`", []],
     ["quoted list after a quoted table", "> | a | b |\n> | - | - |\n> - `l | [^1] | r`", []],
+    ["quoted table after a table", "| a |\n| - |\n> | `l | [^1] | r` |\n> | - | - | - |", ["1"]],
+    ["quoted fence", "> ```\n> | `l | [^1] | r` |\n> | - | - | - |\n> ```", []],
+    ["quoted HTML block", "> <div>\n> | `l | [^1] | r` |\n> | - | - | - |", []],
+    ["quoted fence after it closes", "> ```\n> x\n> ```\n> | `l | [^1] | r` |\n> | - | - | - |", ["1"]],
+    ["quoted indented code after a table", "> | a | b |\n> | - | - |\n>     `l | [^1] | r`", []],
+    ["ordered marker in quoted prose", "> intro\n> 2. | `l | [^1] | r` |\n> | - | - | - | - |", ["1"]],
+    ["quoted list item", "> - x\n> | `l | [^1] | r` |\n> | - | - | - |", []],
+    ["quote in a list item", "- > | `l | [^1] | r` |\n  > | - | - | - |", ["1"]],
+    ["quote outside a list item", "- > | `l | [^1] | r` |\n> | - | - | - |", []],
   ])("matches GFM footnotes around a table boundary: %s", (_name, block, refs) => {
     const filler = "filler paragraph text.\n\n".repeat(10);
     const text = `${filler}${block}\n\n${filler}[^1]: note\n`;
