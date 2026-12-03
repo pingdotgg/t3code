@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- The scenario stages a local ACP executable.
+import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
@@ -49,61 +50,67 @@ test(
   async ({ t3, app, screen }) => {
     const project = await t3.project("demo", { "title-agent.mjs": ACP });
     const instanceId = ProviderInstanceId.make("scenario-title-agent");
-    await runPromise(
-      Effect.gen(function* () {
-        const client = yield* rpcClient(T3_HOME, app.baseUrl ?? "");
-        yield* client["server.updateSettings"]({
-          patch: {},
-          providerInstanceMutation: {
-            operation: "upsert",
-            instanceId,
-            instance: {
-              driver: ProviderDriverKind.make("acpRegistry"),
-              displayName: "Local Title Agent",
-              enabled: true,
-              config: {
-                source: "local",
-                commandPath: process.execPath,
-                commandArgs: [NodePath.join(project, "title-agent.mjs")],
+    const settingsPath = NodePath.join(T3_HOME, "userdata/settings.json");
+    const originalSettings = await NodeFSP.readFile(settingsPath, "utf8");
+    try {
+      await runPromise(
+        Effect.gen(function* () {
+          const client = yield* rpcClient(T3_HOME, app.baseUrl ?? "");
+          yield* client["server.updateSettings"]({
+            patch: {},
+            providerInstanceMutation: {
+              operation: "upsert",
+              instanceId,
+              instance: {
+                driver: ProviderDriverKind.make("acpRegistry"),
+                displayName: "Local Title Agent",
+                enabled: true,
+                config: {
+                  source: "local",
+                  commandPath: process.execPath,
+                  commandArgs: [NodePath.join(project, "title-agent.mjs")],
+                },
               },
             },
-          },
-        });
-        yield* client["server.updateSettings"]({
-          patch: { textGenerationModelSelection: { instanceId, model: "default" } },
-        });
-        yield* client.subscribeServerConfig({}).pipe(
-          Stream.filter((event) =>
-            (event.type === "snapshot"
-              ? event.config.providers
-              : event.type === "providerStatuses"
-                ? event.payload.providers
-                : []
-            ).some(
-              (provider) =>
-                provider.instanceId === "devReplay" &&
-                provider.models.some((model) => model.slug === "multi-turn"),
+          });
+          yield* client["server.updateSettings"]({
+            patch: { textGenerationModelSelection: { instanceId, model: "default" } },
+          });
+          yield* client.subscribeServerConfig({}).pipe(
+            Stream.filter((event) =>
+              (event.type === "snapshot"
+                ? event.config.providers
+                : event.type === "providerStatuses"
+                  ? event.payload.providers
+                  : []
+              ).some(
+                (provider) =>
+                  provider.instanceId === "devReplay" &&
+                  provider.models.some((model) => model.slug === "multi-turn"),
+              ),
             ),
-          ),
-          Stream.runHead,
-        );
-      }).pipe(Effect.scoped),
-    );
+            Stream.runHead,
+          );
+        }).pipe(Effect.scoped),
+      );
 
-    const thread = await t3.thread({
-      project,
-      title: "Earlier work",
-      messages: ["Fix the bug that happens when signing out."],
-    });
-    await t3.open(thread);
-    await screen.getByRole("button", "Thread actions for Earlier work").tap();
-    await screen.getByRole("menuitem", "Regenerate title").tap();
-    await screen.getByRole("button", /^Thread actions for Fix (?:login|logout)$/).waitFor();
+      const thread = await t3.thread({
+        project,
+        title: "Earlier work",
+        messages: ["Fix the bug that happens when signing out."],
+      });
+      await t3.open(thread);
+      await screen.getByRole("button", "Thread actions for Earlier work").tap();
+      await screen.getByRole("menuitem", "Regenerate title").tap();
+      await screen.getByRole("button", /^Thread actions for Fix (?:login|logout)$/).waitFor();
 
-    const corrected = screen.getByRole("button", `Thread actions for ${CORRECTED}`, {
-      exact: true,
-    });
-    await app.screenshot("regenerated-acp-title");
-    expect(await corrected.isVisible()).toBe(true);
+      const corrected = screen.getByRole("button", `Thread actions for ${CORRECTED}`, {
+        exact: true,
+      });
+      await app.screenshot("regenerated-acp-title");
+      expect(await corrected.isVisible()).toBe(true);
+    } finally {
+      await NodeFSP.writeFile(settingsPath, originalSettings);
+    }
   },
 );
