@@ -215,6 +215,17 @@ it.effect("keeps retrying while each dropped connection still delivers bytes", (
   }).pipe(Effect.provide(dependencies)),
 );
 
+it.effect("links through stray whitespace pasted around an existing folder", () =>
+  Effect.gen(function* () {
+    const h = yield* harness;
+    const path = yield* Path.Path;
+    const elsewhere = yield* h.fs.makeTempDirectoryScoped({ prefix: "speech-pasted-" });
+    yield* h.fs.writeFile(path.join(elsewhere, "model.gguf"), bytes);
+
+    expect(yield* h.store.link([h.model], ` ${elsewhere} \n`)).toEqual([h.model.id]);
+  }).pipe(Effect.provide(dependencies)),
+);
+
 it.effect("links a verified model file from another folder and never deletes it", () =>
   Effect.gen(function* () {
     const h = yield* harness;
